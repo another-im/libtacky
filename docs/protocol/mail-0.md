@@ -487,6 +487,14 @@ then of the newest. A group mail's receipt goes to its sender alone.
   (so the device's `<encrypted>` grows past 64 KiB and goes by `url`).
   The device stores a received file as it stores an OMEMO file it decrypted
   (sealed at rest unless the user keeps attachments decrypted).
+- Core sends a file of more than 140 000 bytes as two mails. The first has the
+  text and, inside the encryption, `Chat-Post-Message-ID` (the Message-ID of the
+  second) and `Chat-Post-Message-Metadata` (JSON: `size`, `filename`, ...). The
+  second has the file, an empty text and `Chat-Is-Post-Message: 1`, which is
+  outside too. The gateway hands on both as any mail, in either order. The device
+  makes one message of them, only when one key signed both and both are of one
+  chat, and shows the metadata's name and size until the file is there; it
+  decides nothing by them. Replies, reactions and deletions name the second.
 - A cleartext mail's files are the gateway's (XEP-0066 + XEP-0447 through
   the user's upload service).
 - An `<encrypted url>` is always https (or what the user's own upload
@@ -633,6 +641,17 @@ With a gateway-held key (the user's choice, "Companion") the gateway turns
 the three mails into Jingle and back for a client without the module; that
 is the gateway's and nothing of this wire.
 
+### Where a ciphertext is fetched from
+
+An `<encrypted url='https://…'>` names where the mail's ciphertext lies,
+and the gateway chooses it: the device fetches any https host it names, for
+a mail of a contact the user admits (never for a stranger's), at most three
+at a time, up to the size the element states and 48 MiB, under the
+account's certificate rules. The host learns the device's address and when
+it fetched; what it serves is opened only as OpenPGP for the user's key. A
+limit of 1.5: the device does not hold the gateway to its own or the
+account's upload service.
+
 ## What the gateway sees
 
 For encrypted mail: the envelope (sender, recipients, size, time) that SMTP
@@ -640,7 +659,14 @@ shows any MX, the outer `Message-ID` (which names no group), the room the user
 writes to, the reduced `From`, the `Autocrypt` header, and, in the classic
 SecureJoin's first step, the INVITENUMBER (never AUTH). It never sees a text, a name of the user's
 contacts unless the device gives it in a hint, a file, a reaction, a group
-member list unless hinted, or a key but public ones. Cleartext chat mail
+member list unless hinted, or a key but public ones. What the device
+hints, always and without being asked, so that a plain client of the same
+user sees a room and a name: for each group its member addresses with the
+names their mails gave, its name and its picture; for each contact the
+name and picture their mails gave; that an invite of the user's exists
+(its number, never its secret); and that the user's key is published. A
+gateway that is hinted learns exactly these from inside the encrypted
+mail, and nothing of a message's words. Cleartext chat mail
 and classic mail it reads, as any mail server would. A gateway (or the
 server) can strip or replace the `Autocrypt` header of a first contact:
 the defence is SecureJoin (the fingerprint in the code) and the verified

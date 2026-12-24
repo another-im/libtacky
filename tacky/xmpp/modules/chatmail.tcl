@@ -125,7 +125,11 @@ namespace eval ::tacky::xmpp::client::chatmail {
     variable PEERS_MAX 5000
     variable GROUPS_MAX 2000
     variable MEMBERS_MAX 1000
+    # The past members of a group kept (who was removed when).
+    variable FORMER_MAX 200
     variable MDNS_MAX 1000
+    # First mails that wait for the one with their file (Halves).
+    variable HALVES_MAX 500
     # Mails that wait for their signer to be named a member: how many, the
     # bytes of their ciphertext, the days; and of one sender's address, that
     # nobody takes the room of the others. Past any the oldest is given up.
@@ -182,6 +186,9 @@ tacky::type tacky_chatmail {
     variable Read {}
     # addr -> {{AT FPR} ...}: its SecureJoin requests answered lately.
     variable Answered {}
+    # {FPR CHAT ID} -> 1: the mails with a file whose words came, or may come,
+    # in another, read since the start (Halves); their rows say it after.
+    variable Posts {}
     # chat -> {ADDR MSGID TIMER}: the head of its line waits for ADDR's key.
     variable KeyWait {}
 
@@ -1540,7 +1547,8 @@ tacky::type tacky_chatmail {
     }
     method RefileArchived {chat node ts clock stood} {
         set origin [xsearch $node origin-id -ns urn:xmpp:sid:0 -get @id]
-        if {[xsearch $node body -get body] ne "" && ![llength [xsearch $node retract]] && ![llength [xsearch $node replace]]
+        if {([xsearch $node body -get body] ne "" || [llength [xsearch $node file-sharing]])
+                && ![llength [xsearch $node retract]] && ![llength [xsearch $node replace]]
                 && $origin ne "" && [$client message messagestore rowByTarget $chat $origin] ne ""} return
         if {$ts eq ""} { set ts [tacky::clock microseconds]; set clock local }
         if {$clock eq ""} { set clock server }
@@ -1815,6 +1823,21 @@ tacky::type tacky_chatmail {
             if {$senderFp ne "" && ![$self NewestEdit [dict get $r edit_of] [dict get $r date]]} { return "" }
             lappend kids [Node replace [dict create id [dict get $r edit_of]] {} "" urn:xmpp:message-correct:0]
         } else {
+            set half [$self Halves $stanza $r $senderFp]
+            if {[dict getdef $half drop 0]} { return "" }
+            if {[dict exists $half of]} {
+                lappend kids [Node attach-to [dict create id [dict get $half of]] {} "" urn:xmpp:message-attaching:1]
+            }
+            if {[dict exists $half coming]} {
+                # A share with no source yet, only an id (XEP-0447 4.2).
+                lappend kids [Node file-sharing [dict create id [dict get $half coming]] [list [Node file {} [list {*}[lmap {tag v} {
+                    name name size size
+                } {
+                    set v [Clean [dict get $r post_file $v]]
+                    if {$v eq ""} continue
+                    Node $tag {} {} $v
+                }]] "" urn:xmpp:file:metadata:0]] "" urn:xmpp:sfs:0]
+            }
             # A reply is a mail that quotes: Delta Chat names the chat's last
             # message in In-Reply-To of every mail (core src/chat.rs: the
             # "default parent"), and puts the quoted words on top of one
@@ -1831,8 +1854,14 @@ tacky::type tacky_chatmail {
             }
             foreach f [dict get $r files] {
                 set share [$self LandFile $f [dict get $r voice] [dict get $r duration]]
-                if {$share ne ""} { lappend kids $share }
-                if {$body eq ""} { set body [dict get $f name] }
+                # The row of a file with no caption has no words; one whose
+                # file could not be kept names it.
+                if {$share ne ""} {
+                    if {[dict exists $half share]} { dict set share attrs id [dict get $half share] }
+                    lappend kids $share
+                } elseif {$body eq ""} {
+                    set body [dict get $f name]
+                }
             }
             set loc [dict get $r location]
             if {$loc ne ""} {
@@ -1894,6 +1923,83 @@ tacky::type tacky_chatmail {
         $self HandOn $stanza $kind [$self Render $stanza $r $senderFp]
     }
 
+    # What the mail R is of a message that comes in two (chatmail::read
+    # post_id, is_post), {} for one that is whole. They are joined when one
+    # key signed both (SENDERFP) and both are of the chat STANZA is of; their
+    # order is the network's. The first to come is the row, the other patches
+    # it (message.tcl ParseLateSources):
+    #   coming ID    the words, and the file of the mail ID is to come
+    #   of ID        a part of the row whose origin-id is ID
+    #   share ID     its file is the one the row waits for under ID
+    #   drop 1       the row has it
+    method Halves {stanza r senderFp} {
+        set id [dict get $r msgid]
+        set post [dict get $r post_id]
+        if {$senderFp eq "" || $id eq "" || $post eq $id || ($post eq "" && ![dict get $r is_post])} { return {} }
+        set chat [$self ChatOf $stanza]
+        if {[xsearch $stanza -get @type] eq "groupchat"} { append chat ?join }
+        if {$post ne ""} {
+            if {[$self PostRow $chat $post $senderFp] ne "" || [dict exists $Posts [list $senderFp $chat $post]]} {
+                $self Del mdn/$id
+                $self FileAlias $chat $id $post
+                return [dict create of $post]
+            }
+            set key half/[list $senderFp $chat $post]
+            if {![dict exists $St $key]} {
+                set have [$self Keys half/*]
+                if {[llength $have] >= $::tacky::xmpp::client::chatmail::HALVES_MAX} {
+                    set have [lsort -integer -index 0 [lmap k $have { list [dict get [$self Get $k] at] $k }]]
+                    $store commit [lmap k [lrange $have 0 99] { $self DelOp [lindex $k 1] }]
+                }
+                $self Put $key [dict create id $id at [tacky::clock seconds]]
+            }
+            $self FileAlias $chat $post $id
+            return [dict create coming $post]
+        }
+        # The message came whole, or its words are still to come.
+        set first [dict getdef [$self Get half/[list $senderFp $chat $id]] id ""]
+        if {$first eq "" || [$self PostRow $chat $id $senderFp] ne ""} {
+            dict set Posts [list $senderFp $chat $id] 1
+            if {[dict size $Posts] > $::tacky::xmpp::client::chatmail::HALVES_MAX} {
+                dict unset Posts [lindex [dict keys $Posts] 0]
+            }
+            return {}
+        }
+        $self Del mdn/$id
+        # The placeholder this one had is off the chat by then.
+        $self Later FileAlias $chat $id $first
+        set row [$self PostRow $chat $first $senderFp]
+        if {$row ne ""} {
+            foreach att [dict get $row attachments] {
+                if {[dict getdef $att sfs_id ""] eq $id && [dict getdef $att url ""] ne ""} { return {drop 1} }
+            }
+        }
+        return [dict create of $first share $id]
+    }
+    # The row of CHAT whose mail was ID, signed with SENDERFP.
+    method PostRow {chat id senderFp} {
+        foreach row [$client message messagestore rowsByTarget $chat $id] {
+            if {[dict get $row origin_id] eq $id && [dict get $row unreadable] eq "" && [dict get $row attached_ts] == 0
+                    && [dict get $row sender_fp] eq $senderFp} { return $row }
+        }
+        return ""
+    }
+    # Core's replies, reactions and deletions name the mail with the file.
+    method FileAlias {chat id target} { $client message messagestore addAlias $chat $id $target }
+
+    # {width W height H} of the picture DATA, {} when its own first bytes do not
+    # say (core names neither in a picture's mail) or say what no picture
+    # has.
+    proc Pixels {mime data} {
+        if {![string match image/* $mime]
+                || [catch {::tacky_stickers::ImageInfo [string range $data 0 262143]} info]} { return {} }
+        lassign $info - w h
+        foreach n [list $w $h] {
+            if {![string is entier -strict $n] || $n < 1 || $n > 65535} { return {} }
+        }
+        list width $w height $h
+    }
+
     # A decrypted file part put to rest as an OMEMO file is (file.tcl
     # p2p_land: sealed again on the fly, or plaintext when the user keeps
     # attachments decrypted), its XEP-0447 share naming the p2p: url, which
@@ -1919,11 +2025,13 @@ tacky::type tacky_chatmail {
         set mime [dict get $f mime]
         set fileKids [list [Node name {} {} [dict get $f name]] [Node media-type {} {} $mime] \
             [Node size {} {} [string length $data]]]
+        foreach {tag n} [Pixels $mime $data] { lappend fileKids [Node $tag {} {} $n] }
         set attrs {}
-        if {$voice && [string match audio/* $mime]} {
-            dict set attrs disposition inline
-            if {$duration ne ""} { lappend fileKids [Node length {} {} $duration] }
-        }
+        # An audio with a length is a voice note to who reads the share
+        # (MergeMediaKind): music goes without one.
+        set voice [expr {$voice && [string match audio/* $mime]}]
+        if {$voice} { dict set attrs disposition inline }
+        if {$duration ne "" && ($voice || [string match video/* $mime])} { lappend fileKids [Node length {} {} $duration] }
         Node file-sharing $attrs [list [Node file {} $fileKids "" urn:xmpp:file:metadata:0] \
             [Node sources {} [list [Node url-data [dict create target [dict get $landed url]] {} "" http://jabber.org/protocol/url-data]]]] \
             "" urn:xmpp:sfs:0
@@ -2054,7 +2162,11 @@ tacky::type tacky_chatmail {
         if {$changed} { set changedAt [expr {max($changedAt, $date)}] }
         foreach a $before { if {$a ni $members} { dict set former $a $date } }
         foreach a $members { dict unset former $a }
-        if {[dict size $former] > 200} { dict unset former [lindex [dict keys $former] 0] }
+        # However many one mail states: the oldest go until FORMER_MAX are
+        # left, and with them their times below.
+        while {[dict size $former] > $::tacky::xmpp::client::chatmail::FORMER_MAX} {
+            dict unset former [lindex [dict keys $former] 0]
+        }
         set times [dict filter $times script {a t} { expr {$a in $members || [dict exists $former $a]} }]
         # The members' keys by the signer's word.
         set keys [dict getdef $g keys {}]
@@ -2756,6 +2868,18 @@ tacky::type tacky_chatmail {
                     "this invite names another key for $addr than the one known"
             }
         }
+        # A chat that is there already, with nobody's key in it: the code
+        # would quietly put one into it, and a code is anybody's text. The
+        # user is asked as for another key; where there is no chat, nothing
+        # is asked, nor for the code of a join that is under way (asked
+        # then, and what was written since waits for its key).
+        if {[$self KnownKey $addr] eq "" && [::tacky::xmpp::chatmail::autocrypt key [$self Peer $addr]] eq ""
+                && [dict getdef [$self Get join/$addr] fpr ""] ne [dict get $c fpr]
+                && ![string is true -strict [dict getdef $args -replace_key 0]]
+                && ![catch {$client message messagestore hasChat [Bare [JidOf $addr $domain]]} has] && $has} {
+            return -code error -errorcode [list CHATMAIL CHAT_EXISTS $addr] \
+                "there is a chat with $addr already and no key of theirs: this invite would give it one"
+        }
         $self Put join/$addr [dict create fpr [dict get $c fpr] inv [dict get $c inv] auth [dict get $c auth] \
             gid [dict get $c gid] group [dict get $c group] addrs [dict get $c addrs] step requested at [tacky::clock seconds]]
         # v3's first step is sealed with the code's secret, to every address the
@@ -3250,8 +3374,11 @@ tacky::type tacky_chatmail {
     # message, and why.
     method TellChangeFailed {job why} {
         set kind [dict get $job kind]
-        set target [expr {$kind eq "delete" ? [lindex [dict getdef $job delete_of {}] 0]
-            : [dict getdef $job edit_of [dict getdef $job reply ""]]}]
+        if {$kind eq "delete"} {
+            set target [lindex [dict getdef $job delete_of {}] 0]
+        } else {
+            set target [dict getdef $job edit_of [dict getdef $job reply ""]]
+        }
         $client emit chatmail <ChangeFailed> -jid [dict get $job chat] \
             -kind [dict get {edit edit delete retraction reaction reaction} $kind] -id $target -reason $why
     }

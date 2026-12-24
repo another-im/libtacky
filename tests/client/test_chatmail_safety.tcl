@@ -710,7 +710,9 @@ test chatmail-strangers {
     # With an invite open, a stranger's mail that is no step is still none of ours.
     ::cs::feed c [::cs::mail c [::cs::bob] bob@example.org [dict create text "still not"] [e ox secret]]
     lappend out [::cs::bodies c [::cs::bob]]
-    e chatmail join -code $code
+    # Bob has a chat with ann already (his first word) and no key of hers:
+    # the code is his to take by his own word.
+    e chatmail join -code $code -replace_key 1
     ::mf::pump
     e message send -chat [::cs::ann] -body "now you do"
     ::mf::pump
@@ -947,7 +949,7 @@ test chatmail-mails-leave-in-the-order-they-were-written {
         [lsort [lmap r [lrange [::cs::rows e [::cs::ann]] end-3 end] {
             list [dict get $r body] [lmap a [dict get $r attachments] { dict get $a name }]
         }]]
-} -result {{url inline url url} {{1.jpg 1.jpg} {after {}} {big.jpg big.jpg} {two 2.jpg}}}
+} -result {{url inline url url} {{after {}} {two 2.jpg} {{} 1.jpg} {{} big.jpg}}}
 
 test chatmail-a-read-answers-every-mail-that-asked {
     three mails read at once: one receipt mail naming the three, encrypted; ann's rows are read; no XEP-0333 marker goes

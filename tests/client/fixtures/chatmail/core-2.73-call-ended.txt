@@ -1,0 +1,33 @@
+From: "dora" <doraaaaac@relay.test>
+HP-Outer: From: <doraaaaac@relay.test>
+HP-Outer: Date: Wed, 23 Dec 2026 10:48:12 +0000
+Message-ID: <dde50d1b-6f83-487d-aa08-c2dab7a48a25@localhost>
+HP-Outer: Message-ID: <dde50d1b-6f83-487d-aa08-c2dab7a48a25@localhost>
+Autocrypt: addr=doraaaaac@relay.test; prefer-encrypt=mutual;
+ keydata=xjMEay0cFBYJKwYBBAHaRw8BAQdAiOqRrr4Mh3bVXrUL3atPqkQmD5qBviA2QhxaUI4Y6c
+ 7CtwQfFggAaQWCay0cFBYhBJReYIO+SnabbEp15a0lgqTXEM7vAhsDAh4JBAsJCAcFFQgJCgsDFgIB
+ AycJAgIZAS8UgAAAAAASABRyZWxheXNAY2hhdG1haWwuYXRkb3JhYWFhYWNAcmVsYXkudGVzdAAAkB
+ EBAMTbUY4mV49oNsvS+C3GGH/p1u61bk0Z0KUVQqya572FAQCDiODXhASJe5LJ3wmiB7aNmHyOEwa3
+ 2Cmg33eZhwsRCM0WPGRvcmFhYWFhY0ByZWxheS50ZXN0PsKRBBMWCAA5BYJrLRwUFiEElF5gg75Kdp
+ tsSnXlrSWCpNcQzu8CGwMCHgkECwkIBwUVCAkKCwMWAgEDJwkCAhkBAAoJEK0lgqTXEM7v4PIBANc9
+ mT4vEalpXnAm2cMRO4O21Sh7iDFAJF0cITKBXuk3AP4yH+hf1ZBKt6BHY3ozNV7dRYcPoDqsSfrNDy
+ zn+F2HBM44BGstHBQSCisGAQQBl1UBBQEBB0BXVQkO8YVd7I3zKdzpolncl+jsR1Fl84w/8/KI3hH2
+ YAMBCAfCeAQYFggAIAUCay0cFAIbDBYhBJReYIO+SnabbEp15a0lgqTXEM7vAAoJEK0lgqTXEM7vtB
+ 4BAI8acmB/THnTAyriTgiybB09sZWjpBJr+zNhL2nBhYsBAPsGsq2uetBBDBjiV+aAkUxJfr4fGqsa
+ W9a2xXDSTP4XDA==
+HP-Outer: To: "hidden-recipients": ;
+HP-Outer: Subject: [...]
+Content-Type: text/plain; charset="utf-8"; protected-headers="v1"; hp="cipher"
+Date: Thu, 24 Dec 2026 13:22:45 +0000
+To: "ann" <ann@home.test>
+Subject: Re: Message from ann@home.test
+In-Reply-To: <1777118a-cbe5-4c4f-b12b-bec70d0de93a@localhost>
+References: <Mr.oWr-6sktlYQpzEmCY1YG-PKe@home.test>
+ <1777118a-cbe5-4c4f-b12b-bec70d0de93a@localhost>
+Chat-Version: 1.0
+Chat-Content: call-ended
+Content-Transfer-Encoding: 7bit
+
+> Outgoing audio call
+
+[Call ended]

@@ -750,4 +750,23 @@ test mailcall-turned-off-the-driver-goes \
         c calls PeerDriver [::mc::bobJid]
     } -result {}
 
+# ---- chatmail core 2.73.0's own call mails (captured from a rig: decrypted MIME, rig accounts, dummy SDPs) ----
+
+test mailcall-cores-own-three-mails-read-as-the-driver-reads-them \
+    {a start, an accept and an end as core 2.73.0 wrote them: Chat-Content says which, the description is one B word that reads back, the video word too, the call's id is the start mail's Message-ID and the two others name their call in In-Reply-To} \
+    -body {
+        set out {}
+        foreach name {start accepted ended} {
+            set f [open [file join [file dirname $::mc::dir] chatmail core-2.73-call-$name.txt] rb]
+            set r [::tacky::xmpp::chatmail read [read $f]]
+            close $f
+            set h [dict get $r headers]
+            lappend out [list [dict getdef $h chat-content ""] \
+                [::mc::unword [dict getdef $h chat-webrtc-room [dict getdef $h chat-webrtc-accepted ""]]] \
+                [::mc::unword [dict getdef $h chat-webrtc-has-video-initially ""]] \
+                [dict get $r msgid] [dict get $r in_reply_to] [dict get $r protected]]
+        }
+        set out
+    } -result {{call {v=0 core offer} 0 1777118a-cbe5-4c4f-b12b-bec70d0de93a@localhost Mr.oWr-6sktlYQpzEmCY1YG-PKe@home.test 1} {call-accepted {v=0 core answer} {} 619dc041-a6af-44a4-b6bc-201ac542fe69@localhost Mr.oWr-6sktlYQpzEmCY1YG-PKe@home.test 1} {call-ended {} {} dde50d1b-6f83-487d-aa08-c2dab7a48a25@localhost 1777118a-cbe5-4c4f-b12b-bec70d0de93a@localhost 1}}
+
 cleanupTests

@@ -117,7 +117,7 @@ test core-in-reply-to-alone-is-no-reply {
 } -result [list [list {0 {}} {0 {}} {1 ann@example.net} [list 1 [::mf::contact c bob@example.org]] [list 1 [::mf::contact c bob@example.org]]] yes 1]
 
 test core-our-own-mail-says-a-reply-by-its-quote {
-    our ordinary message names no other mail and quotes nothing; our reply names the message and quotes its words on top (a file's row says its name; "..." where a row says nothing), so that core shows it as a reply and nothing else as one
+    our ordinary message names no other mail and quotes nothing; our reply names the message and quotes its words on top, "..." where it has none (a file without a caption), so that core shows it as a reply and nothing else as one
 } {*}$::mf::common -body {
     ::cs::hello
     set in [::cs::core [dict create text "question"]]
@@ -132,7 +132,7 @@ test core-our-own-mail-says-a-reply-by-its-quote {
         set r [dict get $o read]
         list [expr {[dict get $r in_reply_to] ne ""}] [dict get $r quote] [dict get $r text]
     }
-} -result {{0 {} plain} {1 question answer} {1 a.txt {nice file}}}
+} -result {{0 {} plain} {1 question answer} {1 ... {nice file}}}
 
 test core-a-reply-in-a-group-names-the-occupant {
     in a group bob answers ann's message: the row at ann's names whom it answers
@@ -265,5 +265,46 @@ test audit-a-change-waits-over-a-restart-and-a-failed-one-is-told {
     set ev [lindex [::mf::events chatmail <ChangeFailed>] end]
     list $kept $got $after [dict getdef $ev -kind ""] [llength [c chatmail Keys out/*]]
 } -result {1 {hi bob!} 0 edit 0}
+
+test join-a-code-for-a-chat-that-exists-without-a-key-asks {
+    a code naming an address we have a chat with but no key of: join answers {CHATMAIL CHAT_EXISTS address} and starts nothing; with the user's consent (-replace_key 1) it goes on; a code for an address with no chat asks nothing
+} {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
+    set carol [::mf::contact c carol@example.org]
+    c conn feed [j message -type chat -from $carol -to ann@example.net -id plain1 { j body -body "an old line" }]
+    ::mf::pump
+    set k [::tacky::openpgp keygen Carol carol@example.org]
+    set f [string toupper [::tacky::openpgp fingerprint [dict get $k public]]]
+    set code [::tacky::xmpp::chatmail::securejoin code -fpr $f -addr carol@example.org -name Carol -inv inv0000000000000000000001 -auth auth000000000000000000001]
+    set other [::tacky::xmpp::chatmail::securejoin code -fpr $f -addr dave@example.org -name Dave -inv inv0000000000000000000002 -auth auth000000000000000000002]
+    set out [list [catch {c chatmail join -code $code}] [lrange $::errorCode 0 2] [c chatmail Get join/carol@example.org]]
+    lappend out [catch {c chatmail join -code $code -replace_key 1}] [expr {[c chatmail Get join/carol@example.org] ne ""}]
+    lappend out [catch {c chatmail join -code $other}]
+} -result {1 {CHATMAIL CHAT_EXISTS carol@example.org} {} 0 1 0}
+
+# ---- the code words a host reads beside an error's text ---------------------------------
+
+test codes-are-fixed-words-without-an-address-or-a-fingerprint {
+    what the error reply's fourth element says for this module's refusals: the family and the word, never the address or the fingerprint the errorcode carries for a Tcl caller; a carrier's refusal names the module
+} -body {
+    lmap code [list {CHATMAIL NO_KEY bob@example.org} {CHATMAIL GATEWAY_UNKNOWN delta.example.net} {CHATMAIL NO_GATEWAY} \
+            {CHATMAIL KEY_DIFFERS 0123456789ABCDEF0123456789ABCDEF01234567} {CHATMAIL KEY_DIFFERS ABCDEF0123456789ABCDEF0123456789ABCDEF01} \
+            {CHATMAIL CHAT_EXISTS carol@example.org} {MESSAGE CARRIER_OFF chatmail} {MESSAGE CARRIER_REFUSED chatmail} \
+            {TACKY MODULE_OFF chatmail} {OX NO_BACKUP} {OX BAD_CODE}] { ::tacky::xmpp::refusal::code $code }
+} -result {{CHATMAIL NO_KEY} {CHATMAIL GATEWAY_UNKNOWN} {CHATMAIL NO_GATEWAY} {CHATMAIL KEY_DIFFERS} {CHATMAIL KEY_DIFFERS} {CHATMAIL CHAT_EXISTS} {MESSAGE CARRIER_OFF chatmail} {MESSAGE CARRIER_REFUSED chatmail} {TACKY MODULE_OFF chatmail} {OX NO_BACKUP} {OX BAD_CODE}}
+
+test codes-a-refused-send-says-its-code {
+    a message to an address without a key is refused with an errorcode that names the address; handed to an error callback as the backend hands it (tacky_call), the callback runs under the code CHATMAIL NO_KEY alone
+} {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
+    set ::cs::seen ""
+    catch {c message send -chat [::cs::bob] -body "hello"} text opts
+    ::tacky::xmpp::refusal::thrown $opts apply {{text} {
+        set ::cs::seen [list [::tacky::xmpp::refusal::current] [string match "no Delta Chat key*" $text]]
+    }} $text
+    list [lrange [dict get $opts -errorcode] 0 2] $::cs::seen
+} -result {{CHATMAIL NO_KEY bob@example.org} {{code {CHATMAIL NO_KEY}} 1}}
 
 cleanupTests
