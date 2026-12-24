@@ -1811,8 +1811,16 @@ tacky::type tacky_chatmail {
             if {$senderFp ne "" && ![$self NewestEdit [dict get $r edit_of] [dict get $r date]]} { return "" }
             lappend kids [Node replace [dict create id [dict get $r edit_of]] {} "" urn:xmpp:message-correct:0]
         } else {
-            if {[dict get $r in_reply_to] ne ""} {
-                lappend kids [Node reply [dict create id [dict get $r in_reply_to]] {} "" urn:xmpp:reply:0]
+            # A reply is a mail that quotes: Delta Chat names the chat's last
+            # message in In-Reply-To of every mail (core src/chat.rs: the
+            # "default parent"), and puts the quoted words on top of one
+            # that answers a message (a summary or "..." where that has no
+            # text). In-Reply-To alone is the thread and no reply.
+            if {[dict get $r in_reply_to] ne "" && [dict get $r quote] ne ""} {
+                set attrs [dict create id [dict get $r in_reply_to]]
+                set to [$self AuthorOf [$self ChatOf $stanza] [dict get $r in_reply_to]]
+                if {$to ne ""} { dict set attrs to $to }
+                lappend kids [Node reply $attrs {} "" urn:xmpp:reply:0]
             }
             if {[dict get $r sticker]} {
                 lappend kids [Node sticker {} {} "" urn:xmpp:stickers:0]
@@ -2958,6 +2966,25 @@ tacky::type tacky_chatmail {
 
     # The job of a row of ours: what its mail says, and the replied-to
     # message's words for a reader that knows no In-Reply-To.
+    # Who wrote the message ID of CHAT, as XEP-0461's `to` names them: the
+    # contact, ourselves, in a group the occupant; "" where the message is
+    # not here.
+    method AuthorOf {chat id} {
+        set row ""
+        foreach c [list $chat [Bare $chat]?join [Bare $chat]] {
+            set row [$client message messagestore rowByTarget $c $id]
+            if {$row ne ""} break
+        }
+        if {$row eq ""} { return "" }
+        set j [dict get $row from_jid]
+        if {$j eq ""} { return "" }
+        set res [dict getdef $row from_resource ""]
+        if {$res ne "" && [$self GidOf $chat] ne "" && [jid resource $j] eq "" && $j eq [Bare $chat]} {
+            return $j/$res
+        }
+        return $j
+    }
+
     method RowJob {row} {
         set chat [dict get $row chat_jid]
         set job [dict create kind message chat $chat msgid [dict get $row own_id] \
@@ -2968,6 +2995,10 @@ tacky::type tacky_chatmail {
             if {$target ne "" && ![dict get $target retracted]} {
                 dict set job quote [string range [dict get $target body] 0 499]
             }
+            # A reader of mail knows a reply by its quote alone (Render): one
+            # to a message without words, or one not here, quotes "...", as
+            # core does.
+            if {[string trim [dict get $job quote]] eq ""} { dict set job quote "..." }
         }
         if {[dict get $job sticker]} { dict set job text "" }
         return $job
