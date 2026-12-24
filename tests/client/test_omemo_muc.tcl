@@ -3534,6 +3534,22 @@ test omemo-muc-room-we-alone-wrote-in-is-held-without-its-echo {a room in which 
         list $first $kept [::t::heldTo "to an open room"]
     } -result {1 1 {1 room_was_encrypted 0 failed encrypt 1}}
 
+test omemo-muc-room-memory-is-written-again-after-a-rollback {an encrypted message whose burst's commit fails, delivered again: the room's memory (encrypted/<room>) is written with it, though the lost burst had written it once} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) v2
+        set m [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo "mango" v2]
+        set db [[c store] db]
+        $db commit_hook {expr 1}
+        catch {c conn feed $m}
+        catch {::t::settle}
+        $db commit_hook {}
+        set lost [[c store] module_get_text [c account_id] omemo_muc encrypted/$::t::ROOM]
+        c conn feed $m
+        ::t::settle
+        list $lost [[c store] module_get_text [c account_id] omemo_muc encrypted/$::t::ROOM]
+    } -result {{} 1}
+
 test omemo-muc-switched-on-by-the-user-holds-a-room-that-opens {a room the user switched OMEMO on in, nothing written yet, that says it is open: the switch holds as an encrypted history does, the line fails and is not sent in the clear; switched off, it goes} \
     {*}$::t::common -body {
         ::t::privateRoom v2
