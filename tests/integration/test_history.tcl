@@ -86,7 +86,7 @@ namespace eval ::test::history_int {
         wait_events [list [list message <CatchupDone> -acc $ME -jid ""]] $TIMEOUT
         waitUntil {[[tacky client $ME] omemo device_id] != 0}
         # Both devices' events come here: -device tells whose they speak of.
-        foreach ev {Received Progress Pulled Waiting} {
+        foreach ev {Received Progress Pulled} {
             lappend Tags [tacky listen history <$ev> [list apply {{name ev} {
                 lappend ::test::history_int::Events [list $name {*}[dict remove $ev -acc]]
             }} $ev]]
@@ -235,10 +235,10 @@ namespace eval ::test::history_int {
             $B omemo SetTrust -jid $ME -device [$A omemo device_id] -state trusted
             waitUntil {[lindex [wire query] 0] >= 1} 20000
             settle 3000
-            list quiet $quiet kept [rowsOf $B $BOT "burst "] waiting [evs Waiting] \
+            list quiet $quiet kept [rowsOf $B $BOT "burst "] \
                 received [evs Received] pages [lindex [wire page] 0] \
                 still [expr {[unreadable $B $BOT] >= 3}]
-        } -result {quiet {0 0} kept {} waiting {} received {} pages 0 still 1}
+        } -result {quiet {0 0} kept {} received {} pages 0 still 1}
 
     test history-int-a-verified-device-is-filled-in-with-no-question \
         {with A and B verified for each other, B gets what it could not read at once, by ids, marked as handed over by A, with no question to either user, and no stanza carries a body in clear; once A takes its verification of B back, B's next run stays} \
@@ -265,7 +265,6 @@ namespace eval ::test::history_int {
             set kept [rowsOf $B $BOT "burst "]
             waitUntil {[llength [evs Pulled $devA]]} 60000
             lassign [wire page "burst "] pages clear
-            set waiting [evs Waiting]
             # A's user takes the verification of B back; a message A holds
             # and B cannot read is asked for and not told.
             $A omemo trust -jid $ME -device $devB -state undecided
@@ -279,13 +278,13 @@ namespace eval ::test::history_int {
             set Events {}
             $B history ask
             settle 5000
-            list before $before waiting $waiting \
+            list before $before \
                 kept [expr {$kept eq [lmap r $burst { list [lindex $r 0] $devA }]}] \
                 within15s [expr {$took <= 15000}] \
                 received [expr {[dict get $received -count] >= 3}] [expr {[dict get $received -device] == $devA}] \
                 pages [expr {$pages >= 1}] clear $clear \
                 after [rowsOf $B $BOT "after the verification"] [evs Received $devA]
-        } -result {before {} waiting {} kept 1 within15s 1 received 1 1 pages 1 clear 0 after {} {}}
+        } -result {before {} kept 1 within15s 1 received 1 1 pages 1 clear 0 after {} {}}
 
     test history-int-a-fresh-device-pulls-the-whole-history-in-pages \
         {A holds an older history the server's archive does not: 600 OMEMO messages of one chat, a few of another, a secret chat's and one said under OTR. B, verified, pulls it by itself: both chats whole, in several pages, marked as handed over by A; the secret chat's and the OTR message never come; nothing of it goes in clear} \
@@ -316,9 +315,9 @@ namespace eval ::test::history_int {
                 old [llength $got] [llength [lsearch -all -inline -index 1 $got $devA]] \
                 few [lmap r [rowsOf $B few@example.local ""] { lindex $r 0 }] \
                 secret [rowsOf $B secret@example.local/desk ""] \
-                pages [expr {$pages >= 4}] clear $clear waiting [evs Waiting] \
+                pages [expr {$pages >= 4}] clear $clear \
                 done [dict get [lindex [$B history devices] 0] pull]
-        } -result {pulled 602 old 600 600 few {{old 1} {old 2}} secret {} pages 1 clear 0 waiting {} done done}
+        } -result {pulled 602 old 600 600 few {{old 1} {old 2}} secret {} pages 1 clear 0 done done}
 
     test history-int-a-device-back-from-being-away-answers \
         {B wants a message while A is away: nobody answers and nothing is kept on the server; when A is back B asks it by itself and is told} \

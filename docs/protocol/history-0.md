@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Namespace** | `https://ns.another.im/history/0` (the `<info/>`, `<query/>`, `<page/>`, `<ask/>`, `<msg/>`, `<chats/>`, `<told/>`, `<gz/>`, `<answer/>`, `<chat/>`, `<missing/>`, `<pending/>` and `<ready/>` elements) |
+| **Namespace** | `https://ns.another.im/history/0` (the `<info/>`, `<query/>`, `<page/>`, `<ask/>`, `<msg/>`, `<chats/>`, `<told/>`, `<gz/>`, `<answer/>`, `<chat/>` and `<missing/>` elements; `<pending/>` and `<ready/>` until 1.4) |
 | **Status** | Implemented. features.md: 🔵 MOSTLY (unit suite and the two-device rig on ejabberd and Prosody; not tried between two real devices) |
 | **Since** | libtacky v1.3.0 |
 | **Code** | `tacky/xmpp/modules/history.tcl`, `tacky/xmpp/modules/messagestore.tcl` (`transferQuery`, `transferChats`, `transferLookup`, `unreadableList`, `adoptTransferred`) |
@@ -65,9 +65,11 @@ later (section 5).
   ones nothing is handed of counted 0 (section 3.2).
 - v1.4.0, same namespace: the holder no longer asks its user. A query
   from a verified device is answered; `<pending/>` and `<ready/>` are
-  sent no more and read as before (section 3.4). An own device counts
+  sent no more (section 3.4). An own device counts
   when it is trusted, which from 1.4.0 only a comparison makes it; one
   trusted before by a bare tap still counts (sections 1, 5).
+- v1.5.0, same namespace: `<pending/>` and `<ready/>` are read no more; no
+  device before 1.4.0 is supported beside this one (section 3.4).
 
 ## 3. Wire format
 
@@ -159,9 +161,7 @@ are then the stamps of all the chat's messages. No content goes with it;
 cleartext stays the server archive's to give. The asker reads the list as
 the account's chats: those inside its first-sync window that it has no
 row of are asked of the server's archive (XEP-0313, `with` the chat), so
-a chat neither its roster nor its read points name is listed too. A
-holder before 1.4.0 does not read the attribute and answers as above; an
-asker before 1.4.0 passes over a chat counted 0.
+a chat neither its roster nor its read points name is listed too.
 The asker asks the next page after the last chat the page names, one
 counted 0 too, until `<fin/>` says complete or a page names nothing new;
 it stops after 100,000 chats in all. (1.4.0-rc3 to rc6 went on only after
@@ -290,18 +290,16 @@ and, once the user said yes, sent
 to the full JIDs it had answered `<pending/>`.
 
 A holder of 1.4.0 sends neither and keeps no yes or no: what an older
-version kept is deleted. An asker of 1.4.0 still reads both from an
-older holder: told `<pending/>` it waits (`history <Waiting>`) and asks
-again after a minute, or at once on `<ready/>`. `<ready/>` proves
-nothing: from another full JID of the account it makes the asker ask
-that JID again now, under every check there is. An older asker gets its
-page from a newer holder at once, with nothing to change on its side.
+version kept is deleted. Since 1.5.0 an asker does not know them either:
+`<pending/>` is a `<forbidden/>` like any other (the device is let be for
+10 minutes) and a `<ready/>` is answered `<bad-request/>`.
 
 Since 1.4.3 a device also asks `<info/>` of a device of the account that
 comes online and announces itself as one before 1.4.0: it has the feature
 `https://ns.another.im/omemo-trust/0+notify` and not
 `https://ns.another.im/sync/0#verified+notify`. The answer tells which
-OMEMO device it is, for the user to be told which one to update; nothing
+OMEMO device it is, for the user to be told which one to update (since 1.5.0: such a device
+is not supported beside this one); nothing
 else is asked of it on that account.
 
 ## 4. When a device asks, and whom

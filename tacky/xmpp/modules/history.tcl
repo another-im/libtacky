@@ -58,11 +58,6 @@
 # same (history-0 §5). The setting "0" turns the answering and the asking
 # off; any other value, or none, is on.
 #
-# A holder before 1.4.0 still answers a verified device nobody allowed
-# there <pending xmlns=NS/> beside the <forbidden/>, and <ready xmlns=NS/>
-# (iq set) once its user said yes: the asker waits PENDING_MS (<Waiting>)
-# and asks again, at once on <ready/>.
-#
 # The asker asks START_MS after a session starts and after the last
 # catch-up that stored something, when an own device that speaks this
 # comes online or is verified, and when told to (`ask`, `pull`): one
@@ -83,10 +78,9 @@
 #   <Received> -count N -chats L -device D     messages kept from one page of our device D
 #   <Progress> -device D -done N -total N -kept N   a pull, per chat finished
 #   <Pulled>   -device D -kept N               a pull ended
-#   <Waiting>  -device D                       our device D, on a version before 1.4.0,
-#                                              waits for its user's yes
 #   <DeviceOutdated> -device D -jid J -label L our device D runs a version before
-#                                              1.4.0 (CheckVersions), once until it changes
+#                                              1.4.0, not supported beside this one
+#                                              (CheckVersions), once until it changes
 
 tacky::type tacky_history {
     option -client -readonly yes
@@ -140,13 +134,11 @@ tacky::type tacky_history {
     typevariable RETRY_MS 15000
     typevariable RETRY_MAX 20
     # How long a device that answered nothing usable is not asked again,
-    # one that said it answered us enough this hour, one whose answer did
-    # not come in time, and one whose user has not said yes yet (a holder
-    # before 1.4.0).
+    # one that said it answered us enough this hour, and one whose answer
+    # did not come in time.
     typevariable DEAF_MS 600000
     typevariable BOUND_MS 3600000
     typevariable LATE_MS 60000
-    typevariable PENDING_MS 60000
     # The most chats with something to hand over a pull walks of one
     # holder, and the most chats of any count its list may name (200
     # pages): a holder that names ever more chats of count 0 does not
@@ -187,9 +179,6 @@ tacky::type tacky_history {
     # found {{jid count last} ...} total N done N kept N}.
     variable Pull ""
     variable PullRead 0
-    # Our devices that wait for their user's yes (a holder before 1.4.0):
-    # device -> 1.
-    variable WaitingFor {}
     # The holder: device id -> {requests {ms ...} messages {{ms n} ...}}.
     variable Served {}
     # Query ids answered, the last few hundred: a query is answered once.
@@ -201,7 +190,7 @@ tacky::type tacky_history {
     constructor args {
         $self configurelist $args
         set client $options(-client)
-        $client iq handler set $NS [mymethod OnSet]
+        $client iq handler set $NS [mymethod OnQuery]
         $client iq handler get $NS [mymethod OnInfo]
         $client caps addFeature $NS
         $client bus subscribe $self message:<CatchupDone> [mymethod OnCatchup]
@@ -366,7 +355,6 @@ tacky::type tacky_history {
             lappend out [dict create device $dev label [dict getdef $row label ""] \
                 fingerprint [dict getdef $row fingerprint ""] \
                 jid [dict getdef $online $dev ""] \
-                waiting [expr {[dict exists $WaitingFor $dev] ? 1 : 0}] \
                 pull [dict getdef $p state none] \
                 kept [dict getdef $p kept 0]]
         }
@@ -389,8 +377,7 @@ tacky::type tacky_history {
             unreadable [llength [$client message messagestore unreadableList 1000]] \
             verified $verified \
             online [llength [$self OnlineDevices]] \
-            pulling $pulling \
-            waiting [dict keys $WaitingFor]
+            pulling $pulling
     }
 
     # -- the holder ------------------------------------------------------------
@@ -423,14 +410,6 @@ tacky::type tacky_history {
         set s [dict get $Served $dev]
         dict lappend s messages [list [tacky::clock milliseconds] $n]
         dict set Served $dev $s
-    }
-
-    method OnSet {stanza} {
-        if {[xsearch $stanza ready -ns $NS] ne ""} {
-            $self OnReady $stanza
-            return
-        }
-        $self OnQuery $stanza
     }
 
     # The question of an <ask/>: {ids ASKS}, {range {with start end dir
@@ -704,7 +683,6 @@ tacky::type tacky_history {
         set Devs {}
         set OldAsked {}
         set Deaf {}
-        set WaitingFor {}
         set Idle 0
         tacky::clock after cancel $Timer
         set Timer [tacky::clock after $START_MS [mymethod Pump]]
@@ -729,9 +707,10 @@ tacky::type tacky_history {
 
     # -- our devices on a version before 1.4.0 -------------------------------
     #
-    # Such a device reads trust decisions from a node this one no longer
-    # writes, and answers history under other rules, so the two do not share
-    # either (issue #81). The host is told which device it is, once: the ids
+    # Such a device is not supported beside this one (since 1.5.0): it keeps
+    # its lists on nodes this one deletes (sync.tcl), so mutes, pins and
+    # trust decisions do not pass between the two until it updates, and its
+    # answers to a history query may be a refusal (issue #81). The host is told which device it is, once: the ids
     # told are kept (module store `outdated`, {device resource}) until the
     # device is seen with a later version. Told by the features it announces
     # alone (OLD_FEATURE, NEW_FEATURE); any other client of the account has
@@ -804,18 +783,6 @@ tacky::type tacky_history {
     method OnTrust {args} {
         if {[catch {$self Me} me] || [dict getdef $args -jid ""] ne $me
                 || [dict getdef $args -state ""] ne "trusted"} return
-        $self Kick
-    }
-
-    # The holder's user said yes (a holder before 1.4.0): its JID is asked
-    # again now. From any other full JID of ours this does no more than
-    # that.
-    method OnReady {stanza} {
-        set from [xsearch $stanza -get @from]
-        if {![$self IsOwnDevice $from]} { ::tacky::xmpp::fail forbidden }
-        $client iq respond -for $stanza
-        set full [jid norm $from]
-        dict unset Deaf $full
         $self Kick
     }
 
@@ -1171,17 +1138,6 @@ tacky::type tacky_history {
                         [Gunzip $gz $INFLATE_BYTES]]
                 } doc]
                 || [dict get $doc tag] ne "answer" || [dict get $doc ns] ne $NS} {
-            # Its user has not said yes yet (a holder before 1.4.0): it is
-            # asked again in a while, or when it says <ready/>.
-            if {[xsearch $stanza -get @type] eq "error" && [xsearch $stanza error pending -ns $NS] ne ""} {
-                $self Unask
-                if {![dict exists $WaitingFor $dev]} {
-                    dict set WaitingFor $dev 1
-                    $client emit history <Waiting> -device $dev
-                }
-                $self Drop $jid $PENDING_MS
-                return
-            }
             jlog inform "history: our device at $jid gave no answer to keep"
             # Its <info/> claim did not hold (or cannot be told from one
             # that did not): forgotten, it is asked which device it is again.
@@ -1202,7 +1158,6 @@ tacky::type tacky_history {
             $self Drop $jid
             return
         }
-        dict unset WaitingFor $dev
         set out $Out
         set Out ""
         switch -- [dict get $out kind] {
