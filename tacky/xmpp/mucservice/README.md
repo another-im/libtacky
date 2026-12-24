@@ -260,10 +260,12 @@ What the service does with a locked room:
 
 - a groupchat of any kind, a private message, an invitation, a muc#admin
   change, a moderation and a vCard set of the creator's are not-acceptable,
-  "Finish making the room first.", and the backend is not asked: `post` is
-  never called, so nothing is archived. The same from anybody else is
-  item-not-found: the service asks `room` (purpose message or admin) and
-  gives its refusal;
+  "Finish making the room first.", and `post`, `invite`, `moderate` and the
+  `set_` methods are not called, so nothing is archived. The same from
+  anybody else is item-not-found. For each the service asks `room` again
+  (purpose message, admin or vcard) and gives its refusal; an answer without
+  `locked` is a room the backend unlocked some other way, and the request
+  goes on (a notify `config_changed` tells the creator's sessions of it);
 - after **every** submit that unlocks it, the empty one too, the creator's
   sessions get 104, and 172 when the room is non-anonymous now and was
   offered semi-anonymous. The room's info is asked again first (`refresh`);

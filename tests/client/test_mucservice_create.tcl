@@ -95,7 +95,7 @@ test mucservice-create-201-stands-beside-100 {a room the backend makes non-anony
     list [what [enter $ALICE Alice "" $NEW]] [what [iq set $ALICE $NEW [submit submit]]]
 } -result {{{self {110 201 100}} subject} {result {status 104}}}
 
-test mucservice-create-a-locked-room-is-nobody-elses {to everybody but its creator a locked room answers as an address nobody uses, stanza for stanza: disco, the join, a groupchat, an invitation, a moderation, muc#admin, muc#owner, the vCard and the archive; the backend's changing methods hear none of it} {*}$common -body {
+test mucservice-create-a-locked-room-is-nobody-elses {to everybody but its creator a locked room answers as an address nobody uses, stanza for stanza: disco, the join, a groupchat, an invitation, a moderation, muc#admin, muc#owner, the vCard and the archive; of the backend only `room` hears of it} {*}$common -body {
     making
     mem creating 0
     set ask {{room} {
@@ -126,7 +126,7 @@ test mucservice-create-a-locked-room-is-nobody-elses {to everybody but its creat
     foreach a $free b $there { if {$a ne $b} { lappend diff [what $a] [what $b] } }
     list [llength $there] [lsort -unique [concat {*}[lmap n $there { what $n }]]] $diff $heard [mem errors] \
         [llength [tacky::xmpp::mucservice sessions $::H $NEW]]
-} -result {15 {{error item-not-found}} {} {member room} {} 1}
+} -result {15 {{error item-not-found}} {} room {} 1}
 
 test mucservice-create-the-creator-is-to-finish-first {in a locked room its creator's groupchat, chat state, private message, invitation, moderation, muc#admin change and vCard are not-acceptable with the reason, from a second device outside the room too; the backend's post, invite, moderate and set_affiliation hear nothing and the archive is empty; it sees its disco, its lists and an empty archive} {*}$common -body {
     making
@@ -199,6 +199,14 @@ test mucservice-create-unlocked-though-the-info-is-not-given-again {a backend th
     rename ::tacky::xmpp::mucservice::mem::KeptRoom ::tacky::xmpp::mucservice::mem::M_room
     cleanup
 } -result {{result {status 104}} message}
+
+test mucservice-create-the-backend-may-unlock-it-without-a-form {a room the backend unlocked by itself, with no notify: the next message of its creator goes through, and another's join} {*}$common -body {
+    making
+    enter $ALICE Alice "" $NEW
+    set a [say $ALICE x m1 "" $NEW]
+    mem room $NEW {locked 0}
+    list [what $a] [what [say $ALICE x m2 "" $NEW]] [what [to [enter $BOB Bob "" $NEW] $BOB]] [mem errors]
+} -result {{{error not-acceptable}} message {presence {self 110} message subject} {}}
 
 test mucservice-create-a-cancelled-submit-destroys {a cancelled form of a locked room reaches destroy, is answered, and the creator's session gets <destroy/>; the address is free: the next join makes a room again. In a room not locked a cancelled form asks the backend nothing} {*}$common -body {
     making

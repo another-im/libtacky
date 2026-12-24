@@ -657,15 +657,18 @@ proc ::tacky::xmpp::mucservice::Locked {info} {
 
 # Refuses what FROM asks of room K while the room is locked: its owner is
 # to finish making it first, to anyone else there is no such room, in the
-# words the backend has for one. The backend is asked for the room by most
-# requests and says so itself; this is for those that ask it of something
-# else. Nothing happens in a room that is not locked.
+# words the backend has for one. Most requests ask the backend for the room
+# and hear that from it; this is for those that go by what is kept of the
+# room, which is asked for again here: the backend may have unlocked it
+# without a form. Nothing is asked of a room not kept as locked.
 proc ::tacky::xmpp::mucservice::Unfinished {H k from purpose} {
     if {![Locked [RGet $k info]]} return
-    if {[dict get [Standing $H $k $from] affiliation] ne "owner"} {
-        V $H room [RoomOf $k] [Bare $from] {*}[Cx $H purpose $purpose from $from]
-        Fail item-not-found
+    set info [V $H room [RoomOf $k] [Bare $from] {*}[Cx $H purpose $purpose from $from]]
+    if {![Locked $info]} {
+        RSet $k info $info
+        return
     }
+    if {[dict get [Standing $H $k $from] affiliation] ne "owner"} { Fail item-not-found }
     Fail not-acceptable -text "Finish making the room first."
 }
 
