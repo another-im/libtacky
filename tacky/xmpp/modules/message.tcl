@@ -15762,6 +15762,7 @@ tacky::type tacky_message {
             if {[catch {[$client store] module_prefix [$client account_id] $KEY_WAITS ""} rows]} { return {} }
             set KeyWaits [dict create]
             foreach {key value} $rows {
+                set value [encoding convertfrom utf-8 $value]
                 if {[catch {llength $key} n] || $n != 2 || [catch {dict get $value jid}]
                         || ![string is entier -strict [dict getdef $value since ""]]} continue
                 # Lists are counted by this process (omemo ListReads).
