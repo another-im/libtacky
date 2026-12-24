@@ -546,11 +546,23 @@ TACKYD_RUN_OBJ := $(BUILDDIR)/tackyd_main.o
 .PHONY: tackyd
 tackyd: $(TACKYD_RUN)
 
-$(TACKYD_RUN_OBJ): embed/tackyd_main.c embed/extensions.h $(TCL_STAMPS) $(EMBED_FLAGS_STAMP)
+$(TACKYD_RUN_OBJ): embed/tackyd_main.c embed/tackyd.h embed/extensions.h $(TCL_STAMPS) $(EMBED_FLAGS_STAMP)
 	mkdir -p $(@D)
 	$(CC) -O2 -g -Wall -Wextra $(TCL_CFLAGS) $(EMBED_CFLAGS) -c -o $@ embed/tackyd_main.c
 
-$(TACKYD_RUN): $(TACKYD_RUN_OBJ) dist/lib$(LIB_NAME).a
+# What a host that links the interpreter itself takes besides the archive:
+# tackyd's object, for one with extensions of its own (embed/tackyd.h), and
+# the flags the shim and tackyd were compiled with, for one that compiles an
+# entry point over embed/extensions.h.
+dist/tackyd_main.o: $(TACKYD_RUN_OBJ)
+	mkdir -p $(@D)
+	cp -f $< $@
+dist/embed-cflags: $(EMBED_FLAGS_STAMP)
+	mkdir -p $(@D)
+	cp -f $< $@
+lib: dist/tackyd_main.o dist/embed-cflags
+
+$(TACKYD_RUN): $(TACKYD_RUN_OBJ) dist/lib$(LIB_NAME).a dist/tackyd_main.o
 	mkdir -p $(@D)
 	$(CXX) -o $@ $(TACKYD_RUN_OBJ) dist/lib$(LIB_NAME).a -pthread $(TCL_SYSLIBS) -lrt $(SIZE_LDFLAGS)
 ifeq ($(STRIP),1)
@@ -561,8 +573,13 @@ endif
 # test-tackyd: dist/tackyd runs a script and an appended program
 # (tests/tackyd_program.tcl).
 .PHONY: test-tackyd
-test-tackyd: tackyd
-	$(TCLSH9) tests/tackyd_program.tcl $(TACKYD_RUN)
+test-tackyd: tackyd $(BUILDDIR)/tackyd-host
+	$(TCLSH9) tests/tackyd_program.tcl $(TACKYD_RUN) $(BUILDDIR)/tackyd-host
+
+# A host's program as tackyd.h describes it.
+$(BUILDDIR)/tackyd-host: tests/tackyd_host.c embed/tackyd.h dist/tackyd_main.o dist/lib$(LIB_NAME).a
+	$(CC) -O2 -g -Wall -Wextra $(TCL_CFLAGS) -Iembed -c -o $@.o tests/tackyd_host.c
+	$(CXX) -o $@ $@.o dist/tackyd_main.o dist/lib$(LIB_NAME).a -pthread $(TCL_SYSLIBS) -lrt $(SIZE_LDFLAGS)
 
 # ---------------------------------------------------------------------------
 # Android arm64 (README.md: the apk's backend archive).

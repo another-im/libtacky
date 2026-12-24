@@ -2,7 +2,10 @@
 # command line, and a program attached to a copy of it, which is how a Tcl
 # program on the tacky:: packages ships as one executable.
 #
-#   tclsh9.0 tests/tackyd_program.tcl path-to-tackyd
+#   tclsh9.0 tests/tackyd_program.tcl path-to-tackyd path-to-tackyd-host
+#
+# tackyd-host is tackyd linked with an extension of the host's own
+# (tests/tackyd_host.c, embed/tackyd.h).
 #
 # Covered: no script and no program is the usage and exit 2; a script runs
 # with its arguments and finds the tacky:: packages and the extensions with
@@ -47,11 +50,12 @@ proc write {path text} {
 
 # A copy of tackyd with the zip of DIR appended, made the way a program's
 # build makes it: tackyd's own `zipfs mkzip`, then the bytes after the copy's.
-proc program {out dir} {
+proc program {out dir {from {}}} {
+    if {$from eq ""} { set from $::bin }
     write $::dir/mkzip.tcl {lassign $argv out dir; zipfs mkzip $out $dir $dir}
     lassign [run $::bin $::dir/mkzip.tcl $out.zip $dir] status output
     if {$status != 0} { error "mkzip: $output" }
-    file copy -force $::bin $out
+    file copy -force $from $out
     set o [open $out a]
     set z [open $out.zip r]
     fconfigure $o -translation binary
@@ -143,6 +147,23 @@ write $dir/stickers {puts "the file wins"}
 lassign [run $bin stickers] status out
 cd $old
 check "a file of that name wins" {$status == 0 && $out eq "the file wins"}
+
+puts "-- a host's own extension (embed/tackyd.h)"
+set host [file normalize [lindex $argv 1]]
+write $dir/host.tcl {
+    package require tackydhost
+    interp create child
+    load {} Tackydhost child
+    puts [list [tackydhost] [child eval {package provide tackydhost}] $argv]
+}
+lassign [run $host $dir/host.tcl a -b] status out
+check "its package is there after the library's, for a child interpreter too" {$status == 0 && $out eq {0.1 1.0 {a -b}}}
+lassign [run [program $dir/hostprog $dir/app $host] x] status out
+check "with a program attached" {$status == 0 && [lindex $out 0] eq {x}}
+lassign [run env TACKYD_HOST_FAIL=1 $host $dir/host.tcl] status out
+check "an Init that fails is told" {$status != 0 && [string match "*the host's extension refuses*" $out]}
+lassign [run $bin $dir/host.tcl] status out
+check "plain tackyd has none of it" {$status != 0 && [string match "*tackydhost*" $out]}
 
 file delete -force $dir
 puts ""

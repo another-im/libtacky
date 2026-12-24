@@ -189,7 +189,7 @@ release: release-build release-glibc handbook
 	    --platform $(RELEASE_PLATFORM) $(RELEASE_STAGE_ARGS) $(RELEASE_SWITCHES) \
 	    --archive $(RELEASE_LIB) $(addprefix --header ,$(RELEASE_HEADERS)) \
 	    $(if $(MEDIA_WEBRTC),--private $(WEBRTC_SO)) \
-	    --schema schema/tacky.schema.json --scripts tacky \
+	    --schema schema/tacky.schema.json --scripts tacky --embed-cflags $(EMBED_FLAGS_STAMP) \
 	    $(if $(filter 1,$(WASM)),--wasm $(RELEASE_WASM)) \
 	    $(addprefix --doc ,$(RELEASE_DOCS) $(RELEASE_NOTICES)/$(RELEASE_PLATFORM)/THIRD-PARTY) \
 	    --libs-private '$(RELEASE_LIBS_PRIVATE_linux)'
@@ -264,7 +264,7 @@ install: release-build
 	    --platform $(RELEASE_PLATFORM) $(RELEASE_STAGE_ARGS) $(RELEASE_SWITCHES) \
 	    --archive $(RELEASE_LIB) $(addprefix --header ,$(RELEASE_HEADERS)) \
 	    $(if $(MEDIA_WEBRTC),--private $(WEBRTC_SO)) \
-	    --schema schema/tacky.schema.json --scripts tacky \
+	    --schema schema/tacky.schema.json --scripts tacky --embed-cflags $(EMBED_FLAGS_STAMP) \
 	    $(if $(filter 1,$(WASM)),--wasm $(RELEASE_WASM)) \
 	    $(addprefix --doc ,$(RELEASE_DOCS)) --libs-private '$(RELEASE_LIBS_PRIVATE_linux)'
 	@echo "libtacky $(RELEASE_VERSION) installed into $(INSTALL_DESTDIR)$(INSTALL_PREFIX)"

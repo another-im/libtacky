@@ -30,6 +30,9 @@
  * stickers publish ...` publishes a public sticker pack
  * (tacky/programs/stickers.tcl). A file of that name wins, so a script
  * called `stickers` is still run.
+ *
+ * A host with extensions of its own names them in one table and links this
+ * file's object as it is: embed/tackyd.h.
  */
 #include <stdio.h>
 #include <string.h>
@@ -37,6 +40,7 @@
 #include <tcl.h>
 
 #include "extensions.h"
+#include "tackyd.h"
 
 #define DECLARE_INIT(name) extern int name##_Init(Tcl_Interp *);
 TACKY_EXTENSIONS(DECLARE_INIT)
@@ -95,6 +99,12 @@ AppInit(Tcl_Interp *interp)
 #define INIT(name) if (name##_Init(interp) != TCL_OK) return TCL_ERROR;
     TACKY_EXTENSIONS(INIT)
 #undef INIT
+    if (tackyd_packages != NULL) {
+        for (const TackydPackage *p = tackyd_packages; p->name != NULL; p++) {
+            Tcl_StaticLibrary(interp, p->name, p->init, NULL);
+            if (p->init(interp) != TCL_OK) return TCL_ERROR;
+        }
+    }
     BundledProgram();
     return TCL_OK;
 }

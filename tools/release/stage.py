@@ -23,6 +23,9 @@ $(DESTDIR)$(PREFIX). The tree, relative to the prefix:
     share/libtacky/tcl/tacky/      the script tree (the archive carries the
                               same as its zipfs image; for hosts that boot
                               from disk and for reading)
+    share/libtacky/embed-cflags    the flags the archive's own entry points
+                              were compiled with, for a host's over
+                              embed/extensions.h
     share/libtacky/wasm/      the browser backend (platforms/wasm.mk's
                               WASM_OUT: lib/ include/ fs/), when built
     share/libtacky/SHA256SUMS every file above, relative to the prefix
@@ -92,6 +95,7 @@ def main():
     p.add_argument("--header", action="append", default=[])
     p.add_argument("--schema")
     p.add_argument("--scripts", help="the script tree (tacky/)")
+    p.add_argument("--embed-cflags", help="the file of the shim's flags")
     p.add_argument("--wasm", help="platforms/wasm.mk's WASM_OUT")
     p.add_argument("--doc", action="append", default=[])
     p.add_argument("--build", action="append", default=[], help="KEY=VALUE, a build switch")
@@ -128,6 +132,9 @@ def main():
     if a.scripts:
         copytree(a.scripts, os.path.join(share, "tcl", os.path.basename(a.scripts.rstrip("/"))))
         files["scripts"] = "share/libtacky/tcl"
+    if a.embed_cflags:
+        copy(a.embed_cflags, os.path.join(share, "embed-cflags"))
+        files["embed_cflags"] = "share/libtacky/embed-cflags"
     if a.wasm:
         copytree(a.wasm, os.path.join(share, "wasm"))
         files["wasm"] = "share/libtacky/wasm"
