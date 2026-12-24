@@ -224,10 +224,11 @@ fn a_websocket_frame_cut_off_halfway_is_cut_by_an_impolite_close() {
 /// socket go at once rather than when the handshake's timeout ends it.
 fn a_stalled_websocket_handshake_is_cut_by_destroy(secure: bool) {
     let (l, port) = listener();
-    let server = stall_one(l);
+    let (taken, server) = stall_one_told(l);
     let scheme = if secure { "wss" } else { "ws" };
     let c = Client::new();
     c.connect(&Cfg::ws(format!("{scheme}://127.0.0.1:{port}/xmpp-websocket"), TLS_NONE));
+    taken.recv_timeout(T).expect("the connection came");
     std::thread::sleep(Duration::from_millis(300));
     let t0 = Instant::now();
     drop(c);
