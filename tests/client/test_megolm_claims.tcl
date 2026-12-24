@@ -179,6 +179,125 @@ test claims-the-server-gaining-the-claim-takes-over \
         list [::mgc::chosen c] [llength [::mgx::pool $::mgx::JULIET]]
     } -result {server 50}
 
+# ---- a new session of a lost link ------------------------------------------------------
+
+test claims-a-round-due-before-the-link-was-lost-does-not-run-after \
+    {the pool is being filled for one service when the link drops; the new session chooses another, which refuses the question: the next round, due from before, publishes nothing} \
+    {*}$::mgc::listed -body {
+        tacky::clock freeze
+        set ::tacky::xmpp::client::matrix::POOL_PAUSE_MS 3000
+        ::mgx::up c
+        set out [llength [::mgx::published c]]
+        ::mgx::list_service capulet.lit gw.capulet.lit
+        set ::mgx::Refuse gw.capulet.lit
+        ::mgx::relink c
+        tacky::clock advance 3001
+        ::mgx::pump
+        list $out [::mgc::chosen c] [llength [::mgx::published c]]
+    } -cleanup "tacky::clock thaw -drop\n[dict get $::mgc::listed -cleanup]" -result {5 gw.capulet.lit 5}
+
+test claims-a-refused-question-has-one-retry-whatever-the-reconnects \
+    {the service refuses the question and the link drops three times: each session asks once, and ten minutes later one more question goes, not one a session} \
+    {*}$::mgc::listed -body {
+        tacky::clock freeze
+        set ::mgx::Refuse $::mgc::GW
+        ::mgx::up c
+        for {set i 0} {$i < 3} {incr i} { ::mgx::relink c }
+        set out [llength [::mgc::asked $::mgc::GW claimed]]
+        tacky::clock advance 600001
+        ::mgx::pump
+        lappend out [llength [::mgc::asked $::mgc::GW claimed]] [llength [::mgx::published c]]
+    } -cleanup "tacky::clock thaw -drop\n[dict get $::mgc::listed -cleanup]" -result {4 5 0}
+
+# ---- a pool a listed service had, and another service now ----------------------------------
+
+# Three keys handed out by juliet's listed service, the notices lost.
+proc ::mgc::handOut {} {
+    dict set ::mgx::Record [list $::mgc::GW $::mgx::JULIET] {}
+    set ::mgx::Notices 0
+    for {set i 0} {$i < 3} {incr i} { ::mgx::listedClaim $::mgc::GW $::mgx::JULIET [::mgx::dev c] }
+}
+proc ::mgc::common {a b} { llength [lmap x $a { if {$x ni $b} continue; set x }] }
+
+test claims-the-server-gets-no-pool-a-listed-service-had \
+    {a listed service handed keys out and its notices were lost, then the server gains the claim: every item it could have handed out is retracted, and nothing is published until the retractions are answered} \
+    {*}$::mgc::listed -body {
+        ::mgx::up c
+        ::mgc::handOut
+        set was [::mgx::pool $::mgx::JULIET]
+        set ::mgx::ClaimService 1
+        set ::mgx::Retracts hold
+        ::mgx::reconnect c
+        set out [list [::mgc::chosen c] [llength $::mgx::HeldRetracts] [llength [::mgx::published c]]]
+        ::mgx::releaseRetracts
+        set now [::mgx::pool $::mgx::JULIET]
+        lappend out [::mgc::common $was $now] [llength $now] [llength [::mgx::published c]]
+        # Replaced once: the next session keeps what is there.
+        ::mgx::reconnect c
+        lappend out [expr {[::mgx::pool $::mgx::JULIET] eq $now}]
+    } -result {server 50 50 0 50 100 1}
+
+test claims-nor-one-it-had-before-there-was-none \
+    {a listed service, then a session with none, then the server's claim: the pool the listed one had is replaced all the same} \
+    {*}$::mgc::listed -body {
+        ::mgx::up c
+        ::mgc::handOut
+        set was [::mgx::pool $::mgx::JULIET]
+        dict set ::mgx::Listed capulet.lit {}
+        ::mgx::reconnect c
+        set out [list [::mgc::chosen c] [llength [::mgx::retracted c]]]
+        set ::mgx::ClaimService 1
+        ::mgx::reconnect c
+        set now [::mgx::pool $::mgx::JULIET]
+        lappend out [::mgc::chosen c] [::mgc::common $was $now] [llength $now]
+    } -result {{} 0 server 0 50}
+
+test claims-a-device-that-never-had-a-listed-service-keeps-its-pool \
+    {the server has the claim and the pool is there, at the first start with nothing kept of it (no pool row): nothing is retracted, nothing published; nor after a session with no claim service at all} \
+    {*}$::mgc::plain -body {
+        set ::mgx::ClaimService 1
+        ::mgx::up c
+        c matrix Del pool
+        ::mgx::reconnect c
+        set out [list [llength [::mgx::retracted c]] [llength [::mgx::published c]]]
+        set ::mgx::ClaimService 0
+        ::mgx::reconnect c
+        set ::mgx::ClaimService 1
+        ::mgx::reconnect c
+        lappend out [::mgc::chosen c] [llength [::mgx::retracted c]] [llength [::mgx::published c]]
+    } -result {0 50 server 0 50}
+
+test claims-a-retraction-refused-holds-the-new-pool \
+    {the server refuses the retractions: no key is published for it, not in that session nor the next, and the pool is replaced when a try ten minutes later is taken} \
+    {*}$::mgc::listed -body {
+        tacky::clock freeze
+        ::mgx::up c
+        set was [::mgx::pool $::mgx::JULIET]
+        set ::mgx::ClaimService 1
+        set ::mgx::Retracts refuse
+        ::mgx::reconnect c
+        ::mgx::relink c
+        set out [list [llength [::mgx::published c]] [llength [::mgx::pool $::mgx::JULIET]]]
+        set ::mgx::Retracts ok
+        tacky::clock advance 600001
+        ::mgx::pump
+        set now [::mgx::pool $::mgx::JULIET]
+        lappend out [::mgc::common $was $now] [llength $now]
+    } -cleanup "tacky::clock thaw -drop\n[dict get $::mgc::listed -cleanup]" -result {50 50 0 50}
+
+test claims-another-listed-service-gets-no-pool-the-last-one-had \
+    {the new listed service has a record of the account already, so its answer names no key: the pool the last one had is replaced still} \
+    {*}$::mgc::listed -body {
+        ::mgx::up c
+        ::mgc::handOut
+        set was [::mgx::pool $::mgx::JULIET]
+        ::mgx::list_service capulet.lit gw.capulet.lit
+        dict set ::mgx::Record [list gw.capulet.lit $::mgx::JULIET] {}
+        ::mgx::reconnect c
+        set now [::mgx::pool $::mgx::JULIET]
+        list [::mgc::chosen c] [::mgc::common $was $now] [llength $now]
+    } -result {gw.capulet.lit 0 50}
+
 # ---- <claimed/> ------------------------------------------------------------------------
 
 test claims-a-claimed-key-is-retracted \

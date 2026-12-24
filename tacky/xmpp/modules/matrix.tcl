@@ -107,9 +107,11 @@
 #   inbox/<seq>           a to-device message taken and not yet processed
 #   seq                   the newest inbox seq taken
 #   pool                  the one-time-key pool (megolm-0 4.1): {service
-#                         server|JID|"" asked 0|1 sent {ms count ...} used
-#                         {pub ...}}, the claim service last chosen, whether
-#                         it (a listed one) ever answered us, the keys published
+#                         server|JID|"" asked 0|1 had JID|"" sent
+#                         {ms count ...} used {pub ...}}, the claim service
+#                         last chosen, whether it (a listed one) ever
+#                         answered us, the listed one whose pool this is or
+#                         was until it is replaced, the keys published
 #                         in the last day, those a pre-key message used whose
 #                         item is not known to be gone
 # A backup carries device/, user/ and xsign_verified/ only (backup.tcl).
@@ -204,7 +206,8 @@ namespace eval ::tacky::xmpp::client::matrix {
     variable POOL_PER_DAY 200
     variable POOL_NAMED_MAX 200
     # A listed claim service new to us that did not answer our question is
-    # asked again this much later.
+    # asked again this much later, a pool to be replaced (PoolReplace) that
+    # was not retracted whole tried again.
     variable CLAIMED_RETRY_MS 600000
     # The claim service another domain lists: remembered a day, an hour
     # when there is none; a claim waits this long for the lookup, which
@@ -828,6 +831,11 @@ tacky::type tacky_matrix {
         set NoClaim [dict create]
         $self ListedStop
         incr PoolGen
+        # What the last session was to do for its pool: a link the session
+        # makes again by itself says no <Disconnect>, which cancels it.
+        if {$PoolTimer ne ""} { tacky::clock after cancel $PoolTimer }
+        set PoolTimer ""
+        set PoolFilling 0
         set OwnClaim ""
         set ListedClaim ""
         set ClaimWalked 0
@@ -6365,6 +6373,9 @@ tacky::type tacky_matrix {
             jlog inform "matrix: the account's claim service is [expr {$svc eq "" ? "none" : $svc}][expr {$last ne "" ? " (was $last)" : ""}]"
             dict set row service $svc
             dict set row asked 0
+            # A listed service has the pool from here on, whatever comes
+            # after it, until the pool is replaced (PoolReplace).
+            if {$svc ni {"" server} && [dict getdef $row had ""] eq ""} { dict set row had $svc }
             $self Put pool $row
         }
         if {$svc eq ""} return
@@ -6377,6 +6388,7 @@ tacky::type tacky_matrix {
     # one. It counts everything then in the pool as handed out, so a service
     # new to us is asked before any key is published for it.
     method AskClaimed {} {
+        if {$PoolTimer ne ""} { tacky::clock after cancel $PoolTimer }
         set PoolTimer ""
         if {!$Live || $ClaimAt in {"" server}} return
         $self Iq get $ClaimAt [j claimed -ns $::tacky::xmpp::client::matrix::NSM -device [$self OwnDevice]] \
@@ -6511,6 +6523,9 @@ tacky::type tacky_matrix {
     # POOL_BATCH keys at a time, POOL_PAUSE_MS between (each round counts
     # again: what was claimed meanwhile is made up for).
     method PoolCheck {} {
+        # A listed service that never answered us has no pool yet, and the
+        # timer is the next question's (AskClaimed).
+        if {$ClaimAt ni {"" server} && ![dict getdef [$self Get pool] asked 0]} return
         if {$PoolTimer ne ""} { tacky::clock after cancel $PoolTimer }
         set PoolTimer ""
         if {!$Live || $Uploading || $ClaimAt eq "" || [$self OwnDevice] eq ""} return
@@ -6530,6 +6545,9 @@ tacky::type tacky_matrix {
         set dev [$self OwnDevice]
         set used [dict getdef [$self Get pool] used {}]
         set retired [$self A retired {}]
+        set had [dict getdef [$self Get pool] had ""]
+        set replace [expr {$had ne "" && $had ne $ClaimAt}]
+        set old {}
         set keys [dict create]
         set spent [dict create]
         if {$verdict eq "ok"} {
@@ -6544,6 +6562,7 @@ tacky::type tacky_matrix {
                     if {$of ne "" && $of in $retired} { $self PoolItemGone $id [myproc Ignore] }
                     continue
                 }
+                if {$replace} { lappend old $short; continue }
                 if {[dict exists $PoolGone $short]} continue
                 set pub [dict getdef $PoolKeys $short ""]
                 if {$pub eq ""} {
@@ -6559,6 +6578,10 @@ tacky::type tacky_matrix {
         }
         set PoolKeys $keys
         set PoolSeen 1
+        if {$replace} {
+            if {[llength $old]} { $self PoolReplace $old; return }
+            $self PoolReplaced
+        }
         # Used keys that have no item here any more need no retraction.
         $self PoolForget [lmap p $used { if {$p in [dict values $spent]} continue; set p }]
         dict for {short pub} $spent { $self PoolRetract $short $pub }
@@ -6613,6 +6636,45 @@ tacky::type tacky_matrix {
             }] {pubsub#access_model open pubsub#persist_items true pubsub#max_items max} \
                 [mymethod OnPoolPublished $PoolGen]
         }
+    }
+
+    # A listed service had this pool and another claim service has it now:
+    # the last one may have handed out any of the items SHORTS with its
+    # notice lost, and the new one would hand them out again. All of them
+    # retracted, and only when every retraction is answered is a key
+    # published (the pool counted again).
+    method PoolReplace {shorts} {
+        jlog inform "matrix: the one-time-key pool another claim service had is replaced"
+        set Uploading 1
+        set PoolLeft [llength $shorts]
+        set PoolOk 1
+        foreach short $shorts {
+            dict set PoolGone $short 1
+            $self PoolItemGone [$self OwnDevice].$short [mymethod OnPoolOldGone $PoolGen]
+        }
+    }
+
+    method OnPoolOldGone {gen verdict answer} {
+        if {$gen != $PoolGen} return
+        if {$verdict ne "ok" && [lindex $answer 0] ne "item-not-found"} { set PoolOk $answer }
+        if {[incr PoolLeft -1] > 0} return
+        set Uploading 0
+        if {$PoolOk ne "1"} {
+            jlog warn "matrix: the last claim service's one-time keys were not all retracted, none is published yet: [ErrorText $PoolOk]"
+            if {$Live && $PoolTimer eq ""} {
+                set PoolTimer [tacky::clock after $::tacky::xmpp::client::matrix::CLAIMED_RETRY_MS [mymethod PoolCheck]]
+            }
+            return
+        }
+        $self PoolReplaced
+        $self PoolCheck
+    }
+
+    # The pool holds nothing the last service saw: it is this one's.
+    method PoolReplaced {} {
+        set row [$self Get pool]
+        dict set row had [expr {$ClaimAt eq "server" ? "" : $ClaimAt}]
+        $self Put pool $row
     }
 
     # {ms count ...} of the keys published in the last 24 hours, oldest

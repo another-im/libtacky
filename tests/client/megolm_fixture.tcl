@@ -63,7 +63,10 @@ proc ::mgx::reset {} {
     # {device.keyid ...} it handed out; Notices 0: its <claimed/> messages
     # are lost; ListedLog: {service client stanza} of every iq it got;
     # DomainClaim: domains whose own disco#info has the feature (the
-    # accounts' not); Mute: JIDs that answer nothing.
+    # accounts' not); Mute: JIDs that answer nothing; Refuse: services that
+    # refuse the <claimed device/> question; Retracts: how a retraction
+    # from a pool node is answered: ok, refuse, or hold (kept in
+    # HeldRetracts until releaseRetracts).
     set ::mgx::Listed [dict create]
     set ::mgx::Services [dict create]
     set ::mgx::Record [dict create]
@@ -71,6 +74,9 @@ proc ::mgx::reset {} {
     set ::mgx::ListedLog {}
     set ::mgx::DomainClaim {}
     set ::mgx::Mute {}
+    set ::mgx::Refuse {}
+    set ::mgx::Retracts ok
+    set ::mgx::HeldRetracts {}
     set ::mgx::Carbons 1
     set ::mgx::Handled {}
     array unset ::mgx::Blobs
@@ -228,6 +234,14 @@ proc ::mgx::iq {cl s} {
                 ::mgx::notify $me $node [xsearch $pub item]
             } elseif {$ret ne ""} {
                 set node [xsearch $ret -get @node]
+                if {$node eq "$::mgx::NS#otk" && $::mgx::Retracts ne "ok"} {
+                    if {$::mgx::Retracts eq "refuse"} {
+                        refuse $cl $s internal-server-error
+                    } else {
+                        lappend ::mgx::HeldRetracts [list $cl $s]
+                    }
+                    return
+                }
                 foreach item [xsearch $ret item] {
                     catch {dict unset ::mgx::Pep $me $node [xsearch $item -get @id]}
                 }
@@ -294,6 +308,7 @@ proc ::mgx::listedIq {cl s q svc ns} {
         return
     }
     if {[dict get $q tag] eq "claimed"} {
+        if {$svc in $::mgx::Refuse} { refuse $cl $s service-unavailable; return }
         set dev [xsearch $q -get @device]
         # The question makes the record when there is none: everything then
         # in the pool counts as handed out.
@@ -383,6 +398,22 @@ proc ::mgx::retracted {cl} {
         if {[xsearch $s pubsub retract -get @node] ne "$::mgx::NS#otk"} continue
         xsearch $s pubsub retract item -get @id
     }
+}
+# The pool retractions held (Retracts hold) done and answered now.
+proc ::mgx::releaseRetracts {} {
+    set ::mgx::Retracts ok
+    set held $::mgx::HeldRetracts
+    set ::mgx::HeldRetracts {}
+    foreach h $held { iq {*}$h }
+    pump
+}
+# CL's link lost and a new session made by the reconnect loop, which says
+# <Interrupted> and never <Disconnect>.
+proc ::mgx::relink {cl} {
+    $cl conn fire_interrupted "link lost"
+    pump
+    $cl conn fire_ready 0
+    pump
 }
 # CL's stream ended and up again, a new session.
 proc ::mgx::reconnect {cl} {

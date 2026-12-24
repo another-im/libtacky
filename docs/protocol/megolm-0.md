@@ -356,11 +356,19 @@ the record then starts empty and no first pool is wasted. A listed service
 also stands down while the server's disco#items does not list it, and when
 it stands down for another service it drops its records. Retracting an
 item does not forget its private half: the device keeps it as it keeps any
-published one-time key, until a pre-key message uses it. A device that uses a
-one-time key from an inbound pre-key message retracts its item if it is
-still there. It retracts pool items for no other reason while the device
-lives; a device being removed retracts its items and its device item
-together.
+published one-time key, until a pre-key message uses it. A device that
+uses a one-time key from an inbound pre-key message retracts its item if
+it is still there. It retracts pool items for one other reason only: when
+its claim service changes and a listed service has had this pool, it
+retracts all its own pool items before it publishes any key for the new
+service (the old service may have handed some out with the notices lost,
+and the new one, the server above all, knows nothing of that). It
+remembers that a listed service has had the pool until the pool has been
+replaced, so listed service, then none, then the server is covered too; a
+device that never had a listed service keeps its pool. What remains: a
+claim the server serves before the retraction arrives. (Retracting a
+removed device's items together with its device item is not implemented;
+see Status.)
 
 **A claimer on XMPP** sends the iq above to the bare JID first. On
 `service-unavailable` it looks for the account's listed claim service

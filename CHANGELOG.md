@@ -12,7 +12,8 @@ Added
   two hundred new keys a day at most. A claimer whose peer's server
   answers `service-unavailable` asks the service that server lists before
   the live claim and the fallback key. A pool key a pre-key message used
-  is retracted when its item is still there. With a server that has the
+  is retracted when its item is still there, and a pool a listed service
+  had is replaced before another claim service gets one. With a server that has the
   claim service it stays the one used.
 
 Fixed
