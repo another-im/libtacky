@@ -24,11 +24,11 @@
 # (sim::trimRoom) -- without them no walk ever started from a stamp, and
 # a server clock behind ours could not cost a row there (RVL-TCL M1,
 # L-RVL2); -seed N -v 1 replays one seed with its event log. The run's
-# -ms 1 is an archive as Openfire's (monitoring plugin 2.8.0): stamps of a
+# -ms N is an archive as Openfire's (monitoring plugin 2.8.0): stamps of a
 # millisecond, a page `id past the cursor, in the order of the stamps, the
 # first N`, the messages of one stamp in any order, and now and then one
 # stamped a little before the one its id follows; with bursts (sim::burst)
-# and the walks' pages of 20.
+# and the walks' pages of N (0, off).
 # result counts the walks that did (fromStart). Environment, for digging into one seed: FUZZ_TRACE=<chat>
 # prints its rows after each answer, FUZZ_DUMP=<chat> its rows and archive
 # at the end, FUZZ_PROCS="<method> ..." traces tacky_message methods,
@@ -896,8 +896,8 @@ proc sim::seed {seed nEvents {force {}}} {
     set ::sim::force $force
     set sizes [list $::tacky_message::ForwardPageMax $::tacky_message::PeekPageMax]
     if {[dict getdef $force -ms 0]} {
-        set ::tacky_message::ForwardPageMax 20
-        set ::tacky_message::PeekPageMax 20
+        set ::tacky_message::ForwardPageMax [dict get $force -ms]
+        set ::tacky_message::PeekPageMax [dict get $force -ms]
     }
     sim::useClock 1
     try {

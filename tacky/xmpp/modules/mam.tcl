@@ -114,6 +114,10 @@ tacky::type tacky_mam {
     # pages were seen stamped no finer than the millisecond.
     variable Paged -array {}
     variable Coarse -array {}
+    # A page whose edge is one run of messages RUN_US apart at most over
+    # half of it is asked again twice as long, up to WIDEST messages.
+    typevariable RUN_US 2000
+    typevariable WIDEST 4000
     # Two messages this far apart are in one order by any archive's account.
     typevariable EDGE_US 1000000
     variable FieldCache  ;# array: FieldCache($target) = fulltext field name or ""
@@ -186,7 +190,7 @@ tacky::type tacky_mam {
         # A search's cursor is the host's, and named ids are no page.
         if {[dict get $opts -fulltext] eq "" && ![llength [dict get $opts -ids]]} {
             set Paged($queryId) [list \
-                [expr {[dict get $opts -has-before] ? "older" : "newer"}] $maxAsked]
+                [expr {[dict get $opts -has-before] ? "older" : "newer"}] $maxAsked $opts]
         }
         set archiveTo [dict get $opts -to]
         set Archives($queryId) [if {$archiveTo ne ""} {jid norm [jid bare $archiveTo]}]
@@ -289,16 +293,22 @@ tacky::type tacky_mam {
     # inside, so the next one brings the edge again, known rows but for
     # what was left out: from the nearest message EDGE_US from the edge in
     # the half towards it, else (a burst) from the middle, else from the
-    # nearest of another stamp. At most half a page is read twice and each
-    # page goes on past the one before; one all of one stamp keeps its own
-    # edge. A full page that says complete is followed once more.
-    # Any other archive's page is as it came.
+    # nearest of another stamp or the middle. Every message of a page is
+    # past the cursor it was asked with, so each page goes on past the one
+    # before, wherever inside it is left. A full page that says complete is
+    # followed once more. Where one run of a millisecond or two reaches
+    # further in than half the page (a stalled server stamped 60 and more
+    # alike), nothing inside it is a safe place: "" here, and the page is
+    # asked again twice as long (Widen). The messages of one stamp are put in the order of
+    # their ids where those are numbers.
+    # Any other archive's page is as it came. {first last complete messages}.
     method PageEdge {queryId archive messages first last complete} {
-        if {![info exists Paged($queryId)]} { return [list $first $last $complete] }
-        lassign $Paged($queryId) dir max
+        set asItCame [list $first $last $complete $messages]
+        if {![info exists Paged($queryId)]} { return $asItCame }
+        lassign $Paged($queryId) dir max opts
         if {$dir eq "older"} { set edge $first } else { set edge $last }
         set n [llength $messages]
-        if {$n < 2 || $edge eq ""} { return [list $first $last $complete] }
+        if {$n < 2 || $edge eq ""} { return $asItCame }
         set ids {}
         set stamps {}
         set milli 0
@@ -307,24 +317,56 @@ tacky::type tacky_mam {
                 delay -ns urn:xmpp:delay -get @stamp]
             # A whole second may be one with its zeros left out.
             if {![regexp {T[0-9:]+(?:[.]([0-9]{1,3}))?(?:Z|[-+][0-9:]+)$} $raw -> fraction]} {
-                return [list $first $last $complete]
+                return $asItCame
             }
             if {$fraction ne ""} { set milli 1 }
             lappend ids [xsearch $m -get @id]
             lappend stamps [ParseTimestamp $raw]
         }
-        if {!$milli || "" in $stamps} { return [list $first $last $complete] }
+        if {!$milli || "" in $stamps} { return $asItCame }
         set Coarse($archive) 1
+        set numbers [expr {![llength [lsearch -all -not -regexp $ids {^[0-9]+$}]]}]
+        if {$numbers} {
+            set rows [lsort -integer -index 0 [lsort -dictionary -index 1 \
+                [lmap m $messages id $ids us $stamps { list $us $id $m }]]]
+            set stamps [lmap r $rows { lindex $r 0 }]
+            set ids [lmap r $rows { lindex $r 1 }]
+            set messages [lmap r $rows { lindex $r 2 }]
+        }
         if {$dir eq "newer"} {
             set ids [lreverse $ids]
             set stamps [lreverse $stamps]
         }
+        if {[string is integer -strict $max] && $max > 1 && $n >= $max && $n < $WIDEST
+                && abs([lindex $stamps [expr {$n / 2}]] - [lindex $stamps 0]) <= $RUN_US} {
+            return ""
+        }
         set at [overlap $stamps [expr {$n / 2}] $EDGE_US]
-        if {$at == 0 || [lindex $ids $at] eq ""} { return [list $first $last $complete] }
+        if {[lindex $ids $at] eq ""} { return $asItCame }
         set edge [lindex $ids $at]
+        # Of numbered ones the outermost on that stretch: one numbered
+        # before its stamp's neighbours says others may be too.
+        if {$numbers} {
+            set edge [lindex [lsort -dictionary [expr {$dir eq "older" ? "-decreasing" : "-increasing"}] \
+                [lrange $ids 0 $at]] 0]
+        }
         if {$complete && [string is integer -strict $max] && $n >= $max} { set complete 0 }
         if {$dir eq "older"} { set first $edge } else { set last $edge }
-        list $first $last $complete
+        list $first $last $complete $messages
+    }
+
+    # Ask the page of $queryId again, twice as long (PageEdge); its caller
+    # hears the longer one's answer alone.
+    method Widen {queryId callback archive} {
+        lassign $Paged($queryId) dir max opts
+        set max [expr {$max * 2}]
+        dict set opts -max $max
+        set Paged($queryId) [list $dir $max $opts]
+        set Results($queryId) {}
+        set Callbacks($queryId) $callback
+        set Archives($queryId) $archive
+        set Limits($queryId) [expr {$max + $RESULT_MARGIN}]
+        $self SendQuery $queryId $opts
     }
 
     # How far inside a run of messages, STAMPS from its edge inwards, to go
@@ -337,7 +379,7 @@ tacky::type tacky_mam {
         for {set i $half} {$i < [llength $stamps]} {incr i} {
             if {$i > 0 && [lindex $stamps $i] != $t} { return $i }
         }
-        return 0
+        return $half
     }
 
     # The same for a cursor read off the store: rows, a flat {id stamp ...}
@@ -854,8 +896,12 @@ tacky::type tacky_mam {
             return
         }
 
-        lassign [$self PageEdge $queryId $archive $messages $first $last $complete] \
-            first last complete
+        set page [$self PageEdge $queryId $archive $messages $first $last $complete]
+        if {$page eq ""} {
+            $self Widen $queryId $callback $archive
+            return
+        }
+        lassign $page first last complete messages
         unset -nocomplain Paged($queryId)
         {*}$callback [dict create \
             messages $messages \

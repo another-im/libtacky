@@ -75,13 +75,14 @@ test catchup-fuzz-walks-from-a-stamp-lose-nothing {with sleeps, lost sends and r
 # never had it (mam.tcl PageEdge): the account's messages and a room's,
 # with no hole left. Seeds that lost some before.
 test catchup-fuzz-an-archive-of-milliseconds-loses-nothing {with an archive that gives one millisecond's messages in any order, the seeds that lost messages at a page's edge lose none} -body {
-    ::catchupFuzz::losses {1 4 28 42 67 101 141 162 304 328} {-ms 1}
+    concat [::catchupFuzz::losses {1 4 28 42 67 101 141 162 304 328} {-ms 20}] \
+        [::catchupFuzz::losses {31 42 66 101 162 273} {-ms 8}]
 } -result {}
 
 # What the overlap costs: 100 messages a minute apart come in as many pages
-# as they fill, each page's edge read twice; a burst of 100 in at most
-# twice the pages.
-test catchup-fuzz-an-archive-of-milliseconds-is-read-once {the walk through such an archive repeats a message a page, and through a burst at most half of each page} -body {
+# as they fill, each page's edge read twice; a burst of 100, ten to the
+# millisecond, in no more, with 257 messages sent for the 100.
+test catchup-fuzz-an-archive-of-milliseconds-is-read-once {the walk through such an archive asks no more pages than there are and repeats a message a page; one through a burst asks no more either, for longer pages} -body {
     set out {}
     set ::acc $::ACC
     foreach step {60000000 100} {
@@ -92,18 +93,21 @@ test catchup-fuzz-an-archive-of-milliseconds-is-read-once {the walk through such
         }
         set tenv [tacky_env -mock conn -account $::ACC]
         uplevel #0 [dict get $tenv -setup]
-        set ::sim::force {-ms 1}
+        set ::sim::force {-ms 20}
         ::sim::reset 1
         set ::sim::archive $archive
         set after ""
         set asked 0
+        set queries 0
         set seen {}
         while 1 {
             incr asked
             set ::gotPage ""
             $::_client mam query -max 20 {*}[if {$after ne ""} {list -after $after}] \
                 -command {apply {{r} { set ::gotPage $r }}}
+            while {$::gotPage eq ""} {
             set iq [tacky_mam_last]
+            incr queries
             lassign [::sim::selectPage 0 [::sim::parseQuery $iq]] _ page complete
             tacky_mam_answer $iq [lmap m $page {
                 j result -ns urn:xmpp:mam:2 -id [dict get $m id] {
@@ -113,13 +117,14 @@ test catchup-fuzz-an-archive-of-milliseconds-is-read-once {the walk through such
                 }
             }] [expr {$complete ? "true" : "false"}]
             foreach m $page { lappend seen [dict get $m id] }
+            }
             if {[dict get $::gotPage complete] || $asked > 50} break
             set after [dict get $::gotPage last]
         }
         uplevel #0 [dict get $tenv -cleanup]
-        lappend out $asked [llength [lsort -unique $seen]] [expr {[llength $seen] <= ($step > 1000000 ? 106 : 200)}]
+        lappend out $queries [llength [lsort -unique $seen]] [llength $seen]
     }
     set out
-} -result {6 100 1 9 100 1}
+} -result {6 100 105 6 100 257}
 
 cleanupTests

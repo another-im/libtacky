@@ -1549,9 +1549,7 @@ tacky::type tacky_message {
         $self ArchivedCalls $mamResult
         $self NoteGapAfter $acc $mamResult
         set ids [dict create]
-        foreach resultNode [dict get $mamResult messages] {
-            dict set ids [xsearch $resultNode -get @id] 1
-        }
+        foreach id [ProvenIds $mamResult] { dict set ids $id 1 }
         set anchorSid [dict get $acc anchorSid]
         set newest [dict get $acc newest]
         # The page, the holes under it and the frontier go to disk in one
@@ -2934,8 +2932,7 @@ tacky::type tacky_message {
             # nor does the server's `complete` under the page's start
             # bound, our clock's too (RoomPeekStart).
             if {[dict get $start mode] eq "after"} {
-                set gap [expr {[lsearch -exact [lmap r [dict get $mamResult messages] {
-                        xsearch $r -get @id}] [dict get $start value]] < 0}]
+                set gap [expr {[dict get $start value] ni [ProvenIds $mamResult]}]
             } else {
                 # From a stamp (a pending send's, a wake's, a stored
                 # frontier's): that stamp is our clock's too, so the page
@@ -20258,6 +20255,15 @@ proc CanonicalNode {node} {
         [lmap c [dict getdef $node children {}] {
             list [CanonicalNode $c] [dict getdef $c tail ""]
         }]
+}
+
+# The archive ids a page asked backwards ($mamResult) proves nothing is
+# missing above: all, but those outside the cursor it is followed from,
+# where that is one inside the page (mam.tcl PageEdge): beside those one
+# may have been left out.
+proc ProvenIds {mamResult} {
+    set ids [lmap r [dict get $mamResult messages] { xsearch $r -get @id }]
+    lrange $ids [expr {max(0, [lsearch -exact $ids [dict getdef $mamResult first ""]])}] end
 }
 
 # A stored stanza (raw_xml) as a node, or "" when it does not parse.

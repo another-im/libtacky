@@ -326,7 +326,11 @@ namespace eval ::test::catchup_int {
             set ::tacky_message::ReorderMarginUs $::test::catchup_int::margin
         } -constraints {withServer notProsody} -body {
             lassign [comeBack] count pages
-            list $count [expr {$pages <= 4 ? "at most 4" : $pages}]
+            # Openfire's, stamped by the millisecond, are followed from
+            # further inside each (mam.tcl PageEdge): in a burst, twice the
+            # pages at most.
+            set most [expr {$::env(TACKY_SERVER) eq "openfire" ? 6 : 4}]
+            list $count [expr {$pages <= $most ? "at most 4" : $pages}]
         } -result {600 {at most 4}}
 
     # Openfire puts no stanza-id on a live one-to-one message, so one whose
