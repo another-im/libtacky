@@ -262,4 +262,44 @@ test matrixrtc-frames-the-publishers-audio-decodes-under-our-key \
         removeDirectory mf-pub2
     } -result {1 {} 0 0}
 
+# Camera and screen at the same time (issue #101): the screen on a track
+# of its own beside the camera's, added to the publisher that is up as
+# livekit.tcl's SetScreenShare adds it (tacky::media addTrack -source
+# screen, the capability screenTrack), over the real backend's loopback
+# and the real cryptor.
+test matrixrtc-frames-the-screen-goes-beside-the-camera-under-our-key \
+    {the publisher on the webrtc backend gets the screen's own sendonly track in a new offer while the camera sends: the far side has a third track, whose frames decode under our key as the camera's do (the largest picture received becomes the screen's, 1280 wide, the camera's being 640), nothing undecryptable; the screen taken off again (removeTrack and the next offer) leaves the camera's frames coming and no error on either pc} \
+    -constraints webrtcFrames -setup {
+        set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) 1
+        set key [string repeat K 32]
+        lassign [::mf::pub::call $key [string repeat C 32] alice [makeDirectory mf-scr]] ca cb ctxa ctxb
+    } -body {
+        ::mf::waitFor {[::mf::pub::incoming] >= 10}
+        ::mf::waitFor {[dict get [::tacky::media stats b] videoWidthReceived] == 640} 10000
+        set out [list [::tacky::media capability screenTrack] [dict get [::tacky::media stats b] videoWidthReceived]]
+        ::tacky::media addTrack pub screen -kind video -direction sendonly -source screen
+        ::tacky::media attachVideoSender pub screen -device-id screen
+        ::tacky::media setLocalDescription pub -type offer
+        ::mf::waitFor {[llength [::mf::pub::of b track]] >= 3}
+        set t [lindex [::mf::pub::of b track] end]
+        ::mf::cr bind_track $cb [dict get $t track] alice
+        ::tacky::media attachVideoReceiver b [dict get $t track]
+        ::mf::waitFor {[dict get [::tacky::media stats b] videoWidthReceived] == 1280}
+        lappend out [dict get $t kind] [dict get [::tacky::media stats b] videoWidthReceived] \
+            [dict get [::tacky::media::rtc::test-screen $::tacky::media::native::B] open]
+        set answers [llength [::mf::pub::of b localDescription]]
+        ::tacky::media removeTrack pub screen
+        ::tacky::media setLocalDescription pub -type offer
+        ::mf::waitFor {[llength [::mf::pub::of b localDescription]] > $answers}
+        set n [::mf::pub::incoming]
+        ::mf::waitFor {[::mf::pub::incoming] >= $n + 10}
+        lappend out [expr {[::mf::pub::incoming] >= $n + 10}] \
+            [dict get [::tacky::media::rtc::test-screen $::tacky::media::native::B] open] [::mf::cr events $cb] \
+            [llength [::mf::pub::of pub error]] [llength [::mf::pub::of b error]]
+    } -cleanup {
+        ::mf::pub::hangup $ca $cb $ctxa $ctxb
+        removeDirectory mf-scr
+        unset -nocomplain ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN)
+    } -result {1 640 video 1280 1 1 0 {} 0 0}
+
 cleanupTests

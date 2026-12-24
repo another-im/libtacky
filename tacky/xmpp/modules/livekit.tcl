@@ -1136,7 +1136,13 @@ tacky::type::macro livekit_engine {ns} {
                     }
                     dict set Sess $jid pub_busy 1
                     $self CameraOffered $jid [dict get $ev sdp]
-                    dict set Sess $jid pub_offer_id [$self Lk session offer $lk [dict get $ev sdp]]
+                    # A session whose socket just went takes no offer: it
+                    # stays unanswered, and is made again once resumed.
+                    if {[catch {$self Lk session offer $lk [dict get $ev sdp]} id]} {
+                        jlog debug "[$self LogTag]: $jid: the publisher's offer not sent: $id"
+                        set id 0
+                    }
+                    dict set Sess $jid pub_offer_id $id
                 } else {
                     $self Lk session answer $lk [dict get $ev sdp]
                 }
@@ -1304,7 +1310,15 @@ tacky::type::macro livekit_engine {ns} {
     method OnVideoChannel {jid which ev {conn ""}} {
         set view [dict filter [dict getdef $ev channel {}] key name id]
         if {$which eq "pub"} {
-            if {[dict getdef $ev direction ""] eq "preview"} { dict set Sess $jid preview $view }
+            if {[dict getdef $ev direction ""] eq "preview"} {
+                # The screen's own track has its own self-view; the
+                # camera's stays the call's.
+                if {[dict getdef $ev track ""] eq "screen" && [dict getdef [dict get $Sess $jid screen] own 0]} {
+                    dict set Sess $jid screen_preview $view
+                } else {
+                    dict set Sess $jid preview $view
+                }
+            }
             $self Touch $jid
             return
         }
@@ -1943,7 +1957,7 @@ tacky::type::macro livekit_engine {ns} {
         dict set Sess $jid pub_offer_id 0
         foreach k {held unsubscribed key_wait resent streams track_ids preview published lost speakers mutes
                 screen sharing screens lktracks track_src watch watch_told screen_sids gated screen_last ptracks
-                track_chan watch_key} {
+                track_chan watch_key screen_preview} {
             dict set Sess $jid $k {}
         }
         if {[dict exists $Sess $jid audio_sids]} { dict set Sess $jid audio_sids {} }
@@ -2366,6 +2380,13 @@ tacky::type::macro livekit_engine {ns} {
         expr {[::tacky::media backend] ne "host"}
     }
 
+    # Whether a backend in this process sends the screen on a track of its
+    # own beside the camera's (`screenTrack`, tacky-media ABI 1.10).
+    method ScreenBeside {} {
+        expr {![catch {::tacky::media capability screenTrack} can] && $can}
+    }
+
+
     # The camera on in a call joined without video: a sendonly video
     # track on the publisher, our camera on it, its frames through the
     # call's E2EE, and the publisher's new offer. Only on a backend that
@@ -2593,10 +2614,14 @@ tacky::type::macro livekit_engine {ns} {
     # through the call's E2EE as the camera's; off takes it down. The
     # pixels are the media backend's: the page's getDisplayMedia
     # (<MediaAddScreen>, <MediaRemoveScreen>), or on webrtc the screen
-    # device (`screenCapture`: the desktop portal) on the publisher's one
-    # video sender, so there only in a call whose camera was never on, and
-    # off is the track muted at the SFU and the screen let go (that pc keeps
-    # its tracks). The host app's pcs take no track of ours mid-call: refused.
+    # device (`screenCapture`: the desktop portal) on a track of its own
+    # beside the camera's (`screenTrack`, since 1.5.0: addTrack -source
+    # screen, removeTrack and the publisher's next offer), so with the
+    # camera on or off, either turned on or off without the other. A
+    # backend in this process without that track has one video sender:
+    # there only in a call whose camera was never on, and off is the track
+    # muted at the SFU and the screen let go (that pc keeps its tracks).
+    # The host app's pcs take no track of ours mid-call: refused.
     # -audio 1 is the page's screen with its sound
     # (getDisplayMedia's audio track: a tab's or the system's): one more
     # send-only audio line on the publisher (<MediaAddScreen> -audio 1, the
@@ -2618,6 +2643,12 @@ tacky::type::macro livekit_engine {ns} {
         set pc [$self Pc $jid pub]
         set lk [dict get $Sess $jid lk]
         set native [expr {[::tacky::media backend] in {webrtc datachannel}}]
+        # The screen on a track of its own beside the camera's (since
+        # 1.5.0, issue #101): a backend in this process that declares
+        # `screenTrack` shares as the page does, a track added and taken
+        # off, whatever the camera does. Without it (`native` in the
+        # state) the one video sender is the screen's.
+        set own [expr {$native && [$self ScreenBeside]}]
         if {$on} {
             if {![$self AddsTracks]} {
                 error "set_screen_share: this device's media cannot add a screen to a call under way"
@@ -2627,7 +2658,7 @@ tacky::type::macro livekit_engine {ns} {
                 if {[catch {::tacky::media capability screenCapture} cap] || !$cap} {
                     error "set_screen_share: this media backend captures no screen"
                 }
-                if {[dict get $Sess $jid video]} {
+                if {!$own && [dict get $Sess $jid video]} {
                     error "set_screen_share: this device's media sends one video per call, the camera's"
                 }
                 # The window the picker comes up over (calls set_video's -parent_window).
@@ -2636,7 +2667,7 @@ tacky::type::macro livekit_engine {ns} {
                 }
             }
             set sound 0
-            if {$native && [dict getdef $sh track 0]} {
+            if {$native && !$own && [dict getdef $sh track 0]} {
                 # The screen's track is still there from before: the
                 # screen again on its sender, unmuted.
                 $self MediaCatch $jid setVideoDevice $pc -id screen
@@ -2653,10 +2684,19 @@ tacky::type::macro livekit_engine {ns} {
             } else {
                 set sound [expr {!$native && $opts(-audio) ? 1 : 0}]
                 set more [expr {$sound ? {-audio 1} : {}}]
+                if {$own} { lappend more -source screen }
                 if {![$self MediaCatch $jid addTrack $pc screen -kind video -direction sendonly {*}$more]} {
                     error "set_screen_share: the screen could not be added"
                 }
+                if {$own} {
+                    # Shared from here on: a capture that does not start
+                    # says so at once (deviceLost: ScreenEnded takes the
+                    # track off again), and its preview is the screen's
+                    # (OnVideoChannel), not the camera's.
+                    dict set Sess $jid screen [dict create on 1 track 1 native 0 own 1 audio 0]
+                }
                 $self MediaCatch $jid attachVideoSender $pc screen -device-id screen
+                if {$own && ![dict getdef [dict get $Sess $jid screen] on 0]} return
                 if {![$self E2ee bind $jid $pc screen -direction send]} {
                     # Not encrypted, not sent (its sound with it): the
                     # share alone does not start, the call goes on.
@@ -2682,7 +2722,7 @@ tacky::type::macro livekit_engine {ns} {
                 }
                 $self PubOffer $jid
             }
-            dict set Sess $jid screen [dict create on 1 track 1 native $native audio $sound]
+            dict set Sess $jid screen [dict create on 1 track 1 native [expr {$native && !$own}] own $own audio $sound]
         } else {
             foreach cid {screen screen_audio} {
                 set tsid [dict getdef [dict get $Sess $jid published] $cid ""]
@@ -2690,7 +2730,23 @@ tacky::type::macro livekit_engine {ns} {
                 # One that waits for our permission is not published by it.
                 catch {$self Lk session drop_track $lk $cid}
             }
-            if {$native} {
+            if {[dict getdef $sh own 0]} {
+                # The screen's own track off the pc, its capture let go;
+                # the camera's sender is not touched. The line leaves with
+                # the publisher's next offer.
+                $self MediaCatch $jid removeTrack $pc screen
+                catch {$self E2ee unbind $jid $pc screen}
+                dict unset Sess $jid published screen
+                dict set Sess $jid screen {}
+                dict set Sess $jid screen_preview {}
+                if {[dict get $Sess $jid state] eq "joined"} {
+                    $self PubOffer $jid
+                } elseif {[dict get $Sess $jid state] eq "resuming"} {
+                    # No offer reaches an SFU whose socket is down: it
+                    # goes once the session is resumed (Reconnected).
+                    dict set Sess $jid pub_next 1
+                }
+            } elseif {$native} {
                 # The sender stays (the pc keeps its tracks): muted, and the
                 # screen let go for the camera's device, which stays off.
                 $self MediaCatch $jid setVideoEnabled $pc -on 0
@@ -2899,6 +2955,7 @@ tacky::type::macro livekit_engine {ns} {
         set since 0
         set warning ""
         set preview {}
+        set spreview {}
         set declined {}
         set sharing 0
         if {$in} {
@@ -2911,13 +2968,15 @@ tacky::type::macro livekit_engine {ns} {
             set since [dict get $s since]
             set warning [dict get $s warning]
             set preview [dict get $s preview]
+            set spreview [dict getdef $s screen_preview {}]
         }
         # The type's own fields: MatrixRTC's declined, a voice channel's
         # voice and e2ee, a participant's row extras (StateExtra).
         $self StateExtra $jid [dict create jid $jid chat [$self ChatOf $jid] hosted 0 phase $phase reason "" \
             warning $warning since $since video $video camera $camera muted $muted preview $preview \
             count $count participants $people kind [$self Kind $jid] focus [$self FocusView $jid] \
-            declined $declined screen $sharing]
+            declined $declined screen $sharing \
+            {*}[expr {[dict size $spreview] ? [list screen_preview $spreview] : {}}]]
     }
 
     method Touch {jid} {
