@@ -391,6 +391,28 @@ test mam-page-of-milliseconds-goes-on-from-inside \
         list [mam_page $rows false -max 5] [mam_page $rows false -max 5 -before ""]
     } -result {{1 3 0} {2 6 0}}
 
+# A host's own query (backend hands the module its -acc) over such an archive,
+# paged as 1.4 let it: each page goes on after the `last` it was told.
+test mam-query-of-a-host-has-the-archives-own-edges \
+    {`mam query` answers the page as the archive sent it, first, last, complete and order, where it stamps milliseconds too: a host paging with after=last reads each message once, in as many pages as 1.4 took} \
+    {*}$mam_common -body {
+        set archive {1 01.000Z 2 02.500Z 3 03.500Z 4 05.100Z 5 05.100Z}
+        set after ""
+        set pages {}
+        while {[llength $pages] < 9} {
+            set left [lrange $archive [expr {$after eq "" ? 0 : 2 * $after}] end]
+            set rows [lrange $left 0 3]
+            lassign [mam_page $rows [expr {[llength $left] <= 4}] -acc user@test.example.com -max 2 \
+                {*}[if {$after ne ""} {list -after $after}]] first last complete
+            lappend pages $first-$last
+            if {$complete} break
+            set after $last
+        }
+        list $pages [mam_page {1 05.001Z 2 05.001Z 3 05.001Z} false -acc user@test.example.com -max 3] \
+            [mam_page {2 05.001Z 1 05.001Z 3 07.001Z} true -acc user@test.example.com -max 3 -before ""] \
+            [lmap m [dict get $::got messages] { xsearch $m -get @id }]
+    } -result {{1-2 3-4 5-5} {1 3 0} {2 3 1} {2 1 3}}
+
 test mam-page-of-a-burst-goes-on-from-its-middle \
     {of a page written within one second the middle is gone on from, or the nearest of another millisecond} \
     {*}$mam_common -body {

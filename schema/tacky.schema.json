@@ -1229,6 +1229,8 @@
       "fields": {
         "complete": {"type": "bool"},
         "count": {"type": "string", "doc": "The archive's RSM <count/> for the query (XEP-0059 §2.6), '' when it gave none; since 1.2.1."},
+        "first": {"type": "string", "doc": "The archive id of the page's first message (RSM <first/>), to page back from with `before`; '' for an empty page."},
+        "last": {"type": "string", "doc": "The archive id of the page's last message (RSM <last/>), to page on from with `after`; '' for an empty page."},
         "messages": {"type": "list<string>"}
       }
     },
@@ -7909,7 +7911,7 @@
         },
         "query": {
           "kind": "request",
-          "doc": "Query the archive directly.",
+          "doc": "Query the archive directly. The reply is the archive's page as it came: its `first` and `last` are what `before` and `after` go on from, and `complete` is the archive's word. On an archive that stamps no finer than the millisecond and puts the messages of one stamp in any order (Openfire), paging so can pass over a message that shares its stamp with a page's last one; libtacky's own walks (`message` history and catch-up) go round that and miss none, so read a chat's history through them.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
