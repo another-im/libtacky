@@ -99,8 +99,8 @@ TACKY_DIR ?= .
 # client's (tackylivekit.o, libtacky_livekit.a) carry it, Tackymatrixrtc_Init
 # beside Tackylivekit_Init (WASM_PROTO_EXTS leaves it out).
 include $(dir $(lastword $(MAKEFILE_LIST)))../protocols.mk
-WASM_PROTOCOLS := $(filter omemo olm otr mtproto livekit matrixrtc openpgp,$(PROTOCOLS))
-WASM_PROTO_EXTS := $(filter-out matrixrtc,$(WASM_PROTOCOLS))
+WASM_PROTOCOLS := $(filter omemo olm otr mtproto livekit matrixrtc openpgp chatmail,$(PROTOCOLS))
+WASM_PROTO_EXTS := $(filter-out matrixrtc chatmail,$(WASM_PROTOCOLS))
 override TACKY_DIR := $(abspath $(TACKY_DIR))
 
 WASM_OUT   ?= $(TACKY_DIR)/dist/wasm
@@ -552,7 +552,7 @@ $(OUT_HDRS): $(TCL_LIB) $(NOTIFY)/tclemnotify.h $(WASM_BUILD)/protocols.stamp
 	  echo ' * protocols this browser build carries (protocols.mk), so a worker registers'; \
 	  echo ' * the Inits and links the archives of these and no others. */'; \
 	  echo '#ifndef TACKY_BUILD_H'; echo '#define TACKY_BUILD_H'; \
-	  $(foreach p,omemo olm otr mtproto livekit matrixrtc openpgp,echo '#define TACKY_BUILD_$(call proto-upper,$(p)) $(if $(filter $(p),$(WASM_PROTOCOLS)),1,0)';) \
+	  $(foreach p,omemo olm otr mtproto livekit matrixrtc openpgp chatmail,echo '#define TACKY_BUILD_$(call proto-upper,$(p)) $(if $(filter $(p),$(WASM_PROTOCOLS)),1,0)';) \
 	  echo '#define TACKY_BUILD_PROTOCOLS "$(WASM_PROTOCOLS)"'; echo '#endif'; } > $(@D)/tacky_build.h
 	touch $@
 

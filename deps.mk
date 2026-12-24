@@ -176,8 +176,8 @@ floor: rust tacky-crypto media sqlite3 core crypto $(PROTO_EXTS) another-tacky
 ##   WITH_* knobs above) and the crates' versions
 .PHONY: config prune-off-exts
 crate-version = $(shell sed -n 's/^version *= *"\(.*\)"/\1/p' $(TACKY_DIR)/$(1)/Cargo.toml 2>/dev/null | head -1)
-proto-crate = $(if $(filter matrixrtc,$(1)),tacky-livekit,tacky-$(1))
-proto-state = $(if $(filter $(1),$(PROTOCOLS)),on   $(if $(filter matrixrtc,$(1)),over )$(call proto-crate,$(1)) $(call crate-version,$(call proto-crate,$(1))),$(if $(and $(filter livekit matrixrtc,$(1)),$(if $(LIVEKIT_IN_TREE),,x)),absent (not built: no tacky-livekit in this tree),off  (WITH_$(call proto-upper,$(1))=0)))
+proto-crate = $(if $(filter matrixrtc,$(1)),tacky-livekit,$(if $(filter chatmail,$(1)),tacky-openpgp,tacky-$(1)))
+proto-state = $(if $(filter $(1),$(PROTOCOLS)),on   $(if $(filter matrixrtc chatmail,$(1)),over )$(call proto-crate,$(1)) $(call crate-version,$(call proto-crate,$(1))),$(if $(and $(filter livekit matrixrtc,$(1)),$(if $(LIVEKIT_IN_TREE),,x)),absent (not built: no tacky-livekit in this tree),off  (WITH_$(call proto-upper,$(1))=0)))
 media-version := $(shell awk '/^project.tacky_media VERSION/ { print $$3; exit }' $(TACKY_DIR)/tacky-media/CMakeLists.txt 2>/dev/null)
 config-line = $(info $(shell printf '  %-15s %s' '$(1)' '$(2)'))
 define config-info
@@ -876,7 +876,10 @@ olm: $(EXT_DIR)/olm/tackyolm.so
 ## openpgp: the `tackyopenpgp` Tcl 9 extension over tacky-openpgp -> _build/ext/openpgp/
 ##   OpenPGP over rPGP (ext/openpgp/README.md), the package tacky::openpgp;
 ##   the protocol above it is tacky/xmpp/modules/ox.tcl's.
-openpgp: $(EXT_DIR)/openpgp/tackyopenpgp.so
+##   With Delta Chat (PROTO_CHATMAIL) also _build/ext/chatmail/pkgIndex.tcl:
+##   the package tacky::chatmail, by which a program over the shared
+##   extensions knows the build has it (tacky/core/build.tcl).
+openpgp: $(EXT_DIR)/openpgp/tackyopenpgp.so $(if $(PROTO_CHATMAIL),$(EXT_DIR)/chatmail/pkgIndex.tcl)
 
 $(EXT_DIR)/olm/tackyolm.so: $(EXT_SRC)/olm/olm.c $(TACKY_OLM_DIR)/include/tacky_olm.h $(EXT_COMMON_H) $(TACKY_OLM_A)
 	mkdir -p $(EXT_DIR)/olm
@@ -895,6 +898,11 @@ $(EXT_DIR)/openpgp/tackyopenpgp.so: $(EXT_SRC)/openpgp/openpgp.c $(TACKY_OPENPGP
 	    -Wl,-soname,tackyopenpgp.so -Wl,--version-script,$(EXT_DIR)/openpgp/exports.map && mv -f $@.new $@
 	printf 'package ifneeded tacky::openpgp 0.1 [list load [file join $$dir tackyopenpgp[info sharedlibextension]] Tackyopenpgp]\n' \
 	    > $(EXT_DIR)/openpgp/pkgIndex.tcl
+
+$(EXT_DIR)/chatmail/pkgIndex.tcl: $(EXT_DIR)/openpgp/tackyopenpgp.so
+	mkdir -p $(EXT_DIR)/chatmail
+	printf 'package ifneeded tacky::chatmail 0.1 {package require tacky::openpgp; package provide tacky::chatmail 0.1}\n' \
+	    > $@
 
 ## otr: the `tackyotr` Tcl 9 extension over tacky-otr -> _build/ext/otr/
 ##   OTR version 3's cryptography (ext/otr/README.md), the commands

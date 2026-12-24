@@ -95,6 +95,7 @@ void tacky_destroy_wait(tacky *t, unsigned int max_ms);
 #define TACKY_PROTOCOL_OPENPGP   0x20u /* [openpgp] OpenPGP (XEP-0373, XEP-0374, Delta Chat mail), since 1.5.0 */
 #define TACKY_PROTOCOL_MLS       0x40u /* reserved: MLS (RFC 9420), not built since 1.3.0 (parked for 2.0); never set, never reused */
 #define TACKY_PROTOCOL_LIVEKIT   0x80u /* [livekit] the LiveKit client: calls on a LiveKit SFU (MatrixRTC, MUX voice channels), since 1.3.0-beta6 */
+#define TACKY_PROTOCOL_CHATMAIL  0x100u /* [chatmail] Delta Chat through the domain's mail gateway (over OpenPGP), since 1.5.0 */
 unsigned int tacky_protocols(void);
 
 #ifdef __cplusplus

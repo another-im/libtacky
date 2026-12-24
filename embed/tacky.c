@@ -65,6 +65,9 @@ static const char *const ProtocolNames[] = {
 #ifndef TACKY_WITHOUT_OPENPGP
     "openpgp",
 #endif
+#ifndef TACKY_WITHOUT_CHATMAIL
+    "chatmail",
+#endif
     NULL
 };
 

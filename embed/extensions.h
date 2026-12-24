@@ -108,10 +108,18 @@
 #define TACKY_PROTOCOLS_OPENPGP TACKY_PROTOCOL_OPENPGP
 #endif
 
+/* Delta Chat has no extension of its own (Tcl over OpenPGP's):
+ * TACKY_WITHOUT_CHATMAIL (WITH_CHATMAIL=0) only clears its bit. */
+#ifdef TACKY_WITHOUT_CHATMAIL
+#define TACKY_PROTOCOLS_CHATMAIL 0u
+#else
+#define TACKY_PROTOCOLS_CHATMAIL TACKY_PROTOCOL_CHATMAIL
+#endif
+
 /* The protocols built in, as tacky_protocols() answers them. */
 #define TACKY_PROTOCOLS (TACKY_PROTOCOLS_OMEMO | TACKY_PROTOCOLS_OLM | TACKY_PROTOCOLS_OTR | \
                          TACKY_PROTOCOLS_MTPROTO | TACKY_PROTOCOLS_LIVEKIT | TACKY_PROTOCOLS_MATRIXRTC | \
-                         TACKY_PROTOCOLS_OPENPGP)
+                         TACKY_PROTOCOLS_OPENPGP | TACKY_PROTOCOLS_CHATMAIL)
 
 #define TACKY_EXTENSIONS(X) \
     X(Sqlite3)              \

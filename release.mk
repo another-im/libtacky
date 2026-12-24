@@ -98,7 +98,7 @@ RELEASE_LIBS_PRIVATE_android := -ldl -lz -lm -llog
 RELEASE_RUSTC := $(shell rustc --version 2>/dev/null)
 # The build switches the manifest records.
 RELEASE_SWITCHES = --build MEDIA_BACKEND=$(MEDIA_BACKEND) --build CARGO_PROFILE=release \
-    $(foreach w,OMEMO OLM OTR MTPROTO LIVEKIT MATRIXRTC OPENPGP,--build WITH_$(w)=$(WITH_$(w))) \
+    $(foreach w,OMEMO OLM OTR MTPROTO LIVEKIT MATRIXRTC OPENPGP CHATMAIL,--build WITH_$(w)=$(WITH_$(w))) \
     --build 'PROTOCOLS=$(PROTOCOLS)' --build 'RUSTC=$(RELEASE_RUSTC)'
 RELEASE_STAGE_ARGS = --version '$(RELEASE_VERSION)' --commit '$(RELEASE_COMMIT)' \
     --describe '$(RELEASE_DESCRIBE)' --abi '$(RELEASE_ABI)' --wire '$(RELEASE_WIRE)'
@@ -125,7 +125,7 @@ NOTICES_LIBRESSL := --part 'LibreSSL|$(LIBRESSL_VER)|$(LIBRESSL_TAR):COPYING'
 NOTICES_ZLIB := --part 'zlib (in Tcl)|$(TCL_VER)|$(DEPSDIR)/$(TCL_TAR):compat/zlib/LICENSE'
 # The crates merged into an archive: $(call notices-crates,TARGET[,core's cargo flags])
 notices-crates = --rust-doc '$(RELEASE_RUST_DOC)' --crates '$(TACKY_CORE_DIR)/Cargo.toml|$(1)|$(2)' \
-    $(foreach c,tacky-crypto $(foreach p,$(filter-out matrixrtc,$(PROTOCOLS)),tacky-$(p)),--crates '$(TACKY_DIR)/$(c)/Cargo.toml|$(1)|')
+    $(foreach c,tacky-crypto $(foreach p,$(filter-out matrixrtc chatmail,$(PROTOCOLS)),tacky-$(p)),--crates '$(TACKY_DIR)/$(c)/Cargo.toml|$(1)|')
 # The media library's: $(call notices-webrtc,<release>'s directory,its platform)
 WEBRTC_PIN := $(shell sed -n 's/^WEBRTC_RELEASE *?= *//p' $(TACKY_MEDIA_DIR)/webrtc.mk)
 notices-webrtc = --part 'libwebrtc and its libraries|$(WEBRTC_PIN)|$(1)/$(WEBRTC_PIN)/$(2)/NOTICE'

@@ -20,7 +20,7 @@ MAKE=${MAKE:-make}
 # each case names what it depends on.
 unset MAKEFLAGS MFLAGS MAKELEVEL REQUIRE WASM WASM_BUILT WASM_TARGET_DIR WASM_PROFILE WASM_OUT WASM_BUILD \
     MEDIA_BACKEND MEDIA_BACKENDS TACKY_MEDIA_DIR TACKY_MEDIA_BUILD TACKY_MEDIA_DL \
-    WITH_OMEMO WITH_OLM WITH_OTR WITH_MTPROTO WITH_LIVEKIT WITH_MATRIXRTC WITH_OPENPGP WITH_MLS
+    WITH_OMEMO WITH_OLM WITH_OTR WITH_MTPROTO WITH_LIVEKIT WITH_MATRIXRTC WITH_OPENPGP WITH_CHATMAIL WITH_MLS
 
 # The pinned SQLCipher release, read from deps.mk, so a bump cannot leave a
 # case naming a tarball no rule makes (which fails for another reason and
@@ -564,7 +564,7 @@ test_openpgp_is_a_protocol_of_its_own() {
     libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
     case $libs in *openpgp*) echo "the archive still merges OpenPGP: $libs"; return 1 ;; esac
     flags=$(printf '%s\n' "$db" | sed -n 's/^PROTO_EMBED_CFLAGS := //p')
-    [ "$flags" = "-DTACKY_WITHOUT_OPENPGP -DTACKY_WITH_LIVEKIT -DTACKY_WITH_MATRIXRTC" ] || { echo "the shim's flags: $flags"; return 1; }
+    [ "$flags" = "-DTACKY_WITHOUT_OPENPGP -DTACKY_WITHOUT_CHATMAIL -DTACKY_WITH_LIVEKIT -DTACKY_WITH_MATRIXRTC" ] || { echo "the shim's flags: $flags"; return 1; }
     floor=$(printf '%s\n' "$db" | sed -n 's/^floor: //p')
     case $floor in *openpgp*) echo "floor builds OpenPGP's binding: $floor"; return 1 ;; esac
     fuzz=$(printf '%s\n' "$db" | sed -n 's/^FUZZ_RUST_TARGETS := //p')
@@ -575,6 +575,26 @@ test_openpgp_is_a_protocol_of_its_own() {
     ! grep -A1 '^name = "rsa"' tacky-openpgp/Cargo.lock | grep -q '"0\.[0-9]\."' || {
         echo "tacky-openpgp locks an rsa before 0.10 (RUSTSEC-2023-0071)"; return 1; }
     return 0
+}
+
+# Delta Chat (since 1.5.0) is Tcl over OpenPGP's binding: no archive, no
+# binding of its own, off with OpenPGP, never on without it.
+test_chatmail_follows_openpgp() {
+    out=$($MAKE -s -f deps.mk config 2>&1) || { echo "config failed: $out"; return 1; }
+    case $out in *'chatmail        on   over tacky-openpgp'*) ;; *) echo "config does not say chatmail on over openpgp: $out"; return 1 ;; esac
+    out=$($MAKE -s -f deps.mk WITH_OPENPGP=0 config 2>&1) || { echo "WITH_OPENPGP=0 alone failed: $out"; return 1; }
+    case $out in *'chatmail        off  (WITH_CHATMAIL=0)'*) ;; *) echo "WITH_OPENPGP=0 left chatmail on: $out"; return 1 ;; esac
+    out=$($MAKE -s -f deps.mk WITH_OPENPGP=0 WITH_CHATMAIL=1 config 2>&1) && {
+        echo "WITH_CHATMAIL=1 WITH_OPENPGP=0 configured"; return 1; }
+    case $out in *'WITH_CHATMAIL=1 needs WITH_OPENPGP=1'*) ;; *) echo "failed, but not on the dependency: $out"; return 1 ;; esac
+    db=$(database WITH_CHATMAIL=0)
+    libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
+    case $libs in *libtackyopenpgp.a*) ;; *) echo "WITH_CHATMAIL=0 took OpenPGP: $libs"; return 1 ;; esac
+    flags=$(printf '%s\n' "$db" | sed -n 's/^PROTO_EMBED_CFLAGS := //p')
+    [ "$flags" = "-DTACKY_WITHOUT_CHATMAIL -DTACKY_WITH_LIVEKIT -DTACKY_WITH_MATRIXRTC" ] || { echo "the shim's flags: $flags"; return 1; }
+    db=$(database)
+    libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
+    case $libs in *chatmail*) echo "an archive of its own is merged: $libs"; return 1 ;; esac
 }
 
 # The cases are read from this file by its absolute path: the cd above
