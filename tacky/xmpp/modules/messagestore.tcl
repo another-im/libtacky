@@ -2282,8 +2282,8 @@ tacky::type tacky_messagestore {
             ORDER BY timestamp LIMIT 1}
     }
 
-    # Make the row at $ts unread again for $reason (`mention`, `late` or
-    # `changed`); 1 when it was not so already, or is a mention now where it
+    # Make the row at $ts unread again for $reason (`mention`, `late`,
+    # `changed`, or `waited`: message.tcl KeepUnread); 1 when it was not so already, or is a mention now where it
     # was unread again for another reason. Only a peer's message that is
     # stored, not retracted, and at or below the read point: one above it
     # is unread already.
@@ -4988,10 +4988,12 @@ tacky::type tacky_messagestore {
         }
         return $out
     }
-    # One of them given up on: it keeps its place and reads as $reason.
-    method waitingOver {chatJid ts reason} {
+    # One of them given up on: it keeps its place and reads as $reason, its
+    # stanza $rawXml from then on ("": as it is).
+    method waitingOver {chatJid ts reason {rawXml ""}} {
         set ts [Int $ts]
-        $db eval {UPDATE chat_message SET unreadable='', encryption=$reason
+        $db eval {UPDATE chat_message SET unreadable='', encryption=$reason,
+                raw_xml=CASE WHEN $rawXml != '' THEN $rawXml ELSE raw_xml END
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
               AND kind='message' AND unreadable='waiting'}
         expr {[$db changes] ? $ts : ""}

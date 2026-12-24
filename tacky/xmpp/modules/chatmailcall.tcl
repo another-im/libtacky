@@ -546,17 +546,16 @@ tacky::type tacky_chatmailcall {
     # From the chatmail module: a call's mail, opened
     # =====================================================================
 
-    # WHAT is the mail's Chat-Content (call, call-accepted, call-ended), R
+    # WHAT is the mail's Chat-Content (call, call-accepted, call-ended), CHAT
+    # the chat it is of (the contact its signer is, whichever of their
+    # addresses it came from; chatmail.tcl CallChat), R
     # what it says (chatmail::read), OWN whether it is our own (another
     # device of ours), KNOWN whether its signature is by a key that spoke
     # for its sender before it, ARRIVAL when it reached us in microseconds
     # ("" for now). 1 when the mail is the call's and makes no row.
-    method Mail {what stanza r own known arrival} {
+    method Mail {what chat r own known arrival} {
         set h [dict get $r headers]
-        set from [xsearch $stanza -get @from]
-        if {$own} { set from [xsearch $stanza -get @to] }
-        if {$from eq "" || [catch {jid norm [jid bare $from]} chat]} { return 0 }
-        if {[$mail AddrOf $chat] eq ""} { return 0 }
+        if {$chat eq "" || [$mail AddrOf $chat] eq ""} { return 0 }
         set msgid [dict get $r msgid]
         if {$what eq "call"} {
             # Our own other device's call: no row of words here.

@@ -22,14 +22,20 @@ A build can leave it out (`WITH_CHATMAIL=0`).
   key was taken off or a contact's revoked. A message under XEP-0374 that
   comes all the same is read.
 - Contacts are JIDs of the gateway (`bob\40example.org@delta.example.net`),
-  groups its rooms. Write to them as to anyone: `message send`, files,
+  groups its rooms. Somebody on your own server who uses a Delta Chat app is
+  such a contact too, once their key is known. Write to them as to anyone: `message send`, files,
   albums, replies, edits, reactions, forwards and retractions all work.
   Polls do not, and a file is at most about 34 MiB: both are refused.
+- A Delta Chat user may have several mail addresses. They are one contact and
+  one chat all the same, known by their key: a message goes to every address,
+  and one from any of them is in that chat.
 - Invite and Join: `chatmail invite` gives a code and a link to show as a
   QR code; `chatmail join` takes one scanned or pasted. Both sides end up
   verified (`<Verified>`), which is the lock on their messages; before
   that a row says `untrusted_sender`. A code
   works for anyone who scans it for 7 days; `invite` again makes a new one.
+  A group's code from an app that leaves out the invite number is refused
+  (`{CHATMAIL REFUSED v3}`).
 - `chatmail prefs` sets what the gateway lets in: classic mail (none,
   contacts, all), strangers' first messages, read receipts.
 
@@ -56,8 +62,16 @@ without a key does: the message fails, naming them.
 A mail that came before the device had the account's key, or whose
 ciphertext could not be fetched, is a placeholder: `encryption`
 `unreadable:urn:xmpp:openpgp:0`, `unreadable` `waiting`. It becomes the
-message in its place, with an `<Edited>` and the chat's `<CatchupDone>`, when
-the key comes or the server answers.
+message, with an `<Edited>` and the chat's `<CatchupDone>`, when the key comes
+or the server answers. It may move up to when it was written: then a
+`<Removed>` and a `<New>` with the same id follow. It is no new message, so
+ring for it no second time. When that is above what the user has read already it
+stays unread all the same: `unread_again` `waited`, read like a corrected
+message (docs/corrections.md).
+
+A message to a group from somebody not known to be in it waits the same way
+in the chat with them, until a member's message says they are. At most 200 of
+these wait, 20 of one sender, for 14 days.
 
 `<KeyChanged>` says a contact's mail is signed by another key than before. For
 a verified contact nothing changes until the user says so; show it like a
@@ -119,6 +133,23 @@ Other limits, said plainly:
   it says how many mails are still being fetched or wait to ring.
 - Not tried yet with a real Delta Chat app (2026-12-24): the mails follow
   chatmail core 2.73/2.74's source.
+
+#### Limits
+
+- Groups need a gateway of version 0.2: an older one refuses what is sent to
+  them.
+- A group is joined by a link that has an invite number (`i=`); a contact's
+  link works without.
+- A contact keeps the address they were first known by as their JID, also when
+  they have left it. Messages go to the addresses they have today.
+- A message a contact writes from an address where another, verified contact is
+  known shows unsigned, in the chat with that other one.
+- A contact kept since a 1.3 beta is recognised at a new address only after
+  their next signed message.
+- With strangers kept out, a stranger's small mail is still decrypted, never
+  shown and nothing learnt from it, to see whether a contact wrote it from a new
+  address.
+- Many addresses together can push older waiting messages out of the 200.
 
 #### Other OpenPGP clients
 

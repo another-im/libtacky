@@ -44,6 +44,7 @@ proc ::mf::reset {} {
     set ::mf::Features 1
     set ::mf::Receipts 1
     set ::mf::Deaf {}
+    set ::mf::OldMembers 0
     # The upload services' blobs (GET url -> bytes), the transfers answered.
     array unset ::mf::Blobs
     array set ::mf::Blobs {}
@@ -167,6 +168,8 @@ proc ::mf::iq {cl s} {
         }
         if {$ns eq $::mf::NS} {
             lappend ::mf::Hints [list $cl $to $q]
+            # A gateway that knows members by their address alone.
+            if {$::mf::OldMembers && [llength [xsearch $q member addr]]} { refuse $cl $s bad-request; return }
             if {[dict get $q tag] eq "prefs" && $type eq "get"} {
                 answer $cl $s result [j prefs -ns $::mf::NS -classic contacts -strangers true -mdn true]
                 return
@@ -311,6 +314,10 @@ proc ::mf::message {cl s} {
         }]
     }
 }
+
+# An invite's CODE as an app that knows no SecureJoin v3 wrote it: the
+# exchange that begins with a request in the clear.
+proc ::mf::classic {code} { string map {v=3& ""} $code }
 
 # The mails client CL wrote, as stanzas.
 proc ::mf::mails {cl} {
