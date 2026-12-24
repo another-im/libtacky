@@ -12,12 +12,16 @@ Security
   they were read, one of them for minutes, and again when the archive
   brought it; every version since 1.0 is affected. The work spent on one
   message's fallback spans, thumbnails, pubsub events and status codes, on
-  the numbers of a stanza, and on what of it goes into the log, is bounded
-  now. A message with more than 256 fallback spans is shown whole. The room
-  service (`tacky::xmpp::mucservice`) reads the numbers of its queries,
-  joins and forms the same way, and refuses a `muc#maxhistoryfetch` that is
-  empty or no number (it was stored and ignored). `tacky::xmpp::isint`,
-  `uint` and `isdecimal` read a number off the wire for any component.
+  the numbers of a stanza, of a Matrix event and of a MUX service, and on
+  what of a stanza goes into the log, is bounded now. A message with
+  more than 256 fallback spans is shown whole. The room service
+  (`tacky::xmpp::mucservice`) reads the numbers of its queries, joins and
+  forms the same way, and refuses a `muc#maxhistoryfetch` that is empty or
+  no number (it was stored and ignored). One `muc#admin` set
+  changes at most 200 affiliations or roles there; a longer one changes
+  nothing and is refused as policy-violation, an owner's too.
+  `tacky::xmpp::isint`, `uint` and `isdecimal` read a number off the wire
+  for any component.
 - **A room that was encrypted with OMEMO here is not written to in the
   clear because the room or its service says something else of itself
   later.** When it is no longer members-only or non-anonymous, or its
