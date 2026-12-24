@@ -211,7 +211,9 @@ if 0 {
             says otherwise, and an address that is pending
         $client mux ModePending $jid        -> 1 for an address on a MUX
             service, a room's or a channel's, that has not said its mode
-            (since 1.5.0-beta2). It ends with, on the bus,
+            (since 1.5.0-beta2). Asked as room?join wherever $jid is known
+            to be a room: a bare JID counts only where something here knows
+            it as one, a gateway's people sharing its rooms' domain. It ends with, on the bus,
             mux:<ModeSettled> -jid J -encryption E (EncryptionOf's word; ""
             when the service turned out to be no MUX one)
         $client mux Unwritable $jid         -> 1 for a lobby that names an
@@ -1081,7 +1083,7 @@ tacky::type tacky_mux {
     method KeepChannel {jid ch {said ""}} {
         # Every writer passes here, so none escapes the pin; and a record
         # that goes leaves its channel's mode behind.
-        set pending [$self ModePending $jid]
+        set pending [$self Unsaid $jid]
         set mode [$self ModeOf $jid]
         if {$ch eq ""} {
             # Not while the record is all the store has to say it by.
@@ -1094,7 +1096,7 @@ tacky::type tacky_mux {
         if {$same && [$self ModeOf $jid] eq $mode} return
         if {!$same} { $self StoreRecord $jid $ch }
         $client bus publish mux:<Channel> -jid $jid
-        if {$pending && ![$self ModePending $jid]} { $self Settled $jid }
+        if {$pending && ![$self Unsaid $jid]} { $self Settled $jid }
         $self TellChoice $jid
         $self SetLevel $jid
     }
@@ -1323,24 +1325,41 @@ tacky::type tacky_mux {
     # lobby kept as encrypted, whatever is known of it now, an address on a
     # MUX service that has not said what it is (ModePending), or a lobby
     # whose user has to choose first (LobbyChoice).
-    method MustEncrypt {jid} {
-        set jid [Keyed $jid]
+    method MustEncrypt {chat} {
+        set jid [Keyed $chat]
         if {$jid eq "" || [jid username $jid] eq ""} { return 0 }
         set mode [$self ModeOf $jid]
         if {$mode eq "clear"} { return [expr {[$self LobbyChoice $jid] eq "required"}] }
         if {$mode ne ""} { return 1 }
-        $self ModePending $jid
+        $self ModePending $chat
     }
 
-    # Whether JID is an address on a MUX service whose mode is not known
-    # yet: a room or a channel, which only its own service tells (a dot in
-    # it says nothing, mux-0 §3). It ends with mux:<ModeSettled> -jid J
+    # Whether JID is a room's or a channel's address on a MUX service whose
+    # mode is not known yet: which of the two, only its own service tells (a
+    # dot in it says nothing, mux-0 §3). It ends with mux:<ModeSettled> -jid J
     # -encryption E (EncryptionOf; "" where the service turned out to be no
-    # MUX one).
+    # MUX one). A gateway's domain can hold rooms and people both: a bare JID
+    # is taken for a room's only where something here says that it is one;
+    # room?join says so itself.
     method ModePending {jid} {
+        set room [string match {*\?join} $jid]
         set jid [Keyed $jid]
-        if {$jid eq "" || [jid username $jid] eq "" || [$self ModeOf $jid] ne ""} { return 0 }
-        $self OnMuxDomain $jid
+        expr {[$self Unsaid $jid] && ($room || [$self IsRoomHere $jid])}
+    }
+
+    method Unsaid {jid} {
+        expr {$jid ne "" && [jid username $jid] ne "" && [$self ModeOf $jid] eq "" && [$self OnMuxDomain $jid]}
+    }
+
+    # Learnt as a MUX room, a room of ours, one muc is in or remembers,
+    # bookmarked, or followed over MUC/Sub.
+    method IsRoomHere {jid} {
+        if {[$self ChannelOf $jid] ne "" || [$self MemberState $jid] ne ""} { return 1 }
+        foreach ask {{muc IsKnown} {muc Subscribed}} {
+            if {![catch {$client {*}$ask $jid} is] && $is} { return 1 }
+        }
+        if {![catch {$client bookmarks Row $jid} row] && $row ne ""} { return 1 }
+        expr {![catch {$client muc PrivacyOf $jid} p] && [dict get $p known]}
     }
 
     # A lobby encrypted in a way this client does not know: nothing with
@@ -1463,13 +1482,13 @@ tacky::type tacky_mux {
     # none (a lobby or a channel in the clear, also one whose record went),
     # omemo or megolm, as kept; unsupported (Unwritable); unknown while
     # JID has not said (ModePending); "" for a JID on no MUX service.
-    method EncryptionOf {jid} {
-        set jid [Keyed $jid]
+    method EncryptionOf {chat} {
+        set jid [Keyed $chat]
         if {$jid eq ""} { return "" }
         switch -- [$self ModeOf $jid] {
             clear { return none }
             unsupported { return unsupported }
-            "" { return [expr {[$self ModePending $jid] ? "unknown" : ""}] }
+            "" { return [expr {[$self ModePending $chat] ? "unknown" : ""}] }
         }
         return [expr {[$self IsMegolmChannel $jid] ? "megolm" : "omemo"}]
     }
@@ -1511,7 +1530,7 @@ tacky::type tacky_mux {
     # domain is a plain MUC service now. The domain says which, asked once a
     # connection; it is not taken off for less than its own word.
     method AskDomain {jid} {
-        if {![$self ModePending $jid]} return
+        if {![$self Unsaid $jid]} return
         set domain [jid domain $jid]
         if {[dict exists $DomainAsked $domain]} {
             if {[dict get $DomainAsked $domain] ne ""} { dict lappend DomainAsked $domain $jid }

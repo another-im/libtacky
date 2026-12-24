@@ -2341,8 +2341,8 @@ test mux-a-channel-s-address-not-learnt-yet-takes-nothing-in-the-clear \
     {*}$m2_env -body {
         clear_learn item {}
         set new proj.new@$SVC
-        set r [list [c mux MustEncrypt $new] [c mux ChannelOf $new] [c omemo IsEnabled $new?join] \
-            [c mux MustEncrypt team.x@conference.example.org] [c mux MustEncrypt other@$SVC]]
+        set r [list [c mux MustEncrypt $new?join] [c mux ChannelOf $new] [c omemo IsEnabled $new?join] \
+            [c mux MustEncrypt team.x@conference.example.org?join] [c mux MustEncrypt other@$SVC?join]]
         clear_service [list $CLEAR]
         call room -jid $new
         lappend r [clear_state $new]
@@ -2452,7 +2452,7 @@ test mux-create-a-channel-made-otherwise-is-a-mismatch \
         set ::DEV proj.three@$SVC
         clear_makes {}
         on info {apply {{iq p} { list error service-unavailable }}}
-        lappend r [call create_channel -room $ROOM -slug three -encryption none] [c mux MustEncrypt $::DEV]
+        lappend r [call create_channel -room $ROOM -slug three -encryption none] [c mux MustEncrypt $::DEV?join]
     } \
       -result [list "ERROR: mode_mismatch\nproj.dev@mux.test.example.com\nomemo" $SEALED \
           "ERROR: mode_mismatch\nproj.two@mux.test.example.com\nnone" $SEALED \
@@ -2551,8 +2551,8 @@ test mux-a-restored-store-knows-its-mux-services \
     {a store with a kept mode and no channel's record (a restored one), its service not heard of yet: another channel's address there takes nothing in the clear, before it is learnt} \
     {*}$m2_env -body {
         [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] mux_mode [list $DEV] encrypted]]
-        list [c mux MustEncrypt $DEV] [c mux MustEncrypt proj.new@$SVC] [c omemo IsEnabled proj.new@$SVC?join] \
-            [c mux MustEncrypt proj.new@elsewhere.example]
+        list [c mux MustEncrypt $DEV] [c mux MustEncrypt proj.new@$SVC?join] [c omemo IsEnabled proj.new@$SVC?join] \
+            [c mux MustEncrypt proj.new@elsewhere.example?join]
     } -result {1 1 1 0}
 
 # The store takes no mode (1), or does again (0).
@@ -2685,7 +2685,7 @@ proc lobby_learn {how {jid ""}} {
 # {encryption must-encrypt pending unwritable OMEMO-channel kept}
 proc lobby_state {{jid ""}} {
     if {$jid eq ""} { set jid $::ROOM }
-    list [c mux EncryptionOf $jid] [c mux MustEncrypt $jid] [c mux ModePending $jid] [c mux Unwritable $jid] \
+    list [c mux EncryptionOf $jid?join] [c mux MustEncrypt $jid?join] [c mux ModePending $jid?join] [c mux Unwritable $jid] \
         [c mux IsOmemoChannel $jid] [mode_row $jid]
 }
 proc settled {} {
@@ -2761,9 +2761,9 @@ test mux-a-room-on-a-mux-service-is-pending-until-it-says \
         call service -jid $SVC
         settled
         set r [list [lobby_state] [lobby_state a.b@$SVC] [c mux ModePending $ROOM?join] \
-            [c mux ModePending x@conference.example.org] [c mux ModePending $SVC]]
+            [c mux ModePending x@conference.example.org?join] [c mux ModePending $SVC]]
         set m [tacky_mux create %AUTO% -client c]
-        lappend r [$m ModePending $ROOM] [c omemo IsEnabled $ROOM?join]
+        lappend r [$m ModePending $ROOM?join] [c omemo IsEnabled $ROOM?join]
         $m destroy
         lobby_learn info; lobby_learn info
         lappend r [lobby_state] $::settled
@@ -2772,6 +2772,19 @@ test mux-a-room-on-a-mux-service-is-pending-until-it-says \
         lappend r [lobby_state a.b@$SVC] [c mux RoomOf a.b@$SVC] $::settled
     } -result [list $LPENDING $LPENDING 1 0 0 1 1 $LCLEAR [list [list $ROOM none]] \
         $LSEALED a.b@$SVC [list [list $ROOM none] [list a.b@$SVC omemo]]]
+
+test mux-a-person-on-a-mux-service-s-domain-is-no-room \
+    {a gateway whose domain holds MUX rooms and people: a contact's bare JID there, a dot in it or not, is not pending, takes a line in the clear and is no room to OMEMO; an address something here knows as a room is one, bare too} \
+    {*}$m2_env -body {
+        c mux NoteService $ROOM
+        set r {}
+        foreach who [list bob@$SVC bob.smith@$SVC] {
+            lappend r [c mux ModePending $who] [c mux MustEncrypt $who] [c mux EncryptionOf $who] [c omemo IsRoom $who] \
+                [c message MustEncrypt $who] [c message MustEncrypt $who?join]
+        }
+        c bookmarks Put [dict create jid team@$SVC name x autojoin 1 nick me password "" extensions_xml ""]
+        lappend r [c mux ModePending team@$SVC]
+    } -result {0 0 {} 0 0 1 0 0 {} 0 0 1 1}
 
 test mux-a-lobby-from-before-its-mode-was-kept-is-pending \
     {a store of 1.4.2 or beta1: the lobby's record with no mode; its disco#info, without the field on a service of before, settles it as clear} \
@@ -2806,13 +2819,13 @@ test mux-a-service-that-is-mux-no-more-lets-its-rooms-go \
         settled
         lobby_service "" $ROOM 0
         set ::svc_mux 0
-        set r [list [c mux ModePending $ROOM]]
+        set r [list [c mux ModePending $ROOM?join]]
         lobby_learn info
         set m [tacky_mux create %AUTO% -client c]
-        lappend r [lobby_state] $::settled [$m ModePending $ROOM] [$m MustEncrypt two@$SVC]
+        lappend r [lobby_state] $::settled [$m ModePending $ROOM?join] [$m MustEncrypt two@$SVC]
         $m destroy
         lobby_service none; lobby_learn info
-        lappend r [lobby_state] [c mux ModePending other@$SVC]
+        lappend r [lobby_state] [c mux ModePending other@$SVC?join]
     } -result [list 1 {{} 0 0 0 0 {}} [list [list $ROOM {}]] 0 1 $LCLEAR 1]
 
 test mux-only-the-room-s-own-service-says-a-lobby-s-mode \
@@ -2827,7 +2840,7 @@ test mux-only-the-room-s-own-service-says-a-lobby-s-mode \
         }}}
         call channels -room evil@$SVC
         # Listed by another room as if it were its channel: encrypted at most.
-        set r [list [c mux MustEncrypt $ROOM]]
+        set r [list [c mux MustEncrypt $ROOM?join]]
         foreach from [list stranger@elsewhere.example evil@$SVC] {
             c.conn feed [j message -type headline -from $from {
                 j event -ns http://jabber.org/protocol/pubsub#event {
@@ -2837,7 +2850,7 @@ test mux-only-the-room-s-own-service-says-a-lobby-s-mode \
         }
         c.conn feed [j message -type groupchat -from $ROOM/mallory -id m1 { j body -body hi; j joined -ns $::NS -encryption none }]
         c.conn feed [j presence -from $ROOM/mallory { j channel -ns $::NS -encryption none }]
-        lappend r [c mux MustEncrypt $ROOM]
+        lappend r [c mux MustEncrypt $ROOM?join]
     } -result {1 1}
 
 test mux-a-converted-room-with-a-dot-is-a-room \
