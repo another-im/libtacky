@@ -203,6 +203,83 @@ test calls-direct-start-not-once-a-device-announces {a device that announces XEP
         list [d_sent] [d_state $sid]
     } -result {{} {proposed peer@example.com 0}}
 
+# A device of the contact's comes online whose disco#info answer is still
+# out: the query's id.
+proc d_unresolved {full features} {
+    set q [j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category client -type phone -name [jid resource $full]
+        foreach f $features { j feature -var $f }
+    }]
+    c.conn feed [j presence -from $full {
+        j c -ns http://jabber.org/protocol/caps -hash sha-1 -node http://example.test \
+            -ver [c.caps HashDiscoQuery $q]
+    }]
+    list [xsearch [lindex [c.conn get_written] end] -get @id] $full $q
+}
+
+proc d_resolve {asked} {
+    lassign $asked id full q
+    c.conn feed [j iq -type result -from $full -id $id { j #as-is $q }]
+}
+
+foreach {name features state sent} {
+    xep0353 {JMI} {proposed peer@example.com 0} {}
+    plain {CALLS} {proposed peer@example.com/pc 1} {{session-initiate peer@example.com/pc}}
+} {
+    test calls-direct-start-waits-for-an-unresolved-device-$name "a device whose features are still being asked for may be one that seals its calls: no direct start to the other until its answer comes, $name" \
+        {*}$direct_env -body [string map [list @F@ $features] {
+            d_online $D_PC $D_CALLS
+            set asked [d_unresolved $D_PHONE [dict get [list JMI [list {*}$D_CALLS $D_JMI] CALLS urn:xmpp:receipts] @F@]]
+            c.conn clear
+            set sid [c.calls start -to $D_BARE]
+            d_wait 80
+            set waiting [list [d_sent] [d_state $sid]]
+            c.conn clear
+            d_resolve $asked
+            if {[lindex [d_state $sid] 2]} { d_offer $sid }
+            list $waiting [d_state $sid] [d_sent]
+        }] -result [list {{{propose peer@example.com}} {proposed peer@example.com 0}} $state $sent]
+}
+
+test calls-direct-start-once-caps-gives-up-on-a-device {a device that refuses to say its features is given up by caps, one that leaves is none any more: the call looks again by itself and starts} \
+    {*}$direct_env -body {
+        set ms $::tacky_calls::DIRECT_RECHECK_MS
+        set ::tacky_calls::DIRECT_RECHECK_MS 20
+        try {
+            d_online $D_PC $D_CALLS
+            lmap how {refuses leaves} {
+                set asked [d_unresolved $D_PHONE [list urn:example:$how]]
+                set sid [c.calls start -to $D_BARE]
+                d_wait 60
+                set before [lindex [d_state $sid] 2]
+                if {$how eq "refuses"} {
+                    c.conn feed [j iq -type error -from $D_PHONE -id [lindex $asked 0] {
+                        j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                    }]
+                } else {
+                    c.conn feed [j presence -from $D_PHONE -type unavailable]
+                }
+                d_wait 60
+                set after [lrange [d_state $sid] 1 2]
+                c.calls hangup -sid $sid
+                list $before $after
+            }
+        } finally { set ::tacky_calls::DIRECT_RECHECK_MS $ms }
+    } -result {{0 {peer@example.com/pc 1}} {0 {peer@example.com/pc 1}}}
+
+test calls-direct-start-unresolved-device-rings-out {the features never come within the ring: no session is started, and the call rings out at its time} \
+    {*}$direct_env -body {
+        set ::tacky_calls::RING_TIMEOUT_MS 200
+        d_online $D_PC $D_CALLS
+        d_unresolved $D_PHONE [list {*}$D_CALLS $D_JMI]
+        c.conn clear
+        set sid [c.calls start -to $D_BARE]
+        d_wait 80
+        set waiting [d_state $sid]
+        d_wait 220
+        list $waiting [d_sent] [d_state $sid] [d_rows]
+    } -result {{proposed peer@example.com 0} {{propose peer@example.com} {retract peer@example.com}} gone {{unanswered out}}}
+
 foreach action {ringing proceed reject} {
     test calls-direct-start-not-after-$action "a <$action/> answers the propose: no direct start, the call goes as ever" \
         {*}$direct_env -body [string map [list @ACTION@ $action] {

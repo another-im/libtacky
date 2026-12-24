@@ -396,7 +396,8 @@ Fixed
   called (issue #133).** `callable` no longer asks for
   `urn:xmpp:jingle-message:0` where the device announces DTLS-SRTP. The call starts with the usual `<propose/>`;
   where no device of the contact announces XEP-0353 and none answers within
-  five seconds, the session is started with the best device directly. A
+  five seconds, the session is started with the best device directly, but
+  not while a device online has yet to say what it supports. A
   device that answers late still gets the call, and a hangup stops both.
   Such a session is not sealed with OMEMO
   (`encryption` is `none`), so there is none with a contact whose calls were
