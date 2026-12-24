@@ -3534,19 +3534,15 @@ test omemo-muc-room-we-alone-wrote-in-is-held-without-its-echo {a room in which 
         list $first $kept [::t::heldTo "to an open room"]
     } -result {1 1 {1 room_was_encrypted 0 failed encrypt 1}}
 
-test omemo-muc-room-memory-is-written-again-after-a-rollback {an encrypted message whose burst's commit fails, delivered again: the room's memory (encrypted/<room>) is written with it, though the lost burst had written it once} \
+test omemo-muc-room-memory-is-written-again-after-a-rollback {a room's memory (encrypted/<room>) whose row went with a rolled-back burst is written again by the next message there, not taken for written} \
     {*}$::t::common -body {
         ::t::privateRoom v2
-        ::t::learnJuliet $::t::H($::t::ROMEO,11) v2
-        set m [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo "mango" v2]
-        set db [[c store] db]
-        $db commit_hook {expr 1}
-        catch {c conn feed $m}
-        catch {::t::settle}
-        $db commit_hook {}
+        c omemo NoteEncrypted $::t::ROOM
+        # The burst that wrote the row did not commit (client.tcl AckHeld).
+        c omemo DeleteRows omemo_muc [list encrypted/$::t::ROOM]
+        c bus publish <RolledBack>
         set lost [[c store] module_get_text [c account_id] omemo_muc encrypted/$::t::ROOM]
-        c conn feed $m
-        ::t::settle
+        ::t::say "under the padlock"
         list $lost [[c store] module_get_text [c account_id] omemo_muc encrypted/$::t::ROOM]
     } -result {{} 1}
 
