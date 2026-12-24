@@ -74,13 +74,15 @@ namespace eval ::test::mux_leave_int {
         wait_events [lmap acc [list $ME $B] { list message <CatchupDone> -acc $acc -jid "" }] $TIMEOUT
     }
 
+    # Public, so that the service says of who is out that it is out: a
+    # private room answers <no-such-room/>, on which the bookmarks stay.
     # An open room of ME's with a text channel, B a member of it with both
     # bookmarked and joined.
     proc openRoom {name} {
         variable ME
         variable B
         variable Lefts {}
-        set made [mux $ME create -service $::env(XMPP_COMPONENT_DOMAIN) -name $name -template community -join_model open]
+        set made [mux $ME create -service $::env(XMPP_COMPONENT_DOMAIN) -name $name -template community -join_model open -public 1]
         set room [dict get $made room]
         tacky bookmarks item -acc $ME -jid $room -autojoin 1
         set ch [dict get [lindex [dict get [mux $ME create_channel -room $room -slug notes -name Notes -kind text] channels] 0] jid]
