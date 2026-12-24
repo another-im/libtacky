@@ -527,6 +527,22 @@ test omemo-muc-a-line-written-as-encrypted-fails-in-a-clear-channel {since 1.5.0
         lappend out [lmap m [::t::sent] { list [llength [xsearch $m encrypted]] [xsearch $m body -get body] }]
     } -result {0 failed encrypt {{0 {sealed words}}}}
 
+test omemo-muc-no-answer-is-no-permission-to-send-in-the-clear {since 1.5.0-beta1: when whether a chat takes lines in the clear cannot be told (the mux module fails), a clear channel's line does not go in the clear; a contact's chat is not touched by it} \
+    {*}$::t::common -body {
+        ::t::clearRoom
+        mock_rename ::tacky_mux MustEncrypt MustEncrypt.real
+        mock_proc ::tacky_mux MustEncrypt {jid} { error "the store is gone" }
+        c conn clear
+        catch {c message send -chat $::t::ROOM?join -body "not now"}
+        ::t::settle
+        set out [list [llength [lmap m [::t::sent] { if {[llength [xsearch $m encrypted]]} continue; set m }]] \
+            [c message MustEncrypt $::t::ROOM?join] [c message MustEncrypt tybalt@capulet.lit]]
+        mock_rename ::tacky_mux MustEncrypt {}
+        mock_rename ::tacky_mux MustEncrypt.real MustEncrypt
+        set s [::t::say "now it goes"]
+        lappend out [llength [xsearch $s encrypted]] [xsearch $s body -get body]
+    } -result {0 1 0 0 {now it goes}}
+
 test omemo-muc-an-encrypted-channel-that-says-clear-is-sealed-still {since 1.5.0-beta1: an encrypted channel whose disco#info says it is clear now: lines, corrections and a plaintext resend never leave in the clear} \
     {*}$::t::common -body {
         c mux KeepChannel $::t::ROOM [dict create room lab-r@chat.capulet.lit kind text]

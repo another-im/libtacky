@@ -17501,7 +17501,13 @@ tacky::type tacky_message {
     # private chat is one.
     method MustEncrypt {chatJid} {
         if {![$client has mux] || [string first / $chatJid] >= 0} { return 0 }
-        expr {![catch {$client mux MustEncrypt $chatJid} m] && $m}
+        # An error is no permission: a room's chat then takes nothing in
+        # the clear, a contact's goes as it would.
+        if {[catch {$client mux MustEncrypt $chatJid} m]} {
+            jlog error "message: whether $chatJid takes a line in the clear is not known ($m)"
+            return [string match {*\?join} $chatJid]
+        }
+        return $m
     }
 
     # Whether STANZA is a line with its words in the clear for a chat that
