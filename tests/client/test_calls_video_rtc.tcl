@@ -380,6 +380,29 @@ test video-rtc-accept-without-video {juliet calls with video and romeo's accept 
         } finally { set ::vc_audio_only 0 }
     } -result {1 0 0 0 0 0}
 
+test video-rtc-calls-that-cross-leave-one {romeo presses Call while juliet's call rings at him: whichever sid is the lower, one call is left on both sides, it rings on one, is answered there and connects} \
+    -constraints nativeMedia {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        set r {}
+        foreach round {1 2 3} {
+            set ::_emitted {}
+            set a [c.calls start -to $R]
+            vc_wait {[vc_has $R <Incoming>]}
+            set b [c2.calls start -to $J]
+            vc_settle
+            set left [lindex [lsort [list $a $b]] 0]
+            set one [expr {[lmap x [c.calls list] {dict get $x sid}] eq [list $left]
+                && [lmap x [c2.calls list] {dict get $x sid}] eq [list $left]}]
+            [expr {$left eq $a ? "c2" : "c"}].calls accept -sid $left
+            set up [vc_wait {[vc_has $J <Active>] && [vc_has $R <Active>]}]
+            lappend r [list $one $up [vc_has $J <Failed>] [vc_has $R <Failed>]]
+            c.calls hangup -sid $left
+            vc_settle
+        }
+        set r
+    } -result {{1 1 0 0} {1 1 0 0} {1 1 0 0}}
+
 test video-rtc-audio-call-has-no-video {the same rig without -video connects and never names a stream} \
     -constraints nativeMedia {*}$vc_env -body {
         set J $::test::vc::JBARE

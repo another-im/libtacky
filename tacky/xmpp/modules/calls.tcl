@@ -40,7 +40,7 @@
 # tacky listen calls <Ringing>         $cmd  ;# -sid $sid          (caller side: peer device alerting)
 # tacky listen calls <Active>          $cmd  ;# -sid $sid -since $us  (RTP flowing; -since is when it
 #                                            ;#   first did, in microseconds, kept across an ICE restart)
-# tacky listen calls <Ended>           $cmd  ;# -sid $sid -outcome $o -direction in|out -duration_ms $n -video $b  (terminal — normal teardown)
+# tacky listen calls <Ended>           $cmd  ;# -sid $sid -outcome $o -direction in|out -duration_ms $n -video $b ?-reason tie-break?  (terminal — normal teardown)
 # tacky listen calls <Failed>          $cmd  ;# same fields, -outcome failed, -reason $text  (terminal — unrecoverable)
 #
 # -outcome names how it ended: ended (connected, then hung up; -duration_ms
@@ -582,13 +582,82 @@ tacky::type tacky_calls {
         $self OneCall "another call was started"
         set sid [$self NewSid]
         set wantVideo [expr {$opts(-video) ? 1 : 0}]
+        # Their call rings here already ("Calls that cross" below): ours
+        # with the lower sid wins, and theirs is over before ours goes out.
+        set lost 0
+        foreach theirs [$self RingsFrom $bare] {
+            if {[string compare $sid $theirs] < 0} { $self DropCrossed $theirs } else { set lost 1 }
+        }
         dict set Calls $sid [$self NewCallDict $bare 1 proposed $wantVideo]
         $self LearnGateway $sid
         $self ArmRingTimer $sid
         $client emit calls <Outgoing> -sid $sid -to $bare -video $wantVideo
+        if {$lost && [dict get $Calls $sid matrix]} {
+            # After the host has the sid.
+            tacky::clock after 0 [mymethod LoseCrossed $sid]
+            return $sid
+        }
         $self SendJmi $bare $sid [$self BuildJmiMessage $bare propose $sid 1 $wantVideo]
         $self ArmDirectStart $sid
         return $sid
+    }
+
+    # -- Calls that cross (XEP-0353 §4.1; anotherim-js #279) ---------------
+    #
+    # Two people calling each other at once are left with one call, the one
+    # with the lower sid. The side that reads the other's propose while its
+    # own is out settles it there (HandleJmiPropose), and says nothing on
+    # the wire for its own when that one loses. So a side whose user presses
+    # Call while the other's call rings here has read that propose before
+    # its own went out, and settles it as it places the call (start):
+    #   - ours lower: theirs is rejected with <tie-break/>, which stops the
+    #     ring here and on our other devices, and ours goes out;
+    #   - theirs lower: it rings on, the call that goes on. Ours goes out all
+    #     the same, and the peer turns it away with a <tie-break/>, or rings
+    #     when theirs was over by then. A Matrix peer has no word for a call
+    #     it does not take (it ignores the invite), so to one none is sent
+    #     and ours ends at once (LoseCrossed).
+    # Whichever of the two is answered first ends the other: accept retracts
+    # ours, and a <proceed/> to ours rejects theirs. A call dropped so ends
+    # with <Ended> -reason tie-break and leaves no row in the chat, here
+    # (Finish) or on our other devices (ObserveSibling): the other call's
+    # row is the one of the two people's call.
+
+    # The sids of $bare's calls ringing here (an XEP-0482 invite's aside,
+    # which knows no tie-break).
+    method RingsFrom {bare} {
+        set out {}
+        dict for {sid call} $Calls {
+            if {![dict get $call initiator] && [dict get $call state] eq "ringing"
+                    && ![dict exists $call invite] && [jid matches-bare [dict get $call peer] $bare]} {
+                lappend out $sid
+            }
+        }
+        return $out
+    }
+
+    # Their ringing call lost to ours.
+    method DropCrossed {sid} {
+        set peer [dict get $Calls $sid peer]
+        $self SendJmi $peer $sid [$self BuildJmiMessage $peer reject $sid 0 0 expired 1]
+        $self Finish $sid declined tie-break
+    }
+
+    # Our call lost to theirs with no word to the peer.
+    method LoseCrossed {sid} {
+        if {![dict exists $Calls $sid] || [dict get $Calls $sid state] ne "proposed"} return
+        $self Finish $sid unanswered tie-break
+    }
+
+    # Theirs is being answered while ours to the same account still waits.
+    method RetractCrossed {bare} {
+        dict for {sid call} $Calls {
+            if {![dict get $call initiator] || [dict get $call state] ne "proposed"
+                    || ![jid matches-bare [dict get $call peer] $bare]} continue
+            $self DropDirect $sid cancel
+            $self SendJmi $bare $sid [$self BuildJmiMessage $bare retract $sid 0 0 expired 1]
+            $self Finish $sid unanswered tie-break
+        }
     }
 
     # Why calls are ruled out, as a sentence, or "" when they are not. An
@@ -824,6 +893,7 @@ tacky::type tacky_calls {
         if {$event eq "Failed"} {
             $client emit calls <Failed> {*}$args -reason $reason
         } else {
+            if {$reason eq "tie-break"} { lappend args -reason $reason }
             $client emit calls <Ended> {*}$args
         }
         # XEP-0353 §3.5: once a Jingle session existed, both parties say
@@ -846,6 +916,8 @@ tacky::type tacky_calls {
         # A group call's leg is one of many, and the call is groupcall's to
         # report: no row in the participant's chat.
         if {[dict get $call group] ne ""} return
+        # Nor for one dropped for the other of two that crossed.
+        if {$reason eq "tie-break"} return
         set chat [jid bare [dict get $call peer]]
         # The call tier has no message store to write the row to: the
         # backend holds it until there is one (the file header, "The call
@@ -1009,6 +1081,7 @@ tacky::type tacky_calls {
         # call (OneCall).
         if {$state eq "ringing" && [dict get $call group] eq ""} {
             $self OneCall "another call was answered"
+            $self RetractCrossed [jid bare [dict get $call peer]]
         }
         if {$state eq "ringing" && [dict exists $call invite]} {
             # An XEP-0482 invite to a direct Jingle session: our <accept/>
@@ -3515,6 +3588,7 @@ tacky::type tacky_calls {
             dict set Calls $sid peer $from
             dict set Calls $sid state proceeded
             $self ArmSetupTimer $sid
+            foreach theirs [$self RingsFrom [jid bare $from]] { $self DropCrossed $theirs }
             $self NoteAnnouncedDevice $sid \
                 [xsearch $stanza proceed -ns urn:xmpp:jingle-message:0 -get node]
             $self NoteSasNonce $sid \
@@ -3649,6 +3723,8 @@ tacky::type tacky_calls {
         dict unset Calls $sid direct_timer
         set call [dict get $Calls $sid]
         if {[dict get $call state] ne "proposed" || [dict get $call peer_ringing]} return
+        # Their own call rings here: they know XEP-0353, announced or not.
+        if {[llength [$self RingsFrom [dict get $call peer]]]} return
         set to [$self DirectResource [dict get $call peer] [dict get $call video_local]]
         if {$to eq ""} return
         set why [$self DirectForbidden [dict get $call peer]]
@@ -3854,10 +3930,12 @@ tacky::type tacky_calls {
 
         # Another of our devices turned the call away while we were
         # ringing: drop locally, a decline of ours made elsewhere
-        # (declined, reason other_device; its proceed is other_device).
+        # (declined, reason other_device; its proceed is other_device), or
+        # it dropped theirs for the call our user placed there (tie-break).
         if {$state eq "ringing" && [jid bare $from] eq $myBare \
                 && $from ne $myJid} {
-            $self Finish $sid declined other_device
+            $self Finish $sid declined [expr {[xsearch $stanza reject tie-break -get node] eq ""
+                ? "other_device" : "tie-break"}]
             return
         }
         # Caller side: callee declined our propose, or lost it to the
@@ -4038,8 +4116,10 @@ tacky::type tacky_calls {
                     set end [list self ""]
                 } elseif {$own && $action eq "reject"} {
                     # Another device of ours turned it away: declined
-                    # there, reason other_device.
-                    set end [list declined other_device]
+                    # there, reason other_device, or for a call that
+                    # crossed it.
+                    set end [list declined [expr {[xsearch $child tie-break -get node] eq ""
+                        ? "other_device" : "tie-break"}]]
                 } elseif {$own && $action in {proceed accept}} {
                     set end [list other_device ""]
                 } elseif {!$own && $action eq "finish"} {
@@ -4148,7 +4228,7 @@ tacky::type tacky_calls {
     #
     # The row, once the propose and the call's end are both known:
     #   outgoing (our propose): the peer's <reject/> declined (unanswered
-    #     for <timeout/> or <tie-break/>), our <retract/> unanswered, a
+    #     for <timeout/>; none at all for <tie-break/>), our <retract/> unanswered, a
     #     <finish/> after the peer's <proceed/> ended with the span between
     #     them (failed for a fault, FAULTS); without one, ended too, its
     #     length unknown (0): only a session both sides had is finished, and
@@ -4192,6 +4272,13 @@ tacky::type tacky_calls {
             dict set e peer [jid norm [jid bare $peer]]
         }
         set ns urn:xmpp:jingle-message:0
+        # Dropped for the other of two calls that crossed, by our device's
+        # word or by the peer's of our call: no row. A caller's <retract/>
+        # of its own call is no such word, or it could ring with no trace.
+        if {[xsearch $child tie-break -get node] ne "" && ($action eq "reject"
+                || ($action eq "retract" && $own))} {
+            dict set e filed 1
+        }
         switch -- $action {
             propose {
                 dict set e dir [expr {$own ? "out" : "in"}]
@@ -4222,9 +4309,7 @@ tacky::type tacky_calls {
                 } else {
                     dict set e dir out
                     set why [lindex [xsearch $child reason * -get tag] 0]
-                    if {[xsearch $child tie-break -get node] ne ""} {
-                        dict set e end [list unanswered tie-break $at]
-                    } elseif {$why eq "timeout"} {
+                    if {$why eq "timeout"} {
                         dict set e end [list unanswered timeout $at]
                     } elseif {$why eq "busy"} {
                         dict set e end [list busy busy $at]
@@ -4269,7 +4354,7 @@ tacky::type tacky_calls {
             dict unset Observed [lindex [dict keys $Observed] 0]
         }
         dict set Observed $sid $e
-        $self FileObserved $sid
+        if {![dict get $e filed]} { $self FileObserved $sid }
     }
 
     # The row of an observed call, once there is one to file

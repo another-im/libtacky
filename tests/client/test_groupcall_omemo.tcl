@@ -140,7 +140,7 @@ proc ::test::gcomemo::plainFp {body {setup actpass}} {
 # an OMEMO device in the <muji/>; -contents 0 makes it a <preparing/> one.
 proc ::test::gcomemo::presence {nick args} {
     variable ROOM; variable NS_MUJI; variable NS; variable OPUS
-    array set o {-jid "" -device "" -self 0 -contents 1 -from ""}
+    array set o {-jid "" -device "" -attr "" -self 0 -contents 1 -from ""}
     array set o $args
     set from [expr {$o(-from) eq "" ? "$ROOM/$nick" : $o(-from)}]
     return [j presence -from $from {
@@ -150,7 +150,7 @@ proc ::test::gcomemo::presence {nick args} {
             j item {*}$item
             if {$o(-self)} { j status -code 110 }
         }
-        j muji -ns $NS_MUJI {
+        j muji -ns $NS_MUJI {*}[expr {$o(-attr) ne "" ? [list -device $o(-attr)] : ""}] {
             if {$o(-contents)} {
                 j content -ns urn:xmpp:jingle:1 -creator initiator -name audio {
                     j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
@@ -331,6 +331,38 @@ test groupcall-omemo-both-announce-seals-the-leg {a participant announcing a dev
             [llength [dict get $r sas_emoji]] [llength [dict get $r sas_names]] \
             [dict get $r leg]
     } -result {AA:BB:CC 1 omemo 4242 undecided 1 1 7 7 connecting}
+
+# A client that names its device as an attribute of <muji/> and reads only
+# that (anotherim-js #276), and seals the whole <fingerprint/> under OMEMO 2.
+
+test groupcall-omemo-presence-names-our-device-twice {our <muji/> names our device as the <device/> child and as its own attribute, preparing and announced alike, and neither without one} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::room
+        set none [::test::gcomemo::join ""]
+        c.groupcall leave -jid $::test::gcomemo::ROOM
+        ::test::gcomemo::up
+        ::test::gcomemo::room
+        set dev [c omemo device_id]
+        set preparing [::test::gcomemo::join]
+        list [dict exists $none attrs device] \
+            {*}[lmap m [list $preparing [::test::gcomemo::mujiWritten]] {
+                expr {[xsearch $m -get @device] == $dev
+                    && [xsearch $m device -ns $::test::gcomemo::NS -get @id] == $dev}
+            }]
+    } -result {0 1 1}
+
+test groupcall-omemo-device-as-an-attribute {a participant's device is the <device/> child's id, else the attribute of <muji/>: the child wins, even one that is no device id; and the attribute counts only as a positive integer and with the real JID} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::up
+        ::test::gcomemo::room
+        ::test::gcomemo::join
+        set rf $::test::gcomemo::RFULL
+        lmap args [list {-attr 4242} {-attr 4242 -device 5151} {-attr 4242 -device x} \
+                {-attr x} {-attr 0} {-attr -7} {-attr 4242 -jid ""}] {
+            c conn feed [::test::gcomemo::presence romeo {*}[dict merge [list -jid $rf] $args]]
+            c.groupcall PeerDevice -room $::test::gcomemo::ROOM -peer $rf
+        }
+    } -result {4242 5151 {} {} {} {} {}}
 
 test groupcall-omemo-leg-seals-whatever-the-chats-mode \
     {a participant whose 1:1 chat is set to OMEMO 2 alone still gets the leg sealed (the draft's 0.3 seal), not a seal failure; a 1:1 call under that mode still refuses it (the audit of 2026-10-26 #20)} \
@@ -617,6 +649,46 @@ proc ::test::gcomemo::romeoOffersV2 {} {
         [::xmpp::client::omemo::deviceListToNode v2 [list $RDEV]]
     srv put $ROMEO [::xmpp::client::omemo::bundlesNode v2 $RDEV] $RDEV \
         [::xmpp::client::omemo::bundleToNode [$::R bundle v2]]
+}
+
+# A participant that names its device as an attribute answers our leg with an
+# OMEMO 2 seal over the whole <fingerprint/> and no <body/>, $outer what
+# stands beside the seal: {our fingerprint as it opened ours, the leg's
+# encryption and state, our terminate's reason}.
+proc ::test::gcomemo::attributeLeg {outer} {
+    variable JBARE; variable ROMEO; variable RFULL; variable RDEV; variable NS; variable NS_DTLS
+    up
+    romeoOffers
+    romeoOffersV2
+    room [presence romeo -jid $RFULL -attr $RDEV]
+    join
+    set own [c omemo device_id]
+    $::R set_device_list $JBARE v2 [list $own]
+    $::R set_device_list $ROMEO v2 [list $RDEV]
+    $::R set_bundle $JBARE $own [::xmpp::client::omemo::bundleFromNode \
+        [srv item $JBARE [::xmpp::client::omemo::bundlesNode v2 $own] $own] v2]
+    set sid [offer romeo]
+    set t [transportOf [jingleTo $RFULL session-initiate]]
+    set opened [romeoOpens [xsearch $t fingerprint -ns $NS encrypted -get node]]
+    set inner [j fingerprint -ns $NS_DTLS -hash sha-256 -setup active -body [::join [lrepeat 32 AB] :]]
+    set bytes [::tacky::xmpp::sce::serialize [::tacky::xmpp::sce::wrap [list $inner] -to $JBARE -from $ROMEO]]
+    set enc [::xmpp::client::omemo::encToNode [dict get [$::R encrypt v2 [list $JBARE] $bytes] enc]]
+    c conn feed [session session-accept $sid $RFULL [list [j fingerprint -ns $NS {*}$outer { j #as-is $enc }]]]
+    set r [row romeo]
+    set term [jingleTo $RFULL session-terminate]
+    list $opened [dict get $r encryption] [dict get $r leg] \
+        [expr {$term eq "" ? "" : [xsearch $term reason * -get tag]}]
+}
+
+test groupcall-omemo-attribute-seals-the-leg-both-ways {with such a participant our fingerprint goes sealed, and its answer is opened} \
+    {*}$::test::gcomemo::env -body {
+        ::test::gcomemo::attributeLeg {-hash sha-256 -setup active}
+    } -result {AA:BB:CC omemo connecting {}}
+
+foreach {name outer} {hash {-hash sha-512 -setup active} setup {-hash sha-256 -setup passive}} {
+    test groupcall-omemo-attribute-leg-another-$name-outside-fails-closed "the same answer with another $name beside the seal ends the leg" \
+        {*}$::test::gcomemo::env -body [list ::test::gcomemo::attributeLeg $outer] \
+        -result {AA:BB:CC failed failed security-error}
 }
 
 # What juliet wrote to romeo's bare JID, the call messages, last first.

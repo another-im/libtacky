@@ -132,7 +132,10 @@
 # (calls.tcl, "OMEMO-verified DTLS"); a leg has no JMI, the room presence
 # being its ring, so the device rides there: a <device xmlns=NS_OMEMO_DTLS
 # id=.../> child of our <muji/>, as it is a child of <propose/>, in the
-# <preparing/> presence and the announcing one alike. This is an
+# <preparing/> presence and the announcing one alike. Monocles names its
+# own as an attribute, <muji device='N'>, and reads only that: ours is
+# written both ways, and theirs read from the child, else the attribute
+# (since 1.4.3; anotherim-js #276). This is an
 # extension of the draft that Dino 0.5 shares: it announces its device
 # there too and seals its legs' fingerprints with OMEMO 0.3 -- but sends
 # them in the clear when it has no session with the device we announced
@@ -1315,7 +1318,11 @@ tacky::type tacky_groupcall {
         set djid ""
         if {!$isSelf} {
             set real [$client muc RealJid $room $nick]
-            set d [xsearch $muji device -ns $NS_OMEMO_DTLS -get @id]
+            set d [if {[xsearch $muji device -ns $NS_OMEMO_DTLS -get node] ne ""} {
+                xsearch $muji device -ns $NS_OMEMO_DTLS -get @id
+            } else {
+                xsearch $muji -get @device
+            }]
             if {$real ne "" && [jid resource $real] ne ""
                     && [string is integer -strict $d] && $d > 0} {
                 set dev $d
@@ -3028,8 +3035,9 @@ tacky::type tacky_groupcall {
 
     # $device: our OMEMO device to announce beside it, "" for none (Sealed
     # legs).
+    proc DeviceAttr {device} { expr {$device eq "" ? {} : [list -device $device]} }
     method PreparingNode {{device ""}} {
-        return [j muji -ns $NS {
+        return [j muji -ns $NS {*}[DeviceAttr $device] {
             j preparing
             if {$device ne ""} { j device -ns $NS_OMEMO_DTLS -id $device }
         }]
@@ -3040,7 +3048,7 @@ tacky::type tacky_groupcall {
     # which is also the leg's m-line label (tacky_calls MID / VIDEO_MID):
     # XEP-0272 §3 matches session contents to conference ones by name.
     method ContentsNode {payloads {device ""}} {
-        return [j muji -ns $NS {
+        return [j muji -ns $NS {*}[DeviceAttr $device] {
             dict for {media pts} $payloads {
                 j content -ns $NS_JINGLE -creator initiator -name $media {
                     j description -ns $NS_RTP -media $media {
