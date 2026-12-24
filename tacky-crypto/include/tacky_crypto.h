@@ -65,7 +65,7 @@ extern "C" {
  * TACKY_CRYPTO_E_INVALID until 2026-10-07, which read as a forgery. */
 #define TACKY_CRYPTO_E_INTERNAL (-6)
 /* -7 to -11 were OpenPGP's (1.3.0 betas; removed in 1.3.0, parked for
- * 1.5): reserved, never reused. */
+ * 2.0): reserved, never reused. */
 
 /* Hashes: SHA-1 (20 bytes, for SQLCipher alone), SHA-256 (32), SHA-512 (64),
  * SHA3-256 (32), SHA3-512 (64), BLAKE2b-256 (32) and BLAKE2b-512 (64), the

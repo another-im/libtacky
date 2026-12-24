@@ -1693,7 +1693,7 @@ test mtproto-a-chat-whose-stored-state-is-unreadable-is-ended-on-load \
     } -result {ended state not-owner}
 
 test mtproto-a-direct-chat-is-parked \
-    {the direct mode between two XMPP devices (1.2.0 to 1.3.0-rc7) is parked to 1.5: a chat of it in the store (its blob names the peer's device) loads ended, reason parked, still claimed (nothing to its JID in clear); ending it sends nothing; neither the caps nor an iq handler carry https://ns.another.im/mtproto-direct/0, whose iq is answered as by a client that never heard of it} \
+    {the direct mode between two XMPP devices (1.2.0 to 1.3.0-rc7) is parked to 2.0: a chat of it in the store (its blob names the peer's device) loads ended, reason parked, still claimed (nothing to its JID in clear); ending it sends nothing; neither the caps nor an iq handler carry https://ns.another.im/mtproto-direct/0, whose iq is answered as by a client that never heard of it} \
     {*}$::mtg::common -body {
         set djid romeo@montague.lit/mtproto-77
         [c store] commit [list [::tacky::core::storage::op_mtproto_chat_put [c account_id] $djid \

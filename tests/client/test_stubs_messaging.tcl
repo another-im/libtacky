@@ -1,7 +1,7 @@
 # What is left of the messaging features reserved in the wire API at
 # 0.9.9-alpha6: none of them is reserved any more. WebXDC (XEP-0491) is
 # live since 1.2.0: test_webxdc.tcl (XEP-0518 Payment Required, live from
-# 1.2.0, is parked for 1.5 since 1.3.0), and here only what is still not
+# 1.2.0, is parked for 2.0 since 1.3.0), and here only what is still not
 # advertised is checked. (XEP-0514 custom emoji, reserved here
 # once, are not supported: `message send -custom_emoji` is gone.) (XEP-0377's
 # blocking report is live

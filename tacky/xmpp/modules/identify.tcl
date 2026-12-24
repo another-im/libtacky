@@ -25,7 +25,7 @@
 #                                                  (conference/mix: told
 #                                                  so a host does not try
 #                                                  a MUC join; MIX itself
-#                                                  is parked for 1.5)
+#                                                  is parked for 2.0)
 #   a localpart on a room service     room         exists 0: no such room
 #                                                  (yet)
 #   a localpart on a gateway          gateway      the gateway's JID and type

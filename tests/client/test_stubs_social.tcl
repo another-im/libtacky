@@ -77,7 +77,7 @@ test stubs-social-replies-and-events-are-typed-on-the-wire \
     } -result {1 1 1 1 1 1}
 
 test stubs-social-nothing-of-the-area-is-advertised \
-    {our caps name none of WebXDC, content category or a meeting service's initiation (XEP-0482's call-invites, live for Muji, stays as it was; XEP-0483's invite:0 and XEP-0298's urn:xmpp:coin:1 are advertised since 1.2.0, and microblog and the social feed are implemented since 1.2.0, test_microblog's; XEP-0501 stories, live in 1.2, are parked for 1.5 since 1.3.0): a peer is told nothing we do not do} \
+    {our caps name none of WebXDC, content category or a meeting service's initiation (XEP-0482's call-invites, live for Muji, stays as it was; XEP-0483's invite:0 and XEP-0298's urn:xmpp:coin:1 are advertised since 1.2.0, and microblog and the social feed are implemented since 1.2.0, test_microblog's; XEP-0501 stories, live in 1.2, are parked for 2.0 since 1.3.0): a peer is told nothing we do not do} \
     {*}$ssEnv -body {
         set vars [xsearch [$::_client caps BuildQueryNode] feature -gather @var]
         set hits [lmap v $vars {

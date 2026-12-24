@@ -446,7 +446,7 @@ namespace eval ::test::mtg_int {
     }
 
     test mtproto-int-the-server-keeps-nothing-of-it \
-        {a chat's texts both ways leave nothing in romeo's archive, with the chat's JID or with alice, and no <message> of it reaches his client: it went by iq only (the case of the direct mode's suite, parked to 1.5, on the gateway's path)} \
+        {a chat's texts both ways leave nothing in romeo's archive, with the chat's JID or with alice, and no <message> of it reaches his client: it went by iq only (the case of the direct mode's suite, parked to 2.0, on the gateway's path)} \
         {*}$common \
         -body {
             variable ROMEO

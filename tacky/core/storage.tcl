@@ -2082,10 +2082,10 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
                 # nothing now.
                 $db eval {DELETE FROM module_state WHERE module = 'mux_megolm'}
                 # The payment module's held invoices (XEP-0518, parked for
-                # 1.5 too): nothing reads them in 1.3.0.
+                # 2.0 too): nothing reads them in 1.3.0.
                 $db eval {DELETE FROM module_state WHERE module = 'payment'}
                 # The stories module's kept stories and views (XEP-0501,
-                # parked for 1.5 too): nothing reads them in 1.3.0.
+                # parked for 2.0 too): nothing reads them in 1.3.0.
                 $db eval {DELETE FROM module_state WHERE module = 'stories'}
                 $db eval {INSERT OR REPLACE INTO app_state (module, key, value)
                           VALUES ('storage', 'parked_state_dropped', CAST('1' AS BLOB))}
@@ -2124,7 +2124,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             }
             $db eval $MTPROTO_SQL
             # A direct chat's ciphertext url (the direct mode's files, 1.2.0 to
-            # 1.3.0-rc7; the mode parked to 1.5, the column kept).
+            # 1.3.0-rc7; the mode parked to 2.0, the column kept).
             if {![$db exists {SELECT 1 FROM pragma_table_info('mtproto_file')
                               WHERE name = 'source'}]} {
                 $db eval {ALTER TABLE mtproto_file ADD COLUMN source TEXT NOT NULL DEFAULT ''}

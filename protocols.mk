@@ -49,17 +49,17 @@ WITH_MTPROTO   ?= 1
 WITH_LIVEKIT   ?= 1
 WITH_MATRIXRTC ?= $(if $(filter 11,$(WITH_OLM)$(WITH_LIVEKIT)),1,0)
 # OpenPGP (XEP-0373 and XEP-0374 over tacky-crypto's feature `openpgp`,
-# rPGP) was removed in 1.3.0 and is parked for 1.5 (the tag park/mls-1.4).
+# rPGP) was removed in 1.3.0 and is parked for 2.0 (the tag park/mls-1.4).
 # WITH_OPENPGP=0 is still accepted, so a build script that names it keeps
 # working; WITH_OPENPGP=1 is an error.
 ifeq ($(WITH_OPENPGP),1)
-$(error WITH_OPENPGP=1: OpenPGP is not in libtacky 1.4 (parked for 1.5, tag park/mls-1.4) -- drop WITH_OPENPGP)
+$(error WITH_OPENPGP=1: OpenPGP is not in libtacky 1.5 (parked for 2.0, tag park/mls-1.4) -- drop WITH_OPENPGP)
 endif
 # MLS (RFC 9420, mls/0 and mls/1) was removed in 1.3.0 and is parked for
-# 1.5 (the tag park/mls-1.4). WITH_MLS=0 is still accepted, so a build
+# 2.0 (the tag park/mls-1.4). WITH_MLS=0 is still accepted, so a build
 # script that names it keeps working; WITH_MLS=1 is an error.
 ifeq ($(WITH_MLS),1)
-$(error WITH_MLS=1: MLS is not in libtacky 1.4 (parked for 1.5, tag park/mls-1.4) -- drop WITH_MLS)
+$(error WITH_MLS=1: MLS is not in libtacky 1.5 (parked for 2.0, tag park/mls-1.4) -- drop WITH_MLS)
 endif
 PROTOCOLS_KNOWN := omemo olm otr mtproto livekit matrixrtc
 $(foreach p,OMEMO OLM OTR MTPROTO LIVEKIT MATRIXRTC,$(if $(filter-out 0 1,$(WITH_$(p))),\

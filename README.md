@@ -207,7 +207,7 @@ for calls on a LiveKit SFU: MatrixRTC, MUX voice channels),
 and `WITH_MATRIXRTC` (follows `WITH_OLM` and `WITH_LIVEKIT`) default to 1.
 `make config` prints what a build carries. MLS (mls/0, mls/1), MIX
 (XEP-0369 with 0403..0408), OpenPGP (XEP-0373/0374) and Delta Chat
-(mail/0) are not in 1.3.0 or 1.4.0: they are parked for 1.5 (the tag
+(mail/0) are not in 1.3, 1.4 or 1.5: they are parked for 2.0 (the tag
 `park/mls-1.4`).
 
 | target | what it does |

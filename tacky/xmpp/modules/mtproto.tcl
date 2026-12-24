@@ -103,7 +103,7 @@
 #      (messagestore clearChat, ArchiveAll). The peer is still sent what
 #      Telegram's protocol says, and its app deletes as Telegram's do.
 #  11. The direct mode (secret chats between two XMPP devices, no gateway,
-#      1.2.0 to 1.3.0-rc7) is parked to 1.5 (tag park/mls-1.4): a chat of
+#      1.2.0 to 1.3.0-rc7) is parked to 2.0 (tag park/mls-1.4): a chat of
 #      it in a store (its blob names the peer's `device`) loads ended,
 #      reason `parked`, its rows kept and nothing sent (LoadChats).
 #  12. Verification is the user's: `verify` marks a chat's key compared,
@@ -335,12 +335,12 @@ tacky::type tacky_mtproto {
                     && ![catch {dict size $text}]} {
                 set c [dict merge $c $text]
             }
-            # A direct chat (rule 11, parked to 1.5; its blob names the
+            # A direct chat (rule 11, parked to 2.0; its blob names the
             # peer's `device`, kept as it is): ended, its rows kept, its key
             # out of memory; nothing of it is ever sent (Discard: no `gw`).
             if {[dict getdef $c device ""] ne ""} {
                 if {[dict get $c state] ne "ended"} {
-                    jlog inform "mtproto: [dict get $row chat_jid]: a direct chat, parked to 1.5: ended"
+                    jlog inform "mtproto: [dict get $row chat_jid]: a direct chat, parked to 2.0: ended"
                 }
                 dict set c engine ""
                 dict set c state ended
@@ -2052,7 +2052,7 @@ tacky::type tacky_mtproto {
             return
         }
         if {[dict getdef $f source ""] ne ""} {
-            # A direct chat's file (1.2.0 to 1.3.0-rc7, parked to 1.5: its
+            # A direct chat's file (1.2.0 to 1.3.0-rc7, parked to 2.0: its
             # rows kept): the ciphertext is at the url the sender's device
             # named; no gateway to ask.
             {*}$cmd ok [dict create url [dict get $f source] key [dict get $f key] \

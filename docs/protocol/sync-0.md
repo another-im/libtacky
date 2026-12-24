@@ -603,7 +603,7 @@ or entry comes, and nothing is published for it.
    `+notify` alone), and a 1.3.10 device never clears its own copy for a
    node gone: it publishes its list again at its next session (mute/0 at
    its next mute change), which recreates the node. 1.4 does not delete it
-   again; the final cleanup, once no 1.3.10 device is left, is 1.5's.
+   again; the final cleanup, once no 1.3.10 device is left, is 2.0's.
 
 The trust decisions' move also carries what 1.3.10 never recorded, a
 contact's devices trusted blind by hand, and a verification from before
