@@ -27,8 +27,9 @@ It carries `rejected` when the host's own offer was not taken. Only one
 renegotiation runs at a time, so offer only once the call is `<Active>`
 and the previous one has ended. If the two sides add video at the same
 moment, both are rejected; try again. With a peer that takes two videos (below)
-the caller's goes through: the other's offer is rolled back by the caller's,
-comes back as `<Renegotiated> -rejected 1`, and is made again after it. `set_screen_share` needs a video content, so call it after
+the caller's goes through: the other's offer ends for it, comes back as
+`<Renegotiated> -rejected 1`, and is made again after it (what a page does
+then is below). `set_screen_share` needs a video content, so call it after
 video was added, unless the screen goes beside the camera (below). A group call's leg
 renegotiates as a 1:1 call does; a Matrix call does not.
 
@@ -82,8 +83,9 @@ shows the peer's second picture. The word is read when Tacky is created and
 holds for every account; it cannot be changed later, only by creating Tacky
 again.
 
-With it said, a call still takes the peer too: read `screen_with_camera` in `calls status -sid`, or in the call's row, before you
-offer it. It is false at first and `<ScreenWithCamera>` says when it changes.
+With it said, a call still takes the peer too: read `screen_with_camera` in
+`calls status -sid`, or in the call's row, before you offer it. It is
+false at first and `<ScreenWithCamera>` says when it changes.
 
 Where it is true, the words are those of a group call:
 
@@ -109,15 +111,23 @@ is what to read. `set_video` turns the camera while the share goes on, as long
 as somebody there takes two videos; with nobody who does, our video off still
 ends the share.
 
-A page (the `remote` backend) that says `twoVideos` gets `<MediaAddScreen>` and `<MediaRemoveScreen>` for a call's own
-peer connection. It must:
+A page (the `remote` backend) that says `twoVideos` gets `<MediaAddScreen>`
+and `<MediaRemoveScreen>` for a call's own peer connection. It must:
 
 - put the screen on a transceiver of its own (`addTransceiver`, `sendonly`),
   since `addTrack` would take the line that brings the peer's screen;
 - mark the line `a=content:slides` in the offer it reports, or give it a
   track id `screen`;
-- offer only while its signalling state is `stable`, and again after a
-  rollback;
+- offer only while its signalling state is `stable`;
+- when a `<MediaRemote>` of type `offer` comes while its own offer is
+  unanswered, end its own offer first, and make it again after the exchange.
+  Not by a rollback, the browser's own when it is given the offer: Chromium
+  (seen in 156) then goes on decoding a picture it already received but no
+  longer shows it. Set an answer to its own offer instead, the peer's description in force with each
+  new line rejected (port 0), then apply the peer's offer. A track that was
+  offered goes on a new transceiver, so the user picks once. If more than one
+  line was rejected so, add the ones the peer's offer lacks at its end,
+  rejected, or the browser refuses it;
 - show the line whose mid `<ScreenShare>` names apart from the camera's.
 
 Between libtacky's own clients only this was tried. `datachannel` and `host`

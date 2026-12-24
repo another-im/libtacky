@@ -49,7 +49,9 @@
 #        own (addTransceiver, sendonly: addTrack would reuse the line that
 #        brings the peer's screen), its line carries a=content:slides or a
 #        track id `screen` in its msid, and an offer waits until the pc's
-#        signalling is stable, made again after a rollback. The peer's
+#        signalling is stable. An offer of the peer's that comes over the
+#        page's own ends that one first, by an answer with its new lines
+#        rejected and not by a rollback (docs/modules/calls.md). The peer's
 #        screen is the line the <MediaRemote> offer marks a=content:slides,
 #        its mid <ScreenShare>'s -mid
 #
