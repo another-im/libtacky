@@ -472,6 +472,46 @@
         "width": {"type": "int", "required": true, "doc": "Its width in pixels, 0 when unknown."}
       }
     },
+    "ChatmailContact": {
+      "doc": "Since 1.5.0. A Delta Chat contact's key (`chatmail contact`).",
+      "kind": "object",
+      "fields": {
+        "addr": {"type": "string", "required": true, "doc": "The mail address."},
+        "fpr": {"type": "string", "required": true, "doc": "The key mail to them is encrypted to, \"\" for none."},
+        "prefer": {"type": "string", "required": true, "doc": "The contact's Autocrypt prefer-encrypt: mutual or nopreference."},
+        "recommendation": {"type": "string", "required": true, "doc": "Autocrypt Level 1's: disable, discourage, available or encrypt."},
+        "source": {"type": "string", "required": true, "doc": "Where the key came from: verified, autocrypt, gossip, or \"\"."},
+        "verified": {"type": "bool", "required": true, "doc": "Verified by SecureJoin."}
+      }
+    },
+    "ChatmailInvite": {
+      "doc": "Since 1.5.0. A SecureJoin invite (`chatmail invite`).",
+      "kind": "object",
+      "fields": {
+        "code": {"type": "string", "required": true, "doc": "OPENPGP4FPR:<fingerprint>#a=…&i=…&s=…"},
+        "expires": {"type": "int", "required": true, "doc": "Unix seconds."},
+        "fpr": {"type": "string", "required": true, "doc": "The account's fingerprint."},
+        "link": {"type": "string", "required": true, "doc": "The same as https://i.delta.chat/#…"}
+      }
+    },
+    "ChatmailPrefs": {
+      "doc": "Since 1.5.0. The gateway's settings for the account (`chatmail prefs`).",
+      "kind": "object",
+      "fields": {
+        "classic": {"type": "string", "required": true, "doc": "none, contacts or all."},
+        "mdn": {"type": "bool", "required": true, "doc": "The gateway sends receipts for cleartext mail."},
+        "strangers": {"type": "bool", "required": true, "doc": "Strangers' contact requests come in."}
+      }
+    },
+    "ChatmailStatus": {
+      "doc": "Since 1.5.0. Delta Chat on this account (`chatmail status`).",
+      "kind": "object",
+      "fields": {
+        "fpr": {"type": "string", "required": true, "doc": "The account's key, \"\" for none."},
+        "gateway": {"type": "string", "required": true, "doc": "The gateway's domain, \"\" while none is known."},
+        "key_state": {"type": "OxKeyState", "required": true, "doc": "As `ox status` says."}
+      }
+    },
     "Client": {
       "doc": "One client of the account as the server lists it (XEP-0494 `clients list`).",
       "kind": "object",
@@ -5472,6 +5512,164 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid"}
+          }
+        }
+      }
+    },
+    "chatmail": {
+      "doc": "Since 1.5.0. Delta Chat (chatmail) through the mail gateway of the account's domain (https://ns.another.im/mail/0, docs/protocol/mail-0.md). Off until the account turns it on (`setting set -acc A -key chatmail_enabled -value 1`), and a build option (WITH_CHATMAIL, which needs WITH_OPENPGP): off, there is no module, nothing is advertised, asked or published, and every method answers {TACKY MODULE_OFF chatmail}. On, module `ox` (the account's OpenPGP key) is on with it, whatever openpgp_enabled says; the host runs `ox ensure` once. The account's bare JID is its mail address; a Delta Chat contact bob@example.org is the JID bob\\40example.org@<gateway> (XEP-0106), a group the room <group id>@<gateway>; their chats are ordinary chats and rooms whose `message send`, `send_file`, `send_album` (a mail a file), `edit`, `retract`, `react`, `forward`, `resend`, `retry_upload` and `mark_displayed` go through this module: the chatmail MIME (chatmail spec 0.37, RFC 9788 header protection), encrypted with OpenPGP to every recipient's key and our own and signed with the account's (`ox`), or in the clear to a contact no key was ever known of. Never in the clear in a group, nor in a chat that was encrypted before: a message without a key there fails (fail_reason `openpgp`, the address in `error`), and with the module off or its gateway unknown it is refused, {MESSAGE CARRIER_OFF chatmail}. Refused, {CHATMAIL REFUSED ...}: polls, captions changed later, files over about 34 MiB; {CHATMAIL NOT_MEMBER} in a group we left. The account's profile picture goes inside the next encrypted mail to each contact after it changes (at most 64 KiB). A mail whose ciphertext is over 64 KiB goes up to the account's upload service and travels by url both ways. Received mail is decrypted and stored as any message (Message.encryption `openpgp`): replies, files, stickers, voice, places, reactions, edits, retractions (kept, never deleted), receipts and timers with their XEPs' semantics; `untrusted_sender` unless SecureJoin verified the key that signed it. A mail that came before this device had the account's key, or whose ciphertext did not come, is a placeholder (Message.unreadable `waiting`) that turns into the message (`message <Edited>`, and the chat's <CatchupDone>) once it can be read.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/chatmail.tcl"],
+      "methods": {
+        "add_member": {
+          "kind": "request",
+          "doc": "A member added to a group: the Chat-Group-Member-Added mail to every member.",
+          "notes": "Errorcode {CHATMAIL NO_MEMBER_KEY} for a member elsewhere whose key is not known: a group is never written to in the clear, and one such member would stop every message. {CHATMAIL NOT_MEMBER} in a group we left.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The member's JID."},
+            "room": {"type": "jid", "required": true, "doc": "The group's room."}
+          },
+          "reply": "string"
+        },
+        "contact": {
+          "kind": "request",
+          "doc": "What this device knows of a Delta Chat contact's key (Autocrypt).",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact's JID at the gateway."}
+          },
+          "reply": "ChatmailContact"
+        },
+        "create_group": {
+          "kind": "request",
+          "doc": "A new Delta Chat group: a room of the gateway with a new group id, its name and members told to the gateway, the first mail adding every member. Answers the room's JID.",
+          "notes": "Errorcode {CHATMAIL NO_MEMBER_KEY} as add_member, {CHATMAIL NO_GATEWAY}, {CHATMAIL NO_KEY}: nothing is made then.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "members": {"type": "list<jid>", "required": false, "doc": "The members: Delta Chat contacts' JIDs, or users of the account's own domain."},
+            "name": {"type": "string", "required": true, "doc": "The group's name."}
+          },
+          "reply": "jid"
+        },
+        "invite": {
+          "kind": "request",
+          "doc": "A SecureJoin invite (securejoin.delta.chat) for the account, or for a group's room: the OPENPGP4FPR: code and its https://i.delta.chat/ link, both for a QR code. The INVITENUMBER is announced to the gateway; the invite lives seven days. A Delta Chat app or another libtacky client that scans it gets verified with this account both ways (chatmail <SecureJoin>).",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "room": {"type": "jid", "required": false, "doc": "A group's room JID: an invite to the group."}
+          },
+          "reply": "ChatmailInvite",
+          "notes": "Errorcode {CHATMAIL NO_KEY} before `ox ensure`, {CHATMAIL NO_GATEWAY}."
+        },
+        "join": {
+          "kind": "request",
+          "doc": "Join with a scanned or pasted SecureJoin code (either scheme): the handshake starts with the inviter (or the group's inviter) and goes on by itself; answers the contact's or room's JID.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "code": {"type": "string", "required": true, "doc": "The OPENPGP4FPR: code or the https://i.delta.chat/ link."}
+          },
+          "reply": "jid",
+          "notes": "Errorcode {CHATMAIL SECUREJOIN BAD_CODE} for what is no invite, {CHATMAIL REFUSED v3} for an invite with no INVITENUMBER, {CHATMAIL NO_GATEWAY}, {CHATMAIL NO_KEY}."
+        },
+        "prefs": {
+          "kind": "request",
+          "doc": "The gateway's settings for the account, set when given, then read back.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "classic": {"type": "string", "required": false, "doc": "Classic mail (no Chat-Version): none, contacts or all."},
+            "mdn": {"type": "bool", "required": false, "doc": "Whether the gateway sends read receipts for cleartext mail."},
+            "strangers": {"type": "bool", "required": false, "doc": "Whether strangers' cleartext contact requests come in."}
+          },
+          "reply": "ChatmailPrefs"
+        },
+        "remove_member": {
+          "kind": "request",
+          "doc": "A member removed from a group: the Chat-Group-Member-Removed mail to every member, the removed one included. With our own JID, we leave: the group stays readable and takes no message.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The member's JID."},
+            "room": {"type": "jid", "required": true, "doc": "The group's room."}
+          },
+          "reply": "string"
+        },
+        "rename_group": {
+          "kind": "request",
+          "doc": "A group's new name: the Chat-Group-Name-Changed mail to every member, the room's name told to the gateway.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "name": {"type": "string", "required": true, "doc": "The new name."},
+            "room": {"type": "jid", "required": true, "doc": "The group's room."}
+          },
+          "reply": "string"
+        },
+        "set_group_avatar": {
+          "kind": "request",
+          "doc": "A group's picture: the Chat-Group-Avatar mail with the image to every member, the room's avatar told to the gateway; without -path the picture is removed (Chat-Group-Avatar: 0).",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "path": {"type": "string", "required": false, "doc": "An image file (PNG, JPEG, GIF or WebP, at most 64 KiB; the host scales it)."},
+            "room": {"type": "jid", "required": true, "doc": "The group's room."}
+          },
+          "reply": "string"
+        },
+        "status": {
+          "kind": "request",
+          "doc": "The gateway found and the account's key.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "ChatmailStatus"
+        }
+      },
+      "events": {
+        "KeyChanged": {
+          "doc": "A contact's mail is signed by another key than before (Delta Chat set up anew, or somebody else). For a contact SecureJoin verified (`verified`) nothing changes: mail still goes to the verified key alone, and the message is shown untrusted, until an invite is run again. For any other the new key is the one mail goes to from here on.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "fpr": {"type": "string", "required": true, "doc": "The new key's fingerprint."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact."},
+            "old": {"type": "string", "required": true, "doc": "The old key's."},
+            "verified": {"type": "bool", "required": true, "doc": "The old one was verified by SecureJoin."}
+          }
+        },
+        "NoKey": {
+          "doc": "A message went in the clear to a contact who prefers encryption and whose key is not known yet.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact."}
+          }
+        },
+        "SecureJoin": {
+          "doc": "A SecureJoin step happened (one line each for the host): request, auth-required, request-with-auth, done, failed.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "group": {"type": "string", "required": true, "doc": "The group id, \"\" for a contact."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact."},
+            "role": {"type": "string", "required": true, "doc": "inviter or joiner."},
+            "step": {"type": "string", "required": true, "doc": "The step."}
+          }
+        },
+        "Verified": {
+          "doc": "A contact's key is verified (SecureJoin).",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "fpr": {"type": "string", "required": true, "doc": "The verified fingerprint."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact."}
           }
         }
       }
@@ -12967,6 +13165,7 @@
         "attachment_autofetch_max": {"type": "int", "default": "5242880", "min": 0, "max": 4294967296, "scope": "installation", "since": "1.2.2", "doc": "The largest file auto-downloaded, in bytes."},
         "attachment_autofetch_stickers": {"type": "enum", "default": "contacts", "values": ["contacts", "never", "anyone"], "scope": "installation", "since": "1.2.2", "doc": "The same for a sticker."},
         "calls_from_strangers": {"type": "bool", "default": "0", "scope": "account", "since": "1.2.0", "doc": "A stranger may ring; unset follows messages_from_strangers. Since 1.5.0 it holds while the main tier is closed too (storage `call`), by the value and the contacts as the main tier closed, the server's roster and what our other devices wrote since; where they cannot be read, or no full client has closed the main tier since the update, the call rings. An account's privacy choice since 1.4.0 (`setting set -acc A`; the installation's value only the starting value of an account without its own until its first read of the sync store, where a device that chose nothing takes the account's value, and an installation write that changes it sets every account's): synced to the account's devices unless `privacy_local`."},
+        "chatmail_enabled": {"type": "bool", "default": "0", "scope": "account", "since": "1.5.0", "doc": "Delta Chat through the domain's mail gateway (module `chatmail`), and with it the account's OpenPGP key (module `ox`). Taken at once, both ways."},
         "contacts_first": {"type": "bool", "default": "0", "scope": "account", "since": "1.4.0", "doc": "The host's: ask a stranger to add us before writing to them. libtacky reads none of it and syncs it as a privacy choice (1 the private value)."},
         "edit_attention_minutes": {"type": "int", "default": "60", "min": 0, "max": 525600, "scope": "installation", "since": "1.4.0", "doc": "A peer's correction later than this many minutes makes a read message unread again; 0 is off."},
         "edit_attention_percent": {"type": "int", "default": "30", "min": 0, "max": 100, "scope": "installation", "since": "1.4.0", "doc": "A correction changing more than this share of the text makes a read message unread again; 0 is off."},

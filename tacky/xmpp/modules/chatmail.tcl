@@ -1,0 +1,2457 @@
+# tacky_chatmail - Delta Chat (chatmail) on the device, through a gateway
+# that is the mail edge of the XMPP domain and speaks https://ns.another.im/mail/0
+# (docs/protocol/mail-0.md). The user's bare JID is their mail address; a
+# Delta Chat contact bob@example.org is the JID bob\40example.org@D, a group
+# the room <group id>@D. The gateway is a courier: this module composes and
+# reads the chatmail MIME (tacky::xmpp::chatmail; its `decrypt` the rules
+# of who signed a mail), encrypts and decrypts it with the account's OpenPGP
+# key (ox.tcl, tacky::openpgp), keeps the
+# Autocrypt peer state, runs SecureJoin and the groups' rules, and renders
+# what a mail says into the ordinary message store as the XEPs would: a
+# decrypted mail becomes a plaintext stanza (openpgp_decrypted, as matrix.tcl
+# hands message.tcl a Megolm event) with XEP-0461 replies, XEP-0447 files,
+# XEP-0444 reactions, XEP-0308 edits, XEP-0424 retractions ("never
+# delete": tombstones), XEP-0333 displayed markers, XEP-0449 stickers,
+# XEP-0080 places and XEP-0466 timers. Cleartext mail the gateway renders
+# itself; the module only reads its Autocrypt header.
+#
+# A module of its own (since 1.5.0): built with WITH_CHATMAIL (which needs
+# WITH_OPENPGP), made only for an account whose own setting
+# chatmail_enabled is "1" (client.tcl OPTIONAL). Off, there is no object:
+# nothing loaded, advertised, asked or published. message.tcl knows it as a
+# carrier (its "Carriers"), by no name.
+#
+# Discovery: a gateway is a domain whose disco#info carries https://ns.another.im/mail/0,
+# found among the server's items (search:<Services>) or asked of a subdomain
+# of the account's own domain that a chat names; one found is remembered. A
+# chat with a contact or room there is a mail chat. We advertise
+# https://ns.another.im/mail/0 while the module is there.
+#
+# Public API (wire methods; schema module `chatmail`):
+#   status                 -> ChatmailStatus {enabled fpr gateway key_state}
+#   contact -jid           -> ChatmailContact {addr fpr verified prefer source}
+#   invite ?-room?         -> ChatmailInvite {code link fpr expires}: a SecureJoin
+#                             code for the account (or for a group's room);
+#                             announced to the gateway (<invite/>)
+#   join -code             -> the contact's or room's JID: SecureJoin started
+#   prefs ?-classic? ?-strangers? ?-mdn?   -> the gateway's settings for the
+#                             account (<prefs/>), set when given, then read
+#   create_group -name -members {JID ...}  -> the new room's JID
+#   add_member -room -jid / remove_member -room -jid
+#   rename_group -room -name / set_group_avatar -room ?-path?
+# Events: chatmail <SecureJoin> -jid -step -role inviter|joiner -group,
+#   chatmail <Verified> -jid -fpr, chatmail <NoKey> -jid (a message went in
+#   the clear to a contact who prefers encryption and whose key is not known
+#   yet; it is sent all the same, as Delta Chat does with a first contact),
+#   chatmail <KeyChanged> -jid -fpr -old -verified 0|1 (a contact's mail is
+#   signed by another key than before; a verified contact's changes nothing
+#   until SecureJoin is run again).
+#
+# Internal: a carrier's methods as message.tcl "Carriers" lists them. AT of
+#   decryptForwarded, {CHAT IDS CLOCK}, is where the archive files the node.
+#
+# Storage: module_state module `chatmail`, text dicts:
+#   peer/<addr>     the Autocrypt peer state (autocrypt.tcl's, keys base64),
+#                   with name (the last From name hinted) and fpr
+#   invite/<inv>    {auth A gid G group NAME expires T} ours, 7 days
+#   join/<addr>     {fpr F inv I auth A gid G group NAME step S at T} ours
+#   group/<gid>     {name N members {A ...}} the group as the headers say
+#   mdn/<msgid>     the address that asked for a receipt of this message
+#   avatar/<addr>   the hash of our profile picture last sent to ADDR (0:
+#                   its removal), the spec's user_avatar_update_state
+#   gw/<domain>     1: a gateway, as its disco#info last said
+#   wait/<msgid>    {xml X kind live|room}: a live mail whose ciphertext is
+#                   still fetched, read again after a restart
+#
+# Rules kept:
+#   1. A <mail> is taken only from a mail gateway (FromGateway): from it,
+#      or ours to it. Another sender's <mail/> is an ordinary message.
+#   2. Nothing is sent in the clear to a contact whose key we know, nor in a
+#      chat that ever was encrypted (message.tcl MarkCarried), whatever this
+#      device knows of the contact's key now; a group
+#      message goes encrypted to every member or not at all -- but for a
+#      member of our own domain without a key, whom the gateway hands the
+#      ciphertext over XMPP (listed in <to>, not encrypted to).
+#   3. The signer must be the sender's known key for the lock (verified
+#      only after SecureJoin); an unsigned or unknown signer leaves the row
+#      encrypted and unverified, as Delta Chat shows it.
+#   4. Peer text never reaches eval, subst or a command prefix; no body, key
+#      or SecureJoin secret is logged.
+#   5. No row is deleted: Chat-Delete is a retraction, its content kept.
+#   6. What a mail teaches (keys, groups, a SecureJoin step) it teaches once
+#      (Fresh, by its Message-ID) and in the order of the signed Dates,
+#      whether it came live or from the archive: a mail replayed or read
+#      late changes nothing that a newer one settled.
+#   7. One mail is bounded everywhere: its bytes and MIME (mime.tcl), the
+#      fetches at a time, the peers, groups and receipts kept.
+
+namespace eval ::tacky::xmpp::client::chatmail {
+    variable NS https://ns.another.im/mail/0
+    variable NS_EME urn:xmpp:eme:0
+    variable NS_OX urn:xmpp:openpgp:0
+    variable NS_DISCO_INFO http://jabber.org/protocol/disco#info
+    variable MODULE chatmail
+    variable INLINE_MAX 65536
+    # The largest ciphertext fetched by url.
+    variable FETCH_MAX [expr {48 * 1024 * 1024}]
+    # Fetches at a time, live mails waiting for theirs across a restart, and
+    # placeholders tried again at a sign-in or when the key comes.
+    variable FETCHES 3
+    variable WAITS_MAX 200
+    variable RETRY_MAX 200
+    variable FALLBACK_BODY "Encrypted message (Delta Chat)"
+    variable INVITE_TTL [expr {7 * 86400}]
+    variable INVITES_MAX 16
+    # What strangers can make us keep: the peers known by nothing but a
+    # header (the least lately seen go first), groups, a group's members,
+    # receipts asked for.
+    variable PEERS_MAX 5000
+    variable GROUPS_MAX 2000
+    variable MEMBERS_MAX 1000
+    variable MDNS_MAX 1000
+    # Message-IDs remembered as read (Fresh).
+    variable FRESH_MAX 4096
+    # A SecureJoin request answered once in this time per joiner (seconds).
+    variable ANSWER_AGAIN 20
+    # The largest profile picture sent in Chat-User-Avatar (inside the
+    # encryption; the spec recommends 20 KB, the host scales it).
+    variable AVATAR_MAX 65536
+}
+
+# A callback into a module that may be gone by the time it comes (turned
+# off): nothing then.
+proc ::tacky::xmpp::client::chatmail::Back {obj method args} {
+    if {[info commands $obj] eq ""} return
+    $obj $method {*}$args
+}
+
+tacky::type tacky_chatmail {
+    option -client -readonly yes
+
+    variable client
+    variable store
+    variable accountId
+    variable Crypto 0
+    # module_state key -> value (text dicts), the module's rows.
+    variable St {}
+    # domain -> 1 (a mail gateway) | 0 | asked
+    variable Gw {}
+    variable Live 0
+    # url -> {{stanza ctx} ...} that wait for its bytes; the urls being
+    # fetched (their http ids) and the ones in line.
+    variable Fetching {}
+    variable FetchIds {}
+    variable FetchLine {}
+    variable FetchSeq 0
+    variable Afters {}
+    # chat -> its jobs to send, oldest first; the first is under way when
+    # SendBusy says so.
+    variable SendQ {}
+    variable SendBusy {}
+    # Message-ID -> 1, read for what they teach (Fresh), oldest first.
+    variable Read {}
+    # addr -> when its SecureJoin request was last answered.
+    variable Answered {}
+
+    constructor args {
+        $self configurelist $args
+        set client $options(-client)
+        set store [$client store]
+        set accountId [$client account_id]
+        package require tacky::xmpp::chatmail
+        set Crypto [expr {![catch {package require tacky::openpgp}]
+            && [info commands ::tacky::openpgp] ne ""}]
+        $self Load
+        foreach k [$self Keys gw/*] { dict set Gw [string range $k 3 end] 1 }
+        $client bus subscribe $self <Ready> [mymethod OnReady]
+        $client bus subscribe $self <Disconnect> [mymethod OnDown]
+        $client bus subscribe $self search:<Services> [mymethod OnServices]
+        $client bus subscribe $self ox:<State> [mymethod OnKeyState]
+        $client message addCarrier chatmail
+        if {$Crypto} { $client caps addFeature $::tacky::xmpp::client::chatmail::NS }
+        # Turned on while the account is signed in: what <Ready> would do,
+        # and the server's services as the search module has them.
+        if {![catch {$client conn state} st] && $st eq "connected"} { $self Later OnReady }
+    }
+
+    variable Gone 0
+    destructor {
+        set Gone 1
+        catch {$client message dropCarrier chatmail}
+        catch {$client bus unsubscribe $self}
+        catch {$client caps removeFeature $::tacky::xmpp::client::chatmail::NS}
+        foreach id $Afters { tacky::clock after cancel $id }
+        dict for {url id} $FetchIds { catch {[$client cget -owner] http cancel -id $id} }
+    }
+
+    method Cb {args} { list ::tacky::xmpp::client::chatmail::Back $self {*}$args }
+
+    # ================================================================ store
+
+    method Load {} {
+        set rows {}
+        catch {set rows [$store module_prefix $accountId $::tacky::xmpp::client::chatmail::MODULE]}
+        foreach {k v} $rows {
+            if {[catch {encoding convertfrom utf-8 $v} text]} continue
+            dict set St $k $text
+        }
+    }
+    method Get {key {default ""}} { dict getdef $St $key $default }
+    method PutOp {key value} {
+        dict set St $key $value
+        ::tacky::core::storage::op_module_put_text $accountId $::tacky::xmpp::client::chatmail::MODULE $key $value
+    }
+    method DelOp {key} {
+        dict unset St $key
+        ::tacky::core::storage::op_module_delete $accountId $::tacky::xmpp::client::chatmail::MODULE $key
+    }
+    method Put {key value} { $store commit [list [$self PutOp $key $value]] }
+    method Del {key} { if {[dict exists $St $key]} { $store commit [list [$self DelOp $key]] } }
+    method Keys {pattern} { lsort [dict keys $St $pattern] }
+    # A group's row, keyed without case (a room JID's localpart is
+    # case-folded; a group id is not): {id name members}, id as the
+    # headers spell it.
+    method Group {gid} { $self Get group/[string tolower $gid] }
+    method PutGroup {gid g} {
+        if {![dict exists $g id]} { dict set g id $gid }
+        $self Put group/[string tolower $gid] $g
+    }
+    method GroupId {gid} { dict getdef [$self Group $gid] id $gid }
+
+    method Later {args} {
+        set Afters [lmap id $Afters { if {$id ni [tacky::clock after info]} continue; set id }]
+        lappend Afters [tacky::clock after idle [list {*}[mymethod {*}$args]]]
+    }
+
+    # A peer's Autocrypt state, its keys as bytes.
+    method Peer {addr} {
+        set st [dict merge [::tacky::xmpp::chatmail::autocrypt state] {name "" mdn ""} [$self Get peer/$addr]]
+        foreach k {public_key gossip_key verified_key} {
+            if {[dict get $st $k] ne ""} { dict set st $k [binary decode base64 [dict get $st $k]] }
+        }
+        return $st
+    }
+    method SavePeer {addr st} { $store commit [$self PeerOps $addr $st] }
+    method PeerOps {addr st} {
+        set ops {}
+        # A new one past the bound: the least lately seen of those nobody
+        # verified and no group needs goes (a stranger's mail makes one).
+        if {![dict exists $St peer/$addr]} {
+            set all [dict keys $St peer/*]
+            if {[llength $all] >= $::tacky::xmpp::client::chatmail::PEERS_MAX} {
+                set needed {}
+                foreach k [dict keys $St group/*] {
+                    foreach m [dict getdef [$self Get $k] members {}] { dict set needed $m 1 }
+                }
+                set old {}
+                foreach k $all {
+                    set p [$self Get $k]
+                    if {[dict getdef $p verified_key ""] ne "" || [dict exists $needed [string range $k 5 end]]} continue
+                    lappend old [list [dict getdef $p last_seen 0] $k]
+                }
+                foreach o [lrange [lsort -integer -index 0 $old] 0 99] { lappend ops [$self DelOp [lindex $o 1]] }
+            }
+        }
+        foreach k {public_key gossip_key verified_key} {
+            if {[dict get $st $k] ne ""} { dict set st $k [binary encode base64 [dict get $st $k]] }
+        }
+        lappend ops [$self PutOp peer/$addr $st]
+        return $ops
+    }
+
+    # 1 the first time a mail is read for what it teaches: its Message-ID,
+    # kept in memory (a restart reads the Dates, which decide anyway).
+    method Fresh {msgid} {
+        if {$msgid eq ""} { return 1 }
+        if {[dict exists $Read $msgid]} { return 0 }
+        dict set Read $msgid 1
+        if {[dict size $Read] > $::tacky::xmpp::client::chatmail::FRESH_MAX} {
+            foreach k [lrange [dict keys $Read] 0 255] { dict unset Read $k }
+        }
+        return 1
+    }
+
+    # ================================================================ addresses
+
+    # XEP-0106: the address in a JID's local part.
+    proc Unescape {s} {
+        set map {\\20 " " \\22 \" \\26 & \\27 ' \\2f / \\3a : \\3c < \\3e > \\40 @ \\5c \\}
+        string map -nocase $map $s
+    }
+    # A backslash is escaped only where it would read as an escape (4.).
+    proc Escape {s} {
+        regsub -all -nocase {\\(?=(?:20|22|26|27|2f|3a|3c|3e|40|5c))} $s {\\5c} s
+        string map {" " \\20 \" \\22 & \\26 ' \\27 / \\2f : \\3a < \\3c > \\3e @ \\40} $s
+    }
+
+    proc Bare {chat} {
+        regsub {\?join$} $chat {} chat
+        if {[catch {jid norm [jid bare $chat]} b]} { return "" }
+        return $b
+    }
+
+    # The mail address of a contact JID of a gateway, "" for anything else.
+    method AddrOf {jid} {
+        set b [Bare $jid]
+        if {$b eq "" || [string first @ $b] < 0} { return "" }
+        set node [jid username $b]
+        if {[string first \\40 [string tolower $node]] < 0} { return "" }
+        if {![$self IsGateway [jid domain $b]]} { return "" }
+        string tolower [Unescape $node]
+    }
+    proc JidOf {addr domain} { return "[Escape [string tolower $addr]]@$domain" }
+
+    # A group's id of a room JID of a gateway, "" for anything else.
+    method GidOf {jid} {
+        set b [Bare $jid]
+        if {$b eq ""} { return "" }
+        set node [jid username $b]
+        if {![::tacky::xmpp::chatmail::groups idOk $node] || ![$self IsGateway [jid domain $b]]} { return "" }
+        return $node
+    }
+
+    # ================================================================ gateways
+
+    method IsGateway {domain} {
+        if {$domain eq "" || [catch {jid norm $domain} d]} { return 0 }
+        set v [dict getdef $Gw $d ""]
+        if {$v eq ""} { $self Disco $d }
+        expr {$v eq "1"}
+    }
+
+    method Disco {domain} {
+        if {[dict getdef $Gw $domain ""] ne ""} return
+        # Only a service of our own server's domain is asked by itself;
+        # others come from the server's items.
+        set mine [jid domain [$client bare]]
+        if {$domain eq $mine || ![string match *.$mine $domain]} {
+            dict set Gw $domain 0
+            return
+        }
+        if {!$Live} return
+        dict set Gw $domain asked
+        if {[catch {::tacky::disco::ask $client $domain [$self Cb OnDisco $domain]}]} { dict unset Gw $domain }
+    }
+
+    method OnDisco {domain stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            # No answer says nothing of the domain: asked again when next
+            # named.
+            if {[dict getdef $Gw $domain ""] eq "asked"} { dict unset Gw $domain }
+            return
+        }
+        $self GatewaySaid $domain [expr {$::tacky::xmpp::client::chatmail::NS in [xsearch $stanza query feature -gather @var]}]
+    }
+
+    method OnServices {args} {
+        foreach svc [dict getdef $args -services {}] {
+            set d [jid norm [dict get $svc jid]]
+            if {$::tacky::xmpp::client::chatmail::NS in [dict getdef $svc features {}]} {
+                $self GatewaySaid $d 1
+            } elseif {[dict getdef $Gw $d ""] eq "1" && [llength [dict getdef $svc features {}]]} {
+                $self GatewaySaid $d 0
+            }
+        }
+    }
+
+    # What DOMAIN's disco#info says of it, kept: a chat there is known for
+    # a mail chat before the next session has asked again.
+    method GatewaySaid {domain is} {
+        dict set Gw $domain $is
+        if {$is && [$self Get gw/$domain] eq ""} {
+            $self Put gw/$domain 1
+            if {[$client ox fingerprint] ne ""} { $self Hint $domain [j key -ns $::tacky::xmpp::client::chatmail::NS] }
+        }
+        if {!$is} { $self Del gw/$domain }
+    }
+
+    method Gateways {} {
+        set out {}
+        dict for {d v} $Gw { if {$v eq "1"} { lappend out $d } }
+        return $out
+    }
+
+    # Rule 1: a stanza with a <mail/> is the gateway's when its sender's
+    # domain is a gateway's -- or, for our own copy, its addressee's.
+    method FromGateway {stanza} {
+        set peer [xsearch $stanza -get @from]
+        if {[$self OwnStanza $stanza]} { set peer [xsearch $stanza -get @to] }
+        if {$peer eq "" || [catch {jid domain $peer} d]} { return 0 }
+        $self IsGateway $d
+    }
+    method OwnStanza {stanza} {
+        set from [xsearch $stanza -get @from]
+        expr {$from ne "" && ![catch {jid norm [jid bare $from]} f] && $f eq [$client bare]}
+    }
+
+    method IsMailChat {chat} {
+        expr {[$self AddrOf $chat] ne "" || [$self GidOf $chat] ne ""}
+    }
+
+    method Routes {chat} { $self IsMailChat $chat }
+
+    # A <message/> of ours to a mail chat goes only as this module wrote it
+    # (client.tcl write): one with a <mail/>.
+    method Passes {stanza} { expr {[MailNode $stanza] ne ""} }
+
+    # A contact whose key SecureJoin verified is no stranger (IsStranger),
+    # though no roster names them yet.
+    method Vouches {bare} {
+        set addr [$self AddrOf $bare]
+        expr {$addr ne "" && [dict getdef [$self Get peer/$addr] verified_key ""] ne ""}
+    }
+
+    # ================================================================ session
+
+    method OnReady {args} {
+        set Live 1
+        # Every domain asked again as it is next named; the ones known stay.
+        dict for {d v} $Gw { if {$v ne "1"} { dict unset Gw $d } }
+        if {![catch {$client search services} svcs]} { catch {$self OnServices -services $svcs} }
+        $self Prune
+        $self Later ReadWaits
+        $self Later RetryWaiting
+    }
+    method OnDown {args} { set Live 0 }
+
+    # The account's key made, taken from a sibling, restored or published:
+    # the gateways read PEP again, and what came before this device had the
+    # key is opened.
+    method OnKeyState {args} {
+        set said [list [dict getdef $args -state ""] [$client ox fingerprint]]
+        if {$said eq $KeySaid} return
+        set KeySaid $said
+        if {[lindex $said 1] eq ""} return
+        if {[lindex $said 0] eq "ready"} {
+            foreach d [$self Gateways] { $self Hint $d [j key -ns $::tacky::xmpp::client::chatmail::NS] }
+        }
+        $self Later RetryWaiting
+    }
+    variable KeySaid {}
+
+    # The placeholders read again (a key that came, a fetch that failed),
+    # the newest of them, oldest first (a correction after what it
+    # corrects), a few at a time.
+    method RetryWaiting {{rows -}} {
+        if {$rows eq "-"} {
+            if {!$Live || ![$self CanOpen]} return
+            set rows [lreverse [$client message messagestore waitingRows $::tacky::xmpp::client::chatmail::RETRY_MAX]]
+        }
+        foreach r [lrange $rows 0 9] {
+            if {[catch {::tacky::core::xml::parse [dict get $r raw_xml]} stanza] || [MailNode $stanza] eq ""} continue
+            dict set stanza archived 1
+            $self Reopen [dict get $r chat_jid] [dict get $r timestamp] $stanza
+        }
+        set rows [lrange $rows 10 end]
+        if {[llength $rows]} { $self Later RetryWaiting $rows }
+    }
+
+    method Reopen {chat ts stanza} {
+        set ctx [list archive "" $chat "" server $ts]
+        $client message OpenWaiting $chat $ts [$self Open $stanza $ctx]
+    }
+
+    method CanOpen {} {
+        expr {$Crypto && ![catch {$client ox secret} s] && $s ne ""}
+    }
+
+    method Prune {} {
+        set now [tacky::clock seconds]
+        foreach k [$self Keys invite/*] {
+            if {[dict getdef [$self Get $k] expires 0] < $now} { $self Del $k }
+        }
+        foreach k [$self Keys join/*] {
+            if {[dict getdef [$self Get $k] at 0] + $::tacky::xmpp::client::chatmail::INVITE_TTL < $now} { $self Del $k }
+        }
+    }
+
+    method Hint {to payload {cmd ""}} {
+        if {!$Live} return
+        $client iq request -type set -to $to -payload $payload \
+            -command [expr {$cmd eq "" ? [$self Cb OnHinted $to] : $cmd}]
+    }
+    method OnHinted {to stanza} {
+        if {[xsearch $stanza -get @type] eq "error"} {
+            jlog inform "chatmail: a hint to $to was refused: [stanza_error_text $stanza]"
+        }
+    }
+
+    # ================================================================ receiving
+
+    proc MailNode {stanza} {
+        xsearch $stanza mail -ns $::tacky::xmpp::client::chatmail::NS -get node
+    }
+
+    # The outer headers of a <mail/>: a dict of lower-cased names (the
+    # first of each) and the Autocrypt-Gossip list apart.
+    proc OuterHeaders {mail} {
+        set h {}
+        set ac 0
+        foreach n [xsearch $mail header -gather node] {
+            set name [string tolower [xsearch $n -get @name]]
+            if {$name eq "autocrypt"} { incr ac }
+            if {$name eq "" || [dict exists $h $name]} continue
+            dict set h $name [xsearch $n -get body]
+        }
+        # Autocrypt Level 1 2.1: several Autocrypt headers, none counts.
+        if {$ac > 1} { dict unset h autocrypt }
+        return $h
+    }
+
+    proc RfcTime {s} {
+        if {[catch {clock scan $s -format "%Y-%m-%dT%H:%M:%SZ" -timezone :UTC} t]
+                && [catch {clock scan [regsub {\.[0-9]+} $s ""] -format "%Y-%m-%dT%H:%M:%S%z"} t]} {
+            return ""
+        }
+        return $t
+    }
+
+    # The live chain (client.tcl MessageChain).
+    method OnMessage {stanza} {
+        if {[xsearch $stanza -get @type] in {error groupchat}} { return 0 }
+        set mail [MailNode $stanza]
+        if {$mail eq "" || ![$self FromGateway $stanza]} { return 0 }
+        set own [$self OwnStanza $stanza]
+        # The stranger rule (message.tcl) comes first: a stranger's mail is
+        # its to drop, and teaches nothing. Only who answers a code of ours
+        # (or was asked by one of theirs) is heard, and only for the steps.
+        set stranger [expr {!$own && [$client message StrangerBlocked \
+            [jid norm [jid bare [xsearch $stanza -get @from]]] $stanza]}]
+        if {[$self IsEncrypted $mail]} {
+            if {$stranger} {
+                set StepTaken 0
+                if {[$self Joining]} { $self Open $stanza steps }
+                return $StepTaken
+            }
+            set node [$self Open $stanza live]
+            if {$node ne ""} { $client message OnMessage $node }
+            return 1
+        }
+        # A cleartext SecureJoin step is no row (Delta Chat hides it too).
+        if {[IsClearStep $mail]} {
+            if {!$own} { $self ClearStep $mail }
+            return 1
+        }
+        if {!$stranger} { $self LearnOuter $stanza $mail }
+        return 0
+    }
+
+    # Whether the stranger's mail just opened was a SecureJoin step.
+    variable StepTaken 0
+    # Whether a SecureJoin of ours is open, either way.
+    method Joining {} {
+        expr {[llength [dict keys $St invite/*]] || [llength [dict keys $St join/*]]}
+    }
+
+    method IsEncrypted {mail} { expr {[xsearch $mail encrypted -get node] ne ""} }
+    proc IsClearStep {mail} {
+        set h [OuterHeaders $mail]
+        expr {[dict exists $h secure-join] || [dict exists $h secure-join-invitenumber]}
+    }
+
+    # A node this module made, or one that is none of its business: handed on
+    # as it is.
+    method Foreign {node} {
+        if {[dict exists $node openpgp_decrypted] || [dict exists $node unreadable]
+                || [dict exists $node carrier_waits]} { return 1 }
+        expr {[MailNode $node] eq "" || [xsearch $node -get @type] eq "error" || ![$self FromGateway $node]}
+    }
+    method Sealed {node} {
+        expr {![$self Foreign $node] && [$self IsEncrypted [MailNode $node]]}
+    }
+
+    # A room's groupchat stanza (muc.tcl): opened, the stanza itself, or "".
+    method decryptRoom {room stanza} {
+        if {[$self Foreign $stanza]} { return $stanza }
+        set mail [MailNode $stanza]
+        if {![$self IsEncrypted $mail]} {
+            $self LearnOuter $stanza $mail
+            return $stanza
+        }
+        $self Open $stanza room
+    }
+
+    # An archived stanza (message.tcl): opened, the stanza, a placeholder,
+    # or "" to drop. AT is where the archive files it, {CHAT IDS CLOCK}: a
+    # ciphertext fetched by url opens the placeholder there when it comes
+    # (HandOn), never as a live arrival.
+    method decryptForwarded {node {ts ""} {at ""}} {
+        if {[$self Foreign $node]} { return $node }
+        set mail [MailNode $node]
+        if {![$self IsEncrypted $mail]} {
+            if {[IsClearStep $mail]} {
+                if {![$self OwnStanza $node]} { $self ClearStep $mail }
+                return ""
+            }
+            $self LearnOuter $node $mail
+            return $node
+        }
+        $self Open $node [list archive $ts {*}$at]
+    }
+
+    # Autocrypt from the outer headers of a cleartext mail only (an
+    # encrypted mail's key is the signed inner header's: the gateway writes
+    # the outer one), the envelope's sender only, never our own copy.
+    method LearnOuter {stanza mail} {
+        if {[$self OwnStanza $stanza]} return
+        if {[xsearch $mail encrypted -get node] ne ""} return
+        set from [string tolower [xsearch $mail -get @from]]
+        if {$from eq "" || $from eq [$client bare]} return
+        # A mail its domain's DKIM key did not sign is nobody's word on a key.
+        if {[xsearch $mail auth -get @dkim] eq "fail"} return
+        set h [OuterHeaders $mail]
+        set date [RfcTime [xsearch $mail -get @date]]
+        set ac [expr {[dict exists $h autocrypt] ? [::tacky::xmpp::chatmail::autocrypt parse [dict get $h autocrypt]] : ""}]
+        # The keydata must be a key, or sends to the contact would fail.
+        if {$ac ne ""} {
+            dict set ac keydata [PeerKey [dict get $ac keydata]]
+            if {[dict get $ac keydata] eq ""} { set ac "" }
+        }
+        set was [$self Peer $from]
+        # A key held already is not replaced by a header nobody signed: a new
+        # one comes with a signed mail (LearnInner) or SecureJoin.
+        if {$ac ne "" && [dict get $was public_key] ne ""
+                && [Fpr [dict get $was public_key]] ne [Fpr [dict get $ac keydata]]} {
+            set ac ""
+        }
+        set st [::tacky::xmpp::chatmail::autocrypt update $was $from $ac $date [tacky::clock seconds]]
+        if {$st ne $was} { $self SavePeer $from $st }
+    }
+
+    # The ciphertext of a <mail/>: its bytes, or "" while it is fetched
+    # (HandOn takes the stanza on then).
+    method Ciphertext {stanza mail ctx} {
+        set enc [xsearch $mail encrypted -get node]
+        set url [xsearch $enc -get @url]
+        if {$url eq ""} {
+            set b64 [regsub -all {\s} [xsearch $enc -get body] ""]
+            if {$b64 eq ""} { return -code error "the message is no longer available" }
+            if {[catch {binary decode base64 -strict $b64} ct]} {
+                return -code error "the ciphertext is not base64"
+            }
+            return $ct
+        }
+        if {![string match -nocase https://* $url]} { return -code error "a ciphertext not on https" }
+        # A step is small; a stranger has us fetch nothing.
+        if {[lindex $ctx 0] eq "steps"} { return -code error "a stranger's ciphertext by url" }
+        set size [xsearch $enc -get @size]
+        set max $::tacky::xmpp::client::chatmail::FETCH_MAX
+        if {[string is entier -strict $size] && $size > $max} { return -code error "the message is too large" }
+        if {[string is entier -strict $size] && $size > 0} { set max [expr {min($max, $size + 1024)}] }
+        if {![dict exists $Fetching $url]} { lappend FetchLine [list $url $max] }
+        dict lappend Fetching $url [list $stanza $ctx]
+        $self Later FetchNext
+        return ""
+    }
+
+    method FetchNext {} {
+        while {[dict size $FetchIds] < $::tacky::xmpp::client::chatmail::FETCHES && [llength $FetchLine]} {
+            set FetchLine [lassign $FetchLine next]
+            lassign $next url max
+            set id chatmail-[$client account_id]-[incr FetchSeq]
+            # The account's certificate answers apply when the backend knows
+            # the account; a bare client (a test's) fetches under the
+            # installation's.
+            set acc [list -acc [$client bare]]
+            if {[catch {[$client cget -owner] account get -acc [$client bare]}]} { set acc {} }
+            set part [file join [$client cget -cache-dir] attachments chatmail-in $id.pgp]
+            dict set FetchIds $url $id
+            if {[catch {
+                file mkdir [file dirname $part]
+                [$client cget -owner] http download -id $id -url $url -max_bytes $max -path $part \
+                    {*}$acc -command [$self Cb OnFetched $url $part] -onerror [$self Cb OnFetchFailed $url $part]
+            } err]} {
+                $self OnFetchFailed $url $part $err
+            }
+        }
+    }
+
+    method FetchOver {url part} {
+        set waiting [dict getdef $Fetching $url {}]
+        dict unset Fetching $url
+        dict unset FetchIds $url
+        catch {file delete -- $part}
+        $self Later FetchNext
+        return $waiting
+    }
+
+    method OnFetched {url part result} {
+        if {$Gone} return
+        set st [dict getdef $result status 0]
+        if {$st < 200 || $st > 299} { $self OnFetchFailed $url $part "status $st"; return }
+        if {[catch {
+            set fh [open $part rb]
+            try { set data [read $fh] } finally { close $fh }
+        } err]} { $self OnFetchFailed $url $part $err; return }
+        foreach w [$self FetchOver $url $part] {
+            lassign $w stanza ctx
+            if {[catch {$self HandOn $stanza $ctx [$self Open $stanza $ctx $data]} err]} {
+                jlog error "chatmail: a fetched mail was not taken in: $err\n$::errorInfo"
+            }
+        }
+    }
+
+    # A mail opened after its fetch, handed where its stanza came from: a
+    # room's to muc, a live one to message; an archived one opens the
+    # placeholder its page filed.
+    method HandOn {stanza ctx node} {
+        set kind [lindex $ctx 0]
+        if {$kind eq "archive"} {
+            lassign $ctx _ ts chat ids clock at
+            if {$at eq ""} { set at [$self RowOf $chat $ids [xsearch [MailNode $stanza] -get @id]] }
+            if {$at ne ""} { $client message OpenWaiting $chat $at $node }
+            return
+        }
+        $self WaitOver $stanza
+        if {$node eq ""} return
+        if {$kind eq "room"} {
+            catch {$client muc OnGroupchatMessage [Bare [xsearch $stanza -get @from]] \
+                [jid resource [xsearch $stanza -get @from]] $node}
+        } elseif {$kind eq "live"} {
+            $client message OnMessage $node
+        }
+    }
+
+    # The stamp of the row an archived stanza was filed as.
+    method RowOf {chat ids msgid} {
+        foreach id [list [lindex $ids 0] $msgid] {
+            if {$id eq ""} continue
+            set row [$client message messagestore rowByTarget $chat $id]
+            if {$row ne ""} { return [dict get $row timestamp] }
+        }
+        return ""
+    }
+
+    # A live mail whose ciphertext is on its way is kept until it is here:
+    # the server's copy may lie below what a later catch-up asks for.
+    method Wait {stanza ctx} {
+        set id [xsearch [MailNode $stanza] -get @id]
+        if {$id eq "" || [dict exists $St wait/$id]
+                || [llength [dict keys $St wait/*]] >= $::tacky::xmpp::client::chatmail::WAITS_MAX} return
+        set xml [::tacky::core::xml::write [dict replace $stanza ns [StanzaNs $stanza]]]
+        if {[string length $xml] > 65536} return
+        $self Put wait/$id [dict create xml $xml kind [lindex $ctx 0]]
+    }
+    method WaitOver {stanza} { $self Del wait/[xsearch [MailNode $stanza] -get @id] }
+
+    # The ones a restart cut off.
+    method ReadWaits {} {
+        foreach k [$self Keys wait/*] {
+            set w [$self Get $k]
+            if {[catch {::tacky::core::xml::parse [dict get $w xml]} stanza]} { $self Del $k; continue }
+            set url [xsearch $stanza mail encrypted -get @url]
+            if {[dict exists $Fetching $url]} continue
+            set node [$self Open $stanza [dict get $w kind]]
+            if {$node ne ""} { $self HandOn $stanza [dict get $w kind] $node }
+        }
+    }
+
+    # A ciphertext that could not be had (the network, the server): the mail
+    # is kept as its placeholder and asked for again at the next sign-in, or
+    # for good when the server says it has none or it is over its size.
+    method OnFetchFailed {url part why args} {
+        if {$Gone} return
+        jlog inform "chatmail: an encrypted mail could not be fetched: $why"
+        set gone [regexp {status 4(04|10)|too.?large|over|exceed} $why]
+        foreach w [$self FetchOver $url $part] {
+            lassign $w stanza ctx
+            set node [$self Unreadable $stanza "the message could not be fetched" [expr {!$gone}]]
+            if {[lindex $ctx 0] eq "archive"} {
+                if {$gone} { $self HandOn $stanza $ctx $node }
+            } else {
+                $self HandOn $stanza $ctx $node
+            }
+        }
+    }
+
+    proc Node {tag attrs children {body ""} {ns ""}} {
+        dict create tag $tag attrs $attrs children $children body $body tail {} ns $ns
+    }
+
+    # The stanza's children kept beside an opened mail.
+    proc Kept {stanza} {
+        set out {}
+        foreach c [dict get $stanza children] {
+            set ns [dict getdef $c ns ""]
+            set tag [dict get $c tag]
+            if {$ns eq "urn:xmpp:sid:0" && $tag eq "origin-id"} continue
+            if {$ns in {urn:xmpp:delay urn:xmpp:sid:0 http://jabber.org/protocol/muc#user
+                        urn:xmpp:occupant-id:0 urn:xmpp:hints}} { lappend out $c }
+        }
+        return $out
+    }
+
+    proc StanzaNs {stanza} {
+        set ns [dict getdef $stanza ns ""]
+        expr {$ns eq "" ? "jabber:client" : $ns}
+    }
+
+    # One encrypted mail opened into a plaintext stanza for message.tcl
+    # (openpgp_decrypted), or "" for what is no row (a SecureJoin step, a
+    # group's bookkeeping, a mail that does not open, one being fetched).
+    # CTX live, room, steps (a stranger's: for a SecureJoin step alone), or
+    # archive followed by where the archive files it (decryptForwarded). CT
+    # the ciphertext once it was fetched.
+    method Open {stanza ctx {ct ""}} {
+        set kind [lindex $ctx 0]
+        set mail [MailNode $stanza]
+        set own [$self OwnStanza $stanza]
+        set sender [string tolower [xsearch $mail -get @from]]
+        if {$own} { set sender [$client bare] }
+        set sec ""
+        if {$Crypto} { catch {set sec [$client ox secret]} }
+        if {$sec eq ""} { return [$self Unreadable $stanza "no OpenPGP key on this device" 1] }
+        # M1: in a 1:1 chat the envelope's sender is the chat's contact; a
+        # stanza from one contact carrying another's mail is refused.
+        if {!$own && [xsearch $stanza -get @type] ne "groupchat"} {
+            set chatAddr [$self AddrOf [xsearch $stanza -get @from]]
+            if {$chatAddr eq "" || $chatAddr ne $sender} {
+                jlog warn "chatmail: a mail whose sender is not its chat's contact refused"
+                return [$self Unreadable $stanza "the message names another sender"]
+            }
+        }
+        if {$ct eq ""} {
+            if {[catch {$self Ciphertext $stanza $mail $ctx} ct]} {
+                return [$self Unreadable $stanza $ct]
+            }
+            if {$ct eq ""} {
+                # On its way: an archived one's placeholder now, a live
+                # one's row when it is here.
+                if {$kind eq "archive"} { return [$self Unreadable $stanza "the message is being fetched" 1] }
+                if {$kind ne "steps"} { $self Wait $stanza $ctx }
+                return ""
+            }
+        }
+        # The rules of who signed (chatmail::decrypt): ours for our own mail,
+        # else the sender's verified and Autocrypt keys, the mail's own
+        # Autocrypt key for a first contact; the inner From the sender's.
+        set a [list -sender $sender -own $own]
+        if {$own || $sender eq [$client bare]} {
+            lappend a -self [$client ox public]
+        } else {
+            lappend a -peer [$self Peer $sender]
+        }
+        if {[catch {::tacky::xmpp::chatmail decrypt $ct $sec {*}$a} o]} {
+            if {[lindex $::errorCode 1] eq "DECRYPT"} {
+                jlog inform "chatmail: a mail from $sender does not open"
+                return [$self Unreadable $stanza "the message could not be decrypted"]
+            }
+            jlog inform "chatmail: a mail from $sender does not parse: [lindex $::errorCode 2]"
+            return [$self Unreadable $stanza "the message could not be read"]
+        }
+        # A stored key that is no key (the binding's `skipped`) goes.
+        if {!$own && $sender ne [$client bare]} {
+            foreach k [dict get $o skipped] { $self DropKey $sender $k }
+        }
+        set r [dict get $o read]
+        if {[dict get $r msgid] eq ""} { dict set r msgid [xsearch $mail -get @id] }
+        set signer [dict get $o signer]
+        set signerKey [dict get $o signer_key]
+        set authorized [dict get $o authorized]
+        # M1 in a room: a nick that is an address must be the signer's.
+        if {!$own && [xsearch $stanza -get @type] eq "groupchat"} {
+            set nick [Unescape [jid resource [xsearch $stanza -get @from]]]
+            if {[string first @ $nick] > 0 && [string tolower $nick] ne $sender} {
+                set signer ""
+                set signerKey ""
+                set authorized 0
+            }
+        }
+        set step [dict get $r securejoin step]
+        # The signed mail says which group it is of: one handed on into
+        # another room is not that room's.
+        set gid [dict getdef [dict get $r group] id ""]
+        if {[xsearch $stanza -get @type] eq "groupchat"
+                && [string tolower $gid] ne [string tolower [$self GidOf [xsearch $stanza -get @from]]]} {
+            jlog warn "chatmail: a mail of another group or of none in a room refused"
+            return [$self Unreadable $stanza "the message belongs to another chat"]
+        }
+        # Taught once, live or archived (rule 6); a stranger's mail for its
+        # step alone.
+        set fresh [expr {($signer ne "" || [dict get $o step_signer] ne "") && [$self Fresh [dict get $r msgid]]}]
+        if {$fresh && $kind ne "steps"} { $self LearnInner $own $sender $r $signer $signerKey $authorized }
+        if {$step ne ""} {
+            set StepTaken 1
+            if {!$own && $fresh} {
+                $self EncStep $sender $r [dict get $o step_signer] [dict get $o step_key]
+                # A step can verify the very key that signed it.
+                if {$step eq "member-added" && $signer eq "" && [dict get $o step_signer] ne ""
+                        && [$self VerifiedFpr $sender] eq [dict get $o step_signer]} {
+                    set signer [dict get $o step_signer]
+                    set signerKey [dict get $o step_key]
+                    set authorized 1
+                }
+            }
+            # vg-member-added is also the group's member-added mail: a row,
+            # and the group's bookkeeping below.
+            if {$step ne "member-added"} { return "" }
+        }
+        if {$kind eq "steps"} { return "" }
+        # Groups: the headers' bookkeeping (H2: signed mail of members only).
+        if {$gid ne "" && $fresh} { $self GroupHeaders $gid $sender $r $own $signer $authorized }
+        if {$fresh && [dict get $r request_mdn] && !$own && $signer ne ""} { $self AskedReceipt [dict get $r msgid] $sender }
+        # Encrypted from here on (rule 2).
+        if {$own || $signer ne ""} { $client message MarkCarried [$self ChatOf $stanza] chatmail }
+        # M1 in a room: a plain display nick is the gateway's word; one that
+        # is not the sender's known name shows as the address instead.
+        if {!$own && [xsearch $stanza -get @type] eq "groupchat"} {
+            set from [xsearch $stanza -get @from]
+            set nick [Unescape [jid resource $from]]
+            # ("Name (address)" is the room's for a name two members have.)
+            set name [dict get [$self Peer $sender] name]
+            if {[string tolower $nick] ne $sender && $nick ne $name && $nick ne "$name ($sender)"} {
+                dict set stanza attrs from "[jid bare $from]/[Escape $sender]"
+            }
+        }
+        $self Render $stanza $r [expr {$signer ne "" ? "pgp:$signer" : ""}]
+    }
+
+    # The chat a mail's stanza is of, its bare JID.
+    method ChatOf {stanza} {
+        Bare [xsearch $stanza -get [expr {[$self OwnStanza $stanza]
+            && [xsearch $stanza -get @type] ne "groupchat" ? "@to" : "@from"}]]
+    }
+
+    method VerifiedFpr {addr} {
+        Fpr [dict get [$self Peer $addr] verified_key]
+    }
+
+    # A receipt SENDER asked for of its message MSGID (Displayed).
+    method AskedReceipt {msgid sender} {
+        if {$msgid eq ""} return
+        set ops {}
+        set have [dict keys $St mdn/*]
+        if {[llength $have] >= $::tacky::xmpp::client::chatmail::MDNS_MAX} {
+            foreach k [lrange $have 0 99] { lappend ops [$self DelOp $k] }
+        }
+        lappend ops [$self PutOp mdn/$msgid $sender]
+        $store commit $ops
+    }
+
+    # A stored key of ADDR that turned out to be no key: dropped.
+    method DropKey {addr key} {
+        set st [$self Peer $addr]
+        foreach k {verified_key public_key gossip_key} {
+            if {[dict get $st $k] eq $key} { dict set st $k "" }
+        }
+        set VerifiedFprs ""
+        jlog inform "chatmail: a stored key of $addr that does not parse was dropped"
+        $self SavePeer $addr $st
+    }
+
+    # A placeholder row for a mail that does not open: the stanza with its
+    # notice body, marked unreadable as OMEMO's are (unreadable:<namespace>,
+    # here the EME namespace the gateway puts beside the mail): a notice
+    # with no lock, never an OpenPGP row of an unverified sender.
+    # WAITS 1: it may open later (the key, the ciphertext): the <mail/> stays
+    # in it, and message.tcl keeps the row to be opened in place.
+    method Unreadable {stanza why {waits 0}} {
+        jlog inform "chatmail: a mail is kept as a notice: $why"
+        set kids [Kept $stanza]
+        set mail [MailNode $stanza]
+        set id [xsearch $mail -get @id]
+        lappend kids [Node body {} {} $::tacky::xmpp::client::chatmail::FALLBACK_BODY]
+        if {$id ne ""} { lappend kids [Node origin-id [dict create id $id] {} "" urn:xmpp:sid:0] }
+        set n [Node message [dict get $stanza attrs] $kids "" [StanzaNs $stanza]]
+        dict set n unreadable unreadable:urn:xmpp:openpgp:0
+        if {$waits} {
+            dict lappend n children $mail
+            dict set n carrier_waits 1
+        }
+        if {[dict exists $stanza archived]} { dict set n archived [dict get $stanza archived] }
+        return $n
+    }
+
+    # Autocrypt state from inside a decrypted mail, and only from a signed
+    # one (SIGNER the verified signer's fingerprint, "" for none): its own
+    # Autocrypt header when the signature is by that very key (M2), the
+    # gossip for the mail's other inner recipients and the keys of contact
+    # cards (H3), the name and the picture. Of our own mail (another device
+    # of ours sent it) the gossip alone.
+    method LearnInner {own sender r signer signerKey authorized} {
+        if {$signer eq ""} return
+        set now [tacky::clock seconds]
+        set date [dict get $r date]
+        set ops {}
+        set me [$client bare]
+        if {!$own && $sender ne $me} {
+            set ac [::tacky::xmpp::chatmail::autocrypt parse [dict get $r autocrypt]]
+            set was [$self Peer $sender]
+            set st $was
+            if {$ac ne "" && [Fpr [dict get $ac keydata]] eq $signer} {
+                dict set ac keydata [PeerKey [dict get $ac keydata]]
+                set st [::tacky::xmpp::chatmail::autocrypt update $st $sender $ac $date $now]
+                set old [Fpr [dict get $was public_key]]
+                if {$old ne "" && [Fpr [dict get $st public_key]] ne $old} {
+                    jlog warn "chatmail: the key of $sender changed"
+                    $client emit chatmail <KeyChanged> -jid [$self ContactJid $sender] -fpr $signer \
+                        -old $old -verified [expr {[dict get $was verified_key] ne ""}]
+                }
+            }
+            # The name and the picture of the newest mail that said one.
+            set at [::tacky::xmpp::chatmail::autocrypt Effective $date $now]
+            set newer [expr {$at >= [dict getdef $st said_at 0]}]
+            set name [string range [string trim [dict get $r from name]] 0 255]
+            if {$newer && $name ne "" && $name ne [dict get $st name]} {
+                dict set st name $name
+                $self HintContact $sender [j name -ns $::tacky::xmpp::client::chatmail::NS -body $name]
+            }
+            set ua [dict get $r user_avatar]
+            if {$newer && $ua ne "" && [string length $ua] <= $::tacky::xmpp::client::chatmail::AVATAR_MAX} {
+                $self HintAvatar [$self ContactJid $sender] $ua
+            }
+            if {$newer && ($name ne "" || $ua ne "")} { dict set st said_at $at }
+            if {$st ne $was} { lappend ops {*}[$self PeerOps $sender $st] }
+        }
+        # Gossip and cards only from a signer known before this mail (N1),
+        # and only a key that is one.
+        if {$authorized} {
+            set rcpts [dict get $r to]
+            foreach g [dict get $r gossip] {
+                set gh [::tacky::xmpp::chatmail::autocrypt parse $g]
+                if {$gh eq ""} continue
+                set a [dict get $gh addr]
+                if {$a eq $me || $a eq $sender || $a ni $rcpts} continue
+                set was [$self Peer $a]
+                dict set gh keydata [PeerKey [dict get $gh keydata]]
+                if {[dict get $gh keydata] eq ""} continue
+                set st [::tacky::xmpp::chatmail::autocrypt gossip $was $gh $date $now]
+                if {$st ne $was} { lappend ops {*}[$self PeerOps $a $st] }
+            }
+            foreach v [dict get $r vcards] {
+                set a [dict get $v email]
+                if {![regexp {^[^@\s]+@[^@\s]+$} $a] || [dict get $v key] eq "" || $a eq $me} continue
+                if {[string length [dict get $v key]] > $::tacky::xmpp::chatmail::autocrypt::MAX_KEY} continue
+                set pst [$self Peer $a]
+                if {[dict get $pst public_key] ne "" || [dict get $pst verified_key] ne ""
+                        || [dict get $pst gossip_key] ne "" || [PeerKey [dict get $v key]] eq ""} continue
+                dict set pst gossip_key [PeerKey [dict get $v key]]
+                dict set pst gossip_timestamp $now
+                lappend ops {*}[$self PeerOps $a $pst]
+            }
+        }
+        if {[llength $ops]} { $store commit $ops }
+    }
+
+    # A picture (BYTES, or 0 for none) told to the gateway for the contact or
+    # room TO.
+    method HintAvatar {to bytes} {
+        if {$to eq ""} return
+        set NS $::tacky::xmpp::client::chatmail::NS
+        if {$bytes eq "0"} {
+            $self Hint $to [j avatar -ns $NS]
+        } else {
+            $self Hint $to [j avatar -ns $NS -type [ImageType $bytes] \
+                -sha1 [binary encode hex [::tacky::crypto::digest sha-1 $bytes]] -body [binary encode base64 $bytes]]
+        }
+    }
+
+    # A peer's key as it is kept: its holder's newest word on it alone
+    # (tacky::openpgp minimal), or "" for what is no key.
+    proc PeerKey {key} {
+        if {$key eq "" || [catch {::tacky::openpgp minimal $key} k]} { return "" }
+        return $k
+    }
+    proc Fpr {key} {
+        if {$key eq "" || [catch {::tacky::openpgp fingerprint $key} f]} { return "" }
+        string toupper $f
+    }
+
+    proc ImageType {b} {
+        if {[string range $b 0 3] eq "\x89PNG"} { return image/png }
+        if {[string range $b 0 2] eq "GIF"} { return image/gif }
+        if {[string range $b 8 11] eq "WEBP"} { return image/webp }
+        return image/jpeg
+    }
+
+    method HintContact {addr payload} {
+        foreach d [$self Gateways] {
+            $self Hint [JidOf $addr $d] $payload
+            return
+        }
+    }
+
+    # The plaintext stanza of a decrypted mail.
+    method Render {stanza r senderFp} {
+        set NS $::tacky::xmpp::client::chatmail::NS
+        set kids [Kept $stanza]
+        set msgid [dict get $r msgid]
+        set body [dict get $r text]
+        if {[llength [dict get $r mdn_for]]} {
+            # Of several, the newest: displayed is said of all before it.
+            set chat [$self ChatOf $stanza]
+            set newest [lindex [dict get $r mdn_for] 0]
+            set at 0
+            foreach id [lrange [dict get $r mdn_for] 0 63] {
+                set row [$client message messagestore rowByTarget $chat $id]
+                if {$row ne "" && [dict get $row timestamp] > $at} {
+                    set at [dict get $row timestamp]
+                    set newest $id
+                }
+            }
+            lappend kids [Node displayed [dict create id $newest] {} "" urn:xmpp:chat-markers:0]
+            set body ""
+        } elseif {[dict get $r is_reaction]} {
+            set target [dict get $r in_reply_to]
+            if {$target eq ""} { return "" }
+            set rs [lmap e [dict get $r reaction] { Node reaction {} {} $e urn:xmpp:reactions:0 }]
+            lappend kids [Node reactions [dict create id $target] $rs "" urn:xmpp:reactions:0]
+            set body ""
+        } elseif {[llength [dict get $r delete_of]]} {
+            lappend kids [Node retract [dict create id [lindex [dict get $r delete_of] 0]] {} "" urn:xmpp:message-retract:1]
+            lappend kids [Node fallback [dict create for urn:xmpp:message-retract:1] {} "" urn:xmpp:fallback:0]
+            set body "Message retracted"
+        } elseif {[dict get $r edit_of] ne ""} {
+            lappend kids [Node replace [dict create id [dict get $r edit_of]] {} "" urn:xmpp:message-correct:0]
+        } else {
+            if {[dict get $r in_reply_to] ne ""} {
+                lappend kids [Node reply [dict create id [dict get $r in_reply_to]] {} "" urn:xmpp:reply:0]
+            }
+            if {[dict get $r sticker]} {
+                lappend kids [Node sticker {} {} "" urn:xmpp:stickers:0]
+            }
+            foreach f [dict get $r files] {
+                set share [$self LandFile $f [dict get $r voice] [dict get $r duration]]
+                if {$share ne ""} { lappend kids $share }
+                if {$body eq ""} { set body [dict get $f name] }
+            }
+            set loc [dict get $r location]
+            if {$loc ne ""} {
+                lappend kids [Node geoloc {} [list [Node lat {} {} [dict get $loc lat]] \
+                    [Node lon {} {} [dict get $loc lon]]] "" http://jabber.org/protocol/geoloc]
+                if {$body eq ""} { set body "geo:[dict get $loc lat],[dict get $loc lon]" }
+            }
+            if {[dict get $r ephemeral] ne "" && [dict get $r ephemeral] > 0} {
+                lappend kids [Node ephemeral [dict create timer [dict get $r ephemeral]] {} "" urn:xmpp:ephemeral:0]
+            }
+        }
+        if {$body ne ""} { lappend kids [Node body {} {} $body] }
+        # No XEP-0380 hint here: the row's encryption is the marker's
+        # (openpgp_decrypted), and message.tcl reads a hint beside a body as
+        # a foreign encryption's notice.
+        if {$msgid ne ""} { lappend kids [Node origin-id [dict create id $msgid] {} "" urn:xmpp:sid:0] }
+        # The signed name is the sender's own word on it (XEP-0172).
+        set name [string range [string trim [dict get $r from name]] 0 255]
+        if {$name ne "" && $senderFp ne "" && ![$self OwnStanza $stanza]
+                && [xsearch $stanza -get @type] ne "groupchat"} {
+            lappend kids [Node nick {} {} $name http://jabber.org/protocol/nick]
+        }
+        set attrs [dict get $stanza attrs]
+        if {$msgid ne ""} { dict set attrs id $msgid }
+        set n [Node message $attrs $kids "" [StanzaNs $stanza]]
+        dict set n openpgp_decrypted 1
+        # Its files are where LandFile put them, not where a peer says.
+        dict set n carrier_files 1
+        dict set n sender_fp $senderFp
+        if {[dict exists $stanza archived]} { dict set n archived [dict get $stanza archived] }
+        return $n
+    }
+
+    # A decrypted file part put to rest as an OMEMO file is (file.tcl
+    # p2p_land: sealed again on the fly, or plaintext when the user keeps
+    # attachments decrypted), its XEP-0447 share naming the p2p: url, which
+    # names a cached copy and is never fetched.
+    method LandFile {f voice duration} {
+        if {![$client has file]} { return "" }
+        set data [dict get $f data]
+        if {$data eq ""} { return "" }
+        set key [::tacky::crypto::random 32]
+        set iv [::tacky::crypto::random 12]
+        set part [file join [$client cget -cache-dir] attachments chatmail-in \
+            "[tacky::clock microseconds]-[string range [binary encode hex [::tacky::crypto::random 4]] 0 7].part"]
+        if {[catch {
+            file mkdir [file dirname $part]
+            set fh [open $part wb]
+            try { puts -nonewline $fh [::tacky::omemo::media_encrypt_with $key $iv $data] } finally { close $fh }
+            set landed [$client file p2p_land -part $part -name [dict get $f name] -key $key -iv $iv]
+        } err]} {
+            catch {file delete -- $part}
+            jlog warn "chatmail: a file of a mail was not kept: $err"
+            return ""
+        }
+        set mime [dict get $f mime]
+        set fileKids [list [Node name {} {} [dict get $f name]] [Node media-type {} {} $mime] \
+            [Node size {} {} [string length $data]]]
+        set attrs {}
+        if {$voice && [string match audio/* $mime]} {
+            dict set attrs disposition inline
+            if {$duration ne ""} { lappend fileKids [Node length {} {} $duration] }
+        }
+        Node file-sharing $attrs [list [Node file {} $fileKids "" urn:xmpp:file:metadata:0] \
+            [Node sources {} [list [Node url-data [dict create target [dict get $landed url]] {} "" http://jabber.org/protocol/url-data]]]] \
+            "" urn:xmpp:sfs:0
+    }
+
+    # Whether a row's signer is not the contact's verified key (messagestore
+    # RowToDict through message.tcl SenderUntrusted). In a room, whose rows
+    # name an occupant, whether it is nobody's verified key: whose nick it is
+    # was checked as the mail was opened (M1). "" for a sender of no mail
+    # chat.
+    method senderUntrusted {fromJid fp} {
+        if {![string match pgp:* $fp]} { return "" }
+        set fpr [string range $fp 4 end]
+        if {[Bare $fromJid] eq [$client bare]} { return [expr {$fpr ne [$client ox fingerprint]}] }
+        set addr [$self AddrOf $fromJid]
+        if {$addr ne ""} {
+            set v [$self VerifiedFpr $addr]
+            return [expr {$v eq "" || $v ne $fpr}]
+        }
+        if {[$self GidOf $fromJid] eq ""} { return "" }
+        if {$fpr eq [$client ox fingerprint]} { return 0 }
+        if {$VerifiedFprs eq ""} {
+            set VerifiedFprs [dict create "" ""]
+            foreach k [dict keys $St peer/*] {
+                if {[dict getdef [$self Get $k] verified_key ""] eq ""} continue
+                set a [string range $k 5 end]
+                dict set VerifiedFprs [$self VerifiedFpr $a] $a
+            }
+        }
+        expr {![dict exists $VerifiedFprs $fpr]}
+    }
+    # Every verified fingerprint, worked out once ("" when it is to be again).
+    variable VerifiedFprs ""
+
+    # ================================================================ groups
+
+    # H2: a group's members, name and picture change only by a signed mail
+    # (SIGNER) of a current member (any signed sender for a group new here),
+    # once per Message-ID, and a member change only when its signed Date is
+    # not older than the last one taken (a replayed old member-added cannot
+    # add back a member removed since).
+    method GroupHeaders {gid sender r own signer authorized} {
+        if {!$own && $signer eq ""} return
+        set g [$self Group $gid]
+        set first [expr {$g eq ""}]
+        if {$first && [llength [dict keys $St group/*]] >= $::tacky::xmpp::client::chatmail::GROUPS_MAX} {
+            jlog warn "chatmail: a new group not kept: $::tacky::xmpp::client::chatmail::GROUPS_MAX are"
+            return
+        }
+        # A known group changes only by a member's known key (N1): a key the
+        # mail itself brought speaks for nobody's group.
+        if {!$first && !$own && !$authorized} {
+            jlog inform "chatmail: a group change signed by a key first seen in it ignored"
+            return
+        }
+        if {!$first && !$own && $sender ni [dict getdef $g members {}]} {
+            jlog inform "chatmail: a group change from a non-member ignored"
+            return
+        }
+        set msgid [dict get $r msgid]
+        set seen [dict getdef $g seen {}]
+        if {$msgid ne "" && $msgid in $seen} return
+        # A Date ahead of us would hold off every later change.
+        set date [::tacky::xmpp::chatmail::autocrypt Effective [dict get $r date] [tacky::clock seconds]]
+        set gr [dict get $r group]
+        set h [dict get $r headers]
+        set members [dict getdef $g members {}]
+        set changes {}
+        set changedAt [dict getdef $g changed_at 0]
+        if {$first || $date >= $changedAt} {
+            set res [::tacky::xmpp::chatmail::groups apply $members $h $sender \
+                [dict get $r to] [$client bare] $first]
+            if {[llength [dict get $res members]] <= $::tacky::xmpp::client::chatmail::MEMBERS_MAX} {
+                set members [dict get $res members]
+                set changes [dict get $res changes]
+            }
+            if {[llength $changes] || $first} { set changedAt [expr {max($changedAt, $date)}] }
+        }
+        # The name, of the newest mail alone.
+        set had [dict getdef $g name ""]
+        set name [string range [string trim [dict get $gr name]] 0 255]
+        set namedAt [dict getdef $g named_at 0]
+        if {$name eq "" || $date < $namedAt} { set name $had } else { set namedAt $date }
+        set changed [expr {$first || [llength $changes]}]
+        if {$msgid ne ""} { set seen [lrange [list {*}$seen $msgid] end-63 end] }
+        $self PutGroup $gid [dict create id [dict getdef $g id $gid] name $name members $members \
+            changed_at $changedAt named_at $namedAt seen $seen]
+        # The device that sent our own mail told the gateway itself.
+        if {$own} return
+        set room [$self RoomJid $gid]
+        if {$room eq ""} return
+        if {$changed} { $self HintMembers $room $members }
+        if {$name ne $had && $name ne ""} {
+            $self Hint $room [j name -ns $::tacky::xmpp::client::chatmail::NS -body $name]
+        }
+        set av [dict get $gr avatar]
+        if {$date < $namedAt} { set av "" }
+        if {$av eq "0"} {
+            $self HintAvatar $room 0
+        } elseif {$av ne ""} {
+            foreach f [dict get $r files] {
+                if {[dict get $f name] eq $av
+                        && [string length [dict get $f data]] <= $::tacky::xmpp::client::chatmail::AVATAR_MAX} {
+                    $self HintAvatar $room [dict get $f data]
+                    break
+                }
+            }
+        }
+    }
+
+    method RoomJid {gid} {
+        foreach d [$self Gateways] { return $gid@$d }
+        return ""
+    }
+    method HintMembers {room members} {
+        set me [$client bare]
+        $self Hint $room [j members -ns $::tacky::xmpp::client::chatmail::NS {
+            foreach m $members {
+                if {$m eq $me} continue
+                j member -addr $m -name [dict getdef [$self Peer $m] name ""]
+            }
+        }]
+    }
+
+    # ================================================================ SecureJoin
+
+    # A cleartext step: the joiner's vc-request (or vg-request) to us, live
+    # or from the archive. Its key is its own Autocrypt header's, which the
+    # next step must be signed by: nothing is kept of it (anyone can write
+    # one). Answered once in a while per joiner, however often it comes.
+    method ClearStep {mail} {
+        if {![$self CanOpen]} return
+        set sender [string tolower [xsearch $mail -get @from]]
+        if {$sender eq "" || $sender eq [$client bare] || ![$self Fresh [xsearch $mail -get @id]]} return
+        set h [OuterHeaders $mail]
+        set step [::tacky::xmpp::chatmail::securejoin step $h]
+        if {[dict get $step step] ne "request"} return
+        set i [$self Get invite/[dict get $step inv]]
+        set now [tacky::clock seconds]
+        if {$i eq "" || [dict getdef $i expires 0] < $now} {
+            jlog inform "chatmail: a SecureJoin request for no live invite of ours ignored"
+            return
+        }
+        set ac [::tacky::xmpp::chatmail::autocrypt parse [dict getdef $h autocrypt ""]]
+        if {$ac eq "" || [dict get $ac addr] ne $sender
+                || [catch {::tacky::openpgp fingerprint [dict get $ac keydata]}]} {
+            jlog inform "chatmail: a SecureJoin request with no key ignored"
+            return
+        }
+        if {$now - [dict getdef $Answered $sender 0] < $::tacky::xmpp::client::chatmail::ANSWER_AGAIN} return
+        dict unset Answered $sender
+        dict set Answered $sender $now
+        if {[dict size $Answered] > 1000} { dict unset Answered [lindex [dict keys $Answered] 0] }
+        set kind [expr {[dict getdef $i gid ""] ne "" ? "vg" : "vc"}]
+        $self SendStep $sender [list Secure-Join $kind-auth-required] [dict get $ac keydata]
+        $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step auth-required -role inviter \
+            -group [dict getdef $i gid ""]
+    }
+
+    method ContactJid {addr} {
+        foreach d [$self Gateways] { return [JidOf $addr $d] }
+        return ""
+    }
+
+    # An encrypted step from SENDER. SIGNER is the fingerprint of the key
+    # whose signature verified ("" for none), SIGNERKEY that key: every step
+    # needs it, and the key that ends up verified is always the one whose
+    # fingerprint is the code's (C1, C2), never whatever key is current.
+    method EncStep {sender r signer signerKey} {
+        set s [dict get $r securejoin]
+        if {$signer eq ""} {
+            jlog warn "chatmail: an unsigned SecureJoin step from $sender ignored"
+            return
+        }
+        set gossipOk 0
+        foreach g [dict get $r gossip] {
+            set gh [::tacky::xmpp::chatmail::autocrypt parse $g]
+            if {$gh ne "" && [dict get $gh addr] eq [$client bare]
+                    && ![catch {::tacky::openpgp fingerprint [dict get $gh keydata]} f]
+                    && [string toupper $f] eq [$client ox fingerprint]} { set gossipOk 1 }
+        }
+        switch -- [dict get $s step] {
+            auth-required {
+                # Joiner: signed by the code's key.
+                set j [$self Get join/$sender]
+                if {$j eq "" || [dict get $j step] ne "requested"
+                        || ![$self JoinLive $j [dict get $r date]]} return
+                if {$signer ne [dict get $j fpr]} {
+                    jlog warn "chatmail: SecureJoin with $sender stopped: the key is not the code's"
+                    $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step failed -role joiner \
+                        -group [dict getdef $j gid ""]
+                    $self Del join/$sender
+                    return
+                }
+                set kind [expr {[dict getdef $j gid ""] ne "" ? "vg" : "vc"}]
+                set hdrs [list Secure-Join $kind-request-with-auth Secure-Join-Auth [dict get $j auth] \
+                    Secure-Join-Fingerprint [$client ox fingerprint]]
+                if {[dict getdef $j gid ""] ne ""} { lappend hdrs Secure-Join-Group [dict get $j gid] }
+                $self SendStep $sender $hdrs $signerKey
+                dict set j step auth-sent
+                dict set j key [binary encode base64 $signerKey]
+                $self Put join/$sender $j
+                $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step request-with-auth -role joiner \
+                    -group [dict getdef $j gid ""]
+            }
+            request-with-auth {
+                # Inviter: AUTH one of our live invites, the fingerprint the
+                # signer's, our own key gossiped to us.
+                set auth [dict get $s auth]
+                set inv ""
+                set now [tacky::clock seconds]
+                foreach k [$self Keys invite/*] {
+                    set iv [$self Get $k]
+                    if {[dict getdef $iv expires 0] < $now} continue
+                    if {[::tacky::crypto::equal [encoding convertto utf-8 [dict getdef $iv auth ""]] \
+                            [encoding convertto utf-8 $auth]]} { set inv $k }
+                }
+                if {$inv eq "" || !$gossipOk || $signer ne [dict get $s fpr]} {
+                    jlog warn "chatmail: a SecureJoin request-with-auth from $sender refused"
+                    return
+                }
+                set i [$self Get $inv]
+                # A step replayed after the joiner was verified again (with
+                # another key, by a newer one) does not bring the old key back.
+                set at [::tacky::xmpp::chatmail::autocrypt Effective [dict get $r date] $now]
+                if {$at < [dict getdef [$self Peer $sender] step_at 0]} {
+                    jlog warn "chatmail: an old SecureJoin step from $sender ignored"
+                    return
+                }
+                $self Verify $sender $signerKey $at
+                set gid [dict getdef $i gid ""]
+                if {$gid eq ""} {
+                    $self SendStep $sender [list Secure-Join vc-contact-confirm] $signerKey
+                } else {
+                    $self AddMemberMail $gid $sender 1
+                }
+                $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step done -role inviter -group $gid
+            }
+            contact-confirm {
+                set j [$self Get join/$sender]
+                if {$j eq "" || [dict get $j step] ne "auth-sent" || [dict getdef $j gid ""] ne ""
+                        || ![$self JoinLive $j [dict get $r date]] || $signer ne [dict get $j fpr]} return
+                $self JoinDone $sender $j
+            }
+            member-added {
+                # A group join ends on the inviter's signed vg-member-added
+                # naming us, for the group the code named (C2). Current
+                # chatmail core still sends it so: securejoin.rs (Alice, the
+                # inviter, on vg-request-with-auth) calls
+                # add_contact_to_chat_ext(..., from_handshake = true), and
+                # mimefactory.rs writes for SystemMessage::MemberAddedToGroup
+                # with DC_FROM_HANDSHAKE `Secure-Join: vg-member-added` beside
+                # Chat-Group-Member-Added (and Chat-Group-Member-Added-Fpr)
+                # on the group's member-added mail (core main).
+                set j [$self Get join/$sender]
+                set gid [dict getdef [dict get $r group] id ""]
+                if {$j eq "" || [dict get $j step] ne "auth-sent" || [dict getdef $j gid ""] eq ""
+                        || [string tolower [dict get $j gid]] ne [string tolower $gid]
+                        || [dict getdef [dict get $r group] member_added ""] ne [$client bare]
+                        || $signer ne [dict get $j fpr]} return
+                $self JoinDone $sender $j
+            }
+            default {}
+        }
+    }
+
+    # Whether a step dated DATE can answer the join J: not one from before
+    # we asked (a replay of an earlier join; an hour for the clocks).
+    method JoinLive {j date} {
+        expr {$date eq "" || $date >= [dict getdef $j at 0] - 3600}
+    }
+
+    # The joiner's end: the key checked at auth-required (its fingerprint
+    # the code's) is the one verified.
+    method JoinDone {sender j} {
+        set key ""
+        catch {set key [binary decode base64 [dict getdef $j key ""]]}
+        if {$key ne "" && ![catch {::tacky::openpgp fingerprint $key} f]
+                && [string toupper $f] eq [dict get $j fpr]} {
+            $self Verify $sender $key
+        }
+        $self Del join/$sender
+        $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step done -role joiner -group [dict getdef $j gid ""]
+    }
+
+    # KEY confirmed as ADDR's by SecureJoin: the one to encrypt to and to be
+    # signed by from here on, an older Autocrypt or gossiped one let go.
+    method Verify {addr key {at ""}} {
+        set st [$self Peer $addr]
+        set key [PeerKey $key]
+        if {$key eq ""} return
+        dict set st verified_key $key
+        dict set st verified_at [tacky::clock seconds]
+        dict set st public_key $key
+        dict set st gossip_key ""
+        if {$at ne ""} { dict set st step_at $at }
+        $self SavePeer $addr $st
+        set VerifiedFprs ""
+        catch {
+            $client emit chatmail <Verified> -jid [$self ContactJid $addr] \
+                -fpr [string toupper [::tacky::openpgp fingerprint $key]]
+        }
+    }
+
+    # A SecureJoin step mail, encrypted to KEY (and us), its recipient's key
+    # gossiped (chatmail core ignores a step without it).
+    method SendStep {addr hdrs key} {
+        set msgid [::tacky::xmpp::chatmail::groups msgid [jid domain [$client bare]]]
+        set opts [dict create from [dict create addr [$client bare]] to [list $addr] msgid $msgid \
+            text [::tacky::xmpp::chatmail::securejoin body [lindex $hdrs 1]] securejoin $hdrs \
+            autocrypt [::tacky::xmpp::chatmail::autocrypt header [$client bare] [$client ox public]] \
+            gossip [list [::tacky::xmpp::chatmail::autocrypt header $addr $key nopreference]]]
+        set c [::tacky::xmpp::chatmail compose $opts]
+        if {[catch {::tacky::openpgp encrypt [dict get $c message] -to [list $key [$client ox public]] \
+                -sign [$client ox secret] -compress 0} ct]} {
+            jlog warn "chatmail: a SecureJoin step was not encrypted"
+            return
+        }
+        $self WriteMail [dict create kind step chat [$self ContactJid $addr] msgid $msgid] [list $addr] {} encrypted $ct
+    }
+
+    method NeedGateway {} {
+        set d [lindex [$self Gateways] 0]
+        if {$d eq ""} {
+            return -code error -errorcode {CHATMAIL NO_GATEWAY} "no Delta Chat gateway on this server"
+        }
+        return $d
+    }
+
+    tackymethod invite {args} {
+        $self NeedGateway
+        set fpr [$client ox fingerprint]
+        if {$fpr eq ""} {
+            return -code error -errorcode {CHATMAIL NO_KEY} "no OpenPGP key yet: ox ensure first"
+        }
+        set room [dict getdef $args -room ""]
+        set gid ""
+        set gname ""
+        if {$room ne ""} {
+            set gid [$self GidOf $room]
+            if {$gid eq ""} { error "chatmail invite: $room is no Delta Chat group" }
+            set gid [$self GroupId $gid]
+            set gname [dict getdef [$self Group $gid] name $gid]
+        }
+        if {[llength [$self Keys invite/*]] >= $::tacky::xmpp::client::chatmail::INVITES_MAX} {
+            $self Del [lindex [lsort -command [mymethod ByExpiry] [$self Keys invite/*]] 0]
+        }
+        set inv [::tacky::xmpp::chatmail::securejoin token]
+        set auth [::tacky::xmpp::chatmail::securejoin token]
+        set expires [expr {[tacky::clock seconds] + $::tacky::xmpp::client::chatmail::INVITE_TTL}]
+        $self Put invite/$inv [dict create auth $auth gid $gid group $gname expires $expires]
+        set me [$client bare]
+        set name [jid username $me]
+        set ca [list -fpr $fpr -addr $me -name $name -inv $inv -auth $auth]
+        if {$gid ne ""} { lappend ca -group $gname -gid $gid }
+        foreach d [$self Gateways] {
+            if {$gid ne ""} {
+                $self Hint $d [j invite -ns $::tacky::xmpp::client::chatmail::NS -inv $inv -expires $expires -group $gid]
+            } else {
+                $self Hint $d [j invite -ns $::tacky::xmpp::client::chatmail::NS -inv $inv -expires $expires]
+            }
+        }
+        dict create code [::tacky::xmpp::chatmail::securejoin code {*}$ca] \
+            link [::tacky::xmpp::chatmail::securejoin link {*}$ca] fpr $fpr expires $expires
+    }
+    method ByExpiry {a b} {
+        expr {[dict getdef [$self Get $a] expires 0] - [dict getdef [$self Get $b] expires 0]}
+    }
+
+    tackymethod join {args} {
+        set c [::tacky::xmpp::chatmail::securejoin parse [dict get $args -code]]
+        if {[dict get $c inv] eq ""} {
+            return -code error -errorcode {CHATMAIL REFUSED v3} \
+                "this invite needs a newer SecureJoin than this version speaks"
+        }
+        set addr [dict get $c addr]
+        if {$addr eq [$client bare]} { error "chatmail join: that is our own invite" }
+        set domain [$self NeedGateway]
+        if {[$client ox fingerprint] eq ""} {
+            return -code error -errorcode {CHATMAIL NO_KEY} "no OpenPGP key yet: ox ensure first"
+        }
+        $self Put join/$addr [dict create fpr [dict get $c fpr] inv [dict get $c inv] auth [dict get $c auth] \
+            gid [dict get $c gid] group [dict get $c group] step requested at [tacky::clock seconds]]
+        # The first step in the clear: the gateway adds our Autocrypt header.
+        set kind [expr {[dict get $c gid] ne "" ? "vg" : "vc"}]
+        set body [::tacky::xmpp::chatmail::mime entity -type multipart/mixed -parts [list \
+            [::tacky::xmpp::chatmail::mime entity -type text/plain -body "Secure-Join: $kind-request"]]]
+        set to [JidOf $addr $domain]
+        set msgid [::tacky::xmpp::chatmail::groups msgid [jid domain [$client bare]]]
+        $client write [j message -to $to -type chat -id $msgid {
+            j mail -ns $::tacky::xmpp::client::chatmail::NS -id $msgid {
+                j to -body $addr
+                j header -name Secure-Join -body $kind-request
+                j header -name Secure-Join-Invitenumber -body [dict get $c inv]
+                j mime -body [binary encode base64 $body]
+            }
+            j store -ns urn:xmpp:hints
+        }]
+        $client emit chatmail <SecureJoin> -jid $to -step request -role joiner -group [dict get $c gid]
+        if {[dict get $c gid] ne ""} { return [dict get $c gid]@$domain }
+        return $to
+    }
+
+    # ================================================================ sending
+
+    # message.tcl's words for what it asks about: a file, an album (a mail
+    # each), a reaction and forwarding out are carried, the rest is refused.
+    method RefuseWrite {what} {
+        if {$what in {"a file" "an album" "a reaction" "forwarding"}} return
+        return -code error -errorcode [list CHATMAIL REFUSED $what] "$what is not available in a Delta Chat chat"
+    }
+
+    # The recipients of CHAT: {to members gid}.
+    method Recipients {chat} {
+        set addr [$self AddrOf $chat]
+        if {$addr ne ""} { return [list [list $addr] ""] }
+        set gid [$self GidOf $chat]
+        set me [$client bare]
+        set members [lsearch -all -inline -not -exact [dict getdef [$self Group $gid] members {}] $me]
+        list $members [$self GroupId $gid]
+    }
+
+    # The keys of ADDRS: {keys missing}.
+    method KeysOf {addrs} {
+        set keys {}
+        set missing {}
+        foreach a $addrs {
+            set k [::tacky::xmpp::chatmail::autocrypt key [$self Peer $a]]
+            if {$k eq ""} { lappend missing $a } else { lappend keys [dict get $k key] }
+        }
+        list $keys $missing
+    }
+
+    method Addressing {chat} {
+        set b [Bare $chat]
+        if {[$self GidOf $chat] ne ""} { return [list groupchat $b] }
+        list chat $b
+    }
+
+    # -- the line -------------------------------------------------------
+    #
+    # A chat's mails leave in the order they were written: one whose file is
+    # still going up holds the ones behind it.
+
+    method Enqueue {job} {
+        dict lappend SendQ [Bare [dict get $job chat]] $job
+        $self Later Pump [Bare [dict get $job chat]]
+    }
+    method Pump {chat} {
+        if {[dict exists $SendBusy $chat]} return
+        set job [lindex [dict getdef $SendQ $chat {}] 0]
+        if {$job eq ""} return
+        dict set SendBusy $chat [dict get $job msgid]
+        if {[catch {$self Deliver $job} err]} {
+            jlog error "chatmail: a mail was not made: $err\n$::errorInfo"
+            $self FailJob $job "the mail could not be made"
+        }
+    }
+    # The first of the line is over: the next.
+    method Over {job} {
+        set chat [Bare [dict get $job chat]]
+        if {[dict getdef $SendBusy $chat ""] ne [dict get $job msgid]} return
+        dict unset SendBusy $chat
+        set q [lrange [dict getdef $SendQ $chat {}] 1 end]
+        if {[llength $q]} {
+            dict set SendQ $chat $q
+            $self Later Pump $chat
+        } else {
+            dict unset SendQ $chat
+        }
+    }
+    method Queued {chat msgid} {
+        foreach job [dict getdef $SendQ [Bare $chat] {}] {
+            if {[dict get $job msgid] eq $msgid} { return 1 }
+        }
+        return 0
+    }
+
+    # -- the rows ---------------------------------------------------------
+
+    # Our row for CHAT saying BODY, pending, its own id and origin id the
+    # Message-ID MSGID.
+    method OwnRow {chat body replyTs msgid} {
+        set ts [tacky::clock microseconds]
+        set me [$client cget -jid]
+        set row [dict create timestamp $ts chat_jid $chat \
+            from_jid [jid norm [jid bare $me]] from_resource [jid resource $me] body $body \
+            server_id "" own_id $msgid origin_id $msgid reply_id "" reply_to "" raw_xml "" \
+            server_status pending encryption openpgp sender_fp "pgp:[$client ox fingerprint]" fail_reason ""]
+        if {$replyTs ne ""} {
+            set target [$client message messagestore rowAt $chat $replyTs]
+            if {$target ne ""} {
+                dict set row reply_id [RowId $target]
+                dict set row reply_to [dict get $target from_jid]
+            }
+        }
+        return $row
+    }
+
+    method StoreRow {chat row} {
+        $client message messagestore store [list $row]
+        $client message HandleInsertion $chat [list [dict get $row timestamp]] 1
+    }
+
+    # The Message-ID a row is known by.
+    proc RowId {row} {
+        foreach k {origin_id server_id own_id} {
+            if {[dict get $row $k] ne ""} { return [dict get $row $k] }
+        }
+        return ""
+    }
+
+    method NewMsgid {chat} {
+        set gid [$self GidOf $chat]
+        if {$gid ne ""} { set gid [$self GroupId $gid] }
+        ::tacky::xmpp::chatmail::groups msgid [jid domain [$client bare]] $gid
+    }
+
+    # The job of a row of ours: what its mail says, and the replied-to
+    # message's words for a reader that knows no In-Reply-To.
+    method RowJob {row} {
+        set chat [dict get $row chat_jid]
+        set job [dict create kind message chat $chat msgid [dict get $row own_id] \
+            text [dict get $row body] reply [dict get $row reply_id] quote "" files {} \
+            location [dict getdef $row location ""] sticker [dict getdef $row sticker 0]]
+        if {[dict get $row reply_id] ne ""} {
+            set target [$client message messagestore rowByTarget $chat [dict get $row reply_id]]
+            if {$target ne "" && ![dict get $target retracted]} {
+                dict set job quote [string range [dict get $target body] 0 499]
+            }
+        }
+        if {[dict get $job sticker]} { dict set job text "" }
+        return $job
+    }
+
+    method Send {args} {
+        array set opts {-body "" -reply_to_ts "" -chat "" -location "" -sticker ""}
+        array set opts $args
+        set chat $opts(-chat)
+        $self Writable $chat
+        # stickers send's sticker: a picture with Chat-Content: sticker.
+        if {$opts(-sticker) ne ""} {
+            return [$self SendSticker $chat $opts(-body) $opts(-sticker) $opts(-reply_to_ts)]
+        }
+        set row [$self OwnRow $chat $opts(-body) $opts(-reply_to_ts) [$self NewMsgid $chat]]
+        if {$opts(-location) ne ""} { dict set row location $opts(-location) }
+        $self StoreRow $chat $row
+        $self Enqueue [$self RowJob $row]
+        return [dict get $row timestamp]
+    }
+
+    # An error where nothing can be written: a group we are no member of.
+    method Writable {chat} {
+        set gid [$self GidOf $chat]
+        if {$gid eq ""} return
+        set g [$self Group $gid]
+        if {$g ne "" && [$client bare] ni [dict getdef $g members {}]} {
+            return -code error -errorcode {CHATMAIL NOT_MEMBER} "we are not in this group (any more)"
+        }
+    }
+
+    method SendFile {args} {
+        array set opts {-chat "" -path "" -url "" -name "" -size "" -mime "" -thumb "" -thumb-width 0
+            -thumb-height 0 -kind "" -duration 0 -width 0 -height 0 -desc "" -caption "" -reply_to_ts ""}
+        array set opts $args
+        set chat $opts(-chat)
+        $self Writable $chat
+        if {$opts(-path) eq "" || ![file isfile $opts(-path)] || [file size $opts(-path)] == 0} {
+            error "send_file: the file is empty or not readable: [file tail $opts(-path)]"
+        }
+        $self FitsMail [file size $opts(-path)]
+        set att [ShareAttachment -path $opts(-path) -name $opts(-name) -mime $opts(-mime) \
+            -thumb $opts(-thumb) -thumb-width $opts(-thumb-width) -thumb-height $opts(-thumb-height) \
+            -kind $opts(-kind) -duration $opts(-duration) -width $opts(-width) \
+            -height $opts(-height) -desc $opts(-desc)]
+        if {$opts(-mime) ne ""} { dict set att mime $opts(-mime) }
+        if {$opts(-name) ne ""} { dict set att name $opts(-name) }
+        return [$self SendAttachment $chat [string trim $opts(-caption)] $opts(-reply_to_ts) $att]
+    }
+
+    # A file is a part of its mail, base64 and encrypted again: both ends
+    # hold it whole.
+    method FitsMail {size} {
+        if {$size * 1.4 > $::tacky::xmpp::client::chatmail::FETCH_MAX} {
+            return -code error -errorcode {CHATMAIL REFUSED too-large} \
+                "send_file: a file in a mail is at most [expr {int($::tacky::xmpp::client::chatmail::FETCH_MAX / 1.4 / 1048576)}] MiB"
+        }
+    }
+
+    # A row with one file at ATT's path (url ""), and its mail.
+    method SendAttachment {chat body replyTs att {more {}}} {
+        set row [$self OwnRow $chat $body $replyTs [$self NewMsgid $chat]]
+        dict set row attachments [list [dict replace $att url ""]]
+        set row [dict merge $row $more]
+        $self StoreRow $chat $row
+        $self Enqueue [$self RowJob $row]
+        return [dict get $row timestamp]
+    }
+
+    # A sticker (stickers send: {pack ID attachment ATT}): our row a sticker
+    # row, its mail with Chat-Content: sticker and the picture as its file.
+    method SendSticker {chat name sticker replyTs} {
+        set att [dict get $sticker attachment]
+        dict set att type image
+        set row [$self OwnRow $chat $name $replyTs [$self NewMsgid $chat]]
+        dict set row attachments [list $att]
+        dict set row sticker 1
+        dict set row sticker_pack [dict getdef $sticker pack ""]
+        $self StoreRow $chat $row
+        $self Enqueue [$self RowJob $row]
+        return [dict get $row timestamp]
+    }
+
+    # message forward into a mail chat: the words of the original under the
+    # header Delta Chat's own forwards have, a file as a file of ours. HEADER
+    # stays on our row alone but for the name in the words: who wrote it is
+    # not the reader's to learn.
+    method Forward {chat header text share} {
+        $self Writable $chat
+        if {![dict size $share]} {
+            set row [$self OwnRow $chat $text "" [$self NewMsgid $chat]]
+            dict set row forward $header
+            $self StoreRow $chat $row
+            $self Enqueue [dict replace [$self RowJob $row] forwarded 1]
+            return [dict get $row timestamp]
+        }
+        set url [dict get $share url]
+        if {$url ne ""} { set text [string trim [string map [list $url ""] $text]] }
+        regsub -all -nocase {(?:aes(?:gcm|cbc)|mxc)://[^\s<>"']+#[0-9a-f]{64,}} $text "" text
+        # The bytes are named by the original's url until they are read.
+        $self SendAttachment $chat [string trim $text] "" $share [dict create forward $header attachments [list $share]]
+    }
+
+    # The files of a row of ours as the mail's parts: {name mime data} each.
+    # One whose bytes are not on this device (a sticker's picture, a
+    # forwarded file) is downloaded once and the job read again; "" then.
+    method RowFiles {job row fetched} {
+        set out {}
+        foreach att [dict getdef $row attachments {}] {
+            set url [dict getdef $att url ""]
+            set path [dict getdef $att path ""]
+            if {$path eq "" || ![file isfile $path]} {
+                if {[catch {$client file plain_copy -url $url -path $path} path] || ![file isfile $path]} {
+                    if {$fetched || $url eq ""} { return -code error "the file is not here" }
+                    $client file download -url $url -command [$self Cb Deliver $job 1] -onerror [$self Cb FailJob $job]
+                    return ""
+                }
+            }
+            $self FitsMail [file size $path]
+            set fh [open $path rb]
+            try { set data [read $fh] } finally { close $fh }
+            set mime [dict getdef $att mime ""]
+            if {$mime eq ""} { set mime application/octet-stream }
+            set name [file tail [dict getdef $att name ""]]
+            if {$name eq ""} {
+                set name [expr {[dict getdef $row sticker 0]
+                    ? "sticker[dict getdef {image/png .png image/gif .gif image/jpeg .jpg image/webp .webp} $mime .webp]"
+                    : [file tail $path]}]
+            }
+            lappend out [dict create name $name mime $mime data $data]
+        }
+        return $out
+    }
+
+    method Edit {args} {
+        array set opts $args
+        set chat $opts(-chat)
+        $self Writable $chat
+        set row [$client message messagestore rowAt $chat $opts(-timestamp)]
+        if {$row eq "" || [dict get $row own_id] eq "" || [dict get $row retracted]} {
+            return -code error -errorcode {TACKY_MESSAGE EDIT NOT_OURS} \
+                "Not our message: only its author edits it"
+        }
+        set target [RowId $row]
+        $self Enqueue [dict create kind edit chat $chat msgid [$self NewMsgid $chat] \
+            text $opts(-body) edit_of $target reply $target]
+        set targetTs [$client message messagestore applyEditAt $chat [dict get $row timestamp] \
+            $opts(-body) "" [tacky::clock microseconds] \
+            [dict create encryption [dict get $row encryption] sender_fp [dict get $row sender_fp]] local]
+        if {$targetTs ne ""} { $client message EmitMessagePatch $chat $targetTs }
+        return
+    }
+
+    method Retract {args} {
+        array set opts $args
+        set chat $opts(-chat)
+        $self Writable $chat
+        set row [$client message messagestore rowAt $chat $opts(-timestamp)]
+        if {$row eq "" || [dict get $row own_id] eq ""} {
+            return -code error -errorcode {TACKY_MESSAGE RETRACT NOT_OURS} \
+                "Not our message: only its author retracts it"
+        }
+        if {[dict get $row server_status] eq "failed"} {
+            # It never went: nothing to ask of anyone.
+        } else {
+            $self Enqueue [dict create kind delete chat $chat msgid [$self NewMsgid $chat] \
+                delete_of [list [RowId $row]]]
+        }
+        set ts [$client message Retract $chat $opts(-timestamp)]
+        if {$ts ne ""} { $client message EmitRetracted $chat $ts }
+        return
+    }
+
+    method React {chat targetTs old new} {
+        set row [$client message messagestore rowAt $chat $targetTs]
+        if {$row eq ""} return
+        $self Enqueue [dict create kind reaction chat $chat msgid [$self NewMsgid $chat] \
+            reaction $new reply [RowId $row]]
+    }
+
+    # message.tcl RetrySend, resend: the row's mail again, under its own
+    # Message-ID.
+    method Resend {msg} {
+        set chat [dict get $msg chat_jid]
+        set row [$client message messagestore rowByOwnId $chat [dict get $msg own_id]]
+        if {$row eq "" || [dict get $row server_status] ne "pending" || [dict get $row retracted]
+                || [$self Queued $chat [dict get $msg own_id]]
+                || [$client message IsWired [dict get $msg own_id]]} return
+        $self Enqueue [$self RowJob $row]
+    }
+
+    # message retry_upload on a failed file of ours.
+    method RetryUpload {chat ts} {
+        set row [$client message messagestore rowAt $chat $ts]
+        if {$row eq "" || [dict get $row server_status] ne "failed" || [dict get $row own_id] eq ""} return
+        $client message resend -chat $chat -id [$client message messagestore idAt $chat $ts]
+    }
+
+    # mark_displayed on a mail chat: an encrypted MDN (RFC 8098) to each
+    # sender whose messages read to here asked for one, never a XEP-0333
+    # marker (their rows ask for none).
+    method Displayed {chat ts} {
+        if {[catch {$client message MarkersEnabled} on] || !$on || ![llength [dict keys $St mdn/*]]} return
+        set own [expr {[$self GidOf $chat] ne "" ? "" : [$client bare]}]
+        set to {}
+        foreach r [$client message messagestore inboundRowsBetween $chat 0 $ts $own 50] {
+            set row [$client message messagestore rowAt $chat [dict get $r timestamp]]
+            set id [dict get $row origin_id]
+            set addr [$self Get mdn/$id]
+            if {$id eq "" || [string first @ $addr] <= 0 || [dict get $row encryption] ne "openpgp"} continue
+            $self Del mdn/$id
+            dict lappend to $addr $id
+        }
+        dict for {addr ids} $to {
+            set jid [$self ContactJid $addr]
+            if {$jid eq ""} continue
+            $self Enqueue [dict create kind mdn chat $jid msgid [$self NewMsgid $jid] mdn_for $ids]
+        }
+    }
+
+    # One mail of ours composed, encrypted and written (or in the clear to a
+    # contact no key was ever known of).
+    method Deliver {job {fetched 0} args} {
+        set chat [dict get $job chat]
+        set msgid [dict get $job msgid]
+        set isRow [expr {[dict get $job kind] eq "message"}]
+        set own [$client ox public]
+        if {$own eq ""} {
+            $client ox ensure [$self Cb Deliver $job $fetched] [$self Cb FailJob $job]
+            return
+        }
+        lassign [$self Recipients $chat] to gid
+        # A change of members goes to those it names, whatever the list says
+        # when its turn comes.
+        if {[dict exists $job to]} { set to [dict get $job to] }
+        if {![llength $to]} {
+            $self FailJob $job "no recipients known for this group yet"
+            return
+        }
+        lassign [$self KeysOf $to] keys missing
+        set me [$client bare]
+        # A group: a member of our own domain without a key (a plain XMPP
+        # client) does not block the send. The gateway never mails an
+        # own-domain address of a group send; it hands the member the
+        # ciphertext over XMPP, and their client shows the XEP-0380 notice
+        # (mail-0.md "Local members"). The mail is encrypted to the members
+        # with keys and still lists every member in <to>. A remote member
+        # without a key still blocks: a group never goes in the clear.
+        set keyless {}
+        if {$gid ne "" && [llength $missing]} {
+            set dom [string tolower [jid domain $me]]
+            set remote {}
+            foreach a $missing {
+                if {[string tolower [lindex [split $a @] end]] eq $dom} { lappend keyless $a } else { lappend remote $a }
+            }
+            set missing $remote
+        }
+        # Never in the clear where it was encrypted before (rule 2): the key
+        # another device of ours knows is not here, or was let go. A receipt
+        # is for an encrypted mail alone.
+        if {[llength $missing] && ($gid ne "" || [dict get $job kind] in {mdn member}
+                || [$client message CarriedBy $chat] ne "")} {
+            $self FailJob $job "no key yet for [join $missing {, }]"
+            return
+        }
+        if {$isRow} {
+            set row [$client message messagestore rowByOwnId $chat $msgid]
+            if {$row ne "" && [dict get $row retracted]} { $self Over $job; return }
+            if {$row ne "" && [llength [dict getdef $row attachments {}]]} {
+                if {[catch {$self RowFiles $job $row $fetched} files]} {
+                    $self FailJob $job $files
+                    return
+                }
+                if {$files eq ""} return
+                dict set job files $files
+                set att [lindex [dict get $row attachments] 0]
+                if {[dict getdef $att kind ""] eq "voice"} { dict set job voice 1 }
+                if {[dict getdef $att duration 0] > 0} { dict set job duration [dict get $att duration] }
+            }
+        }
+        set g [$self Group $gid]
+        set opts [dict create from [dict create addr $me name [$self OwnName]] to $to msgid $msgid \
+            autocrypt [::tacky::xmpp::chatmail::autocrypt header $me $own]]
+        foreach k {text quote edit_of delete_of mdn_for location voice duration files securejoin sticker reaction} {
+            if {[dict exists $job $k]} { dict set opts $k [dict get $job $k] }
+        }
+        if {[dict getdef $job forwarded 0]} {
+            dict set opts text "---------- Forwarded message ----------\nFrom: Delta Chat\n\n[dict get $job text]"
+        }
+        set reply [dict getdef $job reply ""]
+        if {$reply ne ""} { dict set opts in_reply_to $reply }
+        if {$isRow} { dict set opts request_mdn 1 }
+        # The chat's timer (XEP-0466) is every message's to say: one without
+        # it turns the other side's off.
+        if {[dict get $job kind] in {message edit} && ![catch {$client ephemeral timerOf $chat} timer] && $timer > 0} {
+            dict set opts ephemeral $timer
+        }
+        # Our profile picture, once per change to each recipient (the
+        # spec's user_avatar_update_state): only on our own mails that a
+        # person reads, never on a step, a receipt or a reaction.
+        set avatar {}
+        if {[dict get $job kind] in {message edit member}} {
+            set avatar [$self AvatarToSend [lmap a $to { if {$a in $keyless} continue; set a }]]
+            if {[llength $avatar]} { dict set opts user_avatar [lindex $avatar 1] }
+        }
+        if {$gid ne ""} {
+            dict set opts group [dict create id $gid name [dict getdef $g name $gid]]
+            foreach k {member_added member_removed name_changed group_avatar} {
+                if {[dict exists $job $k]} { dict set opts $k [dict get $job $k] }
+            }
+        }
+        if {[llength $missing]} {
+            # A 1:1 mail to a contact no key was ever known of: cleartext
+            # MIME, as any mailer's first word.
+            set st [$self Peer [lindex $to 0]]
+            if {[dict get $st prefer_encrypt] eq "mutual" && [dict get $st last_seen] > 0} {
+                $client emit chatmail <NoKey> -jid $chat
+            }
+            dict set opts protect 0
+            # No picture in the clear: it waits for the first encrypted mail.
+            dict unset opts user_avatar
+            # A file in the clear goes the way any client's does: uploaded
+            # to our service as it is, the plain XMPP message (body, OOB and
+            # XEP-0447) with a <mail/> of <to/>s and headers alone, and the
+            # gateway fetches it and writes the MIME (mail-0.md). <mime/> is
+            # for text alone.
+            if {[llength [dict getdef $job files {}]]} {
+                set files [dict get $job files]
+                dict set opts files {}
+                set c [::tacky::xmpp::chatmail compose $opts]
+                $self ClearFiles $chat $job $to [dict get $c headers] $files {}
+                return
+            }
+            set c [::tacky::xmpp::chatmail compose $opts]
+            if {$isRow} { $self SetCleartext $chat $msgid }
+            $self WriteMail $job $to [dict get $c headers] mime [dict get $c body] [dict getdef $job text ""]
+            return
+        }
+        if {$gid ne ""} {
+            set gossip {}
+            foreach a $to {
+                set k [::tacky::xmpp::chatmail::autocrypt key [$self Peer $a]]
+                if {$k eq ""} continue
+                lappend gossip [::tacky::xmpp::chatmail::autocrypt header $a [dict get $k key] nopreference]
+            }
+            dict set opts gossip $gossip
+        }
+        set c [::tacky::xmpp::chatmail compose $opts]
+        if {[catch {::tacky::openpgp encrypt [dict get $c message] -to [list {*}$keys $own] \
+                -sign [$client ox secret]} ct]} {
+            $self FailJob $job "not encrypted: $ct"
+            return
+        }
+        $client message MarkCarried $chat chatmail
+        set hdrs {}
+        if {$reply ne ""} { lappend hdrs [list In-Reply-To "<$reply>"] [list References "<$reply>"] }
+        set told [lmap a $to { if {$a in $keyless} continue; set a }]
+        if {[string length $ct] > $::tacky::xmpp::client::chatmail::INLINE_MAX} {
+            $self UploadMail $job $to $hdrs $ct $told $avatar
+            return
+        }
+        if {[$self WriteMail $job $to $hdrs encrypted $ct]} { $self AvatarSent $told $avatar }
+    }
+
+    # Our own avatar: {hash bytes} now, {"" ""} for none.
+    method OwnAvatar {} {
+        set me [$client bare]
+        if {[catch {$client avatar metadata -jid $me} meta] || ![dict exists $meta hash]
+                || [dict get $meta hash] eq ""} { return [list "" ""] }
+        set hash [dict get $meta hash]
+        if {[catch {$client avatar data -hash $hash} b] || $b eq ""} { return [list "" ""] }
+        list $hash $b
+    }
+
+    # {HASH VALUE} to send to the recipients TO: VALUE the image bytes, or 0
+    # when our avatar was removed since one was sent; {} when every
+    # recipient has the current one (avatar/<addr> the hash last sent).
+    # An image over AVATAR_MAX is not sent.
+    method AvatarToSend {to} {
+        lassign [$self OwnAvatar] hash bytes
+        if {[string length $bytes] > $::tacky::xmpp::client::chatmail::AVATAR_MAX} { return {} }
+        set need 0
+        foreach a $to {
+            set sent [$self Get avatar/$a]
+            if {$hash eq "" && $sent ne "" && $sent ne "0"} { set need 1 }
+            if {$hash ne "" && $sent ne $hash} { set need 1 }
+        }
+        if {!$need} { return {} }
+        if {$hash eq ""} { return [list 0 0] }
+        list $hash $bytes
+    }
+
+    method AvatarSent {to avatar} {
+        if {![llength $avatar] || ![llength $to]} return
+        $store commit [lmap a $to { $self PutOp avatar/$a [lindex $avatar 0] }]
+    }
+
+    method OwnName {} {
+        set n ""
+        catch {set n [$client nick get]}
+        return $n
+    }
+
+    method FailJob {job why args} {
+        jlog inform "chatmail: a mail to [dict get $job chat] was not sent: $why"
+        if {[dict get $job kind] eq "message"} {
+            catch {$client message MarkOutgoingFailed [dict get $job chat] [dict get $job msgid] openpgp 0 $why}
+        }
+        $self Over $job
+    }
+
+    method SetCleartext {chat msgid} {
+        set row [$client message messagestore rowByOwnId $chat $msgid]
+        if {$row eq "" || [dict get $row encryption] eq ""} return
+        $client message messagestore setEncryption $chat [dict get $row timestamp] ""
+        $client emit message <Status> -jid $chat -timestamp [dict get $row timestamp] \
+            -server_status pending -fail_reason "" -encryption ""
+    }
+
+    # A temporary file of BYTES in the cache, for an upload.
+    method Scratch {name bytes} {
+        set tmp [file join [$client cget -cache-dir] attachments chatmail-out \
+            "[tacky::clock microseconds]-[incr ScratchSeq]" [file tail $name]]
+        file mkdir [file dirname $tmp]
+        set fh [open $tmp wb]
+        try { puts -nonewline $fh $bytes } finally { close $fh }
+        return $tmp
+    }
+    variable ScratchSeq 0
+    proc Unscratch {tmp} { catch {file delete -force -- [file dirname $tmp]} }
+
+    # The files of a cleartext mail up one by one (DONE the shares so far,
+    # {name mime size url} each), then ClearWrite.
+    method ClearFiles {chat job to hdrs files done} {
+        if {![llength $files]} {
+            $self ClearWrite $chat $job $to $hdrs $done
+            return
+        }
+        set files [lassign $files f]
+        set tmp [$self Scratch [dict get $f name] [dict get $f data]]
+        set info [dict create name [dict get $f name] mime [dict get $f mime] size [string length [dict get $f data]]]
+        $client file upload -id "[dict get $job msgid]-[llength $done]" -path $tmp -name [dict get $f name] -encrypt 0 \
+            -command [$self Cb OnClearFileUp $chat $job $to $hdrs $files $done $info $tmp] \
+            -onerror [$self Cb OnUploadFailed $job $tmp]
+    }
+    method OnClearFileUp {chat job to hdrs rest done info tmp url} {
+        Unscratch $tmp
+        if {$url eq ""} { $self FailJob $job "upload failed"; return }
+        $self ClearFiles $chat $job $to $hdrs $rest [list {*}$done [dict set info url $url]]
+    }
+    method ClearWrite {chat job to hdrs shares} {
+        # A key may have come while the file went up.
+        if {![llength [lindex [$self KeysOf $to] 1]] || [$client message CarriedBy $chat] ne ""} {
+            $self Deliver $job
+            return
+        }
+        set text [dict getdef $job text ""]
+        set body [expr {$text ne "" ? $text : [dict get [lindex $shares 0] url]}]
+        if {[dict get $job kind] eq "message"} { $self SetCleartext $chat [dict get $job msgid] }
+        $self WriteMail $job $to $hdrs shares $shares $body
+    }
+
+    method UploadMail {job to hdrs ct told avatar} {
+        set tmp [$self Scratch "mail.pgp" $ct]
+        $client file upload -id [dict get $job msgid] -path $tmp -encrypt 0 \
+            -command [$self Cb OnUploaded $job $to $hdrs $tmp [string length $ct] $told $avatar] \
+            -onerror [$self Cb OnUploadFailed $job $tmp]
+    }
+    method OnUploaded {job to hdrs tmp size told avatar url} {
+        Unscratch $tmp
+        if {$url eq ""} { $self FailJob $job "upload failed"; return }
+        if {[$self WriteMail $job $to $hdrs url [list $url $size]]} { $self AvatarSent $told $avatar }
+    }
+    method OnUploadFailed {job tmp why args} {
+        Unscratch $tmp
+        $self FailJob $job "upload: $why"
+    }
+
+    # The <message/> of one mail, its content HOW: `encrypted` BYTES inline,
+    # `url` {URL SIZE} of the ciphertext, `mime` a cleartext entity, or
+    # `shares` the files of a cleartext mail the gateway writes the MIME of
+    # -- the last two with BODY for other clients. 1 when it was written.
+    method WriteMail {job rcpts hdrs how what {body ""}} {
+        set NS $::tacky::xmpp::client::chatmail::NS
+        set msgid [dict get $job msgid]
+        lassign [$self Addressing [dict get $job chat]] mtype to
+        set clear [expr {$how in {mime shares}}]
+        set name [expr {$clear ? [$self OwnName] : ""}]
+        set stanza [j message -to $to -type $mtype -id $msgid {
+            j mail -ns $NS -id $msgid {
+                foreach a $rcpts { j to -body $a }
+                if {$name ne ""} { j from -name $name }
+                foreach h $hdrs { j header -name [lindex $h 0] -body [lindex $h 1] }
+                switch -- $how {
+                    url { j encrypted -url [lindex $what 0] -size [lindex $what 1] }
+                    encrypted { j encrypted -body [binary encode base64 $what] }
+                    mime { j mime -body [binary encode base64 $what] }
+                }
+            }
+            if {!$clear} {
+                j encryption -ns $::tacky::xmpp::client::chatmail::NS_EME \
+                    -namespace $::tacky::xmpp::client::chatmail::NS_OX -name OpenPGP
+            } elseif {$body ne ""} {
+                j body -body $body
+            }
+            if {$how eq "shares"} {
+                foreach sh $what {
+                    j file-sharing -ns urn:xmpp:sfs:0 -disposition attachment {
+                        j file -ns urn:xmpp:file:metadata:0 {
+                            j name -body [dict get $sh name]
+                            j media-type -body [dict get $sh mime]
+                            j size -body [dict get $sh size]
+                        }
+                        j sources { j url-data -ns http://jabber.org/protocol/url-data -target [dict get $sh url] }
+                    }
+                    j x -ns jabber:x:oob { j url -body [dict get $sh url] }
+                }
+            }
+            j origin-id -ns urn:xmpp:sid:0 -id $msgid
+            j request -ns urn:xmpp:receipts
+            j store -ns urn:xmpp:hints
+        }]
+        set isRow [expr {[dict get $job kind] eq "message"}]
+        if {$isRow} { $client message MarkWired $msgid }
+        if {[catch {$client write $stanza} err]} {
+            $self FailJob $job "not written: $err"
+            return 0
+        }
+        if {$isRow} {
+            catch {$client message messagestore setRawXml [dict get $job chat] $msgid [::tacky::core::xml::write $stanza]}
+        }
+        $self Over $job
+        return 1
+    }
+
+    # ================================================================ groups (ours)
+
+    # The group's id of a verb's -room, an error when it is none of ours.
+    method GroupArg {verb room} {
+        set gid [$self GidOf $room]
+        if {$gid eq ""} { error "chatmail $verb: no Delta Chat group" }
+        set gid [$self GroupId $gid]
+        $self Writable $room
+        return $gid
+    }
+    # The mail address of a JID a host names as a member: a contact of the
+    # gateway, or an account of our own domain.
+    method MemberAddr {jid} {
+        set a [$self AddrOf $jid]
+        if {$a ne ""} { return $a }
+        set b [Bare $jid]
+        if {[string first @ $b] <= 0 || [jid domain $b] ne [jid domain [$client bare]]} {
+            error "chatmail: $jid is no Delta Chat contact"
+        }
+        return $b
+    }
+    # A member elsewhere whose key is not known would stop every message to
+    # the group (Deliver): refused before anything changes.
+    method NeedKey {addr} {
+        if {[lindex [split $addr @] end] eq [jid domain [$client bare]]
+                || ![llength [lindex [$self KeysOf [list $addr]] 1]]} return
+        return -code error -errorcode {CHATMAIL NO_MEMBER_KEY} \
+            "no key yet for $addr: exchange a message or an invite first"
+    }
+    method MemberMail {gid to args} {
+        set room [$self RoomJid $gid]
+        if {$room eq ""} return
+        set to [lsearch -all -inline -not -exact $to [$client bare]]
+        if {![llength $to]} return
+        $self Enqueue [dict create kind member chat $room to $to msgid [$self NewMsgid $room] {*}$args]
+    }
+
+    tackymethod create_group {args} {
+        set name [string trim [dict get $args -name]]
+        if {$name eq ""} { error "chatmail create_group: a group needs a name" }
+        $self NeedGateway
+        if {[$client ox fingerprint] eq ""} {
+            return -code error -errorcode {CHATMAIL NO_KEY} "no OpenPGP key yet: ox ensure first"
+        }
+        set me [$client bare]
+        set members [lsort -unique [lmap m [dict getdef $args -members {}] { $self MemberAddr $m }]]
+        set members [lsearch -all -inline -not -exact $members $me]
+        foreach a $members { $self NeedKey $a }
+        set gid [::tacky::xmpp::chatmail::groups newId]
+        set now [tacky::clock seconds]
+        $self PutGroup $gid [dict create name $name members [lsort -unique [list $me {*}$members]] \
+            changed_at $now named_at $now]
+        set room [$self RoomJid $gid]
+        $self Hint $room [j name -ns $::tacky::xmpp::client::chatmail::NS -body $name]
+        $self HintMembers $room $members
+        catch {$client muc join -room $room}
+        foreach m $members { $self MemberMail $gid $members text "Member $m added." member_added $m }
+        return $room
+    }
+
+    # ADDR added, the member-added mail to the whole group (SecureJoin's
+    # vg-member-added when SJ).
+    method AddMemberMail {gid addr sj} {
+        set g [$self Group $gid]
+        set members [lsort -unique [list {*}[dict getdef $g members {}] $addr]]
+        dict set g members $members
+        dict set g changed_at [tacky::clock seconds]
+        $self PutGroup $gid $g
+        $self HintMembers [$self RoomJid $gid] $members
+        # SecureJoin's vg-member-added rides on the member-added mail itself
+        # (older chatmail cores look for the step's header).
+        $self MemberMail $gid $members text "Member $addr added." member_added $addr \
+            {*}[expr {$sj ? [list securejoin [list Secure-Join vg-member-added]] : {}}]
+    }
+
+    tackymethod add_member {args} {
+        set gid [$self GroupArg add_member [dict get $args -room]]
+        set a [$self MemberAddr [dict get $args -jid]]
+        $self NeedKey $a
+        $self AddMemberMail $gid $a 0
+        return
+    }
+
+    # The mail goes to everyone, the removed member included; our own
+    # address leaves the group.
+    tackymethod remove_member {args} {
+        set gid [$self GroupArg remove_member [dict get $args -room]]
+        set a [$self MemberAddr [dict get $args -jid]]
+        set g [$self Group $gid]
+        set before [dict getdef $g members {}]
+        if {$a ni $before} return
+        set members [lsearch -all -inline -not -exact $before $a]
+        dict set g members $members
+        dict set g changed_at [tacky::clock seconds]
+        $self PutGroup $gid $g
+        # A member whose key is not here cannot hold up their own removal.
+        if {[llength [lindex [$self KeysOf [list $a]] 1]]} { set before $members }
+        $self MemberMail $gid $before text "Member $a removed." member_removed $a
+        $self HintMembers [$self RoomJid $gid] $members
+        return
+    }
+
+    # The group's new name: Chat-Group-Name-Changed (the old name) to every
+    # member, the room's name hinted.
+    tackymethod rename_group {args} {
+        set gid [$self GroupArg rename_group [dict get $args -room]]
+        set name [string trim [dict get $args -name]]
+        if {$name eq ""} { error "chatmail rename_group: a group needs a name" }
+        set g [$self Group $gid]
+        set old [dict getdef $g name $gid]
+        if {$old eq $name} return
+        dict set g name $name
+        dict set g named_at [tacky::clock seconds]
+        $self PutGroup $gid $g
+        $self Hint [$self RoomJid $gid] [j name -ns $::tacky::xmpp::client::chatmail::NS -body $name]
+        $self MemberMail $gid [dict getdef $g members {}] \
+            text "Group name changed from \"$old\" to \"$name\"." name_changed $old
+        return
+    }
+
+    # The group's picture (-path, an image file) or none (no -path):
+    # Chat-Group-Avatar with the image attached, or Chat-Group-Avatar: 0;
+    # the room's avatar hinted.
+    tackymethod set_group_avatar {args} {
+        set gid [$self GroupArg set_group_avatar [dict get $args -room]]
+        set members [dict getdef [$self Group $gid] members {}]
+        set path [dict getdef $args -path ""]
+        if {$path eq ""} {
+            $self HintAvatar [$self RoomJid $gid] 0
+            $self MemberMail $gid $members text "Group image deleted." group_avatar 0
+            return
+        }
+        if {![file isfile $path] || [file size $path] == 0} {
+            error "chatmail set_group_avatar: the file is empty or not readable: [file tail $path]"
+        }
+        if {[file size $path] > $::tacky::xmpp::client::chatmail::AVATAR_MAX} {
+            error "chatmail set_group_avatar: the image is over $::tacky::xmpp::client::chatmail::AVATAR_MAX bytes"
+        }
+        set fh [open $path rb]
+        try { set data [read $fh] } finally { close $fh }
+        set type [ImageType $data]
+        set name avatar[dict get {image/png .png image/gif .gif image/webp .webp image/jpeg .jpg} $type]
+        $self HintAvatar [$self RoomJid $gid] $data
+        $self MemberMail $gid $members text "Group image changed." group_avatar $name \
+            files [list [dict create name $name mime $type data $data]]
+        return
+    }
+
+    # ================================================================ host verbs
+
+    tackymethod status {args} {
+        set gw [lindex [$self Gateways] 0]
+        set ks none
+        catch {set ks [dict get [$client ox status] state]}
+        dict create fpr [$client ox fingerprint] gateway $gw key_state $ks
+    }
+
+    tackymethod contact {args} {
+        set addr [$self AddrOf [dict get $args -jid]]
+        if {$addr eq ""} { error "chatmail contact: [dict get $args -jid] is no Delta Chat contact" }
+        set st [$self Peer $addr]
+        set k [::tacky::xmpp::chatmail::autocrypt key $st]
+        set fpr ""
+        if {$k ne "" && $Crypto} { catch {set fpr [string toupper [::tacky::openpgp fingerprint [dict get $k key]]]} }
+        dict create addr $addr fpr $fpr verified [expr {[dict get $st verified_key] ne ""}] \
+            prefer [dict get $st prefer_encrypt] source [expr {$k eq "" ? "" : [dict get $k source]}] \
+            recommendation [::tacky::xmpp::chatmail::autocrypt recommend $st]
+    }
+
+    method prefs {args} {
+        set cmd [dict getdef $args -command ""]
+        set onerror [tacky_onerror $client chatmail prefs $cmd [dict getdef $args -onerror ""]]
+        set gw [lindex [$self Gateways] 0]
+        if {$gw eq ""} {
+            set e "no Delta Chat gateway on this server"
+            if {$onerror ne ""} { tacky::clock after idle [list {*}$onerror $e]; return }
+            return -code error -errorcode {CHATMAIL NO_GATEWAY} $e
+        }
+        set a {}
+        foreach k {classic strangers mdn} {
+            if {[dict exists $args -$k]} { lappend a -$k [dict get $args -$k] }
+        }
+        if {[dict exists $a -classic] && [dict get $a -classic] ni {none contacts all}} {
+            error "chatmail prefs: -classic is none, contacts or all"
+        }
+        foreach k {-strangers -mdn} {
+            if {[dict exists $a $k]} {
+                if {![string is boolean -strict [dict get $a $k]]} { error "chatmail prefs: $k is a boolean" }
+                dict set a $k [expr {[dict get $a $k] ? "true" : "false"}]
+            }
+        }
+        set iqtype [expr {[llength $a] ? "set" : "get"}]
+        $client iq request -type $iqtype -to $gw -payload [j prefs -ns $::tacky::xmpp::client::chatmail::NS {*}$a] \
+            -command [$self Cb OnPrefs $iqtype $gw $cmd $onerror]
+        return
+    }
+    method OnPrefs {iqtype gw cmd onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            set e "the gateway refused: [stanza_error_text $stanza]"
+            if {$onerror ne ""} { {*}$onerror $e } else { jlog inform "chatmail prefs: $e" }
+            return
+        }
+        if {$iqtype eq "set"} {
+            $client iq request -type get -to $gw -payload [j prefs -ns $::tacky::xmpp::client::chatmail::NS] \
+                -command [$self Cb OnPrefs get $gw $cmd $onerror]
+            return
+        }
+        set p [xsearch $stanza prefs -get node]
+        set out [dict create classic [xsearch $p -get @classic] strangers [expr {[xsearch $p -get @strangers] eq "true"}] \
+            mdn [expr {[xsearch $p -get @mdn] eq "true"}]]
+        if {$cmd ne ""} { {*}$cmd $out }
+    }
+}

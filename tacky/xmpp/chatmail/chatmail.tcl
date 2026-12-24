@@ -2,7 +2,7 @@
 # spec 0.37, chatmail core's src/mimefactory.rs and src/mimeparser.rs), both
 # ways, with no XMPP: what modules/chatmail.tcl puts inside an encrypted mail
 # (or into a cleartext one's <mime>) and what it reads out of one. The
-# OpenPGP layer is the module's (tacky::crypto::openpgp); this package sees
+# OpenPGP layer is the module's (tacky::openpgp); this package sees
 # the plaintext MIME only.
 #
 #   chatmail::compose OPTS        -> {message BYTES body BYTES headers {{N v} ...}}
@@ -21,7 +21,8 @@
 #       files {{name N mime M data BYTES} ...}   sticker 0|1
 #       voice 0|1   duration MS   location {lat L lon L}
 #       reaction {EMOJI ...} (to in_reply_to; {} retracts)   edit_of MSGID
-#       delete_of {MSGID ...}   mdn_for MSGID (an RFC 8098 receipt for it)
+#       delete_of {MSGID ...}   mdn_for {MSGID ...} (an RFC 8098 receipt for
+#       them, the others as Additional-Message-IDs)
 #       request_mdn 0|1   ephemeral SECONDS
 #       group {id G name N}   member_added A   member_removed A
 #       name_changed OLDNAME   group_avatar FILENAME|0
@@ -237,8 +238,10 @@ proc ::tacky::xmpp::chatmail::compose {opts} {
     set reaction [dict get $o reaction]
     if {[dict get $o mdn_for] ne ""} {
         set text [$M entity -type text/plain -body "This is a receipt notification."]
+        set more [lmap id [lrange [dict get $o mdn_for] 1 end] { string cat < $id > }]
         set report [$M entity -type message/disposition-notification -raw 1 \
-            -body "Original-Message-ID: <[dict get $o mdn_for]>\r\nDisposition: manual-action/MDN-sent-automatically; displayed\r\n"]
+            -body "Original-Message-ID: <[lindex [dict get $o mdn_for] 0]>\r\n[expr {[llength $more]
+                ? "Additional-Message-IDs: [join $more "\r\n "]\r\n" : ""}]Disposition: manual-action/MDN-sent-automatically; displayed\r\n"]
         set body [MultipartBody "multipart/report" {report-type disposition-notification} [list $text $report]]
     } elseif {$reaction ne "-none-"} {
         set body [ContentEntity text/plain {} [join $reaction " "] reaction]
@@ -559,6 +562,8 @@ proc ::tacky::xmpp::chatmail::decrypt {ct secret args} {
             return -code error -errorcode {CHATMAIL USAGE} "chatmail decrypt: unknown option $k"
         }
     }
+    # The one command here that needs the binding.
+    package require tacky::openpgp
     set sender [string tolower [dict get $o -sender]]
     set own [string is true -strict [dict get $o -own]]
     # The keys a signature may be by: ours for our own mail, else the
@@ -579,7 +584,7 @@ proc ::tacky::xmpp::chatmail::decrypt {ct secret args} {
     variable EXPAND_FREE
     set max [expr {min($::tacky::xmpp::chatmail::mime::MAX_BYTES,
         max($EXPAND_FREE, $EXPAND * [string length $ct]))}]
-    if {[catch {::tacky::crypto::openpgp decrypt $ct -key $secret -max $max -verify $verify} d]} {
+    if {[catch {::tacky::openpgp decrypt $ct -key $secret -max $max -verify $verify} d]} {
         return -code error -errorcode {CHATMAIL DECRYPT} "the message could not be decrypted"
     }
     set skipped [lmap i [dict getdef $d skipped {}] { lindex $verify $i }]
@@ -593,7 +598,7 @@ proc ::tacky::xmpp::chatmail::decrypt {ct secret args} {
     if {[dict get $d valid]} {
         set signer [string toupper [dict get $d signed_by]]
         foreach k $verify {
-            if {![catch {::tacky::crypto::openpgp fingerprint $k} f] && [string toupper $f] eq $signer} {
+            if {![catch {::tacky::openpgp fingerprint $k} f] && [string toupper $f] eq $signer} {
                 set signerKey $k
             }
         }
@@ -615,8 +620,8 @@ proc ::tacky::xmpp::chatmail::decrypt {ct secret args} {
     if {$signer eq "" && !$own && ($verified eq "" || $isStep)} {
         set ac [autocrypt parse [dict get $r autocrypt]]
         if {$ac ne "" && [dict get $ac addr] eq $sender && [dict get $ac keydata] ni $verify
-                && ![catch {::tacky::crypto::openpgp fingerprint [dict get $ac keydata]} f]
-                && ![catch {::tacky::crypto::openpgp decrypt $ct -key $secret -max $max \
+                && ![catch {::tacky::openpgp fingerprint [dict get $ac keydata]} f]
+                && ![catch {::tacky::openpgp decrypt $ct -key $secret -max $max \
                         -verify [list [dict get $ac keydata]]} d2]
                 && [dict get $d2 valid]} {
             set stepSigner [string toupper $f]

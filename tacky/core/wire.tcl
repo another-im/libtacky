@@ -414,6 +414,9 @@ tacky::type ::tacky::core::wire::jsonify_type {
         meetings/providers      {list meeting_provider}
         otr/state               {dict {fingerprint_changed bool}}
         otr/resources           list
+        chatmail/contact        {dict {verified bool}}
+        chatmail/invite         {dict {expires int}}
+        chatmail/prefs          {dict {strangers bool mdn bool}}
         mtproto/state           {dict {emoji list key_hash base64 layer int peer_layer int ttl int created int rekeyed_at int verified bool}}
         mtproto/fingerprint     {dict {emoji list key_hash base64 identicon base64}}
         mtproto/chats           {list {dict {mine bool}}}
@@ -742,6 +745,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         notify/<SealedRead>     {dict {chat string timestamp int}}
         push/<Refused>          {dict {public bool definitive bool retry int}}
         push/<Accepted>         {dict {public bool}}
+        chatmail/<KeyChanged>   {dict {verified bool}}
         mtproto/<State>         {dict {emoji list key_hash base64 layer int ttl int verified bool}}
         mtproto/<Request>       {dict {date int}}
         mtproto/<Screenshot>    {dict {ids list}}

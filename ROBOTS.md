@@ -2077,16 +2077,35 @@ pairwise; the account's key-package node (https://ns.another.im/mls/0) is
 deleted once (pubsub DropMlsNode). A MUX channel whose `requires` names
 mls/1 has no XEP-0045 face and is refused feature-not-implemented.
 
-**Delta Chat (removed in 1.3.0, parked for 2.0).** The device side of
-Delta Chat through the domain's mail gateway (https://ns.another.im/mail/0:
-the module `chatmail`, the package `tacky::xmpp::chatmail` with its MIME,
-Autocrypt, SecureJoin and groups, mail-0.md, the setting `mail_enabled`)
-came with 1.3.0-beta and was removed by the owner's ruling of 2026-11-29;
-the tag `park/mls-1.4` holds it whole and the removal is one commit. The
-feature is no longer advertised; a gateway's cleartext rendering is an
-ordinary message. What a 1.3 beta stored: `encryption` `openpgp` rows stay
-readable (untrusted), a pending `openpgp` send fails `encrypt` rather than
-going in the clear, and the module's module_state rows are left unread.
+**Delta Chat (back in 1.5.0, off by default).** The device side of Delta
+Chat through the domain's mail gateway (https://ns.another.im/mail/0): the
+module `chatmail`, the package `tacky::xmpp::chatmail` (MIME, Autocrypt,
+SecureJoin, groups; no XMPP, a gateway uses it too), docs/protocol/mail-0.md.
+It was in the 1.3 betas and parked (tag `park/mls-1.4`). What to know:
+- Three switches: the build's (`WITH_CHATMAIL`, needs `WITH_OPENPGP`; no
+  crate or binding, `tacky::chatmail` is an empty package that says it is
+  built), the account's (`chatmail_enabled`, off), and none in the core:
+  client.tcl's table `OPTIONAL` makes and destroys the module as the
+  setting says (and the modules it needs, `ox`), so off is no object.
+- message.tcl does not name it. A module that carries chats its own way
+  enrols as a *carrier* (message.tcl "Carriers", the list of what it must
+  answer); every verb asks `CarrierOf CHAT`, which raises {MESSAGE
+  CARRIER_OFF mod} for a chat once sealed (`MarkCarried`, module_state
+  `carried`) whose module is off or does not know it, and client.tcl's
+  `write` refuses a <message/> with content to a carried chat that its
+  carrier did not make (`Passes`). A new way to send in message.tcl needs
+  its CarrierOf line; the `write` net catches a forgotten one.
+- A placeholder that may open later is a node with `carrier_waits` 1, a row
+  with unreadable `waiting` whose raw_xml keeps the wire stanza;
+  `OpenWaiting CHAT TS NODE` opens it in place as the peek's sealed rows are.
+- What a mail teaches it teaches once (`Fresh`, by Message-ID) and by its
+  signed Date, from the archive as from the stream: do not add a "live only".
+- The gateway is the adversary: nothing of the envelope but the sender,
+  which must be the chat's contact. chatmail::decrypt says who signed;
+  `step_signer` is for SecureJoin alone (a contact with a new key).
+- One hostile mail is bounded in chatmail/mime.tcl over the whole message;
+  tests/client/test_chatmail_mime.tcl has the shapes that were slow.
+- A 1.3 beta's module_state rows are read again as they are.
 
 **OpenPGP (removed in 1.3.0, parked for 2.0).** XEP-0373's account key and
 XEP-0374 messages (the module `ox`, the package `tacky::xmpp::chatmail::ox`
