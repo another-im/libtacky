@@ -2802,6 +2802,49 @@ test hints-one-unreadable-notice-a-chat-until-it-is-read \
         lappend out [told_seq]
     } -result {{} {{S bob@example.com s-u1} {S dan@example.com s-u3}} {not_for_us not_for_us} {} {{R bob@example.com} {S bob@example.com s-u5}}}
 
+# After the unlock the replay goes before the archive's answers: <Ready>
+# asks for them, and the replay follows in the same turn. But the call tier
+# may have kept a page of its own walk with the message ahead of the live
+# one, and a replay that failed is left to the next connect.
+foreach {name says page live result} {
+    live-first {its archive copy comes after the unlock} 0 1 {1 1 1}
+    archive-first {the call tier's walk kept its archive copy before it} 1 1 {1 1 1}
+    archive-alone {the walk alone brought it, so it never came live, and it neither counts nor alerts} 1 0 {0 0 0}
+} {
+    test hints-an-unreadable-message-at-the-unlock-$name \
+        "a contact's message with no key for this device counts and alerts once at the unlock when it came live: $says" \
+        {*}$tiers_env -body [string map [list PAGE $page LIVE $live] {
+            set unkeyed {{id} {
+                j message -from bob@example.com/x -to alice@example.com/res -type chat -id $id {
+                    j encrypted -ns eu.siacs.conversations.axolotl {
+                        j header -sid 1 { j key -rid 4294 -body AA; j iv -body AA }
+                        j payload -body AAAA
+                    }
+                    j body -body fallback
+                    j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id s-$id
+                }
+            }}
+            closetest_open $K1 $K2
+            t setting set -key notify_delay_ms -value 0
+            walktest_full_with_cursor
+            t setting set -key notify_floor -value 1
+            t storage close_main
+            set c [callstate_ready alice@example.com]
+            walktest_answer $c [walktest_query $c] [if {PAGE} {
+                list s-u1 [told_stamp] [apply $unkeyed u1]
+            }]
+            if {LIVE} { $c conn feed [apply $unkeyed u1] }
+            closetest_capture
+            t storage unlock -mainKey $K2
+            set f [callstate_ready alice@example.com]
+            set at [$f message messagestore unreadCount bob@example.com]
+            # The full client's own walk brings the archive's copy.
+            walktest_answer $f [walktest_query $f] [list s-u1 [told_stamp] [apply $unkeyed u1]]
+            list $at [$f message messagestore unreadCount bob@example.com] \
+                [llength [closetest_events notify <Notify>]]
+        }] -result $result
+}
+
 # The same stanzas judged by both tiers: the call tier tells (<Sealed>) of
 # exactly those the unlock's full client, filing them from the inbox,
 # alerts for or shows (notify <Notify>, a mention, an invitation).
@@ -2836,6 +2879,24 @@ test hints-the-call-tiers-verdict-is-the-full-tiers \
                     j header -sid 1 { j key -rid $rid -body AA; j iv -body AA }
                     j payload -body AAAA
                 }
+            }
+        }}
+        # A <body/> beside the ciphertext makes a message of it, an empty one
+        # too; none at all is a sealed signal, and no payload a key transport.
+        set odd {{from id v2 payload body} {
+            j message -from $from -to alice@example.com/res -type chat -id $id {
+                if {$v2} {
+                    j encrypted -ns urn:xmpp:omemo:2 {
+                        j header -sid 1 { j keys -jid alice@example.com { j key -rid 4294967 -body AA } }
+                        if {$payload} { j payload -body AAAA }
+                    }
+                } else {
+                    j encrypted -ns eu.siacs.conversations.axolotl {
+                        j header -sid 1 { j key -rid 4294967 -body AA; j iv -body AA }
+                        if {$payload} { j payload -body AAAA }
+                    }
+                }
+                if {$body ne "-"} { j body -body $body }
             }
         }}
         set unkeyed {{from id {more ""}} {
@@ -2873,6 +2934,10 @@ test hints-the-call-tiers-verdict-is-the-full-tiers \
             unkeyed   [apply $omemo c4@example.com/x 4294967 unkeyed] \
             unkbody   [apply $unkeyed c4@example.com/x unkbody] \
             unkmore   [apply $unkeyed c4@example.com/x unkmore] \
+            unkempty  [apply $odd c1@example.com/x unkempty 0 1 ""] \
+            unknone2  [apply $odd c3@example.com/x unknone2 1 1 -] \
+            transport [apply $odd c3@example.com/x transport 0 0 ""] \
+            transprt2 [apply $odd c3@example.com/x transprt2 1 0 ""] \
             unkheld   [apply $unkeyed c5@example.com/x unkheld [j delay -ns urn:xmpp:delay \
                 -from example.com -stamp [told_stamp -60]]] \
             unkpm     [apply $unkeyed $room/Eve unkpm [j x -ns http://jabber.org/protocol/muc#user]] \
@@ -2912,7 +2977,7 @@ test hints-the-call-tiers-verdict-is-the-full-tiers \
         set full {}
         foreach {name m} $cases { if {$name in $ids} { lappend full $name } }
         list $call [expr {$call eq $full ? "same" : $full}]
-    } -result {{contact subfrom subto gwuser ownserver subdomain listed rosterdom roomsvc domanswer answer unkbody mention dinvite rknown rcontact} same}
+    } -result {{contact subfrom subto gwuser ownserver subdomain listed rosterdom roomsvc domanswer answer unkbody unkempty mention dinvite rknown rcontact} same}
 
 # The re-review of 2026-12-24.
 proc told_bookmark {from room} {

@@ -2188,12 +2188,20 @@ tacky::type tacky_messagestore {
     # The SELECT of them all as chat_jid, ts; $cond adds to both WHEREs.
     proc LiveSql {{cond ""}} {
         string map [list COND $cond] {SELECT chat_jid, timestamp AS ts
-                FROM chat_message INDEXED BY chat_message_unreadable
-                WHERE account_id=$account AND kind='message' AND unreadable != ''
-                  AND unreadable IN ('not_for_us', 'crypto') AND unreadable_live=1
-                  AND retracted=0 COND
+                FROM chat_message INDEXED BY chat_message_unreadable_live
+                WHERE account_id=$account AND kind='message' AND unreadable_live=1
+                  AND unreadable IN ('not_for_us', 'crypto') AND retracted=0 COND
             UNION ALL SELECT chat_jid, timestamp AS ts FROM chat_unreadable_msg
                 WHERE account_id=$account AND live=1 COND}
+    }
+
+    # The message a run of $chatJid counts by $serverId came live after all,
+    # its archive copy ahead of it: 1 when it is marked so now.
+    method countedLive {chatJid serverId} {
+        if {$serverId eq ""} { return 0 }
+        $db eval {UPDATE chat_unreadable_msg SET live=1 WHERE account_id=$account
+            AND chat_jid=$chatJid AND server_id != '' AND server_id=$serverId AND live=0}
+        expr {[$db changes] > 0}
     }
 
     # The stamps of $chatJid's past $fromTs.
@@ -5116,6 +5124,14 @@ tacky::type tacky_messagestore {
             }
             foreach row $rows {
                 set ts [Int [dict get $row timestamp]]
+                # A run deleted: the messages it counted are unread no more.
+                # Their ids stay, so the archive read again does not count
+                # them, and make the run, anew.
+                if {[dict get $row unreadable] eq "run"} {
+                    lassign [DayBounds [dict get $row unreadable_run last_ts]] lo hi
+                    $db eval {UPDATE chat_unreadable_msg SET live=0 WHERE account_id=$account
+                        AND chat_jid=$chatJid AND timestamp >= $lo AND timestamp < $hi}
+                }
                 foreach {kind col} {server server_id own own_id origin origin_id} {
                     set wid [dict get $row $col]
                     if {$wid eq ""} continue

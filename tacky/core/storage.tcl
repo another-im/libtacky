@@ -502,6 +502,7 @@ set ::tacky::core::storage::HISTORY_SQL {
     -- And v4's (UNREADABLE_SQL).
     @UNREADABLE_SQL@
     @UNREADABLE_LIVE_INDEX@
+    @COUNTED_LIVE_INDEX@
 
     -- And v5's (REVISION_SQL), and the cleared rows (ARCHIVE_SQL).
     @REVISION_SQL@
@@ -770,12 +771,17 @@ set ::tacky::core::storage::UNREAD_AGAIN_INDEX {
 # live, added in place (1.4.3): 1 on an OMEMO message this device cannot
 # read that came live in a 1:1 chat, which counts as unread, alerts and
 # previews its chat (messagestore, "live unreadable ones"). On the message,
-# not on the run that counts it, since a run counts an archive's too. The
-# index is of the few that are set, made once the column is there.
+# not on the run that counts it, since a run counts an archive's too. An
+# index each, of the few that are set, which every `chatlist get` and unread
+# tally reads; the second made once its column is there.
 set ::tacky::core::storage::UNREADABLE_LIVE_COLUMNS {
     unreadable_live {INTEGER NOT NULL DEFAULT 0}
 }
 set ::tacky::core::storage::UNREADABLE_LIVE_INDEX {
+    CREATE INDEX IF NOT EXISTS chat_message_unreadable_live
+        ON chat_message (account_id, chat_jid, timestamp) WHERE unreadable_live = 1;
+}
+set ::tacky::core::storage::COUNTED_LIVE_INDEX {
     CREATE INDEX IF NOT EXISTS chat_unreadable_msg_live
         ON chat_unreadable_msg (account_id, chat_jid, timestamp) WHERE live = 1;
 }
@@ -1146,6 +1152,7 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @WIRE_ID_INDEX@ $::tacky::core::storage::WIRE_ID_INDEX \
     @UNREAD_AGAIN_INDEX@ $::tacky::core::storage::UNREAD_AGAIN_INDEX \
     @UNREADABLE_LIVE_INDEX@ $::tacky::core::storage::UNREADABLE_LIVE_INDEX \
+    @COUNTED_LIVE_INDEX@ $::tacky::core::storage::COUNTED_LIVE_INDEX \
     @FTS_TRIGGERS@ $::tacky::core::storage::FTS_TRIGGERS] $::tacky::core::storage::HISTORY_SQL]
 
 # The steps from each version since the reset to the next, each run in the
@@ -2038,6 +2045,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
         variable REPLY_FALLBACK_COLUMNS; variable SPOILER_COLUMNS
         variable UNREAD_AGAIN_COLUMNS; variable UNREAD_AGAIN_INDEX
         variable UNREADABLE_LIVE_COLUMNS; variable UNREADABLE_LIVE_INDEX
+        variable COUNTED_LIVE_INDEX
         # chat_message is STRICT, so each column added makes SQLite read the
         # whole table (ADD COLUMN's quick_check): as long as an index build
         # on a big store. Told to PROGRESS as the step `columns`, a piece
@@ -2076,7 +2084,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             }
             BuildMissingIndexes $db $progress [list $INVITE_INDEX $PENDING_INDEX \
                 $OWN_UNREAD_INDEX $EPHEMERAL_INDEX $SWEEP_INDEX $MESSAGE_ID_INDEX \
-                $WIRE_ID_INDEX $UNREAD_AGAIN_INDEX $CONTENT_SQL $MESSAGE_PATCH_SQL]
+                $WIRE_ID_INDEX $UNREAD_AGAIN_INDEX $UNREADABLE_LIVE_INDEX $CONTENT_SQL $MESSAGE_PATCH_SQL]
             $db eval $INVITE_INDEX
             $db eval $PENDING_INDEX
             $db eval $OWN_UNREAD_INDEX
@@ -2085,6 +2093,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             $db eval $MESSAGE_ID_INDEX
             $db eval $WIRE_ID_INDEX
             $db eval $UNREAD_AGAIN_INDEX
+            $db eval $UNREADABLE_LIVE_INDEX
             FillMessageIds $db
             # The state of modules a 1.3 beta had and 1.3.0 does not, dropped
             # once (app_state storage/parked_state_dropped): each DELETE reads
@@ -2165,7 +2174,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             if {![HasColumn $db chat_unreadable_msg live]} {
                 $db eval {ALTER TABLE chat_unreadable_msg ADD COLUMN live INTEGER NOT NULL DEFAULT 0}
             }
-            $db eval $UNREADABLE_LIVE_INDEX
+            $db eval $COUNTED_LIVE_INDEX
             $db eval $READER_SQL
             # A table made by a build before read_at (1.2.22) gains it in place.
             if {![HasColumn $db chat_reader read_at]} {

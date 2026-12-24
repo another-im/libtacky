@@ -6662,9 +6662,12 @@ tacky::type tacky_omemo {
     # was queued by DoDecrypt already.
     method Unshown {stanza r {jid ""}} {
         if {[dict get $r kind] ne "decrypt_error" || [dict get $r reason] eq "untrusted"} { return $r }
-        if {[llength [xsearch $stanza body]]} { return $r }
+        # Nor is an element with no <payload/> (a key transport, a heartbeat),
+        # a body beside it or not: opened, it is no message either.
+        if {[llength [xsearch $stanza body]] && ([dict get $r reason] ni {not_for_us crypto}
+                || [llength [xsearch $stanza encrypted payload]])} { return $r }
         jlog debug "OMEMO $jid/[dict get $r dev]: [dict get $r reason] on a stanza with no body\
-            (a sealed signal); no placeholder"
+            or no payload (a sealed signal, a key transport); no placeholder"
         return [dict replace $r kind dropped body ""]
     }
 

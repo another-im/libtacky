@@ -698,3 +698,32 @@ test message-unreadable-muted-counts-and-is-silent \
         unr_live m1 not_for_us
         list [unr_state] $::_notes
     } -result {{1 not_for_us} {}}
+
+test message-unreadable-live-after-its-archive-copy-counts \
+    {a live message whose archive copy a walk's page brought first is unread and alerted once, and coming a third time changes nothing} \
+    {*}$unr_common -body {
+        [$::_client cget -owner] setting set -key notify_floor -value 1
+        unr_catchup [list [unr_archived s-m1 [msg_iso 2] not_for_us] [unr_archived s-m0 [msg_iso 3] not_for_us]]
+        set out [list [unr_state]]
+        unr_live m1 not_for_us
+        unr_live m1 not_for_us
+        lappend out [unr_state] [unr_told] [unr_runs alice@example.com]
+    } -result {{0 -} {1 run} {{1 not_for_us}} {{2 2 0}}}
+
+test message-unreadable-a-deleted-run-is-unread-no-more \
+    {deleting the day's run takes its live messages off the unread count, kept or not, and the archive read again brings neither the run nor the count back} \
+    {*}$unr_common -body {
+        set out {}
+        foreach {keep chat} {1 alice@example.com 0 bob@example.com} {
+            [$::_client cget -owner] setting set -key preserve_history -value $keep
+            foreach i {1 2} { unr_live $chat$i not_for_us $chat/phone }
+            set before [unr_state $chat]
+            $::_client message messagestore deleteRows $chat \
+                [list [dict get [lindex [unr_rows $chat] end] id]]
+            set r [list $before [$::_client message messagestore unreadCount $chat] \
+                [$::_client message messagestore liveUnreadables]]
+            unr_catchup [lmap i {1 2} { unr_archived s-$chat$i [msg_iso 2] not_for_us $chat/phone }]
+            lappend out [list {*}$r [unr_runs $chat] [$::_client message messagestore unreadCount $chat]]
+        }
+        set out
+    } -result {{{2 run} 0 {} {} 0} {{2 run} 0 {} {} 0}}

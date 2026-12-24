@@ -944,7 +944,8 @@ proc ::tacky::callinbox::mentions_us {stanza ownJid room salt me legacy} {
 # of a room not ours; a relayed invitation of such a room whose inviter is
 # a stranger too, muc.tcl OnMessage), of an OMEMO message with no key for
 # this device only what the full tier alerts for (message.tcl
-# CountsUnreadable): a 1:1 one with a body beside it that came live, with
+# CountsUnreadable): a 1:1 one with a <body/> beside it, empty or not (with
+# none it is a sealed signal, omemo.tcl Unshown), that came live, with
 # `unreadable` not_for_us, so not one the server held (`server_held`), nor,
 # by client.tcl CallNotice, one of the archive or a second of a chat not
 # read since; nothing of our own echo in a room; `mention` 1 for a
@@ -968,7 +969,7 @@ proc ::tacky::callinbox::tell {stanza ownJid carbon hints} {
     set kind [dict get $n kind]
     if {[dict get $n encrypted] && $kind ne "secret"
             && ![keyed_for $stanza [dict getdef $hints device 0] $ownJid]} {
-        if {$kind ne "chat" || [string trim [xsearch $stanza body -get body]] eq ""
+        if {$kind ne "chat" || ![llength [xsearch $stanza body]]
                 || [server_held $stanza $ownJid]} { return "" }
         dict set n unreadable not_for_us
     }

@@ -5627,7 +5627,11 @@ tacky::type tacky_message {
             unreadable {
                 # A count whose reason changed (messagestore
                 # recountAbsorbed) is told.
-                if {[dict get $verdict seen]} { $self FlushRuns; return }
+                if {[dict get $verdict seen]} {
+                    $self FlushRuns
+                    $self LiveAfterAll $chatJid $verdict
+                    return
+                }
                 $self OnUnreadable $chatJid $verdict
             }
             opened {
@@ -5790,6 +5794,17 @@ tacky::type tacky_message {
         set msg [dict get $verdict msg]
         $self PlaceUnreadable $chatJid $verdict
         if {$counts} { $client notify Unreadable $chatJid $msg [dict get $verdict reason] }
+    }
+
+    # A live message this device cannot read whose archive copy came first
+    # (a walk's page, or one the call tier kept, answered while the message
+    # was on its way) is counted by a run already, as an archive's: it is
+    # news all the same.
+    method LiveAfterAll {chatJid verdict} {
+        if {![dict exists $verdict msg] || ![$self CountsUnreadable $chatJid $verdict]
+                || ![$messagestore countedLive $chatJid [dict get $verdict msg server_id]]} return
+        $self EmitTail $chatJid
+        $client notify Unreadable $chatJid [dict get $verdict msg] [dict get $verdict reason]
     }
 
     # Whether an unreadable message counts as unread and alerts: a contact's,
@@ -15951,18 +15966,21 @@ tacky::type tacky_message {
                 # that named its sender and still could not be read counts
                 # for its own reason from now on, and is not read again.
                 $messagestore recountAbsorbed $chatJid $serverId $why
-                return [dict create verdict unreadable timestamp $ts seen 1]
+                set seen 1
+            } else {
+                set seen 0
             }
             set msg [$self ParseMessage $msgNode \
                 -chat_jid $chatJid -timestamp $ts \
                 -server_id $serverId -own_id $ownId -origin_id $originId]
             if {$msg eq ""} {
+                if {$seen} { return [dict create verdict unreadable timestamp $ts seen 1] }
                 return [dict create verdict drop timestamp $ts]
             }
             dict set msg unreadable $why
             if {$silent} { dict set msg silent 1 }
             dict set msg eph_ttl [expr {$eph eq "" ? 0 : $eph}]
-            return [dict create verdict unreadable timestamp $ts seen 0 reason $why msg $msg]
+            return [dict create verdict unreadable timestamp $ts seen $seen reason $why msg $msg]
         }
         if {$sealed} {
             # A sealed call answer, the archive's or a room's (issue #96):

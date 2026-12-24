@@ -488,7 +488,7 @@ test messagestore-upgrade-a-1.4.2-store-gains-the-live-unreadable-mark {a v5 sto
         up_ms destroy
         up_mk destroy
         sqlite3 up_raw $path
-        up_raw eval {DROP INDEX chat_unreadable_msg_live;
+        up_raw eval {DROP INDEX chat_unreadable_msg_live; DROP INDEX chat_message_unreadable_live;
                      ALTER TABLE chat_unreadable_msg DROP COLUMN live;
                      ALTER TABLE chat_message DROP COLUMN unreadable_live}
         up_raw close
@@ -502,7 +502,8 @@ test messagestore-upgrade-a-1.4.2-store-gains-the-live-unreadable-mark {a v5 sto
             {timestamp 3000000 server_id s3 unreadable_live 1}] not_for_us
         lappend out [up_ms unreadCount alice@example.com] \
             [dict get [up_ms lastMessage alice@example.com] unreadable] [up_ms unreadTallies] \
-            [[up_store db] exists {SELECT 1 FROM sqlite_master WHERE name='chat_unreadable_msg_live'}]
-    } -result {5 0 {} {} 1 run {alice@example.com {unread 1 mentions 0 again 0}} 1}
+            [[up_store db] onecolumn {SELECT count(*) FROM sqlite_master
+                WHERE name IN ('chat_unreadable_msg_live', 'chat_message_unreadable_live')}]
+    } -result {5 0 {} {} 1 run {alice@example.com {unread 1 mentions 0 again 0}} 2}
 
 file delete -force $up_dir
