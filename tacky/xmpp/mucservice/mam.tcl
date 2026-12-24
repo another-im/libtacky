@@ -75,7 +75,7 @@ proc ::tacky::xmpp::mucservice::MamQuerying {H req room} {
         set me [Standing $H $k $from]
         set aff [dict get $me affiliation]
         if {$aff eq "outcast"} { Fail forbidden -text "You are banned from this room." }
-        if {[Getd $info membersonly 0] && $aff ni {owner admin member}} {
+        if {[Getd $info membersonly 0] && $aff ni {owner admin member} && ![Admitted $me]} {
             Fail forbidden -text "This room's archive is for its members."
         }
         set q [lindex [xsearch $req query -ns $NS_MAM] 0]

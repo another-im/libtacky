@@ -5851,7 +5851,11 @@ receiver, is shown other occupants' real JIDs, and when left out the room's
 rule decides: a moderator, or anyone in a non-anonymous room). Since 1.3.0,
 `self` is a list of element node dicts put into this member's presence to
 its own sessions alone (MUX's `<permissions/>` in a channel, so a hat or
-overwrite change reaches the member with the refresh's presence).
+overwrite change reaches the member with the refresh's presence). Since
+1.4.3, `admitted 1` is one the backend lets into a members-only room though
+its affiliation is none (a guest with an invitation): it joins, reads the
+archive and stays when the room is made members-only; without the key such
+a join is registration-required whatever `admit` said.
 `avatar_hash` is the member's photo as XEP-0153 names it (the hex SHA-1
 of its vCard's PHOTO): its presence to every session carries
 `<x xmlns='vcard-temp:x:update'><photo>HASH</photo></x>`, an empty

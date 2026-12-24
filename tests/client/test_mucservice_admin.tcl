@@ -427,6 +427,26 @@ test mucservice-mam-of-a-members-only-room-is-for-members {in a members-only roo
     list $o $a $b
 } -result {{auth forbidden} {auth forbidden} {}}
 
+test mucservice-one-the-backend-admits-is-in-a-members-only-room {who the backend says is admitted (a guest: affiliation none) joins a members-only room, reads its archive in the room and out of it, and stays when the room is made members-only; without an affiliation it is still 321 when that is taken from it, and one not admitted is refused} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem room $::M $R1 {membersonly 1}
+    tacky::xmpp::mucservice::mem member $::M $R1 juliet@example.test none -nick Guest -admitted 1
+    set out [list [lindex [mam $JULIET] end]]
+    set self [lindex [enter $JULIET Guest] end-1]
+    lappend out [codes $self] [xsearch $self x item -get @affiliation] [lindex [mam $JULIET] end]
+    lappend out [condition [lindex [enter $ROMEO Romeo] 0]] [lindex [mam $ROMEO] end]
+    tacky::xmpp::mucservice::mem room $::M $R1 {membersonly 0}
+    tacky::xmpp::mucservice notify $::H config_changed $R1
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice::mem room $::M $R1 {membersonly 1}
+    tacky::xmpp::mucservice notify $::H config_changed $R1
+    gather
+    lappend out [lmap o [tacky::xmpp::mucservice occupants $::H $R1] { dict get $o nick }]
+    tacky::xmpp::mucservice notify $::H affiliation_changed $R1 juliet@example.test none
+    gather
+    lappend out [lmap o [tacky::xmpp::mucservice occupants $::H $R1] { dict get $o nick }]
+} -result {{} 110 none {} {auth registration-required} {auth forbidden} Guest {}}
+
 test mucservice-mam-at-an-occupant-is-no-archive {a MAM query to room/nick is item-not-found} {*}$common -body {
     up
     condition [lindex [iq set $ROMEO $R1/x "<query xmlns='urn:xmpp:mam:2'/>"] 0]

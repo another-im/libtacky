@@ -32,7 +32,15 @@ proc ::tacky::xmpp::mucservice::Entry {m info virtual} {
     dict create nick [Getd $m nick] jid [Getd $m jid] affiliation $aff role $role \
         hats [Getd $m hats] last [tacky::clock milliseconds] virtual $virtual show "" status "" \
         protected [expr {[string is true -strict [Getd $m protected 0]] ? 1 : 0}] \
+        admitted [Admitted $m] \
         seesjids [SeesKey $m] self [Getd $m self] {*}[AvatarKey $m]
+}
+
+# A member dict's (or an entry's) `admitted`: 1 for one the backend lets
+# into a members-only room though its affiliation is none (a guest with an
+# invitation): the rules for those without an affiliation leave it be.
+proc ::tacky::xmpp::mucservice::Admitted {m} {
+    expr {[string is true -strict [Getd $m admitted 0]] ? 1 : 0}
 }
 
 # A member dict's `avatar_hash`, as the entry's keys: {} when the backend
@@ -353,7 +361,7 @@ proc ::tacky::xmpp::mucservice::Join {H k from node x nick} {
     dict set e nick $got
     set aff [dict get $e affiliation]
     if {$aff eq "outcast"} { Fail forbidden -text "You are banned from this room." }
-    if {[Getd $info membersonly 0] && $aff ni {owner admin member}} {
+    if {[Getd $info membersonly 0] && $aff ni {owner admin member} && ![Admitted $e]} {
         Fail registration-required -text "This room is for its members only."
     }
     # The nick another holds (folded): conflict.
@@ -713,7 +721,7 @@ proc ::tacky::xmpp::mucservice::Notified {H room viewer event pos opts} {
             if {[Getd $info nick] ne "" && [Getd $info nick] ne [dict get $e nick]} {
                 Renamed $H $k $mid [dict get $info nick]
             }
-            foreach f {jid affiliation role hats protected self avatar_hash} {
+            foreach f {jid affiliation role hats protected admitted self avatar_hash} {
                 if {[dict exists $info $f]} { RSet $k [list occ $mid $f] [dict get $info $f] }
             }
             if {[dict exists $info sees_jids]} { RSet $k [list occ $mid seesjids] [SeesKey $info] }

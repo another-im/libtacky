@@ -114,13 +114,14 @@ proc ::tacky::xmpp::mucservice::mem::MemberCmd {m room jid aff args} {
     }
     set e [dict create affiliation $aff nick [G $args -nick] reason [G $args -reason]]
     if {[dict exists $args -sees-jids]} { dict set e sees_jids [dict get $args -sees-jids] }
+    if {[dict exists $args -admitted]} { dict set e admitted [dict get $args -admitted] }
     dict set M($m) rooms $room members $jid $e
 }
 
-# The sees_jids of member record E, as a member dict's keys ({} unset).
+# The sees_jids and admitted of member record E, as a member dict's keys
+# ({} unset).
 proc ::tacky::xmpp::mucservice::mem::Sees {e} {
-    if {[dict exists $e sees_jids]} { return [list sees_jids [dict get $e sees_jids]] }
-    return {}
+    dict filter $e script {k v} { expr {$k in {sees_jids admitted}} }
 }
 
 proc ::tacky::xmpp::mucservice::mem::RemoteCmd {m room mid {info ""}} {

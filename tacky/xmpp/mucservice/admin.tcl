@@ -14,17 +14,17 @@ proc ::tacky::xmpp::mucservice::Standing {H k from} {
         set mid [dict get $s mid]
         set e [RGet $k [list occ $mid]]
         return [dict create mid $mid nick [dict get $e nick] affiliation [dict get $e affiliation] \
-            role [dict get $e role] joined 1]
+            role [dict get $e role] admitted [Admitted $e] joined 1]
     }
     set m [Call $H member [RoomOf $k] [Bare $from] jid [Bare $from]]
     if {![dict get $m ok] || [dict get $m value] eq ""} {
-        return [dict create mid [Bare $from] nick "" affiliation none role none joined 0]
+        return [dict create mid [Bare $from] nick "" affiliation none role none admitted 0 joined 0]
     }
     set v [dict get $m value]
     set aff [Getd $v affiliation none]
     if {$aff eq ""} { set aff none }
     dict create mid [Getd $v mid [Bare $from]] nick [Getd $v nick] affiliation $aff \
-        role [expr {$aff in {owner admin} ? "moderator" : "none"}] joined 0
+        role [expr {$aff in {owner admin} ? "moderator" : "none"}] admitted [Admitted $v] joined 0
 }
 
 # -- muc#admin ------------------------------------------------------------------------
@@ -427,7 +427,7 @@ proc ::tacky::xmpp::mucservice::OwnerSetting {H req room viewer} {
 # message with CODES (104, 172, 173) to every session; WAS the anonymity
 # before the change, when known: 172 or 173 added when the new info's
 # differs. A room made members-only takes every joined occupant without
-# an affiliation out with 322 first (XEP-0045 10.2; under -judge backend
+# an affiliation (nor `admitted`) out with 322 first (XEP-0045 10.2; under -judge backend
 # that is the backend's to do, by notify occupant_changed).
 proc ::tacky::xmpp::mucservice::ConfigChanged {H k codes {was ""}} {
     variable NS_USER
@@ -444,7 +444,7 @@ proc ::tacky::xmpp::mucservice::ConfigChanged {H k codes {was ""}} {
                 && !($before ne "" && [apply $b [Getd $before membersonly 0]])} {
             set mids [lsort -unique [lmap {f s} [RGet $k sessions] { dict get $s mid }]]
             foreach mid $mids {
-                if {[RGet $k [list occ $mid affiliation]] in {"" none}} {
+                if {[RGet $k [list occ $mid affiliation]] in {"" none} && ![RGet $k [list occ $mid admitted] 0]} {
                     Remove $H $k $mid {322} -affiliation none
                 }
             }
