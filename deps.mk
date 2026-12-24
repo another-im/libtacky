@@ -1208,8 +1208,8 @@ override WEBRTC_DIR := $(abspath $(WEBRTC_DIR))
 # The crypto library (`libressl`), named up here because rules above its
 # section list it as a prerequisite, and make expands a prerequisite list
 # where it reads it.
-LIBRESSL_VER    := 4.4.0
-LIBRESSL_SHA256 := 7d02522ad5070b9adb32eb253ecabce181184a3750cf65abac0675ee908687c1
+LIBRESSL_VER    := 4.4.1
+LIBRESSL_SHA256 := 290cdf1b53c086255dc302f118b98602a444e9ae6d11e9bfdd8c9b1b60aa3a22
 LIBRESSL_BUILD  ?= $(TACKY_DIR)/_build/libressl
 override LIBRESSL_BUILD := $(abspath $(LIBRESSL_BUILD))
 LIBRESSL_PREFIX := $(LIBRESSL_BUILD)/prefix

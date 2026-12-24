@@ -110,10 +110,10 @@ VPX_TARGET    ?= $(if $(shell command -v nasm yasm 2>/dev/null),,generic-gnu)
 
 # LibreSSL, for LIBRESSL_PREFIX=own and for the Windows build: libtacky's
 # pin, and its patch (patches/libressl-*.patch).
-LIBRESSL_VER    := 4.4.0
+LIBRESSL_VER    := 4.4.1
 LIBRESSL_URL    := https://cdn.openbsd.org/pub/OpenBSD/LibreSSL/libressl-$(LIBRESSL_VER).tar.gz
 LIBRESSL_TAR    := $(DL_DIR)/libressl-$(LIBRESSL_VER).tar.gz
-LIBRESSL_SHA256 := 7d02522ad5070b9adb32eb253ecabce181184a3750cf65abac0675ee908687c1
+LIBRESSL_SHA256 := 290cdf1b53c086255dc302f118b98602a444e9ae6d11e9bfdd8c9b1b60aa3a22
 LIBRESSL_PATCHES := $(sort $(wildcard $(TACKY_MEDIA_DIR)/patches/libressl-*.patch))
 
 # ---- our sources ---------------------------------------------------------
