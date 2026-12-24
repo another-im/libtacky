@@ -740,6 +740,16 @@
         "ts": {"type": "int"}
       }
     },
+    "ErrorDetail": {
+      "doc": "The fourth element of an error reply, `[\"error\", token, message, ErrorDetail]`, since 1.5.0, only for a host started with the option `-error-detail 1` and only when it has something to say: without it an error reply has three elements, as before. The message is the same with or without it.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "code": {"type": "string", "required": false, "doc": "The library's own code for an error it raised itself, its words joined by spaces: `CHATS ENCRYPT`, `WEBXDC ENCRYPTED`, `TACKY GROUPCALL ENCRYPTED`, `TACKY MODULE_OFF ox`: what the methods' docs write in braces. Fixed words only, never a path, an address or a peer's text; a part that is not a fixed word (a limit, a name) is left out."},
+        "condition": {"type": "string", "required": false, "doc": "The defined condition of the stanza error the request failed on (RFC 6120, 8.3.3), `unknown` when it named none. libtacky's own answers to a request use the same words: `remote-server-timeout` (no answer), `policy-violation` (too large to send), `undefined-condition` (the account was closed or disabled)."},
+        "type": {"type": "string", "required": false, "doc": "With `condition`: the stanza error's type (`auth`, `cancel`, `continue`, `modify`, `wait`), `\"\"` when it had none."}
+      }
+    },
     "FileDescribeReply": {
       "doc": "A reply or event object; fields not listed arrive as strings.",
       "kind": "object",
@@ -4431,10 +4441,13 @@
           "since": "1.1.9",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "condition": {"type": "string", "doc": "Since 1.5.0, when the gateway refused with a stanza error: its defined condition (RFC 6120, 8.3.3), `unknown` when it named none."},
             "error": {"type": "string", "required": true, "doc": "The gateway's text, or the condition."},
             "gateway": {"type": "jid", "required": true, "doc": "The gateway's domain."},
             "jids": {"type": "list<string>", "required": true, "doc": "The JIDs the refused request named."},
-            "op": {"type": "string", "required": true, "doc": "`block`, `unblock` or `report`."}
+            "op": {"type": "string", "required": true, "doc": "`block`, `unblock` or `report`."},
+            "text": {"type": "string", "doc": "Since 1.5.0, with `condition`: the text the gateway sent, in whatever language it chose, `\"\"` when none. For showing, never for matching."},
+            "type": {"type": "string", "doc": "Since 1.5.0, with `condition`: the stanza error's type (`auth`, `cancel`, `continue`, `modify`, `wait`), `\"\"` when it had none."}
           }
         }
       }
@@ -13087,8 +13100,11 @@
           "since": "0.18.0-alpha1",
           "dynamic": true,
           "args": {
+            "condition": {"type": "string", "doc": "Since 1.5.0, when the server refused with a stanza error: its defined condition (RFC 6120, 8.3.3), `unknown` when it named none."},
             "message": {"type": "string", "required": true, "doc": "What went wrong, in words: the server's error text where it sent one."},
-            "token": {"type": "string", "required": true, "doc": "The session's token, as `register connect` was given it; '' for the only session of a connect without one."}
+            "text": {"type": "string", "doc": "Since 1.5.0, with `condition`: the text the server sent, in whatever language it chose, `\"\"` when none. For showing, never for matching."},
+            "token": {"type": "string", "required": true, "doc": "The session's token, as `register connect` was given it; '' for the only session of a connect without one."},
+            "type": {"type": "string", "doc": "Since 1.5.0, with `condition`: the stanza error's type (`auth`, `cancel`, `continue`, `modify`, `wait`), `\"\"` when it had none."}
           }
         },
         "Form": {

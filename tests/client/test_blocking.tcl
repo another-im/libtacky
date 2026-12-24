@@ -688,8 +688,9 @@ test blocking-gateway-refusal-is-logged-and-said \
             }
         }]
         update idletasks
-        list [dict get $::gw_err -gateway] [dict get $::gw_err -op] [dict get $::gw_err -jids] [dict get $::gw_err -error]
-    } -result {gw.example.net block 123@gw.example.net {no such chat}}
+        list [dict get $::gw_err -gateway] [dict get $::gw_err -op] [dict get $::gw_err -jids] [dict get $::gw_err -error] \
+            [dict get $::gw_err -condition] [dict get $::gw_err -type] [dict get $::gw_err -text]
+    } -result {gw.example.net block 123@gw.example.net {no such chat} item-not-found cancel {no such chat}}
 
 test blocking-gateway-copy-only-to-a-registered-gateway \
     {a domain the account is not registered with (no bare-domain roster item at to or both) is neither asked its disco#info nor sent a block, an unblock or a report with its text, whatever it would say (audit M3)} \

@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 714 methods, 264 events, 267 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 714 methods, 264 events, 268 types.
 
 ## Contents
 
@@ -346,6 +346,37 @@ With a token, the request gets one reply:
 
     ["result", 1, ["alice@example.com", "bob@example.com"]]
     ["error", 1, "no such account: nobody@example.com"]
+
+A host started with the option `-error-detail 1` (`--error-detail 1` for
+`tackyd-json`; since 1.5.0) gets a fourth element in an error reply when a
+stanza error is behind it, with the defined condition and the type (RFC
+6120, 8.3). Without the option an error reply always has three elements, as
+before 1.5.0, so turn it on only in a host whose reader takes four:
+
+    ["error", 1, "Not possible here", {"condition": "forbidden", "type": "auth"}]
+
+The message is the same with or without it. `condition` is `unknown` when the
+error named none, `type` is `""` when it had none. libtacky answers some
+requests itself in the same words: `remote-server-timeout` (`wait`) when no
+answer came, `policy-violation` (`modify`) for a request too large to send,
+`undefined-condition` (`cancel`) when the account was closed or disabled
+meanwhile. An error without `condition` is one of the call itself (a
+bad argument, no such account), or one libtacky cannot put down to a single
+refusal. A request made of several (a file's upload slot, a list out of many
+nodes) names the refusal it failed on.
+
+An error the library raises with a code of its own has it as `code`, the
+code's words joined by spaces, so a host need not match the message:
+
+    ["error", 2, "...", {"code": "CHATS ENCRYPT"}]
+    ["error", 3, "...", {"code": "TACKY MODULE_OFF ox"}]
+
+These are the codes the handbook writes in braces ({CHATS ENCRYPT}, {WEBXDC
+ENCRYPTED}, {OMEMO FINGERPRINT_MISMATCH}); one it writes without its last
+words (a limit in bytes, a name) is given without them too. The words never
+hold a path, an address or a peer's text. An error with no code has none.
+The object is `ErrorDetail` in the schema; read every field as optional, and
+leave alone what you do not know.
 
 Without a token, nothing comes back, and errors arrive as
 `error <MethodError>`.
@@ -757,7 +788,8 @@ Internal, the modules' own plumbing rather than an API: `session`.
 
 Events:
 
-    register <Error> {message: string, token: string}           dynamic
+    register <Error> {message: string, token: string, condition?: string, text?: string,
+                      type?: string}   dynamic
     register <Form> {challenge: string, challenges: string, token: string} dynamic
     register <MediaReady> {token: string, var: string}          dynamic
     register <Progress> {message: string, token: string}        dynamic
@@ -1209,7 +1241,8 @@ XEP-0191 blocking: the server-side block list. Support is read off the server's 
 Events:
 
     blocking <Changed> {acc: jid, list?: [string]}
-    blocking <GatewayError> {acc: jid, error: string, gateway: jid, jids: [string], op: string}
+    blocking <GatewayError> {acc: jid, error: string, gateway: jid, jids: [string], op: string,
+                             condition?: string, text?: string, type?: string}
 
 - `<Changed>`: The block list changed.
 - `<GatewayError>`: Since 1.1.9: a gateway refused the copy of a block, unblock or report sent to it (see blocking block). The account's server's answer is unaffected; the refusal is logged too.

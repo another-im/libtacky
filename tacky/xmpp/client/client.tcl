@@ -206,7 +206,7 @@ tacky::type::macro tackymethod {name arglist body} {
         if {$_code == 1} {
             if {[dict exists $args -command]} {
                 if {[dict exists $args -onerror]} {
-                    {*}[dict get $args -onerror] $_result
+                    ::tacky::xmpp::refusal::thrown $_opts {*}[dict get $args -onerror] $_result
                 } else {
                     set _extra {}
                     if {[dict exists $args -acc]} {
@@ -300,7 +300,7 @@ proc tacky_call {backend module method args} {
         return -options $opts $result
     }
     if {[dict exists $args -onerror]} {
-        return [{*}[dict get $args -onerror] $result]
+        return [::tacky::xmpp::refusal::thrown $opts {*}[dict get $args -onerror] $result]
     }
     if {[dict exists $args -command]} {
         set extra {}
