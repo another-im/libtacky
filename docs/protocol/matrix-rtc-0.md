@@ -404,7 +404,8 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
   changes nothing), and each (un)subscription goes to the SFU that carries
   the track. A connection given up takes what it carried with it.
 
-- **Keys** (`OnKey`, `RunKeyActions`): our media key is 32 random bytes,
+- **Keys** (`OnKey`, `RunKeyActions`): our media key is 32 random bytes
+  (Element Call's are 16; both are taken),
   sent Olm-encrypted (`SendOlm` of the matrix module) as
   `io.element.call.encryption_keys` to every device of every live member,
   blocked devices left out; a joiner gets the current key, a leave makes a

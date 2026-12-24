@@ -890,7 +890,7 @@ test matrixrtc-bobs-key-is-taken-only-over-olm-from-his-member-device \
     } -result {{{3 D}} 1}
 
 test matrixrtc-a-key-in-every-shape-element-call-writes-is-read \
-    {CallKeyOf reads media_key; else keys as an object (Element Call before media_key) or an array's first; the key in padded or unpadded, standard or URL-safe base64; a keys string or a short key is malformed} \
+    {CallKeyOf reads media_key; else keys as an object (Element Call before media_key) or an array's first; the key in padded or unpadded, standard or URL-safe base64; a key of 32 bytes (ours) or 16 (what Element Call makes); a keys string or a key of another length is malformed} \
     -body {
         set J ::tacky::xmpp::matrix
         set raw [binary format H* [string repeat fb 32]]
@@ -904,12 +904,13 @@ test matrixrtc-a-key-in-every-shape-element-call-writes-is-read \
                 [${J}::jobj keys [${J}::jarr [mk $J 3 [string trimright $std =]]]] \
                 [${J}::jobj keys [mk $J 4 $url]] \
                 [${J}::jobj keys [${J}::jstr $std]] \
-                [${J}::jobj keys [mk $J 5 [binary encode base64 [string range $raw 0 15]]]]] {
+                [${J}::jobj media_key [mk $J 5 [string trimright [binary encode base64 [string range $raw 0 15]] =]]] \
+                [${J}::jobj keys [mk $J 6 [binary encode base64 [string range $raw 0 14]]]]] {
             set ik [::mxr::P CallKeyOf $c]
-            lappend out [expr {$ik eq "" ? "-" : [list [lindex $ik 0] [expr {[lindex $ik 1] eq $raw}]]}]
+            lappend out [expr {$ik eq "" ? "-" : [list [lindex $ik 0] [string length [lindex $ik 1]] [string equal -length [string length [lindex $ik 1]] [lindex $ik 1] $raw]]}]
         }
         set out
-    } -result {{1 1} {2 1} {3 1} {4 1} - -}
+    } -result {{1 32 1} {2 32 1} {3 32 1} {4 32 1} - {5 16 1} -}
 
 test matrixrtc-a-full-rejoin-keeps-the-members-keys \
     {the SFU's Leave RECONNECT (a full rejoin: a new token, a new session and frame E2EE) sets bob's key, taken before, in the new E2EE at the new JoinResponse: nobody sends it again for our reconnect} \
