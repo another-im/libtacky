@@ -1905,7 +1905,7 @@ OMEMO encryption: per-chat switch, devices, trust and fingerprints.
     omemo set_device_label {acc: jid, label?: string}           -> string
     omemo set_enabled {acc: jid, jid: jid, value: bool}         -> bool
     omemo set_mode {acc: jid, jid: jid, mode: OmemoMode}        -> string
-    omemo trust {acc: jid, device: int, jid: jid, state: string, blind?: bool} -> string
+    omemo trust {acc: jid, device: int, jid: jid, state: string, blind?: bool, fingerprint?: string} -> string
     omemo trust_list {acc: jid, jid: jid}                       -> [OmemoTrust]
     omemo trust_uri {acc: jid, jid?: jid}                       -> string
     omemo wipe_own_device {acc: jid, device: int, profile?: string} -> OmemoWipe

@@ -11947,6 +11947,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "blind": {"type": "bool", "doc": "With state trusted only: trust the device without marking it verified. Any other state with blind 1 is refused (TRUST_TRANSITION)."},
             "device": {"type": "int", "required": true, "doc": "The device id."},
+            "fingerprint": {"type": "string", "required": false, "doc": "Since 1.5.0: the fingerprint the user was shown (trust_list's fingerprint, hex; case, spaces and colons ignored). When the device's key is another one by now (blind trust takes an undecided device's new key without asking), the call fails with OMEMO FINGERPRINT_MISMATCH and nothing changes, whatever the state asked for; without it the current key is decided on. Send it whenever a person looked at a fingerprint."},
             "jid": {"type": "jid", "required": true, "doc": "The peer's bare JID."},
             "state": {"type": "string", "required": true, "doc": "undecided, trusted or untrusted."}
           },
