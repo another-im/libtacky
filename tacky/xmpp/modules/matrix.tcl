@@ -331,6 +331,8 @@ tacky::type tacky_matrix {
     variable ClaimsAll {}
     # 1 once GatewayKnown ran this session.
     variable GwSettled 0
+    # 1 when the account's gateway was first pinned by this process.
+    variable GwNew 0
     variable PoolLeft 0
     variable PoolOk 1
     # 1 while the pool is being filled to OTK_TARGET (it fell under
@@ -888,13 +890,11 @@ tacky::type tacky_matrix {
                 if {[dict getdef $i category ""] eq "gateway" && [dict getdef $i type ""] eq "matrix"} { set ident 1 }
             }
             if {$feat && $ident} {
-                dict set Gw [jid norm [dict get $svc jid]] 1
-                dict set GwFeat [jid norm [dict get $svc jid]] [dict getdef $svc features {}]
                 lappend ServerGw [jid norm [dict get $svc jid]]
-                set found 1
+                $self TakeGateway [lindex $ServerGw end] [dict getdef $svc features {}]
             }
         }
-        if {[info exists found]} { $self Advertise }
+        if {[llength $ServerGw]} { $self Advertise }
         # The walk is in: a gateway to register with may be chosen now
         # (the server's, or with none listed a roster transport's).
         $self Start
@@ -1026,15 +1026,9 @@ tacky::type tacky_matrix {
 
     method OnDisco {domain stanza} {
         set has 0
-        set calls 0
-        set feats {}
         if {[xsearch $stanza -get @type] eq "result"} {
-            set feat 0
             set feats [xsearch $stanza query feature -gather @var]
-            foreach f $feats {
-                if {$f eq $::tacky::xmpp::client::matrix::NS} { set feat 1 }
-                if {$f eq "$::tacky::xmpp::client::matrix::NS#calls"} { set calls 1 }
-            }
+            set feat [expr {$::tacky::xmpp::client::matrix::NS in $feats}]
             set ident 0
             xsearch $stanza query identity -script n {
                 if {[xsearch $n -get @category] eq "gateway" && [xsearch $n -get @type] eq "matrix"} {
@@ -1043,17 +1037,26 @@ tacky::type tacky_matrix {
             }
             set has [expr {$feat && $ident}]
         }
-        dict set Gw $domain $has
-        dict set GwCalls $domain [expr {$has && $calls}]
-        dict set GwFeat $domain [expr {$has ? $feats : {}}]
-        if {$has} {
-            $self Advertise
-            $self Start
-            # The gateway's chats are callable now (or not): their rows
-            # say so.
-            foreach jid [$self ChatsOn $domain] {
-                catch {$client chatlist EmitIfChat $jid}
-            }
+        if {!$has} {
+            dict set Gw $domain 0
+            dict set GwCalls $domain 0
+            dict set GwFeat $domain {}
+            return
+        }
+        $self TakeGateway $domain $feats
+        $self Advertise
+        $self Start
+    }
+
+    # DOMAIN is a Matrix gateway that announces FEATS (its disco#info, asked
+    # here or by the services walk): what it carries. Its chats are callable
+    # now (or not): their rows say so.
+    method TakeGateway {domain feats} {
+        dict set Gw $domain 1
+        dict set GwFeat $domain $feats
+        dict set GwCalls $domain [expr {"$::tacky::xmpp::client::matrix::NS#calls" in $feats}]
+        foreach jid [$self ChatsOn $domain] {
+            catch {$client chatlist EmitIfChat $jid}
         }
     }
 
@@ -1273,6 +1276,7 @@ tacky::type tacky_matrix {
             # it is known as a gateway's before any disco answers, at the
             # next start too.
             $self SetA gw $gw
+            set GwNew 1
         } elseif {!$PinWarned && $Walked && [llength $ServerGw] && [jid norm $gw] ni $ServerGw} {
             set PinWarned 1
             jlog warn "matrix: the account's Matrix gateway $gw is not the one its server lists ([join $ServerGw {, }]); kept"
@@ -1291,6 +1295,9 @@ tacky::type tacky_matrix {
     method GatewayKnown {} {
         if {$GwSettled} return
         set GwSettled 1
+        if {$GwNew && [catch {$self WaitAfterAll} err]} {
+            jlog warn "matrix: the messages read before the gateway was known were not all gone through: $err"
+        }
         set ops {}
         foreach k [$self Keys room/*] {
             set r [$self Get $k]
@@ -1307,6 +1314,56 @@ tacky::type tacky_matrix {
         # (Whether or not the seeds are here yet: asking what the gateway
         # has needs none, and a gateway with no backup is known so now.)
         catch {$Backup OnOwnKeysReady}
+    }
+
+    # What a new device read of the archive before the account's gateway was
+    # known (the archive is asked first): the events of its chats and rooms
+    # were filed as ones we cannot read, and our own copies as waiting in the
+    # room made for the chat. Each waits for its key in its real room now, so
+    # that our other devices and the key backup are asked for it.
+    method WaitAfterAll {} {
+        set ns $::tacky::xmpp::client::matrix::NS
+        set rooms [dict create]
+        foreach {chat ts raw} [$client message messagestore matrixUnread $ns] {
+            if {![$self IsMatrix $chat]} continue
+            if {[catch {
+                set stanza [::tacky::core::xml::parse $raw]
+                set f [$self EventFacts $stanza [EventNode $stanza]]
+                set b [::tacky::xmpp::matrix::megolm_body [dict get $f content]]
+            }]} continue
+            set evid [dict get $f id]
+            set room [dict get $f room]
+            if {$evid eq "" || $room eq "" || ![$self RoomIsChats $room $chat]} continue
+            if {[$client message messagestore matrixWaits $chat $ts $ns $::tacky::xmpp::client::matrix::PLACEHOLDER] eq ""} continue
+            dict set rooms [Bare $chat] $room
+            # The row was filed under its stanza's id: found by the event's too.
+            set id [xsearch $stanza origin-id -ns urn:xmpp:sid:0 -get @id]
+            if {$id eq ""} { set id [xsearch $stanza -get @id] }
+            if {$id ne $evid} { catch {$client message messagestore addAlias $chat $evid $id} }
+            $self WaitFor $room [dict get $b session_id] $chat $evid [dict get $b sender_key]
+            $client message EmitMessagePatch $chat $ts
+        }
+        foreach k [$self Keys room/*] {
+            set r [$self Get $k]
+            set jid [dict getdef $r jid ""]
+            if {![dict getdef $r native 0] || $jid eq "" || ![$self IsMatrix $jid]} continue
+            set was [string range $k 5 end]
+            foreach pk [$self Keys pending/$was/*] {
+                set p [$self Get $pk]
+                $self Del $pk
+                foreach e [dict getdef $p events {}] {
+                    $self WaitFor [dict getdef $rooms $jid ""] [string range $pk [string length pending/$was/] end] \
+                        {*}$e [dict getdef $p sender_key ""]
+                }
+            }
+        }
+    }
+
+    # The placeholder EVID in CHAT opened when its session is here, else
+    # waiting for it.
+    method WaitFor {room sid chat evid senderKey} {
+        $self AddPending $room $sid $chat $evid $senderKey
+        if {$room ne "" && [$self Has megolm_in/$room/$sid]} { $self Opened $room $sid }
     }
 
     method ScheduleTick {} {
@@ -3954,6 +4011,15 @@ tacky::type tacky_matrix {
         # Through a gateway the event is the gateway protocol's; between
         # XMPP accounts megolm/0's (megolm-0 §6).
         set gw [$self IsMatrix $chat]
+        if {$gw} {
+            # The relation stands in the clear too, as the spec has it
+            # ("m.relates_to" of an encrypted event): Element reads an edit,
+            # a reply or a reaction off the event as it was sent, and a
+            # homeserver aggregates by it. A reaction's emoji is so seen by
+            # the servers, as with Element, which sends reactions in the clear.
+            set rel [::tacky::xmpp::matrix::jget $c m.relates_to]
+            if {$rel ne ""} { set ev [::tacky::xmpp::matrix::jput $ev m.relates_to $rel] }
+        }
         set evNs $::tacky::xmpp::client::matrix::NS
         set stanza [j message -to $to -type $mtype -id $oid {
             j body -body $::tacky::xmpp::client::matrix::FALLBACK_BODY
@@ -4694,6 +4760,12 @@ tacky::type tacky_matrix {
     method Plaintext {stanza f chat room p senderEd ctx} {
         set etype [::tacky::xmpp::matrix::jval $p type]
         set c [::tacky::xmpp::matrix::jget $p content]
+        # Some clients put an event's relation in the clear alone, where the
+        # spec has it; the sealed one counts when both are there.
+        set rel [::tacky::xmpp::matrix::jget [dict get $f content] m.relates_to]
+        if {$rel ne "" && $c ne "" && ![dict getdef $f native 0] && [::tacky::xmpp::matrix::jget $c m.relates_to] eq ""} {
+            set c [::tacky::xmpp::matrix::jput $c m.relates_to $rel]
+        }
         switch -glob -- $etype {
             m.room.message {}
             m.room.redaction {
@@ -5972,6 +6044,13 @@ tacky::type tacky_matrix {
     method JidOf {mxid} {
         set j [$self Get jid/$mxid]
         if {$j ne "" || $mxid eq ""} { return $j }
+        # An account of our own server, met only as a member of a Matrix
+        # room: its keys are in its own node, and the gateway serves other
+        # homeservers' users alone (megolm-0 §10).
+        set me [$self OwnMxid]
+        if {$me ne "" && [string range $mxid [string first : $mxid] end] eq [string range $me [string first : $me] end]} {
+            return [::tacky::xmpp::megolm::user_jid $mxid]
+        }
         # A Matrix user never met at a JID is at the account's gateway
         # (megolm-0 §1.1), when it has one.
         set gw ""

@@ -162,6 +162,19 @@ test matrix-calls-a-chat-is-callable-when-its-gateway-carries-calls \
         list $with $roomCallable $without $refused [string match "*takes no calls*" $err]
     } -result {1 0 0 1 1}
 
+test matrix-calls-the-gateway-the-server-lists-carries-calls-on-the-first-connection \
+    {the gateway is known from the server's services walk alone (no roster transport, nothing pinned yet, as on an account's first connection): the chat is callable, and a call in the encrypted chat goes out as an m.call.invite inside Megolm} \
+    {*}$::mxc::env -body {
+        [c store] commit [list [::tacky::core::storage::op_roster_put [c account_id] $::mxg::GW -subscription none -name Matrix]]
+        ::mxg::up c
+        ::mxg::dm
+        c matrix RoomInfo $::mxg::BOBJID ::list
+        ::mxg::pump
+        set callable [dict get [c chatlist EntryFor $::mxg::BOBJID] callable]
+        ::mxc::callOut
+        list $callable [llength [::mxc::read m.call.invite]]
+    } -result {1 1}
+
 # ---- our call -------------------------------------------------------------------
 
 test matrix-calls-our-call-in-an-encrypted-dm \
