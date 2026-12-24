@@ -74,7 +74,7 @@
 #         retracted ROOM ID ?-moderator MID? ?-reason R? ?-mid MID?
 #             a message gone: the XEP-0425 moderation (with -moderator, or
 #             by the room) or the author's own XEP-0424 retraction (-mid)
-#         posted ROOM TOKEN ?-id ARCHIVE-ID? ?-condition C -text T?
+#         posted ROOM TOKEN ?-id ARCHIVE-ID? ?-condition C -text T -app NODE?
 #             the backend's late answer to a post it answered {pending TOKEN}:
 #             the message reflected with its archive id, or bounced
 #   tacky::xmpp::mucservice occupants H ROOM ?-viewer JID?
@@ -193,6 +193,9 @@ namespace eval ::tacky::xmpp::mucservice {
     array set Q {}
     variable Busy
     array set Busy {}
+    # [list H CTX] -> the task its worker runs now
+    variable Doing
+    array set Doing {}
     # backend calls out: token -> {co C yielded 0|1 timer T ?result R?}
     variable Wait
     array set Wait {}
@@ -377,11 +380,11 @@ proc ::tacky::xmpp::mucservice::Seconds {s round} {
     return $secs
 }
 
-# The <error/> of a stanza answer.
 # The <error/> of a stanza answer. gone and redirect carry the new address
 # as the condition element's own text (RFC 6120 8.3.3.5, 8.3.3.14): URI,
-# or TEXT when no URI is given (then no <text/>).
-proc ::tacky::xmpp::mucservice::ErrorNode {cond type text {by ""} {uri ""}} {
+# or TEXT when no URI is given (then no <text/>). APP: the application's own
+# condition node (RFC 6120 8.3.2), last.
+proc ::tacky::xmpp::mucservice::ErrorNode {cond type text {by ""} {uri ""} {app ""}} {
     variable NS_STANZAS
     if {$cond in {gone redirect} && $uri eq ""} {
         set uri $text
@@ -396,7 +399,15 @@ proc ::tacky::xmpp::mucservice::ErrorNode {cond type text {by ""} {uri ""}} {
             j $cond -ns $NS_STANZAS
         }
         if {$text ne ""} { j text -ns $NS_STANZAS -body $text }
+        if {$app ne ""} { j #as-is $app }
     }
+}
+
+# APP, a backend's application condition, as a whole node dict; "" when it
+# is none.
+proc ::tacky::xmpp::mucservice::AppNode {app} {
+    if {$app eq "" || [catch {dict exists $app tag} has] || !$has} { return "" }
+    dict merge {ns {} attrs {} body {} tail {} children {}} $app
 }
 
 # {condition type text app uri} of a caught `fail` (OPTS its options).
@@ -413,11 +424,11 @@ proc ::tacky::xmpp::mucservice::TypeOf {cond {type ""}} {
 
 # A message NODE refused: an error message back to its sender, from where
 # it went, with its id (XEP-0045 7.4 and RFC 6120 8.3).
-proc ::tacky::xmpp::mucservice::Bounce {H node cond {text ""} {type ""} {uri ""}} {
+proc ::tacky::xmpp::mucservice::Bounce {H node cond {text ""} {type ""} {uri ""} {app ""}} {
     if {[Attr $node type] eq "error"} return
     set attrs [list -type error -to [Attr $node from] -from [Attr $node to]]
     if {[Attr $node id] ne ""} { lappend attrs -id [Attr $node id] }
-    set e [ErrorNode $cond [TypeOf $cond $type] $text [jid bare [Attr $node to]] $uri]
+    set e [ErrorNode $cond [TypeOf $cond $type] $text [jid bare [Attr $node to]] $uri $app]
     Send $H [j [dict get $node tag] {*}$attrs { j #as-is $e }]
 }
 
@@ -474,7 +485,8 @@ proc ::tacky::xmpp::mucservice::Norm {r} {
         if {![dict exists $r value]} { dict set r value "" }
         return $r
     }
-    foreach k {condition type text uri} { if {![dict exists $r $k]} { dict set r $k "" } }
+    foreach k {condition type text uri app} { if {![dict exists $r $k]} { dict set r $k "" } }
+    dict set r app [AppNode [dict get $r app]]
     if {![dict exists $::tacky::xmpp::fail::Conditions [dict get $r condition]]} { dict set r condition undefined-condition }
     return $r
 }
@@ -496,9 +508,14 @@ proc ::tacky::xmpp::mucservice::Answer {t res} {
 
 # The value of a backend call, or its refusal raised as `fail`.
 proc ::tacky::xmpp::mucservice::V {H method args} {
-    set r [Call $H $method {*}$args]
+    Value [Call $H $method {*}$args]
+}
+
+# The value of a call's answer R, or its refusal raised as `fail`.
+proc ::tacky::xmpp::mucservice::Value {r} {
     if {[dict get $r ok]} { return [dict get $r value] }
-    Fail [dict get $r condition] -type [dict get $r type] -text [dict get $r text] -uri [dict get $r uri]
+    Fail [dict get $r condition] -type [dict get $r type] -text [dict get $r text] -uri [dict get $r uri] \
+        -app [dict get $r app]
 }
 
 # A synchronous backend made a BACKEND prefix (`sync`).
@@ -510,10 +527,10 @@ proc ::tacky::xmpp::mucservice::Sync {cmd method args} {
         set r [dict create ok 1 value $v]
     } elseif {[::tacky::xmpp::fail::is $opts]} {
         lassign [FailArgs $opts] cond type text app uri
-        set r [dict create ok 0 condition $cond type $type text $text uri $uri]
+        set r [dict create ok 0 condition $cond type $type text $text uri $uri app $app]
     } elseif {[lrange [Getd $opts -errorcode] 0 2] eq {TACKY COMPONENT FAIL}} {
-        lassign [lrange [dict get $opts -errorcode] 3 5] cond type text
-        set r [dict create ok 0 condition $cond type $type text $text]
+        lassign [lrange [dict get $opts -errorcode] 3 6] cond type text app
+        set r [dict create ok 0 condition $cond type $type text $text app $app]
     } else {
         set r [dict create ok 0 condition internal-server-error type cancel text ""]
         catch {puts stderr "mucservice backend $method: $v"}
@@ -538,15 +555,35 @@ proc ::tacky::xmpp::mucservice::Enqueue {k task} {
 proc ::tacky::xmpp::mucservice::Worker {k} {
     variable Q
     variable Busy
+    variable Doing
     set H [lindex $k 0]
     while {[info exists Q($k)] && [llength $Q($k)]} {
         set Q($k) [lassign $Q($k) task]
         if {![Live $H]} break
+        set Doing($k) $task
         if {[catch {{*}$task} msg opts]} {
             Log $H error "task [lindex $task 0] failed: $msg"
         }
     }
-    unset -nocomplain Busy($k) Q($k)
+    unset -nocomplain Busy($k) Q($k) Doing($k)
+}
+
+# 1 when a join of session FROM (a full JID) is being taken on room K's
+# queue, or waits there.
+proc ::tacky::xmpp::mucservice::Joining {k from} {
+    variable Q
+    variable Doing
+    variable NS_MUC
+    set tasks {}
+    if {[info exists Doing($k)]} { lappend tasks $Doing($k) }
+    if {[info exists Q($k)]} { lappend tasks {*}$Q($k) }
+    foreach t $tasks {
+        if {[lindex $t 0] ne "::tacky::xmpp::mucservice::PresenceIn"} continue
+        set node [lindex $t end]
+        if {[Attr $node type] eq "" && [Full [Attr $node from]] eq $from
+                && [llength [xsearch $node x -ns $NS_MUC]]} { return 1 }
+    }
+    return 0
 }
 
 # A task beside the queues (read-only requests): its own coroutine.
@@ -568,7 +605,7 @@ proc ::tacky::xmpp::mucservice::IqGuard {H req script} {
     if {[::tacky::xmpp::fail::is $opts]} {
         lassign [FailArgs $opts] cond type text app uri
         if {$cond in {gone redirect}} {
-            catch {::tacky::xmpp::component::Respond $H $req error [ErrorNode $cond [TypeOf $cond $type] $text "" $uri]}
+            catch {::tacky::xmpp::component::Respond $H $req error [ErrorNode $cond [TypeOf $cond $type] $text "" $uri $app]}
             return
         }
         set o [list -text $text]
@@ -611,6 +648,29 @@ proc ::tacky::xmpp::mucservice::RUnset {k key} {
 
 # The room's joined sessions (full JIDs, prepared).
 proc ::tacky::xmpp::mucservice::Sessions {k} { dict keys [RGet $k sessions] }
+
+# 1 when INFO (a ROOMINFO) is a locked room's: made by its creator's
+# presence, not configured yet (XEP-0045 10.1).
+proc ::tacky::xmpp::mucservice::Locked {info} {
+    expr {[string is true -strict [Getd $info locked 0]] ? 1 : 0}
+}
+
+# Refuses what FROM asks of room K while the room is locked: its owner is
+# to finish making it first, to anyone else there is no such room, in the
+# words the backend has for one. Most requests ask the backend for the room
+# and hear that from it; this is for those that go by what is kept of the
+# room, which is asked for again here: the backend may have unlocked it
+# without a form. Nothing is asked of a room not kept as locked.
+proc ::tacky::xmpp::mucservice::Unfinished {H k from purpose} {
+    if {![Locked [RGet $k info]]} return
+    set info [V $H room [RoomOf $k] [Bare $from] {*}[Cx $H purpose $purpose from $from]]
+    if {![Locked $info]} {
+        RSet $k info $info
+        return
+    }
+    if {[dict get [Standing $H $k $from] affiliation] ne "owner"} { Fail item-not-found }
+    Fail not-acceptable -text "Finish making the room first."
+}
 
 # The room forgotten (nothing sent).
 proc ::tacky::xmpp::mucservice::Forget {k} {

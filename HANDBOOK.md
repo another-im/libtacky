@@ -5881,7 +5881,7 @@ The public commands:
         retracted ROOM ID ?-moderator MID? ?-reason R? ?-mid MID?
             a message gone: the XEP-0425 moderation (with -moderator, or
             by the room) or the author's own XEP-0424 retraction (-mid)
-        posted ROOM TOKEN ?-id ARCHIVE-ID? ?-condition C -text T?
+        posted ROOM TOKEN ?-id ARCHIVE-ID? ?-condition C -text T -app NODE?
             the backend's late answer to a post it answered {pending TOKEN}:
             the message reflected with its archive id, or bounced
   tacky::xmpp::mucservice occupants H ROOM ?-viewer JID?
@@ -5909,10 +5909,12 @@ Security: `from` is the server's (the component's addressing rule) and the only 
 
 A command prefix, called `{*}BACKEND METHOD ARG.. CB`; it answers by
 calling `{*}CB RESULT` exactly once, now or later, with `{ok 1 value V}`
-or `{ok 0 condition C ?type T? ?text TEXT?}` (C an RFC 6120 condition: the
-service puts it on the wire as the stanza's error). `tacky::xmpp::mucservice
+or `{ok 0 condition C ?type T? ?text TEXT? ?app NODE?}` (C an RFC 6120
+condition: the service puts it on the wire as the stanza's error; NODE, since
+1.5.0, the application's own condition, an element node dict that goes into
+the `<error/>` after them). `tacky::xmpp::mucservice
 sync CMD` turns a synchronous backend (`{*}CMD METHOD ARG..` returning V or
-raising `tacky::xmpp::component fail C ?-text T?`) into one. A method a
+raising `tacky::xmpp::component fail C ?-type T? ?-text T? ?-app NODE?`) into one. A method a
 backend does not have answers `feature-not-implemented`.
 
 Names: ROOM is the prepared bare room JID; VIEWER the asker's prepared bare
@@ -5941,7 +5943,7 @@ another `avatar_hash` sends the presence again.
 | method | answers | used for |
 |---|---|---|
 | `room ROOM VIEWER ?CONTEXT?` | ROOMINFO, or fail item-not-found / gone / forbidden / wait | every request to a room; CONTEXT `{purpose join\|disco\|items\|message\|admin\|owner\|mam\|vcard\|refresh from FULLJID}` lets it refuse disco of a room it still admits |
-| `admit ROOM FULLJID NICK {password P}` | member dict of the joiner (mid, the nick it gets) | the join verdict: forbidden, registration-required, not-authorized, conflict, not-acceptable, service-unavailable |
+| `admit ROOM FULLJID NICK {password P}` | member dict of the joiner (mid, the nick it gets), with `created 1` when this join made the room ("Rooms made by presence") | the join verdict: forbidden, registration-required, not-authorized, conflict, not-acceptable, service-unavailable |
 | `occupants ROOM VIEWER` | list of member dicts | members shown without a session, on the first join |
 | `member ROOM VIEWER mid\|jid KEY` | member dict, or `{}` for none | rights of a sender, an admin target, x-roomuser-item |
 | `affiliations ROOM VIEWER ?CONTEXT?` | `{{jid affiliation nick reason} ..}`, or `{items LIST extra NODES}` (NODES go in the muc#admin result beside the items) | muc#admin lists, XEP-0463 |
@@ -5951,8 +5953,8 @@ another `avatar_hash` sends the presence again.
 | `set_affiliation ROOM ACTOR JID AFF REASON` | anything; `{status TEXT}` is the removal's `<status/>` (a ban's end) | muc#admin |
 | `set_role ROOM ACTOR MID ROLE REASON` | anything | muc#admin (none = kick) |
 | `set_nick ROOM MID NICK` | `{nick N}` | nick changes (not-acceptable: nicks are fixed) |
-| `configure ROOM ACTOR VALUES` | anything | muc#owner submit (VALUES: var → list of values) |
-| `destroy ROOM ACTOR ALTERNATE REASON` | anything | muc#owner destroy |
+| `configure ROOM ACTOR VALUES` | anything | muc#owner submit (VALUES: var → list of values; `{}`, an instant room, only for a locked room) |
+| `destroy ROOM ACTOR ALTERNATE REASON` | anything | muc#owner destroy; the cancelled form of a locked room (both `""`) |
 | `invite ROOM ACTOR INVITEE REASON ?CONTEXT?` | `{relay 0}` or `{delivered 1}` (the backend delivers it), `{to JID}` (relay there), anything else: relayed to INVITEE | mediated invites (a members-only room may add the invitee) |
 | `moderate ROOM ACTOR ID REASON ?CONTEXT?` | `{id ARCHIVE-ID}` of the moderation | XEP-0425: the backend tombstones the message; a session must be a moderator, a request with no session in the room is the backend's verdict alone (ACTOR the member's mid) |
 | `avatar ROOM VIEWER` | `{type T data BASE64}` or `{}` | XEP-0486 vCard |
@@ -5968,6 +5970,9 @@ ROOMINFO keys (all optional): `name description subject subject_nick lang`,
 (booleans), `persistent` (a boolean, 1 when not given),
 `anonymity semi|non`, `allowpm anyone|participants|moderators|none`,
 `maxhistory`, `avatar_hash`, `contacts` (JIDs), `occupants_count`,
+`locked` (a boolean, 0 when not given: "Rooms made by presence"),
+`configurable` (since 1.5.0, read under `-judge backend` alone: the
+`muc#roomconfig_*` variables this VIEWER may change; below),
 `identities` (extra disco identities beside conference/text, `{{category C
 type T ?name N?} ..}`: a room that is also a pubsub service),
 `features` (extra disco features), `roominfo` (extra roominfo fields, var →
@@ -5975,6 +5980,15 @@ values), `forms` (extra disco forms, form dicts), `items occupants|none`
 (the room's disco#items: its occupants to a session of the room, or, by
 default, none), `url` and `vcard` (the room vCard's URL, and nodes of the
 backend's own for it).
+
+Who configures the room: an owner, with the whole form. Under `-judge
+backend` the backend may say otherwise for each asker, owners too, by
+`configurable` in its answer to `room` (purpose owner, asked for the form and
+again for the submit): the form then holds those settings alone, a submit
+that names another is forbidden, and an empty list is "no form for you". A
+moderator who may only name the room gets `configurable
+muc#roomconfig_roomname`. A backend that does not give the key keeps the rule
+of the owner. `<destroy/>` is an owner's in any case.
 
 CONTEXT (with `-context 1`) is the dict `{purpose P from FULLJID}` for
 `room`, `{purpose admin|mav from FULLJID affiliation A}` for
@@ -6024,7 +6038,7 @@ stanza-id from `id` and the delay from `stamp`.
 | `config_changed` | `-codes {104}` | the status message; the room's info fetched again |
 | `destroyed` | `-alternate -reason` | one unavailable with `<destroy/>` each |
 | `message` | MID STANZA `-id ARCHIVE-ID -nick -stamp` | the stanza from room/<nick> with the room's identity (the author shown first; a `<nick/>` of the backend's kept, the author's added only without one); MID "" is the room's own message, from the bare room JID |
-| `posted` | TOKEN `-id ARCHIVE-ID` or `-condition C ?-text T?` | the post answered `{pending TOKEN}` reflected now, or bounced to its sender |
+| `posted` | TOKEN `-id ARCHIVE-ID` or `-condition C ?-text T? ?-app NODE?` | the post answered `{pending TOKEN}` reflected now, or bounced to its sender |
 | `nick_changed` | MID NICK | 303 then the new presence (per room: a backend whose nicks span several rooms notifies each of them) |
 | `subject_changed` | TEXT `-nick` | the subject message |
 | `retracted` | ID `-moderator MID` or `-mid MID`, `-reason` | XEP-0425 retraction by the room, or the author's XEP-0424 |
@@ -6058,6 +6072,11 @@ membackend.tcl - `tacky::xmpp::mucservice::mem`, a backend for tacky::xmpp::mucs
       unknown id's author is {defer 1}; post_pending 1: a message's post
       answers {pending TOKEN}, archived by nobody; lockwhois 1: configure
       leaves the anonymity as it is)
+  tacky::xmpp::mucservice::mem creating M 0|1 ?INFO?
+      whether a join of an unknown address makes a room (XEP-0045 10.1; 0;
+      serve needs -context 1): locked, its creator's alone until the first
+      configure, gone when the creator's last session left it; INFO: what
+      such a room's info has over an instant room's
   tacky::xmpp::mucservice::mem member M ROOM JID AFF ?-nick N? ?-reason R? ?-sees-jids 0|1?
       an XMPP member's affiliation (none forgets it); -sees-jids is its
       member dict's sees_jids (unset: the room's rule)
@@ -6067,9 +6086,10 @@ membackend.tcl - `tacky::xmpp::mucservice::mem`, a backend for tacky::xmpp::mucs
   tacky::xmpp::mucservice::mem calls M ?METHOD? -> {{METHOD ARG ..} ..}, the calls made
   tacky::xmpp::mucservice::mem errors M -> the Tcl errors its methods raised
       (answered internal-server-error with no text)
-  tacky::xmpp::mucservice::mem refuse M METHOD ?CONDITION? ?TEXT? ?URI?
+  tacky::xmpp::mucservice::mem refuse M METHOD ?CONDITION? ?TEXT? ?URI? ?APP?
       every METHOD call refused so from now on ("" condition: answered again);
-      URI the new address of a gone or redirect, TEXT then its <text/>
+      URI the new address of a gone or redirect, TEXT then its <text/>;
+      APP the application's condition node
   tacky::xmpp::mucservice::mem delay M METHOD MS   answer METHOD after MS ms
 ```
 

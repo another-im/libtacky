@@ -107,6 +107,7 @@ proc ::tacky::xmpp::mucservice::AdminSetting {H req room viewer} {
         CheckHold $H $viewer
         if {[jid resource [Attr $req to]] ne ""} { Fail bad-request -text "Ask the room." }
         set from [Full [Attr $req from]]
+        Unfinished $H $k $from admin
         set info [Info $H $k $viewer admin $from]
         set me [Standing $H $k $from]
         set mine [dict get $me affiliation]
@@ -323,8 +324,18 @@ proc ::tacky::xmpp::mucservice::Mav {H k to since} {
 
 # -- muc#owner ----------------------------------------------------------------------------
 
-# The configuration form of a room whose info is INFO.
-proc ::tacky::xmpp::mucservice::ConfigForm {info} {
+# The settings (field variables) that the asker of standing ME may change in
+# a room whose info, as the backend gave it to that asker, is INFO: under
+# -judge backend its `configurable` when it names them, else * (all of the
+# form) for an owner and none for anybody else.
+proc ::tacky::xmpp::mucservice::Configurable {H info me} {
+    if {[Judge $H] && [dict exists $info configurable]} { return [dict get $info configurable] }
+    if {[dict get $me affiliation] eq "owner"} { return * }
+}
+
+# The configuration form of a room whose info is INFO, with the settings
+# VARS (* for all).
+proc ::tacky::xmpp::mucservice::ConfigForm {info {vars *}} {
     set b {{v} { expr {[string is true -strict $v] ? 1 : 0} }}
     set fields [list \
         [dict create var FORM_TYPE type hidden value [list http://jabber.org/protocol/muc#roomconfig]] \
@@ -348,14 +359,26 @@ proc ::tacky::xmpp::mucservice::ConfigForm {info} {
                      {label Moderators value moderators} {label Nobody value none}}] \
         [dict create var muc#maxhistoryfetch type text-single label "History on join" \
             value [list [Getd $info maxhistory 50]]]]
+    if {$vars ne "*"} {
+        set fields [lmap f $fields { expr {[dict get $f var] in [list FORM_TYPE {*}$vars] ? $f : [continue]} }]
+    }
     dict create type form title "Room configuration" fields $fields
 }
 
+# The form is answered beside the room's queue. One case waits: a client
+# asks for the form right after the join that makes the room, before it
+# read the 201 (Conversations), so the backend may not have the room yet, or
+# has it locked while the join's presences are still to come. A form that
+# overtook a join of its own session (AFTER 1) and found no such room, or a
+# locked one, is asked again in the queue, behind the join. Any other answer
+# goes out at once, whatever the queue does.
 proc ::tacky::xmpp::mucservice::OwnerGet {H req room} {
-    Spawn [list ::tacky::xmpp::mucservice::OwnerGetting $H $req $room]
+    set from [Full [Attr $req from]]
+    set after [Joining [K $H $room [Bare $from]] $from]
+    Spawn [list ::tacky::xmpp::mucservice::OwnerGetting $H $req $room $after]
 }
 
-proc ::tacky::xmpp::mucservice::OwnerGetting {H req room} {
+proc ::tacky::xmpp::mucservice::OwnerGetting {H req room {after 0}} {
     variable NS_OWNER
     IqGuard $H $req {
         set from [Full [Attr $req from]]
@@ -363,11 +386,15 @@ proc ::tacky::xmpp::mucservice::OwnerGetting {H req room} {
         CheckHold $H $viewer
         if {[jid resource [Attr $req to]] ne ""} { Fail bad-request -text "Ask the room." }
         set k [K $H $room $viewer]
-        set info [V $H room $room $viewer {*}[Cx $H purpose owner from $from]]
-        if {[dict get [Standing $H $k $from] affiliation] ne "owner"} {
-            Fail forbidden -text "Only an owner configures the room."
+        set r [Call $H room $room $viewer {*}[Cx $H purpose owner from $from]]
+        if {$after && ([dict get $r ok] ? [Locked [dict get $r value]] : [dict get $r condition] eq "item-not-found")} {
+            Enqueue $k [list ::tacky::xmpp::mucservice::OwnerGetting $H $req $room]
+            return
         }
-        set x [::tacky::forms::offer [ConfigForm $info]]
+        set info [Value $r]
+        set vars [Configurable $H $info [Standing $H $k $from]]
+        if {$vars eq ""} { Fail forbidden -text "Only an owner configures the room." }
+        set x [::tacky::forms::offer [ConfigForm $info $vars]]
         tacky::xmpp::component reply $H $req [j query -ns $NS_OWNER { j #as-is $x }]
     }
 }
@@ -387,9 +414,13 @@ proc ::tacky::xmpp::mucservice::OwnerSetting {H req room viewer} {
         set from [Full [Attr $req from]]
         set info [V $H room $room $viewer {*}[Cx $H purpose owner from $from]]
         set me [Standing $H $k $from]
-        if {[dict get $me affiliation] ne "owner"} { Fail forbidden -text "Only an owner configures the room." }
+        set vars [Configurable $H $info $me]
         set q [lindex [xsearch $req query -ns $NS_OWNER] 0]
         set d [lindex [xsearch $q destroy] 0]
+        # to destroy the room is an owner's, whatever settings are whose
+        if {$d ne "" ? [dict get $me affiliation] ne "owner" : $vars eq ""} {
+            Fail forbidden -text "Only an owner configures the room."
+        }
         if {$d ne ""} {
             set alt [Attr $d jid]
             set reason [xsearch $d reason -get body]
@@ -400,8 +431,16 @@ proc ::tacky::xmpp::mucservice::OwnerSetting {H req room viewer} {
         }
         set x [lindex [xsearch $q x -ns $NS_DATA] 0]
         if {$x eq ""} { Fail bad-request -text "Submit the configuration form." }
+        # A locked room (XEP-0045 10.1): the first submit unlocks it, an
+        # empty one too (an instant room), and a cancelled one destroys it.
+        set locked [Locked $info]
         switch -- [Attr $x type] {
-            cancel { tacky::xmpp::component reply $H $req; return }
+            cancel {
+                if {$locked} { V $H destroy $room [dict get $me mid] "" "" }
+                tacky::xmpp::component reply $H $req
+                if {$locked} { Destroyed $H $k "" "" }
+                return
+            }
             submit {}
             default { Fail bad-request -text "Submit the configuration form." }
         }
@@ -409,13 +448,18 @@ proc ::tacky::xmpp::mucservice::OwnerSetting {H req room viewer} {
         foreach f [xsearch $x field] {
             set var [Attr $f var]
             if {$var eq "" || $var eq "FORM_TYPE"} continue
+            if {$vars ne "*" && $var ni $vars} { Fail forbidden -text "You may not change that setting of the room." }
             dict set values $var [xsearch $f value -gather body]
         }
-        if {[dict size $values]} {
+        set tell [expr {$locked || [dict size $values]}]
+        if {$tell} {
             V $H configure $room [dict get $me mid] $values
+            # what the service kept of the room says locked until it is
+            # asked again (ConfigChanged, which a backend may refuse)
+            RUnset $k {info locked}
         }
         tacky::xmpp::component reply $H $req
-        if {[dict size $values]} {
+        if {$tell} {
             # 172/173 from what the room is now, not from what was asked
             ConfigChanged $H $k {104} [Getd $info anonymity semi]
         }
@@ -522,6 +566,7 @@ proc ::tacky::xmpp::mucservice::VCardSetting {H req room viewer} {
         CheckHold $H $viewer
         set from [Full [Attr $req from]]
         V $H room $room $viewer {*}[Cx $H purpose vcard from $from]
+        Unfinished $H $k $from vcard
         set me [Standing $H $k $from]
         if {[dict get $me affiliation] ne "owner"} { Fail forbidden -text "Only an owner sets the room's avatar." }
         set p [lindex [xsearch $req vCard -ns $NS_VCARD PHOTO] 0]
