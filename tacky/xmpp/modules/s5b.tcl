@@ -356,7 +356,7 @@ tacky::type tacky_s5b {
         }
         set addr [s5b_normalize_ip $addr]
         set same [lmap c [array names Hands] {
-            expr {[dict get $Hands($c) addr] eq $addr ? $c : [continue]}
+            if {[dict get $Hands($c) addr] eq $addr} {string cat $c} else {continue}
         }]
         if {[llength $same] >= $MAX_HANDSHAKES_PER_ADDR} {
             $self DropHand [$self OldestHand $same]
