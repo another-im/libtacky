@@ -626,6 +626,23 @@ test chatmail-the-list-as-todays-core-states-it {
     lappend out [expr {[dict get [c chatmail Group abcdefghijk] keys carol@example.com] eq [dict get $carol fpr]}]
 } -result {{ann@example.net bob@example.org carol@example.com} {ann@example.net bob@example.org} {ann@example.net bob@example.org dave@example.com} {ann@example.net bob@example.org carol@example.com dave@example.com} 1}
 
+test chatmail-words-signed-for-somebody-else {
+    what bob signed for carol, encrypted anew to ann: with his signature naming its recipients or not, it is shown untrusted with no signer, teaches no key and moves no group; ann's own mail to carol handed into the chat with bob is a notice
+} {*}$::mf::common -body {
+    ::cs::hello
+    ::cs::feed c [::cs::groupMail c [::cs::bob] bob@example.org [e ox secret] abcdefghijk T {ann@example.net} {text start}]
+    ::cs::feed c [::cs::groupMail c [::cs::bob] bob@example.org [e ox secret] abcdefghijk T {carol@example.com} \
+        [dict create text "to carol" member_added eve@evil.example]]
+    ::cs::feed c [::cs::mail c [::cs::bob] bob@example.org {text "for carol" to carol@example.com} [e ox secret]]
+    set r [::cs::last c [::cs::bob]]
+    set out [list [::cs::members c abcdefghijk] [dict get $r body] [dict get $r sender_fp] [dict getdef [c message messagestore RowToDict $r] untrusted_sender 0]]
+    set s [::cs::mail c ann@example.net/tablet ann@example.net {text "mine to carol" to carol@example.com} [c ox secret]]
+    dict set s attrs to [::cs::bob]
+    ::cs::feed c [j message -from ann@example.net -to ann@example.net/phone { j sent -ns urn:xmpp:carbons:2 {
+        j forwarded -ns urn:xmpp:forward:0 { j #as-is [dict replace $s ns jabber:client] } } }]
+    lappend out [dict get [::cs::last c [::cs::bob]] encryption]
+} -result {{ann@example.net bob@example.org} {for carol} {} 1 unreadable:urn:xmpp:openpgp:0}
+
 # ---- strangers ----------------------------------------------------------------------
 
 test chatmail-strangers {

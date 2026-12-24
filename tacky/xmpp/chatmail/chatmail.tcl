@@ -59,7 +59,7 @@
 #   chatmail::vcard TEXT          -> {email E fn F key BYTES} of a contact card
 #   chatmail::kml TEXT            -> {lat L lon L} of a message.kml, or ""
 #
-# chatmail::read's dict: msgid from {name N addr A} to {A ...} date subject
+# chatmail::read's dict: msgid from {name N addr A} to {A ...} cc {A ...} date subject
 # text quote in_reply_to references files {{name mime data part} ...}
 # sticker voice duration reaction (a list of emoji, or "" for none)
 # is_reaction edit_of delete_of mdn_for request_mdn ephemeral group {id name
@@ -428,6 +428,7 @@ proc ::tacky::xmpp::chatmail::read {bytes {outer {}}} {
     set out [dict create msgid [$M msgid [dict getdef $h message-id ""]] \
         from [dict create name [lindex $from 0] addr $fromAddr] \
         to [lmap a [$M addresses [dict getdef $h to ""]] { lindex $a 1 }] \
+        cc [lmap a [$M addresses [dict getdef $h cc ""]] { lindex $a 1 }] \
         date [date [dict getdef $h date ""]] \
         subject [$M words [dict getdef $h subject ""]] \
         text "" quote "" \

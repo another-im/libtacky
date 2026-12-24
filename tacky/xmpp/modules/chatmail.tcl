@@ -862,6 +862,25 @@ tacky::type tacky_chatmail {
         if {[dict get $r msgid] eq ""} { dict set r msgid [xsearch $mail -get @id] }
         set signer [dict get $o signer]
         set signerKey [dict get $o signer_key]
+        # A signature is for whom the signed mail is written to: words sent to
+        # somebody else, encrypted anew to us, are nobody's here (the binding
+        # refuses those whose signature names its recipients). Our own mail,
+        # handed into another chat, is not that chat's.
+        set named [list {*}[dict get $r to] {*}[dict get $r cc]]
+        if {$own} {
+            set to [$self AddrOf [xsearch $stanza -get @to]]
+            if {$to ne "" && $to ni $named} {
+                return [$self Unreadable $stanza "a message of ours to somebody else"]
+            }
+        } elseif {$sender ne [$client bare] && [$client bare] ni $named} {
+            if {$signer ne "" || [dict get $o step_signer] ne ""} {
+                jlog warn "chatmail: a mail signed by $sender for somebody else"
+            }
+            set signer ""
+            set signerKey ""
+            dict set o step_signer ""
+            dict set o step_key ""
+        }
         set step [dict get $r securejoin step]
         set gid [dict getdef [dict get $r group] id ""]
         # Whether the signer's key was known before this mail to speak for the
