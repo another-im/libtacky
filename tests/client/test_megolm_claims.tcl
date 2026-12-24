@@ -8,6 +8,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tacky::megolmfixture
+package require tacky::chaospeer
 
 namespace eval ::mgc {
     variable GW matrix.capulet.lit
@@ -315,6 +316,55 @@ test claims-a-claimed-key-is-retracted \
         lappend out [llength [::mgx::pool $::mgx::JULIET]] [llength $pub] [llength [lsort -unique $pub]] \
             [llength [::mgx::retracted c]]
     } -result {0 49 0 50 76 76 26}
+
+# The fixture's servers behind a real stream: every iq of the client that
+# the in-process peer reads is answered by ::mgx::iq, written to the socket.
+proc ::mgc::served {node handled} {
+    if {[dict get $node tag] eq "iq"} { ::mgx::iq c $node }
+}
+proc ::mgc::wireAnswer {cl iq type {payload ""}} {
+    ::mgc::peer send iq -type $type -id [xsearch $iq -get @id] -from [xsearch $iq -get @to] -to [::mgx::full $cl] {
+        if {$payload ne ""} { j #as-is $payload }
+    }
+}
+
+test claims-a-headline-goes-through-the-whole-client \
+    {over a real socket, session and client, the service's <claimed/> as type='headline' with <no-store/> to the bare JID: nothing before the matrix module keeps it, the item is retracted, and it makes no row} \
+    -setup {
+        ::mgx::reset
+        set ::mgc::dev $::mgx::Dev
+        dict set ::mgx::Dev c juliet@localhost/balcony
+        set ::mgc::real [info body ::mgx::answer]
+        proc ::mgx::answer {cl iq type {payload ""}} { ::mgc::wireAnswer $cl $iq $type $payload }
+        set ::tacky::xmpp::client::matrix::POOL_PAUSE_MS 0
+        ::mgx::list_service localhost matrix.localhost
+        jlog configure -logproc {apply {{msg} {}}}
+        fakepeer create ::mgc::peer -username juliet -password secret -domain localhost -on-stanza ::mgc::served
+        tacky_driver create ::tacky -media-backend remote
+        tacky_client c -host localhost -port [::mgc::peer port] -username juliet -password secret \
+            -resource balcony -allow-plain 1
+    } -body {
+        c connect
+        ::chaos::until {[llength [::mgx::pool juliet@localhost]] == 50} 20000
+        set ids [::mgx::pool juliet@localhost]
+        set id [lindex $ids 0]
+        ::mgc::peer send message -type headline -from matrix.localhost -to juliet@localhost {
+            j claimed -ns $::mgx::NS {
+                j key -device [::mgx::dev c] -id signed_curve25519:[lindex [::mgc::shorts $ids] 0]
+            }
+            j no-store -ns urn:xmpp:hints
+        }
+        ::chaos::until {$id ni [::mgx::pool juliet@localhost]} 5000
+        list [::mgc::chosen c] [llength $ids] [expr {[::mgx::pool juliet@localhost] eq [lrange $ids 1 end]}] \
+            [llength [::mgx::rows c matrix.localhost]]
+    } -cleanup {
+        catch {c destroy}
+        catch {tacky destroy}
+        catch {::mgc::peer destroy}
+        jlog configure -logproc ""
+        proc ::mgx::answer {cl iq type {payload ""}} $::mgc::real
+        set ::mgx::Dev $::mgc::dev
+    } -result {matrix.localhost 50 1 0}
 
 test claims-only-this-devices-keys \
     {<claimed/> naming both of juliet's devices: each retracts its own item alone; one with no device, or no key id, is nothing} \

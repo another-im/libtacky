@@ -320,7 +320,7 @@ account:
 3. answers the key (`fallback='0'`), and sends the account's bare JID
 
    ```xml
-   <message from='service.example.net' to='bob@example.net'>
+   <message type='headline' from='service.example.net' to='bob@example.net'>
      <claimed xmlns='https://ns.another.im/megolm/0'><key device='GEZDGNBVGY3TQOJQ' id='signed_curve25519:AAAAHg'/></claimed>
      <no-store xmlns='urn:xmpp:hints'/>
    </message>
@@ -349,11 +349,17 @@ claimer who shares a room or a direct chat with the account, where the
 service can know that (a Matrix gateway can); every other claim is
 answered with the fallback key, never an error.
 
+The notice is of type `headline`, with `<no-store/>` beside it: a server
+keeps no headline for an account that is offline, so a lost notice reaches
+nobody late (the device's question at connect covers it), and it goes to
+every online resource.
+
 **The device.** It takes `<claimed/>` only in a message whose `from` is
 its pinned claim service (never from a room, an occupant, another account
-or a carbon of one). For each key named with its own device id it retracts
-the item and tops up. At every connect, where it counts its pool, it asks
-the service
+or a carbon of one), of any type but `error` and `groupchat` (a released
+service may still send `normal`). For each key named with its own device
+id it retracts the item and tops up. At every connect, where it counts its
+pool, it asks the service
 
 ```xml
 <iq type='get' to='service.example.net' id='p1'>
