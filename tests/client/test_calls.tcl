@@ -1459,6 +1459,21 @@ test calls-archive-an-old-call-taken-by-another-device-is-logged {an hour-old pr
         list [calls_logged peer@example.com] [calls_events]
     } -result {{{other_device in 0 0 tk-ah3}} {}}
 
+test calls-archive-a-call-another-device-took-directly-is-logged {a call our other device took with no proceed (the caller started the session directly), read from the archive: other_device, whatever the finish's reason, also with the caller's retract to a third device before it} \
+    {*}$calls_env -body {
+        set third user@test.example.com/tablet
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_propose_to_bare tk-dt1 $::PEER] 3620] \
+            [calls_archived [calls_jmi_out finish tk-dt1 $::PEER $::SIB] 3500] \
+            [calls_archived [calls_propose_to_bare tk-dt2 $::PEER] 3420] \
+            [calls_archived [calls_jmi_out retract tk-dt2 $::PEER $third] 3410] \
+            [calls_archived [calls_jmi_out finish tk-dt2 $::PEER $::SIB] 3300] \
+            [calls_archived [calls_propose_to_bare tk-dt3 $::PEER] 3220] \
+            [calls_archived [dict replace [calls_jmi_in finish tk-dt3 $::PEER connectivity-error] \
+                attrs [dict create from $::PEER to $::SIB type chat]] 3100]]
+        list [calls_logged peer@example.com] [calls_logged_reason peer@example.com tk-dt3] [calls_events]
+    } -result {{{other_device in 0 0 tk-dt1} {other_device in 0 0 tk-dt2} {other_device in 0 0 tk-dt3}} {} {}}
+
 test calls-archive-an-old-call-declined-by-another-device-is-logged {an hour-old propose our other device declined: declined, reason other_device, nothing rung} \
     {*}$calls_env -body {
         c.conn clear

@@ -1364,6 +1364,32 @@ test video-accept-of-a-content-twice-fails {a session-accept naming one content 
         va_failed $sid
     } -result {result failed-application {<VideoEnded> <Failed>} 0 0}
 
+test video-accept-naming-a-content-without-its-parts {a content the accept names with no RTP description, or with no transport, is not accepted: the video is left out and the host told; the audio so named ends the call} \
+    {*}$native_env -body {
+        set out {}
+        foreach part {description transport} {
+            foreach which {video audio} {
+                set sid [va_native_call]
+                set nodes [dict create audio [va_audio 0] video [va_video 1]]
+                set c [dict get $nodes $which]
+                dict set c children [lmap k [dict get $c children] {
+                    if {[dict get $k tag] eq $part} continue
+                    set k
+                }]
+                dict set nodes $which $c
+                c.conn feed [va_accept $sid [dict values $nodes]]
+                if {[dict size [calls_state]]} {
+                    lappend out [list $which [v_mlines [vn_remote_sdp answer]] \
+                        [lmap e [v_events $sid] {lindex $e 0}] [va_video_flags]]
+                    c.calls hangup -sid $sid
+                } else {
+                    lappend out [list $which {*}[lrange [va_failed $sid] 0 1]]
+                }
+            }
+        }
+        set out
+    } -result {{video {{audio 9 0} {video 0 1}} {<VideoEnded> <Renegotiated>} {0 0}} {audio result failed-application} {video {{audio 9 0} {video 0 1}} {<VideoEnded> <Renegotiated>} {0 0}} {audio result failed-application}}
+
 test video-accept-in-another-order {a session-accept with our contents in another order: the answer has the offer's order, and a content the peer kept out of its BUNDLE stays out} \
     {*}$native_env -body {
         lmap named {{0 1} 0} {
