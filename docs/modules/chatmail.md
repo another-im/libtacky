@@ -85,6 +85,23 @@ the same account, does not know that rule.
 What a contact's key is, and a group's members, each device learns from the
 mail itself. A new device knows them once the archive has been read.
 
+#### Limits
+
+- Groups need a gateway of version 0.2: an older one refuses what is sent to
+  them.
+- A group is joined by a link that has an invite number (`i=`); a contact's
+  link works without.
+- A contact keeps the address they were first known by as their JID, also when
+  they have left it. Messages go to the addresses they have today.
+- A message a contact writes from an address where another, verified contact is
+  known shows unsigned, in the chat with that other one.
+- A contact kept since a 1.3 beta is recognised at a new address only after
+  their next signed message.
+- With strangers kept out, a stranger's small mail is still decrypted, never
+  shown and nothing learnt from it, to see whether a contact wrote it from a new
+  address.
+- Many addresses together can push older waiting messages out of the 200.
+
 #### Other OpenPGP clients
 
 Gajim, Profanity and Dino cannot read Delta Chat mail. The gateway can

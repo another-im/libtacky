@@ -65,7 +65,9 @@ negation words are a short list for English, Russian, Ukrainian,
 Estonian and Spanish; it sees a "not" come or go and is no parser.
 
 The row then carries `Message.unread_again` (`mention`, `late` or
-`changed`, the first that holds), and
+`changed`, the first that holds; since 1.5.0 also `waited`, on a message no
+correction touched: one that could not be read when it came and, once opened,
+moved to when it was written, below what was read already), and
 
 - it counts in `ChatEntry.unread` and in `unread_again`, and in
   `unread_mentions` (a host's mention badge) when it is `mention` alone:
