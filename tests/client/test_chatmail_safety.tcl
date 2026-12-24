@@ -217,6 +217,41 @@ test chatmail-resend-goes-as-the-chat-does {
     list {*}$out [expr {[llength [::cs::written c]] - $n}]
 } -result {1 openpgp delivered secret 0}
 
+test chatmail-a-mail-that-never-opened-here-is-still-an-encrypted-chat {
+    a contact whose only mail does not decrypt here, one whose mail came before the key, and one whose mail came while the module was off: nothing goes in the clear to any of them
+} {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
+    set other [::tacky::openpgp keygen X x@example.org]
+    set say [list apply {{addr secret pub} {
+        set c [::tacky::xmpp::chatmail compose [dict create from [dict create addr $addr] to ann@example.net msgid Mr.notforus[string range $addr 0 0]0001@example.org text x]]
+        set ct [::tacky::openpgp encrypt [dict get $c message] -to [list $pub] -sign $secret]
+        ::cs::feed c [j message -type chat -from [::mf::contact c $addr] -to ann@example.net -id Mr.notforus[string range $addr 0 0]0001@example.org {
+            j mail -ns $::cs::NS -id Mr.notforus[string range $addr 0 0]0001@example.org -from $addr { j encrypted -body [binary encode base64 $ct] }
+            j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:openpgp:0 -name OpenPGP
+            j body -body "Encrypted message from Delta Chat"
+        }]
+    }}]
+    {*}$say a@example.org [dict get $other secret] [dict get $other public]
+    set key [set [info object namespace c.ox]::Key]
+    set mine [c ox public]
+    set [info object namespace c.ox]::Key {}
+    {*}$say b@example.org [dict get $other secret] $mine
+    set [info object namespace c.ox]::Key $key
+    c setting set -key chatmail_enabled -value 0
+    ::mf::pump
+    {*}$say d@example.org [dict get $other secret] [dict get $other public]
+    c setting set -key chatmail_enabled -value 1
+    ::mf::pump
+    set n [llength $::mf::Mails]
+    lmap a {a b d} {
+        set chat [::mf::contact c $a@example.org]
+        c message send -chat $chat -body "in the clear?"
+        ::mf::pump
+        list [dict get [::cs::last c $chat] server_status] [expr {[llength $::mf::Mails] - $n}]
+    }
+} -result {{failed 0} {failed 0} {failed 0}}
+
 test chatmail-the-client-writes-no-other-message-to-a-mail-chat {
     whatever builds it, a <message/> with a body and no <mail/> is not written to a mail chat; a chat state is
 } {*}$::mf::common -body {

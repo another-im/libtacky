@@ -813,9 +813,6 @@ tacky::type tacky_chatmail {
         set own [$self OwnStanza $stanza]
         set sender [string tolower [xsearch $mail -get @from]]
         if {$own} { set sender [$client bare] }
-        set sec ""
-        if {$Crypto} { catch {set sec [$client ox secret]} }
-        if {$sec eq ""} { return [$self Unreadable $stanza "no OpenPGP key on this device" 1] }
         # M1: in a 1:1 chat the envelope's sender is the chat's contact; a
         # stanza from one contact carrying another's mail is refused.
         if {!$own && [xsearch $stanza -get @type] ne "groupchat"} {
@@ -825,6 +822,11 @@ tacky::type tacky_chatmail {
                 return [$self Unreadable $stanza "the message names another sender"]
             }
         }
+        # Encrypted from here on (rule 2), whether it opens here or not.
+        if {$kind ne "steps"} { $client message MarkCarried [$self ChatOf $stanza] chatmail }
+        set sec ""
+        if {$Crypto} { catch {set sec [$client ox secret]} }
+        if {$sec eq ""} { return [$self Unreadable $stanza "no OpenPGP key on this device" 1] }
         if {$ct eq ""} {
             if {[catch {$self Ciphertext $stanza $mail $ctx} ct]} {
                 return [$self Unreadable $stanza $ct]
@@ -912,8 +914,6 @@ tacky::type tacky_chatmail {
         # Groups: the headers' bookkeeping (H2: signed mail of members only).
         if {$gid ne "" && $fresh} { $self GroupHeaders $gid $sender $r $own $signer $known $joined }
         if {$fresh && [dict get $r request_mdn] && !$own && $signer ne ""} { $self AskedReceipt [dict get $r msgid] $sender }
-        # Encrypted from here on (rule 2).
-        if {$own || $signer ne ""} { $client message MarkCarried [$self ChatOf $stanza] chatmail }
         set fp [expr {$signer ne "" ? "pgp:$signer" : ""}]
         if {$own || $sender eq [$client bare]} { return [$self Render $stanza $r $fp] }
         # Where it is shown is the protected headers' to say, never the
@@ -2313,7 +2313,7 @@ tacky::type tacky_chatmail {
         # another device of ours knows is not here, or was let go. A receipt
         # is for an encrypted mail alone.
         if {[llength $missing] && ($gid ne "" || [dict get $job kind] in {mdn member}
-                || [$client message CarriedBy $chat] ne "")} {
+                || [$self WasSealed $chat])} {
             $self FailJob $job "no key yet for [join $missing {, }]"
             return
         }
@@ -2422,6 +2422,14 @@ tacky::type tacky_chatmail {
         if {[$self WriteMail $job $to $hdrs encrypted $ct]} { $self AvatarSent $told $avatar }
     }
 
+    # Whether an encrypted mail came or went in CHAT, whatever this device
+    # made of it: known for a carried chat, or in its rows from while the
+    # module was off.
+    method WasSealed {chat} {
+        if {[$client message CarriedBy $chat] ne ""} { return 1 }
+        $client message messagestore wasEncrypted $chat
+    }
+
     # Our own avatar: {hash bytes} now, {"" ""} for none.
     method OwnAvatar {} {
         set me [$client bare]
@@ -2511,7 +2519,7 @@ tacky::type tacky_chatmail {
     }
     method ClearWrite {chat job to hdrs shares} {
         # A key may have come while the file went up.
-        if {![llength [lindex [$self KeysOf $to] 1]] || [$client message CarriedBy $chat] ne ""} {
+        if {![llength [lindex [$self KeysOf $to] 1]] || [$self WasSealed $chat]} {
             $self Deliver $job
             return
         }
