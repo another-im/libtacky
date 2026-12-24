@@ -800,7 +800,8 @@ tacky::type tacky_sync {
             $MODULE state [dict create head $Head head_dirty $HeadDirty hlc $Hlc over $Over unread $UnreadSince]]]}
     }
 
-    # This device's copy of $bid went up over an item it could not read.
+    # This device's copy of $bid went up over an item it could not read, or
+    # another device's now stands where one was.
     method MarkOver {bid} {
         dict set Over $bid [tacky::clock microseconds]
         $self SaveState
@@ -1074,7 +1075,10 @@ tacky::type tacky_sync {
     # A read of the store; $session 1 for a session's (not a re-read for
     # our trust's sake, which publishes over unverified items with $over 1).
     method StartRead {session {over 0}} {
-        set SessionRead [expr {$session || $over}]
+        # A device the user verified since the last read (offline, or while a
+        # read ran) is answered by this one.
+        set SessionRead [expr {$session || $over || $RereadOver}]
+        set RereadOver 0
         set Verified [$self VerifiedOwn]
         set Again {}
         if {!$session} {
@@ -1492,6 +1496,9 @@ tacky::type tacky_sync {
             if {[dict size $UnreadBids] || $HeadUnread || [dict size $Unverified]} {
                 set RereadWanted 1
                 set RereadToken [tacky::clock after idle [mymethod Reread]]
+            } else {
+                # Nothing to write over: not kept for a later one.
+                set RereadOver 0
             }
         }
     }
@@ -1513,8 +1520,13 @@ tacky::type tacky_sync {
         $self Readable $bid
         dict unset FailedBids $bid
         # Another device's copy that counts stands there now. Not our own:
-        # what the item it went up over held is still not known here.
-        if {[dict exists $Unverified $bid] && [$self SignerOf $itemNode] ne [$self Dev]} { dict unset Unverified $bid }
+        # what the item it went up over held is still not known here. Nor is
+        # it with another's, which may have gone up over that item too: no
+        # copy of ours after it carries a gc either (MarkOver).
+        if {[dict exists $Unverified $bid] && [$self SignerOf $itemNode] ne [$self Dev]} {
+            dict unset Unverified $bid
+            $self MarkOver $bid
+        }
         if {[catch {ParseBucket $xml $bid} remote]} {
             jlog inform "sync: bucket $bid was not read: $remote"
             return
