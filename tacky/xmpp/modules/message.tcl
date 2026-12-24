@@ -4896,7 +4896,7 @@ tacky::type tacky_message {
         set targetId [dict get $r target_id]
         if {[dict get $r own]} {
             if {[dict get $r tier] ne "read"} return
-            set ts [$messagestore resolveTargetTs $chatJid $targetId]
+            set ts [$messagestore ownMarkerTs $chatJid $targetId]
             if {$ts eq ""} return
             if {!$hold} {
                 $self AdvanceOwnRead $chatJid $ts
@@ -4930,7 +4930,7 @@ tacky::type tacky_message {
         set targetId [xsearch $stanza displayed \
             -ns urn:xmpp:chat-markers:0 -get @id]
         if {$targetId eq ""} { return 0 }
-        set ts [$messagestore resolveTargetTs $chatJid $targetId]
+        set ts [$messagestore ownMarkerTs $chatJid $targetId]
         if {$ts ne ""} { $self AdvanceOwnRead $chatJid $ts }
         # When that device read, by the stamp the server put on a copy it
         # held (TrustedStamp), so a replayed old marker starts no grace.

@@ -139,7 +139,8 @@
 # answers first, or live -- waits for that fetch, at most ROSTER_WAIT_MS,
 # and every JMI message of a call not held here waits behind it, read
 # after it in order (AwaitRoster, Deferred). A contact added while this
-# device was off the stream rings; one still unknown is a stranger.
+# device was off the stream rings; one still unknown is a stranger. In the
+# call tier the rule is the hints' ("The call tier" below).
 #
 # Both sides:
 #   <- <jingle action=session-terminate> -> destroy media + pc
@@ -360,11 +361,17 @@
 #     the sessions that open it are in the store that is shut. DTLS still
 #     encrypts the media, and <Security> says encryption none beside the
 #     SAS, which the two can read to each other.
-#   - The stranger rule rings whoever calls, whatever calls_from_strangers
-#     or messages_from_strangers says. It reads the roster, which is
-#     in the store (message StrangerBlocked is not there to ask, and an
-#     absent rule is no block), and the platform's push that woke the app
-#     has rung the phone already. A room's occupant is still turned away:
+#   - The stranger rule holds too since 1.5.0-beta2 (before, whoever called
+#     rang). The setting and the roster are in the store that is shut, so
+#     it is read from the hints the full client left (callinbox.tcl
+#     stranger_caller). They are as old as the lock: a caller they do not
+#     name waits for the server's roster, asked for then, and for the
+#     session's archive walk, ROSTER_WAIT_MS at most (Defer), and rings
+#     where that cannot tell (client.tcl callersKnown), as everyone does
+#     with no hints of the rule. A refused one is told as message <Blocked>,
+#     once, for a host that rang by the push alone, and gets no answer; the
+#     propose is in the archive, where the unlock's full client judges it
+#     by its own rule. A room's occupant is still turned away:
 #     the rooms we know are in the store too, so the muc#user <x/> a room
 #     puts on a private message (XEP-0045 §7.5), the sign message.tcl's
 #     PeerChat reads, is what tells one (HandleJmiPropose). A group call is
@@ -504,11 +511,16 @@ tacky::type tacky_calls {
     # first page comes before the roster's answer, and the stranger rule
     # (HandleJmiPropose) read on the roster stored at the last session
     # turned away a contact added while this device was off the stream
-    # (a call from them rang nowhere and logged nothing). Only in the full
-    # tier: the call tier has no stranger rule.
+    # (a call from them rang nowhere and logged nothing). In the call tier
+    # from its start, with no timer, until the first caller its hints do
+    # not name (Defer).
     variable RosterPending 0
     variable Deferred {}
     variable DeferTimer ""
+    # {bare sid} -> 1: the calls the call tier refused, each told as
+    # message <Blocked> once though the archive's walk brings it again.
+    variable Refused [dict create]
+    typevariable REFUSED_MAX 64
     typevariable ROSTER_WAIT_MS 5000
 
     constructor args {
@@ -525,6 +537,8 @@ tacky::type tacky_calls {
         if {[$client has message]} {
             $client bus subscribe $self roster:<Changed> [mymethod OnRosterChanged]
             $client bus subscribe $self roster:<Unavailable> [mymethod ReleaseDeferred]
+        } else {
+            set RosterPending 1
         }
 
         foreach feature [calls_features [::tacky::media capabilities]] {
@@ -3331,7 +3345,7 @@ tacky::type tacky_calls {
             # in the order it came.
             if {$RosterPending && ![dict exists $Calls $sid]
                     && ([llength $Deferred] || [$self NeedsRoster $stanza])} {
-                lappend Deferred [list message $stanza]
+                $self Defer [list message $stanza]
                 return 1
             }
             set from [xsearch $stanza -get @from]
@@ -3406,12 +3420,16 @@ tacky::type tacky_calls {
         # the host wrote it (message CallStrangerBlocked): a host that lets
         # strangers write but not ring must be able to say so here, before
         # <ringing/> answers, not after <Incoming> -- the caller would have
-        # learnt this device is online and its full JID by then. The call
-        # tier has no rule to ask (the file header, "The call tier"): the
-        # roster it reads is in the store that is shut.
-        if {[$client has message]
-                && ![catch {$client message CallStrangerBlocked $bare $stanza} blocked] && $blocked} {
+        # learnt this device is online and its full JID by then.
+        if {[$self StrangerCall $from $stanza]} {
             jlog debug "call propose from $bare dropped: no subscription and calls from strangers are off"
+            if {![$client has message]} {
+                if {[dict exists $Refused [list $bare $sid]]} return
+                if {[dict size $Refused] >= $REFUSED_MAX} {
+                    dict unset Refused [lindex [dict keys $Refused] 0]
+                }
+                dict set Refused [list $bare $sid] 1
+            }
             $client emit message <Blocked> -from $bare -reason stranger
             return
         }
@@ -4078,7 +4096,7 @@ tacky::type tacky_calls {
     # <ringing/> to the caller.
     method ObserveArchive {results {more 0}} {
         if {$RosterPending && ([llength $Deferred] || [$self PageNeedsRoster $results])} {
-            lappend Deferred [list archive $results $more]
+            $self Defer [list archive $results $more]
             return
         }
         set myJid [$client cget -jid]
@@ -4213,8 +4231,7 @@ tacky::type tacky_calls {
             if {$end ne ""} {
                 if {[jid resource $from] ne "" && [$self FromRoomOccupant $from $msg]} continue
                 set bare [jid bare $from]
-                if {[$client has message]
-                        && ![catch {$client message CallStrangerBlocked $bare $msg} blocked] && $blocked} continue
+                if {[$self StrangerCall $from $msg]} continue
                 dict unset ArchivedEnds $sid
                 set video [$self ProposeHasVideo $child]
                 dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
@@ -6126,7 +6143,29 @@ tacky::type tacky_calls {
         if {[xsearch $msg propose -ns urn:xmpp:jingle-message:0 -get node] eq ""} { return 0 }
         set from [xsearch $msg -get @from]
         if {![jid valid $from] || [jid matches-bare $from [$client cget -jid]]} { return 0 }
+        if {![$client has message]} {
+            return [expr {![catch {$client CallStranger $from} blocked] && $blocked}]
+        }
         expr {![catch {$client message CallStrangerBlocked [jid bare $from] $msg} blocked] && $blocked}
+    }
+
+    # Whether the call $msg proposes from $from is turned away: by the
+    # message module's rule, in the call tier by the hints', once what they
+    # may lack was read.
+    method StrangerCall {from msg} {
+        if {![$client has message]} {
+            return [expr {![catch {expr {[$client CallStranger $from] && [$client callersKnown]}} blocked]
+                && $blocked}]
+        }
+        expr {![catch {$client message CallStrangerBlocked [jid bare $from] $msg} blocked] && $blocked}
+    }
+
+    # ITEM waits for the roster (Deferred); the call tier asks for it now.
+    method Defer {item} {
+        lappend Deferred $item
+        if {[$client has message] || $DeferTimer ne ""} return
+        set DeferTimer [tacky::clock after $ROSTER_WAIT_MS [mymethod ReleaseDeferred]]
+        $client CallRosterAsk
     }
 
     method PageNeedsRoster {results} {
@@ -6146,7 +6185,12 @@ tacky::type tacky_calls {
     # a propose that would judge a caller by the stored roster waits for
     # it (Deferred). An anonymous account fetches none.
     method AwaitRoster {} {
-        if {![$client has message]} return
+        if {![$client has message]} {
+            set RosterPending 1
+            # What the last stream left waiting is asked about on this one.
+            if {$DeferTimer ne ""} { $client CallRosterAsk }
+            return
+        }
         if {![catch {$client anonymous} anon] && $anon} return
         if {$DeferTimer ne ""} { tacky::clock after cancel $DeferTimer }
         set RosterPending 1

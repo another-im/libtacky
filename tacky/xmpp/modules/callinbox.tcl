@@ -66,7 +66,7 @@
 #   the record of what was told ("What the call tier is told" below), all
 #   under K1. What a device holding K1 alone can read there: one archive id
 #   and its stamp; how many contacts, transports and rooms the account has
-#   and how many messages it was lately told of; the stranger rule's and
+#   and how many messages it was lately told of; the stranger rules' and
 #   muc_legacy_mentions' settings and this device's OMEMO id (public
 #   anyway); and, only while muc_legacy_mentions is on, our nick in each
 #   room as it is written. No word of a message and no address, occupant id
@@ -499,6 +499,9 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
 #   salt S          the hashes' key, random, the account's own
 #   strangers 0|1   messages_from_strangers as the full tier applies it; 1
 #                   too where who passes the rule could not be read
+#   calls 0|1       calls_from_strangers in the same way, for the ring
+#                   (`stranger_caller`); left out by 1.5.0-beta1, which
+#                   had no such rule here: everyone rings then
 #   known  {H ...}  who is no stranger: a roster item at to, from or both,
 #                   or one asked to subscribe to; a 1:1 chat holding a
 #                   message of ours. The call tier adds whom it sees us
@@ -555,7 +558,7 @@ proc ::tacky::callinbox::me_key {salt what room value} {
 # not known. A source with a value that cannot be read (no JID, no list)
 # counts as not known, by itself: it opens the door it guards and takes no
 # other with it.
-proc ::tacky::callinbox::make_hints {strangers known gateways device rooms legacy {salt ""} {anyroom 0} {domains -}} {
+proc ::tacky::callinbox::make_hints {strangers known gateways device rooms legacy {salt ""} {anyroom 0} {domains -} {calls -}} {
     if {$salt eq ""} { set salt [binary encode hex [::tacky::crypto::random 16]] }
     set legacy [expr {$legacy ? 1 : 0}]
     set r [dict create]
@@ -575,13 +578,14 @@ proc ::tacky::callinbox::make_hints {strangers known gateways device rooms legac
             continue
         }
         jlog warn "call inbox: the $field hint not made, told as without it: $v"
-        if {$field eq "domains"} { set domains - } else { set strangers 1 }
+        if {$field eq "domains"} { set domains - } else { set strangers 1; set calls 1 }
     }
     dict create v 2 salt $salt strangers [expr {$strangers ? 1 : 0}] \
         known $h(known) gateways $h(gateways) \
         device [expr {[string is entier -strict $device] ? $device + 0 : 0}] \
         rooms $r anyroom [expr {$anyroom ? 1 : 0}] legacy $legacy \
-        {*}[if {$domains ne "-"} { list domains $h(domains) }]
+        {*}[if {$domains ne "-"} { list domains $h(domains) }] \
+        {*}[if {$calls ne "-"} { list calls [expr {$calls ? 1 : 0}] }]
 }
 
 # A rooms entry of the hints for ROOM, ME {nick N occupant_id O}.
@@ -687,10 +691,15 @@ proc ::tacky::callinbox::hints {callStore jid} {
 proc ::tacky::callinbox::admit {hints known {gateways {}} {domains {}}} {
     if {![llength $hints]} { return $hints }
     foreach {field jids} [list known $known gateways $gateways domains $domains] {
-        if {![dict exists $hints $field]} continue
+        if {![dict exists $hints $field] || ![llength $jids]} continue
+        # A whole roster may be asked about at once (client.tcl CallRosterAsk).
+        set have [dict create]
+        foreach h [dict get $hints $field] { dict set have $h 1 }
         foreach j $jids {
             set h [hint_key [dict get $hints salt] [jid norm $j]]
-            if {$h ni [dict get $hints $field]} { dict lappend hints $field $h }
+            if {[dict exists $have $h]} continue
+            dict set have $h 1
+            dict lappend hints $field $h
         }
     }
     return $hints
@@ -720,6 +729,16 @@ proc ::tacky::callinbox::stranger {hints bare ownJid} {
     set domain [string range $bare [expr {$at + 1}] end]
     if {[hint_key $salt $domain] in [dict getdef $hints gateways {}]} { return 0 }
     expr {![llength [room_hint $hints $bare]]}
+}
+
+# Whether HINTS would have a call from FROM (its full JID) turned away as a
+# stranger's: message.tcl CallStrangerBlocked's rule. With no hints, or
+# none of the calls setting, nobody's. A room admits its messages and not
+# its occupants' calls, as calls.tcl HandleJmiPropose has it.
+proc ::tacky::callinbox::stranger_caller {hints from ownJid} {
+    if {[dict getdef $hints calls 1]} { return 0 }
+    if {[jid resource $from] ne ""} { dict set hints rooms {} }
+    stranger $hints [jid norm [jid bare $from]] $ownJid
 }
 
 # The bare JIDs STANZA, a message of ours (a sent carbon, an archived one),
@@ -843,8 +862,9 @@ proc ::tacky::callinbox::server_held {stanza ownJid} {
 }
 
 # TOLD with CHAT's notice of a message this device cannot read (`tell`'s
-# `unreadable`) told, or with $on 0 read since: one is told a chat until it
-# is read, as notify.tcl Unreadable has it. `unreadable` in TOLD, keyed
+# `unreadable`) told, or with $on 0 read since: one alerts a chat until it
+# is read, as notify.tcl Unreadable has it, and the rest are told `quiet`,
+# to be counted. `unreadable` in TOLD, keyed
 # hashes, TOLD_MAX at most.
 proc ::tacky::callinbox::unreadable_told {told salt chat} {
     expr {[KeyedHash $salt unreadable $chat 16] in [dict getdef $told unreadable {}]}
@@ -947,8 +967,7 @@ proc ::tacky::callinbox::mentions_us {stanza ownJid room salt me legacy} {
 # CountsUnreadable): a 1:1 one with a <body/> beside it, empty or not (with
 # none it is a sealed signal, omemo.tcl Unshown), that came live, with
 # `unreadable` not_for_us, so not one the server held (`server_held`), nor,
-# by client.tcl CallNotice, one of the archive or a second of a chat not
-# read since; nothing of our own echo in a room; `mention` 1 for a
+# by client.tcl CallNotice, one of the archive; nothing of our own echo in a room; `mention` 1 for a
 # room's message that names us (`mentions_us`). With hints, a room's
 # message that comes wrapped (`room_inner`) is told as the room's message
 # it carries.

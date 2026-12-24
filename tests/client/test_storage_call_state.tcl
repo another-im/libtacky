@@ -2136,7 +2136,7 @@ test closemain-a-direct-invite-is-told-as-an-invite \
 # The roster $c asked for, answered: ITEMS {jid subscription ...}.
 # And the bookmarks as read, none of them there.
 proc callstate_roster {c {items {}}} {
-    $c bookmarks NoteFiled
+    if {[$c has bookmarks]} { $c bookmarks NoteFiled }
     foreach st [$c conn get_written] {
         if {[xsearch $st query -ns jabber:iq:roster -get node] eq ""
                 || [xsearch $st -get @type] ne "get"} continue
@@ -2785,8 +2785,15 @@ test hints-a-mention-told-first-as-a-room-message-is-told-as-a-mention \
         set out
     } -result {{0 1} 1}
 
-test hints-one-unreadable-notice-a-chat-until-it-is-read \
-    {of a contact's live messages with no key for this device the first is told and the rest are not, by a new call-tier client either, until the chat is read elsewhere; another chat's is told; the archive walk tells none} \
+# {unreadable quiet} of each <Sealed> told.
+proc told_quiet {} {
+    lmap e [closetest_events notify <Sealed>] {
+        list [dict getdef $e -unreadable -] [dict getdef $e -quiet -]
+    }
+}
+
+test hints-each-unreadable-message-is-told-and-the-first-alerts \
+    {each of a contact's live messages with no key for this device is told, so that a host can count them, the first alone without quiet, by a new call-tier client too, until the chat is read elsewhere; the archive walk tells none} \
     {*}$tiers_env -body {
         closetest_open $K1 $K2
         walktest_full_with_cursor
@@ -2811,17 +2818,302 @@ test hints-one-unreadable-notice-a-chat-until-it-is-read \
         set out [list [told_seq]]
         foreach id {u1 u2} { $c conn feed [apply $unkeyed $id] }
         $c conn feed [apply $unkeyed u3 dan@example.com/x]
-        lappend out [told_seq] [lmap e [closetest_events notify <Sealed>] { dict getdef $e -unreadable - }]
+        lappend out [told_seq] [told_quiet]
         $c destroy
         closetest_capture
         set c [callstate_ready alice@example.com]
         $c conn feed [apply $unkeyed u4]
-        lappend out [told_seq]
+        lappend out [told_quiet]
         $c conn feed [told_wrote bob@example.com]
         $c conn feed [apply $unkeyed u5]
         $c conn feed [apply $unkeyed u6]
-        lappend out [told_seq]
-    } -result {{} {{S bob@example.com s-u1} {S dan@example.com s-u3}} {not_for_us not_for_us} {} {{R bob@example.com} {S bob@example.com s-u5}}}
+        lappend out [told_seq] [told_quiet]
+    } -result {{} {{S bob@example.com s-u1} {S bob@example.com s-u2} {S dan@example.com s-u3}} {{not_for_us 0} {not_for_us 1} {not_for_us 0}} {{not_for_us 1}} {{S bob@example.com s-u4} {R bob@example.com} {S bob@example.com s-u5} {S bob@example.com s-u6}} {{not_for_us 1} {not_for_us 0} {not_for_us 1}}}
+
+# A contact's OMEMO message with no key for this device, live; SID its
+# archive id, "" on a server that gives none.
+proc told_unkeyed {id {sid ""} {from bob@example.com/x}} {
+    j message -from $from -to alice@example.com/res -type chat -id $id {
+        j encrypted -ns eu.siacs.conversations.axolotl {
+            j header -sid 1 { j key -rid 4294 -body AA; j iv -body AA }
+            j payload -body AAAA
+        }
+        j body -body fallback
+        if {$sid ne ""} { j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id $sid }
+    }
+}
+
+# close_main with an OMEMO device id in the hints (the rig has none).
+proc told_lock {} {
+    mock_rename ::tacky_omemo device_id device_id.real
+    mock_proc ::tacky_omemo device_id {args} { return 7 }
+    t storage close_main
+    mock_rename ::tacky_omemo device_id {}
+    mock_rename ::tacky_omemo device_id.real device_id
+}
+
+foreach {name sids} {archive-id {s1 s2 s3} no-archive-id {{} {} {}}} {
+    test hints-unreadable-messages-count-the-same-after-the-unlock-$name \
+        {three messages this device cannot read, each handed over again by a stream resumed by the next process (the ack never sent): told three times in all, and the unlock counts three unread; read on another device, none is left} \
+        {*}$tiers_env -body [string map [list SIDS $sids] {
+            closetest_open $K1 $K2
+            walktest_full_with_cursor
+            told_lock
+            closetest_capture
+            set c [callstate_ready alice@example.com]
+            foreach id {u1 u2 u3} sid {SIDS} { $c conn feed [told_unkeyed $id $sid] }
+            $c destroy
+            set c [callstate_ready alice@example.com]
+            foreach id {u1 u2 u3} sid {SIDS} { $c conn feed [told_unkeyed $id $sid] }
+            set out [list [told_quiet]]
+            t storage unlock -mainKey $K2
+            set f [callstate_ready alice@example.com]
+            lappend out [$f message messagestore unreadCount bob@example.com]
+            told_lock
+            set c [callstate_ready alice@example.com]
+            $c conn feed [told_unkeyed u4 [expr {{SIDS} eq {{} {} {}} ? "" : "s4"}]]
+            $c conn feed [j message -from alice@example.com -to alice@example.com/res {
+                j sent -ns urn:xmpp:carbons:2 {
+                    j forwarded -ns urn:xmpp:forward:0 {
+                        j message -from alice@example.com/laptop -to bob@example.com -type chat -id d1 {
+                            j displayed -ns urn:xmpp:chat-markers:0 -id u4
+                        }
+                    }
+                }
+            }]
+            t storage unlock -mainKey $K2
+            set f [callstate_ready alice@example.com]
+            lappend out [$f message messagestore unreadCount bob@example.com]
+        }] -result {{{not_for_us 0} {not_for_us 1} {not_for_us 1}} 3 0}
+}
+
+# -- Calls from strangers on a locked device (1.5.0-beta2) --------------------
+
+# What $c did with calls, in order of kind: {<Incoming> sids, the sids it
+# answered <ringing/>, whom message <Blocked> named, the roster gets sent}.
+proc ringtest_seen {c} {
+    set rang {}
+    set gets 0
+    foreach st [lrange [$c conn get_written] $::ringtest_from end] {
+        set sid [xsearch $st ringing -ns urn:xmpp:jingle-message:0 -get @id]
+        if {$sid ne ""} { lappend rang $sid }
+        if {[xsearch $st query -ns jabber:iq:roster -get node] ne ""
+                && [xsearch $st -get @type] eq "get"} { incr gets }
+    }
+    list [lmap e [closetest_events calls <Incoming>] { dict get $e -sid }] $rang \
+        [lmap e [closetest_events message <Blocked>] { dict get $e -from }] $gets
+}
+
+proc ringtest_propose {c sid from} {
+    $c conn feed [callstate_jmi alice@example.com propose $sid $from]
+}
+proc ringtest_retract {c sid from} {
+    $c conn feed [callstate_jmi alice@example.com retract $sid $from]
+}
+
+# Unlocked with calls_from_strangers CALLS, a roster of ITEMS, alice's walk
+# complete, then locked: the call-tier client, its session fresh.
+proc ringtest_locked {K1 K2 calls {items {bob@example.com both}} {messages 1}} {
+    closetest_open $K1 $K2
+    t setting set -key messages_from_strangers -value $messages
+    t setting set -key calls_from_strangers -value $calls
+    set a [walktest_full_with_cursor]
+    callstate_roster $a $items
+    t storage close_main
+    closetest_capture
+    set c [callstate_ready alice@example.com]
+    # The stream is the full client's, and what it wrote.
+    set ::ringtest_from [llength [$c conn get_written]]
+    return $c
+}
+
+test ring-a-stranger-does-not-ring-a-locked-device \
+    {calls_from_strangers 0: with the main tier closed a contact and a user of a gateway in the roster ring at once, with no roster asked for; a stranger waits for the roster and the archive walk, then is refused with nothing sent back and told once as message <Blocked>, the archive bringing the propose again} \
+    {*}$tiers_env -body {
+        set c [ringtest_locked $K1 $K2 0 {bob@example.com both telegram.example.com to}]
+        foreach {sid from} {c1 bob@example.com/phone c2 77@telegram.example.com/gw} {
+            ringtest_propose $c $sid $from
+            ringtest_retract $c $sid $from
+        }
+        set out [list [ringtest_seen $c]]
+        ringtest_propose $c s1 eve@example.net/x
+        lappend out [ringtest_seen $c]
+        callstate_roster $c {bob@example.com both telegram.example.com to}
+        lappend out [ringtest_seen $c]
+        walktest_answer $c [walktest_query $c] [list \
+            e1 [told_stamp] [walktest_jmi propose s1 eve@example.net/x alice@example.com]]
+        ringtest_propose $c s2 eve@example.net/x
+        lappend out [ringtest_seen $c]
+    } -result {{{c1 c2} {c1 c2} {} 0} {{c1 c2} {c1 c2} {} 1} {{c1 c2} {c1 c2} {} 1} {{c1 c2} {c1 c2} {eve@example.net eve@example.net} 1}}
+
+test ring-strangers-allowed-ring-a-locked-device-as-before \
+    {calls_from_strangers 1: a stranger rings a locked device at once and no roster is asked for, messages_from_strangers off or not} \
+    {*}$tiers_env -body {
+        set c [ringtest_locked $K1 $K2 1 {bob@example.com both} 0]
+        ringtest_propose $c s1 eve@example.net/x
+        ringtest_seen $c
+    } -result {s1 s1 {} 0}
+
+test ring-the-call-rule-unset-follows-the-message-rule \
+    {calls_from_strangers unset is messages_from_strangers' value, as in the unlocked rule} \
+    -body {
+        set out {}
+        foreach calls {0 1 -} {
+            set h [::tacky::callinbox::make_hints 0 {bob@example.com} {} 0 {room@muc.example.com {nick A}} 0 "" 0 {irc.example.net} $calls]
+            lappend out [lmap from {bob@example.com/x eve@example.net/x room@muc.example.com/Eve irc.example.net other.example.org example.com} {
+                ::tacky::callinbox::stranger_caller $h $from alice@example.com/res
+            }]
+        }
+        lappend out [::tacky::callinbox::stranger_caller {} eve@example.net/x alice@example.com/res]
+    } -result {{0 1 1 0 1 0} {0 0 0 0 0 0} {0 0 0 0 0 0} 0}
+
+foreach {name calls messages rings} {
+    messages-off "" 0 0
+    messages-on "" 1 1
+    calls-off 0 1 0
+} {
+    test ring-the-setting-the-lock-leaves-$name \
+        {what the closing full client writes of the two settings is what the unlocked rule would judge by} \
+        {*}$tiers_env -body [string map [list CALLS [list $calls] MESSAGES $messages] {
+            closetest_open $K1 $K2
+            t setting set -key messages_from_strangers -value MESSAGES
+            t setting set -key calls_from_strangers -value CALLS
+            callstate_roster [callstate_ready alice@example.com] {bob@example.com both}
+            t storage close_main
+            dict get [::tacky::callinbox::hints [t storage store] alice@example.com] calls
+        }] -result $rings
+}
+
+test ring-a-contact-added-or-written-to-while-away-rings \
+    {the hints are as old as the lock: a caller they do not name rings when the server's roster has them by now, or when the archive shows our laptop wrote to them, a propose and its retract that waited behind the roster read in their order; both are known to the next session without asking} \
+    {*}$tiers_env -body {
+        set c [ringtest_locked $K1 $K2 0]
+        ringtest_propose $c n1 new@example.net/x
+        ringtest_retract $c n1 new@example.net/x
+        ringtest_propose $c w1 wrote@example.net/x
+        set out [list [ringtest_seen $c]]
+        callstate_roster $c {bob@example.com both new@example.net to}
+        walktest_answer $c [walktest_query $c] [list \
+            e1 [told_stamp] [walktest_msg alice@example.com/laptop wrote@example.net o1 "call me"]]
+        lappend out [ringtest_seen $c] \
+            [lmap e [closetest_events calls <Ended>] { list [dict get $e -sid] [dict get $e -outcome] }]
+        ringtest_retract $c w1 wrote@example.net/x
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        set ::ringtest_from [llength [$c conn get_written]]
+        ringtest_propose $c n2 new@example.net/x
+        ringtest_retract $c n2 new@example.net/x
+        ringtest_propose $c w2 wrote@example.net/x
+        lappend out [ringtest_seen $c]
+    } -result {{{} {} {} 1} {{n1 w1} {n1 w1} {} 1} {{n1 missed}} {{n2 w2} {n2 w2} {} 0}}
+
+foreach {name says do} {
+    no-answer {neither the roster nor the archive answers in time} {
+        set ::tacky_calls::ROSTER_WAIT_MS 20
+        ringtest_propose $c s1 eve@example.net/x
+        after 60 {set ::closetest_wait 1}
+        vwait ::closetest_wait
+        set ::tacky_calls::ROSTER_WAIT_MS 5000
+    }
+    refused {the server refuses the roster} {
+        ringtest_propose $c s1 eve@example.net/x
+        foreach st [$c conn get_written] {
+            if {[xsearch $st query -ns jabber:iq:roster -get node] ne ""} { walktest_refuse $c $st internal-server-error }
+        }
+    }
+    walk-stopped {the archive walk stops before its end} {
+        ringtest_propose $c s1 eve@example.net/x
+        callstate_roster $c {}
+        walktest_refuse $c [walktest_query $c] internal-server-error
+    }
+    old-hints {the hints are 1.5.0-beta1's, which say nothing of calls} {
+        set h [::tacky::callinbox::hints [t storage store] alice@example.com]
+        dict unset h calls
+        ::tacky::callinbox::put_hints [t storage store] alice@example.com $h
+        set c [callstate_ready alice@example.com]
+        ringtest_propose $c s1 eve@example.net/x
+    }
+    no-hints {no full client has closed the main tier yet} {
+        [t storage store] commit [list [::tacky::core::storage::op_module_delete \
+            [[t storage store] account_find alice@example.com] callinbox hints]]
+        set c [callstate_ready alice@example.com]
+        ringtest_propose $c s1 eve@example.net/x
+    }
+    inbox-full {the inbox takes no more, so nobody saw whom our other devices wrote to} {
+        set max $::tacky::callinbox::MAX_ROWS
+        set ::tacky::callinbox::MAX_ROWS 0
+        walktest_answer $c [walktest_query $c] {}
+        ringtest_propose $c s1 eve@example.net/x
+        callstate_roster $c {}
+        set ::tacky::callinbox::MAX_ROWS $max
+    }
+    roster-not-written {the server's roster names them and accounts.db could not be written} {
+        walktest_answer $c [walktest_query $c] {}
+        ringtest_propose $c s1 eve@example.net/x
+        rename ::tacky::callinbox::hints_op ringtest_op
+        proc ::tacky::callinbox::hints_op {args} { return {no such op} }
+        callstate_roster $c {eve@example.net both}
+        rename ::tacky::callinbox::hints_op {}
+        rename ringtest_op ::tacky::callinbox::hints_op
+    }
+} {
+    test ring-what-the-call-tier-cannot-tell-rings-$name \
+        "a caller who may be a contact rings: $says" \
+        {*}$tiers_env -body [string map [list DO $do] {
+            set c [ringtest_locked $K1 $K2 0]
+            DO
+            lrange [ringtest_seen $c] 0 2
+        }] -result {s1 s1 {}}
+}
+
+test ring-a-server-without-an-archive-still-knows-its-strangers \
+    {the walk refused as a service the server has not: the roster alone decides, and a stranger is refused} \
+    {*}$tiers_env -body {
+        set c [ringtest_locked $K1 $K2 0]
+        ringtest_propose $c s1 eve@example.net/x
+        callstate_roster $c {bob@example.com both}
+        walktest_refuse $c [walktest_query $c] service-unavailable
+        ringtest_seen $c
+    } -result {{} {} eve@example.net 1}
+
+foreach {name items rows} {
+    stranger {bob@example.com both} {}
+    contact {bob@example.com both eve@example.net both} {{missed s1}}
+} {
+    test ring-a-refused-call-is-judged-again-by-the-unlocked-rule-$name \
+        {a call refused while locked is in the archive: the unlock's walk files it as missed for one who is a contact by then, and files nothing for a stranger, as the unlocked rule has it} \
+        {*}$tiers_env -body [string map [list ITEMS $items] {
+            set c [ringtest_locked $K1 $K2 0]
+            callstate_roster $c {}
+            set jmi [list \
+                e1 [told_stamp -2] [walktest_jmi propose s1 eve@example.net/x alice@example.com] \
+                e2 [told_stamp -1] [walktest_jmi retract s1 eve@example.net/x alice@example.com]]
+            ringtest_propose $c s1 eve@example.net/x
+            callstate_roster $c {bob@example.com both}
+            walktest_answer $c [walktest_query $c] $jmi
+            ringtest_retract $c s1 eve@example.net/x
+            set locked [ringtest_seen $c]
+            t storage unlock -mainKey $K2
+            set f [callstate_ready alice@example.com]
+            callstate_roster $f {ITEMS}
+            walktest_answer $f [walktest_query $f] $jmi
+            list $locked [callstate_logged alice@example.com eve@example.net]
+        }] -result [list {{} {} eve@example.net 1} $rows]
+}
+
+test ring-our-other-devices-call-is-no-strangers \
+    {a call another device of the account places comes as a sent carbon: nothing rings, nothing is refused and no roster is asked for} \
+    {*}$tiers_env -body {
+        set c [ringtest_locked $K1 $K2 0]
+        $c conn feed [j message -from alice@example.com -to alice@example.com/res {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j #as-is [walktest_jmi propose o1 alice@example.com/laptop eve@example.net]
+                }
+            }
+        }]
+        ringtest_seen $c
+    } -result {{} {} {} 0}
 
 # After the unlock the replay goes before the archive's answers: <Ready>
 # asks for them, and the replay follows in the same turn. But the call tier
@@ -2978,7 +3270,9 @@ test hints-the-call-tiers-verdict-is-the-full-tiers \
         foreach {name m} $cases {
             closetest_capture
             $c conn feed $m
-            if {[llength [closetest_events notify <Sealed>]]} { lappend call $name }
+            # One told `quiet` is for a host's count and alerts nobody.
+            if {[lsearch -not -exact [lmap e [closetest_events notify <Sealed>] {
+                    dict getdef $e -quiet 0 }] 1] >= 0} { lappend call $name }
         }
         closetest_capture
         t storage unlock -mainKey $K2

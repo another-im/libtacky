@@ -150,13 +150,31 @@ keep the call tier's device key ungated. Then:
   mention notification, a MUC/Sub room's event; never one inside an OMEMO
   message, nor a mention of a whole group), and the archive walk tells
   each message it seals with its ids and archive stamp, but for what was
-  told before or read on another device. Since 1.1.20
+  told before or read on another device. To show how many messages are
+  new, count a chat's `<Sealed>` events: each message is one, also when
+  this device has no key for it (`unreadable`), the second of those and
+  later with `quiet` 1, to be counted with no new alert. Start again at 0
+  on `<SealedRead>`, and take the chat list's `unread` once the main tier
+  opens. Since 1.1.20
   `notify <SealedRead>` says a chat was read or written on another device
   (our own send's carbon, a `<displayed/>` marker's, a XEP-0490 read
   position), so you can withdraw what you told of it. An account
   whose main tier has not been opened since this release has no such key
   yet, and an inbox past 50,000 messages or 64 MiB is full: then messages
   are dropped as before, and only the archive (MAM) brings them back.
+- Since 1.5.0 `calls_from_strangers` (unset, `messages_from_strangers`)
+  holds in `call` too. A stranger's call does not ring, the caller is told
+  nothing, and you get `message <Blocked>` with `reason` `stranger`: where
+  the push alone made the device ring, stop. The setting and the contacts
+  are those of the moment the main tier closed. A caller who was no
+  contact then waits up to 5 seconds for the server's contact list and
+  the archive, so a contact added on another device meanwhile still
+  rings. When libtacky cannot tell who is a stranger (no answer in that
+  time, or the main tier not closed once since the update), the call
+  rings. Whatever was refused is judged again when the main tier opens,
+  and shows as a missed call if the caller is a contact by then. Turning
+  the setting on or off on another device counts here from the next
+  unlock.
 - Since 1.1.9 each fresh session in `call` also walks the account's
   archive (MAM) forward from where the account last was, and seals what
   it finds the same way, a page at a time: what the server kept while no
