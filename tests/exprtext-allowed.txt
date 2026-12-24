@@ -178,7 +178,6 @@ tacky/xmpp/modules/matrix.tcl
     != | [::xmpp::client::pte_seal::healed $bts] | $bts
     != | [dict getdef $old encrypted 0] | [dict get $r encrypted]
     $SecretsList | $VerifiedList
-    $feats
     $fresh
     == | [dict get $ListedWalk $domain id] | $id
     [$self Attention $room]
