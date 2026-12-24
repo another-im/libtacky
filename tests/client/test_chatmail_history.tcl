@@ -20,6 +20,7 @@ set ::hs::common [::mf::makeEnv {
     catch {d destroy}
     catch {removeDirectory chatmail-d}
     set ::hs::Queries {}
+    set ::hs::Afters {}
     set ::hs::Extra {}
     set ::hs::ddir [makeDirectory chatmail-d]
     file mkdir [file join $::hs::ddir data] [file join $::hs::ddir cache]
@@ -71,6 +72,7 @@ proc ::hs::mam {s} {
     if {$max eq ""} { set max 50 }
     set max [expr {min($max, $::hs::PageMax)}]
     set after [xsearch $set after -get body]
+    lappend ::hs::Afters $after
     set all [if {[dict get $opt with] eq [bob]} { archive }]
     set from 0
     if {[dict exists $opt start]} {
@@ -533,6 +535,158 @@ test old-the-archives-bound-is-remembered {
         set ::hs::PageMax 100
     }
 } -result {1 3 0 {{from carol}} 1 3 1 {0 1 1 👍 1} {} 0}
+
+# The pages d asks for, held in ::hs::Held while BODY runs.
+proc ::hs::holding {body} {
+    set ::hs::Held {}
+    rename ::hs::mam ::hs::mam__real
+    proc ::hs::mam {s} {
+        set q [lindex [xsearch $s query -ns urn:xmpp:mam:2] 0]
+        if {$q eq "" || [xsearch $s -get @type] ne "set"} { return 0 }
+        lappend ::hs::Held $s
+        return 1
+    }
+    try { uplevel 1 $body } finally {
+        rename ::hs::mam {}
+        rename ::hs::mam__real ::hs::mam
+    }
+}
+
+test old-a-walk-cut-off-goes-on {
+    the archive is read to its end and some of the notices are opened when the stream is lost, or when the process ends: the next session opens the rest, those that kept their envelope and those the archive's page is needed for, as if nothing had been cut, and nothing twice
+} {*}$::hs::common -body {
+    ::hs::talk
+    set was $::tacky::xmpp::client::chatmail::OLD_SLICE
+    set ::tacky::xmpp::client::chatmail::OLD_SLICE 2
+    set out {}
+    set new {{} {
+        uplevel #0 [list tacky_client d -host example.net -port 5222 -username ann -password pass -resource tablet \
+            -owner ::mf::owner -data-dir [file join $::hs::ddir data] -cache-dir [file join $::hs::ddir cache] \
+            -store-path [file join $::hs::ddir ann.db]]
+        d conn configure -bound-jid ann@example.net/tablet
+    }}
+    try {
+        foreach {cut strip} {stream 0 process 0 stream 1 process 1} {
+            d destroy
+            removeDirectory chatmail-d
+            set ::hs::ddir [makeDirectory chatmail-d]
+            file mkdir [file join $::hs::ddir data] [file join $::hs::ddir cache]
+            apply $new
+            d setting set -key messages_from_strangers -value 1
+            ::hs::readOff
+            if {$strip} {
+                [[d store] db] eval {UPDATE chat_message SET raw_xml=
+                    substr(raw_xml, 1, instr(raw_xml, '<mail') - 1) || substr(raw_xml, instr(raw_xml, '</mail>') + 7)
+                    WHERE instr(raw_xml, '<mail') > 0}
+            }
+            ::hs::holding {
+                d setting set -key chatmail_enabled -value 1
+                ::hs::pump
+                ::hs::keyByCode
+                ::hs::pump
+            }
+            foreach s $::hs::Held { ::hs::mam $s }
+            # One idle callback after another, a slice each.
+            for {set i 0} {$i < 4} {incr i} { after idle {set ::hs::Turn 1}; vwait ::hs::Turn }
+            set left [llength [lsearch -all -exact [::hs::bodies d] $::hs::NOTICE]]
+            lappend out [expr {$left > 0 && $left < 25}]
+            if {$cut eq "process"} {
+                d destroy
+                apply $new
+            } else {
+                d conn fire_disconnect gone
+            }
+            d conn clear
+            d conn fire_ready 0
+            ::hs::pump
+            lappend out [expr {[lindex [::hs::state d] 0] eq $::hs::ALL}] [lrange [::hs::state d] 1 end] [::hs::old] [d chatmail Get oldpos]
+        }
+    } finally { set ::tacky::xmpp::client::chatmail::OLD_SLICE $was }
+    set out
+} -result [concat {*}[lrepeat 4 {1 1 {0 1 1 👍 1} 1 {}}]]
+
+test old-a-mail-that-raises-an-error-each-time-is-passed {
+    one of the notices raises an error whenever it is opened: the others open in the first session, it is tried in three, then all is done; one that raises it once opens in the next
+} {*}$::hs::common -body {
+    ::hs::talk
+    ::hs::readOff
+    set ts [lindex [lsort -integer [lmap r [::hs::rows d] { dict get $r timestamp }]] 3]
+    rename ::d.message ::d.message__real
+    set ::hs::Tried 0
+    set ::hs::Raise 1
+    proc ::d.message {args} [string map [list %TS $ts] {
+        if {[lrange $args 0 1] eq {messagestore foreignWaits} && [lindex $args 3] == %TS && $::hs::Raise} { incr ::hs::Tried; error "boom" }
+        tailcall ::d.message__real {*}$args
+    }]
+    try {
+        d setting set -key chatmail_enabled -value 1
+        ::hs::pump
+        ::hs::keyByCode
+        ::hs::pump
+        set out [list $::hs::Tried [expr {"b12" in [::hs::bodies d]}] [::hs::old]]
+        for {set s 1} {$s <= 6 && ![::hs::old]} {incr s} { d conn fire_ready 0; ::hs::pump }
+        lappend out $s $::hs::Tried [d chatmail Get oldbad]
+        # Once: turned off and on, it is gone through again.
+        set ::hs::Tried 0
+        d setting set -key chatmail_enabled -value 0
+        ::hs::pump
+        d setting set -key chatmail_enabled -value 1
+        ::hs::pump
+        set ::hs::Raise 0
+        lappend out $::hs::Tried [::hs::old]
+        d conn fire_ready 0
+        ::hs::pump
+        lappend out [expr {[lindex [::hs::state d] 0] eq $::hs::ALL}] [::hs::old]
+    } finally {
+        rename ::d.message {}
+        rename ::d.message__real ::d.message
+    }
+    set out
+} -result {1 1 0 3 3 {} 2 0 1 1}
+
+test old-a-mail-of-a-long-chat-that-raises-an-error-once-is-tried-again {
+    a chat of more pages than one turn has, a notice of the first turn, its envelope in the archive alone, raises an error: the later ones open in that session, each page read once by this walk and once by the OpenPGP module's, and that one opens in the next
+} {*}$::hs::common -body {
+    ::hs::talk
+    ::hs::readOff
+    [[d store] db] eval {UPDATE chat_message SET raw_xml=
+        substr(raw_xml, 1, instr(raw_xml, '<mail') - 1) || substr(raw_xml, instr(raw_xml, '</mail>') + 7)
+        WHERE instr(raw_xml, '<mail') > 0}
+    set ts [lindex [lsort -integer [lmap r [::hs::rows d] { dict get $r timestamp }]] 3]
+    rename ::d.message ::d.message__real
+    set ::hs::Tried 0
+    proc ::d.message {args} [string map [list %TS $ts] {
+        if {[lrange $args 0 1] eq {messagestore foreignWaits} && [lindex $args 3] == %TS && !$::hs::Tried} { incr ::hs::Tried; error "boom" }
+        tailcall ::d.message__real {*}$args
+    }]
+    set max $::hs::PageMax
+    set ::hs::PageMax 1
+    try {
+        d setting set -key chatmail_enabled -value 1
+        ::hs::pump
+        set ::hs::Afters {}
+        d ox TakeEntry [[c sync tier secret] own_get openpgp-secret]
+        for {set i 0} {$i < 4} {incr i} { ::hs::pump }
+        set once {{} {
+            set after $::hs::Afters
+            set ::hs::Afters {}
+            set n {}
+            foreach a $after { dict incr n $a }
+            list [expr {[dict size $n] > 20}] [lsort -unique [dict values $n]]
+        }}
+        set out [apply $once]
+        lappend out $::hs::Tried [llength [lsearch -all -exact [::hs::bodies d] $::hs::NOTICE]] [::hs::old]
+        d conn fire_ready 0
+        for {set i 0} {$i < 4} {incr i} { ::hs::pump }
+        lappend out [expr {[lindex [::hs::state d] 0] eq $::hs::ALL}] [::hs::old]
+        lappend out {*}[apply $once]
+    } finally {
+        set ::hs::PageMax $max
+        rename ::d.message {}
+        rename ::d.message__real ::d.message
+    }
+    set out
+} -result {1 2 1 1 0 1 1 1 1}
 
 test old-the-module-turned-off-while-a-page-is-out-hears-no-late-answer {
     the module turned off while the archive is asked, the answer coming after: no error, and on again everything opens

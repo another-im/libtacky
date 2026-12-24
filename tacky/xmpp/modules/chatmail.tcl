@@ -78,7 +78,8 @@
 #   old             done: nothing filed while the module was off is left to
 #                   open (OpenOld); gone when the module is turned off (Off)
 #   oldpos          {CHAT {from TS after ID} | {CHAT done}}: how far the chats'
-#                   archives were read for it
+#                   archives were read for it and their notices gone through
+#   oldbad          {{CHAT TS} N}: the notices that raised an error, how often
 #
 # Rules kept:
 #   1. A <mail> is taken only from a mail gateway (FromGateway): from it,
@@ -124,6 +125,8 @@ namespace eval ::tacky::xmpp::client::chatmail {
     variable OLD_ASKS_CHAT 20
     # Notices filed while the module was off opened a turn.
     variable OLD_SLICE 10
+    # The times one that raises an error is tried.
+    variable OLD_TRIES 3
     variable FALLBACK_BODY "Encrypted message (Delta Chat)"
     variable INVITE_TTL [expr {7 * 86400}]
     variable INVITES_MAX 16
@@ -806,7 +809,9 @@ tacky::type tacky_chatmail {
     # it, then the notices up to there are opened and the next chat has its
     # turn, the rest of this one coming after them; OLD_ASKS_MAX pages in a
     # session. How far each was read is kept (`oldpos`), so that the next
-    # session goes on from there and it ends. The pages also give the
+    # session goes on from there and it ends: a page's place once what the
+    # page is needed for is opened, so that a walk cut off between the two,
+    # with the stream or the process, reads it again. The pages also give the
     # envelope of a notice filed by a version that did not keep it (before
     # 1.5.0 final). Then each notice is opened where it stands, as a
     # placeholder of ours is (Reopen), the oldest first, so that a change
@@ -832,6 +837,11 @@ tacky::type tacky_chatmail {
     # "" to its end).
     variable OldTurnAsks 0
     variable OldUpTo 0
+    # The place to keep once the notices up to it are gone through. {CHAT
+    # place} of the chats one of whose notices is to be tried again: the place
+    # this walk goes on from, the kept one standing.
+    variable OldAt ""
+    variable OldHeld {}
     variable OldQuery ""
 
     method OpenOld {} {
@@ -839,6 +849,7 @@ tacky::type tacky_chatmail {
         set OldRuns 1
         set OldLeft 0
         set OldAsks 0
+        set OldHeld {}
         set OldChats {}
         set undecided 0
         # The notices alone: no placeholder of ours (RetryWaiting's), which
@@ -890,6 +901,7 @@ tacky::type tacky_chatmail {
             set OldRuns 0
             if {$Live && !$OldLeft} {
                 $self Del oldpos
+                $self Del oldbad
                 $self Put old done
             }
             return
@@ -906,11 +918,17 @@ tacky::type tacky_chatmail {
                 if {[set id [dict getdef $row $col ""]] ne ""} { dict set OldNeed $id 1 }
             }
         }
-        set at [dict getdef [$self Get oldpos] $OldChat ""]
+        set at [dict getdef [dict merge [$self Get oldpos] $OldHeld] $OldChat ""]
         if {$at eq ""} { set at [dict create from [expr {[lindex $OldRows 0] - 60000000}] after ""] }
         $self OldAsk $at
     }
-    method OldPos {at} { $self Put oldpos [dict replace [$self Get oldpos] $OldChat $at] }
+    method OldPos {at} {
+        if {[dict exists $OldHeld $OldChat]} {
+            dict set OldHeld $OldChat $at
+            return
+        }
+        $self Put oldpos [dict replace [$self Get oldpos] $OldChat $at]
+    }
     # The stanza a notice's ROW keeps, when a mail's envelope is in it.
     proc OldEnvelope {row} {
         set raw [dict get $row raw_xml]
@@ -970,7 +988,7 @@ tacky::type tacky_chatmail {
         set last [dict getdef $page last ""]
         if {[dict getdef $page complete 1] || $last eq ""} {
             set OldUpTo ""
-            $self OldPos done
+            set OldAt done
             $self Later OldStep OldSlice
             return
         }
@@ -980,7 +998,9 @@ tacky::type tacky_chatmail {
             if {$stamp ne ""} { set OldUpTo [expr {max($OldUpTo, [$client message FromServerClock $stamp])}] }
         }
         set at [dict create from [expr {max([dict get $at from], $OldUpTo)}] after $last]
-        $self OldPos $at
+        set OldAt $at
+        # With every envelope in its row the pages are not needed again.
+        if {![dict size $OldNeed]} { $self OldPos $at }
         if {$OldTurnAsks >= $::tacky::xmpp::client::chatmail::OLD_ASKS_CHAT
                 || $OldAsks >= $::tacky::xmpp::client::chatmail::OLD_ASKS_MAX} {
             # What stands up to here; the rest when its turn comes again.
@@ -999,12 +1019,23 @@ tacky::type tacky_chatmail {
         foreach ts [lrange $OldRows 0 [expr {$::tacky::xmpp::client::chatmail::OLD_SLICE - 1}]] {
             if {[catch {incr said [$self OpenOldRow $OldChat $ts]} err]} {
                 jlog error "chatmail: a mail filed while the module was off was not opened: $err"
-                set OldLeft 1
+                set bad [$self Get oldbad]
+                set n [expr {[dict getdef $bad [list $OldChat $ts] 0] + 1}]
+                $self Put oldbad [dict replace $bad [list $OldChat $ts] $n]
+                if {$n < $::tacky::xmpp::client::chatmail::OLD_TRIES} {
+                    set OldLeft 1
+                    dict set OldHeld $OldChat $OldAt
+                }
             }
         }
         if {$said} { $client message OpenedSome $OldChat $said }
         set OldRows [lrange $OldRows $::tacky::xmpp::client::chatmail::OLD_SLICE end]
-        $self Later OldStep [if {[llength $OldRows]} {string cat OldSlice} else {string cat OldNext}]
+        if {[llength $OldRows]} {
+            $self Later OldStep OldSlice
+            return
+        }
+        $self OldPos $OldAt
+        $self Later OldStep OldNext
     }
 
     # The notice at TS of CHAT: how many messages it is now (0, 1). One
