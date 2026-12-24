@@ -1179,7 +1179,11 @@ tacky::type tacky_mux {
     # from, now or before.
     method OnMuxDomain {jid} {
         if {!$MuxDomainsRead} {
-            if {![catch {[$client store] module_prefix [$client account_id] mux_channel} rows]} {
+            # The modes too: a restored store has them and no records.
+            if {![catch {
+                set store [$client store]; set acct [$client account_id]
+                concat [$store module_prefix $acct mux_channel] [$store module_prefix $acct mux_mode]
+            } rows]} {
                 set MuxDomainsRead 1
                 foreach {k v} $rows { catch {dict set MuxDomains [jid domain [lindex $k 0]] 1} }
             }

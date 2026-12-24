@@ -2302,4 +2302,12 @@ test mux-an-accounts-modes-go-with-it \
         list $before [$s module_get_text $a mux_mode [list $DEV]]
     } -result {encrypted {}}
 
+test mux-a-restored-store-knows-its-mux-services \
+    {a store with a kept mode and no channel's record (a restored one), its service not heard of yet: another channel's address there takes nothing in the clear, before it is learnt} \
+    {*}$m2_env -body {
+        [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] mux_mode [list $DEV] encrypted]]
+        list [c mux MustEncrypt $DEV] [c mux MustEncrypt proj.new@$SVC] [c omemo IsEnabled proj.new@$SVC?join] \
+            [c mux MustEncrypt proj.new@elsewhere.example]
+    } -result {1 1 1 0}
+
 cleanupTests
