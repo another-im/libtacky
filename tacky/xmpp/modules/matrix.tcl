@@ -6243,6 +6243,8 @@ tacky::type tacky_matrix {
     # POOL_BATCH keys at a time, POOL_PAUSE_MS between (each round counts
     # again: what was claimed meanwhile is made up for).
     method PoolCheck {} {
+        # Our disco#info read again asks while the pause's timer still runs.
+        if {$PoolTimer ne ""} { tacky::clock after cancel $PoolTimer }
         set PoolTimer ""
         if {!$Live || $Uploading || [$self OwnDevice] eq ""} return
         set Uploading 1
