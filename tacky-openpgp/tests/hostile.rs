@@ -493,6 +493,21 @@ fn a_key_that_may_not_sign_counts_for_no_message() {
 }
 
 #[test]
+fn a_user_id_with_a_nul_is_not_cut_short() {
+    let key = SecretKeyParamsBuilder::default()
+        .key_type(KeyType::Ed25519Legacy)
+        .can_certify(true)
+        .can_sign(true)
+        .primary_user_id("xmpp:bob@example.org\0 of eve".into())
+        .build()
+        .unwrap()
+        .generate(&mut rng())
+        .unwrap();
+    let i = openpgp::info(&key.to_public_key().to_bytes().unwrap()).unwrap();
+    assert_eq!(i.userids, ["xmpp:bob@example.org\u{fffd} of eve"]);
+}
+
+#[test]
 fn a_damaged_armored_signature_is_an_error() {
     let a = openpgp::keygen("", "ann@example.org").unwrap();
     let armored = openpgp::armor(&openpgp::sign(b"data", &a.secret, b"").unwrap()).unwrap();

@@ -242,7 +242,7 @@ pub struct SubkeyInfo {
 pub struct KeyInfo {
     /// The primary key's fingerprint, uppercase hex.
     pub fpr: String,
-    /// The user ids, as UTF-8 (an invalid sequence replaced).
+    /// The user ids, as UTF-8 (an invalid sequence, and a NUL, replaced).
     pub userids: Vec<String>,
     /// The primary key's creation time, seconds since the epoch.
     pub created: u32,
@@ -691,7 +691,9 @@ pub fn info(key: &[u8]) -> Result<KeyInfo> {
     let primary = &key.primary_key;
     Ok(KeyInfo {
         fpr: hex(&primary.fingerprint()),
-        userids: key.details.users.iter().map(|u| String::from_utf8_lossy(u.id.id()).into_owned()).collect(),
+        // One with a NUL, which no honest key has, would read as less than it
+        // is on the other side of the C boundary.
+        userids: key.details.users.iter().map(|u| String::from_utf8_lossy(u.id.id()).replace('\0', "\u{fffd}")).collect(),
         created: primary.created_at().as_secs(),
         algo: algo_name(primary.algorithm(), primary.public_params()),
         subkeys: key
