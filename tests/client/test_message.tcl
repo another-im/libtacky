@@ -9085,6 +9085,47 @@ test message-archive-tombstone-of-a-room-retracts-and-the-rooms-broadcast-names-
         }]
     } -result {{{r1 room@muc.example.com/alice 1 {} {}} {r2 room@muc.example.com/alice 1 {} {}} {r3 room@muc.example.com/bob 1 {} {}}} {{r1 room@muc.example.com/mod spam} {r2 room@muc.example.com/mod {old form}} {r3 {} {}}}}
 
+# Prosody's mod_muc_moderation's live broadcast: both forms in one message,
+# the moderator named in the legacy one alone; the top-level occupant-id is
+# the moderated author's. $from, $by and $legacyId as a test varies them.
+proc msg_prosody_moderation {id {from room@muc.example.com} {by room@muc.example.com/mod} {legacyId ""}} {
+    if {$legacyId eq ""} { set legacyId $id }
+    $::_client message ingestLive room@muc.example.com?join [j message -type groupchat -from $from -id mod-$id {
+        j apply-to -ns urn:xmpp:fasten:0 -id $legacyId {
+            j moderated -ns urn:xmpp:message-moderate:0 -by $by {
+                j retract -ns urn:xmpp:message-retract:0
+                j reason -body "spam"
+            }
+        }
+        j retract -ns urn:xmpp:message-retract:1 -id $id {
+            j moderated -ns urn:xmpp:message-moderate:1
+            j reason -body "spam"
+        }
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id author-occ
+    }]
+}
+
+test message-prosody-moderation-names-the-moderator \
+    {a room's broadcast with both forms of a moderation (Prosody's mod_muc_moderation) names the moderator the legacy half gives, never the author whose occupant-id it carries; not a JID of another room, the room itself, the moderator of another message, nor anyone at an occupant's word} \
+    {*}$msg_common -body {
+        set room room@muc.example.com?join
+        msg_mam_ingest $room [lmap id {p1 p2 p3 p4 p5} {
+            mam_result_with $id 2024-01-01T00:0[string index $id 1]:00Z [j message -type groupchat -from room@muc.example.com/alice {
+                j body -body "spam $id"
+                j occupant-id -ns urn:xmpp:occupant-id:0 -id author-occ
+            }]
+        }]
+        msg_prosody_moderation p1
+        msg_prosody_moderation p2 room@muc.example.com other@muc.example.com/mod
+        msg_prosody_moderation p3 room@muc.example.com room@muc.example.com
+        msg_prosody_moderation p4 room@muc.example.com room@muc.example.com/mod p1
+        msg_prosody_moderation p5 room@muc.example.com/eve
+        lmap m [$::_client message messagestore rows $room] {
+            if {[dict get $m kind] ne "message"} continue
+            list [dict get $m server_id] [dict get $m retracted] [dict get $m moderated_by] [dict get $m retract_reason]
+        }
+    } -result {{p1 1 room@muc.example.com/mod spam} {p2 1 {} spam} {p3 1 {} spam} {p4 1 {} spam} {p5 0 {} {}}}
+
 test message-archive-copy-of-an-occupants-message-names-no-moderator \
     {an occupant's archived message carrying a XEP-0425 tombstone of its own makes no moderator: with a body it is the message it says, without one a retracted row naming nobody} \
     {*}$msg_common -body {

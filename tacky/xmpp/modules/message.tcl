@@ -17693,6 +17693,9 @@ tacky::type tacky_message {
             set moderated [llength [xsearch $ret moderated -ns urn:xmpp:message-moderate:1]]
             set by [xsearch $ret moderated -ns urn:xmpp:message-moderate:1 -get @by]
             set reason [xsearch $ret reason -get body]
+            if {$moderated && $by eq "" && [IsRoomChatJid $chatJid]} {
+                set by [LegacyModerator $chatJid $msgNode $targetId]
+            }
         } elseif {[IsRoomChatJid $chatJid]} {
             set applyTo [lindex [xsearch $msgNode apply-to -ns urn:xmpp:fasten:0] 0]
             if {$applyTo eq ""} { return "" }
@@ -17742,6 +17745,25 @@ tacky::type tacky_message {
         }
         dict set r target_ts [dict get $row timestamp]
         return $r
+    }
+
+    # Who moderated $targetId by the legacy form beside the one of
+    # message-retract:1: Prosody's mod_muc_moderation sends both in one
+    # broadcast, and names the moderator in the legacy one alone. Only of the
+    # same message, and only an occupant of this room; "" otherwise. The
+    # <occupant-id/> such a broadcast carries at its top is the moderated
+    # message's author's, no word on who moderated it.
+    proc LegacyModerator {chatJid msgNode targetId} {
+        set room [jid norm [jid bare [regsub {\?join$} $chatJid {}]]]
+        foreach applyTo [xsearch $msgNode apply-to -ns urn:xmpp:fasten:0] {
+            if {[xsearch $applyTo -get @id] ne $targetId} continue
+            set mod [lindex [xsearch $applyTo moderated -ns urn:xmpp:message-moderate:0] 0]
+            if {$mod eq "" || ![llength [xsearch $mod retract -ns urn:xmpp:message-retract:0]]} continue
+            set by [xsearch $mod -get @by]
+            if {$by ne "" && [jid valid $by] && [jid resource $by] ne ""
+                    && [jid norm [jid bare $by]] eq $room} { return $by }
+        }
+        return ""
     }
 
     # Whether a retraction (ParseRetraction's dict) may tombstone a stored
