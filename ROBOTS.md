@@ -2790,6 +2790,12 @@ them. Line numbers drift.
   TLS binds to nothing; the pin holds there. The LDAP shape (PLAIN alone
   with channel-binding types named) is the session suite's only: no rig
   server offers it.
+- **A publisher grows a line per permission given back** (2026-12-24, left
+  on purpose): a microphone or camera the LiveKit SFU took down and lets in
+  again goes out on a new m-line (tacky_media_republish_track), the old one
+  staying inactive for the pc's life, as LiveKit's own client leaves it; a
+  member muted and let speak many times in one call has as many lines in
+  every offer, until the next full rejoin of the SFU.
 - **A LAN server behind a public name cannot redirect inside the LAN**
   (2026-12-07, B6, left on purpose): a redirect's or `<enabled location/>`'s
   target is dialled public-only unless the configured endpoint is private

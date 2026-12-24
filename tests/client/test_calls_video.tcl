@@ -1149,14 +1149,15 @@ test video-native-screen-ends {the screen ends by itself: our video is muted, th
         c.calls set_screen_share -sid $sid -enabled 1
         c.conn clear
         set ::_emitted {}
+        vn_mark
         mockrtc::fire [vn_pc $sid] deviceLost kind camera id screen reason "the screen share was cancelled"
-        set lost [list [v_events $sid] [vn_infos] [v_sent] \
+        set lost [list [vn_calls {set-video-enabled set-video-device}] [v_events $sid] [vn_infos] [v_sent] \
             [dict get [lindex [c.calls list] 0] video_muted] [dict get [calls_state] $sid vsource]]
         c.conn clear
         vn_mark
         c.calls set_video -sid $sid -on 1
         list $lost [vn_calls set-video-device] [vn_infos] [dict get [calls_state] $sid vsource]
-    } -result {{{{<Warning> -sid SID -reason {screen sharing ended: the screen share was cancelled}} {<ScreenShare> -sid SID -jid user@test.example.com -enabled 0}} {{mute 1}} {{session-info {}} {description-info 1}} 1 lost} {{set-video-device -id {}}} {{unmute 1}} camera}
+    } -result {{{{set-video-enabled -on 0} {set-video-device -id {}}} {{<Warning> -sid SID -reason {screen sharing ended: the screen share was cancelled}} {<ScreenShare> -sid SID -jid user@test.example.com -enabled 0}} {{mute 1}} {{session-info {}} {description-info 1}} 1 camera} {} {{unmute 1}} camera}
 
 test video-native-screen-stop-camera-off {stopping a share with the camera off (-on 0 -source camera): muted first, then back to the camera, so the screen is released; the next camera on needs no switch} \
     {*}$native_env -body {
@@ -1187,7 +1188,7 @@ test video-native-screen-stop-camera-on {stopping a share with the camera on (-o
             [dict get [lindex [c.calls list] 0] video_muted]
     } -result {{{set-video-device -id {}}} {} camera 0}
 
-test video-native-screen-lost-then-off {after the screen ended by itself, -on 0 -source camera lets the ended screen go and keeps video muted} \
+test video-native-screen-lost-then-off {after the screen ended by itself, let go then, -on 0 -source camera has nothing more to do and keeps video muted} \
     {*}$native_env -body {
         vn_screen_caps
         set sid [vn_video_call]
@@ -1198,7 +1199,7 @@ test video-native-screen-lost-then-off {after the screen ended by itself, -on 0 
         c.calls set_video -sid $sid -on 0 -source camera
         list [vn_calls set-video-device] [vn_infos] [dict get [calls_state] $sid vsource] \
             [dict get [lindex [c.calls list] 0] video_muted]
-    } -result {{{set-video-device -id {}}} {} camera 1}
+    } -result {{} {} camera 1}
 
 test video-native-screen-given-up-for-no-camera {a share given up for a camera that does not open (issue #139): our video is off and the peer told, the category goes back, <ScreenShare> 0 and a <Warning> say so; the next camera on opens it again} \
     {*}$native_env -body {

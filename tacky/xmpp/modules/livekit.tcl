@@ -666,6 +666,7 @@ tacky::type::macro livekit_engine {ns} {
             }
             Speakers         { $self OnSpeakers $jid [dict getdef $e speakers {}] }
             TrackUnpublished { $self OurTrackGone $jid [dict getdef $e cid ""] [dict getdef $e sid ""] }
+            TrackRefused { $self OurTrackRefused $jid [dict get $e cid] [dict get $e reason] }
             Quality - Pong {}
             RefreshToken     { dict set Sess $jid jwt [dict get $e jwt] }
             Leave {
@@ -708,6 +709,35 @@ tacky::type::macro livekit_engine {ns} {
         if {[catch {$self Announce $jid $cid} err]} {
             jlog warn "[$self LogTag]: $jid: our $cid not announced again: $err"
         }
+    }
+
+    # The SFU publishes a track of ours not, whatever we may: said, since
+    # the others neither hear nor see it, and a share ended.
+    method OurTrackRefused {jid cid reason} {
+        if {[dict exists $Sess $jid lost $cid]} { dict unset Sess $jid lost $cid }
+        set what [dict getdef {audio microphone video camera screen screen screen_audio "screen's sound"} $cid $cid]
+        set w "the call's server did not take our $what ($reason)"
+        jlog warn "[$self LogTag]: $jid: $w"
+        dict set Sess $jid warning $w
+        $client emit groupcall <Warning> -jid $jid -reason $w -kind [$self Kind $jid] -code track-refused \
+            -track [dict getdef {audio microphone video camera} $cid $cid]
+        if {$cid eq "screen" && [dict getdef [dict get $Sess $jid screen] on 0]} {
+            $self SetScreenShare -jid $jid -enabled 0
+            return
+        }
+        $self Touch $jid
+    }
+
+    # Our shared screen ended by itself (stopped from the system, the
+    # picker cancelled) or never started: the share is over, its sender let
+    # go of the screen, and the host told.
+    method ScreenEnded {jid reason} {
+        if {![dict getdef [dict get $Sess $jid screen] on 0]} return
+        set w "screen sharing ended: $reason"
+        jlog inform "[$self LogTag]: $jid: $w"
+        dict set Sess $jid warning $w
+        $client emit groupcall <Warning> -jid $jid -reason $w -kind [$self Kind $jid]
+        $self SetScreenShare -jid $jid -enabled 0
     }
 
     # Our microphone or camera told to the SFU, muted as it stands.
@@ -1034,7 +1064,16 @@ tacky::type::macro livekit_engine {ns} {
             connectionState {
                 if {[dict get $ev state] eq "failed"} { $self WsLost $jid "the media connection failed" }
             }
+            deviceLost {
+                if {$which eq "pub" && [dict get $ev kind] eq "camera" && [dict get $ev id] eq "screen"} {
+                    $self ScreenEnded $jid [dict getdef $ev reason ""]
+                }
+            }
             error {
+                if {$which eq "pub" && [dict getdef [dict get $Sess $jid screen] native 0]
+                        && [dict getdef $ev op ""] in {attachVideoSender setVideoDevice}} {
+                    $self ScreenEnded $jid [dict getdef $ev reason ""]
+                }
                 # The page could not add the camera it was asked for
                 # (<MediaAddVideo>: getUserMedia refused): AddCamera's.
                 if {$which eq "pub" && [dict get $Sess $jid adding] ne ""} {

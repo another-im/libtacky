@@ -3015,6 +3015,14 @@ tacky::type tacky_calls {
     method OnDeviceLost {sid ev} {
         if {[dict get $ev kind] eq "camera" && [dict get $ev id] eq "screen"} {
             $self ScreenLost $sid [dict get $ev reason]
+            # The sender off the ended screen and the screen let go, as
+            # EndShare does: left there, this call kept the next call's
+            # capture open, and showed it once its video was unmuted. The
+            # camera opens with that unmute, not here. (A screen that never
+            # started, OnMediaError's, holds nothing.)
+            if {[dict exists $Calls $sid] && [dict get $Calls $sid vsource] eq "lost"} {
+                $self SwitchSource $sid camera
+            }
             return
         }
         $client emit calls <Warning> -sid $sid \

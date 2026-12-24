@@ -1637,7 +1637,7 @@ int tacky_media_attach_video_receiver(tacky_media_pc* pc, const char* track) {
 
 int tacky_media_set_video_enabled(tacky_media_pc* pc, int on) {
     return OnPc(pc, [&](Peer* peer) {
-        VideoSetEnabled(peer, on != 0);
+        VideoSetEnabled(peer, on != 0, pc->b->frame_dir);
         return TACKY_MEDIA_OK;
     });
 }

@@ -1147,6 +1147,16 @@ test muxvoice-a-microphone-muted-while-it-waited-is-published-so \
         lappend r [lsearch -inline -index 0 [pub_log] mute]
     } -result {{{mute TR_a 1}} {mute TR_b 0}}
 
+test muxvoice-a-track-the-server-does-not-take-is-said \
+    {the SFU refusing our microphone for another reason than our permission is a <Warning> -code track-refused naming it, in the state too, and the call goes on} \
+    {*}$vc_env -body {
+        joined
+        ::vc::sfu [dict create type TrackRefused cid audio reason LIMIT_EXCEEDED]
+        set e [lindex [emitted <Warning>] end]
+        list [dict get $e -code] [dict get $e -track] [dict get $e -reason] \
+            [dict get [lindex [c groupcall get -jid $VC] 0] warning] [c groupcall in_call -jid $VC]
+    } -result {track-refused microphone {the call's server did not take our microphone (LIMIT_EXCEEDED)} {the call's server did not take our microphone (LIMIT_EXCEEDED)} 1}
+
 test muxvoice-a-backend-that-republishes-nothing-joins-the-sfu-anew \
     {on the page's or the host app's media a microphone taken down stays announced; once the SFU publishes it the SFU is joined anew with a new token, the call going on} \
     {*}$vc_env -body {
