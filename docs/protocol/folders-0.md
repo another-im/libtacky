@@ -66,14 +66,13 @@ Inside the room's bookmark's `<extensions/>`:
 > encrypts to: the signer rule loosens from verified to usable by the
 > owner's ruling. Each device of 1.4.0 reads the node below once to move
 > its list into the store (section 7.5), and never reads, writes or
-> advertises it again; once moved it deletes the node (an owner
-> `<delete/>`, once per device; section 7.5; the bookmarks' folders/0
-> extension of section 2 is no node and stays). A device of 1.3.10 puts it
-> back at its next session as it last wrote it and goes on with it alone or with other
-> 1.3.10 devices, getting no change from updated devices nor they from it,
-> until it updates and its list is merged in. Sections 2 and 4 (the
-> bookmark extension and the gateway's iq) are unchanged. The rest of this
-> section describes the node as 1.3.10 used it.
+> advertises it again; once moved it deletes the node (section 7.5; the
+> bookmarks' folders/0 extension of section 2 is no node and stays). Since
+> 1.5.0 no device of 1.3 is supported beside an updated one: the node one
+> puts back is deleted again, unread, once a session, and its list comes
+> across when it updates. Sections 2 and 4 (the bookmark extension and the
+> gateway's iq) are unchanged. The rest of this section describes the node
+> as 1.3.10 used it.
 
 A room listed in the chat list with no bookmark -- a room read by
 MUC/Sub alone, or a MUX channel with no XEP-0045 face -- has nowhere to put §2's

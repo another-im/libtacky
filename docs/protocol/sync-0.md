@@ -65,13 +65,6 @@ whatever its size. Entries spread unevenly, so a bucket can be full before
 the node is. A bucket of 128 KiB sealed stays under a 256 KiB stanza; on
 the server the open node can take about 6 MiB (base64 and the envelopes).
 
-A device of 1.3.10 beside a store past its limits: it reads, merges and
-publishes merged buckets as before (its merge has no limit) and drops
-nothing of anybody's; its own writes are refused with `TACKY SYNC FULL`
-while the store is past 1 MiB or 4096 entries (a delete too, which that
-version counts as a write), and into any bucket past 48 KiB. It is
-read-only there until it updates.
-
 ## 3. The store on the wire
 
 The store is three tiers, one PEP node each, alike in everything but the
@@ -574,8 +567,13 @@ on the device), at the first read of its tier in a session:
    element's own stamp (the list's where elements have none), puts only,
    never a tombstone for an element the store holds and the list lacks;
    then applies every entry of the type the store holds newer.
-3. It writes `moved/<type>` and marks the device. From then on the old
-   node is neither read (no handler, no `+notify`) nor published.
+3. It marks the device, and writes `moved/<type>` once the server has
+   acknowledged the tier's buckets and head with the list in them (since
+   1.5.0: another device deletes the node on that word), unless it could
+   not read the old node (below). From then on the old node is neither read (no
+   handler, no `+notify`) nor published. When the store refused an element
+   for want of room (`TACKY SYNC FULL`) neither is written, and the next
+   session moves the list again (since 1.5.0).
 
 An old list sealed more than half a day past now is refused at that read
 (its stamp is taken nowhere), and a resealable item so sealed is not
@@ -586,24 +584,50 @@ trusted senders and OMEMO chat lists, 1.3.10's trust list, the Matrix
 seeds, backup and verified users) counts as 1 from the next start, saved
 so: it only lowers that floor, so the value here stays until a real list
 or entry comes, and nothing is published for it.
-4. Since 1.4.0 the device then deletes the old node: an owner `<delete/>`
-   (XEP-0060 §8.4) on its own PEP service, once per device and type,
-   after step 3 (at the mark, or at a later session's read of the tier
-   for a device marked before), never while its store is local.
+4. The device then deletes the old node (since 1.4.0): an owner
+   `<delete/>` (XEP-0060 §8.4) on its own PEP service. Nothing goes before
+   it was read and the store has it (since 1.5.0), so all of this holds:
+   - the device is marked, its store is not local, the tier's read of this
+     session did not fail, and nothing of the tier, its head included, is
+     still on its way up;
+   - it read the node itself (a list it opened, one no newer than its own,
+     or none), or never had to and found `moved/<type>`, the word of a
+     device that did. A node whose list it could not open or take (not
+     sealed to it, signed by an own device not verified here, stamped too
+     far ahead) or did not read (no OMEMO identity at the move) stays, for
+     the device that can, and `moved/<type>` is not written for it, so the
+     next fresh device reads it too.
+
    `item-not-found`, `feature-not-implemented` and `service-unavailable`
    count as gone; another refusal is tried again at the next session, and
    left after a second; a `wait` error (a timeout) is tried again at the
-   next session. The nodes: `mute/0`, `chatpins/0`, `chatunread/0`,
-   `folders/0` (the private list; never the bookmarks' folders/0 or
-   chatlist-channels/0 extensions), `autofetch-senders/0`,
-   `omemo-chats/0`, `omemo-trust/0`, `matrix-verified/0`,
-   `matrix-secrets/0`. `drafts-keys/0` (every device's seal key) is never
-   deleted. A delete notifies nobody on ejabberd (node_pep's
-   `notify_delete` is off, and our devices follow these nodes through
-   `+notify` alone), and a 1.3.10 device never clears its own copy for a
-   node gone: it publishes its list again at its next session (mute/0 at
-   its next mute change), which recreates the node. 1.4 does not delete it
-   again; the final cleanup, once no 1.3.10 device is left, is 1.5's.
+   next session.
+5. A device of 1.3 puts its nodes back: it publishes its own list when it
+   finds none. Since 1.5.0, which supports none beside it, a device that
+   deleted before lists the account's nodes once a session (disco#items to
+   its own bare JID, XEP-0060 §5.2) and deletes each old node there again
+   under the conditions of step 4: one try a node and session, none at a
+   resume, unread. What such a node holds is that device's own list, which
+   it keeps and brings in by steps 1 to 3 when it updates.
+
+Seeds a device finds on `matrix-secrets/0` and cannot open, while it holds
+none, are not moved past (since 1.5.0): it makes no new seeds, and reads
+the node again when an own device's trust changes and at each session.
+
+The nodes: `mute/0`, `chatpins/0`, `chatunread/0`, `folders/0` (the
+private list; never the bookmarks' folders/0 or chatlist-channels/0
+extensions), `autofetch-senders/0`, `omemo-chats/0`, `omemo-trust/0`,
+`matrix-verified/0`, `matrix-secrets/0`. `drafts-keys/0` (every device's
+seal key) is never deleted.
+
+`mute/0` is not deleted: its item `current` is retracted (XEP-0060 §7.2,
+without `notify`), and the empty node stays; step 5 asks which items
+it holds (disco#items on the node) and retracts only when there is one. A server may tell a deletion
+(Prosody does, to every device with the node's `+notify`; ejabberd's PEP
+does not), and a 1.3 device with no OMEMO identity takes a `<delete/>` or
+`<purge/>` event of `mute/0` for an emptied list and unmutes every chat;
+with an identity it ignores both. The other lists' readers in 1.3 ignore
+both always, and no reader there reads anything in a retraction.
 
 The trust decisions' move also carries what 1.3.10 never recorded, a
 contact's devices trusted blind by hand, and a verification from before
@@ -613,17 +637,25 @@ the move leaves the devices in use trusted blind
 A device without an OMEMO identity keeps its store local, so its mute
 list is no longer published in clear.
 
-A device of 1.3.10 sees its old nodes as they were last written; it goes
-on reading and writing them, alone or with other 1.3.10 devices, and gets
-no change from updated devices nor they from it, until it updates and step
-2 merges its list in (the union at its stamps: nothing of it is lost; an
-element deleted on another device meanwhile may come back). A room's
-XEP-0492 notification setting and XEP-0469 pin, as `bookmarks
+A device of 1.3 beside an updated one is not supported since 1.5.0
+(`history <DeviceOutdated>` names it to the host). It keeps every list it
+has: a node gone takes nothing from it, and it publishes its list again at
+its next session (`mute/0` at its next mute change). What is set on it
+stays on it, and nothing set elsewhere reaches it, until it updates and
+step 2 merges its lists in (the union at their stamps: nothing of them is
+lost; an element deleted on another device meanwhile may come back). A
+fresh sign-in of 1.3 finds the lists empty: no mutes, pins, groups,
+trusted senders or trust decisions, and Matrix cross-signing unavailable.
+What the user then sets there goes up as a new, short list, and another
+1.3 device, which replaces its mutes, pins, marks, groups, trusted senders
+and per-chat OMEMO choices whole by a newer list, drops its own for it;
+trust decisions and verified Matrix users are merged and lose nothing.
+The lists already moved are safe in the store.
+
+A room's XEP-0492 notification setting and XEP-0469 pin, as `bookmarks
 set_notification` and `bookmarks pin` write them in its bookmark, keep
 flowing both ways (`chats mute` and `chatlist pin` write neither, and a
-`mute/<room>` entry outranks the bookmark's setting). In the open node it
-finds `tacky` entries, which it keeps, merges and republishes unread; the
-verified and secret nodes it does not know.
+`mute/<room>` entry outranks the bookmark's setting).
 
 ### 7.6 The privacy choices (since 1.4.0)
 

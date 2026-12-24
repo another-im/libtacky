@@ -115,20 +115,46 @@
 #   $client sync moved TYPE           -> 1 when this device moved TYPE already
 #                                        (account setting sync_moved:TYPE)
 #   $client sync was_moved TIER TYPE  -> 1 when the tier holds moved/TYPE
-#   $client sync mark_moved TIER TYPE  moved/TYPE `{}` written to the tier
-#                                        (when absent) and the device marked
+#   $client sync old_read NODE TOOK   the old node NODE was read here: TOOK 1
+#                                        when its list opened or it held none,
+#                                        0 when it holds one this device could
+#                                        not open or take
+#   $client sync mark_moved TIER TYPE  the device marked; moved/TYPE `{}`,
+#                                        when absent and the old node was read
+#                                        (old_read), is written to the tier
+#                                        once all put there is on the server
+#                                        (OldRun); an error, nothing marked,
+#                                        when the store refused an element of
+#                                        the type (FULL)
 #
-# Since 1.4.0 the old node of each moved type (OLD_NODES) is deleted, an
-# owner <delete/> on the account's PEP service, once per device and type
-# and only once that device has moved the type (sync_moved:TYPE): at the
-# mark, or at a later session's sync:<Settled> -state ready of the type's
-# tier. item-not-found, feature-not-implemented and service-unavailable
-# count as gone; another refusal is tried again at the next session, and
-# after a second one left; an answer of type `wait` (a timeout) is tried
-# again at the next session without counting. Done (or left) is the
-# account setting sync_old_deleted:TYPE 1, a counted refusal 0 before it.
-# A 1.3.10 device of the account puts its node back at its next session;
-# it is not deleted again (docs/protocol/sync-0.md 7.5).
+# The old node of each moved type (OLD_NODES) is deleted, an owner
+# <delete/> on the account's PEP service (since 1.4.0), and only when
+# nothing can be lost by it (OldRun): this device has moved the type
+# (sync_moved:TYPE); it read the old node itself (sync_old_read:TYPE 1), or
+# never had to, the tier holding moved/TYPE, which a device that read it
+# wrote; and all it put into the tier is on the node, the head too. So a
+# node this device could not open (sync_old_read:TYPE 0) stays, for the
+# device that can. For the first time that is
+# tried at the mark or at a later session's sync:<Settled> -state ready of
+# the type's tier: item-not-found, feature-not-implemented and
+# service-unavailable count as gone; another refusal is tried again at the
+# next session, and after a second one left; an answer of type `wait` (a
+# timeout) is tried again at the next session without counting. Done (or
+# left) is the account setting sync_old_deleted:TYPE 1, a counted refusal 0
+# before it.
+#
+# A device of 1.3 puts its nodes back (it publishes its own copy when it
+# finds none). Since 1.5.0, which supports no 1.3 device beside it, they go
+# again: once a session the account's PEP nodes are listed (disco#items,
+# OldSweep) and each old node there is deleted as above, unread -- it holds
+# that device's own list, which the device keeps and brings into the store
+# itself when it updates. One attempt a session per node, whatever comes.
+#
+# mute/0 is not deleted: its item is retracted (OLD_RETRACT). A 1.3 device
+# with no OMEMO identity takes a <delete/> event of that node, or a
+# <purge/>, for an emptied list and unmutes every chat; it reads nothing in
+# a retraction. The other lists' 1.3 readers ignore both. The empty node
+# stays listed, so a sweep first asks whether it holds an item.
 #
 # An owner, in short (a type `ex` on the verified tier, its old node
 # https://ns.another.im/ex/0):
@@ -193,7 +219,7 @@ tacky::type tacky_sync {
         secret {node https://ns.another.im/sync/0#secret signer verified recipients verified module sync.s}
     }
     typevariable BUCKETS 64
-    # The moved types' old nodes, deleted once (the header): type -> {tier node}.
+    # The moved types' old nodes, deleted (the header): type -> {tier node}.
     # drafts-keys/0 (every device's seal key) and the bookmarks' folders/0
     # and chatlist-channels/0 extensions are no such node.
     typevariable OLD_NODES {
@@ -207,6 +233,15 @@ tacky::type tacky_sync {
         matrix-verified   {verified https://ns.another.im/matrix-verified/0}
         matrix-secrets    {secret https://ns.another.im/matrix-secrets/0}
     }
+    # Their keys in the store (a prefix; matrix-secrets is one key).
+    typevariable OLD_KEYS {
+        mute mute/ chatpin chatpin/ unread unread/ folders folders/
+        autofetch-senders sender/ omemo-chats omemo-chat/ omemo-trust omemo-trust/
+        matrix-verified matrix-verified/ matrix-secrets matrix-secrets
+    }
+    # Of these, the node whose item is retracted instead (the header).
+    typevariable OLD_RETRACT {https://ns.another.im/mute/0 current}
+    typevariable NS_DISCO_ITEMS http://jabber.org/protocol/disco#items
     typevariable NS_OWNER http://jabber.org/protocol/pubsub#owner
     # The limits (docs/protocol/sync-0.md section 2).
     typevariable MAX_KEY 1024
@@ -336,6 +371,8 @@ tacky::type tacky_sync {
     variable UnreadSince {}
     variable GraceToken ""
     variable RereadWanted 0
+    # The pending re-read (after idle); "" for none.
+    variable RereadToken ""
     variable PublishToken ""
     variable MergeToken ""
     # A refused bucket publish tried again (OnPublished): the token and the
@@ -348,10 +385,18 @@ tacky::type tacky_sync {
     variable NoPepTold 0
     # Buckets published and not yet answered: bid -> {ts sha size}
     variable InFlight {}
-    # The open tier's: type -> 1 for each old node whose delete this
-    # session sent (DeleteOld); emptied at <Ready> and when the stream goes
-    # down.
+    # 1 while the head is on its way up.
+    variable HeadOut 0
+    # Keys of libtacky's own the store had no room for (own_set, FULL) and
+    # has not taken since: KEY -> 1 (Unput).
+    variable OwnRefused {}
+    # The open tier's, for the old nodes: type -> 1 for each whose delete
+    # waits for its tier (OldRun), type -> 1 for each whose delete this
+    # session sent, and 1 once this session listed our nodes (OldSweep).
+    # All start over at <Ready>, never at a resume.
+    variable OldDue {}
     variable OldTried {}
+    variable OldSwept 0
 
     constructor args {
         $self configurelist $args
@@ -383,7 +428,7 @@ tacky::type tacky_sync {
     }
 
     destructor {
-        foreach t [list $PublishToken $MergeToken $HeadToken $GraceToken $RetryToken $ReadToken] { tacky::clock after cancel $t }
+        foreach t [list $PublishToken $MergeToken $HeadToken $GraceToken $RetryToken $ReadToken $RereadToken] { tacky::clock after cancel $t }
         catch {$client pubsub unhandler $Node}
         catch {$client bus unsubscribe $self}
         dict for {name t} $Tiers {
@@ -403,50 +448,161 @@ tacky::type tacky_sync {
         expr {$e ne "" && ![dict get $e del]}
     }
 
+    # How this device's read of TYPE's old node went (old_read): 1, 0, or
+    # "" for none made.
+    method OldWasRead {type} {
+        if {[catch {$client setting get -key sync_old_read:$type} v]} { return "" }
+        return $v
+    }
+
+    method old_read {node took} {
+        dict for {type spec} $OLD_NODES {
+            if {[lindex $spec 1] eq $node} { $client setting set -key sync_old_read:$type -value $took }
+        }
+        return
+    }
+
+    # The keys of this tier under PREFIX the store had no room for, and
+    # forgets: 1 when there was one.
+    method Unput {prefix} {
+        set any 0
+        foreach k [dict keys $OwnRefused] {
+            if {[HasPrefix $k $prefix]} { dict unset OwnRefused $k; set any 1 }
+        }
+        return $any
+    }
+
     method mark_moved {tier type} {
-        if {![$self was_moved $tier $type]} {
+        set old [dict exists $OLD_NODES $type]
+        if {$old && [[$self tier $tier] Unput [dict get $OLD_KEYS $type]]} {
+            return -code error -errorcode {TACKY SYNC FULL} "sync: the store did not take the whole list of $type"
+        }
+        # An old node's marker waits for the list to be up (OldRun).
+        if {!$old && ![$self was_moved $tier $type]} {
             [$self tier $tier] own_set moved/$type "{}"
         }
         $client setting set -key sync_moved:$type -value 1
-        $self DeleteOld $type
+        $self OldWant $type
         return
     }
 
     # -- the old nodes deleted (the header) --------------------------------------
 
     # A tier's read is in with a live session: the old node of each type
-    # of it this device moved before goes now, if it has not gone.
+    # of it this device moved before goes now, if it has not gone; and one
+    # put back since, once our nodes are listed.
     method OnTierSettled {args} {
         if {[dict getdef $args -state ""] ne "ready"} return
         set tier [dict getdef $args -tier ""]
         dict for {type spec} $OLD_NODES {
-            if {[lindex $spec 0] eq $tier} { $self DeleteOld $type }
+            if {[lindex $spec 0] eq $tier && (![$self OldDeleted $type] || [$self Unmarked $type])} {
+                $self OldWant $type
+            }
         }
+        if {$tier eq "open"} { $self OldSweep }
+        $self OldRun
     }
 
     method OldDeleted {type} {
         expr {![catch {$client setting get -key sync_old_deleted:$type} v] && $v eq "1"}
     }
 
-    # TYPE's old node deleted, when this device moved it, it is not gone
-    # yet, this session has not tried and its tier's store is live (never
-    # a local one).
-    method DeleteOld {type} {
-        if {![dict exists $OLD_NODES $type] || [dict exists $OldTried $type]} return
-        if {![$self moved $type] || [$self OldDeleted $type]} return
-        lassign [dict get $OLD_NODES $type] tier node
-        if {![[$self tier $tier] live]} return
-        if {![catch {$client anonymous} anon] && $anon} return
-        dict set OldTried $type 1
-        $client iq request -type set -to [$client bare] \
-            -payload [j pubsub -ns $NS_OWNER { j delete -node $node }] \
-            -command [mymethod OnOldDeleted $type $node]
+    # 1 when this device moved TYPE after reading its old node, and the tier
+    # does not say so yet.
+    method Unmarked {type} {
+        expr {[$self moved $type] && [$self OldWasRead $type] eq "1"
+              && ![$self was_moved [lindex [dict get $OLD_NODES $type] 0] $type]}
+    }
+
+    # TYPE's old node is to go, when this device moved it and this session
+    # has not tried.
+    method OldWant {type} {
+        if {![dict exists $OLD_NODES $type] || [dict exists $OldTried $type] || ![$self moved $type]} return
+        dict set OldDue $type 1
+        $self OldRun
+    }
+
+    # The deletes that wait, each sent once its tier is live (never a local
+    # one), was read, and has nothing left to go up: at a wish, at a tier's
+    # settling and whenever a tier's head is up. A device that read the
+    # node writes moved/TYPE first, and only now, its list being on the
+    # server: another device goes by that word alone and deletes. The
+    # delete then waits for the marker's own publish. None is written for a
+    # node this device could not read: the next device reads it for itself.
+    method OldRun {} {
+        foreach type [dict keys $OldDue] {
+            lassign [dict get $OLD_NODES $type] tier node
+            set T [$self tier $tier]
+            if {![$T live] || [$T failed] || ![$T quiet]} continue
+            if {[$self Unmarked $type]} {
+                if {[catch {$T own_set moved/$type "{}"} err]} {
+                    jlog inform "sync: $type is not marked moved for the account, tried again next session: $err"
+                    dict unset OldDue $type
+                }
+                continue
+            }
+            dict unset OldDue $type
+            set read [$self OldWasRead $type]
+            if {$read ne "1" && ($read eq "0" || ![$self was_moved $tier $type])} {
+                jlog debug "sync: the old node $node stays: this device could not read it"
+                continue
+            }
+            dict set OldTried $type 1
+            set item [dict getdef $OLD_RETRACT $node ""]
+            if {$item eq ""} {
+                set payload [j pubsub -ns $NS_OWNER { j delete -node $node }]
+            } else {
+                set payload [j pubsub -ns $NS_PUBSUB { j retract -node $node { j item -id $item } }]
+            }
+            $client iq request -type set -to [$client bare] -payload $payload \
+                -command [mymethod OnOldDeleted $type $node]
+        }
+    }
+
+    # Once a session, on a device that deleted before: our PEP nodes listed.
+    method OldSweep {} {
+        if {$OldSwept || (![catch {$client anonymous} anon] && $anon)} return
+        set any 0
+        foreach type [dict keys $OLD_NODES] { if {[$self OldDeleted $type]} { set any 1 } }
+        if {!$any} return
+        set OldSwept 1
+        $client iq request -type get -to [$client bare] \
+            -payload [j query -ns $NS_DISCO_ITEMS] -command [mymethod OnOldListed]
+    }
+
+    method OnOldListed {stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} return
+        set there [xsearch $stanza query -ns $NS_DISCO_ITEMS item -gather @node]
+        dict for {type spec} $OLD_NODES {
+            set node [lindex $spec 1]
+            if {$node ni $there || ![$self moved $type]} continue
+            if {![dict exists $OLD_RETRACT $node]} {
+                $self OldWant $type
+                continue
+            }
+            $client iq request -type get -to [$client bare] \
+                -payload [j query -ns $NS_DISCO_ITEMS -node $node] \
+                -command [mymethod OnOldItems $type]
+        }
+    }
+
+    method OnOldItems {type stanza} {
+        if {[xsearch $stanza -get @type] eq "result"
+                && [llength [xsearch $stanza query -ns $NS_DISCO_ITEMS item]]} { $self OldWant $type }
     }
 
     method OnOldDeleted {type node stanza} {
+        set again [$self OldDeleted $type]
         set gone 1
         if {[xsearch $stanza -get @type] ne "result"} {
             set cond [dict get [stanza_error $stanza] condition]
+            # One put back: the next session lists it again.
+            if {$again} {
+                if {$cond ne "item-not-found"} {
+                    jlog inform "sync: the old node $node was not deleted ($cond), tried again at the next session"
+                }
+                return
+            }
             if {[xsearch $stanza error -get @type] eq "wait"} {
                 jlog inform "sync: the old node $node was not deleted ($cond), tried again at the next session"
                 return
@@ -460,6 +616,10 @@ tacky::type tacky_sync {
                 jlog inform "sync: the old node $node was not deleted ($cond) and is left"
                 set gone 0
             }
+        }
+        if {$again} {
+            jlog inform "sync: the old node $node, put back by a device on 1.3, is gone again"
+            return
         }
         if {$gone} { jlog inform "sync: the old node $node is gone" }
         if {[catch {$client setting set -key sync_old_deleted:$type -value 1} err]} {
@@ -888,7 +1048,9 @@ tacky::type tacky_sync {
     # -- the session -----------------------------------------------------------
 
     method OnReady {args} {
+        set OldDue {}
         set OldTried {}
+        set OldSwept 0
         set ReadTries 0
         $self StartRead 1
     }
@@ -923,6 +1085,7 @@ tacky::type tacky_sync {
         set GraceToken ""
         set RereadWanted 0
         set InFlight {}
+        set HeadOut 0
         if {![catch {$client anonymous} anon] && $anon} { set State local; return }
         $self HealEntries
         if {[$self Dev] == 0} {
@@ -1021,7 +1184,6 @@ tacky::type tacky_sync {
     }
 
     method OnDown {args} {
-        set OldTried {}
         set DownAt [tacky::clock milliseconds]
         tacky::clock after cancel $ReadToken
         set ReadToken ""
@@ -1029,6 +1191,7 @@ tacky::type tacky_sync {
         if {$State ne "local"} { set State offline }
         set Fetching {}
         set InFlight {}
+        set HeadOut 0
         incr ReadSerial
         tacky::clock after cancel $PublishToken
         tacky::clock after cancel $MergeToken
@@ -1055,11 +1218,12 @@ tacky::type tacky_sync {
         if {$State eq "reading"} { set RereadWanted 1; return }
         if {$State eq "ready" && !$RereadWanted} {
             set RereadWanted 1
-            tacky::clock after idle [mymethod Reread]
+            set RereadToken [tacky::clock after idle [mymethod Reread]]
         }
     }
 
     method Reread {} {
+        set RereadToken ""
         set RereadWanted 0
         if {$State eq "ready" && ([dict size $UnreadBids] || $HeadUnread || [dict size $Unverified])} {
             $self StartRead 0
@@ -1265,7 +1429,7 @@ tacky::type tacky_sync {
             set RereadWanted 0
             if {[dict size $UnreadBids] || $HeadUnread} {
                 set RereadWanted 1
-                tacky::clock after idle [mymethod Reread]
+                set RereadToken [tacky::clock after idle [mymethod Reread]]
             }
         }
     }
@@ -1715,7 +1879,14 @@ tacky::type tacky_sync {
         if {$cur ne "" && ![dict get $cur del] && [dict get $cur value] eq $value} { return 0 }
         if {$ts eq "" || [TooFar $ts]} { set ts [$self Stamp tacky $key] } else { $self Saw $ts }
         set e [dict create value $value ts $ts dev [$self Dev] del 0 u 1]
-        if {![$self Write tacky $key $e]} { return 0 }
+        try {
+            set wrote [$self Write tacky $key $e]
+        } trap {TACKY SYNC FULL} {msg opts} {
+            dict set OwnRefused $key 1
+            return -options $opts $msg
+        }
+        dict unset OwnRefused $key
+        if {!$wrote} { return 0 }
         $self Tell tacky $key $e 0
         return 1
     }
@@ -2006,13 +2177,18 @@ tacky::type tacky_sync {
         }
         if {$sealed eq ""} return
         set HeadDirty 0
+        set HeadOut 1
         $self SaveState
         $client pubsub publishPrivate $Node [j item -id head { j #as-is $sealed }] \
             [::xmpp::client::pte_seal::privateOptions max] [mymethod OnHeadPublished $ReadSerial]
     }
 
     method OnHeadPublished {serial stanza} {
-        if {[xsearch $stanza -get @type] ne "error"} return
+        if {$serial == $ReadSerial} { set HeadOut 0 }
+        if {[xsearch $stanza -get @type] ne "error"} {
+            [$self tier open] OldRun
+            return
+        }
         set HeadDirty 1
         $self SaveState
         jlog inform "sync: the store's head could not be published: [::xmpp::client::pte_seal::errorCondition $stanza]"
@@ -2020,7 +2196,7 @@ tacky::type tacky_sync {
 
     # 1 when nothing is waiting to go up.
     method quiet {} {
-        expr {![dict size $Dirty] && ![dict size $InFlight] && !$HeadDirty}
+        expr {![dict size $Dirty] && ![dict size $InFlight] && !$HeadDirty && !$HeadOut}
     }
 }
 

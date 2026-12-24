@@ -5205,7 +5205,12 @@ tacky::type tacky_matrix {
         if {$xs eq ""} {
             # What the account's other devices sealed for this one is in
             # (or its read failed: nothing is known, and nothing is done).
-            if {![$self SecretsSettled]} return
+            if {![$self SecretsSettled]} {
+                if {[$self OldSeedsShut] && !$XsignLost && $XsignTimer eq ""} {
+                    set XsignTimer [tacky::clock after $::tacky::xmpp::client::matrix::XSIGN_WAIT_MS [mymethod XsignWaited]]
+                }
+                return
+            }
             if {$gwMaster ne ""} {
                 # The account is cross-signed and the seeds are not here:
                 # they come sealed from another device of ours, if one has
@@ -5578,13 +5583,25 @@ tacky::type tacky_matrix {
             jlog inform "matrix: the old [lindex [ListOf $what] 0] list was not read; moved at the next session"
             return
         }
+        # Seeds are there this device cannot open, and it has none: not
+        # moved, so none are made over them (SecretsSettled). The node is
+        # read again when our devices' trust changes and at each session,
+        # until it opens, another device moved it, or the user resets.
+        if {$what eq "secrets" && [$self Get xsign] eq "" && [$self OldSeedsShut]} {
+            jlog inform "matrix: the account's cross-signing keys are on its old node and cannot be read here yet; none are made"
+            $self Later MaybeBootstrap
+            return
+        }
         $self MoveIn $what
+    }
+    method OldSeedsShut {} {
+        expr {![catch {$client sync OldWasRead matrix-secrets} r] && $r eq "0"}
     }
 
     # The list moved: each element at its own stamp, the store's newer
     # entries taken here, the tier marked, the old node retired (never
-    # read, published or advertised again; deleted once by sync.tcl
-    # DeleteOld at the mark).
+    # read, published or advertised again; deleted by sync.tcl
+    # OldRun).
     method MoveIn {what} {
         lassign [ListOf $what] type tier
         if {[$self MovedAlready $type]} return

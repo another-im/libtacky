@@ -33,7 +33,7 @@ set h_env [tacky_env -mock conn -account $acc -extra-setup {
     set ::h_online [list $::h_peer]
     set ::h_show {}
     set ::h_events {}
-    foreach ev {Received Progress Pulled Waiting DeviceOutdated} {
+    foreach ev {Received Progress Pulled DeviceOutdated} {
         tacky listen history <$ev> [list apply {{name ev} {
             lappend ::h_events [list $name {*}[dict remove $ev -acc]]
         }} $ev]
@@ -527,7 +527,7 @@ test history-holder-answers-a-verified-device-with-no-question {a verified devic
             $::h_events [llength [h_all ready]] [lsort [dict keys $d]] \
             [dict get [$::_client history status] mode] \
             [catch {$::_client history allow -device 777}] [catch {$::_client history deny -device 777}]
-    } -result {result {} {} 0 {device fingerprint jid kept label pull waiting} auto 1 1}
+    } -result {result {} {} 0 {device fingerprint jid kept label pull} auto 1 1}
 
 test history-holder-forgets-an-old-no {a refusal or a yes an older version kept (module store `allowed`) no longer counts: the device is answered, and the key is deleted when a session starts} \
     {*}$h_env -body {
@@ -831,7 +831,7 @@ test history-asker-asks-only-a-verified-device {while no device of ours is verif
         list $none $a [h_rows bob@example.com] [h_evs Received]
     } -result {0 {} {} {}}
 
-test history-asker-waits-for-an-old-holder's-yes {a holder before 1.4.0 that says its user has not decided is let be a minute and the host told once; what was asked is asked again, at once when the holder says <ready/>, from that JID alone} \
+test history-asker-takes-an-old-holder's-pending-for-a-refusal {a holder of 1.3 that says its user has not decided is let be ten minutes like any that refuses; its <ready/> is no query and asks nobody, and neither the status nor the devices speak of waiting} \
     {*}$h_env -body {
         set other [h_pair 777]
         h_pulled 777
@@ -839,21 +839,20 @@ test history-asker-waits-for-an-old-holder's-yes {a holder before 1.4.0 that say
         h_asked $other
         h_refuse forbidden auth [list j pending -ns $NS_H]
         update
-        set out [list [h_evs Waiting] [llength [$::_client history Candidates]] \
-            [dict get [$::_client history status] waiting]]
+        set out [list [llength [$::_client history Candidates]]]
         h_quiet
         set n [llength [h_all query]]
-        # Another account's <ready/> does nothing.
-        h_iq set x1 [list j ready -ns $NS_H] mallory@example.com/x
-        lappend out [xsearch [h_answer x1] error forbidden -get tag] [llength [$::_client history Candidates]]
         h_iq set x2 [list j ready -ns $NS_H]
-        h_until {[llength [h_all query]] > $n}
-        set ask [h_out $other]
-        h_tell $other [h_result [h_msg 1000000 bob@example.com "after the yes"]]
-        h_until {[llength [h_evs Received]]}
-        lappend out [xsearch [h_answer x2] -get @type] [lmap m [xsearch $ask msg] { xsearch $m -get @id }] \
-            [h_rows bob@example.com] [dict get [$::_client history status] waiting] [llength [h_evs Waiting]]
-    } -result {{{-device 777}} 0 777 forbidden 0 result s1000000 {{{after the yes} 777}} {} 1}
+        h_quiet
+        lappend out [xsearch [h_answer x2] error bad-request -get tag] [expr {[llength [h_all query]] - $n}] \
+            [llength [$::_client history Candidates]] \
+            [dict exists [$::_client history status] waiting] \
+            [dict exists [lindex [$::_client history devices] 0] waiting]
+        h_skew 599000
+        lappend out [llength [$::_client history Candidates]]
+        h_skew 601000
+        lappend out [llength [$::_client history Candidates]]
+    } -result {0 bad-request 0 0 0 0 0 1}
 
 test history-asker-pulls-a-whole-history {a device with nothing to ask by ids pulls a verified device's history once: its chats, then each chat from its newest page back up to the moment the pull began, the chat with the newest messages first; rows of another chat or from after that moment are not kept; <Progress> counts the chats and <Pulled> ends it; nothing is pulled a second time until `pull`} \
     {*}$h_env -body {

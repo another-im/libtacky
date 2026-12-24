@@ -8,14 +8,12 @@
 > device OMEMO encrypts to: the signer rule loosens from verified to usable
 > by the owner's ruling. Each device of 1.4.0 reads this node once, under
 > the rules below, to move its list into the store (section 7.5, each mark
-> at its own moment), and never reads, writes or advertises it again; the
-> device deletes the node once moved (an owner `<delete/>`, once per
-> device; section 7.5). A device of 1.3.10 puts it back at its next
-> session as it last wrote it and goes on reading and writing it, alone or with other 1.3.10
-> devices; it gets no mark from an updated device nor they from it, until
-> it updates and its list is merged in (nothing of it is lost; a mark taken
-> away elsewhere meanwhile may come back). The rest of this file describes
-> the node as 1.3.10 used it.
+> at its own moment), and never reads, writes or advertises it again; once
+> moved it deletes the node (section 7.5). Since 1.5.0 no device of 1.3 is
+> supported beside an updated one: the node one puts back is deleted again,
+> unread, once a session, and its marks come across when it updates (nothing
+> of it is lost; a mark taken away elsewhere meanwhile may come back). The
+> rest of this file describes the node as 1.3.10 used it.
 
 | | |
 |---|---|

@@ -235,7 +235,7 @@ namespace eval ::test::mute_sync_int {
         } -result {1 1 1 1}
 
     test mute-sync-int-the-old-list-moves-in-once \
-        {an old mute list sealed on https://ns.another.im/mute/0 as 1.3.10 did, by device A, is read by device B at its first session after the update (as a 1.3.10 device that held a list), put into the store at the list's stamp, reaches device A from there; B then deletes the node (never writing it), and when A puts it back as a 1.3.10 device would, B's next session leaves it} \
+        {an old mute list sealed on https://ns.another.im/mute/0 as 1.3.10 did, by device A, is read by device B at its first session after the update (as a 1.3.10 device that held a list), put into the store at the list's stamp, reaches device A from there; B then retracts it (never writing the node), and when A puts it back as a 1.3 device would, B's next session retracts it again, unread} \
         {*}$common \
         -body {
             variable ME
@@ -279,9 +279,9 @@ namespace eval ::test::mute_sync_int {
             settle 500
             $B connect
             waitUntil {[$B conn isReady]}
-            settle 3000
+            waitUntil {[oldItem] eq ""}
             list $::test::mute_sync_int::Published [mutedOn $B $old] [expr {[dict get $e ts] == $ts}] \
-                [onA $old] [expr {$item ne ""}] $gone [expr {$back ne ""}] [expr {[oldItem] eq $back}]
-        } -result {result 1 1 1 1 {} 1 1}
+                [onA $old] [expr {$item ne ""}] $gone [expr {$back ne ""}] [oldItem]
+        } -result {result 1 1 1 1 {} 1 {}}
 
 }

@@ -4,14 +4,13 @@
 > `mute/<chat>` per chat ([sync-0.md §7.4](sync-0.md#74-libtackys-own-entries-space-tacky-since-140)).
 > This node is read once per device to move its list into the store
 > (§7.5 there), then never read, written, sealed again or advertised; once
-> moved the device deletes it (an owner `<delete/>`, once per device), and
-> a 1.3.10 device puts it back with its next mute change. What follows describes the node as 1.3.10 and older use it.
-> A 1.3.10 device sees the list as it was last written here, and goes on
-> reading and writing it with other 1.3.10 devices; it gets no change from
-> updated devices nor they from it until it updates, when its list is
-> merged in at its stamp. A room's mute still reaches it through the
-> bookmark's XEP-0492 setting where the host writes one. A device without
-> an OMEMO identity no longer publishes its list in clear: its store stays
+> moved its item is retracted, since a device of 1.3 with no OMEMO identity
+> takes a `<delete/>` or `<purge/>` event of this node for an emptied list
+> and unmutes every chat. What follows describes the node as 1.3.10 and
+> older use it. Since 1.5.0 no device of 1.3 is supported beside an updated
+> one: an item one puts back is retracted again, unread, once a session, and
+> its mutes come across when it updates, merged in at its list's stamp. A
+> device without an OMEMO identity no longer publishes its list in clear: its store stays
 > on the device.
 
 | | |

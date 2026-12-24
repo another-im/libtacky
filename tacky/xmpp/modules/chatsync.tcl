@@ -60,9 +60,9 @@
 #   3. moved/mute is written and the device marked (a full store: tried
 #      again next session).
 # The old node has no handler and no +notify, is never published, sealed
-# again or read again; once moved the device deletes it once (sync.tcl
-# DeleteOld; a 1.3.10 device puts it back with its next mute change, and
-# its changes come across when it updates).
+# again or read again; once moved its item is retracted, and again when a
+# 1.3 device put one back (sync.tcl OldRun; that device's mutes come across
+# when it updates).
 #
 # The mute policy itself lives in the notify module (per chat: muted,
 # mentions, quiet, until); this module mirrors every explicit policy in
@@ -101,6 +101,9 @@ tacky::type tacky_chatsync {
     # The serial of the move's old-node read under way, 0 for none.
     variable Moving 0
     variable MoveSerial 0
+    # 0 when the old node held a list this device could not take (OnOldRead):
+    # the node then stays.
+    variable OldTook 1
 
     constructor args {
         $self configurelist $args
@@ -423,11 +426,13 @@ tacky::type tacky_chatsync {
             return
         }
         set ts 0
+        set OldTook 1
         if {[xsearch $stanza -get @type] ne "error"} {
             xsearch $stanza pubsub items item -script itemNode {
                 set ts [$self OldApply $itemNode]
             }
         }
+        catch {$client sync old_read $NS_MUTE $OldTook}
         $self Move $ts
     }
 
@@ -435,7 +440,10 @@ tacky::type tacky_chatsync {
     # stamp when it was (0 for one in clear), else 0.
     method OldApply {itemNode} {
         lassign [$self OldPayload $itemNode] status chatsNode ts
-        if {$status ne "apply"} { return 0 }
+        if {$status ne "apply"} {
+            if {$status ne "older"} { set OldTook 0 }
+            return 0
+        }
         set remote {}
         xsearch $chatsNode chat -script chatNode {
             set jid [xsearch $chatNode -get @jid]
@@ -496,7 +504,8 @@ tacky::type tacky_chatsync {
 
     # The old node's item as 1.3.10 applied it: {apply CHATS TS} for the
     # <chats/> its PTE envelope opened to, stamped TS, or that it carries
-    # in clear (TS 0); {skip "" 0} for anything else, logged with one fixed
+    # in clear (TS 0); {older "" 0} for one no newer than the list here;
+    # {skip "" 0} for anything else, logged with one fixed
     # reason, never the content.
     #
     # The replay rule: a sealed list is applied only when its stamp, which
@@ -536,7 +545,7 @@ tacky::type tacky_chatsync {
         }
         if {$ts <= [$self StampOf]} {
             jlog debug "chatsync: $what on the server is no newer than the one here (stamp $ts), not applied"
-            return {skip "" 0}
+            return {older "" 0}
         }
         if {[catch {$client pte_seal openPte $NS_MUTE [xsearch $itemNode -get @id] $enc} r opts]} {
             if {[lindex [dict get $opts -errorcode] 1] eq "UNREADABLE"} {

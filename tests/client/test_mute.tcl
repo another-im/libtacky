@@ -274,7 +274,7 @@ proc mute_old_reads {} {
 }
 
 test mute-a-session-reads-the-old-node-once-to-move \
-    {a device without an OMEMO identity reads the old node once, at its first session's settled store, puts its list and marks the move; the next session reads nothing, and nothing ever goes to the old node} \
+    {a device without an OMEMO identity reads the old node once, at its first session's settled store, puts its list into its local store and marks the device (not the account, which nothing here reaches); the next session reads nothing, and nothing ever goes to the old node} \
     {*}$mute_env -body {
         tacky chats mute -acc $acc -jid alice@example.com
         mute_no_identity
@@ -293,7 +293,7 @@ test mute-a-session-reads-the-old-node-once-to-move \
         update
         list [llength $reads] $moved [llength [mute_old_reads]] [llength [mute_publishes]] \
             [mute_policy alice@example.com] [mute_entry alice@example.com]
-    } -result {1 {1 1} 0 0 {1 1 never} {{"muted":true,"mentions":true,"until":"never"}}}
+    } -result {1 {1 0} 0 0 {1 1 never} {{"muted":true,"mentions":true,"until":"never"}}}
 
 test mute-a-list-in-clear-is-moved-by-a-device-without-an-identity \
     {a list in clear on the old node (a device without OMEMO wrote it) is read once by a device without an OMEMO identity that kept no stamp and put into the store; a chat muted here since keeps its mute, its entry being newer than the list} \
