@@ -15,6 +15,7 @@
 
 #include "rtcma_device_id.h"
 
+#include <errno.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -694,6 +695,28 @@ static int copy_devices(ma_backend backend,
     return 0;
 }
 
+/* Whether ALSA's configuration defines no PCM at all. libasound fails the
+ * whole listing with the same errors (ENOENT, ENXIO, ENODEV, one result of
+ * miniaudio's) when a card goes while it is looked at, a headset pulled out
+ * during a refresh, with the other cards still there: that stays an error,
+ * for the caller to ask again. */
+static int alsa_defines_no_pcm(ma_context *ctx)
+{
+#ifdef MA_SUPPORT_ALSA
+    ma_log *log = ma_context_get_log(ctx);
+    int (*update)(void) = (int (*)(void))ma_dlsym(log, ctx->alsa.asoundSO, "snd_config_update");
+    int (*search)(void *, const char *, void **) =
+        (int (*)(void *, const char *, void **))ma_dlsym(log, ctx->alsa.asoundSO, "snd_config_search");
+    void **top = (void **)ma_dlsym(log, ctx->alsa.asoundSO, "snd_config");
+    void *pcm = NULL;
+    if (!update || !search || !top || update() < 0 || !*top) return 0;
+    return search(*top, "pcm", &pcm) == -ENOENT;
+#else
+    (void)ctx;
+    return 0;
+#endif
+}
+
 int rtcma_enumerate_devices(RtcmaDeviceList *out)
 {
     if (!out) return -1;
@@ -724,9 +747,18 @@ int rtcma_enumerate_devices(RtcmaDeviceList *out)
     ma_device_info *cap_infos = NULL;
     ma_uint32       pb_count  = 0;
     ma_uint32       cap_count = 0;
-    if (RTCMA_FAULT(RTCMA_FAULT_GET_DEVICES) ||
-        ma_context_get_devices(&ctx, &pb_infos, &pb_count,
-                               &cap_infos, &cap_count) != MA_SUCCESS) {
+    r = RTCMA_FAULT(RTCMA_FAULT_GET_DEVICES)
+        ? MA_ERROR : ma_context_get_devices(&ctx, &pb_infos, &pb_count,
+                                            &cap_infos, &cap_count);
+    /* An ALSA with no PCM in its configuration fails its listing (ENOENT)
+     * where a card is there to look one up for: the same machine with no
+     * devices as above. */
+    if (r == MA_DOES_NOT_EXIST && ctx.backend == ma_backend_alsa && alsa_defines_no_pcm(&ctx)) {
+        rtcma_log(RTCMA_LOG_WARNING, "enumerate: ALSA defines no devices");
+        ma_context_uninit(&ctx);
+        return 0;
+    }
+    if (r != MA_SUCCESS) {
         rtcma_log(RTCMA_LOG_ERROR, "ma_context_get_devices failed");
         ma_context_uninit(&ctx);
         return -1;

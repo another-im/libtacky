@@ -155,8 +155,9 @@ typedef struct {
 
 /* Populate `out` with the playback and capture endpoints the active
  * miniaudio backend currently sees. Returns 0 on success, -1 on failure
- * (out is left zeroed). No usable backend at all is success with both
- * lists empty. Free with rtcma_device_list_free. */
+ * (out is left zeroed). No usable backend at all, or an ALSA that defines
+ * no devices, is success with both lists empty. Free with
+ * rtcma_device_list_free. */
 int  rtcma_enumerate_devices(RtcmaDeviceList *out);
 void rtcma_device_list_free(RtcmaDeviceList *list);
 

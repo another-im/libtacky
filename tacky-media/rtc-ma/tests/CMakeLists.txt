@@ -54,6 +54,18 @@ _rtcma_add_test(test_track_params TIMEOUT 10)
 # fail: the shipped rtcma has no null backend to fall back on.
 _rtcma_add_test(test_no_backend TIMEOUT 10)
 
+# The listing over a libasound of the test's own that fails it: no PCM
+# defined is no devices, a card gone meanwhile is an error.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_library(fakeasound SHARED fakeasound.c)
+  set_target_properties(fakeasound PROPERTIES OUTPUT_NAME asound SOVERSION 2
+    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/fakeasound)
+  _rtcma_add_test(test_alsa_listing TIMEOUT 10)
+  target_link_libraries(test_alsa_listing PRIVATE dl)
+  set_tests_properties(test_alsa_listing PROPERTIES
+    ENVIRONMENT_MODIFICATION "LD_LIBRARY_PATH=path_list_prepend:${CMAKE_CURRENT_BINARY_DIR}/fakeasound")
+endif()
+
 # The public Player/Capturer on miniaudio's null backend, through a
 # loopback pair, so linked against the test-only rtcma_testnull.
 # Headless by construction: it skips (77) wherever a real backend is
