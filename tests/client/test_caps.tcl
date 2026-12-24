@@ -1493,6 +1493,36 @@ test caps-unanswered-contact-is-asked-again {a contact online who never answers 
     }
 } -result {1 2 2 3 3 4 4 X2 1}
 
+test caps-still-asked-until-resolved-or-given-up {a device's features count as still asked for while its query is out or due again, not once answered, refused, or after the last try; a device with no caps is never asked} {*}$caps_common -body {
+    caps_slowly {
+        set still {c.caps StillAsked friend@example.com/x}
+        c.conn feed [j presence -from friend@example.com/x]
+        set out [list none [{*}$still]]
+        caps_flood_presence 1 friend@example.com/x
+        lappend out silent [{*}$still]
+        # Out, due again after each pause, and given up after the last try.
+        foreach ms {19000 2000 30000 21000 121000 21000 601000 21000} {
+            tacky::clock advance $ms
+            lappend out [{*}$still]
+        }
+        caps_flood_presence 2 friend@example.com/x
+        lappend out answered [{*}$still]
+        caps_answer_nth end 2
+        lappend out [{*}$still]
+        foreach {how hash} {refused sha-1 refused-of-itself sha-256} {
+            c.conn feed [j presence -from friend@example.com/x {
+                j c -ns http://jabber.org/protocol/caps -hash $hash -node n -ver v$how
+            }]
+            lappend out $how [{*}$still]
+            c.conn feed [j iq -type error -from friend@example.com/x -id [xsearch [lindex [c.conn get_written] end] -get @id] {
+                j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            lappend out [{*}$still]
+        }
+        set out
+    }
+} -result {none 0 silent 1 1 1 1 1 1 1 1 0 answered 1 0 refused 1 0 refused-of-itself 1 0}
+
 test caps-asked-again-only-while-online-and-worth-it {a contact who went offline or names another ver, a stranger, a refusal, and a stream that ended are not asked again; a ver whose device left is asked of another contact naming it} {*}$caps_common -body {
     caps_slowly {
         set out {}

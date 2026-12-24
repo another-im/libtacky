@@ -521,6 +521,7 @@ tacky::type tacky_calls {
         $client caps addFeature $::coin::NS_COIN
         $client bus subscribe $self <Ready> [mymethod OnFreshStream]
         $client bus subscribe $self <Closing> [mymethod OnClosing]
+        $client bus subscribe $self <CapsResolved> [mymethod OnCapsResolved]
         if {[$client has message]} {
             $client bus subscribe $self roster:<Changed> [mymethod OnRosterChanged]
             $client bus subscribe $self roster:<Unavailable> [mymethod ReleaseDeferred]
@@ -862,6 +863,9 @@ tacky::type tacky_calls {
     # answer our <propose/> (ringing, proceed or reject) before the session
     # is started with its best device directly ("The direct start" below).
     typevariable DIRECT_START_MS 5000
+    # How often a direct start that waits for a device's features looks
+    # again beside <CapsResolved>: caps says nothing when it gives one up.
+    typevariable DIRECT_RECHECK_MS 1000
 
     method Finish {sid outcome {reason ""} {event Ended}} {
         if {![dict exists $Calls $sid]} return
@@ -3608,7 +3612,11 @@ tacky::type tacky_calls {
     # session-initiate goes to the contact's best device that takes calls
     # (DirectResource). Never where some device of the contact announces
     # XEP-0353: that one is asked and waited for as ever, as is a contact
-    # with nothing online, a phone the push has yet to wake.
+    # with nothing online, a phone the push has yet to wake. Nor while the
+    # features of any device online are still being asked for (caps
+    # StillAsked): it may be one that announces it and seals its calls. The
+    # start then waits for its answer, or for caps to give it up, as long as
+    # the call rings.
     #
     # Until the accept the call stays `proposed` (`direct` 1), its peer that
     # device: the ring goes on to run out at its time, and the <propose/>
@@ -3716,11 +3724,33 @@ tacky::type tacky_calls {
         return ""
     }
 
+    # Whether a device of the contact's online has not said its features yet.
+    method DirectUnknown {bare} {
+        if {[catch {$client presence resources -jid $bare} resources]} { return 0 }
+        foreach res [dict keys $resources] {
+            if {$res ne "" && [$client caps StillAsked [jid bare $bare]/$res]} { return 1 }
+        }
+        return 0
+    }
+
+    # <CapsResolved> -jid J: a direct start that waited for it.
+    method OnCapsResolved {args} {
+        set jid [dict getdef $args -jid ""]
+        if {![jid valid $jid]} return
+        foreach sid [dict keys $Calls] {
+            if {![dict exists $Calls $sid] || ![dict getdef [dict get $Calls $sid] direct_wait 0]
+                    || ![jid matches-bare $jid [dict get $Calls $sid peer]]} continue
+            tacky::clock after cancel [dict getdef $Calls $sid direct_timer ""]
+            $self DirectStart $sid
+        }
+    }
+
     # DIRECT_START_MS after the <propose/>: nothing answered. Asked again
     # which device: one that announces XEP-0353 may have come online since.
     method DirectStart {sid} {
         if {![dict exists $Calls $sid]} return
         dict unset Calls $sid direct_timer
+        dict unset Calls $sid direct_wait
         set call [dict get $Calls $sid]
         if {[dict get $call state] ne "proposed" || [dict get $call peer_ringing]} return
         # Their own call rings here: they know XEP-0353, announced or not.
@@ -3730,6 +3760,16 @@ tacky::type tacky_calls {
         set why [$self DirectForbidden [dict get $call peer]]
         if {$why ne ""} {
             jlog inform "call $sid: no answer to the propose and no session started directly: $why, and it would go unsealed"
+            return
+        }
+        if {[$self DirectUnknown [dict get $call peer]]} {
+            if {![dict getdef $call direct_told 0]} {
+                jlog inform "call $sid: no answer to the propose, and a device of [dict get $call peer] has not said its features yet: no session started directly before it does"
+            }
+            dict set Calls $sid direct_told 1
+            dict set Calls $sid direct_wait 1
+            dict set Calls $sid direct_timer \
+                [tacky::clock after $DIRECT_RECHECK_MS [mymethod DirectStart $sid]]
             return
         }
         jlog inform "call $sid: no answer to the propose, starting the session with $to directly"

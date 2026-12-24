@@ -70,6 +70,10 @@ if 0 {
         $client caps peerHas $bareJid $wanted
                                     - 1 when one online resource resolved to
                                       caps holding every feature in the list
+        $client caps StillAsked $fullJid
+                                    - 1 while a device online's features are
+                                      unknown and its disco#info query is out
+                                      or due again
         $client caps callable $bareJid
                                     - peerHas with CALL_FEATURES: the chat
                                       list's `callable`
@@ -1412,6 +1416,26 @@ tacky::type tacky_caps {
     method Asking {ver} {
         expr {[info exists Resolving($ver)] || [dict exists $Wanted $ver]
             || [dict exists $Strangers $ver] || [dict exists $Again $ver]}
+    }
+
+    # Whether the features of $full, a device online, are unknown and still
+    # being asked for: its query is out, queued, or due again (Slow). 0 once
+    # they are known, once it was given up, and for one that names no caps.
+    method StillAsked {full} {
+        set key [JidKey $full]
+        if {[catch {$client presence capsVer $key} ver] || $ver eq "" || [$self discoFor $ver $key] ne ""} {
+            return 0
+        }
+        set vers [list $ver]
+        # A JidOnly query goes under the JID as its presence wrote it.
+        foreach v [concat [array names Resolving jid:*] [dict keys $Wanted jid:*] \
+                [dict keys $Strangers jid:*] [dict keys $Slow jid:*]] {
+            if {[JidKey [string range $v 4 end]] eq $key} { lappend vers $v }
+        }
+        foreach v $vers {
+            if {[$self Asking $v] || ([dict exists $Slow $v] && [dict get $Slow $v timer] ne "")} { return 1 }
+        }
+        return 0
     }
 
     method ArmSlow {ver} {
