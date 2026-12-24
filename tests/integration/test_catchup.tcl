@@ -45,6 +45,29 @@ namespace eval ::test::catchup_int {
         wait_value ::test::catchup_int::pinged [llength $SENDERS] $TIMEOUT
     }
 
+    # Until the server has ended $full's session: a disco#info from juliet
+    # to that resource answered with an error (RFC 6120 10.5.3.2). A message
+    # written while the session is still closing goes into it, and Openfire
+    # then routes and archives it once more.
+    proc gone {full} {
+        variable HOST
+        variable TIMEOUT
+        set deadline [expr {[clock milliseconds] + $TIMEOUT}]
+        while 1 {
+            set ::test::catchup_int::answer ""
+            [tacky client juliet@$HOST] iq request -type get -to $full \
+                -payload [j query -ns http://jabber.org/protocol/disco#info] \
+                -command {apply {{st} {
+                    set ::test::catchup_int::answer [xsearch $st -get @type]
+                }}}
+            wait_var ::test::catchup_int::answer $TIMEOUT
+            if {$::test::catchup_int::answer eq "error"} return
+            if {[clock milliseconds] > $deadline} { error "$full still answers" }
+            after 200 {set ::test::catchup_int::tick 1}
+            vwait ::test::catchup_int::tick
+        }
+    }
+
     # The senders signed in; the recipient holding one stored message (the
     # anchor the forward walk continues after), then signed out while the
     # backlog is sent.
@@ -69,7 +92,9 @@ namespace eval ::test::catchup_int {
         tacky account add -acc $ME -password search6apass -domain $HOST -username search6a
         tacky account enable -acc $ME
         wait_events [list [list message <CatchupDone> -acc $ME -jid ""]] $TIMEOUT
+        set full [[tacky client $ME] cget -jid]
         tacky account disable -acc $ME
+        gone $full
         for {set i 0} {$i < $EACH} {incr i} {
             foreach u $SENDERS {
                 [tacky client $u@$HOST] conn writeImmediate [j message -type chat -to $ME {
