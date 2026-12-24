@@ -5102,7 +5102,7 @@ tacky::type tacky_message {
         # only as they arrive, never from a stanza the server held (any
         # <delay/>).
         set held [llength [xsearch $stanza delay -ns urn:xmpp:delay]]
-        set LiveUndelayed [expr {!$held}]
+        set LiveUndelayed [expr {!$held && !([dict exists $stanza room_stamp] && $trusted ne "")}]
         set verdict [$self Classify $chatJid $stanza $ts $ids $tsClock]
         set LiveUndelayed 0
         if {[dict get $verdict verdict] eq "new"} {
@@ -5369,8 +5369,11 @@ tacky::type tacky_message {
                 [mymethod OnSubscribedRoomMessage $room $stanza 1]} held] && $held} {
             return
         }
+        set copy [dict filter $stanza key mentions_us room_stamp]
         set stanza [$client omemo decryptRoomMessage $room $stanza]
         if {$stanza eq ""} return
+        # (what the copy said beside the message, which decrypting leaves out)
+        set stanza [dict merge $stanza $copy]
         set ownId [$self SubscribedOwnId $room $stanza]
         # Not in the room: the room's walk start is kept before this row
         # becomes the chat's newest (PinRoomStart).
@@ -5524,8 +5527,9 @@ tacky::type tacky_message {
         set whole 0
         set off [$self ServerOffset]
         if {![string is entier -strict $off]} { set off 0 }
-        foreach d [xsearch $stanza delay -ns urn:xmpp:delay] {
-            set raw [xsearch $d -get @stamp]
+        set raws [lmap d [xsearch $stanza delay -ns urn:xmpp:delay] { xsearch $d -get @stamp }]
+        if {[dict exists $stanza room_stamp]} { lappend raws [dict get $stanza room_stamp] }
+        foreach raw $raws {
             if {[string first . $raw] >= 0} continue
             set us [ParseTimestamp $raw]
             if {$us ne "" && $us - $off == $ts} { set whole 1; break }
@@ -5542,9 +5546,22 @@ tacky::type tacky_message {
     # time a device was last heard from) asks the same question. The rule is
     # trusted_stamp's, over this module's windows (StampWindow).
     method TrustedStamp {chatJid stanza} {
+        if {[dict exists $stanza room_stamp]} { return [$self CopyStamp $stanza] }
         set myJid [$client cget -jid]
         if {$myJid eq ""} { return "" }
         return [trusted_stamp $stanza [jid bare $myJid] [$self StampWindow $chatJid]]
+    }
+
+    # The time a MUX channel's service gave its copy of a message (mux.tcl
+    # FileMention: `room_stamp`, a key of ours that no XML sets), on our
+    # clock: when the copy waited for us, for the message is filed at the
+    # moment it was said. "" for one given just now, which is live and
+    # stamped as it arrives, and for none that can be read.
+    typevariable CopyLiveUs 10000000
+    method CopyStamp {stanza} {
+        set ts [$self FromServerClock [ParseTimestamp [dict get $stanza room_stamp]]]
+        if {$ts eq "" || $ts < 0 || [tacky::clock microseconds] - $ts < $CopyLiveUs} { return "" }
+        return $ts
     }
 
     # The windows LiveStamp's rule reads, as trusted_stamp takes them, for a

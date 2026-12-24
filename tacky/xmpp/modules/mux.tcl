@@ -2775,51 +2775,79 @@ tacky::type tacky_mux {
     # notification, a copy of each message that names it, and nothing else
     # of the channel: it is filed and told as a message of the channel's is
     # (message OnSubscribedRoomMessage, which hears the channel itself first
-    # and keeps to its encryption). From a channel of a room we are a member
-    # of alone. One this device has not heard of is held while its room is
-    # asked for its channels, MENTION_HELD_MAX of them and one question a
-    # room in MENTION_ASK_MS, and dropped unless the room lists it.
+    # and keeps to its encryption), at the time the service gave the copy.
+    # From a channel of a room we are a member of alone. One this device has
+    # not heard of is held while its room is asked for its channels,
+    # MENTION_HELD_MAX of them and one question a room in MENTION_ASK_MS (a
+    # copy that comes sooner waits for the next), and dropped when the room
+    # does not list it. A question that failed is asked once more; what
+    # still cannot be filed is told as <Mentioned>.
     typevariable MENTION_HELD_MAX 32
     typevariable MENTION_ASK_MS 60000
-    # room JID -> {at MS held {{jid message} ..}}, held only while it is asked
+    # room JID -> {at MS asking N timer ID held {{jid notification own tries} ..}}:
+    # when the room was last asked, the question out (0 for none), the next
+    # one's timer, and what waits for it.
     variable MentionAsked {}
 
-    # STANZA, of the bare JID $jid, with the groupchat INNER in it: 1 when it
-    # is the MUX rooms' to say (filed, held or dropped), 0 when not.
-    method MentionCopy {jid stanza inner} {
-        # The service has judged that it names us (by our occupant id, a hat,
-        # our role), which a channel we are not in does not let us tell. Not
-        # our own message's copy.
+    # STANZA, of the bare JID $jid, is the notification N (mucmention.tcl's
+    # parse): 1 when it is the MUX rooms' to say, 0 when not.
+    method MentionCopy {jid stanza n} {
         set own [expr {"own" in [xsearch $stanza no-push -gather @kind]}]
-        dict set inner mentions_us [expr {!$own}]
         set c [$self ChannelOf $jid]
         if {$c ne ""} {
             if {[$self MemberState [dict get $c room]] ne "member"} { return 0 }
-            $client message OnSubscribedRoomMessage $jid $inner
+            $self FileMention $jid $n $own
             return 1
         }
         set room [$self MemberRoomFor $jid]
         if {$room eq ""} { return 0 }
-        set a [dict getdef $MentionAsked $room {at "" held {}}]
-        set now [tacky::clock milliseconds]
-        if {![llength [dict get $a held]]
-                && [dict get $a at] ne "" && $now - [dict get $a at] < $MENTION_ASK_MS} {
-            jlog inform "mux: a mention from $jid, which $room did not list just now: dropped"
-            return 1
-        }
+        set a [dict getdef $MentionAsked $room {at "" asking 0 timer "" held {}}]
         if {[llength [dict get $a held]] >= $MENTION_HELD_MAX} {
-            jlog warn "mux: more than $MENTION_HELD_MAX mentions wait for $room's channels: one from $jid dropped"
+            jlog warn "mux: more than $MENTION_HELD_MAX mentions wait for $room's channels: one from $jid not filed"
+            $client muc TellMention $jid $n
             return 1
         }
-        set ask [expr {![llength [dict get $a held]]}]
-        dict lappend a held [list $jid $inner]
-        if {$ask} { dict set a at $now }
+        dict lappend a held [list $jid $n $own 0]
         dict set MentionAsked $room $a
-        if {$ask} {
-            $self channels -room $room -command [mymethod OnMentionListed $room] \
-                -onerror [mymethod OnMentionListed $room]
-        }
+        $self MentionNext $room
         return 1
+    }
+
+    # The copy N filed under its channel. The service has judged that it
+    # names us (by our occupant id, a hat, our role), which a channel we are
+    # not in does not let us tell; not our own message's copy (OWN).
+    method FileMention {jid n own} {
+        set inner [dict get $n message]
+        dict set inner mentions_us [expr {!$own}]
+        dict set inner room_stamp [dict get $n stamp]
+        $client message OnSubscribedRoomMessage $jid $inner
+    }
+
+    # The next question for the copies ROOM holds: now, or when the minute
+    # since the last is over.
+    method MentionNext {room} {
+        set a [dict get $MentionAsked $room]
+        if {[dict get $a asking] || [dict get $a timer] ne "" || ![llength [dict get $a held]]} return
+        set wait 0
+        if {[dict get $a at] ne ""} {
+            set wait [expr {[dict get $a at] + $MENTION_ASK_MS - [tacky::clock milliseconds]}]
+        }
+        if {$wait > 0} {
+            dict set MentionAsked $room timer \
+                [tacky::clock after [expr {min($wait, $MENTION_ASK_MS)}] [list catch [mymethod MentionAsk $room]]]
+            return
+        }
+        $self MentionAsk $room
+    }
+
+    method MentionAsk {room} {
+        if {![dict exists $MentionAsked $room]} return
+        set n [incr Seq]
+        dict set MentionAsked $room timer ""
+        dict set MentionAsked $room asking $n
+        dict set MentionAsked $room at [tacky::clock milliseconds]
+        $self channels -room $room -command [mymethod OnMentionListed $room $n 1] \
+            -onerror [mymethod OnMentionListed $room $n 0]
     }
 
     # The room we are a member of whose channel $jid may be by its address
@@ -2835,24 +2863,44 @@ tacky::type tacky_mux {
         return $best
     }
 
-    # The room's list is in (LearnItem kept its channels), or was refused.
-    method OnMentionListed {room answer} {
-        if {![dict exists $MentionAsked $room]} return
+    # The room's list is in (LISTED 1: LearnItem kept its channels), or the
+    # question failed.
+    method OnMentionListed {room n listed answer} {
+        if {![dict exists $MentionAsked $room] || [dict get $MentionAsked $room asking] != $n} return
         set held [dict get $MentionAsked $room held]
+        dict set MentionAsked $room asking 0
         dict set MentionAsked $room held {}
+        set again {}
         foreach h $held {
-            lassign $h jid inner
+            lassign $h jid copy own tries
             set c [$self ChannelOf $jid]
-            if {$c eq "" || [dict get $c room] ne $room || [$self MemberState $room] ne "member"} {
+            if {$c ne "" && [dict get $c room] eq $room && [$self MemberState $room] eq "member"} {
+                $self FileMention $jid $copy $own
+            } elseif {$listed} {
                 jlog inform "mux: a mention from $jid, which is no channel $room lists: dropped"
-                continue
+            } elseif {$tries} {
+                jlog inform "mux: a mention from $jid not filed: $room does not list its channels ($answer)"
+                $client muc TellMention $jid $copy
+            } else {
+                lappend again [list $jid $copy $own 1]
             }
-            $client message OnSubscribedRoomMessage $jid $inner
+        }
+        # (filing may have brought more)
+        dict set MentionAsked $room held [concat $again [dict get $MentionAsked $room held]]
+        $self MentionNext $room
+    }
+
+    # A new session: what the last one's question left is asked for anew.
+    method MentionsAgain {} {
+        foreach room [dict keys $MentionAsked] {
+            tacky::clock after cancel [dict get $MentionAsked $room timer]
+            if {![llength [dict get $MentionAsked $room held]]} { dict unset MentionAsked $room; continue }
+            $self MentionAsk $room
         }
     }
 
     method OnReady {args} {
-        set MentionAsked {}
+        $self MentionsAgain
         set Checking {}
         set Held {}
         set DomainAsked {}

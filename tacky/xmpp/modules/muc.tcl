@@ -8496,11 +8496,17 @@ tacky::type tacky_muc {
         if {[info exists Rooms($room)] && [dict get $Rooms($room) joined]} return
         # A MUX room's channel: no history brings the message at a join, this
         # copy is the message itself (mux.tcl MentionCopy).
-        if {[$client has mux] && [$client mux MentionCopy $room $stanza [dict get $n message]]} return
+        if {[$client has mux] && [$client mux MentionCopy $room $stanza $n]} return
         if {[catch {$client message IsKnownRoom $room} known] || !$known} {
             $self Stranger [xsearch $stanza -get @from] $stanza
             return
         }
+        $self TellMention $room $n
+    }
+
+    # <Mentioned> for the notification N (mucmention.tcl's parse) of ROOM,
+    # once. mux.tcl's too, for a copy it could not file.
+    method TellMention {room n} {
         set inner [dict get $n message]
         set id ""
         foreach sid [xsearch $inner stanza-id -ns urn:xmpp:sid:0] {
