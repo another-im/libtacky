@@ -3288,7 +3288,12 @@ a verified contact nothing changes until the user says so; show it like a
 changed safety number. When the contact asked to join by an invite of yours
 with the new key, `chatmail accept_key -jid J -fpr F` takes it. A code that
 names another key than the one known for its address, verified or not, is refused with
-`{CHATMAIL KEY_DIFFERS fpr}`; ask, then `chatmail join -replace_key 1`.
+`{CHATMAIL KEY_DIFFERS fpr}`; ask, then `chatmail join -replace_key 1`. Ask it as
+an open question, not as a step to confirm: the key held may be a wrong one too
+(somebody can write in a person's name before they do), so the answer is to
+compare with the person. A join once started takes the code's key for its
+address for 7 days, and a code with a key a contact has is a join with that
+contact, whatever address it names.
 
 A group you hear of from somebody you never wrote to is shown, but writing
 to it fails with `{CHATMAIL GROUP_UNKNOWN}` until a contact of yours writes
@@ -3328,8 +3333,9 @@ mail itself. A new device knows them once the archive has been read.
   opens as read.
 - What waited in a group's name stays as an "encrypted message" notice in the
   chat with the address it came from, also when that is a contact's new one.
-- A group message dated before the group's last change is shown in the group,
-  marked unverified, though its sender is not known to be a member.
+- What somebody wrote to a group before they left waits, and then stays a notice,
+  when this device never heard that they were in it (they left over 60 days
+  before the first message it has).
 - A device whose clock is behind by more than a minute can miss that a member
   just added was removed again.
 - An older version on another device of the account shows the encrypted steps of
