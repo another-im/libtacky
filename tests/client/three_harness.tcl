@@ -32,11 +32,24 @@ set ::three::env [tacky_env -mock conn -own-pep 1 -backend-client [list \
     set ::three::Up {}
     set ::three::Log {}
     omemo_fake_server create ::three_pep
+    # `::three::keys` keeps clear of the entry a device names by its random id,
+    # but an id is drawn in a first session, after the keys were chosen: one
+    # whose entry would be in their bucket is drawn again (it was one run in
+    # fifty, and the device then wrote in the bucket the case watches).
+    rename ::xmpp::client::omemo::drawDeviceId ::three::realDraw
+    proc ::xmpp::client::omemo::drawDeviceId {} {
+        while 1 {
+            set id [::three::realDraw]
+            if {[::tacky_sync::BidOf tacky privacy-device/$id] ne [::tacky_sync::BidOf tacky t/k0]} { return $id }
+        }
+    }
 } -extra-cleanup {
     lassign $::three::saved ::tacky_sync::PUBLISH_MS ::tacky_sync::MERGE_JITTER_MS \
         ::xmpp::client::pte_seal::RESEAL_JITTER_MS
     foreach who {b c} { catch {[::three::cl $who] destroy} }
     ::three_pep destroy
+    rename ::xmpp::client::omemo::drawDeviceId {}
+    rename ::three::realDraw ::xmpp::client::omemo::drawDeviceId
     file delete -force -- $::three::root
 }]
 
