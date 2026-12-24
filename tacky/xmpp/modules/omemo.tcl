@@ -1700,6 +1700,7 @@ tacky::type tacky_omemo {
         tacky::clock after cancel $PullHoldToken
         tacky::clock after cancel $RoomsFlushToken
         dict for {- w} $ChannelWaits { catch {tacky::clock after cancel [dict get $w timer]} }
+        dict for {- ts} $ReAsks { foreach t $ts { catch {tacky::clock after cancel $t} } }
         if {$UnheardToken ne ""} {
             tacky::clock after cancel $UnheardToken
             $self StoreUnheard
@@ -2260,7 +2261,7 @@ tacky::type tacky_omemo {
         incr Generation
         set Connected 0
         # No room's wait to hear what it is runs without a stream (ModeWait).
-        foreach room [dict keys $ChannelWaits] {
+        foreach room [lsort -unique [concat [dict keys $ChannelWaits] [dict keys $ReAsks]]] {
             if {[dict exists $Waited $room]} { $self ChannelWaitDone $room }
         }
         foreach peerJid [dict keys $PrepareState] { $self AnswerPrepared $peerJid }
@@ -7315,7 +7316,25 @@ tacky::type tacky_omemo {
                 && ([catch {$client muc IsKnown $room} known] || !$known)} {
             catch {$client muc FollowChannel $room}
         }
+        $self ReAskSoon $room
         $self ChannelWait $room $why "the room did not say whether it is encrypted" UNKNOWN
+    }
+
+    # While something waits to hear what $room is, the room is asked again
+    # inside the wait (REASK_MS after its start), and at once when it lets
+    # us in (OnMucJoined): an answer lost on the way, or a join that came
+    # after the first question went unanswered, would otherwise be asked
+    # again by muc only after the wait had failed what was written. The
+    # chain ends with the wait (ChannelWaitDone).
+    typevariable REASK_MS {5000 10000 20000}
+    variable ReAsks {}
+    method ReAskSoon {room} {
+        if {[dict exists $ReAsks $room] || !$Connected} return
+        dict set ReAsks $room [lmap ms $REASK_MS { tacky::clock after $ms [mymethod ReAsk $room] }]
+    }
+    method ReAsk {room} {
+        if {!$Connected || ![$self RoomUnheard $room]} return
+        catch {$client muc AskInfoAgain $room}
     }
 
     # Whether a gateway serves $room, as last known (RoomGateway).
@@ -7522,6 +7541,9 @@ tacky::type tacky_omemo {
         if {$room eq ""} return
         $self RoomEntry $room
         $self EmitRoomStatus $room
+        # Something waits to hear what the room is, and the room has us
+        # now: asked at once (ReAsk).
+        if {![catch {roomOf [dict get $args -jid]} r] && [dict exists $ReAsks $r]} { $self ReAsk $r }
     }
 
     # The room's members changed (muc MemberList): a new member's lists are
@@ -8011,6 +8033,10 @@ tacky::type tacky_omemo {
 
     # The channel answered: the next wait starts afresh.
     method ChannelWaitDone {room} {
+        if {[dict exists $ReAsks $room]} {
+            foreach t [dict get $ReAsks $room] { catch {tacky::clock after cancel $t} }
+            dict unset ReAsks $room
+        }
         if {![dict exists $ChannelWaits $room]} return
         catch {tacky::clock after cancel [dict get $ChannelWaits $room timer]}
         dict unset ChannelWaits $room

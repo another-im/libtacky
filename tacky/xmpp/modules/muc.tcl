@@ -1620,6 +1620,25 @@ tacky::type tacky_muc {
         $self TellHeard $roomJid
     }
 
+    # The room is asked what it is once more, whatever became of the last
+    # question (omemo ReAsk: something waits to hear, and an answer may
+    # have been lost): a room we are in or joining its disco#info again,
+    # one followed alone the same, any other as AskRoom asks it.
+    method AskInfoAgain {roomJid} {
+        if {[catch {jid norm [jid bare $roomJid]} roomJid] || $roomJid eq ""
+                || [catch {$client conn connected_since} since] || $since == 0
+                || [info exists Hidden($roomJid)] || [$self Heard $roomJid]} return
+        if {[info exists Rooms($roomJid)]} {
+            dict set Rooms($roomJid) infoPending 0
+            $self FetchRoomInfo $roomJid
+        } elseif {[info exists SubRooms($roomJid)]} {
+            dict set SubRooms($roomJid) asked 0
+            $self SubRoom $roomJid
+        } else {
+            $self AskRoom $roomJid
+        }
+    }
+
     # What is known of the room for Heard may have changed.
     method TellHeard {roomJid} {
         catch {$client omemo RoomHeard $roomJid}

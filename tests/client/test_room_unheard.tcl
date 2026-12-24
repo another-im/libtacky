@@ -759,6 +759,76 @@ test room-unheard-an-error-that-is-no-answer-keeps-the-line {item-not-found (wha
         lappend out [::t::state XYZZY-line] [::t::wire]
     } -result {1 1 1 1 {pending omemo {}} 0 {failed omemo room_unknown} {{} {}}}
 
+test room-unheard-written-offline-goes-when-the-room-answers-inside-the-wait {a line and a file written before the first connection, then a live stream with the room silent for ten seconds, then its answer (private): the line leaves under OMEMO and the file goes up encrypted, nothing fails; the wait began with the stream} \
+    {*}$::t::common -body {
+        ::t::people; ::t::bookmarked
+        tacky::clock freeze
+        try {
+            c message send -chat $::t::ROOM?join -body "XYZZY-line"
+            ::t::fileTo XYZZY-file.png
+            tacky::clock advance 600000
+            ::t::settle
+            ::t::up
+            c message RetryPending "" 1
+            ::t::joinOut
+            tacky::clock advance 10000
+            ::t::settle
+            set held [list [llength [::t::toRoom]] [llength $::t::uploads] [::t::state XYZZY-line]]
+            ::t::plainSays $::t::PRIVATE
+            ::t::joinIn
+        } finally {
+            tacky::clock thaw -drop
+        }
+        list $held [::t::sealed] [::t::state XYZZY-line] \
+            [lmap u $::t::uploads { string is true -strict [dict get $u -encrypt] }] \
+            [lsort -unique [lmap r [::t::rows] { dict get $r fail_reason }]] [::t::wire]
+    } -result {{0 0 {pending omemo {}}} 1 {pending omemo {}} 1 {{}} {{} {}}}
+
+test room-unheard-a-lost-answer-is-asked-for-again-inside-the-wait {the room's first disco#info goes unanswered (lost on the way); while a line waits the room is asked again 5, 10 and 20 s into the wait, not first after it; the second question is answered and the line goes, before the bound} \
+    {*}$::t::common -body {
+        ::t::people; ::t::bookmarked; ::t::up
+        tacky::clock freeze
+        try {
+            ::t::joinOut
+            ::t::joinIn
+            c message send -chat $::t::ROOM?join -body "XYZZY-line"
+            ::t::settle
+            # The first question is lost: never answered.
+            foreach st [::t::asked] { set ::t::answered([xsearch $st -get @id]) 1 }
+            set asks {}
+            foreach step {4000 2000 5000 10000} {
+                tacky::clock advance $step
+                ::t::settle
+                lappend asks [llength [::t::asked]]
+                foreach st [::t::asked] { set ::t::answered([xsearch $st -get @id]) 1 }
+            }
+            c message send -chat $::t::ROOM?join -body "XYZZY-line two"
+            ::t::settle
+            tacky::clock advance 3000
+            ::t::settle
+            set before [list [::t::state XYZZY-line] [llength [::t::toRoom]]]
+            # One of the questions is answered after all.
+            array unset ::t::answered *
+            ::t::plainSays $::t::PRIVATE
+        } finally {
+            tacky::clock thaw -drop
+        }
+        list $asks $before [::t::sealed] [::t::wire] [lsort -unique [lmap r [::t::rows] { dict get $r fail_reason }]]
+    } -result {{0 1 1 1} {{pending omemo {}} 0} 2 {{} {}} {{}}}
+
+test room-unheard-asked-at-once-when-the-room-lets-us-in {the room's disco#info was lost while the join was out; a line waits; the room lets us in: it is asked again in that turn, answers, and the line goes} \
+    {*}$::t::common -body {
+        ::t::people; ::t::bookmarked; ::t::up
+        ::t::joinOut
+        c message send -chat $::t::ROOM?join -body "XYZZY-line"
+        ::t::settle
+        foreach st [::t::asked] { set ::t::answered([xsearch $st -get @id]) 1 }
+        ::t::joinIn
+        set asked [llength [::t::asked]]
+        ::t::plainSays $::t::PRIVATE
+        list $asked [::t::sealed] [::t::wire]
+    } -result {1 1 {{} {}}}
+
 # -- the user's switch comes first -----------------------------------------------------
 
 test room-unheard-switched-off-by-the-user-goes-in-the-clear-at-once {the user's own switch for the chat is before the rule: OMEMO switched off in a room that has not said what it is, the line that waited goes in the clear and the next one too, the room still silent; a file goes up unencrypted} \
