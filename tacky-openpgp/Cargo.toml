@@ -32,15 +32,24 @@ capi = []
 
 [dependencies]
 # rPGP, pure Rust, no file or network access on the paths src/lib.rs takes.
-# Default features off: no bzip2 (only ZIP and ZLIB are read). Not the
-# features `large-rsa` (RSA over 8192 bits) and `malformed-artifact-compat`.
-# 0.23 at least: 0.21 and 0.22 came with rsa 0.9 (RUSTSEC-2023-0071, a
-# timing leak of RSA secret keys), and this crate refuses RSA secret keys
-# besides. Pinned: a new version is read before it is taken.
-pgp = { version = "=0.23.1", default-features = false }
-# The random source rPGP's calls take.
-rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
+# Default features off: no bzip2 (only ZIP and ZLIB are read). Pinned: a new
+# version is read before it is taken.
+#
+# 0.22.1 and not 0.23 (2026-12-24): 0.23 needs three pre-release crates it
+# does not make optional, ed448-goldilocks, x448 and sha1-checked, the last on
+# the way of every fingerprint. 0.22.1 needs none. It costs two entries in
+# audit.toml, neither within reach here: rsa 0.9 (RUSTSEC-2023-0071, secret key
+# operations: this crate has no RSA secret key) and curve25519-dalek 4.1.3
+# (RUSTSEC-2026-0620, its AVX-512 code, which only a nightly rustc compiles).
+# And src/lib.rs never hands it a DSA, Elgamal, Ed448 or X448 key (`screen`).
+# Go to 0.23 once those three are released.
+pgp = { version = "=0.22.1", default-features = false }
+# The random source rPGP's calls take (its generation of rand_core).
+rand_core = { version = "0.6", features = ["getrandom"] }
 zeroize = "1"
+# For Bytes::from_owner: rPGP's message builder takes its text as Bytes, and
+# an owner that wipes itself leaves no copy of a secret key behind.
+bytes = "1.9"
 
 # rPGP brings every algorithm of its standards, most of which no message of
 # ours uses, and as it is built by default adds 6.8 MB to a program. For size
@@ -53,7 +62,7 @@ codegen-units = 1
 
 [dev-dependencies]
 # tests/openpgp.rs computes a v4 fingerprint itself.
-sha1 = "0.11"
+sha1 = "0.10"
 
 # The curve arithmetic and the hashes of the test build, slow unoptimised.
 [profile.dev.package."*"]

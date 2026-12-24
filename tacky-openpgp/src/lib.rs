@@ -8,8 +8,8 @@
 //! mail's Autocrypt header, the secret half on the devices and, encrypted with a backup code,
 //! in a whitelisted PEP node), messages signed then encrypted to every
 //! recipient and to the sender, and SecureJoin's symmetric handshake
-//! messages. This module is those operations and nothing more: no keyring,
-//! no trust model, no state. Every key and message crosses as bytes,
+//! messages. This crate is those operations and nothing more: no keyring,
+//! no trust model, no state but the public keys it checked last (`CHECKED`). Every key and message crosses as bytes,
 //! binary or ASCII-armored (both are read; binary is written, [`armor`]
 //! makes the text form).
 //!
@@ -63,6 +63,12 @@
 //! (RUSTSEC-2023-0071, in rsa before 0.10) is nothing a peer can measure
 //! here.
 //!
+//! A key is walked packet by packet before rPGP sees it (`screen`): a DSA,
+//! Elgamal, Ed448 or X448 key and an RSA one of under 2048 or over 4096 bits
+//! are refused, such a subkey left out, user attributes (pictures) too, and
+//! nothing of them is parsed. Every honest key of today passes; reading
+//! DSA's parameters alone took 2 ms a key, and a sender may have many.
+//!
 //! Not here: the post-quantum algorithms (rPGP's `pqc`), v6 keys of our own.
 #![allow(clippy::indexing_slicing)]
 // Unsafe code is for the C boundary alone: `ffi` allows it on itself.
@@ -71,12 +77,14 @@
 #[cfg(feature = "capi")]
 pub mod ffi;
 
+use std::borrow::Cow;
 use std::io::{BufReader, Read};
+use std::sync::{Mutex, PoisonError};
 
 use pgp::armor::{self, BlockType, Dearmor};
 use pgp::composed::{
-    Deserializable, DetachedSignature, EncryptionCaps, Esk, KeyType, Message, MessageBuilder, SecretKeyParamsBuilder, SignedPublicKey, SignedPublicSubKey, SignedSecretKey,
-    SubkeyParamsBuilder, SubpacketConfig,
+    Deserializable, DetachedSignature, EncryptionCaps, Esk, KeyType, Message, MessageBuilder,
+    SecretKeyParamsBuilder, SignedPublicKey, SignedPublicSubKey, SignedSecretKey, SubkeyParamsBuilder, SubpacketConfig,
 };
 use pgp::crypto::aead::{AeadAlgorithm, ChunkSize};
 use pgp::crypto::ecc_curve::ECCCurve;
@@ -86,12 +94,9 @@ use pgp::crypto::sym::SymmetricKeyAlgorithm;
 use pgp::packet::{Signature, SignatureType, Subpacket, SubpacketData};
 use pgp::ser::Serialize;
 use pgp::types::{
-    CompressionAlgorithm, Fingerprint, KeyDetails, KeyVersion, Password,
-    PublicParams, SigningKey, StringToKey, Tag, Timestamp,
+    CompressionAlgorithm, Fingerprint, KeyDetails, KeyVersion, Password, PublicParams, SigningKey, StringToKey, Tag, Timestamp,
 };
-use rand::Rng;
-use rand::rand_core::UnwrapErr;
-use rand::rngs::SysRng;
+use rand_core::{OsRng, RngCore};
 use zeroize::Zeroizing;
 
 /// The most plaintext a decryption may be asked to return: 256 MiB.
@@ -115,7 +120,7 @@ pub const MAX_KEY_PARTS: usize = 1024;
 
 /// The most subkeys and the most user ids looked at, and the most
 /// self-signatures checked for each and for the key itself.
-const MAX_SUBKEYS: usize = 16;
+const MAX_SUBKEYS: usize = 8;
 const MAX_USERS: usize = 16;
 const MAX_CHECKS: usize = 4;
 
@@ -131,8 +136,13 @@ pub const MAX_SIGNATURES: usize = 8;
 
 /// The generator rPGP's calls take: the operating system's. A failure of it
 /// panics, which the C ABI answers as an internal error.
-fn os_rng() -> UnwrapErr<SysRng> {
-    UnwrapErr(SysRng)
+fn os_rng() -> OsRng {
+    OsRng
+}
+
+/// A copy of `data` for rPGP's builder that is wiped when it is dropped.
+fn wiped(data: &[u8]) -> bytes::Bytes {
+    bytes::Bytes::from_owner(Zeroizing::new(data.to_vec()))
 }
 
 /// The symmetric cipher of every message this module writes but the
@@ -158,6 +168,9 @@ pub enum Error {
     Decrypt,
     /// The passphrase does not unlock a protected secret key.
     Passphrase,
+    /// A key its own holder has revoked: not to be used any more, and not
+    /// the same as one that does not read.
+    Revoked,
 }
 
 impl std::fmt::Display for Error {
@@ -168,6 +181,7 @@ impl std::fmt::Display for Error {
             Error::Message => "not a readable OpenPGP message",
             Error::Decrypt => "the message does not decrypt with this key or passphrase",
             Error::Passphrase => "the passphrase does not unlock the secret key",
+            Error::Revoked => "a revoked OpenPGP key",
         })
     }
 }
@@ -238,6 +252,9 @@ pub struct KeyInfo {
     pub subkeys: Vec<SubkeyInfo>,
     /// Whether the key read was a secret key.
     pub secret: bool,
+    /// Whether a message can be encrypted to it now: an encryption subkey,
+    /// neither it nor the key expired.
+    pub encrypts: bool,
 }
 
 // ---- reading -------------------------------------------------------------
@@ -269,8 +286,8 @@ fn newest(sigs: &[Signature], check: impl Fn(&Signature) -> bool) -> Option<Sign
 /// `key` down to what its own valid self-signatures say: the newest
 /// certification of each user id, the newest direct signature, the newest
 /// binding of each subkey (a signing one with its back signature), whatever
-/// is revoked left out. [`Error::Key`] for a revoked key, one with no valid
-/// self-signature or one over the limits.
+/// is revoked left out. [`Error::Revoked`] for a revoked key, [`Error::Key`]
+/// for one with no valid self-signature or one over the limits.
 fn certificate(key: SignedPublicKey) -> Result<SignedPublicKey> {
     let SignedPublicKey { primary_key, mut details, public_subkeys } = key;
     let parts = details.revocation_signatures.len()
@@ -286,7 +303,7 @@ fn certificate(key: SignedPublicKey) -> Result<SignedPublicKey> {
     };
     let revocations = mine(&details.revocation_signatures, &[SignatureType::KeyRevocation]);
     if newest(&revocations, |s| s.verify_key(&primary_key).is_ok()).is_some() {
-        return Err(Error::Key);
+        return Err(Error::Revoked);
     }
     details.revocation_signatures = Vec::new();
     details.user_attributes = Vec::new();
@@ -340,6 +357,100 @@ fn certificate(key: SignedPublicKey) -> Result<SignedPublicKey> {
     Ok(SignedPublicKey { primary_key, details, public_subkeys })
 }
 
+/// One packet of `bytes` at `at`: its tag, where its body starts and ends.
+/// None for a header that does not read or a body of no stated length, which
+/// only a data packet has.
+fn packet_at(bytes: &[u8], at: usize) -> Option<(u8, usize, usize)> {
+    let b = *bytes.get(at)?;
+    let byte = |i: usize| bytes.get(at + i).map(|b| usize::from(*b));
+    let (tag, header, len) = if b & 0x80 == 0 {
+        return None;
+    } else if b & 0x40 != 0 {
+        match byte(1)? {
+            l @ 0..=191 => (b & 0x3f, 2, l),
+            l @ 192..=223 => (b & 0x3f, 3, ((l - 192) << 8) + byte(2)? + 192),
+            255 => (b & 0x3f, 6, (byte(2)? << 24) | (byte(3)? << 16) | (byte(4)? << 8) | byte(5)?),
+            _ => return None,
+        }
+    } else {
+        match b & 3 {
+            0 => ((b >> 2) & 15, 2, byte(1)?),
+            1 => ((b >> 2) & 15, 3, (byte(1)? << 8) | byte(2)?),
+            2 => ((b >> 2) & 15, 5, (byte(1)? << 24) | (byte(2)? << 16) | (byte(3)? << 8) | byte(4)?),
+            _ => return None,
+        }
+    };
+    let start = at + header;
+    let end = start.checked_add(len)?;
+    (end <= bytes.len()).then_some((tag, start, end))
+}
+
+/// Whether a (sub)key packet's body is of a kind this crate reads: version 4
+/// or 6, one of today's algorithms, RSA of 2048 to 4096 bits with an
+/// exponent of at most 32.
+fn readable(body: &[u8]) -> bool {
+    let at = match body.first() {
+        Some(4) => 6,
+        Some(6) => 10,
+        _ => return false,
+    };
+    let bits = |i: usize| match body.get(i..i + 2) {
+        Some(b) => usize::from(b[0]) << 8 | usize::from(b[1]),
+        None => 0,
+    };
+    match body.get(5) {
+        // RSA; its encrypt-only and sign-only forms.
+        Some(1..=3) => {
+            let n = bits(at);
+            (2048..=4096).contains(&n) && (2..=32).contains(&bits(at + 2 + n.div_ceil(8)))
+        }
+        // ECDH, ECDSA, EdDSA (legacy), X25519, Ed25519.
+        Some(18 | 19 | 22 | 25 | 27) => true,
+        _ => false,
+    }
+}
+
+/// `raw`, one key, without what is not read of it (the crate's header):
+/// what is left is all rPGP parses.
+fn screen(raw: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
+    let mut out = Zeroizing::new(Vec::with_capacity(raw.len()));
+    let (mut at, mut keep, mut parts) = (0, true, 0);
+    while at < raw.len() {
+        let (tag, start, end) = packet_at(raw, at).ok_or(Error::Key)?;
+        let body = &raw[start..end];
+        match tag {
+            // The key itself, first and once: another begins another key.
+            5 | 6 if at == 0 => {
+                if !readable(body) {
+                    return Err(Error::Key);
+                }
+            }
+            5 | 6 => break,
+            _ if at == 0 => return Err(Error::Key),
+            // A subkey, of the key's own version.
+            7 | 14 => keep = readable(body) && body.first() == raw.get(packet_at(raw, 0).ok_or(Error::Key)?.1),
+            13 => keep = true,
+            2 => {}
+            // A picture goes with its signatures; anything else is padding.
+            17 => keep = false,
+            _ => {
+                at = end;
+                continue;
+            }
+        }
+        // No signature of a key is this large but one with an attachment.
+        if keep && (tag != 2 || body.len() <= 8192) {
+            parts += 1;
+            if parts > MAX_KEY_PARTS {
+                return Err(Error::Key);
+            }
+            out.extend_from_slice(&raw[at..end]);
+        }
+        at = end;
+    }
+    Ok(out)
+}
+
 /// The binary bytes of a key, at most [`MAX_KEY`] of them.
 fn key_bytes(bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
     // Armor is a third longer, and carries headers.
@@ -347,7 +458,7 @@ fn key_bytes(bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
         return Err(Error::Key);
     }
     let raw = Zeroizing::new(if is_armored(bytes) { dearmor(bytes).map_err(|_| Error::Key)? } else { bytes.to_vec() });
-    if raw.len() > MAX_KEY { Err(Error::Key) } else { Ok(raw) }
+    if raw.len() > MAX_KEY { Err(Error::Key) } else { screen(&raw) }
 }
 
 /// A public key, binary or armored, as it is written, none of its
@@ -361,9 +472,37 @@ fn parse_public(bytes: &[u8]) -> Result<SignedPublicKey> {
     }
 }
 
+/// The public keys checked last ([`certificate`]), by the SHA-256 of their
+/// bytes, newest last: a contact's key is checked once and not with every
+/// message (a P-521 key of eight signing subkeys and sixteen user ids took
+/// 33 ms each time). What a check finds hangs on the bytes alone. Public
+/// keys only, nothing secret.
+static CHECKED: Mutex<Vec<(Vec<u8>, SignedPublicKey)>> = Mutex::new(Vec::new());
+
+/// Keys kept in [`CHECKED`], and the most bytes of one.
+const CHECKED_MAX: usize = 64;
+const CHECKED_BYTES: usize = 32 << 10;
+
 /// A public key as [`minimal`] keeps it.
 pub(crate) fn read_public(bytes: &[u8]) -> Result<SignedPublicKey> {
-    certificate(parse_public(bytes)?)
+    let id = (bytes.len() <= CHECKED_BYTES).then(|| HashAlgorithm::Sha256.digest(bytes).ok()).flatten();
+    let mut checked = CHECKED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(at) = id.as_ref().and_then(|id| checked.iter().position(|(k, _)| k == id)) {
+        let entry = checked.remove(at);
+        let key = entry.1.clone();
+        checked.push(entry);
+        return Ok(key);
+    }
+    drop(checked);
+    let key = certificate(parse_public(bytes)?)?;
+    if let Some(id) = id {
+        let mut checked = CHECKED.lock().unwrap_or_else(PoisonError::into_inner);
+        if checked.len() >= CHECKED_MAX {
+            checked.remove(0);
+        }
+        checked.push((id, key.clone()));
+    }
+    Ok(key)
 }
 
 fn parse_secret(raw: &[u8]) -> Result<SignedSecretKey> {
@@ -391,7 +530,7 @@ fn parse_secret(raw: &[u8]) -> Result<SignedSecretKey> {
 /// A secret key, binary or armored.
 pub(crate) fn read_secret(bytes: &[u8]) -> Result<SignedSecretKey> {
     let key = parse_secret(&key_bytes(bytes)?)?;
-    certificate(key.to_public_key())?;
+    read_public(&key.to_public_key().to_bytes().map_err(|_| Error::Key)?)?;
     Ok(key)
 }
 
@@ -402,13 +541,24 @@ pub fn minimal(key: &[u8]) -> Result<Vec<u8>> {
     read_public(key)?.to_bytes().map_err(|_| Error::Key)
 }
 
-/// A message, binary or armored.
+/// The binary bytes of a message, binary or armored.
+fn message_bytes(bytes: &[u8]) -> Result<Cow<'_, [u8]>> {
+    if is_armored(bytes) { dearmor(bytes).map(Cow::Owned) } else { Ok(Cow::Borrowed(bytes)) }
+}
+
+/// A message, its session key packets walked first: each at most 8 KiB, as
+/// far as rPGP 0.22 reads one before it takes the rest of it for packets of
+/// their own (fixed in 0.23), and no more of them than are tried.
 fn read_message(bytes: &[u8]) -> Result<Message<'_>> {
-    if is_armored(bytes) {
-        Message::from_armor(bytes).map(|(m, _)| m).map_err(|_| Error::Message)
-    } else {
-        Message::from_bytes(bytes).map_err(|_| Error::Message)
+    let (mut at, mut n) = (0, 0);
+    while let Some((1 | 3 | 10 | 21, start, end)) = packet_at(bytes, at) {
+        n += 1;
+        if end - start > 8192 || n > 2 * MAX_ESKS {
+            return Err(Error::Message);
+        }
+        at = end;
     }
+    Message::from_bytes(bytes).map_err(|_| Error::Message)
 }
 
 fn hex(fpr: &Fingerprint) -> String {
@@ -484,15 +634,16 @@ pub fn keygen(name: &str, addr: &str) -> Result<Keypair> {
 }
 
 /// The primary fingerprint of a public or secret key, uppercase hex (as
-/// Autocrypt and SecureJoin write it).
+/// Autocrypt and SecureJoin write it): of the key as it is written, a
+/// revoked one too; whether its signatures hold is [`minimal`]'s to say.
 pub fn fingerprint(key: &[u8]) -> Result<String> {
-    Ok(hex(&read_public(key)?.fingerprint()))
+    Ok(hex(&parse_public(key)?.fingerprint()))
 }
 
 fn algo_name(algo: PublicKeyAlgorithm, params: &PublicParams) -> String {
     match (algo, params) {
         (PublicKeyAlgorithm::EdDSALegacy | PublicKeyAlgorithm::Ed25519, _) => "ed25519".into(),
-        (PublicKeyAlgorithm::ECDH, PublicParams::ECDH(p)) => match p.curve_params.curve() {
+        (PublicKeyAlgorithm::ECDH, PublicParams::ECDH(p)) => match p.curve() {
             ECCCurve::Curve25519Legacy => "cv25519".into(),
             ECCCurve::P256 => "nistp256".into(),
             ECCCurve::P384 => "nistp384".into(),
@@ -552,6 +703,7 @@ pub fn info(key: &[u8]) -> Result<KeyInfo> {
             })
             .collect(),
         secret,
+        encrypts: encryption_subkey(&key, Timestamp::now().as_secs()).is_some(),
     })
 }
 
@@ -735,7 +887,7 @@ pub fn encrypt_format(
         Some((key, _)) => Some(signature_subpackets(now, key, &keys)?),
         None => None,
     };
-    let builder = MessageBuilder::from_bytes("", plain.to_vec());
+    let builder = MessageBuilder::from_bytes("", wiped(plain));
     let mut rng = os_rng();
     // The two SEIPD versions are two builder types with the same methods.
     macro_rules! finish {
@@ -774,18 +926,6 @@ pub fn encrypt_format(
         let mut msg = builder.seipd_v1(&mut rng, MESSAGE_CIPHER);
         finish!(msg, false)
     }
-}
-
-/// The primary key and the signing-capable subkeys of `key`, the keys a
-/// signature by its holder can verify against.
-fn verifiers(key: &SignedPublicKey) -> Vec<&dyn pgp::types::VerifyingKey> {
-    let mut out: Vec<&dyn pgp::types::VerifyingKey> = vec![&key.primary_key];
-    for sub in &key.public_subkeys {
-        if sub.signatures.first().is_some_and(|s| s.key_flags().sign()) {
-            out.push(&sub.key);
-        }
-    }
-    out
 }
 
 /// A caller's plaintext limit: 0 is [`DEFAULT_PLAIN`]; over [`MAX_PLAIN`]
@@ -829,9 +969,34 @@ fn check_esks(msg: &Message<'_>, with_password: bool) -> Result<()> {
     if n > MAX_SKESKS { Err(Error::Message) } else { Ok(()) }
 }
 
-/// Whether `sig` may be by `key` or a subkey of it: it names one of them,
-/// or nobody.
-fn may_be_by(sig: &Signature, key: &SignedPublicKey) -> bool {
+/// A part of a key that signs.
+enum Part<'a> {
+    Key(&'a pgp::packet::PublicKey),
+    Sub(&'a pgp::packet::PublicSubkey),
+}
+
+/// The part of `key`, by its fingerprint, that made `sig` as it says of
+/// itself: the key or a signing subkey, neither of them expired when it was
+/// made. None for a signature that names nobody, or no time.
+fn maker<'a>(sig: &Signature, key: &'a SignedPublicKey) -> Option<Part<'a>> {
+    if sig.issuer_fingerprint().is_empty() && sig.issuer_key_id().is_empty() {
+        return None;
+    }
+    let made = sig.created()?.as_secs();
+    if made < key.primary_key.created_at().as_secs() || key_expired(key, made) {
+        return None;
+    }
+    if own(sig, &key.primary_key) {
+        return Some(Part::Key(&key.primary_key));
+    }
+    let sub = key.public_subkeys.iter().find(|s| own(sig, &s.key))?;
+    let binding = sub.signatures.first()?;
+    let since = sub.key.created_at().as_secs();
+    (binding.key_flags().sign() && !expired(binding, since, made)).then_some(Part::Sub(&sub.key))
+}
+
+/// Whether `sig` names `key` or a subkey of it.
+fn names(sig: &Signature, key: &SignedPublicKey) -> bool {
     own(sig, &key.primary_key) || key.public_subkeys.iter().any(|s| own(sig, &s.key))
 }
 
@@ -885,15 +1050,17 @@ fn finish_read(msg: Message<'_>, verify: &[&[u8]], max: usize) -> Result<Decrypt
             skipped.push(n);
             continue;
         };
-        let by_it: Vec<usize> = signatures.iter().filter(|(_, s)| may_be_by(s, &key)).map(|(i, _)| *i).collect();
-        if by_it.is_empty() {
+        if valid || !signatures.iter().any(|(_, s)| names(s, &key)) {
             continue;
         }
-        let Ok(key) = certificate(key) else {
+        let Ok(key) = read_public(k) else {
             skipped.push(n);
             continue;
         };
-        if !valid && by_it.iter().any(|i| verifiers(&key).iter().any(|v| msg.verify_nested_explicit(*i, *v).is_ok())) {
+        if signatures.iter().any(|(i, s)| maker(s, &key).is_some_and(|v| match v {
+            Part::Key(k) => msg.verify_nested_explicit(*i, k).is_ok(),
+            Part::Sub(k) => msg.verify_nested_explicit(*i, k).is_ok(),
+        })) {
             signed_by = hex(&key.fingerprint());
             valid = true;
         }
@@ -909,7 +1076,8 @@ pub fn decrypt(message: &[u8], secret: &[u8], passphrase: &[u8], verify: &[&[u8]
     let key = read_secret(secret)?;
     let pw = Password::from(passphrase);
     unlock(&key, &pw)?;
-    let msg = read_message(message)?;
+    let message = message_bytes(message)?;
+    let msg = read_message(&message)?;
     check_esks(&msg, false)?;
     let msg = msg.decrypt(&pw, &key).map_err(|_| Error::Decrypt)?;
     finish_read(msg, verify, max)
@@ -934,12 +1102,10 @@ pub fn verify(data: &[u8], sig: &[u8], public: &[u8]) -> Result<bool> {
     if sig.signature.hash_alg().is_none_or(weak_hash) {
         return Ok(false);
     }
-    Ok(sig.verify(&key.primary_key, data).is_ok()
-        || key
-            .public_subkeys
-            .iter()
-            .filter(|s| s.signatures.first().is_some_and(|g| g.key_flags().sign()))
-            .any(|s| sig.verify(&s.key, data).is_ok()))
+    Ok(maker(&sig.signature, &key).is_some_and(|v| match v {
+        Part::Key(k) => sig.verify(k, data).is_ok(),
+        Part::Sub(k) => sig.verify(k, data).is_ok(),
+    }))
 }
 
 /// `data` encrypted under `passphrase`, SecureJoin's shape (the module's
@@ -961,7 +1127,7 @@ pub fn symmetric_encrypt(data: &[u8], passphrase: &[u8], sign: Option<(&[u8], &[
     let mut salt = [0u8; 8];
     rng.fill_bytes(&mut salt);
     let s2k = StringToKey::Salted { hash_alg: HashAlgorithm::default(), salt };
-    let mut msg = MessageBuilder::from_bytes("", data.to_vec()).seipd_v2(
+    let mut msg = MessageBuilder::from_bytes("", wiped(data)).seipd_v2(
         &mut rng,
         MESSAGE_CIPHER,
         AeadAlgorithm::Ocb,
@@ -980,7 +1146,8 @@ pub fn symmetric_encrypt(data: &[u8], passphrase: &[u8], sign: Option<(&[u8], &[
 /// `max` bytes of plaintext (0: [`DEFAULT_PLAIN`]).
 pub fn symmetric_decrypt(message: &[u8], passphrase: &[u8], verify: &[&[u8]], max: usize) -> Result<Decrypted> {
     let max = plain_limit(max)?;
-    let msg = read_message(message)?;
+    let message = message_bytes(message)?;
+    let msg = read_message(&message)?;
     check_esks(&msg, true)?;
     let msg = msg.decrypt_with_password(&Password::from(passphrase)).map_err(|_| Error::Decrypt)?;
     finish_read(msg, verify, max)
@@ -998,7 +1165,7 @@ pub fn secret_encrypt(secret: &[u8], passphrase: &[u8]) -> Result<Vec<u8>> {
     let mut rng = os_rng();
     let s2k = StringToKey::new_default(&mut rng);
     let mut msg =
-        MessageBuilder::from_bytes("", bytes.to_vec()).seipd_v1(&mut rng, SymmetricKeyAlgorithm::AES256);
+        MessageBuilder::from_bytes("", wiped(&bytes)).seipd_v1(&mut rng, SymmetricKeyAlgorithm::AES256);
     msg.encrypt_with_password(s2k, &Password::from(passphrase)).map_err(|_| Error::Arg)?;
     msg.to_vec(&mut rng).map_err(|_| Error::Arg)
 }

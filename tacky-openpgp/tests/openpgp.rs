@@ -192,7 +192,7 @@ fn seipd_v1_for_a_key_without_v2() {
         )
         .build()
         .unwrap()
-        .generate(&mut rand::rand_core::UnwrapErr(rand::rngs::SysRng))
+        .generate(rand_core::OsRng)
         .unwrap();
     let old_secret = old.to_bytes().unwrap();
     let old_public = old.to_public_key().to_bytes().unwrap();
@@ -320,7 +320,7 @@ fn protected_keys_want_their_passphrase() {
         )
         .build()
         .unwrap()
-        .generate(&mut rand::rand_core::UnwrapErr(rand::rngs::SysRng))
+        .generate(rand_core::OsRng)
         .unwrap();
     let secret = key.to_bytes().unwrap();
     let public = key.to_public_key().to_bytes().unwrap();

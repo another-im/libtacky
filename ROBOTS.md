@@ -2108,11 +2108,11 @@ Megolm"), reshaped:
   (`SwitchOptional`); a method of it is refused {TACKY MODULE_OFF ox}. Its
   key goes off PEP with it (`ox::Leave`, also run by pubsub at a connect
   with the module off, for a 1.3 beta's leftover).
-- Advisories: RUSTSEC-2023-0071 (rsa's timing, private operations) was in
-  audit.toml while rPGP 0.21 brought rsa 0.9. rPGP 0.23 brings rsa 0.10,
-  which fixed it, and the crate refuses RSA, DSA and Elgamal secret keys, so
-  no such operation is reachable at all. `test_build.sh` fails should an
-  older rsa come back.
+- rPGP is 0.22.1, not 0.23 (2026-12-24): 0.23 needs pre-release crates.
+  Its two advisories (RUSTSEC-2023-0071 in rsa 0.9, RUSTSEC-2026-0620 in
+  curve25519-dalek 4.1.3) are in audit.toml with why neither is within
+  reach; `test_build.sh` holds every other crate to versions without them
+  and tacky-openpgp to no pre-release. Move to 0.23 when its three are out.
 - Bounds are in the crate (tacky-openpgp/src/lib.rs header, tests/hostile.rs),
   the fuzz target `openpgp`; module-side: 8 keys read of a list, 32 kept, a
   signer's list asked at most once a minute and only of a contact.

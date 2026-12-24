@@ -31,6 +31,9 @@ pub const TACKY_OPENPGP_E_DECRYPT: c_int = -10;
 /// A passphrase that does not unlock a protected secret key.
 pub const TACKY_OPENPGP_E_PASSPHRASE: c_int = -11;
 
+/// A key its holder has revoked.
+pub const TACKY_OPENPGP_E_REVOKED: c_int = -12;
+
 /// `f`'s answer, or `on_panic` when it panics: nothing a panic interrupts is
 /// seen again, the closures own their state.
 fn guarded<T>(on_panic: T, f: impl FnOnce() -> T) -> T {
@@ -130,6 +133,7 @@ mod imp {
             Error::Message => TACKY_OPENPGP_E_MESSAGE,
             Error::Decrypt => TACKY_OPENPGP_E_DECRYPT,
             Error::Passphrase => TACKY_OPENPGP_E_PASSPHRASE,
+            Error::Revoked => TACKY_OPENPGP_E_REVOKED,
         }
     }
 
@@ -398,6 +402,7 @@ pub struct PgpInfo {
     algo: Vec<u8>,
     created: u32,
     secret: c_int,
+    encrypts: c_int,
     userids: Vec<Vec<u8>>,
     subkeys: Vec<(Vec<u8>, Vec<u8>, u32, Vec<u8>)>,
 }
@@ -417,6 +422,7 @@ pub unsafe extern "C" fn tacky_openpgp_info(key: *const u8, len: usize, out: *mu
             algo: fpr_c(&i.algo),
             created: i.created,
             secret: c_int::from(i.secret),
+            encrypts: c_int::from(i.encrypts),
             userids: i.userids.iter().map(|u| fpr_c(u)).collect(),
             subkeys: i
                 .subkeys
@@ -467,6 +473,13 @@ pub unsafe extern "C" fn tacky_openpgp_info_get(i: *const PgpInfo, created: *mut
 pub unsafe extern "C" fn tacky_openpgp_info_algo(i: *const PgpInfo) -> *const c_char {
     // SAFETY: a live info or null.
     c_str(unsafe { i.as_ref() }.map(|i| &i.algo))
+}
+
+/// As the header states for `tacky_openpgp_info_encrypts`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_openpgp_info_encrypts(i: *const PgpInfo) -> c_int {
+    // SAFETY: a live info or null.
+    unsafe { i.as_ref() }.map_or(0, |i| i.encrypts)
 }
 
 /// As the header states for `tacky_openpgp_info_userid`.

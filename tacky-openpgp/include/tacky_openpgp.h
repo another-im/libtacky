@@ -22,8 +22,10 @@
  * What a hostile key or message may cost is bounded: a key of over 256 KiB
  * or 1024 components, a message with over 1024 recipients or 8 signatures,
  * or a passphrase message that wants over 128 MiB or four passes of Argon2,
- * is refused. An RSA, DSA or Elgamal secret key is refused everywhere
- * (TACKY_OPENPGP_E_KEY); such a public key is encrypted to and verified
+ * is refused. Keys are of today's kinds (Ed25519, X25519, their legacy
+ * forms, the NIST and Brainpool curves, RSA of 2048 to 4096 bits); DSA,
+ * Elgamal, Ed448 and X448 ones are not read, and an RSA secret key is refused
+ * (TACKY_OPENPGP_E_KEY): an RSA key is a peer's, to encrypt to and verify
  * with.
  *
  * Statuses are 0 for success or a negative TACKY_OPENPGP_E_* code.
@@ -45,7 +47,7 @@ extern "C" {
 #define TACKY_OPENPGP_E_ARG        (-5)
 /* An internal failure: a Rust panic, caught before it reaches the caller. */
 #define TACKY_OPENPGP_E_INTERNAL   (-6)
-/* A key that does not parse, has no valid self-signature, is revoked, over
+/* A key that does not parse, has no valid self-signature, is over
  * the limits or cannot do the operation (a public key where a secret one is
  * wanted, no encryption subkey that has not expired, an RSA secret key). */
 #define TACKY_OPENPGP_E_KEY        (-8)
@@ -57,6 +59,9 @@ extern "C" {
 #define TACKY_OPENPGP_E_DECRYPT    (-10)
 /* A passphrase that does not unlock a protected secret key. */
 #define TACKY_OPENPGP_E_PASSPHRASE (-11)
+/* A key its own holder has revoked: no longer to be used, unlike one that
+ * does not read. */
+#define TACKY_OPENPGP_E_REVOKED    (-12)
 
 typedef struct tacky_openpgp tacky_openpgp_t;
 
@@ -67,14 +72,16 @@ typedef struct tacky_openpgp tacky_openpgp_t;
 int tacky_openpgp_keygen(const uint8_t *name, size_t name_len,
                                 const uint8_t *addr, size_t addr_len,
                                 tacky_openpgp_t **out);
-/* fpr: the primary fingerprint of a public or secret key, uppercase hex. */
+/* fpr: the primary fingerprint of a public or secret key as it is written,
+ * uppercase hex; none of its signatures is checked, and a revoked key has
+ * one too. */
 int tacky_openpgp_fingerprint(const uint8_t *key, size_t len,
                                      tacky_openpgp_t **out);
 /* data: a public key (or a secret one's public half), binary, down to what
  * its holder's own valid signatures say: the newest self-signature of each
  * user id, subkey and of the key itself, nobody else's certifications, the
  * revoked parts dropped. What to keep of a peer's key: every later call
- * then pays for nothing else. TACKY_OPENPGP_E_KEY for a revoked key. */
+ * then pays for nothing else. */
 int tacky_openpgp_minimal(const uint8_t *key, size_t len, tacky_openpgp_t **out);
 /* data: the ASCII armor of binary OpenPGP data (its block type from the
  * first packet), and the binary inside armor. */
@@ -169,6 +176,9 @@ int tacky_openpgp_info(const uint8_t *key, size_t len, tacky_openpgp_info_t **ou
 const char *tacky_openpgp_info_get(const tacky_openpgp_info_t *i, uint32_t *created,
                                           int *secret, size_t *n_userids, size_t *n_subkeys);
 const char *tacky_openpgp_info_algo(const tacky_openpgp_info_t *i);
+/* 1 when a message can be encrypted to the key now: it has an encryption
+ * subkey, and neither has expired. */
+int tacky_openpgp_info_encrypts(const tacky_openpgp_info_t *i);
 const char *tacky_openpgp_info_userid(const tacky_openpgp_info_t *i, size_t index);
 const char *tacky_openpgp_info_subkey(const tacky_openpgp_info_t *i, size_t index,
                                              const char **algo, uint32_t *created, const char **usage);

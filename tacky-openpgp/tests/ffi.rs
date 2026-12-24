@@ -103,6 +103,7 @@ fn round_trip_through_the_c_abi() {
         assert_eq!((ifpr.to_str().unwrap(), sec, nu, ns), (fpr.as_str(), 1, 1, 1));
         assert!(created > 1_700_000_000);
         assert_eq!(CStr::from_ptr(tacky_openpgp_info_algo(i)).to_str().unwrap(), "ed25519");
+        assert_eq!((tacky_openpgp_info_encrypts(i), tacky_openpgp_info_encrypts(null())), (1, 0));
         assert_eq!(CStr::from_ptr(tacky_openpgp_info_userid(i, 0)).to_str().unwrap(), "Ann <ann@example.org>");
         assert_eq!(CStr::from_ptr(tacky_openpgp_info_userid(i, 1)).to_bytes(), b"", "past the end");
         let (mut algo, mut screated, mut usage) = (null(), 0u32, null());
@@ -181,7 +182,7 @@ fn header_and_source_agree() {
         .filter_map(|s| s.rsplit(ident).next())
         .filter(|name| name.starts_with("tacky_openpgp_"))
         .collect();
-    assert_eq!(defined.len(), 25);
+    assert_eq!(defined.len(), 26);
     assert_eq!(defined, declared);
     let of_header: BTreeMap<&str, i64> = code
         .lines()
@@ -199,6 +200,6 @@ fn header_and_source_agree() {
             Some((name, value.trim_end_matches(';').parse().ok()?))
         })
         .collect();
-    assert_eq!(of_header.len(), 7 + 4);
+    assert_eq!(of_header.len(), 8 + 4);
     assert_eq!(of_header, of_source);
 }

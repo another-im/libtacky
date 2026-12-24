@@ -24,17 +24,23 @@ Keys and messages come from strangers, so each cost is bounded before it is
 paid: 256 KiB and 1024 components a key, four self-signatures checked for
 each part, 1024 recipients and 8 signatures a message, the plaintext the
 caller allows, one compressed packet inside another, and 128 MiB and four
-passes of Argon2 for a passphrase. A revoked key is refused, a revoked or
-expired subkey not used. A message signature by MD5, SHA-1 or RIPEMD-160
-counts as none. `tests/hostile.rs` holds each.
+passes of Argon2 for a passphrase. A key is walked before rPGP parses it: DSA,
+Elgamal, Ed448 and X448 keys and RSA ones under 2048 or over 4096 bits are not
+read. The keys checked last are remembered, so a sender's key costs once, not
+with every message. A revoked key is told apart from an unreadable one and
+refused; a revoked or expired subkey is not used, and what an expired key signs
+counts as unsigned, as does a signature by MD5, SHA-1 or RIPEMD-160 or one that
+names nobody. `tests/hostile.rs` holds each.
 
-## RSA and RUSTSEC-2023-0071
+## Which rPGP, and its advisories
 
-rPGP carries the `rsa` crate, because peers have RSA keys. The Marvin timing
-leak (RUSTSEC-2023-0071) is in RSA's private operations and was fixed in rsa
-0.10, which this crate locks. Besides, it never holds an RSA secret key: none
-is generated, and one handed in, by a restored backup for instance, is
-refused, as DSA and Elgamal ones are.
+rPGP 0.22.1, the newest release without pre-release dependencies: 0.23 cannot
+be built without ed448-goldilocks, x448 and sha1-checked, none of them released.
+It brings two crates with an advisory, neither within reach (`audit.toml` says
+it in full): rsa 0.9 leaks through the timing of RSA's secret key operations
+(RUSTSEC-2023-0071), and this crate never holds an RSA secret key, none is made
+and one handed in is refused; curve25519-dalek 4.1.3 errs in AVX-512 code that a
+stable compiler does not build (RUSTSEC-2026-0620).
 
 ## Tests
 
