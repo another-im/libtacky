@@ -704,8 +704,10 @@ test video-rtc-screen-stop-releases {juliet stops sharing with her camera off (-
         lappend r [list sharing [::tacky::media::native::TestScreen]]
         c.calls set_video -sid $sid -on 0 -source camera
         lappend waits [vc_wait {[vc_get $R <PeerState> -video_muted] eq "1"}]
+        # Her camera, never on in this call, is not opened by it (issue #139).
         lappend r [list off [::tacky::media::native::TestScreen] \
-            [dict get [lindex [c.calls list] 0] video_muted] [vc_get $R <PeerState> -video_muted]]
+            [dict get [lindex [c.calls list] 0] video_muted] [vc_get $R <PeerState> -video_muted] \
+            [dict get [::tacky::media::native::TestCamera] open]]
         # Shared again, then stopped with the camera on.
         c.calls set_video -sid $sid -on 1 -source screen
         lappend r [list again [::tacky::media::native::TestScreen]]
@@ -718,7 +720,7 @@ test video-rtc-screen-stop-releases {juliet stops sharing with her camera off (-
         lappend waits [vc_wait {[vc_has $J <Ended>] && [vc_has $R <Ended>]}]
         if {0 in $waits} { lappend r [list timed-out $waits {*}[vc_diag]] }
         set r
-    } -result {{sharing {open 1 users 1}} {off {open 0 users 0} 1 1} {again {open 1 users 1}} {camera {open 0 users 0} 0 1}}
+    } -result {{sharing {open 1 users 1}} {off {open 0 users 0} 1 1 0} {again {open 1 users 1}} {camera {open 0 users 0} 0 1}}
 
 test video-rtc-screen-given-up-for-no-camera {juliet ends her share by going back to a camera no one can open (issue #139): the capture stops, romeo gets no frame more, her video is off on both sides; set_screen_share 0 and set_video off end it too, and the camera comes back once there is one} \
     -constraints {nativeMedia renegotiates screenCapture} {*}$vc_env -body {

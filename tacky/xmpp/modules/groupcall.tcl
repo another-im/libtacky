@@ -664,6 +664,13 @@ tacky::type tacky_groupcall {
         # Said before the legs: a share this ends on one leg ends on the
         # others (OnLegScreen), their camera as asked here.
         dict set StateX($room) camera [expr {$opts(-on) ? 1 : 0}]
+        # Our video off ends a share the backend captures, for the call and
+        # not only on the legs that carry it by now (issue #139): with
+        # nobody else in the call yet, or a leg still coming up, none said
+        # <ScreenShare> 0, and whoever came next was sent the screen.
+        if {!$opts(-on) && [$self SharesNatively]} {
+            $self set_screen_share -jid $room -enabled 0
+        }
         dict for {nick peer} [dict get $Rooms($room) peers] {
             if {[dict get $peer sid] eq ""} continue
             if {[catch {$client calls set_video -sid [dict get $peer sid] -on $opts(-on)} err]} {
@@ -798,9 +805,7 @@ tacky::type tacky_groupcall {
     method ShareLeg {room sid} {
         if {$sid eq "" || ![info exists StateX($room)]} return
         set on [dict getdef $StateX($room) screen 0]
-        set native [expr {![catch {$client calls NativeBackend} n] && $n
-            && ![catch {::tacky::media capability screenCapture} cap] && $cap}]
-        if {$native} {
+        if {[$self SharesNatively]} {
             if {$on} {
                 set err ""
                 catch {$client calls set_video -sid $sid -on 1 -source screen \
@@ -817,6 +822,12 @@ tacky::type tacky_groupcall {
             return
         }
         unset -nocomplain ShareDue($sid)
+    }
+
+    # Whether a share's pixels are the backend's, sent in place of the camera.
+    method SharesNatively {} {
+        expr {![catch {$client calls NativeBackend} n] && $n
+            && ![catch {::tacky::media capability screenCapture} cap] && $cap}
     }
 
     # A leg's renegotiation over: a share waiting on its video said now.
