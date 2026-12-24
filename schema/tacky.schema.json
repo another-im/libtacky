@@ -11365,7 +11365,7 @@
         },
         "prepare_chat": {
           "kind": "request",
-          "doc": "Warm a peer's device lists and bundles so the first encrypt is a cache hit. Since 1.4.3 it fails, naming the list, when a device list a message to the peer needs could not be read and is not known (OmemoChatState `unknown_lists`): it is asked for again by itself a few times and by a send, and a message sent meanwhile waits for it.",
+          "doc": "Warm a peer's device lists and bundles so the first encrypt is a cache hit. Since 1.4.3 it fails, naming the list, when a device list a message to the peer needs could not be read and is not known (OmemoChatState `unknown_lists`): it is asked for again by itself a few times and by a send, and a message sent meanwhile waits for it. It also fails while the account has no OMEMO identity yet (<IdentityReady>).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

@@ -838,6 +838,15 @@ test omemo-prepare-chat-names-the-list-it-could-not-read {prepare_chat fails nam
         set ::got
     } -result {failed {the OMEMO 2 (v2) device list of romeo@montague.lit could not be read} ok 4242}
 
+test omemo-prepare-chat-without-an-identity-says-so {before this account has an OMEMO identity prepare_chat fails NOT_READY, blaming none of the peer's lists and asking nothing} \
+    {*}$common -body {
+        ::test::omemo::romeoOffers legacy
+        c clear
+        set ::got {}
+        catch {c omemo prepare_chat -jid $::test::omemo::ROMEO -command {lappend ::got ok} -onerror {lappend ::got failed}} msg opts
+        list [dict getdef $opts -errorcode none] $msg $::got [llength [c written]]
+    } -result {{OMEMO NOT_READY} {OMEMO is not ready} {} 0}
+
 # ---- incoming --------------------------------------------------------------------
 
 test omemo-inbound-decrypts-and-reinjects {a live message is decrypted into a plaintext stanza for tacky_message} \

@@ -9108,12 +9108,17 @@ tacky::type tacky_omemo {
     # so a later send finds them; -command gets the peer's devices once both
     # answered, -onerror which list could not be read when one a message to the
     # chat needs still is not known (UnknownLists). A caller with no -onerror
-    # gets the devices as known. A second call for the same peer waits for the
+    # gets the devices as known; one with it fails {OMEMO NOT_READY} before our
+    # own identity exists. A second call for the same peer waits for the
     # same fetches.
     method prepare_chat {args} {
         array set opts {-command {apply {args {}}} -onerror ""}
         array set opts $args
         set peerJid $opts(-jid)
+        if {$Keys eq "" && $HaveExtension && $opts(-onerror) ne ""} {
+            # Nothing of a peer's lists is kept before our identity exists.
+            return -code error -errorcode {OMEMO NOT_READY} "OMEMO is not ready"
+        }
         set waiter [list $opts(-command) $opts(-onerror)]
         if {[dict exists $PrepareState $peerJid]} {
             dict with PrepareState $peerJid { lappend cbs $waiter }
