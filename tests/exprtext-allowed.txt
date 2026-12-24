@@ -427,7 +427,6 @@ tacky/xmpp/mucservice/disco.tcl
 tacky/xmpp/mucservice/mam.tcl
     [Getd $page messages]
     [lreverse $msgs] | $msgs
-    [xsearch $rsm max -get body]
 tacky/xmpp/mucservice/messages.tcl
     $g
     $room
