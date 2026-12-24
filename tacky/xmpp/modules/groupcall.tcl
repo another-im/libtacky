@@ -2837,7 +2837,8 @@ tacky::type tacky_groupcall {
     # the chat's can read it sealed.
     method Seal {key} {
         if {![$client has omemo]} { return clear }
-        if {[catch {$client omemo IsEnabled $key} on] || !$on} { return clear }
+        # An error is no "off".
+        if {![catch {$client omemo IsEnabled $key} on] && !$on} { return clear }
         set why [$client omemo envelope_check $key]
         if {$why eq ""} { return seal }
         lassign $why code msg

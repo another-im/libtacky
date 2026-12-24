@@ -543,6 +543,32 @@ test omemo-muc-no-answer-is-no-permission-to-send-in-the-clear {since 1.5.0-beta
         lappend out [llength [xsearch $s encrypted]] [xsearch $s body -get body]
     } -result {0 1 0 0 {now it goes}}
 
+test omemo-muc-an-error-of-mux-is-no-leave-to-send-in-the-clear {since 1.5.0-beta1: when mux cannot say whether a room is an encrypted channel, OMEMO is on there and nothing beside the messages (a WebXDC update, a call's invitation, a meeting, a room's timer or pin) takes it for a chat in the clear; an error of the omemo module the same; a contact is made no room by it} \
+    {*}$::t::common -body {
+        ::t::clearRoom
+        set chat $::t::ROOM?join
+        set ask {{chat} {
+            list [c omemo is_enabled -jid $chat] [c message OutgoingEncMode $chat groupchat] \
+                [expr {[catch {c webxdc Seal send_update $chat} r] ? "refused" : $r}] [c webxdc ClearAccepted $chat] \
+                [expr {[catch {c groupcall Seal $chat} r] ? "refused" : $r}]
+        }}
+        set out [list [apply $ask $chat]]
+        mock_rename ::tacky_mux SealedByOmemo SealedByOmemo.real
+        mock_proc ::tacky_mux SealedByOmemo {jid} { error "the store is gone" }
+        lappend out [lrange [apply $ask $chat] 0 1] [expr {"clear" in [apply $ask $chat]}] \
+            [c webxdc ClearAccepted $chat] [c omemo IsRoom tybalt@capulet.lit]
+        mock_rename ::tacky_mux SealedByOmemo {}
+        mock_rename ::tacky_mux SealedByOmemo.real SealedByOmemo
+        mock_rename ::tacky_omemo IsEnabled IsEnabled.real
+        mock_proc ::tacky_omemo IsEnabled {jid} { error "the store is gone" }
+        lappend out [expr {"clear" in [list [expr {[catch {c webxdc Seal send_update $chat} r] ? "refused" : $r}] \
+            [expr {[catch {c groupcall Seal $chat} r] ? "refused" : $r}]]}] [c webxdc ClearAccepted $chat] \
+            [catch {c message OutgoingEncMode $chat groupchat}] [catch {c meetings RefuseEncrypted invite $chat}]
+        mock_rename ::tacky_omemo IsEnabled {}
+        mock_rename ::tacky_omemo IsEnabled.real IsEnabled
+        set out
+    } -result {{0 {} clear 1 clear} {1 omemo} 0 0 0 0 0 1 1}
+
 test omemo-muc-an-encrypted-channel-that-says-clear-is-sealed-still {since 1.5.0-beta1: an encrypted channel whose disco#info says it is clear now: lines, corrections and a plaintext resend never leave in the clear} \
     {*}$::t::common -body {
         c mux KeepChannel $::t::ROOM [dict create room lab-r@chat.capulet.lit kind text]

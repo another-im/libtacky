@@ -467,7 +467,8 @@ tacky::type tacky_webxdc {
             $client message RefuseSecret $chat "a WebXDC [expr {$what eq "send_update" ? "update" : "realtime packet"}]"
         }
         if {![$client has omemo]} { return clear }
-        if {[catch {$client omemo IsEnabled $chat} on] || !$on} { return clear }
+        # An error is no "off".
+        if {![catch {$client omemo IsEnabled $chat} on] && !$on} { return clear }
         set why [$client omemo envelope_check $chat]
         if {$why eq ""} { return seal }
         lassign $why code msg
@@ -1159,7 +1160,8 @@ tacky::type tacky_webxdc {
             return 0
         }
         if {![$client has omemo]} { return 1 }
-        if {[catch {$client omemo IsEnabled $chat} on] || !$on} { return 1 }
+        # An error is no "off".
+        if {![catch {$client omemo IsEnabled $chat} on] && !$on} { return 1 }
         if {![catch {$client omemo DefaultPlaintext $chat} plain] && $plain} { return 1 }
         return 0
     }

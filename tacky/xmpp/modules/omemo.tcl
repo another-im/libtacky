@@ -7304,7 +7304,7 @@ tacky::type tacky_omemo {
         if {[dict exists $Rooms $room]} { return 1 }
         if {![catch {$client muc IsKnown $room} known] && $known} { return 1 }
         # A MUX channel known from its room's node, never joined yet.
-        if {[$self IsChannel $room] || [$self IsClear $room]} { return 1 }
+        if {[$self KnownChannel $room] || [$self IsClear $room]} { return 1 }
         if {![catch {$client bookmarks Row $room} bm] && $bm ne ""} { return 1 }
         # One followed over MUC/Sub alone: a private message to its occupant is
         # no contact's full JID, to be parked for OMEMO keys the room has none of.
@@ -7372,9 +7372,23 @@ tacky::type tacky_omemo {
 
     # Whether $room is a MUX channel other than a room's lobby (mux
     # SealedByOmemo; the OM round's ruling, 2026-11-28): an OMEMO room
-    # that cannot be switched off, whose sends never go in the clear.
+    # that cannot be switched off, whose sends never go in the clear. An
+    # error is no "no": a room mux cannot tell of is encrypted.
     method IsChannel {room} {
-        expr {![catch {$client has mux} m] && $m && ![catch {$client mux SealedByOmemo $room} c] && $c}
+        if {[catch {$client has mux} m] || !$m} { return 0 }
+        if {[catch {$client mux SealedByOmemo $room} c]} {
+            jlog error "OMEMO: whether $room is an encrypted channel is not known ($c); taken as one"
+            return 1
+        }
+        return $c
+    }
+
+    # IsChannel where the question is whether a JID is a room at all
+    # (IsRoom), or whose word is taken for a sender (ChannelItemSender,
+    # MuxOccupantJid): an error makes no contact a room, and vouches for
+    # nobody.
+    method KnownChannel {jid} {
+        expr {![catch {$client has mux} m] && $m && ![catch {$client mux SealedByOmemo $jid} c] && $c}
     }
 
     # A MUX channel in the clear (mux IsClearChannel).
@@ -7648,7 +7662,7 @@ tacky::type tacky_omemo {
     method MuxOccupantJid {muxRoom occId} {
         if {$occId eq ""} { return "" }
         foreach r [lsort -unique [concat [dict keys $Rooms] [dict keys $OccupantJids]]] {
-            if {[catch {$client mux RoomOf $r} owner] || $owner ne $muxRoom || ![$self IsChannel $r]} continue
+            if {[catch {$client mux RoomOf $r} owner] || $owner ne $muxRoom || ![$self KnownChannel $r]} continue
             set j [$self OccupantJid $r $occId]
             if {$j ne ""} { return $j }
         }
@@ -7711,7 +7725,7 @@ tacky::type tacky_omemo {
     # the room vouches for occupant ids, for the next copy and for a call
     # key's binding (MuxOccupantJid).
     method ChannelItemSender {room stanza} {
-        if {![$self IsChannel $room]} { return "" }
+        if {![$self KnownChannel $room]} { return "" }
         set j [xsearch $stanza x -ns http://jabber.org/protocol/muc#user item -get @jid]
         if {$j eq "" || [catch {jid norm [jid bare $j]} j] || ![jid valid $j]} { return "" }
         set occId [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
