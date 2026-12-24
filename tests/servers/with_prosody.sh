@@ -342,6 +342,11 @@ allow_registration = true
 daemonize = false
 pidfile = "/var/run/prosody/prosody.pid"
 storage = "internal"
+-- In memory, as ejabberd's database (with_ejabberd.sh): in a long run on a
+-- disk that others write to, the clients' first look at the archive did not
+-- finish in time. A path of its own: the image's entrypoint takes the owner
+-- of /var/lib/prosody for its user, which a tmpfs there would make root.
+data_path = "/rig-data"
 tls = {
   key = "/etc/prosody/certs/${DOMAIN}.key";
   certificate = "/etc/prosody/certs/${DOMAIN}.crt";
@@ -437,6 +442,7 @@ fi
   -v "${TEST_DIR}/certs":/etc/prosody/certs:ro \
   -v "${MODULES_DIR}":/opt/prosody-modules:ro \
   -v "${SCRIPT_DIR}/prosody":/opt/rig-modules:ro \
+  --tmpfs /rig-data:rw,mode=1777 \
   "${IMAGE}" >/dev/null
 
 lib_wait_for_ready "$DISPLAY_NAME" "$MAX_WAIT" "$INTERVAL" _check_ready "$CONTAINER_NAME"
