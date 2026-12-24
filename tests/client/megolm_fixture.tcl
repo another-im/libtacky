@@ -56,6 +56,27 @@ proc ::mgx::reset {} {
     set ::mgx::Archive [dict create]
     set ::mgx::ClaimService 0
     set ::mgx::Claims {}
+    # The claim services beside the servers (megolm-0 §4.1), played by
+    # listedIq. Listed: domain -> the JIDs its server's disco#items names
+    # (beside its upload service), in that order; Services: JID -> its
+    # features (one not here does not exist). Record: {service bare} ->
+    # {device.keyid ...} it handed out; Notices 0: its <claimed/> messages
+    # are lost; ListedLog: {service client stanza} of every iq it got;
+    # DomainClaim: domains whose own disco#info has the feature (the
+    # accounts' not); Mute: JIDs that answer nothing; Refuse: services that
+    # refuse the <claimed device/> question; Retracts: how a retraction
+    # from a pool node is answered: ok, refuse, or hold (kept in
+    # HeldRetracts until releaseRetracts).
+    set ::mgx::Listed [dict create]
+    set ::mgx::Services [dict create]
+    set ::mgx::Record [dict create]
+    set ::mgx::Notices 1
+    set ::mgx::ListedLog {}
+    set ::mgx::DomainClaim {}
+    set ::mgx::Mute {}
+    set ::mgx::Refuse {}
+    set ::mgx::Retracts ok
+    set ::mgx::HeldRetracts {}
     set ::mgx::Carbons 1
     set ::mgx::Handled {}
     array unset ::mgx::Blobs
@@ -171,7 +192,16 @@ proc ::mgx::iq {cl s} {
         }
         return
     }
+    if {$to in $::mgx::Mute} return
+    if {[dict exists $::mgx::Services $to]} {
+        ::mgx::listedIq $cl $s $q $to $ns
+        return
+    }
     set target [expr {$to in [list "" $domain] ? $me : $to}]
+    if {$to in $::mgx::DomainClaim && $ns eq "http://jabber.org/protocol/disco#info"} {
+        answer $cl $s result [j query -ns $ns { j feature -var $::mgx::NS#claim }]
+        return
+    }
     switch -- $ns {
         http://jabber.org/protocol/disco#info {
             if {$target eq $me} {
@@ -187,7 +217,10 @@ proc ::mgx::iq {cl s} {
             }
         }
         http://jabber.org/protocol/disco#items {
-            answer $cl $s result [j query -ns $ns { j item -jid upload.$domain }]
+            answer $cl $s result [j query -ns $ns {
+                j item -jid upload.$domain
+                foreach jid [dict getdef $::mgx::Listed [expr {$to eq "" ? $domain : $to}] {}] { j item -jid $jid }
+            }]
         }
         http://jabber.org/protocol/pubsub {
             set pub [xsearch $q publish -get node]
@@ -201,6 +234,14 @@ proc ::mgx::iq {cl s} {
                 ::mgx::notify $me $node [xsearch $pub item]
             } elseif {$ret ne ""} {
                 set node [xsearch $ret -get @node]
+                if {$node eq "$::mgx::NS#otk" && $::mgx::Retracts ne "ok"} {
+                    if {$::mgx::Retracts eq "refuse"} {
+                        refuse $cl $s internal-server-error
+                    } else {
+                        lappend ::mgx::HeldRetracts [list $cl $s]
+                    }
+                    return
+                }
                 foreach item [xsearch $ret item] {
                     catch {dict unset ::mgx::Pep $me $node [xsearch $item -get @id]}
                 }
@@ -250,6 +291,136 @@ proc ::mgx::serverClaim {cl s q target} {
         lappend kids [j key -device $dev -id $id -fallback 1 -body [M jtext [M jget $fb $id]]]
     }
     answer $cl $s result [j claim -ns $::mgx::NS { foreach kid $kids { j #as-is $kid } }]
+}
+
+# A claim service that is a listed entity and no server (megolm-0 §4.1): it
+# reads the pool, never retracts, hands an item out once and says so.
+proc ::mgx::listedIq {cl s q svc ns} {
+    lappend ::mgx::ListedLog [list $svc $cl $s]
+    if {$ns eq "http://jabber.org/protocol/disco#info"} {
+        answer $cl $s result [j query -ns $ns {
+            foreach f [dict get $::mgx::Services $svc] { j feature -var $f }
+        }]
+        return
+    }
+    if {$ns ne $::mgx::NS || "$::mgx::NS#claim" ni [dict get $::mgx::Services $svc]} {
+        refuse $cl $s service-unavailable
+        return
+    }
+    if {[dict get $q tag] eq "claimed"} {
+        if {$svc in $::mgx::Refuse} { refuse $cl $s service-unavailable; return }
+        set dev [xsearch $q -get @device]
+        # The question makes the record when there is none: everything then
+        # in the pool counts as handed out.
+        if {![dict exists $::mgx::Record [list $svc [bare $cl]]]} {
+            dict set ::mgx::Record [list $svc [bare $cl]] [pool [bare $cl]]
+        }
+        answer $cl $s result [j claimed -ns $ns {
+            foreach id [dict getdef $::mgx::Record [list $svc [bare $cl]] {}] {
+                if {[string match $dev.* $id] && $id in [pool [bare $cl]]} {
+                    j key -id signed_curve25519:[string range $id [string length $dev.] end]
+                }
+            }
+        }]
+        return
+    }
+    set bare [xsearch $q -get @jid]
+    set dev [xsearch $q key -get @device]
+    answer $cl $s result [j claim -ns $ns { j #as-is [listedClaim $svc $bare $dev] }]
+}
+
+# The service's claim of one key: the <key/> it answers. No record of the
+# account: everything in the pool counts as handed out.
+proc ::mgx::listedClaim {svc bare dev} {
+    set rk [list $svc $bare]
+    set hit ""
+    set gone {}
+    if {![dict exists $::mgx::Record $rk]} {
+        dict set ::mgx::Record $rk [pool $bare]
+        set gone [pool $bare]
+    } else {
+        foreach id [pool $bare] {
+            if {[string match $dev.* $id] && $id ni [dict get $::mgx::Record $rk]} { set hit $id; break }
+        }
+        if {$hit ne ""} {
+            dict set ::mgx::Record $rk [concat [dict get $::mgx::Record $rk] [list $hit]]
+            set gone [list $hit]
+        }
+    }
+    if {$hit ne ""} {
+        set kn [xsearch [dict get $::mgx::Pep $bare $::mgx::NS#otk $hit] key -get node]
+        set out [j key -device $dev -id [xsearch $kn -get @id] -fallback 0 -body [xsearch $kn -get body]]
+    } else {
+        set item [dict get $::mgx::Pep $bare $::mgx::NS $dev]
+        set fb [M jparse [xsearch $item device fallback -get body]]
+        set id [lindex [M jkeys $fb] 0]
+        set out [j key -device $dev -id $id -fallback 1 -body [M jtext [M jget $fb $id]]]
+    }
+    if {$::mgx::Notices && [llength $gone]} { claimedNotice $svc $bare $gone }
+    return $out
+}
+
+proc ::mgx::claimedNotice {from bare ids {type ""}} {
+    foreach cl [clientsOf $bare] { $cl conn feed [claimedStanza $from $bare $ids $type] }
+}
+proc ::mgx::claimedStanza {from bare ids {type ""}} {
+    j message -from $from -to $bare {*}[expr {$type ne "" ? [list -type $type] : {}}] {
+        j claimed -ns $::mgx::NS {
+            foreach id $ids {
+                set dot [string first . $id]
+                j key -device [string range $id 0 $dot-1] -id signed_curve25519:[string range $id $dot+1 end]
+            }
+        }
+        j no-store -ns urn:xmpp:hints
+    }
+}
+# The ids of an account's pool items (of one device with DEV).
+proc ::mgx::pool {bare {dev ""}} {
+    lmap id [dict keys [dict getdef [dict getdef $::mgx::Pep $bare {}] $::mgx::NS#otk {}]] {
+        if {$dev ne "" && ![string match $dev.* $id]} continue
+        set id
+    }
+}
+# SVC exists with the claim feature and DOMAIN's server lists it.
+proc ::mgx::list_service {domain svc {features ""}} {
+    dict set ::mgx::Services $svc [expr {$features eq "" ? "$::mgx::NS#claim" : $features}]
+    dict lappend ::mgx::Listed $domain $svc
+}
+# The ids of the pool items CL published, and of those it retracted.
+proc ::mgx::published {cl} {
+    lmap s [wrote $cl pubsub] {
+        if {[xsearch $s pubsub publish -get @node] ne "$::mgx::NS#otk"} continue
+        xsearch $s pubsub publish item -get @id
+    }
+}
+proc ::mgx::retracted {cl} {
+    lmap s [wrote $cl pubsub] {
+        if {[xsearch $s pubsub retract -get @node] ne "$::mgx::NS#otk"} continue
+        xsearch $s pubsub retract item -get @id
+    }
+}
+# The pool retractions held (Retracts hold) done and answered now.
+proc ::mgx::releaseRetracts {} {
+    set ::mgx::Retracts ok
+    set held $::mgx::HeldRetracts
+    set ::mgx::HeldRetracts {}
+    foreach h $held { iq {*}$h }
+    pump
+}
+# CL's link lost and a new session made by the reconnect loop, which says
+# <Interrupted> and never <Disconnect>.
+proc ::mgx::relink {cl} {
+    $cl conn fire_interrupted "link lost"
+    pump
+    $cl conn fire_ready 0
+    pump
+}
+# CL's stream ended and up again, a new session.
+proc ::mgx::reconnect {cl} {
+    down $cl
+    $cl conn fire_disconnect "gone"
+    pump
+    up $cl
 }
 
 # A PEP node's event to every device that is up (the two accounts are each

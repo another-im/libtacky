@@ -32,8 +32,16 @@ if 0 {
             space node items (XEP-0503 urn:xmpp:spaces:0 on the room JID)
         mux create -service J -name N ?-slug? ?-description? ?-public?
             ?-join_model? ?-template? ?-creation_token? ?-rules_accepted?
-            ?-guests?                        -> MuxCreated (<create/>); a
-            meeting's (-template meeting) with its invite link (invite)
+            ?-guests? ?-encryption omemo|none? -> MuxCreated (<create/>); a
+            meeting's (-template meeting) with its invite link (invite).
+            Without -encryption the service decides: since its 0.4 a private
+            group's lobby is encrypted, which shows every member's address
+            to every member. With it (since 1.5.0-beta2) the policy is asked
+            first: a service without encrypted lobbies refuses omemo, and a
+            room made otherwise is the error "mode_mismatch\nROOM\nSAID"
+        mux lobby_choice -room R -choice encrypt|clear|dismiss
+                                            -> what is left to ask: "" or
+            required (since 1.5.0-beta2, see <LobbyChoice>)
         mux create_channel -room R -slug S ?-name? ?-kind? ?-privacy?
             ?-hats? ?-category? ?-position? ?-requires {FEATURE ..}?
             ?-encryption omemo|none? ?-voice_*? ?-rotation_period_ms? ?-rotation_period_msgs?
@@ -129,7 +137,10 @@ if 0 {
                                           we know as a MUX room); a row that
                                           went has level none
         <ModeConflict> -room R -channel C -kept K -claimed K
-                                          since 1.5.0-beta1: the channel says
+                                          since 1.5.0-beta1 (a room's own
+                                          lobby since 1.5.0-beta2, C the
+                                          room, only when known as
+                                          encrypted): the channel says
                                           it is clear and was known as
                                           encrypted, or the other way (K:
                                           clear or encrypted). It is taken as
@@ -139,6 +150,15 @@ if 0 {
                                           under the same JID in the clear
                                           stays encrypted here, and its sends
                                           fail rather than go in the clear
+        <LobbyChoice> -room R -state S    since 1.5.0-beta2: a room this
+                                          device knew as a plain MUC one, and
+                                          encrypted in, is a MUX room whose
+                                          lobby is not encrypted. ask: we go
+                                          on encrypting, the host may ask the
+                                          user once; required: OMEMO is not
+                                          possible there, sends wait for the
+                                          choice; "": settled (lobby_choice,
+                                          or the chat's OMEMO switch)
         <PermissionsChanged> -room R -channel C -version V -allow {..} -until US
                                           from a join's answer, a permissions
                                           answer, or our own presence (110) in
@@ -172,8 +192,8 @@ if 0 {
     Internal, for muc and chatlist:
         $client mux LearnInfo $jid $stanza  a disco#info answer of $jid (muc's
             room info): its #channel form's room and kind kept in the store
-            (module state mux_channel), told as mux:<Channel> -jid J on the
-            bus; a room that names another domain is not believed
+            (module state mux_channel), and its mode (mux_mode); a change of
+            either is told as mux:<Channel> -jid J on the bus; a room that names another domain is not believed
         $client mux ChannelOf $jid          -> {room R kind K}, "" for none
         $client mux IsMuxRoom $room        -> 1 when $room is known as a MUX
             room handing out invite links
@@ -185,19 +205,34 @@ if 0 {
         $client mux JoinedRoom $room        -> {nick N occupant_id ID} of our
             native join this session, {} for none
         $client mux RoomOf $jid             -> the room a channel belongs to
-        $client mux IsOmemoChannel $jid     -> 1 for a known channel that is
-            not the lobby and has no requirements: an OMEMO channel (omemo
-            keeps it encrypted, no switch; since the OM round, 2026-11-28)
-        $client mux SealedByOmemo $jid      -> 1 for a JID nothing goes to in
-            the clear and that is no Megolm channel (since 1.5.0-beta1): a
-            channel kept as encrypted (its mode, ModeOf), also when its
-            record went or now says otherwise, and a channel's address on a
-            MUX service not learnt yet; MustEncrypt: the same with Megolm's
+        $client mux MustEncrypt $jid        -> 1 for a JID nothing with
+            content goes to in the clear: a channel or a lobby kept as
+            encrypted (its mode, ModeOf), also when its record went or now
+            says otherwise, and an address that is pending
+        $client mux ModePending $jid        -> 1 for an address on a MUX
+            service, a room's or a channel's, that has not said its mode
+            (since 1.5.0-beta2). Asked as room?join wherever $jid is known
+            to be a room: a bare JID counts only where something here knows
+            it as one, a gateway's people sharing its rooms' domain. It ends with, on the bus,
+            mux:<ModeSettled> -jid J -encryption E (EncryptionOf's word; ""
+            when the service turned out to be no MUX one)
+        $client mux Unwritable $jid         -> 1 for a lobby that names an
+            encryption not known here (since 1.5.0-beta2): nothing with
+            content is sent there, encrypted or not
+        $client mux SealedByOmemo $jid      -> MustEncrypt without Megolm's
+            channels (since 1.5.0-beta1)
+        $client mux IsOmemoChannel $jid     -> 1 for a known channel with no
+            requirements, and for an encrypted lobby: an OMEMO channel
+            (omemo keeps it encrypted, no switch; since the OM round,
+            2026-11-28)
         $client mux IsClearChannel $jid     -> 1 for a known channel, not the
             lobby, kept as clear (https://ns.another.im/mux/clear/0): an
             ordinary XEP-0045 room, OMEMO and Megolm off in it
         $client mux EncryptionOf $jid       -> none, omemo or megolm, as
-            kept; "" for a JID that is no channel known here
+            kept; since 1.5.0-beta2 unknown (ModePending) and unsupported
+            (Unwritable); "" for a JID on no MUX service
+        $client mux LobbyChoice $jid        -> "", ask or required
+            (<LobbyChoice>); MustEncrypt is 1 while it is required
         $client mux VoiceSealed $jid        -> 1 for a voice channel that
             carried the clear mark: never without frame encryption
         $client mux IsMegolmChannel $jid    -> 1 for a known channel, not the
@@ -296,6 +331,17 @@ proc ::tacky::mux::encryption {requires {kind text}} {
     return omemo
 }
 
+# What a lobby's `encryption` VALUES (its #channel form's field, the space
+# item's attribute, <created/>'s and <joined/>'s, mux-0 §6.4) say: `none`
+# for nothing or none, `omemo`, else `unsupported`: a word this client does
+# not know is an encryption it does not know.
+proc ::tacky::mux::lobby_encryption {values} {
+    set v [lsort -unique [lmap w $values { if {$w eq ""} continue; set w }]]
+    if {$v in {{} none}} { return none }
+    if {$v eq "omemo"} { return omemo }
+    return unsupported
+}
+
 proc ::tacky::mux::form_values {x} {
     set out {}
     foreach f [dict get [::tacky::forms::parse $x] fields] {
@@ -325,7 +371,7 @@ proc ::tacky::mux::One {values var {default ""}} {
 
 proc ::tacky::mux::Int {v {default 0}} {
     set v [string trim $v]
-    if {[string is entier -strict $v]} { return [expr {$v}] }
+    if {[::tacky::xmpp::isint $v]} { return [expr {$v}] }
     return $default
 }
 
@@ -376,7 +422,7 @@ proc ::tacky::mux::channel_items {node room} {
     set domain [jid domain $room]
     set out {}
     foreach item [xsearch $holder item] {
-        set c [Item $item $domain]
+        set c [Item $item $domain $room]
         if {$c ne ""} { lappend out $c }
     }
     set sorted [lsort -integer -index 1 [lmap c $out { list $c [dict get $c position] }]]
@@ -384,7 +430,7 @@ proc ::tacky::mux::channel_items {node room} {
     lmap p $sorted { lindex $p 0 }
 }
 
-proc ::tacky::mux::Item {item domain} {
+proc ::tacky::mux::Item {item domain room} {
     variable NS
     variable NS_MG
     variable NS_BOOKMARK
@@ -414,7 +460,7 @@ proc ::tacky::mux::Item {item domain} {
     # The clear mark on a kind we do not know is no text channel's.
     if {$said ne $kind} { set requires [WithoutClear $requires] }
     set out [dict create jid $jid name [dict getdef $ba name ""] kind $kind \
-        encryption [encryption $requires $kind] \
+        encryption [expr {$jid eq $room ? [lobby_encryption [list [dict getdef $ea encryption ""]]] : [encryption $requires $kind]}] \
         position [Int [dict getdef $ea position 0]] category [dict getdef $ea category ""] \
         requires $requires \
         autojoin [Bool [dict getdef $ba autojoin 0]] \
@@ -438,7 +484,7 @@ proc ::tacky::mux::WithoutClear {requires} {
 
 # A rotation period V (a positive integer), else DEF.
 proc ::tacky::mux::Period {v def} {
-    if {[string is entier -strict $v] && $v > 0} { return [expr {$v}] }
+    if {[::tacky::xmpp::isint $v] && $v > 0} { return [expr {$v}] }
     return $def
 }
 
@@ -549,7 +595,9 @@ proc ::tacky::mux::room_info {jid stanza} {
         dict set out channel [dict create kind [One $c kind text] room [One $c room] \
             privacy [One $c privacy] position [Int [One $c position]] \
             category [One $c category] \
-            requires $requires encryption [expr {$isRoom ? "none" : [encryption $requires [One $c kind text]]}]]
+            requires $requires encryption [expr {$isRoom || [catch {jid norm [One $c room]} r] == 0 && $r eq $jid
+                ? [lobby_encryption [dict getdef $c encryption {}]]
+                : [encryption $requires [One $c kind text]]}]]
     }
     return $out
 }
@@ -636,10 +684,27 @@ tacky::type tacky_mux {
     variable Unstored -array {}
     # channel JID -> the claim last told in a <ModeConflict>.
     variable ConflictTold {}
-    # The domains a channel or a room was learnt from (OnMuxDomain); read
-    # from the store once.
+    # Lobby -> its question as kept (ChoiceKept), and the state last told.
+    variable Choice -array {}
+    variable ChoiceTold -array {}
+    # Rooms whose subscription is still to be set once from the chat's own
+    # notification level (WantLevel): room -> 1, or "" once the store has
+    # been read; and those being asked on this stream.
+    variable LevelWanted ""
+    variable LevelAsked {}
+    # The domains known as MUX services: domain -> 1, or 0 for one that
+    # turned out to be none any more (OnMuxDomain). Read from the store once
+    # (module state mux_domain since 1.5.0-beta2, and the domains of the
+    # channels, modes and memberships kept); written by NoteDomain.
     variable MuxDomains {}
     variable MuxDomainsRead 0
+    # Domains whose disco#info is asked on this stream because a room there
+    # described itself as no MUX one (AskDomain): domain -> the rooms to be
+    # told; "" once the domain answered.
+    variable DomainAsked {}
+    # Addresses of a MUX service that may be a channel of a room that ended,
+    # or a room of their own (DropRoom): JID -> 1 while it is asked.
+    variable Unsure {}
     # room -> its #room form's summary as last read (RoomChanged).
     variable RoomForms {}
     # room or channel -> the permissions version last told.
@@ -686,6 +751,8 @@ tacky::type tacky_mux {
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self muc:<OwnStanding> [mymethod OnOwnStanding]
         $client bus subscribe $self bookmarks:<Changed> [mymethod OnBookmarks]
+        $client bus subscribe $self muc:<PrivacyChanged> [mymethod OnPrivacyChanged]
+        $client bus subscribe $self omemo:<Enabled> [mymethod OnOmemoSwitched]
     }
 
     destructor {
@@ -837,7 +904,11 @@ tacky::type tacky_mux {
         set query [lindex [xsearch $stanza query -ns $NS_INFO] 0]
         if {[xsearch $stanza -get @type] ne "result" || $query eq ""} { return "" }
         set features [xsearch $query feature -gather @var]
-        if {$NS ni $features} { return "" }
+        if {$NS ni $features} {
+            if {[$self OnMuxDomain $jid]} { $self NoteDomain [jid domain $jid] 0 }
+            return ""
+        }
+        $self NoteDomain [jid domain $jid]
         set name ""
         foreach i [xsearch $query identity] {
             if {[xsearch $i -get @category] eq "conference"} {
@@ -880,7 +951,9 @@ tacky::type tacky_mux {
             invite_max_lifetime [$I [$O $v invite-max-lifetime]] \
             invite_max_uses [$I [$O $v invite-max-uses]] \
             rules_url [$O $v rules-url] anonymous_users [$O $v anonymous-users] \
-            web [$O $v web]
+            web [$O $v web] \
+            encrypted_lobby [::tacky::mux::Bool [$O $v encrypted-lobby 0]] \
+            create_by_presence [::tacky::mux::Bool [$O $v create-by-presence 0]]
     }
 
     method ServicesDone {tag} {
@@ -960,10 +1033,13 @@ tacky::type tacky_mux {
         if {$info eq ""} {
             # A renamed channel's old JID names the new one (mux-0 §3).
             set to [xsearch $stanza error redirect -get body]
-            if {[regexp {^xmpp:([^?;/]+)} $to -> new]} { $self Renamed $jid $new }
+            if {[regexp {^xmpp:([^?;/]+)} $to -> new]} {
+                $self Renamed $jid [::tacky::XmppUriPathJid $new]
+            }
             return
         }
         set ch ""
+        set said ""
         if {[dict exists $info channel] && $NS in [dict get $info features]} {
             set c [dict get $info channel]
             set room [dict get $c room]
@@ -988,9 +1064,11 @@ tacky::type tacky_mux {
                     lappend req $::tacky::mux::NS_CLEAR
                 }
                 if {[llength $req]} { dict set ch requires $req }
+                if {$room eq $jid} { set said [dict get $c encryption] }
             }
         }
-        $self KeepChannel $jid $ch
+        $self KeepChannel $jid $ch $said
+        if {$ch eq "" && $NS ni [dict get $info features]} { $self AskDomain $jid }
         if {[dict get $info is_room] && $ch ne "" && [dict get $ch room] eq $jid} {
             set sum [dict filter $info key name description join_model invite_create channels]
             set before [dict getdef $RoomForms $jid ""]
@@ -1001,20 +1079,42 @@ tacky::type tacky_mux {
         }
     }
 
-    method KeepChannel {jid ch} {
+    # CH, a channel's or a lobby's record as just learnt ("" for none), kept.
+    # SAID: what a lobby said of its encryption (lobby_encryption), "" where
+    # it was not asked.
+    method KeepChannel {jid ch {said ""}} {
         # Every writer passes here, so none escapes the pin; and a record
         # that goes leaves its channel's mode behind.
+        set pending [$self Unsaid $jid]
+        set mode [$self ModeOf $jid]
         if {$ch eq ""} {
-            $self ModeOf $jid
             # Not while the record is all the store has to say it by.
             if {![info exists Mode($jid)] || [info exists Unstored($jid)]} return
         } else {
-            set ch [$self Pin $jid $ch]
+            set ch [$self Pin $jid $ch $said]
+            $self NoteDomain [jid domain $jid]
         }
-        if {$ch ne ""} { dict set MuxDomains [jid domain $jid] 1 }
-        if {[$self ChannelOf $jid] eq $ch} return
-        $self StoreRecord $jid $ch
+        set same [expr {[$self ChannelOf $jid] eq $ch}]
+        if {$same && [$self ModeOf $jid] eq $mode} return
+        if {!$same} { $self StoreRecord $jid $ch }
         $client bus publish mux:<Channel> -jid $jid
+        if {$pending && ![$self Unsaid $jid]} { $self Settled $jid }
+        $self TellChoice $jid
+        $self SetLevel $jid
+    }
+
+    # JID said its mode, or that it has none: what waited for it goes on.
+    method Settled {jid} {
+        $client bus publish mux:<ModeSettled> -jid $jid -encryption [$self EncryptionOf $jid]
+    }
+
+    # The room JID as its own service just named it, in its answer to our
+    # create or join: its record (which its disco#info completes) and what
+    # it said of its lobby's encryption.
+    method LearnRoom {jid said} {
+        set ch [$self ChannelOf $jid]
+        if {$ch eq "" || [dict get $ch room] ne $jid} { set ch [dict create room $jid kind text] }
+        $self KeepChannel $jid $ch $said
     }
 
     method StoreRecord {jid ch} {
@@ -1050,10 +1150,21 @@ tacky::type tacky_mux {
     # on. The host hears of either (<ModeConflict>). Only the channel's own
     # service is asked: its disco#info, its room's space node, the answer
     # to our own creation (LearnInfo, LearnItem, OnMade).
+    #
+    # A room's own address, its lobby, has a mode too (mux-0 §6.4, since
+    # 1.5.0-beta2), in the same place: said by the `encryption` of its
+    # disco#info, of its item in its space node, of <created/> and of
+    # <joined/>. Known as clear, it may say omemo later and is encrypted
+    # from then on, without a word to the host; known as encrypted, it never
+    # goes back (<ModeConflict>). An address on a MUX service that has not
+    # said its mode, room or channel, is pending (ModePending): nothing with
+    # content goes there meanwhile.
 
     # clear; encrypted; sealed (encrypted, a voice channel that carried the
-    # clear mark: VoiceSealed); "" for a JID never learnt as a channel. A
-    # row that cannot be read, or says nothing known, is encrypted.
+    # clear mark: VoiceSealed); unsupported (a lobby encrypted in a way this
+    # client does not know: encrypted to a version before 1.5.0-beta2, as
+    # any word it does not know); "" for a JID that has not said. A row that
+    # cannot be read, or says nothing known, is encrypted.
     method ModeOf {jid} {
         if {[info exists Mode($jid)]} {
             if {[info exists Unstored($jid)]} { $self StoreMode $jid }
@@ -1062,7 +1173,7 @@ tacky::type tacky_mux {
         if {[catch {[$client store] module_get_text [$client account_id] mux_mode [list $jid]} v]} {
             return encrypted
         }
-        if {$v ni {"" clear encrypted sealed}} { set v encrypted }
+        if {$v ni {"" clear encrypted sealed unsupported}} { set v encrypted }
         set Mode($jid) $v
         # A channel learnt before 1.5.0-beta1 has a record and no mode; one
         # that turned encrypted, its mode then not stored, a record that
@@ -1077,20 +1188,19 @@ tacky::type tacky_mux {
 
     # What is to be kept of CH, a channel's record as just learnt: its mode
     # held to the first one, the clear mark dropped where that is not
-    # clear. A room's own JID (the lobby) has no mode, unless it was known
-    # as a channel.
-    method Pin {jid ch} {
+    # clear. For a room's own JID (the lobby) by what it SAID, "" for
+    # nothing (a record of before 1.5.0-beta2): PinLobby.
+    method Pin {jid ch {said ""}} {
+        if {[dict get $ch room] eq $jid} {
+            $self PinLobby $jid $said
+            return $ch
+        }
         set clear $::tacky::mux::NS_CLEAR
         set req [dict getdef $ch requires {}]
         set mark [expr {$clear in $req}]
         set voice [expr {[dict get $ch kind] eq "voice"}]
         set was [$self ModeOf $jid]
-        if {[dict get $ch room] eq $jid} {
-            if {$was eq ""} { return $ch }
-            set claimed clear
-        } else {
-            set claimed [expr {[::tacky::mux::encryption $req [dict get $ch kind]] eq "none" ? "clear" : "encrypted"}]
-        }
+        set claimed [expr {[::tacky::mux::encryption $req [dict get $ch kind]] eq "none" ? "clear" : "encrypted"}]
         set kept $was
         if {$kept eq ""} {
             # ModeOf took a record of before for us (Pin again), so this is
@@ -1099,7 +1209,8 @@ tacky::type tacky_mux {
             set kept $claimed
             if {$claimed eq "clear" && [$self EncryptedBefore $jid]} { set kept encrypted }
         }
-        set now [expr {$kept eq "clear" && $claimed eq "clear" ? "clear" : $kept eq "sealed" ? "sealed" : "encrypted"}]
+        set now [expr {$kept eq "clear" && $claimed eq "clear" ? "clear" : $kept eq "sealed" ? "sealed"
+            : $kept eq "unsupported" && $claimed eq "clear" ? "unsupported" : "encrypted"}]
         # No voice channel goes without media encryption: one that carries
         # the mark, or was a clear channel, is held to that (muxvoice).
         if {$voice && ($mark || $was eq "clear")} {
@@ -1111,23 +1222,53 @@ tacky::type tacky_mux {
             set Mode($jid) $now
             $self StoreMode $jid
         }
-        set keptWord [expr {$kept eq "clear" ? "clear" : "encrypted"}]
-        if {$keptWord ne $claimed} {
-            if {[dict getdef $ConflictTold $jid ""] ne $claimed} {
-                dict set ConflictTold $jid $claimed
-                jlog warn "mux: $jid says it is $claimed, and was known as $keptWord: taken as encrypted"
-                $client emit mux <ModeConflict> -acc [$client bare] -room [dict get $ch room] \
-                    -channel $jid -kept $keptWord -claimed $claimed
-            }
-        } else {
-            dict unset ConflictTold $jid
-        }
+        $self Conflict [dict get $ch room] $jid [expr {$kept eq "clear" ? "clear" : "encrypted"}] $claimed
         if {$now eq "sealed" && $was ne "sealed"} { $client bus publish mux:<VoiceSealed> -jid $jid }
         if {$now ne "clear" && $mark} {
             set req [::tacky::mux::WithoutClear $req]
             if {[llength $req]} { dict set ch requires $req } else { dict unset ch requires }
         }
         return $ch
+    }
+
+    # The lobby JID's mode by what it SAID now: the first word is kept, a
+    # clear one may turn encrypted, an encrypted one never clear.
+    method PinLobby {jid said} {
+        if {$said eq ""} return
+        set was [$self ModeOf $jid]
+        set claimed [dict get {none clear omemo encrypted unsupported unsupported} $said]
+        # What was encrypted in a way not known here, and says omemo now, is
+        # that; OMEMO's own is not given up for an unknown word.
+        if {$was in {"" clear} || ($was eq "unsupported" && $claimed eq "encrypted")} {
+            set now $claimed
+        } else {
+            set now $was
+        }
+        if {$now ne $was} {
+            set Mode($jid) $now
+            $self StoreMode $jid
+        }
+        # Not known as a MUX room before.
+        if {$was eq "" && [$self ChannelOf $jid] eq ""} {
+            if {$now eq "clear"} { $self NoteChoice $jid }
+            $self WantLevel $jid
+        }
+        $self Conflict $jid $jid [expr {$now eq "clear" ? "clear" : "encrypted"}] \
+            [expr {$claimed eq "clear" ? "clear" : "encrypted"}]
+    }
+
+    # JID, known as KEPT, claims CLAIMED (clear or encrypted): the host is
+    # told of a contradiction once.
+    method Conflict {room jid kept claimed} {
+        if {$kept eq $claimed} {
+            dict unset ConflictTold $jid
+            return
+        }
+        if {[dict getdef $ConflictTold $jid ""] eq $claimed} return
+        dict set ConflictTold $jid $claimed
+        jlog warn "mux: $jid says it is $claimed, and was known as $kept: taken as encrypted"
+        $client emit mux <ModeConflict> -acc [$client bare] -room $room \
+            -channel $jid -kept $kept -claimed $claimed
     }
 
     # JID's mode into the store; one it does not take is tried again.
@@ -1149,11 +1290,11 @@ tacky::type tacky_mux {
     # encrypted stays so under its new address.
     method Renamed {jid new} {
         if {[catch {jid norm $new} new] || ![jid valid $new] || $new eq $jid || [jid username $new] eq ""
-                || [jid domain $new] ne [jid domain $jid] || [$self ModeOf $jid] ni {encrypted sealed}} return
+                || [jid domain $new] ne [jid domain $jid] || [$self ModeOf $jid] ni {encrypted sealed unsupported}} return
         set known [$self ChannelOf $new]
         if {$known ne "" && [dict get $known room] eq $new} return
         set old [$self ChannelOf $jid]
-        set room [expr {$known ne "" ? [dict get $known room] : $old ne "" ? [dict get $old room] : ""}]
+        set room [if {$known ne ""} {dict get $known room} elseif {$old ne ""} {dict get $old room}]
         if {$room in [list "" $new]} { set room $jid }
         # As if the channel had said so: Pin keeps it, and tells the host
         # where NEW was clear.
@@ -1171,6 +1312,10 @@ tacky::type tacky_mux {
     method EncryptedBefore {jid} {
         if {![catch {$client omemo ExplicitChoice $jid} v] && $v eq "1"} { return 1 }
         if {![catch {$client matrix IsMegolm $jid?join} v] && $v} { return 1 }
+        # What omemo remembers of the room, which outlives its history: a
+        # room we wrote in under OMEMO is not made a clear channel by its
+        # service once the rows are gone.
+        if {![catch {$client omemo WasEncrypted $jid} v] && $v} { return 1 }
         # A store that cannot say is no word that it never was.
         if {[catch {$client message messagestore wasEncrypted $jid?join} v]} { return 1 }
         return $v
@@ -1182,16 +1327,142 @@ tacky::type tacky_mux {
         return $jid
     }
 
-    # Whether nothing may go to JID's chat in the clear: a channel kept as
-    # encrypted, whatever is known of it now, or a channel's address
-    # (room.chan@service) on a MUX service that has not said what it is.
-    method MustEncrypt {jid} {
-        set jid [Keyed $jid]
+    # Whether nothing may go to JID's chat in the clear: a channel or a
+    # lobby kept as encrypted, whatever is known of it now, an address on a
+    # MUX service that has not said what it is (ModePending), or a lobby
+    # whose user has to choose first (LobbyChoice).
+    method MustEncrypt {chat} {
+        set jid [Keyed $chat]
         if {$jid eq "" || [jid username $jid] eq ""} { return 0 }
         set mode [$self ModeOf $jid]
-        if {$mode ne ""} { return [expr {$mode ne "clear"}] }
-        if {[$self ChannelOf $jid] ne ""} { return 0 }
-        expr {[regexp {^[^.@/]+\.[^.@/]+@} $jid] && [$self OnMuxDomain $jid]}
+        if {$mode eq "clear"} { return [expr {[$self LobbyChoice $jid] eq "required"}] }
+        if {$mode ne ""} { return 1 }
+        $self ModePending $chat
+    }
+
+    # Whether JID is a room's or a channel's address on a MUX service whose
+    # mode is not known yet: which of the two, only its own service tells (a
+    # dot in it says nothing, mux-0 §3). It ends with mux:<ModeSettled> -jid J
+    # -encryption E (EncryptionOf; "" where the service turned out to be no
+    # MUX one). A gateway's domain can hold rooms and people both: a bare JID
+    # is taken for a room's only where something here says that it is one;
+    # room?join says so itself.
+    method ModePending {jid} {
+        set room [string match {*\?join} $jid]
+        set jid [Keyed $jid]
+        expr {[$self Unsaid $jid] && ($room || [$self IsRoomHere $jid])}
+    }
+
+    method Unsaid {jid} {
+        expr {$jid ne "" && [jid username $jid] ne "" && [$self ModeOf $jid] eq "" && [$self OnMuxDomain $jid]}
+    }
+
+    # Learnt as a MUX room, a room of ours, one muc is in or remembers,
+    # bookmarked, or followed over MUC/Sub.
+    method IsRoomHere {jid} {
+        if {[$self ChannelOf $jid] ne "" || [$self MemberState $jid] ne ""} { return 1 }
+        foreach ask {{muc IsKnown} {muc Subscribed}} {
+            if {![catch {$client {*}$ask $jid} is] && $is} { return 1 }
+        }
+        if {![catch {$client bookmarks Row $jid} row] && $row ne ""} { return 1 }
+        expr {![catch {$client muc PrivacyOf $jid} p] && [dict get $p known]}
+    }
+
+    # A lobby encrypted in a way this client does not know: nothing with
+    # content is written there, in OMEMO neither.
+    method Unwritable {jid} {
+        set jid [Keyed $jid]
+        expr {$jid ne "" && [$self ModeOf $jid] eq "unsupported"}
+    }
+
+    # -- an unencrypted lobby we encrypted in (mux-0 §6.4 rule 4) -----------------
+    #
+    # A room this device knew as a plain MUC one and used OMEMO in answers as
+    # a MUX room whose lobby is in the clear (some there encrypt, some do
+    # not): we go on encrypting, and the host may ask the user once. Kept in
+    # module state mux_lobby_choice: ask, until it was answered; encrypt (also
+    # when dismissed) or clear.
+
+    # What the host is to ask of JID: "" for nothing; ask; required: OMEMO is
+    # not possible there any more, and what has content waits until the user
+    # has chosen (MustEncrypt).
+    method LobbyChoice {jid} {
+        set jid [Keyed $jid]
+        if {$jid eq "" || [set kept [$self ChoiceKept $jid]] ni {ask encrypt} || [$self ModeOf $jid] ne "clear"
+                || ![catch {$client omemo ExplicitChoice $jid} v] && $v eq "0"} { return "" }
+        if {[catch {$client omemo RoomReasons $jid} reasons]} { set reasons {} }
+        if {[llength $reasons] && "unknown" ni $reasons} { return required }
+        return [expr {$kept eq "ask" ? "ask" : ""}]
+    }
+
+    method ChoiceKept {jid} {
+        if {![info exists Choice($jid)]} {
+            set v ""
+            catch {set v [[$client store] module_get_text [$client account_id] mux_lobby_choice $jid]}
+            set Choice($jid) $v
+            set ChoiceTold($jid) [expr {$v eq "ask" ? "ask" : ""}]
+        }
+        return $Choice($jid)
+    }
+
+    method KeepChoice {jid v} {
+        if {[$self ChoiceKept $jid] eq $v} return
+        set Choice($jid) $v
+        [$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] mux_lobby_choice $jid $v]]
+    }
+
+    # The lobby JID said for the first time that it is in the clear: a plain
+    # MUC room until now, and one we encrypted in?
+    method NoteChoice {jid} {
+        if {[$self ChoiceKept $jid] ne "" || [$self IsGuest]} return
+        # Where OMEMO was off or already impossible, nothing is given up.
+        if {[catch {$client omemo ExplicitChoice $jid} v] || $v eq "0"} return
+        if {[catch {$client muc RoomReasons $jid 1} reasons] || [llength $reasons]} return
+        if {$v ne "1"} {
+            if {![catch {$client message messagestore wasEncrypted $jid?join} was] && !$was} return
+        }
+        $self KeepChoice $jid ask
+    }
+
+    # The host hears of a change of LobbyChoice, and the chat's row with it.
+    method TellChoice {jid} {
+        if {[$self ChoiceKept $jid] eq ""} return
+        set state [$self LobbyChoice $jid]
+        if {$state eq $ChoiceTold($jid)} return
+        set ChoiceTold($jid) $state
+        $client bus publish mux:<Channel> -jid $jid
+        $client emit mux <LobbyChoice> -acc [$client bare] -room $jid -state $state
+    }
+
+    method OnPrivacyChanged {args} { $self TellChoice [jid norm [dict get $args -jid]] }
+
+    # The user's switch of the chat's encryption answers the question too.
+    method OnOmemoSwitched {args} {
+        set jid [Keyed [dict get $args -jid]]
+        if {$jid eq "" || [$self ChoiceKept $jid] eq "" || [catch {$client omemo ExplicitChoice $jid} v]} return
+        if {$v ne ""} { $self KeepChoice $jid [expr {$v eq "1" ? "encrypt" : "clear"}] }
+        $self TellChoice $jid
+    }
+
+    # The user's answer: encrypt and clear set the chat's OMEMO switch;
+    # dismiss goes on encrypting. Answers what is left to ask (LobbyChoice).
+    method lobby_choice {args} {
+        set o [$self Opts lobby_choice {} $args]
+        set room [Bare lobby_choice room [dict get $o -room]]
+        set choice [dict get $o -choice]
+        if {$choice ni {encrypt clear dismiss}} { error "mux lobby_choice: -choice is encrypt, clear or dismiss" }
+        if {[$self ChoiceKept $room] eq ""} { error "mux lobby_choice: there is nothing to choose in $room" }
+        # Where OMEMO is not possible it cannot be switched on: the question
+        # stays, and what is written waits. To be switched off, the room must
+        # not be held to it any more.
+        if {$choice eq "encrypt" && [$self LobbyChoice $room] ne "required"} {
+            $client omemo set_enabled -jid $room?join -value 1
+        }
+        $self KeepChoice $room [expr {$choice eq "clear" ? "clear" : "encrypt"}]
+        if {$choice eq "clear"} { $client omemo set_enabled -jid $room?join -value 0 }
+        $self TellChoice $room
+        $self Reply [dict get $o -command] [$self LobbyChoice $room]
     }
 
     # MustEncrypt less Megolm's channels: those omemo keeps encrypted.
@@ -1214,31 +1485,78 @@ tacky::type tacky_mux {
         expr {$jid ne "" && [$self ModeOf $jid] eq "sealed"}
     }
 
-    # none (the lobby, a clear channel, also one whose record went), omemo
-    # or megolm, as kept; "" for a JID that is no channel we know of.
-    method EncryptionOf {jid} {
-        if {[$self MustEncrypt $jid]} {
-            return [expr {[$self IsMegolmChannel $jid] ? "megolm" : "omemo"}]
+    # none (a lobby or a channel in the clear, also one whose record went),
+    # omemo or megolm, as kept; unsupported (Unwritable); unknown while
+    # JID has not said (ModePending); "" for a JID on no MUX service.
+    method EncryptionOf {chat} {
+        set jid [Keyed $chat]
+        if {$jid eq ""} { return "" }
+        switch -- [$self ModeOf $jid] {
+            clear { return none }
+            unsupported { return unsupported }
+            "" { return [expr {[$self ModePending $chat] ? "unknown" : ""}] }
         }
-        set jid [Keyed $jid]
-        expr {$jid eq "" || ([$self ChannelOf $jid] eq "" && [$self ModeOf $jid] ne "clear") ? "" : "none"}
+        return [expr {[$self IsMegolmChannel $jid] ? "megolm" : "omemo"}]
     }
 
-    # Whether JID's domain is a MUX service we learnt a channel or a room
-    # from, now or before.
+    # Whether JID's domain is a MUX service, as learnt now or before.
     method OnMuxDomain {jid} {
         if {!$MuxDomainsRead} {
             # The modes too: a restored store has them and no records.
             if {![catch {
                 set store [$client store]; set acct [$client account_id]
-                concat [$store module_prefix $acct mux_channel] [$store module_prefix $acct mux_mode]
+                list [concat [$store module_prefix $acct mux_channel] [$store module_prefix $acct mux_mode] \
+                    [$store module_prefix $acct mux_member]] [$store module_prefix $acct mux_domain]
             } rows]} {
                 set MuxDomainsRead 1
-                foreach {k v} $rows { catch {dict set MuxDomains [jid domain [lindex $k 0]] 1} }
+                set known {}
+                foreach {k v} [lindex $rows 0] { catch {dict set known [jid domain [lindex $k 0]] 1} }
+                foreach {d v} [lindex $rows 1] { dict set known $d [expr {$v ne "0"}] }
+                set MuxDomains [dict merge $known $MuxDomains]
             }
         }
-        set d [jid domain $jid]
-        expr {[dict exists $MuxDomains $d] || [dict exists $MuxServices $d]}
+        dict getdef $MuxDomains [jid domain $jid] 0
+    }
+
+    # DOMAIN is a MUX service (ON 0: it is none any more), kept: a room there
+    # that has not said its mode takes nothing in the clear, at the next
+    # start too.
+    method NoteDomain {domain {on 1}} {
+        if {$domain eq "" || [$self OnMuxDomain $domain] == $on} return
+        dict set MuxDomains $domain $on
+        if {!$on} { dict unset MuxServices $domain }
+        catch {
+            [$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                [$client account_id] mux_domain $domain $on]]
+        }
+    }
+
+    # JID, on a domain known as a MUX service, answered as a room that is
+    # none of MUX: one its maker has not finished (mux-0 §4.3), or the
+    # domain is a plain MUC service now. The domain says which, asked once a
+    # connection; it is not taken off for less than its own word.
+    method AskDomain {jid} {
+        if {![$self Unsaid $jid]} return
+        set domain [jid domain $jid]
+        if {[dict exists $DomainAsked $domain]} {
+            if {[dict get $DomainAsked $domain] ne ""} { dict lappend DomainAsked $domain $jid }
+            return
+        }
+        dict set DomainAsked $domain [list $jid]
+        $client iq request -type get -to $domain -payload [j query -ns $NS_INFO] \
+            -command [mymethod OnDomainInfo $domain]
+    }
+
+    method OnDomainInfo {domain stanza} {
+        set rooms [lsort -unique [dict getdef $DomainAsked $domain {}]]
+        dict set DomainAsked $domain ""
+        $self ServiceOf $domain $stanza
+        if {[$self OnMuxDomain $domain]} return
+        jlog inform "mux: $domain is no MUX service any more"
+        foreach jid $rooms {
+            $client bus publish mux:<Channel> -jid $jid
+            $self Settled $jid
+        }
     }
 
     # The room a room's or channel's JID belongs to, as learnt; the JID
@@ -1324,8 +1642,8 @@ tacky::type tacky_mux {
 
     # Whether $jid is a MUX channel that is an OMEMO channel (the OM
     # round's ruling, 2026-11-28): a channel of a room as learnt
-    # (ChannelOf: its disco#info, the room's space node), not the room's
-    # own JID (the lobby, semi-anonymous and in the clear), with no
+    # (ChannelOf: its disco#info, the room's space node), or the room's own
+    # JID when its lobby is encrypted (mux-0 §6.4), with no
     # requirements (an MLS or Megolm channel of a service not yet
     # migrated has no XEP-0045 face; a clear channel requires the clear
     # mark). Its chat is always encrypted (omemo IsRoomEnabled): no switch,
@@ -1334,7 +1652,8 @@ tacky::type tacky_mux {
     method IsOmemoChannel {jid} {
         if {[catch {jid norm [jid bare [regsub {\?join$} $jid ""]]} jid]} { return 0 }
         set c [$self ChannelOf $jid]
-        if {$c eq "" || [dict get $c room] eq $jid} { return 0 }
+        if {$c eq ""} { return 0 }
+        if {[dict get $c room] eq $jid} { return [expr {[$self ModeOf $jid] eq "encrypted"}] }
         expr {![llength [dict getdef $c requires {}]]}
     }
 
@@ -1416,7 +1735,7 @@ tacky::type tacky_mux {
         } else {
             dict unset keep category
         }
-        $self KeepChannel $jid $keep
+        $self KeepChannel $jid $keep [expr {$jid eq $room ? [dict get $c encryption] : ""}]
         return 1
     }
 
@@ -1446,7 +1765,7 @@ tacky::type tacky_mux {
                             lappend changed $id
                             # Its heading and kind as published (a channel
                             # moved to another heading: since 1.3.0-rc4).
-                            set c [::tacky::mux::Item $i [jid domain $room]]
+                            set c [::tacky::mux::Item $i [jid domain $room] $room]
                             if {$c ne "" && [dict get $c jid] eq $id} {
                                 $self LearnItem $room $c
                             }
@@ -1472,7 +1791,7 @@ tacky::type tacky_mux {
 
     method create {args} {
         set o [$self Opts create {-slug "" -description "" -public "" -join_model ""
-            -template "" -creation_token "" -rules_accepted "" -guests ""} $args]
+            -template "" -creation_token "" -rules_accepted "" -guests "" -encryption ""} $args]
         set service [Bare create service [dict get $o -service] 0]
         set name [string trim [dict get $o -name]]
         if {$name eq ""} { error "mux create: -name is empty" }
@@ -1485,6 +1804,47 @@ tacky::type tacky_mux {
             if {[dict get $o $opt] ne ""} { lappend values $var [list [BoolWord [dict get $o $opt]]] }
         }
         set slug [string trim [dict get $o -slug]]
+        set enc [dict get $o -encryption]
+        if {$enc ni {"" omemo none}} {
+            return -code error -errorcode {TACKY MUX MODE} "mux create: -encryption is omemo or none"
+        }
+        if {$enc eq ""} {
+            $self SendCreate $service $slug $values "" [dict get $o -command] [dict get $o -onerror]
+            return
+        }
+        # A service without encrypted lobbies drops the field without a word:
+        # it is asked for only where the policy, read now, offers it.
+        $self Ask get $service [j query -ns $NS_INFO] \
+            [mymethod OnCreatePolicy $service $slug $values $enc [dict get $o -command] [dict get $o -onerror]] \
+            [dict get $o -onerror] "The service did not answer"
+    }
+
+    method OnCreatePolicy {service slug values enc command onerror stanza} {
+        set s [$self ServiceOf $service $stanza]
+        if {$s eq ""} { $self Refuse $onerror "$service is no MUX service"; return }
+        if {[dict exists $s policy] && [dict get $s policy encrypted_lobby]} {
+            lappend values encryption [list [expr {$enc eq "omemo" ? "encrypted" : "none"}]]
+        } elseif {$enc eq "omemo"} {
+            $self Refuse $onerror "This service makes no encrypted rooms"
+            return
+        }
+        $self SendCreate $service $slug $values $enc $command $onerror
+    }
+
+    # The room made: with ENC asked for, one the service made otherwise is an
+    # error, as a channel's (OnMadeInfo). It exists, and is what it says.
+    method OnRoomMade {enc command onerror made} {
+        set room [dict get $made room]
+        set said [dict get $made encryption]
+        set kept [$self EncryptionOf $room]
+        if {$enc ne "" && ($said ne $enc || $kept ne $enc)} {
+            $self Refuse $onerror "mode_mismatch\n$room\n[expr {$said eq $enc ? $kept : $said}]"
+            return
+        }
+        $self Reply $command $made
+    }
+
+    method SendCreate {service slug values enc command onerror} {
         set form [Submit ${NS}#roomconfig $values]
         set payload [j create -ns $NS {*}[expr {$slug ne "" ? [list -room $slug] : ""}] {
             j #as-is $form
@@ -1492,8 +1852,8 @@ tacky::type tacky_mux {
         set domain [jid domain $service]
         dict incr Creating $domain
         $self Ask set $service $payload \
-            [mymethod CreateEnded $domain [mymethod OnCreated $service "" [dict get $o -command]]] \
-            [mymethod CreateEnded $domain [dict get $o -onerror]] "The service made no room" {
+            [mymethod CreateEnded $domain [mymethod OnCreated $service "" [mymethod OnRoomMade $enc $command $onerror]]] \
+            [mymethod CreateEnded $domain $onerror] "The service made no room" {
                 conflict "That address is taken or was used before"
                 jid-malformed "A room's address is letters a-z, digits, _ and -"
                 not-allowed "This service does not let us create rooms"
@@ -1568,6 +1928,16 @@ tacky::type tacky_mux {
             }
         }
         set out [dict create room $r channels $chans]
+        if {$room eq ""} {
+            set said [if {$c eq ""} {string cat unknown} else {
+                ::tacky::mux::lobby_encryption [xsearch $c -gather @encryption]
+            }]
+            dict set out encryption $said
+            dict set out channels [lmap ch $chans {
+                if {[dict get $ch jid] eq $r} { dict set ch encryption $said }
+                set ch
+            }]
+        }
         # A meeting's link (mux-0 §4.1): <invite uri expire/>, taken only
         # as a join link to the room just made.
         set inv [expr {$c eq "" || $room ne "" ? "" : [lindex [xsearch $c invite -ns $NS] 0]}]
@@ -1584,7 +1954,8 @@ tacky::type tacky_mux {
         if {$room eq ""} {
             # The creator is the room's first member: its channel list
             # moves by notifications from now on, as after a join.
-            if {$c ne ""} {
+            if {$c ne "" && $r ne ""} {
+                $self LearnRoom $r $said
                 catch {$client pubsub Remember $r $NS_SPACES mux}
                 $self NoteMember $r
             }
@@ -1647,8 +2018,7 @@ tacky::type tacky_mux {
     }
 
     method ClearRefused {onerror condition text} {
-        $self Refuse $onerror [expr {$condition eq "bad-request"
-            ? "This service makes no unencrypted channels" : $text}]
+        $self Refuse $onerror [if {$condition eq "bad-request"} {string cat "This service makes no unencrypted channels"} else {string cat $text}]
     }
 
     # What create_channel's -encryption ENC and the rest of what it was
@@ -1882,6 +2252,7 @@ tacky::type tacky_mux {
         dict unset Listing $room
         dict unset GuestJoins $room
         dict unset RoomForms $room
+        $self LevelDone $room
     }
 
     # -- membership ----------------------------------------------------------------
@@ -1960,7 +2331,9 @@ tacky::type tacky_mux {
 
     method OnJoined {room command stanza} {
         set j [lindex [xsearch $stanza joined -ns $NS] 0]
-        if {$j eq ""} { set j [dict create tag joined ns $NS attrs {} body "" children {}] }
+        if {$j ne ""} {
+            $self LearnRoom $room [::tacky::mux::lobby_encryption [xsearch $j -gather @encryption]]
+        } else { set j [dict create tag joined ns $NS attrs {} body "" children {}] }
         set nick [xsearch $j nick -ns $NS_NICK -get body]
         set oid [xsearch $j occupant-id -ns $NS_OCCUPANT -get @id]
         set perms [::tacky::mux::permissions $j]
@@ -1983,6 +2356,7 @@ tacky::type tacky_mux {
         $self ListJoined $room
         $self TellPermissions $room $room $perms 1
         $self Reply $command [dict create room $room nick $nick occupant_id $oid \
+            encryption [$self EncryptionOf $room] \
             permissions $perms subscriptions $subs archives $archives]
     }
 
@@ -2124,8 +2498,9 @@ tacky::type tacky_mux {
     }
 
     # The service said we are a member of the room $jid is, or belongs to.
-    # A channel we do not know (its address has a dot, a room's never,
-    # mux-0 2) is not noted as a room.
+    # An address with a dot we do not know may be a channel's (mux-0 §3): it
+    # is not noted as a room before it said that it is one (its disco#info,
+    # its answer to our join or create).
     method NoteMember {jid} {
         $self NoteService $jid
         if {[$self ChannelOf $jid] eq "" && [string first . [jid username $jid]] >= 0} return
@@ -2135,6 +2510,7 @@ tacky::type tacky_mux {
         dict unset Heard $room
         $self SetMember $room member
         $self Follow $room
+        $self SetLevel $room
     }
 
     # We are a member of ROOM, which subscribes us to its space node
@@ -2151,7 +2527,10 @@ tacky::type tacky_mux {
         return 1
     }
 
-    method NoteService {jid} { dict set MuxServices [jid domain $jid] 1 }
+    method NoteService {jid} {
+        dict set MuxServices [jid domain $jid] 1
+        $self NoteDomain [jid domain $jid]
+    }
 
     # Whether ROOM's service is known as a MUX one: it answered as one, or
     # the room is known from it.
@@ -2232,6 +2611,9 @@ tacky::type tacky_mux {
     method OnReady {args} {
         set Checking {}
         set Held {}
+        set DomainAsked {}
+        set Unsure {}
+        set LevelAsked {}
         set BookmarksIn 0
         set EndedEarly {}
         if {[$self IsGuest] || [catch {[$client store] module_prefix \
@@ -2327,10 +2709,11 @@ tacky::type tacky_mux {
             }
             $self Ended $room $said $keep
         }
-        foreach jid $held { $client bookmarks AutojoinOne $jid }
+        foreach jid $held { if {![dict exists $Unsure $jid]} { $client bookmarks AutojoinOne $jid } }
     }
 
     method HoldsJoin {jid} {
+        if {[dict exists $Unsure $jid]} { return 1 }
         foreach room [dict keys $Checking] {
             if {![$self InRoom $room $jid]} continue
             if {$jid ni [dict getdef $Held $room {}]} { dict lappend Held $room $jid }
@@ -2339,16 +2722,16 @@ tacky::type tacky_mux {
         return 0
     }
 
-    # Whether $jid is ROOM or one of its channels: as learnt, else, on a
-    # service known as a MUX one, by a channel's address (room.chan@service,
-    # mux-0 2: a room's own name has no dot there). Elsewhere team.x@d has
-    # nothing to do with team@d.
+    # Whether $jid is ROOM or one of its channels: 1 or 0 as learnt; -1 for
+    # an address on ROOM's service that has not said, and by its shape
+    # (room.chan@service) may be a channel of ROOM's or a room of its own
+    # (mux-0 §3). Elsewhere team.x@d has nothing to do with team@d.
     method InRoom {room jid} {
         if {$jid eq $room} { return 1 }
         set c [$self ChannelOf $jid]
         if {$c ne ""} { return [expr {[dict get $c room] eq $room}] }
         expr {[jid domain $jid] eq [jid domain $room] && [$self IsMuxService $room]
-            && [string first "[jid username $room]." [jid username $jid]] == 0}
+            && [string first "[jid username $room]." [jid username $jid]] == 0 ? -1 : 0}
     }
 
     # The bookmarks first, the room's mark last: ended halfway, the next
@@ -2363,21 +2746,52 @@ tacky::type tacky_mux {
         $client emit mux <Left> -acc [$client bare] -room $room -reason $reason
     }
 
-    # KEEP 1: the bookmarks stay, their autojoin turned off.
+    # KEEP 1: the bookmarks stay, their autojoin turned off. An address that
+    # may be a channel of ROOM's (InRoom -1) is asked what it is first.
     method DropRoom {room keep} {
-        foreach row [$client bookmarks Rows] {
-            set jid [dict get $row jid]
-            if {![$self InRoom $room $jid]} continue
-            if {$keep} {
-                if {[dict get $row autojoin]} {
-                    $client bookmarks item -jid $jid -autojoin 0 -onerror [list jlog warn]
+        set rooms [lmap row [$client bookmarks Rows] { dict get $row jid }]
+        foreach {jid nick} [$client muc Occupancies] { lappend rooms $jid }
+        foreach jid [lsort -unique $rooms] {
+            switch -- [$self InRoom $room $jid] {
+                1 { $self DropChannel $jid $keep }
+                -1 {
+                    if {[dict exists $Unsure $jid]} continue
+                    dict set Unsure $jid 1
+                    $client iq request -type get -to $jid -timeout 30000 -payload [j query -ns $NS_INFO] \
+                        -command [mymethod OnUnsure $room $jid $keep]
                 }
-                continue
             }
-            $client bookmarks remove -jid $jid -onerror [list jlog warn]
         }
-        foreach {jid nick} [$client muc Occupancies] {
-            if {[$self InRoom $room $jid] && ![$client muc IsLeaving $jid]} { $client muc leave -jid $jid }
+    }
+
+    method DropChannel {jid keep} {
+        set row [$client bookmarks Row $jid]
+        if {$row ne "" && !$keep} {
+            $client bookmarks remove -jid $jid -onerror [list jlog warn]
+        } elseif {$row ne "" && [dict get $row autojoin]} {
+            $client bookmarks item -jid $jid -autojoin 0 -onerror [list jlog warn]
+        }
+        foreach {in nick} [$client muc Occupancies] {
+            if {$in eq $jid && ![$client muc IsLeaving $jid]} { $client muc leave -jid $jid }
+        }
+    }
+
+    # What JID is, which may have been a channel of ROOM's: a room of its own
+    # stays (and is joined, if that waited); a channel, or an address hidden
+    # from us now that we are out of ROOM, goes with it. No answer: nothing
+    # changes, and nothing is joined on this connection.
+    method OnUnsure {room jid keep stanza} {
+        if {![dict exists $Unsure $jid]} return
+        set ok [expr {[xsearch $stanza -get @type] eq "result"}]
+        if {!$ok && ([xsearch $stanza error -get @type] eq "wait"
+                || [dict get [stanza_error $stanza] condition] in {undefined-condition remote-server-timeout
+                    remote-server-not-found service-unavailable internal-server-error})} return
+        dict unset Unsure $jid
+        $self LearnInfo $jid $stanza
+        if {$ok && [$self InRoom $room $jid] != 1} {
+            $client bookmarks AutojoinOne $jid
+        } else {
+            $self DropChannel $jid $keep
         }
     }
 
@@ -2402,6 +2816,93 @@ tacky::type tacky_mux {
         $self Ask set $room [j update-subscription -ns $NS { j subscribe -channel $ch -level $level }] \
             [mymethod OnSubscriptions [dict get $o -command]] [dict get $o -onerror] \
             "The room kept the subscription" {item-not-found "No such channel in this room"}
+    }
+
+    # -- the subscription of a converted room (mux-0 §8, since 1.5.0-beta2) ---------
+    #
+    # A room this device knew as a plain MUC one answers as a MUX room: our
+    # subscription to its lobby is `none`, which nobody chose (origin
+    # default, no hat). It is set once, by the level that decides the chat's
+    # alerts here; a choice (explicit) or a rule's level (hat) stays. Wanted
+    # until the room answered, over a restart (module state mux_level).
+
+    method LevelsWanted {} {
+        if {$LevelWanted eq ""} {
+            set LevelWanted [dict create]
+            if {[catch {[$client store] module_prefix [$client account_id] mux_level} rows]} { return {} }
+            foreach {room v} $rows { dict set LevelWanted $room 1 }
+        }
+        return $LevelWanted
+    }
+
+    # ROOM's first answer as a MUX one: known as a MUC before?
+    method WantLevel {room} {
+        if {[$self IsGuest] || [catch {$client muc KeptFeatures $room} kept] || $kept eq ""} return
+        $self LevelsWanted
+        dict set LevelWanted $room 1
+        catch {
+            [$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                [$client account_id] mux_level $room 1]]
+        }
+    }
+
+    method LevelDone {room} {
+        if {![dict exists [$self LevelsWanted] $room]} return
+        dict unset LevelWanted $room
+        catch {
+            [$client store] commit [list [::tacky::core::storage::op_module_delete \
+                [$client account_id] mux_level $room]]
+        }
+    }
+
+    # Members are answered alone: asked once the room says we are one (its
+    # answer to our join or question, our own presence there), or we are in.
+    method SetLevel {room} {
+        if {![dict exists [$self LevelsWanted] $room] || [dict exists $LevelAsked $room]} return
+        if {[$self MemberState $room] ne "member"
+                && ([catch {$client muc is_joined -jid $room} in] || !$in)} return
+        dict set LevelAsked $room 1
+        $client iq request -type get -to $room -payload [j subscriptions -ns $NS] \
+            -command [mymethod OnLevelNow $room]
+    }
+
+    method OnLevelNow {room stanza} {
+        dict unset LevelAsked $room
+        if {[xsearch $stanza -get @type] ne "result"} {
+            # Not a member yet, or no answer: asked again when one is.
+            if {[dict get [stanza_error $stanza] condition] eq "feature-not-implemented"} { $self LevelDone $room }
+            return
+        }
+        set level none
+        foreach s [::tacky::mux::subscriptions $stanza] {
+            if {[dict get $s channel] ne $room} continue
+            if {[dict get $s level] eq "none" && [dict get $s origin] eq "default" && [dict get $s hat] eq ""} {
+                set level [$self AlertLevel $room]
+            }
+            break
+        }
+        if {$level eq "none"} { $self LevelDone $room; return }
+        dict set LevelAsked $room 1
+        jlog inform "mux: $room was a MUC room, and we are subscribed to nothing there: set to $level, as its alerts are"
+        $client iq request -type set -to $room \
+            -payload [j update-subscription -ns $NS { j subscribe -channel $room -level $level }] \
+            -command [mymethod OnLevelSet $room]
+    }
+
+    method OnLevelSet {room stanza} {
+        dict unset LevelAsked $room
+        if {[xsearch $stanza -get @type] ne "result" && ([xsearch $stanza error -get @type] eq "wait"
+                || [dict get [stanza_error $stanza] condition] eq "undefined-condition")} return
+        $self LevelDone $room
+    }
+
+    # The level that decides the alerts of ROOM's chat here, as a
+    # subscription's. The service reads no mention inside the encryption, so
+    # in an encrypted lobby `mentions` would bring nothing: all.
+    method AlertLevel {room} {
+        set level [$client notify Standing $room?join]
+        if {$level eq "quiet" || ($level eq "mentions" && [$self ModeOf $room] ne "clear")} { return all }
+        return $level
     }
 
     method OnSubscriptions {command stanza} {
@@ -2942,6 +3443,7 @@ tacky::type tacky_mux {
             avatar [$O $v avatar] members [$I [$O $v members]] online [$I [$O $v online]] \
             inviter [$O $v inviter] scope [$O $v scope] \
             guests [::tacky::mux::Bool [$O $v guests 0]] \
+            encryption [::tacky::mux::lobby_encryption [dict getdef $v encryption {}]] \
             expire [::tacky::mux::stamp [$O $v expire]]]
     }
 

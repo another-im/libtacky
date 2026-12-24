@@ -462,21 +462,36 @@ tacky::type tacky_webxdc {
     # chat whose messages OMEMO seals: one nothing of which reads OMEMO 2
     # (its devices on 0.3 alone, set to 0.3 alone) is refused
     # ({WEBXDC ENCRYPTED}), 0.3 sealing a body's text and nothing else.
+    #
+    # Nor in the clear into a room that takes nothing so (message
+    # MustEncrypt: a MUX channel, an encrypted lobby, a lobby that has not
+    # said its mode yet), whatever the chat's OMEMO says or this build has
+    # (ClearInto, since 1.5.0-beta2): {WEBXDC ENCRYPTED}.
     method Seal {what chat} {
         if {[$client has message]} {
             $client message RefuseSecret $chat "a WebXDC [expr {$what eq "send_update" ? "update" : "realtime packet"}]"
         }
-        if {![$client has omemo]} { return clear }
+        if {![$client has omemo]} { return [$self ClearInto $what $chat] }
         # An error is no "off".
         set sealer [$client message Sealer $chat]
-        if {![catch {{*}$sealer IsEnabled $chat} on] && !$on} { return clear }
+        if {![catch {{*}$sealer IsEnabled $chat} on] && !$on} { return [$self ClearInto $what $chat] }
         set why [{*}$sealer envelope_check $chat]
         if {$why eq ""} { return seal }
         lassign $why code msg
         if {[lindex $code 0] eq "TACKY_OMEMO_NOT_READY"} { return wait }
-        if {![catch {{*}$sealer DefaultPlaintext $chat} plain] && $plain} { return clear }
+        if {![catch {{*}$sealer DefaultPlaintext $chat} plain] && $plain} { return [$self ClearInto $what $chat] }
         return -code error -errorcode {WEBXDC ENCRYPTED} \
             "webxdc $what: $chat is encrypted and none of its devices reads an OMEMO 2 envelope, and an app's [expr {$what eq "send_update" ? "updates" : "data"}] would go in the clear ($msg)"
+    }
+
+    # `clear`, or {WEBXDC ENCRYPTED} for a chat that takes nothing in the
+    # clear. An error asking is no permission.
+    method ClearInto {what chat} {
+        if {[$client has message] && ([catch {$client message MustEncrypt $chat} m] || $m)} {
+            return -code error -errorcode {WEBXDC ENCRYPTED} \
+                "webxdc $what: $chat is end-to-end encrypted, and an app's data would go in the clear"
+        }
+        return clear
     }
 
     # Write the message to $to of $msgType with id $id carrying $content (the
@@ -504,6 +519,12 @@ tacky::type tacky_webxdc {
         }
         set stanza [j message -to $to -type $msgType -id $id]
         if {$how eq "clear"} {
+            # Never into a room that takes nothing in the clear (ClearInto):
+            # the callers' Seal refused it; this is the last gate.
+            if {[catch {$self ClearInto deliver $chat} err]} {
+                jlog warn "webxdc: $id to $chat dropped, not sent in the clear: $err"
+                return
+            }
             dict set stanza children [list {*}$content {*}$outside]
             $client write $stanza
             return
@@ -583,7 +604,7 @@ tacky::type tacky_webxdc {
         set chat [$self Chat [dict get $opts -jid]]
         set appId [dict get $opts -app_id]
         set since [dict get $opts -since]
-        if {![string is entier -strict $since]} { set since 0 }
+        if {![::tacky::xmpp::isint $since]} { set since 0 }
         set acc [$client account_id]
         set out {}
         [$self Db] eval {SELECT serial, timestamp, sender, is_own, payload, info, document, summary
@@ -646,7 +667,7 @@ tacky::type tacky_webxdc {
         if {$origin eq ""} { $self NoApp $chat $appId }
         lassign [$self Pin $chat $appId] - pinnedTs
         set acc [$client account_id]
-        if {[string is entier -strict $pinnedTs] && [[$self Db] exists {SELECT 1
+        if {[::tacky::xmpp::isint $pinnedTs] && [[$self Db] exists {SELECT 1
                 FROM chat_message WHERE account_id = $acc AND chat_jid = $chat
                 AND timestamp = $pinnedTs AND thread = $appId}]} {
             # The pinned row is there: it is the app, or there is none.
@@ -731,7 +752,7 @@ tacky::type tacky_webxdc {
         lassign [$self Pin $chat $appId] pinned pinnedTs sealed
         set was ""
         if {$pinned ne "" && ![$self ClearAccepted $chat]
-                && ($sealed eq "0" || ($sealed eq "" && [string is entier -strict $pinnedTs]
+                && ($sealed eq "0" || ($sealed eq "" && [::tacky::xmpp::isint $pinnedTs]
                     && [[$self Db] exists {SELECT 1 FROM chat_message WHERE account_id = $acc
                         AND chat_jid = $chat AND timestamp = $pinnedTs AND thread = $appId
                         AND encryption = ''}]))} {
@@ -750,7 +771,7 @@ tacky::type tacky_webxdc {
         }
         if {$pinned ne ""} {
             if {$oldest eq $pinned || $pinned eq [jid bare [$client cget -jid]]
-                    || ([string is entier -strict $pinnedTs] && $pinnedTs <= $ts)} {
+                    || ([::tacky::xmpp::isint $pinnedTs] && $pinnedTs <= $ts)} {
                 return $pinned
             }
         }
@@ -809,7 +830,7 @@ tacky::type tacky_webxdc {
     method OnRetracted {args} {
         set chat [dict getdef $args -jid ""]
         set ts [dict getdef $args -timestamp ""]
-        if {$chat eq "" || ![string is entier -strict $ts]} return
+        if {$chat eq "" || ![::tacky::xmpp::isint $ts]} return
         set acc [$client account_id]
         set appId [[$self Db] onecolumn {SELECT thread FROM chat_message
             WHERE account_id = $acc AND chat_jid = $chat AND timestamp = $ts AND thread != ''}]
@@ -827,7 +848,7 @@ tacky::type tacky_webxdc {
         set acc [$client account_id]
         set threads {}
         foreach ts $stamps {
-            if {![string is entier -strict $ts]} continue
+            if {![::tacky::xmpp::isint $ts]} continue
             [$self Db] eval {SELECT thread FROM chat_message WHERE account_id = $acc
                     AND chat_jid = $chat AND timestamp = $ts AND thread != ''
                     AND instr(media, 'webxdc') > 0} r {
@@ -846,7 +867,7 @@ tacky::type tacky_webxdc {
     method RowSender {chat own from occ} {
         if {$own ne ""} { return [jid bare [$client cget -jid]] }
         if {[IsMucChatJid $chat]} {
-            return [expr {$occ ne "" ? $occ : $from}]
+            return [if {$occ ne ""} {string cat $occ} else {string cat $from}]
         }
         jid bare $from
     }
@@ -1033,7 +1054,7 @@ tacky::type tacky_webxdc {
             set me [$client message OwnAddressIn $chat]
             set occ ""
             catch {set occ [$client message MyOccupantIdFor [jid bare $me]]}
-            return [list [expr {$occ ne "" ? $occ : "xmpp:$me"}] [jid resource $me]]
+            return [list [if {$occ ne ""} {string cat $occ} else {string cat "xmpp:$me"}] [jid resource $me]]
         }
         set name ""
         catch {set name [$client roster OwnNick]}

@@ -368,7 +368,7 @@ tacky::type tacky_presence {
         catch {set status [$client setting get -key presence_status]}
         set priority ""
         catch {set priority [$client setting get -key presence_priority]}
-        if {![string is integer -strict $priority]
+        if {![::tacky::xmpp::isint $priority]
                 || $priority < -128 || $priority > 127} {
             set priority 0
         }
@@ -430,7 +430,7 @@ tacky::type tacky_presence {
         }
         set status [dict getdef $args -status [dict get $Own status]]
         set priority [dict getdef $args -priority [dict get $Own priority]]
-        if {![string is integer -strict $priority]
+        if {![::tacky::xmpp::isint $priority]
                 || $priority < -128 || $priority > 127} {
             error "presence set: -priority must be an integer in -128..127,\
                 got \"$priority\""
@@ -472,7 +472,7 @@ tacky::type tacky_presence {
         }
         if {[llength $copy] == 6 && [lindex $copy 0] eq "1"} {
             lassign $copy _ show status priority follow sent
-            if {$show in $Shows && [string is integer -strict $priority]
+            if {$show in $Shows && [::tacky::xmpp::isint $priority]
                     && $priority >= -128 && $priority <= 127
                     && $follow in {0 1}} {
                 set CopyKept $copy
@@ -527,7 +527,7 @@ tacky::type tacky_presence {
     # time in the future is now: nobody went idle later than this moment.
     tackymethod set_idle {args} {
         set since [dict getdef $args -since 0]
-        if {![string is entier -strict $since] || $since < 0} {
+        if {![::tacky::xmpp::isint $since] || $since < 0} {
             error "presence set_idle: -since must be microseconds since the epoch, or 0"
         }
         set now [tacky::clock microseconds]
@@ -670,7 +670,7 @@ tacky::type tacky_presence {
     }
 
     proc FullJid {bare res} {
-        expr {$res eq "" ? $bare : "$bare/$res"}
+        if {$res eq ""} {string cat $bare} else {string cat "$bare/$res"}
     }
 
     # Public shape of one stored resource, $fullJid's: what its caps hash

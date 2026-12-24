@@ -213,7 +213,7 @@ proc ::tacky::identify::classify {bare domainStanza {bareStanza ""}} {
         # No room answered at a room service: none of that name (yet).
         lassign [Identity $dids conference] cat type
         return [answer room jid $bare protocol $svc category $cat type $type exists 0 \
-            reason [expr {$berr eq "" ? "" : [dict get $berr condition]}]]
+            reason [if {$berr eq ""} {string cat ""} else {dict get $berr condition}]]
     }
     if {$gw ne ""} {
         lassign $gw cat type name

@@ -217,3 +217,21 @@ test jid-memo-is-bounded {the memo empties once it holds MEMO_MAX strings, and a
     list [expr {[array size ::jid::Valid] + [array size ::jid::Parsed] <= $max}] \
         [jid valid user1@example.com] [jid valid "user 1@example.com"]
 } -result {1 1 0}
+
+# -- XEP-0106 --------------------------------------------------------------------
+
+test jid-escape-and-unescape-are-xep-0106s {the XEP's own examples: the ten characters escaped, a backslash only where it would read as an escape, and each read back} -body {
+    set out {}
+    foreach t {{space cadet} {call me "ishmael"} {at&t guy} d'artagnan /.fanboy ::foo:: <foo> user@host
+            {c:\net} {c:\\net} {c:\cool stuff} {c:\5commas} {\5c} {\3and\2is\5@example.com} Ünï%} {
+        lappend out [jid escape $t]
+        if {[jid unescape [jid escape $t]] ne $t} { lappend out "NOT $t" }
+    }
+    set out
+} -result [list {space\20cadet} {call\20me\20\22ishmael\22} {at\26t\20guy} {d\27artagnan} {\2f.fanboy} {\3a\3afoo\3a\3a} \
+    {\3cfoo\3e} {user\40host} {c\3a\net} {c\3a\\net} {c\3a\cool\20stuff} {c\3a\5c5commas} {\5c5c} \
+    {\5c3and\2is\5\40example.com} Ünï%]
+
+test jid-escape-refuses-a-space-at-an-end {XEP-0106 lets no localpart begin or end with \20} -body {
+    list [catch {jid escape " a"}] [catch {jid escape "a "}] [jid escape ""]
+} -result {1 1 {}}

@@ -793,10 +793,17 @@ namespace eval ::xmpp::client::omemo {
         lsort -unique -integer $out
     }
 
+    # Whether $id is an integer as an id is read here: in any of Tcl's forms
+    # (deviceId), by its length first, so that no long text of digits is
+    # taken for a number (tacky/xmpp/number.tcl).
+    proc isWireId {id} {
+        expr {[string length $id] <= 20 && [string is wide -strict $id]}
+    }
+
     # Whether $id is a device id (XEP-0384: 1 to 2^31-1), and $fp a key's
     # fingerprint as trust_list shows it (lowercase hex).
     proc isDeviceId {id} {
-        expr {[string is entier -strict $id] && $id > 0 && $id <= 0x7fffffff}
+        expr {[isWireId $id] && $id > 0 && $id <= 0x7fffffff}
     }
     proc isFingerprint {fp} { regexp {^[0-9a-f]{64,}$} $fp }
 
@@ -956,7 +963,7 @@ namespace eval ::xmpp::client::omemo {
     # applying it here refused bundles peers published correctly. The signed
     # pre-key's may be 0, from a client that never rotated its first one.
     proc usableKeyId {id {min 1}} {
-        expr {[string is entier -strict $id] && $id >= $min && $id <= 0xffffffff}
+        expr {[isWireId $id] && $id >= $min && $id <= 0xffffffff}
     }
 
     proc bundleToNode {bundle} {
@@ -1000,7 +1007,7 @@ namespace eval ::xmpp::client::omemo {
     # +16, 0x10 and 1_6 as 16 too, and each kept as written would be a device
     # of its own. Anything else is left for the caller to refuse.
     proc deviceId {id} {
-        if {[string is entier -strict $id]} { return [expr {$id + 0}] }
+        if {[isWireId $id]} { return [expr {$id + 0}] }
         return $id
     }
 
@@ -1915,6 +1922,7 @@ tacky::type tacky_omemo {
         set NoSession {}
         # The room rows the burst wrote are gone with it.
         set GatewayOf {}
+        set EncryptedRooms {}
         if {$Keys eq "" || $accountJid eq ""} return
         if {[catch {
             set bytes [$store module_get $accountId $::xmpp::client::omemo::MODULE ratchet]
@@ -2285,6 +2293,8 @@ tacky::type tacky_omemo {
         # <Ready>.
         incr Generation
         set Connected 0
+        # No channel's wait runs without a stream (ChannelWait).
+        foreach room [dict keys $ChannelWaits] { $self ChannelWaitDone $room }
         $self RetireCut
         set RetireLooking {}
         set OwnChecked {}
@@ -5987,7 +5997,7 @@ tacky::type tacky_omemo {
     # any more.
     method senderUntrusted {jid fp} {
         if {$Keys eq "" || $fp eq ""} { return 0 }
-        set jids [expr {[dict exists $Devs $jid] ? [list $jid] : [dict keys $Devs]}]
+        set jids [if {[dict exists $Devs $jid]} {list $jid} else {dict keys $Devs}]
         foreach j $jids {
             dict for {dev row} [dict get $Devs $j] {
                 if {[dict getdef $row key ""] ne $fp} continue
@@ -6270,7 +6280,7 @@ tacky::type tacky_omemo {
         if {$v2 eq ""} { return $legacy }
         if {$legacy eq ""} { return $v2 }
         if {[catch {encFromNode $v2 $Device} enc]
-                || ![string is integer -strict [dict get $enc sender_device]]
+                || ![isWireId [dict get $enc sender_device]]
                 || [$self KeyedForUs $enc]} {
             return $v2
         }
@@ -6431,7 +6441,7 @@ tacky::type tacky_omemo {
         # No device id to open it with, but a message the sender meant us to
         # see does not vanish with a log line: the `malformed` placeholder, a
         # room's private message told under the occupant's room JID.
-        if {![string is integer -strict $sid] || $sid <= 0} {
+        if {![isWireId $sid] || $sid <= 0} {
             jlog warn "OMEMO: invalid sid '$sid'; a placeholder in its place" -stanza $stanza
             $self Failure $stanza [Malformed $encNode] [if {$room ne ""} {string cat $from} else {string cat $peerJid}] $room
             return 1
@@ -6686,6 +6696,15 @@ tacky::type tacky_omemo {
     method PlainOf {stanza r} {
         set r [$self Unshown $stanza $r]
         set kind [dict get $r kind]
+        # A room's message that opened: the room was encrypted here
+        # (WasEncrypted).
+        if {$kind eq "plaintext" && [xsearch $stanza -get @type] eq "groupchat"} {
+            catch {
+                set from [jid norm [jid bare [xsearch $stanza -get @from]]]
+                # Not in a room OMEMO is not on in: anybody may write there.
+                if {[$self IsChannel $from] || ![llength [$self RoomReasons $from]]} { $self NoteEncrypted $from }
+            }
+        }
         if {$kind in {keytransport duplicate dropped own}} {
             return [$self SynthesiseBodyless $stanza [dict get $r p]]
         }
@@ -7125,7 +7144,7 @@ tacky::type tacky_omemo {
             return [$self PlainOf $msgNode $r]
         }
         set sid [xsearch $encNode header -get @sid]
-        if {![string is integer -strict $sid] || $sid <= 0} {
+        if {![isWireId $sid] || $sid <= 0} {
             return [$self SynthesiseBodyless $msgNode $p]
         }
         if {$Keys eq ""} { return [$self PlainOf $msgNode [Failed not_for_us "" $p $sid]] }
@@ -7189,7 +7208,7 @@ tacky::type tacky_omemo {
         if {$room ne ""} {
             set enc [$self FindEncrypted $stanza]
             set dev [if {$enc ne ""} {xsearch $enc header -get @sid}]
-            if {![string is integer -strict $dev] || $dev <= 0} { return [list {} {}] }
+            if {![isWireId $dev] || $dev <= 0} { return [list {} {}] }
             set ids [if {$archiveId ne ""} {list $archiveId}]
             foreach sid [xsearch $stanza stanza-id -ns urn:xmpp:sid:0] {
                 set by [xsearch $sid -get @by]
@@ -7211,7 +7230,7 @@ tacky::type tacky_omemo {
         set oid [xsearch $stanza origin-id -ns urn:xmpp:sid:0 -get @id]
         set enc [$self FindEncrypted $stanza]
         set dev [if {$enc ne ""} {xsearch $enc header -get @sid}]
-        if {$oid ne "" && [string is integer -strict $dev] && $dev > 0
+        if {$oid ne "" && [isWireId $dev] && $dev > 0
                 && ![catch {jid norm [jid bare $peerJid]} bare]} {
             set o [list [list o $bare $oid $dev]]
         }
@@ -7398,7 +7417,8 @@ tacky::type tacky_omemo {
     # error is no "no": a room mux cannot tell of is encrypted.
     method IsChannel {room} {
         if {[catch {$client has mux} m] || !$m} { return 0 }
-        if {[catch {$client mux SealedByOmemo $room} c]} {
+        # As the room it is: a bare JID on a gateway's domain may be a person's.
+        if {[catch {$client mux SealedByOmemo $room?join} c]} {
             jlog error "OMEMO: whether $room is an encrypted channel is not known ($c); taken as one"
             return 1
         }
@@ -7418,12 +7438,55 @@ tacky::type tacky_omemo {
         expr {![catch {$client has mux} m] && $m && ![catch {$client mux IsClearChannel $room} c] && $c}
     }
 
+    # A room's own address on a MUX service that has not said yet whether
+    # its lobby is encrypted (mux ModePending, mux-0 §6.4 rule 1; since
+    # 1.5.0-beta2): nothing with content goes there until it has, encrypted
+    # or not. An error is no "no" either way: mux MustEncrypt then decides
+    # (IsChannel), and a room it cannot tell of is encrypted.
+    method ModePending {room} {
+        expr {![catch {$client has mux} m] && $m && ![catch {$client mux ModePending $room?join} p] && $p}
+    }
+
+    # Returns once $room's mode is known; while it is pending (ModePending)
+    # raises as ChannelWait does: NOT_READY while the room is asked, and
+    # {TERMINAL ROOM} once it has not said for CHANNEL_WAIT_MS of a live
+    # stream. Every sender of content to a room passes here before anything
+    # is built (PlanRoom; message.tcl's own gates for what would go in the
+    # clear).
+    #
+    # Two more of a lobby's states end here (mux.tcl): one that names an
+    # encryption this version does not know takes nothing at all ({TERMINAL
+    # ROOM}), and one where the user must choose first (mux LobbyChoice
+    # `required`, mux-0 §6.4 rule 4) waits for the choice, however long.
+    method ModeWait {room} {
+        set room [roomOf $room]
+        if {$room eq "" || [catch {$client has mux} m] || !$m} return
+        if {![catch {$client mux Unwritable $room?join} u] && $u} {
+            return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
+                "not sent to $room: it is encrypted in a way this version does not know"
+        }
+        if {![catch {$client mux LobbyChoice $room?join} c] && $c eq "required"} {
+            return -code error -errorcode TACKY_OMEMO_NOT_READY \
+                "whether to go on encrypting in $room is the user's to choose first"
+        }
+        if {![$self ModePending $room]} return
+        # Asked what it is: by the join that is out, else followed as a
+        # channel never joined is.
+        if {$Connected && ([catch {$client muc is_joined -jid $room} joined] || !$joined)
+                && ([catch {$client muc IsKnown $room} known] || !$known)} {
+            catch {$client muc FollowChannel $room}
+        }
+        $self ChannelWait $room "whether $room is encrypted is not known yet" \
+            "the room did not say whether it is encrypted"
+    }
+
     # A MUX channel learnt, or its mode changed: what waited to know goes
     # on (or fails), and the host hears of the switch.
     method OnMuxChannel {args} {
         set room [roomOf [dict get $args -jid]]
         if {$room eq "" || !$HaveExtension} return
-        if {[dict exists $ChannelWaits $room] && [$self IsClear $room]} { $self ChannelWaitDone $room }
+        if {[dict exists $ChannelWaits $room] && ([$self IsClear $room]
+                || (![$self IsChannel $room] && ![$self ModePending $room]))} { $self ChannelWaitDone $room }
         $self WakeRoom $room
         if {[dict exists $Rooms $room]} { $self EmitRoomStatus $room }
     }
@@ -7441,10 +7504,94 @@ tacky::type tacky_omemo {
         # A MUX channel is always encrypted, whatever was chosen or what it
         # says of itself (PlanRoom fails its sends closed when it cannot
         # be): no switch, never the clear.
+        # (So is a lobby that has not said its mode yet, mux ModePending,
+        # which mux SealedByOmemo answers 1 for: what is written waits for
+        # the answer, PlanRoom ModeWait, and is judged again by it,
+        # message.tcl LobbyRejudge.)
         if {[$self IsChannel $room]} { return 1 }
-        if {[llength [$self RoomReasons $room]]} { return 0 }
+        $self RoomRule $room
+    }
+
+    # IsRoomEnabled by the room's own rule alone, whatever mux says of its
+    # address: what the room said of itself (this connection, else kept)
+    # and the user's switch. message.tcl asks it for a lobby whose mode is
+    # pending: a line the rule itself puts under OMEMO is not one written
+    # so for the pending mode alone (LobbyNote).
+    method RoomRule {room} {
+        set reasons [$self RoomReasons $room]
+        if {[llength $reasons]} {
+            # A room that was encrypted here stays on whatever it, or its
+            # service, says of itself now (WasEncrypted): its sends fail
+            # (PlanRoom) until the user switches it off.
+            # So does one the user switched on (HeldEncrypted).
+            return [$self HeldEncrypted $room $reasons]
+        }
         set v [$self ExplicitChoice $room]
         expr {$v eq "" ? 1 : $v}
+    }
+
+    # Whether $room was encrypted with OMEMO here: a message of ours was
+    # written under OMEMO (RoomSent), or one that came was opened
+    # while the room was one OMEMO is on in (members-only and
+    # non-anonymous as it said then, or a MUX channel). Remembered with the
+    # room (omemo_muc encrypted/$room), so a cleared history does not
+    # forget it. A room of before this rule is judged by its history: our
+    # own OMEMO rows count; rows that came count only while what the room
+    # last said of itself (muc's kept features) is eligible, and are taken
+    # into the room's memory at the moment it says otherwise (OnMucPrivacy).
+    # A message that came into a room not eligible never counts: no
+    # stranger in a public room holds it to OMEMO. Rows of another
+    # encryption (a Matrix gateway room's Megolm) are not OMEMO's.
+    # Since 1.5.0-beta2.
+    #
+    # Such a room is never written to in the clear by anybody's word but
+    # the user's: not when its service starts to name itself a gateway,
+    # nor when the room says it is no longer members-only or shows no
+    # addresses any more. IsRoomEnabled stays on there, PlanRoom fails
+    # what is written, and `set_enabled 0` is the one way to the clear.
+    # A room never encrypted here goes as it says, as before.
+    variable EncryptedRooms {}
+    method WasEncrypted {room} {
+        if {[dict exists $EncryptedRooms $room]} { return [dict get $EncryptedRooms $room] }
+        set was [expr {[$self RoomMemory encrypted/$room] eq "1"}]
+        if {!$was} {
+            # A store that cannot say is no word that it never was.
+            if {[catch {$client message messagestore wasEncrypted ${room}?join omemo 1} was]} { return 1 }
+            if {!$was && ![catch {$client muc RoomReasons $room 1} kept] && ![llength $kept]} {
+                if {[catch {$client message messagestore wasEncrypted ${room}?join omemo} was]} { return 1 }
+            }
+            if {$was} { catch {$self SetRoomMemory encrypted/$room 1} }
+        }
+        dict set EncryptedRooms $room $was
+        return $was
+    }
+
+    # The room, eligible until now, says it is not any more: whatever was
+    # encrypted in it here holds it (WasEncrypted), a message that came too.
+    method HoldIfEncrypted {room} {
+        if {[dict getdef $EncryptedRooms $room 0]} return
+        if {[catch {$client message messagestore wasEncrypted ${room}?join omemo} was] || $was} {
+            $self NoteEncrypted $room
+        }
+    }
+
+    # Whether a room not eligible for $reasons is held to OMEMO all the
+    # same: it was encrypted here (WasEncrypted), or the user switched
+    # OMEMO on in it, which holds as in a chat with a contact (their word
+    # is not undone by the room's). Never one the user switched off, nor a
+    # MUX channel made in the clear, which is never encrypted into.
+    method HeldEncrypted {room reasons} {
+        if {"clear_channel" in $reasons} { return 0 }
+        set v [$self ExplicitChoice $room]
+        expr {$v ne "0" && ($v eq "1" || [$self WasEncrypted $room])}
+    }
+
+    # A message of ours was written to $room under OMEMO, or one was
+    # opened while OMEMO is on there.
+    method NoteEncrypted {room} {
+        if {[dict getdef $EncryptedRooms $room 0]} return
+        dict set EncryptedRooms $room 1
+        catch {$self SetRoomMemory encrypted/$room 1}
     }
 
     # Whether $room's service is a gateway, asked of the service once a
@@ -7473,6 +7620,8 @@ tacky::type tacky_omemo {
         set gateway [expr {$gateway ? 1 : 0}]
         set before [$self GatewayMemory $room]
         if {$before eq $gateway} return
+        # Eligible until this word: what was encrypted here holds it.
+        if {$gateway && ![llength [$self RoomReasons $room]]} { $self HoldIfEncrypted $room }
         set was [$self IsRoomEnabled $room]
         $self SetRoomMemory gateway/$room $gateway
         if {[$self IsRoomEnabled $room] != $was} {
@@ -7609,6 +7758,7 @@ tacky::type tacky_omemo {
         set gateway [$self IsGatewayRoom $room]
         set was [expr {!$gateway && ![llength [dict get $args -was]]}]
         set now [expr {!$gateway && ![llength [dict get $args -reasons]]}]
+        if {$was && !$now} { $self HoldIfEncrypted $room }
         if {$now && !$was} {
             if {![catch {$client muc occupants -jid $room} occs]} {
                 foreach occ $occs {
@@ -7765,7 +7915,7 @@ tacky::type tacky_omemo {
     method RoomDecrypt {room stanza encNode isMam {when 0}} {
         set p [profileOf $encNode]
         set sid [xsearch $encNode header -get @sid]
-        if {![string is integer -strict $sid] || $sid <= 0} { return "" }
+        if {![isWireId $sid] || $sid <= 0} { return "" }
         # No identity yet: nothing is keyed for this device, and the room gets
         # the placeholder rather than lose the message as malformed.
         if {$Keys eq ""} { return [dict replace [Failed not_for_us "" $p $sid] sender ""] }
@@ -7861,6 +8011,9 @@ tacky::type tacky_omemo {
     # their own best profile, so a room of mixed members gets the double
     # envelope.
     method PlanRoom {room ps} {
+        # A lobby whose mode is not known yet takes nothing: it waits to
+        # hear, whatever is known of the room otherwise.
+        $self ModeWait $room
         if {$Keys eq ""} {
             return -code error -errorcode TACKY_OMEMO_NOT_READY \
                 "OMEMO account not initialised yet"
@@ -7879,6 +8032,16 @@ tacky::type tacky_omemo {
             $self ChannelWait $room "the channel $room has not said who reads it yet"
         }
         if {[llength $reasons]} {
+            if {[$self HeldEncrypted $room $reasons]} {
+                # Not known this time what it is: it says at the join.
+                if {$reasons eq "unknown"} {
+                    return -code error -errorcode TACKY_OMEMO_NOT_READY \
+                        "$room has not said what it is yet"
+                }
+                return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
+                    "$room can no longer be encrypted ([join $reasons {, }]): not sent.\
+                     Switch encryption off for this chat to write there"
+            }
             return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
                 "$room cannot use OMEMO ([join $reasons {, }])"
         }
@@ -8006,7 +8169,17 @@ tacky::type tacky_omemo {
     # room is woken, and that send and every later one fail (`encrypt`,
     # TERMINAL ROOM) until the channel answers, rather than stay parked
     # with nothing said. Raises NOT_READY with $why while the time runs.
-    method ChannelWait {room why} {
+    #
+    # The time runs on a live stream alone (since 1.5.0-beta2): offline
+    # nothing can answer, so a send made then waits for the next stream and
+    # the wait starts with it (OnDisconnect drops the waits); the bound on
+    # a send that never gets out stays message.tcl's ParkedTooLong.
+    method ChannelWait {room why {failed ""}} {
+        if {!$Connected || [catch {$client conn state} state] || $state ne "connected"} {
+            $self ChannelWaitDone $room
+            return -code error -errorcode TACKY_OMEMO_NOT_READY "$why (offline)"
+        }
+        if {$failed eq ""} { set failed "the channel did not say who reads it" }
         set now [tacky::clock milliseconds]
         if {![dict exists $ChannelWaits $room]} {
             dict set ChannelWaits $room [dict create since $now \
@@ -8015,7 +8188,7 @@ tacky::type tacky_omemo {
         if {$now - [dict get $ChannelWaits $room since] >= $::xmpp::client::omemo::CHANNEL_WAIT_MS} {
             jlog warn "OMEMO $room: $why after [expr {$::xmpp::client::omemo::CHANNEL_WAIT_MS / 1000}] s; not sent"
             return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
-                "not sent to $room: the channel did not say who reads it ($why)"
+                "not sent to $room: $failed ($why)"
         }
         return -code error -errorcode TACKY_OMEMO_NOT_READY $why
     }
@@ -8029,6 +8202,12 @@ tacky::type tacky_omemo {
 
     # A send that went out: under which profile, and whom it left out.
     method RoomSent {room p {left {}}} {
+        # A message of ours is written under OMEMO, which PlanRoom lets
+        # happen in a room eligible now alone: the room was encrypted here
+        # from this moment, whether its reflection comes or not, and
+        # whatever becomes of the history (WasEncrypted). Nobody but us
+        # causes this.
+        $self NoteEncrypted $room
         dict set Rooms $room profile $p
         if {[dict size $left]} {
             $self RoomLeftOut $room $left 1
@@ -9094,7 +9273,7 @@ tacky::type tacky_omemo {
         set with {}
         foreach item [xsearch $stanza pubsub items item] {
             set id [xsearch $item -get @id]
-            if {![string is entier -strict $id]} continue
+            if {![isWireId $id]} continue
             lappend ids $id
             if {[llength [xsearch $item bundle -ns [ns v2]]]} { lappend with $id }
         }
@@ -9112,7 +9291,7 @@ tacky::type tacky_omemo {
             set node [xsearch $item -get @node]
             if {![string match $prefix* $node]} continue
             set id [string range $node [string length $prefix] end]
-            if {[string is entier -strict $id] && $id > 0} { lappend devs $id }
+            if {[isWireId $id] && $id > 0} { lappend devs $id }
         }
         dict set Inventories $n nodes $devs
     }
@@ -9437,8 +9616,10 @@ tacky::type tacky_omemo {
         if {[$self IsRoom $chatJid]} {
             set room [roomOf $chatJid]
             if {[$self IsChannel $room] || [$self IsClear $room]} { return 0 }
+            # Never a room that was encrypted here (WasEncrypted).
             return [expr {"gateway" in [$self RoomReasons $room]
-                          && [$self ExplicitChoice $room] eq ""}]
+                          && [$self ExplicitChoice $room] eq ""
+                          && ![$self WasEncrypted $room]}]
         }
         if {[$self ExplicitChoice $chatJid] ne ""} { return 0 }
         return [expr {[$self PeerSupport $chatJid] eq "no"}]
@@ -9473,8 +9654,16 @@ tacky::type tacky_omemo {
         set out [dict create jid $chat]
         if {!$HaveExtension} {
             set reason unavailable
+        } elseif {$isRoom && [$self ModePending $chat]} {
+            # Not known yet whether it is encrypted: what is written waits.
+            set reason mode_pending
         } elseif {$isRoom && [$self IsChannel $chat]} {
             set reason channel
+        } elseif {$enabled && $isRoom && $supports eq "no"} {
+            # On although the room is not eligible: it was encrypted here
+            # or switched on by the user (HeldEncrypted), and only the
+            # user turns it off.
+            set reason room_was_encrypted
         } elseif {$enabled} {
             set reason [expr {$explicit ? "explicit" : "default"}]
         } elseif {$isRoom && $supports ne "yes"} {
@@ -9626,7 +9815,7 @@ tacky::type tacky_omemo {
         # A room whose member list is not in yet is not known: PlanRoom
         # waits for it, and its members may be on 0.3.
         if {$room && [$self RoomMemberList $chat] in {none pending}} { return 0 }
-        set peers [expr {$room ? [$self RoomMembers $chat] : [list $chat]}]
+        set peers [if {$room} {$self RoomMembers $chat} else {list $chat}]
         set peers [lsearch -all -inline -not -exact $peers $accountJid]
         # The chat with oneself: our other devices are its recipients.
         set selfChat [expr {!$room && ![llength $peers]}]
@@ -9640,7 +9829,7 @@ tacky::type tacky_omemo {
             set devs [lsort -unique [concat {*}[lmap p $ps { dict get $Lists [list $jid $p] }]]]
             foreach dev $devs {
                 if {$own && $dev == $Device} continue
-                if {![$self Usable $jid $dev $verified "" [expr {$room ? $chat : ""}]]} continue
+                if {![$self Usable $jid $dev $verified "" [if {$room} {string cat $chat}]]} continue
                 set p [$self DeviceProfile $jid $dev $ps]
                 if {$p eq "legacy"} { return 0 }
                 if {$p eq "v2" && (!$own || $selfChat)} { set any 1 }

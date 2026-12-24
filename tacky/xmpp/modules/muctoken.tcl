@@ -113,11 +113,10 @@ proc ::tacky::muctoken::expired {presence} {
 # The xmpp: URIs go through roster.tcl's one RFC 5122 reader and writer
 # (::tacky::XmppUri, ::tacky::UriEncode): the token is data, escaped
 # outside RFC 3986's unreserved set, never run through subst.
-# The room's JID is written as it is, as the spec's example has it, unless
-# it holds a character that would end the path.
+# The room's JID is the path (::tacky::XmppUriPath): as it is, as the spec's
+# example has it, but for what a path cannot hold.
 proc ::tacky::muctoken::uri {room token} {
-    if {[regexp {[?#;%/\s]} $room]} { set room [::tacky::UriEncode $room] }
-    return "xmpp:$room?join;password=[::tacky::UriEncode $token]"
+    return "xmpp:[::tacky::XmppUriPath $room]?join;password=[::tacky::UriEncode $token]"
 }
 
 proc ::tacky::muctoken::parse_uri {uri} {

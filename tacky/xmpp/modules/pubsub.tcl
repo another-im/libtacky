@@ -43,7 +43,9 @@
 # Each child is handed to its node's handler on its own, as a copy of the
 # stanza whose one <event/> holds just that child, so a handler reads
 # `event items item`, `event purge` or `event delete` exactly as before and
-# never sees another node's items.
+# never sees another node's items. Of one message from anyone but our own
+# account the last MaxParts children are read, the state a node was left in
+# among them: a service sends one, and every handler walks the whole stanza.
 #
 # A contact's node deleted, purged or emptied while we were signed out
 # sends us no event, and the server's last-item push at our next initial
@@ -226,6 +228,9 @@ tacky::type tacky_pubsub {
     variable RosterKnown 1
     variable Held {}
     typevariable MaxHeld 256
+    # How many children of the <event/>s of one message are read, from anyone
+    # but our own account.
+    typevariable MaxParts 16
 
     # The nodes whose kept rows are asked again after a fresh <Ready>
     # (keeps), node,publisher -> 1 for an event dispatched since, and the
@@ -313,6 +318,12 @@ tacky::type tacky_pubsub {
         if {$from eq ""} {
             set from [$client bare]
             dict set stanza attrs from $from
+        }
+        set n [expr {([llength $parts] + [llength $generic]) / 2}]
+        if {$n > $MaxParts && ![jid fromMe $from [$client cget -jid]]} {
+            jlog warn "a message from '$from' with $n pubsub events: the last $MaxParts read"
+            set parts [lrange $parts end-[expr {2 * $MaxParts - 1}] end]
+            set generic [lrange $generic end-[expr {2 * $MaxParts - 1}] end]
         }
         foreach {node event} $parts {
             # The handler may have gone with an earlier part's work, and
@@ -982,7 +993,7 @@ tacky::type tacky_pubsub {
                     set value $MaxItemsFallback
                     set numbers {}
                     foreach o $offered {
-                        if {[string is entier -strict $o]} { lappend numbers $o }
+                        if {[::tacky::xmpp::isint $o]} { lappend numbers $o }
                     }
                     if {[llength $numbers]} {
                         set value [lindex [lsort -integer -decreasing $numbers] 0]

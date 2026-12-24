@@ -141,7 +141,7 @@ tacky::type tacky_geoloc {
             dict set loc timestamp [tacky::clock microseconds]
         } else {
             set ts [dict get $args -timestamp]
-            if {![string is entier -strict $ts] || $ts < 0} {
+            if {![::tacky::xmpp::isint $ts] || $ts < 0} {
                 error "geoloc publish: -timestamp must be microseconds since the epoch"
             }
             dict set loc timestamp $ts
@@ -582,14 +582,14 @@ proc geoloc_parse {node} {
     set out {}
     foreach {k lo hi} {lat -90 90 lon -180 180} {
         set v [string trim [xsearch $node $k -get body]]
-        if {![string is double -strict $v] || [catch {expr {double($v)}} v]
+        if {![::tacky::xmpp::isdecimal $v] || [catch {expr {double($v)}} v]
                 || $v != $v || $v < $lo || $v > $hi} {
             return ""
         }
         dict set out $k $v
     }
     set acc [string trim [xsearch $node accuracy -get body]]
-    if {![string is double -strict $acc] || [catch {expr {double($acc)}} acc]
+    if {![::tacky::xmpp::isdecimal $acc] || [catch {expr {double($acc)}} acc]
             || $acc != $acc || $acc < 0 || $acc > 1e9} {
         set acc ""
     }

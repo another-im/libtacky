@@ -1324,7 +1324,7 @@ tacky::type tacky_groupcall {
                 xsearch $muji -get @device
             }]
             if {$real ne "" && [jid resource $real] ne ""
-                    && [string is integer -strict $d] && $d > 0} {
+                    && [::tacky::xmpp::isint $d] && $d > 0} {
                 set dev $d
                 set djid $real
             }
@@ -2262,10 +2262,10 @@ tacky::type tacky_groupcall {
             set pts {}
             xsearch $d payload-type -script pt {
                 lassign [xsearch $pt -get {@id @name @clockrate @channels}] id name rate ch
-                if {![string is entier -strict $id] || $name eq ""
-                        || ![string is entier -strict $rate]} continue
+                if {![::tacky::xmpp::isint $id] || $name eq ""
+                        || ![::tacky::xmpp::isint $rate]} continue
                 set entry [dict create id $id name $name clockrate $rate]
-                if {[string is entier -strict $ch]} { dict set entry channels $ch }
+                if {[::tacky::xmpp::isint $ch]} { dict set entry channels $ch }
                 lappend pts $entry
             }
             dict set out $media $pts
@@ -2746,10 +2746,20 @@ tacky::type tacky_groupcall {
     # both, e.g. an origin-id), withheld (a command prefix given the reason),
     # store (message StoreOwnInvite for our 1:1 invite). Also meetings.tcl's
     # (XEP-0483 invitations and answers).
+    #
+    # Into a room that takes nothing in the clear (a MUX channel, an
+    # encrypted lobby, a lobby that has not said its mode yet: message
+    # MustEncrypt) only what such a room lets pass goes unsealed (mux-0
+    # §6.1 item 6: a call's invitation and its answers, RingsAlone).
+    # Anything else -- a meeting's invitation or answer, with its address
+    # and words -- is sealed or withheld there whatever $spec's clear and
+    # allow_clear say (since 1.5.0-beta2).
     method Post {chat nodes msgType spec {tries 0}} {
         set key [if {$msgType eq "groupchat"} {string cat "$chat?join"} else {string cat $chat}]
         set allow [dict getdef $spec allow_clear 0]
-        if {[dict get $spec clear]} {
+        set sealOnly [expr {$msgType eq "groupchat" && ![RingsAlone $nodes] && [$self TakesNoClear $key]}]
+        if {$sealOnly} { set allow 0 }
+        if {[dict get $spec clear] && !$sealOnly} {
             set how clear
         } elseif {[catch {$self Seal $key} how]} {
             if {!$allow} {
@@ -2758,6 +2768,10 @@ tacky::type tacky_groupcall {
             }
             {*}[dict get $spec unsealed] $how
             set how clear
+        }
+        if {$how eq "clear" && $sealOnly} {
+            {*}[dict get $spec withheld] "$chat is end-to-end encrypted: not sent without encryption"
+            return
         }
         set enc ""
         if {$how eq "seal"} {
@@ -2828,6 +2842,28 @@ tacky::type tacky_groupcall {
         if {[dict get $spec store]} {
             $client message StoreOwnInvite $chat $plain
         }
+    }
+
+    # Whether $nodes are a call's invitation or answers and nothing else:
+    # XEP-0482's elements naming a Muji room or nothing, which ring and
+    # say no words. One that carries an address or a meeting (XEP-0483's
+    # <external/>, <meeting/>) or stands beside a body or a link is
+    # content.
+    proc RingsAlone {nodes} {
+        foreach n $nodes {
+            if {[dict getdef $n ns ""] ni {urn:xmpp:call-invites:0 urn:xmpp:call-message:1}} { return 0 }
+            foreach k [dict getdef $n children {}] {
+                if {[dict get $k tag] ni {muji jingle}} { return 0 }
+            }
+        }
+        return 1
+    }
+
+    # Whether nothing with content goes to $key's chat in the clear
+    # (message MustEncrypt). An error is no permission.
+    method TakesNoClear {key} {
+        if {![$client has message]} { return 0 }
+        expr {[catch {$client message MustEncrypt $key} m] || $m}
     }
 
     # How a call message to $key (a contact's bare JID, room?join for a

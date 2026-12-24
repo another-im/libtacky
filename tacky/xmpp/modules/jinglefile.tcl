@@ -555,7 +555,7 @@ tacky::type tacky_jinglefile {
     # as the latest idle_since there can be.
     proc TargetRank {entry} {
         set pri [dict getdef $entry priority 0]
-        if {![string is integer -strict $pri]} { set pri 0 }
+        if {![::tacky::xmpp::isint $pri]} { set pri 0 }
         switch -- [dict getdef $entry show available] {
             away    { set show 2 }
             dnd     { set show 1 }
@@ -563,7 +563,7 @@ tacky::type tacky_jinglefile {
             default { set show 3 }
         }
         set idle [dict getdef $entry idle_since 0]
-        if {![string is wide -strict $idle] || $idle <= 0} { set idle 0x7fffffffffffffff }
+        if {![::tacky::xmpp::isint $idle] || $idle <= 0} { set idle 0x7fffffffffffffff }
         return [list $pri $show $idle]
     }
 
@@ -883,8 +883,7 @@ tacky::type tacky_jinglefile {
                 if {[dict get $s jet]} {
                     # XEP-0396's type is the OMEMO 0.3 element's namespace,
                     # as Conversations sends it; ours names the profile.
-                    set type [expr {[dict get $s jet_profile] eq "v2"
-                        ? $NS_JET_OMEMO2 : [dict get [dict get $s security] ns]}]
+                    set type [if {[dict get $s jet_profile] eq "v2"} {string cat $NS_JET_OMEMO2} else {dict get [dict get $s security] ns}]
                     j security -ns $NS_JET -name $cname -cipher [dict get $s cipher] \
                             -type $type {
                         j #as-is [dict get $s security]
@@ -1041,7 +1040,7 @@ tacky::type tacky_jinglefile {
         if {$fileNode eq ""} return
         set off [xsearch $fileNode range -get @offset]
         if {$off eq "" || [dict get $Sessions $sid jet]} return
-        if {[string is entier -strict $off] && $off > 0 && $off < [dict get $Sessions $sid wiresize]} {
+        if {[::tacky::xmpp::isint $off] && $off > 0 && $off < [dict get $Sessions $sid wiresize]} {
             dict set Sessions $sid range_offset $off
         }
     }
@@ -1053,7 +1052,7 @@ tacky::type tacky_jinglefile {
         set ibb [xsearch $jingle content transport -ns $NS_IBB -get node]
         if {$ibb eq ""} return
         set bs [xsearch $ibb -get @block-size]
-        if {[string is integer -strict $bs] && $bs >= 1 && $bs < [dict get $Sessions $sid ibb_block]} {
+        if {[::tacky::xmpp::isint $bs] && $bs >= 1 && $bs < [dict get $Sessions $sid ibb_block]} {
             dict set Sessions $sid ibb_block $bs
         }
     }
@@ -1084,7 +1083,7 @@ tacky::type tacky_jinglefile {
         set name [attachment_display_name [xsearch $fileNode name -get body]]
         set size [xsearch $fileNode size -get body]
         set mime [xsearch $fileNode media-type -get body]
-        if {$name eq "" || ![string is entier -strict $size] || $size < 0 || $cname eq ""} {
+        if {$name eq "" || ![::tacky::xmpp::isint $size] || $size < 0 || $cname eq ""} {
             $self IqError $stanza bad-request
             return
         }
@@ -1354,7 +1353,7 @@ tacky::type tacky_jinglefile {
         set out [dict create cid $cid mime $mime width 0 height 0]
         foreach k {width height} {
             set v [xsearch $t -get @$k]
-            if {[string is entier -strict $v] && $v > 0 && $v < 100000} { dict set out $k $v }
+            if {[::tacky::xmpp::isint $v] && $v > 0 && $v < 100000} { dict set out $k $v }
         }
         return $out
     }
@@ -1900,7 +1899,7 @@ tacky::type tacky_jinglefile {
         set aged {}
         dict for {k v} $all {
             set ts [dict getdef $v ts 0]
-            if {![string is entier -strict $ts]} { set ts 0 }
+            if {![::tacky::xmpp::isint $ts]} { set ts 0 }
             lappend aged [list $ts $k]
         }
         # By number: a row timestamp is microseconds, and a seeded or old
@@ -3176,8 +3175,8 @@ tacky::type tacky_jinglefile {
             lassign [xsearch $c -get {@cid @host @jid @port @priority @type}] cid host cj port prio type
             if {$type eq ""} { set type direct }
             if {$cid eq "" || $cid in $seen || $host eq "" || [s5b_ip_is_unusable $host]
-                    || ![string is integer -strict $port] || $port < 1 || $port > 65535
-                    || ![string is entier -strict $prio] || $prio < 0 || $prio > 0xFFFFFFFF
+                    || ![::tacky::xmpp::isint $port] || $port < 1 || $port > 65535
+                    || ![::tacky::xmpp::isint $prio] || $prio < 0 || $prio > 0xFFFFFFFF
                     || ![dict exists $S5B_TYPE_PREF $type] || ![jid valid $cj]} continue
             lappend seen $cid
             lappend out [dict create cid $cid host $host jid $cj port [scan $port %d] \
@@ -4048,7 +4047,7 @@ tacky::type tacky_jinglefile {
                     set dims {}
                     foreach k {width height} {
                         set v [dict get $t $k]
-                        if {[string is entier -strict $v] && $v > 0} { lappend dims -$k $v }
+                        if {[::tacky::xmpp::isint $v] && $v > 0} { lappend dims -$k $v }
                     }
                     j thumbnail -ns $NS_THUMBS -uri cid:[dict get $t cid] \
                         -media-type [dict get $t mime] {*}$dims
@@ -4218,7 +4217,7 @@ proc p2p_url {hashB64 name} {
 # offer when XEP-0047 allows it, 65535 for a larger one (a responder may
 # answer smaller), the default for none or nonsense.
 proc ibb_answer_block {offered default} {
-    if {![string is integer -strict $offered] || $offered < 1} { return $default }
+    if {![::tacky::xmpp::isint $offered] || $offered < 1} { return $default }
     return [expr {min($offered, 65535)}]
 }
 

@@ -130,7 +130,7 @@ test storage-backup-plain-then-sealed-beside-a-live-writer \
     } -result {0 ok 0 ok {waited waited}}
 
 test storage-backup-carries-the-encrypted-mux-channels-alone \
-    {since 1.5.0-beta1: a MUX channel kept as encrypted is so after a restore; one kept as clear is not written, and a document that says one is clear is not taken: it is learnt again from its service} \
+    {since 1.5.0-beta1: a MUX channel kept as encrypted is so after a restore; one kept as clear is not written, and a document that says one is clear is not taken: it is learnt again from its service; since 1.5.0-beta2 a lobby's mode too, and the domains known as MUX services} \
     -setup {
         backuptest_stub_tacky
         lassign [backuptest_newdirs] cfg data cache
@@ -145,8 +145,12 @@ test storage-backup-carries-the-encrypted-mux-channels-alone \
     } -body {
         set s [tacky_store ::backuptest_src -path [file join $data foo@example.com.aps]]
         set acc [$s account_id foo@example.com]
-        foreach {jid mode} {r.sealed@m.example encrypted r.voice@m.example sealed r.open@m.example clear} {
+        foreach {jid mode} {r.sealed@m.example encrypted r.voice@m.example sealed r.open@m.example clear
+                lobby@m.example unsupported} {
             $s commit [list [::tacky::core::storage::op_module_put_text $acc mux_mode [list $jid] $mode]]
+        }
+        foreach {d v} {m.example 1 was.example 0} {
+            $s commit [list [::tacky::core::storage::op_module_put_text $acc mux_domain $d $v]]
         }
         $s destroy
         set f [file join $cfg me.xml]
@@ -165,9 +169,11 @@ test storage-backup-carries-the-encrypted-mux-channels-alone \
         foreach jid {r.sealed@m.example r.voice@m.example r.open@m.example} {
             lappend out [$s module_get_text $acc mux_mode [list $jid]]
         }
+        lappend out [$s module_get_text $acc mux_mode [list lobby@m.example]] \
+            [$s module_get_text $acc mux_domain m.example] [$s module_get_text $acc mux_domain was.example]
         $s destroy
         list $n {*}$out
-    } -result {1 2 encrypted {} {}}
+    } -result {1 3 encrypted {} {} unsupported 1 {}}
 
 test storage-backup-round-trip \
     {a plaintext install exports, the file inspects without its passphrase, and a fresh install imports it encrypted with the same accounts and a new device's OMEMO state} \

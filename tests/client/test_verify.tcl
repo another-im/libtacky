@@ -645,6 +645,19 @@ test verify-the-request-goes-to-the-device-own-resource-alone {with the resource
         list $all $one
     } -result {{user@example.com/laptop user@example.com/tablet} user@example.com/laptop}
 
+test verify-a-resource-that-reads-as-a-number {a device of ours at the resource 007 is asked there alone, and its session names the resource as it is} \
+    {*}$v_env -body {
+        set o [v_pair 777]
+        set ::v_res [list [list $acc/007 1 [list $::NS_V]] [list $acc/tablet 1 [list $::NS_V]]]
+        $::_client omemo NoteResource $acc/007 777 0
+        $::_client verify start -device 777
+        set to [lmap w [v_out $o] { lindex $w 1 }]
+        dict set o full $acc/007
+        list $to [$::_client verify Public [dict merge [$::_client verify start -device 777] \
+            [dict create device 777 jid $acc/007 emoji "" fp "" own_fp "" own_device 1 uri "" peer_confirmed 0 by "" \
+                label "" role initiator state waiting confirmed 0 mutual 0 reason "" started 0]]]
+    } -match glob -result {user@example.com/007 {*resource 007 role*}}
+
 test verify-start-refuses-what-cannot-be-verified {no such device, this device, a key changed and a fifth session are refused by their codes; a second start with the same device answers the running session} \
     {*}$v_env -body {
         set o [v_pair 777]

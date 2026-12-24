@@ -292,7 +292,9 @@ test matrix-backup-a-typed-recovery-key-opens-it-on-a-device-with-nothing-else \
         ::mxg::bk::sayToC $room "for a typed key"
         lappend ::mxg::Deaf c
         set k [c matrix backup_recovery_key]
-        set typo [string replace $k 6 6 [expr {[string index $k 6] eq "a" ? "b" : "a"}]]
+        # In the first letter: it stands for the prefix every key has. The
+        # check on the rest is one byte, which one typo in 256 passes.
+        set typo [string replace $k 0 0 F]
         set out [list [::mxg::code {e matrix backup_restore -recovery_key $typo}]]
         e matrix backup_restore -recovery_key [::tacky::olm backup recovery_key [::tacky::olm backup new]]
         ::mxg::pump

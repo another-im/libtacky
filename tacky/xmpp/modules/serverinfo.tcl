@@ -533,7 +533,7 @@ tacky::type tacky_serverinfo {
         set files [$client file services]
         set upload [dict get $files upload]
         set max [dict get $files upload_max]
-        if {$upload eq "" || ![string is entier -strict $max] || $max <= 0} { set max "" }
+        if {$upload eq "" || ![::tacky::xmpp::isint $max] || $max <= 0} { set max "" }
         dict set info http_upload [dict create service $upload max_file_size $max]
 
         set pushSupported [expr {[$client push supported] eq "supported"}]
@@ -652,7 +652,7 @@ tacky::type tacky_serverinfo {
             0402 "PEP Native Bookmarks compatibility (XEP-0048 kept in step)" [expr {"urn:xmpp:bookmarks:1#compat" in $own}] "" \
             0215 "External Service Discovery" [expr {"urn:xmpp:extdisco:2" in $features || "urn:xmpp:extdisco:1" in $features}] "" \
             0077 "In-Band Registration" [expr {"jabber:iq:register" in $features}] "" \
-            0045 "Multi-User Chat" [expr {$muc ne ""}] [expr {$muc eq "" ? "" : [dict get $muc jid]}] \
+            0045 "Multi-User Chat" [expr {$muc ne ""}] [if {$muc eq ""} {string cat ""} else {dict get $muc jid}] \
             0410 "MUC Self-Ping Optimisation" [expr {$muc ne "" && "http://jabber.org/protocol/muc#self-ping-optimization" in [dict get $muc features]}] "" \
             0065 "SOCKS5 Bytestreams proxy" [expr {$proxy ne ""}] $proxy \
             0157 "Contact Addresses" $contact "" \

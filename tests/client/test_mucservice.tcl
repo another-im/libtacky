@@ -703,3 +703,18 @@ foreach {ncase nnick} [list unassigned "Anna ͸" selectors-alone "️‍"] {
             list [attr $e type] [condition $e]
         }] -result {error {modify jid-malformed}}
 }
+
+test mucservice-texts-that-read-as-numbers-stay-as-written {a nick 007, a password 0x10, a subject 1e3, a body " 5 " and ids of digits reach the room, its history and its next guest as they were written; the password 16 opens nothing} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem room $::M $R1 {password 0x10 changesubject 1}
+    set wrong [condition [lindex [enter $ROMEO 010 "<password>16</password>"] 0]]
+    enter $JULIET 007 "<password>0x10</password>"
+    set said [say $JULIET " 5 " 1_000]
+    xml "<message type='groupchat' from='$JULIET' to='$R1' id='010'><subject>1e3</subject></message>"
+    set subject [gather]
+    set in [enter $ROMEO 010 "<password>0x10</password>" "" 00]
+    list $wrong [attr [lindex $said 0] from] [attr [lindex $said 0] id] [xsearch [lindex $said 0] body -get body] \
+        [attr [lindex $subject 0] id] [xsearch [lindex $subject 0] subject -get body] \
+        [lmap n [lrange [to $in $ROMEO] 0 2] { list [attr $n from] [attr $n id] [xsearch $n body -get body] }] \
+        [xsearch [lindex $in end] subject -get body]
+} -result {{auth not-authorized} r1@muc.example.test/007 1_000 { 5 } 010 1e3 {{r1@muc.example.test/007 {} {}} {r1@muc.example.test/010 00 {}} {r1@muc.example.test/007 1_000 { 5 }}} 1e3}

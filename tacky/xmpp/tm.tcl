@@ -118,7 +118,7 @@ proc ::tacky::tm::uri {owner encryption} {
     foreach k [dict getdef $owner trust {}] { lappend q "trust=[binary encode hex $k]" }
     foreach k [dict getdef $owner distrust {}] { lappend q "distrust=[binary encode hex $k]" }
     if {[llength $q] < 3} { error "a trust message URI needs a key" }
-    return "xmpp:$jid?[join $q {;}]"
+    return "xmpp:[::tacky::XmppUriPath $jid]?[join $q {;}]"
 }
 
 proc ::tacky::tm::parse_uri {u} {
@@ -129,7 +129,7 @@ proc ::tacky::tm::parse_uri {u} {
     if {![regexp {^encryption=(.+)$} [lindex $pairs 0] -> encryption]} {
         error "a trust message URI whose first pair is not its encryption"
     }
-    set owner [dict create jid $jid trust {} distrust {}]
+    set owner [dict create jid [::tacky::XmppUriPathJid $jid] trust {} distrust {}]
     foreach p [lrange $pairs 1 end] {
         if {![regexp {^(trust|distrust)=([0-9A-Fa-f]+)$} $p -> kind hex] || [string length $hex] % 2} {
             error "a trust message URI with a pair that is no key: $p"

@@ -121,6 +121,20 @@ test mucservice-admin-a-moderator-kicks-with-307 {a moderator's role none for an
         [lrange [lindex [tacky::xmpp::mucservice::mem calls $::M set_role] 0] 4 5]
 } -result {{{iq result {}} {presence unavailable 307} {presence unavailable {110 307}}} Boss bye {none bye}}
 
+test mucservice-admin-one-set-changes-so-many-at-most {a muc#admin set of more than ADMIN_ITEMS_MAX items changes nothing (policy-violation), an owner's too; one of as many as that is taken} {*}$common -body {
+    up
+    enter $OWNER Boss
+    set max $::tacky::xmpp::mucservice::ADMIN_ITEMS_MAX
+    set out {}
+    foreach n [list [expr {$max + 1}] $max] {
+        set items ""
+        for {set i 0} {$i < $n} {incr i} { append items "<item affiliation='member' jid='u$i@example.test'/>" }
+        lappend out [condition [lindex [iq set $OWNER $R1 "<query xmlns='$ADM'>$items</query>"] 0]] \
+            [llength [tacky::xmpp::mucservice::mem calls $::M set_affiliation]]
+    }
+    list [lindex $out 0] [lindex $out 1] [expr {[lindex $out 3] == $max}]
+} -result {{modify policy-violation} 0 1}
+
 test mucservice-admin-the-hierarchy-is-checked-before-the-backend {a participant cannot kick (forbidden); a moderator who is no admin cannot kick an admin (not-allowed); an admin cannot ban the owner (not-allowed); none of them reaches the backend} {*}$common -body {
     up
     tacky::xmpp::mucservice::mem member $::M $R1 juliet@example.test admin

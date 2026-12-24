@@ -116,13 +116,13 @@ tacky::type tacky_tune {
             set v [string trim [dict getdef $args -$k ""]]
             switch -- $k {
                 length {
-                    if {$v ne "" && (![string is entier -strict $v] || $v < 0 || $v > 65535)} {
+                    if {$v ne "" && (![::tacky::xmpp::isint $v] || $v < 0 || $v > 65535)} {
                         error "tune set: -length must be seconds, 0..65535"
                     }
                     if {$v eq ""} { set v 0 }
                 }
                 rating {
-                    if {$v ne "" && (![string is entier -strict $v] || $v < 1 || $v > 10)} {
+                    if {$v ne "" && (![::tacky::xmpp::isint $v] || $v < 1 || $v > 10)} {
                         error "tune set: -rating must be 1..10"
                     }
                     if {$v eq ""} { set v 0 }
@@ -223,11 +223,11 @@ tacky::type tacky_tune {
             set v [string trim [xsearch $child -get body]]
             switch -- $k {
                 length {
-                    if {![string is entier -strict $v] || $v < 0 || $v > 65535} { set v 0 }
+                    if {![::tacky::xmpp::isint $v] || $v < 0 || $v > 65535} { set v 0 }
                     set v [expr {int($v)}]
                 }
                 rating {
-                    if {![string is entier -strict $v] || $v < 1 || $v > 10} { set v 0 }
+                    if {![::tacky::xmpp::isint $v] || $v < 1 || $v > 10} { set v 0 }
                     set v [expr {int($v)}]
                 }
                 default {

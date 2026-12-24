@@ -1102,6 +1102,24 @@ goes to the invitee alone, so ours is a local row (StoreOwnInvite), on
 this device only. The service pre-adds with no subscription, so
 accept_invite's native join asks for the lobby at `all`.
 
+**A MUX lobby's mode, and an address that has not said (2026-12-24, since
+1.5.0-beta2).** A room's own address may be an OMEMO channel (mux-0 §6.4).
+mux.tcl keeps its mode where a channel's is (module state `mux_mode`: clear,
+encrypted, sealed, unsupported), from four places of the room's own service:
+the `encryption` of its disco#info, its space item, `<created/>` and
+`<joined/>`. Clear to encrypted is silent, encrypted is for good
+(`<ModeConflict>`). An address on a service known as MUX (`mux_domain`, in
+the backup too) with no mode kept is pending: MustEncrypt is 1 until
+`mux:<ModeSettled>`, so nothing goes in the clear to a lobby after an
+upgrade, a restore or a conversion before the room has answered. A domain
+stops being MUX by its own disco#info alone. A dot in an address says
+nothing: `a.b@D` is a channel of `a@D` when its service says so. A room known
+as a plain MUC one and encrypted in, whose lobby turns out clear, goes on
+encrypting; the host may ask once (`LobbyChoice`). Its subscription, `none`
+after a conversion and chosen by nobody, is set once from the chat's alert
+level (`SetLevel`); a MUC/Sub subscription does not follow the nick on a MUX
+service, where a subscribe is a choice of the level.
+
 **A room-relayed invite naming its own occupant (2026-11-10, since 1.2.6,
 interop vm/batch-2 C).** A semi-anonymous room relays a member's mediated
 invitation naming the inviter by occupant JID (`<invite from='room/nick'/>`,
@@ -1917,7 +1935,9 @@ XMPP: the user id of a JID, the computed device id, items, the OMEMO
 binding's bytes). It needs no
 gateway: the device's keys are items of the account's open PEP node,
 to-device messages go to the bare JID (carbons, the archive), one-time
-keys by the server's claim, a live claim or the fallback key, and Megolm
+keys by the account's claim service (the server, or the lowest JID with
+`megolm/0#claim` among its disco#items: `ChooseClaim`; a claimer finds a
+peer's the same way, `ClaimListed`), a live claim or the fallback key, and Megolm
 runs in 1:1 chats, members-only non-anonymous rooms and MUX Megolm
 channels. A gateway whose disco#info has the feature and `gateway/matrix`
 only translates (megolm-0 §10): nothing is registered with it. The rig
@@ -2017,6 +2037,18 @@ a decryption in place); the message chain opens a Matrix event before
 `calls OnMessage`. Discovery adds one feature to the wire,
 `https://ns.another.im/megolm/0#calls` (`matrix Callable`, chatlist's `callable`);
 the peer's MXID is read off the chat's JID when the room is not known yet.
+Since 1.5.0 that is an encrypted DM's call. In a DM that is not
+encrypted a call is ordinary XEP-0353 and Jingle, the gateway translating:
+`matrix CallWay` decides per call, as `start` places it, after the chat's
+`<room-info/>` where the encryption is not known or not fresh (a chat not
+begun counts as encrypted, as its first message would make it). The plain
+events are left for a gateway that announces `#calls` while the contact's
+disco#info has no XEP-0353. The call's `matrix` field is the one truth: a
+call takes only its own kind of signalling (`OtherWay`: an iq on the stream
+never moves a call of the events), a `<propose/>` on the stream in a chat
+known encrypted is dropped, and `ShipDescription` opens no Jingle session in
+a chat encrypted since the propose. `matrix Callable` asks one user of a
+gateway, in an unencrypted DM, for the rows of all.
 What is not mapped: Element Call / MatrixRTC, calls in rooms, DTMF,
 transfer, screen share, a direction-only `m.call.negotiate` (read as hold,
 not answered); the call tier cannot open a Matrix event (no matrix module,
@@ -3040,6 +3072,11 @@ answers its branch as it is: `[if {$c} {string cat $body}]`,
 `[if {$c} {string cat $a} else {Cmd x}]`; `dict getdef` for a dict's
 default. A notification once showed an EVM address (`0xb0fe...`) as its
 decimal value this way.
+`==` and `!=` read their sides as numbers too ("1.0" == "1"): texts are
+compared with `eq` and `ne`. tests/client/test_expr_text.tcl reads every
+source for both (tests/exprtext.tcl) and names the place; one that can hold
+nothing but a number, a flag, a fixed word, a dict or a tree goes into
+tests/exprtext-allowed.txt.
 
 **The C API.** `libtacky.a` holds C++ (the archive's own runtime; the webrtc
 backend is loaded at run time), hence the C++ linker. The backend defaults

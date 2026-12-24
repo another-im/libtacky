@@ -1585,7 +1585,7 @@ tacky::type tacky_stickers {
             if {[lindex $pair 0] eq "sha-256"} { set pick $pair; break }
         }
         set size [string trim [xsearch $file size -get body]]
-        if {![string is entier -strict $size] || $size < 0 || $size >= 2**53} { set size 0 }
+        if {![::tacky::xmpp::isint $size] || $size < 0 || $size >= 2**53} { set size 0 }
         set att [MergeFileMetadata {width 0 height 0} $file]
         set urls {}
         foreach target [xsearch $item sources -ns $NS_SFS url-data -gather @target] {

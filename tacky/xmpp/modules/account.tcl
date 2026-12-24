@@ -1654,7 +1654,7 @@ tacky::type tacky_account {
             refused {
                 if {$condition in $REFUSALS} {
                     set answer [dict create valid 0 condition $condition \
-                        reason [expr {$text ne "" ? $text : $condition}]]
+                        reason [if {$text ne ""} {string cat $text} else {string cat $condition}]]
                 } elseif {$text ne ""} {
                     append msg " ($text)"
                 }

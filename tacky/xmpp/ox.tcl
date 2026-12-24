@@ -208,7 +208,7 @@ proc ::tacky::xmpp::ox::Plain {n} {
 }
 
 proc ::tacky::xmpp::ox::payload {body {url ""}} {
-    set out [list [j body -body [expr {$url ne "" && $body eq "" ? $url : $body}]]]
+    set out [list [j body -body [if {$url ne "" && $body eq ""} {set url} else {set body}]]]
     if {$url ne ""} { lappend out [j x -ns jabber:x:oob { j url -body $url }] }
     return $out
 }

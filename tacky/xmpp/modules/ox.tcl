@@ -232,7 +232,7 @@ proc ::tacky::xmpp::client::ox::ListEntries {list} {
         if {![regexp {^[0-9A-F]{40}$} $f] || [dict exists $seen $f]} continue
         dict set seen $f 1
         set d [xsearch $m -get @date]
-        lappend out [list $f [expr {[string length $d] > 40 ? "" : $d}]]
+        lappend out [list $f [if {[string length $d] <= 40} {set d}]]
     }
     lsort -decreasing -index 1 $out
 }
@@ -373,7 +373,8 @@ tacky::type tacky_ox {
     }
 
     method ShownFpr {} {
-        expr {[dict size $Key] ? [dict get $Key fpr] : [lindex $PepList 0 0]}
+        if {[dict size $Key]} { return [dict get $Key fpr] }
+        lindex $PepList 0 0
     }
 
     method Emit {} { $client emit ox <State> -fpr [$self ShownFpr] -state [$self State] }
@@ -1049,14 +1050,15 @@ tacky::type tacky_ox {
         set out {}
         dict for {f k} [$self PeerKeys $bare] {
             set own [expr {$bare eq [$self Me] && $f eq [$self fingerprint]}]
-            lappend out [dict create fingerprint $f trust [expr {$own ? "trusted" : [dict get $k trust]}] \
+            lappend out [dict create fingerprint $f trust [if {$own} {string cat trusted} else {dict get $k trust}] \
                 usable [$self KeyUsable $bare $f] active [dict get $k listed] \
                 revoked [dict getdef $k revoked 0] encrypts [expr {$own || [Encrypts $k]}] \
                 created [dict get $k date] first_seen [dict get $k first]]
         }
         lsort -command {apply {{a b} {
             set d [expr {[dict get $b active] - [dict get $a active]}]
-            expr {$d ? $d : [string compare [dict get $b created] [dict get $a created]]}
+            if {$d} { return $d }
+            string compare [dict get $b created] [dict get $a created]
         }}} $out
     }
 
@@ -1170,7 +1172,7 @@ tacky::type tacky_ox {
                 if {![llength $Waiting]} { $self ensure [mymethod KeyMade $bare] [mymethod KeyNotMade $bare] }
                 NotReady "the account's OpenPGP key is not ready"
             }
-            Terminal NO_KEY [expr {$NoKey ne "" ? $NoKey : "the account's OpenPGP key is on another device"}]
+            Terminal NO_KEY [if {$NoKey ne ""} {set NoKey} else {string cat "the account's OpenPGP key is on another device"}]
         }
         set keys [$self SendKeys $bare]
         # The list as this session read it, within the hour.

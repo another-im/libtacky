@@ -357,6 +357,13 @@ proc wx_join_room {} {
     $::_client conn clear
 }
 
+test webxdc-an-occupant-id-that-reads-as-a-number {the sender a stored row of the room is taken for is its occupant id as it came, one that reads as a number too} \
+    {*}$wx_common -body {
+        lmap occ {70262E93 007 {}} {
+            $::_client webxdc RowSender room@muc.example.com?join "" room@muc.example.com/bob $occ
+        }
+    } -result {70262E93 007 room@muc.example.com/bob}
+
 test webxdc-in-a-room-the-sender-is-the-occupant-id \
     {an occupant's bodyless update in a room is filed under room?join with the occupant id as its sender, and realtime data there is told with it} \
     {*}$wx_common -body {

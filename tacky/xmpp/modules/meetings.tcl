@@ -372,7 +372,22 @@ tacky::type tacky_meetings {
             "meetings $what: $chat is encrypted, and the meeting would go in the clear"
     }
 
+    #
+    # Into a room that takes nothing in the clear (message MustEncrypt: a
+    # MUX channel, an encrypted lobby, a lobby whose mode is not known
+    # yet) nothing of a meeting goes in the clear, an answer to an
+    # invitation that came so neither (since 1.5.0-beta2): sealed, or
+    # refused ({MEETINGS ENCRYPTED}).
     method Send {what chat id kids {clear 0}} {
+        set must [expr {[$client has message]
+            && ([catch {$client message MustEncrypt $chat} m] || $m)}]
+        if {$must} {
+            set clear 0
+            if {![$client has omemo] || ![$client has groupcall]} {
+                return -code error -errorcode {MEETINGS ENCRYPTED} \
+                    "meetings $what: $chat is encrypted, and the meeting would go in the clear"
+            }
+        }
         if {!$clear} { $self RefuseEncrypted $what $chat }
         if {[string match {*\?join} $chat]} {
             regsub {\?join$} $chat {} to
