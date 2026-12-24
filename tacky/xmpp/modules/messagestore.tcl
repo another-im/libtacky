@@ -6352,6 +6352,15 @@ tacky::type tacky_messagestore {
         return
     }
 
+    # Our row at $ts is pending again though it was sent: the room it went to
+    # refused it as from outside (message.tcl RoomRefused).
+    method unsend {chatJid ts} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET server_status='pending', fail_reason='', fail_text=''
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts AND server_id=''}
+        return
+    }
+
     # Whether a copy of our send $ownId stamped $ts is of an attempt from
     # before the row was last set going again (Resent).
     method EarlierAttempt {ownId ts} {

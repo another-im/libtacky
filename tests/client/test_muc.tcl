@@ -5925,7 +5925,7 @@ test muc-pm-refused-by-the-room-bare-without-x-fails \
     } -result {{failed not-in-room} 0 {You are not currently connected to this chat}}
 
 test muc-pm-refused-while-joining-fails \
-    {our private message refused while muc is joining the room (a fresh session's rejoin) fails its row: the error is not taken for a replayed groupchat's} \
+    {our private message refused as from outside while muc is joining the room waits for that join; the join refused, it fails not-in-room} \
     {*}$muc_common \
     -body {
         c muc join -jid room@muc.example.com -nick me
@@ -5937,8 +5937,14 @@ test muc-pm-refused-while-joining-fails \
                 j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas
             }
         }]
-        list [muc_pm_row room@muc.example.com/bob] [c muc IsJoining room@muc.example.com]
-    } -result {{failed not-in-room} 1}
+        set waits [list [muc_pm_row room@muc.example.com/bob] [c muc IsJoining room@muc.example.com]]
+        c.conn feed [j presence -type error -from room@muc.example.com/me {
+            j x -ns http://jabber.org/protocol/muc
+            j error -type auth { j registration-required -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update
+        list $waits [muc_pm_row room@muc.example.com/bob]
+    } -result {{{pending {}} 1} {failed not-in-room}}
 
 test muc-pm-refused-then-acked-stays-failed \
     {the room's refusal of our private message wins over the server's ack that comes after it} \
@@ -6167,7 +6173,7 @@ test muc-held-pm-retried-while-the-rejoin-is-out-is-written-once \
     } -result {0 1 1}
 
 test muc-held-pm-is-not-written-unjoined-when-the-hold-lapses \
-    {the old session's private message held for an autojoin room is not written to the room when HeldSendMs passes with no self-presence: it waits for the join, and fails not-in-room when the join gets no answer} \
+    {the old session's private message held for an autojoin room is not written to the room when HeldSendMs passes with no self-presence: it waits for the join, and stays pending when the join gets no answer, for the next one} \
     {*}$muc_common \
     -body {
         set oldMono $::tacky_muc::MonoCmd
@@ -6183,7 +6189,7 @@ test muc-held-pm-is-not-written-unjoined-when-the-hold-lapses \
         } finally {
             set ::tacky_muc::MonoCmd $oldMono
         }
-    } -result {{0 pending} 0 {failed not-in-room}}
+    } -result {{0 pending} 0 {pending {}}}
 
 test muc-held-pm-goes-once-when-the-room-takes-us-late \
     {the old session's private message whose hold lapsed before the room answered goes once, at the 110} \
@@ -6303,6 +6309,16 @@ proc muc_held_line_setup {} {
     muc_room_there room@muc.example.com
     return $node
 }
+# The room, which keeps no archive, shows its history: a line older than the
+# held one, so what is not in it the room never took.
+proc muc_history_over {room} {
+    c.conn feed [j message -type groupchat -id h1 -from $room/other {
+        j body -body "from before"
+        j delay -ns urn:xmpp:delay -stamp 2020-01-01T00:00:00Z -from $room
+    }]
+    c.conn feed [j message -type groupchat -from $room { j subject -body "" }]
+    update
+}
 proc muc_line_sent {room} {
     set sent ""
     foreach w [c.conn get_written] {
@@ -6347,6 +6363,7 @@ test muc-held-line-goes-once-at-the-rejoin \
         set before [muc_line_writes room@muc.example.com]
         c.conn feed [muc_presence from room@muc.example.com/me self 1]
         update
+        muc_history_over room@muc.example.com
         list $before [muc_line_writes room@muc.example.com] [lindex [muc_pm_row room@muc.example.com?join] 0]
     } -result {0 1 pending}
 
@@ -6365,7 +6382,7 @@ test muc-held-line-retried-while-the-rejoin-is-out-is-written-once \
     } -result {0 1 1}
 
 test muc-held-line-is-not-written-unjoined-when-the-hold-lapses \
-    {the old session's groupchat line held for an autojoin room is not written to the room when HeldSendMs passes with no self-presence: it waits for the join, and fails not-in-room when the join gets no answer} \
+    {the old session's groupchat line held for an autojoin room is not written to the room when HeldSendMs passes with no self-presence: it waits for the join, and stays pending when the join gets no answer, for the next one} \
     {*}$muc_common \
     -body {
         set oldMono $::tacky_muc::MonoCmd
@@ -6380,7 +6397,7 @@ test muc-held-line-is-not-written-unjoined-when-the-hold-lapses \
         } finally {
             set ::tacky_muc::MonoCmd $oldMono
         }
-    } -result {{0 pending} 0 {failed not-in-room}}
+    } -result {{0 pending} 0 {pending {}}}
 
 test muc-held-line-goes-once-when-the-room-takes-us-late \
     {the old session's groupchat line whose hold lapsed before the room answered goes once, at the 110} \
@@ -6391,6 +6408,7 @@ test muc-held-line-goes-once-when-the-room-takes-us-late \
         tacky::clock advance 31000
         c.conn feed [muc_presence from room@muc.example.com/me self 1]
         update
+        muc_history_over room@muc.example.com
         list [muc_line_writes room@muc.example.com] [lindex [muc_pm_row room@muc.example.com?join] 0]
     } -result {1 pending}
 

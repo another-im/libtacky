@@ -829,6 +829,14 @@ tacky::type tacky_message {
         # The first walk of a new account waits for this (§5).
         $client bus subscribe $self bookmarks:<Changed> [mymethod OnBookmarksChanged]
         $client bus subscribe $self bookmarks:<Fetched> [mymethod OnBookmarksFetched]
+        # The rooms we are out of (RoomWaits): one asked no more, one left.
+        $client bus subscribe $self bookmarks:<JoinOver> [mymethod OnJoinOver]
+        $client bus subscribe $self muc:<Error> [mymethod OnRoomRefused]
+        $client bus subscribe $self muc:<Left> [mymethod OnRoomLeft]
+        $client bus subscribe $self muc:<Destroyed> [mymethod OnRoomLeft -destroyed 1]
+        $client bus subscribe $self muc:<Subject> [mymethod RoomHistoryOver]
+        set StartedUs [tacky::clock microseconds]
+        $self ReadRoomOps
         # A stranger the rule dropped messages from, now a contact: their
         # chat's newest archive page (StrangerAdmitted).
         $client bus subscribe $self roster:<Changed> [mymethod OnRosterAdmit]
@@ -894,6 +902,7 @@ tacky::type tacky_message {
         if {$OfflineTimer ne ""} { tacky::clock after cancel $OfflineTimer }
         if {$RetractionTimer ne ""} { tacky::clock after cancel $RetractionTimer }
         if {$SignalTimer ne ""} { tacky::clock after cancel $SignalTimer }
+        $self DropRoomWaits
         if {$KeyWaitTimer ne ""} { tacky::clock after cancel $KeyWaitTimer }
         if {$GapTimer ne ""} { catch {tacky::clock after cancel $GapTimer} }
         catch {tacky::clock after cancel $ChatPeekIdle}
@@ -922,6 +931,8 @@ tacky::type tacky_message {
         # judges that (RetryPending). And what the session just replayed
         # onto a stream without SM is in the same case from now on.
         $self RefreshSmHolds
+        set RefusedUnacked {}
+        $self RoomQueueOut
         set ArchiveJudged {}
         set replayed {}
         dict for {oid held} $WiredNow {
@@ -992,6 +1003,14 @@ tacky::type tacky_message {
     method OnResumed {args} {
         # What the server queued for us while the link was down comes now,
         # under its own <delay/> (LiveStamp).
+        # What the server has not acked by the resume the session wrote again:
+        # a second copy (sm.tcl), whose refusal says nothing of the first.
+        dict for {oid held} $WiredNow {
+            if {$held && [dict exists $RoomCopies $oid] && ![dict exists $RoomQueued $oid]} {
+                dict incr RoomCopies $oid
+            }
+        }
+        $self RoomQueueOut
         $self NoteActivity 1
         # The session stayed available on the server: no gap.
         $self GapReset
@@ -3792,6 +3811,7 @@ tacky::type tacky_message {
         set RoomFeatures {}
         set ProvisionalSids {}
         array unset PendingRetry
+        $self DropRoomWaits
         if {$FirstWalkTimer ne ""} {
             tacky::clock after cancel $FirstWalkTimer
             set FirstWalkTimer ""
@@ -3866,6 +3886,10 @@ tacky::type tacky_message {
                 # A XEP-0466 negotiation of ours refused (a gateway's
                 # not-acceptable): the chat's timer as it was.
                 if {[$client has ephemeral]} { catch {$client ephemeral Bounced $chatJid $id [xsearch $stanza -get @from]} }
+                # A room we do not track (its join refused, the next waiting)
+                # refusing a line, a reaction or a correction of ours.
+                if {!$isOwn && [jid resource [xsearch $stanza -get @from]] eq ""
+                        && [$self RoomRefused $chatJid $stanza]} return
                 # A shared pin of ours refused: the entry as it was (chats.tcl).
                 if {[$client has chats]} { catch {$client chats SharedPinBounced $id [xsearch $stanza -get @from]} }
                 # A reaction of ours refused: no row to fail, the set reverted.
@@ -5030,6 +5054,7 @@ tacky::type tacky_message {
         }
         # The session is alive this moment (the next offline floor).
         $self NoteActivity
+        if {[IsRoomChatJid $chatJid]} { $self RoomHasOurs $chatJid $stanza }
         # XEP-0439: a press of a button of ours, no message of the chat.
         if {!$isOwn && ![IsRoomChatJid $chatJid]
                 && [xsearch $stanza -get @type] in {chat normal ""}
@@ -10712,6 +10737,12 @@ tacky::type tacky_message {
         foreach stanza $stanzas {
             if {[dict get $stanza tag] ne "message"} continue
             set oid [xsearch $stanza -get @id]
+            # The ack of a copy the room has refused meanwhile (RoomRefused):
+            # the server took it, the room did not.
+            if {[dict exists $RefusedUnacked $oid]} {
+                dict unset RefusedUnacked $oid
+                continue
+            }
             if {$oid ne ""} {
                 lappend ownIds $oid
             }
@@ -10857,6 +10888,10 @@ tacky::type tacky_message {
         foreach chat [lsort -unique [concat [dict keys $LobbyDeferred] [dict keys [$self LobbyMarks]]]] {
             $self LobbyWake $chat
         }
+        dict for {room -} $RoomOps {
+            set PendingRetry($room) 1
+            $self RoomRetrySoon $room
+        }
         foreach msg [$self PendingSends all] {
             set chatJid [dict get $msg chat_jid]
             # Written to the current stream: SM owns it for ack or replay,
@@ -10876,12 +10911,12 @@ tacky::type tacky_message {
             if {[string match {*\?join} $chatJid]} {
                 regsub {\?join$} $chatJid {} roomJid
                 set joined [expr {[catch {$client muc is_joined -jid $roomJid} j] == 0 && $j}]
-                if {($joined && ![$self RoomSyncing $chatJid])
+                if {($joined && ![$self RoomSyncing $chatJid] && [$self RoomProven $chatJid $msg])
                         || (!$joined && [catch {$client muc Subscribed $roomJid} sub] == 0 && $sub)} {
                     dict set ArchiveJudged [dict get $msg own_id] 1
                     $self RetrySend $msg
                 } else {
-                    set PendingRetry($roomJid) 1
+                    $self AwaitRoom $chatJid [dict get $msg own_id]
                 }
                 continue
             }
@@ -11026,12 +11061,506 @@ tacky::type tacky_message {
         regsub {\?join$} $roomChatJid {} roomJid
         if {![info exists PendingRetry($roomJid)]} return
         if {[catch {$client muc is_joined -jid $roomJid} joined] || !$joined} return
+        # A room that keeps no archive: its history is what can say whether
+        # it has a line of ours that went out before (RoomProven).
+        if {![$self RoomArchives $roomJid] && [dict exists $JoinHistory $roomJid]
+                && [$self RoomUnproven $roomChatJid]} {
+            if {![dict exists $HistoryWaits $roomJid]} {
+                dict set HistoryWaits $roomJid [tacky::clock after $HistoryWaitMs \
+                    [mymethod RoomHistoryOver -jid $roomJid]]
+            }
+            return
+        }
         unset PendingRetry($roomJid)
+        set waited [dict getdef $RoomWaits $roomJid ids {}]
+        if {[dict exists $RoomWaits $roomJid]} {
+            tacky::clock after cancel [dict get $RoomWaits $roomJid timer]
+            dict unset RoomWaits $roomJid
+        }
+        # The room's own rows, and the private ones that waited here: another
+        # of those is the account's catch-up's to judge.
         foreach msg [$self PendingSends all] {
-            if {[dict get $msg chat_jid] ne $roomChatJid} continue
-            if {[$self IsWired [dict get $msg own_id]]} continue
-            dict set ArchiveJudged [dict get $msg own_id] 1
+            set oid [dict get $msg own_id]
+            if {[dict get $msg chat_jid] ne $roomChatJid && ![dict exists $waited $oid]} continue
+            if {[$self IsWired $oid]} continue
+            if {[dict get $msg chat_jid] eq $roomChatJid && ![$self RoomProven $roomChatJid $msg]} {
+                $self MarkOutgoingFailed $roomChatJid $oid delivery 0 \
+                    "The room keeps no archive, and did not say whether it has this message"
+                continue
+            }
+            dict set ArchiveJudged $oid 1
             $self RetrySend $msg
+        }
+        $self FlushRoomOps $roomJid
+        $self FlushHeldReactions -jid $roomJid
+    }
+
+    # =====================================================================
+    # Rooms we are out of (since 1.5.0)
+    # =====================================================================
+    # What the user writes to a room we mean to be in while we are not in it
+    # (muc WaitsOutside, HeldForJoin) waits here, its row pending, and leaves
+    # once when we are: after the room's catch-up has settled, oldest first
+    # (FlushRoomRetry, which a line held over a restart goes through too).
+    # Nothing is sent on silence: a row leaves again only when the room's
+    # complete archive does not have it, or when every copy of it that went
+    # out was refused, an error with our id being the proof that one copy was
+    # not taken. It ends otherwise in one of these:
+    #   the room is asked no more (bookmarks <JoinOver>: banned, members only,
+    #       gone, ...), or was left: failed `not-in-room` with those words
+    #   RoomWaitMs of a live stream passed: the same, with the time. Until then
+    #       bookmarks goes on trying, and after
+    #   a room without an archive whose history does not reach back to a line
+    #       that may have got in: failed `delivery`, for the user to judge
+    #
+    # room -> {ids {own id -> since, ms} text (the last refusal's) timer}
+    variable RoomWaits {}
+    typevariable RoomWaitMs 1800000
+    # own id -> how many copies of a room's line went out in this process and
+    # were not refused; the newest RoomCopiesMax.
+    variable RoomCopies {}
+    typevariable RoomCopiesMax 1000
+    # own id -> 1: marked in the store as with no copy out (RoomKept).
+    variable RoomMarks {}
+    # When this client was made: a row written since is this process's.
+    variable StartedUs 0
+    # own id -> 1: the room showed the line (its reflection, its archive).
+    variable RoomHas {}
+    # own id -> 1: refused by the room while the session still waits for the
+    # server's ack of that copy (OnSmAck).
+    variable RefusedUnacked {}
+    # own id -> 1: written while no stream was up, so in the session's queue.
+    variable RoomQueued {}
+    # room -> {own id -> when, ms}: lines a room we took ourselves to be in
+    # refused, until it has said whether it has us (RefusedInRoom).
+    variable RefusedHere {}
+    typevariable RefusedHereMs 60000
+    # room -> the list of {id stanza at} of corrections and retractions, which
+    # have no row of their own, waiting for it; kept in the store.
+    variable RoomOps {}
+    typevariable RoomOpsMax 200
+    # room -> the oldest stamp its history brought at this join, and the timer
+    # that ends the wait for a history no subject ends.
+    variable HistoryFloor {}
+    variable HistoryWaits {}
+    typevariable HistoryWaitMs 10000
+
+    # Whether $chatJid is the room's chat or a private one in it.
+    proc RowOfRoom {roomJid chatJid} {
+        expr {$chatJid eq "$roomJid?join" || [string equal -length [string length $roomJid/] $roomJid/ $chatJid]}
+    }
+
+    proc RoomOfChat {chatJid} {
+        jid norm [jid bare [regsub {\?join$} $chatJid {}]]
+    }
+
+    # Our pending row $oid of a room (its chat, a private one) waits until we
+    # are in it. $text: why we are not, as the room said it.
+    method AwaitRoom {chatJid oid {text ""}} {
+        set room [RoomOfChat $chatJid]
+        $self ClearWired $oid
+        set PendingRetry($room) 1
+        $self RoomWaitStart $room
+        if {![dict exists $RoomWaits $room ids $oid]} {
+            dict set RoomWaits $room ids $oid [tacky::clock milliseconds]
+        }
+        if {$text ne ""} { dict set RoomWaits $room text $text }
+        if {[IsRoomChatJid $chatJid] && ![dict exists $RoomMarks $oid] && [$self NeverIn $chatJid $oid]} {
+            $self RoomKept $oid 1
+        }
+        $self RoomRetrySoon $room
+    }
+
+    method RoomWaitStart {room} {
+        if {[dict exists $RoomWaits $room]} return
+        dict set RoomWaits $room [dict create ids {} text "" \
+            timer [tacky::clock after $RoomWaitMs [mymethod RoomWaitDue $room]]]
+    }
+
+    # The room has us and its catch-up is over already: what waits goes at
+    # idle.
+    method RoomRetrySoon {room} {
+        if {[catch {$client muc InRoomNow $room} in] || !$in || [$self RoomSyncing $room?join]} return
+        tacky::clock after idle [mymethod RoomRetryNow $room?join]
+    }
+
+    # Unless its catch-up began meanwhile, whose end does it.
+    method RoomRetryNow {roomChatJid} {
+        if {![$self RoomSyncing $roomChatJid]} { $self FlushRoomRetry $roomChatJid }
+    }
+
+    # Whether a row of $room other than $oid waits: one written after it goes
+    # behind it.
+    method RoomQueue {room {oid ""}} {
+        expr {[dict exists $RoomWaits $room]
+            && [dict size [dict remove [dict get $RoomWaits $room ids] $oid]] > 0}
+    }
+
+    # matrix.tcl: whether our Megolm line $oid to a room waits for us to be in
+    # it, or behind one that does; 1 when it was kept. $blind: the room's
+    # members are not known, so not even one that takes a line from outside
+    # can be written to before the join.
+    method MegolmWaits {chatJid oid {blind 0}} {
+        if {![IsRoomChatJid $chatJid]} { return 0 }
+        set room [RoomOfChat $chatJid]
+        if {[catch {$client muc WaitsOutside $room} out]
+                || !($out || [$self RoomQueue $room $oid] || $blind && [$client muc OutForNow $room])} { return 0 }
+        $self AwaitRoom $chatJid $oid
+        $client bookmarks JoinSoon $room
+        return 1
+    }
+
+    # The store's mark that no copy of $oid is out: a restart has no
+    # RoomCopies, and in a room without an archive nothing else says it.
+    method RoomKept {oid on} {
+        set key [list $oid]
+        set acct [$client account_id]
+        if {$on} { dict set RoomMarks $oid 1 } else { dict unset RoomMarks $oid }
+        catch {[$client store] commit [list [expr {$on
+            ? [::tacky::core::storage::op_module_put_text $acct message_room_kept $key 1]
+            : [::tacky::core::storage::op_module_delete $acct message_room_kept $key]}]]}
+    }
+
+    method IsKept {oid} {
+        expr {[dict exists $RoomMarks $oid]
+            || (![catch {[$client store] module_get_text [$client account_id] message_room_kept [list $oid]} v]
+                && $v ne "")}
+    }
+
+    # Whether the room can not have our row $oid: every copy that went out was
+    # refused, or none went. A row of an earlier run is known by its mark.
+    method NeverIn {chatJid oid} {
+        if {[dict exists $RoomCopies $oid]} { return [expr {[dict get $RoomCopies $oid] <= 0}] }
+        set row [$messagestore rowByOwnId $chatJid $oid]
+        if {$row ne "" && [dict get $row timestamp] >= $StartedUs} { return 1 }
+        $self IsKept $oid
+    }
+
+    # A copy of the room's line $oid goes out.
+    method RoomCopyOut {chatJid oid} {
+        if {[dict exists $RoomMarks $oid]} {
+            $self RoomKept $oid 0
+        } elseif {![dict exists $RoomCopies $oid]} {
+            set row [$messagestore rowByOwnId $chatJid $oid]
+            if {$row ne "" && [dict get $row timestamp] < $StartedUs && [$self IsKept $oid]} {
+                $self RoomKept $oid 0
+            }
+        }
+        set n [dict getdef $RoomCopies $oid 0]
+        dict unset RoomCopies $oid
+        dict set RoomCopies $oid [expr {$n + 1}]
+        if {[dict size $RoomCopies] > $RoomCopiesMax} { DropOldestKey RoomCopies }
+        # In the session's queue: gone with the process, should it end.
+        if {!$Live && $n == 0} {
+            dict set RoomQueued $oid 1
+            $self RoomKept $oid 1
+        }
+    }
+
+    # A groupchat of the room under an id of ours: the room has that line.
+    method RoomHasOurs {chatJid stanza} {
+        set room [RoomOfChat $chatJid]
+        if {[dict exists $JoinHistory $room]} {
+            set at [ParseTimestamp [xsearch $stanza delay -ns urn:xmpp:delay -get @stamp]]
+            if {$at ne ""} { set at [$self FromServerClock $at] }
+            set floor [dict getdef $HistoryFloor $room ""]
+            if {$at ne "" && ($floor eq "" || $at < $floor)} { dict set HistoryFloor $room $at }
+        }
+        set oid [xsearch $stanza -get @id]
+        if {![dict exists $RoomCopies $oid]} return
+        dict set RoomHas $oid 1
+        if {[dict size $RoomHas] > $RoomCopiesMax} { DropOldestKey RoomHas }
+    }
+
+    # A stream is up: what waited in the session's queue is on the wire.
+    method RoomQueueOut {} {
+        foreach oid [dict keys $RoomQueued] { $self RoomKept $oid 0 }
+        set RoomQueued {}
+    }
+
+    method RoomArchives {roomJid} {
+        if {[catch {$client muc RoomInfoOf $roomJid} info] || ![dict get $info fetched]} { return 1 }
+        dict get $info archived
+    }
+
+    # Whether pending row $msg may go to the room again, its catch-up over:
+    # it can not have it, or it would have shown it -- its archive was read,
+    # or its history began before the row was written.
+    method RoomProven {roomChatJid msg} {
+        set room [RoomOfChat $roomChatJid]
+        if {[NeverLeft $msg] || [$self RoomArchives $room]
+                || [$self NeverIn $roomChatJid [dict get $msg own_id]]} { return 1 }
+        set floor [dict getdef $HistoryFloor $room ""]
+        expr {$floor ne "" && $floor < [dict getdef $msg timestamp 0]}
+    }
+
+    method RoomUnproven {roomChatJid} {
+        foreach msg [$self PendingSends all] {
+            if {[dict get $msg chat_jid] eq $roomChatJid && ![$self IsWired [dict get $msg own_id]]
+                    && ![$self RoomProven $roomChatJid $msg]} { return 1 }
+        }
+        return 0
+    }
+
+    # The room's history is over (its subject), or nothing ended it in time.
+    method RoomHistoryOver {args} {
+        if {[catch {jid norm [jid bare [dict get $args -jid]]} room]
+                || ![dict exists $HistoryWaits $room]} return
+        tacky::clock after cancel [dict get $HistoryWaits $room]
+        dict unset HistoryWaits $room
+        dict unset JoinHistory $room
+        $self FlushRoomRetry $room?join
+    }
+
+    # A room's refusal (from its bare JID) of something of ours while we are
+    # not in it: 1 when it names one. This copy was not taken; was another?
+    #   the room showed the line: a replay, the row stays as it is
+    #   refused for what it is (muc RefusedAsItIs), or by a room we do not mean
+    #       to be in: failed
+    #   refused as from outside, or the service was not there: the row
+    #       pending again, for when we are in; the room is joined now. A copy
+    #       still out unrefused may have got in: the catch-up at that join
+    #       settles it before the row goes (RoomProven)
+    # A correction or a reaction is undone, as in a room we are in.
+    typevariable RefusedOutside {not-acceptable forbidden item-not-found recipient-unavailable
+        remote-server-not-found remote-server-timeout service-unavailable internal-server-error}
+    method RoomRefused {roomJid stanza} {
+        set chat $roomJid?join
+        set id [xsearch $stanza -get @id]
+        if {$id eq ""} { return 0 }
+        set serr [stanza_error $stanza]
+        set condition [dict get $serr condition]
+        set text [dict get $serr text]
+        if {$condition eq "unknown"} { set condition delivery }
+        if {[$self RevertReaction $chat $id]} { return 1 }
+        if {[$self RevertEdit $chat $id $condition $text]} { return 1 }
+        set row [$messagestore rowByOwnId $chat $id]
+        if {$row eq ""} { return 0 }
+        if {[dict get $row server_status] ni {pending ""}} { return 1 }
+        if {[dict get $row server_status] eq ""
+                && [dict get $row timestamp] < [tacky::clock microseconds] - $BounceWindowUs} { return 1 }
+        set stale [$self StaleRefusal $id $stanza]
+        if {$stale ne ""} {
+            jlog inform "$roomJid: a refusal of our message $id ignored: $stale"
+            return 1
+        }
+        set copies [expr {[dict getdef $RoomCopies $id 1] - 1}]
+        dict set RoomCopies $id [expr {max($copies, 0)}]
+        set asIs [$client muc RefusedAsItIs $roomJid $stanza]
+        set waits [expr {$condition in $RefusedOutside && !$asIs && [$client muc MeantOrIn $roomJid]}]
+        if {[dict get $row server_id] ne "" || [dict exists $RoomHas $id] || ($copies > 0 && !$waits)} {
+            jlog debug "$roomJid: a copy of $id refused while not joined; the room has an earlier one, or may"
+            return 1
+        }
+        if {[dict getdef $WiredNow $id 0]} { dict set RefusedUnacked $id 1 }
+        if {$waits} {
+            jlog inform "$roomJid: our message $id refused ($condition) while not in the room; it waits for the join"
+            $self RowWaits $chat $row
+            $self AwaitRoom $chat $id $text
+            $client bookmarks JoinSoon $roomJid
+            return 1
+        }
+        if {$condition eq "not-acceptable" && !$asIs} { set condition not-in-room }
+        $self MarkOutgoingFailed $chat $id $condition 1 $text
+        return 1
+    }
+
+    # A row the server took, or that failed, is pending again, and told so.
+    method RowWaits {chatJid row} {
+        if {[dict get $row server_status] eq "pending"} return
+        $messagestore unsend $chatJid [dict get $row timestamp]
+        $client emit message <Status> -jid $chatJid -timestamp [dict get $row timestamp] \
+            -server_status pending -fail_reason ""
+    }
+
+    # muc: a line refused not-acceptable in a room we take ourselves to be in,
+    # and failed; the room is asked whether it has us. If not (OnRoomLeft, a
+    # room put us out unheard), the line was refused as from outside.
+    method RefusedInRoom {roomJid oid} {
+        dict set RoomCopies $oid [expr {max([dict getdef $RoomCopies $oid 1] - 1, 0)}]
+        if {[dict exists $RoomHas $oid] || [dict get $RoomCopies $oid] > 0} return
+        if {[dict getdef $WiredNow $oid 0]} { dict set RefusedUnacked $oid 1 }
+        dict set RefusedHere $roomJid $oid [tacky::clock milliseconds]
+    }
+
+    # Out of a room (muc <Left>, <Destroyed>).
+    method OnRoomLeft {args} {
+        set room [jid norm [jid bare [dict get $args -jid]]]
+        dict unset HistoryFloor $room
+        set refused [dict getdef $RefusedHere $room {}]
+        dict unset RefusedHere $room
+        if {[dict getdef $args -destroyed 0]} {
+            $self RoomWaitsOver $room "The room was destroyed"
+        } elseif {![string is true -strict [dict getdef $args -involuntary 0]]} {
+            $self RoomWaitsOver $room "You left this room"
+        } elseif {![dict getdef $args -failed 0]} {
+            dict for {oid at} $refused {
+                if {$at < [tacky::clock milliseconds] - $RefusedHereMs} continue
+                set row [$messagestore rowByOwnId $room?join $oid]
+                if {$row eq "" || [dict get $row server_status] ne "failed"
+                        || [dict get $row fail_reason] ne "not-acceptable"} continue
+                jlog inform "$room: did not have us when it refused our message $oid; it waits for the join"
+                $self RowWaits $room?join $row
+                $self AwaitRoom $room?join $oid
+            }
+        }
+    }
+
+    # A join refused (muc <Error>), of a room bookmarks does not ask again: the
+    # last word on what waited for it.
+    method OnRoomRefused {args} {
+        set room [jid norm [jid bare [dict get $args -jid]]]
+        if {[$client muc Meant $room] || [$client muc InRoomNow $room]
+                || ![dict exists $RoomWaits $room]} return
+        set text [dict get $RoomWaits $room text]
+        if {$text eq ""} { set text [$client bookmarks JoinErrorText [dict get $args -error]] }
+        $self RoomWaitsOver $room $text [dict get $args -error]
+    }
+
+    method OnJoinOver {args} {
+        set room [dict get $args -jid]
+        set text [dict getdef $RoomWaits $room text ""]
+        $self RoomWaitsOver $room [expr {$text ne "" ? $text : [dict get $args -text]}] \
+            [dict get $args -condition]
+    }
+
+    # RoomWaitMs passed for the first that waits.
+    method RoomWaitDue {room} {
+        if {![dict exists $RoomWaits $room]} return
+        if {![catch {$client muc InRoomNow $room} in] && $in} {
+            # In it, its catch-up still running.
+            dict set RoomWaits $room timer [tacky::clock after $RoomWaitMs [mymethod RoomWaitDue $room]]
+            return
+        }
+        set text [dict get $RoomWaits $room text]
+        if {$text eq "" && ![catch {$client bookmarks ResolveMucError $room} condition] && $condition ne ""} {
+            set text [$client bookmarks JoinErrorText $condition]
+        }
+        set text "Not in the room for [expr {$RoomWaitMs / 60000}] minutes[expr {$text ne "" ? ": $text" : ""}]"
+        $self RoomWaitsOver $room $text "" [expr {[tacky::clock milliseconds] - $RoomWaitMs}]
+    }
+
+    # What waited for the room fails, not-in-room with $text: all of it, or
+    # what has waited since $until (ms).
+    method RoomWaitsOver {room text {condition not-in-room} {until ""}} {
+        if {$condition eq ""} { set condition not-in-room }
+        set ids [dict getdef $RoomWaits $room ids {}]
+        # One parked for what the room is or who is in it, too.
+        if {$until eq ""} {
+            foreach msg [$self PendingSends all] {
+                if {[dict get $msg chat_jid] eq "$room?join" && ![$self IsWired [dict get $msg own_id]]} {
+                    dict set ids [dict get $msg own_id] 0
+                }
+            }
+        }
+        if {[dict exists $RoomWaits $room]} {
+            tacky::clock after cancel [dict get $RoomWaits $room timer]
+            dict unset RoomWaits $room
+        }
+        set next ""
+        dict for {oid since} $ids {
+            if {$until ne "" && $since > $until} {
+                if {$next eq "" || $since < $next} { set next $since }
+                continue
+            }
+            dict unset ids $oid
+            foreach chat [$messagestore pendingChatsOf $oid] {
+                if {[RowOfRoom $room $chat]} { $self MarkOutgoingFailed $chat $oid not-in-room 0 $text }
+            }
+        }
+        # No row to fail: undone, as a refused one is.
+        foreach op [dict getdef $RoomOps $room {}] {
+            if {$until ne "" && [dict get $op at] > $until} {
+                if {$next eq "" || [dict get $op at] < $next} { set next [dict get $op at] }
+                continue
+            }
+            $self DropRoomOp $room $op
+            if {![$self RevertReaction $room?join [dict get $op id]]} {
+                $self RevertEdit $room?join [dict get $op id] $condition $text
+            }
+        }
+        dict for {key held} $HeldReactions {
+            lassign $key chat target
+            if {$chat ne "$room?join" || ![dict exists $held room]} continue
+            if {$until ne "" && [dict get $held room] > $until} {
+                if {$next eq "" || [dict get $held room] < $next} { set next [dict get $held room] }
+                continue
+            }
+            $self HoldReactions $key ""
+            $self NoteReactionSend $chat $target [dict get $held emojis] [dict get $held rid] \
+                [dict get $held sender] [dict get $held old]
+            $self RevertReaction $chat [dict get $held rid]
+        }
+        if {$next eq ""} {
+            unset -nocomplain PendingRetry($room)
+        } else {
+            dict set RoomWaits $room [dict create ids $ids text "" timer [tacky::clock after \
+                [expr {max($next - $until, 1000)}] [mymethod RoomWaitDue $room]]]
+        }
+    }
+
+    # The stream is gone: the next one lines the rows up again (RetryPending).
+    method DropRoomWaits {} {
+        dict for {room w} $RoomWaits { tacky::clock after cancel [dict get $w timer] }
+        set RoomWaits {}
+        dict for {room t} $HistoryWaits { tacky::clock after cancel $t }
+        set HistoryWaits {}
+        set HistoryFloor {}
+        set RefusedHere {}
+    }
+
+    # A correction or a retraction of ours, $id: written, or kept until we are
+    # in the room and the lines before it have gone.
+    method WriteRoomOp {chatJid id stanza} {
+        if {[IsRoomChatJid $chatJid]} {
+            set room [RoomOfChat $chatJid]
+            if {![catch {$client muc WaitsOutside $room} out]
+                    && ($out || $Live && ([$self RoomQueue $room] || [dict exists $RoomOps $room]))} {
+                $self HoldRoomOp $room $id $stanza
+                return
+            }
+        }
+        $client write $stanza
+    }
+
+    # So does what has no row in the old session's queue (muc ReplayPm).
+    method HoldRoomOp {room id stanza} {
+        dict lappend RoomOps $room [dict create id $id stanza $stanza at [tacky::clock milliseconds]]
+        dict set RoomOps $room [lrange [dict get $RoomOps $room] end-[expr {$RoomOpsMax - 1}] end]
+        $self SaveRoomOps $room
+        set PendingRetry($room) 1
+        $self RoomWaitStart $room
+        $self RoomRetrySoon $room
+    }
+
+    method DropRoomOp {room op} {
+        set left [lsearch -all -inline -not -exact [dict getdef $RoomOps $room {}] $op]
+        if {[llength $left]} { dict set RoomOps $room $left } else { dict unset RoomOps $room }
+        $self SaveRoomOps $room
+    }
+
+    method FlushRoomOps {room} {
+        foreach op [dict getdef $RoomOps $room {}] {
+            $self DropRoomOp $room $op
+            $client write [dict get $op stanza]
+        }
+    }
+
+    method SaveRoomOps {room} {
+        set acct [$client account_id]
+        if {[catch {[$client store] commit [list [expr {[dict exists $RoomOps $room]
+                ? [::tacky::core::storage::op_module_put_text $acct message_room_ops [list $room] [dict get $RoomOps $room]]
+                : [::tacky::core::storage::op_module_delete $acct message_room_ops [list $room]]}]]} err]} {
+            jlog warn "message: what waits for $room not kept in the store: $err"
+        }
+    }
+
+    method ReadRoomOps {} {
+        if {[catch {[$client store] module_prefix [$client account_id] message_room_ops ""} rows]} return
+        foreach {key value} $rows {
+            set v [encoding convertfrom utf-8 $value]
+            if {[catch {foreach op $v { dict get $op stanza tag }}]} continue
+            dict set RoomOps [lindex $key 0] $v
         }
     }
 
@@ -11652,6 +12181,7 @@ tacky::type tacky_message {
         if {$row ne "" && [dict getdef $row eph_ttl 0] > 0 && [StanzaProfiles $stanza] ne "v2"} {
             set stanza [ephemeral::with $stanza [dict get $row eph_ttl]]
         }
+        if {[IsRoomChatJid $chatJid]} { $self RoomCopyOut $chatJid $oid }
         try {
             $client write $stanza
         } trap {TACKY tacky::core 1 ARG TOO_LARGE} {emsg} {
@@ -11689,6 +12219,12 @@ tacky::type tacky_message {
             dict unset PmPass $oid
             return 0
         }
+        # Behind a line that waits for the room already.
+        if {$line && [$self RoomQueue [RoomOfChat $chatJid] $oid]} {
+            $self AwaitRoom $chatJid $oid
+            catch {$client muc HeldForJoin [RoomOfChat $chatJid]}
+            return 1
+        }
         # The old session's copy held for the room (muc HeldSends) gives way
         # to this send: one write per id.
         catch {$client muc TakeHeldPm $room $oid}
@@ -11715,6 +12251,11 @@ tacky::type tacky_message {
                 $self MarkOutgoingFailed $chatJid $oid not-in-room 0 "You left this room"
                 return 1
             }
+            hold {
+                dict unset PmWaiting $oid
+                $self AwaitRoom $chatJid $oid
+                return 1
+            }
             absent {
                 dict unset PmWaiting $oid
                 $self ClearWired $oid
@@ -11737,6 +12278,10 @@ tacky::type tacky_message {
         dict unset PmWaiting $oid
         set row [$messagestore rowByOwnId $chatJid $oid]
         if {$row ne "" && [dict get $row server_status] ni {pending uploading}} return
+        if {[IsRoomChatJid $chatJid] && [$self RoomQueue [RoomOfChat $chatJid] $oid]} {
+            $self AwaitRoom $chatJid $oid
+            return
+        }
         $self MarkWired $oid
         dict set PmPass $oid 1
         try {
@@ -11760,6 +12305,7 @@ tacky::type tacky_message {
         if {[llength $chats] != 1} { return 0 }
         set chatJid [lindex $chats 0]
         if {[string first / $chatJid] < 0 && ![IsRoomChatJid $chatJid]} { return 0 }
+        set room [RoomOfChat $chatJid]
         $self NoteSendTry $oid
         if {[$self ClearIntoSealed $chatJid $node $oid]} {
             # A room that has not said its mode yet: the row waits for it
@@ -11775,8 +12321,15 @@ tacky::type tacky_message {
             $self MarkOutgoingFailed $chatJid $oid encrypt 0 "the channel is encrypted now"
             return 1
         }
+        # A line the room may have taken, its echo lost with the session: the
+        # room's catch-up says so before it goes again (FlushRoomRetry).
+        if {[IsRoomChatJid $chatJid] && ![catch {$client muc MeantOrIn $room} in] && $in} {
+            $self AwaitRoom $chatJid $oid
+            return 1
+        }
         if {[$self PmHeld $chatJid $oid $node 1]} { return 1 }
         $self MarkWired $oid
+        if {[IsRoomChatJid $chatJid]} { $self RoomCopyOut $chatJid $oid }
         $client write $node
         return 1
     }
@@ -11785,15 +12338,17 @@ tacky::type tacky_message {
     # have us (muc FailHeldPms: the rejoin refused): its pending row fails
     # not-in-room with the room's words, as one typed then would (PmOut).
     # One a send of this session waits for (PmWaiting) is the gate's to
-    # answer.
+    # answer. 1 when the message has a row here.
     method PmDropped {node text} {
         set oid [xsearch $node -get @id]
-        if {$oid eq "" || [dict exists $PmWaiting $oid]} return
+        if {$oid eq ""} { return 0 }
+        if {[dict exists $PmWaiting $oid]} { return 1 }
         set chats [$messagestore pendingChatsOf $oid]
-        if {[llength $chats] != 1} return
+        if {[llength $chats] != 1} { return 0 }
         set chatJid [lindex $chats 0]
-        if {[string first / $chatJid] < 0 && ![IsRoomChatJid $chatJid]} return
-        $self MarkOutgoingFailed $chatJid $oid not-in-room 0 $text
+        if {[string first / $chatJid] < 0 && ![IsRoomChatJid $chatJid]} { return 0 }
+        $self NotInRoom $chatJid $oid $text
+        return 1
     }
 
     # A room's refusal of a private message of ours, matched by our id
@@ -11843,9 +12398,26 @@ tacky::type tacky_message {
                 set condition not-in-room
             }
         }
+        if {[$self PmAgain $roomJid $chat $id $condition [dict get $serr text]]} { return 1 }
         jlog debug "$roomJid: our private message $id refused ([dict get $serr condition])"
         dict unset PmWaiting $id
         $self MarkOutgoingFailed $chat $id $condition 1 [dict get $serr text]
+        return 1
+    }
+
+    # A private message refused because we are not in the room, one we mean to
+    # be in: it waits for that, as the room's lines do. 1 when it does.
+    method PmAgain {roomJid chat oid condition text} {
+        if {$condition ni {not-in-room remote-server-not-found remote-server-timeout}
+                || [$client muc InRoomNow $roomJid]
+                || [catch {$client muc MeantOrIn $roomJid} meant] || !$meant} { return 0 }
+        set row [$messagestore rowByOwnId $chat $oid]
+        if {$row eq "" || [dict get $row server_status] ni {pending ""}} { return 0 }
+        if {[dict getdef $WiredNow $oid 0]} { dict set RefusedUnacked $oid 1 }
+        dict unset PmWaiting $oid
+        $self RowWaits $chat $row
+        $self AwaitRoom $chat $oid $text
+        $client bookmarks JoinSoon $roomJid
         return 1
     }
 
@@ -11907,6 +12479,17 @@ tacky::type tacky_message {
         lassign [dict get $PmWaiting $oid] chatJid
         dict unset PmWaiting $oid
         if {$text eq "Disconnected"} return
+        $self NotInRoom $chatJid $oid $text
+    }
+
+    # A join refused under a message that waited for it: a room we mean to be
+    # in is asked again (bookmarks), and the message waits on until it has us
+    # or <JoinOver> says it will not; for any other this is the last word.
+    method NotInRoom {chatJid oid text} {
+        if {![catch {$client muc Meant [RoomOfChat $chatJid]} meant] && $meant} {
+            $self AwaitRoom $chatJid $oid $text
+            return
+        }
         $self MarkOutgoingFailed $chatJid $oid not-in-room 0 $text
     }
 
@@ -12972,7 +13555,11 @@ tacky::type tacky_message {
             return -code error -errorcode {TACKY_MESSAGE EDIT ENCRYPTION} \
                 "The correction could not be encrypted: $emsg"
         }
-        $client write $stanza
+        # One that never left goes as it reads now, and needs no correction.
+        if {![IsRoomChatJid $chatJid] || ![$self NeverIn $chatJid [dict get $row own_id]]
+                || [$self IsWired [dict get $row own_id]] || [dict get $row server_status] ne "pending"} {
+            $self WriteRoomOp $chatJid $oid $stanza
+        }
         set readable [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid \
             $wireBody $oid $msgType $toJid $encMode $replyId $replyTo 0 $targetId "" {} $cExtra $thread $threadParent $cMore]]
         # The row as it is before the correction, for a bounce to put back
@@ -13594,7 +14181,16 @@ tacky::type tacky_message {
             return -code error -errorcode {TACKY_MESSAGE RETRACT NO_ID} \
                 "The message has no id to retract it by"
         }
-        $self SendRetraction $chatJid $targetId
+        # One that never left has nothing to take back, and never leaves.
+        set mine [$self MessageRowAt $chatJid $opts(-timestamp)]
+        if {[IsRoomChatJid $chatJid] && $mine ne "" && [dict get $mine own_id] ne ""
+                && [dict get $mine server_status] eq "pending" && ![$self IsWired [dict get $mine own_id]]
+                && ![dict exists [$self LobbyMarks] $chatJid]
+                && [$self NeverIn $chatJid [dict get $mine own_id]]} {
+            $self ConfirmOwnIds [list [dict get $mine own_id]]
+        } else {
+            $self SendRetraction $chatJid $targetId
+        }
         # An album or a captioned file of ours (XEP-0367): its caption's
         # message and each of its source
         # messages are retracted too, so a client that showed them as a
@@ -13747,7 +14343,7 @@ tacky::type tacky_message {
         if {$form eq "legacy" && "v2" ni [lmap n $enc {::xmpp::client::omemo::profileOf $n}]} {
             set emeProfile legacy
         }
-        $client write [j message -to $toJid -type $msgType -id $rid {
+        $self WriteRoomOp $chatJid $rid [j message -to $toJid -type $msgType -id $rid {
             j origin-id -ns urn:xmpp:sid:0 -id $rid
             if {$form eq "sealed"} { j #as-is $enc }
             if {$form eq "legacy"} { foreach n $enc { j #as-is $n } }
@@ -14300,6 +14896,13 @@ tacky::type tacky_message {
             set roomJid [jid bare $roomJid]
             set myOcc [$self MyOccupantIdFor $roomJid]
             if {$myOcc ne ""} { return $myOcc }
+            # Out of the room: as it last knew us (the store holds a set of
+            # ours to one, whatever id of ours it went under).
+            if {![$client muc InRoomNow $roomJid]} {
+                lassign [$client muc LastIdentity $roomJid] nick occ
+                if {$occ ne ""} { return $occ }
+                if {[$self MyNickFor $roomJid] eq ""} { return $nick }
+            }
             return [$self MyNickFor $roomJid]
         }
         return [jid bare [$client cget -jid]]
@@ -14403,6 +15006,18 @@ tacky::type tacky_message {
             $self HoldReactions $key $held
             return ""
         }
+        # A room we are out of, and mean to be in: held, as one that waits for
+        # keys is, until we are in and its catch-up is over. In a chat in the
+        # clear it goes by the mode then, as one that waited for a mode.
+        if {$form ne "refused" && [IsRoomChatJid $chatJid]
+                && ![catch {$client muc WaitsOutside [RoomOfChat $chatJid]} out] && $out} {
+            set held [dict create emojis $emojis rid $rid sender $sender old $old room [tacky::clock milliseconds]]
+            if {$form eq "clear"} { dict set held lobby 1 }
+            $self HoldReactions $key $held
+            set PendingRetry([RoomOfChat $chatJid]) 1
+            $self RoomWaitStart [RoomOfChat $chatJid]
+            return ""
+        }
         $self HoldReactions $key ""
         $self NoteReactionSend $chatJid $targetId $emojis $rid $sender $old
         if {$form eq "refused"} {
@@ -14460,7 +15075,7 @@ tacky::type tacky_message {
         if {[catch {[$client store] module_prefix [$client account_id] $REACTIONS_HELD ""} rows]} return
         foreach {key value} $rows {
             set v [encoding convertfrom utf-8 $value]
-            if {[catch {llength $key} n] || $n != 2 || [catch {dict size $v} n] || $n != 4} continue
+            if {[catch {llength $key} n] || $n != 2 || [catch {dict size $v} n] || $n ni {4 5 6}} continue
             dict set HeldReactions $key $v
         }
     }

@@ -249,6 +249,7 @@ namespace eval ::tacky::xmpp::client::matrix {
     # the first send that waited, looking again every NATIVE_RETRY_MS
     # beside the muc module's word (NativeWait).
     variable NATIVE_WAIT_MS 30000
+    variable NATIVE_OUT_WAIT_MS 1800000
     variable NATIVE_RETRY_MS 1000
     # Incoming verification requests open at once, per user and in all; an
     # ended verification is forgotten this long after.
@@ -3617,8 +3618,16 @@ tacky::type tacky_matrix {
                 return
             }
             error {
-                if {$room in {no_members unknown_room} && ![$self IsMatrix $chat]
-                        && [$self NativeWait $chat $job $room]} return
+                if {$room in {no_members unknown_room} && ![$self IsMatrix $chat]} {
+                    # Its members are the join's to tell: a row waits for that
+                    # with the message module, as any line to the room does.
+                    if {[dict get $job kind] in {message file location}
+                            && [$client message MegolmWaits $chat [dict get $job oid] 1]} {
+                        $self Done $chat $job
+                        return
+                    }
+                    if {[$self NativeWait $chat $job $room]} return
+                }
                 $self Done $chat $job "the room: $room"
                 return
             }
@@ -3922,6 +3931,13 @@ tacky::type tacky_matrix {
             # megolm-0 §6: every event names the stanza it rides on.
             set c [::tacky::xmpp::matrix::jput $c net.process-one.xmpp-id [::tacky::xmpp::matrix::jstr $oid]]
         }
+        # A room of XMPP accounts we are out of, and mean to be in: the row
+        # waits with the message module, sealed when it goes.
+        if {[dict get $job kind] in {message file location} && ![$self IsMatrix $chat]
+                && [$client message MegolmWaits $chat $oid]} {
+            $self Done $chat $job
+            return
+        }
         set g [::tacky::olm group from_bytes [binary decode base64 [dict get $o pickle]]]
         set ct [::tacky::olm group encrypt $g [encoding convertto utf-8 [::tacky::xmpp::matrix::megolm_wrap $room $etype $c]]]
         dict set o pickle [binary encode base64 [::tacky::olm group to_bytes $g]]
@@ -3950,7 +3966,10 @@ tacky::type tacky_matrix {
         # the gateway's <sent/> or SM's ack (RetryPending) leaves it alone.
         # Until 1.2.1 it found the row pending and not wired and sent the
         # event again: the peer read it twice.
-        if {[dict get $job kind] in {message file location}} { $client message MarkWired $oid }
+        if {[dict get $job kind] in {message file location}} {
+            $client message MarkWired $oid
+            if {[string match {*\?join} $chat]} { $client message RoomCopyOut $chat $oid }
+        }
         if {[catch {$client write $stanza} err]} {
             $self Done $chat $job "not written: $err"
             return
@@ -7300,13 +7319,20 @@ tacky::type tacky_matrix {
     # look every NATIVE_RETRY_MS), the queue held behind it meanwhile.
     # NATIVE_WAIT_MS from the first send that waited it fails as before,
     # and so does each later one until the room's facts come. 1 parked, 0
-    # when the time is up.
+    # when the time is up. In a room we mean to be in and are not (muc
+    # OutForNow) the time starts with the join, or NATIVE_OUT_WAIT_MS after
+    # the first send that waited.
     method NativeWait {chat job why} {
         set now [tacky::clock milliseconds]
         if {![dict exists $NativeWaits $chat]} {
-            dict set NativeWaits $chat [dict create since $now job "" timer ""]
+            dict set NativeWaits $chat [dict create since $now first $now job "" timer ""]
         }
         set w [dict get $NativeWaits $chat]
+        if {![catch {$client muc OutForNow [Bare $chat]} out] && $out
+                && $now - [dict get $w first] < $::tacky::xmpp::client::matrix::NATIVE_OUT_WAIT_MS} {
+            dict set w since $now
+            catch {$client bookmarks JoinSoon [Bare $chat]}
+        }
         if {$now - [dict get $w since] >= $::tacky::xmpp::client::matrix::NATIVE_WAIT_MS} {
             jlog warn "matrix: $chat did not say who its members are ($why) within\
                 [expr {$::tacky::xmpp::client::matrix::NATIVE_WAIT_MS / 1000}] s; not sent"

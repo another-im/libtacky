@@ -480,6 +480,8 @@ namespace eval ::xmpp::client::omemo {
     # How long a MUX channel's sends wait for its disco#info and member
     # lists before they fail (PlanRoom ChannelWait).
     variable CHANNEL_WAIT_MS 30000
+    # The same for a room we mean to be in and are not (muc OutForNow).
+    variable CHANNEL_OUT_WAIT_MS 1800000
     # XEP-0384 §6 outside the account's catch-up walk: a one-time pre-key a
     # key exchange used is held this long after that exchange (SpentGrace),
     # so a second sender that drew the same one from the same bundle (1 in
@@ -7682,6 +7684,11 @@ tacky::type tacky_omemo {
     # A room's wait ran out (ChannelWait's timer): what waited fails now,
     # and the host hears of it.
     method WaitOver {room} {
+        if {[$self WaitFromJoin $room [tacky::clock milliseconds]]} {
+            dict set ChannelWaits $room timer [tacky::clock after $::xmpp::client::omemo::CHANNEL_WAIT_MS \
+                [mymethod WaitOver $room]]
+            return
+        }
         $self WakeRoom $room
         $self TellRoomNow $room
     }
@@ -8424,15 +8431,30 @@ tacky::type tacky_omemo {
         if {$failed eq ""} { set failed "the channel did not say who reads it" }
         set now [tacky::clock milliseconds]
         if {![dict exists $ChannelWaits $room]} {
-            dict set ChannelWaits $room [dict create since $now \
+            dict set ChannelWaits $room [dict create since $now first $now \
                 timer [tacky::clock after $::xmpp::client::omemo::CHANNEL_WAIT_MS [mymethod WaitOver $room]]]
         }
+        $self WaitFromJoin $room $now
         if {$now - [dict get $ChannelWaits $room since] >= $::xmpp::client::omemo::CHANNEL_WAIT_MS} {
             jlog warn "OMEMO $room: $why after [expr {$::xmpp::client::omemo::CHANNEL_WAIT_MS / 1000}] s; not sent"
             return -code error -errorcode [list TACKY_OMEMO_TERMINAL ROOM {*}$code] \
                 "not sent to $room: $failed ($why)"
         }
         return -code error -errorcode TACKY_OMEMO_NOT_READY $why
+    }
+
+    # A room we mean to be in and are not (its service away, the join waiting
+    # its turn) can not say anything of itself: the wait's time starts when we
+    # are in, or CHANNEL_OUT_WAIT_MS after it began. 1 when it starts at $now.
+    method WaitFromJoin {room now} {
+        if {![dict exists $ChannelWaits $room]} { return 0 }
+        if {[catch {$client muc OutForNow $room} out]} { set out 0 }
+        set was [dict getdef $ChannelWaits $room out 0]
+        dict set ChannelWaits $room out $out
+        if {$now - [dict get $ChannelWaits $room first] >= $::xmpp::client::omemo::CHANNEL_OUT_WAIT_MS
+                || (!$out && !$was)} { return 0 }
+        dict set ChannelWaits $room since $now
+        return 1
     }
 
     # The channel answered: the next wait starts afresh.

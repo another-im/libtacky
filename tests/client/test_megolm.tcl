@@ -551,6 +551,42 @@ test megolm-a-send-right-after-the-join-waits-for-the-member-list \
             [lsearch -exact [::mgx::bodies d $::mgx::ROOM?join] "into the silence"]
     } -result {pending {{} pending} {{{the first words}} matrix} {into the silence} failed -1}
 
+test megolm-a-line-to-a-room-that-is-away-waits-for-the-join \
+    {since 1.5.0 (seen on a rig): the rooms' service is not back after a server restart; a line written into a Megolm room waits past NATIVE_WAIT_MS, which counts from the join; the service back, the next line joins the room at once and both are read, once, in order} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+        foreach cl {c e d} { ::mgx::join $cl $::mgx::ROOM }
+        c matrix set_encrypted -jid $::mgx::ROOM
+        c bookmarks item -jid $::mgx::ROOM -autojoin 1 -nick juliet-c
+        ::mgx::pump
+        set keep [list $::tacky::xmpp::client::matrix::NATIVE_WAIT_MS $::tacky_bookmarks::JoinAgainMs]
+        set ::tacky::xmpp::client::matrix::NATIVE_WAIT_MS 300
+        set ::tacky_bookmarks::JoinAgainMs 0
+        try {
+            set ::mgx::RoomsAway 1
+            dict unset ::mgx::Rooms $::mgx::ROOM occupants c
+            ::mgx::relink c
+            set [lindex [c matrix info vars Fresh] 0] {}
+            c message send -chat $::mgx::ROOM?join -body "into the gap"
+            ::mgx::pump
+            after 1500 {set ::mgx::_w 1}
+            vwait ::mgx::_w
+            ::mgx::pump
+            set held [lmap r [::mgx::rows c $::mgx::ROOM?join] { dict get $r server_status }]
+            set ::mgx::RoomsAway 0
+            c message send -chat $::mgx::ROOM?join -body "and after"
+            ::mgx::pump
+            after 1200 {set ::mgx::_w 1}
+            vwait ::mgx::_w
+            ::mgx::pump
+        } finally {
+            lassign $keep ::tacky::xmpp::client::matrix::NATIVE_WAIT_MS ::tacky_bookmarks::JoinAgainMs
+        }
+        list $held [::mgx::bodies d $::mgx::ROOM?join] \
+            [lmap r [::mgx::rows c $::mgx::ROOM?join] { dict get $r server_status }]
+    } -result {pending {{into the gap} {and after}} {{} {}}}
+
 test megolm-no-megolm-in-a-semi-anonymous-room \
     {a room that hides its occupants' JIDs or is open cannot be turned on, and says why} \
     {*}$::mgx::common -body {

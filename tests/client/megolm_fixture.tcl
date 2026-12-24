@@ -67,6 +67,8 @@ proc ::mgx::reset {} {
     # refuse the <claimed device/> question; Retracts: how a retraction
     # from a pool node is answered: ok, refuse, or hold (kept in
     # HeldRetracts until releaseRetracts).
+    # RoomsAway 1: the rooms' service is not there (after a server restart).
+    set ::mgx::RoomsAway 0
     set ::mgx::Listed [dict create]
     set ::mgx::Services [dict create]
     set ::mgx::Record [dict create]
@@ -580,6 +582,7 @@ proc ::mgx::room {jid members {features ""}} {
 }
 
 proc ::mgx::roomIq {cl s q to ns} {
+    if {$::mgx::RoomsAway} { refuse $cl $s remote-server-not-found; return }
     if {$to eq "rooms.capulet.lit"} {
         if {$ns eq "http://jabber.org/protocol/disco#info"} {
             answer $cl $s result [j query -ns $ns { j identity -category conference -type text }]
@@ -645,6 +648,14 @@ proc ::mgx::occPresence {room nick real affil {self 0} {type ""}} {
 proc ::mgx::presence {cl s} {
     set to [xsearch $s -get @to]
     set room [lindex [split $to /] 0]
+    if {$::mgx::RoomsAway} {
+        if {[xsearch $s -get @type] ne "unavailable"} {
+            $cl conn feed [j presence -type error -from $to -id [xsearch $s -get @id] {
+                j error -type cancel { j remote-server-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+        }
+        return
+    }
     if {![dict exists $::mgx::Rooms $room]} return
     set nick [lindex [split $to /] 1]
     set r [dict get $::mgx::Rooms $room]

@@ -427,7 +427,7 @@ tacky::type tacky_muc {
     # password}, joined again at the next fresh stream (GuestRejoin).
     variable GuestRooms {}
 
-    # room -> {nick password} of a stay of ours this process saw end (we
+    # room -> {nick password occupant-id} of a stay of ours this process saw end (we
     # left, were put out, or the client disconnected): a private message
     # to one of its occupants joins it again under that nick (PmGate),
     # though no bookmark or subscription names it. This silent rejoin is
@@ -794,13 +794,19 @@ tacky::type tacky_muc {
     method ReplayPm {room node} {
         if {[$client has message]
                 && ![catch {$client message PmReplay $node} took] && $took} return
+        # One of no row (a reaction, a correction, a marker) to a room out
+        # for now waits on, for the next self-presence.
+        if {[$client has message] && [$self WaitsOutside $room]} {
+            $client message HoldRoomOp $room [xsearch $node -get @id] $node
+            return
+        }
         set w [list $client write $node]
         set go [list apply {{w args} { {*}$w }} $w]
         if {[jid resource [xsearch $node -get @to]] eq ""} {
             if {[$self LineGate $room $go {} 1] eq "go"} { {*}$w }
             return
         }
-        if {[$self PmGate $room $w $go] ne "wait"} {
+        if {[$self PmGate $room $w $go] ni {wait hold}} {
             {*}$w
         }
     }
@@ -834,13 +840,111 @@ tacky::type tacky_muc {
         unset HeldSends($room)
         tacky::clock after cancel [dict getdef $HeldSendTimers $room ""]
         dict unset HeldSendTimers $room
-        jlog inform "$room: [llength $nodes] message(s) of the old session not sent: $text"
+        # A room asked again by itself (bookmarks' autojoin) has not said its
+        # last word: all of it waits with the message module, until <JoinOver>.
+        set keep [$self Meant $room]
+        if {!$keep} {
+            jlog inform "$room: [llength $nodes] message(s) of the old session not sent: $text"
+        }
         if {![$client has message]} return
         foreach node $nodes {
-            if {[catch {$client message PmDropped $node $text} err]} {
-                jlog warn "$room: a held message not failed: $err"
+            if {[catch {$client message PmDropped $node $text} took]} {
+                jlog warn "$room: a held message not failed: $took"
+            } elseif {$keep && !$took} {
+                $client message HoldRoomOp $room [xsearch $node -get @id] $node
             }
         }
+    }
+
+    # -- a room we mean to be in, and are not (since 1.5.0) ------------------
+    #
+    # A room takes a groupchat from its occupants, and most refuse everybody
+    # else's. What is written to a room we mean to be in while we are out
+    # (its service away after a server restart, the join refused and waiting
+    # its turn) therefore waits, however long that takes: message.tcl's
+    # "Rooms we are out of" keeps it, muc and bookmarks say when.
+    #
+    # Two kinds of room take a message from outside, and nothing is held for
+    # them (TakesFromOutside):
+    #   MUC/Sub  a room the account is subscribed to (the mucsub module's
+    #            list, as the room or its service told it)
+    #   MUX      a room or a channel of one the account is a member of (mux's
+    #            record of the room, and its mark `member`, which our join, the
+    #            service's list or our affiliation set). Its service takes an
+    #            owner's, admin's or member's line and refuses anyone else's
+    #            not-acceptable
+    # Any other, a gateway's rooms among them, says nothing by which it could be
+    # known: held, which is safe either way.
+
+    # Whether we mean to be in $roomJid without being asked: its bookmark's
+    # autojoin, which bookmarks tries again by itself. Not a MUX channel with
+    # no XEP-0045 face, which no join of ours enters.
+    method Meant {roomJid} {
+        if {[$client has mux] && ![catch {$client mux NoMucFace $roomJid} nf] && $nf} { return 0 }
+        expr {![catch {$client bookmarks autojoin -jid $roomJid} auto] && $auto in {1 true}}
+    }
+
+    # Whether a room's refusal of a line is about the line, not about where it
+    # came from. Both are not-acceptable on some services: ejabberd's "Only
+    # occupants are allowed to send messages to the conference" is of type
+    # modify, a MUX room's "You are not in this room" of type cancel, and what
+    # an encrypted MUX channel says to a body in the clear (mux-0 6.4; until
+    # its 0.4 not-acceptable too) of type modify. So modify is the line's fault
+    # on a MUX service alone; elsewhere the words are asked.
+    method RefusedAsItIs {roomJid stanza} {
+        set serr [stanza_error $stanza]
+        if {[dict get $serr condition] ne "not-acceptable"} { return 0 }
+        if {[llength [xsearch $stanza error not-encrypted]]
+                || [string match -nocase "*end-to-end encrypted*" [dict get $serr text]]} { return 1 }
+        expr {[xsearch $stanza error -get @type] eq "modify" && [$client has mux]
+            && ([$client mux ChannelOf $roomJid] ne "" || [$client mux OnMuxDomain [jid domain $roomJid]])}
+    }
+
+    # A room we are in, joining, or mean to be in: its catch-up comes, or has
+    # been (message.tcl PmReplay).
+    method MeantOrIn {roomJid} {
+        if {[info exists Rooms($roomJid)]} { return [expr {![dict get $Rooms($roomJid) leaving]}] }
+        $self Meant $roomJid
+    }
+
+    method TakesFromOutside {roomJid} {
+        if {[$self Subscribed $roomJid]} { return 1 }
+        expr {[$client has mux] && ![catch {$client mux TakesFromOutside $roomJid} yes] && $yes}
+    }
+
+    # Whether what is sent to $roomJid now waits for us to be in it: a live
+    # stream, and a join out, or a room we mean to be in and that takes nothing
+    # from outside.
+    method WaitsOutside {roomJid} {
+        if {[catch {jid norm [jid bare $roomJid]} roomJid] || $roomJid eq ""} { return 0 }
+        if {[info exists Hidden($roomJid)] || [$self InRoomNow $roomJid]
+                || [catch {$client conn connected_since} since] || $since == 0} { return 0 }
+        if {[info exists Rooms($roomJid)]} {
+            if {[dict get $Rooms($roomJid) leaving]} { return 0 }
+            if {![dict get $Rooms($roomJid) joined]} { return 1 }
+        }
+        expr {[$self Meant $roomJid] && ![$self TakesFromOutside $roomJid]}
+    }
+
+    # Whether a room we mean to be in does not have us on this live stream:
+    # what only its occupants are told (its members, what it is) can not come
+    # before the join, and a wait for it counts from there (omemo ChannelWait,
+    # matrix NativeWait).
+    method OutForNow {roomJid} {
+        if {[catch {jid norm [jid bare $roomJid]} roomJid] || $roomJid eq "" || [$self InRoomNow $roomJid]
+                || [catch {$client conn connected_since} since] || $since == 0} { return 0 }
+        if {[info exists Rooms($roomJid)] && [dict get $Rooms($roomJid) leaving]} { return 0 }
+        $self Meant $roomJid
+    }
+
+    # A line or a private message for a room out for now, whose next join
+    # bookmarks has waiting (JoinWaits): that join is asked for now, and
+    # `hold` answered, for the row to wait with the message module; else "".
+    method HeldForJoin {roomJid} {
+        if {![$self Meant $roomJid]
+                || [catch {$client bookmarks JoinWaits $roomJid} waits] || !$waits} { return "" }
+        $client bookmarks JoinSoon $roomJid
+        return hold
     }
 
     # A send of $oid made again (message PmHeld: a retry, RetryPending)
@@ -3226,6 +3330,8 @@ tacky::type tacky_muc {
     #           goes ($onOk: the server answers, and message.tcl matches
     #           its refusal to the row by our id)
     #   refuse  we are on our way out of the room
+    #   hold    the room is out for now, bookmarks joins it again by itself
+    #           (HeldForJoin): the caller keeps the message until we are in
     method PmGate {roomJid onOk onFail} {
         if {[catch {jid norm [jid bare $roomJid]} roomJid] || $roomJid eq ""} { return go }
         if {[catch {$client conn connected_since} since] || $since == 0} { return go }
@@ -3263,6 +3369,7 @@ tacky::type tacky_muc {
                 }
                 lassign $PastStay($roomJid) nick password
             }
+            if {[$self HeldForJoin $roomJid] ne ""} { return hold }
             if {$bm ne ""} {
                 set nick [dict get $bm nick]
                 set password [dict get $bm password]
@@ -3284,14 +3391,14 @@ tacky::type tacky_muc {
     # or retried then went at once and again from the fresh stream's hold
     # (interop #52's leftover). Answered:
     #   go      in the room on this stream and the room's disco#info in,
-    #           or no live stream (the session queues it), or a MUX room
-    #           or channel this module has not joined (mux's own, replay
-    #           or not), or a room neither joined nor bookmarked here, or
-    #           one we are subscribed to over MUC/Sub (the room answers,
-    #           as before) unless $replay
+    #           or no live stream (the session queues it), or a room neither
+    #           joined nor bookmarked here and never joined by this process, or
+    #           one that takes a line from outside (TakesFromOutside: MUC/Sub,
+    #           a MUX room we are a member of), unless $replay
     #   wait    a join is out, or one is made now -- under the nick of a
-    #           stay marked joined from a stream gone, else the bookmark's
-    #           (never created: JoinIfExists) -- and $onOk is called once
+    #           stay marked joined from a stream gone, else the bookmark's (the
+    #           account's default where it names none), else one's this
+    #           process saw end (never created: JoinIfExists) -- and $onOk is called once
     #           we are in, $onFail with the join's refusal ("Disconnected"
     #           when the stream went first); or we are in, and what the
     #           room is is not known yet: a room never seen before
@@ -3301,6 +3408,7 @@ tacky::type tacky_muc {
     #           on its way (SubmitOut). iq's timeout bounds it, and an
     #           error or no answer lets the line go (since 1.5.0-beta2)
     #   refuse  we are on our way out of the room
+    #   hold    as PmGate's
     #   absent  $replay (the old session's line, muc HeldSends) and no
     #           join of the room here: it is not written unjoined
     method LineGate {roomJid onOk onFail {replay 0}} {
@@ -3314,24 +3422,37 @@ tacky::type tacky_muc {
         # Once we are in it is asked again: the room may be new to us.
         set ok [list apply {{self ask args} { $self GateAgain [list $ask] }} $self $ask]
         if {![info exists Rooms($roomJid)]} {
-            # A MUX room or channel this module has no join of (mux joins
-            # natively; a channel with requirements has no XEP-0045 face at
-            # all, mux-0 7.1): not ours to gate, written as before.
-            if {[$client has mux] && ![catch {$client mux ChannelOf $roomJid} ch] && $ch ne ""} {
+            # A MUX room or channel we are a member of takes our line from
+            # outside, replay or not; so does a room we are subscribed to. A
+            # channel with requirements has no XEP-0045 face to join at all
+            # (mux-0 7.1): written as before.
+            if {[$client has mux] && ([$client mux TakesFromOutside $roomJid]
+                    || [$client mux NoMucFace $roomJid])} {
+                # The line needs no join; we mean to be in all the same.
+                if {[$self Meant $roomJid]} { $client bookmarks JoinSoon $roomJid }
                 return go
             }
-            # A bookmarked room we are not in (its join refused before, a
-            # retry now): joined under the bookmark's nick first, as PmGate
-            # does. A MUC/Sub subscription posts without a join.
+            if {[$self Subscribed $roomJid]} { return [expr {$replay ? "absent" : "go"}] }
+            if {[$self HeldForJoin $roomJid] ne ""} { return hold }
+            # A bookmarked room we are not in: joined under the bookmark's
+            # nick first, as PmGate does, and one this process was in before.
+            set nick ""
+            set pw ""
             set bm ""
             catch {set bm [$client bookmarks Row $roomJid]}
-            if {$bm eq "" || [dict get $bm nick] eq "" || [$self Subscribed $roomJid]} {
+            if {$bm ne ""} {
+                set nick [dict get $bm nick]
+                set pw [dict get $bm password]
+                if {$nick eq "" && [catch {$client bookmarks default_nick} nick]} { set nick "" }
+            } elseif {!$replay && [info exists PastStay($roomJid)]} {
+                lassign $PastStay($roomJid) nick pw
+            }
+            if {$nick eq ""} {
                 return [expr {$replay ? "absent" : "go"}]
             }
             jlog inform "$roomJid: joined to send a line (this client is not in the room)"
-            set pw [dict get $bm password]
             set pw [expr {$pw ne "" ? [list -password $pw] : {}}]
-            $self JoinIfExists -jid $roomJid -nick [dict get $bm nick] {*}$pw \
+            $self JoinIfExists -jid $roomJid -nick $nick {*}$pw \
                 -command $ok -onerror $onFail
             return wait
         }
@@ -3387,6 +3508,7 @@ tacky::type tacky_muc {
                 go { {*}$onOk }
                 refuse { if {$onFail ne ""} { {*}$onFail "You left this room" } }
                 absent { if {$onFail ne ""} { {*}$onFail "You are not in this room" } }
+                hold { if {$onFail ne ""} { {*}$onFail "" } }
             }
         }
     }
@@ -7891,11 +8013,10 @@ tacky::type tacky_muc {
     # id: the row in the room's chat goes to failed with the condition and
     # the room's text, as a 1:1 bounce does (message MarkOutgoingFailed,
     # within its bounce window). An id that names no row of ours changes
-    # nothing. An error while we are not (yet) in the room is no refusal of
-    # the message: it is a send a fresh session replayed before the rejoin
-    # (the stale room left, the bookmark joining it again), which the room
-    # answers not-acceptable as from a non-occupant although it took the
-    # first copy; the row stays as it was, for the catch-up to settle.
+    # nothing. An error while we are not (yet) in the room says that this
+    # copy was not taken, not that none was: message.tcl judges it by what
+    # is known of the row (RoomRefused), and so it does the one a room we
+    # do not track answers (message.tcl OnMessage).
     # Only the room's bare JID refuses a message to the room: an error from
     # room/nick is that occupant's word (a service relaying an occupant's
     # own errors lets any of them write one, and every occupant saw our
@@ -7911,7 +8032,7 @@ tacky::type tacky_muc {
         if {[$client has message]
                 && ![catch {$client message PmBounced $roomJid $nick $stanza} took] && $took} return
         if {![dict get $Rooms($roomJid) joined]} {
-            jlog debug "$roomJid: an error for $id while not joined; the row is left as it is"
+            if {!$fromOccupant && [$client has message]} { $client message RoomRefused $roomJid $stanza }
             return
         }
         set chat $roomJid?join
@@ -7936,6 +8057,14 @@ tacky::type tacky_muc {
         if {[catch {$client message MarkOutgoingFailed $chat $id \
                 $condition 1 [dict get $serr text]} err]} {
             jlog debug "$roomJid: a refused send not marked: $err"
+        }
+        # Or the room no longer has us (its service started again under a
+        # stream of ours that lived on): asked, and if so the line waits for
+        # the rejoin after all (message RefusedInRoom).
+        if {!$fromOccupant && $condition eq "not-acceptable"
+                && ![$self RefusedAsItIs $roomJid $stanza] && [$self Meant $roomJid]} {
+            catch {$client message RefusedInRoom $roomJid $id}
+            $self PingOnHint $roomJid "a line of ours was refused"
         }
     }
 
@@ -8054,7 +8183,20 @@ tacky::type tacky_muc {
                 || [info exists Hidden($roomJid)]} return
         if {[array size PastStay] >= 1024} { array unset PastStay * }
         set PastStay($roomJid) [list [dict get $Rooms($roomJid) nick] \
-            [lindex [dict getdef $Rooms($roomJid) enter {}] 0]]
+            [lindex [dict getdef $Rooms($roomJid) enter {}] 0] \
+            [expr {[$self TrustsOccupantId $roomJid] ? [dict get $Rooms($roomJid) myOccupantId] : ""}]]
+    }
+
+    # {nick occupant-id} we had in a room we are not in now, or, never in it in
+    # this process, the nick we would join under and no id.
+    method LastIdentity {roomJid} {
+        if {[info exists PastStay($roomJid)]} {
+            return [list [lindex $PastStay($roomJid) 0] [lindex $PastStay($roomJid) 2]]
+        }
+        set nick ""
+        catch {set nick [dict get [$client bookmarks Row $roomJid] nick]}
+        if {$nick eq ""} { catch {set nick [$client bookmarks default_nick]} }
+        list $nick ""
     }
 
     # -- XEP-0503 a room's space (since 1.2.0) ------------------------------

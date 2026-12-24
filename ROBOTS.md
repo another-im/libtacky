@@ -815,6 +815,7 @@ HeardAsSubscriber), and so does a groupchat of ours nothing from the room
 followed within ReflectWaitMs, 20 s (NoteOwnGroupchat, from client.tcl
 write); one hint ping per room per PingRetryMs. A failed join of an
 autojoin room is asked again after JoinRetryMs (30 s doubling to 30 min,
+5 and 15 s first where its service is not there, since 1.5.0;
 bookmarks RetryJoinLater; a resumed stream keeps the timers) unless the
 room decided it: forbidden, registration-required, conflict,
 item-not-found, gone, jid-malformed, not-acceptable, not-allowed,
@@ -831,6 +832,39 @@ account (a privacy list keeps the room's presences from a device while it
 leaves raw); run it on the production beams (XMPP_IMAGE with the patched
 mod_muc_room and ejabberd_captcha, XMPP_NO_CAPTCHA_CMD=1) and, for the
 limiter case, with XMPP_CAPTCHA_LIMIT=1 and captcha_cmd.
+
+**What is written to a room we are out of (2026-12-24, since 1.5.0).**
+A room's service comes back later than its server after a restart; its
+rooms refuse the autojoin and bookmarks asks again. A line written in
+between used to go (a MUX channel's, a bookmark's without a nick) and be
+refused, the refusal dropped because `joined` was 0; or it failed with the
+join; a Megolm line failed on its member list. Now, for a room we mean to
+be in (muc Meant: its bookmark's autojoin), message.tcl "Rooms we are out
+of" keeps the row pending (AwaitRoom) and FlushRoomRetry sends it after the
+room's catch-up, oldest first, over a restart too. The rules it rests on:
+silence is never sent again on; an error with our id proves that this copy
+was not taken, no more (RoomCopies counts the copies out, a resume adds
+one); whether another got in is the room's to say, by its reflection
+(RoomHas), its archive, or, without one, a join history that reaches back
+past the row (RoomProven), and where nothing says, the row fails `delivery`.
+The server's ack of a refused copy settles nothing (RefusedUnacked).
+bookmarks:<JoinOver> (the bus's alone) is the last word on a room and fails
+what waited, as leaving it does and RoomWaitMs (30 min). Not held: a room
+that takes a line from outside (muc TakesFromOutside): MUC/Sub, and a MUX
+room whose member we are, whose service sends the sender nothing back, so
+the server's ack and the archive are all there is. A refusal for what the
+line is, not where it came from (muc RefusedAsItIs: an encrypted MUX
+channel's to a clear body, not-acceptable of type modify until its 0.4), is
+no reason to wait; ejabberd's "Only occupants are allowed" is of type modify
+too, so the type counts on a MUX service alone. A line written or refused so
+asks for the join at once (bookmarks JoinSoon, JoinAgainMs after the last
+failure at the soonest); a service that is not there is tried after 5 and
+15 s before JoinRetryMs, each wait spread by chance (JoinSpread). Waits for
+what only the join brings count from the join (muc OutForNow: omemo
+ChannelWait, matrix NativeWait). Reactions wait in HeldReactions,
+corrections and retractions in RoomOps, both in the store; a chat state is
+not sent, a read marker waited already (RoomHeld). Unit: test_room_out.tcl,
+whose service counts what it took; rig: integration/test_mucservice.tcl.
 
 **A room's history torn after an absence (the report of 2026-12-09, since
 1.3.8).** discuss@conference.another.im on a PC back after eight hours:

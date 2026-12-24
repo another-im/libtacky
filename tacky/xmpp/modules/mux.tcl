@@ -1725,6 +1725,17 @@ tacky::type tacky_mux {
         expr {![llength [dict getdef $c requires {}]]}
     }
 
+    # Whether $jid is a MUX room, or a channel of one, that takes our line
+    # with no session of ours in it: we are a member of the room, as kept
+    # (MemberState; NoteMember marks it on the service's word alone). Anyone
+    # else's it refuses not-acceptable (the room host's rule: owner, admin
+    # and member may post from outside). muc.tcl holds nothing for such a room.
+    method TakesFromOutside {jid} {
+        if {[$self IsGuest] || [catch {jid norm [jid bare $jid]} jid]} { return 0 }
+        set c [$self ChannelOf $jid]
+        expr {$c ne "" && [$self MemberState [dict get $c room]] eq "member"}
+    }
+
     method IsMuxRoom {room} {
         if {[catch {jid norm $room} room]} { return 0 }
         set c [$self ChannelOf $room]
