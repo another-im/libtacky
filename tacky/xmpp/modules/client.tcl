@@ -949,6 +949,9 @@ tacky::type tacky_client {
         # <SealedRead> (callinbox.tcl read_by_us).
         if {$options(-tier) eq "call"} {
             $self caps addFeature urn:xmpp:mds:displayed:0+notify
+            # And for XEP-0402's: a room bookmarked on another device is ours
+            # from then on (callinbox.tcl bookmarked).
+            $self caps addFeature urn:xmpp:bookmarks:1+notify
             $bus subscribe $self <Ready> [mymethod CallReadPointsAsk]
             # The kept stream's full client asked for the roster, so its
             # pushes come here (CallRosterPush).
@@ -2129,6 +2132,8 @@ tacky::type tacky_client {
     method CallInboxKeep {stanza} {
         set cs $options(-call-store)
         if {$cs eq ""} { return nostore }
+        set why [::tacky::callinbox::refuses $cs $options(-jid)]
+        if {$why ne ""} { return $why }
         set original [expr {$ChainOriginal ne "" ? $ChainOriginal : $stanza}]
         set at [tacky::clock microseconds]
         $self CallKept
@@ -2137,21 +2142,23 @@ tacky::type tacky_client {
             set CallHints [::tacky::callinbox::admit $CallHints \
                 [::tacky::callinbox::wrote_to $stanza $options(-jid)]]
         }
+        set CallHints [::tacky::callinbox::admit_rooms $CallHints \
+            [::tacky::callinbox::bookmarked $stanza $options(-jid) $CarbonKind]]
         set notice [$self CallNotice $stanza $CarbonKind $at]
+        if {$notice ne ""} { $self emit notify <Sealed> {*}$notice }
         if {[catch {::tacky::callinbox::seal $cs $options(-jid) $original $at \
                 [$self CallKeptOps $before]} why]} {
-            lassign $before CallHints CallTold
+            set CallHints [lindex $before 0]
             jlog error "call tier: a message was not kept, nothing more acked on this stream: $why" \
                 -obj $self
             set AckHeld 1
             return ""
         }
         if {$why ne ""} {
-            lassign $before CallHints CallTold
+            set CallHints [lindex $before 0]
             return $why
         }
         incr CallTierSealed
-        if {$notice ne ""} { $self emit notify <Sealed> {*}$notice }
         # The person read or wrote a chat on another device of theirs (our
         # own send's carbon, a <displayed/> marker's, a XEP-0490 read
         # position): a host withdraws what it told of that chat.
@@ -2177,7 +2184,9 @@ tacky::type tacky_client {
     # The ops that write what changed of the two since BEFORE, a list of
     # them, for the commit that seals the message that changed them: a call
     # tier killed after it (Android's push job) leaves the next one knowing
-    # whom we wrote to and what was told.
+    # whom we wrote to and what was told. The host is told first, so a kill
+    # before the commit leaves the message neither kept nor recorded, to
+    # come and be told again: twice, never not at all.
     method CallKeptOps {before} {
         lassign $before hints told
         set cs $options(-call-store)
@@ -2208,21 +2217,19 @@ tacky::type tacky_client {
         set chat [dict get $n chat]
         if {[dict get $n kind] eq "pm"} { append chat /[dict get $n nick] }
         set key [::tacky::callinbox::told_key $salt $chat [dict get $n server_id] [dict get $n id]]
-        set was [dict get $CallTold keys]
-        set seen [list $key]
         if {$walkId ne ""} {
             set floor [dict get $CallTold floor]
             if {$floor ne "" && $at < $floor} { return "" }
-            lappend seen [::tacky::callinbox::told_key $salt $chat "" [dict get $n id]]
+            set own [::tacky::callinbox::told_key $salt $chat "" [dict get $n id]]
+            if {$own ne "" && [dict exists $CallTold keys $own]
+                    && ![dict exists $CallTold keys $key]} {
+                set CallTold [::tacky::callinbox::told_archived $CallTold $own $key]
+            }
         }
         # Live, only an archive id says it is the same message: the sender
         # chose the other, and may use it twice.
-        if {$walkId ne "" || [dict get $n server_id] ne ""} {
-            foreach k $seen {
-                if {$k ne "" && [dict exists $was $k]
-                        && ([dict get $was $k] || ![dict get $n mention])} { return "" }
-            }
-        }
+        if {[dict get $n server_id] ne "" && [dict exists $CallTold keys $key]
+                && ([dict get $CallTold keys $key] || ![dict get $n mention])} { return "" }
         set CallTold [::tacky::callinbox::told_add $CallTold $key [dict get $n mention]]
         list -chat [dict get $n chat] -nick [dict get $n nick] \
             -name [dict get $n name] -kind [dict get $n kind] -encrypted [dict get $n encrypted] -timestamp $at \
@@ -2298,12 +2305,14 @@ tacky::type tacky_client {
             incr i
             lassign $entry id msg at mine key chat
             set to [dict getdef $upto $key -1]
-            if {!$mine && $i > $to} {
+            # One read elsewhere is judged too, untold: it is known then,
+            # and its own id with it.
+            if {!$mine} {
                 if {[catch {$self CallNotice $msg "" $at $id} n]} {
                     jlog error "call tier: an archived message was not told: $n" -obj $self
                     set n ""
                 }
-                if {$n ne ""} { lappend out [list <Sealed> {*}$n] }
+                if {$n ne "" && $i > $to} { lappend out [list <Sealed> {*}$n] }
             }
             if {$i == $to} { lappend out [list <SealedRead> -chat $chat -timestamp $at] }
         }
@@ -2401,6 +2410,7 @@ tacky::type tacky_client {
         catch {set device [$omemo device_id]}
         # Every room the full tier takes for ours (message.tcl IsKnownRoom).
         set rooms [dict create]
+        if {![$self bookmarks filed]} { set anyroom 1 }
         if {[catch {
             foreach bm [$self bookmarks Rows] {
                 dict set rooms [jid norm [dict get $bm jid]] [dict get $bm nick]
@@ -2444,7 +2454,8 @@ tacky::type tacky_client {
     # the margin a walk from its stamp starts at, so that no walk tells what
     # this client already had. With UNFILED the call tier's own record goes
     # on under them. Where there are more than fit, the floor is the oldest
-    # that did.
+    # that did; only a client whose walk read the archive through may say so
+    # of what it does not list.
     method CallFiledAsTold {jid salt unfiled} {
         set cs $options(-call-store)
         set told [dict create floor "" keys {}]
@@ -2454,7 +2465,9 @@ tacky::type tacky_client {
         set max $::tacky::callinbox::TOLD_MAX
         set rows [$message messagestore receivedSince \
             [expr {$since - $CALL_WALK_MARGIN_US}] $max]
-        if {[llength $rows] >= 4 * $max} { dict set told floor [lindex $rows 1] }
+        if {[llength $rows] >= 4 * $max && [$message walkComplete]} {
+            dict set told floor [lindex $rows 1]
+        }
         foreach {chat ts sid id} $rows {
             set told [::tacky::callinbox::told_add $told \
                 [::tacky::callinbox::told_key $salt $chat $sid $id] 0]
@@ -2641,22 +2654,26 @@ tacky::type tacky_client {
             # nothing to match an earlier notice against).
             $self CallKept
             set before [list $CallHints $CallTold]
-            set notices [$self CallPageNotices $results]
+            set why [::tacky::callinbox::refuses $cs $jid]
+            if {$why ne ""} {
+                $self CallInboxWalkDone $run $why
+                return
+            }
+            foreach n [$self CallPageNotices $results] { $self emit notify {*}$n }
             if {[catch {::tacky::callinbox::seal $cs $jid \
                     [::tacky::callinbox::page_stanza $results] [tacky::clock microseconds] \
                     [concat $ops [$self CallKeptOps $before]]} why]} {
-                lassign $before CallHints CallTold
+                set CallHints [lindex $before 0]
                 jlog error "call tier: an archive page was not kept: $why" -obj $self
                 $self CallInboxWalkDone $run "not kept"
                 return
             }
             if {$why ne ""} {
-                lassign $before CallHints CallTold
+                set CallHints [lindex $before 0]
                 $self CallInboxWalkDone $run $why
                 return
             }
             incr WalkSealed [llength $results]
-            foreach n $notices { $self emit notify {*}$n }
             set after $id
             set ts $stamp
         }

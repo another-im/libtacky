@@ -156,17 +156,12 @@ proc ::tacky::callinbox::Counters {callStore acc} {
 proc ::tacky::callinbox::seal {callStore jid stanza arrivalUs {extra {}}} {
     variable MODULE
     variable LABEL
-    variable MAX_ROWS
-    variable MAX_BYTES
     variable Known
+    set why [refuses $callStore $jid]
+    if {$why ne ""} { return $why }
     set acc [call_account $callStore $jid]
-    if {$acc eq ""} { return noaccount }
     set pub [$callStore module_get $acc $MODULE pub]
-    if {[string length $pub] != 32} { return nokey }
     set c [Counters $callStore $acc]
-    if {[dict get $c rows] >= $MAX_ROWS || [dict get $c bytes] >= $MAX_BYTES} {
-        return full
-    }
     # The stream's stanzas are jabber:client; one built here (a test's)
     # may name none, which the writer and the parser both need.
     if {[dict getdef $stanza ns ""] eq ""} { dict set stanza ns jabber:client }
@@ -183,6 +178,20 @@ proc ::tacky::callinbox::seal {callStore jid stanza arrivalUs {extra {}}} {
     dict set Known [list $callStore $acc] [dict create \
         rows [expr {[dict get $c rows] + 1}] \
         bytes [expr {[dict get $c bytes] + [string length $env]}] seq $seq]
+    return ""
+}
+
+# Why `seal` would not keep a stanza of JID's now, "" where it would: asked
+# before the host is told of one.
+proc ::tacky::callinbox::refuses {callStore jid} {
+    variable MODULE
+    variable MAX_ROWS
+    variable MAX_BYTES
+    set acc [call_account $callStore $jid]
+    if {$acc eq ""} { return noaccount }
+    if {[string length [$callStore module_get $acc $MODULE pub]] != 32} { return nokey }
+    set c [Counters $callStore $acc]
+    if {[dict get $c rows] >= $MAX_ROWS || [dict get $c bytes] >= $MAX_BYTES} { return full }
     return ""
 }
 
@@ -502,8 +511,11 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
 #   rooms {H {me M occupant O nick N} ...}  each room we know (in it,
 #                   bookmarked or subscribed to): the hashes of our nick
 #                   and of our XEP-0421 occupant id in it, "" where not
-#                   known, and with legacy 1 our nick itself
-#   anyroom 0|1     1 where the rooms could not be read: any may be ours
+#                   known, and with legacy 1 our nick itself. The call
+#                   tier adds the rooms our other devices bookmark
+#                   (`bookmarked`, `admit_rooms`)
+#   anyroom 0|1     1 where the rooms could not be read, or the bookmarks
+#                   never were (a new account): any may be ours
 #   legacy 0|1      muc_legacy_mentions
 #
 # H is `hint_key` of a bare JID or domain, a keyed hash cut to 24 bits,
@@ -540,18 +552,60 @@ proc ::tacky::callinbox::make_hints {strangers known gateways device rooms legac
     set legacy [expr {$legacy ? 1 : 0}]
     set r [dict create]
     dict for {room me} $rooms {
-        set room [jid norm $room]
-        set nick [dict getdef $me nick ""]
-        dict set r [hint_key $salt $room] [dict create \
-            me [me_key $salt nick $room $nick] \
-            occupant [me_key $salt occupant $room [dict getdef $me occupant_id ""]] \
-            nick [if {$legacy} {string cat $nick}]]
+        dict set r [hint_key $salt [jid norm $room]] [RoomEntry $salt $legacy $room $me]
     }
     dict create v 2 salt $salt strangers [expr {$strangers ? 1 : 0}] \
         known [lsort -unique [lmap b $known { hint_key $salt [jid norm $b] }]] \
         gateways [lsort -unique [lmap d $gateways { hint_key $salt [jid norm $d] }]] \
         device [expr {[string is entier -strict $device] ? $device + 0 : 0}] \
         rooms $r anyroom [expr {$anyroom ? 1 : 0}] legacy $legacy
+}
+
+# A rooms entry of the hints for ROOM, ME {nick N occupant_id O}.
+proc ::tacky::callinbox::RoomEntry {salt legacy room me} {
+    set room [jid norm $room]
+    set nick [dict getdef $me nick ""]
+    dict create me [me_key $salt nick $room $nick] \
+        occupant [me_key $salt occupant $room [dict getdef $me occupant_id ""]] \
+        nick [if {$legacy} {string cat $nick}]
+}
+
+# HINTS with ROOMS (a dict of room -> nick, "" for none) ours too; what they
+# have of a room already stays.
+proc ::tacky::callinbox::admit_rooms {hints rooms} {
+    if {![llength $hints]} { return $hints }
+    set salt [dict get $hints salt]
+    dict for {room nick} $rooms {
+        set h [hint_key $salt [jid norm $room]]
+        if {[dict getdef $hints rooms $h me ""] ne ""} continue
+        set entry [RoomEntry $salt [dict get $hints legacy] $room [dict create nick $nick]]
+        dict set entry occupant [dict getdef $hints rooms $h occupant ""]
+        dict set hints rooms $h $entry
+    }
+    return $hints
+}
+
+# The rooms STANZA says another device of ours bookmarked, a dict of room ->
+# nick: a PEP event of urn:xmpp:bookmarks:1 (XEP-0402) from our own bare
+# JID (CARBON its kind: none for a carbon). Anyone else's names none. A
+# bookmark taken back leaves the room known until the unlock.
+proc ::tacky::callinbox::bookmarked {stanza ownJid carbon} {
+    set out [dict create]
+    if {$carbon ne ""} { return $out }
+    set from [xsearch $stanza -get @from]
+    if {$from ne "" && (![jid valid $from]
+            || [jid norm $from] ne [jid norm [jid bare $ownJid]])} { return $out }
+    foreach event [xsearch $stanza event -ns http://jabber.org/protocol/pubsub#event] {
+        foreach node [xsearch $event items] {
+            if {[xsearch $node -get @node] ne "urn:xmpp:bookmarks:1"} continue
+            foreach item [xsearch $node item] {
+                set room [xsearch $item -get @id]
+                if {![jid valid $room] || [jid resource $room] ne ""} continue
+                dict set out [jid norm $room] [xsearch $item conference nick -get body]
+            }
+        }
+    }
+    return $out
 }
 
 # HINTS, just made, with what the earlier ones OLD (of the same salt) still
@@ -573,6 +627,7 @@ proc ::tacky::callinbox::carry_hints {hints old unfiled} {
         foreach f {known gateways} {
             dict set hints $f [lsort -unique [concat [dict get $hints $f] [dict get $old $f]]]
         }
+        dict set hints rooms [dict merge [dict get $old rooms] [dict get $hints rooms]]
     }
     return $hints
 }
@@ -657,11 +712,14 @@ proc ::tacky::callinbox::wrote_to {stanza ownJid} {
 # brings what the open main tier had filed and told. So accounts.db keeps
 # the keys of the messages told, `told` = {floor F keys {K M ...}}, M 1
 # where it was told as a mention: written in the commit that seals the
-# message, and by the closing full client with the 1:1 messages it filed
-# since the cursor (client.tcl CallInboxHints). K is `told_key`, the chat
+# message, after the host was told (client.tcl CallKeptOps), and by the closing full client with
+# the 1:1 messages it filed since the cursor (client.tcl CallInboxHints).
+# K is `told_key`, the chat
 # with the archive id, or with the message's own id where it came with no
-# archive id. TOLD_MAX keys at most, the oldest going first; F is the stamp
-# below which a walk tells nothing, where the full client had more.
+# archive id: that one is good for one message of a walk (`told_archived`),
+# as a sender may use an id again. TOLD_MAX keys at most, the oldest going
+# first; F is the stamp below which a walk tells nothing, where the full
+# client had more and had read the archive through.
 
 namespace eval ::tacky::callinbox {
     variable TOLD_MAX 300
@@ -688,6 +746,15 @@ proc ::tacky::callinbox::told_op {callStore jid told} {
     set acc [call_account $callStore $jid]
     if {$acc eq ""} { return "" }
     ::tacky::core::storage::op_module_put_text $acc $MODULE told $told
+}
+
+# TOLD with the message known there by its own id, OWNKEY, known by its
+# archive id, KEY, instead: the walk brought it, and what else comes under
+# that id is another message.
+proc ::tacky::callinbox::told_archived {told ownKey key} {
+    set mention [dict get $told keys $ownKey]
+    dict unset told keys $ownKey
+    told_add $told $key $mention
 }
 
 # TOLD with KEY in it as the newest, its MENTION never taken back.

@@ -18,7 +18,8 @@ Added
   can match what it already showed from a push. A chat the page or the
   XEP-0490 node shows read or written on another device is told as
   `<SealedRead>` instead, up to there; and what was told live, by an
-  earlier walk or by the full client before the lock is not told again.
+  earlier walk or by the full client before the lock is not told again
+  (but after a process killed in the middle: twice rather than never).
 - **A message kept sealed while the main tier is closed names its sender
   by the name it carries.** The call tier has no roster, so a host told of
   a locked device's message (`notify <Sealed>`) only by its address: a
@@ -45,8 +46,9 @@ Fixed
   nick kept as it is written. With them those messages are kept sealed as
   ever and told of no more. Whom we write to from another device
   meanwhile, and a contact a roster push brings, is no stranger from then
-  on, for a call tier started again too; what the closing client could not
-  read makes nobody a stranger.
+  on, and a room one of our devices bookmarks is ours, for a call tier
+  started again too; what the closing client could not read makes nobody a
+  stranger.
 - **A locked phone's notice is no longer withdrawn by the receipt another
   device of ours sends by itself.** In the call tier a copy of our own
   send counted as the chat read or written there (`notify <SealedRead>`)

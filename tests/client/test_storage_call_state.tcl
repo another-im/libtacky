@@ -2113,7 +2113,9 @@ test closemain-a-direct-invite-is-told-as-an-invite \
 # told only of what the unlock's full tier alerts for.
 
 # The roster $c asked for, answered: ITEMS {jid subscription ...}.
+# And the bookmarks as read, none of them there.
 proc callstate_roster {c {items {}}} {
+    $c bookmarks NoteFiled
     foreach st [$c conn get_written] {
         if {[xsearch $st query -ns jabber:iq:roster -get node] eq ""
                 || [xsearch $st -get @type] ne "get"} continue
@@ -2673,6 +2675,10 @@ test walk-the-told-record-is-bounded-by-a-floor \
             after 1100 {set ::closetest_wait 1}
             vwait ::closetest_wait
         }
+        # The walk the event loop started meanwhile, ended.
+        set more [walktest_query $a]
+        walktest_run_complete $a
+        if {![$a message walkComplete]} { error "the full client's walk did not end: $more" }
         t storage close_main
         closetest_capture
         set c [callstate_ready alice@example.com]
@@ -2721,7 +2727,7 @@ test hints-a-mention-told-first-as-a-room-message-is-told-as-a-mention \
 # exactly those the unlock's full client, filing them from the inbox,
 # alerts for or shows (notify <Notify>, a mention, an invitation).
 test hints-the-call-tiers-verdict-is-the-full-tiers \
-    {with messages_from_strangers off, each stanza the call tier tells of is one the full tier alerts for at the unlock, and each it keeps quiet about one the full tier drops or files without an alert} \
+    {with messages_from_strangers off, each stanza the call tier tells of is one the full tier alerts for at the unlock, and each it keeps quiet about one the full tier drops or files without an alert; without the full tier's grace (notify_grace_ms 0), which holds its alerts for a while after we were at another device and which the call tier has none of} \
     {*}$tiers_env -body {
         closetest_open $K1 $K2
         t setting set -key messages_from_strangers -value 0
@@ -2802,3 +2808,146 @@ test hints-the-call-tiers-verdict-is-the-full-tiers \
         list $call [expr {$call eq $full ? "same" : $full}]
     } -result {{contact subfrom subto gwuser server answer mention dinvite rknown rcontact} same}
 
+# The re-review of 2026-12-24.
+proc told_bookmark {from room} {
+    j message -from $from -to alice@example.com/res -type headline {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:bookmarks:1 {
+                j item -id $room { j conference -ns urn:xmpp:bookmarks:1 -name New { j nick -body Ann } }
+            }
+        }
+    }
+}
+
+test hints-a-room-bookmarked-on-another-device-is-ours \
+    {our own account's urn:xmpp:bookmarks:1 event makes its room ours, for a new client and through an unlock without a session too: its mention notice is told and our echo by the bookmark's nick is not; an event from anyone else, or from a resource of ours, makes none; the call tier's caps ask for the events} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        t setting set -key messages_from_strangers -value 0
+        set a [callstate_ready alice@example.com]
+        callstate_roster $a
+        t storage close_main
+        set c [callstate_ready alice@example.com]
+        $c conn feed [told_bookmark alice@example.com new@muc.example.com]
+        $c conn feed [told_bookmark eve@example.net fake@evil.example]
+        $c conn feed [told_bookmark alice@example.com/x fake2@evil.example]
+        set out [expr {"urn:xmpp:bookmarks:1+notify" in [xsearch [$c caps BuildQueryNode] feature -gather @var]}]
+        foreach unlocked {0 1} {
+            $c destroy
+            if {$unlocked} {
+                t storage unlock -mainKey $K2
+                t client alice@example.com
+                t storage close_main
+            }
+            closetest_capture
+            set c [callstate_ready alice@example.com]
+            foreach room {new@muc.example.com fake@evil.example fake2@evil.example} {
+                $c conn feed [told_mmn $room m$unlocked]
+            }
+            $c conn feed [j message -from new@muc.example.com/Ann -type groupchat -id e { j body -body mine }]
+            lappend out [lmap e [closetest_events notify <Sealed>] { dict get $e -chat }]
+        }
+        set out
+    } -result {1 new@muc.example.com new@muc.example.com}
+
+test walk-the-host-is-told-before-the-record-says-so \
+    {a message, live or of a walk's page, is told before it is sealed and recorded as told: a process killed between the two is sent it again and tells it again} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        walktest_full_with_cursor
+        t storage close_main
+        set c [callstate_ready alice@example.com]
+        set ::told_at {}
+        catch {rename ::tacky {}}
+        proc ::tacky {verb args} {
+            if {$verb ne "emit" || [lindex $args 1] ne "<Sealed>"} return
+            set cs [t storage store]
+            lappend ::told_at [list [closetest_inbox alice@example.com] \
+                [dict size [dict get [::tacky::callinbox::told $cs alice@example.com] keys]] \
+                [lindex [walktest_cursor alice@example.com] 0]]
+        }
+        set was [dict size [dict get [::tacky::callinbox::told [t storage store] alice@example.com] keys]]
+        $c conn feed [closetest_chat alice@example.com peer@example.com/x m1 live]
+        walktest_answer $c [walktest_query $c] [list a1 [told_stamp] [walktest_msg peer@example.com/x alice@example.com m2 walked]]
+        list [lmap t $::told_at { lset t 1 [expr {[lindex $t 1] - $was}] }] [closetest_inbox alice@example.com] \
+            [expr {[dict size [dict get [::tacky::callinbox::told [t storage store] alice@example.com] keys]] - $was}] \
+            [lindex [walktest_cursor alice@example.com] 0]
+    } -result {{{0 0 a0} {1 1 a0}} 2 2 a1}
+
+test walk-a-reused-message-id-is-another-message \
+    {on a server with no live archive ids the walk's copy of a message told live is known by its own id once: a later message under the same id is told, also where the first was read on another device; the same page again tells neither} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        walktest_full_with_cursor
+        t storage close_main
+        set c [callstate_ready alice@example.com]
+        $c conn feed [closetest_chat alice@example.com peer@example.com/x 1 first]
+        $c conn feed [closetest_chat alice@example.com bob@example.com/x 1 first]
+        set page [list a1 [told_stamp] [walktest_msg peer@example.com/x alice@example.com 1 first] \
+            a2 [told_stamp] [walktest_msg peer@example.com/y alice@example.com 1 second] \
+            a3 [told_stamp] [walktest_msg bob@example.com/x alice@example.com 1 first] \
+            a4 [told_stamp] [walktest_msg bob@example.com/x alice@example.com 1 second]]
+        set out {}
+        foreach again {0 1} {
+            set iq [readpts_session $c]
+            closetest_capture
+            readpts_answer $c $iq [list bob@example.com a3 alice@example.com]
+            walktest_page $c [walktest_query $c] $page
+            lappend out [lsearch -all -inline -index 0 [told_seq] S]
+        }
+        set out
+    } -result {{{S peer@example.com a2} {S bob@example.com a4}} {}}
+
+test walk-no-floor-where-the-full-clients-walk-stopped-short \
+    {a full client whose archive walk had not ended says nothing of the messages it does not list: more filed than the record holds, an older one it never had is told} \
+    {*}$tiers_env -body {
+        set max $::tacky::callinbox::TOLD_MAX
+        set ::tacky::callinbox::TOLD_MAX 2
+        closetest_open $K1 $K2
+        walktest_full_with_cursor
+        set a [callstate_ready alice@example.com]
+        foreach i {1 2 3} { $a conn feed [closetest_chat alice@example.com peer$i@example.com/x m$i $i] }
+        set complete [$a message walkComplete]
+        t storage close_main
+        set ::tacky::callinbox::TOLD_MAX $max
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        walktest_answer $c [walktest_query $c] [list \
+            a1 [told_stamp -120] [walktest_msg bob@example.com/x alice@example.com b1 "never had"]]
+        list $complete [told_seq]
+    } -result {0 {{S bob@example.com a1}}}
+
+test hints-before-the-first-bookmarks-any-room-may-be-ours \
+    {locked before the bookmarks were ever read, any room's mention notice is told; read once, empty or none there, only a known room's} \
+    {*}$tiers_env -body {
+        set out {}
+        foreach answer {none missing empty} {
+            closetest_open $K1 $K2
+            t setting set -key messages_from_strangers -value 0
+            set a [callstate_ready alice@example.com]
+            if {$answer ne "none"} {
+                $a conn clear
+                $a bookmarks request
+                set id [xsearch [lindex [$a conn get_written] end] -get @id]
+                $a conn feed [if {$answer eq "empty"} {
+                    j iq -type result -id $id { j pubsub -ns http://jabber.org/protocol/pubsub { j items -node urn:xmpp:bookmarks:1 } }
+                } else {
+                    j iq -type error -id $id { j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas } }
+                }]
+            }
+            t storage close_main
+            closetest_capture
+            set c [callstate_ready alice@example.com]
+            $c conn feed [told_mmn some@muc.example.com]
+            lappend out [llength [closetest_events notify <Sealed>]]
+            t storage lock
+            if {$answer eq "missing"} {
+                # The next account reads its list anew.
+                t storage unlock -key $K1 -mainKey $K2
+                set a [t client alice@example.com]
+                [$a store] commit [list [::tacky::core::storage::op_module_delete [$a account_id] bookmarks filed]]
+                t storage lock
+            }
+        }
+        set out
+    } -result {1 0 0}

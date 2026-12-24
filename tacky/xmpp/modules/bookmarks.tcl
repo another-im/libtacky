@@ -1156,6 +1156,8 @@ tacky::type tacky_bookmarks {
         $self Fetched
         set type_ [xsearch $stanza -get @type]
         if {$type_ eq "error"} {
+            # No node yet: read, and empty.
+            if {[$self ErrorCondition $stanza] eq "item-not-found"} { $self NoteFiled }
             if {$onerror ne ""} {
                 {*}$onerror "Could not fetch bookmarks: [$self ErrorCondition $stanza]"
             }
@@ -1183,6 +1185,7 @@ tacky::type tacky_bookmarks {
         set ops [list [::tacky::core::storage::op_pep_clear [$self A] [$client bare] $NODE]]
         lappend ops {*}[dict values $fetched]
         [$self S] commit $ops
+        $self NoteFiled
 
         $client emit bookmarks <Changed> -action clear
         dict for {jid old} $before { $self FollowNick $jid $old }
@@ -1198,6 +1201,19 @@ tacky::type tacky_bookmarks {
     # bookmarks never sees.
     method Fetched {} {
         $client bus publish bookmarks:<Fetched>
+    }
+
+    # Whether the account's list was ever read whole from the server, an
+    # empty one included (module state bookmarks/filed): until then no row
+    # here says nothing of a room (client.tcl CallInboxHints).
+    method filed {} {
+        expr {[[$self S] module_get_text [$self A] bookmarks filed] eq "1"}
+    }
+
+    method NoteFiled {} {
+        if {[$self filed]} return
+        [$self S] commit [list [::tacky::core::storage::op_module_put_text [$self A] \
+            bookmarks filed 1]]
     }
 
     # The room JID an <item/> or <retract/> id names, "" when it names none:
@@ -1672,6 +1688,7 @@ tacky::type tacky_bookmarks {
         set ops [list [::tacky::core::storage::op_pep_clear [$self A] [$client bare] $NODE]]
         foreach row [dict values $rows] { lappend ops [$self PutOp $row] }
         [$self S] commit $ops
+        $self NoteFiled
         set LegacyKept $kept
         set LegacyFetched 1
 

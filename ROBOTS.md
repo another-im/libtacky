@@ -2997,8 +2997,10 @@ filters and marks the notice by the hints DemoteClients has each full
 client write (tacky_client CallInboxHints, module_state callinbox/hints:
 the stranger rule's setting and the admitted JIDs, the OMEMO device, our
 nick and occupant id per known room, muc_legacy_mentions; keyed hashes,
-the addresses' cut to 24 bits), the call tier adding whom we write to and
-whom a roster push admits in the commit that seals the row; the walk tells
+the addresses' cut to 24 bits), the call tier adding whom we write to,
+whom a roster push admits and the rooms our own bookmarks events name in
+the commit that seals the row (the host is told before it: twice, never
+not at all); the walk tells
 its pages (CallPageNotices) once the XEP-0490 node has answered, nothing
 read elsewhere and nothing in callinbox/told, the keyed record of what was
 told or filed before the lock.
