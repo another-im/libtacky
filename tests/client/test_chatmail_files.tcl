@@ -406,4 +406,16 @@ test chatmail-the-file-of-a-message-taken-back {
     lappend out [llength [::cf::rows]]
 } -result {{1 0} 1}
 
+test chatmail-another-key-of-the-same-address-brings-no-file {
+    the promised Message-ID in a mail signed with a key the address has since: whoever holds the new one is not known to have written the words, so it is a message of its own
+} {*}$::mf::common -body {
+    ::cf::hello
+    set a [::cf::id]; set b [::cf::id]
+    ::cf::feed [::cf::first $a $b "300k from dora"]
+    set k [::tacky::openpgp keygen X bob@example.org]
+    c chatmail SavePeer bob@example.org [dict replace [c chatmail Peer bob@example.org] public_key [dict get $k public]]
+    ::cf::feed [::cf::second $b -sign [dict get $k secret] -bytes evil]
+    list [::cf::seen] [lmap r [::cf::rows] { expr {[dict get $r sender_fp] ne ""} }]
+} -result {{{{300k from dora} dora-300k.bin 307200 0} {{} dora-300k.bin 4 1}} {1 1}}
+
 cleanupTests
