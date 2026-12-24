@@ -462,6 +462,26 @@ test sync-a-read-never-answered-is-made-again \
         list $mid $heads [dict get [$::_client sync status] state]
     } -result {reading 2 ready}
 
+test sync-a-later-read-has-its-own-tries \
+    {reads made again later in a session, each answered, do not count against one that gets no answer: it is made again too, not taken as failed} \
+    {*}$sync_env -body {
+        sync_other
+        sync_up
+        for {set i 0} {$i < $::tacky_sync::READ_TRIES} {incr i} {
+            $::_client sync StartRead 0
+            sync_settle
+        }
+        tacky::clock freeze
+        $::_client conn clear
+        $::_client sync StartRead 0
+        update
+        tacky::clock advance $::tacky_sync::READ_WAIT_MS
+        set mid [list [llength [lsearch -all -exact [sync_fetches] head]] \
+            [dict get [$::_client sync status] state]]
+        sync_settle
+        list {*}$mid [dict get [$::_client sync status] state]
+    } -result {2 reading ready}
+
 test sync-an-entry-ahead-of-now-moves-no-horizon {an entry stamped a year ahead (a device whose clock is wrong) does not move the tombstone horizon past now: a tombstone of ten days ago stays in the bucket and no gc goes up} \
     {*}$sync_env -body {
         set o [sync_other]
