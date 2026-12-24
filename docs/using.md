@@ -157,6 +157,19 @@ keep the call tier's device key ungated. Then:
   whose main tier has not been opened since this release has no such key
   yet, and an inbox past 50,000 messages or 64 MiB is full: then messages
   are dropped as before, and only the archive (MAM) brings them back.
+- Since 1.5.0 `calls_from_strangers` (unset, `messages_from_strangers`)
+  holds in `call` too. A stranger's call does not ring, the caller is told
+  nothing, and you get `message <Blocked>` with `reason` `stranger`: where
+  the push alone made the device ring, stop. The setting and the contacts
+  are those of the moment the main tier closed. A caller who was no
+  contact then waits up to 5 seconds for the server's contact list and
+  the archive, so a contact added on another device meanwhile still
+  rings. When libtacky cannot tell who is a stranger (no answer in that
+  time, or the main tier not closed once since the update), the call
+  rings. Whatever was refused is judged again when the main tier opens,
+  and shows as a missed call if the caller is a contact by then. Turning
+  the setting on or off on another device counts here from the next
+  unlock.
 - Since 1.1.9 each fresh session in `call` also walks the account's
   archive (MAM) forward from where the account last was, and seals what
   it finds the same way, a page at a time: what the server kept while no

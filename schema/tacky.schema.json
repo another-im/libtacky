@@ -8823,7 +8823,7 @@
           }
         },
         "Blocked": {
-          "doc": "A message from a blocked sender was dropped.",
+          "doc": "A message from a blocked sender was dropped, or with `reason` `stranger` a message, a call or a file offer from someone `messages_from_strangers` or `calls_from_strangers` shuts out; nothing was answered. Since 1.5.0 also for a stranger's call while the main tier is closed (storage `call`), once a call: a host that rang by the push alone stops ringing. A stranger's message is not told there, and the unlock's full client judges both again and may tell them here.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -12936,7 +12936,7 @@
         "attachment_autofetch_foreign": {"type": "bool", "default": "0", "scope": "installation", "since": "1.2.2", "doc": "Auto-download from any host, not only the account's own server."},
         "attachment_autofetch_max": {"type": "int", "default": "5242880", "min": 0, "max": 4294967296, "scope": "installation", "since": "1.2.2", "doc": "The largest file auto-downloaded, in bytes."},
         "attachment_autofetch_stickers": {"type": "enum", "default": "contacts", "values": ["contacts", "never", "anyone"], "scope": "installation", "since": "1.2.2", "doc": "The same for a sticker."},
-        "calls_from_strangers": {"type": "bool", "default": "0", "scope": "account", "since": "1.2.0", "doc": "A stranger may ring; unset follows messages_from_strangers. An account's privacy choice since 1.4.0 (`setting set -acc A`; the installation's value only the starting value of an account without its own until its first read of the sync store, where a device that chose nothing takes the account's value, and an installation write that changes it sets every account's): synced to the account's devices unless `privacy_local`."},
+        "calls_from_strangers": {"type": "bool", "default": "0", "scope": "account", "since": "1.2.0", "doc": "A stranger may ring; unset follows messages_from_strangers. Since 1.5.0 it holds while the main tier is closed too (storage `call`), by the value and the contacts as the main tier closed, the server's roster and what our other devices wrote since; where they cannot be read, or no full client has closed the main tier since the update, the call rings. An account's privacy choice since 1.4.0 (`setting set -acc A`; the installation's value only the starting value of an account without its own until its first read of the sync store, where a device that chose nothing takes the account's value, and an installation write that changes it sets every account's): synced to the account's devices unless `privacy_local`."},
         "contacts_first": {"type": "bool", "default": "0", "scope": "account", "since": "1.4.0", "doc": "The host's: ask a stranger to add us before writing to them. libtacky reads none of it and syncs it as a privacy choice (1 the private value)."},
         "edit_attention_minutes": {"type": "int", "default": "60", "min": 0, "max": 525600, "scope": "installation", "since": "1.4.0", "doc": "A peer's correction later than this many minutes makes a read message unread again; 0 is off."},
         "edit_attention_percent": {"type": "int", "default": "30", "min": 0, "max": 100, "scope": "installation", "since": "1.4.0", "doc": "A correction changing more than this share of the text makes a read message unread again; 0 is off."},

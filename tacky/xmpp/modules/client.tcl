@@ -309,6 +309,13 @@ tacky::type tacky_client {
     # sealed so far.
     variable WalkRun 0
     variable WalkSealed 0
+    # 1 while it runs, and 1 once one stopped before the archive's end:
+    # whom we wrote to from another device may not be known (callersKnown).
+    variable CallWalking 0
+    variable CallWalkShort 0
+    # 1 once this client asked for the roster itself and has the answer
+    # (CallRosterAsk): from then on pushes keep it.
+    variable CallRosterTold 0
     # The call tier's word of a chat read on another device across a fresh
     # session (CallReadPoints): the XEP-0490 read point it last knew per
     # item (callinbox read_points' key -> stanza-id).
@@ -2367,6 +2374,11 @@ tacky::type tacky_client {
             return
         }
         $iq respond -for $stanza
+        $self CallRosterRead $stanza
+    }
+
+    # The items of a roster push or of the roster itself, into the hints.
+    method CallRosterRead {stanza} {
         set known {}
         set gateways {}
         set domains {}
@@ -2385,10 +2397,48 @@ tacky::type tacky_client {
         set CallHints [::tacky::callinbox::admit $CallHints $known $gateways $domains]
         set ops [$self CallKeptOps $before]
         if {![llength $ops]} return
+        # Not written, it still holds for this client.
         if {[catch {$options(-call-store) commit $ops} err]} {
-            lassign $before CallHints CallTold
             jlog warn "call tier: a roster push was not kept: $err" -obj $self
         }
+    }
+
+    # Whether the hints alone would have a call from FROM turned away
+    # (callinbox stranger_caller; calls.tcl NeedsRoster).
+    method CallStranger {from} {
+        $self CallKept
+        ::tacky::callinbox::stranger_caller $CallHints $from $options(-jid)
+    }
+
+    # Whether the hints are up to date with the account's other devices: a
+    # contact added while no client of ours was on a stream is in the
+    # server's roster alone, and one written to since in the archive. Until
+    # both were read, and while the inbox takes nothing (CallInboxKeep reads
+    # nothing then either), the call tier cannot tell who is a stranger, and
+    # rings.
+    method callersKnown {} {
+        expr {$CallRosterTold && !$CallWalking && !$CallWalkShort
+            && [::tacky::callinbox::refuses $options(-call-store) $options(-jid)] eq ""}
+    }
+
+    # Asked by the call module when the first call comes from someone the
+    # hints do not name (calls.tcl Defer), so a wake for a message, or a
+    # contact's call, fetches no roster. The answer is read as pushes are,
+    # which the server sends this stream from now on.
+    method CallRosterAsk {} {
+        $iq request -type get -payload [j query -ns jabber:iq:roster] \
+            -command [mymethod OnCallRoster]
+    }
+
+    method OnCallRoster {stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            jlog inform "call tier: no roster, a stranger's call is not told from a contact's and rings" -obj $self
+            $calls ReleaseDeferred
+            return
+        }
+        $self CallRosterRead $stanza
+        set CallRosterTold 1
+        if {!$CallWalking} { $calls ReleaseDeferred }
     }
 
     # The hints' field a roster item puts JID in: `known`, `gateways`, or ""
@@ -2412,11 +2462,17 @@ tacky::type tacky_client {
         set cs $options(-call-store)
         if {$options(-tier) ne "full" || $cs eq "" || $options(-store-throwaway)} return
         set jid [jid bare $options(-jid)]
-        # No rule where the setting cannot be asked, as StrangerBlocked.
+        # No rule where the setting cannot be asked, as StrangerBlocked and
+        # CallStrangerBlocked.
         set strangers 1
         catch {
             set v [tacky_privacy_value $self messages_from_strangers]
             set strangers [expr {$v ne "" && $v ne "0"}]
+        }
+        set ring 1
+        catch {
+            set v [tacky_privacy_value $self calls_from_strangers]
+            set ring [expr {$v eq "" ? $strangers : $v ne "0"}]
         }
         set known {}
         set gateways {}
@@ -2434,6 +2490,7 @@ tacky::type tacky_client {
         } err]} {
             jlog inform "call inbox: whom the stranger rule admits is not known, the call tier tells of everyone: $err" -obj $self
             set strangers 1
+            set ring 1
         }
         set device 0
         catch {set device [$omemo device_id]}
@@ -2480,7 +2537,7 @@ tacky::type tacky_client {
         catch {set salt [dict get $old salt]}
         if {[catch {
             set hints [::tacky::callinbox::make_hints $strangers $known $gateways $device $rooms $legacy \
-                $salt $anyroom $domains]
+                $salt $anyroom $domains $ring]
             if {[catch {::tacky::callinbox::carry_hints $hints $old $unfiled} carried]} {
                 jlog warn "call inbox: the call tier's own hints were not read: $carried" -obj $self
             } else {
@@ -2630,12 +2687,17 @@ tacky::type tacky_client {
     method CallInboxWalk {} {
         set cs $options(-call-store)
         if {$options(-tier) ne "call" || $cs eq ""} return
+        # A new session: no push came between it and the last.
+        set CallRosterTold 0
+        set CallWalking 0
+        set CallWalkShort 0
         set jid [jid bare $options(-jid)]
         if {[catch {::tacky::callinbox::can_seal $cs $jid} ok] || !$ok} return
         lassign [::tacky::callinbox::cursor $cs $jid] after ts
         if {$after eq "" && $ts eq ""} return
         set run [incr WalkRun]
         set WalkSealed 0
+        set CallWalking 1
         $self emit message <CatchupStarted> -jid ""
         $self CallInboxWalkPage $run $after $ts 1
     }
@@ -2747,6 +2809,11 @@ tacky::type tacky_client {
     method CallInboxWalkDone {run reason} {
         if {$run != $WalkRun} return
         incr WalkRun
+        set CallWalking 0
+        # A server with no archive has nothing more to say.
+        set CallWalkShort [expr {$reason ni {"" "archive refused: service-unavailable"
+            "archive refused: feature-not-implemented"}}]
+        if {$CallRosterTold} { $calls ReleaseDeferred }
         if {$reason ne ""} {
             jlog warn "call tier: the archive walk stopped ($reason) after $WalkSealed message(s); the next session goes on" -obj $self
             $self emit message <CatchupDone> -jid "" -count $WalkSealed -reason $reason
