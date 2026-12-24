@@ -670,7 +670,7 @@ tacky::type tacky_presence {
     }
 
     proc FullJid {bare res} {
-        expr {$res eq "" ? $bare : "$bare/$res"}
+        if {$res eq ""} {string cat $bare} else {string cat "$bare/$res"}
     }
 
     # Public shape of one stored resource, $fullJid's: what its caps hash
