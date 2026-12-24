@@ -1835,7 +1835,7 @@ tacky::type tacky_client {
             set errText [xsearch $stanza error text -get body]
             if {$errText eq ""} {
                 set errChild [xsearch $stanza error 0 -get node]
-                set errText [expr {$errChild ne "" ? [dict get $errChild tag] : "Account removal failed"}]
+                set errText [if {$errChild ne ""} {dict get $errChild tag} else {string cat "Account removal failed"}]
             }
             set callers $Unregistering
             set Unregistering {}
@@ -2304,7 +2304,7 @@ tacky::type tacky_client {
             catch {set at [$calls FromServerClock $at]}
             set from [xsearch $msg -get @from]
             set mine [expr {$from ne "" && [jid valid $from] && [jid norm [jid bare $from]] eq $own}]
-            set peer [expr {$mine ? [xsearch $msg -get @to] : $from}]
+            set peer [if {$mine} {xsearch $msg -get @to} else {string cat $from}]
             if {$peer eq "" || ![jid valid $peer]} continue
             set chat [jid norm [jid bare $peer]]
             set key $chat
