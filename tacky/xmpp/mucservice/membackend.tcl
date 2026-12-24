@@ -320,7 +320,7 @@ proc ::tacky::xmpp::mucservice::mem::Index {list id} {
     return -1
 }
 
-proc ::tacky::xmpp::mucservice::mem::M_history {m room viewer q} {
+proc ::tacky::xmpp::mucservice::mem::M_history {m room viewer q {cx {}}} {
     set r [R $m $room]
     set all [dict get $r archive]
     set ids [G $q ids]

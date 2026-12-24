@@ -456,7 +456,7 @@ proc ::tacky::xmpp::mucservice::History {H k to h info} {
     if {$n <= 0} return
     set q [dict create max $n last 1]
     if {$start ne ""} { dict set q start $start }
-    set r [Call $H history [RoomOf $k] [Bare $to] $q]
+    set r [Call $H history [RoomOf $k] [Bare $to] $q {*}[HistoryCx $H purpose join from $to]]
     if {![dict get $r ok]} {
         Log $H info "history of [RoomOf $k] on join: [dict get $r condition] [dict get $r text]"
         return

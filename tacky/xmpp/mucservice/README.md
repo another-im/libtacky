@@ -36,6 +36,7 @@ by the room, occupant ids everywhere).
         ?-occupant-key BYTES? ?-occupant-id CMD? ?-history-default 20?
         ?-history-max 50? ?-max-occupants 0? ?-backend-timeout 30000?
         ?-name NAME? ?-mam-max 100? ?-context 0? ?-judge service|backend?
+        ?-audience CMD?
     tacky::xmpp::mucservice configure H ?-option value ..?   -> the options (none given)
     tacky::xmpp::mucservice unserve H
     tacky::xmpp::mucservice reset H          -> sessions dropped
@@ -70,9 +71,11 @@ disco H items`, on the first page) then the backend's public rooms.
   `-history-max` (and the room's `maxhistory`); `<history seconds/>` or
   `since` without `maxstanzas` gives the messages of that time up to
   `-history-max`; `-mam-max` per MAM page.
-- `-context 1` gives `room`, `post`, `invite`, `moderate`, `author` and
+- `-context 1` gives `room`, `post`, `invite`, `moderate`, `author`,
   `affiliations` one more argument, CONTEXT (below); without it they are
-  called as listed, so an older backend keeps working. In user scope the
+  called as listed, so an older backend keeps working. `history` gets one
+  only when `-audience` is set too (since 1.5.0), so a `-context 1`
+  backend of before keeps working. In user scope the
   viewer of a call is the bare JID of CONTEXT's `from`.
 - `-judge backend` makes the backend the judge of rights: a visitor's
   message and a subject go to `post`, a private message to `post pm`
@@ -81,6 +84,13 @@ disco H items`, on the first page) then the backend's public rooms.
   changes to `set_role`/`set_affiliation` without the service's hierarchy;
   the backend's refusal is the answer, in its words. The default
   (`service`) checks first, as XEP-0045 says.
+- `-audience CMD` (since 1.5.0) says which of a room's sessions get a
+  groupchat, for a host that serves one conversation to some sessions as a
+  thread of a room and to others as a room of its own. **It avoids
+  duplicates and is not access control: on an error everyone in the room
+  gets the message, so a backend must not use it to hide a message from
+  someone.** See "The audience" below. Without it every groupchat goes to
+  every session, and nothing is called.
 - `configure` changes these options after `serve` (but `-scope` and
   `-occupant-key`); a changed `-max-occupants` evicts at once.
 - `forget -viewer` drops every session and room of a viewer whose account
@@ -139,7 +149,7 @@ another `avatar_hash` sends the presence again.
 | `occupants ROOM VIEWER` | list of member dicts | members shown without a session, on the first join |
 | `member ROOM VIEWER mid\|jid KEY` | member dict, or `{}` for none | rights of a sender, an admin target, x-roomuser-item |
 | `affiliations ROOM VIEWER ?CONTEXT?` | `{{jid affiliation nick reason} ..}`, or `{items LIST extra NODES}` (NODES go in the muc#admin result beside the items) | muc#admin lists, XEP-0463 |
-| `history ROOM VIEWER QUERY` | `{messages {{id stamp stanza} ..} complete 0\|1 count N}` | join history, MAM; an unknown id is item-not-found |
+| `history ROOM VIEWER QUERY ?CONTEXT?` | `{messages {{id stamp stanza} ..} complete 0\|1 count N}` | join history, MAM; an unknown id is item-not-found |
 | `post ROOM MID KIND STANZA ?CONTEXT?` | `{id ARCHIVE-ID}` (`""`: not archived), `{pending TOKEN}` (answered later by notify `posted`), or a refusal | every reflected stanza: KIND message, correct, retract, subject, reaction, marker, chatstate, pm |
 | `author ROOM ID ?CONTEXT?` | `{mid M}` or `{occupant_id O}`, `{}` unknown, `{defer 1}` (no check: `post` judges) | correction and retraction checks after the service forgot; ID is an archive id or a client's id (which several members may have used: answer the asker's, CONTEXT `from`, when it is one of them) |
 | `set_affiliation ROOM ACTOR JID AFF REASON` | anything; `{status TEXT}` is the removal's `<status/>` (a ban's end) | muc#admin |
@@ -172,7 +182,8 @@ backend's own for it).
 
 CONTEXT (with `-context 1`) is the dict `{purpose P from FULLJID}` for
 `room`, `{purpose admin|mav from FULLJID affiliation A}` for
-`affiliations`, and `{from FULLJID}` for `post`, `invite` and `author`, and
+`affiliations`, `{purpose join|mam from FULLJID}` for `history` (the
+history of a join, or an archive query), and `{from FULLJID}` for `post`, `invite` and `author`, and
 `{from FULLJID author MID}` for `moderate` (MID the message's author as
 the recent messages or `author` say, "" unknown: the backend judges the
 moderator against it and refuses in its words): why the
@@ -204,6 +215,45 @@ form when the room's features name urn:xmpp:fulltext:0). Messages come back olde
 `post` was given (the reflected stanza without `to` and stanza-id), or any
 stanza the backend made (a tombstone); the service adds the room's
 stanza-id from `id` and the delay from `stamp`.
+
+## The audience
+
+`-audience CMD` is called `{*}CMD ROOM STANZA SESSIONS CB`: STANZA the
+groupchat as it is about to go out (from room/nick, the room's stanza-id
+when it has one, its `<thread/>`; no `to`), SESSIONS the full JIDs of all
+the room's sessions (of the viewer's, in user scope). It answers as the
+backend does, now or later: `{*}CB {ok 1 value {FULLJID ..}}`, those of
+SESSIONS that get it; `tacky::xmpp::mucservice sync CMD` makes a prefix of a
+synchronous command that returns the list.
+
+- One call a stanza, whatever the number of sessions; none when the room
+  has no session but the sender's. The room's queue waits for the answer,
+  as for the backend's.
+- Asked for: the reflection of a session's post of every KIND (message,
+  correct, retract, subject, reaction, marker, chatstate), at once or by
+  notify `posted`; the notifies `message` (the room's own too),
+  `subject_changed` and `retracted`; the XEP-0425 retraction after
+  `moderate`. A retraction, a correction or a reaction names its message by
+  id and may carry no thread: the host knows where that message went.
+- Not asked for: what belongs to a session's being in the room (presences,
+  a join's history and subject, the config change's status message) and
+  private messages.
+- **The session that sent a post always gets its reflection**, whatever CMD
+  answers: a XEP-0045 client shows its message as unsent until it comes. The
+  sender's other sessions are CMD's to choose. A moderator's session is not
+  such a sender: its answer is the iq's result.
+- The answer is intersected with the sessions in the room when it comes: a
+  full JID that is none of them is ignored. An empty list is an answer:
+  nobody but the sender.
+- An error, a refusal, no answer within `-backend-timeout`, or anything
+  but a list of full JIDs is logged, and the stanza goes to everyone, as
+  without the option.
+- `reflected`'s LIVE names those who got it.
+- **A host that uses `-audience` must split the archive the same way.** A
+  join's history and MAM come from `history`; with `-context 1` and
+  `-audience` its CONTEXT names the asking session, and the host leaves out for it what
+  `-audience` does not send it live, or the messages come back as
+  duplicates with the next join or catch-up.
 
 ## Notifies
 

@@ -146,6 +146,15 @@ Added
   no wrong PINs, for `unlock` either: a host that limits them counts
   `incorrect pin` of both together. New in the C ABI:
   `tacky_keyring_check`.
+- **A MUC service may choose which sessions get a groupchat.**
+  `tacky::xmpp::mucservice serve ... -audience CMD` is asked once for each
+  groupchat with the room's sessions and names those that get it, for a
+  host that serves a conversation to some sessions as a thread and to
+  others as a room; the sender's session always gets its reflection. It
+  avoids duplicates and is not access control: when CMD fails, everyone
+  gets the message. With it and `-context 1` the backend's `history` gets
+  a CONTEXT too (`{purpose join|mam from FULLJID}`); a host without
+  `-audience` is called as before.
 
 Changed
 - **`chatlist get` takes 60 % less CPU (issue #126).** What most chats
