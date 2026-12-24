@@ -735,6 +735,63 @@ test video-rtc-screen-ends-by-itself {the screen share stops from the system: ju
         set r
     } -result {{ended {screen sharing ended: the screen share was stopped} 0 0 1 active}}
 
+test video-rtc-screen-of-another-call {juliet's share to romeo ends by itself, then she shares in another call and unmutes her video to romeo, with no camera to open: romeo gets no frame of that screen, and it is no longer captured once the other call stops sharing it} \
+    -constraints {nativeMedia renegotiates screenCapture} {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        set waits {}
+        set r {}
+        set ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) none
+        try {
+            set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) end:2500
+            set sid [vc_audio_call]
+            c.calls set_video -sid $sid -on 1 -source screen
+            lappend waits [vc_wait {[vc_frames c2 $sid incoming] > 5}]
+            lappend waits [vc_wait {[vc_get $J <ScreenShare> -enabled] eq "0"}]
+            lappend r [::tacky::media::native::TestScreen]
+            # The other call's pc, on the process's one shared screen.
+            set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) 1
+            ::tacky::media createPeer other -command {apply {{args} {}}} -video 1
+            ::tacky::media addTrack other cam -kind video
+            ::tacky::media attachVideoSender other cam -device-id screen
+            lappend r [::tacky::media::native::TestScreen]
+            c.calls set_mute -sid $sid -media video -on 0
+            vc_run 700
+            set at [vc_frames c2 $sid incoming]
+            vc_run 1500
+            lappend r [expr {[vc_frames c2 $sid incoming] - $at}]
+            ::tacky::media setVideoDevice other -id ""
+            lappend r [::tacky::media::native::TestScreen]
+            ::tacky::media closePeer other
+        } finally {
+            set ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) 1
+            set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) 1
+        }
+        c.calls hangup -sid $sid
+        lappend waits [vc_wait {[vc_has $J <Ended>] && [vc_has $R <Ended>]}]
+        if {0 in $waits} { lappend r [list timed-out $waits {*}[vc_diag]] }
+        set r
+    } -result {{open 0 users 0} {open 1 users 1} 0 {open 0 users 0}}
+
+test video-rtc-screen-ended-camera-shut {a share that ended by itself leaves juliet's camera shut until she turns her video on} \
+    -constraints {nativeMedia renegotiates screenCapture} {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) end:1500
+        set sid [vc_audio_call]
+        c.calls set_video -sid $sid -on 1 -source screen
+        set waits [vc_wait {[vc_get $J <ScreenShare> -enabled] eq "0"}]
+        vc_run 300
+        set r [list [dict get [::tacky::media::native::TestCamera] open]]
+        set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) 1
+        set before [vc_frames c2 $sid incoming]
+        c.calls set_video -sid $sid -on 1
+        lappend waits [vc_wait {[vc_frames c2 $sid incoming] > $before + 5}]
+        lappend r [dict get [::tacky::media::native::TestCamera] open] $waits
+        c.calls hangup -sid $sid
+        vc_settle
+        set r
+    } -result {0 1 {1 1}}
+
 test video-rtc-screen-unavailable {no desktop portal (this container has no session bus nor libdbus): set_video -source screen says why and the call goes on as audio with video muted} \
     -constraints {nativeMedia renegotiates screenCapture} {*}$vc_env -body {
         set J $::test::vc::JBARE

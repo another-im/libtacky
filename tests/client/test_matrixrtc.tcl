@@ -2228,6 +2228,38 @@ test matrixrtc-on-webrtc-a-share-always-ends \
         set out
     } -result {{{{-on 0}} {{-id {}}} 0} {{{-on 0}} {{-id {}}} 0}}
 
+test matrixrtc-on-webrtc-a-screen-that-ends-ends-the-share \
+    {on the webrtc backend a shared screen that ends by itself, or never starts, ends the share: the sender muted and off the screen's device, <Warning>, <ScreenShare> 0, the state's screen off; another device lost, or a camera's error with nothing shared, does not} \
+    {*}$::mxr::env -body {
+        ::tacky::media register webrtc ::mockmedia::Op
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1 screenCapture 1]
+        ::tacky::media open webrtc
+        ::mxr::joined
+        set pub [lindex [mockmedia::calls CreatePeer] 1 0]
+        set out {}
+        foreach ev {{deviceLost kind camera id screen reason stopped}
+                    {error op setVideoDevice reason "no portal" fatal 0}} {
+            c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1
+            ::mxg::pump
+            ::tacky::media::emit $pub deviceLost kind capture id mic1 reason gone
+            set on [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] screen]
+            set n [llength [mockmedia::calls SetVideoDevice]]
+            ::tacky::media::emit $pub {*}$ev
+            ::mxg::pump
+            lappend out [list $on [lmap x [lrange [mockmedia::calls SetVideoDevice] $n end] { lrange $x 1 end }] \
+                [lrange [lindex [mockmedia::calls SetVideoEnabled] end] 1 end] \
+                [dict get [lindex [::mxr::ev <ScreenShare>] end] -enabled] \
+                [dict get [lindex [::mxr::ev <Warning>] end] -reason] \
+                [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] screen]]
+        }
+        set n [llength [::mxr::ev <Warning>]]
+        ::tacky::media::emit $pub error op setVideoDevice reason "no camera could be opened" fatal 0
+        ::mxg::pump
+        lappend out [expr {[llength [::mxr::ev <Warning>]] - $n}]
+        ::tacky::media open mock
+        set out
+    } -result {{1 {{-id {}}} {-on 0} 0 {screen sharing ended: stopped} 0} {1 {{-id {}}} {-on 0} 0 {screen sharing ended: no portal} 0} 0}
+
 test matrixrtc-a-participants-shared-screen-is-their-screen-in-the-state-once-watched \
     {bob's screen-share track (TrackSource SCREEN_SHARE in the SFU's ParticipantUpdate) is groupcall <ScreenShare> for bob and unsubscribed at the SFU (watched by choice since 1.3.0-rc11); its video, come before the SFU had the unsubscription, is not played; watch_stream subscribes it and plays it as his participant's screen in the state (not his stream), <StreamWatch> 1 with it; the track gone from his next update is <ScreenShare> off, <StreamWatch> 0 and the screen empty} \
     {*}$::mxr::env -body {

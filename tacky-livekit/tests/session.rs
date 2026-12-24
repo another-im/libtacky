@@ -312,8 +312,17 @@ fn a_track_the_server_refuses_is_parked_or_dropped() {
     permit(&mut s, &[MIC]);
     assert_eq!(asked(&mut s), ["add audio"]);
     // Refused for another reason (too many tracks): the offer goes without.
-    refuse(&mut s, 3);
+    events(&mut s);
+    refuse(&mut s, request_reason::LIMIT_EXCEEDED);
     assert_eq!(asked(&mut s), ["offer v=0 a"]);
+    let e = events(&mut s);
+    assert_eq!(e, [Event::TrackRefused { cid: "audio".into(), reason: request_reason::LIMIT_EXCEEDED }]);
+    assert_eq!(e[0].to_record().get("reason").and_then(Value::as_str), Some("LIMIT_EXCEEDED"));
+    // An answer about no track that waits, and one only put off, say nothing.
+    refuse(&mut s, request_reason::LIMIT_EXCEEDED);
+    add(&mut s, "audio", TrackKind::Audio, MIC);
+    refuse(&mut s, request_reason::QUEUED);
+    assert!(events(&mut s).is_empty());
 }
 
 #[test]

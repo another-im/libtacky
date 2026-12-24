@@ -729,7 +729,9 @@ TACKY_MEDIA_API int tacky_media_attach_video_sender(tacky_media_pc *pc, const ch
  * screen or window (Linux: xdg-desktop-portal ScreenCast, frames over
  * PipeWire; libdbus-1 and libpipewire-0.3 are loaded when first asked for,
  * so a system without them links and answers `error op <op> fatal 0`).
- * set_video_device with a camera id goes back to the camera. One screen for
+ * set_video_device with a camera id goes back to the camera; with the video
+ * disabled (tacky_media_set_video_enabled 0) the screen is let go at once and
+ * the camera opened only when it is enabled. One screen for
  * the process, shared by every sender on it, as the camera is. */
 #define TACKY_MEDIA_SCREEN_DEVICE "screen"
 

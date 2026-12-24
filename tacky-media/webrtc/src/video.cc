@@ -11,6 +11,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
@@ -403,7 +404,7 @@ class ScreenSource : public VideoTrackSource, public ScreenSink {
 // frame already past it.
 class ScreenGate : public ScreenSink {
  public:
-    explicit ScreenGate(ScreenSink* target) : target_(target) {}
+    explicit ScreenGate(scoped_refptr<ScreenSource> target) : target_(std::move(target)) {}
     void Shut() { open_ = false; }
     void OnScreenFrame(const VideoFrame& frame) override {
         if (open_) target_->OnScreenFrame(frame);
@@ -413,13 +414,15 @@ class ScreenGate : public ScreenSink {
     }
 
  private:
-    ScreenSink* const target_;   // the process's ScreenSource, never freed
+    const scoped_refptr<ScreenSource> target_;
     std::atomic<bool> open_{true};
 };
 
 // One for the process, under g_ops but for `notify`, which the producer's
 // thread reads when the capture ends by itself.
 struct SharedScreen {
+    // One per capture: a pc still on a screen that ended is on that one's
+    // source, so what another pc shares next never reaches it.
     scoped_refptr<ScreenSource> source;
     std::unique_ptr<ScreenGate> gate;
     std::unique_ptr<ScreenProducer> producer;
@@ -496,16 +499,22 @@ std::unique_ptr<ScreenProducer> NewScreenProducer(std::string* why) {
 // nobody holds it yet or the last one ended.
 bool AcquireScreen(uint64_t user, const std::string& dir, std::string* why) {
     SharedScreen& s = Scr();
-    if (s.source == nullptr) s.source = make_ref_counted<ScreenSource>();
-    if (s.open && s.source->ended) StopScreen();
+    if (s.open && s.source->ended) {
+        // Whoever has not let the ended screen go holds nothing of the
+        // next: left a user, it would keep that one capturing for good.
+        StopScreen();
+        s.users.clear();
+        std::lock_guard<std::mutex> guard(s.notify_mu);
+        s.notify.clear();
+    }
     if (!s.open) {
+        s.source = make_ref_counted<ScreenSource>();
         s.producer = NewScreenProducer(why);
         if (s.producer == nullptr) return false;
-        s.source->ended = false;
         s.preview = std::make_unique<Stream>();
         if (!s.preview->Create("screen", dir)) s.preview.reset();
         s.source->EnablePreview(s.preview.get());
-        s.gate = std::make_unique<ScreenGate>(s.source.get());
+        s.gate = std::make_unique<ScreenGate>(s.source);
         if (!s.producer->Start(s.gate.get(), why)) {
             s.producer.reset();
             s.gate.reset();
@@ -539,11 +548,16 @@ struct PeerVideo {
     scoped_refptr<VideoTrackInterface> local_track;
     scoped_refptr<VideoTrackInterface> camera_track;
     scoped_refptr<VideoTrackInterface> screen_track;
+    scoped_refptr<ScreenSource> screen_source;   // screen_track's
     bool on_screen = false;
     bool holds_screen = false;
     // A device switch left the sender with neither camera nor screen
     // (GoDark): nothing is sent until the next device named opens.
     bool dark = false;
+    // Dark with our video off: the camera to open once it is on
+    // (VideoSetEnabled), so a share given up never lights a camera nobody
+    // asked for.
+    std::optional<std::string> next_camera;
     scoped_refptr<RtpSenderInterface> sender;
     std::string local_handle;
     bool holds_camera = false;
@@ -651,6 +665,7 @@ void GoDark(Peer* peer) {
     if (v->holds_screen) ReleaseScreen(peer->tag());
     v->holds_screen = false;
     v->dark = !v->holds_camera;
+    v->next_camera.reset();
     v->camera_track->set_enabled(v->holds_camera && v->want_on);
 }
 
@@ -664,9 +679,10 @@ void UseScreen(Peer* peer, const std::string& dir, const char* op) {
         EmitError(peer->tag(), op, "no video sender on this pc", false);
         return;
     }
-    if (v->on_screen && v->holds_screen && !Scr().source->ended) return;
+    const bool over = v->holds_screen && (v->screen_source != Scr().source || Scr().source->ended);
+    if (v->on_screen && v->holds_screen && !over) return;
     std::string why;
-    if (v->holds_screen && Scr().source->ended) {
+    if (over) {
         ReleaseScreen(peer->tag());
         v->holds_screen = false;
     }
@@ -678,7 +694,8 @@ void UseScreen(Peer* peer, const std::string& dir, const char* op) {
         }
         v->holds_screen = true;
     }
-    if (v->screen_track == nullptr) {
+    if (v->screen_track == nullptr || v->screen_source != Scr().source) {
+        v->screen_source = Scr().source;
         v->screen_track = E()->factory->CreateVideoTrack(Scr().source, "tacky-screen");
     }
     if (v->screen_track == nullptr || !SwapTrack(peer, v->screen_track, v->want_on)) {
@@ -688,6 +705,7 @@ void UseScreen(Peer* peer, const std::string& dir, const char* op) {
     }
     v->on_screen = true;
     v->dark = false;
+    v->next_camera.reset();
     if (v->holds_camera) {
         ReleaseCamera(peer->tag());
         v->holds_camera = false;
@@ -704,6 +722,11 @@ void UseCamera(Peer* peer, const std::string& device, const std::string& dir, co
     PeerVideo* v = peer->video;
     if (v->sender == nullptr || v->camera_track == nullptr) {
         EmitError(peer->tag(), op, "no video sender on this pc", false);
+        return;
+    }
+    if (!v->holds_camera && !v->want_on) {
+        GoDark(peer);
+        v->next_camera = device;
         return;
     }
     std::string why;
@@ -724,6 +747,7 @@ void UseCamera(Peer* peer, const std::string& device, const std::string& dir, co
     }
     v->on_screen = false;
     v->dark = false;
+    v->next_camera.reset();
     if (v->holds_screen) {
         ReleaseScreen(peer->tag());
         v->holds_screen = false;
@@ -847,9 +871,14 @@ void VideoAttachReceiver(Peer* peer, const std::string& track, const std::string
     EmitVideoChannel(peer->tag(), track, TACKY_MEDIA_VIDEO_INCOMING, mid, name);
 }
 
-void VideoSetEnabled(Peer* peer, bool on) {
+void VideoSetEnabled(Peer* peer, bool on, const std::string& dir) {
     PeerVideo* v = VideoOf(peer);
     v->want_on = on;
+    if (on && v->next_camera.has_value()) {
+        const std::string device = *v->next_camera;
+        UseCamera(peer, device, dir, "setVideoDevice");
+        return;
+    }
     // Not attached yet: the track stays off until attachVideoSender.
     if (!v->holds_camera && !v->holds_screen) return;
     if (v->local_track != nullptr) v->local_track->set_enabled(on);
@@ -984,6 +1013,8 @@ void VideoReap(Peer* peer) {
         v->local_track = nullptr;
         v->camera_track = nullptr;
         v->screen_track = nullptr;
+        v->screen_source = nullptr;
+        v->next_camera.reset();
         v->sender = nullptr;
         v->local_handle.clear();
     }

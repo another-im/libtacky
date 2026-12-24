@@ -1982,6 +1982,41 @@ static void t_screen_camera_gone(void)
     CHECK(after == 0);
     EQ(tacky_media_close_peer(other), TACKY_MEDIA_OK);
 
+    /* A screen that ended by itself and that nobody let go here: another
+     * pc's next one is not sent on it, muted or not, and that pc's end is
+     * the capture's, this one no user of it. */
+    setenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN", "end:300", 1);
+    EQ(tacky_media_set_video_device(a, TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    settle(1.0);
+    setenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN", "1", 1);
+    EQ(tacky_media_create_peer(A.b, "gone-other", &c, &other), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(other, "cam", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_video_sender(other, "cam", TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_video_enabled(a, 1), TACKY_MEDIA_OK);
+    settle(0.7);
+    after = frames_during(b, 1.5);
+    tacky_media_test_screen(&open, &users);
+    printf("  gone: another pc's screen after ours ended: %llu frames here, %d users\n",
+           (unsigned long long)after, users);
+    CHECK(after == 0);
+    CHECK(open == 1 && users == 1);
+    EQ(tacky_media_close_peer(other), TACKY_MEDIA_OK);
+    tacky_media_test_screen(&open, &users);
+    CHECK(open == 0 && users == 0);
+    /* Shared here again: a new capture, seen by the peer. Given up with the
+     * video off, no camera opens until it is on. */
+    EQ(tacky_media_set_video_device(a, TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    CHECK(frames_during(b, 1.5) > 0);
+    EQ(tacky_media_set_video_enabled(a, 0), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_video_device(a, "test"), TACKY_MEDIA_OK);
+    tacky_media_test_screen(&open, &users);
+    tacky_media_test_camera(&cam);
+    CHECK(open == 0 && users == 0 && cam.open == 0);
+    EQ(tacky_media_set_video_enabled(a, 1), TACKY_MEDIA_OK);
+    tacky_media_test_camera(&cam);
+    CHECK(cam.open == 1 && cam.users == 1);
+    CHECK(frames_during(b, 1.5) > 0);
+
     EQ(tacky_media_close_peer(b), TACKY_MEDIA_OK);
     EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
     unsetenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN");

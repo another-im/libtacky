@@ -130,6 +130,10 @@ extern "C" {
  *   TrackUnpublished  cid sid               the server took our track down (the
  *                                           permission to publish it withdrawn);
  *                                           cid "" for none of ours
+ *   TrackRefused      cid reason    the server publishes one of ours not, for
+ *                                   another reason than our permission:
+ *                                   LIMIT_EXCEEDED, UNSUPPORTED_TYPE or
+ *                                   RequestResponse.Reason's number
  *   TrackSubscribed   sid
  *   ParticipantUpdate participants  joined, changed or left
  *   Mute         sid muted          the server mutes one of ours

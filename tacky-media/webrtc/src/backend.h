@@ -347,7 +347,9 @@ bool VideoAddTrack(Peer* peer, const std::string& track,
 void VideoAttachSender(Peer* peer, const std::string& track, const std::string& device,
                        const std::string& dir);
 void VideoAttachReceiver(Peer* peer, const std::string& track, const std::string& dir);
-void VideoSetEnabled(Peer* peer, bool on);
+// `dir` as VideoSetDevice's: a camera named while our video was off opens
+// here.
+void VideoSetEnabled(Peer* peer, bool on, const std::string& dir);
 // `id` TACKY_MEDIA_SCREEN_DEVICE: the shared screen; a camera id from the
 // screen: back to the camera. `dir` for a preview stream it makes.
 void VideoSetDevice(Peer* peer, const std::string& id, const std::string& dir);

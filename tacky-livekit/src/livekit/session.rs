@@ -142,6 +142,14 @@ pub enum Event {
         /// Its sid.
         sid: String,
     },
+    /// The server refused to publish one of our tracks, for another reason
+    /// than our permission (that one is parked): it is not sent again.
+    TrackRefused {
+        /// Our id for it.
+        cid: String,
+        /// `RequestResponse.Reason`.
+        reason: i32,
+    },
     /// A track we subscribed to is flowing.
     TrackSubscribed {
         /// Its sid.
@@ -259,7 +267,7 @@ fn sdp_fields(sd: &SessionDescription) -> Vec<(&'static str, Value)> {
 impl Event {
     /// The event as a record ([`crate::record`]): a dictionary whose `type`
     /// is `Joined`, `SubscriberOffer`, `PublisherAnswer`, `Trickle`,
-    /// `TrackPublished`, `TrackUnpublished`, `TrackSubscribed`,
+    /// `TrackPublished`, `TrackUnpublished`, `TrackRefused`, `TrackSubscribed`,
     /// `ParticipantUpdate`, `Mute`, `Leave`, `Reconnected`, `RefreshToken`,
     /// `Pong`, `Speakers`, `Quality` or `Timeout` (the design's names);
     /// include/tacky_livekit.h lists each one's keys.
@@ -311,6 +319,20 @@ impl Event {
             Event::TrackUnpublished { cid, sid } => {
                 record("TrackUnpublished", vec![("cid", Value::str(cid.clone())), ("sid", Value::str(sid.clone()))])
             }
+            Event::TrackRefused { cid, reason } => record(
+                "TrackRefused",
+                vec![
+                    ("cid", Value::str(cid.clone())),
+                    (
+                        "reason",
+                        Value::str(match *reason {
+                            request_reason::LIMIT_EXCEEDED => "LIMIT_EXCEEDED".to_string(),
+                            request_reason::UNSUPPORTED_TYPE => "UNSUPPORTED_TYPE".to_string(),
+                            n => n.to_string(),
+                        }),
+                    ),
+                ],
+            ),
             Event::TrackSubscribed { sid } => record("TrackSubscribed", vec![("sid", Value::str(sid.clone()))]),
             Event::Participants(ps) => record("ParticipantUpdate", vec![("participants", participants_value(ps))]),
             Event::Mute { sid, muted } => {
@@ -616,8 +638,10 @@ impl Session {
                     // Refused for want of the permission: parked for it.
                     // Refused otherwise: it holds no offer back.
                     let track = self.pending.remove(at);
-                    if r.reason == request_reason::NOT_ALLOWED {
-                        self.parked.push(track);
+                    match r.reason {
+                        request_reason::NOT_ALLOWED => self.parked.push(track),
+                        request_reason::QUEUED => {}
+                        reason => self.events.push_back(Event::TrackRefused { cid, reason }),
                     }
                     self.release_offer();
                 }

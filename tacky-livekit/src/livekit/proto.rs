@@ -502,6 +502,12 @@ pub mod request_reason {
     pub const OK: i32 = 0;
     /// The participant's permission does not allow it.
     pub const NOT_ALLOWED: i32 = 2;
+    /// Too many of them.
+    pub const LIMIT_EXCEEDED: i32 = 3;
+    /// Put off, not refused.
+    pub const QUEUED: i32 = 4;
+    /// A track of a type the server takes none of.
+    pub const UNSUPPORTED_TYPE: i32 = 5;
 }
 
 /// `VideoQuality`.
