@@ -2100,7 +2100,7 @@ tacky::type tacky_matrixrtc {
 # cleared every pc's hook, releases them and frees the cryptor.
 proc ::tacky::xmpp::client::matrixrtc::Cryptor {c self verb args} {
     variable Ctx
-    set who [expr {[lindex $args 0] eq $self ? "" : [lindex $args 0]}]
+    set who [if {[lindex $args 0] eq $self} {string cat ""} else {lindex $args 0}]
     switch -- $verb {
         set_key   { ::tacky::matrixrtc cryptor set_key $c $who [lindex $args 1] [lindex $args 2] }
         use_key   { if {$who eq ""} { ::tacky::matrixrtc cryptor use $c [lindex $args 1] } }
