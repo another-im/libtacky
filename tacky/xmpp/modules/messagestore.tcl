@@ -4974,8 +4974,16 @@ tacky::type tacky_messagestore {
     # duplicate. Also an `unknown_sender` placeholder, which sealedOpened
     # hides when the copy that opened it had outlived its timer. Answers
     # $ts the first time, "" after; the caller emits `message <Removed>`.
-    method sealedHide {chatJid ts} {
+    #
+    # $part 1: what it opened to went into another row, which its sender's id
+    # stands for from then on (addAlias), so it keeps the archive's alone.
+    method sealedHide {chatJid ts {part 0}} {
         set ts [Int $ts]
+        if {$part} {
+            $db eval {UPDATE chat_message SET origin_id='', wire_id=''
+                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+                  AND kind='message' AND unreadable IN ('sealed', 'unknown_sender', 'waiting')}
+        }
         $db eval {UPDATE chat_message SET attached_ts=-1, unreadable=''
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
               AND kind='message' AND unreadable IN ('sealed', 'unknown_sender', 'waiting')}

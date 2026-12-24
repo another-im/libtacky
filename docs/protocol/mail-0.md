@@ -487,6 +487,14 @@ then of the newest. A group mail's receipt goes to its sender alone.
   (so the device's `<encrypted>` grows past 64 KiB and goes by `url`).
   The device stores a received file as it stores an OMEMO file it decrypted
   (sealed at rest unless the user keeps attachments decrypted).
+- Core sends a file of more than 140 000 bytes as two mails. The first has the
+  text and, inside the encryption, `Chat-Post-Message-ID` (the Message-ID of the
+  second) and `Chat-Post-Message-Metadata` (JSON: `size`, `filename`, ...). The
+  second has the file, an empty text and `Chat-Is-Post-Message: 1`, which is
+  outside too. The gateway hands on both as any mail, in either order. The device
+  makes one message of them, only when one key signed both and both are of one
+  chat, and shows the metadata's name and size until the file is there; it
+  decides nothing by them. Replies, reactions and deletions name the second.
 - A cleartext mail's files are the gateway's (XEP-0066 + XEP-0447 through
   the user's upload service).
 - An `<encrypted url>` is always https (or what the user's own upload

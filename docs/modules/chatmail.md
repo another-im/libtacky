@@ -26,6 +26,12 @@ A build can leave it out (`WITH_CHATMAIL=0`).
   such a contact too, once their key is known. Write to them as to anyone: `message send`, files,
   albums, replies, edits, reactions, forwards and retractions all work.
   Polls do not, and a file is at most about 34 MiB: both are refused.
+- A file of more than about 140 kB comes from a Delta Chat app in two mails and
+  is one message all the same. The words come first, with an attachment whose
+  `url` is '' and whose `name` and `size` are what the sender says is to come:
+  draw it as a waiting tile. When the file is here the row changes, once
+  (`message <Edited>`); the same row changes when the words come after the file.
+- A file without a caption is a row with an empty body.
 - A Delta Chat user may have several mail addresses. They are one contact and
   one chat all the same, known by their key: a message goes to every address,
   and one from any of them is in that chat. `chatmail contact` names the
@@ -176,6 +182,11 @@ Other limits, said plainly:
   before the first message it has).
 - A device whose clock is behind by more than a minute can miss that a member
   just added was removed again.
+- A Delta Chat app does not say how large a picture or a video is. A picture's
+  `width` and `height` are read from the picture (PNG, JPEG, WebP, GIF); a
+  video's are 0, not known.
+- A file whose second mail never comes stays a waiting tile. One the user
+  deleted before its file came does not come back.
 - An older version on another device of the account shows the encrypted steps of
   an invite as messages it cannot read.
 
