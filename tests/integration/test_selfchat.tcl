@@ -43,7 +43,7 @@ namespace eval ::test::selfchat_int {
         tacky account enable -acc $ROMEO
         wait_events [list \
             [list conn <State> -acc $ROMEO -state connected] \
-            [list message <CatchupDone> -acc $ROMEO]] 20000
+            [list message <CatchupDone> -acc $ROMEO -jid ""]] 20000
     }
 
     proc cleanup {} {

@@ -36,8 +36,8 @@ namespace eval ::test::senders_int {
         wait_events [list \
             [list conn <State> -acc $ROMEO -state connected] \
             [list conn <State> -acc $JULIET -state connected] \
-            [list message <CatchupDone> -acc $ROMEO] \
-            [list message <CatchupDone> -acc $JULIET]]
+            [list message <CatchupDone> -acc $ROMEO -jid ""] \
+            [list message <CatchupDone> -acc $JULIET -jid ""]]
         # Strangers to start with: an earlier suite on the same rig may
         # have left them mutual contacts (the 1.3.0-beta6 gate's
         # stranger=1 on both servers).

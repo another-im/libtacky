@@ -167,8 +167,8 @@ namespace eval ::test::mucsub_int {
         wait_events {
             {conn <State> -acc mucsa@example.local -state connected}
             {conn <State> -acc mucsb@example.local -state connected}
-            {message <CatchupDone> -acc mucsa@example.local}
-            {message <CatchupDone> -acc mucsb@example.local}
+            {message <CatchupDone> -acc mucsa@example.local -jid ""}
+            {message <CatchupDone> -acc mucsb@example.local -jid ""}
         }
     }
 
@@ -321,7 +321,7 @@ namespace eval ::test::mucsub_int {
                     [tacky client $ROMEO] message send -chat $CHAT -body $body
                 }
             }
-            awaitEvent message <CatchupDone> -acc $JULIET {
+            awaitEvent message <CatchupDone> -acc $JULIET -jid "" {
                 tacky account enable -acc $JULIET
             }
             # Both there within the suites' 30 s, not pollUntil's 10: on a
@@ -368,7 +368,7 @@ namespace eval ::test::mucsub_int {
                 tacky account disable -acc $JULIET
             }
             set thread [romeoAnswersAndCorrects]
-            awaitEvent message <CatchupDone> -acc $JULIET {
+            awaitEvent message <CatchupDone> -acc $JULIET -jid "" {
                 tacky account enable -acc $JULIET
             }
             pollUntil {[llength [::test::mucsub_int::threadOf $::test::mucsub_int::JULIET $thread]]} 30000

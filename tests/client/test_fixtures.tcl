@@ -96,6 +96,24 @@ tacky_test wait-events-counts-each-spec {one arrival per spec ends the wait} \
         wait_call tacky account list
     } -result a@example.com
 
+# An account's catch-up tells more than one <CatchupDone>, and two suites'
+# accounts were waited for by one count of them.
+tacky_test wait-events-one-specs-events-do-not-stand-in-for-anothers \
+    {two events of one spec leave the other waited for, by name; a spec named twice wants two} \
+    -modes direct -body {
+        set out {}
+        after 10 {foreach n {1 2} { tacky emit account <Added> -acc a@example.com }}
+        lappend out [catch {wait_events {{account <Added> -acc a@example.com} {account <Added> -acc b@example.com}} 100} msg] \
+            [string match "*still missing: {account <Added> -acc b@example.com})" $msg]
+        after 10 {foreach n {a a b} { tacky emit account <Added> -acc $n@example.com }}
+        lappend out [catch {wait_events {{account <Added> -acc a@example.com} {account <Added> -acc b@example.com}} 2000}]
+        foreach n {1 2} {
+            after 10 [string repeat {tacky emit account <Added> -acc a@example.com;} $n]
+            lappend out [catch {wait_events {{account <Added> -acc a@example.com} {account <Added> -acc a@example.com}} 100}]
+        }
+        set out
+    } -result {1 1 0 1 0}
+
 tacky_test wait-events-unlistens-its-tag {the wait leaves no listener behind} \
     -modes direct -body {
         after 10 {tacky account add -acc a@example.com}

@@ -69,8 +69,8 @@ namespace eval ::test::muc_readers_int {
         wait_events {
             {conn <State> -acc romeo@example.local -state connected}
             {conn <State> -acc juliet@example.local -state connected}
-            {message <CatchupDone> -acc romeo@example.local}
-            {message <CatchupDone> -acc juliet@example.local}
+            {message <CatchupDone> -acc romeo@example.local -jid ""}
+            {message <CatchupDone> -acc juliet@example.local -jid ""}
         } 30000
         awaitEvent muc <Joined> -acc $ROMEO -jid $ROOM {
             [tacky client $ROMEO] muc join -jid $ROOM -nick romeo

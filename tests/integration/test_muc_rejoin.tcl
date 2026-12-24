@@ -188,8 +188,8 @@ namespace eval ::test::muc_rejoin {
         wait_events [list \
             [list conn <State> -acc $ME -state connected] \
             [list conn <State> -acc $OWNER -state connected] \
-            [list message <CatchupDone> -acc $ME] \
-            [list message <CatchupDone> -acc $OWNER]] 30000
+            [list message <CatchupDone> -acc $ME -jid ""] \
+            [list message <CatchupDone> -acc $OWNER -jid ""]] 30000
         [c $ME] bus subscribe ::test::muc_rejoin muc:<Error> ::test::muc_rejoin::OnError
         [c $ME] conn configure -onconsole ::test::muc_rejoin::OnConsole
         [c $ME] conn console 1

@@ -59,8 +59,8 @@ namespace eval ::test::otr_int {
         wait_events [list \
             [list conn <State> -acc $ROMEO -state connected] \
             [list conn <State> -acc $JULIET -state connected] \
-            [list message <CatchupDone> -acc $ROMEO] \
-            [list message <CatchupDone> -acc $JULIET]]
+            [list message <CatchupDone> -acc $ROMEO -jid ""] \
+            [list message <CatchupDone> -acc $JULIET -jid ""]]
         # Contacts by history: one ordinary message each way, so neither is a
         # stranger to the other's secret chat rule.
         foreach {from to} [list $JULIET $ROMEO $ROMEO $JULIET] {

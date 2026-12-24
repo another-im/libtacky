@@ -31,8 +31,8 @@ namespace eval ::test::muc_membership_int {
         wait_events {
             {conn <State> -acc romeo@example.local -state connected}
             {conn <State> -acc juliet@example.local -state connected}
-            {message <CatchupDone> -acc romeo@example.local}
-            {message <CatchupDone> -acc juliet@example.local}
+            {message <CatchupDone> -acc romeo@example.local -jid ""}
+            {message <CatchupDone> -acc juliet@example.local -jid ""}
         }
     }
 
@@ -174,7 +174,7 @@ namespace eval ::test::muc_membership_int {
             until {[llength [lsearch -all -index 0 [lmap o [$j muc occupants -jid $room] {
                 list [dict get $o nick]}] romeo]] == 0} 30000
             tacky account enable -acc $ROMEO
-            wait_events {{message <CatchupDone> -acc romeo@example.local}} 30000
+            wait_events {{message <CatchupDone> -acc romeo@example.local -jid ""}} 30000
             joinAs $ROMEO $room romeo
             settle $JULIET $room
             settle $ROMEO $room

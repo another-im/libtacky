@@ -149,9 +149,9 @@ namespace eval ::test::push_public_int {
         }
         wait_events {
             {conn <State> -acc romeo@example.local -state connected}
-            {message <CatchupDone> -acc romeo@example.local}
+            {message <CatchupDone> -acc romeo@example.local -jid ""}
             {conn <State> -acc juliet@example.local -state connected}
-            {message <CatchupDone> -acc juliet@example.local}
+            {message <CatchupDone> -acc juliet@example.local -jid ""}
         } 30000
         if {![waitFor {[[tacky client $ROMEO] push supported] ne "unknown"}]} {
             error "push supported never resolved -- does the rig enable XEP-0357?"

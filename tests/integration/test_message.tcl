@@ -139,8 +139,8 @@ namespace eval ::test::message_int {
         wait_events [list \
             [list conn <State> -acc $ROMEO -state connected] \
             [list conn <State> -acc $JULIET -state connected] \
-            [list message <CatchupDone> -acc $ROMEO] \
-            [list message <CatchupDone> -acc $JULIET]]
+            [list message <CatchupDone> -acc $ROMEO -jid ""] \
+            [list message <CatchupDone> -acc $JULIET -jid ""]]
     }
 
     proc cleanup {} {
@@ -209,8 +209,8 @@ namespace eval ::test::message_int {
             wait_events [list \
                 [list conn <State> -acc casea@$HOST -state connected] \
                 [list conn <State> -acc caseb@$HOST -state connected] \
-                [list message <CatchupDone> -acc casea@$HOST] \
-                [list message <CatchupDone> -acc caseb@$HOST]]
+                [list message <CatchupDone> -acc casea@$HOST -jid ""] \
+                [list message <CatchupDone> -acc caseb@$HOST -jid ""]]
             tacky omemo set_enabled -acc Casea@Example.Local -jid CASEB@Example.Local -value 0
             tacky omemo set_enabled -acc caseb@$HOST -jid Casea@Example.Local -value 0
             set heard [awaitEvent message <New> -acc caseb@$HOST -jid casea@$HOST {
@@ -395,7 +395,7 @@ namespace eval ::test::message_int {
             tacky account enable -acc $ROMEO
 
             wait_events {
-                {message <CatchupDone> -acc romeo@example.local}
+                {message <CatchupDone> -acc romeo@example.local -jid ""}
             }
 
             set result [historyWait -acc $ROMEO -chat $JULIET -limit 50]
@@ -449,7 +449,7 @@ namespace eval ::test::message_int {
             # hole sweeps.
             tacky account enable -acc $ROMEO
             wait_events {
-                {message <CatchupDone> -acc romeo@example.local}
+                {message <CatchupDone> -acc romeo@example.local -jid ""}
             }
 
             llength [ms $ROMEO hole list $JULIET]

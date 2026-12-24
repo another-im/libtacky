@@ -108,7 +108,7 @@ namespace eval ::test::polls_int {
             tacky account add -acc $acc -password $pass -domain $HOST -username $user
             tacky account enable -acc $acc
             lappend specs [list conn <State> -acc $acc -state connected] \
-                [list message <CatchupDone> -acc $acc]
+                [list message <CatchupDone> -acc $acc -jid ""]
         }
         wait_events $specs
     }

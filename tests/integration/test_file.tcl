@@ -36,16 +36,12 @@ namespace eval ::test::file_int {
         tacky setting set -key tls_ca_file -value [server_tls_ca]
         tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
         tacky account add -acc $JULIET -password julietpass -domain $HOST -username juliet
-        # Each account's own settle (-jid "", not a chat's <CatchupDone>, which
-        # comes before it), each waited for by itself: wait_events counts, so
-        # juliet's two let a test start with romeo's walk still running, and
-        # its row of messages earlier suites left encrypted passed for one of
-        # the test's.
-        set settled [expect_events [list \
-            [list message <CatchupDone> -acc $ROMEO -jid ""] \
-            [list message <CatchupDone> -acc $JULIET -jid ""]]]
         foreach a [list $ROMEO $JULIET] { tacky account enable -acc $a }
-        wait_expected $settled $::test::file_int::TIMEOUT
+        # Each account's own settle, not a chat's <CatchupDone> before it:
+        # romeo's walk still running makes rows a test counts.
+        wait_events [list \
+            [list message <CatchupDone> -acc $ROMEO -jid ""] \
+            [list message <CatchupDone> -acc $JULIET -jid ""]] $::test::file_int::TIMEOUT
         [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 0
         [tacky client $JULIET] omemo set_enabled -jid $ROMEO -value 0
     }

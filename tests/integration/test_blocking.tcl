@@ -82,8 +82,8 @@ namespace eval ::test::blocking_int {
         wait_events {
             {conn <State> -acc romeo@example.local -state connected}
             {conn <State> -acc juliet@example.local -state connected}
-            {message <CatchupDone> -acc romeo@example.local}
-            {message <CatchupDone> -acc juliet@example.local}
+            {message <CatchupDone> -acc romeo@example.local -jid ""}
+            {message <CatchupDone> -acc juliet@example.local -jid ""}
         }
         # Plain chat both ways: what is asserted is the server's silence,
         # and OMEMO brings rows of its own into it (a session notice is a
