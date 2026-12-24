@@ -447,6 +447,9 @@ tacky::type tacky_muc {
     # stream has settled the rooms (FlushGateLater).
     variable LinkGap 0
     variable GateLater {}
+    # room -> the lines waiting, though we are in it, for what it is
+    # (LineGate, Rooms infoWait): asks as GateLater's.
+    variable InfoWaiters -array {}
     variable GateLaterTimer ""
 
     option -client -readonly yes
@@ -505,7 +508,7 @@ tacky::type tacky_muc {
         tacky::clock after cancel $RejoinTimer
         set RejoinTimer ""
         $self CancelPingTimer
-        foreach room [array names JoinCallbacks] {
+        foreach room [concat [array names JoinCallbacks] [array names InfoWaiters]] {
             $self FailJoin $room "Disconnected"
         }
         $self FailGateLater
@@ -584,6 +587,12 @@ tacky::type tacky_muc {
     method OnFreshStream {args} {
         incr StreamSerial
         set OwnOwed 0
+        # A line that waited in a room for what it is waits for the room
+        # on this stream.
+        foreach room [array names InfoWaiters] {
+            lappend GateLater {*}$InfoWaiters($room)
+            unset InfoWaiters($room)
+        }
         # The sends held since <State> connected are asked again at idle,
         # as one the host makes just after this <Ready> is (GapClosed).
         $self GapClosed
@@ -1173,6 +1182,37 @@ tacky::type tacky_muc {
         if {![info exists Rooms($roomJid)]
                 || [dict get $Rooms($roomJid) serial] != $serial} return
         dict set Rooms($roomJid) infoPending 0
+        $self TakeRoomInfo $roomJid $stanza
+        $self InfoSettled $roomJid $serial
+    }
+
+    # The room's disco#info answered, an error and a timeout too, and what
+    # it says was taken (mux LearnInfo: whether its lines go encrypted):
+    # the lines that waited for it are asked again (LineGate). Not while a
+    # submit of ours is out that says what the room will be (SubmitOut).
+    method InfoSettled {roomJid serial} {
+        if {![info exists Rooms($roomJid)]
+                || [dict get $Rooms($roomJid) serial] != $serial
+                || [dict get $Rooms($roomJid) submitOut]} return
+        dict set Rooms($roomJid) infoWait 0
+        $self AskWaitersAgain $roomJid
+    }
+
+    method AskWaitersAgain {roomJid} {
+        if {![info exists InfoWaiters($roomJid)]} return
+        set asks $InfoWaiters($roomJid)
+        unset InfoWaiters($roomJid)
+        $self GateAgain $asks
+    }
+
+    # Whether anything here says what the room is: its features as it told
+    # them before (KeptFeatures), or mux's record of it.
+    method SeenBefore {roomJid} {
+        if {[$self KeptFeatures $roomJid] ne ""} { return 1 }
+        expr {[$client has mux] && ![catch {$client mux ChannelOf $roomJid} ch] && $ch ne ""}
+    }
+
+    method TakeRoomInfo {roomJid stanza} {
         if {![info exists Hidden($roomJid)] && [IsAccountInfo $stanza]} {
             $self NotARoom $roomJid
             return
@@ -1207,8 +1247,12 @@ tacky::type tacky_muc {
             $self LearnSpace $roomJid $stanza
             $self LearnKind $roomJid $info
             $self LearnName $roomJid $info
-            # A MUX channel's room and kind (mux.tcl LearnInfo).
-            catch {$client mux LearnInfo $roomJid $stanza}
+            # A MUX channel's room and kind (mux.tcl LearnInfo). A room we
+            # made and have not configured has no mode yet and does not say
+            # that it is a MUX one (mux-0 4.3): nothing is learnt of it.
+            if {![dict get $Rooms($roomJid) locked]} {
+                catch {$client mux LearnInfo $roomJid $stanza}
+            }
         }
         $self MavFeature $roomJid [expr {"urn:xmpp:muc:affiliations:1" in [dict get $info features]}]
         $self emit muc <RoomInfo> -jid $roomJid -info [$self RoomInfoOf $roomJid]
@@ -2105,7 +2149,9 @@ tacky::type tacky_muc {
             mav [$self MavStart $opts(-jid)] \
             members {} memberList none memberSerial 0 \
             joinId "" joinIds {} wantNick "" nickTo "" nickSince 0 \
-            pingOwed 0 owed 0 retried 0 told $keptTold stray ""]
+            pingOwed 0 owed 0 retried 0 told $keptTold stray "" \
+            locked 0 submitOut 0 \
+            infoWait [expr {!$JoiningHidden && ![$self SeenBefore $opts(-jid)]}]]
         dict set Rooms($opts(-jid)) occupants $kept
 
         if {$opts(-command) ne "" || $opts(-onerror) ne ""} {
@@ -2135,6 +2181,8 @@ tacky::type tacky_muc {
             $self SendJoinPresence $opts(-jid)
         }
         $self emit muc <Joining> -jid $opts(-jid)
+        # Lines that waited in the stay this join replaced.
+        $self AskWaitersAgain $opts(-jid)
     }
 
     # A join made by the library itself, not asked by the user: bookmarks'
@@ -2503,6 +2551,13 @@ tacky::type tacky_muc {
     method FailJoin {roomJid text} {
         $self CancelJoinTimer $roomJid
         $self AnswerJoin $roomJid 1 $text
+        # The lines that waited in the room (LineGate) have none to go to.
+        if {![info exists InfoWaiters($roomJid)]} return
+        set asks $InfoWaiters($roomJid)
+        unset InfoWaiters($roomJid)
+        foreach ask $asks {
+            if {[lindex $ask 2] ne ""} { {*}[lindex $ask 2] $text }
+        }
     }
 
     # Answer every callback of a pending join, once: -onerror with $value
@@ -3119,28 +3174,36 @@ tacky::type tacky_muc {
     # room, never while a join of the room is out -- before, a line typed
     # or retried then went at once and again from the fresh stream's hold
     # (interop #52's leftover). Answered:
-    #   go      in the room on this stream, or no live stream (the
-    #           session queues it), or a MUX room or channel this module
-    #           has not joined (mux's own, replay or not), or a room
-    #           neither joined nor bookmarked here, or one we are
-    #           subscribed to over MUC/Sub (the room answers, as before)
-    #           unless $replay
+    #   go      in the room on this stream and the room's disco#info in,
+    #           or no live stream (the session queues it), or a MUX room
+    #           or channel this module has not joined (mux's own, replay
+    #           or not), or a room neither joined nor bookmarked here, or
+    #           one we are subscribed to over MUC/Sub (the room answers,
+    #           as before) unless $replay
     #   wait    a join is out, or one is made now -- under the nick of a
     #           stay marked joined from a stream gone, else the bookmark's
     #           (never created: JoinIfExists) -- and $onOk is called once
     #           we are in, $onFail with the join's refusal ("Disconnected"
-    #           when the stream went first)
+    #           when the stream went first); or we are in, and what the
+    #           room is is not known yet: a room never seen before
+    #           (SeenBefore) whose disco#info, asked by the join, is still
+    #           out, since it may be a MUX room that takes nothing in the
+    #           clear (mux-0 6.4), or one we made whose configuration is
+    #           on its way (SubmitOut). iq's timeout bounds it, and an
+    #           error or no answer lets the line go (since 1.5.0-beta2)
     #   refuse  we are on our way out of the room
     #   absent  $replay (the old session's line, muc HeldSends) and no
     #           join of the room here: it is not written unjoined
     method LineGate {roomJid onOk onFail {replay 0}} {
         if {[catch {jid norm [jid bare $roomJid]} roomJid] || $roomJid eq ""} { return go }
         if {[catch {$client conn connected_since} since] || $since == 0} { return go }
+        set ask [list $roomJid $onOk $onFail LineGate $replay]
         if {$LinkGap} {
-            lappend GateLater [list $roomJid $onOk $onFail LineGate $replay]
+            lappend GateLater $ask
             return wait
         }
-        set ok [list apply {{cmd args} { {*}$cmd }} $onOk]
+        # Once we are in it is asked again: the room may be new to us.
+        set ok [list apply {{self ask args} { $self GateAgain [list $ask] }} $self $ask]
         if {![info exists Rooms($roomJid)]} {
             # A MUX room or channel this module has no join of (mux joins
             # natively; a channel with requirements has no XEP-0045 face at
@@ -3166,6 +3229,11 @@ tacky::type tacky_muc {
         set r $Rooms($roomJid)
         if {[dict get $r leaving]} { return refuse }
         if {[dict get $r joined] && [dict getdef $r stream -1] == $StreamSerial} {
+            if {[dict get $r infoWait]
+                    && ([dict get $r infoPending] || [dict get $r submitOut])} {
+                lappend InfoWaiters($roomJid) $ask
+                return wait
+            }
             return go
         }
         if {![dict get $r joined]} {
@@ -3195,6 +3263,11 @@ tacky::type tacky_muc {
         set GateLaterTimer ""
         set asks $GateLater
         set GateLater {}
+        $self GateAgain $asks
+    }
+
+    # Asks that waited, each through its gate again.
+    method GateAgain {asks} {
         foreach ask $asks {
             lassign $ask roomJid onOk onFail gate
             if {$gate eq ""} { set gate PmGate }
@@ -3854,6 +3927,7 @@ tacky::type tacky_muc {
         array set opts $args
         set opts(-onerror) [tacky_onerror $client muc set_config $opts(-command) $opts(-onerror)]
 
+        $self SubmitOut [jid norm $opts(-jid)]
         $client iq request -type set -to $opts(-jid) \
             -command [mymethod OnOwnerResult [jid norm $opts(-jid)] $opts(-command) $opts(-onerror)] \
             -payload [j query -ns http://jabber.org/protocol/muc#owner {
@@ -3879,6 +3953,7 @@ tacky::type tacky_muc {
         set opts(-onerror) [tacky_onerror $client muc create_instant \
                 $opts(-command) $opts(-onerror)]
 
+        $self SubmitOut [jid norm $opts(-jid)]
         $client iq request -type set -to $opts(-jid) \
             -command [mymethod OnOwnerResult [jid norm $opts(-jid)] $opts(-command) $opts(-onerror)] \
             -payload [j query -ns http://jabber.org/protocol/muc#owner {
@@ -5640,6 +5715,7 @@ tacky::type tacky_muc {
             # Status 201: the service made the room for us, locked until
             # configured; recorded before the join's caller hears of it.
             dict set Rooms($roomJid) created [expr {201 in $codes}]
+            dict set Rooms($roomJid) locked [expr {201 in $codes}]
             $self EnsurePingTimer
             $self JoinResult $roomJid [dict create jid $roomJid nick $nick \
                 created [dict get $Rooms($roomJid) created]]
@@ -6463,6 +6539,7 @@ tacky::type tacky_muc {
         }
         if {[info exists Rooms($roomJid)]} {
             if {104 in $codes} {
+                dict set Rooms($roomJid) locked 0
                 dict set Rooms($roomJid) avatarCheck 1
             }
             $self FetchRoomInfo $roomJid
@@ -6929,11 +7006,30 @@ tacky::type tacky_muc {
         }
     }
 
+    # The first submit of the owner's form of a room we made (201) decides
+    # what the room is, on a MUX service whether its lobby is encrypted
+    # (mux-0 4.3): the lines written from here on wait for the answer and
+    # the disco#info after it (LineGate). One sent before the 201 was read
+    # counts too: the service takes them in order.
+    method SubmitOut {roomJid} {
+        if {![info exists Rooms($roomJid)] || [info exists Hidden($roomJid)]
+                || ([dict get $Rooms($roomJid) joined] && ![dict get $Rooms($roomJid) locked])} return
+        dict set Rooms($roomJid) submitOut 1
+        dict set Rooms($roomJid) infoWait 1
+    }
+
     # A configuration or an instant creation went through: what the room
     # is has changed (or, for a room just created, can now be asked).
     method OnOwnerResult {roomJid command onerror stanza} {
-        if {[xsearch $stanza -get @type] ne "error"} {
+        set ok [expr {[xsearch $stanza -get @type] ne "error"}]
+        if {[info exists Rooms($roomJid)]} {
+            dict set Rooms($roomJid) submitOut 0
+            if {$ok} { dict set Rooms($roomJid) locked 0 }
+        }
+        if {$ok} {
             $self FetchRoomInfo $roomJid
+        } elseif {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) infoPending]} {
+            $self InfoSettled $roomJid [dict get $Rooms($roomJid) serial]
         }
         $self OnActionResult $command $onerror $stanza
     }
