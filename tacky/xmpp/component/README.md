@@ -496,7 +496,8 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
   that has ended (completed, canceled or timed out; remembered for
   `-session-timeout` ms, at most `-max-sessions` of them) is `not-allowed`
   with `<session-expired/>`; anything else is `bad-request` with
-  `<bad-sessionid/>` (XEP-0050 4.6). An unknown node is `item-not-found`.
+  `<bad-sessionid/>` (XEP-0050 4.6), both with a `<text/>` that says to run
+  the command again. An unknown node is `item-not-found`.
   `action` (default `execute`) outside the five XEP-0050 actions is
   `bad-request` with `<malformed-action/>` (not understood); a first
   request with anything but `execute` or `cancel`, or a continuation with
