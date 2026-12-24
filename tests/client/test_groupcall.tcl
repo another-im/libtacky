@@ -90,6 +90,10 @@ set VP8_98   {-id 98 -name VP8 -clockrate 90000}
 
 # Join the room as "me" with the given other occupants already in.
 proc gc_room {args} {
+    # The room has said what it is here before, as any room joined once
+    # has: one never heard takes nothing with content, a call's invitation
+    # neither, until it has (test_room_unheard.tcl).
+    c muc KeepFeatures $::ROOM {muc_open}
     c muc join -jid $::ROOM -nick me
     foreach pres $args { c.conn feed $pres }
     c.conn feed [gc_presence me -self 1 -jid user@test.example.com/res]
@@ -359,6 +363,8 @@ test groupcall-announce-wait-ends-with-leave {leaving while the announcement wai
 test groupcall-message-to-a-room-being-entered-waits {a call message for a group chat we are still entering waits for the room's self-presence and goes as a groupchat, never as a chat message to the room's bare JID (MongooseIM refuses that)} \
     {*}$groupcall_env -body {
         set ::tacky_groupcall::JOIN_POLL_MS 20
+        # (A room heard before: gc_room.)
+        c muc KeepFeatures $ROOM {muc_open}
         c muc join -jid $ROOM -nick me
         c.conn clear
         c.groupcall SendToChat $ROOM [j invite -ns urn:xmpp:call-invites:0 -id inv9]

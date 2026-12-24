@@ -115,6 +115,10 @@ proc ds_muc_presence {args} {
 
 # Helper: simulate a full MUC join
 proc ds_muc_join {room nick} {
+    # The room has said what it is here before, as any room joined once
+    # has: one never heard takes nothing with content until it has
+    # (test_room_unheard.tcl).
+    c muc KeepFeatures $room {muc_open}
     c muc join -jid $room -nick $nick
     c.conn feed [ds_muc_presence from $room/$nick]
 }

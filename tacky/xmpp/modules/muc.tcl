@@ -1641,7 +1641,7 @@ tacky::type tacky_muc {
         if {![info exists Rooms($roomJid)] || [info exists Hidden($roomJid)]} return
         set refused [expr {[xsearch $stanza -get @type] eq "error"
             && [dict get [stanza_error $stanza] condition] in {feature-not-implemented service-unavailable}}]
-        if {$refused == [dict getdef $Rooms($roomJid) infoRefused 0]} return
+        if {$refused eq [dict getdef $Rooms($roomJid) infoRefused 0]} return
         dict set Rooms($roomJid) infoRefused $refused
         $self TellHeard $roomJid
     }
