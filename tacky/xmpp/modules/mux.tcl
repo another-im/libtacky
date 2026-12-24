@@ -685,6 +685,11 @@ tacky::type tacky_mux {
     # Lobby -> its question as kept (ChoiceKept), and the state last told.
     variable Choice -array {}
     variable ChoiceTold -array {}
+    # Rooms whose subscription is still to be set once from the chat's own
+    # notification level (WantLevel): room -> 1, or "" once the store has
+    # been read; and those being asked on this stream.
+    variable LevelWanted ""
+    variable LevelAsked {}
     # The domains known as MUX services: domain -> 1, or 0 for one that
     # turned out to be none any more (OnMuxDomain). Read from the store once
     # (module state mux_domain since 1.5.0-beta2, and the domains of the
@@ -1091,6 +1096,7 @@ tacky::type tacky_mux {
         $client bus publish mux:<Channel> -jid $jid
         if {$pending && ![$self ModePending $jid]} { $self Settled $jid }
         $self TellChoice $jid
+        $self SetLevel $jid
     }
 
     # JID said its mode, or that it has none: what waited for it goes on.
@@ -1241,6 +1247,7 @@ tacky::type tacky_mux {
         # Not known as a MUX room before.
         if {$was eq "" && [$self ChannelOf $jid] eq ""} {
             if {$now eq "clear"} { $self NoteChoice $jid }
+            $self WantLevel $jid
         }
         $self Conflict $jid $jid [expr {$now eq "clear" ? "clear" : "encrypted"}] \
             [expr {$claimed eq "clear" ? "clear" : "encrypted"}]
@@ -2221,6 +2228,7 @@ tacky::type tacky_mux {
         dict unset Listing $room
         dict unset GuestJoins $room
         dict unset RoomForms $room
+        $self LevelDone $room
     }
 
     # -- membership ----------------------------------------------------------------
@@ -2478,6 +2486,7 @@ tacky::type tacky_mux {
         dict unset Heard $room
         $self SetMember $room member
         $self Follow $room
+        $self SetLevel $room
     }
 
     # We are a member of ROOM, which subscribes us to its space node
@@ -2580,6 +2589,7 @@ tacky::type tacky_mux {
         set Held {}
         set DomainAsked {}
         set Unsure {}
+        set LevelAsked {}
         set BookmarksIn 0
         set EndedEarly {}
         if {[$self IsGuest] || [catch {[$client store] module_prefix \
@@ -2782,6 +2792,93 @@ tacky::type tacky_mux {
         $self Ask set $room [j update-subscription -ns $NS { j subscribe -channel $ch -level $level }] \
             [mymethod OnSubscriptions [dict get $o -command]] [dict get $o -onerror] \
             "The room kept the subscription" {item-not-found "No such channel in this room"}
+    }
+
+    # -- the subscription of a converted room (mux-0 §8, since 1.5.0-beta2) ---------
+    #
+    # A room this device knew as a plain MUC one answers as a MUX room: our
+    # subscription to its lobby is `none`, which nobody chose (origin
+    # default, no hat). It is set once, by the level that decides the chat's
+    # alerts here; a choice (explicit) or a rule's level (hat) stays. Wanted
+    # until the room answered, over a restart (module state mux_level).
+
+    method LevelsWanted {} {
+        if {$LevelWanted eq ""} {
+            set LevelWanted [dict create]
+            if {[catch {[$client store] module_prefix [$client account_id] mux_level} rows]} { return {} }
+            foreach {room v} $rows { dict set LevelWanted $room 1 }
+        }
+        return $LevelWanted
+    }
+
+    # ROOM's first answer as a MUX one: known as a MUC before?
+    method WantLevel {room} {
+        if {[$self IsGuest] || [catch {$client muc KeptFeatures $room} kept] || $kept eq ""} return
+        $self LevelsWanted
+        dict set LevelWanted $room 1
+        catch {
+            [$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                [$client account_id] mux_level $room 1]]
+        }
+    }
+
+    method LevelDone {room} {
+        if {![dict exists [$self LevelsWanted] $room]} return
+        dict unset LevelWanted $room
+        catch {
+            [$client store] commit [list [::tacky::core::storage::op_module_delete \
+                [$client account_id] mux_level $room]]
+        }
+    }
+
+    # Members are answered alone: asked once the room says we are one (its
+    # answer to our join or question, our own presence there), or we are in.
+    method SetLevel {room} {
+        if {![dict exists [$self LevelsWanted] $room] || [dict exists $LevelAsked $room]} return
+        if {[$self MemberState $room] ne "member"
+                && ([catch {$client muc is_joined -jid $room} in] || !$in)} return
+        dict set LevelAsked $room 1
+        $client iq request -type get -to $room -payload [j subscriptions -ns $NS] \
+            -command [mymethod OnLevelNow $room]
+    }
+
+    method OnLevelNow {room stanza} {
+        dict unset LevelAsked $room
+        if {[xsearch $stanza -get @type] ne "result"} {
+            # Not a member yet, or no answer: asked again when one is.
+            if {[dict get [stanza_error $stanza] condition] eq "feature-not-implemented"} { $self LevelDone $room }
+            return
+        }
+        set level none
+        foreach s [::tacky::mux::subscriptions $stanza] {
+            if {[dict get $s channel] ne $room} continue
+            if {[dict get $s level] eq "none" && [dict get $s origin] eq "default" && [dict get $s hat] eq ""} {
+                set level [$self AlertLevel $room]
+            }
+            break
+        }
+        if {$level eq "none"} { $self LevelDone $room; return }
+        dict set LevelAsked $room 1
+        jlog inform "mux: $room was a MUC room, and we are subscribed to nothing there: set to $level, as its alerts are"
+        $client iq request -type set -to $room \
+            -payload [j update-subscription -ns $NS { j subscribe -channel $room -level $level }] \
+            -command [mymethod OnLevelSet $room]
+    }
+
+    method OnLevelSet {room stanza} {
+        dict unset LevelAsked $room
+        if {[xsearch $stanza -get @type] ne "result" && ([xsearch $stanza error -get @type] eq "wait"
+                || [dict get [stanza_error $stanza] condition] eq "undefined-condition")} return
+        $self LevelDone $room
+    }
+
+    # The level that decides the alerts of ROOM's chat here, as a
+    # subscription's. The service reads no mention inside the encryption, so
+    # in an encrypted lobby `mentions` would bring nothing: all.
+    method AlertLevel {room} {
+        set level [$client notify Standing $room?join]
+        if {$level eq "quiet" || ($level eq "mentions" && [$self ModeOf $room] ne "clear")} { return all }
+        return $level
     }
 
     method OnSubscriptions {command stanza} {

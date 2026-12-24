@@ -3065,4 +3065,106 @@ test mux-a-lobby-s-encryption-is-in-what-the-host-reads \
         lappend r [lobby_row]
     } -result {omemo omemo omemo omemo none {omemo -}}
 
+# -- the subscription of a converted room (mux-0 §8, since 1.5.0-beta2) ----------
+
+# The lobby's subscription as the service has it: ATTRS of its row.
+proc level_service {args} {
+    set ::sub $args
+    on subscriptions {apply {{iq p} {
+        ok [j subscriptions -ns $::NS { j subscription -channel $::ROOM {*}$::sub }]
+    }}}
+    on update-subscription {apply {{iq p} {
+        set ::sub [list -level [xsearch $p subscribe -get @level] -origin explicit]
+        ok [j subscriptions -ns $::NS { j subscription -channel $::ROOM {*}$::sub }]
+    }}}
+}
+proc levels_set {} {
+    lmap iq [dict getdef $::seen update-subscription {}] { xsearch [Payload $iq] subscribe -get @level }
+}
+
+test mux-a-converted-room-s-subscription-follows-its-alerts \
+    {level none, origin default, no hat: set once to what the chat alerts by here; mentions are all where the lobby is encrypted; silenced it stays none; a mute for a time counts as what is under it} \
+    {*}$m2_env -body {
+        set r {}
+        foreach {n policy enc} [list \
+            a {} "" b {} omemo c {-muted 0} "" d {-muted 1 -mentions 0} "" e {-muted 1 -mentions 0} omemo \
+            f {-muted 0 -quiet 1} "" g {all timed} "" h {none timed} "" i {{} timed} "" j {{} timed} omemo] {
+            set ::ROOM $n@$SVC
+            set ::seen {}
+            was_muc
+            if {[lindex $policy 1] eq "timed"} {
+                switch -- [lindex $policy 0] {
+                    all { c notify set -chat $ROOM?join -muted 0 }
+                    none { c notify set -chat $ROOM?join -muted 1 -mentions 0 }
+                }
+                c chats mute -jid $ROOM?join -until 3600
+            } elseif {[llength $policy]} { c notify set -chat $ROOM?join {*}$policy }
+            level_service -level none -origin default
+            converted $enc
+            standing $ROOM/me member
+            fake_run
+            # Never twice.
+            level_service -level none -origin default
+            converted $enc
+            standing $ROOM/me member
+            fake_run
+            lappend r $n [levels_set] [llength [dict getdef $::seen subscriptions {}]]
+        }
+        set r
+    } \
+      -result {a mentions 1 b all 1 c all 1 d {} 1 e {} 1 f all 1 g all 1 h {} 1 i mentions 1 j all 1}
+
+test mux-a-level-somebody-chose-is-left-alone \
+    {explicit, even none; a rule's none with its hat; any level but none; a room that was a MUX one already; one never known as a MUC: nothing is set} \
+    {*}$m2_env -body {
+        foreach {n sub} {
+            a {-level none -origin explicit} b {-level none -origin default -hat https://ns.another.im/mux/hat/1}
+            c {-level mentions -origin default} d {-level none}
+        } {
+            set ::ROOM $n@$SVC
+            was_muc
+            level_service {*}$sub
+            converted
+            standing $ROOM/me member
+            fake_run
+        }
+        set r [list [levels_set] [llength [dict get $::seen subscriptions]]]
+        level_service -level none -origin default
+        [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] mux_channel [list old@$SVC] \
+            [list room old@$SVC kind text]]]
+        foreach n {old new} {
+            set ::ROOM $n@$SVC
+            if {$n eq "old"} { c muc KeepFeatures $ROOM muc_membersonly }
+            lobby_service ""
+            c muc join -jid $ROOM -nick me
+            fake_run
+            standing $ROOM/me member
+            fake_run
+        }
+        lappend r [levels_set] [llength [dict get $::seen subscriptions]]
+    } -result {{} 4 {} 4}
+
+test mux-a-converted-room-s-level-is-set-when-the-room-answers \
+    {no answer about our subscriptions, then a new start: asked again when the room says we are a member, then never} \
+    {*}$m2_env -body {
+        was_muc
+        level_service -level none -origin default
+        on subscriptions {apply {{iq p} { list error remote-server-timeout }}}
+        converted
+        set r [list [levels_set] [llength [dict get $::seen subscriptions]]]
+        level_service -level none -origin default
+        set m [tacky_mux create %AUTO% -client c]
+        $m NoteMember $ROOM
+        fake_run
+        lappend r [levels_set]
+        $m NoteMember $ROOM
+        fake_run
+        $m destroy
+        set m [tacky_mux create %AUTO% -client c]
+        $m NoteMember $ROOM
+        fake_run
+        $m destroy
+        lappend r [levels_set] [llength [dict get $::seen subscriptions]]
+    } -result {{} 1 mentions mentions 2}
+
 cleanupTests

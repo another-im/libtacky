@@ -1098,6 +1098,24 @@ goes to the invitee alone, so ours is a local row (StoreOwnInvite), on
 this device only. The service pre-adds with no subscription, so
 accept_invite's native join asks for the lobby at `all`.
 
+**A MUX lobby's mode, and an address that has not said (2026-12-24, since
+1.5.0-beta2).** A room's own address may be an OMEMO channel (mux-0 §6.4).
+mux.tcl keeps its mode where a channel's is (module state `mux_mode`: clear,
+encrypted, sealed, unsupported), from four places of the room's own service:
+the `encryption` of its disco#info, its space item, `<created/>` and
+`<joined/>`. Clear to encrypted is silent, encrypted is for good
+(`<ModeConflict>`). An address on a service known as MUX (`mux_domain`, in
+the backup too) with no mode kept is pending: MustEncrypt is 1 until
+`mux:<ModeSettled>`, so nothing goes in the clear to a lobby after an
+upgrade, a restore or a conversion before the room has answered. A domain
+stops being MUX by its own disco#info alone. A dot in an address says
+nothing: `a.b@D` is a channel of `a@D` when its service says so. A room known
+as a plain MUC one and encrypted in, whose lobby turns out clear, goes on
+encrypting; the host may ask once (`LobbyChoice`). Its subscription, `none`
+after a conversion and chosen by nobody, is set once from the chat's alert
+level (`SetLevel`); a MUC/Sub subscription does not follow the nick on a MUX
+service, where a subscribe is a choice of the level.
+
 **A room-relayed invite naming its own occupant (2026-11-10, since 1.2.6,
 interop vm/batch-2 C).** A semi-anonymous room relays a member's mediated
 invitation naming the inviter by occupant JID (`<invite from='room/nick'/>`,
