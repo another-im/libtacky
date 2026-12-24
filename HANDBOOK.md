@@ -2274,7 +2274,7 @@ The HTTP a host asks Tacky to make -- uploads, downloads and plain requests -- o
                    occupant_id?: string, path?: string, resume?: bool, sticker?: bool,
                    timeout_ms?: int}   -> HttpDownloadReply
     http request {method: string, url: string, acc?: jid, body?: string, headers?: {string: string},
-                  id?: string, timeout_ms?: int, type?: string}   -> HttpRequestReply
+                  id?: string, proxy?: string, timeout_ms?: int, type?: string}   -> HttpRequestReply
     http upload {id: string, url: string, acc?: jid, data?: base64, headers?: {string: string},
                  method?: string, path?: string, timeout_ms?: int, type?: string}   -> HttpUploadReply
 
