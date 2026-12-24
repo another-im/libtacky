@@ -110,6 +110,7 @@ proc vc_relay {src srcFull dst dstBare} {
         if {[jid bare $to] ne $dstBare} continue
         dict set st attrs from $srcFull
         if {$::vc_nomux} { set st [vc_strip_mux $st] }
+        if {$::vc_audio_only} { set st [vc_accept_audio_only $st] }
         set child ""
         if {[llength [dict get $st children]]} {
             set child [dict get [lindex [dict get $st children] 0] tag]
@@ -125,6 +126,7 @@ proc vc_relay {src srcFull dst dstBare} {
 # out of what crosses, so each side sees the other offer and answer with
 # neither, as such a peer would.
 set ::vc_nomux 0
+set ::vc_audio_only 0
 set ::vc_rtcp 0
 proc vc_strip_mux {node} {
     if {[dict get $node tag] eq "candidate"
@@ -290,6 +292,9 @@ test video-rtc-call-streams-both-ways {juliet calls romeo with video; both see t
         set jp [vc_event $J <VideoPreview>]
         lappend r [list track-mid [vc_key $jt -mid] [vc_key $jt -direction] \
             [vc_key $jp -direction]]
+        # Both sides say the other sends (issue #138: the caller's said no).
+        lappend r [list video-remote [vc_key [lindex [c.calls list] 0] video_remote] \
+            [vc_key [lindex [c2.calls list] 0] video_remote]]
         # Four streams: each side's camera preview and each side's view of
         # the other ($::vc_distinct names, below).
         set streams [list [vc_key $jt -name] [vc_key $rt -name] \
@@ -328,6 +333,7 @@ test video-rtc-call-streams-both-ways {juliet calls romeo with video; both see t
     } -result [list \
         {incoming-video 1} \
         {track-mid video incoming preview} \
+        {video-remote 1 1} \
         [list distinct-streams $::vc_distinct] \
         {encryption omemo undecided omemo undecided} \
         {serving socket socket socket socket} \
@@ -335,6 +341,44 @@ test video-rtc-call-streams-both-ways {juliet calls romeo with video; both see t
         {after-hangup gone gone gone gone} \
         {ended 1 out 1 in 1 1} \
         {failed 0 0}]
+
+# A peer that takes a video call as a voice call (issue #137): the relay takes
+# the video content, and its name in the BUNDLE group, out of the callee's
+# session-accept.
+proc vc_accept_audio_only {st} {
+    set jn [xsearch $st jingle -ns urn:xmpp:jingle:1 -get node]
+    if {$jn eq "" || [xsearch $jn -get @action] ne "session-accept"} { return $st }
+    set drop {}
+    foreach c [xsearch $jn content -gather node] {
+        if {[xsearch $c description -ns urn:xmpp:jingle:apps:rtp:1 -get @media] eq "video"} {
+            lappend drop [xsearch $c -get @name]
+        }
+    }
+    dict set st children [list [calls_jingle_without $jn $drop]]
+    return $st
+}
+
+test video-rtc-accept-without-video {juliet calls with video and romeo's accept has the audio alone: the call connects as a voice call and she is told there is no video} \
+    -constraints nativeMedia {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        set ::vc_audio_only 1
+        set waits {}
+        try {
+            set sid [c.calls start -to $R -video 1]
+            lappend waits [vc_wait {[vc_has $R <Incoming>]}]
+            c2.calls accept -sid $sid
+            lappend waits [vc_wait {[vc_has $J <Active>] || [vc_has $J <Failed>]}]
+            set row [lindex [c.calls list] 0]
+            set r [list [vc_has $J <Active>] [vc_has $J <Failed>] \
+                [vc_get $J <Renegotiated> -video_local] [vc_get $J <Renegotiated> -video_remote] \
+                [vc_key $row video_local] [vc_key $row video_remote]]
+            c.calls hangup -sid $sid
+            lappend waits [vc_wait {[vc_has $J <Ended>]}]
+            if {0 in $waits || [vc_has $J <Failed>]} { lappend r {*}[vc_diag] }
+            set r
+        } finally { set ::vc_audio_only 0 }
+    } -result {1 0 0 0 0 0}
 
 test video-rtc-audio-call-has-no-video {the same rig without -video connects and never names a stream} \
     -constraints nativeMedia {*}$vc_env -body {
@@ -882,6 +926,149 @@ test video-rtc-no-media-after-the-call-ends-here {a call that ends here with any
 # levels (each side's null device records a tone), counts the RTP both ways
 # and names the selected pair; datachannel measures neither, which
 # stats leaves out.
+# Juliet's ICE restart on a live call: 1 once it is over with both sides on
+# new credentials and connected, else what stood in the way.
+proc vc_restarts {sid} {
+    set before [list [vc_ufrags c $sid] [vc_ufrags c2 $sid]]
+    set from [llength $::_emitted]
+    if {![c.calls RestartIce $sid]} { return "not started" }
+    set ok [vc_wait {[vc_ufrags c $sid] ne [lindex $before 0] && [vc_ufrags c2 $sid] ne [lindex $before 1]
+        && [dict get [c.calls stats -sid $sid] connection] eq "connected"} 5000]
+    vc_settle
+    set wrong {}
+    foreach e [lrange $::_emitted $from end] {
+        if {[lindex $e 0] eq "calls" && [lindex $e 1] in {<Warning> <Failed>}} {
+            lappend wrong [dict getdef [lrange $e 2 end] -reason ""]
+        }
+    }
+    # The path never broke, so nothing told the restart's wait it is over.
+    c.calls CancelRestartWait $sid
+    c2.calls CancelRestartWait $sid
+    if {$ok && ![llength $wrong]} { return 1 }
+    list $ok $wrong
+}
+
+test video-rtc-ice-restart-with-a-rejected-line {an ICE restart on a call whose descriptions keep a rejected video line -- an accept without video, a content-add rejected, a video removed again -- keeps the line in its place on both sides} \
+    -constraints webrtcMedia {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        set r {}
+        # An accept without video.
+        set ::vc_audio_only 1
+        try {
+            set sid [c.calls start -to $R -video 1]
+            vc_wait {[vc_has $R <Incoming>]}
+            c2.calls accept -sid $sid
+            vc_wait {[vc_has $J <Active>] && [vc_has $R <Active>]}
+            vc_settle
+        } finally { set ::vc_audio_only 0 }
+        lappend r [list left-out [vc_restarts $sid]]
+        c.calls hangup -sid $sid
+        vc_settle
+        # A content-add the peer takes for its own and rejects.
+        set ::_emitted {}
+        set sid [vc_audio_call]
+        rename vc_relay vc_relay_plain
+        proc vc_relay {src srcFull dst dstBare} {
+            if {$src eq "c"} {
+                foreach st [c.conn get_written] {
+                    set jn [xsearch $st jingle -ns urn:xmpp:jingle:1 -get node]
+                    if {$jn eq "" || [xsearch $jn -get @action] ne "content-add"} continue
+                    c.conn feed [j iq -type result -from $::test::vc::RFULL -id [xsearch $st -get @id]]
+                    c.conn feed [j iq -type set -from $::test::vc::RFULL -id rj2 {
+                        j jingle -ns urn:xmpp:jingle:1 -action content-reject -sid [xsearch $jn -get @sid] {
+                            foreach n [xsearch $jn content -gather @name] { j content -creator initiator -name $n }
+                            j reason { j failed-application }
+                        }
+                    }]
+                    c.conn clear
+                    return
+                }
+            }
+            vc_relay_plain $src $srcFull $dst $dstBare
+        }
+        try {
+            c.calls set_video -sid $sid -on 1
+            vc_wait {[vc_has $J <Renegotiated>]}
+        } finally {
+            rename vc_relay ""
+            rename vc_relay_plain vc_relay
+        }
+        vc_settle
+        lappend r [list rejected [vc_restarts $sid]]
+        # A video both had, then taken away by the peer's content-remove.
+        set ::_emitted {}
+        c.calls set_video -sid $sid -on 1
+        vc_wait {[vc_has $J <Renegotiated>] && [vc_has $R <Renegotiated>]}
+        vc_settle
+        set names [lmap {n -} [c.calls ContentsOf $sid video] {set n}]
+        set refs [lmap n $names {list initiator $n ""}]
+        set ::_emitted {}
+        c2.calls OfferRemoval $sid $names
+        c2.calls SendContentAction $sid content-remove $refs
+        vc_wait {[vc_has $J <Renegotiated>] && [vc_has $R <Renegotiated>]}
+        vc_settle
+        lappend r [list removed [llength $names] [vc_restarts $sid]]
+        c.calls hangup -sid $sid
+        vc_settle
+        set r
+    } -result {{left-out 1} {rejected 1} {removed 1 1}}
+
+test video-rtc-direct-start-sends-nothing-before-the-accept {juliet's video call started directly (calls.tcl "The direct start"), her microphone and camera open, the device ringing and trickling a candidate: a second on, not a packet has left, and the pc has not begun to connect} \
+    -constraints webrtcMedia {*}$vc_env -body {
+        set q [j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category client -type pc -name x
+            foreach f [list {*}$::tacky_caps::CALL_FEATURES urn:xmpp:jingle:apps:dtls:0] { j feature -var $f }
+        }]
+        c.conn feed [j presence -from $::test::vc::RFULL {
+            j c -ns http://jabber.org/protocol/caps -hash sha-1 -node http://example.test \
+                -ver [c.caps HashDiscoQuery $q]
+        }]
+        c.conn feed [j iq -type result -from $::test::vc::RFULL \
+            -id [xsearch [lindex [c.conn get_written] end] -get @id] { j #as-is $q }]
+        set ms $::tacky_calls::DIRECT_START_MS
+        set ::tacky_calls::DIRECT_START_MS 1
+        c.conn clear
+        try {
+            set sid [c.calls start -to $::test::vc::RBARE -video 1]
+            # Romeo is a device that only rings: nothing reaches his client.
+            set initiate ""
+            set until [expr {[clock milliseconds] + 10000}]
+            while {$initiate eq "" && [clock milliseconds] < $until} {
+                after 20 {set ::vc_tick 1}
+                vwait ::vc_tick
+                foreach w [c.conn get_written] {
+                    if {[xsearch $w services -get node] ne ""} { set asked $w }
+                    if {[xsearch $w jingle -get @action] eq "session-initiate"} { set initiate $w }
+                }
+                if {[info exists asked]} {
+                    vc_answer_server c $::test::vc::JFULL $asked
+                    unset asked
+                    c.conn clear
+                }
+            }
+            c.conn feed [j iq -type result -from $::test::vc::RFULL -id [xsearch $initiate -get @id]]
+            set name [lindex [xsearch $initiate jingle content -gather @name] 0]
+            c.conn feed [j iq -type set -from $::test::vc::RFULL -id vt1 {
+                j jingle -ns urn:xmpp:jingle:1 -action transport-info -sid $sid {
+                    j content -creator initiator -name $name {
+                        j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag defg -pwd defdefdefdefdefdefdefdef {
+                            j candidate -component 1 -foundation 1 -generation 0 -id c1 -ip 127.0.0.1 \
+                                -network 0 -port 40404 -priority 1 -protocol udp -type host
+                        }
+                    }
+                }
+            }]
+            after 1000 {set ::vc_tick 1}
+            vwait ::vc_tick
+            set st [c.calls stats -sid $sid]
+            set r [list [vc_has $::test::vc::JBARE <VideoPreview>] [dict get [lindex [c.calls list] 0] state] \
+                [dict getdef $st connection ""] [dict getdef $st packets_sent 0] [dict getdef $st bytes_sent 0]]
+            c.calls hangup -sid $sid
+            set r
+        } finally { set ::tacky_calls::DIRECT_START_MS $ms }
+    } -result {1 proposed new 0 0}
+
 test video-rtc-stats-of-a-live-call-both-ways {calls stats on each side of a live audio call: audio sent and heard, packets and bytes both ways, the selected pair's types, an error for a sid the account does not hold} \
     -constraints nativeMedia {*}$vc_env -body {
         set J $::test::vc::JBARE

@@ -782,6 +782,327 @@ test calls-omemo-initiate-not-a-fingerprint-fails-closed {a sealed payload that 
              [dict exists [calls_state] tk-c3]
     } -result {security-error 1 0}
 
+# -- A session started without a <proceed/> (calls.tcl, "The direct start") --
+
+# Juliet calls romeo, whose one device takes Jingle calls and does not
+# announce XEP-0353: nothing answers the propose, and the session-initiate
+# is out and acknowledged.
+proc ::test::callsomemo::juliet_calls_directly {{ack 1}} {
+    variable ROMEO; variable RFULL; variable JFULL; variable OFFER
+    set q [j query -ns http://jabber.org/protocol/disco#info {
+        j identity -category client -type pc -name garden
+        foreach f [list {*}$::tacky_caps::CALL_FEATURES urn:xmpp:jingle:apps:dtls:0] { j feature -var $f }
+    }]
+    c conn feed [j presence -from $RFULL -to $JFULL {
+        j c -ns http://jabber.org/protocol/caps -hash sha-1 -node http://example.test \
+            -ver [c caps HashDiscoQuery $q]
+    }]
+    foreach w [c conn get_written] {
+        if {[xsearch $w -get @to] eq $RFULL && [llength [xsearch $w query -ns http://jabber.org/protocol/disco#info]]} {
+            c conn feed [j iq -type result -from $RFULL -to $JFULL -id [xsearch $w -get @id] { j #as-is $q }]
+        }
+    }
+    set ms $::tacky_calls::DIRECT_START_MS
+    set ::tacky_calls::DIRECT_START_MS 1
+    set sid [c.calls start -to $ROMEO]
+    after 40 {set ::test::callsomemo::tick 1}
+    vwait ::test::callsomemo::tick
+    set ::tacky_calls::DIRECT_START_MS $ms
+    if {[dict get [calls_state] $sid direct] == 0} { return $sid }
+    answerExtdisco
+    mockrtc::fire [pc $sid] localDescription sdp $OFFER sdpType offer
+    foreach w [c conn get_written] {
+        if {$ack && [xsearch $w jingle -get @action] eq "session-initiate"} {
+            c conn feed [j iq -type result -from $RFULL -to $JFULL -id [xsearch $w -get @id]]
+        }
+    }
+    return $sid
+}
+
+test calls-omemo-direct-start-is-unsealed-and-said {a first call started without a proceed goes to no announced device: in the clear both ways, encryption none} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        set sid [::test::callsomemo::juliet_calls_directly]
+        set t [::test::callsomemo::transportOf [::test::callsomemo::jingleSent session-initiate]]
+        c conn feed [::test::callsomemo::session session-accept $sid [list [::test::callsomemo::plainFp DD:EE:FF active]]]
+        list [xsearch $t fingerprint -ns $::test::callsomemo::NS_DTLS -get body] \
+            [dict get [lindex [::test::callsomemo::eventsNamed <Security>] 0] -encryption] \
+            [dict get [calls_state] $sid accepted]
+    } -result {AA:BB:CC none 1}
+
+# What a call that may not start directly did after DIRECT_START_MS: the
+# session-initiates sent, the peer connections made, its state.
+proc ::test::callsomemo::undirected {sid} {
+    list [jingleSent session-initiate] [llength [mockrtc::calls create-peer]] \
+        [dict get [calls_state] $sid state]
+}
+
+test calls-omemo-no-direct-start-to-a-sealed-contact {a contact whose calls were sealed before, now announcing no XEP-0353 and not answering (a server may do both): no unsealed session; the call stays proposed, and a late proceed starts the sealed one} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        c.calls NoteSealed $::test::callsomemo::ROMEO
+        set sid [::test::callsomemo::juliet_calls_directly]
+        set waited [::test::callsomemo::undirected $sid]
+        c conn feed [::test::callsomemo::jmi proceed $sid $::test::callsomemo::RDEV]
+        ::test::callsomemo::answerExtdisco
+        mockrtc::fire [::test::callsomemo::pc $sid] localDescription sdp $::test::callsomemo::OFFER sdpType offer
+        ::test::callsomemo::settle
+        set t [::test::callsomemo::transportOf [::test::callsomemo::jingleSent session-initiate]]
+        set enc [xsearch $t fingerprint -ns $::test::callsomemo::NS encrypted -get node]
+        list $waited [::test::callsomemo::romeoOpens $enc] \
+            [llength [xsearch $t fingerprint -ns $::test::callsomemo::NS_DTLS -gather node]]
+    } -result {{{} 0 proposed} AA:BB:CC 0}
+
+test calls-omemo-direct-start-proceed-then-accept-before-the-ack {the same device's proceed names its OMEMO device and its accept overtakes its answer to our session-initiate: the accept has to be sealed all the same} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        set sid [::test::callsomemo::juliet_calls_directly 0]
+        c conn feed [::test::callsomemo::jmi proceed $sid $::test::callsomemo::RDEV]
+        c conn feed [::test::callsomemo::session session-accept $sid [list [::test::callsomemo::plainFp DD:EE:FF active]]]
+        list [dict exists [calls_state] $sid] \
+            [xsearch [::test::callsomemo::jingleSent session-terminate] reason * -get tag]
+    } -result {0 security-error}
+
+test calls-omemo-no-direct-start-before-the-identity-is-loaded {with OMEMO here and its identity not loaded, nothing says which devices are verified: no direct start} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        foreach v [c.omemo info vars] { if {[string match *::Keys $v]} { set k $v } }
+        set save [set $k]
+        set out [list [c.calls DirectForbidden $::test::callsomemo::ROMEO]]
+        set $k ""
+        try {
+            lappend out [expr {[c.calls DirectForbidden $::test::callsomemo::ROMEO] ne ""}]
+        } finally { set $k $save }
+    } -result {{} 1}
+
+test calls-omemo-no-direct-start-by-the-stored-record {the record is the account's, kept across restarts: read from the store with nothing in memory, and a store that cannot be read forbids too} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        set first [c.calls DirectForbidden $::test::callsomemo::ROMEO]
+        c.calls NoteSealed $::test::callsomemo::ROMEO
+        foreach v [c.calls info vars] { if {[string match *::SealedPeers $v]} { set $v {} } }
+        set stored [c.calls DirectForbidden $::test::callsomemo::RFULL]
+        list $first [string match "*sealed before" $stored]
+    } -result {{} 1}
+
+test calls-omemo-no-direct-start-to-a-verified-contact {a contact with a device the user verified, never called before: no unsealed session either, unless the chat's OMEMO is off} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        c omemo prepare_chat -jid $::test::callsomemo::ROMEO
+        ::test::callsomemo::settle
+        c omemo trust -jid $::test::callsomemo::ROMEO -device $::test::callsomemo::RDEV -state trusted
+        set sid [::test::callsomemo::juliet_calls_directly]
+        set out [list [::test::callsomemo::undirected $sid]]
+        c omemo set_enabled -jid $::test::callsomemo::ROMEO -value 0
+        lappend out [c.calls DirectForbidden $::test::callsomemo::ROMEO]
+    } -result {{{} 0 proposed} {}}
+
+test calls-omemo-direct-start-late-proceed-with-a-device-is-held-to-it {the device of the direct session announces its OMEMO device in a late proceed: an accept in the clear ends the call, a sealed one is verified} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        ::test::callsomemo::romeoLearnsJuliet
+        set out {}
+        foreach how {plain sealed} {
+            set sid [::test::callsomemo::juliet_calls_directly]
+            c conn feed [::test::callsomemo::jmi proceed $sid $::test::callsomemo::RDEV]
+            ::test::callsomemo::settle
+            set fp [if {$how eq "plain"} {
+                ::test::callsomemo::plainFp DD:EE:FF active
+            } else {
+                ::test::callsomemo::sealedFp [::test::callsomemo::romeoSeals DD:EE:FF] active
+            }]
+            c conn feed [::test::callsomemo::session session-accept $sid [list $fp]]
+            if {[dict exists [calls_state] $sid]} {
+                lappend out [dict get [calls_state] $sid encryption]
+                c.calls hangup -sid $sid
+            } else {
+                lappend out [xsearch [::test::callsomemo::jingleSent session-terminate] reason * -get tag]
+            }
+            c conn clear
+        }
+        set out
+    } -result {security-error omemo}
+
+# -- An OMEMO 2 seal over the whole <fingerprint/> (issue #135) --
+#
+# Some peers put the whole XEP-0320 element in the envelope's <content/>, so
+# that its hash and setup are sealed with the digits, where the draft (and an
+# OMEMO 0.3 payload) has the digits as text.
+
+set ::test::callsomemo::FP256 [join [lrepeat 32 AB] :]
+
+# Romeo learns juliet's OMEMO 2 keys from what she published.
+proc ::test::callsomemo::romeoLearnsJuliet2 {} {
+    variable JBARE; variable ROMEO; variable RDEV
+    set dev [c omemo device_id]
+    $::R set_device_list $JBARE v2 [list $dev]
+    $::R set_device_list $ROMEO v2 [list $RDEV]
+    set bundle [srv item $JBARE [::xmpp::client::omemo::bundlesNode v2 $dev] $dev]
+    if {$bundle eq ""} { error "juliet published no OMEMO 2 bundle" }
+    $::R set_bundle $JBARE $dev [::xmpp::client::omemo::bundleFromNode $bundle v2]
+    srv put $ROMEO [::xmpp::client::omemo::devicesNode v2] current \
+        [::xmpp::client::omemo::deviceListToNode v2 [list $RDEV]]
+    srv put $ROMEO [::xmpp::client::omemo::bundlesNode v2 $RDEV] $RDEV \
+        [::xmpp::client::omemo::bundleToNode [$::R bundle v2]]
+}
+
+# $nodes sealed by romeo as an envelope's whole <content/>.
+proc ::test::callsomemo::romeoSeals2 {nodes} {
+    variable JBARE; variable ROMEO
+    set env [::tacky::xmpp::sce::serialize [::tacky::xmpp::sce::wrap $nodes -to $JBARE -from $ROMEO]]
+    set r [$::R encrypt v2 [list $JBARE] $env]
+    if {[dict get $r status] ne "ok"} { error "romeo cannot encrypt: $r" }
+    return [::xmpp::client::omemo::encToNode [dict get $r enc]]
+}
+
+# The element romeo seals: $args over a good one's attributes, "" for none.
+proc ::test::callsomemo::innerFp {args} {
+    variable NS_DTLS; variable FP256
+    set o [dict merge [list -ns $NS_DTLS -hash sha-256 -setup actpass -body $FP256] $args]
+    set opts {}
+    dict for {k v} $o { if {$v ne ""} { lappend opts $k $v } }
+    return [j fingerprint {*}$opts]
+}
+
+# Romeo's call with $fp as its transport's sealed fingerprint: {the DTLS
+# lines the backend was given, the peer connections made, how the call was
+# ended on the wire, <Failed>'s reason, <Encryption> events}.
+proc ::test::callsomemo::sealedOffer {sid fp} {
+    romeo_calls $sid [list $fp]
+    set lines {}
+    foreach l [split [remoteSdp] \n] {
+        if {[regexp {^a=(fingerprint|setup):} $l]} { lappend lines [string trim $l] }
+    }
+    set failed [lindex [eventsNamed <Failed>] 0]
+    set term [jingleSent session-terminate]
+    list $lines [llength [mockrtc::calls create-peer]] \
+        [expr {$term eq "" ? "" : [xsearch $term reason * -get tag]}] \
+        [expr {$failed eq "" ? "" : [dict get $failed -reason]}] \
+        [llength [eventsNamed <Encryption>]]
+}
+
+proc ::test::callsomemo::up2 {} {
+    up
+    romeoOffers
+    romeoLearnsJuliet2
+}
+
+test calls-omemo2-sealed-element-is-opened {an OMEMO 2 seal over the whole <fingerprint/> element: its digits, hash and setup reach the backend, and the call is verified} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up2
+        set r [::test::callsomemo::sealedOffer tk-e1 [::test::callsomemo::sealedFp \
+            [::test::callsomemo::romeoSeals2 [list [::test::callsomemo::innerFp]]]]]
+        set ev [lindex [::test::callsomemo::eventsNamed <Encryption>] 0]
+        list $r [dict get $ev -encryption] [dict get $ev -device]
+    } -result [list [list [list "a=fingerprint:sha-256 $::test::callsomemo::FP256" a=setup:actpass] 1 {} {} 1] \
+        omemo $::test::callsomemo::RDEV]
+
+test calls-omemo2-sealed-text-is-opened {an OMEMO 2 seal over the text alone (a <body/>) is read as before} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up2
+        lrange [::test::callsomemo::sealedOffer tk-e2 [::test::callsomemo::sealedFp \
+            [::test::callsomemo::romeoSeals2 [list [j body -ns jabber:client -body AA:BB:CC]]]]] 0 2
+    } -result {{{a=fingerprint:sha-256 AA:BB:CC} a=setup:actpass} 1 {}}
+
+test calls-omemo2-sealed-element-attributes-come-from-inside {an outer element without hash and setup: both are the sealed element's} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up2
+        set enc [::test::callsomemo::romeoSeals2 [list [::test::callsomemo::innerFp]]]
+        lrange [::test::callsomemo::sealedOffer tk-e3 \
+            [j fingerprint -ns $::test::callsomemo::NS { j #as-is $enc }]] 0 2
+    } -result [list [list "a=fingerprint:sha-256 $::test::callsomemo::FP256" a=setup:actpass] 1 {}]
+
+# What must end the call, before any peer connection is made: {name what
+# the sealed content, the outer attributes, a word of the reason}.
+foreach {name what nodes outer why} [list \
+    hash-mismatch {the outer hash is not the sealed one (a server rewrote it)} \
+        {[::test::callsomemo::innerFp]} {-hash sha-512 -setup actpass} {differs from the one beside} \
+    setup-mismatch {the outer setup is not the sealed one} \
+        {[::test::callsomemo::innerFp]} {-hash sha-256 -setup passive} {differs from the one beside} \
+    no-inner-setup {the sealed element names no setup: the unprotected one does not stand in} \
+        {[::test::callsomemo::innerFp -setup {}]} {-hash sha-256 -setup actpass} {no DTLS role} \
+    no-inner-hash {the sealed element names no hash: the unprotected one does not stand in} \
+        {[::test::callsomemo::innerFp -hash {}]} {-hash sha-256 -setup actpass} {not supported} \
+    second-element {two sealed <fingerprint/> elements} \
+        {[::test::callsomemo::innerFp] [::test::callsomemo::innerFp -setup active]} \
+        {-hash sha-256 -setup actpass} {not a fingerprint} \
+    other-element-beside {another element beside the sealed <fingerprint/>} \
+        {[::test::callsomemo::innerFp] [j x -ns urn:example:x]} \
+        {-hash sha-256 -setup actpass} {not a fingerprint} \
+    text-beside {a <body/> with a fingerprint beside the sealed element} \
+        {[j body -ns jabber:client -body AA:BB:CC] [::test::callsomemo::innerFp]} \
+        {-hash sha-256 -setup actpass} {not a fingerprint} \
+    empty-text-beside {an empty <body/> beside the sealed element} \
+        {[j body -ns jabber:client] [::test::callsomemo::innerFp]} \
+        {-hash sha-256 -setup actpass} {not a fingerprint} \
+    wrong-namespace {a sealed <fingerprint/> of another namespace} \
+        {[::test::callsomemo::innerFp -ns urn:example:dtls]} {-hash sha-256 -setup actpass} {not a fingerprint} \
+    wrong-element {another element of the DTLS namespace} \
+        {[j print -ns urn:xmpp:jingle:apps:dtls:0 -hash sha-256 -setup actpass -body $::test::callsomemo::FP256]} \
+        {-hash sha-256 -setup actpass} {not a fingerprint} \
+    unsupported-hash {a hash that is not one we take, though both sides of the seal name it} \
+        {[::test::callsomemo::innerFp -hash md5 -body [join [lrepeat 16 AB] :]]} \
+        {-hash md5 -setup actpass} {not supported} \
+    digits-of-another-length {digits that are not the hash's length} \
+        {[::test::callsomemo::innerFp -body AA:BB:CC]} {-hash sha-256 -setup actpass} {not a sha-256} \
+    child-element {a sealed <fingerprint/> with an element inside} \
+        {[j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 -hash sha-256 -setup actpass -body $::test::callsomemo::FP256 { j x -ns urn:example:x }]} \
+        {-hash sha-256 -setup actpass} {not a fingerprint} \
+    nothing-sealed {an envelope with nothing in it} \
+        {} {-hash sha-256 -setup actpass} {not a fingerprint} \
+] {
+    test calls-omemo2-sealed-element-$name-fails-closed "$what: security-error, and no peer connection" \
+        {*}$::test::callsomemo::env -body [string map [list @NODES@ $nodes @OUTER@ $outer @WHY@ $why] {
+            ::test::callsomemo::up2
+            set enc [::test::callsomemo::romeoSeals2 [list @NODES@]]
+            set r [::test::callsomemo::sealedOffer tk-e4 \
+                [j fingerprint -ns $::test::callsomemo::NS @OUTER@ { j #as-is $enc }]]
+            set reason [lindex $r 3]
+            list [lindex $r 0] [lindex $r 1] [lindex $r 2] \
+                [expr {[string match "*@WHY@*" $reason] ? "why" : $reason}] [lindex $r 4]
+        }] -result {{} 0 security-error why 0}
+}
+unset -nocomplain name what nodes outer why
+
+test calls-omemo2-two-sealed-elements-in-a-transport-fail-closed {a transport with two sealed fingerprints, each of which would open, is ambiguous and ends the call} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up2
+        set fps {}
+        foreach setup {actpass active} {
+            lappend fps [::test::callsomemo::sealedFp \
+                [::test::callsomemo::romeoSeals2 [list [::test::callsomemo::innerFp -setup $setup]]] $setup]
+        }
+        ::test::callsomemo::romeo_calls tk-e5 $fps
+        list [llength [mockrtc::calls create-peer]] \
+            [xsearch [::test::callsomemo::jingleSent session-terminate] reason * -get tag]
+    } -result {0 security-error}
+
+test calls-omemo2-two-encrypted-in-a-fingerprint-fail-closed {a sealed fingerprint holding two <encrypted/> is ambiguous and ends the call} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up2
+        set one [::test::callsomemo::romeoSeals2 [list [::test::callsomemo::innerFp]]]
+        set two [::test::callsomemo::romeoSeals2 [list [::test::callsomemo::innerFp]]]
+        ::test::callsomemo::romeo_calls tk-e6 [list [j fingerprint -ns $::test::callsomemo::NS \
+            -hash sha-256 -setup actpass { j #as-is $one; j #as-is $two }]]
+        list [llength [mockrtc::calls create-peer]] \
+            [xsearch [::test::callsomemo::jingleSent session-terminate] reason * -get tag]
+    } -result {0 security-error}
+
+test calls-omemo-legacy-sealed-element-fails-closed {under OMEMO 0.3, whose payload is text, an element written out as that text is no fingerprint} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        ::test::callsomemo::romeoLearnsJuliet
+        set r [::test::callsomemo::sealedOffer tk-e7 [::test::callsomemo::sealedFp [::test::callsomemo::romeoSeals \
+            "<fingerprint xmlns='urn:xmpp:jingle:apps:dtls:0' hash='sha-256' setup='actpass'>$::test::callsomemo::FP256</fingerprint>"]]]
+        list [lindex $r 1] [lindex $r 2]
+    } -result {0 security-error}
+
 test calls-omemo-callee-plain-offer-stays-plain {a peer that seals nothing gets an answer in the clear} \
     {*}$::test::callsomemo::env -body {
         ::test::callsomemo::up

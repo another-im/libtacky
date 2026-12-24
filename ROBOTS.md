@@ -648,7 +648,10 @@ a chat's rows skip it (test_omemo_client.tcl `said`, test_omemo_muc.tcl
 `::t::rows`, the integration listeners).
 OMEMO 2's payload is a XEP-0420 envelope, `tacky::xmpp::sce` (Contract B).
 A call's sealed DTLS fingerprint (`encrypt`) and XEP-0396 key transports
-(`keyTransport`) stay 0.3, which carries an `<iv/>`. JET-OMEMO 2
+(`keyTransport`) stay 0.3, which carries an `<iv/>`. A peer's call may seal
+the whole XEP-0320 `<fingerprint/>` as an OMEMO 2 envelope's one element: hash
+and setup are then the sealed ones, anything else in the envelope ends the
+call (calls.tcl `jingle_sealed_fingerprint`, since 1.4.3). JET-OMEMO 2
 (`https://ns.another.im/jingle/jet-omemo/2`, docs/proposals/jet-omemo-2.md) carries
 the file's key and IV as a `<secret sid name cipher/>` in a full OMEMO 2
 message's envelope (`encrypt_content` / `decrypt_content`, never the empty
@@ -2259,7 +2262,20 @@ answers to the peer's, the Jingle path the page takes (calls.tcl
 "Renegotiation", autoAnswer 0 as for its first answer); Tacky never adds
 a track to the app's pc that is up, nor takes one off. Since
 1.3.0-rc9 a Muji leg renegotiates as a 1:1 call does (calls
-"Renegotiation"); a Matrix call and a gateway's do not (RenegBlocked).
+"Renegotiation"); a Matrix call does not (RenegBlocked); a gateway's
+renegotiates as any peer's.
+
+**The direct start (2026-12-24, since 1.4.3, issue #133).** `callable` does
+not ask for `urn:xmpp:jingle-message:0`. A call still opens with the
+`<propose/>`; only where no device of the contact announces XEP-0353 and
+nothing answers for `DIRECT_START_MS` does the session-initiate go to the
+best device (calls.tcl "The direct start", tests/client/test_calls_direct.tcl).
+Until its accept the call is `proposed` with `direct` 1 and its peer latched:
+a path that ends or moves such a call goes through `DropDirect`, which makes
+it a plain proposed call again, or ends in Finish, which retracts the propose
+instead of sending a finish. It goes unsealed, so it must not be a way to
+downgrade a call: `DirectForbidden` rules it out for a contact whose calls
+were sealed before or with a verified device.
 
 **Tools and docs (2026-10-07).** `tools/` is the minimum in use:
 `api/api.py` (check, gen, format, handbook) with `tcl.py` (the Tcl reader

@@ -30,6 +30,10 @@ moment, both are rejected; try again. `set_screen_share` needs a video
 content, so call it after video was added. A group call's leg
 renegotiates as a 1:1 call does; a Matrix call does not.
 
+Since 1.4.3 `<Renegotiated>` also comes, with both flags false, when the peer
+accepts a video call without its video. The call goes on as a voice call, and
+the answer the host applies has the video line rejected.
+
 On `host` the same exchange runs over `media <HostCommand>` and `media
 host_event`: the app's offer comes as a `localDescription` event of type
 `offer`, the answer goes back as `setRemoteDescription` of type `answer`,
@@ -64,6 +68,29 @@ picker or stops sharing from the system, our video is muted and the host
 gets `<ScreenShare>` for itself with `enabled 0` and a `<Warning>`. Turning
 the camera on again opens the camera. Android, Windows and macOS have no
 screen source yet, and the `remote` backend's host shares its own.
+
+### A contact that does not announce XEP-0353
+
+A contact is `callable` when one of its online devices announces Jingle RTP
+audio over ICE-UDP and `urn:xmpp:jingle-message:0`. Since 1.4.3 DTLS-SRTP
+(`urn:xmpp:jingle:apps:dtls:0`) will do in place of the last: XEP-0353 leaves
+its own discovery out on purpose, and some clients that support it do not
+announce it.
+
+Every call starts with the XEP-0353 `<propose/>`. When no device of the
+contact announces XEP-0353 and none has answered after five seconds, Tacky
+sends the session-initiate to the best device that takes calls. The host sees
+the same call: it stays `proposed`, `<Ringing>` comes if the device says it
+rings, and `<Active>`, `<Ended>` or `<Failed>` follow as ever. Only the media
+starts earlier, so the microphone (and the camera of a video call) opens
+while the call still rings; no sound or picture is sent before the contact
+accepts.
+A device that answers the `<propose/>` late gets the call, and a device that
+cannot take the session leaves it ringing for the others. Such a session is
+not OMEMO-verified (`encryption` is `none`), since nobody announced a device
+to seal for. So there is none with a contact whose calls were sealed before,
+or who has a device the user verified while the chat's OMEMO is on: that call
+rings out if nobody answers, and the log says why.
 
 ### Frame encryption on the app's or the page's WebRTC
 

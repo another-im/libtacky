@@ -244,7 +244,7 @@
         "audio_muted": {"type": "bool", "required": true, "doc": "We muted our audio (set_mute)."},
         "category": {"type": "ContentCategory", "doc": "Since 1.2.0. What the peer's video shows (XEP-0507): `camera`, or `screen` while it shares its screen (its video's category slides); absent on a call without video."},
         "encryption": {"type": "string", "doc": "`none`, or `omemo` once the peer's DTLS fingerprint was opened with OMEMO."},
-        "gateway": {"type": "string", "doc": "Since 1.3.0-rc1. The peer is a gateway's user (its domain's disco#info has an identity of category gateway): that identity's type, `telegram` for tackygram; \"\" for anyone else, and until the domain answered. Such a call shows no SAS of ours (sas empty until the gateway's own emoji come, calls.tcl \"A gateway's SAS\") and takes no video it did not start with (set_video on an audio call is <Renegotiated> rejected at once)."},
+        "gateway": {"type": "string", "doc": "Since 1.3.0-rc1. The peer is a gateway's user (its domain's disco#info has an identity of category gateway): that identity's type, `telegram` for tackygram; \"\" for anyone else, and until the domain answered. Such a call shows no SAS of ours (sas empty until the gateway's own emoji come, calls.tcl \"A gateway's SAS\"); its contents change as any peer's do (a content-add either way)."},
         "group": {"type": "jid", "doc": "For one leg of a group call (see `groupcall`) the call's room; `\"\"` for a one-to-one call. A leg never rings: it has no <Outgoing> or <Incoming>, and its <Active>, <Ended>, <Failed>, <Warning>, <VideoTrack>, <VideoPreview> and <VideoEnded> are the group call's, by the sid `groupcall <PeerJoined>` gave. Leave legs out of one-to-one call screens."},
         "held": {"type": "bool", "required": true, "doc": "We put the call on hold (set_hold)."},
         "omemo_trust": {"type": "string", "doc": "The sealing device's trust (`undecided|trusted|...`) when `encryption` is `omemo`."},
@@ -261,7 +261,7 @@
         "state": {"type": "string", "doc": "`proposed|ringing|proceeded|new|connecting|active`; nothing terminal is ever listed."},
         "video_local": {"type": "bool", "required": true},
         "video_muted": {"type": "bool", "required": true, "doc": "We muted our video (set_mute, set_video off)."},
-        "video_remote": {"type": "bool", "required": true}
+        "video_remote": {"type": "bool", "required": true, "doc": "The peer sends video: the call has a video content whose senders include it. On an incoming call its propose says so at first; on ours it is false until the peer accepts, and is then what its accept says (since 1.4.3; false for the whole call before). A renegotiation moves it (<Renegotiated>). A peer whose camera is off keeps it true: that is peer_video_muted."}
       }
     },
     "CallStats": {
@@ -369,7 +369,7 @@
         "ask": {"type": "string", "doc": "`subscribe` while our own request is unanswered."},
         "autojoin": {"type": "bool", "required": true},
         "bot": {"type": "bool", "doc": "Since 1.2.0. A 1:1 chat whose contact is a bot: its disco identity (through the XEP-0115 caps of a device online, or a disco#info answer of theirs) has category `client` type `bot`, on any server, a gateway's users among them. Learnt lazily and kept in the account's store, so a restart has it before any answer; a later answer that says otherwise changes it and the row is said again. False for a room, a room PM, a secret chat and a contact not (yet) known to be a bot."},
-        "callable": {"type": "bool", "doc": "Whether the peer can take a call right now: an online resource of a 1:1 contact advertises the Jingle call features (`tacky_caps`), or the chat is a Matrix user's through a gateway that carries calls (since 1.2.0; since 1.3.0 https://ns.another.im/megolm/0#calls)."},
+        "callable": {"type": "bool", "doc": "Whether the peer can take a call right now: an online resource of a 1:1 contact advertises Jingle RTP audio over ICE-UDP (`tacky_caps`; and XEP-0353 or, since 1.4.3, DTLS-SRTP in its place: a client need not announce XEP-0353, and calls start copes with both), or the chat is a Matrix user's through a gateway that carries calls (since 1.2.0; since 1.3.0 https://ns.another.im/megolm/0#calls)."},
         "channel": {"type": "bool", "doc": "Since 1.2.0. A room (kind `muc`) that is a broadcast channel: its disco#info carries a `https://ns.another.im/room/1` form whose `kind` is `channel` (a gateway's Telegram channel). Learnt from the room's disco#info and kept in the account's store, so a restart has it before the room answers again; a later answer that says otherwise changes it and the row is said again. False for every other room (a group, supergroup, forum or gigagroup, and a plain XEP-0045 room) and for every 1:1 chat."},
         "closed": {"type": "bool", "doc": "Whether the user closed the chat (`chatlist close`): the row stays -- a contact is still a contact, a room's bookmark still there -- but a front end leaves it out of its conversations until a new message or `chatlist reopen` clears it."},
         "encrypted_possible": {"type": "bool"},
@@ -4807,7 +4807,7 @@
         },
         "start": {
           "kind": "request",
-          "doc": "Call a contact and answer the new call's session id.",
+          "doc": "Call a contact and answer the new call's session id. The call rings the contact's devices (XEP-0353). Since 1.4.3, where none of them announces that and none answers for a few seconds, the session is started with the best one directly, unsealed (`encryption` none); never with a contact whose calls were sealed before or who has a device the user verified, whose call rings out instead. The call stays `proposed` until it is taken, and nothing differs for the host but that its media is set up while it rings.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5135,7 +5135,7 @@
           }
         },
         "Renegotiated": {
-          "doc": "A renegotiation of a running one-to-one call is over (XEP-0166 content-add, content-accept, content-reject, content-remove): ours after a mid-call local_description offer, or the peer's after the answer to its MediaRemote offer. Says whether the call now has a video content we send on and one the peer sends on.",
+          "doc": "A renegotiation of a running one-to-one call is over (XEP-0166 content-add, content-accept, content-reject, content-remove): ours after a mid-call local_description offer, or the peer's after the answer to its MediaRemote offer. Since 1.4.3 also when the peer accepted our video call without its video: both are false then, and it goes on as a voice call. Says whether the call now has a video content we send on and one the peer sends on.",
           "since": "1.2.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -5204,7 +5204,7 @@
           }
         },
         "VideoTrack": {
-          "doc": "A video track started.",
+          "doc": "The receiving side of the call's video is set up, with the stream the peer's frames will be on. No promise of a picture: on a call of ours it comes before the peer has accepted, and it comes too when the peer then sends no video. Whether the peer sends is CallRow's video_remote, and whether its camera is off peer_video_muted; the picture is there with the first frame.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
