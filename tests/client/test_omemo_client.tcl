@@ -3980,8 +3980,9 @@ test omemo-client-signals-whose-keys-never-come-are-dropped {a signal still wait
             ::test::omemoclient::unstubSeal
             set ::tacky_message::SignalHoldMs $hold
         }
-        list $keys [::test::omemoclient::signalsToRomeo]
-    } -result {{} {{received received origin-id} {displayed origin-id store} {origin-id reactions store}}}
+        # Their holds end in one millisecond or the next: any order is right.
+        list $keys [lsort [::test::omemoclient::signalsToRomeo]]
+    } -result {{} {{displayed origin-id store} {origin-id reactions store} {received received origin-id}}}
 
 # ---- albums sealed in OMEMO 2 envelopes (since 1.3.0-rc1) --------------------
 #
