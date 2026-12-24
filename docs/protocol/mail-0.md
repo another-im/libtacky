@@ -99,8 +99,9 @@ address is `<mail from>`, never the nick).
   `fail`, `none`) and the domain they were checked for. A device reads no
   `Autocrypt` header of a mail whose `dkim` is `fail`.
 - **Encrypted mail** (`multipart/encrypted`, RFC 3156): `<encrypted>`
-  holds the second part (`application/octet-stream`, the OpenPGP message,
-  binary, base64 here, ASCII armor removed) when it is at most 64 KiB, else
+  holds the second part (`application/octet-stream`, the OpenPGP message)
+  in base64, in its ASCII armor as the mail has it or binary (a device reads
+  both, and sends binary: the gateway armors what goes out), when it is at most 64 KiB, else
   `<encrypted url='https://…' size='n'/>` names a blob the gateway put into
   the server's XEP-0363 upload service (ciphertext; the device fetches it
   with the account's HTTP, at most `size` bytes and at most the account's

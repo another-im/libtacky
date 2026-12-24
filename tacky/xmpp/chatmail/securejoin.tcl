@@ -31,7 +31,8 @@
 #                                    key, that costs a single hash to try, as
 #                                    core writes them; core tries no other
 #                                    (src/decrypt.rs), since each is tried
-#                                    with every open invite
+#                                    with every open invite. BYTES binary or
+#                                    in ASCII armor, as a mail has it
 #   securejoin::fprOk F           -> 1 for 40 hex digits
 #   securejoin::body STEP         -> the text a step's message carries
 
@@ -209,6 +210,13 @@ proc ::tacky::xmpp::chatmail::securejoin::secret {fpr auth} {
 # RFC 9580: one Symmetric-Key Encrypted Session Key packet (5.3), version 4 or
 # 6, its S2K the salted one (3.7.1.2), then the encrypted data (5.13).
 proc ::tacky::xmpp::chatmail::securejoin::sealed {bytes} {
+    # In armor (RFC 9580 6.2) the first bytes tell: one such packet and the
+    # next one's tag are 195 at most.
+    if {[regexp {^\s*-----BEGIN PGP MESSAGE-----[ \t]*\r?\n(?:[^\r\n:]+:[^\r\n]*\r?\n)*[ \t]*\r?\n(.*)$} [string range $bytes 0 4095] -> text]} {
+        set text [lindex [regexp -inline {^[A-Za-z0-9+/]*} [regsub -all {[ \t\r\n]} $text ""]] 0]
+        set text [string range $text 0 [expr {min([string length $text], 400) / 4 * 4 - 1}]]
+        if {$text eq "" || [catch {binary decode base64 -strict $text} bytes]} { return 0 }
+    }
     if {[binary scan $bytes cucucu tag len version] != 3 || $tag != 0xC3 || $len >= 192} { return 0 }
     set s2k [expr {$version == 4 ? 4 : $version == 6 ? 7 : 0}]
     if {!$s2k || ![binary scan $bytes @${s2k}cu how] || ![binary scan $bytes @[expr {$len + 2}]cu next]} { return 0 }
