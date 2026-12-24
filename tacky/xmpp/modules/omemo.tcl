@@ -6691,7 +6691,11 @@ tacky::type tacky_omemo {
         # A room's message that opened: the room was encrypted here
         # (WasEncrypted).
         if {$kind eq "plaintext" && [xsearch $stanza -get @type] eq "groupchat"} {
-            catch {$self NoteEncrypted [jid norm [jid bare [xsearch $stanza -get @from]]]}
+            catch {
+                set from [jid norm [jid bare [xsearch $stanza -get @from]]]
+                # Not in a room OMEMO is not on in: anybody may write there.
+                if {[$self IsChannel $from] || ![llength [$self RoomReasons $from]]} { $self NoteEncrypted $from }
+            }
         }
         if {$kind in {keytransport duplicate dropped own}} {
             return [$self SynthesiseBodyless $stanza [dict get $r p]]
@@ -7508,11 +7512,19 @@ tacky::type tacky_omemo {
         expr {$v eq "" ? 1 : $v}
     }
 
-    # Whether a message of $room was encrypted here before: one of ours
-    # that went out, or one that came and was kept as encrypted (the
-    # history's rows, so a room of before this rule counts), remembered
-    # with the room (omemo_muc encrypted/$room) so that a cleared history
-    # does not forget it. Since 1.5.0-beta2.
+    # Whether $room was encrypted with OMEMO here: a message of ours went
+    # out under OMEMO and the server took it, or one that came was opened
+    # while the room was one OMEMO is on in (members-only and
+    # non-anonymous as it said then, or a MUX channel). Remembered with the
+    # room (omemo_muc encrypted/$room), so a cleared history does not
+    # forget it. A room of before this rule is judged by its history: our
+    # own OMEMO rows count; rows that came count only while what the room
+    # last said of itself (muc's kept features) is eligible, and are taken
+    # into the room's memory at the moment it says otherwise (OnMucPrivacy).
+    # A message that came into a room not eligible never counts: no
+    # stranger in a public room holds it to OMEMO. Rows of another
+    # encryption (a Matrix gateway room's Megolm) are not OMEMO's.
+    # Since 1.5.0-beta2.
     #
     # Such a room is never written to in the clear by anybody's word but
     # the user's: not when its service starts to name itself a gateway,
@@ -7521,16 +7533,35 @@ tacky::type tacky_omemo {
     # what is written, and `set_enabled 0` is the one way to the clear.
     # A room never encrypted here goes as it says, as before.
     variable EncryptedRooms {}
+    # room -> 1: a message of ours was built for it under OMEMO on this run;
+    # until the server took one (its row confirmed) the history is asked
+    # each time, so an answer of "no" does not outlive the confirmation.
+    variable EncryptedSent {}
     method WasEncrypted {room} {
-        if {[dict exists $EncryptedRooms $room]} { return [dict get $EncryptedRooms $room] }
+        if {[dict exists $EncryptedRooms $room]
+                && ([dict get $EncryptedRooms $room] || ![dict exists $EncryptedSent $room])} {
+            return [dict get $EncryptedRooms $room]
+        }
         set was [expr {[$self RoomMemory encrypted/$room] eq "1"}]
         if {!$was} {
             # A store that cannot say is no word that it never was.
-            if {[catch {$client message messagestore wasEncrypted ${room}?join} was]} { return 1 }
+            if {[catch {$client message messagestore wasEncrypted ${room}?join omemo 1} was]} { return 1 }
+            if {!$was && ![catch {$client muc RoomReasons $room 1} kept] && ![llength $kept]} {
+                if {[catch {$client message messagestore wasEncrypted ${room}?join omemo} was]} { return 1 }
+            }
             if {$was} { catch {$self SetRoomMemory encrypted/$room 1} }
         }
         dict set EncryptedRooms $room $was
         return $was
+    }
+
+    # The room, eligible until now, says it is not any more: whatever was
+    # encrypted in it here holds it (WasEncrypted), a message that came too.
+    method HoldIfEncrypted {room} {
+        if {[dict getdef $EncryptedRooms $room 0]} return
+        if {[catch {$client message messagestore wasEncrypted ${room}?join omemo} was] || $was} {
+            $self NoteEncrypted $room
+        }
     }
 
     # WasEncrypted for a room that is not eligible for $reasons: a MUX
@@ -7539,7 +7570,7 @@ tacky::type tacky_omemo {
         expr {"clear_channel" ni $reasons && [$self WasEncrypted $room]}
     }
 
-    # A message of $room went out encrypted, or one was opened.
+    # A message of $room was opened while OMEMO is on there.
     method NoteEncrypted {room} {
         if {[dict getdef $EncryptedRooms $room 0]} return
         dict set EncryptedRooms $room 1
@@ -7572,6 +7603,8 @@ tacky::type tacky_omemo {
         set gateway [expr {$gateway ? 1 : 0}]
         set before [$self GatewayMemory $room]
         if {$before eq $gateway} return
+        # Eligible until this word: what was encrypted here holds it.
+        if {$gateway && ![llength [$self RoomReasons $room]]} { $self HoldIfEncrypted $room }
         set was [$self IsRoomEnabled $room]
         $self SetRoomMemory gateway/$room $gateway
         if {[$self IsRoomEnabled $room] != $was} {
@@ -7708,6 +7741,7 @@ tacky::type tacky_omemo {
         set gateway [$self IsGatewayRoom $room]
         set was [expr {!$gateway && ![llength [dict get $args -was]]}]
         set now [expr {!$gateway && ![llength [dict get $args -reasons]]}]
+        if {$was && !$now} { $self HoldIfEncrypted $room }
         if {$now && !$was} {
             if {![catch {$client muc occupants -jid $room} occs]} {
                 foreach occ $occs {
@@ -8151,7 +8185,9 @@ tacky::type tacky_omemo {
 
     # A send that went out: under which profile, and whom it left out.
     method RoomSent {room p {left {}}} {
-        $self NoteEncrypted $room
+        # Once the server took it the room was encrypted here: the history
+        # is asked again (WasEncrypted).
+        if {![dict getdef $EncryptedRooms $room 0]} { dict set EncryptedSent $room 1 }
         dict set Rooms $room profile $p
         if {[dict size $left]} {
             $self RoomLeftOut $room $left 1
