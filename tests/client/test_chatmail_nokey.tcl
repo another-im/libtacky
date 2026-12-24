@@ -10,8 +10,9 @@ package require tacky::testhelpers
 package require tacky::chatmailfixture
 
 namespace eval ::nk {}
-set ::nk::common [::mf::makeEnv]
+set ::nk::common [::mf::makeEnv { set ::nk::base 0 }]
 
+set ::nk::base 0
 proc ::nk::bob {} { ::mf::contact c bob@example.org }
 proc ::nk::rows {} {
     lmap r [c message messagestore rows [::nk::bob]] {
@@ -23,7 +24,7 @@ proc ::nk::rows {} {
 proc ::nk::wrote {} {
     set clear 0
     set enc {}
-    foreach m [::mf::mails c] {
+    foreach m [lrange [::mf::mails c] $::nk::base end] {
         set mail [xsearch $m mail -ns $::mf::NS -get node]
         if {[xsearch $mail encrypted -get node] ne ""} { lappend enc [xsearch $m -get @id]; continue }
         if {![string match *-request [lindex [xsearch $mail header -gather body] 0]]} { incr clear }
@@ -39,6 +40,9 @@ proc ::nk::joining {} {
     set ::mf::Deaf e
     c chatmail join -code $::nk::code
     ::mf::pump
+    # What the join itself wrote (its request, encrypted under the code's
+    # secret for a v3 code) is no message.
+    set ::nk::base [llength [::mf::mails c]]
 }
 # Bob's device hears again and the request is sent anew: the exchange ends.
 proc ::nk::joined {} {

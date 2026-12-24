@@ -1304,6 +1304,12 @@ tacky::type tacky_chatlist {
             # a workspace's category rules; "" for none or not known.
             dict set entry mux_category [dict getdef $m2 category ""]
         }
+        # The module that carries the chat its own way (message.tcl
+        # "Carriers": a Delta Chat mail chat's is chatmail), as the store
+        # has it, so with the module on, off or no stream at all.
+        if {![catch {$client message CarriedBy $chatJid} carrier] && $carrier ne ""} {
+            dict set entry carrier $carrier
+        }
         # none (a lobby or a channel in the clear), omemo or megolm, unknown
         # or unsupported: before the first message, and for a channel whose
         # record went.

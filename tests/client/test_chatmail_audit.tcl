@@ -1,0 +1,153 @@
+# Findings of the audit of 2026-12-24 (notes/review-15-audit.md, M2 and M3)
+# in the Delta Chat module, as cases: a SecureJoin step taken once is not
+# taken again after a restart, and a change of ours that cannot be sent is
+# refused, not shown as done.
+# protocols: openpgp chatmail
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::chatmailfixture
+namespace eval ::cs {}
+set ::mf::common [::mf::makeEnv]
+namespace eval ::cs {
+    variable NS https://ns.another.im/mail/0
+    proc bob {} { ::mf::contact c bob@example.org }
+    proc ann {} { ::mf::contact e ann@example.net }
+}
+proc ::cs::written {cl} { lmap m $::mf::Mails { if {[lindex $m 0] ne $cl} continue; lindex $m 1 } }
+proc ::cs::replay {} {
+    foreach m [::cs::written e] {
+        set mail [xsearch $m mail -get node]
+        c conn feed [j message -type chat -from [::cs::bob] -to ann@example.net -id [xsearch $m -get @id] {
+            j mail -ns $::cs::NS -id [xsearch $mail -get @id] -from bob@example.org {
+                j header -name Autocrypt -body [::tacky::xmpp::chatmail::autocrypt header bob@example.org [e ox public]]
+                foreach h [xsearch $mail header -gather node] { j #as-is $h }
+                foreach h [xsearch $mail encrypted -gather node] { j #as-is $h }
+            }
+        }]
+    }
+    ::mf::pump
+}
+
+test audit-a-removed-joiner-does-not-come-back-by-a-replayed-step {
+    bob joined ann's group by her invite and was removed; his steps handed to her client again, byte for byte, in the same session and after her client started anew (what remembers a mail read is memory): he is not a member again and no "member added" goes to the group; after the restart his first request is answered as any request of a live invite is (one mail, our key and nothing else), the step with the secret is not taken
+} {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
+    c chatmail Put group/abcdefghijk [dict create id abcdefghijk name Team members {ann@example.net}]
+    set code [dict get [c chatmail invite -room abcdefghijk@delta.example.net] code]
+    e chatmail join -code $code
+    ::mf::pump
+    set out [list [lsort [dict get [c chatmail Group abcdefghijk] members]]]
+    c chatmail remove_member -room abcdefghijk@delta.example.net -jid [::cs::bob]
+    ::mf::pump
+    lappend out [lsort [dict get [c chatmail Group abcdefghijk] members]]
+    # the same session: nothing
+    set n [llength [::cs::written c]]
+    ::cs::replay
+    lappend out same-session [lsort [dict get [c chatmail Group abcdefghijk] members]] [expr {[llength [::cs::written c]] - $n}]
+    # a new module object, as after a restart
+    c setting set -key chatmail_enabled -value 0
+    c setting set -key chatmail_enabled -value 1
+    c chatmail OnReady
+    ::mf::pump
+    set n [llength [::cs::written c]]
+    ::cs::replay
+    lappend out restarted [lsort [dict get [c chatmail Group abcdefghijk] members]] [expr {[llength [::cs::written c]] - $n}]
+} -result {{ann@example.net bob@example.org} ann@example.net same-session ann@example.net 0 restarted ann@example.net 1}
+
+test audit-a-finished-join-is-not-taken-again-after-a-restart {
+    bob was verified by ann's invite; her client starts anew and his steps come again: his request is answered as any request of a live invite is, but no second confirm goes out and he is not told verified a second time
+} {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
+    e chatmail join -code [dict get [c chatmail invite] code]
+    ::mf::pump
+    c setting set -key chatmail_enabled -value 0
+    c setting set -key chatmail_enabled -value 1
+    c chatmail OnReady
+    ::mf::pump
+    set n [llength [::cs::written c]]
+    set ev [llength [::mf::events chatmail <Verified>]]
+    ::cs::replay
+    list [expr {[llength [::cs::written c]] - $n}] [expr {[llength [::mf::events chatmail <Verified>]] - $ev}]
+} -result {1 0}
+# ---- from the run against chatmail core 2.73.0 (2026-12-24) -------------------------
+
+# A mail from bob to ann as core writes it: OPTS for chatmail::compose.
+proc ::cs::core {opts} {
+    set o [dict merge [dict create from [dict create addr bob@example.org name Bob] to ann@example.net \
+        msgid [binary encode hex [::tacky::crypto::random 16]]@localhost \
+        autocrypt [::tacky::xmpp::chatmail::autocrypt header bob@example.org [e ox public]]] $opts]
+    set id [dict get $o msgid]
+    set ct [::tacky::openpgp encrypt [dict get [::tacky::xmpp::chatmail compose $o] message] \
+        -to [list [c ox public]] -sign [e ox secret]]
+    c conn feed [j message -type chat -from [::cs::bob] -to ann@example.net -id $id {
+        j mail -ns $::cs::NS -id $id -from bob@example.org { j to -body ann@example.net; j encrypted -body [binary encode base64 $ct] }
+        j body -body "Encrypted message from Delta Chat"
+    }]
+    ::mf::pump
+    return $id
+}
+proc ::cs::row {cl chat id} { $cl message messagestore rowByTarget $chat $id }
+proc ::cs::hello {} {
+    ::mf::up
+    ::mf::keys
+    ::mf::firstWord e c "hello ann"
+    c message send -chat [::cs::bob] -body "hi bob"
+    ::mf::pump
+}
+
+test core-in-reply-to-alone-is-no-reply {
+    core names the chat's last message in In-Reply-To of every mail: one without a quote is an ordinary message, a file too; one that quotes is a reply, to ourselves or to the contact, and its row names whom it answers; a quote of "..." (a picture answered) is one as well
+} {*}$::mf::common -body {
+    ::cs::hello
+    set ours [dict get [lindex [lmap r [c message messagestore rows [::cs::bob]] { if {[dict get $r own_id] eq ""} continue; set r }] end] own_id]
+    set plain [::cs::core [dict create text "just talking" in_reply_to $ours]]
+    set file [::cs::core [dict create text "" in_reply_to $plain files [list [dict create name a.txt mime text/plain data abc]]]]
+    set reply [::cs::core [dict create text "yes" quote "hi bob" in_reply_to $ours]]
+    set self [::cs::core [dict create text "I mean it" quote "just talking" in_reply_to $plain]]
+    set dots [::cs::core [dict create text "nice" quote "..." in_reply_to $file]]
+    set out {}
+    foreach id [list $plain $file $reply $self $dots] {
+        set r [::cs::row c [::cs::bob] $id]
+        lappend out [list [expr {[dict get $r reply_id] ne ""}] [dict get $r reply_to]]
+    }
+    list $out [dict get [::cs::row c [::cs::bob] $reply] body] [expr {[dict get [::cs::row c [::cs::bob] $reply] reply_id] eq $ours}]
+} -result [list [list {0 {}} {0 {}} {1 ann@example.net} [list 1 [::mf::contact c bob@example.org]] [list 1 [::mf::contact c bob@example.org]]] yes 1]
+
+test core-our-own-mail-says-a-reply-by-its-quote {
+    our ordinary message names no other mail and quotes nothing; our reply names the message and quotes its words on top (a file's row says its name; "..." where a row says nothing), so that core shows it as a reply and nothing else as one
+} {*}$::mf::common -body {
+    ::cs::hello
+    set in [::cs::core [dict create text "question"]]
+    set file [::cs::core [dict create text "" files [list [dict create name a.txt mime text/plain data abc]]]]
+    c message send -chat [::cs::bob] -body "plain"
+    c message send -chat [::cs::bob] -body "answer" -reply_to_id [row_id_of c [::cs::bob] [dict get [::cs::row c [::cs::bob] $in] timestamp]]
+    c message send -chat [::cs::bob] -body "nice file" -reply_to_id [row_id_of c [::cs::bob] [dict get [::cs::row c [::cs::bob] $file] timestamp]]
+    ::mf::pump
+    lmap m [lrange [::cs::written c] end-2 end] {
+        set o [::tacky::xmpp::chatmail decrypt [binary decode base64 [xsearch $m mail encrypted -get body]] [e ox secret] \
+            -self [c ox public] -own 1]
+        set r [dict get $o read]
+        list [expr {[dict get $r in_reply_to] ne ""}] [dict get $r quote] [dict get $r text]
+    }
+} -result {{0 {} plain} {1 question answer} {1 a.txt {nice file}}}
+
+test core-a-reply-in-a-group-names-the-occupant {
+    in a group bob answers ann's message: the row at ann's names whom it answers
+} {*}$::mf::common -body {
+    ::cs::hello
+    set room [c chatmail create_group -name Team -members [list [::cs::bob]]]
+    ::mf::pump
+    c message send -chat $room?join -body "for the team"
+    ::mf::pump
+    set theirs [e chatmail RoomJid [c chatmail GidOf $room]]?join
+    set q [lindex [lmap r [e message messagestore rows $theirs] { if {[dict get $r body] ne "for the team"} continue; set r }] end]
+    e message send -chat $theirs -body "agreed" -reply_to_id [row_id_of e $theirs [dict get $q timestamp]]
+    ::mf::pump
+    set r [lindex [lmap r [c message messagestore rows $room?join] { if {[dict get $r body] ne "agreed"} continue; set r }] end]
+    list [expr {[dict get $r reply_id] ne ""}] [dict get $r reply_to]
+} -result {1 ann@example.net}
+
+cleanupTests
