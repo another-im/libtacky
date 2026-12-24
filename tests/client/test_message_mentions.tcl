@@ -1178,4 +1178,38 @@ test mentions-kept-across-a-correction \
         set out
     } -result {{{0 2}} {{7 9}} {} {{3 6} {12 15}} {{4 7}} {{5 8} {0 3}} {{0 0}} {}}
 
+test mentions-kept-across-a-correction-is-bounded \
+    {KeptMentions on texts made to be slow (64 mentions, tens of thousands of places that match or nearly do) runs a bounded number of steps, not one per place and mention} \
+    {*}$common -body {
+        proc mn_count {args} { incr ::mn_steps }
+        set marks {}
+        for {set i 0} {$i < 64} {incr i} {
+            lappend marks [dict create begin [expr {2 + 2*$i}] end [expr {3 + 2*$i}] uri xmpp:x@example.com]
+        }
+        # Each mention nearly half the text long, matching up to its last letter.
+        set long {}
+        for {set i 0} {$i < 64} {incr i} {
+            lappend long [dict create begin [expr {$i + 1}] end 30002 uri xmpp:x@example.com]
+        }
+        set out {}
+        foreach {old new ms} [list \
+            "x [string repeat {a } 64]y" "z[string repeat a 60000]w" $marks \
+            "x [string repeat {a } 64]y" "z[string repeat { a} 30000]w" $marks \
+            "x[string repeat a 30000]by" "z[string repeat a 60000]w" $long] {
+            set ::mn_steps 0
+            trace add execution SameEdges enter mn_count
+            set kept [KeptMentions $old $new $ms]
+            trace remove execution SameEdges enter mn_count
+            # The third's work is in the search itself: over 2 s without the
+            # bound, well under 1 ms with it.
+            set us [lindex [time {KeptMentions $old $new $ms}] 0]
+            lappend out [llength $kept] [expr {$::mn_steps <= 64 * 256}] [expr {$us < 1000000}]
+        }
+        set out
+    } -cleanup {
+        catch {trace remove execution SameEdges enter mn_count}
+        catch {rename mn_count {}}
+        unset -nocomplain ::mn_steps
+    } -result {0 1 1 64 1 1 0 1 1}
+
 cleanupTests

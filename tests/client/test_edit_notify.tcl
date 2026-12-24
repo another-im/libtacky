@@ -523,4 +523,83 @@ test edit-notify-named-then-not-but-rewritten {a message read, corrected to name
         list [en_flag "meeting 1 is not on monday"] [en_flag "meeting 2 is on monday"] [en_tally] [en_entry]
     } -result {changed late {2 0 2} {2 0 2}}
 
+# --- The re-review -------------------------------------------------------------
+
+test edit-notify-a-correction-that-waited-past-the-catchup {a correction on the room's page that waits for its disco#info is applied after the catch-up ended: told then, once, not at the next catch-up nor again there} \
+    {*}$en_env -body {
+        en_no_floor
+        en_join
+        en_say ev-m0 "zero"
+        en_read "zero"
+        en_say ev-m1 "the meeting is on monday"
+        en_say ev-m2 "me look" [en_mention]
+        set ::en_alerts {}
+        en_rejoin
+        en_catchup [list [en_archived ev-e1 "me the meeting is on monday" [en_mention] ev-m1]]
+        set waiting $::en_alerts
+        en_info
+        set told $::en_alerts
+        en_rejoin
+        en_info
+        en_catchup {}
+        list $waiting $told [expr {$::en_alerts eq $told}] [en_tally]
+    } -result {{} {{{me the meeting is on monday} 1 1 1}} 1 {2 2 0}}
+
+test edit-notify-a-correction-that-waited-into-the-catchup {the disco#info answered while the room's catch-up is still to end: one alert all the same} \
+    {*}$en_env -body {
+        en_no_floor
+        en_join
+        en_say ev-m1 "the meeting is on monday"
+        en_say ev-m2 "me look" [en_mention]
+        set ::en_alerts {}
+        en_rejoin
+        en_fix ev-e1 ev-m1 "me the meeting is on monday" [en_mention]
+        en_info
+        en_catchup [list [en_archived ev-e1 "me the meeting is on monday" [en_mention] ev-m1]]
+        lsearch -all -inline -index 0 $::en_alerts "me the*"
+    } -result {{{me the meeting is on monday} 1 1 1}}
+
+foreach {to fixed extra alerts} {
+    named "me the meeting is on monday" 1 {{{me the meeting is on monday} 0 0 1}}
+    plain "the meeting is on tuesday" 0 {{{the meeting is on tuesday} 0 0 0}}
+} {
+    test edit-notify-corrected-before-its-alert-$to "a live message of a room on every message, corrected ($to) while its alert waits out notify_delay_ms, is one alert, of the message as it is then" \
+        {*}$en_env -body {
+            en_join
+            tacky notify set -acc $acc -chat $RCHAT -muted 0
+            [$::_client cget -owner] setting set -key notify_delay_ms -value 60
+            en_say ev-m1 "the meeting is on monday"
+            en_fix ev-e1 ev-m1 $::fixed [if {$::extra} {en_mention}]
+            set early $::en_alerts
+            after 200 {set ::en_waited 1}
+            vwait ::en_waited
+            list $early $::en_alerts
+        } -result [list {} $alerts]
+}
+
+test edit-notify-unnamed-before-its-alert {a mention's alert still waiting when a correction names us no more is not told in a room on mentions only} \
+    {*}$en_env -body {
+        en_join
+        [$::_client cget -owner] setting set -key notify_delay_ms -value 60
+        en_say ev-m1 "me come here" [en_mention]
+        en_fix ev-e1 ev-m1 "all come here"
+        after 200 {set ::en_waited 1}
+        vwait ::en_waited
+        set ::en_alerts
+    } -result {}
+
+test edit-notify-a-reply-added-stays {a correction that makes the message a reply to ours makes the row that reply, so a typo fixed after it with no <reply/> is still a mention} \
+    {*}$en_env -body {
+        en_join
+        en_own ev-a1 "who brings the cake?"
+        en_say ev-m1 "I do"
+        set quote "> me:\n> who brings the cake?\n"
+        en_fix ev-e1 ev-m1 "${quote}I do!" [en_reply_to ev-a1 $quote]
+        set out [list [en_tally]]
+        en_fix ev-e2 ev-m1 "I do!!"
+        set row [en_row "I do!!"]
+        lappend out [en_tally] [dict getdef $row reply_id -] [dict getdef $row reply_body -] \
+            [dict getdef $row reply_fallback -] [llength $::en_alerts]
+    } -result {{1 1 0} {1 1 0} ev-a1 {who brings the cake?} 1 1}
+
 cleanupTests

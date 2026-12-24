@@ -3143,6 +3143,13 @@ tacky::type tacky_messagestore {
                     edited_clock=$clock, edited_after=$after,
                     encryption=$encryption, sender_fp=$senderFp, omemo_profiles=$profiles
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
+            # The reply it is, when the correction says ({id to}, message.tcl
+            # CorrectedMentions).
+            lassign [dict getdef $stamp reply {}] replyId replyTo
+            if {$replyId ne ""} {
+                $db eval {UPDATE chat_message SET reply_id=$replyId, reply_to=$replyTo
+                    WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}
+            }
             # A reply's words as corrected: whether they hold a quote left
             # for the host to strip (Message.reply_fallback) is the
             # correction's, not the first form's (a

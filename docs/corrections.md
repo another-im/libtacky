@@ -97,7 +97,8 @@ Many clients send a correction with the new text and `<replace/>` alone.
 One that marks no mention keeps the message's own whose words the new
 text still has (a typo fixed in "@ann come here" still names ann), and
 one with no `<reply/>` is still the reply the message was. One that marks
-any is taken at its word. `Message.mentions` follows the words. A
+any is taken at its word, and one with a `<reply/>` makes the row that
+reply. `Message.mentions` follows the words. A
 correction that had to wait, for its message or for the room's
 disco#info, is read for mentions when it is applied.
 

@@ -388,32 +388,40 @@ tacky::type tacky_notify {
         if {$ts < [$self Floor]} return
         if {$ts <= [$self Watermark $opts(-jid)]} return
         if {[$client chats looking -jid $opts(-jid)]} return
-        set mention [$self Store mentionAt $opts(-jid) $ts]
-        if {![$self ShouldNotify $opts(-jid) $mention]} return
+        set alert [$self LiveAlert $opts(-jid) $opts(-message)]
+        if {$alert ne ""} { $self Schedule $alert }
+    }
+
+    # The alert of the chat's message $msg as it is now, or "" when the
+    # chat's policy tells none.
+    method LiveAlert {chatJid msg} {
+        set ts [dict get $msg timestamp]
+        set mention [$self Store mentionAt $chatJid $ts]
+        if {![$self ShouldNotify $chatJid $mention]} { return "" }
         # A secret chat's text never reaches a notification (otr.tcl,
         # mtproto.tcl). Not expr's ?:, which answers a body that reads as a
         # number as that number: 0x10 as 16, 007 as 7, NaN as an error.
-        set body [if {[dict getdef $opts(-message) encryption ""] in {otr mtproto}} {
+        set body [if {[dict getdef $msg encryption ""] in {otr mtproto}} {
             string cat $::tacky::xmpp::client::otr::PREVIEW
         } else {
-            ContentPreview $opts(-message)
+            ContentPreview $msg
         }]
         # A XEP-0382 spoiler's words stay hidden: its hint, else `Spoiler`.
-        set spoiler [expr {[string is true -strict [dict getdef $opts(-message) spoiler 0]]
-            && [dict getdef $opts(-message) spoiler 0] ? 1 : 0}]
-        if {$spoiler} { set body [SpoilerPreview [dict getdef $opts(-message) spoiler_hint ""]] }
+        set spoiler [expr {[string is true -strict [dict getdef $msg spoiler 0]]
+            && [dict getdef $msg spoiler 0] ? 1 : 0}]
+        if {$spoiler} { set body [SpoilerPreview [dict getdef $msg spoiler_hint ""]] }
         # A silent message (docs/protocol/hints-0.md) alerts quietly: the
         # host posts it with no sound, vibration or banner.
-        set silent [expr {[string is true -strict [dict getdef $opts(-message) silent 0]]
-            && [dict getdef $opts(-message) silent 0]}]
+        set silent [expr {[string is true -strict [dict getdef $msg silent 0]]
+            && [dict getdef $msg silent 0]}]
         # The message's ids, for a host that also shows pushes: mod_apush's
         # summary names the same two (`id`, `archive_id`), so the one
         # message is told of once.
-        $self Schedule [dict create jid $opts(-jid) ts $ts mention $mention \
-            from [dict get $opts(-message) from_jid] body $body silent $silent spoiler $spoiler \
-            quiet [$self QuietFor $opts(-jid) $mention] \
-            id [dict getdef $opts(-message) origin_id ""] \
-            server_id [dict getdef $opts(-message) server_id ""]]
+        return [dict create jid $chatJid ts $ts mention $mention \
+            from [dict get $msg from_jid] body $body silent $silent spoiler $spoiler \
+            quiet [$self QuietFor $chatJid $mention] \
+            id [dict getdef $msg origin_id ""] \
+            server_id [dict getdef $msg server_id ""]]
     }
 
     method Schedule {alert} {
@@ -424,7 +432,20 @@ tacky::type tacky_notify {
             $self Fire $alert
             return
         }
-        dict set Pending $key [tacky::clock after $delay [mymethod Fire $alert]]
+        dict set Pending $key [tacky::clock after $delay [mymethod FireDelayed $alert]]
+    }
+
+    # A correction may have come meanwhile (OnUnreadAgain leaves it to this
+    # alert): the message is told as it is now, if still by the policy.
+    method FireDelayed {alert} {
+        set jid [dict get $alert jid]
+        set msg [lindex [$self Store get ids $jid [list [dict get $alert ts]]] 0]
+        if {$msg ne "" && [dict getdef $msg edited 0] && ![dict getdef $msg retracted 0]} {
+            dict unset Pending [PendingKey $alert]
+            set alert [$self LiveAlert $jid $msg]
+            if {$alert eq ""} return
+        }
+        $self Fire $alert
     }
 
     method Fire {alert} {
@@ -532,6 +553,8 @@ tacky::type tacky_notify {
             dict set EditLeft $key 1
             return
         }
+        # The message's own alert is still to go (FireDelayed).
+        if {[dict exists $Pending $key]} return
         if {[$client chats looking -jid $jid]} return
         if {![$self ShouldNotify $jid $mention] || [$self InGrace]} return
         dict for {k at} $EditAlerted {

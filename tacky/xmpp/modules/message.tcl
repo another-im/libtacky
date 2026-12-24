@@ -16457,7 +16457,7 @@ tacky::type tacky_message {
                 [dict get $verdict timestamp]]
         }
         set heldRow [$messagestore rowAt $chatJid $rowTs]
-        lassign [$self CorrectedMentions $chatJid $verdict $heldRow] mentions namesUs
+        lassign [$self CorrectedMentions $chatJid $verdict $heldRow] mentions namesUs reply
         set quiet 1
         if {[$self QuickOnlyEdit $chatJid $rowTs $verdict $columns]} {
             # XEP-0439: a bot editing its keyboard, its words as they were,
@@ -16474,7 +16474,7 @@ tacky::type tacky_message {
                     omemo_profiles [dict getdef $verdict omemo_profiles ""] \
                     columns [dict replace $columns mentions $mentions] \
                     norevision [dict getdef $verdict norevision 0] \
-                    reply_fallback [dict getdef $verdict reply_fallback 1] \
+                    reply_fallback [dict getdef $verdict reply_fallback 1] reply $reply \
                     {*}[if {[dict exists $verdict spoiler]} {list spoiler [dict get $verdict spoiler]}] \
                     tie_wins [$self EditTieWins $chatJid $rowTs]] \
                 [dict getdef $verdict clock server]]
@@ -16518,8 +16518,9 @@ tacky::type tacky_message {
     }
 
     # The mentions of the row $heldRow (as it is before) once the correction
-    # $verdict is applied, and whether it names us then, as {mentions B}: B
-    # by a message's rule (MentionsMe), "" where that is not asked (a 1:1
+    # $verdict is applied, whether it names us then, and the reply it is by
+    # the correction's word, as {mentions B {id to}}: {id to} empty when it
+    # has no <reply/>, B by a message's rule (MentionsMe), "" where that is not asked (a 1:1
     # chat, our own message, an invitation) or cannot be told (a room we
     # have no nick in). Read off the correction's stanza when it is applied,
     # not when it came: one that waited for its room's disco#info
@@ -16529,17 +16530,19 @@ tacky::type tacky_message {
     # Many clients send a correction with the new text and <replace/> alone.
     # So one with no mention marked keeps the message's own whose words the
     # new text still has (KeptMentions), and one with no <reply/> is still
-    # the reply the message was.
+    # the reply the message was; one with a <reply/> is that reply from then
+    # on, on the row too, so the next with none does not undo it.
     method CorrectedMentions {chatJid verdict heldRow} {
         set held [dict get $heldRow mentions]
-        if {[dict get $heldRow invite] ne ""} { return [list $held ""] }
+        if {[dict get $heldRow invite] ne ""} { return [list $held "" {}] }
         set body [dict get $verdict new_body]
         set marked {}
         set mentions {}
         set replyId ""
+        set replyTo ""
         set node [RawNode [dict getdef $verdict raw_xml ""]]
         if {$node ne ""} {
-            lassign [reply::parse $node] replyId
+            lassign [reply::parse $node] replyId replyTo
             set wireBody [xsearch $node body -get body]
             # Onto the words kept: past the fallback spans, then to where
             # these begin in what is left (ParseCorrection also cuts a quote
@@ -16548,7 +16551,9 @@ tacky::type tacky_message {
                 set fb [reply::fallback_ranges $node $wireBody $fors]
                 set rest [reply::strip_ranges $wireBody $fb]
                 set at [expr {[string length $rest] - [string length $body]}]
-                if {$at < 0 || [string range $rest $at end] ne $body} { set at [string first $body $rest] }
+                if {$at < 0 || [string range $rest $at end] ne $body} {
+                    set at [expr {[string equal -length [string length $body] $body $rest] ? 0 : -1}]
+                }
                 if {$body ne "" && $at >= 0} break
             }
             set marked [$self MessageMentions $chatJid $node $wireBody $fb]
@@ -16566,14 +16571,15 @@ tacky::type tacky_message {
             set mentions [KeptMentions [dict get $heldRow body] $body $held]
             set marked $mentions
         }
+        set reply [if {$replyId ne ""} {list $replyId $replyTo}]
         if {$replyId eq ""} { set replyId [dict get $heldRow reply_id] }
         if {![IsRoomChatJid $chatJid] || [dict get $heldRow own_id] ne ""
                 || [dict getdef [dict getdef $verdict sender {}] is_own 0]
                 || [$self MyNickFor [regsub {\?join$} $chatJid {}]] eq ""} {
-            return [list $mentions ""]
+            return [list $mentions "" $reply]
         }
         list $mentions [$self MentionsMe $chatJid $body "" \
-            [jid resource [dict getdef [dict getdef $verdict sender {}] from ""]] $marked $replyId]
+            [jid resource [dict getdef [dict getdef $verdict sender {}] from ""]] $marked $replyId] $reply
     }
 
     # Whether a correction of the row at $rowTs changes its XEP-0439
@@ -17077,6 +17083,11 @@ tacky::type tacky_message {
             return
         }
         dict set patch target_ts [dict get $row timestamp]
+        # One an archive's page brought is left to the catch-up's alerts
+        # (UnreadAgain) while one that will tell it runs, else told now.
+        if {![$self RoomSyncing $chatJid] && [$self CatchupRun ""] eq ""} {
+            dict unset patch archive
+        }
         $self ApplyEditVerdict $chatJid $patch
     }
 
@@ -18786,7 +18797,9 @@ proc CheckMentions {body mentions} {
 # words where they were ("me" is not in "meeting"). The words the two begin
 # or end with alike stay where they are; a span between is the first such
 # place no other mention has. One that marks no span (0 and 0, a group) stands
-# while there are words.
+# while there are words. Both texts and the mentions are a peer's, so the
+# search is bounded: at most 256 places a span, and $budget characters in all
+# (a span's length times $new's); one not found within that is dropped.
 proc KeptMentions {old new mentions} {
     if {$new eq ""} { return {} }
     set lo [string length $old]
@@ -18809,18 +18822,28 @@ proc KeptMentions {old new mentions} {
             lappend later $span
         }
     }
+    set budget 50000000
+    # {words edges} -> where the search for the last such span ended.
+    set from [dict create]
     foreach span $later {
         lassign $span b e
+        set n [expr {$e - $b}]
+        if {$n * $ln > $budget} continue
+        incr budget [expr {-$n * $ln}]
         set words [string range $old $b [expr {$e - 1}]]
-        set nb -1
-        while {[set nb [string first $words $new [expr {$nb + 1}]]] >= 0} {
-            set free [SameWords $old $b $e $new $nb]
+        set key [list $words [InWord $old $b] [InWord $old $e]]
+        set nb [dict getdef $from $key -1]
+        for {set tries 0} {$tries < 256} {incr tries} {
+            set nb [string first $words $new [expr {$nb + 1}]]
+            if {$nb < 0} { set nb $ln; break }
+            if {![SameEdges $old $b $e $new $nb]} continue
+            set free 1
             dict for {o ob} $at {
-                set n [expr {[lindex $o 1] - [lindex $o 0]}]
-                if {$nb < $ob + $n && $ob < $nb + $e - $b} { set free 0 }
+                if {$nb < $ob + [lindex $o 1] - [lindex $o 0] && $ob < $nb + $n} { set free 0; break }
             }
             if {$free} { dict set at $span $nb; break }
         }
+        dict set from $key $nb
     }
     set out {}
     foreach m $mentions {
@@ -18848,7 +18871,13 @@ proc CommonHead {a b most} {
 # beginning or ending there where one did in $old.
 proc SameWords {old b e new nb} {
     set ne [expr {$nb + $e - $b}]
-    if {[string range $new $nb $ne-1] ne [string range $old $b $e-1]} { return 0 }
+    expr {[string range $new $nb $ne-1] eq [string range $old $b $e-1]
+        && [SameEdges $old $b $e $new $nb]}
+}
+
+# The second half of SameWords: the edges alone.
+proc SameEdges {old b e new nb} {
+    set ne [expr {$nb + $e - $b}]
     foreach {o n} [list $b $nb $e $ne] {
         if {![InWord $old $o] && [InWord $new $n]} { return 0 }
     }
