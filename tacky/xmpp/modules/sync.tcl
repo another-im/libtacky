@@ -524,7 +524,9 @@ tacky::type tacky_sync {
 
     # The deletes that wait, each sent once its tier is live (never a local
     # one), was read, and has nothing left to go up: at a wish, at a tier's
-    # settling and whenever a tier's head is up. A device that read the
+    # settling, whenever a tier's head is up and when another device's copy
+    # comes. A bucket or head this device cannot open holds them back as it
+    # does its other changes, UNREAD_GRACE_MS at most. A device that read the
     # node writes moved/TYPE first, and only now, its list being on the
     # server: another device goes by that word alone and deletes. The
     # delete then waits for the marker's own publish. None is written for a
@@ -1686,11 +1688,14 @@ tacky::type tacky_sync {
                 $self TakeBucket $itemNode
             }
         }
+        # Another device's copy may leave nothing here to go up (Merge).
+        [$self tier open] OldRun
     }
 
     method OnBucketsLate {serial stanza} {
         if {$serial != $ReadSerial || [xsearch $stanza -get @type] eq "error"} return
         xsearch $stanza pubsub items item -script itemNode { $self TakeBucket $itemNode }
+        [$self tier open] OldRun
     }
 
     # -- writing -----------------------------------------------------------

@@ -84,6 +84,12 @@ namespace eval ::test::mute_sync_int {
         variable BSettings
         variable BNotify
         variable TIMEOUT
+        # A and B are new devices in every test, so the store holds buckets
+        # of the earlier ones, gone for good, that neither can open. What
+        # changes there waits their grace, two minutes, which a test does
+        # not: a chat falls into such a bucket by its name's hash.
+        variable Grace $::tacky_sync::UNREAD_GRACE_MS
+        set ::tacky_sync::UNREAD_GRACE_MS 10000
         server_tacky
         tacky account add -acc $ME -password mutesyncpass -domain $HOST -username mutesync
         tacky account add -acc $PEER -password mutepeerpass -domain $HOST -username mutepeer
@@ -117,6 +123,8 @@ namespace eval ::test::mute_sync_int {
         variable B
         variable ME
         variable PEER
+        variable Grace
+        set ::tacky_sync::UNREAD_GRACE_MS $Grace
         catch {tacky notify set -acc $ME -chat $PEER -muted 0 -quiet 0}
         if {$B ne ""} { catch {$B destroy} }
         set B ""

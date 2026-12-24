@@ -509,6 +509,13 @@ namespace eval ::test::omemo_trust_start_int {
             untilRow $A $A $devA1
             trustOwn $A $devA1
             pause 2000
+            # A2 goes as a device of 1.3.10 that held a list, not moved: it
+            # may not start as a moved one, which deletes such a node
+            # unread (sync-0.md 7.5).
+            set before [row $A $B $devB]
+            foreach {k v} {sync_moved:omemo-trust "" sync_old_deleted:omemo-trust "" sync_old_read:omemo-trust "" omemo.trust_sync_ts 1} {
+                [tacky client $A] setting set -key $k -value $v
+            }
             cleanup
             # A1: trusts A2, then publishes the old list by hand.
             device $D1
@@ -529,20 +536,10 @@ namespace eval ::test::omemo_trust_start_int {
             set published $::test::omemo_trust_start_int::pub
             pause 1000
             cleanup
-            # A2 as a device that has not moved yet: its old list declared
-            # again, then a new session.
+            # A2's first start after the update.
             device $D2
             up $A trustma trustmapass
-            untilTier $A
-            set before [row $A $B $devB]
             set c [tacky client $A]
-            $c setting set -key sync_moved:omemo-trust -value ""
-            set [$c omemo info vars HeldBefore] [dict create omemo-trust 1]
-            $c omemo DeclareOld omemo-trust
-            set seen [expect_events [list [list conn <State> -acc $A -state connected]]]
-            tacky account disable -acc $A
-            tacky account enable -acc $A
-            wait_expected $seen 30000
             set there [untilIs $A $B $devB {trusted 1}]
             set e [[$c sync tier verified] own_get omemo-trust/$B/$devB]
             set moved [until {$c sync moved omemo-trust} 0]
