@@ -78,7 +78,7 @@ test build-an-unknown-protocol-is-an-error \
     {has and refuse name the known protocols for a word that is none} \
     -body {
         list [catch {::tacky::core::build::has nosuch} m] $m
-    } -result {1 {tacky::core::build: no protocol "nosuch" (one of omemo, olm, otr, mtproto, livekit, matrixrtc)}}
+    } -result {1 {tacky::core::build: no protocol "nosuch" (one of omemo, olm, otr, mtproto, livekit, matrixrtc, openpgp)}}
 
 # ---- a method of a protocol not built ---------------------------------------
 
@@ -230,7 +230,7 @@ test build-mls-is-gone {MLS is not in 1.3 to 1.5 (parked for 2.0): no protocol, 
             [expr {"https://ns.another.im/mls/0" in [::bp::features c]}]
     } -result {0 0 0}
 
-test build-openpgp-and-mail-are-gone {OpenPGP (XEP-0373/0374) and Delta Chat are not in 1.3 to 1.5 (parked for 2.0): no protocol, no ox or chatmail module, nothing advertised, an OX message the foreign-encryption notice} \
+test build-openpgp-and-mail-are-gone {OpenPGP is a protocol a build may carry; until its module is here nothing is advertised and an OX message is the foreign-encryption notice} \
     {*}$::bp::client -body {
         c conn fire_ready 0
         set f [::bp::features c]
@@ -243,4 +243,4 @@ test build-openpgp-and-mail-are-gone {OpenPGP (XEP-0373/0374) and Delta Chat are
         list [expr {"openpgp" in [::tacky::core::build::known]}] [c has ox] [c has chatmail] \
             [expr {"urn:xmpp:openpgp:0" in $f}] [expr {"urn:xmpp:openpgp:0:public-keys+notify" in $f}] \
             [expr {"https://ns.another.im/mail/0" in $f}] [dict get $r encryption]
-    } -result {0 0 0 0 0 0 unreadable:urn:xmpp:openpgp:0}
+    } -result {1 0 0 0 0 0 unreadable:urn:xmpp:openpgp:0}

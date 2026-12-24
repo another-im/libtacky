@@ -356,7 +356,7 @@ test_the_notices_follow_the_pins() {
         case $out in *"$w"*) ;; *) echo "make release's notices do not name $w: $line"; return 1 ;; esac
     done
     # Every crate the archive merges.
-    for c in core crypto omemo olm otr mtproto livekit; do
+    for c in core crypto omemo olm otr mtproto livekit openpgp; do
         case $out in *"/tacky-$c/Cargo.toml|"*) ;; *) echo "no crates of tacky-$c"; return 1 ;; esac
     done
 }
@@ -551,20 +551,29 @@ test_mls_is_parked() {
     return 0
 }
 
-# OpenPGP is not in 1.3 or 1.4 either (parked for 2.0, tag park/mls-1.4):
-# WITH_OPENPGP=0 is still accepted, WITH_OPENPGP=1 stops the build, and no
-# build file passes tacky-crypto a feature or the shim an OpenPGP flag.
-test_openpgp_is_parked() {
+# OpenPGP (back in 1.5.0): a crate and a binding of its own like OTR; with
+# WITH_OPENPGP=0 neither is compiled, linked, initialised or fuzzed, and
+# tacky-crypto carries nothing of it either way.
+test_openpgp_is_a_protocol_of_its_own() {
     out=$($MAKE -s -f deps.mk WITH_OPENPGP=0 config 2>&1) || { echo "WITH_OPENPGP=0 refused: $out"; return 1; }
-    case $out in *openpgp*) echo "config still lists openpgp: $out"; return 1 ;; esac
-    if out=$($MAKE -s -f deps.mk WITH_OPENPGP=1 config 2>&1); then echo "WITH_OPENPGP=1 accepted: $out"; return 1; fi
-    case $out in *"parked for 2.0, tag park/mls-1.4"*) ;; *) echo "WITH_OPENPGP=1 fails without saying why: $out"; return 1 ;; esac
-    for f in Makefile deps.mk protocols.mk release.mk platforms/ios.mk platforms/windows.mk platforms/wasm.mk platforms/android.mk; do
-        ! grep -q 'TACKY_CRYPTO_FEATURES\|TACKY_WITHOUT_OPENPGP\|PROTOCOLS_REPORTED' "$f" || {
-            echo "$f still builds OpenPGP's switch"; return 1; }
+    case $out in *'openpgp         off  (WITH_OPENPGP=0)'*) ;; *) echo "config does not say openpgp is off: $out"; return 1 ;; esac
+    db=$(database)
+    libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
+    case $libs in *libtackyopenpgp.a*libtacky_openpgp.a*) ;; *) echo "OpenPGP is not merged: $libs"; return 1 ;; esac
+    db=$(database WITH_OPENPGP=0)
+    libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
+    case $libs in *openpgp*) echo "the archive still merges OpenPGP: $libs"; return 1 ;; esac
+    flags=$(printf '%s\n' "$db" | sed -n 's/^PROTO_EMBED_CFLAGS := //p')
+    [ "$flags" = "-DTACKY_WITHOUT_OPENPGP -DTACKY_WITH_LIVEKIT -DTACKY_WITH_MATRIXRTC" ] || { echo "the shim's flags: $flags"; return 1; }
+    floor=$(printf '%s\n' "$db" | sed -n 's/^floor: //p')
+    case $floor in *openpgp*) echo "floor builds OpenPGP's binding: $floor"; return 1 ;; esac
+    fuzz=$(printf '%s\n' "$db" | sed -n 's/^FUZZ_RUST_TARGETS := //p')
+    case $fuzz in *openpgp*) echo "an OpenPGP fuzz target is left: $fuzz"; return 1 ;; esac
+    for f in tacky-*/Cargo.lock; do
+        [ "$f" = tacky-openpgp/Cargo.lock ] || ! grep -q '^name = "pgp"' "$f" || { echo "$f carries rPGP"; return 1; }
     done
-    ! grep -q '^pgp\|"openpgp"\|^name = "pgp"' tacky-crypto/Cargo.toml tacky-crypto/Cargo.lock || {
-        echo "tacky-crypto still carries rPGP"; return 1; }
+    ! grep -A1 '^name = "rsa"' tacky-openpgp/Cargo.lock | grep -q '"0\.[0-9]\."' || {
+        echo "tacky-openpgp locks an rsa before 0.10 (RUSTSEC-2023-0071)"; return 1; }
     return 0
 }
 

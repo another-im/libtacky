@@ -280,6 +280,11 @@ COMPONENTS = [
         'C': '`ext/omemo`: the `tacky::omemo` binding',
         'Rust': '`tacky-omemo`: X3DH, Double Ratchet, XEdDSA; OMEMO 0.3 and OMEMO 2',
     }, ('ext/omemo/', 'tacky-omemo/')),
+    ('openpgp', {
+        'C': '`ext/openpgp`: the `tacky::openpgp` binding; the protocol is tacky/xmpp\'s',
+        'Rust': '`tacky-openpgp`: OpenPGP over rPGP for XEP-0373 and XEP-0374, with a bound on what a '
+                'hostile key or message costs, with a C ABI',
+    }, ('ext/openpgp/', 'tacky-openpgp/')),
     ('otr', {
         'C': '`ext/otr`: the `tacky::otr` binding; the protocol is tacky/xmpp\'s',
         'Rust': '`tacky-otr`: OTR version 3\'s DSA keys, AKE keys, data keys and SMP, with a C ABI',
@@ -523,6 +528,7 @@ FAMILIES = [
     ('Rust: tacky-olm', re.compile(r'^tacky-olm/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-otr', re.compile(r'^tacky-otr/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-mtproto', re.compile(r'^tacky-mtproto/.*\.rs$'), RUST_CASE),
+    ('Rust: tacky-openpgp', re.compile(r'^tacky-openpgp/.*\.rs$'), RUST_CASE),
     ('Rust: tacky-livekit', re.compile(r'^tacky-livekit/.*\.rs$'), RUST_CASE),
     ('Tcl extensions (ext/*)',
      re.compile(r'^ext/[^/]+/tests/.*\.tcl$'),
@@ -577,6 +583,7 @@ CRATES = [  # (name, path prefix relative to ROOT)
     ('tacky-otr', 'tacky-otr/src/'),
     ('tacky-mtproto', 'tacky-mtproto/src/'),
     ('tacky-livekit', 'tacky-livekit/src/'),
+    ('tacky-openpgp', 'tacky-openpgp/src/'),
 ]
 
 

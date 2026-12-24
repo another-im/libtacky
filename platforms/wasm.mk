@@ -99,7 +99,7 @@ TACKY_DIR ?= .
 # client's (tackylivekit.o, libtacky_livekit.a) carry it, Tackymatrixrtc_Init
 # beside Tackylivekit_Init (WASM_PROTO_EXTS leaves it out).
 include $(dir $(lastword $(MAKEFILE_LIST)))../protocols.mk
-WASM_PROTOCOLS := $(filter omemo olm otr mtproto livekit matrixrtc,$(PROTOCOLS))
+WASM_PROTOCOLS := $(filter omemo olm otr mtproto livekit matrixrtc openpgp,$(PROTOCOLS))
 WASM_PROTO_EXTS := $(filter-out matrixrtc,$(WASM_PROTOCOLS))
 override TACKY_DIR := $(abspath $(TACKY_DIR))
 
@@ -150,6 +150,7 @@ CRYPTO_A        := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_crypt
 TACKY_OTR_A     := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_otr.a
 TACKY_MTPROTO_A := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_mtproto.a
 TACKY_OLM_A     := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_olm.a
+TACKY_OPENPGP_A     := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_openpgp.a
 TACKY_LIVEKIT_A := $(WASM_TARGET_DIR)/$(RUST_TGT)/$(WASM_PROFILE)/libtacky_livekit.a
 
 EXT       := $(TACKY_DIR)/ext
@@ -162,6 +163,7 @@ CRYPTO_RS := $(TACKY_DIR)/tacky-crypto
 TACKY_OTR := $(TACKY_DIR)/tacky-otr
 TACKY_MTPROTO := $(TACKY_DIR)/tacky-mtproto
 TACKY_OLM := $(TACKY_DIR)/tacky-olm
+TACKY_OPENPGP := $(TACKY_DIR)/tacky-openpgp
 TACKY_LIVEKIT := $(TACKY_DIR)/tacky-livekit
 NOTIFY    := $(TACKY_DIR)/embed
 RUST_SRCS := $(shell find $(FFI)/src $(KEYRING)/src -name '*.rs' 2>/dev/null) \
@@ -174,6 +176,7 @@ TACKY_OTR_SRCS := $(wildcard $(TACKY_OTR)/src/*.rs $(CRYPTO_RS)/src/*.rs) \
 TACKY_MTPROTO_SRCS := $(wildcard $(TACKY_MTPROTO)/src/*.rs $(CRYPTO_RS)/src/*.rs) \
                 $(TACKY_MTPROTO)/Cargo.toml $(TACKY_MTPROTO)/Cargo.lock $(CRYPTO_RS)/Cargo.toml
 TACKY_OLM_SRCS := $(wildcard $(TACKY_OLM)/src/*.rs) $(TACKY_OLM)/Cargo.toml $(TACKY_OLM)/Cargo.lock
+TACKY_OPENPGP_SRCS := $(wildcard $(TACKY_OPENPGP)/src/*.rs) $(TACKY_OPENPGP)/Cargo.toml $(TACKY_OPENPGP)/Cargo.lock
 TACKY_LIVEKIT_SRCS := $(wildcard $(TACKY_LIVEKIT)/src/*.rs $(TACKY_LIVEKIT)/src/*/*.rs $(CRYPTO_RS)/src/*.rs) \
                 $(TACKY_LIVEKIT)/Cargo.toml $(TACKY_LIVEKIT)/Cargo.lock $(CRYPTO_RS)/Cargo.toml
 
@@ -384,6 +387,10 @@ $(OBJ)/tackyolm.o: $(EXT)/olm/olm.c $(TACKY_OLM)/include/tacky_olm.h $(EXT_COMMO
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(TACKY_OLM)/include -c $< -o $@
 
+$(OBJ)/tackyopenpgp.o: $(EXT)/openpgp/openpgp.c $(TACKY_OPENPGP)/include/tacky_openpgp.h $(EXT_COMMON_H) $(TCL_LIB) | $(EM_READY)
+	mkdir -p $(@D)
+	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(TACKY_OPENPGP)/include -c $< -o $@
+
 $(OBJ)/tackylivekit.o: $(EXT)/livekit/livekit.c $(TACKY_LIVEKIT)/include/tacky_livekit.h $(EXT_COMMON_H) $(TCL_LIB) | $(EM_READY)
 	mkdir -p $(@D)
 	$(EMCC) $(EMFLAGS) $(INCLUDES) -I$(TACKY_LIVEKIT)/include -c $< -o $@
@@ -489,6 +496,12 @@ $(TACKY_OLM_A): $(TACKY_OLM_SRCS) | $(EM_READY)
 	    $(WASM_CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_OLM)/Cargo.toml --lib --target $(RUST_TGT) \
 	    $(if $(filter release,$(WASM_PROFILE)),--release)
 
+$(TACKY_OPENPGP_A): $(TACKY_OPENPGP_SRCS) | $(EM_READY)
+	CARGO_TARGET_DIR=$(WASM_TARGET_DIR) \
+	    $(if $(WASM_RUSTC),RUSTC=$(WASM_RUSTC)) RUSTFLAGS="-C panic=abort" \
+	    $(WASM_CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_OPENPGP)/Cargo.toml --lib --target $(RUST_TGT) \
+	    $(if $(filter release,$(WASM_PROFILE)),--release)
+
 $(TACKY_LIVEKIT_A): $(TACKY_LIVEKIT_SRCS) | $(EM_READY)
 	CARGO_TARGET_DIR=$(WASM_TARGET_DIR) \
 	    $(if $(WASM_RUSTC),RUSTC=$(WASM_RUSTC)) RUSTFLAGS="-C panic=abort" \
@@ -523,6 +536,9 @@ $(WASM_OUT)/lib/libtacky_mtproto.a: $(TACKY_MTPROTO_A)
 $(WASM_OUT)/lib/libtacky_olm.a: $(TACKY_OLM_A)
 	mkdir -p $(@D)
 	cp -f $< $@
+$(WASM_OUT)/lib/libtacky_openpgp.a: $(TACKY_OPENPGP_A)
+	mkdir -p $(@D)
+	cp -f $< $@
 $(WASM_OUT)/lib/libtacky_livekit.a: $(TACKY_LIVEKIT_A)
 	mkdir -p $(@D)
 	cp -f $< $@
@@ -536,7 +552,7 @@ $(OUT_HDRS): $(TCL_LIB) $(NOTIFY)/tclemnotify.h $(WASM_BUILD)/protocols.stamp
 	  echo ' * protocols this browser build carries (protocols.mk), so a worker registers'; \
 	  echo ' * the Inits and links the archives of these and no others. */'; \
 	  echo '#ifndef TACKY_BUILD_H'; echo '#define TACKY_BUILD_H'; \
-	  $(foreach p,omemo olm otr mtproto livekit matrixrtc,echo '#define TACKY_BUILD_$(call proto-upper,$(p)) $(if $(filter $(p),$(WASM_PROTOCOLS)),1,0)';) \
+	  $(foreach p,omemo olm otr mtproto livekit matrixrtc openpgp,echo '#define TACKY_BUILD_$(call proto-upper,$(p)) $(if $(filter $(p),$(WASM_PROTOCOLS)),1,0)';) \
 	  echo '#define TACKY_BUILD_PROTOCOLS "$(WASM_PROTOCOLS)"'; echo '#endif'; } > $(@D)/tacky_build.h
 	touch $@
 

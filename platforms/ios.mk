@@ -48,6 +48,7 @@
 #   Olm and Megolm    libtacky_olm.a          cargo, its own workspace (vodozemac)
 #   OTR               libtacky_otr.a          cargo, its own workspace (with tacky-crypto)
 #   MTProto           libtacky_mtproto.a      cargo, its own workspace (with tacky-crypto)
+#   OpenPGP           libtacky_openpgp.a      cargo, its own workspace
 #
 # The store is none of these: it is the sqlite3 Tcl package (deps.mk's
 # sqlite3), SQLCipher over tacky-crypto, which the Makefile's ios-lib
@@ -96,6 +97,7 @@ IOS_LIB_OUT ?= $(abspath $(TACKY_DIR)/dist)
 CARGO_MANIFEST := $(TACKY_DIR)/tacky-core/Cargo.toml
 TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 TACKY_OLM_DIR      := $(TACKY_DIR)/tacky-olm
+TACKY_OPENPGP_DIR      := $(TACKY_DIR)/tacky-openpgp
 TACKY_OTR_DIR      := $(TACKY_DIR)/tacky-otr
 TACKY_MTPROTO_DIR  := $(TACKY_DIR)/tacky-mtproto
 TACKY_LIVEKIT_DIR := $(TACKY_DIR)/tacky-livekit
@@ -142,6 +144,7 @@ rust_ffi_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_core.a
 tacky_crypto_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_crypto.a
 omemo_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_omemo.a
 olm_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_olm.a
+openpgp_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_openpgp.a
 otr_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_otr.a
 mtproto_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_mtproto.a
 livekit_of = $(I_OUT)/target/$(call rust_triple,$(1))/release/libtacky_livekit.a
@@ -270,6 +273,11 @@ $(call olm_of,$(1)): $(TACKY_OLM_SRCS)
 	    SDKROOT=$(call sdkroot,$(1)) IPHONEOS_DEPLOYMENT_TARGET=$(IOS_MIN) \
 	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_OLM_DIR)/Cargo.toml --release --target $(call rust_triple,$(1)) --lib
 
+$(call openpgp_of,$(1)): $(TACKY_OPENPGP_SRCS)
+	env CARGO_TARGET_DIR=$(I_OUT)/target \
+	    SDKROOT=$(call sdkroot,$(1)) IPHONEOS_DEPLOYMENT_TARGET=$(IOS_MIN) \
+	  $(CARGO) build $(CARGO_LOCKED) --manifest-path $(TACKY_OPENPGP_DIR)/Cargo.toml --release --target $(call rust_triple,$(1)) --lib
+
 # OTR and MTProto for the slice: pure Rust, with tacky-crypto by path.
 $(call otr_of,$(1)): $(TACKY_OTR_SRCS)
 	env CARGO_TARGET_DIR=$(I_OUT)/target \
@@ -299,11 +307,13 @@ $(IOS_LIB_OUT)/libtacky-$(1).a: $(call prefix_of,$(1))/lib/libssl.a $(call rust_
 	    IOS_CRYPTO_A=$(call tacky_crypto_of,$(1)) \
 	    IOS_OMEMO_A=$(call omemo_of,$(1)) \
 	    IOS_OLM_A=$(call olm_of,$(1)) \
+	    IOS_OPENPGP_A=$(call openpgp_of,$(1)) \
 	    IOS_OTR_A=$(call otr_of,$(1)) \
 	    IOS_MTPROTO_A=$(call mtproto_of,$(1)) \
 	    IOS_LIVEKIT_A=$(call livekit_of,$(1)) \
 	    WITH_OMEMO=$(WITH_OMEMO) WITH_OLM=$(WITH_OLM) WITH_OTR=$(WITH_OTR) \
 	    WITH_MTPROTO=$(WITH_MTPROTO) WITH_LIVEKIT=$(WITH_LIVEKIT) WITH_MATRIXRTC=$(WITH_MATRIXRTC) \
+	    WITH_OPENPGP=$(WITH_OPENPGP) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(HOST_TCLSH)
 endef
@@ -316,6 +326,7 @@ CRYPTO_SRCS := $(wildcard $(TACKY_DIR)/tacky-crypto/src/*.rs) \
 TACKY_OMEMO_SRCS := $(shell find $(TACKY_OMEMO_DIR)/src $(TACKY_DIR)/tacky-crypto/src -name '*.rs' 2>/dev/null) \
                 $(TACKY_OMEMO_DIR)/Cargo.toml $(TACKY_OMEMO_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
 TACKY_OLM_SRCS := $(wildcard $(TACKY_OLM_DIR)/src/*.rs) $(TACKY_OLM_DIR)/Cargo.toml $(TACKY_OLM_DIR)/Cargo.lock
+TACKY_OPENPGP_SRCS := $(wildcard $(TACKY_OPENPGP_DIR)/src/*.rs) $(TACKY_OPENPGP_DIR)/Cargo.toml $(TACKY_OPENPGP_DIR)/Cargo.lock
 TACKY_OTR_SRCS := $(wildcard $(TACKY_OTR_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) \
                 $(TACKY_OTR_DIR)/Cargo.toml $(TACKY_OTR_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
 TACKY_MTPROTO_SRCS := $(wildcard $(TACKY_MTPROTO_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) \

@@ -49,6 +49,7 @@
 #   Olm and Megolm    libtacky_olm.a                    the same, its own workspace (vodozemac)
 #   OTR               libtacky_otr.a                    the same, its own workspace (with tacky-crypto)
 #   MTProto           libtacky_mtproto.a                the same, its own workspace (with tacky-crypto)
+#   OpenPGP           libtacky_openpgp.a                the same, its own workspace
 #
 # WHAT IS NOT HERE: the archive itself. libtacky's `win-lib` (since
 # 2026-09-22) takes every path below the way `android-lib`
@@ -126,6 +127,7 @@ W_CMAKE := -DCMAKE_TOOLCHAIN_FILE=$(W_TOOLCHAIN) \
 CARGO_MANIFEST := $(TACKY_DIR)/tacky-core/Cargo.toml
 TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 TACKY_OLM_DIR      := $(TACKY_DIR)/tacky-olm
+TACKY_OPENPGP_DIR      := $(TACKY_DIR)/tacky-openpgp
 TACKY_OTR_DIR      := $(TACKY_DIR)/tacky-otr
 TACKY_MTPROTO_DIR  := $(TACKY_DIR)/tacky-mtproto
 TACKY_LIVEKIT_DIR := $(TACKY_DIR)/tacky-livekit
@@ -171,6 +173,7 @@ W_OMEMO := $(W_OMEMO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_omemo.a
 # Olm and Megolm (tacky-olm, over vodozemac), its own workspace, always
 # release, in the same target tree.
 W_OLM := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_olm.a
+W_OPENPGP := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_openpgp.a
 # OTR and MTProto (tacky-otr, tacky-mtproto, each with tacky-crypto by
 # path), workspaces of their own, always release, in the same target tree.
 W_OTR := $(W_CARGO_TARGET_DIR)/$(RUST_TRIPLE)/release/libtacky_otr.a
@@ -183,7 +186,7 @@ WINDOWS_ARCHIVES := $(W_SSL) $(W_CRYPTO) $(W_TLS) $(W_RUST_FFI) $(W_TACKY_CRYPTO
                     $(foreach p,$(PROTOCOLS),$(W_$(call proto-upper,$(p))))
 
 .PHONY: help windows-deps verify-windows clean-windows check-mingw \
-        libressl-win rust-ffi-win omemo-win olm-win otr-win mtproto-win livekit-win libtacky-win
+        libressl-win rust-ffi-win omemo-win olm-win otr-win mtproto-win livekit-win openpgp-win libtacky-win
 .DEFAULT_GOAL := help
 # A recipe that fails halfway must not leave its target behind as if it had
 # not.
@@ -195,7 +198,8 @@ help:
 	@echo "  windows-deps        LibreSSL and the Rust archives"
 	@echo "  verify-windows      list every archive with its size and object format"
 	@echo "  libressl-win        one component at a time: also rust-ffi-win,"
-	@echo "  omemo-win         omemo-win, olm-win, otr-win, mtproto-win, livekit-win"
+	@echo "  omemo-win         omemo-win, olm-win, otr-win, mtproto-win, livekit-win,"
+	@echo "                      openpgp-win"
 	@echo "  libtacky-win        windows-deps, then libtacky's win-lib -> dist/libtacky-win.a"
 	@echo "  clean-windows       drop $(WIN_OUT)"
 	@echo
@@ -343,11 +347,19 @@ $(W_OMEMO): $(shell find $(TACKY_OMEMO_DIR)/src $(TACKY_DIR)/tacky-crypto/src -n
 # Olm and Megolm: tacky-olm over vodozemac, pure Rust.
 olm-win: $(W_OLM)
 
+openpgp-win: $(W_OPENPGP)
+
 $(W_OLM): $(wildcard $(TACKY_OLM_DIR)/src/*.rs) $(TACKY_OLM_DIR)/Cargo.toml $(TACKY_OLM_DIR)/Cargo.lock | check-mingw
 	$(check-rust-target)
 	mkdir -p $(W_CARGO_HOME)
 	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
 	    --manifest-path $(TACKY_OLM_DIR)/Cargo.toml --release --target $(RUST_TRIPLE) --lib
+
+$(W_OPENPGP): $(wildcard $(TACKY_OPENPGP_DIR)/src/*.rs) $(TACKY_OPENPGP_DIR)/Cargo.toml $(TACKY_OPENPGP_DIR)/Cargo.lock | check-mingw
+	$(check-rust-target)
+	mkdir -p $(W_CARGO_HOME)
+	env $(W_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
+	    --manifest-path $(TACKY_OPENPGP_DIR)/Cargo.toml --release --target $(RUST_TRIPLE) --lib
 
 # OTR and MTProto: tacky-otr and tacky-mtproto with tacky-crypto by path,
 # pure Rust.
@@ -415,11 +427,13 @@ libtacky-win: windows-deps
 	    WIN_CRYPTO_A=$(W_TACKY_CRYPTO) \
 	    WIN_OMEMO_A=$(W_OMEMO) \
 	    WIN_OLM_A=$(W_OLM) \
+	    WIN_OPENPGP_A=$(W_OPENPGP) \
 	    WIN_OTR_A=$(W_OTR) \
 	    WIN_MTPROTO_A=$(W_MTPROTO) \
 	    WIN_LIVEKIT_A=$(W_LIVEKIT) \
 	    WITH_OMEMO=$(WITH_OMEMO) WITH_OLM=$(WITH_OLM) WITH_OTR=$(WITH_OTR) \
 	    WITH_MTPROTO=$(WITH_MTPROTO) WITH_LIVEKIT=$(WITH_LIVEKIT) WITH_MATRIXRTC=$(WITH_MATRIXRTC) \
+	    WITH_OPENPGP=$(WITH_OPENPGP) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(WIN_TCLSH)
 

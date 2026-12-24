@@ -105,7 +105,7 @@ MEDIA_DATACHANNEL := $(filter datachannel,$(MEDIA_BACKEND))
 MEDIA_WEBRTC  := $(filter webrtc,$(MEDIA_BACKEND))
 
 # The end-to-end encryption protocols this build carries (WITH_OMEMO,
-# WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC, on by default):
+# WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_MATRIXRTC, WITH_OPENPGP, on by default):
 # protocols.mk, which platforms/*.mk include too.
 # Beside this file, wherever TACKY_DIR points (a scratch tree of test-build's).
 include $(dir $(lastword $(MAKEFILE_LIST)))protocols.mk
@@ -372,11 +372,18 @@ $(TACKY_OMEMO_A): $(TACKY_OMEMO_SRCS)
 # CARGO_TARGET_DIR, always release for the same reason. It shares no crate of
 # ours: vodozemac brings its own RustCrypto stack.
 TACKY_OLM_DIR          := $(TACKY_DIR)/tacky-olm
+TACKY_OPENPGP_DIR      := $(TACKY_DIR)/tacky-openpgp
 TACKY_OLM_A            := $(CARGO_TARGET_DIR)/release/libtacky_olm.a
+TACKY_OPENPGP_A        := $(CARGO_TARGET_DIR)/release/libtacky_openpgp.a
 TACKY_OLM_SRCS         := $(wildcard $(TACKY_OLM_DIR)/src/*.rs) $(TACKY_OLM_DIR)/Cargo.toml $(TACKY_OLM_DIR)/Cargo.lock
+TACKY_OPENPGP_SRCS     := $(wildcard $(TACKY_OPENPGP_DIR)/src/*.rs) $(TACKY_OPENPGP_DIR)/Cargo.toml $(TACKY_OPENPGP_DIR)/Cargo.lock
 
 $(TACKY_OLM_A): $(TACKY_OLM_SRCS)
 	$(CARGO) build --manifest-path $(TACKY_OLM_DIR)/Cargo.toml $(CARGO_LOCKED) --release --lib
+	touch $@
+
+$(TACKY_OPENPGP_A): $(TACKY_OPENPGP_SRCS)
+	$(CARGO) build --manifest-path $(TACKY_OPENPGP_DIR)/Cargo.toml $(CARGO_LOCKED) --release --lib
 	touch $@
 
 # tacky-otr (OTR version 3's cryptography) and tacky-mtproto (MTProto 2.0's
@@ -485,6 +492,7 @@ test-rust:
 	$(CARGO) test $(TACKY_CRYPTO_CARGO)
 	$(if $(PROTO_OMEMO),$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) --features oracle)
 	$(if $(PROTO_OLM),$(CARGO) test $(call cargo-in,$(TACKY_OLM_DIR)))
+	$(if $(PROTO_OPENPGP),$(CARGO) test $(call cargo-in,$(TACKY_OPENPGP_DIR)))
 	$(if $(PROTO_OTR),$(CARGO) test $(call cargo-in,$(TACKY_OTR_DIR)))
 	$(if $(PROTO_MTPROTO),$(CARGO) test $(call cargo-in,$(TACKY_MTPROTO_DIR)))
 	$(if $(PROTO_LIVEKIT),$(CARGO) test $(call cargo-in,$(TACKY_LIVEKIT_DIR)))
@@ -495,6 +503,7 @@ test-rust-full:
 	$(CARGO) test $(TACKY_CRYPTO_CARGO)
 	$(if $(PROTO_OMEMO),$(CARGO) test $(call cargo-in,$(TACKY_OMEMO_DIR)) --features oracle)
 	$(if $(PROTO_OLM),$(CARGO) test $(call cargo-in,$(TACKY_OLM_DIR)))
+	$(if $(PROTO_OPENPGP),$(CARGO) test $(call cargo-in,$(TACKY_OPENPGP_DIR)))
 	$(if $(PROTO_OTR),$(CARGO) test $(call cargo-in,$(TACKY_OTR_DIR)))
 	$(if $(PROTO_MTPROTO),$(CARGO) test $(call cargo-in,$(TACKY_MTPROTO_DIR)))
 	$(if $(PROTO_LIVEKIT),$(CARGO) test $(call cargo-in,$(TACKY_LIVEKIT_DIR)))
@@ -687,8 +696,8 @@ SQLCIPHER_CFLAGS := -DSQLITE_HAS_CODEC -DSQLITE_TEMP_STORE=2 -DSQLITE_THREADSAFE
                     -DSQLCIPHER_CRYPTO_CUSTOM=sqlcipher_tacky_setup \
                     -DSQLITE_OMIT_CODEC_FROM_TCL -DSQLCIPHER_OMIT_DEFAULT_LOGGING -DHAVE_STDINT_H=1
 
-.PHONY: sqlite3 sqlcipher-sources core crypto omemo olm otr mtproto livekit libtacky \
-        test-sqlite3 test-core test-crypto test-omemo test-olm test-otr test-mtproto test-livekit
+.PHONY: sqlite3 sqlcipher-sources core crypto omemo olm otr mtproto livekit openpgp libtacky \
+        test-sqlite3 test-core test-crypto test-omemo test-olm test-otr test-mtproto test-livekit test-openpgp
 
 ## sqlite3: the `sqlite3` Tcl package, SQLCipher over tacky-crypto -> _build/ext/sqlite3/
 ##   Tcl owns SQLite (the user's ruling, 2026-09-29): the
@@ -864,6 +873,11 @@ $(EXT_DIR)/omemo/tackyomemo.so: $(EXT_SRC)/omemo/omemo.c $(TACKY_OMEMO_DIR)/incl
 ##   for the fault shim (test-olm) by the soname.
 olm: $(EXT_DIR)/olm/tackyolm.so
 
+## openpgp: the `tackyopenpgp` Tcl 9 extension over tacky-openpgp -> _build/ext/openpgp/
+##   OpenPGP over rPGP (ext/openpgp/README.md), the package tacky::openpgp;
+##   the protocol above it is tacky/xmpp/modules/ox.tcl's.
+openpgp: $(EXT_DIR)/openpgp/tackyopenpgp.so
+
 $(EXT_DIR)/olm/tackyolm.so: $(EXT_SRC)/olm/olm.c $(TACKY_OLM_DIR)/include/tacky_olm.h $(EXT_COMMON_H) $(TACKY_OLM_A)
 	mkdir -p $(EXT_DIR)/olm
 	printf '{ global: Tackyolm_Init; tacky_olm_*; local: *; };\n' > $(EXT_DIR)/olm/exports.map
@@ -872,6 +886,15 @@ $(EXT_DIR)/olm/tackyolm.so: $(EXT_SRC)/olm/olm.c $(TACKY_OLM_DIR)/include/tacky_
 	    -Wl,-soname,tackyolm.so -Wl,--version-script,$(EXT_DIR)/olm/exports.map && mv -f $@.new $@
 	printf 'package ifneeded tacky::olm 0.1 [list load [file join $$dir tackyolm[info sharedlibextension]] Tackyolm]\n' \
 	    > $(EXT_DIR)/olm/pkgIndex.tcl
+
+$(EXT_DIR)/openpgp/tackyopenpgp.so: $(EXT_SRC)/openpgp/openpgp.c $(TACKY_OPENPGP_DIR)/include/tacky_openpgp.h $(EXT_COMMON_H) $(TACKY_OPENPGP_A)
+	mkdir -p $(EXT_DIR)/openpgp
+	printf '{ global: Tackyopenpgp_Init; tacky_openpgp_*; local: *; };\n' > $(EXT_DIR)/openpgp/exports.map
+	$(CC) $(TCLEXT_CFLAGS) -shared -I$(TACKY_OPENPGP_DIR)/include -o $@.new $(EXT_SRC)/openpgp/openpgp.c \
+	    $(TACKY_OPENPGP_A) $(TCL9_STUB) -lpthread -ldl -lm \
+	    -Wl,-soname,tackyopenpgp.so -Wl,--version-script,$(EXT_DIR)/openpgp/exports.map && mv -f $@.new $@
+	printf 'package ifneeded tacky::openpgp 0.1 [list load [file join $$dir tackyopenpgp[info sharedlibextension]] Tackyopenpgp]\n' \
+	    > $(EXT_DIR)/openpgp/pkgIndex.tcl
 
 ## otr: the `tackyotr` Tcl 9 extension over tacky-otr -> _build/ext/otr/
 ##   OTR version 3's cryptography (ext/otr/README.md), the commands
@@ -1092,6 +1115,15 @@ endef
 
 test-olm: olm $(FAULT_SHIM)
 	$(call tackyolm-suite,$(abspath $(EXT_DIR)/olm))
+
+## test-openpgp: OpenPGP's extension (ext/openpgp/tests): every subcommand of
+##   tacky::openpgp and every error it raises.
+define tackyopenpgp-suite
+	$(TCLSH9) $(EXT_SRC)/openpgp/tests/test_openpgp.tcl $(1)
+endef
+
+test-openpgp: openpgp
+	$(call tackyopenpgp-suite,$(abspath $(EXT_DIR)/openpgp))
 
 ## test-otr: OTR's extension (ext/otr/tests): an AKE between two handles,
 ##   data both ways, SMP with one secret and with two, every refusal, every
@@ -1694,6 +1726,7 @@ coverage-rust:
 	$(call cov-rust-crate,$(TACKY_CRYPTO_DIR),)
 	$(if $(PROTO_OMEMO),$(call cov-rust-crate,$(TACKY_OMEMO_DIR),--features oracle))
 	$(if $(PROTO_OLM),$(call cov-rust-crate,$(TACKY_OLM_DIR),))
+	$(if $(PROTO_OPENPGP),$(call cov-rust-crate,$(TACKY_OPENPGP_DIR),))
 	$(if $(PROTO_OTR),$(call cov-rust-crate,$(TACKY_OTR_DIR),))
 	$(if $(PROTO_MTPROTO),$(call cov-rust-crate,$(TACKY_MTPROTO_DIR),))
 	$(if $(PROTO_LIVEKIT),$(call cov-rust-crate,$(TACKY_LIVEKIT_DIR),))
@@ -1713,6 +1746,7 @@ coverage-c: tls-test-server stream-relay ws-test-server $(FAULT_SHIM)
 	    TCLEXT_CFLAGS='$(subst -O2,-O0 -g --coverage,$(TCLEXT_CFLAGS))' test-crypto
 	$(if $(PROTO_OMEMO),$(call tackyomemo-suite,$(COV_DIR)/ext/omemo))
 	$(if $(PROTO_OLM),$(call tackyolm-suite,$(COV_DIR)/ext/olm))
+	$(if $(PROTO_OPENPGP),$(call tackyopenpgp-suite,$(COV_DIR)/ext/openpgp))
 	$(if $(PROTO_OTR),$(call tackyotr-suite,$(COV_DIR)/ext/otr))
 	$(if $(PROTO_MTPROTO),$(call tackymtproto-suite,$(COV_DIR)/ext/mtproto))
 	$(if $(PROTO_LIVEKIT),$(call tackylivekit-suite,$(COV_DIR)/ext/livekit))

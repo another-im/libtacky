@@ -39,8 +39,8 @@ crate-type = ["rlib", "staticlib"]
 # binding pulled both copies in (2026-10-21, the 0.7.0-beta1 Android build,
 # when OTR was still this crate's module).
 #
-# `openpgp` (OpenPGP over rPGP, src/openpgp.rs, since 1.3.0-beta) was removed
-# in 1.3.0 and is parked for 2.0 (the tag park/mls-1.4 holds it).
+# `openpgp` (OpenPGP over rPGP) of the 1.3.0 betas is the crate tacky-openpgp
+# since 1.5.0.
 [features]
 default = ["capi"]
 capi = []
