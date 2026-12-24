@@ -644,18 +644,27 @@ tacky::type tacky_chatmail {
 
     # A group's mail (its ciphertext SIZE bytes) whose signer nobody known
     # named a member yet: anybody with a key can send one, so what waits is
-    # bounded. LetGo once its row is filed.
+    # bounded. LetGo once its row is filed. 1 when it may wait: one mail a
+    # Message-ID, which the sender chooses, the others would be counted by
+    # nothing.
     method Hold {stanza ctx size} {
         set id [xsearch [MailNode $stanza] -get @id]
-        if {$id eq "" || [dict exists $St held/$id]} return
+        if {$id eq ""} { return 0 }
         set chat [lindex $ctx 2]
         if {$chat eq ""} {
             set chat [$self ChatOf $stanza]
             if {[xsearch $stanza -get @type] eq "groupchat"} { append chat ?join }
         }
         set from [string tolower [xsearch [MailNode $stanza] -get @from]]
+        # Its own row read again, not another mail.
+        if {[dict exists $St held/$id]} {
+            set h [$self Get held/$id]
+            return [expr {[lindex $ctx 5] ne "" && [dict get $h chat] eq $chat && [dict getdef $h from ""] eq $from
+                && [dict get $h size] == $size}]
+        }
         $self Put held/$id [dict create chat $chat from $from size $size at [tacky::clock microseconds]]
         $self Later LetGo
+        return 1
     }
 
     # The oldest given up until the bounds hold, each sender's own first, the
@@ -1255,8 +1264,8 @@ tacky::type tacky_chatmail {
             if {$gone eq "" && ($date >= [dict getdef $g changed_at 0]
                     || [dict exists $St held/[xsearch $mail -get @id]])} {
                 dict unset Read [dict get $r msgid]
-                $self Hold $stanza $ctx [string length $ct]
-                return [$self Unreadable $stanza "a message to a group its sender is not known to be in" 1]
+                return [$self Unreadable $stanza "a message to a group its sender is not known to be in" \
+                    [$self Hold $stanza $ctx [string length $ct]]]
             }
         }
         set room [string tolower [$self GroupId $gid]]@$domain
