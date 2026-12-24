@@ -4450,6 +4450,8 @@ tacky::xmpp: the XMPP primitives the rest of the Tcl tree is written over, with 
   node.tcl    the stanza node dict {tag ns body tail attrs children} and
               the `j` builder that makes one
   xsearch.tcl `xsearch`: search and filter over node dicts
+  number.tcl  `::tacky::xmpp::isint` and `::tacky::xmpp::uint`: a number off
+              the wire, read by its length first
   forms.tcl   `::tacky::forms::*`: XEP-0004 data forms over node dicts
   bob.tcl     `::tacky::bob::*`: XEP-0231 bits of binary, the cid, its check,
               the <data/> node and a store of what an entity serves
@@ -4621,6 +4623,22 @@ The commands, global as the tree has always called them:
          itself and hands every other call to this
 ```
 
+### number.tcl
+
+number.tcl - the one reader of a number that came off the wire.
+
+```
+  tacky::xmpp::isint V        -> 1 when V is an integer as a stanza writes
+                                 one: a sign, at most 19 digits, white space
+                                 around it, within 64 bits; else 0
+  tacky::xmpp::uint V ?MAX?   -> V as a number when it is an integer from 0
+                                 to MAX (2^63-1), else ""
+```
+
+Tcl's integers have no bound: `string is integer|entier|wide`, `scan %d`, `==`, `<`, `min` and the result of `expr {$c ? $text : ""}` each read a text of digits as a number however long it is, in time that grows with the square of its length: seconds for the 250,000 digits one attribute may have, and again to write it back. So a number of a stanza is asked of these two before anything else reads it, and texts are compared with eq and ne. The length is looked at first, then the digits.
+
+Any program over this package may use them for the numbers it reads itself (a component's payloads, a room service's queries).
+
 ### forms.tcl
 
 Until 2026-10-07 this was lib/backend/modules/form.tcl, among backend's client modules, although it is a pure protocol helper with no client and no backend in it; moved here as forms.tcl, sourced by xmpp.tcl after node.tcl and xsearch.tcl, so a host with no backend (a component) can use it too. The namespace and its commands are unchanged.
@@ -4648,7 +4666,7 @@ A field's var is its key, and what an answer is sent under. A fixed field may ha
                                          legacy field elements
 ```
 
-Commands: `applyFilter`, `extractFields`, `extractSingleField`, `filterByAttr`, `filterByAttrValue`, `filterByField`, `j`, `jid`, `tacky::forms::apply`, `tacky::forms::fromRegister`, `tacky::forms::mediaMap`, `tacky::forms::offer`, `tacky::forms::parse`, `tacky::forms::restore`, `tacky::forms::serialize`, `tacky::forms::toRegister`, `tacky::forms::validate`, `xsearch`, `xsearch_general`
+Commands: `applyFilter`, `extractFields`, `extractSingleField`, `filterByAttr`, `filterByAttrValue`, `filterByField`, `j`, `jid`, `tacky::forms::apply`, `tacky::forms::fromRegister`, `tacky::forms::mediaMap`, `tacky::forms::offer`, `tacky::forms::parse`, `tacky::forms::restore`, `tacky::forms::serialize`, `tacky::forms::toRegister`, `tacky::forms::validate`, `tacky::xmpp::isint`, `tacky::xmpp::uint`, `xsearch`, `xsearch_general`
 
 ## tacky::xmpp::sce (tacky/xmpp)
 
