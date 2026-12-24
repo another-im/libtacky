@@ -1656,6 +1656,49 @@ static int errors_on(const char *pc, const char *op, int from)
     return n;
 }
 
+/* A call closed while transformed frames of its video still wait on the
+ * thread libwebrtc sends them from: the last of them lets that thread's
+ * queue go on the thread itself, and libwebrtc aborted the process there
+ * (pthread_join on itself; seen 2026-12-24 as a suite that ended with no
+ * result, src/transform_queue.cc). Three calls, so that the thread of one is
+ * ended by the next, and the last one's by the backends' close. */
+static void t_transform_close(void)
+{
+    int before = tacky_media_test_transform_late(40), parked = before;
+    for (int k = 0; k < 3; k++) {
+        static const char *const ids[] = { "late0", "late1", "late2" };
+        int from = g_nrec;
+        g_pc = ids[k];
+        tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+        tacky_media_pc *a;
+        toy_init(&g_xa);
+        toy_init(&g_xb);
+        EQ(tacky_media_create_peer(A.b, ids[k], &c, &a), TACKY_MEDIA_OK);
+        EQ(tacky_media_set_frame_transform(a, toy_transform, &g_xa), TACKY_MEDIA_OK);
+        EQ(tacky_media_add_track(a, "cam", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDONLY), TACKY_MEDIA_OK);
+        EQ(tacky_media_attach_video_sender(a, "cam", "test"), TACKY_MEDIA_OK);
+        B.callee = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+        B.xf = toy_transform;
+        B.xf_ctx = &g_xb;
+        A.route = B.route = 1;
+        EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+        CHECK(pump(20.0, both_up, from));
+        for (int i = 0; i < 200 && atomic_load(&g_xb.frames[1][TACKY_MEDIA_VIDEO]) < 10; i++) settle(0.1);
+        CHECK(atomic_load(&g_xb.frames[1][TACKY_MEDIA_VIDEO]) >= 10);
+        EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+        for (int i = 0; i < 100 && tacky_media_test_transform_late(-1) == parked; i++) settle(0.05);
+        printf("  transform_close: call %d closed, %d queues let go by their own last frame\n", k + 1,
+               tacky_media_test_transform_late(-1) - before);
+        parked = tacky_media_test_transform_late(-1);
+        EQ(tacky_media_close_peer(tacky_media_peer(B.b, ids[k])), TACKY_MEDIA_OK);
+    }
+    CHECK(parked > before);
+    tacky_media_test_transform_late(0);
+    A.route = B.route = 0;
+    B.xf = NULL;
+    B.xf_ctx = NULL;
+}
+
 /* A video sender a renegotiation took away (the answer rejects its line):
  * the camera goes with it, and attaching again or moving to the screen is
  * an error that holds nothing open -- before, attach held the camera with
@@ -2393,7 +2436,7 @@ static const struct { const char *name; void (*fn)(void); } tests[] = {
     { "glare", t_glare }, { "repeat", t_repeat }, { "redact", t_redact }, { "logsink", t_logsink },
     { "callback", t_callback }, { "refused", t_refused },
 #ifdef TEST_WEBRTC_HOOKS
-    { "hooks", t_hooks }, { "reap", t_reap }, { "screen_stop", t_screen_stop }, { "muted", t_muted },
+    { "hooks", t_hooks }, { "transform_close", t_transform_close }, { "reap", t_reap }, { "screen_stop", t_screen_stop }, { "muted", t_muted },
     { "audio_resume", t_audio_resume },
 #endif
     { "exit", t_exit }, { "flood", t_flood },
