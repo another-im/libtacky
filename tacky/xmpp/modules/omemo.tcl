@@ -7496,19 +7496,19 @@ tacky::type tacky_omemo {
         # A MUX channel is always encrypted, whatever was chosen or what it
         # says of itself (PlanRoom fails its sends closed when it cannot
         # be): no switch, never the clear.
+        # (So is a lobby that has not said its mode yet, mux ModePending,
+        # which mux SealedByOmemo answers 1 for: what is written waits for
+        # the answer, PlanRoom ModeWait, and is judged again by it,
+        # message.tcl LobbyRejudge.)
         if {[$self IsChannel $room]} { return 1 }
-        # A lobby that has not said its mode yet: as if encrypted, so that
-        # what is written waits for the answer (PlanRoom ModeWait) and is
-        # judged again by it (message.tcl LobbyRejudge).
-        if {[$self ModePending $room]} { return 1 }
-        set v [$self ExplicitChoice $room]
         set reasons [$self RoomReasons $room]
         if {[llength $reasons]} {
             # A room that was encrypted here stays on whatever it, or its
             # service, says of itself now (WasEncrypted): its sends fail
             # (PlanRoom) until the user switches it off.
-            return [expr {$v ne "0" && [$self HeldEncrypted $room $reasons]}]
+            return [expr {[$self HeldEncrypted $room $reasons] && [$self ExplicitChoice $room] ne "0"}]
         }
+        set v [$self ExplicitChoice $room]
         expr {$v eq "" ? 1 : $v}
     }
 

@@ -10050,6 +10050,12 @@ tacky::type tacky_message {
         }
         lassign [$self DeriveAddressing $chatJid] msgType
         set encMode [$self OutgoingEncMode $chatJid $msgType]
+        # No slot for a file in the clear where nothing goes in the clear
+        # (a build without OMEMO in an encrypted room).
+        if {$encMode ne "omemo" && [$self MustEncrypt $chatJid]} {
+            $client file SlotFailed $opts(-onerror) "the room is encrypted: no file goes up for it without encryption"
+            return
+        }
         # Refused here, before the tag below makes an empty file 16 bytes
         # that `file slot` would ask a slot for.
         if {$opts(-size) == 0} {
@@ -10185,6 +10191,8 @@ tacky::type tacky_message {
         lassign [$self DeriveAddressing $chatJid] msgType
         set encMode [$self OutgoingEncMode $chatJid $msgType]
         set encrypt [$self UploadEncrypt $encMode $chatJid]
+        # Nor for a room that takes nothing in the clear, asked or not.
+        if {!$encrypt && [$self MustEncrypt $chatJid]} { set opts(-encrypt) 1 }
         if {[string is true -strict $opts(-encrypt)] && !$encrypt} {
             return -code error -errorcode {TACKY MESSAGE UPLOAD_CLEAR} \
                 "upload_file: UPLOAD_CLEAR, the chat's file would go up in the clear; nothing was uploaded"
