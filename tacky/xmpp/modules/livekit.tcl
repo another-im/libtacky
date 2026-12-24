@@ -676,7 +676,7 @@ tacky::type::macro livekit_engine {ns} {
                 # repeats ours) is not this offer's.
                 set id [dict getdef $e id 0]
                 set ours [dict getdef [dict get $Sess $jid] pub_offer_id 0]
-                if {[string is integer -strict $id] && [string is integer -strict $ours]
+                if {[::tacky::xmpp::isint $id] && [::tacky::xmpp::isint $ours]
                         && $id > 0 && $ours > 0 && $id != $ours} {
                     jlog debug "[$self LogTag]: $jid: the SFU's answer to offer $id ignored: $ours is out"
                 } else {
@@ -972,7 +972,7 @@ tacky::type::macro livekit_engine {ns} {
         if {$said ne "" && $said ne $me} {
             jlog inform "[$self LogTag]: $jid: the SFU names us \"$said\", not \"$me\"; our keys stay under \"$me\""
         }
-        dict set Sess $jid self_identity [expr {$said ne "" ? $said : $me}]
+        dict set Sess $jid self_identity [if {$said ne ""} {string cat $said} else {string cat $me}]
         dict set Sess $jid key_identity $me
         # LiveKit's RTCIceServer dicts as the backends take ICE servers:
         # stun:/turn: URLs, a TURN server's credentials in the URL; under
@@ -2502,24 +2502,21 @@ tacky::type::macro livekit_engine {ns} {
         $self Touch $jid
     }
 
-    # How many of an SDP's m=video lines send: a port, not inactive or
+    # How many of an SDP's m=video lines send: not rejected (jinglesdp
+    # live_media: Firefox's bundled ones have port zero), not inactive or
     # recvonly; with TRACK only those whose a=msid names that track id.
     proc SdpVideoSends {sdp {track ""}} {
         set n 0
-        set in 0
-        set id ""
-        foreach line [split [string map {"\r" ""} $sdp] \n] {
-            if {[string match m=* $line]} {
-                if {$in && ($track eq "" || $id eq $track)} { incr n }
-                set in [expr {[string match m=video* $line] && [lindex [split $line] 1] ne "0"}]
-                set id ""
-            } elseif {$in && $line in {a=inactive a=recvonly}} {
-                set in 0
-            } elseif {$in && [string match a=msid:* $line]} {
-                set id [lindex [split [string range $line 7 end]] 1]
+        foreach m [::jinglesdp::live_media $sdp] {
+            set attrs [dict get $m attrs]
+            if {[dict get $m media] ne "video" || [::jinglesdp::mm_has $attrs inactive]
+                    || [::jinglesdp::mm_has $attrs recvonly]} continue
+            if {$track ne ""} {
+                set ids [lmap msid [::jinglesdp::mm_get_all $attrs msid] { lindex [split $msid] 1 }]
+                if {$track ni $ids} continue
             }
+            incr n
         }
-        if {$in && ($track eq "" || $id eq $track)} { incr n }
         return $n
     }
 

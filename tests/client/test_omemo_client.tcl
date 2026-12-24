@@ -2354,6 +2354,37 @@ test omemo-client-peek-seals-a-key-exchange-repeat-past-the-bound {a session bui
             [llength [c message messagestore sealedRows $::test::omemoclient::ROMEO]]
     } -result {sealed 1}
 
+test omemo-client-an-archived-message-of-a-device-newer-than-the-list-waits {romeo wrote from a device he added after juliet read his list, and a page of the archive brings it: it waits, and is read once the list names the device; one whose fresh list does not name it is the refusal it was} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::sendRomeo hello
+        set out {}
+        foreach {dev lists sid} {5151 {4242 5151} w-1 5252 {4242 5151} w-2} {
+            set h [::test::omemoclient::romeoDevice $dev]
+            ::test::omemoclient::learnJuliet $h legacy
+            set r [$h encrypt legacy [list $::test::omemoclient::JBARE] "from $dev"]
+            ::test::omemoclient::romeoLists $lists {}
+            set [c.omemo info vars InboundListAt] {}
+            set rn [j result -ns urn:xmpp:mam:2 -id $sid {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp [clock format [tacky::clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+                    j message -from $::test::omemoclient::ROMEO/garden -to $::test::omemoclient::JBARE -type chat -id i$sid {
+                        j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+                        j body -body fallback
+                    }
+                }
+            }]
+            c message messagestore store [lindex [c message IngestMamBatch $::test::omemoclient::ROMEO \
+                [dict create messages [list $rn]]] 1]
+            lappend out [dict get [::test::omemoclient::romeoRowOf $sid] unreadable]
+            ::test::omemoclient::settleClient
+            set row [::test::omemoclient::romeoRowOf $sid]
+            lappend out [dict get $row unreadable] [dict get $row body]
+        }
+        set out
+    } -result {sealed {} {from 5151} sealed {} {[OMEMO] Message from a device the sender does not list}}
+
 # ---- link previews under OMEMO ------------------------------------------------
 #
 # A preview of ours (linkmeta.tcl, `link_previews` `always`) rides inside an

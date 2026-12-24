@@ -14,7 +14,8 @@
 # the Megolm sessions, the cross-signing seeds -- lives on this device only,
 # in the account's store (module_state rows of module `matrix`, the main
 # tier). The device's public keys are items of the account's PEP node
-# (megolm-0 2), its one-time keys are claimed through the server (4); a
+# (megolm-0 2), its one-time keys are claimed through the server or a
+# claim service the server lists (4); a
 # gateway only translates and holds no key. One device per installation:
 # its id computed from the account, the resource and the identity key
 # (1.2).
@@ -105,6 +106,14 @@
 #   xsign_verified/<mxid> the master keys we verified {master signed ts}
 #   inbox/<seq>           a to-device message taken and not yet processed
 #   seq                   the newest inbox seq taken
+#   pool                  the one-time-key pool (megolm-0 4.1): {service
+#                         server|JID|"" asked 0|1 had JID|"" sent
+#                         {ms count ...} used {pub ...}}, the claim service
+#                         last chosen, whether it (a listed one) ever
+#                         answered us, the listed one whose pool this is or
+#                         was until it is replaced, the keys published
+#                         in the last day, those a pre-key message used whose
+#                         item is not known to be gone
 # A backup carries device/, user/ and xsign_verified/ only (backup.tcl).
 # The seeds (with the key backup's key, matrixbackup.tcl) and the master
 # keys we verified are kept in step with the account's other devices
@@ -192,6 +201,22 @@ namespace eval ::tacky::xmpp::client::matrix {
     # eighteen seconds (2026-11-30).
     variable POOL_BATCH 5
     variable POOL_PAUSE_MS 3000
+    # New pool keys in any 24 hours, whatever a claim service takes; and
+    # the most keys one <claimed/> is read for (used keys remembered, too).
+    variable POOL_PER_DAY 200
+    variable POOL_NAMED_MAX 200
+    # A listed claim service new to us that did not answer our question is
+    # asked again this much later, a pool to be replaced (PoolReplace) that
+    # was not retracted whole tried again.
+    variable CLAIMED_RETRY_MS 600000
+    # The claim service another domain lists: remembered a day, an hour
+    # when there is none; a claim waits this long for the lookup, which
+    # asks LISTED_ASKS entities at a time and the LISTED_MAX lowest at most.
+    variable LISTED_KEEP_MS 86400000
+    variable LISTED_RETRY_MS 3600000
+    variable LISTED_WAIT_MS 10000
+    variable LISTED_ASKS 8
+    variable LISTED_MAX 64
     # A replaced fallback key is kept this long for late pre-key messages.
     variable FALLBACK_KEEP_MS 86400000
     # A key request per session at most this often.
@@ -311,6 +336,28 @@ tacky::type tacky_matrix {
     # OTK_LOW); the pause before the next few keys.
     variable PoolFilling 0
     variable PoolTimer ""
+    # The session's claim service (megolm-0 §4.1): whether our server's
+    # disco#info has the feature ("" until it answered), the listed entity
+    # that would be it and 1 once the walk that finds it is in, 1 while the
+    # domain is asked, 1 once chosen, and the choice (`server`, a JID, "").
+    variable OwnClaim ""
+    variable ListedClaim ""
+    variable ClaimWalked 0
+    variable ClaimAsking 0
+    variable ClaimChosen 0
+    variable ClaimAt ""
+    # Our pool as this session knows it: 1 once read, its keys (key id
+    # without the algorithm -> public key), those retracted this session;
+    # and the session's number, which an answer from the last one lacks.
+    variable PoolSeen 0
+    variable PoolKeys {}
+    variable PoolGone {}
+    variable PoolGen 0
+    # Other domains' listed claim services: domain -> {jid J|"" until MS};
+    # the lookups running, domain -> {id wait late jids state timer}.
+    variable ListedAt {}
+    variable ListedWalk {}
+    variable ListedSeq 0
     # 1 once our own user's keys were asked this connection, 2 once answered
     variable OwnQueried 0
     # The wait for the account's seeds (MaybeBootstrap): its timer; 1 once
@@ -447,6 +494,7 @@ tacky::type tacky_matrix {
         if {$TickTimer ne ""} { tacky::clock after cancel $TickTimer }
         if {$XsignTimer ne ""} { tacky::clock after cancel $XsignTimer }
         if {$PoolTimer ne ""} { tacky::clock after cancel $PoolTimer }
+        $self ListedStop
         foreach id $Afters { tacky::clock after cancel $id }
         dict for {chat w} $NativeWaits {
             if {[dict get $w timer] ne ""} { tacky::clock after cancel [dict get $w timer] }
@@ -781,6 +829,22 @@ tacky::type tacky_matrix {
         set NodeDue [dict create]
         set ClaimWait [dict create]
         set NoClaim [dict create]
+        $self ListedStop
+        incr PoolGen
+        # What the last session was to do for its pool: a link the session
+        # makes again by itself says no <Disconnect>, which cancels it.
+        if {$PoolTimer ne ""} { tacky::clock after cancel $PoolTimer }
+        set PoolTimer ""
+        set PoolFilling 0
+        set OwnClaim ""
+        set ListedClaim ""
+        set ClaimWalked 0
+        set ClaimAsking 0
+        set ClaimChosen 0
+        set ClaimAt ""
+        set PoolSeen 0
+        set PoolKeys [dict create]
+        set PoolGone [dict create]
         if {![$self Enabled]} return
         $self StartNative
         # The domains to ask: the account's pinned gateway and the
@@ -804,6 +868,14 @@ tacky::type tacky_matrix {
     method OnServices {args} {
         set Walked 1
         set ServerGw {}
+        # The claim service the server lists (megolm-0 §4.1; ChooseClaim).
+        set ListedClaim [lindex [::tacky::xmpp::megolm::claim_order [lmap svc [dict getdef $args -services {}] {
+            if {$::tacky::xmpp::megolm::F_CLAIM ni [dict getdef $svc features {}]
+                || [catch {jid norm [dict get $svc jid]} j]} continue
+            set j
+        }]] 0]
+        set ClaimWalked 1
+        $self ChooseClaim
         foreach svc [dict getdef $args -services {}] {
             set feat [expr {$::tacky::xmpp::client::matrix::NS in [dict getdef $svc features {}]}]
             set ident 0
@@ -908,11 +980,22 @@ tacky::type tacky_matrix {
         }
         set NativeWaits {}
         set InfoOut {}
+        set GwJingles {}
         set MembersDue {}
         if {$TickTimer ne ""} { tacky::clock after cancel $TickTimer; set TickTimer "" }
         if {$XsignTimer ne ""} { tacky::clock after cancel $XsignTimer; set XsignTimer "" }
         if {$PoolTimer ne ""} { tacky::clock after cancel $PoolTimer; set PoolTimer "" }
         set PoolFilling 0
+        $self ListedStop
+    }
+
+    # The lookups of other domains' claim services dropped with the stream
+    # their claims went with.
+    method ListedStop {} {
+        dict for {domain w} $ListedWalk {
+            if {[dict get $w timer] ne ""} { tacky::clock after cancel [dict get $w timer] }
+        }
+        set ListedWalk {}
     }
 
     # The roster's transports we are registered with (subscription to or
@@ -985,16 +1068,118 @@ tacky::type tacky_matrix {
         lsort -unique $out
     }
 
-    # Whether CHAT can be rung: a Matrix 1:1 chat whose gateway carries
-    # calls (the feature `https://ns.another.im/megolm/0#calls`), on a client with
-    # the call module and a media backend that carries audio calls. The
-    # chat list's `callable` (chatlist.tcl) reads it beside the peer's caps.
+    # A call in a Matrix 1:1 chat goes one of two ways. In an encrypted chat
+    # it is the m.call.* events inside Megolm (matrixcall.tcl), which a
+    # gateway announces with the feature `https://ns.another.im/megolm/0#calls`. In
+    # one that is not, it is XEP-0353 and Jingle as with any contact (since
+    # 1.5.0), the gateway translating; but a gateway that announces the events
+    # and whose user announces no XEP-0353 (disco#info) is one that knows
+    # the events alone, and gets them, in the clear as that chat is.
+
+    # Whether CHAT can be rung, for the chat list's `callable`: on a client
+    # with the call module and a media backend that carries audio calls, a
+    # Matrix 1:1 chat whose gateway announces the events, or, not encrypted,
+    # whose user announces calls (Jingles).
     method Callable {chat} {
-        if {$Driver eq "" || ![$self Enabled] || ![$self IsMatrix $chat]} { return 0 }
+        if {$Driver eq "" || ![$self IsMatrix $chat]} { return 0 }
         set b [Bare $chat]
         if {[string match {*\?join} $chat] || [RoomShaped $b]} { return 0 }
-        if {![dict getdef $GwCalls [jid domain $b] 0]} { return 0 }
-        expr {![catch {::tacky::media capability audioCalls} a] && $a}
+        if {[catch {::tacky::media capability audioCalls} a] || !$a} { return 0 }
+        if {[$self Enabled] && [dict getdef $GwCalls [jid domain $b] 0]} { return 1 }
+        if {[$self ChatWasEncrypted $b]} { return 0 }
+        expr {[$client caps callable $b] || [$self Jingles $b]}
+    }
+
+    # domain -> 1 or 0: its users not in an encrypted chat announce XEP-0353
+    # (their disco#info), "" while the first is asked.
+    variable GwJingles {}
+
+    # Whether the user of the unencrypted chat B announces calls. The users
+    # of a gateway are alike in this, so one is asked for all, and their
+    # rows are said again when it answers yes.
+    method Jingles {b} {
+        set d [jid domain $b]
+        if {[dict exists $GwJingles $d]} { return [string is true -strict [dict get $GwJingles $d]] }
+        set r [$self Get room/[dict getdef $JidRoom $b ""]]
+        if {!$Live || ![$self Enabled] || $r eq "" || ![dict getdef $r direct 0]} { return 0 }
+        dict set GwJingles $d ""
+        $self Later AskJingles $b
+        return 0
+    }
+
+    method AskJingles {b} {
+        ::tacky::disco::ask $client $b [mymethod OnJingles $b]
+    }
+
+    method OnJingles {b stanza} {
+        set d [jid domain $b]
+        # No answer (a timeout): asked again when a row next asks.
+        if {[xsearch $stanza -get @type] ne "result" && [xsearch $stanza error -get @type] ne "cancel"} {
+            dict unset GwJingles $d
+            return
+        }
+        set has [AnnouncesJmi $stanza]
+        dict set GwJingles $d $has
+        if {$has} { foreach jid [$self ChatsOn $d] { catch {$client chatlist EmitIfChat $jid} } }
+    }
+
+    proc AnnouncesJmi {stanza} {
+        expr {"urn:xmpp:jingle-message:0" in [xsearch $stanza query feature -gather @var]}
+    }
+
+    # Whether a call to CHAT is known to have no way: the chat is encrypted
+    # and its gateway does not carry the events.
+    method CallRefused {chat} {
+        set b [Bare $chat]
+        expr {[$self ChatWasEncrypted $b]
+            && (![$self Enabled] || ![dict getdef $GwCalls [jid domain $b] 0])}
+    }
+
+    # The way of a call to CHAT: {*}CMD jingle | event, or {*}CMD "" WHY when
+    # there is none; at once when it is known. A chat not known encrypted is
+    # asked of the gateway first, as a message to it is (Plan), so that a
+    # call never goes in the clear in an encrypted chat.
+    method CallWay {chat cmd} {
+        set b [Bare $chat]
+        set room [dict getdef $JidRoom $b ""]
+        if {[$self ChatWasEncrypted $b]} {
+            $self CallByEvents $b $cmd
+        } elseif {![$self Enabled] || ($room ne ""
+                && [tacky::clock milliseconds] - [dict getdef $Fresh $room 0] < 300000)} {
+            $self CallInClear $b $cmd
+        } else {
+            $self RoomInfo $b [mymethod OnCallRoom $b $cmd]
+        }
+    }
+
+    method OnCallRoom {b cmd verdict {room ""}} {
+        if {[$self ChatWasEncrypted $b]} {
+            $self CallByEvents $b $cmd
+        } elseif {$verdict eq "ok" || ($verdict eq "missing" && ![$self EncryptDms])} {
+            $self CallInClear $b $cmd
+        } elseif {$verdict eq "missing"} {
+            # A chat not begun is begun encrypted, by the first event (PlanRoom).
+            $self CallByEvents $b $cmd
+        } else {
+            {*}$cmd "" "the room: $room"
+        }
+    }
+
+    method CallByEvents {b cmd} {
+        if {[$self Enabled] && [dict getdef $GwCalls [jid domain $b] 0]} { {*}$cmd event; return }
+        {*}$cmd "" "the gateway takes no calls in an encrypted chat"
+    }
+
+    method CallInClear {b cmd} {
+        if {![$self Enabled] || ![dict getdef $GwCalls [jid domain $b] 0] || [$client caps callable $b]} {
+            {*}$cmd jingle
+            return
+        }
+        ::tacky::disco::ask $client $b [mymethod OnCallUser $cmd]
+    }
+
+    method OnCallUser {cmd stanza} {
+        {*}$cmd [expr {[AnnouncesJmi $stanza] ? "jingle" : "event"}]
     }
 
     # Whether the Matrix gateway at DOMAIN advertises FEATURE (since 1.3.0:
@@ -1013,7 +1198,7 @@ tacky::type tacky_matrix {
 
     # The peer's MXID in a DM: the room's other member when the room is
     # known, else read off the chat's JID, which the gateway makes of the
-    # MXID (u%srv@G, the localpart XEP-0106-escaped: the design's §2.1);
+    # MXID (u%srv@G, megolm-0 §1.1);
     # "" for a JID of no such shape.
     method PeerMxid {chat} {
         set b [Bare $chat]
@@ -1027,17 +1212,9 @@ tacky::type tacky_matrix {
         JidMxid $b
     }
 
-    # The MXID a gateway user's bare JID names (u%srv@G, the localpart
-    # XEP-0106-escaped), "" for a JID of no such shape.
-    proc JidMxid {b} {
-        if {[catch {jid explode $b e}] || ![info exists e(username)] || $e(username) eq ""} { return "" }
-        set node $e(username)
-        set at [string last % $node]
-        if {$at < 1 || $at == [string length $node] - 1} { return "" }
-        set user [string map {{\20} { } {\22} {"} {\26} & {\27} ' {\2f} / {\3a} : {\3c} < {\3e} > {\40} @ {\5c} {\\}} \
-            [string range $node 0 $at-1]]
-        return "@$user:[string range $node $at+1 end]"
-    }
+    # The MXID a gateway user's bare JID names, "" for a JID of no such shape
+    # (megolm-0 §1.1, tacky::xmpp::megolm).
+    proc JidMxid {b} { ::tacky::xmpp::megolm::gateway_user_id $b }
 
     # A room event of the driver's (an m.call.* event): queued to the chat,
     # Megolm-encrypted when the room is, the plain <event/> otherwise.
@@ -1777,6 +1954,7 @@ tacky::type tacky_matrix {
         set sk [dict get $b sender_key]
         set id [::tacky::olm account identity $Acc]
         set plain ""
+        set spent ""
         set ops {}
         # Every session we hold with that key, newest first.
         set keys [lsort -command [mymethod ByUse] [$self Keys olm/$sk/*]]
@@ -1807,6 +1985,9 @@ tacky::type tacky_matrix {
                 # one transaction (the OMEMO rule).
                 lappend ops [$self AccountOp] [$self SessionOp olm/$sk/$sid $h $sender $dev]
                 ::tacky::olm session free $h
+                # Its pool item, if it is still there, goes (megolm-0 §4.1).
+                set spent [::tacky::xmpp::matrix::prekey_one_time_key [dict get $b body]]
+                lappend ops {*}[$self PoolUsedOps $spent]
             }
         }
         if {$plain eq ""} {
@@ -1821,6 +2002,7 @@ tacky::type tacky_matrix {
             return
         }
         $store commit $ops
+        $self PoolUsed $spent
         $self PruneOlm $sk
         set p [::tacky::xmpp::matrix::olm_check [encoding convertfrom utf-8 $plain] $sender \
             [dict get $d ed25519] [$self OwnMxid] [dict get $id ed25519]]
@@ -3978,6 +4160,9 @@ tacky::type tacky_matrix {
         # A to-device message between accounts (megolm-0 §3), or ours come
         # back as an error: no row.
         if {[ToDeviceNode $stanza] ne ""} { return [$self OnNativeToDevice $stanza] }
+        # Our claim service's word of the pool keys it handed out (§4.1).
+        set claimed [xsearch $stanza claimed -ns $::tacky::xmpp::client::matrix::NSM -get node]
+        if {$claimed ne "" && [$self OnClaimed $stanza $claimed]} { return 1 }
         if {[xsearch $stanza -get @type] eq "error"} { return 0 }
         if {[xsearch $stanza sent -ns $::tacky::xmpp::client::matrix::NS -get node] ne ""} {
             set from [xsearch $stanza -get @from]
@@ -4998,6 +5183,7 @@ tacky::type tacky_matrix {
     # Whether MXID is a contact: a roster item on a Matrix gateway whose
     # JID is MXID's.
     method InRoster {mxid} {
+        if {$mxid eq ""} { return 0 }
         if {[catch {$client roster get} items]} { return 0 }
         foreach it $items {
             set j [dict getdef $it jid ""]
@@ -5750,12 +5936,10 @@ tacky::type tacky_matrix {
     method IsGateway {chat} { $self IsMatrix $chat }
 
     # The user id of a bare JID: a Matrix user's behind a gateway of ours
-    # (u%srv@G), else the one the JID fixes (megolm-0 §1.1); "" for none.
+    # (u%srv@G), else the one the JID fixes (megolm-0 §1.1); "" for none, any
+    # other JID at the gateway (a room's, a second spelling of a user's) too.
     method MxidOfJid {bare} {
-        if {[$self IsMatrix $bare]} {
-            set m [JidMxid $bare]
-            if {$m ne ""} { return $m }
-        }
+        if {[$self IsMatrix $bare]} { return [JidMxid $bare] }
         ::tacky::xmpp::megolm::user_id $bare
     }
 
@@ -5769,9 +5953,8 @@ tacky::type tacky_matrix {
         # (megolm-0 §1.1), when it has one.
         set gw ""
         catch {set gw [$self OwnGateway]}
-        if {$gw eq "" || ![regexp {^@([^:]+):(.+)$} $mxid -> user srv]} { return "" }
-        set node [string map {{\\} {\5c} { } {\20} {"} {\22} & {\26} ' {\27} / {\2f} : {\3a} < {\3c} > {\3e} @ {\40}} $user]
-        if {[catch {jid norm $node%$srv@$gw} j] || [$self MxidOfJid $j] ne $mxid} { return "" }
+        set j [::tacky::xmpp::megolm::gateway_jid $mxid $gw]
+        if {$j eq "" || [$self MxidOfJid $j] ne $mxid} { return "" }
         return $j
     }
 
@@ -6229,43 +6412,273 @@ tacky::type tacky_matrix {
 
     # ---- the one-time-key pool (megolm-0 §4.1) -----------------------------------
 
-    # Our account's disco#info: a server with the claim service takes
-    # one-time keys from our pool node, so we keep one there; any other
-    # server gets none (a pool no one can take from atomically is only
-    # misused).
+    # Which service takes one-time keys from our pool node, worked out once
+    # a session (ChooseClaim): our own server when it advertises the claim
+    # service, else the entity of its disco#items with the feature whose JID
+    # is lowest, else none. Without one there is no pool: one nobody can
+    # take from atomically could only be misused.
+
+    # Our account's disco#info. One that did not come (-pep unknown) says
+    # nothing of the server, so nothing is chosen on it.
     method OnOwnInfo {args} {
-        if {![$self Enabled] || $Acc eq ""} return
-        if {"$::tacky::xmpp::client::matrix::NSM#claim" ni [dict getdef $args -features {}]} return
+        if {[dict getdef $args -pep unknown] ne "unknown"} {
+            set OwnClaim [expr {$::tacky::xmpp::megolm::F_CLAIM in [dict getdef $args -features {}]}]
+        }
+        $self ChooseClaim
+    }
+
+    method ChooseClaim {} {
+        if {$ClaimChosen || !$Live || ![$self Enabled] || $Acc eq ""} return
+        if {$OwnClaim eq "1"} { $self TakeClaimService server; return }
+        if {$OwnClaim eq "" || !$ClaimWalked} return
+        if {$ListedClaim eq ""} { $self TakeClaimService ""; return }
+        # The server's own word once more, of its domain: a listed service
+        # looks for the feature there, and the server's claim always wins.
+        if {$ClaimAsking} return
+        set ClaimAsking 1
+        ::tacky::disco::ask $client [jid domain [$client bare]] [mymethod OnDomainClaim $PoolGen]
+    }
+
+    method OnDomainClaim {gen stanza} {
+        if {$gen != $PoolGen || $ClaimChosen} return
+        set ClaimAsking 0
+        if {!$Live || ![$self Enabled] || $Acc eq ""} return
+        if {[xsearch $stanza -get @type] eq "result"} {
+            set has [expr {$::tacky::xmpp::megolm::F_CLAIM in [xsearch $stanza query feature -gather @var]}]
+        } elseif {[lindex [$self ErrorOf $stanza] 0] in {service-unavailable feature-not-implemented item-not-found}} {
+            set has 0
+        } else {
+            jlog inform "matrix: the server did not describe itself; no claim service is chosen this session"
+            return
+        }
+        $self TakeClaimService [if {$has} {string cat "server"} else {string cat $ListedClaim}]
+    }
+
+    # The session's claim service: `server`, a listed service's JID or "".
+    # A listed one is asked which of our keys it handed out (AskClaimed),
+    # then the pool is counted. The choice is kept in the `pool` row.
+    method TakeClaimService {svc} {
+        set ClaimChosen 1
+        set ClaimAt $svc
+        set row [$self Get pool]
+        set last [dict getdef $row service ""]
+        if {$last ne $svc} {
+            jlog inform "matrix: the account's claim service is [if {$svc eq ""} {string cat "none"} else {string cat $svc}][if {$last ne ""} {string cat " (was $last)"}]"
+            dict set row service $svc
+            dict set row asked 0
+            # A listed service has the pool from here on, whatever comes
+            # after it, until the pool is replaced (PoolReplace).
+            if {$svc ni {"" server} && [dict getdef $row had ""] eq ""} { dict set row had $svc }
+            $self Put pool $row
+        }
+        if {$svc eq ""} return
+        if {$svc eq "server"} { $self PoolCheck; return }
+        $self AskClaimed
+    }
+
+    # The listed service asked which keys it handed out: what a notice we
+    # missed said, and, of a service that has no record of us, the start of
+    # one. It counts everything then in the pool as handed out, so a service
+    # new to us is asked before any key is published for it.
+    method AskClaimed {} {
+        if {$PoolTimer ne ""} { tacky::clock after cancel $PoolTimer }
+        set PoolTimer ""
+        if {!$Live || $ClaimAt in {"" server}} return
+        $self Iq get $ClaimAt [j claimed -ns $::tacky::xmpp::client::matrix::NSM -device [$self OwnDevice]] \
+            [mymethod OnClaimedList $PoolGen]
+    }
+
+    method OnClaimedList {gen verdict answer} {
+        if {$gen != $PoolGen} return
+        if {$verdict eq "ok"} {
+            $self PoolHandedOut [xsearch $answer claimed -ns $::tacky::xmpp::client::matrix::NSM -get node] 1
+            set row [$self Get pool]
+            if {![dict getdef $row asked 0]} {
+                dict set row asked 1
+                $self Put pool $row
+            }
+        } else {
+            jlog inform "matrix: $ClaimAt did not say which one-time keys it handed out: [ErrorText $answer]"
+            # Never answered yet: no pool for it until it has.
+            if {![dict getdef [$self Get pool] asked 0]} {
+                if {$Live && $PoolTimer eq ""} {
+                    set PoolTimer [tacky::clock after $::tacky::xmpp::client::matrix::CLAIMED_RETRY_MS [mymethod AskClaimed]]
+                }
+                return
+            }
+        }
         $self PoolCheck
+    }
+
+    # A <claimed/> message: 1 when it is our claim service's, whose JID our
+    # own server stamps. Anyone else's (a room's, an occupant's, another
+    # account's, an unrelated entity's, a carbon of a real one) is 0 and
+    # changes nothing. One before the choice is made is not taken either:
+    # the choice asks for the same list.
+    method OnClaimed {stanza claimed} {
+        if {!$ClaimChosen || $ClaimAt in {"" server} || !$Live || ![$self Enabled]} { return 0 }
+        if {[xsearch $stanza -get @type] in {error groupchat}} { return 0 }
+        if {![catch {$client IsCarbon} carbon] && $carbon ne ""} { return 0 }
+        if {[catch {jid norm [xsearch $stanza -get @from]} from] || $from ne $ClaimAt} { return 0 }
+        set to [xsearch $stanza -get @to]
+        if {$to ne "" && ([catch {jid norm [jid bare $to]} tb] || $tb ne [$client bare])} { return 0 }
+        $self PoolHandedOut $claimed
+        $self PoolLow
+        return 1
+    }
+
+    # The <key id/> children of CLAIMED that are this device's: retracted.
+    # ASKED 1: the answer to our own question, whose keys are this device's
+    # with no name on them. The private halves stay (the Olm account keeps
+    # them), as a session made with one is still to come.
+    method PoolHandedOut {claimed {asked 0}} {
+        if {$claimed eq ""} return
+        set own [$self OwnDevice]
+        set n 0
+        foreach k [xsearch $claimed key] {
+            set of [xsearch $k -get @device]
+            if {$of ne $own && !($asked && $of eq "")} continue
+            if {![regexp {^signed_curve25519:(.+)$} [xsearch $k -get @id] -> short]} continue
+            if {[incr n] > $::tacky::xmpp::client::matrix::POOL_NAMED_MAX} break
+            if {$PoolSeen && ![dict exists $PoolKeys $short]} continue
+            $self PoolRetract $short
+        }
+    }
+
+    # Our pool item of key SHORT retracted, once a session. PUB: the key,
+    # when a pre-key message used it, forgotten from the `pool` row's used
+    # keys once the item is gone.
+    method PoolRetract {short {pub ""}} {
+        if {[dict exists $PoolGone $short]} return
+        dict set PoolGone $short 1
+        dict unset PoolKeys $short
+        $self PoolItemGone [$self OwnDevice].$short [mymethod OnPoolRetracted $PoolGen $short $pub]
+    }
+
+    method PoolItemGone {id cmd} {
+        $self Iq set [$client bare] [j pubsub -ns http://jabber.org/protocol/pubsub {
+            j retract -node $::tacky::xmpp::megolm::NS_OTK { j item -id $id }
+        }] $cmd
+    }
+
+    method OnPoolRetracted {gen short pub verdict answer} {
+        if {$verdict ne "ok" && [lindex $answer 0] ne "item-not-found"} {
+            jlog inform "matrix: the used one-time key $short was not retracted: [ErrorText $answer]"
+            if {$gen == $PoolGen} { dict unset PoolGone $short }
+            return
+        }
+        if {$pub ne ""} { $self PoolForget [list $pub] }
+    }
+
+    # Keys taken out of the `pool` row's used ones.
+    method PoolForget {pubs} {
+        set row [$self Get pool]
+        set used [dict getdef $row used {}]
+        set left [lmap p $used { if {$p in $pubs} continue; set p }]
+        if {$left eq $used} return
+        dict set row used $left
+        $self Put pool $row
+    }
+
+    # A pre-key message used our one-time key PUB: the op that remembers
+    # it with the session it made, until its pool item is known to be gone
+    # ({} for a key that is in no pool: a live claim's, the fallback key).
+    method PoolUsedOps {pub} {
+        if {$pub eq "" || ![$self Has pool]} { return {} }
+        if {$PoolSeen && $pub ni [dict values $PoolKeys]} { return {} }
+        set row [$self Get pool]
+        set used [dict getdef $row used {}]
+        if {$pub in $used} { return {} }
+        dict set row used [lrange [linsert $used end $pub] end-[expr {$::tacky::xmpp::client::matrix::POOL_NAMED_MAX - 1}] end]
+        list [$self PutOp pool $row]
+    }
+
+    # And its item retracted, now when the pool was read this session, else
+    # when it is (OnPool).
+    method PoolUsed {pub} {
+        if {$pub eq "" || !$Live || !$PoolSeen} return
+        dict for {short p} $PoolKeys {
+            if {$p ne $pub} continue
+            $self PoolRetract $short $pub
+            $self PoolLow
+            return
+        }
+    }
+
+    # The pool topped up when what we know to be left is under OTK_LOW
+    # (while the next round, or the day's end, is not waited for already).
+    method PoolLow {} {
+        if {$PoolSeen && $PoolTimer eq ""
+                && [dict size $PoolKeys] < $::tacky::xmpp::client::matrix::OTK_LOW} { $self PoolCheck }
     }
 
     # The pool counted, and topped up to OTK_TARGET when under OTK_LOW,
     # POOL_BATCH keys at a time, POOL_PAUSE_MS between (each round counts
     # again: what was claimed meanwhile is made up for).
     method PoolCheck {} {
-        # Our disco#info read again asks while the pause's timer still runs.
+        # A listed service that never answered us has no pool yet, and the
+        # timer is the next question's (AskClaimed).
+        if {$ClaimAt ni {"" server} && ![dict getdef [$self Get pool] asked 0]} return
         if {$PoolTimer ne ""} { tacky::clock after cancel $PoolTimer }
         set PoolTimer ""
-        if {!$Live || $Uploading || [$self OwnDevice] eq ""} return
+        if {!$Live || $Uploading || $ClaimAt eq "" || [$self OwnDevice] eq ""} return
         set Uploading 1
         $self Iq get [$client bare] [j pubsub -ns http://jabber.org/protocol/pubsub {
-            j items -node $::tacky::xmpp::client::matrix::NSM#otk
-        }] [mymethod OnPool]
+            j items -node $::tacky::xmpp::megolm::NS_OTK
+        }] [mymethod OnPool $PoolGen]
     }
 
-    method OnPool {verdict answer} {
+    method OnPool {gen verdict answer} {
+        if {$gen != $PoolGen} return
         set Uploading 0
         if {$verdict ne "ok" && [lindex $answer 0] ne "item-not-found"} {
             jlog inform "matrix: the one-time-key pool was not read: [ErrorText $answer]"
             return
         }
         set dev [$self OwnDevice]
-        set have 0
+        set used [dict getdef [$self Get pool] used {}]
+        set retired [$self A retired {}]
+        set had [dict getdef [$self Get pool] had ""]
+        set replace [expr {$had ne "" && $had ne $ClaimAt}]
+        set old {}
+        set keys [dict create]
+        set spent [dict create]
         if {$verdict eq "ok"} {
             foreach item [xsearch $answer pubsub items item] {
-                if {[string match $dev.* [xsearch $item -get @id]]} { incr have }
+                set id [xsearch $item -get @id]
+                set dot [string first . $id]
+                set of [string range $id 0 $dot-1]
+                set short [string range $id $dot+1 end]
+                if {$of ne $dev} {
+                    # A device id this one had before (megolm-0 §1.2): that
+                    # device is gone, and its items with it.
+                    if {$of ne "" && $of in $retired} { $self PoolItemGone $id [myproc Ignore] }
+                    continue
+                }
+                if {$replace} { lappend old $short; continue }
+                if {[dict exists $PoolGone $short]} continue
+                set pub [dict getdef $PoolKeys $short ""]
+                if {$pub eq ""} {
+                    catch {set pub [::tacky::xmpp::matrix::jval \
+                        [::tacky::xmpp::matrix::jparse [xsearch $item key -get body]] key]}
+                }
+                if {$pub ne "" && $pub in $used} {
+                    dict set spent $short $pub
+                } else {
+                    dict set keys $short $pub
+                }
             }
         }
+        set PoolKeys $keys
+        set PoolSeen 1
+        if {$replace} {
+            if {[llength $old]} { $self PoolReplace $old; return }
+            $self PoolReplaced
+        }
+        # Used keys that have no item here any more need no retraction.
+        $self PoolForget [lmap p $used { if {$p in [dict values $spent]} continue; set p }]
+        dict for {short pub} $spent { $self PoolRetract $short $pub }
+        set have [dict size $PoolKeys]
         if {$have >= $::tacky::xmpp::client::matrix::OTK_TARGET
                 || (!$PoolFilling && $have >= $::tacky::xmpp::client::matrix::OTK_LOW)} {
             set PoolFilling 0
@@ -6276,6 +6689,18 @@ tacky::type tacky_matrix {
         set max [::tacky::olm account max_one_time_keys $Acc]
         if {$need > $max} { set need $max }
         if {$need > $::tacky::xmpp::client::matrix::POOL_BATCH} { set need $::tacky::xmpp::client::matrix::POOL_BATCH }
+        # No more than POOL_PER_DAY new keys in any 24 hours, over restarts
+        # too: past that the filling goes on when the oldest are a day old.
+        set now [tacky::clock milliseconds]
+        set sent [$self PoolSent $now]
+        set room $::tacky::xmpp::client::matrix::POOL_PER_DAY
+        foreach {at n} $sent { incr room -$n }
+        if {$room <= 0} {
+            jlog inform "matrix: $::tacky::xmpp::client::matrix::POOL_PER_DAY one-time keys published in a day; the pool waits"
+            set PoolTimer [tacky::clock after [expr {[lindex $sent 0] + 86400000 - $now + 1000}] [mymethod PoolCheck]]
+            return
+        }
+        if {$need > $room} { set need $room }
         # Keys of ours still unpublished (a live claim's in flight) are not
         # the pool's: only what is made here goes there.
         if {[llength [::tacky::olm account one_time_keys $Acc]]} return
@@ -6288,30 +6713,94 @@ tacky::type tacky_matrix {
         # must never be handed out again by a live claim, nor its id be made
         # again for another key by a device that died before the answer.
         ::tacky::olm account mark_published $Acc
-        $store commit [list [$self AccountOp]]
+        # The day's count goes with it (PoolSent).
+        set row [$self Get pool]
+        dict set row sent [linsert $sent end $now [llength $ids]]
+        $store commit [list [$self AccountOp] [$self PutOp pool $row]]
         set Uploading 1
         set PoolLeft [llength $ids]
         set PoolOk 1
         foreach id $ids {
             set short [string range $id [string length signed_curve25519:] end]
-            $client pubsub publishItem $ns#otk [j item -id $dev.$short {
-                j key -ns $ns -device $dev -id $id \
-                    -body [::tacky::xmpp::matrix::jtext [::tacky::xmpp::matrix::jget $otks $id]]
+            set obj [::tacky::xmpp::matrix::jget $otks $id]
+            dict set PoolKeys $short [::tacky::xmpp::matrix::jval $obj key]
+            $client pubsub publishItem $::tacky::xmpp::megolm::NS_OTK [j item -id $dev.$short {
+                j key -ns $ns -device $dev -id $id -body [::tacky::xmpp::matrix::jtext $obj]
             }] {pubsub#access_model open pubsub#persist_items true pubsub#max_items max} \
-                [mymethod OnPoolPublished]
+                [mymethod OnPoolPublished $PoolGen]
         }
     }
 
-    method OnPoolPublished {stanza} {
+    # A listed service had this pool and another claim service has it now:
+    # the last one may have handed out any of the items SHORTS with its
+    # notice lost, and the new one would hand them out again. All of them
+    # retracted, and only when every retraction is answered is a key
+    # published (the pool counted again).
+    method PoolReplace {shorts} {
+        jlog inform "matrix: the one-time-key pool another claim service had is replaced"
+        set Uploading 1
+        set PoolLeft [llength $shorts]
+        set PoolOk 1
+        foreach short $shorts {
+            dict set PoolGone $short 1
+            $self PoolItemGone [$self OwnDevice].$short [mymethod OnPoolOldGone $PoolGen]
+        }
+    }
+
+    method OnPoolOldGone {gen verdict answer} {
+        if {$gen != $PoolGen} return
+        if {$verdict ne "ok" && [lindex $answer 0] ne "item-not-found"} { set PoolOk $answer }
+        if {[incr PoolLeft -1] > 0} return
+        set Uploading 0
+        if {$PoolOk ne "1"} {
+            jlog warn "matrix: the last claim service's one-time keys were not all retracted, none is published yet: [ErrorText $PoolOk]"
+            if {$Live && $PoolTimer eq ""} {
+                set PoolTimer [tacky::clock after $::tacky::xmpp::client::matrix::CLAIMED_RETRY_MS [mymethod PoolCheck]]
+            }
+            return
+        }
+        $self PoolReplaced
+        $self PoolCheck
+    }
+
+    # The pool holds nothing the last service saw: it is this one's.
+    method PoolReplaced {} {
+        set row [$self Get pool]
+        dict set row had [if {$ClaimAt eq "server"} {string cat ""} else {string cat $ClaimAt}]
+        $self Put pool $row
+    }
+
+    # {ms count ...} of the keys published in the last 24 hours, oldest
+    # first. One stamped in the future (the clock was put back) counts from
+    # now, and is stored so: it holds the pool for a day at most.
+    method PoolSent {now} {
+        set out {}
+        set moved 0
+        set row [$self Get pool]
+        foreach {at n} [dict getdef $row sent {}] {
+            if {$now - $at >= 86400000} continue
+            if {$at > $now} { set at $now; set moved 1 }
+            lappend out $at $n
+        }
+        if {$moved} {
+            dict set row sent $out
+            $self Put pool $row
+        }
+        return $out
+    }
+
+    method OnPoolPublished {gen stanza} {
+        if {$gen != $PoolGen} return
         if {[xsearch $stanza -get @type] ne "result"} { set PoolOk 0 }
         if {[incr PoolLeft -1] > 0} return
         set Uploading 0
-        if {!$PoolOk} {
-            jlog warn "matrix: the one-time-key pool was not published whole: [ErrorText [$self ErrorOf $stanza]]"
-        }
         # The next few after a pause; a round that failed ends the filling
         # until the next connect.
-        if {!$PoolOk} { set PoolFilling 0; return }
+        if {!$PoolOk} {
+            jlog warn "matrix: the one-time-key pool was not published whole: [ErrorText [$self ErrorOf $stanza]]"
+            set PoolFilling 0
+            return
+        }
         if {$PoolFilling && $Live && $PoolTimer eq ""} {
             set PoolTimer [tacky::clock after $::tacky::xmpp::client::matrix::POOL_PAUSE_MS [mymethod PoolCheck]]
         }
@@ -6320,16 +6809,31 @@ tacky::type tacky_matrix {
     # ---- one-time keys (megolm-0 §4) ----------------------------------------------
 
     # A claim for native devices ({mxid dev ...}): the server's claim, the
-    # live claim, the fallback key, in that order per device; CMD hears the
-    # {mxid dev key} list.
+    # claim service that server lists, the live claim, the fallback key, in
+    # that order per device; CMD hears the {mxid dev key} list. A domain
+    # whose server answered that it has no claim service is not asked again
+    # this session, until what it lists is due to be looked up again.
     method ClaimNative {devs cmd} {
         set tok [incr ClaimSeq]
         dict set ClaimWait $tok [dict create left [expr {[llength $devs] / 2}] out {} cmd $cmd]
         foreach {m d} $devs {
             set jid [$self JidOf $m]
-            if {$jid eq "" || (![$self IsMatrix $jid] && [dict exists $NoClaim [jid domain $jid]])} {
-                $self ClaimLive $tok $m $d
-                continue
+            if {$jid eq ""} { $self ClaimLive $tok $m $d; continue }
+            if {![$self IsMatrix $jid]} {
+                set domain [jid domain $jid]
+                if {[dict exists $ListedAt $domain]
+                        && [tacky::clock milliseconds] >= [dict get $ListedAt $domain until]} {
+                    dict unset ListedAt $domain
+                    dict unset NoClaim $domain
+                }
+                if {[dict exists $NoClaim $domain]} {
+                    if {[dict get $NoClaim $domain] eq "service-unavailable"} {
+                        $self ClaimListed $tok $m $d
+                    } else {
+                        $self ClaimLive $tok $m $d
+                    }
+                    continue
+                }
             }
             $self Iq get $jid [$self ClaimPayload $d] [mymethod OnClaim server $tok $m $d]
         }
@@ -6337,6 +6841,112 @@ tacky::type tacky_matrix {
 
     method ClaimPayload {dev} {
         j claim -ns $::tacky::xmpp::client::matrix::NSM { j key -device $dev }
+    }
+
+    # The claim of (M, D) at the service the claimed account's own server
+    # lists, never one of ours or anybody else's word: the entity of that
+    # domain's disco#items with the feature whose JID is lowest, the rule
+    # its device follows. Looked up once and remembered (ListedAt); claims
+    # that come meanwhile wait for it, LISTED_WAIT_MS at most.
+    method ClaimListed {tok m d} {
+        set domain [jid domain [$self JidOf $m]]
+        if {[dict exists $ListedAt $domain]} {
+            $self ClaimFromListed [dict get $ListedAt $domain jid] $tok $m $d
+            return
+        }
+        if {[dict exists $ListedWalk $domain]} {
+            if {[dict get $ListedWalk $domain late]} {
+                $self ClaimLive $tok $m $d
+            } else {
+                dict set ListedWalk $domain wait [linsert [dict get $ListedWalk $domain wait] end [list $tok $m $d]]
+            }
+            return
+        }
+        set id [incr ListedSeq]
+        dict set ListedWalk $domain [dict create id $id wait [list [list $tok $m $d]] late 0 jids {} state {} \
+            timer [tacky::clock after $::tacky::xmpp::client::matrix::LISTED_WAIT_MS [mymethod ListedLate $domain $id]]]
+        $client disco collect $domain "" [mymethod ListedItems $domain $id] [mymethod ListedFailed $domain $id] 0
+    }
+
+    method ListedIs {domain id} {
+        expr {[dict exists $ListedWalk $domain] && [dict get $ListedWalk $domain id] == $id}
+    }
+
+    # The claims stop waiting; the walk goes on for the next ones.
+    method ListedLate {domain id} {
+        if {![$self ListedIs $domain $id]} return
+        set wait [dict get $ListedWalk $domain wait]
+        dict set ListedWalk $domain late 1
+        dict set ListedWalk $domain wait {}
+        dict set ListedWalk $domain timer ""
+        foreach w $wait { $self ClaimLive {*}$w }
+    }
+
+    method ListedFailed {domain id message} {
+        if {[$self ListedIs $domain $id]} { $self ListedDone $domain "" 0 }
+    }
+
+    method ListedItems {domain id items} {
+        if {![$self ListedIs $domain $id]} return
+        set jids {}
+        foreach it $items {
+            if {[dict get $it node] ne "" || [catch {jid norm [dict get $it jid]} j]} continue
+            lappend jids $j
+        }
+        dict set ListedWalk $domain jids [lrange [::tacky::xmpp::megolm::claim_order $jids] 0 \
+            [expr {$::tacky::xmpp::client::matrix::LISTED_MAX - 1}]]
+        $self ListedNext $domain $id
+    }
+
+    # The lowest JID with the feature once every lower one has answered;
+    # until then LISTED_ASKS disco#info at a time, lowest first.
+    method ListedNext {domain id} {
+        set asked 0
+        set sure 1
+        foreach j [dict get $ListedWalk $domain jids] {
+            set st [dict getdef [dict get $ListedWalk $domain state] $j ""]
+            if {$st eq "yes" && !$asked} { $self ListedDone $domain $j $sure; return }
+            if {$st eq "unsure"} { set sure 0 }
+            if {$st in {yes no unsure}} continue
+            if {[incr asked] > $::tacky::xmpp::client::matrix::LISTED_ASKS} return
+            if {$st eq "asked"} continue
+            dict set ListedWalk $domain state $j asked
+            ::tacky::disco::ask $client $j [mymethod ListedInfo $domain $id $j]
+            # (An answer kept this session comes at once, and may have
+            # ended the walk or gone on with it.)
+            if {![$self ListedIs $domain $id]
+                    || [dict get $ListedWalk $domain state $j] ne "asked"} return
+        }
+        if {!$asked} { $self ListedDone $domain "" $sure }
+    }
+
+    method ListedInfo {domain id j stanza} {
+        if {![$self ListedIs $domain $id]} return
+        if {[xsearch $stanza -get @type] eq "result"} {
+            set st [expr {$::tacky::xmpp::megolm::F_CLAIM in [xsearch $stanza query feature -gather @var] ? "yes" : "no"}]
+        } else {
+            set st [expr {[lindex [$self ErrorOf $stanza] 0] in {feature-not-implemented item-not-found} ? "no" : "unsure"}]
+        }
+        dict set ListedWalk $domain state $j $st
+        $self ListedNext $domain $id
+    }
+
+    # What DOMAIN lists: SVC, or "" for no claim service. Remembered for a
+    # day, or an hour when there is none or not everybody answered.
+    method ListedDone {domain svc sure} {
+        set w [dict get $ListedWalk $domain]
+        dict unset ListedWalk $domain
+        if {[dict get $w timer] ne ""} { tacky::clock after cancel [dict get $w timer] }
+        set keep [expr {$svc ne "" && $sure ? $::tacky::xmpp::client::matrix::LISTED_KEEP_MS
+            : $::tacky::xmpp::client::matrix::LISTED_RETRY_MS}]
+        dict set ListedAt $domain [dict create jid $svc until [expr {[tacky::clock milliseconds] + $keep}]]
+        foreach c [dict get $w wait] { $self ClaimFromListed $svc {*}$c }
+    }
+
+    method ClaimFromListed {svc tok m d} {
+        if {$svc eq ""} { $self ClaimLive $tok $m $d; return }
+        $self Iq get $svc [j claim -ns $::tacky::xmpp::client::matrix::NSM -jid [$self JidOf $m] { j key -device $d }] \
+            [mymethod OnClaim listed $tok $m $d]
     }
 
     # The full JID of device DEV of MXID among the resources we see of its
@@ -6384,13 +6994,28 @@ tacky::type tacky_matrix {
             }
         } elseif {$how eq "server"} {
             # No claim service there (RFC 6121: service-unavailable for an
-            # iq to a bare JID nobody answers): not asked again this session.
+            # iq to a bare JID nobody answers): not asked again this session;
+            # on that word alone the service it lists is.
             # (A gateway's user is asked every time: the gateway is the
             # only way to its keys.)
             set jid [$self JidOf $m]
-            if {$jid ne "" && ![$self IsMatrix $jid]} { dict set NoClaim [jid domain $jid] 1 }
+            if {$jid ne "" && ![$self IsMatrix $jid]} {
+                dict set NoClaim [jid domain $jid] [lindex $answer 0]
+                if {[lindex $answer 0] eq "service-unavailable"} {
+                    $self ClaimListed $tok $m $d
+                    return
+                }
+            }
+        } elseif {$how eq "listed"} {
+            jlog inform "matrix: the claim service for $m gave no key: [ErrorText $answer]"
+            if {[lindex $answer 0] in {service-unavailable feature-not-implemented remote-server-not-found
+                    remote-server-timeout}} {
+                # Gone, or no claim service any more: left alone for a while.
+                dict set ListedAt [jid domain [$self JidOf $m]] [dict create jid "" \
+                    until [expr {[tacky::clock milliseconds] + $::tacky::xmpp::client::matrix::LISTED_RETRY_MS}]]
+            }
         }
-        if {$key eq "" && $how eq "server"} {
+        if {$key eq "" && $how in {server listed}} {
             $self ClaimLive $tok $m $d
             return
         }

@@ -201,6 +201,7 @@ and the Rust core, statically linked); the browser build is
 (an xcframework). All run in the container image. Every end-to-end
 encryption protocol is a build option (`protocols.mk`: `WITH_OMEMO`,
 `WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, `WITH_LIVEKIT`, `WITH_MATRIXRTC`,
+`WITH_OPENPGP`,
 all on by default; "Optional protocols" below); `make config` says what a
 build carries.
 
@@ -258,6 +259,8 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   with a C ABI; everything else of OMEMO is `tacky/xmpp/modules/omemo.tcl`.
   `tacky-olm`: Olm, Megolm, the SAS and Ed25519 keypairs of Matrix's
   end-to-end encryption, a C ABI over vodozemac (Apache-2.0, `NOTICE`).
+  `tacky-openpgp`: OpenPGP over rPGP for XEP-0373/0374 and Delta Chat's mail,
+  with a bound on what a hostile key or message costs.
   `tacky-livekit`: the LiveKit client without I/O, LiveKit's signalling
   (protocol 17) as a state machine, its frame encryption with the key ring,
   and the outbound key policy, a C ABI over tacky-crypto; the per-frame
@@ -265,7 +268,7 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   tacky-matrixrtc in 1.3.0 (the user, 2026-11-22): MatrixRTC's Matrix side is
   Tcl (matrixrtc.tcl), and a MUX voice channel (muxvoice.tcl) uses the
   client with no Matrix at all.
-- `ext/*`: eight stubs-linked Tcl extensions over one shared header layer
+- `ext/*`: nine stubs-linked Tcl extensions over one shared header layer
   (`common.h`), built by `deps.mk` into `_build/ext/<name>/` (`make <name>`,
   or `make floor` for all of them); nothing under `_build/` is checked in
   and nothing prebuilt is dropped there -- what does not build from source
@@ -281,6 +284,7 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   | `olm/` | `tacky::olm` | `make olm` | Olm and Megolm of `tacky-olm`, one command per ABI function (in the browser build since 1.3.0) |
   | `otr/` | `tacky::otr` | `make otr` | OTR version 3's objects of `tacky-otr` (`tacky::crypto::otr::*` until 1.3) |
   | `mtproto/` | `tacky::mtproto` | `make mtproto` | MTProto 2.0's calls of `tacky-mtproto` (`tacky::crypto::mtproto::*` until 1.3) |
+  | `openpgp/` | `tacky::openpgp` | `make openpgp` | OpenPGP of `tacky-openpgp`, one ensemble (since 1.5.0) |
   | `livekit/` | `tacky::livekit` (and `tacky::matrixrtc`) | `make livekit` | `tacky-livekit`: `session`, `cryptor` and `policy` ensembles; events and actions arrive as dicts converted from the crate's records (in the browser build since 1.3.0, with `tacky_wasm_frame_transform` for the page); `Tackymatrixrtc_Init` provides the same ensembles as `tacky::matrixrtc` for the MatrixRTC module, registered only with `WITH_MATRIXRTC=1` (`_build/ext/matrixrtc/pkgIndex.tcl`) |
 
   `ext/core/tests` also holds the `sqlite3` package's suites (`test_sqlite3.tcl`,
@@ -702,7 +706,9 @@ KeyChanged); it is `untrusted`, and the key is only recorded as `new_key`
 where the row holds none (ClaimedKey, no <FingerprintChanged> or
 <TrustChanged>). A key exchange from a device with no row is never pinned
 from it and spends no pre-key: `unlisted` when the owner's own list does
-not name it, else `no_key` (placeholder "no key for this device yet"), and
+not name it, else `no_key` (placeholder "no key for this device yet"; since
+1.5.0-beta2 either waits first, a `sealed` row read again when the list or
+the key is in: omemo.tcl KeyWait, message.tcl ReadKeyWaits), and
 the bundle (or the list) is asked for, for a room message only when the
 JID is a member of a room of ours; the device's next key exchange, which it
 repeats until answered, is read under the bundle's key. No heal goes out
@@ -1097,6 +1103,24 @@ no channel (a legacy client still cannot enter that one). The room's copy
 goes to the invitee alone, so ours is a local row (StoreOwnInvite), on
 this device only. The service pre-adds with no subscription, so
 accept_invite's native join asks for the lobby at `all`.
+
+**A MUX lobby's mode, and an address that has not said (2026-12-24, since
+1.5.0-beta2).** A room's own address may be an OMEMO channel (mux-0 §6.4).
+mux.tcl keeps its mode where a channel's is (module state `mux_mode`: clear,
+encrypted, sealed, unsupported), from four places of the room's own service:
+the `encryption` of its disco#info, its space item, `<created/>` and
+`<joined/>`. Clear to encrypted is silent, encrypted is for good
+(`<ModeConflict>`). An address on a service known as MUX (`mux_domain`, in
+the backup too) with no mode kept is pending: MustEncrypt is 1 until
+`mux:<ModeSettled>`, so nothing goes in the clear to a lobby after an
+upgrade, a restore or a conversion before the room has answered. A domain
+stops being MUX by its own disco#info alone. A dot in an address says
+nothing: `a.b@D` is a channel of `a@D` when its service says so. A room known
+as a plain MUC one and encrypted in, whose lobby turns out clear, goes on
+encrypting; the host may ask once (`LobbyChoice`). Its subscription, `none`
+after a conversion and chosen by nobody, is set once from the chat's alert
+level (`SetLevel`); a MUC/Sub subscription does not follow the nick on a MUX
+service, where a subscribe is a choice of the level.
 
 **A room-relayed invite naming its own occupant (2026-11-10, since 1.2.6,
 interop vm/batch-2 C).** A semi-anonymous room relays a member's mediated
@@ -1913,7 +1937,9 @@ XMPP: the user id of a JID, the computed device id, items, the OMEMO
 binding's bytes). It needs no
 gateway: the device's keys are items of the account's open PEP node,
 to-device messages go to the bare JID (carbons, the archive), one-time
-keys by the server's claim, a live claim or the fallback key, and Megolm
+keys by the account's claim service (the server, or the lowest JID with
+`megolm/0#claim` among its disco#items: `ChooseClaim`; a claimer finds a
+peer's the same way, `ClaimListed`), a live claim or the fallback key, and Megolm
 runs in 1:1 chats, members-only non-anonymous rooms and MUX Megolm
 channels. A gateway whose disco#info has the feature and `gateway/matrix`
 only translates (megolm-0 §10): nothing is registered with it. The rig
@@ -2013,6 +2039,18 @@ a decryption in place); the message chain opens a Matrix event before
 `calls OnMessage`. Discovery adds one feature to the wire,
 `https://ns.another.im/megolm/0#calls` (`matrix Callable`, chatlist's `callable`);
 the peer's MXID is read off the chat's JID when the room is not known yet.
+Since 1.5.0 that is an encrypted DM's call. In a DM that is not
+encrypted a call is ordinary XEP-0353 and Jingle, the gateway translating:
+`matrix CallWay` decides per call, as `start` places it, after the chat's
+`<room-info/>` where the encryption is not known or not fresh (a chat not
+begun counts as encrypted, as its first message would make it). The plain
+events are left for a gateway that announces `#calls` while the contact's
+disco#info has no XEP-0353. The call's `matrix` field is the one truth: a
+call takes only its own kind of signalling (`OtherWay`: an iq on the stream
+never moves a call of the events), a `<propose/>` on the stream in a chat
+known encrypted is dropped, and `ShipDescription` opens no Jingle session in
+a chat encrypted since the propose. `matrix Callable` asks one user of a
+gateway, in an unencrypted DM, for the rows of all.
 What is not mapped: Element Call / MatrixRTC, calls in rooms, DTMF,
 transfer, screen share, a direction-only `m.call.negotiate` (read as hold,
 not answered); the call tier cannot open a Matrix event (no matrix module,
@@ -2077,31 +2115,76 @@ pairwise; the account's key-package node (https://ns.another.im/mls/0) is
 deleted once (pubsub DropMlsNode). A MUX channel whose `requires` names
 mls/1 has no XEP-0045 face and is refused feature-not-implemented.
 
-**Delta Chat (removed in 1.3.0, parked for 2.0).** The device side of
-Delta Chat through the domain's mail gateway (https://ns.another.im/mail/0:
-the module `chatmail`, the package `tacky::xmpp::chatmail` with its MIME,
-Autocrypt, SecureJoin and groups, mail-0.md, the setting `mail_enabled`)
-came with 1.3.0-beta and was removed by the owner's ruling of 2026-11-29;
-the tag `park/mls-1.4` holds it whole and the removal is one commit. The
-feature is no longer advertised; a gateway's cleartext rendering is an
-ordinary message. What a 1.3 beta stored: `encryption` `openpgp` rows stay
-readable (untrusted), a pending `openpgp` send fails `encrypt` rather than
-going in the clear, and the module's module_state rows are left unread.
+**Delta Chat (back in 1.5.0, off by default).** The device side of Delta
+Chat through the domain's mail gateway (https://ns.another.im/mail/0): the
+module `chatmail`, the package `tacky::xmpp::chatmail` (MIME, Autocrypt,
+SecureJoin, groups; no XMPP, a gateway uses it too), docs/protocol/mail-0.md.
+It was in the 1.3 betas and parked (tag `park/mls-1.4`). What to know:
+- Three switches: the build's (`WITH_CHATMAIL`, needs `WITH_OPENPGP`; no
+  crate or binding, `tacky::chatmail` is an empty package that says it is
+  built), the account's (`chatmail_enabled`, off), and none in the core:
+  client.tcl's table `OPTIONAL` makes and destroys the module as the
+  setting says (and the modules it needs, `ox`), so off is no object.
+- message.tcl does not name it. A module that carries chats its own way
+  enrols as a *carrier* (message.tcl "Carriers", the list of what it must
+  answer); every verb asks `CarrierOf CHAT`, which raises {MESSAGE
+  CARRIER_OFF mod} for a chat once sealed (`MarkCarried`, module_state
+  `carried`) whose module is off or does not know it, and client.tcl's
+  `write` refuses a <message/> with content to a carried chat that its
+  carrier did not make (`Passes`). A new way to send in message.tcl needs
+  its CarrierOf line; the `write` net catches a forgotten one.
+- A placeholder that may open later is a node with `carrier_waits` 1, a row
+  with unreadable `waiting` whose raw_xml keeps the wire stanza;
+  `OpenWaiting CHAT TS NODE` opens it in place as the peek's sealed rows are.
+- What a mail teaches it teaches once (`Fresh`, by Message-ID) and by its
+  signed Date, from the archive as from the stream: do not add a "live only".
+- Who may say what of a group: `KnownKey`/`Speaks`. A key first seen in the
+  very mail, or one a contact changed to by itself, states nothing; a key
+  known by gossip (`keys` in the group's record) speaks in that group alone.
+  The outer envelope never decides it: today's Delta Chat names no group there.
+- A verified key changes by `accept_key` and `join -replace_key` alone.
+- `Admit` (a carrier's) sees every incoming node before message.tcl reads
+  anything of it: clear markers, reactions and timers stop there.
+- The gateway is the adversary: nothing of the envelope but the sender,
+  which must be the chat's contact. chatmail::decrypt says who signed;
+  `step_signer` is for SecureJoin alone (a contact with a new key).
+- One hostile mail is bounded in chatmail/mime.tcl over the whole message;
+  tests/client/test_chatmail_mime.tcl has the shapes that were slow.
+- A 1.3 beta's module_state rows are read again as they are.
 
-**OpenPGP (removed in 1.3.0, parked for 2.0).** XEP-0373's account key and
-XEP-0374 messages (the module `ox`, the package `tacky::xmpp::chatmail::ox`
-with XEP-0027's forms, the ensemble `tacky::crypto::openpgp`, tacky-crypto's
-feature `openpgp` over rPGP) came with 1.3.0-beta and went with Delta Chat
-by the same ruling; the tag `park/mls-1.4` holds them and the removal is
-one commit. `TACKY_PROTOCOL_OPENPGP` (0x20) and tacky-crypto's error codes
--7 to -11 stay reserved and are never reused. `WITH_OPENPGP=0` is still
-accepted, `WITH_OPENPGP=1` stops the build. An OX message is the
-foreign-encryption notice `unreadable:urn:xmpp:openpgp:0` again, as in
-1.2. What a 1.3 beta stored: `encryption` `openpgp` rows stay readable,
-always untrusted_sender, corrected and retracted by nothing; the `ox`
-module_state row (the account's OpenPGP secret key) and the account's
-XEP-0373 PEP nodes and its openpgp-secret/0 synced list are left as they
-are, read by nothing.
+**OpenPGP (1.3.0 betas; back in 1.5.0).** XEP-0373 and XEP-0374 came with
+1.3.0-beta, went before 1.3.0 (the tag `park/mls-1.4`) and are back by the
+owner's ruling of 2026-12-24 ("as nicely modular and optional as OTR and
+Megolm"), reshaped:
+- A protocol like the others: the crate `tacky-openpgp` (rPGP pinned; it was
+  tacky-crypto's feature), the binding `ext/openpgp` (`tacky::openpgp`, was
+  `tacky::crypto::openpgp`), `WITH_OPENPGP` (default 1), the bit
+  `TACKY_PROTOCOL_OPENPGP` (0x20) again. tacky-crypto's codes -7 to -11 stay
+  reserved. The two forms of the XML are `tacky::xmpp::ox` (`tacky/xmpp/ox.tcl`,
+  XEP-0374 and XEP-0027), no session and no store, for a gateway too.
+- At run time an *optional module* (client.tcl `OPTIONAL`, module ->
+  {protocol setting}): `ox` is made only while the account's
+  `openpgp_enabled` is "1" (default off) and destroyed when it is not
+  (`SwitchOptional`); a method of it is refused {TACKY MODULE_OFF ox}. Its
+  key goes off PEP with it (`ox::Leave`, also run by pubsub at a connect
+  with the module off, for a 1.3 beta's leftover).
+- rPGP is 0.22.1, not 0.23 (2026-12-24): 0.23 needs pre-release crates.
+  Its two advisories (RUSTSEC-2023-0071 in rsa 0.9, RUSTSEC-2026-0620 in
+  curve25519-dalek 4.1.3) are in audit.toml with why neither is within
+  reach; `test_build.sh` holds every other crate to versions without them
+  and tacky-openpgp to no pre-release. Move to 0.23 when its three are out.
+- Bounds are in the crate (tacky-openpgp/src/lib.rs header, tests/hostile.rs),
+  the fuzz target `openpgp`; module-side: 8 keys read of a list, 32 kept, a
+  signer's list asked at most once a minute and only of a contact.
+- Sending is message.tcl's one path with a second word for an encryption:
+  `encryption` `openpgp`, `Encrypts`, `SealAs`, `SealerOf`; ox.tcl answers what
+  omemo.tcl answers for an OMEMO 2 envelope alone and raises the same two
+  errorcodes (TACKY_OMEMO_NOT_READY, TACKY_OMEMO_TERMINAL). The chat's choice
+  is the setting `openpgp.chat.<bare JID>`, read by message.tcl itself, so a
+  chat set to OpenPGP fails closed when the module is off or not built.
+  A correction or a retraction goes as its message did (`PatchEncMode`).
+- Not done: rooms, syncing the chats' choice and the trust between devices,
+  a real server and another client (the rigs), the browser build's figures.
 
 **MatrixRTC calls (2026-11-11, since 1.3.0, WIP).** Design
 `matrixrtc-design-1.3.md` (outside the tree). A call in a Matrix chat is a
@@ -3017,6 +3100,11 @@ answers its branch as it is: `[if {$c} {string cat $body}]`,
 `[if {$c} {string cat $a} else {Cmd x}]`; `dict getdef` for a dict's
 default. A notification once showed an EVM address (`0xb0fe...`) as its
 decimal value this way.
+`==` and `!=` read their sides as numbers too ("1.0" == "1"): texts are
+compared with `eq` and `ne`. tests/client/test_expr_text.tcl reads every
+source for both (tests/exprtext.tcl) and names the place; one that can hold
+nothing but a number, a flag, a fixed word, a dict or a tree goes into
+tests/exprtext-allowed.txt.
 
 **The C API.** `libtacky.a` holds C++ (the archive's own runtime; the webrtc
 backend is loaded at run time), hence the C++ linker. The backend defaults

@@ -105,6 +105,7 @@ A_PREFIX    := $(A_OUT)/prefix
 CARGO_MANIFEST := $(TACKY_DIR)/tacky-core/Cargo.toml
 TACKY_OMEMO_DIR    := $(TACKY_DIR)/tacky-omemo
 TACKY_OLM_DIR      := $(TACKY_DIR)/tacky-olm
+TACKY_OPENPGP_DIR      := $(TACKY_DIR)/tacky-openpgp
 TACKY_OTR_DIR      := $(TACKY_DIR)/tacky-otr
 TACKY_MTPROTO_DIR  := $(TACKY_DIR)/tacky-mtproto
 TACKY_LIVEKIT_DIR := $(TACKY_DIR)/tacky-livekit
@@ -149,6 +150,7 @@ A_OMEMO := $(A_OMEMO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_omemo.a
 # Olm and Megolm (tacky-olm, over vodozemac), a workspace of its own too,
 # always release, in the same target tree.
 A_OLM := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_olm.a
+A_OPENPGP := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_openpgp.a
 # OTR and MTProto (tacky-otr, tacky-mtproto, each with tacky-crypto),
 # workspaces of their own, always release, in the same target tree.
 A_OTR := $(A_CARGO_TARGET_DIR)/$(ANDROID_TRIPLE)/release/libtacky_otr.a
@@ -265,6 +267,10 @@ $(A_OLM): $(wildcard $(TACKY_OLM_DIR)/src/*.rs) $(TACKY_OLM_DIR)/Cargo.toml $(TA
 	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
 	    --manifest-path $(TACKY_OLM_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
 
+$(A_OPENPGP): $(wildcard $(TACKY_OPENPGP_DIR)/src/*.rs) $(TACKY_OPENPGP_DIR)/Cargo.toml $(TACKY_OPENPGP_DIR)/Cargo.lock
+	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
+	    --manifest-path $(TACKY_OPENPGP_DIR)/Cargo.toml --release --target $(ANDROID_TRIPLE) --lib
+
 $(A_OTR): $(wildcard $(TACKY_OTR_DIR)/src/*.rs $(TACKY_DIR)/tacky-crypto/src/*.rs) \
             $(TACKY_OTR_DIR)/Cargo.toml $(TACKY_OTR_DIR)/Cargo.lock $(TACKY_DIR)/tacky-crypto/Cargo.toml
 	env $(A_CARGO_ENV) $(CARGO) build $(CARGO_LOCKED) \
@@ -303,11 +309,13 @@ libtacky-android: android-deps
 	    ANDROID_CRYPTO_A=$(A_TACKY_CRYPTO) \
 	    ANDROID_OMEMO_A=$(A_OMEMO) \
 	    ANDROID_OLM_A=$(A_OLM) \
+	    ANDROID_OPENPGP_A=$(A_OPENPGP) \
 	    ANDROID_OTR_A=$(A_OTR) \
 	    ANDROID_MTPROTO_A=$(A_MTPROTO) \
 	    ANDROID_LIVEKIT_A=$(A_LIVEKIT) \
 	    WITH_OMEMO=$(WITH_OMEMO) WITH_OLM=$(WITH_OLM) WITH_OTR=$(WITH_OTR) \
 	    WITH_MTPROTO=$(WITH_MTPROTO) WITH_LIVEKIT=$(WITH_LIVEKIT) WITH_MATRIXRTC=$(WITH_MATRIXRTC) \
+	    WITH_OPENPGP=$(WITH_OPENPGP) WITH_CHATMAIL=$(WITH_CHATMAIL) \
 	    SQLCIPHER_BUILD=$(SQLCIPHER_BUILD) \
 	    TCLSH9=$(HOST_TCLSH) \
 	    $(if $(ANDROID_BUILD),ANDROID_BUILD=$(ANDROID_BUILD),)

@@ -632,7 +632,13 @@ tacky::type tacky_file {
                 && [info exists DownloadByUrl($srcKey)]} {
             set id $DownloadByUrl($srcKey)
         }
-        if {$id eq "" || ![info exists Transfers($id)]} return
+        if {$id eq ""} return
+        if {![info exists Transfers($id)]} {
+            # An upload that waits for its room to say whether it is
+            # encrypted is no transfer yet (message.tcl LobbyDefer).
+            if {[$client has message]} { $client message LobbyCancel $id }
+            return
+        }
         $self Abort $id idle cancelled
     }
 
@@ -1688,7 +1694,7 @@ tacky::type tacky_file {
         dict set Transfers($id) retries [incr tries]
         set ms [expr {$RETRY_BASE_MS << ($tries - 1)}]
         set ra [dict getdef $result retry_after ""]
-        if {[string is entier -strict $ra]} {
+        if {[::tacky::xmpp::isint $ra]} {
             set ms [expr {max(min($ra, $RETRY_AFTER_MAX_S), 1) * 1000}]
         }
         jlog inform "download of [log_url [dict get $Transfers($id) url]]: HTTP [dict get $result code], again in $ms ms ($tries of $RETRY_TRIES)"
@@ -3707,7 +3713,7 @@ tacky::type tacky_file {
             if {$tooLarge ne ""} {
                 set why "slot refused: file-too-large"
                 set max [string trim [xsearch $tooLarge max-file-size -get body]]
-                if {[string is entier -strict $max] && $max >= 0} {
+                if {[::tacky::xmpp::isint $max] && $max >= 0} {
                     append why " max-file-size=$max"
                 }
             }
@@ -3875,7 +3881,7 @@ tacky::type tacky_file {
                     max-file-size { set max [string trim [xsearch $f value -get body]] }
                 }
             }
-            if {$formType eq $NS && [string is entier -strict $max] && $max >= 0} {
+            if {$formType eq $NS && [::tacky::xmpp::isint $max] && $max >= 0} {
                 set size $max
             }
         }

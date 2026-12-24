@@ -369,15 +369,14 @@ test omemo-strangers-a-rooms-private-message-is-the-rooms-to-judge \
         set ::_emitted {}
         # The room names romeo as its sender, and his key is not taken on its
         # word (the audit of 2026-10-27, H1): his first key exchange waits
-        # for his list and bundle, which it asks for; the next one, which
-        # his client repeats until answered, is read.
+        # for his list and bundle, which it asks for, and is read then.
         $::_client conn feed [::os::romeoPm "psst"]
         ::os::settle
         $::_client conn feed [::os::romeoPm "psst again"]
         ::os::settle
         list [::os::rows $::os::ROOM/romeo] [::os::blocked] [::os::count omemo <DecryptFailed>] \
             [::os::devices $::os::ROMEO]
-    } -result {{{[OMEMO] Could not decrypt message: no key for this device yet} {psst again}} {} 1 4242}
+    } -result {{psst {psst again}} {} 0 4242}
 
 # -- Device-list events (the audit of 2026-10-27, M1) ---------------------------
 

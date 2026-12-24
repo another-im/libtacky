@@ -440,7 +440,7 @@ proc dial_endpoint {domain url connectHost port tls} {
 # name would say who is behind it (audit 2026-12-07 I5): libtacky then.
 proc device_name {name {hidden 0}} {
     if {$name ne ""} { return $name }
-    set host [expr {$hidden ? "" : [info hostname]}]
+    set host [if {$hidden} {string cat ""} else {info hostname}]
     return [if {$host eq ""} {string cat libtacky} else {string cat $host}]
 }
 

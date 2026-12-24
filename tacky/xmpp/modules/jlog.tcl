@@ -50,7 +50,8 @@ proc log_redact_node {node {ns ""}} {
     foreach k {body tail} {
         if {[dict exists $node $k]} { dict set node $k [log_redact [dict get $node $k]] }
     }
-    if {[dict exists $node decrypted] && [string is true -strict [dict get $node decrypted]]} {
+    if {([dict exists $node decrypted] && [string is true -strict [dict get $node decrypted]])
+            || [dict exists $node openpgp_decrypted]} {
         return [log_blank_node $node 1]
     }
     set tag [dict getdef $node tag ""]
@@ -84,6 +85,52 @@ proc log_redact_node {node {ns ""}} {
     if {[dict exists $node children]} {
         dict set node children [lmap c [dict get $node children] {log_redact_node $c $ns}]
     }
+    return $node
+}
+
+# A stanza cut to what a log line needs, before log_redact_node walks it:
+# its first MAX_NODES elements, in document order, and MAX_CHARS characters
+# of text and attributes. An element whose children go past the first keeps
+# those before it and a <cut elements='N'/> for the rest of its own; a text
+# or attribute past the second is left out whole and its length said, so
+# that no part of a secret stays that the redaction would not know. A stanza
+# within both is given back as it is. Redacting costs some 40 us an
+# element, and a stanza may hold 65,536.
+namespace eval ::tacky::logcut {
+    variable MAX_NODES 200
+    variable MAX_CHARS 16384
+}
+proc log_cut_node {node {nodes ""} {chars ""}} {
+    if {$nodes eq ""} { set nodes $::tacky::logcut::MAX_NODES }
+    if {$chars eq ""} { set chars $::tacky::logcut::MAX_CHARS }
+    LogCut $node nodes chars
+}
+proc LogCut {node nodesVar charsVar} {
+    upvar 1 $nodesVar nodes $charsVar chars
+    incr nodes -1
+    foreach k {body tail} {
+        if {![dict exists $node $k]} continue
+        set n [string length [dict get $node $k]]
+        if {$n <= $chars} { incr chars -$n } else { dict set node $k "\[$n characters cut\]" }
+    }
+    if {[dict exists $node attrs]} {
+        dict for {k v} [dict get $node attrs] {
+            set n [string length $v]
+            if {$n <= $chars} { incr chars -$n } else { dict set node attrs $k "\[$n characters cut\]" }
+        }
+    }
+    set kids [dict getdef $node children {}]
+    if {![llength $kids]} { return $node }
+    set out {}
+    foreach c $kids {
+        if {$nodes <= 0} {
+            lappend out [dict create tag cut ns "" attrs [dict create elements \
+                [expr {[llength $kids] - [llength $out]}]] body "" tail "" children {}]
+            break
+        }
+        lappend out [LogCut $c nodes chars]
+    }
+    dict set node children $out
     return $node
 }
 
@@ -203,12 +250,12 @@ tacky::type jlog_type {
             # with an aesgcm:// URL's key, an ICE password, a TURN
             # credential, a password or a secret option in its text or its
             # stanza, nor with a decrypted message's content (log_redact,
-            # log_redact_node).
+            # log_redact_node). Cut first (log_cut_node).
             if {[info exists opts(-text)]} {
                 set opts(-text) [log_redact $opts(-text)]
             }
             if {[info exists opts(-stanza)]} {
-                set opts(-stanza) [log_redact_node $opts(-stanza)]
+                set opts(-stanza) [log_redact_node [log_cut_node $opts(-stanza)]]
             }
             if {$options(-logproc) ne ""} {
                 {*}$options(-logproc) [array get opts]
@@ -543,7 +590,7 @@ tacky::type jlog_type {
             # Serialised by the same writer the stream uses. It lands on one
             # line: the indenting version was the old Tcl serialiser's, and Tcl no longer
             # writes XML.
-            append line \n [$self RedactXml [::tacky::core::xml::write [log_redact_node $opts(-stanza)]]]
+            append line \n [$self RedactXml [::tacky::core::xml::write [log_redact_node [log_cut_node $opts(-stanza)]]]]
         }
         # A record that came some other way than through Log, whose text or
         # stanza was never redacted, still writes no key.

@@ -207,7 +207,8 @@ tacky::type tacky_chats {
     # Whether we may pin for everyone in $chat now, else an error naming why.
     method MayPinHere {chat} {
         if {[catch {$client message PrivateChat $chat} p] || $p ne ""
-                || (![catch {$client message MatrixRoutes $chat} m] && $m)} {
+                || (![catch {$client message MatrixRoutes $chat} m] && $m)
+                || (![catch {$client message IsCarried $chat} m] && $m)} {
             return -code error -errorcode {CHATS NOT_ALLOWED} \
                 "not allowed: $chat is no XMPP chat to pin for everyone in"
         }
@@ -250,6 +251,20 @@ tacky::type tacky_chats {
     # the server the same (the pinned message's id and the action), and a
     # ciphertext of nothing would read as an empty message at some 0.3
     # readers.
+    #
+    # Into a room that takes nothing in the clear (message MustEncrypt: a
+    # MUX channel, an encrypted lobby, a lobby that has not said its mode
+    # yet) a marker goes sealed or not at all (since 1.5.0-beta2; mux-0
+    # §6.1 item 6 refuses a shared pin without <encrypted/>): {CHATS
+    # ENCRYPT} where it would go in the clear -- this build has no OMEMO,
+    # or every device there reads OMEMO 0.3 alone.
+    method PinClearInto {chat} {
+        if {[catch {$client message MustEncrypt $chat} m] || $m} {
+            return -code error -errorcode {CHATS ENCRYPT} \
+                "$chat is end-to-end encrypted: the pin was not sent without encryption"
+        }
+    }
+
     method SharedPinStanza {chat toJid msgType oid target action} {
         set pin [j pin -ns $NS_PIN -id $target -action $action]
         set clear [j message -to $toJid -type $msgType -id $oid {
@@ -257,19 +272,24 @@ tacky::type tacky_chats {
             j #as-is $pin
             j store -ns urn:xmpp:hints
         }]
-        if {[$client message OutgoingEncMode $chat $msgType] ne "omemo"} {
+        if {[$client message OutgoingEncMode $chat $msgType] eq ""} {
+            $self PinClearInto $chat
             return $clear
         }
+        set sealer [$client message Sealer $chat]
         try {
-            set enc [$client omemo encrypt_bodiless $chat [list $pin] all]
-            set beside [$client omemo last_bodiless_legacy]
+            set enc [{*}$sealer encrypt_bodiless $chat [list $pin] all]
+            set beside [{*}$sealer last_bodiless_legacy]
         } trap TACKY_OMEMO_NOT_READY {} {
             return -code error -errorcode {CHATS NOT_READY} \
                 "the chat's encryption is not ready yet: try again in a moment"
         } trap TACKY_OMEMO_TERMINAL {emsg} {
             return -code error -errorcode {CHATS ENCRYPT} $emsg
         }
-        if {$enc eq ""} { return $clear }
+        if {$enc eq ""} {
+            $self PinClearInto $chat
+            return $clear
+        }
         j message -to $toJid -type $msgType -id $oid {
             j origin-id -ns urn:xmpp:sid:0 -id $oid
             j #as-is $enc
@@ -279,7 +299,7 @@ tacky::type tacky_chats {
             if {$beside} {
                 j #as-is $pin
             } else {
-                j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+                j #as-is [$client message SealedMarker $enc]
             }
             j store -ns urn:xmpp:hints
         }
@@ -334,8 +354,10 @@ tacky::type tacky_chats {
         # is the server's to write. A marker naming a message not stored
         # here is kept marked so and judged when the list is read
         # (EffectivePin); ours and theirs alike.
-        set sealed [expr {[dict exists $msgNode decrypted]
-            && [dict getdef $msgNode omemo_profile ""] eq "v2"}]
+        # An OpenPGP message is held to the same (ox.tcl).
+        set sealed [expr {([dict exists $msgNode decrypted]
+            && [dict getdef $msgNode omemo_profile ""] eq "v2")
+            || [dict exists $msgNode openpgp_sealed]}]
         if {!$sealed && [$self TargetSealed $chat $target]} {
             jlog inform "shared pin of $target in $chat from $from dropped: the message came sealed, the marker did not"
             return $drop
@@ -356,8 +378,10 @@ tacky::type tacky_chats {
             catch {set rows [$client message messagestore rowsByTarget $chat $id]}
         }
         foreach row $rows {
-            if {$row ne "" && [dict getdef $row encryption ""] eq "omemo"
-                    && "v2" in [dict getdef $row omemo_profiles ""]} { return 1 }
+            if {$row eq ""} continue
+            if {[dict getdef $row encryption ""] eq "openpgp"
+                    || ([dict getdef $row encryption ""] eq "omemo"
+                        && "v2" in [dict getdef $row omemo_profiles ""])} { return 1 }
         }
         return 0
     }
@@ -444,7 +468,7 @@ tacky::type tacky_chats {
     method ApplySharedPin {chat r} {
         $self LoadShared $chat
         set target [dict get $r target_id]
-        set at [dict get $r timestamp]
+        set at [dict getdef $r order_ts [dict get $r timestamp]]
         set mid [dict get $r marker_id]
         set clock [dict getdef $r clock server]
         set sealed [dict getdef $r sealed 1]
@@ -457,6 +481,14 @@ tacky::type tacky_chats {
             set old [dict get $pins $target]
             set prev [dict getdef $old sealed_prev ""]
             if {$mid ne "" && [dict get $old marker] eq $mid} {
+                # The same marker, read again now that its signer is known
+                # (message.tcl SetSigner): what the sealed one says.
+                if {$sealed && ![dict getdef $old sealed 1]} {
+                    dict set pins $target $entry
+                    $self StoreShared $chat $pins
+                    $client emit chats <SharedPins> -jid $chat -pins [$self SharedList $chat]
+                    return
+                }
                 if {$clock eq "server" && [dict getdef $old clock server] ne "server"} {
                     dict set old at $at
                     dict set old clock server

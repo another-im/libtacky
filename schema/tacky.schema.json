@@ -267,10 +267,13 @@
         "sas_emoji": {"type": "list<string>"},
         "sas_names": {"type": "list<string>"},
         "sid": {"type": "string"},
+        "since": {"type": "timestamp_us", "doc": "Since 1.5.0. When the call first connected, as <Active> tells it; absent before."},
         "state": {"type": "string", "doc": "`proposed|ringing|proceeded|new|connecting|active`; nothing terminal is ever listed."},
         "video_local": {"type": "bool", "required": true},
         "video_muted": {"type": "bool", "required": true, "doc": "We muted our video (set_mute, set_video off)."},
-        "video_remote": {"type": "bool", "required": true, "doc": "The peer sends video: the call has a video content whose senders include it. On an incoming call its propose says so at first; on ours it is false until the peer accepts, and is then what its accept says (since 1.5.0; false for the whole call before). A renegotiation moves it (<Renegotiated>). A peer whose camera is off keeps it true: that is peer_video_muted."}
+        "video_preview": {"type": "string", "doc": "Since 1.5.0. Our self-view, as the last <VideoPreview> told it: its `name` with a native media backend, its `id` with the `host` one. Absent while there is none, and always on a page with its own peer connection."},
+        "video_remote": {"type": "bool", "required": true, "doc": "The peer sends video: the call has a video content whose senders include it. On an incoming call its propose says so at first; on ours it is false until the peer accepts, and is then what its accept says (since 1.5.0; false for the whole call before). A renegotiation moves it (<Renegotiated>). A peer whose camera is off keeps it true: that is peer_video_muted."},
+        "video_track": {"type": "string", "doc": "Since 1.5.0. The peer's video, as the last <VideoTrack> told it: its `name` or `id`, as video_preview. Absent while there is none; it promises no picture (video_remote and peer_video_muted say that)."}
       }
     },
     "CallStats": {
@@ -379,7 +382,7 @@
         "ask": {"type": "string", "doc": "`subscribe` while our own request is unanswered."},
         "autojoin": {"type": "bool", "required": true},
         "bot": {"type": "bool", "doc": "Since 1.2.0. A 1:1 chat whose contact is a bot: its disco identity (through the XEP-0115 caps of a device online, or a disco#info answer of theirs) has category `client` type `bot`, on any server, a gateway's users among them. Learnt lazily and kept in the account's store, so a restart has it before any answer; a later answer that says otherwise changes it and the row is said again. False for a room, a room PM, a secret chat and a contact not (yet) known to be a bot."},
-        "callable": {"type": "bool", "doc": "Whether the peer can take a call right now: an online resource of a 1:1 contact advertises Jingle RTP audio over ICE-UDP (`tacky_caps`; and XEP-0353 or, since 1.5.0, DTLS-SRTP in its place: a client need not announce XEP-0353, and calls start copes with both), or the chat is a Matrix user's through a gateway that carries calls (since 1.2.0; since 1.3.0 https://ns.another.im/megolm/0#calls)."},
+        "callable": {"type": "bool", "doc": "Whether the peer can take a call right now: an online resource of a 1:1 contact advertises Jingle RTP audio over ICE-UDP (`tacky_caps`; and XEP-0353 or, since 1.5.0, DTLS-SRTP in its place: a client need not announce XEP-0353, and calls start copes with both), or the chat is a Matrix user's through a gateway that carries calls (since 1.2.0; since 1.3.0 https://ns.another.im/megolm/0#calls; since 1.5.0, in a chat that is not encrypted, also one whose users announce XEP-0353)."},
         "channel": {"type": "bool", "doc": "Since 1.2.0. A room (kind `muc`) that is a broadcast channel: its disco#info carries a `https://ns.another.im/room/1` form whose `kind` is `channel` (a gateway's Telegram channel). Learnt from the room's disco#info and kept in the account's store, so a restart has it before the room answers again; a later answer that says otherwise changes it and the row is said again. False for every other room (a group, supergroup, forum or gigagroup, and a plain XEP-0045 room) and for every 1:1 chat."},
         "closed": {"type": "bool", "doc": "Whether the user closed the chat (`chatlist close`): the row stays -- a contact is still a contact, a room's bookmark still there -- but a front end leaves it out of its conversations until a new message or `chatlist reopen` clears it."},
         "encrypted_possible": {"type": "bool"},
@@ -402,8 +405,9 @@
         "muted": {"type": "string", "doc": "Whether the chat's alerts are muted, the expiry (`muted_until`) applied; `notify` says it in one word. `1` or `0`, as a string. Documented since 1.5.0 (it was always sent)."},
         "muted_until": {"type": "string"},
         "mux_category": {"type": "string", "doc": "Since 1.3.0-rc4, beside mux_room: the heading the room's channel list puts the channel under (its space node item's, or its disco#info's, `category`), as last learnt: the room's list read, its notifications, the channel's disco#info; empty for none or not known. A workspace's `room_categories` rules match it."},
-        "mux_encryption": {"type": "string", "doc": "Since 1.5.0-beta1, a MUX room's or channel's row: how its messages go, known before the first one is written: `none` (the lobby, or a clear channel: not end-to-end encrypted, to be shown so in the list, the header and at the composer), `omemo` or `megolm` (MuxChannel.encryption). Also on the row of a channel known as encrypted whose record went, and of a channel's address on a MUX service that has not said what it is: such a chat takes nothing in the clear. Absent for other chats."},
+        "mux_encryption": {"type": "string", "doc": "Since 1.5.0-beta1, a MUX room's or channel's row: how its messages go, known before the first one is written: `none` (not end-to-end encrypted, to be shown so in the list, the header and at the composer), `omemo` (since 1.5.0-beta2 a room's lobby too) or `megolm`. Since 1.5.0-beta2 also `unknown`: an address on a MUX service that has not said what it is, a room's or a channel's; what is written meanwhile waits for it, and nothing goes in the clear (every lobby is so after an upgrade from before, until its room has answered once); and `unsupported`: a lobby encrypted in a way this client does not know, where nothing with content can be written (an update of the app may). Before 1.5.0-beta2 an unknown channel's address said `omemo`. Also on the row of a channel whose record went. Absent for other chats."},
         "mux_kind": {"type": "string", "doc": "Since 1.3.0-rc1, beside mux_room: the channel's kind, text, voice or feed."},
+        "mux_lobby_choice": {"type": "string", "doc": "Since 1.5.0-beta2, on the row of a MUX room whose lobby is not encrypted (mux_encryption `none`), and which this device knew as a plain MUC room and used OMEMO in: `ask`, we go on encrypting there and the user can be asked once, on opening it, whether to (`Not everyone here encrypts. Keep encrypting your messages?`); `required`, OMEMO is not possible there any more, and what is written waits until the user has chosen. Answered with mux `lobby_choice`. Absent when there is nothing to ask."},
         "mux_room": {"type": "jid", "doc": "Since 1.3.0-rc1. A room row that is a MUX channel (its disco#info carries the https://ns.another.im/mux/0#channel form): the MUX room it belongs to, so a host groups a room's channels under it (the lobby's is its own JID). Learnt from the channel's disco#info and kept in the account's store; absent for every other row."},
         "name": {"type": "string", "doc": "The room's bookmark name, else (since 1.2.1) the name the room's disco#info identity gives, kept across restarts (a bookmark `accept_invite` or `bookmarks join` wrote names none); for a MUC PM the nick when nothing else names it; for a person the roster name, else the nick they publish (XEP-0172 over PEP), else the nick their own latest 1:1 message or subscribe carried (XEP-0172 §4.2/§4.3; never a room's, a PM's or a relayed one, never for a JID the roster names). \"\" when none says."},
         "name_source": {"type": "string", "doc": "Since 1.1.3, for a person's row: what `name` comes from, `roster` (the user's own name for the contact), `pep` (the nick the person publishes) or `carried` (the nick a stranger's own message or subscribe carried, which nobody vouched for: show the address beside it); '' for a room's, a PM's or no name. A carried nick arrives with control and invisible format characters (bidi overrides, zero-width) taken out."},
@@ -470,6 +474,46 @@
         "type": {"type": "string", "required": true, "doc": "`image/jpeg`, `image/png` or `image/webp`."},
         "url": {"type": "string", "required": true, "doc": "The `aesgcm://` url, its fragment the key: what `file read` and `file download` take."},
         "width": {"type": "int", "required": true, "doc": "Its width in pixels, 0 when unknown."}
+      }
+    },
+    "ChatmailContact": {
+      "doc": "Since 1.5.0. A Delta Chat contact's key (`chatmail contact`).",
+      "kind": "object",
+      "fields": {
+        "addr": {"type": "string", "required": true, "doc": "The mail address."},
+        "fpr": {"type": "string", "required": true, "doc": "The key mail to them is encrypted to, \"\" for none."},
+        "prefer": {"type": "string", "required": true, "doc": "The contact's Autocrypt prefer-encrypt: mutual or nopreference."},
+        "recommendation": {"type": "string", "required": true, "doc": "Autocrypt Level 1's: disable, discourage, available or encrypt."},
+        "source": {"type": "string", "required": true, "doc": "Where the key came from: verified, autocrypt, gossip, or \"\"."},
+        "verified": {"type": "bool", "required": true, "doc": "Verified by SecureJoin."}
+      }
+    },
+    "ChatmailInvite": {
+      "doc": "Since 1.5.0. A SecureJoin invite (`chatmail invite`).",
+      "kind": "object",
+      "fields": {
+        "code": {"type": "string", "required": true, "doc": "OPENPGP4FPR:<fingerprint>#a=…&i=…&s=…"},
+        "expires": {"type": "int", "required": true, "doc": "Unix seconds."},
+        "fpr": {"type": "string", "required": true, "doc": "The account's fingerprint."},
+        "link": {"type": "string", "required": true, "doc": "The same as https://i.delta.chat/#…"}
+      }
+    },
+    "ChatmailPrefs": {
+      "doc": "Since 1.5.0. The gateway's settings for the account (`chatmail prefs`).",
+      "kind": "object",
+      "fields": {
+        "classic": {"type": "string", "required": true, "doc": "none, contacts or all."},
+        "mdn": {"type": "bool", "required": true, "doc": "The gateway sends receipts for cleartext mail."},
+        "strangers": {"type": "bool", "required": true, "doc": "Strangers' contact requests come in."}
+      }
+    },
+    "ChatmailStatus": {
+      "doc": "Since 1.5.0. Delta Chat on this account (`chatmail status`).",
+      "kind": "object",
+      "fields": {
+        "fpr": {"type": "string", "required": true, "doc": "The account's key, \"\" for none."},
+        "gateway": {"type": "string", "required": true, "doc": "The gateway's domain, \"\" while none is known."},
+        "key_state": {"type": "OxKeyState", "required": true, "doc": "As `ox status` says."}
       }
     },
     "Client": {
@@ -1091,7 +1135,7 @@
       "fields": {
         "features": {"type": "list<string>", "doc": "Since 1.3.6: the optional APIs this library has, for a host built against several releases to offer only what is there (absent before 1.3.6: none of them): `conversations_backup` (account inspect_conversations_backup and import_conversations_backup)."},
         "known": {"type": "list<string>", "required": true, "doc": "Every protocol this version of the library may carry; the ones not in `protocols` were left out of this build."},
-        "protocols": {"type": "list<string>", "required": true, "doc": "The end-to-end encryption protocols this build carries, in the order of `known`: omemo (OMEMO 0.3 and 2), olm (Matrix's Olm and Megolm through a gateway), otr (OTR version 3 secret chats), mtproto (MTProto 2.0 secret chats), livekit (since 1.3.0-beta6, the LiveKit client calls on a LiveKit SFU run on: MatrixRTC's and MUX voice channels'), matrixrtc (MatrixRTC calls, over livekit; not built before tacky-livekit is in the tree). openpgp, OpenPGP for XEP-0373 and XEP-0374, was named by the 1.3.0 betas and removed in 1.3.0. A later library may name more."},
+        "protocols": {"type": "list<string>", "required": true, "doc": "The end-to-end encryption protocols this build carries, in the order of `known`: omemo (OMEMO 0.3 and 2), olm (Matrix's Olm and Megolm through a gateway), otr (OTR version 3 secret chats), mtproto (MTProto 2.0 secret chats), livekit (since 1.3.0-beta6, the LiveKit client calls on a LiveKit SFU run on: MatrixRTC's and MUX voice channels'), matrixrtc (MatrixRTC calls, over livekit; not built before tacky-livekit is in the tree), openpgp (since 1.5.0, OpenPGP: XEP-0373 and XEP-0374, module `ox`, off until the account's setting openpgp_enabled). chatmail (since 1.5.0: Delta Chat through a mail gateway, over openpgp). A later library may name more."},
         "version": {"type": "string", "required": true, "doc": "The release, as XEP-0092 answers it (::tacky::version when the host set one)."}
       }
     },
@@ -1351,7 +1395,7 @@
         "content": {"type": "MessageContent", "doc": "Absent on a retracted row, which is a tombstone with no payload."},
         "edited": {"type": "bool", "required": true},
         "edited_ts": {"type": "timestamp_us", "required": true, "doc": "0, or when the correction the row shows was made (XEP-0308, which gives a correction no time of its own): the stamp our server's archive or the room's gave the correction (its MAM result, or a XEP-0203 delay our server or the room wrote), else the moment it reached this device; never a time the sender wrote. Each earlier form has its own in `message revisions`."},
-        "encryption": {"type": "string", "doc": "How the row is protected: `omemo` (OMEMO, either version: `omemo_profiles` says which), `otr` (since 1.1.0: a row of an OTR v3 secret chat, ChatEntry kind `secret`, kept on this device only: never archived, synced, backed up, searched or previewed in a notification), `mtproto` (since 1.1.3: a row of an MTProto secret chat, ChatEntry kind `mtproto`, kept the same way; its origin_id is the MTProto random_id), empty for cleartext, or `unreadable:<namespace>` for a message encrypted with a method tacky cannot read (XEP-0380; e.g. `unreadable:urn:xmpp:openpgp:0`), whose body is then tacky's notice naming the method, not the sender's fallback text. Since 1.2.0 also `matrix`: a Megolm row of a Matrix chat (sender_fp the sending device's Ed25519 key). `openpgp` only on a row a 1.3 beta stored (XEP-0374 and Delta Chat, removed in 1.3.0): readable as it was, never written now, sender_fp `pgp:<fingerprint>` of its signer, always untrusted_sender; an OpenPGP message now is `unreadable:urn:xmpp:openpgp:0`. `mls` only on a row a 1.3 beta stored (MLS, removed in 1.3.0): a room's or MUX channel's MLS row, readable as it was, never written now; a host that does not know a value shows the generic encrypted mark."},
+        "encryption": {"type": "string", "doc": "How the row is protected: `omemo` (OMEMO, either version: `omemo_profiles` says which), `otr` (since 1.1.0: a row of an OTR v3 secret chat, ChatEntry kind `secret`, kept on this device only: never archived, synced, backed up, searched or previewed in a notification), `mtproto` (since 1.1.3: a row of an MTProto secret chat, ChatEntry kind `mtproto`, kept the same way; its origin_id is the MTProto random_id), empty for cleartext, or `unreadable:<namespace>` for a message encrypted with a method tacky cannot read (XEP-0380; e.g. `unreadable:urn:xmpp:openpgp:0`), whose body is then tacky's notice naming the method, not the sender's fallback text. Since 1.2.0 also `matrix`: a Megolm row of a Matrix chat (sender_fp the sending device's Ed25519 key). Since 1.5.0 also `openpgp`: a message under OpenPGP (XEP-0374, module `ox`), sender_fp `pgp:<fingerprint>` of the key that signed it, `untrusted_sender` when no known key of the sender did or that key is not used (`ox trust_list`), and always while OpenPGP is off for the account; or a Delta Chat mail (module `chatmail`), `untrusted_sender` until SecureJoin verified the key that signed it (`chatmail invite`, `join`); a message that does not open is `unreadable:urn:xmpp:openpgp:0`. `mls` only on a row a 1.3 beta stored (MLS, removed in 1.3.0): a room's or MUX channel's MLS row, readable as it was, never written now; a host that does not know a value shows the generic encrypted mark."},
         "error": {"type": "string", "doc": "What tacky said about a failed send, in words: the upload's reason (\"file exceeds server limit (N > M)\", an HTTP status), the server's error text, the encryption's; on a failed row only, absent when nothing said. Kept on the row since 1.1 (before, never set)."},
         "expires_at": {"type": "timestamp_us", "doc": "When the row's time ends and it is deleted. Since 1.1.3, on a row of an MTProto secret chat (encryption `mtproto`) whose self-destruct timer (`ttl`) runs: it starts when the message is read (ours by the peer, the peer's when we display it); at its end the row is retracted (`message <Retracted>`), what it said kept as its history (`has_history`, `message revisions`), and the peer's app deletes its copy. Since 1.1.9, on a row sent or received under a XEP-0466 timer (module `ephemeral`): ours from when it was sent, a received one from when it was displayed (absent until then; the row comes again as `<Edited>` when its countdown starts). At its end, while the installation setting `preserve_history` is on (the default), the row is retracted (`message <Retracted>`), what it said kept as its history (`has_history`, `message revisions`), and it keeps `ttl` and this field, by which a host words it as disappeared rather than retracted; while the setting is off it is deleted (`message <Expired>`). Under a timer another party set below 60 seconds our own rows' end is 60 seconds after the send (`ttl` the timer they went with). Absent otherwise."},
         "fail_reason": {"type": "string", "doc": "On a `failed` row, why: `encrypt` (it could not be encrypted; `error` says why. Since 1.4.0 a contact none of whose devices a send may write to for their trust says so: \"no usable recipients for JID: 2 of its devices' keys await a trust decision (blind trust is off)\" while a key awaits the user's decision, \"no usable recipients for JID: none of its devices is trusted\" when every one was distrusted, where before both read \"no usable recipients for JID\" alone, as a contact with no usable key still does; the trust picker is the way out, and `resend` once a key is trusted), `delivery` (the server or the peer's side bounced it, or it predates the archive's floor; since 1.4.0 also a message an earlier version held for its scheduler, https://ns.another.im/schedule/0, which 1.4.0 removed: moved into the history unsent, `upload` instead when a file of it was not up, its `error` saying so; Retry sends it now), `blocked` (we block the addressee), since 1.0.0-beta8 `upload` (its upload failed, or a restart cut it off; `retry_upload` runs it again and clears it; since 1.5.0 an upload the user stopped with `file cancel` says `cancelled` instead), since 1.0.0-rc5 `too-large` (over the stanza size the server takes in one element, XEP-0478's max-bytes or 256 KiB; nothing was written and no retry sends it: shorten it and send again), since 1.1.0 `otr` (a secret chat's message its session could not carry: not encrypted, or secret chats turned off) and `otr_fingerprint_changed` (the secret chat's peer fingerprint changed and the user has not seen it yet, otr <State> `fingerprint_changed`), since 1.1.3 `mtproto` (an MTProto secret chat's message that could not go: the chat not ready, or the gateway refused it; a retry sends the same message again), since 1.2.0 `payment-required` (a service refused it until paid, XEP-0518; since 1.3.0-rc8 never set, the module parked for 2.0: a row a 1.3 beta failed so keeps it, and `retry` sends it again unpaid), since 1.2.0 a stream error's condition (`invalid-from`, `policy-violation`, ...: the server ended the stream over it, so it is not sent again; sm <Refused>), `cancelled` (the user stopped the file's direct transfer or, since 1.5.0, its upload: nothing retries it by itself, `retry_upload` runs it again), a direct transfer's other reasons (`expired`, ...: `declined` when the contact declined our direct file, which `retry_upload` offers to them again since 1.2.14, never uploads), and since 1.3.0-rc5 `not-in-room` (a room's private message, room@service/nick, that this client could not send from inside the room: a room takes one from its occupants only, so a client not in the room joins it first -- under the bookmark's nick, else its MUC/Sub subscription's -- and this says the join was refused, with the room's words as `error`, or the room refused the message as from outside it; Retry sends it again); '' otherwise."},
@@ -1415,7 +1459,7 @@
         "transferred_from": {"type": "int", "doc": "Since 1.3.0. On a row another device of the account handed over (history, docs/protocol/history-0.md), that device's OMEMO device id. This device did not decrypt it: its `sender_fp` is empty and it never says `untrusted_sender`, so show it as handed over, not with the per-message trust mark of a row read here. Absent on every other row (and on a row a backup restored)."},
         "ttl": {"type": "int", "doc": "Since 1.1.3, on a row of an MTProto secret chat: the message's self-destruct timer in seconds, absent when it has none; `expires_at` says when it ends once it runs. Since 1.1.9 also on a row sent or received under a XEP-0466 timer (module `ephemeral`): the timer in seconds it came or went with."},
         "unread_again": {"type": "string", "doc": "Since 1.4.0. Set on a received message read already that is unread again because a peer's correction (XEP-0308) named us where the message did not (`mention`, since 1.5.0: a room message corrected to mention us or to reply to ours), came long after it (`late`: more than the installation setting `edit_attention_minutes`, 60 by default, after the message, by the server's time) or changed much of it (`changed`: more than `edit_attention_percent`, 30 by default, of the longer text by edit distance, or other numbers, or a negation more or less; words added at the end alone do not count). The row is counted in `ChatEntry.unread` and `unread_again`, and in `unread_mentions` when it is `mention` (since 1.5.0; before, every such row), `message own_read` names the first such row for a view to open on, and `message mark_own_read` naming the row reads it: the field goes, told by `<Edited>`. Local to this device: our read point (XEP-0490) does not move and nothing is sent. Absent otherwise; never on our own message, one still unread, or for a correction our read point has passed."},
-        "unreadable": {"type": "string", "doc": "Since 1.0.0-beta2. OMEMO messages this device cannot read. `not_for_us` (the sender's device did not encrypt for this one: sent before this device was added, or by a client that does not trust it yet) or `crypto` (keyed for this device but it would not decrypt; tacky repairs the session on its own) on a placeholder row, and since 1.0.0-alpha12 `unknown_sender` (a group chat's or a room private message's whose sender the room did not name, so there was no session to read it with): one such message that arrived live, while online, shown as itself, its body tacky's notice. `run` on the chat's run row for one day (content type `unreadable`): every other such message of that day -- what a catch-up, a backfilled page, a room's history or the offline queue brought, and a live one that follows a placeholder or the run from the same sender -- counted there rather than stored. Neither kind is a chat list entry's `last_message`, counted as unread or notified, but since 1.5.0 for a `not_for_us` or `crypto` message that came live in a 1:1 chat (ChatEntry `unread`, `last_message`; notify <Notify> `unreadable`); absent on every other row. Since 1.2.0 also `matrix_key`: a Matrix placeholder waiting for its room key, decrypted in place (<Edited>) when the key comes; its body says why when the key was withheld. Since 1.2.0 also `sealed`: an OMEMO message a catch-up's first page (the archive's newest) could not open out of order, kept as it came and decrypted in place (<Edited>) when the catch-up's walk reaches it in order, or settled as one of the reasons above when a complete walk ends without opening it; a run that ends short (a drop, an archive error) leaves it sealed until a later complete one."},
+        "unreadable": {"type": "string", "doc": "Since 1.0.0-beta2. OMEMO messages this device cannot read. `not_for_us` (the sender's device did not encrypt for this one: sent before this device was added, or by a client that does not trust it yet) or `crypto` (keyed for this device but it would not decrypt; tacky repairs the session on its own) on a placeholder row, and since 1.0.0-alpha12 `unknown_sender` (a group chat's or a room private message's whose sender the room did not name, so there was no session to read it with): one such message that arrived live, while online, shown as itself, its body tacky's notice. `run` on the chat's run row for one day (content type `unreadable`): every other such message of that day -- what a catch-up, a backfilled page, a room's history or the offline queue brought, and a live one that follows a placeholder or the run from the same sender -- counted there rather than stored. Neither kind is a chat list entry's `last_message`, counted as unread or notified, but since 1.5.0 for a `not_for_us` or `crypto` message that came live in a 1:1 chat (ChatEntry `unread`, `last_message`; notify <Notify> `unreadable`); absent on every other row. Since 1.2.0 also `matrix_key`: a Matrix placeholder waiting for its room key, decrypted in place (<Edited>) when the key comes; its body says why when the key was withheld. Since 1.2.0 also `sealed`: an OMEMO message a catch-up's first page (the archive's newest) could not open out of order, kept as it came and decrypted in place (<Edited>) when the catch-up's walk reaches it in order, or settled as one of the reasons above when a complete walk ends without opening it; a run that ends short (a drop, an archive error) leaves it sealed until a later complete one. Since 1.5.0 also `waiting`: a message a module carries its own way (Delta Chat's mail, module `chatmail`) that cannot be opened yet, the account's key not on this device or its content not fetched; opened in place when it can be (<Edited>, and the chat's <CatchupDone>). Since 1.5.0 also the first message of a device this one does not know yet, live or archived (its sender's device list or key is still being fetched, as when somebody has just joined a room): its body says that it waits, it is neither counted as unread nor notified, and it is decrypted in place (<Edited>) with one alert when the key is in; after a day without one it becomes the placeholder it would have been."},
         "untrusted_sender": {"type": "bool", "doc": "Since 1.0.0-beta4. True on an `omemo` row whose sending device (the one holding `sender_fp` as its key) is one the user does not trust now: `untrusted`, `compromised` (a message under the key pinned before the change; one under the key it now claims is never read), or `undecided` while blind trust does not decide for its JID (off, or a device of that JID verified) -- a device a send would not be encrypted to. Such messages are decrypted and stored like any other (as Conversations does); draw them marked, e.g. \"not trusted\" by the sender. Read when the row is served, so a trust decision made since counts: after omemo <TrustList> or <TrustChanged> a host reloading its rows gets the current value. On a `matrix` row: true when its sending device is blocked, or unverified on a user whose master key is verified, and since 1.3.0 on one with sender_fp `backup` (opened with a session restored from the key backup: its sender is vouched for by nothing; Element's \"authenticity cannot be guaranteed\"). Absent otherwise, and on a row whose key no device holds any more (forgotten, or replaced by accept_identity). The sender is looked up by its prepared bare JID (since 1.2.0), so a message from the contact's JID in another spelling meets the contact's own rows and is flagged like theirs, never read as an unknown device's."}
       }
     },
@@ -1824,7 +1868,7 @@
       "fields": {
         "autojoin": {"type": "bool", "doc": "The bookmark's autojoin (the lobby's is true)."},
         "category": {"type": "string", "doc": "The heading it is listed under; empty for none."},
-        "encryption": {"type": "string", "doc": "Since 1.5.0-beta1. How its messages go, before the first one: `none` (the lobby, and a clear channel: https://ns.another.im/mux/clear/0 in its requirements, an ordinary XEP-0045 room that is never encrypted into), `omemo` or `megolm`, as kept on this device: the first mode learnt for the JID stays (ModeConflict). A host shows `none` as not encrypted; there is no switch in either direction."},
+        "encryption": {"type": "string", "doc": "Since 1.5.0-beta1. How its messages go, before the first one: `none` (a lobby in the clear, and a clear channel: https://ns.another.im/mux/clear/0 in its requirements, an ordinary XEP-0045 room that is never encrypted into), `omemo` (since 1.5.0-beta2 a lobby too, mux-0 6.4) or `megolm`; since 1.5.0-beta2 also `unsupported` (a lobby encrypted in a way this client does not know: nothing with content can be written there) and `unknown` (the address has not said yet). As kept on this device: the first mode learnt for the JID stays (ModeConflict). A host shows `none` as not encrypted; there is no switch in either direction."},
         "jid": {"type": "jid", "required": true, "doc": "The channel's JID."},
         "kind": {"type": "string", "required": true, "doc": "text, voice or feed."},
         "name": {"type": "string", "doc": "Its name."},
@@ -1840,7 +1884,7 @@
       "kind": "object",
       "fields": {
         "category": {"type": "string", "doc": "The heading it is listed under; empty for none."},
-        "encryption": {"type": "string", "doc": "Since 1.5.0-beta1. none, omemo or megolm, as MuxChannel's."},
+        "encryption": {"type": "string", "doc": "Since 1.5.0-beta1. How its messages go, as MuxChannel's: none, omemo or megolm. Since 1.5.0-beta2 a room's own JID (its lobby) says omemo where the lobby is end-to-end encrypted (mux-0 6.4; before, always none), or `unsupported`, encrypted in a way this client does not know: nothing with content can be written there."},
         "kind": {"type": "string", "required": true, "doc": "text, voice or feed."},
         "position": {"type": "int", "doc": "Its place in the room's channel list."},
         "privacy": {"type": "string", "doc": "inherit, hats or explicit."},
@@ -1863,6 +1907,7 @@
       "kind": "object",
       "fields": {
         "channels": {"type": "list<MuxChannel>", "required": true, "doc": "The channels made (jid, kind, name)."},
+        "encryption": {"type": "string", "doc": "Since 1.5.0-beta2, a room's creation: what the service made its lobby, `none`, `omemo` or `unsupported` (MuxChannelInfo.encryption), also when `encryption` was not given: since the service's 0.4.0-beta2 a private group's or a team's lobby is encrypted by default. The lobby's entry in `channels` says it too. Absent for a channel's creation."},
         "invite": {"type": "MuxInvite", "doc": "Since 1.3.0-rc1: the invite link a `meeting` room is made with (its <created><invite uri expire/>), for its creator to share: token, uri and expire set, no id (revoke_invite takes its token). Absent for any other template."},
         "room": {"type": "jid", "required": true, "doc": "The room's JID."}
       }
@@ -1919,6 +1964,7 @@
       "kind": "object",
       "fields": {
         "archives": {"type": "list<MuxArchive>", "doc": "Each subscribed channel's archive bounds."},
+        "encryption": {"type": "string", "doc": "Since 1.5.0-beta2: how the lobby's messages go, as kept on this device (MuxChannelInfo.encryption)."},
         "nick": {"type": "string", "doc": "Our room-wide nick."},
         "occupant_id": {"type": "string", "doc": "Our occupant id there (XEP-0421), the same in every channel of the room."},
         "permissions": {"type": "MuxPermissions", "doc": "Our permissions in the lobby."},
@@ -1995,7 +2041,9 @@
       "fields": {
         "anonymous_users": {"type": "string", "doc": "Since 1.3.0-rc1: the regular expression the service finds anonymous logins of its server by (`anonymous-users`, local parts); empty when the operator says the server has none, so guests cannot sign in there."},
         "create": {"type": "list<string>", "doc": "Who may create: admins, local, allowlist, token, anyone."},
+        "create_by_presence": {"type": "bool", "doc": "Since 1.5.0-beta2: joining an address nobody uses makes a room there, as in XEP-0045 (`create-by-presence`, mux-0 4.3); false from a service that does not say."},
         "create_challenge": {"type": "string", "doc": "none, captcha or pow (XEP-0158)."},
+        "encrypted_lobby": {"type": "bool", "doc": "Since 1.5.0-beta2: a room's lobby can be made end-to-end encrypted (`encrypted-lobby`, mux-0 6.4), so `create`'s `encryption` can be offered; false from a service that does not say (its lobbies are never encrypted)."},
         "invite_max_lifetime": {"type": "int", "doc": "The longest an invite lives, in seconds."},
         "invite_max_uses": {"type": "int", "doc": "The most uses of one invite; 0 for no bound."},
         "local_domains": {"type": "list<string>", "doc": "The domains `local` means."},
@@ -2011,6 +2059,7 @@
       "fields": {
         "avatar": {"type": "string", "doc": "Its avatar's hash; empty for none."},
         "description": {"type": "string", "doc": "Its description."},
+        "encryption": {"type": "string", "doc": "Since 1.5.0-beta2: the room's lobby is end-to-end encrypted, `omemo` (`unsupported`: in a way this client does not know), or not, `none`: a visitor without an account cannot write in an encrypted one."},
         "expire": {"type": "timestamp_us", "doc": "When the invite expires; 0 for never."},
         "guests": {"type": "bool", "doc": "Since 1.3.0-rc1: the room lets guests in (its `guests`), so a join page offers the guest's way in."},
         "inviter": {"type": "string", "doc": "The issuer's nick."},
@@ -2169,7 +2218,7 @@
         "legacy_jids": {"type": "list<jid>", "required": true, "doc": "Since 1.0.0-beta2. The recipients (the peer, or members of a room) with a usable device that speaks OMEMO 0.3 alone (on a 0.3 device list and not on their OMEMO 2 one), sorted; whatever the mode, so under `modern` these are the ones not reached. Empty when there are none."},
         "peer_supports": {"type": "string", "required": true, "doc": "`yes`: the peer announces an OMEMO device, or has had one on record here (once seen with OMEMO a peer keeps the default on, so a withheld list cannot turn the chat to plaintext); `no`: every device list we speak is known and empty (no node, a server without PEP, a gateway's transport JID); `unknown`: a list is still to come (prepare_chat fetches them). For a room: `yes` when it is eligible (members-only, non-anonymous), `unknown` while it has not said, `no` otherwise."},
         "profiles": {"type": "list<string>", "required": true, "doc": "Since 1.0.0-beta2. The OMEMO versions a message to the chat would be written in now, best first: `v2` (OMEMO 2), `legacy` (OMEMO 0.3), both (a chat whose recipients' devices are mixed gets the double envelope), or none while no device of theirs can be written to (lists still to come, none trusted, a chat without OMEMO). From the recipients' devices alone -- the peer's, or every member's of a room; our own other devices are not counted -- each usable for a send (trusted, or undecided under blind trust) under the best version its lists name that the chat's `mode` allows. Whether the chat is encrypted at all is `enabled`."},
-        "reason": {"type": "string", "required": true, "doc": "Why, as one word: `explicit` (on, switched on by the user), `default` (on by default: the peer has OMEMO, or its lists are still to come and a send waits for them), `off_by_user`, `peer_unsupported` (off by default: the peer announces no OMEMO device), `room_not_eligible` (a room that is not members-only and non-anonymous, or that a gateway serves, or a MUX channel made without encryption), `unavailable` (this build has no OMEMO), `channel` (since 1.3.0-rc7: on, always: a MUX channel, OmemoRoomStatus.channel)."},
+        "reason": {"type": "string", "required": true, "doc": "Why, as one word: `explicit` (on, switched on by the user), `default` (on by default: the peer has OMEMO, or its lists are still to come and a send waits for them), `off_by_user`, `peer_unsupported` (off by default: the peer announces no OMEMO device), `room_not_eligible` (a room that is not members-only and non-anonymous, or that a gateway serves, or a MUX channel made without encryption), `unavailable` (this build has no OMEMO), `channel` (since 1.3.0-rc7: on, always: a MUX channel, OmemoRoomStatus.channel), `mode_pending` (since 1.5.0-beta2: a MUX room's own address that has not said yet whether its lobby is encrypted, ChatEntry.mux_encryption `unknown`; `enabled` is true because nothing is sent there in the clear meanwhile, and what is written waits: show neither a padlock nor an open one until <ChatState> says otherwise, a moment on a live connection), `room_was_encrypted` (since 1.5.0: on, though the room is not eligible any more -- it says it is no longer members-only or non-anonymous, or its service a gateway -- because messages were encrypted in it here before, or the user switched OMEMO on in it: what is written there fails, never goes in the clear, until the user switches encryption off for the chat with set_enabled; a host says so and offers the switch)."},
         "unknown_lists": {"type": "list<string>", "doc": "Since 1.5.0. The OMEMO versions the chat may be written in, `v2` and/or `legacy`, whose device list of the peer is not known on this connection: not read yet, or the server answered its read with a passing error and it is asked for again. A message to the chat waits, pending, until every one of them is known, since a version left out would leave devices out: when one stays here while a message waits, that list is why. Empty for a room, for the account itself and for a peer without OMEMO."}
       }
     },
@@ -2344,6 +2393,58 @@
         "identities": {"type": "list<ServerIdentity>", "required": true, "doc": "Our disco#info identities."},
         "node": {"type": "string", "required": true, "doc": "The caps node."},
         "ver": {"type": "string", "required": true, "doc": "The verification string."}
+      }
+    },
+    "OxBackup": {
+      "doc": "Since 1.5.0. A key backup (`ox backup`).",
+      "kind": "object",
+      "fields": {
+        "code": {"type": "string", "required": true, "doc": "The backup code, shown once."},
+        "fpr": {"type": "string", "required": true, "doc": "The key's fingerprint."}
+      }
+    },
+    "OxChatState": {
+      "doc": "Since 1.5.0. A chat's OpenPGP (`ox chat_state`).",
+      "kind": "object",
+      "fields": {
+        "enabled": {"type": "bool", "required": true, "doc": "The user set the chat to OpenPGP."},
+        "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."},
+        "keys": {"type": "int", "required": true, "doc": "How many keys of the contact a message goes to."},
+        "reason": {"type": "string", "required": true, "doc": "Why a message could not go now, \"\" when it could: `no_key` (the account has no key yet; the first message makes one), `key_elsewhere` (its key is on another device), `peer_unknown` (the contact's keys were not read yet; the first message reads them), `peer_no_key`, `peer_key_unusable` (all they have are revoked or expired: `ox trust_list` says which), `peer_untrusted` (none of theirs is trusted)."},
+        "sendable": {"type": "bool", "required": true, "doc": "A message would go now."}
+      }
+    },
+    "OxKeyState": {
+      "doc": "Since 1.5.0. The account's OpenPGP key as a device sees it.",
+      "kind": "enum",
+      "values": ["none", "ready", "unpublished", "elsewhere"]
+    },
+    "OxKeyTrust": {
+      "doc": "Since 1.5.0. The user's word on an OpenPGP key: `undecided` keys are used while none of the contact's is `trusted` (setting omemo.blind_trust), `untrusted` ones never.",
+      "kind": "enum",
+      "values": ["trusted", "undecided", "untrusted"]
+    },
+    "OxStatus": {
+      "doc": "Since 1.5.0. The account's OpenPGP key (`ox status`).",
+      "kind": "object",
+      "fields": {
+        "backup": {"type": "bool", "required": true, "doc": "A backup was made or restored on this device."},
+        "fpr": {"type": "string", "required": true, "doc": "The fingerprint, \"\" for none."},
+        "state": {"type": "OxKeyState", "required": true, "doc": "none: no key anywhere; ready: here and published; unpublished: here, the server not yet in step; elsewhere: the server lists a key this device has no secret for."}
+      }
+    },
+    "OxTrust": {
+      "doc": "Since 1.5.0. One OpenPGP key of a contact with its trust (`ox trust_list`).",
+      "kind": "object",
+      "fields": {
+        "active": {"type": "bool", "required": true, "doc": "On the contact's key list as last read. One that is not is kept for the messages it signed."},
+        "created": {"type": "string", "required": true, "doc": "The key's date as the list gives it (XEP-0082), \"\" for none."},
+        "encrypts": {"type": "bool", "required": true, "doc": "A message can be encrypted to it now: not revoked, not expired, with an encryption subkey."},
+        "fingerprint": {"type": "string", "required": true, "doc": "40 hex digits, uppercase."},
+        "first_seen": {"type": "timestamp_s", "required": true, "doc": "When this device first read the key."},
+        "revoked": {"type": "bool", "required": true, "doc": "Its holder revoked it: never used again, whatever copy of it is served later. A message it signed is `untrusted_sender`."},
+        "trust": {"type": "OxKeyTrust", "required": true, "doc": "The user's word."},
+        "usable": {"type": "bool", "required": true, "doc": "Its signature counts, and messages go to it while it is on the list and `encrypts`."}
       }
     },
     "PendingUpload": {
@@ -4555,7 +4656,7 @@
       }
     },
     "calls": {
-      "doc": "One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a Matrix user through a gateway, signalled as Matrix VoIP events: the sid is the Matrix call_id), and the page-side media bridge the browser uses.",
+      "doc": "One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a Matrix user through a gateway, signalled as Matrix VoIP events in an encrypted chat, the sid being the Matrix call_id; since 1.5.0 as Jingle in any other, where the gateway carries that), and the page-side media bridge the browser uses.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/calls.tcl"],
       "methods": {
@@ -5472,6 +5573,177 @@
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid"}
+          }
+        }
+      }
+    },
+    "chatmail": {
+      "doc": "Since 1.5.0. Delta Chat (chatmail) through the mail gateway of the account's domain (https://ns.another.im/mail/0, docs/protocol/mail-0.md). Off until the account turns it on (`setting set -acc A -key chatmail_enabled -value 1`), and a build option (WITH_CHATMAIL, which needs WITH_OPENPGP): off, there is no module, nothing is advertised, asked or published, and every method answers {TACKY MODULE_OFF chatmail}. On, module `ox` (the account's OpenPGP key) is on with it, whatever openpgp_enabled says; the host runs `ox ensure` once. The account's bare JID is its mail address; a Delta Chat contact bob@example.org is the JID bob\\40example.org@<gateway> (XEP-0106), a group the room <group id>@<gateway>; their chats are ordinary chats and rooms whose `message send`, `send_file`, `send_album` (a mail a file), `edit`, `retract`, `react`, `forward`, `resend`, `retry_upload` and `mark_displayed` go through this module: the chatmail MIME (chatmail spec 0.37, RFC 9788 header protection), encrypted with OpenPGP to every recipient's key and our own and signed with the account's (`ox`), or in the clear to a contact no key was ever known of. Never in the clear in a group, nor in a chat that was encrypted before: a message without a key there fails (fail_reason `openpgp`, the address in `error`), and with the module off or its gateway unknown it is refused, {MESSAGE CARRIER_OFF chatmail}. Refused, {CHATMAIL REFUSED ...}: polls, captions changed later, files over about 34 MiB; {CHATMAIL NOT_MEMBER} in a group we left. The account's profile picture goes inside the next encrypted mail to each contact after it changes (at most 64 KiB). A mail whose ciphertext is over 64 KiB goes up to the account's upload service and travels by url both ways. Received mail is decrypted and stored as any message (Message.encryption `openpgp`): replies, files, stickers, voice, places, reactions, edits, retractions (kept, never deleted), receipts and timers with their XEPs' semantics; `untrusted_sender` unless SecureJoin verified the key that signed it. A mail that came before this device had the account's key, or whose ciphertext did not come, is a placeholder (Message.unreadable `waiting`) that turns into the message (`message <Edited>`, and the chat's <CatchupDone>) once it can be read.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/chatmail.tcl"],
+      "methods": {
+        "accept_key": {
+          "kind": "request",
+          "doc": "The user's word on another key of a contact, the one <KeyChanged> named. A contact SecureJoin verified who answered an invite of ours with it: it is verified in place of the old one and the invite goes on (<Verified>, <SecureJoin> done). A contact nobody verified whose mail it signs now: it speaks for them (groups) as the old one did.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "fpr": {"type": "string", "required": true, "doc": "The new key's fingerprint, as <KeyChanged> gave it."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact's JID at the gateway."}
+          },
+          "reply": "string",
+          "notes": "Errorcode {CHATMAIL NO_OFFER} when no such key is waiting."
+        },
+        "add_member": {
+          "kind": "request",
+          "doc": "A member added to a group: the Chat-Group-Member-Added mail to every member.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The member's JID."},
+            "room": {"type": "jid", "required": true, "doc": "The group's room."}
+          },
+          "reply": "string",
+          "notes": "Errorcode {CHATMAIL NO_MEMBER_KEY} for a member elsewhere whose key is not known: a group is never written to in the clear, and one such member would stop every message. {CHATMAIL NOT_MEMBER} in a group we left. {CHATMAIL GROUP_UNKNOWN} in a group only somebody unknown here has spoken of (sending to it fails so too)."
+        },
+        "contact": {
+          "kind": "request",
+          "doc": "What this device knows of a Delta Chat contact's key (Autocrypt).",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact's JID at the gateway."}
+          },
+          "reply": "ChatmailContact"
+        },
+        "create_group": {
+          "kind": "request",
+          "doc": "A new Delta Chat group: a room of the gateway with a new group id, its name and members told to the gateway, the first mail adding every member. Answers the room's JID.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "members": {"type": "list<jid>", "required": false, "doc": "The members: Delta Chat contacts' JIDs, or users of the account's own domain."},
+            "name": {"type": "string", "required": true, "doc": "The group's name."}
+          },
+          "reply": "jid",
+          "notes": "Errorcode {CHATMAIL NO_MEMBER_KEY} as add_member, {CHATMAIL NO_GATEWAY}, {CHATMAIL NO_KEY}: nothing is made then."
+        },
+        "invite": {
+          "kind": "request",
+          "doc": "A SecureJoin invite (securejoin.delta.chat) for the account, or for a group's room: the OPENPGP4FPR: code and its https://i.delta.chat/ link, both for a QR code. The INVITENUMBER is announced to the gateway; the invite lives seven days. A Delta Chat app or another libtacky client that scans it gets verified with this account both ways (chatmail <SecureJoin>).",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "room": {"type": "jid", "required": false, "doc": "A group's room JID: an invite to the group."}
+          },
+          "reply": "ChatmailInvite",
+          "notes": "Errorcode {CHATMAIL NO_KEY} before `ox ensure`, {CHATMAIL NO_GATEWAY}."
+        },
+        "join": {
+          "kind": "request",
+          "doc": "Join with a scanned or pasted SecureJoin code (either scheme): the handshake starts with the inviter (or the group's inviter) and goes on by itself; answers the contact's or room's JID.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "code": {"type": "string", "required": true, "doc": "The OPENPGP4FPR: code or the https://i.delta.chat/ link."},
+            "replace_key": {"type": "bool", "required": false, "doc": "The user agreed that the code's key takes the place of the one verified for its address before."}
+          },
+          "reply": "jid",
+          "notes": "Errorcode {CHATMAIL SECUREJOIN BAD_CODE} for what is no invite, {CHATMAIL REFUSED v3} for an invite with no INVITENUMBER, {CHATMAIL KEY_DIFFERS <fingerprint>} for one naming another key than the one verified for its address (ask the user, then -replace_key 1), {CHATMAIL NO_GATEWAY}, {CHATMAIL NO_KEY}."
+        },
+        "prefs": {
+          "kind": "request",
+          "doc": "The gateway's settings for the account, set when given, then read back.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "classic": {"type": "string", "required": false, "doc": "Classic mail (no Chat-Version): none, contacts or all."},
+            "mdn": {"type": "bool", "required": false, "doc": "Whether the gateway sends read receipts for cleartext mail."},
+            "strangers": {"type": "bool", "required": false, "doc": "Whether strangers' cleartext contact requests come in."}
+          },
+          "reply": "ChatmailPrefs"
+        },
+        "remove_member": {
+          "kind": "request",
+          "doc": "A member removed from a group: the Chat-Group-Member-Removed mail to every member, the removed one included. With our own JID, we leave: the group stays readable and takes no message.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The member's JID."},
+            "room": {"type": "jid", "required": true, "doc": "The group's room."}
+          },
+          "reply": "string"
+        },
+        "rename_group": {
+          "kind": "request",
+          "doc": "A group's new name: the Chat-Group-Name-Changed mail to every member, the room's name told to the gateway.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "name": {"type": "string", "required": true, "doc": "The new name."},
+            "room": {"type": "jid", "required": true, "doc": "The group's room."}
+          },
+          "reply": "string"
+        },
+        "set_group_avatar": {
+          "kind": "request",
+          "doc": "A group's picture: the Chat-Group-Avatar mail with the image to every member, the room's avatar told to the gateway; without -path the picture is removed (Chat-Group-Avatar: 0).",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "path": {"type": "string", "required": false, "doc": "An image file (PNG, JPEG, GIF or WebP, at most 64 KiB; the host scales it)."},
+            "room": {"type": "jid", "required": true, "doc": "The group's room."}
+          },
+          "reply": "string"
+        },
+        "status": {
+          "kind": "request",
+          "doc": "The gateway found and the account's key.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "ChatmailStatus"
+        }
+      },
+      "events": {
+        "KeyChanged": {
+          "doc": "A contact has another key than before (Delta Chat set up anew, or somebody else). `verified` true: SecureJoin verified the old one, and the new one answered an invite of ours; nothing changes until the user says so (`accept_key`). `verified` false: the contact's mail is signed by it now, or an invite was exchanged with it, and mail goes to it from here on.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "fpr": {"type": "string", "required": true, "doc": "The new key's fingerprint."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact."},
+            "old": {"type": "string", "required": true, "doc": "The old key's."},
+            "verified": {"type": "bool", "required": true, "doc": "The old one was verified by SecureJoin."}
+          }
+        },
+        "NoKey": {
+          "doc": "A message went in the clear to a contact who prefers encryption and whose key is not known yet.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact."}
+          }
+        },
+        "SecureJoin": {
+          "doc": "A SecureJoin step happened (one line each for the host): request, auth-required, request-with-auth, done, failed.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "group": {"type": "string", "required": true, "doc": "The group id, \"\" for a contact."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact."},
+            "role": {"type": "string", "required": true, "doc": "inviter or joiner."},
+            "step": {"type": "string", "required": true, "doc": "The step."}
+          }
+        },
+        "Verified": {
+          "doc": "A contact's key is verified (SecureJoin).",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "fpr": {"type": "string", "required": true, "doc": "The verified fingerprint."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact."}
           }
         }
       }
@@ -7398,7 +7670,7 @@
       "events": {}
     },
     "library": {
-      "doc": "Since 1.3.0. What this library is: its version and the end-to-end encryption protocols the build carries. Each protocol is a build option (libtacky's protocols.mk: WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_LIVEKIT, WITH_MATRIXRTC, all on by default); one left out is not in the library at all. Its module stays in the schema, and every method of it (omemo, otr, mtproto, and matrix for olm) answers an error with errorcode {TACKY NOT_BUILT <protocol>} and a message naming it; nothing of it is advertised, published or subscribed to, its settings are ignored, and what arrives of it is handled as by a client without it (a foreign-encryption notice, an OTR message as text). The C ABI's tacky_protocols() (embed/tacky.h) answers the same set as bits. Pure, needs no account.",
+      "doc": "Since 1.3.0. What this library is: its version and the end-to-end encryption protocols the build carries. Each protocol is a build option (libtacky's protocols.mk: WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_LIVEKIT, WITH_MATRIXRTC, WITH_OPENPGP, WITH_CHATMAIL, all on by default); one left out is not in the library at all. Its module stays in the schema, and every method of it (omemo, otr, mtproto, matrix for olm, ox for openpgp, chatmail) answers an error with errorcode {TACKY NOT_BUILT <protocol>} and a message naming it; nothing of it is advertised, published or subscribed to, its settings are ignored, and what arrives of it is handled as by a client without it (a foreign-encryption notice, an OTR message as text). The C ABI's tacky_protocols() (embed/tacky.h) answers the same set as bits. Pure, needs no account.",
       "scope": "process",
       "tcl": ["tacky/xmpp/modules/library.tcl"],
       "methods": {
@@ -8778,7 +9050,7 @@
         },
         "upload_file": {
           "kind": "request",
-          "doc": "Since 1.3.0-beta5. Put a file up ahead of its send, as a composer does the moment a file is picked: the upload `send_file -path` would make for the chat now (encrypted as `upload_encrypt` says, to the chat's gateway's own service where `file upload`'s `peer` would name it, the account's upload service otherwise), with no row written and nothing sent. `file <Update>` reports it under `id`, and `file cancel -id` stops it (the answer is then the error `cancelled`). Answers the url (an `aesgcm://` one when encrypted) for a later `send_file -url` or a `send_album` file's `url`, the plaintext's SHA-256 for its `hash`, and whether it went up encrypted; a failed upload is an error with the file module's words (`file not readable`, `file is empty`, `file exceeds server limit (N > M)`, a slot's refusal, a PUT's status). Refused at once with errorcode {MESSAGE UPLOAD_FILE ROUTE} for a chat whose file goes another way at `send_file`: a direct transfer to the contact's device (`p2p_target`), an MTProto secret chat, a Matrix chat or a mail chat; an OTR secret chat as `send_file` refuses a file. A file the host drops instead stays on the server (XEP-0363 has no delete): its url is simply never sent. Since 1.4.1 `encrypt` 1 requires the upload to be encrypted and refuses it otherwise (errorcode {TACKY MESSAGE UPLOAD_CLEAR}), so a host that uploads ahead of its \"Send unencrypted?\" question never puts a file up in the clear unasked.",
+          "doc": "Since 1.3.0-beta5. Put a file up ahead of its send, as a composer does the moment a file is picked: the upload `send_file -path` would make for the chat now (encrypted as `upload_encrypt` says, to the chat's gateway's own service where `file upload`'s `peer` would name it, the account's upload service otherwise), with no row written and nothing sent. `file <Update>` reports it under `id`, and `file cancel -id` stops it (the answer is then the error `cancelled`, also while it waits for a room to say whether it is encrypted). Answers the url (an `aesgcm://` one when encrypted) for a later `send_file -url` or a `send_album` file's `url`, the plaintext's SHA-256 for its `hash`, and whether it went up encrypted; a failed upload is an error with the file module's words (`file not readable`, `file is empty`, `file exceeds server limit (N > M)`, a slot's refusal, a PUT's status). Refused at once with errorcode {MESSAGE UPLOAD_FILE ROUTE} for a chat whose file goes another way at `send_file`: a direct transfer to the contact's device (`p2p_target`), an MTProto secret chat, a Matrix chat or a mail chat; an OTR secret chat as `send_file` refuses a file. A file the host drops instead stays on the server (XEP-0363 has no delete): its url is simply never sent. Since 1.4.1 `encrypt` 1 requires the upload to be encrypted and refuses it otherwise (errorcode {TACKY MESSAGE UPLOAD_CLEAR}), so a host that uploads ahead of its \"Send unencrypted?\" question never puts a file up in the clear unasked.",
           "since": "1.3.0-beta5",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -10638,12 +10910,13 @@
         },
         "create": {
           "kind": "request",
-          "doc": "Create a MUX room on a service (the <create/> IQ with the #roomconfig form); we are its owner.",
+          "doc": "Create a MUX room on a service (the <create/> IQ with the #roomconfig form); we are its owner. Without `encryption` the service decides, and from its 0.4.0-beta2 on a private group or a team that is not public, not open and takes no guests gets an end-to-end encrypted lobby: **every member of such a group then sees every other member's address** (OMEMO needs them), where before only its admins did. A host tells the user so before it is made.",
           "since": "1.3.0-rc1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "creation_token": {"type": "string", "doc": "A creation token, when the policy asks one."},
             "description": {"type": "string", "doc": "Its description."},
+            "encryption": {"type": "string", "doc": "Since 1.5.0-beta2. The lobby's mode, chosen here for good (mux-0 6.4): `omemo`, end-to-end encrypted: members alone read it, every member sees every member's address, and no guest without an account can write; `none`: not encrypted. To be offered only where MuxPolicy.encrypted_lobby is true: the policy is read before anything is made, and a service without it answers `omemo` with \"This service makes no encrypted rooms\" and is asked `none` as before. A room made otherwise than asked is the error `mode_mismatch`, a newline, the room's JID, a newline and what it is: the room exists, and the user is told before anything is written. Absent: the service's default (MuxCreated.encryption says which)."},
             "guests": {"type": "bool", "doc": "Since 1.3.0-rc1: guests may join (the service's default when absent: 1 for a public room or a meeting, else 0)."},
             "join_model": {"type": "string", "doc": "open, knock, invite (default) or closed."},
             "name": {"type": "string", "required": true, "doc": "The room's name."},
@@ -10795,6 +11068,18 @@
           },
           "reply": "string",
           "notes": "<Left> follows; the space node's notifications are no longer taken."
+        },
+        "lobby_choice": {
+          "kind": "request",
+          "doc": "The user's answer about a room that is not encrypted and that we encrypted in (<LobbyChoice>, ChatEntry.mux_lobby_choice). encrypt and clear set the chat's OMEMO switch too, where it can be changed later; that switch answers the question as well. Both reach the account's other verified devices, which then do not ask; dismiss does not.",
+          "since": "1.5.0-beta2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "choice": {"type": "string", "required": true, "doc": "encrypt: keep encrypting; clear: write unencrypted; dismiss: not answered, which keeps encrypting."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID."}
+          },
+          "reply": "string",
+          "notes": "The answer is what is left to ask: empty, or `required` where OMEMO is not possible: only clear ends that, and what is written waits until then. An error for a room with no such question."
         },
         "overwrites": {
           "kind": "request",
@@ -11054,12 +11339,21 @@
             "room": {"type": "jid", "required": true, "doc": "The room's JID."}
           }
         },
+        "LobbyChoice": {
+          "doc": "A room this device knew as a plain MUC room, and used OMEMO in, is a MUX room now whose lobby is not encrypted (mux-0 6.4: a group in which some encrypt and some do not). We go on encrypting; the host may ask the user once, on opening the room, and answers with `lobby_choice`. Dismissing or not answering means going on encrypting. Told when the state changes; the chat's row carries it (ChatEntry.mux_lobby_choice). Each device asks for itself; one installed anew does not. In the state `required` what the user writes there is kept pending and is not sent until they have answered, with no time limit: a host that does not show the question leaves those messages waiting for good, so it must show it (or call `lobby_choice`) wherever it lets the user write.",
+          "since": "1.5.0-beta2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "room": {"type": "jid", "required": true, "doc": "The room's JID."},
+            "state": {"type": "string", "required": true, "doc": "ask: the question can be asked; required: OMEMO is not possible there, and what is written waits for the choice; empty: nothing to ask any more."}
+          }
+        },
         "ModeConflict": {
-          "doc": "A MUX channel says of its encryption something else than it was known for on this device: known as encrypted it says it is clear, or known as clear it says it is encrypted; or a voice channel carries the clear mark. It is encrypted here from then on, for good, and its sends fail rather than go in the clear. To be told to the user. The first mode is kept per JID, outliving the channel's record, a restart, a leave and a rename by its service: a channel deleted and made again under the same JID without encryption stays encrypted here too (the safe side; another JID is another channel). Told once per change of what is claimed, in a run.",
+          "doc": "A MUX channel says of its encryption something else than it was known for on this device: known as encrypted it says it is clear, or known as clear it says it is encrypted; or a voice channel carries the clear mark. It is encrypted here from then on, for good, and its sends fail rather than go in the clear. To be told to the user. The first mode is kept per JID, outliving the channel's record, a restart, a leave and a rename by its service: a channel deleted and made again under the same JID without encryption stays encrypted here too (the safe side; another JID is another channel). Told once per change of what is claimed, in a run. Since 1.5.0-beta2 a room's lobby too (channel is the room), only when it was known as encrypted: one known as clear that turns encrypted is encrypted from then on without a word.",
           "since": "1.5.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "channel": {"type": "jid", "required": true, "doc": "The channel's JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's JID; the room's own for its lobby."},
             "claimed": {"type": "string", "required": true, "doc": "What it says now: clear or encrypted."},
             "kept": {"type": "string", "required": true, "doc": "What it was known as: clear or encrypted. Encrypted is what it is taken as either way."},
             "room": {"type": "jid", "required": true, "doc": "The room it belongs to."}
@@ -12033,6 +12327,138 @@
         }
       }
     },
+    "ox": {
+      "doc": "Since 1.5.0. OpenPGP for XMPP: the account's OpenPGP key and its contacts' (XEP-0373) and one-to-one messages under them (XEP-0374). An option of the account, off unless its setting `openpgp_enabled` is 1: while it is off nothing of it is loaded, advertised, published or fetched, a received OpenPGP message is the notice `unreadable:urn:xmpp:openpgp:0`, and every method here answers errorcode {TACKY MODULE_OFF ox}. In a build without OpenPGP (WITH_OPENPGP=0) they answer {TACKY NOT_BUILT openpgp}.\n\nOne key per account, Ed25519 with a Cv25519 subkey, made when first needed (`ensure`, or a first message), its public half in PEP for anyone to read, the secret half in the account's store and, sealed to the user's verified devices alone, in the account's sync store. A chat is written under OpenPGP only when the user chose it (`set_enabled`); a message then goes under OpenPGP or fails with fail_reason `encrypt`, never another way. Rooms are not covered. Unlike OMEMO, OpenPGP has no forward secrecy: whoever gets the secret key reads every message ever sent to it.",
+      "scope": "account",
+      "tcl": ["tacky/xmpp/modules/ox.tcl"],
+      "methods": {
+        "backup": {
+          "kind": "request",
+          "doc": "A new backup code (24 characters in six groups of four, XEP-0373 5.4) and the secret key under it on the server, on a node only the account can read. The code is answered once and kept nowhere: the host shows it to the user.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "OxBackup",
+          "notes": "Refused with no key on this device, or offline."
+        },
+        "chat_state": {
+          "kind": "request",
+          "doc": "Whether a chat goes under OpenPGP and whether a message could be sent now.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."}
+          },
+          "reply": "OxChatState"
+        },
+        "ensure": {
+          "kind": "request",
+          "doc": "The account's key made and published when it has none: answers its fingerprint once PEP holds it.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "new": {"type": "bool", "doc": "Make a key of this device's own although the account has one this device has no secret for: for a key that is lost. The other stays on the server beside it. Default 0."}
+          },
+          "reply": "string",
+          "notes": "Refused when the server lists a key this device has no secret for, or the sync store may hold one (`restore` it with the backup code, or verify a device that has it), and when the publish fails."
+        },
+        "is_enabled": {
+          "kind": "request",
+          "doc": "Whether the user set the chat to OpenPGP.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."}
+          },
+          "reply": "bool"
+        },
+        "restore": {
+          "kind": "request",
+          "doc": "The secret key out of the server's backup with its code: answers the fingerprint.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "code": {"type": "string", "required": true, "doc": "The backup code; case, spaces and dashes are ignored."}
+          },
+          "reply": "string",
+          "notes": "Refused when there is no backup, the code does not open it, it holds an RSA key (another client's; not used here), or this device has another key."
+        },
+        "set_enabled": {
+          "kind": "request",
+          "doc": "Write to a one-to-one chat under OpenPGP (1), or as before (0: OMEMO, or as `omemo set_enabled` says). Kept on this device. Turning it on makes the account's key if there is none and reads the contact's. Answers the new value.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."},
+            "value": {"type": "bool", "required": true, "doc": "1 on, 0 off."}
+          },
+          "reply": "bool",
+          "notes": "errorcode {OX ROOM} for a room or its occupant, {OX SELF} for the chat with oneself. Messages still waiting to be encrypted when it is turned off are failed, not sent another way."
+        },
+        "status": {
+          "kind": "request",
+          "doc": "The account's key as this device sees it.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+          },
+          "reply": "OxStatus"
+        },
+        "trust": {
+          "kind": "request",
+          "doc": "The user's word on a contact's key, by its fingerprint. As with OMEMO, once one key of a contact is `trusted` the others are not used until they are too. Answers the fingerprint.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "fingerprint": {"type": "string", "required": true, "doc": "The key's fingerprint, 40 hex digits; case, spaces and colons are ignored."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID, or the account's own for another client's key on its list."},
+            "state": {"type": "OxKeyTrust", "required": true, "doc": "The new trust."}
+          },
+          "reply": "string",
+          "notes": "errorcode {OX NO_KEY} for a fingerprint not known here."
+        },
+        "trust_list": {
+          "kind": "request",
+          "doc": "A contact's keys as known here, read again from the server first when online.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID, or the account's own."}
+          },
+          "reply": "list<OxTrust>"
+        }
+      },
+      "events": {
+        "Enabled": {
+          "doc": "The user's choice of OpenPGP for a chat changed (`set_enabled`).",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."},
+            "value": {"type": "bool", "required": true, "doc": "The new value."}
+          }
+        },
+        "State": {
+          "doc": "The account's key changed here: made, published, restored, come from a verified device, or the server seen to list another device's.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "fpr": {"type": "string", "required": true, "doc": "The fingerprint (40 hex digits), \"\" for none."},
+            "state": {"type": "OxKeyState", "required": true, "doc": "As `status` says."}
+          }
+        },
+        "TrustList": {
+          "doc": "A contact's keys, or the trust in them, changed.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."},
+            "trustList": {"type": "list<OxTrust>", "required": true, "doc": "The keys, as `trust_list` answers them."}
+          }
+        }
+      }
+    },
     "polls": {
       "doc": "Polls in a chat, since 1.2.0 the Fluux protocol (urn:fluux:poll:0, ProcessOne's, docs/protocol/poll-fluux-0.md), which replaced libtacky's https://ns.another.im/poll/0 of 1.1.5 (reserved at 0.9.9-alpha6). A poll is a message with content type `poll` (MessageContent.poll) and a fallback body listing its options with their emojis; a vote is the voter's XEP-0444 reactions on it, tallied per voter (a room's by occupant id, refused without one); its creator closes it with a <poll-closed/> message carrying the tally, which is a row of its own and closes the poll once checked against it; the creator's client answers <poll-results/> queries. Rooms are the protocol's scope; a 1:1 chat carries the same elements (an extension: Fluux Messenger shows polls in rooms only). Each change is announced as <Updated> and the row's `message <Edited>`. The disco feature urn:fluux:poll:0 is advertised.",
       "scope": "account",
@@ -12967,6 +13393,7 @@
         "attachment_autofetch_max": {"type": "int", "default": "5242880", "min": 0, "max": 4294967296, "scope": "installation", "since": "1.2.2", "doc": "The largest file auto-downloaded, in bytes."},
         "attachment_autofetch_stickers": {"type": "enum", "default": "contacts", "values": ["contacts", "never", "anyone"], "scope": "installation", "since": "1.2.2", "doc": "The same for a sticker."},
         "calls_from_strangers": {"type": "bool", "default": "0", "scope": "account", "since": "1.2.0", "doc": "A stranger may ring; unset follows messages_from_strangers. Since 1.5.0 it holds while the main tier is closed too (storage `call`), by the value and the contacts as the main tier closed, the server's roster and what our other devices wrote since; where they cannot be read, or no full client has closed the main tier since the update, the call rings. An account's privacy choice since 1.4.0 (`setting set -acc A`; the installation's value only the starting value of an account without its own until its first read of the sync store, where a device that chose nothing takes the account's value, and an installation write that changes it sets every account's): synced to the account's devices unless `privacy_local`."},
+        "chatmail_enabled": {"type": "bool", "default": "0", "scope": "account", "since": "1.5.0", "doc": "Delta Chat through the domain's mail gateway (module `chatmail`), and with it the account's OpenPGP key (module `ox`). Taken at once, both ways."},
         "contacts_first": {"type": "bool", "default": "0", "scope": "account", "since": "1.4.0", "doc": "The host's: ask a stranger to add us before writing to them. libtacky reads none of it and syncs it as a privacy choice (1 the private value)."},
         "edit_attention_minutes": {"type": "int", "default": "60", "min": 0, "max": 525600, "scope": "installation", "since": "1.4.0", "doc": "A peer's correction later than this many minutes makes a read message unread again; 0 is off."},
         "edit_attention_percent": {"type": "int", "default": "30", "min": 0, "max": 100, "scope": "installation", "since": "1.4.0", "doc": "A correction changing more than this share of the text makes a read message unread again; 0 is off."},
@@ -12993,6 +13420,7 @@
         "offline": {"type": "bool", "default": "0", "scope": "installation", "since": "1.1.5", "readonly_raw": true, "doc": "Removed in 1.2.0: kept and does nothing."},
         "omemo.blind_trust": {"type": "bool", "default": "1", "scope": "account", "doc": "Trust a contact's new OMEMO devices until one is verified."},
         "omemo.device_label": {"type": "string", "default": "", "scope": "account", "doc": "This device's OMEMO label; unset is the client's name."},
+        "openpgp_enabled": {"type": "bool", "default": "0", "scope": "account", "since": "1.5.0", "doc": "OpenPGP for XMPP (module `ox`): off, nothing of it is loaded, published or fetched, and a key this device published is taken off the server."},
         "otr_enabled": {"type": "bool", "default": "1", "scope": "installation", "since": "1.1.0", "doc": "OTR v3 secret chats."},
         "preserve_history": {"type": "bool", "default": "1", "scope": "installation", "since": "1.0.0-rc1", "readonly_raw": true, "doc": "Keep every message's earlier forms; writing 0 purges at once."},
         "privacy_local": {"type": "bool", "default": "0", "scope": "account", "since": "1.4.0", "doc": "This device keeps its own privacy choices for the account: none put into the sync store, none taken from it; back at 0 it takes the account's. Never synced."},

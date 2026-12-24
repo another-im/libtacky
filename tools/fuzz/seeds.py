@@ -287,6 +287,14 @@ def keyring_crypto():
     put("tacky-mtproto", "mtproto", "dh-notsafe", b"\x02\x02" + vectors[("prime", "notsafe-g2")]["p"])
     put("tacky-mtproto", "mtproto", "ige-pieces", b"\x03\x03\x10\x05\x20" + bytes(range(80)))
 
+    # openpgp (tacky-openpgp): [op] data -- a key, a message to another key and
+    # a passphrase message, other implementations' (tests/openpgp), and armor
+    for op, name, path in ((0, "key", "bob.pub.asc"), (0, "secret", "rfc9580-v4-legacy.tsk.asc"),
+                           (1, "message", "rfc9580-v4-legacy.seipdv2.msg"), (2, "password", "sym-password.msg"),
+                           (3, "armor", "alice-autocrypt.pub.asc")):
+        with open(os.path.join(ROOT, "tacky-openpgp", "tests", "openpgp", path), "rb") as f:
+            put("tacky-openpgp", "openpgp", name, bytes([op]) + f.read())
+
 
 # ---- tacky-media --------------------------------------------------------------
 

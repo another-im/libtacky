@@ -17,6 +17,8 @@
 #   disco H items LIST|CMD ?-node NODE?        -> listing -list LIST or
 #                                   -command (CMD called as {*}CMD H FROM NODE)
 #   disco H entity CMD              -> entity ({*}CMD H info|items TO NODE FROM)
+#   disco H remove feature VAR ?VAR ..? ?-node NODE?
+#                                   -> remove feature VAR -node NODE, each
 #   disco H forget ?-node NODE?                -> forget -node NODE
 #
 # A callback the host registered is called with H first, as it always was.
@@ -123,6 +125,7 @@ proc ::tacky::xmpp::component::disco::Cmd {H args} {
         form     { Form $H {*}$rest }
         items    { ItemsCmd $H {*}$rest }
         entity   { SetEntity $H {*}$rest }
+        remove   { Remove $H {*}$rest }
         forget   { Forget $H {*}$rest }
         default  { Arg "disco: unknown subcommand \"$sub\"" }
     }
@@ -149,21 +152,34 @@ proc ::tacky::xmpp::component::disco::Identity {H category type args} {
 }
 
 proc ::tacky::xmpp::component::disco::Feature {H args} {
+    lassign [FeatureArgs $args] vars node
+    [Mod $H] feature {*}$vars -node $node
+}
+
+# Features taken back, one not there being no error.
+proc ::tacky::xmpp::component::disco::Remove {H what args} {
+    if {$what ne "feature"} { Arg "remove: expected feature, got \"$what\"" }
+    lassign [FeatureArgs $args] vars node
+    foreach var $vars { RemoveFeature $H $node $var }
+}
+
+# {VARS NODE} of `VAR ?VAR ..? ?-node NODE?`.
+proc ::tacky::xmpp::component::disco::FeatureArgs {argv} {
     set node ""
     set vars {}
-    set n [llength $args]
+    set n [llength $argv]
     for {set i 0} {$i < $n} {incr i} {
-        set a [lindex $args $i]
+        set a [lindex $argv $i]
         if {$a eq "-node"} {
             if {$i + 1 >= $n} { Arg "-node requires a value" }
-            set node [lindex $args [expr {$i + 1}]]
+            set node [lindex $argv [expr {$i + 1}]]
             incr i
         } else {
             lappend vars $a
         }
     }
     if {![llength $vars]} { Arg "feature: at least one VAR is required" }
-    [Mod $H] feature {*}$vars -node $node
+    return [list $vars $node]
 }
 
 proc ::tacky::xmpp::component::disco::Form {H args} {

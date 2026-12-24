@@ -38,9 +38,6 @@
 #     gateway.<domain>: component.<domain> is Openfire's own);
 #   - SASL1 with SCRAM-SHA-1(-PLUS), resource binding, SM with resumption,
 #     CSI, carbons, blocking, vCard, roster versioning, XEP-0077;
-#   - The Matrix gateway (test_matrix_gateway.tcl, test_matrix_key_backup.tcl):
-#     anotherim-server's mod_matrix_gw is an ejabberd module; the suites run
-#     on the ejabberd rig alone.
 #   - none of SASL2, Bind 2 or FAST, OAuth sign-in, XEP-0494, XEP-0158 on
 #     registration, XEP-0401 invitations, XEP-0215 external services,
 #     subscription pre-approval or XEP-0313 preferences.

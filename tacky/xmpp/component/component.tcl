@@ -62,7 +62,7 @@ namespace eval ::tacky::xmpp::component {
         -reconnect 1 -request-timeout 30000 -session-timeout 600000 -max-sessions 1000
         -max-sessions-per-jid 10 -defer-timeout 30000 -standby 0 -warming 0
         -warming-presence drop -warming-hold 0
-        -warming-text "The service is starting; try again shortly."
+        -warming-text "The service is starting; try again shortly." -answer-policy ""
     }
     variable PASSED {-connect-timeout -backoff -ping-interval -ack-timeout}
 }
@@ -172,10 +172,14 @@ proc ::tacky::xmpp::component::api::New {args} {
     }
     set backoff [dict get $::tacky::xmpp::session::Defaults -backoff]
     if {[dict exists $passed -backoff]} { set backoff [dict get $passed -backoff] }
+    if {[catch {llength [dict get $o -answer-policy]}]} { Arg "-answer-policy must be a command prefix" }
+    set addresses [Addresses [dict get $o -host] [dict get $o -port]]
+    lassign [lindex $addresses 0] host port
+    if {[llength $addresses] > 1} { lappend passed -addresses $addresses }
     set S [tacky::xmpp::session::open -command [list ::tacky::xmpp::component::OnSession tackycomponent[expr {$N + 1}]]]
     if {[catch {
         tacky::xmpp::session::configure $S -mode component -domain $domain \
-            -password [dict get $o -secret] -host [dict get $o -host] -port [dict get $o -port] \
+            -password [dict get $o -secret] -host $host -port $port \
             -username {} -resource {} -autoreconnect $reconnect -ping-to $server {*}$passed
     } err opts]} {
         tacky::xmpp::session::destroy $S
@@ -191,7 +195,8 @@ proc ::tacky::xmpp::component::api::New {args} {
             max_sessions_per_jid [dict get $o -max-sessions-per-jid] \
             defer_timeout [dict get $o -defer-timeout] backoff $backoff \
             standby [dict get $o -standby] warming_presence [dict get $o -warming-presence] \
-            warming_hold $hold warming_text [dict get $o -warming-text]] \
+            warming_hold $hold warming_text [dict get $o -warming-text] \
+            answer_policy [dict get $o -answer-policy]] \
         warming [dict get $o -warming] pass {} held {} replay "" wflags {} \
         state [expr {[dict get $o -standby] ? "standby" : "disconnected"}] ready 0 ever_ready 0 fatal 0 conflicts 0 redial "" redial_at "" \
         pending {} routes {} handlers {} timers {} tseq 0 \
@@ -218,6 +223,29 @@ proc ::tacky::xmpp::component::api::New {args} {
         return -options [dict replace $opts -level 1] $err
     }
     return $H
+}
+
+# The {HOST PORT} pairs of -host, a list of HOST, HOST:PORT or [V6]:PORT;
+# PORT is -port where the address names none. An IPv6 literal without
+# brackets is all host.
+proc ::tacky::xmpp::component::api::Addresses {hosts port} {
+    if {[catch {llength $hosts}]} { Arg "-host: expected a list of HOST or HOST:PORT" }
+    set out {}
+    foreach a $hosts {
+        set host $a
+        set p $port
+        if {[regexp {^\[([^]]+)\](:.*)?$} $a -> host named] || [regexp {^([^:]*)(:[^:]*)$} $a -> host named]} {
+            if {$named ne ""} {
+                set p [string range $named 1 end]
+                if {![string is digit -strict $p]} { Arg "-host: \"$a\" has no usable port" }
+            }
+        } else {
+            set host $a
+        }
+        if {$host eq ""} { Arg "-host: an address is empty" }
+        lappend out [list $host $p]
+    }
+    return $out
 }
 
 # The session's own state, not the module's: a close in the same call stack
@@ -306,6 +334,7 @@ proc ::tacky::xmpp::component::api::Status {H} {
         retry_in_ms [RetryIn $H [dict get $st retry_in_ms]] \
         last_error [dict get $st last_error] \
         link [dict get $st link] \
+        address [dict get $st address] \
         pending [dict get $st pending] \
         requests [dict size [Get $H pending]] \
         sessions $sessions \

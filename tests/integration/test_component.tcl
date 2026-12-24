@@ -313,4 +313,76 @@ namespace eval ::test::component_int {
         } -result {1 not-authorized 1 1 disconnected}
 
     componentDown
+
+    # -- several addresses: two relays to the rig's one listener ------------------
+
+    # A relay NAME on a loopback port of its own to HOST:PORT; Relay(NAME)
+    # holds its port, `cut` closes it with everything through it, as a node
+    # that goes away.
+    variable Relay
+    array set Relay {}
+    proc relay {name host port} {
+        variable Relay
+        set l [socket -server [list [namespace current]::relayTake $name $host $port] -myaddr 127.0.0.1 0]
+        set Relay($name,socks) [list $l]
+        set Relay($name) [lindex [fconfigure $l -sockname] 2]
+    }
+    proc relayTake {name host port sock args} {
+        variable Relay
+        set out [socket $host $port]
+        lappend Relay($name,socks) $sock $out
+        foreach {a b} [list $sock $out $out $sock] {
+            fconfigure $a -blocking 0 -translation binary -buffering none
+            fileevent $a readable [list [namespace current]::relayPump $a $b]
+        }
+    }
+    proc relayPump {a b} {
+        if {[catch { puts -nonewline $b [read $a] }] || [catch {eof $a} e] || $e} {
+            catch {close $a}
+            catch {close $b}
+        }
+    }
+    proc cut {name} {
+        variable Relay
+        foreach s $Relay($name,socks) { catch {close $s} }
+        set Relay($name,socks) {}
+    }
+
+    test component-int-several-addresses-fail-over \
+        {with two addresses the first is used; when it goes, the component is ready at the other without the first being waited for, and the wrong secret at a list is still fatal at once} \
+        -constraints {withServer notOpenfire} \
+        -body {
+            variable Events
+            variable Relay
+            set c [server_component]
+            relay a [server_address] [dict get $c port]
+            relay b [server_address] [dict get $c port]
+            set hosts [list 127.0.0.1:$Relay(a) 127.0.0.1:$Relay(b)]
+            set opts [list -domain [dict get $c domain] -host $hosts -backoff {500} \
+                -command [namespace current]::onEvent]
+            set from [llength $Events]
+            set H [tacky::xmpp::component new -secret [dict get $c secret] {*}$opts]
+            set bad ""
+            try {
+                tacky::xmpp::component connect $H
+                set out [list [expr {[nextEvent $H ready $from] ne ""}] \
+                    [expr {[dict get [tacky::xmpp::component status $H] address port] == $Relay(a)}]]
+                set from [llength $Events]
+                cut a
+                lappend out [expr {[nextEvent $H ready $from] ne ""}] \
+                    [expr {[dict get [tacky::xmpp::component status $H] address port] == $Relay(b)}]
+                tacky::xmpp::component destroy $H
+                set H ""
+                set from [llength $Events]
+                set bad [tacky::xmpp::component new -secret not-the-secret {*}$opts]
+                tacky::xmpp::component connect $bad
+                set e1 [nextEvent $bad error $from]
+                set e2 [nextEvent $bad error $at]
+                lappend out [dict get $e1 fatal] [dict get $e2 fatal] [dict get $e2 condition]
+            } finally {
+                foreach h [list $H $bad] { catch {tacky::xmpp::component destroy $h} }
+                cut a
+                cut b
+            }
+        } -result {1 1 1 1 0 1 not-authorized}
 }

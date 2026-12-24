@@ -445,4 +445,42 @@ test special-jid-mention-uri-round-trip {a mention of an occupant whose nick hol
     set out
 } -result {{xmpp:room@muc.example/Ann%20B {xmpp:room@muc.example/Ann B}} {xmpp:room@muc.example/a%2Fb xmpp:room@muc.example/a/b} {xmpp:room@muc.example/x%40y xmpp:room@muc.example/x@y} {xmpp:room@muc.example/%D0%98%D0%B2%D0%B0%D0%BD%20%F0%9F%98%80 {xmpp:room@muc.example/Иван 😀}} {xmpp:a%5C40b@gw.example {xmpp:a\40b@gw.example}} {xmpp:room@muc.example/Who xmpp:room@muc.example/Who}}
 
+# megolm-0 §1.1: the localpart of a room's or a user's JID at a Matrix gateway
+# holds `#`, `%` and `\`, none of which a URI's path may.
+set gwjids [list {#\52\c3\a4ume%example.org@matrix.example.com} {!\41b\43%example.org@matrix.example.com} {\42ob%example.org@matrix.example.com}]
+set gwpaths {xmpp:%23%5C52%5Cc3%5Ca4ume%25example.org@matrix.example.com xmpp:!%5C41b%5C43%25example.org@matrix.example.com xmpp:%5C42ob%25example.org@matrix.example.com}
+
+test special-jid-uri-of-a-gateways-jid-is-built {every xmpp: URI made of a JID percent-encodes a Matrix gateway's as RFC 5122 has it: an invitation link, a post's and a space's, a trust message's, a sticker pack's, a card's text; an ordinary JID stays as it is} -body {
+    set bad {}
+    foreach j [concat $::gwjids room@muc.example] p [concat $::gwpaths xmpp:room@muc.example] {
+        foreach {name uri} [list \
+            invite [::tacky::muctoken::uri $j T] post [microblog::item_uri $j n i] space [::tacky::spaces::uri $j n] \
+            trust [::tacky::tm::uri [dict create jid $j trust [list \1]] urn:xmpp:omemo:2] \
+            pack [string map {%21 !} [StickerPackUri $j "" i]] card [lindex [split [content::contact_body [dict create name x jid $j]] \n] end] \
+            mention [string map {%21 !} [MentionUriWire xmpp:$j]]] {
+            if {$uri ne $p && ![string match $p\?* $uri]} { lappend bad $name $uri }
+        }
+    }
+    set bad
+} -result {}
+
+test special-jid-uri-of-a-gateways-jid-is-read {every reader of an xmpp: URI has the JID back: the links above, a pasted address, a link opened} -body {
+    set bad {}
+    foreach j $::gwjids p $::gwpaths {
+        foreach {name got} [list \
+            uri [dict get [::tacky::XmppUri $p?join] jid] \
+            invite [dict get [::tacky::muctoken::parse_uri [::tacky::muctoken::uri $j T]] room] \
+            post [dict get [microblog::parse_item_uri [microblog::item_uri $j n i]] jid] \
+            space [dict get [::tacky::spaces::parse_uri [::tacky::spaces::uri $j n]] service] \
+            trust [dict get [::tacky::tm::parse_uri [::tacky::tm::uri [dict create jid $j trust [list \1]] urn:xmpp:omemo:2]] owner jid] \
+            mention [string range [MentionUriFromWire $p] 5 end] \
+            pasted [dict getdef [::tacky::identify::parse $p?join] jid "refused"] \
+            opened [dict get [::tacky_account::LinkUri $p?join] jid] \
+            raw [::tacky::XmppUriPathJid $j]] {
+            if {$got ne $j} { lappend bad $name $got }
+        }
+    }
+    set bad
+} -result {}
+
 cleanupTests

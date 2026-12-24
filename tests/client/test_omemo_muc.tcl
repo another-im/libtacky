@@ -1073,8 +1073,9 @@ test omemo-muc-switched-on-send-to-a-gateway-room-fails-closed {a send the user 
         ::t::privateRoom v2
         c omemo set_enabled -jid $::t::ROOM -value 1
         lassign [::t::waitingSend "secret"] held s enc status
-        list $held [llength [::t::sent]] $status [c omemo is_enabled -jid $::t::ROOM]
-    } -result {0 0 failed 0}
+        list $held [llength [::t::sent]] $status [c omemo is_enabled -jid $::t::ROOM] \
+            [dict get [c omemo chat_state -jid $::t::ROOM] reason]
+    } -result {0 0 failed 1 room_was_encrypted}
 
 test omemo-muc-a-silent-service-is-no-gateway {a service whose disco#info errors is taken as no gateway: the waiting send goes encrypted} \
     {*}$::t::common -body {
@@ -1688,9 +1689,9 @@ test omemo-muc-no-pin-for-an-occupant-whose-list-is-unknown {a key exchange from
         c conn feed [::t::groupchat $h $::t::MAL mallory occ-mal "hi" $::t::P]
         ::t::settle
         list [::t::bodies] [c omemo Row $::t::MAL 31] [::t::fetchedFrom $::t::MAL]
-    } -result {{{[OMEMO] Could not decrypt message: no key for this device yet}} {} 0}
+    } -result {{{[OMEMO] Waiting for the key of the sender's device}} {} 0}
 
-test omemo-muc-listed-device-without-a-bundle-is-read-once-its-bundle-is-in {a key exchange from a member's listed device whose bundle is not in yet is not pinned from the message: the placeholder, the bundle asked for, and the device's next message read under the bundle's key} \
+test omemo-muc-listed-device-without-a-bundle-is-read-once-its-bundle-is-in {a key exchange from a member's listed device whose bundle is not in yet is not pinned from the message: it waits, the bundle is asked for, and it and the device's later messages are read under the bundle's key} \
     {*}$::t::common -body {
         ::t::up
         set h11 [::t::device $::t::ROMEO 11]
@@ -1714,8 +1715,7 @@ test omemo-muc-listed-device-without-a-bundle-is-read-once-its-bundle-is-in {a k
         c conn feed [::t::groupchat $h13 $::t::ROMEO romeo occ-romeo "now" $::t::P]
         ::t::settle
         list [::t::bodies] $first $second
-    } -result [list [list {[OMEMO] Could not decrypt message: no key for this device yet} \
-        {[OMEMO] Could not decrypt message: no key for this device yet} now] {} {real undecided {}}]
+    } -result {{early {still early} now} {} {real undecided {}}}
 
 test omemo-muc-no-heal-on-a-rooms-word {an unreadable room message a room says a member's device wrote, where we hold no session with it, sends that member nothing} \
     {*}$::t::common -body {
@@ -2159,6 +2159,165 @@ test omemo-muc-mucsub-copy-in-our-archive-is-read-from-the-rooms-archive {a room
             mockmucsub::uninstall
         }
     } -result {{run:1 1} {{{while away}} 0} {{<Removed> RUN}} {while away} 1 1 1}
+
+# -- The first message of a device not known yet (since 1.5.0-beta2) -----------
+#
+# It waits, sealed, for its sender's list and bundle (omemo.tcl KeyWait;
+# message.tcl ReadKeyWaits), and is read then as if for the first time.
+
+set ::t::WAITS {[OMEMO] Waiting for the key of the sender's device}
+set ::t::NOKEY {[OMEMO] Could not decrypt message: no key for this device yet}
+
+# {body unreadable} of the room's rows, and the alerts told so far.
+proc ::t::states {} {
+    lmap r [rows] {
+        if {[dict get $r kind] ne "message"} continue
+        list [dict get $r body] [dict get $r unreadable]
+    }
+}
+# (Messages the notify module is handed as news it can read.)
+proc ::t::alerts {} { return $::t::news }
+
+# Juliet in a room romeo comes into as a member just now: his list is asked
+# for and not answered yet, and his device $dev, with nothing published,
+# knows hers.
+proc ::t::newcomer {{dev 13} {p ""}} {
+    variable ROMEO; variable MERC; variable PRIVATE; variable JBARE; variable P
+    if {$p eq ""} { set p $P }
+    set ::t::news 0
+    mock_proc ::tacky_notify OnNew {args} {
+        set m [dict get $args -message]
+        if {[dict getdef $m unreadable ""] eq "" && [dict get $m content type] eq "text"} { incr ::t::news }
+    }
+    up
+    device $MERC 21
+    publish $MERC $p {21}
+    set ::t::MEMBERS [list $JBARE owner $MERC admin]
+    join $PRIVATE {}
+    set h [device $ROMEO $dev]
+    learnJuliet $h $p
+    lappend ::t::MEMBERS $ROMEO member
+    c conn feed [presence romeo $ROMEO/garden member occ-romeo]
+    return $h
+}
+
+foreach ::p $::xmpp::client::omemo::PROFILES {
+    test omemo-muc-first-message-of-an-unknown-device-is-read-once-its-key-is-in-$::p \
+        "messages a room brings from a member's device neither whose list nor bundle is in wait, sealed, unalerted; once both are they are read in place, in their order, with one alert each and the store's pre-keys spent once ($::p)" \
+        {*}$::t::common -body {
+            set h [::t::newcomer 13 $::p]
+            c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "one" $::p]
+            c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "two" $::p]
+            set out [list [::t::states] [::t::alerts] [llength [::t::events <DecryptFailed>]]]
+            ::t::publish $::t::ROMEO $::p {13}
+            ::t::settle
+            c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "three" $::p]
+            ::t::settle
+            # A second look at nothing: read once.
+            c message ReadKeyWaits
+            lappend out [::t::states] [::t::alerts] [llength [::t::events <DecryptFailed>]] \
+                [::t::rowOf $::t::ROMEO 13 $h] [dict size [c message KeyWaitTable]]
+        } -result [list [list [list $::t::WAITS sealed] [list $::t::WAITS sealed]] 0 0 \
+            {{one {}} {two {}} {three {}}} 3 0 {real undecided {}} 0]
+}
+unset ::p
+
+# Romeo's list and bundle up, and read again.
+proc ::t::published {{devs 13}} {
+    publish $::t::ROMEO $::t::P $devs
+    settle
+}
+# As the next start has it: nothing in memory, the store as it is.
+proc ::t::forgetWaits {} {
+    set [c.message info vars KeyWaits] ""
+    foreach v {KeyWaits ListReads Lists} { set [c.omemo info vars $v] {} }
+}
+
+test omemo-muc-first-message-waits-over-a-restart {the wait is kept in the store: a start later the message is read when the device is known, and asked for on its own by then} \
+    {*}$::t::common -body {
+        set h [::t::newcomer]
+        c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "kept" $::t::P]
+        set before [::t::states]
+        ::t::forgetWaits
+        ::t::publish $::t::ROMEO $::t::P 13
+        c conn fire_interrupted reset
+        c conn fire_ready 0
+        ::t::settle
+        ::t::join $::t::PRIVATE [list [list romeo $::t::ROMEO/garden member occ-romeo]]
+        c message ReadKeyWaits
+        ::t::settle
+        list [expr {$before eq [list [list $::t::WAITS sealed]]}] [::t::states]
+    } -result {1 {{kept {}}}}
+
+test omemo-muc-first-message-from-the-archive-waits-too {the room's archive brings the message first: it waits, a second copy changes nothing, and it is read once the key is in} \
+    {*}$::t::common -body {
+        set h [::t::newcomer]
+        # His list is there, his bundle not yet.
+        srv put $::t::ROMEO [::xmpp::client::omemo::devicesNode $::t::P] current \
+            [::xmpp::client::omemo::deviceListToNode $::t::P 13]
+        set s [::t::groupchat $h $::t::ROMEO romeo occ-romeo "from the archive" $::t::P]
+        dict unset s attrs to
+        ::t::mamPageIds [list [xsearch $s stanza-id -get @id] $s] [clock seconds]
+        set before [::t::states]
+        c conn feed $s
+        set twice [::t::states]
+        ::t::published
+        # The bundle was asked for once in vain: the next try finds it.
+        c message ReadKeyWaits
+        ::t::settle
+        list [expr {$before eq [list [list $::t::WAITS sealed]] && $twice eq $before}] [::t::states] [::t::alerts]
+    } -result {1 {{{from the archive} {}}} 1}
+
+test omemo-muc-first-message-whose-key-never-comes {a day later the message is the placeholder it would have been, told as a failure once, and nothing waits any more} \
+    {*}$::t::common -body {
+        set h [::t::newcomer]
+        c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "lost" $::t::P]
+        set key [lindex [c message KeyWaitTable] 0]
+        dict set [c.message info vars KeyWaits] $key since [expr {[tacky::clock seconds] - 86401}]
+        c message ReadKeyWaits
+        c message ReadKeyWaits
+        list [expr {[::t::states] eq [list [list $::t::NOKEY {}]]}] [::t::alerts] \
+            [lmap e [::t::events <DecryptFailed>] { dict get $e -reason }] [dict size [c message KeyWaitTable]]
+    } -result {1 1 no_key 0}
+
+test omemo-muc-first-message-forged-gains-nothing-by-waiting {a message a room says romeo's device wrote, under another key, waits as his would; once his bundle is in it is refused: no words of it, the device pinned from the bundle, its real owner read} \
+    {*}$::t::common -body {
+        set h [::t::newcomer]
+        set fake [::t::impostor $::t::ROMEO 13]
+        ::t::learnJuliet $fake $::t::P
+        c conn feed [::t::groupchat $fake $::t::ROMEO romeo occ-romeo "forged" $::t::P]
+        set session [c omemo Session $::t::ROMEO 13 $::t::P]
+        ::t::published
+        c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "real" $::t::P]
+        ::t::settle
+        list $session [lsearch [::t::bodies] forged] [lindex [::t::bodies] end] \
+            [::t::rowOf $::t::ROMEO 13 $h] [dict size [c message KeyWaitTable]]
+    } -result {{} -1 real {real undecided new_key} 0}
+
+test omemo-muc-first-message-from-a-device-newer-than-the-list {a member's list was read before he added the device he writes from: the message waits for the list read again and then for the bundle} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        set h [::t::device $::t::ROMEO 13]
+        ::t::learnJuliet $h $::t::P
+        ::t::publish $::t::ROMEO $::t::P {11 12 13}
+        c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "from the new one" $::t::P]
+        set held [lindex [::t::states] end 1]
+        ::t::settle
+        list $held [::t::states]
+    } -result {sealed {{{from the new one} {}}}}
+
+test omemo-muc-first-messages-that-wait-are-bounded {one sender has KeyWaitPerJid messages waiting at most; one more is the placeholder at once} \
+    {*}$::t::common -body {
+        set h [::t::newcomer]
+        set was $::tacky_message::KeyWaitPerJid
+        set ::tacky_message::KeyWaitPerJid 2
+        try {
+            foreach n {1 2 3} { c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "m$n" $::t::P] }
+            set r [lmap x [::t::states] { lindex $x 1 }]
+            ::t::published
+            list $r [lrange [::t::bodies] 0 1]
+        } finally { set ::tacky_message::KeyWaitPerJid $was }
+    } -result {{sealed sealed {}} {m1 m2}}
 
 test omemo-muc-mucsub-copy-still-unreadable-from-the-room-counts-once {a room message whose MUC/Sub copy in our archive and the room's archive copy both name no sender is counted once in the day's run, never a row beside it (issue #78)} \
     {*}$::t::common -body {
@@ -3767,3 +3926,198 @@ test omemo-muc-upload-file-encrypt-stays-encrypted-when-the-room-opens-during-it
             [expr {[dict get $::t::staged url] eq $url}] \
             [c message upload_encrypt -chat $::t::ROOM?join] [::t::plainKeys]
     } -result {0 1 1 1 0 0}
+
+# -- A room that was encrypted here stays so (since 1.5.0-beta2) ---------------
+#
+# What a room or its service says of itself later -- no longer members-only,
+# no addresses shown, a gateway's -- never turns a room in which messages
+# were encrypted here to the clear: what is written fails, and the user's
+# own set_enabled 0 is the one way out.
+
+# An encrypted message of romeo's as an older version kept it: a row of the
+# history, nothing else known of the room.
+# $own 1: one of ours, which the server took.
+proc ::t::oldEncryptedRow {{label omemo} {own 0}} {
+    variable ROOM; variable ROMEO
+    c message messagestore store [list [dict create \
+        timestamp [expr {[tacky::clock microseconds] - 86400000000}] chat_jid $ROOM?join \
+        from_jid $ROOM from_resource [expr {$own ? "juliet" : "romeo"}] body "from last year" server_id old-1 \
+        own_id [expr {$own ? "o-old-1" : ""}] origin_id o-old-1 \
+        encryption $label server_status ""]]
+}
+
+# A message of ours under the padlock that the room took (its reflection).
+proc ::t::sayTaken {text} {
+    variable ROOM; variable JFULL
+    set s [say $text]
+    set n [llength [xsearch $s encrypted]]
+    dict set s attrs from $ROOM/juliet
+    dict set s attrs to $JFULL
+    dict lappend s children [j stanza-id -ns urn:xmpp:sid:0 -id taken[incr ::t::seq] -by $ROOM] \
+        [j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-juliet]
+    c conn feed $s
+    settle
+    return $n
+}
+
+# {enabled reason sent failText} after writing $text: how many groupchats
+# went to the room since $before, and the row's words.
+proc ::t::heldTo {text} {
+    variable ROOM
+    set before [llength [sent]]
+    c message send -chat $ROOM?join -body $text
+    settle
+    set row [lindex [rows] end]
+    list [c omemo is_enabled -jid $ROOM] [dict get [c omemo chat_state -jid $ROOM] reason] \
+        [expr {[llength [sent]] - $before}] [dict get $row server_status] [dict get $row fail_reason] \
+        [string match "*can no longer be encrypted*Switch encryption off*" [dict getdef $row fail_text ""]]
+}
+
+test omemo-muc-encrypted-room-whose-service-turns-gateway-fails-closed {a room in which a message went out encrypted, whose service names itself a gateway later: OMEMO stays on, the next message fails `encrypt` with words that name the switch, nothing goes in the clear; switched off by the user, it goes in the clear} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set first [::t::sayTaken "under the padlock"]
+        c omemo OnRoomGateway $::t::ROOM 1
+        ::t::settle
+        set held [::t::heldTo "after the word"]
+        c omemo set_enabled -jid $::t::ROOM -value 0
+        set s [::t::say "my own choice"]
+        list $first $held [c omemo is_enabled -jid $::t::ROOM] [llength [xsearch $s encrypted]] [xsearch $s body -get body]
+    } -result {1 {1 room_was_encrypted 0 failed encrypt 1} 0 0 {my own choice}}
+
+test omemo-muc-encrypted-history-and-a-gateway-word-before-the-first-answer {a room with an encrypted message in its history (a row kept by an older version) whose service says gateway at the first answer: the message that waited for the answer fails, it is not sent in the clear as a room's never encrypted here is} \
+    {*}$::t::common -body {
+        set ::t::SERVICE silent
+        set ::t::later {gateway telegram conference text}
+        ::t::oldEncryptedRow
+        ::t::privateRoom v2
+        lassign [::t::waitingSend "held for the answer"] held s enc status
+        list $held [llength [::t::sent]] $enc $status [c omemo is_enabled -jid $::t::ROOM] \
+            [dict get [c omemo chat_state -jid $::t::ROOM] reason]
+    } -result {0 0 omemo failed 1 room_was_encrypted}
+
+test omemo-muc-encrypted-room-reconfigured-open-fails-closed {a room in which messages were encrypted that says it is no longer members-only (status 104), or shows no addresses any more (173): the next message fails, a file is not uploaded in the clear, and upload_encrypt still says encrypted} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::sayTaken "under the padlock"
+        ::t::reconfigure $::t::OPEN {104}
+        set open [::t::heldTo "to an open room"]
+        ::t::reconfigure {http://jabber.org/protocol/muc muc_membersonly muc_semianonymous
+            urn:xmpp:occupant-id:0 urn:xmpp:sid:0 urn:xmpp:mam:2} {173}
+        set anon [::t::heldTo "to a room without addresses"]
+        set up [::t::sendFile]
+        list $open $anon [c message upload_encrypt -chat $::t::ROOM?join] [dict get $up -encrypt] [::t::plainKeys]
+    } -result {{1 room_was_encrypted 0 failed encrypt 1} {1 room_was_encrypted 0 failed encrypt 1} 1 1 0}
+
+test omemo-muc-own-encrypted-history-alone-holds-a-room-that-says-otherwise-now {as after a restart or the update: nothing known of the room but a message of ours in its history that went out encrypted, and the room says at the join that it is open: OMEMO is on, the message fails, nothing in the clear} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::device $::t::ROMEO 11; ::t::publish $::t::ROMEO v2 {11}
+        set ::t::MEMBERS [list $::t::JBARE owner $::t::ROMEO member]
+        ::t::oldEncryptedRow omemo 1
+        ::t::join $::t::OPEN [list [list romeo $::t::ROMEO/garden member occ-romeo]]
+        ::t::heldTo "after the update"
+    } -result {1 room_was_encrypted 0 failed encrypt 1}
+
+test omemo-muc-received-encrypted-history-holds-a-room-last-known-as-private {an encrypted message that came, in the history of a room whose last word of itself was members-only and non-anonymous (kept from before), holds it when it says at the join that it is open; with nothing kept of what the room was, a message that came holds nothing} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::device $::t::ROMEO 11; ::t::publish $::t::ROMEO v2 {11}
+        set ::t::MEMBERS [list $::t::JBARE owner $::t::ROMEO member]
+        ::t::oldEncryptedRow
+        c muc KeepFeatures $::t::ROOM $::t::PRIVATE
+        ::t::join $::t::OPEN [list [list romeo $::t::ROMEO/garden member occ-romeo]]
+        set kept [::t::heldTo "after the update"]
+        # Another room, the same row, nothing kept.
+        set ::t::ROOM den@chat.capulet.lit
+        try {
+            ::t::oldEncryptedRow
+            ::t::join $::t::OPEN [list [list romeo $::t::ROMEO/garden member occ-romeo]]
+            set s [::t::say "nothing known"]
+            set r [list $kept [c omemo is_enabled -jid $::t::ROOM] [llength [xsearch $s encrypted]] [xsearch $s body -get body]]
+        } finally {
+            set ::t::ROOM lab@chat.capulet.lit
+        }
+        set r
+    } -result {{1 room_was_encrypted 0 failed encrypt 1} 0 0 {nothing known}}
+
+test omemo-muc-a-stranger-s-encrypted-message-in-a-public-room-holds-nothing {a message somebody encrypts to us in a room that is not members-only holds the room to nothing: it goes on in the clear, and nobody there can stop our messages} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::device $::t::ROMEO 11; ::t::publish $::t::ROMEO v2 {11}
+        ::t::join $::t::OPEN [list [list romeo $::t::ROMEO/garden none occ-romeo]]
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) v2
+        c conn feed [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo "sealed in public" v2]
+        ::t::settle
+        set s [::t::say "still in the clear"]
+        list [c omemo is_enabled -jid $::t::ROOM] \
+            [llength [xsearch $s encrypted]] [xsearch $s body -get body] [c omemo WasEncrypted $::t::ROOM]
+    } -result {0 0 {still in the clear} 0}
+
+test omemo-muc-a-row-of-another-encryption-holds-no-room-to-omemo {a gateway's room whose history holds messages under another encryption (a Matrix gateway room's Megolm rows, ours among them) is no room OMEMO was used in: OMEMO is off there and a message goes as the room does} \
+    {*}$::t::common -body {
+        set ::t::SERVICE {gateway matrix conference text}
+        ::t::oldEncryptedRow matrix 1
+        ::t::privateRoom v2
+        set s [::t::say "through the gateway"]
+        list [c omemo is_enabled -jid $::t::ROOM] [dict get [c omemo chat_state -jid $::t::ROOM] reason] \
+            [llength [xsearch $s encrypted]] [xsearch $s body -get body] [c omemo WasEncrypted $::t::ROOM]
+    } -result {0 room_not_eligible 0 {through the gateway} 0}
+
+test omemo-muc-room-we-alone-wrote-in-is-held-without-its-echo {a room in which we wrote under OMEMO and nothing confirmed it (the reflection withheld, or the history cleared since) is remembered as encrypted from the moment the line was written: it says it is open, and the next line fails, not in the clear} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set first [llength [xsearch [::t::say "under the padlock"] encrypted]]
+        set kept [[c store] module_get_text [c account_id] omemo_muc encrypted/$::t::ROOM]
+        ::t::reconfigure $::t::OPEN {104}
+        list $first $kept [::t::heldTo "to an open room"]
+    } -result {1 1 {1 room_was_encrypted 0 failed encrypt 1}}
+
+test omemo-muc-switched-on-by-the-user-holds-a-room-that-opens {a room the user switched OMEMO on in, nothing written yet, that says it is open: the switch holds as an encrypted history does, the line fails and is not sent in the clear; switched off, it goes} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        c omemo set_enabled -jid $::t::ROOM -value 1
+        ::t::reconfigure $::t::OPEN {104}
+        set held [::t::heldTo "to an open room"]
+        c omemo set_enabled -jid $::t::ROOM -value 0
+        set s [::t::say "my own choice"]
+        list $held [llength [xsearch $s encrypted]] [xsearch $s body -get body]
+    } -result {{1 room_was_encrypted 0 failed encrypt 1} 0 {my own choice}}
+
+test omemo-muc-room-never-encrypted-here-goes-as-it-says {a room in which nothing was ever encrypted here that opens, or whose service is a gateway, is written to in the clear as before} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::reconfigure $::t::OPEN {104}
+        set s [::t::say "nothing to protect"]
+        list [c omemo is_enabled -jid $::t::ROOM] [dict get [c omemo chat_state -jid $::t::ROOM] reason] \
+            [llength [xsearch $s encrypted]] [xsearch $s body -get body]
+    } -result {0 room_not_eligible 0 {nothing to protect}}
+
+test omemo-muc-encrypted-room-is-not-made-a-clear-channel {a room we wrote in under OMEMO, its history gone, whose service then says it is a MUX channel made in the clear: kept as encrypted, nothing goes there in the clear} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::say "under the padlock"
+        c mux KeepChannel $::t::ROOM [dict create room lab-r@chat.capulet.lit kind text \
+            requires [list https://ns.another.im/mux/clear/0]]
+        list [c mux IsClearChannel $::t::ROOM] [c mux MustEncrypt $::t::ROOM?join] [c omemo is_enabled -jid $::t::ROOM]
+    } -result {0 1 1}
+
+test omemo-muc-encrypted-room-gone-ineligible-sends-nothing-else-in-the-clear {in a room that was encrypted and says it is open now, a reaction, a correction, a shared pin, a WebXDC update and a call's or meeting's message are refused: none is written in the clear} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::mango
+        ::t::say "under the padlock"
+        set ts [dict get [lindex [::t::rows] end] timestamp]
+        set id [row_id_of c $::t::ROOM?join $ts]
+        ::t::reconfigure $::t::OPEN {104}
+        c conn clear
+        set react [catch {::t::react 👍} e]
+        set edit [catch {c message edit -chat $::t::ROOM?join -id $id -body "rewritten"} e eo]
+        set pin [catch {c chats pin_shared -jid $::t::ROOM?join -id $id} e po]
+        set xdc [catch {c webxdc Seal send_update $::t::ROOM?join} e xo]
+        set call [catch {c groupcall Seal $::t::ROOM?join} e co]
+        ::t::settle
+        list [llength [::t::sent]] $react $edit [dict get $eo -errorcode] $pin [lindex [dict get $po -errorcode] 0] \
+            $xdc [dict get $xo -errorcode] $call [dict get $co -errorcode]
+    } -result {0 1 1 {TACKY_MESSAGE EDIT ENCRYPTION} 1 CHATS 1 {WEBXDC ENCRYPTED} 1 {TACKY GROUPCALL ENCRYPTED}}
+

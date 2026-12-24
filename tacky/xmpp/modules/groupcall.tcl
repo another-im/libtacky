@@ -448,6 +448,8 @@ tacky::type tacky_groupcall {
         if {[set why [$client calls Blocked]] ne ""} { error "start: $why" }
         calls_require_media start
         set chat [ChatBare $opts(-chat)]
+        # A secret or a carried chat takes no invite of ours.
+        $client message RefuseSecret $opts(-chat) "a group call"
         # The invite would go in the clear beside an OMEMO chat, or to no
         # device that can read it: refused before a room is made, unless
         # the user allowed it (Unencrypted calls).
@@ -966,6 +968,7 @@ tacky::type tacky_groupcall {
         }
         set room [jid norm [jid bare $opts(-jid)]]
         set to [jid norm [jid bare $opts(-to)]]
+        $client message RefuseSecret $to "a group call"
         if {!$allow} {
             $self Seal $to
             $self RefuseClearLeg $to
@@ -1324,7 +1327,7 @@ tacky::type tacky_groupcall {
                 xsearch $muji -get @device
             }]
             if {$real ne "" && [jid resource $real] ne ""
-                    && [string is integer -strict $d] && $d > 0} {
+                    && [::tacky::xmpp::isint $d] && $d > 0} {
                 set dev $d
                 set djid $real
             }
@@ -2262,10 +2265,10 @@ tacky::type tacky_groupcall {
             set pts {}
             xsearch $d payload-type -script pt {
                 lassign [xsearch $pt -get {@id @name @clockrate @channels}] id name rate ch
-                if {![string is entier -strict $id] || $name eq ""
-                        || ![string is entier -strict $rate]} continue
+                if {![::tacky::xmpp::isint $id] || $name eq ""
+                        || ![::tacky::xmpp::isint $rate]} continue
                 set entry [dict create id $id name $name clockrate $rate]
-                if {[string is entier -strict $ch]} { dict set entry channels $ch }
+                if {[::tacky::xmpp::isint $ch]} { dict set entry channels $ch }
                 lappend pts $entry
             }
             dict set out $media $pts
@@ -2746,10 +2749,20 @@ tacky::type tacky_groupcall {
     # both, e.g. an origin-id), withheld (a command prefix given the reason),
     # store (message StoreOwnInvite for our 1:1 invite). Also meetings.tcl's
     # (XEP-0483 invitations and answers).
+    #
+    # Into a room that takes nothing in the clear (a MUX channel, an
+    # encrypted lobby, a lobby that has not said its mode yet: message
+    # MustEncrypt) only what such a room lets pass goes unsealed (mux-0
+    # §6.1 item 6: a call's invitation and its answers, RingsAlone).
+    # Anything else -- a meeting's invitation or answer, with its address
+    # and words -- is sealed or withheld there whatever $spec's clear and
+    # allow_clear say (since 1.5.0-beta2).
     method Post {chat nodes msgType spec {tries 0}} {
         set key [if {$msgType eq "groupchat"} {string cat "$chat?join"} else {string cat $chat}]
         set allow [dict getdef $spec allow_clear 0]
-        if {[dict get $spec clear]} {
+        set sealOnly [expr {$msgType eq "groupchat" && ![RingsAlone $nodes] && [$self TakesNoClear $key]}]
+        if {$sealOnly} { set allow 0 }
+        if {[dict get $spec clear] && !$sealOnly} {
             set how clear
         } elseif {[catch {$self Seal $key} how]} {
             if {!$allow} {
@@ -2758,6 +2771,10 @@ tacky::type tacky_groupcall {
             }
             {*}[dict get $spec unsealed] $how
             set how clear
+        }
+        if {$how eq "clear" && $sealOnly} {
+            {*}[dict get $spec withheld] "$chat is end-to-end encrypted: not sent without encryption"
+            return
         }
         set enc ""
         if {$how eq "seal"} {
@@ -2769,7 +2786,7 @@ tacky::type tacky_groupcall {
                 set n
             }]
             try {
-                set enc [$client omemo encrypt_envelope $key $sealedNodes]
+                set enc [{*}[$client message Sealer $key] encrypt_envelope $key $sealedNodes]
             } trap TACKY_OMEMO_NOT_READY {} {
                 set how wait
             } trap TACKY_OMEMO_TERMINAL {err} {
@@ -2819,8 +2836,8 @@ tacky::type tacky_groupcall {
             set ring [dict get $spec ring]
             $client write [j message -to $chat -type $msgType -id $id {
                 j #as-is $enc
-                if {$ring} { j body -body $::xmpp::client::omemo::FALLBACK_BODY }
-                j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+                if {$ring} { j body -body [$client message SealedFallback $enc] }
+                j #as-is [$client message SealedMarker $enc]
                 foreach n $outer { j #as-is $n }
                 j store -ns urn:xmpp:hints
             }]
@@ -2830,20 +2847,43 @@ tacky::type tacky_groupcall {
         }
     }
 
+    # Whether $nodes are a call's invitation or answers and nothing else:
+    # XEP-0482's elements naming a Muji room or nothing, which ring and
+    # say no words. One that carries an address or a meeting (XEP-0483's
+    # <external/>, <meeting/>) or stands beside a body or a link is
+    # content.
+    proc RingsAlone {nodes} {
+        foreach n $nodes {
+            if {[dict getdef $n ns ""] ni {urn:xmpp:call-invites:0 urn:xmpp:call-message:1}} { return 0 }
+            foreach k [dict getdef $n children {}] {
+                if {[dict get $k tag] ni {muji jingle}} { return 0 }
+            }
+        }
+        return 1
+    }
+
+    # Whether nothing with content goes to $key's chat in the clear
+    # (message MustEncrypt). An error is no permission.
+    method TakesNoClear {key} {
+        if {![$client has message]} { return 0 }
+        expr {[catch {$client message MustEncrypt $key} m] || $m}
+    }
+
     # How a call message to $key (a contact's bare JID, room?join for a
     # group chat) goes: clear (OMEMO off for the chat, or a contact with no
     # OMEMO at all), seal (inside an OMEMO 2 envelope), wait (its keys are
     # being fetched); or raise {TACKY GROUPCALL ENCRYPTED} when nothing of
     # the chat's can read it sealed.
     method Seal {key} {
-        if {![$client has omemo]} { return clear }
+        if {![$client has omemo] && !([$client has message] && [$client message CanSeal $key])} { return clear }
         # An error is no "off".
-        if {![catch {$client omemo IsEnabled $key} on] && !$on} { return clear }
-        set why [$client omemo envelope_check $key]
+        set sealer [$client message Sealer $key]
+        if {![catch {{*}$sealer IsEnabled $key} on] && !$on} { return clear }
+        set why [{*}$sealer envelope_check $key]
         if {$why eq ""} { return seal }
         lassign $why code msg
         if {[lindex $code 0] eq "TACKY_OMEMO_NOT_READY"} { return wait }
-        if {![catch {$client omemo DefaultPlaintext $key} plain] && $plain} { return clear }
+        if {![catch {{*}$sealer DefaultPlaintext $key} plain] && $plain} { return clear }
         return -code error -errorcode {TACKY GROUPCALL ENCRYPTED} [Unreadable $key $msg]
     }
 

@@ -99,6 +99,9 @@
 #          m.room.encrypted content of one Olm message
 #   ::tacky::xmpp::matrix::olm_body CONTENT OUR_CURVE -> {sender_key K type 0|1
 #          body B} of an m.room.encrypted to-device content, or {MATRIX OLM why}
+#   ::tacky::xmpp::matrix::prekey_one_time_key BODY -> the public key (base64,
+#          unpadded) of ours a pre-key message (type 0) says it used, a
+#          one-time or a fallback key; "" for a body that is none
 #
 # Megolm (room events, m.megolm.v1.aes-sha2):
 #
@@ -373,6 +376,10 @@ proc ::tacky::xmpp::matrix::JValue {text iVar depth} {
         }
         default {
             if {[regexp -start $i -indices {\A-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?} $text m]} {
+                # A number of a Matrix event is one of 53 bits or a
+                # decimal: a longer text of digits is refused, not read
+                # (tacky/xmpp/number.tcl).
+                if {[lindex $m 1] - [lindex $m 0] >= 64} { Fail PARSE value "a number too long" }
                 set num [string range $text {*}$m]
                 set i [expr {[lindex $m 1] + 1}]
                 return [list n $num]
@@ -809,6 +816,35 @@ proc ::tacky::xmpp::matrix::olm_body {content ourCurve} {
     set body [jval $c body]
     if {$type ni {0 1} || $body eq ""} { Fail OLM shape "a malformed Olm ciphertext" }
     dict create sender_key $sk type $type body $body
+}
+
+# The message's bytes are a version, then protobuf fields; the key is field
+# 1 (tag 0x0A), 32 bytes.
+proc ::tacky::xmpp::matrix::prekey_one_time_key {body} {
+    if {[catch {unb64 $body} raw]} { return "" }
+    set at 1
+    while {$at < [string length $raw]} {
+        binary scan $raw @${at}cu tag
+        incr at
+        set n 0
+        set shift 0
+        while 1 {
+            if {$shift > 28 || ![binary scan $raw @${at}cu b]} { return "" }
+            incr at
+            set n [expr {$n | (($b & 0x7f) << $shift)}]
+            incr shift 7
+            if {$b < 128} break
+        }
+        # (A varint field is its number alone; no other wire type is Olm's.)
+        if {($tag & 7) == 0} continue
+        if {($tag & 7) != 2 || $at + $n > [string length $raw]} { return "" }
+        if {$tag == 0x0a} {
+            if {$n != 32} { return "" }
+            return [string trimright [binary encode base64 [string range $raw $at $at+31]] =]
+        }
+        incr at $n
+    }
+    return ""
 }
 
 # =========================================================================

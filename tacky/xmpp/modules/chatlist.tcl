@@ -1304,10 +1304,13 @@ tacky::type tacky_chatlist {
             # a workspace's category rules; "" for none or not known.
             dict set entry mux_category [dict getdef $m2 category ""]
         }
-        # none (the lobby, a clear channel), omemo or megolm: before the
-        # first message, and for a channel whose record went.
+        # none (a lobby or a channel in the clear), omemo or megolm, unknown
+        # or unsupported: before the first message, and for a channel whose
+        # record went.
         if {$isRoomEntry && ![catch {$client mux EncryptionOf $chatJid} e] && $e ne ""} {
             dict set entry mux_encryption $e
+            set ask [$client mux LobbyChoice $chatJid]
+            if {$ask ne ""} { dict set entry mux_lobby_choice $ask }
         }
         # A broadcast channel: the kind its https://ns.another.im/room/1 form names
         # (muc KindOf), kept across restarts; since 1.4.0 `threaded` for the
@@ -1869,11 +1872,13 @@ tacky::type tacky_chatlist {
     }
 
     # Whether a 1:1 chat can be rung: the peer's caps carry the Jingle call
-    # features, or it is a Matrix chat whose gateway carries calls
-    # (matrix.tcl callable, matrixcall.tcl).
+    # features, or it is a Matrix chat that can be (matrix.tcl Callable, which
+    # reads the caps too: an encrypted chat's calls are not Jingle's).
     method Callable {bare} {
-        if {[$client caps callable $bare]} { return 1 }
-        expr {[$client has matrix] && ![catch {$client matrix Callable $bare} m] && $m == 1}
+        if {[$client has matrix] && ![catch {$client matrix IsMatrix $bare} m] && $m == 1} {
+            return [expr {![catch {$client matrix Callable $bare} m] && $m == 1}]
+        }
+        $client caps callable $bare
     }
 
     # The secret chats a contact's devices online announce, as a row's

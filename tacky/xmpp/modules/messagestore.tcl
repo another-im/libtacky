@@ -119,7 +119,7 @@ tacky::type tacky_messagestore {
     # the peek's, and `unknown_sender`, a room's message from a sender the
     # room did not name, which used no key of this device (omemo.tcl
     # RoomDecrypt) and which the room's own copy may name (issue #78).
-    typevariable Reopenable {sealed unknown_sender}
+    typevariable Reopenable {sealed unknown_sender waiting}
     # How long after a message its second archive copy may come
     # (rearchivedCandidates): MongooseIM re-routes a dropped session's
     # queue when its resumption ends, 600 s by default.
@@ -2469,8 +2469,16 @@ tacky::type tacky_messagestore {
     # kept, read as local) with mark $heldAfter. Two server stamps that tie
     # go to the incoming one when $tieWins says it came after the other in
     # the archive's order (message.tcl EditTieWins).
+    #
+    # A third clock, `signed`: a signed OpenPGP message's own time, its
+    # author's word (message.tcl ParsePatch). It says when the patch was
+    # made however and whenever it came, so one is weighed by it against
+    # whatever is held, and what else comes from the archive against it.
     proc PatchWins {inTs inClock heldTs heldClock heldAfter {tieWins 0}} {
         if {$heldTs eq "" || $heldTs == 0} { return 1 }
+        if {$inClock eq "signed" || ($heldClock eq "signed" && $inClock eq "server")} {
+            return [expr {$inTs > $heldTs || ($tieWins && $inTs == $heldTs)}]
+        }
         if {$inClock ne "server"} { return 1 }
         if {$heldClock eq "server"} {
             return [expr {$inTs > $heldTs || ($tieWins && $inTs == $heldTs)}]
@@ -2533,7 +2541,10 @@ tacky::type tacky_messagestore {
     #
     # $clock is the clock $ts is on, `server` or `local`, and the sets are
     # weighed by PatchWins.
-    method applyReaction {chatJid targetId senderId senderLabel isOwn emojis ts {clock server}} {
+    # A reactor known by more ids than $senderId (a room that gave everybody
+    # new occupant ids) has one set too: $same are the others, and our own
+    # sets are ours by is_own, whatever id they went under.
+    method applyReaction {chatJid targetId senderId senderLabel isOwn emojis ts {clock server} {same {}}} {
         if {$targetId eq "" || $senderId eq ""} { return "" }
         # Nor a reaction to one whose end has passed (L8).
         if {[$self expired $chatJid $targetId]} { return "" }
@@ -2547,17 +2558,24 @@ tacky::type tacky_messagestore {
             set targetTs [RefTargetTs $db $account $chatJid $targetId]
             set targetId [CanonicalId $db $account $chatJid $targetId]
             set ids [TargetIds $db $account $chatJid $targetTs $targetId]
+            set senders [list $senderId {*}$same]
+            if {$isOwn} { lappend senders {*}[OwnReactors $db $account $chatJid $ids] }
+            set senders [lsort -unique $senders]
             foreach id $ids {
-                foreach {heldTs heldClock heldAfter} [$db eval {SELECT ts, clock, after_ts
-                        FROM message_reaction WHERE account_id=$account
-                        AND chat_jid=$chatJid AND target_id=$id AND sender_id=$senderId}] {
-                    if {![PatchWins $ts $clock $heldTs $heldClock $heldAfter]} { return "" }
+                foreach sender $senders {
+                    foreach {heldTs heldClock heldAfter} [$db eval {SELECT ts, clock, after_ts
+                            FROM message_reaction WHERE account_id=$account
+                            AND chat_jid=$chatJid AND target_id=$id AND sender_id=$sender}] {
+                        if {![PatchWins $ts $clock $heldTs $heldClock $heldAfter]} { return "" }
+                    }
                 }
             }
             set after [$self PatchAfter $chatJid $clock]
             foreach id $ids {
-                $db eval {DELETE FROM message_reaction WHERE account_id=$account
-                    AND chat_jid=$chatJid AND target_id=$id AND sender_id=$senderId}
+                foreach sender $senders {
+                    $db eval {DELETE FROM message_reaction WHERE account_id=$account
+                        AND chat_jid=$chatJid AND target_id=$id AND sender_id=$sender}
+                }
             }
             $db eval {INSERT INTO message_reaction(account_id, chat_jid, target_id,
                     sender_id, sender_label, is_own, emojis, ts, clock, after_ts)
@@ -2651,10 +2669,10 @@ tacky::type tacky_messagestore {
         set ids [list $given]
         if {$targetTs ne ""} {
             set room [IsRoomChatJid $chatJid]
-            foreach {sid oid own wid} [$db eval {SELECT server_id, origin_id, own_id, wire_id
+            foreach {sid oid own wid enc} [$db eval {SELECT server_id, origin_id, own_id, wire_id, encryption
                     FROM chat_message
                     WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}] {
-                foreach id [if {$room} {list $sid} else {list $sid $oid $own $wid}] {
+                foreach id [if {!$room} {list $sid $oid $own $wid} elseif {$enc eq "openpgp"} {list $sid $oid} else {list $sid}] {
                     if {$id ne ""} { lappend ids $id }
                 }
             }
@@ -2672,8 +2690,30 @@ tacky::type tacky_messagestore {
         lsort -unique $ids
     }
 
+    # The ids our own reactions on a message (its wire ids $ids) went under.
+    proc OwnReactors {db account chatJid ids} {
+        set out {}
+        foreach id $ids {
+            lappend out {*}[$db eval {SELECT DISTINCT sender_id FROM message_reaction
+                WHERE account_id=$account AND chat_jid=$chatJid AND target_id=$id AND is_own=1}]
+        }
+        lsort -unique $out
+    }
+
+    # The ids of all who reacted to the message $targetId names.
+    method reactorsOf {chatJid targetId} {
+        set targetTs [RefTargetTs $db $account $chatJid $targetId]
+        set targetId [CanonicalId $db $account $chatJid $targetId]
+        set out {}
+        foreach id [TargetIds $db $account $chatJid $targetTs $targetId] {
+            lappend out {*}[$db eval {SELECT DISTINCT sender_id FROM message_reaction
+                WHERE account_id=$account AND chat_jid=$chatJid AND target_id=$id}]
+        }
+        lsort -unique $out
+    }
+
     # Our own current set on a message, for toggling: the newest one we filed
-    # under any of its ids.
+    # under any of its ids, whatever id of ours it went under (is_own).
     method ownReactions {chatJid targetId ownSenderId} {
         set targetTs [RefTargetTs $db $account $chatJid $targetId]
         set targetId [CanonicalId $db $account $chatJid $targetId]
@@ -2681,7 +2721,8 @@ tacky::type tacky_messagestore {
         set bestTs ""
         foreach id [TargetIds $db $account $chatJid $targetTs $targetId] {
             foreach {e t} [$db eval {SELECT emojis, ts FROM message_reaction WHERE account_id=$account
-                    AND chat_jid=$chatJid AND target_id=$id AND sender_id=$ownSenderId}] {
+                    AND chat_jid=$chatJid AND target_id=$id
+                    AND (sender_id=$ownSenderId OR is_own=1)}] {
                 if {$bestTs eq "" || $t > $bestTs} { set best $e; set bestTs $t }
             }
         }
@@ -2720,6 +2761,13 @@ tacky::type tacky_messagestore {
         if {$targetId eq ""} { return "" }
         set ts [One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
             AND chat_jid=$chatJid AND kind='message' AND server_id != '' AND server_id=$targetId LIMIT 1}]
+        if {$ts ne ""} { return $ts }
+        # A message a carrier brought (message.tcl "Carriers") and filed in
+        # the room's chat has no stanza-id of the room's: its id is the one
+        # its author signed.
+        set ts [One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND server_id='' AND encryption='openpgp'
+            AND origin_id != '' AND origin_id=$targetId ORDER BY +timestamp LIMIT 1}]
         if {$ts ne ""} { return $ts }
         set orig [One $db {SELECT target_id FROM message_alias
             WHERE account_id=$account AND chat_jid=$chatJid AND alias_id=$targetId}]
@@ -3744,6 +3792,7 @@ tacky::type tacky_messagestore {
     method reactionSets {chatJid ts} {
         set ts [Int $ts]
         set latest [dict create]
+        set ours ""
         # Most chats have none at all: the message's ids are not gathered.
         if {![$db exists {SELECT 1 FROM message_reaction
                 WHERE account_id=$account AND chat_jid=$chatJid}]} { return $latest }
@@ -3752,6 +3801,14 @@ tacky::type tacky_messagestore {
             foreach {sender label own emojis rts} [$db eval {SELECT sender_id, sender_label, is_own,
                     emojis, ts FROM message_reaction WHERE account_id=$account
                     AND chat_jid=$chatJid AND target_id=$id}] {
+                # Ours are one reactor's, whatever id they went under.
+                if {$own} {
+                    if {$ours ne "" && $ours ne $sender} {
+                        if {[lindex [dict get $latest $ours] 3] >= $rts} continue
+                        dict unset latest $ours
+                    }
+                    set ours $sender
+                }
                 if {[dict exists $latest $sender] && [lindex [dict get $latest $sender] 3] >= $rts} continue
                 dict set latest $sender [list $label $own $emojis $rts]
             }
@@ -4812,7 +4869,7 @@ tacky::type tacky_messagestore {
         $db transaction {
             if {![Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
                     AND chat_jid=$chatJid AND timestamp=$ts AND kind='message'
-                    AND unreadable IN ('sealed', 'unknown_sender')}]} {
+                    AND unreadable IN ('sealed', 'unknown_sender', 'waiting')}]} {
                 return ""
             }
             set m [$self EphemeralRow $chatJid $m $ts]
@@ -4844,7 +4901,7 @@ tacky::type tacky_messagestore {
                         reply_fallback=$reply_fallback,
                         spoiler=$spoiler, spoiler_hint=$spoiler_hint
                     WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
-                      AND kind='message' AND unreadable IN ('sealed', 'unknown_sender')}
+                      AND kind='message' AND unreadable IN ('sealed', 'unknown_sender', 'waiting')}
             }
             set opened $ts
             if {[dict get $m unreadable] eq "" && [dict get $m encryption] ne ""} {
@@ -4868,7 +4925,30 @@ tacky::type tacky_messagestore {
         set ts [Int $ts]
         $db eval {UPDATE chat_message SET attached_ts=-1, unreadable=''
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
-              AND kind='message' AND unreadable IN ('sealed', 'unknown_sender')}
+              AND kind='message' AND unreadable IN ('sealed', 'unknown_sender', 'waiting')}
+        expr {[$db changes] ? $ts : ""}
+    }
+
+    # The placeholders waiting for their carrier to open them (message.tcl
+    # "Carriers"), newest first, at most $limit, as sealedRows has them.
+    method waitingRows {limit} {
+        set limit [Int $limit]
+        set out {}
+        Hinted eval $db {SELECT chat_jid, timestamp, raw_xml
+            FROM chat_message INDEXED BY chat_message_unreadable
+            WHERE account_id=$account
+              AND kind='message' AND unreadable != '' AND unreadable='waiting'
+            ORDER BY timestamp DESC LIMIT $limit} r {
+            lappend out [dict create chat_jid $r(chat_jid) timestamp $r(timestamp) raw_xml $r(raw_xml)]
+        }
+        return $out
+    }
+    # One of them given up on: it keeps its place and reads as $reason.
+    method waitingOver {chatJid ts reason} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET unreadable='', encryption=$reason
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND kind='message' AND unreadable='waiting'}
         expr {[$db changes] ? $ts : ""}
     }
 
@@ -6187,6 +6267,15 @@ tacky::type tacky_messagestore {
         return
     }
 
+    # Whose key signed the row, known after it was stored (message.tcl
+    # SetSigner).
+    method setSenderFp {chatJid ts fp} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET sender_fp=$fp
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
+        return
+    }
+
     # The OMEMO versions a row of ours went out in, as its stanza was built
     # again (a retry, an upload that finished): `v2`, `legacy`, both, or ""
     # for none.
@@ -6302,9 +6391,16 @@ tacky::type tacky_messagestore {
 
     # Whether a message of the chat went out or came in encrypted: one that
     # waits to go, or failed, never did.
-    method wasEncrypted {chatJid} {
+    # With $encryption, under that one alone (`omemo`: a gateway room's
+    # Megolm rows say nothing of OMEMO there); with $own 1, a message of
+    # ours alone.
+    method wasEncrypted {chatJid {encryption ""} {own 0}} {
+        if {$encryption eq ""} { unset encryption }
+        set own [expr {$own ? 1 : 0}]
         expr {[One $db {SELECT COUNT(*) FROM (SELECT 1 FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND encryption <> ''
+              AND ($encryption IS NULL OR encryption=$encryption)
+              AND ($own = 0 OR own_id <> '')
               AND server_status NOT IN ('pending', 'uploading', 'failed') LIMIT 1)}] > 0}
     }
 
@@ -6830,14 +6926,17 @@ tacky::type tacky_messagestore {
                    invite invite_room invite_id invite_state unreadable_run notice location
                    attach_to attached_ts attach poll contact quick} { dict unset d $k }
         if {[dict getdef $d unreadable ""] eq ""} { dict unset d unreadable }
-        if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] in {omemo matrix mls}
+        if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] in {omemo matrix mls openpgp}
                 && [dict get $d sender_fp] ne ""
                 && [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]]} {
             dict set d untrusted_sender 1
         }
-        # A 1.3 beta's OpenPGP row (XEP-0374 or Delta Chat, both removed in
-        # 1.3.0): readable as it was, its signer vouched for by nothing now.
-        if {[dict get $d encryption] eq "openpgp"} {
+        # An OpenPGP row: trusted only when signed by a key message's
+        # SenderUntrusted vouches for (sender_fp pgp:<fpr>); an unsigned one
+        # is untrusted.
+        if {[dict get $d encryption] eq "openpgp"
+                && ([dict get $d sender_fp] eq "" || $options(-sendertrustcmd) eq ""
+                    || [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]])} {
             dict set d untrusted_sender 1
         }
         set reactions [$self reactionsForMessage \

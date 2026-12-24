@@ -229,6 +229,19 @@ test video-add-sends-content-add {a mid-call offer with a new m-section is a con
             [v_events $sid]
     } -result {{{content-add 1}} initiator video VP8 {0 1} abcd AA:BB:CC:DD {}}
 
+test video-add-bundle-only {a page whose browser offers the camera it adds as port 0 with a=bundle-only and no transport of its own (RFC 8843): a content-add as any, on the session's transport, and the answer has the section live} \
+    {*}$video_env -body {
+        set sid [v_call]
+        set section [lsearch -all -inline -not -regexp [video_section 1 0] {^a=(ice-|fingerprint|setup|rtcp)}]
+        set offer [vsdp [concat [vhead "0 1" 3] $::AUDIO_SECTION $section [list a=bundle-only]]]
+        c.calls local_description -sid $sid -sdp $offer -type offer
+        set c [xsearch [v_last_jingle content-add] content -get node]
+        set out [list [v_sent] [xsearch $c transport -ns $::NS_ICE -get @ufrag] \
+            [xsearch $c transport fingerprint -ns $::NS_DTLS -get body]]
+        c.conn feed [v_action $sid content-accept [list [v_content initiator 1]]]
+        lappend out [v_mlines [v_remote_sdp $sid answer]]
+    } -result {{{content-add 1}} abcd AA:BB:CC:DD {{audio 9 0} {video 9 1}}}
+
 test video-add-accepted-answers-the-host {content-accept: the host's answer, on the session's DTLS} \
     {*}$video_env -body {
         set sid [v_call]
@@ -862,6 +875,59 @@ proc vn_call {} {
     vn_mark
     return $sid
 }
+
+# The row's since (1 for the one <Active> told), video_track, video_preview;
+# - for a field that is absent.
+proc vn_shown {{since ""}} {
+    set row [lindex [c.calls list] 0]
+    set out {}
+    foreach k {since video_track video_preview} { lappend out [dict getdef $row $k -] }
+    if {$since ne ""} { lset out 0 [expr {[lindex $out 0] eq $since}] }
+    return $out
+}
+proc vn_since {} {
+    foreach e [lreverse [calls_events]] {
+        if {[lindex $e 0] eq "<Active>"} { return [dict get [lrange $e 1 end] -since] }
+    }
+    return none
+}
+
+test video-list-of-a-voice-call-has-the-clock {calls list has <Active>'s since once the call connected, not before, and no video names in a voice call} \
+    {*}$native_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn feed [calls_jmi_in proceed $sid $::VPEER]
+        v_answer_extdisco
+        mockrtc::fire [vn_pc $sid] localDescription sdp $::AUDIO_OFFER sdpType offer
+        c.conn feed [v_accept $sid]
+        set out [list [vn_shown]]
+        mockrtc::fire [vn_pc $sid] connectionState state connected
+        lappend out [vn_shown [vn_since]]
+    } -result {{- - -} {1 - -}}
+
+test video-list-of-a-video-call-has-its-pictures {calls list has the names <VideoTrack> and <VideoPreview> told, the last ones, and drops them as the video ends: the self-view when our camera's sender fails, both when the content goes} \
+    {*}$native_env -body {
+        set sid [vn_call]
+        dict set [lindex [lsearch -all -inline [c.calls info vars] *::Calls] 0] $sid answered_ts 42
+        c.calls AttachVideoReceiver $sid v1
+        c.calls AttachVideoSender $sid v1
+        set out [list [vn_shown 42]]
+        foreach {dir name} {incoming /f/peer preview /f/camera} {
+            mockrtc::fire [vn_pc $sid] videoChannel track v1 direction $dir mid 1 channel [list kind stream name $name]
+        }
+        lappend out [vn_shown 42]
+        mockrtc::fire [vn_pc $sid] videoChannel track v1 direction preview mid 1 channel {kind stream name /f/screen}
+        lappend out [vn_shown 42]
+        set told [lmap e [calls_events] {
+            if {[lindex $e 0] ni {<VideoTrack> <VideoPreview>}} continue
+            dict get [lrange $e 1 end] -name
+        }]
+        mockrtc::fire [vn_pc $sid] error op attachVideoSender reason gone fatal 0
+        lappend out [vn_shown 42] $told
+        c.calls AttachVideoSender $sid v1
+        lappend out [vn_shown 42]
+        c.calls SyncNativeVideo $sid 0 0
+        lappend out [vn_shown 42]
+    } -result {{1 - -} {1 /f/peer /f/camera} {1 /f/peer /f/screen} {1 /f/peer -} {/f/peer /f/camera /f/screen} {1 /f/peer -} {1 - -}}
 
 # The SDP the last set-remote-description of $type carried.
 proc vn_remote_sdp {type} {

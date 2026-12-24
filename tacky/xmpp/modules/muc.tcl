@@ -447,6 +447,9 @@ tacky::type tacky_muc {
     # stream has settled the rooms (FlushGateLater).
     variable LinkGap 0
     variable GateLater {}
+    # room -> the lines waiting, though we are in it, for what it is
+    # (LineGate, Rooms infoWait): asks as GateLater's.
+    variable InfoWaiters -array {}
     variable GateLaterTimer ""
 
     option -client -readonly yes
@@ -505,7 +508,7 @@ tacky::type tacky_muc {
         tacky::clock after cancel $RejoinTimer
         set RejoinTimer ""
         $self CancelPingTimer
-        foreach room [array names JoinCallbacks] {
+        foreach room [concat [array names JoinCallbacks] [array names InfoWaiters]] {
             $self FailJoin $room "Disconnected"
         }
         $self FailGateLater
@@ -584,6 +587,12 @@ tacky::type tacky_muc {
     method OnFreshStream {args} {
         incr StreamSerial
         set OwnOwed 0
+        # A line that waited in a room for what it is waits for the room
+        # on this stream.
+        foreach room [array names InfoWaiters] {
+            lappend GateLater {*}$InfoWaiters($room)
+            unset InfoWaiters($room)
+        }
         # The sends held since <State> connected are asked again at idle,
         # as one the host makes just after this <Ready> is (GapClosed).
         $self GapClosed
@@ -1173,6 +1182,37 @@ tacky::type tacky_muc {
         if {![info exists Rooms($roomJid)]
                 || [dict get $Rooms($roomJid) serial] != $serial} return
         dict set Rooms($roomJid) infoPending 0
+        $self TakeRoomInfo $roomJid $stanza
+        $self InfoSettled $roomJid $serial
+    }
+
+    # The room's disco#info answered, an error and a timeout too, and what
+    # it says was taken (mux LearnInfo: whether its lines go encrypted):
+    # the lines that waited for it are asked again (LineGate). Not while a
+    # submit of ours is out that says what the room will be (SubmitOut).
+    method InfoSettled {roomJid serial} {
+        if {![info exists Rooms($roomJid)]
+                || [dict get $Rooms($roomJid) serial] != $serial
+                || [dict get $Rooms($roomJid) submitOut]} return
+        dict set Rooms($roomJid) infoWait 0
+        $self AskWaitersAgain $roomJid
+    }
+
+    method AskWaitersAgain {roomJid} {
+        if {![info exists InfoWaiters($roomJid)]} return
+        set asks $InfoWaiters($roomJid)
+        unset InfoWaiters($roomJid)
+        $self GateAgain $asks
+    }
+
+    # Whether anything here says what the room is: its features as it told
+    # them before (KeptFeatures), or mux's record of it.
+    method SeenBefore {roomJid} {
+        if {[$self KeptFeatures $roomJid] ne ""} { return 1 }
+        expr {[$client has mux] && ![catch {$client mux ChannelOf $roomJid} ch] && $ch ne ""}
+    }
+
+    method TakeRoomInfo {roomJid stanza} {
         if {![info exists Hidden($roomJid)] && [IsAccountInfo $stanza]} {
             $self NotARoom $roomJid
             return
@@ -1207,8 +1247,12 @@ tacky::type tacky_muc {
             $self LearnSpace $roomJid $stanza
             $self LearnKind $roomJid $info
             $self LearnName $roomJid $info
-            # A MUX channel's room and kind (mux.tcl LearnInfo).
-            catch {$client mux LearnInfo $roomJid $stanza}
+            # A MUX channel's room and kind (mux.tcl LearnInfo). A room we
+            # made and have not configured has no mode yet and does not say
+            # that it is a MUX one (mux-0 4.3): nothing is learnt of it.
+            if {![dict get $Rooms($roomJid) locked]} {
+                catch {$client mux LearnInfo $roomJid $stanza}
+            }
         }
         $self MavFeature $roomJid [expr {"urn:xmpp:muc:affiliations:1" in [dict get $info features]}]
         $self emit muc <RoomInfo> -jid $roomJid -info [$self RoomInfoOf $roomJid]
@@ -1416,7 +1460,7 @@ tacky::type tacky_muc {
         set f [dict get $info features]
         set form [dict get $info form]
         set occupants [lindex [$self RoomInfoField $form muc#roominfo_occupants] 0]
-        if {![string is entier -strict $occupants]} { set occupants "" }
+        if {![::tacky::xmpp::isint $occupants]} { set occupants "" }
         set out [dict create \
             jid $roomJid \
             fetched [dict get $info fetched] \
@@ -2105,7 +2149,9 @@ tacky::type tacky_muc {
             mav [$self MavStart $opts(-jid)] \
             members {} memberList none memberSerial 0 \
             joinId "" joinIds {} wantNick "" nickTo "" nickSince 0 \
-            pingOwed 0 owed 0 retried 0 told $keptTold stray ""]
+            pingOwed 0 owed 0 retried 0 told $keptTold stray "" \
+            existing $JoiningExisting locked 0 submitOut 0 \
+            infoWait [expr {!$JoiningHidden && ![$self SeenBefore $opts(-jid)]}]]
         dict set Rooms($opts(-jid)) occupants $kept
 
         if {$opts(-command) ne "" || $opts(-onerror) ne ""} {
@@ -2135,6 +2181,8 @@ tacky::type tacky_muc {
             $self SendJoinPresence $opts(-jid)
         }
         $self emit muc <Joining> -jid $opts(-jid)
+        # Lines that waited in the stay this join replaced.
+        $self AskWaitersAgain $opts(-jid)
     }
 
     # A join made by the library itself, not asked by the user: bookmarks'
@@ -2147,8 +2195,9 @@ tacky::type tacky_muc {
     # sign-in. The join is answered as
     # failed, <Gone> and <Error> say why, and the bookmark is left as it is.
     # Any other answer (the room there, a timeout, a server that does not
-    # answer disco#info) joins. `join` itself, the user's, still
-    # creates a room that is not there: that is how rooms are made.
+    # answer disco#info) joins, and is taken back should the room be made
+    # by it all the same (201: JoinMadeRoom). `join` itself, the user's,
+    # still creates a room that is not there: that is how rooms are made.
     method JoinIfExists {args} {
         set JoiningExisting 1
         try {
@@ -2167,6 +2216,25 @@ tacky::type tacky_muc {
         $self CleanupRoom $roomJid
         $self emit muc <Gone> -jid $roomJid -error $condition
         $self emit muc <Error> -jid $roomJid -error $condition -stanza $stanza
+    }
+
+    # JoinIfExists' presence made the room (201): its disco#info did not
+    # say that it was not there (no answer, a service still starting). The
+    # room is given up as XEP-0045 10.1.3 has it, its first configuration
+    # cancelled and we out of it, and told as one that does not exist.
+    method JoinMadeRoom {roomJid nick stanza} {
+        jlog inform "$roomJid: the join of a room thought to exist made it; given up"
+        $client iq request -type set -to $roomJid \
+            -payload [j query -ns http://jabber.org/protocol/muc#owner {
+                j x -ns jabber:x:data -type cancel
+            }]
+        $client write [j presence -to $roomJid/$nick -type unavailable -id ml[incr JoinIdSeq]]
+        dict set Rooms($roomJid) joinIds {}
+        $self FailHeldPms $roomJid "The room does not exist"
+        $self FailJoin $roomJid "The room does not exist"
+        $self CleanupRoom $roomJid
+        $self emit muc <Gone> -jid $roomJid -error item-not-found
+        $self emit muc <Error> -jid $roomJid -error item-not-found -stanza $stanza
     }
 
     # The join's presence, under the room's nick as Rooms has it, with the
@@ -2503,6 +2571,13 @@ tacky::type tacky_muc {
     method FailJoin {roomJid text} {
         $self CancelJoinTimer $roomJid
         $self AnswerJoin $roomJid 1 $text
+        # The lines that waited in the room (LineGate) have none to go to.
+        if {![info exists InfoWaiters($roomJid)]} return
+        set asks $InfoWaiters($roomJid)
+        unset InfoWaiters($roomJid)
+        foreach ask $asks {
+            if {[lindex $ask 2] ne ""} { {*}[lindex $ask 2] $text }
+        }
     }
 
     # Answer every callback of a pending join, once: -onerror with $value
@@ -3119,28 +3194,36 @@ tacky::type tacky_muc {
     # room, never while a join of the room is out -- before, a line typed
     # or retried then went at once and again from the fresh stream's hold
     # (interop #52's leftover). Answered:
-    #   go      in the room on this stream, or no live stream (the
-    #           session queues it), or a MUX room or channel this module
-    #           has not joined (mux's own, replay or not), or a room
-    #           neither joined nor bookmarked here, or one we are
-    #           subscribed to over MUC/Sub (the room answers, as before)
-    #           unless $replay
+    #   go      in the room on this stream and the room's disco#info in,
+    #           or no live stream (the session queues it), or a MUX room
+    #           or channel this module has not joined (mux's own, replay
+    #           or not), or a room neither joined nor bookmarked here, or
+    #           one we are subscribed to over MUC/Sub (the room answers,
+    #           as before) unless $replay
     #   wait    a join is out, or one is made now -- under the nick of a
     #           stay marked joined from a stream gone, else the bookmark's
     #           (never created: JoinIfExists) -- and $onOk is called once
     #           we are in, $onFail with the join's refusal ("Disconnected"
-    #           when the stream went first)
+    #           when the stream went first); or we are in, and what the
+    #           room is is not known yet: a room never seen before
+    #           (SeenBefore) whose disco#info, asked by the join, is still
+    #           out, since it may be a MUX room that takes nothing in the
+    #           clear (mux-0 6.4), or one we made whose configuration is
+    #           on its way (SubmitOut). iq's timeout bounds it, and an
+    #           error or no answer lets the line go (since 1.5.0-beta2)
     #   refuse  we are on our way out of the room
     #   absent  $replay (the old session's line, muc HeldSends) and no
     #           join of the room here: it is not written unjoined
     method LineGate {roomJid onOk onFail {replay 0}} {
         if {[catch {jid norm [jid bare $roomJid]} roomJid] || $roomJid eq ""} { return go }
         if {[catch {$client conn connected_since} since] || $since == 0} { return go }
+        set ask [list $roomJid $onOk $onFail LineGate $replay]
         if {$LinkGap} {
-            lappend GateLater [list $roomJid $onOk $onFail LineGate $replay]
+            lappend GateLater $ask
             return wait
         }
-        set ok [list apply {{cmd args} { {*}$cmd }} $onOk]
+        # Once we are in it is asked again: the room may be new to us.
+        set ok [list apply {{self ask args} { $self GateAgain [list $ask] }} $self $ask]
         if {![info exists Rooms($roomJid)]} {
             # A MUX room or channel this module has no join of (mux joins
             # natively; a channel with requirements has no XEP-0045 face at
@@ -3166,6 +3249,11 @@ tacky::type tacky_muc {
         set r $Rooms($roomJid)
         if {[dict get $r leaving]} { return refuse }
         if {[dict get $r joined] && [dict getdef $r stream -1] == $StreamSerial} {
+            if {[dict get $r infoWait]
+                    && ([dict get $r infoPending] || [dict get $r submitOut])} {
+                lappend InfoWaiters($roomJid) $ask
+                return wait
+            }
             return go
         }
         if {![dict get $r joined]} {
@@ -3195,6 +3283,11 @@ tacky::type tacky_muc {
         set GateLaterTimer ""
         set asks $GateLater
         set GateLater {}
+        $self GateAgain $asks
+    }
+
+    # Asks that waited, each through its gate again.
+    method GateAgain {asks} {
         foreach ask $asks {
             lassign $ask roomJid onOk onFail gate
             if {$gate eq ""} { set gate PmGate }
@@ -3313,13 +3406,33 @@ tacky::type tacky_muc {
             error "muc direct_invite: -continue is true or false, not \"$opts(-continue)\""
         }
         # A MUX room or channel (mux-0 §5.3): how depends on what a
-        # stranger sees of it (DirectInviteMux).
-        if {$opts(-password) eq "" && [$client has mux] && [set r [$self MuxRoomOf $room]] ne ""} {
+        # stranger sees of it (DirectInviteMux). An address of a MUX
+        # service not known yet says what it is first: x.y may be a channel
+        # of x or a room of that name (mux-0 §3).
+        if {$opts(-password) eq "" && [$client has mux]} {
             set opts(-jid) $room
-            $self DirectInviteAsk $r $r [array get opts]
-            return
+            if {[$self MuxRoomOf $room] ne ""} {
+                $self DirectInviteLearnt $room [array get opts] ""
+                return
+            }
+            if {![catch {$client mux OnMuxDomain $room} mux] && $mux} {
+                $client iq request -type get -to $room \
+                    -payload [j query -ns http://jabber.org/protocol/disco#info] \
+                    -command [mymethod DirectInviteLearnt $room [array get opts]]
+                return
+            }
         }
         $self DirectInviteSend {*}[array get opts]
+    }
+
+    method DirectInviteLearnt {room invite stanza} {
+        if {$stanza ne ""} { catch {$client mux LearnInfo $room $stanza} }
+        set r [$self MuxRoomOf $room]
+        if {$r eq ""} {
+            $self DirectInviteSend {*}$invite
+        } else {
+            $self DirectInviteAsk $r $r $invite
+        }
     }
 
     method DirectInviteAsk {jid r invite} {
@@ -3468,8 +3581,8 @@ tacky::type tacky_muc {
             set AcceptedInvites($room) $before
         }
         if {$password eq ""} {
-            # A MUX room or channel (known, or a channel's shape: room.chan@
-            # service) is no XEP-0045 room to bookmark blindly: a private
+            # A MUX room or channel (known, or an address that may be a
+            # channel's: room.chan@service) is no XEP-0045 room to bookmark blindly: a private
             # room's channel answers a non-member "No such room", and the
             # bookmark would be dropped again at once. Its room's native join
             # first; then the channel. One a room relayed is asked too: a
@@ -3508,29 +3621,24 @@ tacky::type tacky_muc {
         if {$stanza ne ""} { catch {$client mux LearnInfo $room $stanza} }
         # A MUX channel hides itself from whoever is not in its room yet
         # (its disco#info answers item-not-found), so an invitation to a
-        # channel (the channel's JID and a token scoped to it) cannot be told from a XEP-0045 room by its info:
-        # joined as one, it was refused "No such room" and nothing ever
-        # reached the channel's group. A channel's JID is room.chan@service
-        # (mux-0 §2): the token is shown to the service first (preview,
-        # which answers strangers), and a service that knows it is a MUX
-        # one, the room's native join redeems it.
-        if {$stanza ne "" && [xsearch $stanza -get @type] eq "error" && [$client has mux]
-                && [regexp {^([^.@/]+)\.[^.@/]+@([^@/]+)$} $room -> rlocal domain]} {
+        # channel (the channel's JID and a token scoped to it) cannot be
+        # told from one to a room by its info: joined as a room, it was
+        # refused "No such room" and nothing ever reached the channel's
+        # group. A channel's JID is mostly room.chan@service, but a room's
+        # may have that form too (mux-0 §3), so the form only says whom to
+        # ask: the token is shown to the room it would be a channel of
+        # (preview, which answers strangers), then to the address itself.
+        # The one that knows it is joined natively; where neither does, and
+        # with no token to show, the address is joined as the XEP-0045 room
+        # it reads as.
+        if {$password ne "" && $stanza ne "" && [xsearch $stanza -get @type] eq "error"
+                && [$client has mux]
+                && [regexp {^([^.@/]+)\.[^@/]+@([^@/]+)$} $room -> rlocal domain]} {
             set r [jid norm $rlocal@$domain]
-            jlog inform "muc: the invite to $room: its info was refused ([dict get [stanza_error $stanza] condition]); asking whether it is a channel of the MUX room $r"
-            if {$password eq ""} {
-                # No token to show: the room's native join as we are (a
-                # member already, or an open room) is the only way in; a
-                # refusal is said (mux <JoinRefused>), nothing bookmarked.
-                $self AcceptChannelInvite $room $jid "" $r ""
-                return
-            }
-            $client mux preview -room $room -token $password \
+            jlog inform "muc: the invite to $room: its info was refused ([dict get [stanza_error $stanza] condition]); asking whether its token is the MUX room $r's or its own"
+            $client mux preview -room $r -token $password \
                 -command [mymethod AcceptChannelInvite $room $jid $password $r] \
-                -onerror [list apply {{client jid password room text} {
-                    jlog inform "muc: the invite to $room is no MUX channel's ($text): joined as a room"
-                    $client bookmarks item -jid $jid -autojoin 1 -password $password
-                }} $client $jid $password $room]
+                -onerror [mymethod AcceptDottedRoom $room $jid $password]
             return
         }
         # An invitation to a MUX channel with requirements (no XEP-0045
@@ -3550,15 +3658,34 @@ tacky::type tacky_muc {
             return
         }
         if {![catch {$client mux IsMuxRoom $room} isMux] && $isMux} {
-            $client mux join -room $room -token $password \
-                -subscriptions [if {$password eq ""} {list $room all}] \
-                -command [list apply {{client jid r} {
-                    $client bookmarks item -jid $jid -autojoin 1 -password ""
-                }} $client $jid] \
-                -onerror [mymethod AcceptInviteRefused $room]
+            $self AcceptMuxRoom $room $jid $password
             return
         }
         $client bookmarks item -jid $jid -autojoin 1 -password $password
+    }
+
+    method AcceptMuxRoom {room jid password} {
+        $client mux join -room $room -token $password \
+            -subscriptions [if {$password eq ""} {list $room all}] \
+            -command [list apply {{client jid r} {
+                $client bookmarks item -jid $jid -autojoin 1 -password ""
+            }} $client $jid] \
+            -onerror [mymethod AcceptInviteRefused $room]
+    }
+
+    # The invitation's token is not one of the room the address x.y would
+    # be a channel of: a room x.y that hides itself knows it, else the
+    # address is no MUX one's and the password a room's.
+    method AcceptDottedRoom {room jid password text} {
+        jlog inform "muc: the invite to $room is no MUX channel's ($text); asking the room itself"
+        $client mux preview -room $room -token $password \
+            -command [list apply {{self room jid password preview} {
+                $self AcceptMuxRoom $room $jid $password
+            }} $self $room $jid $password] \
+            -onerror [list apply {{client jid password room text} {
+                jlog inform "muc: $room is no MUX room either ($text): joined as a room"
+                $client bookmarks item -jid $jid -autojoin 1 -password $password
+            }} $client $jid $password $room]
     }
 
     # A MUX channel's invitation the service recognised (its preview
@@ -3598,22 +3725,17 @@ tacky::type tacky_muc {
         catch {$client bookmarks item -jid $c -autojoin 1 -password ""}
     }
 
-    # The MUX room JID belongs to (itself for a room), "" for none known:
-    # by what mux learnt, else by a channel's shape under a room known as
-    # MUX (a channel just made, not listed yet).
+    # The MUX room JID belongs to (itself for a room) by what mux learnt,
+    # "" for none known: never by the form of the address.
     method MuxRoomOf {jid} {
         if {![catch {$client mux ChannelOf $jid} ch] && $ch ne ""} { return [dict get $ch room] }
-        if {[regexp {^([^.@/]+)\.[^.@/]+@([^@/]+)$} $jid -> rlocal domain]
-                && ![catch {jid norm $rlocal@$domain} r]
-                && ![catch {$client mux IsMuxRoom $r} isMux] && $isMux} {
-            return $r
-        }
         return ""
     }
 
-    # A channel's JID by its shape (mux-0 §2: room.chan@service).
+    # An address that may be a MUX channel's, or a room's with a dot in it
+    # (mux-0 §3): it is asked which.
     method MuxShaped {jid} {
-        regexp {^[^.@/]+\.[^.@/]+@[^@/]+$} $jid
+        regexp {^[^.@/]+\.[^@/]+@[^@/]+$} $jid
     }
 
     method AcceptInviteRefused {room text} {
@@ -3825,6 +3947,7 @@ tacky::type tacky_muc {
         array set opts $args
         set opts(-onerror) [tacky_onerror $client muc set_config $opts(-command) $opts(-onerror)]
 
+        $self SubmitOut [jid norm $opts(-jid)]
         $client iq request -type set -to $opts(-jid) \
             -command [mymethod OnOwnerResult [jid norm $opts(-jid)] $opts(-command) $opts(-onerror)] \
             -payload [j query -ns http://jabber.org/protocol/muc#owner {
@@ -3838,7 +3961,7 @@ tacky::type tacky_muc {
         set opts(-onerror) [tacky_onerror $client muc cancel_config $opts(-command) $opts(-onerror)]
 
         $client iq request -type set -to $opts(-jid) \
-            -command [mymethod OnActionResult $opts(-command) $opts(-onerror)] \
+            -command [mymethod OnCancelResult [jid norm $opts(-jid)] $opts(-command) $opts(-onerror)] \
             -payload [j query -ns http://jabber.org/protocol/muc#owner {
                 j x -ns jabber:x:data -type cancel
             }]
@@ -3850,6 +3973,7 @@ tacky::type tacky_muc {
         set opts(-onerror) [tacky_onerror $client muc create_instant \
                 $opts(-command) $opts(-onerror)]
 
+        $self SubmitOut [jid norm $opts(-jid)]
         $client iq request -type set -to $opts(-jid) \
             -command [mymethod OnOwnerResult [jid norm $opts(-jid)] $opts(-command) $opts(-onerror)] \
             -payload [j query -ns http://jabber.org/protocol/muc#owner {
@@ -4580,6 +4704,42 @@ tacky::type tacky_muc {
             muc_occupant [list $roomJid $occId]]}
         dict set KnownOccupants($roomJid) $occId $real
         return $real
+    }
+
+    # A room service may give everybody new occupant ids once (ejabberd
+    # 26.12 does with its update), so one person's messages carry two. Two
+    # different ids are one person's only by the real JID the room itself
+    # paired with each (LearnOccupant: an occupant's presence, which shows
+    # it in a non-anonymous room, to a moderator, and of ourselves), never
+    # by a nick, nor by a JID a message names, which not every service
+    # strips. Where the room showed none, nothing is proven.
+    method SameOccupant {roomJid a b} {
+        if {$a eq "" || $b eq ""} { return 0 }
+        if {$a eq $b} { return 1 }
+        set roomJid [jid norm $roomJid]
+        set real [$self OccupantJid $roomJid $a]
+        expr {$real ne "" && $real eq [$self OccupantJid $roomJid $b]}
+    }
+
+    # Whether the room paired $occId with our own account.
+    method OccupantIsMe {roomJid occId} {
+        set real [$self OccupantJid [jid norm $roomJid] $occId]
+        expr {$real ne "" && $real eq [jid norm [jid bare [$client cget -jid]]]}
+    }
+
+    # The real JID of a live message's sender where the room paired its
+    # occupant id with another person before, "" otherwise: an id handed to
+    # someone else, who is not the one it named (message.tcl OccupantIdOf).
+    method OccupantIdTaken {roomJid nick occId stanza} {
+        if {[dict getdef $stanza archived 0]
+                || [llength [xsearch $stanza delay -ns urn:xmpp:delay]]} { return "" }
+        set real [$self RealJid $roomJid $nick]
+        if {$real eq ""} { return "" }
+        set real [jid norm [jid bare $real]]
+        if {$real eq [jid norm [jid bare [$client cget -jid]]]} { return "" }
+        set known [$self OccupantJid [jid norm $roomJid] $occId]
+        if {$known ne "" && $known ne $real} { return $real }
+        return ""
     }
 
     # The real bare JID behind a room message's sender (room/$nick, the
@@ -5580,6 +5740,11 @@ tacky::type tacky_muc {
                 return
             }
         }
+        if {201 in $codes && ![dict get $Rooms($roomJid) joined]
+                && [dict get $Rooms($roomJid) existing]} {
+            $self JoinMadeRoom $roomJid $nick $stanza
+            return
+        }
         set occupant [$self ParseItem $mucX $nick $stanza]
         $self NoteGuestItem $roomJid $mucX
         $self MavStanza $roomJid $stanza
@@ -5611,6 +5776,7 @@ tacky::type tacky_muc {
             # Status 201: the service made the room for us, locked until
             # configured; recorded before the join's caller hears of it.
             dict set Rooms($roomJid) created [expr {201 in $codes}]
+            dict set Rooms($roomJid) locked [expr {201 in $codes}]
             $self EnsurePingTimer
             $self JoinResult $roomJid [dict create jid $roomJid nick $nick \
                 created [dict get $Rooms($roomJid) created]]
@@ -6434,6 +6600,7 @@ tacky::type tacky_muc {
         }
         if {[info exists Rooms($roomJid)]} {
             if {104 in $codes} {
+                dict set Rooms($roomJid) locked 0
                 dict set Rooms($roomJid) avatarCheck 1
             }
             $self FetchRoomInfo $roomJid
@@ -6743,6 +6910,11 @@ tacky::type tacky_muc {
             set stanza [$client matrix decryptRoom $roomJid $stanza]
             if {$stanza eq ""} return
         }
+        # A carrier's message (message.tcl "Carriers"): opened, or nothing.
+        foreach mod [$client message carriers] {
+            set stanza [$client $mod decryptRoom $roomJid $stanza]
+            if {$stanza eq ""} return
+        }
         set stanza [$client omemo decryptRoomMessage $roomJid $stanza]
         if {$stanza eq ""} return
         # Only an occupant-id the room vouches for is one (TrustsOccupantId);
@@ -6751,7 +6923,7 @@ tacky::type tacky_muc {
         set occ ""
         if {[$self TrustsOccupantId $roomJid]} {
             set myOcc [dict get $Rooms($roomJid) myOccupantId]
-            set occ [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
+            set occ [$client message OccupantIdOf $stanza]
         }
         # Fail closed: with an occupant-id on the stanza but none captured for
         # ourselves, nick equality would let another occupant take our nick and
@@ -6764,8 +6936,12 @@ tacky::type tacky_muc {
         # the room shows is ours when that JID is: our other device under a
         # nick of its own, in a room that stamps no ids or before ours is
         # known (OwnByRealJid).
+        # An id the room paired with our own JID is ours as well: the one
+        # it gave us before it changed everybody's (SameOccupant).
         set byJid [$self OwnByRealJid $roomJid $nick $stanza]
-        if {$occ ne "" && $myOcc ne ""} {
+        if {$occ ne "" && [$self OccupantIsMe $roomJid $occ]} {
+            set isOwn 1
+        } elseif {$occ ne "" && $myOcc ne ""} {
             set isOwn [expr {$occ eq $myOcc}]
         } elseif {$byJid ne ""} {
             set isOwn $byJid
@@ -6774,6 +6950,11 @@ tacky::type tacky_muc {
         } else {
             set isOwn [expr {$nick eq [dict get $Rooms($roomJid) nick]
                 && [$client message NickIsOurs ${roomJid}?join $stanza]}]
+        }
+        # A carrier's says itself that it is another's (message.tcl).
+        if {[dict getdef $stanza carrier_author ""] ne ""} {
+            $client message ingestLive ${roomJid}?join $stanza 0
+            return
         }
         $client message ingestLive ${roomJid}?join $stanza $isOwn
         # One with an occupant id that could not be told ours yet (the
@@ -6900,11 +7081,42 @@ tacky::type tacky_muc {
         }
     }
 
+    # The first submit of the owner's form of a room we made (201) decides
+    # what the room is, on a MUX service whether its lobby is encrypted
+    # (mux-0 4.3): the lines written from here on wait for the answer and
+    # the disco#info after it (LineGate). One sent before the 201 was read
+    # counts too: the service takes them in order.
+    method SubmitOut {roomJid} {
+        if {![info exists Rooms($roomJid)] || [info exists Hidden($roomJid)]
+                || ([dict get $Rooms($roomJid) joined] && ![dict get $Rooms($roomJid) locked])} return
+        dict set Rooms($roomJid) submitOut 1
+        dict set Rooms($roomJid) infoWait 1
+    }
+
     # A configuration or an instant creation went through: what the room
     # is has changed (or, for a room just created, can now be asked).
     method OnOwnerResult {roomJid command onerror stanza} {
-        if {[xsearch $stanza -get @type] ne "error"} {
+        set ok [expr {[xsearch $stanza -get @type] ne "error"}]
+        if {[info exists Rooms($roomJid)]} {
+            dict set Rooms($roomJid) submitOut 0
+            if {$ok} { dict set Rooms($roomJid) locked 0 }
+        }
+        if {$ok} {
             $self FetchRoomInfo $roomJid
+        } elseif {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) infoPending]} {
+            $self InfoSettled $roomJid [dict get $Rooms($roomJid) serial]
+        }
+        $self OnActionResult $command $onerror $stanza
+    }
+
+    # The configuration cancelled. Of a room we made and never configured
+    # that is its end (XEP-0045 10.1.3), and a service that says nothing
+    # more is asked whether we are still in it (XEP-0410).
+    method OnCancelResult {roomJid command onerror stanza} {
+        if {[xsearch $stanza -get @type] ne "error" && [info exists Rooms($roomJid)]
+                && [dict get $Rooms($roomJid) joined] && [dict get $Rooms($roomJid) locked]
+                && ![dict get $Rooms($roomJid) leaving]} {
+            $self SelfPing $roomJid
         }
         $self OnActionResult $command $onerror $stanza
     }
@@ -7390,9 +7602,7 @@ tacky::type tacky_muc {
         set codes {}
         xsearch $mucX status -script snode {
             set code [xsearch $snode -get @code]
-            if {$code ne ""} {
-                lappend codes [scan $code %d]
-            }
+            if {[regexp {^[0-9]{3}$} $code]} { lappend codes [scan $code %d] }
         }
         return $codes
     }

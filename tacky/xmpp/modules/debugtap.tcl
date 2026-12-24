@@ -82,10 +82,11 @@ tacky::type tacky_debugtap {
     # the rest as it went over the wire. The text is read back only when
     # RedactXml changed it, so an ordinary stanza is passed on as it came;
     # one it changed into text that does not read back keeps only its
-    # shape (log_blank_node).
+    # shape (log_blank_node). A stanza of more than 2000 elements or
+    # 256 Ki characters is cut there first, and says so (log_cut_node).
     method OnDebugStanza {connKey dir stanza} {
         if {![info exists ConnTaps($connKey)]} return
-        set stanza [log_redact_node $stanza]
+        set stanza [log_redact_node [log_cut_node $stanza 2000 262144]]
         if {![catch {::tacky::core::xml::write $stanza} xml]} {
             set redacted [jlog RedactXml $xml]
             if {$redacted ne $xml && [catch {::tacky::core::xml::parse $redacted} parsed]} {

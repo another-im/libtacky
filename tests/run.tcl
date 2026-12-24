@@ -376,7 +376,7 @@ set env(TACKY_AUTOPATH) [join [list [file join $root tacky] \
 # whose protocol has no binding among the extensions above (a build
 # without it removes its _build/ext/ directory) is not run, and is reported
 # by name as not built, neither passed nor failed.
-set builtProtocols [lmap p {omemo olm otr mtproto livekit matrixrtc} {
+set builtProtocols [lmap p {omemo olm otr mtproto livekit matrixrtc openpgp chatmail} {
     if {$p ni [lmap d $extDirs {file tail $d}]} continue
     set p
 }]

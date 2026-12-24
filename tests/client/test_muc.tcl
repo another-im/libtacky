@@ -1988,6 +1988,58 @@ test muc-accept-relayed-invite-to-a-mux-channel-joins-room-and-channel \
             [dict get [c bookmarks Row $room] autojoin] [dict get [c bookmarks Row $ch] autojoin]
     } -result {proj@mux.example.com {{proj@mux.example.com all} {proj.dev@mux.example.com all}} 1 1}
 
+# $jid's disco#info refused.
+proc muc_info_refused {jid condition} {
+    c.conn feed [j iq -type error -from $jid -id [xsearch [muc_info_query $jid] -get @id] {
+        j error -type cancel { j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+}
+
+# mux-0 §3: a room's address may hold dots, so x.y@D is a channel of x@D
+# only where the service says so.
+proc mux_preview_answer {to {name ""}} {
+    set iq [mux_iq preview]
+    if {[xsearch $iq -get @to] ne $to} { return "asked [xsearch $iq -get @to]" }
+    if {$name eq ""} {
+        c.conn feed [j iq -type error -from $to -id [xsearch $iq -get @id] {
+            j error -type auth { j not-authorized -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+    } else {
+        c.conn feed [j iq -type result -from $to -id [xsearch $iq -get @id] {
+            j preview -ns $::NS_MUX {
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body ${::NS_MUX}#room-info }
+                    j field -var name { j value -body $name }
+                }
+            }
+        }]
+    }
+    return ok
+}
+
+test muc-accept-invite-to-a-dotted-address-that-hides \
+    {a tokened invite to x.y whose disco#info is refused: the token shown to x, which knows it, is a channel's: x joined natively; known to x.y alone, x.y is a room and joined itself; known to neither, x.y is joined as a XEP-0045 room with it} \
+    {*}$muc_common \
+    -body {
+        set out {}
+        foreach {n knows} {1 x 2 xy 3 none} {
+            set x a$n@mux.example.com
+            set xy a$n.b@mux.example.com
+            c.conn feed [muc_invite sid inv-6$n from $xy password Zk3v]
+            c muc accept_invite -chat $xy?join -id [row_id_of c $xy?join [muc_invite_ts $xy?join]]
+            muc_info_refused $xy item-not-found
+            lappend out [mux_preview_answer $x [expr {$knows eq "x" ? "X" : ""}]]
+            if {$knows ne "x"} { lappend out [mux_preview_answer $xy [expr {$knows eq "xy" ? "XY" : ""}]] }
+            if {[set join [mux_iq join]] ne ""} {
+                lappend out [xsearch $join -get @to] [xsearch $join join token -get body]
+            }
+            c.conn clear
+            set bm [c bookmarks Row $xy]
+            if {$bm ne ""} { lappend out [dict get $bm autojoin] [dict get $bm password] }
+        }
+        set out
+    } -result {ok a1@mux.example.com Zk3v ok ok a2.b@mux.example.com Zk3v ok ok 1 Zk3v}
+
 # Membership is the bookmark, however it moves: every invite to the room
 # follows it, the one in someone's 1:1 as much as the room's own.
 test muc-invite-state-follows-membership {an invite's state tracks the room's bookmark} \
@@ -2191,7 +2243,7 @@ proc mux_invites {} {
 
 # The room proj@ and its channel proj.dev@, known here as MUX ones.
 proc mux_known {} {
-    c mux KeepChannel proj@mux.example.com {room proj@mux.example.com kind text}
+    c mux KeepChannel proj@mux.example.com {room proj@mux.example.com kind text} none
     c mux KeepChannel proj.dev@mux.example.com {room proj@mux.example.com kind text}
     c.conn clear
 }
@@ -2275,6 +2327,39 @@ test muc-direct-invite-with-a-password-to-a-mux-room-stays-direct \
         c muc direct_invite -jid proj@mux.example.com -to bob@example.com -password tok
         list [mux_invites] [muc_info_query proj@mux.example.com]
     } -result {{{bob@example.com direct tok}} {}}
+
+test muc-accept-invite-without-a-token-never-joins-another-room \
+    {an invite without a password to x.y whose disco#info is refused joins x.y as a room, never x natively, whatever is known of x} \
+    {*}$muc_common \
+    -body {
+        mux_known
+        set xy proj.b@mux.example.com
+        c.conn feed [muc_invite sid inv-70 from $xy password ""]
+        c muc accept_invite -chat $xy?join -id [row_id_of c $xy?join [muc_invite_ts $xy?join]]
+        muc_info_refused $xy item-not-found
+        list [mux_iq join] [dict get [c bookmarks Row $xy] autojoin]
+    } -result {{} 1}
+
+test muc-direct-invite-to-a-dotted-address-asks-what-it-is \
+    {direct_invite to x.y, x known as a MUX room, asks x.y what it is first: a room of that name gets a token of its own, a channel one of x scoped to it, and one that does not say goes out as it is} \
+    {*}$muc_common \
+    -body {
+        set room proj@mux.example.com
+        set out {}
+        foreach {xy how} {proj.a@mux.example.com room proj.c@mux.example.com channel proj.d@mux.example.com error} {
+            mux_known
+            c muc direct_invite -jid $xy -to bob@example.com
+            lappend out [mux_invites]
+            switch -- $how {
+                room { mux_info $xy room $xy {join-model open}; mux_info $xy room $xy {join-model open} }
+                channel { mux_info $xy channel $room {privacy hats}; mux_info $room room $room {join-model open} }
+                error { muc_info_refused $xy item-not-found }
+            }
+            set iq [mux_iq request]
+            lappend out [if {$iq ne ""} { xsearch $iq -get @to }] [mux_token] [mux_invites]
+        }
+        set out
+    } -result {{} proj.a@mux.example.com {} {{bob@example.com direct Zk3v}} {} proj@mux.example.com proj.c@mux.example.com {{bob@example.com direct Zk3v}} {} {} none {{bob@example.com direct {}}}}
 
 # What direct_invite sends, as the invitee's libtacky gets it: one row, in
 # the inviter's chat, in our words; none with the room's JID, and no
@@ -4473,8 +4558,8 @@ test muc-edit-occupant-spoof-rejected \
 # A room without occupant-ids (MongooseIM): nothing ties a correction to the
 # original's author, so it is dropped, not stored as a message of its own
 # (which showed the corrected text twice).
-test muc-edit-without-occupant-id-dropped \
-    {a correction from another occupant with no occupant-id is dropped, not stored as a new message} \
+test muc-edit-without-occupant-id-is-a-message-of-its-own \
+    {a correction from another occupant with no occupant-id changes nothing and is shown as a message of its own} \
     {*}$muc_common \
     -body {
         muc_join room@muc.example.com me -occupant occ-me
@@ -4489,7 +4574,7 @@ test muc-edit-without-occupant-id-dropped \
         }]
         set m [lindex [muc_msgs] 0]
         list [dict get $m content body] [dict get $m edited] [llength [muc_msgs]]
-    } -result {helo 0 1}
+    } -result {helo 0 2}
 
 test muc-reaction-ignores-origin-id-collision \
     {a reaction by stanza-id does not also land on a message whose origin-id equals it} \
@@ -4821,8 +4906,36 @@ test muc-noids-delayed-correction-dropped \
         list [dict get $m content body] [dict get $m edited]
     } -result {helo 0}
 
+test muc-noids-a-correction-replayed-by-the-history-adds-nothing \
+    {in a room without occupant ids a correction taken live, a peer's and our own, that the join's history brings again (no telling whose) is no message of its own; one never seen is} \
+    {*}$muc_common \
+    -body {
+        muc_noids_room
+        c message send -chat room@muc.example.com?join -body "mine"
+        set sent [lindex [c.conn get_written] end]
+        c.conn feed [j message -type groupchat -id [xsearch $sent -get @id] -from room@muc.example.com/me { j body -body "mine" }]
+        set id [dict get [lindex [c message messagestore rows room@muc.example.com?join] end] id]
+        c message edit -chat room@muc.example.com?join -id $id -body "mine, edited"
+        set edit [lindex [c.conn get_written] end]
+        c.conn feed [j message -type groupchat -id m2 -from room@muc.example.com/other {
+            j replace -ns urn:xmpp:message-correct:0 -id m1
+            j body -body "hello"
+        }]
+        set before [llength [muc_msgs]]
+        foreach {nick eid target body} [list other m2 m1 hello \
+                me [xsearch $edit -get @id] [xsearch $edit replace -get @id] "mine, edited" other m9 m1 "unseen"] {
+            c.conn feed [j message -type groupchat -id $eid -from room@muc.example.com/$nick {
+                j replace -ns urn:xmpp:message-correct:0 -id $target
+                j body -body $body
+                j delay -ns urn:xmpp:delay -from room@muc.example.com -stamp 2024-01-01T00:00:00Z
+            }]
+            lappend before [llength [muc_msgs]]
+        }
+        set before
+    } -result {2 2 2 3}
+
 test muc-noids-deferred-correction-not-applied-to-the-nicks-next-holder \
-    {in a room without occupant ids a live correction (and a retraction) naming an id not stored waits; when its author left and someone else, under the same nick, sends a message under that id, the waiting patches do not touch it} \
+    {in a room without occupant ids a live correction (and a retraction) naming an id not stored waits; when its author left and someone else, under the same nick, sends a message under that id, the waiting patches do not touch it, and the correction is a message of its own} \
     {*}$muc_common \
     -body {
         muc_noids_room
@@ -4842,7 +4955,7 @@ test muc-noids-deferred-correction-not-applied-to-the-nicks-next-holder \
             j body -body "the newcomer's own words"
         }]
         lmap r [muc_msgs] { list [dict getdef [dict getdef $r content {}] body ""] [dict get $r edited] [dict get $r retracted] }
-    } -result {{helo 0 0} {{the newcomer's own words} 0 0}}
+    } -result {{helo 0 0} {HACKED 0 0} {{the newcomer's own words} 0 0}}
 
 test muc-noids-live-retraction-by-present-nick \
     {in a room without occupant ids the present author's live retraction tombstones its row} \
@@ -6305,6 +6418,236 @@ test muc-line-typed-while-the-join-is-out-waits-for-it \
         list $early $in [muc_line_writes other@muc.example.com] [muc_pm_row other@muc.example.com?join]
     } -result {0 1 0 {failed not-in-room}}
 
+# mux-0 §6.4 (since 1.5.0-beta2): a room never seen before may be a MUX
+# room that takes nothing in the clear, and only its disco#info says so.
+proc muc_line {room body} { c message send -chat $room?join -body $body; update }
+# The bodies of the lines written to $room, in order; <sealed> without one.
+proc muc_line_bodies {room} {
+    lmap w [c.conn get_written] {
+        if {[dict get $w tag] ne "message" || [xsearch $w -get @to] ne $room
+                || [xsearch $w -get @type] ne "groupchat"} continue
+        expr {[xsearch $w encrypted] ne "" ? "<sealed>" : [xsearch $w body -get body]}
+    }
+}
+
+test muc-first-line-waits-for-what-the-room-is \
+    {in a room never seen before, lines written before the join and after the self-presence wait while the join's disco#info is out, and go in their order once it answers, with an error too; a room seen before waits for the self-presence alone} \
+    {*}$muc_common \
+    -body {
+        muc_stream_up 0
+        set out {}
+        foreach {room how} {one@muc.example.com answer two@muc.example.com error one@muc.example.com again} {
+            c muc join -jid $room -nick me
+            c.conn feed [muc_presence from $room/bob self 0]
+            muc_line $room a
+            lappend out [muc_line_bodies $room]
+            c.conn feed [muc_presence from $room/me self 1]
+            muc_line $room b
+            lappend out [muc_line_bodies $room]
+            switch -- $how {
+                answer { muc_info_answer $room http://jabber.org/protocol/muc }
+                error { muc_info_refused $room service-unavailable }
+            }
+            update
+            lappend out [muc_line_bodies $room]
+            c muc leave -jid $room
+            c.conn feed [muc_presence from $room/me type unavailable self 1]
+            c.conn clear
+        }
+        set out
+    } -result {{} {} {a b} {} {} {a b} {} {a b} {a b}}
+
+test muc-first-line-to-an-encrypted-mux-room-is-never-clear \
+    {the first contact with a service never seen as MUX: the room's disco#info, in after our self-presence, says it takes OMEMO alone, and the line that waited is not written in the clear} \
+    {*}$muc_common \
+    -body {
+        muc_stream_up 0
+        set ch proj.dev@mux.example.com
+        c muc join -jid $ch -nick me
+        muc_line $ch "for few eyes"
+        c.conn feed [muc_presence from $ch/me self 1]
+        update
+        set before [muc_line_bodies $ch]
+        mux_info $ch channel proj@mux.example.com {privacy inherit}
+        update
+        list $before [c mux MustEncrypt $ch] [lsearch -exact [muc_line_bodies $ch] "for few eyes"]
+    } -result {{} 1 -1}
+
+test muc-first-line-is-bounded-by-the-iq \
+    {a room whose disco#info never answers gets the waiting line when the request times out, not after the long waits of its repeats} \
+    {*}$muc_common \
+    -body {
+        tacky::clock freeze
+        muc_stream_up 0
+        c muc join -jid room@muc.example.com -nick me
+        c.conn feed [muc_presence from room@muc.example.com/me self 1]
+        muc_line room@muc.example.com hello
+        tacky::clock advance 59000
+        update
+        set out [muc_line_bodies room@muc.example.com]
+        tacky::clock advance 2000
+        update
+        muc_line room@muc.example.com next
+        list $out [muc_line_bodies room@muc.example.com]
+    } -result {{} {hello next}}
+
+test muc-first-line-waiting-in-a-room-we-leave-or-lose \
+    {a line waiting in the room for its disco#info fails when we leave the room, stays pending through a disconnect, and on a fresh stream goes once the room has us again} \
+    {*}$muc_common \
+    -body {
+        set out {}
+        foreach how {leave disconnect fresh} {
+            set room $how@muc.example.com
+            muc_stream_up 0
+            c bookmarks item -jid $room -autojoin 0 -nick me
+            c muc join -jid $room -nick me
+            c.conn feed [muc_presence from $room/me self 1]
+            muc_line $room hello
+            set old [muc_info_query $room]
+            c.conn clear
+            switch -- $how {
+                leave {
+                    c muc leave -jid $room
+                    c.conn feed [muc_presence from $room/me type unavailable self 1]
+                }
+                disconnect { c bus publish <Disconnect> }
+                fresh {
+                    c.conn fire_state waiting
+                    muc_stream_up 0
+                    lappend out [muc_line_bodies $room]
+                    muc_info_answer $room http://jabber.org/protocol/muc
+                    lappend out [muc_line_bodies $room]
+                    c.conn feed [muc_presence from $room/me self 1]
+                }
+            }
+            update
+            lappend out [muc_line_bodies $room] [lindex [muc_pm_row $room?join] 0]
+        }
+        set out
+    } -result {{} failed {} pending {} {} hello pending}
+
+# mux-0 §4.3: a room made by presence. Locked until the owner's first
+# submit, which decides its mode; its disco#info says that only after.
+proc muc_owner_iq {type} {
+    set found ""
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st query -ns http://jabber.org/protocol/muc#owner] ne ""
+                && [xsearch $st query x -get @type] eq $type} { set found $st }
+    }
+    return $found
+}
+proc muc_made {room} {
+    c muc join -jid $room -nick me
+    muc_info_refused $room item-not-found
+    c.conn feed [muc_presence from $room/me self 1 codes 201 affiliation owner role moderator]
+    # The locked room: a bare XEP-0045 one.
+    muc_info_answer $room http://jabber.org/protocol/muc
+    update
+}
+proc muc_says_104 {room} {
+    c.conn feed [j message -type groupchat -from $room {
+        j x -ns http://jabber.org/protocol/muc#user { j status -code 104 }
+    }]
+}
+
+test muc-made-by-presence-is-configured-and-asked-again \
+    {a room our join made: 201 told as <RoomCreated>, the owner's form read and submitted, a line written while the submit is out waits for its answer and the disco#info after it, which the 104 asks once, and goes by what that says} \
+    {*}$muc_common \
+    -body {
+        muc_stream_up 0
+        set room proj.dev@mux.example.com
+        set ::got {}
+        tacky listen muc <RoomCreated> {apply {{ev} { lappend ::got made }}}
+        # Kept of a channel that had the address: a locked room's info,
+        # which names no MUX room, does not take it back.
+        c mux KeepChannel $room {room proj@mux.example.com kind text}
+        muc_made $room
+        lappend ::got [expr {[c mux ChannelOf $room] ne ""}]
+        c muc get_config -jid $room -command {apply {{f} { lappend ::got [dict get [lindex [dict get $f fields] end] var] }}}
+        c.conn feed [j iq -type result -from $room -id [xsearch [muc_owner_iq ""] -get @id] {
+            j query -ns http://jabber.org/protocol/muc#owner {
+                j x -ns jabber:x:data -type form {
+                    j field -var FORM_TYPE -type hidden { j value -body http://jabber.org/protocol/muc#roomconfig }
+                    j field -var muc#roomconfig_membersonly -type boolean { j value -body 0 }
+                }
+            }
+        }]
+        c muc set_config -jid $room -form {type submit fields {{var muc#roomconfig_membersonly type boolean value 1}}} \
+            -command {apply {{args} { lappend ::got set }}}
+        muc_line $room "for few eyes"
+        set submit [muc_owner_iq submit]
+        c.conn clear
+        muc_says_104 $room
+        c.conn feed [j iq -type result -from $room -id [xsearch $submit -get @id]]
+        update
+        set asked [llength [lmap st [c.conn get_written] {
+            if {[xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+            set st }]]
+        set before [muc_line_bodies $room]
+        mux_info $room channel proj@mux.example.com {privacy inherit}
+        update
+        list $::got $asked $before [c mux MustEncrypt $room] \
+            [lsearch -exact [muc_line_bodies $room] "for few eyes"]
+    } -result {{made 1 muc#roomconfig_membersonly set} 1 {} 1 -1}
+
+test muc-made-by-presence-lines-go-after-a-refused-submit \
+    {a submit the room refuses lets the line that waited go; in a room configured already no line waits for a later submit} \
+    {*}$muc_common \
+    -body {
+        muc_stream_up 0
+        set room new@muc.example.com
+        set out {}
+        muc_made $room
+        foreach {body type} {one error two result three none} {
+            c muc create_instant -jid $room -onerror {apply {{e} {}}}
+            set id [xsearch [muc_owner_iq submit] -get @id]
+            muc_line $room $body
+            lappend out [muc_line_bodies $room]
+            switch -- $type {
+                error { c.conn feed [j iq -type error -from $room -id $id {
+                    j error -type modify { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas } }] }
+                result {
+                    c.conn feed [j iq -type result -from $room -id $id]
+                    muc_info_answer $room http://jabber.org/protocol/muc
+                }
+            }
+            update
+            lappend out [muc_line_bodies $room]
+        }
+        set out
+    } -result {{} one one {one two} {one two three} {one two three}}
+
+test muc-made-by-presence-cancelled-is-left \
+    {cancelling the first configuration of a room we made asks whether we are still in it, and a room gone by then is left; cancelling a later one asks nothing} \
+    {*}$muc_common \
+    -body {
+        muc_stream_up 0
+        set room new@muc.example.com
+        set ::got {}
+        tacky listen muc <Left> {apply {{ev} { lappend ::got left }}}
+        set out {}
+        foreach configured {1 0} {
+            c.conn clear
+            muc_made $room
+            if {$configured} { muc_says_104 $room; muc_info_answer $room http://jabber.org/protocol/muc }
+            c muc cancel_config -jid $room
+            c.conn feed [j iq -type result -from $room -id [xsearch [muc_owner_iq cancel] -get @id]]
+            set ping ""
+            foreach st [c.conn get_written] { if {[xsearch $st ping -ns urn:xmpp:ping] ne ""} { set ping $st } }
+            lappend out [expr {$ping ne ""}]
+            if {$configured} {
+                c muc leave -jid $room
+                c.conn feed [muc_presence from $room/me type unavailable self 1]
+                set ::got {}
+                continue
+            }
+            c.conn feed [j iq -type error -from $room/me -id [xsearch $ping -get @id] {
+                j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas } }]
+            muc_info_refused $room item-not-found
+        }
+        list $out $::got [c muc is_joined -jid $room]
+    } -result {{0 1} left 0}
+
 # IS review: a MUX channel is mux's (its native join, no XEP-0045 face
 # for an MLS channel): muc LineGate never joins it nor holds its line,
 # and the old session's line held for it goes when the hold lapses.
@@ -6313,7 +6656,7 @@ test muc-line-to-a-mux-channel-is-mux's \
     {*}$muc_common \
     -body {
         set ch secure@mux.example.com
-        c mux KeepChannel $ch [dict create room $ch kind text requires {https://ns.another.im/mls/0}]
+        c mux KeepChannel $ch [dict create room $ch kind text requires {https://ns.another.im/mls/0}] none
         c bookmarks item -jid $ch -autojoin 1 -nick me
         tacky::clock freeze
         muc_stream_up 0

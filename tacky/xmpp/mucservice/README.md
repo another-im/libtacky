@@ -113,10 +113,12 @@ disco H items`, on the first page) then the backend's public rooms.
 
 A command prefix, called `{*}BACKEND METHOD ARG.. CB`; it answers by
 calling `{*}CB RESULT` exactly once, now or later, with `{ok 1 value V}`
-or `{ok 0 condition C ?type T? ?text TEXT?}` (C an RFC 6120 condition: the
-service puts it on the wire as the stanza's error). `tacky::xmpp::mucservice
+or `{ok 0 condition C ?type T? ?text TEXT? ?app NODE?}` (C an RFC 6120
+condition: the service puts it on the wire as the stanza's error; NODE, since
+1.5.0, the application's own condition, an element node dict that goes into
+the `<error/>` after them). `tacky::xmpp::mucservice
 sync CMD` turns a synchronous backend (`{*}CMD METHOD ARG..` returning V or
-raising `tacky::xmpp::component fail C ?-text T?`) into one. A method a
+raising `tacky::xmpp::component fail C ?-type T? ?-text T? ?-app NODE?`) into one. A method a
 backend does not have answers `feature-not-implemented`.
 
 Names: ROOM is the prepared bare room JID; VIEWER the asker's prepared bare
@@ -145,7 +147,7 @@ another `avatar_hash` sends the presence again.
 | method | answers | used for |
 |---|---|---|
 | `room ROOM VIEWER ?CONTEXT?` | ROOMINFO, or fail item-not-found / gone / forbidden / wait | every request to a room; CONTEXT `{purpose join\|disco\|items\|message\|admin\|owner\|mam\|vcard\|refresh from FULLJID}` lets it refuse disco of a room it still admits |
-| `admit ROOM FULLJID NICK {password P}` | member dict of the joiner (mid, the nick it gets) | the join verdict: forbidden, registration-required, not-authorized, conflict, not-acceptable, service-unavailable |
+| `admit ROOM FULLJID NICK {password P}` | member dict of the joiner (mid, the nick it gets), with `created 1` when this join made the room ("Rooms made by presence") | the join verdict: forbidden, registration-required, not-authorized, conflict, not-acceptable, service-unavailable |
 | `occupants ROOM VIEWER` | list of member dicts | members shown without a session, on the first join |
 | `member ROOM VIEWER mid\|jid KEY` | member dict, or `{}` for none | rights of a sender, an admin target, x-roomuser-item |
 | `affiliations ROOM VIEWER ?CONTEXT?` | `{{jid affiliation nick reason} ..}`, or `{items LIST extra NODES}` (NODES go in the muc#admin result beside the items) | muc#admin lists, XEP-0463 |
@@ -155,8 +157,8 @@ another `avatar_hash` sends the presence again.
 | `set_affiliation ROOM ACTOR JID AFF REASON` | anything; `{status TEXT}` is the removal's `<status/>` (a ban's end) | muc#admin |
 | `set_role ROOM ACTOR MID ROLE REASON` | anything | muc#admin (none = kick) |
 | `set_nick ROOM MID NICK` | `{nick N}` | nick changes (not-acceptable: nicks are fixed) |
-| `configure ROOM ACTOR VALUES` | anything | muc#owner submit (VALUES: var → list of values) |
-| `destroy ROOM ACTOR ALTERNATE REASON` | anything | muc#owner destroy |
+| `configure ROOM ACTOR VALUES` | anything | muc#owner submit (VALUES: var → list of values; `{}`, an instant room, only for a locked room) |
+| `destroy ROOM ACTOR ALTERNATE REASON` | anything | muc#owner destroy; the cancelled form of a locked room (both `""`) |
 | `invite ROOM ACTOR INVITEE REASON ?CONTEXT?` | `{relay 0}` or `{delivered 1}` (the backend delivers it), `{to JID}` (relay there), anything else: relayed to INVITEE | mediated invites (a members-only room may add the invitee) |
 | `moderate ROOM ACTOR ID REASON ?CONTEXT?` | `{id ARCHIVE-ID}` of the moderation | XEP-0425: the backend tombstones the message; a session must be a moderator, a request with no session in the room is the backend's verdict alone (ACTOR the member's mid) |
 | `avatar ROOM VIEWER` | `{type T data BASE64}` or `{}` | XEP-0486 vCard |
@@ -172,6 +174,9 @@ ROOMINFO keys (all optional): `name description subject subject_nick lang`,
 (booleans), `persistent` (a boolean, 1 when not given),
 `anonymity semi|non`, `allowpm anyone|participants|moderators|none`,
 `maxhistory`, `avatar_hash`, `contacts` (JIDs), `occupants_count`,
+`locked` (a boolean, 0 when not given: "Rooms made by presence"),
+`configurable` (since 1.5.0, read under `-judge backend` alone: the
+`muc#roomconfig_*` variables this VIEWER may change; below),
 `identities` (extra disco identities beside conference/text, `{{category C
 type T ?name N?} ..}`: a room that is also a pubsub service),
 `features` (extra disco features), `roominfo` (extra roominfo fields, var →
@@ -179,6 +184,15 @@ values), `forms` (extra disco forms, form dicts), `items occupants|none`
 (the room's disco#items: its occupants to a session of the room, or, by
 default, none), `url` and `vcard` (the room vCard's URL, and nodes of the
 backend's own for it).
+
+Who configures the room: an owner, with the whole form. Under `-judge
+backend` the backend may say otherwise for each asker, owners too, by
+`configurable` in its answer to `room` (purpose owner, asked for the form and
+again for the submit): the form then holds those settings alone, a submit
+that names another is forbidden, and an empty list is "no form for you". A
+moderator who may only name the room gets `configurable
+muc#roomconfig_roomname`. A backend that does not give the key keeps the rule
+of the owner. `<destroy/>` is an owner's in any case.
 
 CONTEXT (with `-context 1`) is the dict `{purpose P from FULLJID}` for
 `room`, `{purpose admin|mav from FULLJID affiliation A}` for
@@ -215,6 +229,53 @@ form when the room's features name urn:xmpp:fulltext:0). Messages come back olde
 `post` was given (the reflected stanza without `to` and stanza-id), or any
 stanza the backend made (a tombstone); the service adds the room's
 stanza-id from `id` and the delay from `stamp`.
+
+## Rooms made by presence
+
+Since 1.5.0 a backend may let a join make the room (XEP-0045 10.1). It
+needs `-context 1`, and does this; one that does none of it is served as
+before.
+
+1. `room` with purpose `join` for an address nobody uses, asked by someone
+   who may create there, answers the ROOMINFO the room would have, with
+   `locked 1`; for any other purpose, item-not-found. Who may not create is
+   refused here. `-match` must accept such an address.
+2. `admit` makes the room, locked, and answers the creator's member dict
+   (affiliation owner) with `created 1`: the self-presence carries 201 beside
+   110. A later join (another device, the same session again) is answered
+   without `created`.
+3. While it is locked, `room` answers the creator with `locked 1` and
+   **everybody else, administrators too, item-not-found**, in the words it
+   has for an address nobody uses; so does `admit`, and `rooms` leaves it
+   out. ROOMINFO is what the creator's disco and the form are made of.
+4. `configure ROOM ACTOR VALUES` unlocks it. VALUES is `{}` for the empty
+   submit, an instant room. A refusal answers the submit, and the room stays
+   locked.
+5. `destroy ROOM ACTOR "" ""` is the submit of type `cancel`.
+6. `left` tells it that a session left; when it was the last, the backend
+   ends the room (nobody is told: nobody is there). A room it ends for
+   another reason, a time limit say, is notify `destroyed`.
+
+What the service does with a locked room:
+
+- a groupchat of any kind, a private message, an invitation, a muc#admin
+  change, a moderation and a vCard set of the creator's are not-acceptable,
+  "Finish making the room first.", and `post`, `invite`, `moderate` and the
+  `set_` methods are not called, so nothing is archived. The same from
+  anybody else is item-not-found. For each the service asks `room` again
+  (purpose message, admin or vcard) and gives its refusal; an answer without
+  `locked` is a room the backend unlocked some other way, and the request
+  goes on (a notify `config_changed` tells the creator's sessions of it);
+- after **every** submit that unlocks it, the empty one too, the creator's
+  sessions get 104, and 172 when the room is non-anonymous now and was
+  offered semi-anonymous. The room's info is asked again first (`refresh`);
+- a cancelled submit is answered, then the creator's sessions get the
+  unavailable with `<destroy/>`;
+- the owner's form may be asked for right after the join, before the 201 was
+  read: it is answered after the join's burst ("Order and concurrency").
+
+A room not locked is configured as ever: an empty submit and a cancelled one
+are answered and change nothing.
 
 ## The audience
 
@@ -267,7 +328,7 @@ synchronous command that returns the list.
 | `config_changed` | `-codes {104}` | the status message; the room's info fetched again |
 | `destroyed` | `-alternate -reason` | one unavailable with `<destroy/>` each |
 | `message` | MID STANZA `-id ARCHIVE-ID -nick -stamp` | the stanza from room/<nick> with the room's identity (the author shown first; a `<nick/>` of the backend's kept, the author's added only without one); MID "" is the room's own message, from the bare room JID |
-| `posted` | TOKEN `-id ARCHIVE-ID` or `-condition C ?-text T?` | the post answered `{pending TOKEN}` reflected now, or bounced to its sender |
+| `posted` | TOKEN `-id ARCHIVE-ID` or `-condition C ?-text T? ?-app NODE?` | the post answered `{pending TOKEN}` reflected now, or bounced to its sender |
 | `nick_changed` | MID NICK | 303 then the new presence (per room: a backend whose nicks span several rooms notifies each of them) |
 | `subject_changed` | TEXT `-nick` | the subject message |
 | `retracted` | ID `-moderator MID` or `-mid MID`, `-reason` | XEP-0425 retraction by the room, or the author's XEP-0424 |
@@ -283,15 +344,19 @@ resource-constraint type wait}`), never item-not-found.
 ## Order and concurrency
 
 Each room (each viewer's room in user scope) has a queue of tasks, run one
-at a time in a coroutine; a backend call inside a task waits for its
-answer. Presences, messages, admin and owner sets, moderation and notifies
-are tasks; disco, MAM, admin and owner gets and vCard gets run beside the
-queue (they change nothing), and the self-ping is answered at once from
-the service's state. So a join's answer is always, in order: XEP-0463 lists
-(when `<mav/>` asked and the version differs) → the other occupants'
-presences → its own presence (110, 100 when non-anonymous, 210 when the
-nick is not the one asked, the join's id echoed, `<mav until/>`) → the
-history → the subject (always, even empty) → live traffic.
+at a time in a coroutine; a backend call inside a task waits for its answer.
+Presences, messages, admin and owner sets, moderation and notifies are
+tasks; disco, MAM, admin and owner gets and vCard gets run beside the queue
+(they change nothing), and the self-ping is answered at once from the
+service's state. One read may wait: the owner's form asked by a session
+whose own join is still in the queue, when the backend answers `room` with
+item-not-found or `locked 1`, is asked again behind that join (a room made
+by presence); any other answer goes out at once. So a join's answer is
+always, in order: XEP-0463 lists (when `<mav/>` asked and the version
+differs) → the other occupants' presences → its own presence (110, 201 when
+this join made the room, 100 when non-anonymous, 210 when the nick is not
+the one asked, the join's id echoed, `<mav until/>`) → the history → the
+subject (always, even empty) → live traffic.
 
 ## Rules worth knowing
 
@@ -344,7 +409,6 @@ history → the subject (always, even empty) → live traffic.
 - MAM is at the room's bare JID only, for anyone who is not an outcast (a
   members-only room: its members).
 - Not here: MUC/Sub, XEP-0488 tokens, hats administration, registration,
-  voice requests, room creation by presence (a room the backend does not
-  have is item-not-found). A backend adds disco features and forms through
+  voice requests. A backend adds disco features and forms through
   ROOMINFO, and answers other iqs through the component's own `handle`
   (registered before serve).

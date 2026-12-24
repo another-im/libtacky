@@ -305,7 +305,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         omemo_wipe  {ok bool renewed bool device int results {list {dict {device int this bool}}}}
         audio_device {default bool}
         camera      {facing int}
-        call_row    {peer_ringing bool video_local bool video_remote bool sas_committed bool sas {list int} sas_emoji list sas_names list held bool audio_muted bool video_muted bool peer_held bool peer_audio_muted bool peer_video_muted bool}
+        call_row    {since int peer_ringing bool video_local bool video_remote bool sas_committed bool sas {list int} sas_emoji list sas_names list held bool audio_muted bool video_muted bool peer_held bool peer_audio_muted bool peer_video_muted bool}
         ice_server  {}
         goto_result {messages {list message} anchor int bounded_before bool bounded_after bool}
         form        {legacy bool fields {list form_field} reported {list {dict {}}} items {list {list {dict {value list}}}}}
@@ -325,7 +325,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         xep_support {supported bool}
         node        {attrs {map string} children {list node}}
         mux_service {may_create bool policy mux_policy}
-        mux_policy {create list local_domains list max_rooms_per_user int slug_max_length int invite_max_lifetime int invite_max_uses int}
+        mux_policy {create list local_domains list max_rooms_per_user int slug_max_length int invite_max_lifetime int invite_max_uses int encrypted_lobby bool create_by_presence bool}
         mux_room_item {}
         mux_channel_info {position int requires list}
         mux_room   {is_room bool members int online int channels int public bool token_invite bool guests bool features list channel mux_channel_info member bool hats {list hat}}
@@ -414,6 +414,16 @@ tacky::type ::tacky::core::wire::jsonify_type {
         meetings/providers      {list meeting_provider}
         otr/state               {dict {fingerprint_changed bool}}
         otr/resources           list
+        chatmail/status         {dict {}}
+        chatmail/contact        {dict {verified bool}}
+        chatmail/invite         {dict {expires int}}
+        chatmail/prefs          {dict {strangers bool mdn bool}}
+        ox/status               {dict {backup bool}}
+        ox/backup               {dict {}}
+        ox/chat_state           {dict {enabled bool sendable bool keys int}}
+        ox/is_enabled           bool
+        ox/set_enabled          bool
+        ox/trust_list           {list {dict {active bool usable bool revoked bool encrypts bool first_seen int}}}
         mtproto/state           {dict {emoji list key_hash base64 layer int peer_layer int ttl int created int rekeyed_at int verified bool}}
         mtproto/fingerprint     {dict {emoji list key_hash base64 identicon base64}}
         mtproto/chats           {list {dict {mine bool}}}
@@ -702,6 +712,8 @@ tacky::type ::tacky::core::wire::jsonify_type {
         conn/<PowProgress>      {dict {difficulty int tries int elapsed_ms int}}
         muc/<Invite>            {dict {request bool}}
         notify/<MissedCall>     {dict {timestamp int video bool}}
+        ox/<Enabled>            {dict {value bool}}
+        ox/<TrustList>          {dict {trustList {list {dict {active bool usable bool revoked bool encrypts bool first_seen int}}}}}
         otr/<State>             {dict {fingerprint_changed bool}}
         stickers/<CreateProgress> {dict {done int total int}}
         storage/<MigrateProgress> {dict {done int total int}}
@@ -742,6 +754,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         notify/<SealedRead>     {dict {chat string timestamp int}}
         push/<Refused>          {dict {public bool definitive bool retry int}}
         push/<Accepted>         {dict {public bool}}
+        chatmail/<KeyChanged>   {dict {verified bool}}
         mtproto/<State>         {dict {emoji list key_hash base64 layer int ttl int verified bool}}
         mtproto/<Request>       {dict {date int}}
         mtproto/<Screenshot>    {dict {ids list}}

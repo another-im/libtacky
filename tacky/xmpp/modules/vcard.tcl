@@ -326,7 +326,7 @@ proc ::tacky::vcardmap::parseTemp {vcard} {
     set impp {}
     foreach jj [Kids $vcard JABBERID] {
         set v [string trim [dict get $jj body]]
-        if {$v ne ""} { lappend impp xmpp:$v }
+        if {$v ne ""} { lappend impp xmpp:[::tacky::XmppUriPath $v] }
     }
     dict set p impp $impp
     set org [lindex [Kids $vcard ORG] 0]
@@ -661,7 +661,7 @@ proc ::tacky::vcardmap::TempList {children field values} {
             # Only an xmpp: address has a vcard-temp element.
             set values [lmap v $values {
                 if {![string match -nocase xmpp:* $v]} continue
-                string range $v 5 end
+                ::tacky::XmppUriPathJid [string range $v 5 end]
             }]
             set values [lrange $values 0 0]
         }

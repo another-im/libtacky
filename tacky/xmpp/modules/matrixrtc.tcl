@@ -384,7 +384,8 @@ tacky::type tacky_matrixrtc {
         if {![dict exists $Sess $jid]} { return $st }
         set declined {}
         foreach who [dict keys [dict getdef [dict get $Sess $jid] declined {}]] {
-            lappend declined [MxidJid $who [$self Gateway $jid]]
+            set who [MxidJid $who [$self Gateway $jid]]
+            if {$who ne ""} { lappend declined $who }
         }
         dict set st declined $declined
         dict set st deafened [dict getdef [dict get $Sess $jid] deaf 0]
@@ -818,13 +819,8 @@ tacky::type tacky_matrixrtc {
             video [expr {$intent eq "video"}] relates [J jval $content m.relates_to event_id]
     }
 
-    # @user:server -> the gateway user's JID (the localpart XEP-0106
-    # escaped, % before the server): matrix.tcl JidMxid's inverse.
-    proc MxidJid {mxid gw} {
-        if {![regexp {^@([^:]+):(.+)$} $mxid -> user server]} { return "" }
-        set esc [string map {\\ {\5c} { } {\20} {"} {\22} & {\26} ' {\27} / {\2f} : {\3a} < {\3c} > {\3e} @ {\40}} $user]
-        return [jid norm "$esc%$server@$gw"]
-    }
+    # @user:server -> the gateway user's JID (megolm-0 §1.1), "" for none.
+    proc MxidJid {mxid gw} { ::tacky::xmpp::megolm::gateway_jid $mxid $gw }
 
     # 32 random bytes in a fresh id's alphabet.
     proc NewId {} {
@@ -1219,6 +1215,11 @@ tacky::type tacky_matrixrtc {
             jlog inform "matrixrtc: a ring in $jid from [dict get $ev sender], who is in no call, ignored"
             return
         }
+        # An id no JID at the gateway stands for: nobody to show as ringing.
+        if {[MxidJid [dict get $from user] [$self Gateway $jid]] eq ""} {
+            jlog inform "matrixrtc: a ring in $jid from [dict get $ev sender], an id with no JID, ignored"
+            return
+        }
         lappend Rung $evid
         if {[llength $Rung] > 256} { set Rung [lrange $Rung end-255 end] }
         set now [tacky::clock milliseconds]
@@ -1269,7 +1270,7 @@ tacky::type tacky_matrixrtc {
         # ringing is an ordinary ring, our legacy call left as it is.
         set peer ""
         catch {set peer [$m PeerMxid $jid]}
-        if {$sender ne $peer} {
+        if {$peer eq "" || $sender ne $peer} {
             jlog inform "matrixrtc: a MatrixRTC ring in $jid from $sender, not the peer ($peer), while our legacy call is out: rings as any"
             return 0
         }
@@ -1407,7 +1408,7 @@ tacky::type tacky_matrixrtc {
         }
         set peer ""
         catch {set peer [[$self Matrix] PeerMxid $jid]}
-        if {$sender ne $peer} return
+        if {$peer eq "" || $sender ne $peer} return
         jlog inform "matrixrtc: $sender declined our call in $jid"
         $self Leave $jid declined
     }
@@ -2099,7 +2100,7 @@ tacky::type tacky_matrixrtc {
 # cleared every pc's hook, releases them and frees the cryptor.
 proc ::tacky::xmpp::client::matrixrtc::Cryptor {c self verb args} {
     variable Ctx
-    set who [expr {[lindex $args 0] eq $self ? "" : [lindex $args 0]}]
+    set who [if {[lindex $args 0] eq $self} {string cat ""} else {lindex $args 0}]
     switch -- $verb {
         set_key   { ::tacky::matrixrtc cryptor set_key $c $who [lindex $args 1] [lindex $args 2] }
         use_key   { if {$who eq ""} { ::tacky::matrixrtc cryptor use $c [lindex $args 1] } }

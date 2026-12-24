@@ -2,10 +2,13 @@
 
 ## 1.5.0-beta2 — 2026-12-24
 
-The second beta: reactions and voice channels sealed, a locked phone that
-keeps strangers out, camera and screen together, and messages that were lost
-or doubled. **By default a locked phone no longer rings for a stranger**
-(under "Security").
+The second beta, and the last with new features but for the pieces the
+gateways share: a MUX room encrypted from its first line, reactions and
+voice channels sealed, a locked phone that keeps strangers out, camera and
+screen together, and messages that were lost or doubled. **By default a
+locked phone no longer rings for a stranger** (under "Security"). OpenPGP
+and Delta Chat are in it as options, off until an account turns them on;
+Delta Chat is experimental.
 
 Breaking
 - **Media in MUX voice channels is always encrypted; the way to turn it off
@@ -22,8 +25,53 @@ Breaking
   under way stays encrypted whatever the channel says meanwhile, and ends
   rather than go on in the clear. Unencrypted text channels are not
   affected.
+- **In a private group everyone now sees everyone's address.** Not
+  libtacky's doing, but its hosts have to say it: from 0.4.0-beta2 on the
+  service makes a private group's (and a team's) lobby encrypted unless it is
+  asked not to, and OMEMO needs the members' addresses. Until then only the
+  admins saw them. It is so for a group made by an older version of this
+  library too.
 
 Security
+- **A hostile OpenPGP key or message cannot hold the client**: sizes, parts,
+  recipients, signatures, nested compression and passphrase costs are bounded
+  before the work is done. No RSA, DSA or Elgamal secret key is ever made or
+  taken. DSA, Elgamal, Ed448 and X448 keys, and RSA ones under 2048 or over
+  4096 bits, are not read. Two advisories come with rPGP 0.22.1 and are let
+  through in `audit.toml`: RUSTSEC-2023-0071 is in RSA's secret key operations,
+  which are never done here, RUSTSEC-2026-0620 in code only a nightly Rust
+  compiler builds. (rPGP 0.23 has neither, and needs three crates that exist
+  only as pre-releases.)
+- **A server cannot replay an OpenPGP message as a new one** or bring an old
+  edit, reaction or pin back over a newer one: a signed message counts once, a
+  change by the time its author signed. An envelope nobody signed, which
+  anyone can make, is shown as untrusted and changes nothing of a sealed
+  message, an app or a call.
+- **A room that was encrypted with OMEMO here is never written to in the
+  clear by what the room or its service says of itself later** (in 1.4.3
+  too). When it is no longer members-only or non-anonymous, names itself a
+  gateway or a clear channel, OMEMO stays on, a message written there fails
+  `encrypt`, and only the user's `omemo set_enabled` 0 lets the chat go on
+  in the clear; `omemo chat_state` gives the reason `room_was_encrypted`. So
+  does a room the user switched OMEMO on in. A room never encrypted here, a
+  gateway's and a public one somebody encrypts into go as before.
+- **What is written to a MUX room waits until the room has said whether it is
+  encrypted**, stored, over a restart and offline: then it goes encrypted, or
+  as the chat's setting says into a clear one. A room that says nothing
+  within 30 s of a live stream fails the line; offline nothing fails for
+  waiting, in a channel neither. Files are not uploaded before
+  (`upload_slot` and `upload_file` answer when the room has), and into a room
+  that takes nothing in the clear a shared pin (`{CHATS ENCRYPT}`), a WebXDC
+  update (`{WEBXDC ENCRYPTED}`) and a meeting's invitation or answer
+  (`{MEETINGS ENCRYPTED}`) are never sent so. `chat_state` says
+  `mode_pending` meanwhile.
+- **What one stanza may cost is bounded further** (in 1.4.3 too): the
+  thumbnails, pubsub events and status codes read of one message, every
+  number by its length first, and what of a stanza goes into the log. One
+  `muc#admin` set changes at most 200 affiliations or roles in
+  `tacky::xmpp::mucservice`, and a `muc#maxhistoryfetch` that is empty or no
+  number is refused there. `tacky::xmpp::isint`, `uint` and `isdecimal` read
+  a number off the wire for any component.
 - **One message can no longer hold the client for minutes.** Every span a
   message's XEP-0428 `<fallback/>`s name was looked up by walking its whole
   body, with no bound on their number: a message of a thousand spans over
@@ -66,8 +114,107 @@ Security
   after such a call is decided, so a host woken by a push alone that stops
   there loses no ring. The one thing newly kept outside the main
   tier is the setting itself.
+- **Nothing goes in the clear to a room that has not said what it is.** An
+  address on a service known as MUX, a room's or a channel's, takes no words
+  before its room has answered once: after an update, a restored backup, or
+  while its server's rooms are being converted (`mux_encryption` `unknown`). A
+  lobby encrypted in a way this version does not know is not written to at all
+  (`unsupported`).
 
 Added
+- **OpenPGP for XMPP is back (XEP-0373 and XEP-0374), as an option of each
+  account, off until you turn it on.** `setting set -acc A -key
+  openpgp_enabled -value 1` makes the module `ox`; while it is off nothing of
+  it is loaded, advertised, published or fetched, and its methods answer
+  `{TACKY MODULE_OFF ox}`. What a host needs:
+  - `ox set_enabled -jid J -value 1` writes one contact's chat under OpenPGP;
+    the first message makes the account's key and reads the contact's.
+    Replies, edits, reactions, retractions, receipts, pins and files go
+    inside the encryption. `ox chat_state` says whether a message could go
+    and why not. **A chat set to OpenPGP never goes in the clear or under
+    another encryption**: what cannot be encrypted fails (`fail_reason`
+    `encrypt`, the reason in `error`), also after OpenPGP was turned off. (An
+    edit or a retraction of an earlier OMEMO message goes as that message did.)
+  - Rows have `encryption` `openpgp` and `sender_fp` `pgp:<fingerprint>`;
+    `untrusted_sender` when no key known of the sender, or none the user lets
+    count, signed it. An edit's time (`edited_ts`) is the one its author
+    signed.
+  - `ox trust_list` and `ox trust` are the contact's keys and the user's word
+    on them, by OMEMO's rule: all are used until one is trusted. A key its
+    holder revoked (`revoked`) is never used again; an expired one, or one
+    nothing can be encrypted to (`encrypts` 0), is left out of a send. With
+    no other key `ox chat_state` says `peer_key_unusable`.
+  - `ox status`, `ox ensure`, `ox backup`, `ox restore`: the account's key,
+    one for all its devices. A device the user verified gets it through the
+    sync store; for any other, and after a restored account backup, which
+    leaves the key out, there is the 24-character code. `ox ensure -new 1` is
+    for a key that is lost. Events `<State>`, `<Enabled>`,
+    `<TrustList>`.
+  - Rooms are not covered, nor the chat with oneself; files are uploaded,
+    never sent directly. Say to the user that OpenPGP has no forward secrecy:
+    whoever gets the secret key reads every earlier message.
+  - A key a 1.3 beta left on the server is taken off it at the first connect
+    while OpenPGP is off; turned on, it is the account's key again.
+  - Not yet tried against a real server or another client; the messages are
+    read and written by GnuPG 2.4.
+- **Build option `WITH_OPENPGP`** (default 1): the crate `tacky-openpgp` over
+  rPGP 0.22.1 and the package `tacky::openpgp`; at 0 nothing of either is in
+  the library. `library version` and `tacky_protocols()` name `openpgp`. A
+  host of the browser build registers `Tackyopenpgp_Init` and links
+  `libtacky_openpgp.a` when `TACKY_BUILD_OPENPGP` is 1. For Tcl programs: what
+  the 1.3 betas had as `tacky::crypto::openpgp` is `tacky::openpgp`, and
+  `tacky::xmpp::chatmail::ox` is `tacky::xmpp::ox`.
+- **Delta Chat is back** (module `chatmail`, https://ns.another.im/mail/0,
+  docs/protocol/mail-0.md), a module of its own over OpenPGP: a build option
+  (`WITH_CHATMAIL`, which needs `WITH_OPENPGP`; the protocol `chatmail` in
+  `library version`, `TACKY_PROTOCOL_CHATMAIL` 0x100) and off until an
+  account turns it on (`setting set -acc A -key chatmail_enabled -value 1`;
+  its OpenPGP key, `ox`, comes on with it). Off, there is no module and
+  nothing is loaded, advertised, asked or published; its methods answer
+  `{TACKY MODULE_OFF chatmail}`. 1:1 chats, groups, files, albums, forwards,
+  replies, edits, retractions, reactions, receipts, the chat's timer and
+  SecureJoin invites both ways, as in the 1.3 betas, and since then:
+  - nothing goes in the clear into a chat that was encrypted, whatever this
+    device knows of the contact's key: the message fails (`openpgp`), and
+    with the module off or its gateway unknown it is refused
+    (`{MESSAGE CARRIER_OFF chatmail}`);
+  - what a mail teaches (keys, members, SecureJoin steps) is learnt from the
+    archive too, once, in the order of the signed dates: a group or an
+    invite answered while the device was away works, and a replayed or late
+    mail undoes nothing;
+  - a contact's changed key is told (`<KeyChanged>`); a cleartext header
+    replaces no key; a verified contact's key is replaced only by the user's
+    word (`chatmail accept_key`, `chatmail join -replace_key 1`,
+    `{CHATMAIL KEY_DIFFERS fpr}`);
+  - a group's members are stated by contacts the user knows, not by a
+    stranger's mail (`{CHATMAIL GROUP_UNKNOWN}`); groups of today's Delta
+    Chat, which names them only inside the encryption, land in their room;
+  - a signature counts only for whom the mail is written to, a clear marker,
+    reaction or timer does nothing to encrypted messages, and an old
+    correction takes nothing back;
+  - meetings, group calls, polls, contact cards and mini-app updates are
+    refused in an encrypted mail chat, with the module off too;
+  - a mail that came before the account's key, or whose ciphertext could not
+    be fetched, is a placeholder (`unreadable` `waiting`) and becomes the
+    message in its place later; a live one still being fetched is not lost
+    with the process;
+  - strangers' mail obeys `messages_from_strangers`; who answers an invite of
+    ours gets through;
+  - mails of a chat leave in the order they were written;
+  - one hostile mail is bounded (48 MiB, 32 times its ciphertext, 128 parts,
+    2 MiB of headers, 1000 addresses): a boundary of dashes held the 1.3
+    betas' reader 22 s.
+  - **experimental**: it has been tried with neither a real Delta Chat client
+    nor a real gateway, and its groups were rewritten last. There are no calls
+    yet. A member whom Delta Chat removes may still see the group as theirs,
+    and an old list can bring a removed member back. Turning it on publishes
+    the account's OpenPGP key. A device with the module off, or an older
+    version, on the same account can write to such a contact in the clear.
+    Until a SecureJoin a contact's key is taken on first use through the
+    gateway, and an invite code lets in whoever holds it for 7 days.
+- A module may carry a kind of chat its own way (message.tcl "Carriers") or
+  be there only when an account turned it on (client.tcl `OPTIONAL`), with
+  nothing of its name in the message module.
 - **A chat's own notification level can be taken away** (issue #149).
   `notify forget {acc, chat}` removes it with a mute's end and its quiet
   setting, on the account's other devices too: a room follows its
@@ -109,6 +256,69 @@ Added
 - **`history status` lists the account's outdated devices** (`outdated`:
   `device`, `jid`, `label`), those `history <DeviceOutdated>` tells of only
   once, for a host that missed the event.
+- **One-time keys with a claim service that is not the server**
+  (megolm-0 §4.1). On a server without the claim service, an entity its
+  disco#items lists with `https://ns.another.im/megolm/0#claim` (the
+  lowest JID of several) is the account's claim service: the device
+  publishes its pool for it, retracts the keys its `<claimed/>` messages
+  name, asks it at every connect which ones it handed out, and tops up,
+  two hundred new keys a day at most. A claimer whose peer's server
+  answers `service-unavailable` asks the service that server lists before
+  the live claim and the fallback key. A pool key a pre-key message used
+  is retracted when its item is still there, and a pool a listed service
+  had is replaced before another claim service gets one. With a server that has the
+  claim service it stays the one used.
+- **A MUX room can be end-to-end encrypted from its first line** (mux-0 6.4,
+  a service of 0.4.0-beta2 and later). `mux create -encryption omemo|none`
+  chooses it for good, offered where the service's policy says so
+  (`MuxPolicy.encrypted_lobby`; `create_by_presence` is new beside it); a room
+  made otherwise than asked is the error `mode_mismatch`. The room's own chat
+  says how its messages go wherever a channel's did: `ChatEntry.mux_encryption`,
+  `mux room`, `mux channels`, `MuxCreated`, `MuxJoined`, `MuxPreview`. Known as
+  encrypted, it stays so on this device, whatever the service says later
+  (`<ModeConflict>`).
+- **A group in which some encrypt and some do not**, once its server moved its
+  rooms to MUX, goes on being encrypted into from here. The host may ask the
+  user once: `ChatEntry.mux_lobby_choice`, `<LobbyChoice>`, `mux lobby_choice`.
+- **A converted room goes on alerting as before**: nobody is subscribed to
+  anything in it at first, so the first device to come sets the level its chat
+  had (every message, mentions, or none).
+- **`mucservice`: rooms made by presence (XEP-0045 10.1), where the backend
+  offers them.** Its `admit` answers `created 1` for the join that made the
+  room, which gives the creator 201 beside 110, and `room` says `locked 1`
+  until the owner's form is submitted. Until then the room is its creator's
+  alone: everybody else gets item-not-found for every request, the creator's
+  messages are not-acceptable, and nothing is archived. An empty submit (an
+  instant room) reaches the backend's `configure` and a cancelled one its
+  `destroy`; 104 follows every submit that unlocks the room, with 172 when it
+  became non-anonymous. The form may be asked for right after the join. A
+  backend that offers none of this is served as before. The memory backend
+  has `creating`.
+- **`mucservice`: under `-judge backend` the backend may say who changes which
+  setting** (ROOMINFO `configurable`): the owner's form then shows those
+  alone, to a moderator too. Without the key the form is an owner's, as
+  before; to destroy the room stays an owner's.
+- **A component can be given several addresses of its server.**
+  `tacky::xmpp::component new`'s `-host` is a list of `HOST`, `HOST:PORT` or
+  `[V6]:PORT` (`-port` for those that name none): a cluster's nodes, tried
+  in order, the wait of `-backoff` once each has been tried; a stream that ends
+  goes on at the next. A refusal (a wrong secret, an unknown host) stays
+  fatal and is not looked for elsewhere. `status`'s `address` is the one in
+  use. A single host works as before. `-connect-timeout` counts for each
+  address: with several, set it lower than its 20 s.
+- **`-answer-policy`: a component's host is asked before the package answers
+  by itself** (ping, version, time, disco#info and disco#items, bob, ad-hoc
+  commands). The callback gets the asker, the address asked, the namespace
+  and get or set, and answers `serve` or a stanza error condition with an
+  optional text; an error in it refuses.
+- For gateways: `jid escape` and `jid unescape` (XEP-0106); `gateway_jid`,
+  `gateway_user_id`, `gateway_room_jid`, `gateway_room_id` and `user_jid`
+  in `tacky::xmpp::megolm`; and
+  `tacky::xmpp::component disco H remove feature`.
+- **`calls list` tells what a screen made anew in a call has missed**: `since`
+  (when the call first connected, as `<Active>`), `video_track` and
+  `video_preview` (the `name` or `id` the last `<VideoTrack>` and
+  `<VideoPreview>` told). Each is left out while there is none.
 
 Changed
 - **A mute of a chat that had no level of its own leaves none behind**
@@ -126,8 +336,68 @@ Changed
   parentheses of its own. The refusals of the requests that run such a
   command (a room's hats, `register invite` and `create_account`) end the
   same way.
+- **The first line to a room never seen before waits until the room has said
+  what it is** (its disco#info, which every join asks). It may be a MUX room
+  that takes nothing in the clear (mux-0 §6.4). The wait ends with the answer,
+  an error, or the request's timeout, and the lines go in their order. A room
+  seen before waits for the join alone, as until now. Nothing to do for a host.
+- In a room our join made (201), a line sent while the first configuration is
+  on its way waits for the room's answer to it and for the disco#info after it.
+- **A Matrix user's JID behind a gateway (`u%srv@G`) is written by one exact
+  rule**, now in docs/protocol/megolm-0.md §1.1: every byte but a-z, 0-9 and
+  the punctuation a server leaves alone is `\xx`, capitals and letters outside
+  ASCII too, and a `#` or `!` in front, which is a room's. `@Bob:srv` and
+  `@bob:srv` were one JID before, and `@#x:srv` had a room's. A JID there that
+  is not written just so belongs to nobody, so that no one can stand beside a
+  contact as a second one. A gateway must write the same: `Bob%srv` is read as
+  `@bob:srv`, and a raw letter outside ASCII as no user.
+- **A call to a Matrix user in a chat that is not encrypted is an ordinary
+  call.** It goes as XEP-0353 and Jingle, which the gateway translates, and
+  such a call from them is taken; before, it was sent as plain Matrix events
+  (`m.call.*`). In an encrypted chat the call's events stay inside Megolm, as
+  before, and nothing of a call goes in the clear: a chat not known to be
+  encrypted is asked about first, a call offered in the clear in an encrypted
+  chat does not ring, and one whose chat is encrypted before its session
+  begins fails (`<Failed>`, "the chat is encrypted now"). A gateway that
+  announces only the events, and whose users announce no XEP-0353, gets the
+  events as before. `callable` is also 1 for an unencrypted chat with a
+  gateway's user who announces calls. On an ordinary call through a gateway
+  `gateway` is `matrix`, and there are no emoji to compare, as with any
+  gateway. Nothing to do for a host.
+- `calls start` to a Matrix user can now answer a sid and then tell
+  `<Failed>` where it was an error before: when only the gateway's answer
+  says that the chat is encrypted and it takes no calls there.
 
 Fixed
+- **The first message of a new member is no longer lost.** A message from an
+  OMEMO device this one did not know yet stayed "no key for this device yet"
+  for good, though the key was fetched a moment later. That could happen to
+  the first words of anybody who had just joined an encrypted room. The
+  message now waits: its row says so (`Message.unreadable` `sealed`), is not
+  counted as unread and does not alert. It opens in place (`message <Edited>`)
+  with one alert when the key is in. It waits over a restart too, and also
+  when it comes from the archive, in 1:1 chats and in a room's private chats.
+  After a day without a key it becomes the placeholder it was before. A forged
+  message gains nothing: nothing of it is read or spent while it waits.
+- `file cancel` also stops an upload that waits for a room to say whether it is
+  encrypted (`message upload_file`, a sent file or album). Before, it did
+  nothing and the upload started later.
+- "Not everyone here encrypts. Keep encrypting your messages?" is asked once
+  per account when it was answered with yes: the answer reaches the account's
+  other verified devices. A dismissed question may still come on each device.
+- **No message of an encrypted room stays unread, and no empty bubble, after a
+  restart** (in 1.4.4 too). What the newest page of a room's archive could not
+  open in its turn was passed over by the room's own settle: a message could
+  stay unread for good, and an edited one came back as an empty bubble.
+- **A component that is told much and says nothing stays connected on
+  Openfire.** Its keepalive counted from the last read alone, so one that
+  kept reading never pinged, and Openfire closes a component it has read
+  nothing from for six minutes. On a component's stream the interval now
+  counts from the last read or the last write, whichever is longer ago.
+- **An ad-hoc command's form shows in Cheogram and Monocles**, also where the
+  stage has a note: both draw the first of the two alone, and a component
+  wrote the note first. A step of a command that has ended or is not running
+  is refused with words for the user beside the condition.
 - **A Matrix one-time key's id is never published twice with different
   keys.** The Olm account was stored only once the server had answered a
   round of pool keys: a crash or a kill before that made the next start
@@ -241,6 +511,68 @@ Fixed
   for each other.
 - With `MEDIA_BACKEND=datachannel`, a picked microphone or speaker that is
   gone when the sound server comes back no longer ends the process.
+- **"Mentions only" in a MUX room no longer becomes "every message"** at the
+  next start: the client renewed its subscription to follow its nick, which the
+  service took for a wish.
+- A room whose address has a dot in it is no longer taken for another room's
+  channel: leaving `a` does not remove the bookmark of the room `a.b`.
+- **`mucservice` passes a refusal's application condition on.** A backend's
+  `component fail -app NODE` (or `app` in its answer, `-app` of notify
+  `posted`) lost the node on the way to the wire.
+- **An address with a dot is no longer taken for a channel by its form**
+  (mux-0 §3: a room may be called `a.b`). An invitation to a hidden room `a.b`
+  joined, or tried to join, the room `a`. Its token now decides which of the
+  two it is for; without a token `a.b` is joined itself. `muc direct_invite`
+  asks an unknown address of a MUX service what it is, and gives a room `a.b`
+  a token of its own.
+- **An autojoin bookmark never makes a room.** Where the room's disco#info said
+  nothing (a service still starting), the join could make a room that was gone.
+  It is now given up at once, and `muc <Gone>` is told.
+- After `muc cancel_config` in a room our join made, the client asks whether it
+  is still in the room, so a room that ended with it is left.
+- The Matrix gateway suites run on every rig; a test of the Matrix key backup
+  failed once in 256 runs.
+- **A link to a room or a user at a Matrix gateway works.** Such a JID holds
+  `#`, `%` and `\`, which were written into an `xmpp:` URI as they are: the
+  links of posts and spaces and of a contact card, and part of an invitation's
+  were cut short or refused. They are percent-encoded now (RFC 5122), and read
+  back; ordinary JIDs' links are unchanged.
+- **The video of a call offered by Firefox is no longer lost.** Firefox
+  writes the video of a voice and video offer with port 0 and
+  `a=bundle-only` (RFC 8843), which was read as a rejected section: the call
+  had no video and its answer one section too few. The same holds for a
+  camera the page adds during a call, and for the video a page publishes to a
+  LiveKit server. A bundled section that leaves the transport to the first
+  (RFC 8843) gets it in its Jingle content.
+- **A Conversations contact is heard on a page in Firefox that plays the
+  streams it is handed.** Conversations names its tracks in no stream (`msid`
+  `- my-audio-track`), and Firefox then makes none; the SDP for the media
+  engine leaves such an `msid` out.
+- **No edit is lost in a room any more.** An edit that could not be proven to
+  be from the author of the message it names was dropped by 1.5.0-beta1. It is
+  now shown as a message of its own, and never changes the other message. The
+  same person's next edits of that message change this one, so there is one
+  bubble, not one for each edit. This also holds for an edit that came before
+  its message, and for one that came with no occupant id at all.
+- **People stay who they are when a room service changes its occupant ids**
+  (ejabberd 26.12 does so once, with its update).
+  - Where the room showed a person's real JID with both ids, their edits,
+    deletions, captions, poll closes and reactions reach their older messages.
+    A changed reaction or vote counts once.
+  - Our own messages under our old id are ours in every room that shows us our
+    own JID, hidden-JID rooms too. Our old reactions and votes can be taken
+    back there.
+  - In a room that shows no JIDs nothing can be proven for other people. An
+    edit of an older message is a message of its own, a deletion of one does
+    nothing, and an old reaction stays beside the new one.
+- Somebody who is given another person's occupant id, in a room that shows
+  JIDs, cannot edit, delete or react for that person.
+- **A text that reads as a number stays as written, in the last places.** An
+  OAuth token of digits alone was sent as the number (0012345 as 12345) and
+  refused; a thread named `007` could not be marked read; the verification of
+  a device of one's own at the resource `007` went to every device; and ids,
+  addresses that are a bare domain, a machine's name of digits and refusals'
+  words could be altered the same way.
 
 Known in this beta
 - A one-to-one call and a Muji group call still carry one video: the
@@ -261,6 +593,10 @@ Known in this beta
 - With the datachannel backend the sound can take 10 s to return after the
   sound server restarted, and a device picked while it was away does not
   come back in that call.
+- Calls to a Matrix contact by Jingle have not met a real gateway yet, and
+  the encrypted lobby needs a MUX service of 0.4.0-beta2.
+- A line written to a room the user switched OMEMO on in, which never says
+  what it is, waits without end.
 
 ## 1.5.0-beta1 — 2026-12-24
 

@@ -1044,7 +1044,7 @@ tacky::type tacky_muxvoice {
         set index [xsearch $ks -get @index]
         set me [$self SelfKey $from]
         if {$sender eq "" || [string length $sender] > 256 || $sender eq $me
-                || ![string is entier -strict $index] || $index < 0 || $index > 255} {
+                || ![::tacky::xmpp::isint $index] || $index < 0 || $index > 255} {
             jlog inform "muxvoice: $from: a malformed frame key: dropped"
             return
         }
@@ -2366,7 +2366,7 @@ proc ::tacky::muxvoice::Rand {} {
 proc ::tacky::xmpp::client::muxvoice::Cryptor {c self verb args} {
     variable Ctx
     if {![info exists Ctx]} { set Ctx {} }
-    set who [expr {[lindex $args 0] eq $self ? "" : [lindex $args 0]}]
+    set who [if {[lindex $args 0] eq $self} {string cat ""} else {lindex $args 0}]
     switch -- $verb {
         set_key   { ::tacky::livekit cryptor set_key $c $who [lindex $args 1] [lindex $args 2] }
         use_key   { if {$who eq ""} { ::tacky::livekit cryptor use $c [lindex $args 1] } }

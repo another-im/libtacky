@@ -28,6 +28,8 @@
  *                    tacky-livekit (ext/livekit)
  *   X(Tackymatrixrtc) the package tacky::matrixrtc, the same commands for
  *                    the MatrixRTC module (ext/livekit, Tackymatrixrtc_Init)
+ *   X(Tackyopenpgp)  the package tacky::openpgp, OpenPGP over tacky-openpgp
+ *                    (ext/openpgp)
  *   X(Tackycrypto)     the tacky::crypto package, hashes and ciphers over
  *                    tacky-crypto (ext/crypto)
  *   X(Tackymedia)    tacky::media::rtc, the media binding with no
@@ -42,7 +44,7 @@
  *                    defines with TACKY_WITH_LIVEKIT and WITH_MATRIXRTC=1
  *
  * The end-to-end encryption protocols are build options (deps.mk's
- * WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_LIVEKIT, WITH_MATRIXRTC): the
+ * WITH_OMEMO, WITH_OLM, WITH_OTR, WITH_MTPROTO, WITH_LIVEKIT, WITH_MATRIXRTC, WITH_OPENPGP): the
  * Makefile defines TACKY_WITHOUT_<P> for each one left out, and its Init
  * is then not called (nor linked: its archives are not merged). Without
  * any of these defines the list is the full one. TACKY_PROTOCOLS is the
@@ -98,9 +100,26 @@
 #define TACKY_PROTOCOLS_MATRIXRTC 0u
 #endif
 
+#ifdef TACKY_WITHOUT_OPENPGP
+#define TACKY_EXTENSIONS_OPENPGP(X)
+#define TACKY_PROTOCOLS_OPENPGP 0u
+#else
+#define TACKY_EXTENSIONS_OPENPGP(X) X(Tackyopenpgp)
+#define TACKY_PROTOCOLS_OPENPGP TACKY_PROTOCOL_OPENPGP
+#endif
+
+/* Delta Chat has no extension of its own (Tcl over OpenPGP's):
+ * TACKY_WITHOUT_CHATMAIL (WITH_CHATMAIL=0) only clears its bit. */
+#ifdef TACKY_WITHOUT_CHATMAIL
+#define TACKY_PROTOCOLS_CHATMAIL 0u
+#else
+#define TACKY_PROTOCOLS_CHATMAIL TACKY_PROTOCOL_CHATMAIL
+#endif
+
 /* The protocols built in, as tacky_protocols() answers them. */
 #define TACKY_PROTOCOLS (TACKY_PROTOCOLS_OMEMO | TACKY_PROTOCOLS_OLM | TACKY_PROTOCOLS_OTR | \
-                         TACKY_PROTOCOLS_MTPROTO | TACKY_PROTOCOLS_LIVEKIT | TACKY_PROTOCOLS_MATRIXRTC)
+                         TACKY_PROTOCOLS_MTPROTO | TACKY_PROTOCOLS_LIVEKIT | TACKY_PROTOCOLS_MATRIXRTC | \
+                         TACKY_PROTOCOLS_OPENPGP | TACKY_PROTOCOLS_CHATMAIL)
 
 #define TACKY_EXTENSIONS(X) \
     X(Sqlite3)              \
@@ -111,5 +130,6 @@
     TACKY_EXTENSIONS_MTPROTO(X) \
     TACKY_EXTENSIONS_LIVEKIT(X) \
     TACKY_EXTENSIONS_MATRIXRTC(X) \
+    TACKY_EXTENSIONS_OPENPGP(X) \
     X(Tackycrypto)          \
     TACKY_EXTENSIONS_AV(X)

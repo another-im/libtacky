@@ -586,8 +586,16 @@ pub fn scripted(port: u16, framed: bool) -> Client {
 /// Accepts one connection, reads and never answers; when the client let the
 /// socket go, or `None` if it still held it after `T`.
 pub fn stall_one(l: TcpListener) -> std::thread::JoinHandle<Option<Instant>> {
-    std::thread::spawn(move || {
+    stall_one_told(l).1
+}
+
+/// `stall_one`, telling when it has the connection: a client let go before
+/// that never comes, and the accept waits for ever.
+pub fn stall_one_told(l: TcpListener) -> (std::sync::mpsc::Receiver<()>, std::thread::JoinHandle<Option<Instant>>) {
+    let (tell, taken) = std::sync::mpsc::channel();
+    let server = std::thread::spawn(move || {
         let (mut sock, _) = l.accept().unwrap();
+        let _ = tell.send(());
         sock.set_read_timeout(Some(T)).unwrap();
         let mut buf = [0u8; 4096];
         loop {
@@ -600,7 +608,8 @@ pub fn stall_one(l: TcpListener) -> std::thread::JoinHandle<Option<Instant>> {
                 Err(_) => return Some(Instant::now()),
             }
         }
-    })
+    });
+    (taken, server)
 }
 
 /// A port nothing listens on.

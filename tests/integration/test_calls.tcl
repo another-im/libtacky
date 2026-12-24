@@ -396,6 +396,50 @@ namespace eval ::test::calls_int {
                 [expr {"failed" in [::test::calls_int::states Juliet $sid]}]
         } -result {1 screen camera active active 1 1 0 0 0 0 0}
 
+    # The caller's offer with its video as Firefox writes it under max-bundle
+    # (RFC 8843): port 0, a=bundle-only. The engine's own is port 9.
+    proc bundleOnly {} {
+        rename ::jinglesdp::from_sdp ::jinglesdp::from_sdp__real
+        proc ::jinglesdp::from_sdp {sdp args} {
+            if {[string match *a=setup:actpass* $sdp] && [regexp {m=video 9} $sdp]} {
+                regsub {(m=video) 9( [^\r\n]*\r?\n)} $sdp "\\1 0\\2a=bundle-only\r\n" sdp
+                incr ::test::calls_int::BundleOnly
+            }
+            tailcall ::jinglesdp::from_sdp__real $sdp {*}$args
+        }
+    }
+    proc unbundleOnly {} {
+        rename ::jinglesdp::from_sdp ""
+        rename ::jinglesdp::from_sdp__real ::jinglesdp::from_sdp
+    }
+
+    test calls-int-video-offered-bundle-only \
+        {Romeo's video call whose offer has the video at port 0 with a=bundle-only, as Firefox's: Juliet gets both contents, the call is active with video both ways, and nobody is warned} \
+        {*}$common -constraints {withServer realMedia screenMedia} -body {
+            variable BundleOnly 0
+            bundleOnly
+            try {
+                set sid [tacky calls start -acc $ROMEO -to $JULIET -video 1]
+                waitUntil {[set ::test::calls_int::IncomingSid] eq $sid}
+                tacky calls accept -acc $JULIET -sid $sid
+                waitUntil {
+                    "active" in [::test::calls_int::states Romeo $sid] &&
+                    "active" in [::test::calls_int::states Juliet $sid]
+                } 30000
+                set rr [rowOf $ROMEO $sid]
+                set jr [rowOf $JULIET $sid]
+                set out [list [expr {$BundleOnly > 0}] \
+                    [dict getdef $rr video_local 0] [dict getdef $rr video_remote 0] \
+                    [dict getdef $jr video_local 0] [dict getdef $jr video_remote 0] \
+                    [llength [set ::test::calls_int::RomeoWarnings]] [llength [set ::test::calls_int::JulietWarnings]]]
+                tacky calls hangup -acc $ROMEO -sid $sid
+                waitUntil {"ended" in [::test::calls_int::states Juliet $sid]}
+            } finally {
+                unbundleOnly
+            }
+            set out
+        } -result {1 1 1 1 1 0 0}
+
     # --- Hang-up after an answered XEP-0353 call, at each point ---
     #
     # Interop batch 2 (2026-11-10): after a call answered with <proceed/>

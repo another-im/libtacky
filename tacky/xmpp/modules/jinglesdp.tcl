@@ -157,7 +157,7 @@ proc jinglesdp::to_sdp {jingleStanza args} {
         xsearch $description payload-type -script pt {
             set id [xsearch $pt -get @id]
             if {$id eq ""} { error "payload-type missing id" }
-            if {![string is integer -strict $id]} { error "payload-type id is not a number" }
+            if {![::tacky::xmpp::isint $id]} { error "payload-type id is not a number" }
             lappend formats $id
             foreach attr {ptime maxptime} {
                 set v [xsearch $pt -get @$attr]
@@ -232,6 +232,11 @@ proc jinglesdp::to_sdp {jingleStanza args} {
                 if {![regexp {^[A-Za-z0-9!#$%&'*+.^_`{|}~-]{1,64}$} $pn]} {
                     error "source parameter name is not a token"
                 }
+                # "- track" (Conversations) is an msid of no stream (RFC
+                # 8830). Firefox makes no stream for it, so a page that
+                # plays streams stays silent, but does for a track of no
+                # msid; no backend needs the track's name.
+                if {$pn eq "msid" && [lindex [split $pv " "] 0] eq "-"} continue
                 if {$pv eq ""} {
                     lappend mediaAttrs ssrc "$sid $pn"
                 } else {
@@ -344,10 +349,10 @@ proc jinglesdp::DataChannelBlock {name wrapped} {
     AppendTransportAttrs $transport mediaAttrs
     lappend mediaAttrs mid $name
     set port [xsearch $wrapped -get @sctp-port]
-    if {![string is integer -strict $port]} { set port $DEFAULT_SCTP_PORT }
+    if {![::tacky::xmpp::isint $port]} { set port $DEFAULT_SCTP_PORT }
     lappend mediaAttrs sctp-port $port
     set maxSize [xsearch $wrapped -get @max-message-size]
-    if {[string is integer -strict $maxSize]} {
+    if {[::tacky::xmpp::isint $maxSize]} {
         lappend mediaAttrs max-message-size $maxSize
     }
     xsearch $transport candidate -script cand {
@@ -451,10 +456,10 @@ proc jinglesdp::PayloadTypeToSdp {pt} {
     if {$name eq ""} { error "payload-type missing name" }
     # The peer's numbers are checked before they are compared: `==` on a
     # word falls back to a string compare and would let junk into the SDP.
-    if {$clock ne "" && ![string is integer -strict $clock]} {
+    if {$clock ne "" && ![::tacky::xmpp::isint $clock]} {
         error "payload-type $id clockrate is not a number"
     }
-    if {$channels ne "" && (![string is integer -strict $channels] || $channels < 1)} {
+    if {$channels ne "" && (![::tacky::xmpp::isint $channels] || $channels < 1)} {
         error "payload-type $id channels is not a count"
     }
     if {$channels eq "" || $channels == 1} {
@@ -691,13 +696,9 @@ proc jinglesdp::from_sdp {sdp args} {
 
     set parsed [ParseSdp $sdp]
     set sessionAttrs [dict get $parsed attrs]
-    # A rejected m-section (port zero, RFC 3264 §6) describes nothing to
-    # send or receive: no content comes of it, nor a group word.
-    set mediaList {}
-    foreach media [dict get $parsed media] {
-        if {[dict get $media port] eq "0"} continue
-        lappend mediaList $media
-    }
+    # A rejected m-section describes nothing to send or receive: no
+    # content comes of it, nor a group word.
+    set mediaList [Live $parsed]
 
     # Every a=group line (RFC 5888 allows several: BUNDLE beside LS),
     # each naming only the mids this SDP has.
@@ -729,6 +730,73 @@ proc jinglesdp::from_sdp {sdp args} {
                 $opts(-creator) $opts(-initiator)]
         }
     }
+}
+
+# The m-sections of an SDP that are not rejected, as ParseSdp has them, in
+# order ("Live").
+proc jinglesdp::live_media {sdp} {
+    return [Live [ParseSdp $sdp]]
+}
+
+# For each m-section of a parsed SDP, in order, 1 when it is rejected.
+# Port zero says so (RFC 3264 §6), but not beside a=bundle-only (RFC 8843
+# §6), which offers the section on the transport of its BUNDLE group and on
+# no other: Firefox writes every section but the first so under max-bundle.
+# Without a group that has a section with a port it has no transport, and
+# is rejected after all.
+proc jinglesdp::Rejected {parsed} {
+    set tags [BundleTags $parsed]
+    set out {}
+    foreach media [dict get $parsed media] {
+        set attrs [dict get $media attrs]
+        lappend out [expr {[dict get $media port] eq "0" && !([mm_has $attrs bundle-only]
+            && [dict exists $tags [mm_first $attrs mid [dict get $media media]]])}]
+    }
+    return $out
+}
+
+# mid -> the m-section whose transport it shares: the first of its BUNDLE
+# group with a port. A group with none names nobody.
+proc jinglesdp::BundleTags {parsed} {
+    set byMid {}
+    foreach media [dict get $parsed media] {
+        dict set byMid [mm_first [dict get $media attrs] mid [dict get $media media]] $media
+    }
+    set out {}
+    foreach group [mm_get_all [dict get $parsed attrs] group] {
+        set mids [lassign [regexp -all -inline {\S+} $group] semantics]
+        if {$semantics ne "BUNDLE"} continue
+        foreach tag $mids {
+            if {![dict exists $byMid $tag] || [dict get $byMid $tag port] eq "0"} continue
+            foreach mid $mids { dict set out $mid [dict get $byMid $tag] }
+            break
+        }
+    }
+    return $out
+}
+
+# The m-sections that are not rejected. One in a BUNDLE group may leave
+# the transport's attributes to the group's first (in an offer when it
+# is bundle-only, in an answer always: RFC 8843); a content is read by itself, so it gets them here. The
+# candidates stay with the first, whose transport it is.
+proc jinglesdp::Live {parsed} {
+    set tags [BundleTags $parsed]
+    set out {}
+    foreach media [dict get $parsed media] rejected [Rejected $parsed] {
+        if {$rejected} continue
+        set attrs [dict get $media attrs]
+        set mid [mm_first $attrs mid [dict get $media media]]
+        if {[dict exists $tags $mid] && ![mm_has $attrs ice-ufrag]} {
+            set shared [dict get $tags $mid attrs]
+            foreach key {ice-ufrag ice-pwd ice-options fingerprint setup rtcp-mux} {
+                if {[mm_has $attrs $key] || ![mm_has $shared $key]} continue
+                lappend attrs $key [mm_first $shared $key]
+            }
+            dict set media attrs $attrs
+        }
+        lappend out $media
+    }
+    return $out
 }
 
 # Parse a raw SDP string into {attrs {} media {{...} {...}}} with each media
