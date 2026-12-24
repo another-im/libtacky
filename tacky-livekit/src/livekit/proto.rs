@@ -260,6 +260,24 @@ fn m_rep_string(dst: &mut Vec<String>, f: Field<'_>) -> Result<(), Error> {
     dst.push(text(len_of(f)?)?);
     Ok(())
 }
+/// A repeated enum: packed, as proto3 writes it, or one varint a field.
+fn m_rep_int32(dst: &mut Vec<i32>, f: Field<'_>) -> Result<(), Error> {
+    match f {
+        Field::Varint(v) => {
+            charge(Some(dst.len()))?;
+            dst.push(v as i32);
+            Ok(())
+        }
+        Field::Len(mut b) => {
+            while !b.is_empty() {
+                charge(Some(dst.len()))?;
+                dst.push(varint(&mut b)? as i32);
+            }
+            Ok(())
+        }
+        _ => Err(Error::Encoding),
+    }
+}
 fn m_map_string(dst: &mut BTreeMap<String, String>, f: Field<'_>) -> Result<(), Error> {
     charge(Some(dst.len()))?;
     let mut entry = (String::new(), String::new());
@@ -332,6 +350,15 @@ fn w_rep_string(out: &mut Vec<u8>, n: u32, v: &[String]) {
         put_len(out, n, s.as_bytes());
     }
 }
+fn w_rep_int32(out: &mut Vec<u8>, n: u32, v: &[i32]) {
+    if !v.is_empty() {
+        let mut packed = Vec::new();
+        for i in v {
+            put_varint(&mut packed, i64::from(*i) as u64);
+        }
+        put_len(out, n, &packed);
+    }
+}
 fn w_map_string<'a>(out: &mut Vec<u8>, n: u32, v: impl IntoIterator<Item = (&'a String, &'a String)>) {
     for (k, val) in v {
         let mut entry = Vec::new();
@@ -352,6 +379,7 @@ macro_rules! kind_type {
     (msg $t:ty) => { Option<$t> };
     (rep $t:ty) => { Vec<$t> };
     (rep_string) => { Vec<String> };
+    (rep_int32) => { Vec<i32> };
     (map_string) => { BTreeMap<String, String> };
 }
 
@@ -366,6 +394,7 @@ macro_rules! kind_merge {
     (msg, $d:expr, $f:expr) => { m_msg(&mut $d, $f) };
     (rep, $d:expr, $f:expr) => { m_rep(&mut $d, $f) };
     (rep_string, $d:expr, $f:expr) => { m_rep_string(&mut $d, $f) };
+    (rep_int32, $d:expr, $f:expr) => { m_rep_int32(&mut $d, $f) };
     (map_string, $d:expr, $f:expr) => { m_map_string(&mut $d, $f) };
 }
 
@@ -380,6 +409,7 @@ macro_rules! kind_write {
     (msg, $o:expr, $n:expr, $v:expr) => { w_msg($o, $n, &$v) };
     (rep, $o:expr, $n:expr, $v:expr) => { w_rep($o, $n, &$v) };
     (rep_string, $o:expr, $n:expr, $v:expr) => { w_rep_string($o, $n, &$v) };
+    (rep_int32, $o:expr, $n:expr, $v:expr) => { w_rep_int32($o, $n, &$v) };
     (map_string, $o:expr, $n:expr, $v:expr) => { w_map_string($o, $n, &$v) };
 }
 
@@ -466,6 +496,14 @@ pub mod disconnect_reason {
     pub const CLIENT_INITIATED: i32 = 1;
 }
 
+/// `RequestResponse.Reason` (the ones a client acts on).
+pub mod request_reason {
+    /// Done.
+    pub const OK: i32 = 0;
+    /// The participant's permission does not allow it.
+    pub const NOT_ALLOWED: i32 = 2;
+}
+
 /// `VideoQuality`.
 pub mod video_quality {
     /// The lowest layer.
@@ -529,6 +567,18 @@ message! {
 }
 
 message! {
+    /// `ParticipantPermission`: what the server lets a participant do.
+    ParticipantPermission {
+        /// It may subscribe.
+        can_subscribe: bool = 1,
+        /// It may publish: the sources below, or any when none is named.
+        can_publish: bool = 2,
+        /// The [`track_source`]s it may publish.
+        can_publish_sources: rep_int32 = 9,
+    }
+}
+
+message! {
     /// `ParticipantInfo`.
     ParticipantInfo {
         /// The participant's sid (`PA_...`).
@@ -543,6 +593,8 @@ message! {
         metadata: string = 5,
         /// Its display name.
         name: string = 9,
+        /// What it may do (its own as the server sends it to it).
+        permission: msg[ParticipantPermission] = 11,
         /// Whether it publishes.
         is_publisher: bool = 13,
         /// STANDARD 0, INGRESS 1, EGRESS 2, SIP 3, AGENT 4.
@@ -788,6 +840,17 @@ message! {
 }
 
 message! {
+    /// `RequestResponse`: the server's answer to a request it did not just
+    /// carry out.
+    RequestResponse {
+        /// [`request_reason`].
+        reason: int32 = 2,
+        /// The `AddTrackRequest` it answers.
+        add_track: msg[AddTrackRequest] = 5,
+    }
+}
+
+message! {
     /// `ReconnectResponse`.
     ReconnectResponse {
         /// STUN and TURN servers.
@@ -950,6 +1013,8 @@ pub enum SignalResponse {
     Reconnect(ReconnectResponse),
     /// 20: the answer to a [`Ping`].
     Pong(Pong),
+    /// 22: a request refused or put off.
+    RequestResponse(RequestResponse),
     /// 23: a track we subscribed to is flowing.
     TrackSubscribed(TrackSubscribed),
     /// Any other message, by its field number: not decoded.
@@ -969,7 +1034,7 @@ impl SignalResponse {
             last = Some(match (n, field) {
                 (16, Field::Len(b)) => SignalResponse::RefreshToken(text(b)?),
                 (18, Field::Varint(v)) => SignalResponse::PongLegacy(v as i64),
-                (1..=6 | 8..=12 | 16..=20 | 23, Field::Len(b)) => match n {
+                (1..=6 | 8..=12 | 16..=20 | 22 | 23, Field::Len(b)) => match n {
                     1 => SignalResponse::Join(Message::decode(b)?),
                     2 => SignalResponse::Answer(Message::decode(b)?),
                     3 => SignalResponse::Offer(Message::decode(b)?),
@@ -984,10 +1049,11 @@ impl SignalResponse {
                     17 => SignalResponse::TrackUnpublished(Message::decode(b)?),
                     19 => SignalResponse::Reconnect(Message::decode(b)?),
                     20 => SignalResponse::Pong(Message::decode(b)?),
+                    22 => SignalResponse::RequestResponse(Message::decode(b)?),
                     23 => SignalResponse::TrackSubscribed(Message::decode(b)?),
                     _ => return Err(Error::Encoding),
                 },
-                (1..=6 | 8..=12 | 16..=20 | 23, _) => return Err(Error::Encoding),
+                (1..=6 | 8..=12 | 16..=20 | 22 | 23, _) => return Err(Error::Encoding),
                 (n, _) => SignalResponse::Other(n),
             });
         }
@@ -1019,6 +1085,7 @@ impl SignalResponse {
             }
             SignalResponse::Reconnect(m) => (19, m.encode()),
             SignalResponse::Pong(m) => (20, m.encode()),
+            SignalResponse::RequestResponse(m) => (22, m.encode()),
             SignalResponse::TrackSubscribed(m) => (23, m.encode()),
             SignalResponse::Other(n) => (*n, Vec::new()),
         };
@@ -1168,11 +1235,32 @@ mod tests {
             SignalResponse::PongLegacy(-3),
             SignalResponse::Reconnect(ReconnectResponse { ice_servers: join().ice_servers, last_message_seq: 4 }),
             SignalResponse::Pong(Pong { last_ping_timestamp: 1000, timestamp: 2000 }),
+            SignalResponse::RequestResponse(RequestResponse {
+                reason: request_reason::NOT_ALLOWED,
+                add_track: Some(AddTrackRequest { cid: "audio".into(), ..Default::default() }),
+            }),
             SignalResponse::TrackSubscribed(TrackSubscribed { track_sid: "TR_a".into() }),
             SignalResponse::Other(25),
         ] {
             assert_eq!(SignalResponse::decode(&r.encode()), Ok(r.clone()), "{r:?}");
         }
+    }
+
+    #[test]
+    fn a_permission_as_the_server_writes_it() {
+        // can_subscribe, can_publish, can_publish_data 0, the sources packed
+        // [MICROPHONE, CAMERA], a field unknown here (hidden 7).
+        let packed = [0x08, 1, 0x10, 1, 0x4a, 2, 2, 1, 0x38, 0];
+        let p = ParticipantPermission { can_subscribe: true, can_publish: true, can_publish_sources: vec![2, 1] };
+        assert_eq!(ParticipantPermission::decode(&packed), Ok(p.clone()));
+        // One varint a field, as proto3 lets a writer do; and ours is packed.
+        assert_eq!(ParticipantPermission::decode(&[0x08, 1, 0x10, 1, 0x48, 2, 0x48, 1]), Ok(p.clone()));
+        assert_eq!(p.encode(), [0x08, 1, 0x10, 1, 0x4a, 2, 2, 1]);
+        assert_eq!(ParticipantPermission::decode(&[0x4a, 1, 0x80]), Err(Error::Encoding));
+        assert_eq!(ParticipantPermission::decode(&[0x4d, 0, 0, 0, 0]), Err(Error::Encoding));
+        let mut many = Vec::new();
+        put_len(&mut many, 9, &vec![1; MAX_REPEATED + 1]);
+        assert_eq!(ParticipantPermission::decode(&many), Err(Error::Encoding));
     }
 
     #[test]

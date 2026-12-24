@@ -473,6 +473,11 @@ proc vc_frames {client sid key} {
 ::tcltest::testConstraint noRenegotiation [expr {[tacky_native_backend] eq "datachannel"}]
 
 # An audio call from juliet to romeo, up on both sides.
+proc vc_run {ms} {
+    set until [expr {[clock milliseconds] + $ms}]
+    while {[clock milliseconds] < $until} { vc_pump }
+}
+
 proc vc_audio_call {} {
     set sid [c.calls start -to $::test::vc::RBARE]
     vc_wait {[vc_has $::test::vc::RBARE <Incoming>]}
@@ -692,6 +697,48 @@ test video-rtc-screen-stop-releases {juliet stops sharing with her camera off (-
         set r
     } -result {{sharing {open 1 users 1}} {off {open 0 users 0} 1 1} {again {open 1 users 1}} {camera {open 0 users 0} 0 1}}
 
+test video-rtc-screen-given-up-for-no-camera {juliet ends her share by going back to a camera no one can open (issue #139): the capture stops, romeo gets no frame more, her video is off on both sides; set_screen_share 0 and set_video off end it too, and the camera comes back once there is one} \
+    -constraints {nativeMedia renegotiates screenCapture} {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        set r {}
+        set waits {}
+        set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) 1
+        set ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) none
+        try {
+            set sid [vc_audio_call]
+            foreach end {{set_video -on 1 -source camera} {set_screen_share -enabled 0} {set_video -on 0}} {
+                set before [vc_frames c2 $sid incoming]
+                c.calls set_video -sid $sid -on 1 -source screen
+                lappend waits [vc_wait {[vc_frames c2 $sid incoming] > $before + 5}]
+                c.calls set_screen_share -sid $sid -enabled 1
+                lappend waits [vc_wait {[vc_get $R <ScreenShare> -enabled] eq "1"}]
+                set ::_emitted {}
+                c.calls [lindex $end 0] -sid $sid {*}[lrange $end 1 end]
+                lappend waits [vc_wait {[vc_get $R <PeerState> -video_muted] eq "1"
+                    && [vc_get $R <ScreenShare> -enabled] eq "0"}]
+                # What was on its way, then nothing.
+                vc_run 700
+                set at [vc_frames c2 $sid incoming]
+                vc_run 1000
+                lappend r [list [::tacky::media::native::TestScreen] [expr {[vc_frames c2 $sid incoming] - $at}] \
+                    [dict get [lindex [c.calls list] 0] video_muted] [vc_has $J <Warning>]]
+            }
+            set ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) 1
+            set before [vc_frames c2 $sid incoming]
+            c.calls set_video -sid $sid -on 1 -source camera
+            lappend waits [vc_wait {[vc_frames c2 $sid incoming] > $before + 5}]
+            lappend r [list camera [dict get [::tacky::media::native::TestCamera] users] \
+                [dict get [lindex [c.calls list] 0] video_muted]]
+        } finally {
+            set ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) 1
+        }
+        c.calls hangup -sid $sid
+        lappend waits [vc_wait {[vc_has $J <Ended>] && [vc_has $R <Ended>]}]
+        if {0 in $waits} { lappend r [list timed-out $waits {*}[vc_diag]] }
+        set r
+    } -result {{{open 0 users 0} 0 1 1} {{open 0 users 0} 0 1 0} {{open 0 users 0} 0 1 0} {camera 1 0}}
+
 test video-rtc-screen-released-at-hangup {a call ended while sharing lets the screen go} \
     -constraints {nativeMedia renegotiates screenCapture} {*}$vc_env -body {
         set J $::test::vc::JBARE
@@ -780,11 +827,6 @@ proc vc_ufrags {client sid} {
 proc vc_rx {client sid} {
     set st [::tacky::media::rtc::stats $::tacky::media::native::B [vc_pc_of $client $sid]]
     list [dict get $st rtpPacketsReceived] [dict get $st audioLevelReceived]
-}
-
-proc vc_run {ms} {
-    set until [expr {[clock milliseconds] + $ms}]
-    while {[clock milliseconds] < $until} { vc_pump }
 }
 
 proc vc_jingle_actions {src} {

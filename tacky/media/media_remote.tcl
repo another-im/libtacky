@@ -374,6 +374,10 @@ proc ::tacky::media::remote::RemoveTrack {h track} {
     return
 }
 
+proc ::tacky::media::remote::RepublishTrack {h track} {
+    error "republishTrack: the page publishes no track of a pc anew"
+}
+
 # With no remote description this is the offer, and the page makes it: the
 # pc is opened in the offer role and the description comes back as a report.
 # An explicit answer is the page's already (autoAnswer), so nothing to do.

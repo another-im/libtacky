@@ -560,7 +560,10 @@ its leftmost label); a component with no `-ping-to` is not probed.
 2026-11-22).** `tacky-livekit` holds what of a call on a LiveKit SFU is
 binary, hot or rule-heavy (design: matrixrtc-design-1.3, section 4.1): `livekit::proto` (a hand-written subset of livekit_rtc.proto,
 unknown fields skipped), `livekit::Session` (bytes in, frames and events
-out, the publisher offer held until every `add_track` is published),
+out, the publisher offer held until every `add_track` is published; one our
+`ParticipantPermission` does not allow is parked and sent when it does, and
+a track the SFU took down is announced again by livekit.tcl OurTrackGone and
+sent on a new m-line, libwebrtc keeping a line's SSRCs for good, since 1.4.3),
 `e2ee` (the frame format of livekit-client's e2ee worker, held byte for
 byte to vectors that worker made, `tests/vectors/gen-livekit-e2ee.mjs`) and
 `keys` (matrix-js-sdk's RTCEncryptionManager rules over a fake clock).

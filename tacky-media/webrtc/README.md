@@ -37,6 +37,11 @@ Both keep the header; where the header leaves room, this one does:
   `tacky_media_set_screen_parent`): the pc's next offer is under new ICE
   credentials (`PeerConnection::RestartIce`), for a caller whose media
   path broke.
+- `tacky_media_republish_track` (an optional symbol): one of our tracks on
+  a new line in the next offer, for an SFU publisher whose track was taken
+  down and is let in again. libwebrtc keeps a line's SSRCs for good once it
+  sent, inactive or not, and an SFU knows a track by them; LiveKit's own
+  client publishes on a new line each time too.
 - ABI 1.8: `simulcast` (`tacky_media_set_video_layers` 2 or 3, an
   optional symbol): the next video track added goes as that many layers, rids `q`, `h`, `f`
   lowest first, each half the size of the next
@@ -150,6 +155,15 @@ budget of new channels, `tacky_media_test_camera` reports the shared camera
 and `tacky_media_test_streams` a pc's frame counts; a pc's RTP counters are
 `tacky_media_pc_stats`'s.
 
+On Linux libwebrtc's PulseAudio module gets libpulse through
+`src/pulse_guard.cc` (the library is linked with `--wrap=dlsym`): the module
+waits without end, under its lock, for a stream to become ready, so one the
+sound server refused or failed hung libwebrtc's worker thread and every later
+call (issue #106). Such a stream now counts as started and moves nothing, and
+the device watch restarts it and says the device is lost.
+`test_contract_webrtc_pulse` plays it over a libpulse of its own
+(`tests/fakepulse.c`). Look at the guard again with every libwebrtc pin.
+
 `TACKY_MEDIA_WEBRTC_DUMMY_AUDIO=1` puts a null audio module in place of the
 platform's (`src/null_adm.cc`; a container has no sound server): one device
 each way, "null", which takes silence in and plays out on a 10 ms clock, as
@@ -162,7 +176,8 @@ from nothing (an encrypted SFU call's end to end). Both are test switches:
 nothing in libtacky or an app sets them, the microphone is never opened
 while one is set, and the backend says so in its log (a warning) -- an
 environment left with one by hand is visible there. And `TACKY_MEDIA_WEBRTC_FAKE_CAMERA=1`, or the camera id
-`test`, opens a synthetic 640x480 camera.
+`test`, opens a synthetic 640x480 camera; the value `none` is a machine whose
+cameras do not open (all but the id `test`).
 
 ## third_party/
 

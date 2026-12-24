@@ -754,6 +754,16 @@ TACKY_MEDIA_API int tacky_media_set_screen_parent(tacky_media_pc *pc, const char
  * and goes on without. TACKY_MEDIA_E_CLOSED for a closed pc. */
 TACKY_MEDIA_API int tacky_media_restart_ice(tacky_media_pc *pc);
 
+/* Publish a track of ours anew on a pc that is up (libtacky 1.4.3): the
+ * same track, device and state on a line of its own under new SSRCs in the
+ * pc's next offer, the line it had going inactive. For an SFU that took the
+ * track down and lets it in again: it knows a track by its SSRCs, and a
+ * line that sent once keeps those for good. An optional symbol outside the
+ * ABI's table, as tacky_media_set_screen_parent: libtackymedia_webrtc has
+ * it, libtackymedia (no renegotiation) does not. TACKY_MEDIA_E_INVALID for
+ * a track that is not there. */
+TACKY_MEDIA_API int tacky_media_republish_track(tacky_media_pc *pc, const char *track);
+
 /* Simulcast (ABI 1.8, TACKY_MEDIA_CAP_SIMULCAST): the video track the next
  * tacky_media_add_track makes on this pc is sent as `layers` layers, 2 or
  * 3, lowest first: rids "q", "h" (and "f"), each half the width and height

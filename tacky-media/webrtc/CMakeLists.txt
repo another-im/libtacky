@@ -124,7 +124,8 @@ if(NOT WIN32)
 endif()
 
 file(GLOB WEBRTC_BACKEND_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/src/*.cc)
-list(REMOVE_ITEM WEBRTC_BACKEND_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/android.cc)
+list(REMOVE_ITEM WEBRTC_BACKEND_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/android.cc
+     ${CMAKE_CURRENT_LIST_DIR}/src/pulse_guard.cc)
 if(WEBRTC_ANDROID_NDK)
     set(WEBRTC_PLATFORM_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/android.cc)
     set(WEBRTC_EXPORTS ${CMAKE_CURRENT_LIST_DIR}/src/exports_android.map)
@@ -139,7 +140,8 @@ elseif(WEBRTC_MACOS)
     set(WEBRTC_PLATFORM_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/macos_camera.mm)
     set(WEBRTC_EXPORTS ${CMAKE_CURRENT_LIST_DIR}/src/exports_macos.txt)
 else()
-    set(WEBRTC_PLATFORM_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/x11_stubs.c)
+    set(WEBRTC_PLATFORM_SOURCES ${CMAKE_CURRENT_LIST_DIR}/src/x11_stubs.c
+        ${CMAKE_CURRENT_LIST_DIR}/src/pulse_guard.cc)
     set(WEBRTC_EXPORTS ${CMAKE_CURRENT_LIST_DIR}/src/exports.map)
 endif()
 
@@ -340,7 +342,9 @@ elseif(WEBRTC_MACOS)
         "-framework Metal" "-framework QuartzCore"
         "-framework Security" "-framework SystemConfiguration")
 else()
-    target_link_options(tacky_media_webrtc PRIVATE -Wl,--exclude-libs,ALL)
+    # dlsym through src/pulse_guard.cc: libwebrtc's PulseAudio module waits
+    # for ever for a stream the sound server failed.
+    target_link_options(tacky_media_webrtc PRIVATE -Wl,--exclude-libs,ALL -Wl,--wrap=dlsym)
     # The system's shared unwinder, libgcc_s.so.1, never the static
     # libgcc_eh.a: EL9 backports _dl_find_object into its glibc 2.34 under
     # the 2.35 version name and rebuilt its GCC against it, so libgcc_eh's

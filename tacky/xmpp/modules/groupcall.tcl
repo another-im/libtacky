@@ -656,13 +656,15 @@ tacky::type tacky_groupcall {
             dict set Rooms($room) video 1
             if {[dict get $Rooms($room) state] eq "announced"} { $self ReannounceIfChanged $room }
         }
+        # Said before the legs: a share this ends on one leg ends on the
+        # others (OnLegScreen), their camera as asked here.
+        dict set StateX($room) camera [expr {$opts(-on) ? 1 : 0}]
         dict for {nick peer} [dict get $Rooms($room) peers] {
             if {[dict get $peer sid] eq ""} continue
             if {[catch {$client calls set_video -sid [dict get $peer sid] -on $opts(-on)} err]} {
                 jlog debug "groupcall: camera of leg [dict get $peer sid] in $room not set: $err"
             }
         }
-        dict set StateX($room) camera [expr {$opts(-on) ? 1 : 0}]
         $self Touch $room
         return
     }
@@ -829,8 +831,8 @@ tacky::type tacky_groupcall {
         if {![info exists SidRoom($sid)]} return
         set room $SidRoom($sid)
         if {![info exists Rooms($room)]} return
-        set self [expr {[jid norm [dict get $args -jid]] eq [jid norm [jid bare [$client cget -jid]]]}]
-        if {!$self} {
+        set ours [expr {[jid norm [dict get $args -jid]] eq [jid norm [jid bare [$client cget -jid]]]}]
+        if {!$ours} {
             set nick ""
             dict for {n peer} [dict get $Rooms($room) peers] {
                 if {[dict get $peer sid] eq $sid} { set nick $n; break }
@@ -849,6 +851,20 @@ tacky::type tacky_groupcall {
         }
         unset ShareStopping($room)
         $self EmitOwnScreen $room 0
+        $self Touch $room
+    }
+
+    # calls CameraLost: a leg's camera did not open and its video is off.
+    # The call's camera is off once no leg sends (one camera feeds them all,
+    # so each leg says so in turn): <State>'s `camera`, and a later leg's.
+    method LegCameraLost {sid} {
+        if {![info exists SidRoom($sid)]} return
+        set room $SidRoom($sid)
+        if {![info exists Rooms($room)] || ![info exists StateX($room)]} return
+        dict for {nick peer} [dict get $Rooms($room) peers] {
+            if {[$client calls VideoOn [dict get $peer sid]]} return
+        }
+        dict set StateX($room) camera 0
         $self Touch $room
     }
 

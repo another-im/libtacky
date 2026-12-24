@@ -4802,7 +4802,7 @@
         },
         "set_screen_share": {
           "kind": "request",
-          "doc": "Share the screen on a live video call instead of the camera, or go back to the camera (XEP-0507, since 1.2.0): the call's video contents are marked with their category (slides for the screen, speaker for the camera) in a description-info, so the peer lays the video out as a screen; <ScreenShare> reports it. The pixels are switched apart from it: set_video source screen on an in-process backend that captures a screen (`calls status` screen), or the host's own capture into its track (a host or remote backend). An error on a call with no video or no session yet.",
+          "doc": "Share the screen on a live video call instead of the camera, or go back to the camera (XEP-0507, since 1.2.0): the call's video contents are marked with their category (slides for the screen, speaker for the camera) in a description-info, so the peer lays the video out as a screen; <ScreenShare> reports it. The pixels are switched apart from it: set_video source screen on an in-process backend that captures a screen (`calls status` screen), or the host's own capture into its track (a host or remote backend). Since 1.4.3 enabled 0 while that backend captures the screen ends the capture too, our video off until set_video turns it on. An error on a call with no video or no session yet.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -4820,7 +4820,7 @@
             "on": {"type": "bool", "required": true, "doc": "Camera on (1) or off (0)."},
             "parent_window": {"type": "string", "doc": "Since 1.3.0-rc1, with source screen: the window the screen picker comes up over, as xdg-desktop-portal's ScreenCast.Start takes it (`wayland:<xdg-foreign handle>`, `x11:<XID in hex>`); left out or \"\", the picker comes up on its own. Only the webrtc backend's portal takes it."},
             "sid": {"type": "string", "required": true, "doc": "The call."},
-            "source": {"type": "string", "doc": "Since 1.2.0, with on: `screen` sends a screen the user picks (the desktop portal) instead of the camera, on the same video content (added on an audio call); `camera` goes back; left out, the source stays. With on 0 the source is switched too, muted: on 0 source camera after a share lets the screen go (the portal session ends) and leaves the camera off. An error where the backend captures no screen (`calls status` screen 0) or is the page's. A screen that ends by itself mutes our video and says <ScreenShare> for us with enabled 0 and a <Warning>. Mark the content with set_screen_share."}
+            "source": {"type": "string", "doc": "Since 1.2.0, with on: `screen` sends a screen the user picks (the desktop portal) instead of the camera, on the same video content (added on an audio call); `camera` goes back; left out, the source stays. With on 0 a share ends whatever source says (since 1.4.3; before, only with source camera): the screen is let go (the portal session ends), the camera left off, and the next on is the camera unless source says the screen. A camera that does not open when a share is given up for it leaves our video off, the screen let go all the same: a <Warning>, and <ScreenShare> for us with enabled 0 (since 1.4.3); the next on tries again. An error where the backend captures no screen (`calls status` screen 0) or is the page's. A screen that ends by itself mutes our video and says <ScreenShare> for us with enabled 0 and a <Warning>. Mark the content with set_screen_share."}
           },
           "reply": "string"
         },
@@ -6741,7 +6741,7 @@
         },
         "set_video": {
           "kind": "request",
-          "doc": "Turn our camera off or on in every leg of the call (the peers hear a <mute/>). Video is set up at join; this does not add it to a call joined without.",
+          "doc": "Turn our camera off or on in every leg of the call (the peers hear a <mute/>). Video is set up at join; this does not add it to a call joined without. Off while we share a screen that the media backend captures ends the share too (since 1.4.3).",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

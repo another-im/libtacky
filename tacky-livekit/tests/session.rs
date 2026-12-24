@@ -203,7 +203,146 @@ fn publisher_offer_waits_for_every_track() {
             }),
         ]
     );
-    assert_eq!(events(&mut s), [Event::TrackUnpublished { sid: "TR_mic".into() }]);
+    assert_eq!(events(&mut s), [Event::TrackUnpublished { cid: "mic".into(), sid: "TR_mic".into() }]);
+}
+
+/// Our own participant with the permission to publish `sources`, or none.
+fn me(sources: &[i32]) -> ParticipantInfo {
+    ParticipantInfo {
+        sid: "PA_me".into(),
+        identity: "@ann:a.test:DEV".into(),
+        permission: Some(ParticipantPermission {
+            can_subscribe: true,
+            can_publish: !sources.is_empty(),
+            can_publish_sources: sources.to_vec(),
+        }),
+        ..Default::default()
+    }
+}
+
+fn joined_with(sources: &[i32]) -> Session {
+    let SignalResponse::Join(mut j) = join_response() else { unreachable!() };
+    j.participant = Some(me(sources));
+    let mut s = Session::new(Options::default());
+    s.connect_url("wss://sfu.example", "jwt", false).unwrap();
+    s.feed(&SignalResponse::Join(j).encode(), 0).unwrap();
+    events(&mut s);
+    s
+}
+
+fn permit(s: &mut Session, sources: &[i32]) {
+    s.feed(&SignalResponse::Update(ParticipantUpdate { participants: vec![me(sources)] }).encode(), 0).unwrap();
+}
+
+fn published(s: &mut Session, cid: &str, sid: &str, source: i32) {
+    let track = Some(TrackInfo { sid: sid.into(), source, ..Default::default() });
+    s.feed(&SignalResponse::TrackPublished(TrackPublishedResponse { cid: cid.into(), track }).encode(), 0).unwrap();
+}
+
+fn add(s: &mut Session, cid: &str, kind: TrackKind, source: i32) {
+    s.add_track(cid, cid, kind, source, 0, 0, false, false, false, false).unwrap();
+}
+
+/// What went out, in short: `add CID`, `offer SDP`.
+fn asked(s: &mut Session) -> Vec<String> {
+    sent(s)
+        .into_iter()
+        .map(|r| match r {
+            SignalRequest::AddTrack(t) => format!("add {}", t.cid),
+            SignalRequest::Offer(o) => format!("offer {}", o.sdp),
+            other => format!("{other:?}"),
+        })
+        .collect()
+}
+
+const MIC: i32 = track_source::MICROPHONE;
+const CAM: i32 = track_source::CAMERA;
+
+#[test]
+fn a_microphone_joined_without_the_permission_is_published_when_it_comes() {
+    let mut s = joined_with(&[]);
+    add(&mut s, "audio", TrackKind::Audio, MIC);
+    s.offer("v=0 a").unwrap();
+    assert!(asked(&mut s).is_empty());
+    assert_eq!(s.add_track("audio", "", TrackKind::Audio, MIC, 0, 0, false, false, false, false), Err(Error::Argument));
+    // Somebody else's permission is not ours, nor is one for the camera.
+    let bob = ParticipantInfo { sid: "PA_bob".into(), ..me(&[MIC]) };
+    s.feed(&SignalResponse::Update(ParticipantUpdate { participants: vec![bob] }).encode(), 0).unwrap();
+    permit(&mut s, &[CAM]);
+    assert!(asked(&mut s).is_empty());
+    permit(&mut s, &[MIC, CAM]);
+    assert_eq!(asked(&mut s), ["add audio"]);
+    permit(&mut s, &[MIC, CAM]);
+    assert!(asked(&mut s).is_empty());
+    published(&mut s, "audio", "TR_a", MIC);
+    assert_eq!(asked(&mut s), ["offer v=0 a"]);
+}
+
+#[test]
+fn a_parked_microphone_does_not_hold_the_cameras_offer_back() {
+    let mut s = joined_with(&[CAM]);
+    add(&mut s, "audio", TrackKind::Audio, MIC);
+    add(&mut s, "video", TrackKind::Video, CAM);
+    s.offer("v=0 av").unwrap();
+    assert_eq!(asked(&mut s), ["add video"]);
+    published(&mut s, "video", "TR_v", CAM);
+    assert_eq!(asked(&mut s), ["offer v=0 av"]);
+    // can_publish with no source named is every source.
+    let every = ParticipantInfo {
+        permission: Some(ParticipantPermission { can_publish: true, ..Default::default() }),
+        ..me(&[])
+    };
+    s.feed(&SignalResponse::Update(ParticipantUpdate { participants: vec![every] }).encode(), 0).unwrap();
+    assert_eq!(asked(&mut s), ["add audio"]);
+}
+
+#[test]
+fn a_track_the_server_refuses_is_parked_or_dropped() {
+    // A server that says nothing of our permission, only the refusal.
+    let refuse = |s: &mut Session, reason| {
+        let add_track = Some(AddTrackRequest { cid: "audio".into(), ..Default::default() });
+        s.feed(&SignalResponse::RequestResponse(RequestResponse { reason, add_track }).encode(), 0).unwrap();
+    };
+    let mut s = joined();
+    add(&mut s, "audio", TrackKind::Audio, MIC);
+    s.offer("v=0 a").unwrap();
+    assert_eq!(asked(&mut s), ["add audio"]);
+    refuse(&mut s, request_reason::NOT_ALLOWED);
+    assert!(asked(&mut s).is_empty());
+    permit(&mut s, &[MIC]);
+    assert_eq!(asked(&mut s), ["add audio"]);
+    // Refused for another reason (too many tracks): the offer goes without.
+    refuse(&mut s, 3);
+    assert_eq!(asked(&mut s), ["offer v=0 a"]);
+}
+
+#[test]
+fn a_permission_taken_away_and_given_back() {
+    let mut s = joined_with(&[MIC, CAM]);
+    add(&mut s, "audio", TrackKind::Audio, MIC);
+    s.offer("v=0 a").unwrap();
+    published(&mut s, "audio", "TR_a", MIC);
+    assert_eq!(asked(&mut s), ["add audio", "offer v=0 a"]);
+    events(&mut s);
+    // The server's order: the track gone, then our participant.
+    s.feed(&SignalResponse::TrackUnpublished(TrackUnpublishedResponse { track_sid: "TR_a".into() }).encode(), 0).unwrap();
+    assert_eq!(events(&mut s), [Event::TrackUnpublished { cid: "audio".into(), sid: "TR_a".into() }]);
+    // Added again at once, before the permission was heard of: refused.
+    add(&mut s, "audio", TrackKind::Audio, MIC);
+    permit(&mut s, &[CAM]);
+    assert_eq!(asked(&mut s), ["add audio"]);
+    // An offer that takes the line down goes out: the connection is up.
+    s.offer("v=0 inactive").unwrap();
+    assert_eq!(asked(&mut s), ["offer v=0 inactive"]);
+    permit(&mut s, &[MIC, CAM]);
+    assert_eq!(asked(&mut s), ["add audio"]);
+    published(&mut s, "audio", "TR_a2", MIC);
+    events(&mut s);
+    // The server's word lost with a socket: the permission alone tells it.
+    permit(&mut s, &[CAM]);
+    assert_eq!(events(&mut s)[0], Event::TrackUnpublished { cid: "audio".into(), sid: "TR_a2".into() });
+    s.feed(&SignalResponse::TrackUnpublished(TrackUnpublishedResponse { track_sid: "TR_a2".into() }).encode(), 0).unwrap();
+    assert_eq!(events(&mut s), [Event::TrackUnpublished { cid: String::new(), sid: "TR_a2".into() }]);
 }
 
 #[test]

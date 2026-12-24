@@ -366,6 +366,9 @@ void VideoCloseAll();
 // tacky_media_test_add_video: a video track on the shared camera beside
 // the pc's sender.
 bool VideoAddExtra(Peer* peer, const std::string& track);
+// The sender of a video track published anew (tacky_media_republish_track).
+void VideoMoveSender(Peer* peer, const webrtc::scoped_refptr<webrtc::RtpSenderInterface>& from,
+                     const webrtc::scoped_refptr<webrtc::RtpSenderInterface>& to);
 // Whether the pc has a video sender of ours (one per pc).
 bool VideoSending(Peer* peer);
 // Whether the peer sends its camera and receives video.

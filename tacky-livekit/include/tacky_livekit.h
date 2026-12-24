@@ -127,7 +127,9 @@ extern "C" {
  *   PublisherAnswer  sdp id mids    the server answers our publisher offer
  *   Trickle      target(0 publisher, 1 subscriber) candidate(JSON) final
  *   TrackPublished    cid track     one of ours is published
- *   TrackUnpublished  sid
+ *   TrackUnpublished  cid sid               the server took our track down (the
+ *                                           permission to publish it withdrawn);
+ *                                           cid "" for none of ours
  *   TrackSubscribed   sid
  *   ParticipantUpdate participants  joined, changed or left
  *   Mute         sid muted          the server mutes one of ours

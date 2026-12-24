@@ -1660,6 +1660,43 @@ int tacky_media_restart_ice(tacky_media_pc* pc) {
     });
 }
 
+int tacky_media_republish_track(tacky_media_pc* pc, const char* track) {
+    if (Empty(track)) return TACKY_MEDIA_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        auto local = peer->local_tracks.find(track);
+        if (local == peer->local_tracks.end()) return TACKY_MEDIA_E_INVALID;
+        for (auto& old : peer->pc()->GetTransceivers()) {
+            auto sender = old->sender();
+            if (old->stopped() || old->stopping() || sender->track() != local->second) continue;
+            RtpTransceiverInit init;
+            init.direction = old->direction();
+            init.stream_ids = sender->stream_ids();
+            RtpParameters was = sender->GetParameters();
+            // Simulcast layers again; one encoding needs no naming.
+            for (const RtpEncodingParameters& e : was.encodings) {
+                if (was.encodings.size() < 2) break;
+                RtpEncodingParameters layer;
+                layer.rid = e.rid;
+                layer.active = e.active;
+                layer.scale_resolution_down_by = e.scale_resolution_down_by;
+                init.send_encodings.push_back(layer);
+            }
+            sender->SetTrack(nullptr);
+            auto made = peer->pc()->AddTransceiver(local->second, init);
+            if (!made.ok()) {
+                sender->SetTrack(local->second.get());
+                return TACKY_MEDIA_E_FAILURE;
+            }
+            old->SetDirectionWithError(RtpTransceiverDirection::kInactive);
+            VideoMoveSender(peer, sender, made.value()->sender());
+            ApplyCodecPrefs(peer);
+            TransformInstall(peer);
+            return TACKY_MEDIA_OK;
+        }
+        return TACKY_MEDIA_E_INVALID;
+    });
+}
+
 int tacky_media_set_video_layers(tacky_media_pc* pc, int layers) {
     if (layers < 1 || layers > 3) return TACKY_MEDIA_E_INVALID;
     return OnPc(pc, [&](Peer*) {

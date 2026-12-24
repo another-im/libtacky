@@ -11,7 +11,13 @@
 //! 2. To publish, [`Session::add_track`] for each track, then the publisher
 //!    offer ([`Session::offer`]). The offer is held until the server has
 //!    answered every pending `add_track` with `TrackPublished`, then sent;
-//!    the server's answer is [`Event::Answer`].
+//!    the server's answer is [`Event::Answer`]. A track the server does not
+//!    let us publish (our `ParticipantPermission`, in the `JoinResponse` and
+//!    in every update of ours) is parked instead of refused for good: it is
+//!    announced the moment the permission comes, and the offer waits for it
+//!    only while nothing at all is published. One the server took down
+//!    ([`Event::TrackUnpublished`]) is added again by the caller, parked
+//!    the same way.
 //! 3. [`Session::tick`] sends a `Ping` every ping interval and says
 //!    [`Event::Timeout`] once when no `Pong` came for the ping timeout.
 //! 4. A resume (`LeaveRequest` with action RESUME, or a dropped socket):
@@ -23,9 +29,10 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use super::proto::{
-    AddTrackRequest, IceServer, LeaveRequest, MuteTrackRequest, ParticipantInfo, Ping, SessionDescription,
-    SignalRequest, SignalResponse, SyncState, TrackInfo, TrackPublishedResponse, TrickleRequest, UpdateSubscription,
-    UpdateTrackSettings, VideoLayer, disconnect_reason, encryption, leave_action, target, track_type, video_quality,
+    AddTrackRequest, IceServer, LeaveRequest, MuteTrackRequest, ParticipantInfo, ParticipantPermission, Ping,
+    SessionDescription, SignalRequest, SignalResponse, SyncState, TrackInfo, TrackPublishedResponse, TrickleRequest,
+    UpdateSubscription, UpdateTrackSettings, VideoLayer, disconnect_reason, encryption, leave_action, request_reason,
+    target, track_source, track_type, video_quality,
 };
 use crate::Error;
 use crate::record::{Value, record};
@@ -127,8 +134,11 @@ pub enum Event {
         /// The track as the SFU knows it (its sid, mid, ...).
         track: TrackInfo,
     },
-    /// One of our tracks is gone.
+    /// One of our tracks is gone: the server took it down (the permission
+    /// to publish it withdrawn).
     TrackUnpublished {
+        /// Our id for it, empty for a track that is none of ours.
+        cid: String,
         /// Its sid.
         sid: String,
     },
@@ -298,7 +308,9 @@ impl Event {
             Event::TrackPublished { cid, track } => {
                 record("TrackPublished", vec![("cid", Value::str(cid.clone())), ("track", track_value(track))])
             }
-            Event::TrackUnpublished { sid } => record("TrackUnpublished", vec![("sid", Value::str(sid.clone()))]),
+            Event::TrackUnpublished { cid, sid } => {
+                record("TrackUnpublished", vec![("cid", Value::str(cid.clone())), ("sid", Value::str(sid.clone()))])
+            }
             Event::TrackSubscribed { sid } => record("TrackSubscribed", vec![("sid", Value::str(sid.clone()))]),
             Event::Participants(ps) => record("ParticipantUpdate", vec![("participants", participants_value(ps))]),
             Event::Mute { sid, muted } => {
@@ -430,10 +442,16 @@ pub struct Session {
     identity: String,
     events: VecDeque<Event>,
     out: VecDeque<Vec<u8>>,
-    /// cids of `add_track`s the server has not published yet.
-    pending: Vec<String>,
+    /// The `add_track`s sent that the server has not published yet.
+    pending: Vec<AddTrackRequest>,
+    /// The `add_track`s our permission does not allow, sent once it does.
+    parked: Vec<AddTrackRequest>,
+    /// What the server lets us do, as it last said; unsaid is everything.
+    permission: Option<ParticipantPermission>,
     /// A publisher offer waiting for `pending` to empty.
     held_offer: Option<SessionDescription>,
+    /// A publisher offer went out.
+    offered: bool,
     next_offer_id: u32,
     /// The server's last subscriber offer and our answer to it.
     last_offer: Option<SessionDescription>,
@@ -463,7 +481,10 @@ impl Session {
             events: VecDeque::new(),
             out: VecDeque::new(),
             pending: Vec::new(),
+            parked: Vec::new(),
+            permission: None,
             held_offer: None,
+            offered: false,
             next_offer_id: 1,
             last_offer: None,
             last_answer: None,
@@ -534,6 +555,7 @@ impl Session {
                 let room = j.room.unwrap_or_default();
                 self.sid = me.sid;
                 self.identity = me.identity;
+                self.permission = me.permission;
                 self.state = SessionState::Joined;
                 self.ping_interval_ms = if j.ping_interval > 0 {
                     i64::from(j.ping_interval) * 1000
@@ -568,23 +590,37 @@ impl Session {
                 candidate: t.candidate_init,
                 last: t.final_,
             }),
-            SignalResponse::Update(u) => self.events.push_back(Event::Participants(u.participants)),
+            SignalResponse::Update(u) => {
+                let mine = u.participants.iter().rev().find(|p| !self.sid.is_empty() && p.sid == self.sid);
+                if let Some(permission) = mine.and_then(|p| p.permission.clone()) {
+                    self.permitted(permission);
+                }
+                self.events.push_back(Event::Participants(u.participants));
+            }
             SignalResponse::TrackPublished(p) => {
-                self.pending.retain(|c| *c != p.cid);
+                self.pending.retain(|t| t.cid != p.cid);
+                self.parked.retain(|t| t.cid != p.cid);
                 let track = p.track.clone().unwrap_or_default();
                 if !track.sid.is_empty() {
                     self.published.insert(track.sid.clone(), p.clone());
                 }
                 self.events.push_back(Event::TrackPublished { cid: p.cid, track });
-                if self.pending.is_empty()
-                    && let Some(offer) = self.held_offer.take()
-                {
-                    self.send(SignalRequest::Offer(offer));
-                }
+                self.release_offer();
             }
-            SignalResponse::TrackUnpublished(u) => {
-                self.published.remove(&u.track_sid);
-                self.events.push_back(Event::TrackUnpublished { sid: u.track_sid });
+            SignalResponse::TrackUnpublished(u) => self.unpublished(&u.track_sid),
+            SignalResponse::RequestResponse(r) => {
+                if r.reason != request_reason::OK
+                    && let Some(cid) = r.add_track.map(|t| t.cid)
+                    && let Some(at) = self.pending.iter().position(|t| t.cid == cid)
+                {
+                    // Refused for want of the permission: parked for it.
+                    // Refused otherwise: it holds no offer back.
+                    let track = self.pending.remove(at);
+                    if r.reason == request_reason::NOT_ALLOWED {
+                        self.parked.push(track);
+                    }
+                    self.release_offer();
+                }
             }
             SignalResponse::TrackSubscribed(t) => self.events.push_back(Event::TrackSubscribed { sid: t.track_sid }),
             SignalResponse::Leave(l) => {
@@ -611,6 +647,71 @@ impl Session {
             SignalResponse::RoomUpdate(_) | SignalResponse::Other(_) => {}
         }
         Ok(())
+    }
+
+    /// Whether our permission lets us publish `source`, as LiveKit's server
+    /// reads it: no source named is every source.
+    fn may_publish(&self, source: i32) -> bool {
+        self.permission.as_ref().is_none_or(|p| {
+            p.can_publish && (p.can_publish_sources.is_empty() || p.can_publish_sources.contains(&source))
+        })
+    }
+
+    /// Our permission as the server says it now: the tracks it takes away
+    /// are gone (the server's own `TrackUnpublished` may have been lost with
+    /// a socket) or parked, the parked ones it allows are announced.
+    fn permitted(&mut self, permission: ParticipantPermission) {
+        self.permission = Some(permission);
+        let gone: Vec<String> = self
+            .published
+            .iter()
+            .filter(|(_, p)| {
+                let source = p.track.as_ref().map_or(track_source::UNKNOWN, |t| t.source);
+                source != track_source::UNKNOWN && !self.may_publish(source)
+            })
+            .map(|(sid, _)| sid.clone())
+            .collect();
+        for sid in gone {
+            self.unpublished(&sid);
+        }
+        let asked = std::mem::take(&mut self.pending);
+        let parked = std::mem::take(&mut self.parked);
+        for track in asked {
+            if self.may_publish(track.source) { self.pending.push(track) } else { self.parked.push(track) }
+        }
+        for track in parked {
+            self.announce(track);
+        }
+        self.release_offer();
+    }
+
+    fn unpublished(&mut self, sid: &str) {
+        let cid = self.published.remove(sid).map(|p| p.cid).unwrap_or_default();
+        self.events.push_back(Event::TrackUnpublished { cid, sid: sid.into() });
+    }
+
+    /// Sends the `AddTrackRequest`, or parks it for the permission.
+    fn announce(&mut self, track: AddTrackRequest) {
+        if self.may_publish(track.source) {
+            self.send(SignalRequest::AddTrack(track.clone()));
+            self.pending.push(track);
+        } else {
+            self.parked.push(track);
+        }
+    }
+
+    /// Sends the held offer once no announced track is unanswered. While
+    /// nothing was ever published or offered and what there is waits for
+    /// the permission, it stays: there is nothing to send yet.
+    fn release_offer(&mut self) {
+        let idle = !self.offered && self.published.is_empty() && !self.parked.is_empty();
+        if self.pending.is_empty()
+            && !idle
+            && let Some(offer) = self.held_offer.take()
+        {
+            self.offered = true;
+            self.send(SignalRequest::Offer(offer));
+        }
     }
 
     fn alive(&mut self, now_ms: i64) {
@@ -653,7 +754,8 @@ impl Session {
     /// server names it in [`Event::TrackPublished`]. Video goes with one
     /// layer of its size (no simulcast, see [`Session::add_track_layers`]);
     /// `encrypted` asks for GCM, LiveKit's
-    /// frame encryption ([`crate::e2ee`]). An empty or repeated pending cid is
+    /// frame encryption ([`crate::e2ee`]). A track our permission does not
+    /// allow goes out once it does. An empty or repeated pending cid is
     /// [`Error::Argument`].
     #[allow(clippy::too_many_arguments)]
     pub fn add_track(
@@ -694,15 +796,14 @@ impl Session {
         layers: u32,
     ) -> Result<(), Error> {
         self.live()?;
-        if cid.is_empty() || self.pending.iter().any(|c| c == cid) {
+        if cid.is_empty() || self.pending.iter().chain(&self.parked).any(|t| t.cid == cid) {
             return Err(Error::Argument);
         }
         if layers == 0 || layers > 3 || (kind != TrackKind::Video && layers != 1) {
             return Err(Error::Argument);
         }
         let video = kind == TrackKind::Video;
-        self.pending.push(cid.to_string());
-        self.send(SignalRequest::AddTrack(AddTrackRequest {
+        self.announce(AddTrackRequest {
             cid: cid.into(),
             name: name.into(),
             kind: if video { track_type::VIDEO } else { track_type::AUDIO },
@@ -735,23 +836,21 @@ impl Session {
             // a native sender's encrypted RED never decoded at a browser).
             disable_red: !video && encrypted,
             encryption: if encrypted { encryption::GCM } else { encryption::NONE },
-        }));
+        });
         Ok(())
     }
 
     /// Our offer on the publisher connection; held until every pending
-    /// `add_track` is published, then sent. A later offer replaces a held
-    /// one. Returns the offer's id, which the server's answer repeats.
+    /// `add_track` is published, then sent; held too while our permission
+    /// allows none of our tracks and none was ever published. A later offer
+    /// replaces a held one. Returns the offer's id, which the server's answer repeats.
     pub fn offer(&mut self, sdp: &str) -> Result<u32, Error> {
         self.live()?;
         let id = self.next_offer_id;
         self.next_offer_id = self.next_offer_id.wrapping_add(1).max(1);
         let sd = SessionDescription { kind: "offer".into(), sdp: sdp.into(), id, ..Default::default() };
-        if self.pending.is_empty() {
-            self.send(SignalRequest::Offer(sd));
-        } else {
-            self.held_offer = Some(sd);
-        }
+        self.held_offer = Some(sd);
+        self.release_offer();
         Ok(id)
     }
 

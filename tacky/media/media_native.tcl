@@ -197,6 +197,13 @@ proc ::tacky::media::native::RemoveTrack {pc track} {
     error "removeTrack: the [::tacky::media backend] media backend keeps a pc's tracks"
 }
 
+# webrtc's optional tacky_media_republish_track; datachannel throws.
+proc ::tacky::media::native::RepublishTrack {pc track} {
+    variable B
+    ::tacky::media::rtc::republish-track $B $pc $track
+    return
+}
+
 proc ::tacky::media::native::SetFrameTransform {pc args} {
     variable B
     ::tacky::media::rtc::set-frame-transform $B $pc [dict get $args -fn] [dict get $args -ctx]
