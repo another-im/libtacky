@@ -416,7 +416,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         otr/resources           list
         chatmail/judged         {dict {pending int}}
         chatmail/status         {dict {gateways list}}
-        chatmail/contact        {dict {verified bool}}
+        chatmail/contact        {dict {verified bool addrs {list string}}}
         chatmail/invite         {dict {expires int}}
         chatmail/prefs          {dict {strangers bool mdn bool}}
         ox/status               {dict {backup bool}}

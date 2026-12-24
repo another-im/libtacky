@@ -481,6 +481,7 @@
       "kind": "object",
       "fields": {
         "addr": {"type": "string", "required": true, "doc": "The mail address."},
+        "addrs": {"type": "list<string>", "required": true, "doc": "Every address a message to them goes to: the ones their key lists, once the key is proven theirs (a mail they signed, or an invite), else `addr`."},
         "fpr": {"type": "string", "required": true, "doc": "The key mail to them is encrypted to, \"\" for none."},
         "prefer": {"type": "string", "required": true, "doc": "The contact's Autocrypt prefer-encrypt: mutual or nopreference."},
         "recommendation": {"type": "string", "required": true, "doc": "Autocrypt Level 1's: disable, discourage, available or encrypt."},

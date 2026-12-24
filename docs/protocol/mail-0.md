@@ -273,7 +273,9 @@ Delta Chat lists a person's addresses in their key, by the notation
 core src/key.rs, src/pgp.rs).
 
 - The device mails all of a key's list, five at most, and only its list where
-  it has one. A mail has at most 480 `<to>`, everybody's first address before
+  it has one, once the key is proven the contact's: by a mail they signed (not one
+  whose `dkim` is `fail`) or by SecureJoin. The list of a key from a header in
+  the clear, from gossip or from a contact card moves no mail. A mail has at most 480 `<to>`, everybody's first address before
   anybody's second.
 - A mail is of whoever signed it. From an address of no contact, or another
   contact's, it comes from that address's JID like any mail; the device files
@@ -552,7 +554,8 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
 - No step replaces a verified key. A joiner with another key than the one
   verified for the address is told to the host (`<KeyChanged>`, `verified` 1)
   and stays as it was until the user takes the key (`chatmail accept_key`); a
-  code naming another key is refused (`{CHATMAIL KEY_DIFFERS fpr}`) until the
+  code naming another key than the one known for its address, verified or not, is
+  refused (`{CHATMAIL KEY_DIFFERS fpr}`) until the
   user agrees (`chatmail join -replace_key 1`).
 - Which chat a mail is in, its protected headers say: today's Delta Chat
   names no group outside, so a group's mail comes as `type='chat'` from its
@@ -577,6 +580,7 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
   placeholder, and what a removed member writes after the removal is a notice.
   At most 200 such mails, 64 MiB of ciphertext and 14 days wait per account, and
   20 and 8 MiB of one sender's address, whose own oldest go first;
+  a Message-ID stands for one of them, and
   past that the oldest stays a notice for good (the archive still has it).
 - A mail that cannot be opened yet stands at `received`, once opened at the
   Date its sender signed; either only when it is earlier than where the
