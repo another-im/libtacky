@@ -63,6 +63,7 @@ namespace eval ::tacky::xmpp::component {
         -max-sessions-per-jid 10 -defer-timeout 30000 -standby 0 -warming 0
         -warming-presence drop -warming-hold 0
         -warming-text "The service is starting; try again shortly." -answer-policy ""
+        -addressing deliver
     }
     variable PASSED {-connect-timeout -backoff -ping-interval -ack-timeout}
 }
@@ -163,6 +164,9 @@ proc ::tacky::xmpp::component::api::New {args} {
     if {[dict get $o -warming-presence] ni {drop refuse}} {
         Arg "-warming-presence must be drop or refuse, not \"[dict get $o -warming-presence]\""
     }
+    if {[dict get $o -addressing] ni {deliver mark drop}} {
+        Arg "-addressing must be deliver, mark or drop, not \"[dict get $o -addressing]\""
+    }
     set hold [dict get $o -warming-hold]
     if {![string is entier -strict $hold] || $hold < 0} { Arg "-warming-hold: expected a non-negative integer but got \"$hold\"" }
     foreach k {-request-timeout -session-timeout -max-sessions -max-sessions-per-jid -defer-timeout} {
@@ -196,7 +200,7 @@ proc ::tacky::xmpp::component::api::New {args} {
             defer_timeout [dict get $o -defer-timeout] backoff $backoff \
             standby [dict get $o -standby] warming_presence [dict get $o -warming-presence] \
             warming_hold $hold warming_text [dict get $o -warming-text] \
-            answer_policy [dict get $o -answer-policy]] \
+            answer_policy [dict get $o -answer-policy] addressing [dict get $o -addressing]] \
         warming [dict get $o -warming] pass {} held {} replay "" wflags {} \
         state [expr {[dict get $o -standby] ? "standby" : "disconnected"}] ready 0 ever_ready 0 fatal 0 conflicts 0 redial "" redial_at "" \
         pending {} routes {} handlers {} timers {} tseq 0 \
@@ -343,8 +347,15 @@ proc ::tacky::xmpp::component::api::Status {H} {
         held [llength [Get $H held]]]
 }
 
-proc ::tacky::xmpp::component::api::Send {H node} {
+proc ::tacky::xmpp::component::api::Send {H node args} {
     Check $H
+    set queue 1
+    foreach {k v} $args {
+        if {$k ne "-queue"} { Arg "unknown option $k" }
+        if {![string is boolean -strict $v]} { Arg "-queue: expected boolean value but got \"$v\"" }
+        set queue [expr {$v ? 1 : 0}]
+    }
+    if {!$queue} { return [::tacky::xmpp::component::Send $H $node 0] }
     ::tacky::xmpp::component::Send $H $node
     return
 }
@@ -422,6 +433,23 @@ proc ::tacky::xmpp::component::api::Handle {H kind args} {
         default { Arg "handle: expected iq, message or presence, got \"$kind\"" }
     }
     return
+}
+
+# The command prefix `handle` was given for this, or the package registered:
+# "" for none. Called as the router calls it, {*}CMD H NODE.
+proc ::tacky::xmpp::component::api::Handler {H kind args} {
+    Check $H
+    switch -- $kind {
+        iq {
+            if {[llength $args] != 2} { Arg "wrong # args: should be \"handler H iq get|set NS\"" }
+            return [Dget $H routes [list iq {*}$args]]
+        }
+        message - presence {
+            if {[llength $args]} { Arg "wrong # args: should be \"handler H $kind\"" }
+            return [Dget $H handlers $kind]
+        }
+        default { Arg "handler: expected iq, message or presence, got \"$kind\"" }
+    }
 }
 
 proc ::tacky::xmpp::component::api::Unhandle {H kind args} {
@@ -876,6 +904,14 @@ proc ::tacky::xmpp::component::Inbound {H node} {
             }
         }
         message - presence {
+            if {[Opt $H addressing] ne "deliver" && ![Addressed $H [Attr $node to]]} {
+                if {[Opt $H addressing] eq "drop"} {
+                    Log $H debug "a $tag from \"[Attr $node from]\" to \"[Attr $node to]\" is not\
+                        addressed to [Get $H domain]: dropped"
+                    return
+                }
+                dict set node misaddressed 1
+            }
             if {[Warm $H $node]} return
             set cmd [Dget $H handlers $tag]
             if {$cmd eq ""} {
@@ -938,8 +974,9 @@ proc ::tacky::xmpp::component::Incoming {H node type} {
     # before 2026-10-07, still read.
     if {[lrange $ec 0 2] in {{TACKY XMPP FAIL} {TACKY COMPONENT FAIL}}} {
         if {$answered} return
-        lassign [lrange $ec 3 end] cond etype text app
-        if {[catch {Error $H $node $cond -type $etype -text $text -app $app} err]} {
+        lassign [lrange $ec 3 end] cond etype text app uri
+        if {$cond ni {gone redirect}} { set uri "" }
+        if {[catch {Error $H $node $cond -type $etype -text $text -app $app -uri $uri} err]} {
             Log $H error "the handler for iq $type $ns failed with an unusable condition: $err"
             Error $H $node internal-server-error
         }
@@ -1028,7 +1065,9 @@ proc ::tacky::xmpp::component::Ours {H from} {
     return [Addressed $H $from]
 }
 
-proc ::tacky::xmpp::component::Send {H node} {
+# With QUEUE 0: 1 when the stanza went to a ready stream, else 0 and it is
+# gone (README: Public commands).
+proc ::tacky::xmpp::component::Send {H node {queue 1}} {
     CheckNode $node
     foreach k {ns attrs body tail children} {
         if {![dict exists $node $k]} { dict set node $k {} }
@@ -1042,6 +1081,7 @@ proc ::tacky::xmpp::component::Send {H node} {
     } elseif {![Ours $H $from]} {
         Arg "a component sends as [Get $H domain] or a JID at it, not as \"$from\""
     }
+    if {!$queue} { return [tacky::xmpp::session::send [Get $H session] $node 0] }
     tacky::xmpp::session::send [Get $H session] $node
 }
 
@@ -1104,15 +1144,17 @@ proc ::tacky::xmpp::component::ErrorArgs {condition args} {
     if {![dict exists $Conditions $condition]} {
         Arg "\"$condition\" is not a stanza error condition (RFC 6120 8.3.3)"
     }
-    if {[llength $args] % 2} { Arg "wrong # args: should be \"CONDITION ?-type T? ?-text T? ?-app NODE?\"" }
+    if {[llength $args] % 2} { Arg "wrong # args: should be \"CONDITION ?-type T? ?-text T? ?-app NODE? ?-uri U?\"" }
     set type ""
     set text ""
     set app ""
+    set uri ""
     foreach {k v} $args {
         switch -- $k {
             -type { set type $v }
             -text { set text $v }
             -app  { set app $v }
+            -uri  { set uri $v }
             default { Arg "unknown option $k" }
         }
     }
@@ -1121,14 +1163,16 @@ proc ::tacky::xmpp::component::ErrorArgs {condition args} {
     if {$app ne "" && ([catch {dict size $app}] || ![dict exists $app tag])} {
         Arg "-app must be a node dict"
     }
-    return [list $type $text $app]
+    if {$uri ne "" && $condition ni {gone redirect}} { Arg "-uri is for gone and redirect, not $condition" }
+    if {[catch {::tacky::xmpp::fail::Address $uri} uri]} { Arg $uri }
+    return [list $type $text $app $uri]
 }
 
 proc ::tacky::xmpp::component::Error {H request condition args} {
     variable ::tacky::xmpp::component::NS_STANZAS
     CheckRequest $request
-    lassign [ErrorArgs $condition {*}$args] type text app
-    set kids [list [dict create tag $condition ns $NS_STANZAS attrs {} body {} tail {} children {}]]
+    lassign [ErrorArgs $condition {*}$args] type text app uri
+    set kids [list [dict create tag $condition ns $NS_STANZAS attrs {} body $uri tail {} children {}]]
     if {$text ne ""} {
         lappend kids [dict create tag text ns $NS_STANZAS attrs {} body $text tail {} children {}]
     }
@@ -1149,8 +1193,8 @@ proc ::tacky::xmpp::component::Error {H request condition args} {
 # is ::tacky::xmpp::fail's (tacky/xmpp/fail.tcl), the arguments checked here
 # so that a bad one stays a TACKY COMPONENT ARG.
 proc ::tacky::xmpp::component::Fail {condition args} {
-    lassign [ErrorArgs $condition {*}$args] type text app
-    return -code error -errorcode [list TACKY XMPP FAIL $condition $type $text $app] \
+    lassign [ErrorArgs $condition {*}$args] type text app uri
+    return -code error -errorcode [list TACKY XMPP FAIL $condition $type $text $app {*}[if {$uri ne ""} {list $uri}]] \
         "refused: $condition[expr {$text eq "" ? "" : " ($text)"}]"
 }
 
@@ -1186,6 +1230,7 @@ apply {{} {
         error ::tacky::xmpp::component::api::Error
         handle ::tacky::xmpp::component::api::Handle
         unhandle ::tacky::xmpp::component::api::Unhandle
+        handler ::tacky::xmpp::component::api::Handler
         fail ::tacky::xmpp::component::api::Fail
         warming ::tacky::xmpp::component::api::Warming
     }
