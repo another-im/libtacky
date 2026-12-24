@@ -2953,6 +2953,31 @@ test mux-the-answer-is-the-chat-s-omemo-switch \
             [call lobby_choice -room $ROOM -choice maybe]
     } -result {{ask {}} 0 0 {} {ask {}} 1 1 {} {ask {}} 0 0 {} {} {ERROR: mux lobby_choice: there is nothing to choose in other@mux.test.example.com} {ERROR: mux lobby_choice: -choice is encrypt, clear or dismiss}}
 
+test mux-the-question-is-asked-once-per-account \
+    {"keep encrypting" is an entry of the verified sync tier: another device with OMEMO switched on there, which learns of the change after it, does not ask, and one that asks already stops; without the entry the switch alone is no answer, and a dismissal writes none} \
+    {*}$m2_env -body {
+        events LobbyChoice
+        set T [c sync tier verified]
+        set r {}
+        foreach how {late asking none dismissed} {
+            set ::ROOM $how@$SVC
+            set ::ev(LobbyChoice) {}
+            was_muc
+            c setting set -key omemo.enabled.$ROOM -value 1
+            if {$how eq "late"} { $T own_set mux-lobby/$ROOM {{"choice":"encrypt"}} }
+            converted
+            if {$how eq "asking"} {
+                c mux AnswerSynced mux-lobby/$ROOM {value {{"choice":"encrypt"}} ts 1 dev 2 del 0} 1
+            }
+            if {$how eq "dismissed"} { call lobby_choice -room $ROOM -choice dismiss }
+            lappend r [choices] [c mux LobbyChoice $ROOM]
+        }
+        lappend r [$T own_get mux-lobby/$ROOM]
+        set ::ROOM none@$SVC
+        call lobby_choice -room $ROOM -choice encrypt
+        lappend r [dict get [$T own_get mux-lobby/$ROOM] value]
+    } -result {{} {} {ask {}} {} ask ask {ask {}} {} {} {{"choice":"encrypt"}}}
+
 test mux-where-omemo-is-not-possible-any-more-nothing-goes-before-the-choice \
     {the operator made the room semi-anonymous at the conversion: required, nothing in the clear, dismissed or not, until the user chose to write unencrypted} \
     {*}$m2_env -body {

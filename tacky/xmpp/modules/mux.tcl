@@ -753,6 +753,7 @@ tacky::type tacky_mux {
         $client bus subscribe $self bookmarks:<Changed> [mymethod OnBookmarks]
         $client bus subscribe $self muc:<PrivacyChanged> [mymethod OnPrivacyChanged]
         $client bus subscribe $self omemo:<Enabled> [mymethod OnOmemoSwitched]
+        catch {[$client sync tier verified] watch mux-lobby/ [mymethod AnswerSynced]}
     }
 
     destructor {
@@ -1416,6 +1417,12 @@ tacky::type tacky_mux {
     # MUC room until now, and one we encrypted in?
     method NoteChoice {jid} {
         if {[$self ChoiceKept $jid] ne "" || [$self IsGuest]} return
+        # Answered on another device of ours before this one learnt of the
+        # change (AnswerSynced). "Write unencrypted" is the switch, below.
+        if {![catch {[$client sync tier verified] own_get mux-lobby/$jid} e] && $e ne "" && ![dict get $e del]} {
+            $self KeepChoice $jid encrypt
+            return
+        }
         # Where OMEMO was off or already impossible, nothing is given up.
         if {[catch {$client omemo ExplicitChoice $jid} v] || $v eq "0"} return
         if {[catch {$client muc RoomReasons $jid 1} reasons] || [llength $reasons]} return
@@ -1423,6 +1430,18 @@ tacky::type tacky_mux {
             if {![catch {$client message messagestore wasEncrypted $jid?join} was] && !$was} return
         }
         $self KeepChoice $jid ask
+    }
+
+    # "Keep encrypting", said on another device of ours: an entry
+    # mux-lobby/<room> of the sync store's verified tier. The OMEMO switch it
+    # sets too cannot say it: it may have been on for years. "Write
+    # unencrypted" is told by the switch going off, and a dismissal by
+    # nothing: each device may ask then.
+    method AnswerSynced {key entry remote} {
+        set jid [string range $key [string length mux-lobby/] end]
+        if {!$remote || [dict get $entry del] || ![jid valid $jid] || [$self ChoiceKept $jid] ne "ask"} return
+        $self KeepChoice $jid encrypt
+        $self TellChoice $jid
     }
 
     # The host hears of a change of LobbyChoice, and the chat's row with it.
@@ -1461,6 +1480,11 @@ tacky::type tacky_mux {
         }
         $self KeepChoice $room [expr {$choice eq "clear" ? "clear" : "encrypt"}]
         if {$choice eq "clear"} { $client omemo set_enabled -jid $room?join -value 0 }
+        if {$choice eq "encrypt"} {
+            if {[catch {[$client sync tier verified] own_set mux-lobby/$room {{"choice":"encrypt"}}} err]} {
+                jlog inform "mux: the answer for $room stays on this device, not synced: $err"
+            }
+        }
         $self TellChoice $room
         $self Reply [dict get $o -command] [$self LobbyChoice $room]
     }

@@ -831,6 +831,30 @@ test mux-lobby-host-upload-waits-for-the-mode {upload_file and upload_slot asked
         list $held $went
     } -result {{0 {}} {1 1}}
 
+test mux-lobby-a-cancel-ends-the-wait {`file cancel` of an upload that waits for the room's mode, the host's own and a sent file's: told `cancelled`, the row failed so, and nothing goes up when the room says what it is; another one still does} \
+    {*}$::t::common -body {
+        ::t::people; ::t::known; ::t::up
+        ::t::joinOut
+        ::t::joinIn
+        set dir [file join /tmp mux_lobby_c_[pid]]
+        file mkdir $dir
+        set f [open $dir/a.png w]; puts -nonewline $f data; close $f
+        try {
+            foreach id {-7 -8} {
+                c message upload_file -chat $::t::ROOM?join -path $dir/a.png -id $id \
+                    -command {apply {{d} {lappend ::t::slots $d}}} -onerror {apply {{w} {lappend ::t::slotErrors $w}}}
+            }
+            ::t::fileTo XYZZY-file.png
+            c file cancel -id -7
+            c file cancel -id [dict get [lindex [::t::rows] end] timestamp]
+            c file cancel -id -99
+            set told $::t::slotErrors
+            ::t::roomSays omemo $::t::PRIVATE
+        } finally { file delete -force $dir }
+        set row [lindex [::t::rows] end]
+        list $told [lmap u $::t::uploads { dict get $u -id }] [dict get $row server_status] [dict get $row fail_reason]
+    } -result {cancelled -8 failed cancelled}
+
 test mux-lobby-host-upload-is-told-when-the-room-stays-silent {upload_slot for a room that never says its mode: -onerror has the wait's words after CHANNEL_WAIT_MS, no slot was asked} \
     {*}$::t::common -body {
         ::t::people; ::t::known; ::t::up
