@@ -20,6 +20,8 @@
 
 namespace eval reply {
     namespace export parse strip_fallback fallback_ranges fallback_explicit strip_ranges map_offset quote pick_id quote_lines quote_end echo_len unmap_offset add_range
+    # Spans read of one message (fallback_ranges).
+    variable MAX_SPANS 256
 }
 
 # Extract {reply_id reply_to} from a <message> node, or {"" ""}.
@@ -53,10 +55,21 @@ proc reply::parse {msgNode} {
 # other client shows. Likewise a jabber:x:oob span counts only when its
 # text, trimmed, is one of the message's OOB urls (reply::oob_span, RV26
 # L21): the url a sender put in the body for a reader without OOB.
+#
+# A message naming more than MAX_SPANS spans, over all its <fallback/>s, has
+# none of them read, so its body is shown whole: each span costs a walk of
+# the body, and one message of a thousand held the client for minutes.
 proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
+    variable MAX_SPANS
     set len [string length $body]
     set ranges {}
-    foreach fb [xsearch $msgNode fallback -ns urn:xmpp:fallback:0] {
+    set fallbacks [xsearch $msgNode fallback -ns urn:xmpp:fallback:0]
+    set named 0
+    foreach fb $fallbacks { incr named [expr {max(1, [llength [dict get $fb children]])}] }
+    if {$named > $MAX_SPANS} { return {} }
+    # The one quote a reply has: another span from 0 is taken as sent.
+    set quoted 0
+    foreach fb $fallbacks {
         if {[xsearch $fb -get @for] ni $fors} continue
         set outside [dict exists $fb outside]
         set spans [expr {[xsearch $fb -get @for] eq "https://ns.another.im/spans/0"}]
@@ -80,7 +93,8 @@ proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
             if {![string is entier -strict $start] || ![string is entier -strict $end]
                     || $start < 0 || $end < 0} continue
             if {$spans && ![content::spans_fallback $msgNode $body $start $end]} continue
-            if {$start == 0 && [xsearch $fb -get @for] eq "urn:xmpp:reply:0"} {
+            if {$start == 0 && !$quoted && [xsearch $fb -get @for] eq "urn:xmpp:reply:0"} {
+                set quoted 1
                 set end [reply::quote_end $body $end]
             }
             if {$end > $len} { set end $len }
@@ -129,7 +143,12 @@ proc reply::quote_end {body end} {
     if {$end > 0 && $end < $len && [string index $body [expr {$end - 1}]] eq "\n"} {
         return $end
     }
-    foreach unit {utf16 utf8} {
+    # Counted otherwise only where the count differs: a body with nothing
+    # past the BMP, or of ASCII alone, is walked for neither.
+    set units {}
+    if {[regexp {[\U00010000-\U0010FFFF]} $body]} { lappend units utf16 }
+    if {![string is ascii $body]} { lappend units utf8 }
+    foreach unit $units {
         set n 0
         set i 0
         foreach ch [split $body ""] {
