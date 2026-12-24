@@ -1038,6 +1038,24 @@ test room-unheard-chat-state-and-room-status-say-the-same-of-a-pending-room {a r
             [::t::sealed] [::t::wire]
     } -result {{1 mode_pending unknown 1 unknown 0} {1 mode_pending unknown 1 unknown 0} 1 0 {channel yes {} 1} 1 {{} {}}}
 
+test room-unheard-a-channel-known-from-a-listing-alone-is-held {an address that a room's listing names as its channel, made in the clear, and that has never said what it is itself: whoever fills a room's node could name any address so. Kept as a clear channel, it takes nothing until its own disco#info has said; then, a private room in truth, the line goes under OMEMO} \
+    {*}$::t::common -body {
+        ::t::people; ::t::bookmarked; ::t::up
+        c mux KeepChannel $::t::ROOM [dict create room hall@[jid domain $::t::ROOM] kind text \
+            requires [list $::tacky::mux::NS_CLEAR]]
+        set known [list [c mux IsClearChannel $::t::ROOM] [c mux ModePending $::t::ROOM?join] \
+            [dict get [c omemo chat_state -jid $::t::ROOM] reason]]
+        ::t::joinOut
+        c message send -chat $::t::ROOM?join -body "XYZZY-line"
+        ::t::fileTo XYZZY-file.png
+        ::t::settle
+        set held [list [llength [::t::toRoom]] [llength $::t::uploads]]
+        ::t::plainSays $::t::PRIVATE
+        ::t::joinIn
+        list $known $held [::t::clearBodies] [::t::wire] [::t::sealed] [::t::state XYZZY-line] \
+            [lmap u $::t::uploads { string is true -strict [dict get $u -encrypt] }] [c mux IsClearChannel $::t::ROOM]
+    } -result {{1 1 mode_pending} {0 0} {} {{} {}} 1 {pending omemo {}} 1 0}
+
 # -- no slower than before ----------------------------------------------------------------
 
 test room-unheard-public-room-first-line-is-no-slower {a public room joined for the first time: its disco#info comes with the join. A line written once we are in is on the wire before `send` returns; one written while the join is out is written in the turn the room lets us in, no timer between (the clock stands still)} \

@@ -2268,11 +2268,15 @@ proc mode_row {{jid ""}} {
     [c store] module_get_text [c account_id] mux_mode [list [expr {$jid eq "" ? $::DEV : $jid}]]
 }
 set CLEARED {none 0 1 0 0}
+# A clear channel known from its room's listing or a kept record alone,
+# which has never said so itself: kept as clear, and nothing goes there
+# until its own disco#info has said what it is (mux ListedOnly).
+set LISTED {none 0 1 0 1}
 set SEALED {omemo 1 0 0 1}
 
 foreach how {item info} {
     test mux-clear-channel-learnt-from-its-$how \
-        {a text channel whose <requires/> names the clear mark is in the clear: listed or described so, no OMEMO channel, joined on its MUC face by a plain presence, nothing missing, kept for the next start} \
+        {a text channel whose <requires/> names the clear mark is in the clear: listed or described so, no OMEMO channel, joined on its MUC face by a plain presence, nothing missing, kept for the next start; one that is only listed takes nothing until it has said so itself} \
         {*}$m2_env -body {
             events ModeConflict
             set r [clear_learn $how [list $CLEAR]]
@@ -2282,7 +2286,7 @@ foreach how {item info} {
             list $said [clear_state] [c mux Missing $DEV] [mode_row] [conflicts] \
                 [llength [lsearch -all -inline -glob [lmap s [lrange [c.conn get_written] $n end] {
                     if {[dict get $s tag] ne "presence"} continue; xsearch $s -get @to }] $DEV/me]]
-        } -result [list none $CLEARED {} clear {} 1]
+        } -result [list none [expr {$how eq "item" ? $LISTED : $CLEARED}] {} clear {} 1]
 }
 
 test mux-without-a-doubtless-mark-a-channel-is-encrypted \
@@ -2370,7 +2374,7 @@ test mux-a-channel-from-before-its-mode-was-kept \
         set r [list [clear_state proj.old@$SVC] [clear_state proj.bad@$SVC]]
         clear_learn info [list $CLEAR]
         lappend r [clear_state] [mode_row] [mode_row proj.old@$SVC]
-    } -result {{none 0 1 0 0} {omemo 0 0 0 1} {omemo 1 0 0 1} encrypted clear}
+    } -result [list $LISTED {omemo 0 0 0 1} {omemo 1 0 0 1} encrypted clear]
 
 test mux-only-the-channel-s-own-service-says-its-mode \
     {an item of another domain, a headline from a room we do not follow, another room listing the channel (known or not), a groupchat or a presence of an occupant carrying the mark: nothing learnt} \
@@ -2445,7 +2449,7 @@ test mux-a-chat-encrypted-before-it-was-known-as-a-channel \
         set ::citems [list [clear_item $a [list $CLEAR]] [clear_item $b [list $CLEAR]] [clear_item $w [list $CLEAR]]]
         call channels -room $ROOM
         list [clear_state $a] [clear_state $b] [clear_state $w] [llength [conflicts]]
-    } -result [list $SEALED $SEALED $CLEARED 2]
+    } -result [list $SEALED $SEALED $LISTED 2]
 
 test mux-a-store-that-cannot-say-is-no-word-for-clear \
     {a channel's first word that it is clear, and the message store fails to say whether its chat was encrypted before: it is kept as encrypted; one asked about while the store answers is clear} \
@@ -2461,7 +2465,7 @@ test mux-a-store-that-cannot-say-is-no-word-for-clear \
         set ::citems [list [clear_item $a [list $CLEAR]] [clear_item $b [list $CLEAR]]]
         call channels -room $ROOM
         list [clear_state $a] [clear_state $b]
-    } -result [list $SEALED $CLEARED]
+    } -result [list $SEALED $LISTED]
 
 test mux-a-renamed-encrypted-channel-stays-encrypted \
     {an encrypted channel renamed, by us (update_channel -slug) or by the service (its old address redirecting), is encrypted under its new address whatever that says; another domain's address is not taken} \
