@@ -232,6 +232,11 @@ proc jinglesdp::to_sdp {jingleStanza args} {
                 if {![regexp {^[A-Za-z0-9!#$%&'*+.^_`{|}~-]{1,64}$} $pn]} {
                     error "source parameter name is not a token"
                 }
+                # "- track" (Conversations) is an msid of no stream (RFC
+                # 8830). Firefox makes no stream for it, so a page that
+                # plays streams stays silent, but does for a track of no
+                # msid; no backend needs the track's name.
+                if {$pn eq "msid" && [lindex [split $pv " "] 0] eq "-"} continue
                 if {$pv eq ""} {
                     lappend mediaAttrs ssrc "$sid $pn"
                 } else {

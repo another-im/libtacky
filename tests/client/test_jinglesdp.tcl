@@ -724,6 +724,38 @@ test jinglesdp-to_sdp-ssrc-not-a-number "a source or ssrc-group whose ssrc is no
     set out
 } -result {1 {source ssrc is not an ssrc} 1 {source ssrc is not an ssrc} 1 {ssrc-group source is not an ssrc} 1 {source parameter name is not a token}}
 
+# Conversations names its tracks in no stream: msid "- my-audio-track".
+proc jinglesdp_test_msids {contents} {
+    j jingle -ns urn:xmpp:jingle:1 {
+        foreach {name ssrc params} $contents {
+            j content -creator initiator -name $name {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media $name {
+                    j payload-type -id 96 -name X -clockrate 90000
+                    j source -ns urn:xmpp:jingle:apps:rtp:ssma:0 -ssrc $ssrc {
+                        foreach {k v} $params { j parameter -name $k -value $v }
+                    }
+                }
+                j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag abc -pwd xyz
+            }
+        }
+    }
+}
+
+test jinglesdp-to_sdp-msid-of-no-stream "a source's msid whose stream is \"-\" (RFC 8830: none; Conversations' tracks) is left out of the SDP, for one track and for two, the source's other lines kept: Firefox gives a track with that msid no stream, and one without any msid a stream; an msid that names a stream, also one that begins with \"-\", goes out" -body {
+    set audio {audio 11 {cname c1 msid "- my-audio-track"}}
+    set video {video 22 {cname c1 msid "- my-video-track"}}
+    lmap contents [list $audio [concat $audio $video] {audio 11 {msid -}} \
+            {audio 11 {msid "-s my-audio-track"} video 22 {msid "my-stream my-video-track"}}] {
+        lsearch -all -inline -glob [jinglesdp_test::lines [jinglesdp::to_sdp [jinglesdp_test_msids $contents]]] a=ssrc:*
+    }
+} -result {{{a=ssrc:11 cname:c1}} {{a=ssrc:11 cname:c1} {a=ssrc:22 cname:c1}} {} {{a=ssrc:11 msid:-s my-audio-track} {a=ssrc:22 msid:my-stream my-video-track}}}
+
+test jinglesdp-from_sdp-msid-of-no-stream "an msid of no stream in our own SDP goes to the peer as it is" -body {
+    xsearch [jinglesdp::from_sdp [jinglesdp_test_media "m=audio 9 UDP/TLS/RTP/SAVPF 111" {
+        mid:audio {rtpmap:111 opus/48000/2} {ssrc:11 msid:- t1}
+    }]] content description source parameter -gather @value
+} -result {{- t1}}
+
 # -- XEP-0338 groups --
 
 proc jinglesdp_test_two_contents {groupScript} {
