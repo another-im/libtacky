@@ -3391,7 +3391,7 @@
         },
         "check_password": {
           "kind": "request",
-          "doc": "Whether the server takes a password for the account, before it replaces the saved one (`account set`). Signs in with it on a short stream of its own, by the account's endpoint, proxy, accepted certificates and sign-in rules, closed at the server's answer with nothing bound; the account's own stream is not touched. A refusal is an answer (`valid` 0); an error means it could not be found out: no network, a certificate not trusted, the server busy (temporary-auth-failure) or an offer the account's rules turn down. One attempt, never repeated by itself, since servers lock accounts out over wrong passwords; an error after 30 s. Nothing is stored, no FAST token is asked for and no device is registered.",
+          "doc": "Whether the server takes a password for the account, before it replaces the saved one (`account set`). Signs in with it on a short stream of its own, by the account's endpoint, proxy, accepted certificates and sign-in rules, closed at the server's answer with nothing bound; the account's own stream is not touched. A refusal is an answer (`valid` 0); an error means it could not be found out: no network, a certificate not trusted, the server busy (temporary-auth-failure) or an offer the account's rules turn down. One sign-in, never repeated by itself, since servers lock accounts out over wrong passwords; as in any sign-in, a refused password that SASLprep changes is tried once more unprepared, so a server may count two attempts. An error after 30 s, or when the account is removed meanwhile. Nothing is stored, no FAST token is asked for and no device is registered.",
           "since": "1.4.3",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5460,7 +5460,7 @@
         },
         "unmute": {
           "kind": "request",
-          "doc": "Unmute a chat: a 1:1 chat alerts on every message again; a room goes back, since 1.4.3, to the level it had before it was muted, for a time or for good -- every message, quiet, mentions only, or silenced if it was so before -- and to its default, muted with mentions through, only when no earlier level is known (muted before 1.4.3, or by a device older than that). A room that is not muted stays as it is. Until 1.4.2 a room always went to its default.",
+          "doc": "Unmute a chat: a 1:1 chat alerts on every message again; a room goes back, since 1.4.3, to the level it had before it was muted, for a time or for good -- every message, quiet, mentions only, or silenced if it was so before -- and to its default, muted with mentions through, only when no earlier level is known (muted before 1.4.3, or by a device older than that). A room that was silenced before the mute stays silent after it; a second `unmute` then puts it on the default. A room that is not muted stays as it is. Until 1.4.2 a room always went to its default.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

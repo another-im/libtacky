@@ -1494,8 +1494,13 @@ tacky::type tacky_type {
     variable Active 1
     variable Online 1
     # What set_active and set_online said with -acc while the store was
-    # locked: {bare JID {method 0|1 ...} ...}, until that client is built.
+    # locked: {bare JID {method 0|1 ...} ...}, until that client is built, a
+    # later word for every account outranks it or the account is removed.
     variable LockedWords {}
+
+    method ForgetLockedWords {jid} {
+        catch {dict unset LockedWords [jid norm $jid]}
+    }
 
     method conn {method args} {
         # Before CompleteUnlock there is no account module either.
@@ -1539,12 +1544,10 @@ tacky::type tacky_type {
             } else {
                 set Online [expr {!!$on}]
             }
-        }
-        if {$locked} {
-            # The word for every account outranks an earlier one for one.
+            # It outranks an earlier word for one account.
             foreach jid [dict keys $LockedWords] { dict unset LockedWords $jid $method }
-            return 0
         }
+        if {$locked} { return 0 }
         set n 0
         foreach jid [$self account list -enabled 1] {
             set client [$account live_client -acc $jid]

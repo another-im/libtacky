@@ -45,7 +45,7 @@
 #   not). Errors: no password or OAuth token held, sign-in refused, the
 #   server offers no FAST (XEP-0484) token for HT-SHA-256-NONE, timeout.
 # tacky::backend account check_password -acc $jid -password P -command $cb ?-onerror $ecb?
-#   whether the server takes P, tried once on a stream of its own; stores
+#   whether the server takes P, asked on a stream of its own; stores
 #   nothing: {valid 0|1 condition C reason T}, an error when it could not
 #   be found out (since 1.4.3; CheckDone)
 # tacky::backend account oauth_begin -acc $jid ?-client_name N? ?-client_uri U?
@@ -1603,9 +1603,10 @@ tacky::type tacky_account {
     # Asked over a short stream of its own beside the account's, as
     # link_device's and change_password's: the row's endpoint and proxy, the
     # certificates the user accepted and the sign-in rules (`sasl2`, the
-    # pin). The session's -check-only makes it one attempt that ends at the
+    # pin). The session's -check-only makes it one sign-in that ends at the
     # server's answer: nothing bound, no FAST token, no device id, no
-    # reconnect. Nothing is stored, a grown pin or a refused certificate
+    # reconnect. A password SASLprep changes is tried unprepared too once
+    # refused, as any sign-in tries it (sasl.tcl RawRetry). Nothing is stored, a grown pin or a refused certificate
     # included, and the password goes nowhere else.
     variable Checks -array {}
     variable CheckSeq 0
@@ -2694,6 +2695,12 @@ tacky::type tacky_account {
         set id [$self Id $jid]
         # A sign-in under way would make the account again at oauth_finish.
         $self OAuthDrop $jid
+        foreach check [array names Checks] {
+            if {[info exists Checks($check)] && [dict get $Checks($check) jid] eq [jid norm $jid]} {
+                $self CheckDone $check transport "the account was removed"
+            }
+        }
+        $options(-owner) ForgetLockedWords $jid
         unset -nocomplain Renewed($jid) LastCert($jid) CertShown($jid) Disconnected($jid)
 
         $options(-owner) emit account <Removed> -acc $jid

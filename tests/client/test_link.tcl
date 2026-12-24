@@ -605,6 +605,14 @@ proc start_check {{password tried}} {
     return [mocksession::last]
 }
 
+# The streams of checks still there: the conn commands named check<N>, in
+# any namespace (a glob does not reach across them).
+proc check_streams {{ns ::}} {
+    set out [lsearch -all -inline -regexp [info commands [string trimright $ns :]::check*] {::check\d+$}]
+    foreach child [namespace children $ns] { lappend out {*}[check_streams $child] }
+    return $out
+}
+
 # The row as stored, for "nothing was stored".
 proc check_row {} { tacky account get -acc user@example.com }
 
@@ -633,11 +641,12 @@ tacky_test check-password-answers-yes-or-no {the server's yes is valid 1; a refu
             {type auth_error reason {authentication failed: account-disabled} condition account-disabled text {Locked for an hour}}
         } {
             set h [start_check]
+            if {[llength [check_streams]] != 1} { error "check_streams does not see the stream" }
             mocksession::event $h $ev
             update
             lappend out $::_link_result $::_link_error
         }
-        lappend out [dict get [check_row] password] [info commands *::check*]
+        lappend out [dict get [check_row] password] [check_streams]
     } -result {{valid 1 condition {} reason {}} {} {valid 0 condition not-authorized reason not-authorized} {} {valid 0 condition account-disabled reason {Locked for an hour}} {} secret {}}
 
 tacky_test check-password-tells-not-known-from-no {no network, a certificate refused, a busy server, and an offer the account's rules refuse are errors, each once and never a no} \
@@ -664,11 +673,29 @@ tacky_test check-password-tells-not-known-from-no {no network, a certificate ref
         {} {The password could not be checked: authentication failed: the server offers no SASL2}
     } \n]
 
+tacky_test check-password-ends-with-its-account {account remove answers that account's checks with an error, once, and closes their streams; another account's goes on} \
+    {*}$link_common \
+    -body {
+        tacky account add -acc other@example.com -password secret
+        set h [start_check]
+        set ::_other ""
+        tacky account check_password -acc other@example.com -password x \
+            -command {apply {{r} {set ::_other $r}}} -onerror {apply {{m} {set ::_other $m}}}
+        set o [mocksession::last]
+        tacky account remove -acc user@example.com
+        set told [list $::_link_result $::_link_error $::_other]
+        update
+        set left [llength [check_streams]]
+        mocksession::event $o {type authenticated}
+        update
+        list $told $left [dict get $::_other valid] [check_streams]
+    } -result {{{} {The password could not be checked: the account was removed} {}} 1 1 {}}
+
 tacky_test check-password-refuses-nothing-to-check {an unknown account and an empty password are errors, and nothing is dialled} \
     {*}$link_common \
     -body {
         list [wait_call_error tacky account check_password -acc other@example.com -password x] \
-            [wait_call_error tacky account check_password -acc user@example.com -password ""] [info commands *::check*]
+            [wait_call_error tacky account check_password -acc user@example.com -password ""] [check_streams]
     } -result {{Account doesn't exist: other@example.com} {The password to check is empty} {}}
 
 test check-password-against-a-peer {end to end over a socket, SASL2 and RFC 6120 SASL: the right password is valid, a wrong one is not, each one sign-in with nothing bound; a port nobody listens on is an error; the account keeps its password and gets no client; no password in the log} \

@@ -48,7 +48,7 @@ namespace eval ::tacky::xmpp::session {
     # ssdp 0|1}, "" for nothing yet; an offer below it ends the sign-in with
     # the condition downgrade, and a sign-in that reached more emits
     # `sasl_pin` with the union (sasl.tcl's header).
-    # -check-only 1 (since 1.4.3) signs in with the password once and stops:
+    # -check-only 1 (since 1.4.3) signs in with the password and stops there:
     # at the server's <success/>, its proof checked, `authenticated` is
     # emitted and the stream closed, before anything is bound (sasl.tcl).
     variable Defaults {
@@ -764,6 +764,10 @@ proc ::tacky::xmpp::session::session::End {S kind reason {condition ""} {relink 
     Set $S flush_at ""
     Set $S opened 0
     Set $S last_error $reason
+    # The server's words in the <failure/> that ended this connection, if one
+    # did: this end's alone, retried or not.
+    set authText [Get $S auth_text ""]
+    Set $S auth_text ""
     set what [expr {$kind eq "auth" ? "authentication" : "transport"}]
     set ended "connection ended ($what): $reason"
     # The server's stream error condition when that is what ended it.
@@ -789,8 +793,7 @@ proc ::tacky::xmpp::session::session::End {S kind reason {condition ""} {relink 
             }
             set ev [dict create type auth_error reason $reason condition $condition \
                 relink [expr {$relink ? 1 : 0}] replaced $replaced]
-            if {[Get $S auth_text ""] ne ""} { dict set ev text [Get $S auth_text] }
-            Set $S auth_text ""
+            if {$authText ne ""} { dict set ev text $authText }
             Emit $S $ev
             SetState $S disconnected
             Log $S debug $ended

@@ -123,7 +123,8 @@ OAuth-discovery dial is `auto` whatever it says, and `require` is `auto`
 on a WebSocket stream (ejabberd offers no SASL2 there; sasl.tcl's header).
 `-check-only 1` (since 1.4.3) is a dial that asks whether the server takes
 the password: under the same mechanism, pin and channel-binding rules, tried
-once, with no `<user-agent/>`, FAST token request, XEP-0480 upgrade, resume
+as a sign-in tries it (a password SASLprep changes once more as it is), with
+no `<user-agent/>`, FAST token request, XEP-0480 upgrade, resume
 or bind, and at the `<success/>` it emits `authenticated` and closes.
 
 ## Files and owners

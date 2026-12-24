@@ -1186,6 +1186,8 @@ proc ::tacky::xmpp::session::sasl::Response {bytes} {
 }
 
 proc ::tacky::xmpp::session::sasl::Begun {S pick} {
+    # The words of a refusal another mechanism follows are not this one's.
+    Set $S auth_text ""
     Put $S mech [dict get $pick mech]
     Put $S kind [dict get $pick kind]
     Put $S discover [dict exists $pick discover]
@@ -1591,8 +1593,6 @@ proc ::tacky::xmpp::session::sasl::Prepared {text} {
 # (RawUnborne); a password change drops it (ForgetKeys).
 proc ::tacky::xmpp::session::sasl::RawRetry {S kind cond} {
     if {$kind ne "scram" || $cond ne "not-authorized" || [Get $S scram_raw 0]} { return 0 }
-    # A check is one attempt: a server counts each towards a lockout.
-    if {[Cfg $S -check-only]} { return 0 }
     set pw [Cfg $S -password]
     set user [Cfg $S -username]
     if {[Prepared $pw] eq $pw && [Prepared $user] eq $user} { return 0 }
