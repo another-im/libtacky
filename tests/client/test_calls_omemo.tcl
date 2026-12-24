@@ -787,11 +787,11 @@ test calls-omemo-initiate-not-a-fingerprint-fails-closed {a sealed payload that 
 # Juliet calls romeo, whose one device takes Jingle calls and does not
 # announce XEP-0353: nothing answers the propose, and the session-initiate
 # is out and acknowledged.
-proc ::test::callsomemo::juliet_calls_directly {} {
+proc ::test::callsomemo::juliet_calls_directly {{ack 1}} {
     variable ROMEO; variable RFULL; variable JFULL; variable OFFER
     set q [j query -ns http://jabber.org/protocol/disco#info {
         j identity -category client -type pc -name garden
-        foreach f $::tacky_caps::CALL_FEATURES { j feature -var $f }
+        foreach f [list {*}$::tacky_caps::CALL_FEATURES urn:xmpp:jingle:apps:dtls:0] { j feature -var $f }
     }]
     c conn feed [j presence -from $RFULL -to $JFULL {
         j c -ns http://jabber.org/protocol/caps -hash sha-1 -node http://example.test \
@@ -812,7 +812,7 @@ proc ::test::callsomemo::juliet_calls_directly {} {
     answerExtdisco
     mockrtc::fire [pc $sid] localDescription sdp $OFFER sdpType offer
     foreach w [c conn get_written] {
-        if {[xsearch $w jingle -get @action] eq "session-initiate"} {
+        if {$ack && [xsearch $w jingle -get @action] eq "session-initiate"} {
             c conn feed [j iq -type result -from $RFULL -to $JFULL -id [xsearch $w -get @id]]
         }
     }
@@ -854,6 +854,29 @@ test calls-omemo-no-direct-start-to-a-sealed-contact {a contact whose calls were
         list $waited [::test::callsomemo::romeoOpens $enc] \
             [llength [xsearch $t fingerprint -ns $::test::callsomemo::NS_DTLS -gather node]]
     } -result {{{} 0 proposed} AA:BB:CC 0}
+
+test calls-omemo-direct-start-proceed-then-accept-before-the-ack {the same device's proceed names its OMEMO device and its accept overtakes its answer to our session-initiate: the accept has to be sealed all the same} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        set sid [::test::callsomemo::juliet_calls_directly 0]
+        c conn feed [::test::callsomemo::jmi proceed $sid $::test::callsomemo::RDEV]
+        c conn feed [::test::callsomemo::session session-accept $sid [list [::test::callsomemo::plainFp DD:EE:FF active]]]
+        list [dict exists [calls_state] $sid] \
+            [xsearch [::test::callsomemo::jingleSent session-terminate] reason * -get tag]
+    } -result {0 security-error}
+
+test calls-omemo-no-direct-start-before-the-identity-is-loaded {with OMEMO here and its identity not loaded, nothing says which devices are verified: no direct start} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        foreach v [c.omemo info vars] { if {[string match *::Keys $v]} { set k $v } }
+        set save [set $k]
+        set out [list [c.calls DirectForbidden $::test::callsomemo::ROMEO]]
+        set $k ""
+        try {
+            lappend out [expr {[c.calls DirectForbidden $::test::callsomemo::ROMEO] ne ""}]
+        } finally { set $k $save }
+    } -result {{} 1}
 
 test calls-omemo-no-direct-start-by-the-stored-record {the record is the account's, kept across restarts: read from the store with nothing in memory, and a store that cannot be read forbids too} \
     {*}$::test::callsomemo::env -body {

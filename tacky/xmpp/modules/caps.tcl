@@ -470,8 +470,15 @@ tacky::type tacky_caps {
     }
 
     # Whether a bare JID can be rung; a call to a peer that is not rings
-    # out unanswered.
-    method callable {bareJid} { $self peerHas $bareJid $CALL_FEATURES }
+    # out unanswered. A device that does not announce XEP-0353 must announce
+    # DTLS-SRTP: without either it may be a client whose calls have only
+    # another keying, or none, and never connect with ours.
+    method callable {bareJid} {
+        foreach one {urn:xmpp:jingle-message:0 urn:xmpp:jingle:apps:dtls:0} {
+            if {[$self peerHas $bareJid [list {*}$CALL_FEATURES $one]]} { return 1 }
+        }
+        return 0
+    }
 
     # -- a contact who is a bot (the header) --------------------------------
 

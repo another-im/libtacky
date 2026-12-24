@@ -20,6 +20,12 @@ set direct_env [tacky_env -mock conn -capture-emit 1 -backend-client {
     set ::d_direct_ms $::tacky_calls::DIRECT_START_MS
     set ::d_ring_ms $::tacky_calls::RING_TIMEOUT_MS
     set ::tacky_calls::DIRECT_START_MS 20
+    # The account's OMEMO identity, as a session that is up has it: a direct
+    # start waits for no server, but is not made before the identity is
+    # loaded (DirectForbidden; test_calls_omemo.tcl).
+    foreach v [c.omemo info vars] {
+        if {[string match *::Keys $v]} { set $v [tacky::omemo::ratchet store new] }
+    }
 } -extra-cleanup {
     set ::tacky_calls::DIRECT_START_MS $::d_direct_ms
     set ::tacky_calls::RING_TIMEOUT_MS $::d_ring_ms
@@ -29,7 +35,7 @@ set D_BARE peer@example.com
 set D_PC peer@example.com/pc
 set D_PHONE peer@example.com/phone
 set D_CALLS {urn:xmpp:jingle:1 urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio
-    urn:xmpp:jingle:transports:ice-udp:1}
+    urn:xmpp:jingle:transports:ice-udp:1 urn:xmpp:jingle:apps:dtls:0}
 set D_JMI urn:xmpp:jingle-message:0
 set D_OFFER "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=ice-ufrag:abc\r\na=ice-pwd:xyzxyzxyzxyz\r\na=fingerprint:sha-256 AA:BB:CC\r\na=setup:actpass\r\na=mid:audio\r\na=sendrecv\r\n"
 
@@ -312,14 +318,87 @@ test calls-direct-start-declined {the device declines in Jingle: declined, and t
         list [d_sent] [d_state $sid] [d_rows]
     } -result {{{retract peer@example.com}} gone {{declined out}}}
 
-test calls-direct-start-refused-by-the-device {the device cannot take it and nobody else rings: failed at once} \
+test calls-direct-start-refused-by-the-device {the device cannot take it and nobody rings yet: a phone may still be waking, so the call waits as proposed, and rings out if none comes} \
     {*}$direct_env -body {
         d_online $D_PC $D_CALLS
         set sid [d_direct]
         d_ack
         d_jingle $sid session-terminate $D_PC [d_reason failed-application]
+        set waiting [list [d_sent] [d_state $sid] [d_rows]]
+        # Its word on the session it has ended already is no end of the call.
+        d_jingle $sid session-terminate $D_PC [d_reason failed-application]
+        lappend waiting [lindex [d_state $sid] 0]
+        c.conn feed [calls_jmi_in ringing $sid $D_PHONE]
+        c.conn feed [calls_jmi_in proceed $sid $D_PHONE]
+        list $waiting [d_state $sid]
+    } -result {{{} {proposed peer@example.com 0} {} proposed} {proceeded peer@example.com/phone 0}}
+
+test calls-direct-start-refused-then-rings-out {the device cannot take it and no other answers: the ring runs out, unanswered} \
+    {*}$direct_env -body {
+        set ::tacky_calls::RING_TIMEOUT_MS 200
+        d_online $D_PC $D_CALLS
+        set sid [d_direct]
+        d_ack
+        d_jingle $sid session-terminate $D_PC [d_reason failed-application]
+        d_wait 300
         list [d_sent] [d_state $sid] [d_rows]
-    } -result {{{retract peer@example.com}} gone {{failed out}}}
+    } -result {{{retract peer@example.com}} gone {{unanswered out}}}
+
+test calls-direct-start-needs-dtls {a device with neither XEP-0353 nor DTLS-SRTP cannot be called: not callable by it, and never picked over one that can, whatever its priority} \
+    {*}$direct_env -body {
+        set plain [lsearch -all -inline -not $D_CALLS urn:xmpp:jingle:apps:dtls:0]
+        d_online peer@example.com/plain $plain 10
+        set alone [list [c.caps callable $D_BARE] [c.calls DirectResource $D_BARE 0]]
+        d_online $D_PC $D_CALLS 5
+        lappend alone [c.caps callable $D_BARE] [c.calls DirectResource $D_BARE 0]
+        # One that announces XEP-0353 need not name DTLS, as before.
+        d_online other@example.com/phone [list {*}$plain $D_JMI]
+        lappend alone [c.caps callable other@example.com]
+    } -result {0 {} 1 peer@example.com/pc 1}
+
+test calls-direct-start-taken-tells-every-other-device {a second device that takes the propose without a word rings on: once the first took the session, every other device online gets a retract of its own} \
+    {*}$direct_env -body {
+        d_online $D_PC $D_CALLS 5
+        d_online $D_PHONE $D_CALLS 1
+        d_online peer@example.com/text urn:xmpp:receipts 0
+        set sid [d_direct]
+        d_ack
+        c.conn feed [calls_jmi_in ringing $sid $D_PHONE]
+        d_accept $sid $D_PC
+        lsort [d_sent]
+    } -result {{retract peer@example.com/phone} {retract peer@example.com/text}}
+
+test calls-direct-start-hold-and-mute-reach-the-one-that-takes-over {held and muted while the direct start waited, the phone then answers: it is told both once its session is accepted, and a device told already is not told again} \
+    {*}$direct_env -body {
+        d_online $D_PC $D_CALLS
+        proc d_infos {} {
+            set out {}
+            foreach w [c.conn get_written] {
+                if {[xsearch $w jingle -get @action] ne "session-info"} continue
+                lappend out [list [xsearch $w -get @to] [xsearch $w jingle * -gather tag]]
+            }
+            return $out
+        }
+        set sid [d_direct]
+        d_ack
+        c.calls set_hold -sid $sid -on 1
+        c.calls set_mute -sid $sid -on 1 -media audio
+        set first [d_infos]
+        c.conn feed [calls_jmi_in proceed $sid $D_PHONE]
+        d_offer $sid
+        c.conn clear
+        set before [d_infos]
+        d_accept $sid $D_PHONE
+        set out [list $first $before [d_infos]]
+        c.calls hangup -sid $sid
+        # Accepted by the one that was told: nothing again.
+        set sid [d_direct]
+        d_ack
+        c.calls set_hold -sid $sid -on 1
+        c.conn clear
+        d_accept $sid $D_PC
+        lappend out [d_infos]
+    } -result {{{peer@example.com/pc hold} {peer@example.com/pc mute}} {} {{peer@example.com/phone hold} {peer@example.com/phone mute}} {}}
 
 test calls-direct-start-media-refused {the backend refuses the peer connection: failed, and the propose retracted} \
     {*}$direct_env -body {

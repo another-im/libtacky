@@ -3478,9 +3478,10 @@ tacky::type tacky_calls {
     # device: the ring goes on to run out at its time, and the <propose/>
     # stands, since a device may still answer that one. What comes then:
     #   - its session-accept takes the call (DirectTaken): from there it is a
-    #     call like any other, and a device that rang for the <propose/>, or
-    #     starts to later, gets a <retract/> of its own, no <proceed/> of the
-    #     taker's having told it. Not the bare JID: the archive would say to
+    #     call like any other, and every other device online, or one that
+    #     starts to ring later, gets a <retract/> of its own, no <proceed/> of
+    #     the taker's having told it (a client may ring for the <propose/>
+    #     without a <ringing/>). Not the bare JID: the archive would say to
     #     the contact's other devices that they missed a call they took.
     #   - a late <proceed/> from another device: the person answered there,
     #     so the direct session is ended (<cancel/>) and the call goes to
@@ -3494,8 +3495,9 @@ tacky::type tacky_calls {
     #     proposed call, the <retract/> stopping whatever rings.
     #   - the device refusing the session-initiate with an error (it wants a
     #     <proceed/> of its own first, say): the call waits on, as proposed.
-    #   - its session-terminate: the call's end, declined or failed, but for
-    #     a fault of its own while another device rings (DirectRefused).
+    #   - its session-terminate for a fault (it cannot take the call): the
+    #     same, since a phone the push has yet to wake may (DirectRefused);
+    #     for anything else, a decline, the call's end.
     # One row and one end, whatever was tried: the sid is the same.
     #
     # OMEMO: no <proceed/>, so no device of the peer's to seal for, and the
@@ -3525,17 +3527,19 @@ tacky::type tacky_calls {
     }
 
     # The full JID a direct start goes to: of the contact's devices online
-    # whose caps have what a call needs (caps CALL_FEATURES), for a video
+    # whose caps have what a call needs (caps CALL_FEATURES) and DTLS-SRTP,
+    # without which our description is nothing to it (caps callable), for a video
     # call one that takes video first, then the highest priority. "" when
     # there is none, or when any device announces XEP-0353.
     method DirectResource {bare video} {
         if {[catch {$client presence resources -jid $bare} resources]} { return "" }
         set best ""
         set bestRank {}
+        set needs [list {*}$::tacky_caps::CALL_FEATURES $NS_DTLS]
         dict for {res entry} $resources {
             set have [dict getdef $entry client features {}]
             if {"urn:xmpp:jingle-message:0" in $have} { return "" }
-            if {$res eq "" || [llength [calls_lsubtract $::tacky_caps::CALL_FEATURES $have]]} continue
+            if {$res eq "" || [llength [calls_lsubtract $needs $have]]} continue
             set rank [list [expr {$video && "urn:xmpp:jingle:apps:rtp:video" in $have}] \
                 [dict getdef $entry priority 0]]
             if {$best eq "" || [lindex $rank 0] > [lindex $bestRank 0]
@@ -3554,7 +3558,8 @@ tacky::type tacky_calls {
     # warning, but one that cannot be read, the call tier's shut store among
     # them, forbids too), or the user verified a device of it and the chat's
     # OMEMO is on, where a call answered on any other device fails as well
-    # (calls_unsealed_reason).
+    # (calls_unsealed_reason); nor before our OMEMO identity is loaded, when
+    # neither can be told.
     method DirectForbidden {peer} {
         set bare [jid norm [jid bare $peer]]
         if {[dict exists $SealedPeers $bare]} { return "calls with $bare were sealed before" }
@@ -3564,6 +3569,10 @@ tacky::type tacky_calls {
             return "whether calls with $bare were sealed before cannot be read"
         }
         if {$sealed ne ""} { return "calls with $bare were sealed before" }
+        if {[$client has omemo] && [::xmpp::client::omemo::extension_present]
+                && ![$client omemo IdentityLoaded]} {
+            return "the OMEMO identity is not loaded, so whether a device of $bare is verified is not known"
+        }
         if {[$client has omemo] && [$client omemo usableAnnounced $bare]
                 && [$client omemo AnyVerified $bare]} {
             return "a device of $bare is verified"
@@ -3658,42 +3667,51 @@ tacky::type tacky_calls {
             $self DropDirect $sid cancel
             return 1
         }
+        # Noted at once: its accept, or a fingerprint in a transport-info,
+        # may come before the ack. Our nonce was not revealed in the
+        # initiate, so the proceed's is not noted: no commitment on this call.
+        $self NoteAnnouncedDevice $sid \
+            [xsearch $stanza proceed -ns urn:xmpp:jingle-message:0 -get node]
         if {![dict get $call direct_acked]} {
             dict set Calls $sid direct_proceed $stanza
             return 0
         }
-        # Our nonce was not revealed in the initiate, so the proceed's is
-        # not noted: no commitment on this call.
-        $self NoteAnnouncedDevice $sid \
-            [xsearch $stanza proceed -ns urn:xmpp:jingle-message:0 -get node]
         $self DirectTaken $sid
         return 0
     }
 
     # The direct session is the call now: what the setup watch times, and
-    # over for every other device that rang.
+    # over for every other device: those that rang, and those online, which
+    # may ring without having said so.
     method DirectTaken {sid} {
         dict set Calls $sid direct 2
         if {[dict get $Calls $sid state] eq "proposed"} { dict set Calls $sid state proceeded }
         $self ArmSetupTimer $sid
         set peer [dict get $Calls $sid peer]
-        foreach full [dict get $Calls $sid direct_rang] {
-            if {$full eq $peer} continue
+        set others [dict get $Calls $sid direct_rang]
+        catch {
+            foreach res [dict keys [$client presence resources -jid [jid bare $peer]]] {
+                if {$res ne ""} { lappend others [jid bare $peer]/$res }
+            }
+        }
+        foreach full [lsort -unique $others] {
+            if {[jid norm $full] eq [jid norm $peer]} continue
             $self SendJmi $full $sid [$self BuildJmiMessage $full retract $sid 0 0 cancel]
         }
     }
 
     # The device of a direct start ended the session before taking it. 1
-    # when the call goes on all the same: it could not take the call (a
-    # fault), and another device is ringing for the <propose/>.
+    # when the call goes on all the same, proposed: the device could not take
+    # it (a fault), but another may still ring for the <propose/>; or the
+    # session is one given up already.
     method DirectRefused {sid jingle} {
         set call [dict get $Calls $sid]
+        if {[dict get $call direct_try] && ![dict get $call jingle]
+                && [dict get $call state] eq "proposed"} { return 1 }
         if {[dict get $call direct] != 1} { return 0 }
-        if {![llength [lsearch -all -inline -not -exact [dict get $call direct_rang] [dict get $call peer]]]} {
-            return 0
-        }
         foreach tag [xsearch $jingle reason * -gather tag] {
             if {$tag in $FAULTS} {
+                jlog inform "call $sid: [dict get $call peer] cannot take the session started directly ($tag)"
                 $self DropDirect $sid ""
                 return 1
             }
@@ -5336,10 +5354,11 @@ tacky::type tacky_calls {
             $self AckIq $stanza
             $self FailCall $sid "session-accept rejected: $why" failed-application
             return
-        } elseif {[llength $left]} {
-            # The answer keeps every m-line of the offer, those of the
-            # contents left out rejected (RFC 3264 6), as a content-accept
-            # of some of ours has it (HandleContentAccept).
+        } elseif {[dict get $Calls $sid local_sdp] ne ""} {
+            # The answer keeps every m-line of the offer, in the offer's
+            # order whatever the accept's, those of the contents left out
+            # rejected (RFC 3264 6), as a content-accept of some of ours has
+            # it (HandleContentAccept).
             set jingle [calls_jingle_without $jingle $left]
             set sdp [calls_sdp_align $sdp [dict get $Calls $sid local_sdp] $left]
         }
@@ -5378,6 +5397,20 @@ tacky::type tacky_calls {
         $self DrainRemoteCandidates $sid
         $self ReleaseRtcpCandidates $sid $sdp
         if {$why eq "" && [llength $left]} { $self VideoLeftOut $sid }
+        $self TellStanding $sid
+    }
+
+    # A call that went to another device after a direct start was given up:
+    # the hold and the mutes set meanwhile were told to the first one, so the
+    # one that took the call is told what stands.
+    method TellStanding {sid} {
+        if {![dict exists $Calls $sid] || ![dict get $Calls $sid direct_try]} return
+        if {[dict get $Calls $sid held]} {
+            $self SendSessionInfo $sid [list [j hold -ns $NS_RTP_INFO]]
+        }
+        foreach media {audio video} {
+            if {[dict exists $Calls $sid] && [dict get $Calls $sid ${media}_muted]} { $self TellMute $sid $media }
+        }
     }
 
     # {why left} of the peer's session-accept $jingle: `left` the contents
@@ -5577,6 +5610,10 @@ tacky::type tacky_calls {
             ::tacky::media setLocalDescription $pc -type offer
             return
         }
+        # The offer keeps every line of the last description, as above.
+        if {[dict get $call local_sdp] ne ""} {
+            set sdp [calls_sdp_align $sdp [dict get $call local_sdp] {} [$self NextSdpVersion $sid]]
+        }
         dict unset SdpErrors $sid
         ::tacky::media setRemoteDescription $pc -sdp $sdp -type offer
         if {![dict exists $Calls $sid]} return
@@ -5598,6 +5635,9 @@ tacky::type tacky_calls {
         dict set Calls $sid restart_answer ""
         dict set Calls $sid restarting 0
         if {$sdp eq ""} return
+        # Our offer keeps the line of a video that was left out, rejected or
+        # removed, which the session's description no longer has.
+        set sdp [calls_sdp_align $sdp [dict get $Calls $sid local_sdp] {} [$self NextSdpVersion $sid]]
         dict unset SdpErrors $sid
         ::tacky::media setRemoteDescription $pc -sdp $sdp -type answer
         if {![dict exists $Calls $sid]} return
@@ -7578,7 +7618,7 @@ proc calls_sdp_rejected {section} {
 # $sdp with its m-sections in the order of $template's (RFC 3264 8: a
 # description keeps every m-line of the last, in place), its own the
 # template lacks after them; a mid of the template's $sdp has not, or one
-# named in $reject, rejected; a=group:BUNDLE naming the live ones; and the
+# named in $reject, rejected; a=group:BUNDLE without those; and the
 # origin's version $version when one is given.
 proc calls_sdp_align {sdp template {reject {}} {version ""}} {
     set ours [calls_sdp_split $sdp]
@@ -7609,8 +7649,10 @@ proc calls_sdp_align {sdp template {reject {}} {version ""}} {
     set lines {}
     foreach line [dict get $ours head] {
         if {[string match "a=group:BUNDLE*" $line]} {
-            if {![llength $live]} continue
-            set line "a=group:BUNDLE [join $live { }]"
+            set named [lrange [split $line " "] 1 end]
+            set bundled [lmap mid $live { if {$mid ni $named} continue; set mid }]
+            if {![llength $bundled]} continue
+            set line "a=group:BUNDLE [join $bundled { }]"
         } elseif {$version ne "" && [string match "o=*" $line]} {
             set o [split [string range $line 2 end] " "]
             set line "o=[join [lreplace $o 2 2 $version] { }]"

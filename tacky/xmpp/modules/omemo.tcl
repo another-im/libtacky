@@ -5812,6 +5812,9 @@ tacky::type tacky_omemo {
         return 0
     }
 
+    # Whether the identity is loaded: before that no device's trust is known.
+    method IdentityLoaded {} { expr {$Keys ne ""} }
+
     # The trust in a device of a peer, "" for one never seen.
     method trustOf {peerJid dev} {
         if {$Keys eq ""} { return "" }

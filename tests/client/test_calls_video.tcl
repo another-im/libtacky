@@ -1364,6 +1364,24 @@ test video-accept-of-a-content-twice-fails {a session-accept naming one content 
         va_failed $sid
     } -result {result failed-application {<VideoEnded> <Failed>} 0 0}
 
+test video-accept-in-another-order {a session-accept with our contents in another order: the answer has the offer's order, and a content the peer kept out of its BUNDLE stays out} \
+    {*}$native_env -body {
+        lmap named {{0 1} 0} {
+            set sid [va_native_call]
+            set iq [va_accept $sid [list [va_video 1] [va_audio 0]]]
+            if {$named eq "0"} {
+                set iq [v_action $sid session-accept [list \
+                    [j group -ns urn:xmpp:jingle:apps:grouping:0 -semantics BUNDLE {
+                        j content -ns urn:xmpp:jingle:apps:grouping:0 -name 0
+                    }] [va_video 1] [va_audio 0]] va1]
+            }
+            c.conn feed $iq
+            set sdp [vn_remote_sdp answer]
+            c.calls hangup -sid $sid
+            list [v_mlines $sdp] [v_line $sdp {^a=group:BUNDLE.*$}]
+        }
+    } -result {{{{audio 9 0} {video 9 1}} {a=group:BUNDLE 0 1}} {{{audio 9 0} {video 9 1}} {a=group:BUNDLE 0}}}
+
 test video-remote-of-our-call {video_remote on the caller's side is what the accepted contents say: false until the accept, then whether the peer sends} \
     {*}$native_env -body {
         lmap senders {both responder initiator none} {

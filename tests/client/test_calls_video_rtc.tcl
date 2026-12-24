@@ -926,11 +926,99 @@ test video-rtc-no-media-after-the-call-ends-here {a call that ends here with any
 # levels (each side's null device records a tone), counts the RTP both ways
 # and names the selected pair; datachannel measures neither, which
 # stats leaves out.
+# Juliet's ICE restart on a live call: 1 once it is over with both sides on
+# new credentials and connected, else what stood in the way.
+proc vc_restarts {sid} {
+    set before [list [vc_ufrags c $sid] [vc_ufrags c2 $sid]]
+    set from [llength $::_emitted]
+    if {![c.calls RestartIce $sid]} { return "not started" }
+    set ok [vc_wait {[vc_ufrags c $sid] ne [lindex $before 0] && [vc_ufrags c2 $sid] ne [lindex $before 1]
+        && [dict get [c.calls stats -sid $sid] connection] eq "connected"} 5000]
+    vc_settle
+    set wrong {}
+    foreach e [lrange $::_emitted $from end] {
+        if {[lindex $e 0] eq "calls" && [lindex $e 1] in {<Warning> <Failed>}} {
+            lappend wrong [dict getdef [lrange $e 2 end] -reason ""]
+        }
+    }
+    # The path never broke, so nothing told the restart's wait it is over.
+    c.calls CancelRestartWait $sid
+    c2.calls CancelRestartWait $sid
+    if {$ok && ![llength $wrong]} { return 1 }
+    list $ok $wrong
+}
+
+test video-rtc-ice-restart-with-a-rejected-line {an ICE restart on a call whose descriptions keep a rejected video line -- an accept without video, a content-add rejected, a video removed again -- keeps the line in its place on both sides} \
+    -constraints webrtcMedia {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        set r {}
+        # An accept without video.
+        set ::vc_audio_only 1
+        try {
+            set sid [c.calls start -to $R -video 1]
+            vc_wait {[vc_has $R <Incoming>]}
+            c2.calls accept -sid $sid
+            vc_wait {[vc_has $J <Active>] && [vc_has $R <Active>]}
+            vc_settle
+        } finally { set ::vc_audio_only 0 }
+        lappend r [list left-out [vc_restarts $sid]]
+        c.calls hangup -sid $sid
+        vc_settle
+        # A content-add the peer takes for its own and rejects.
+        set ::_emitted {}
+        set sid [vc_audio_call]
+        rename vc_relay vc_relay_plain
+        proc vc_relay {src srcFull dst dstBare} {
+            if {$src eq "c"} {
+                foreach st [c.conn get_written] {
+                    set jn [xsearch $st jingle -ns urn:xmpp:jingle:1 -get node]
+                    if {$jn eq "" || [xsearch $jn -get @action] ne "content-add"} continue
+                    c.conn feed [j iq -type result -from $::test::vc::RFULL -id [xsearch $st -get @id]]
+                    c.conn feed [j iq -type set -from $::test::vc::RFULL -id rj2 {
+                        j jingle -ns urn:xmpp:jingle:1 -action content-reject -sid [xsearch $jn -get @sid] {
+                            foreach n [xsearch $jn content -gather @name] { j content -creator initiator -name $n }
+                            j reason { j failed-application }
+                        }
+                    }]
+                    c.conn clear
+                    return
+                }
+            }
+            vc_relay_plain $src $srcFull $dst $dstBare
+        }
+        try {
+            c.calls set_video -sid $sid -on 1
+            vc_wait {[vc_has $J <Renegotiated>]}
+        } finally {
+            rename vc_relay ""
+            rename vc_relay_plain vc_relay
+        }
+        vc_settle
+        lappend r [list rejected [vc_restarts $sid]]
+        # A video both had, then taken away by the peer's content-remove.
+        set ::_emitted {}
+        c.calls set_video -sid $sid -on 1
+        vc_wait {[vc_has $J <Renegotiated>] && [vc_has $R <Renegotiated>]}
+        vc_settle
+        set names [lmap {n -} [c.calls ContentsOf $sid video] {set n}]
+        set refs [lmap n $names {list initiator $n ""}]
+        set ::_emitted {}
+        c2.calls OfferRemoval $sid $names
+        c2.calls SendContentAction $sid content-remove $refs
+        vc_wait {[vc_has $J <Renegotiated>] && [vc_has $R <Renegotiated>]}
+        vc_settle
+        lappend r [list removed [llength $names] [vc_restarts $sid]]
+        c.calls hangup -sid $sid
+        vc_settle
+        set r
+    } -result {{left-out 1} {rejected 1} {removed 1 1}}
+
 test video-rtc-direct-start-sends-nothing-before-the-accept {juliet's video call started directly (calls.tcl "The direct start"), her microphone and camera open, the device ringing and trickling a candidate: a second on, not a packet has left, and the pc has not begun to connect} \
     -constraints webrtcMedia {*}$vc_env -body {
         set q [j query -ns http://jabber.org/protocol/disco#info {
             j identity -category client -type pc -name x
-            foreach f $::tacky_caps::CALL_FEATURES { j feature -var $f }
+            foreach f [list {*}$::tacky_caps::CALL_FEATURES urn:xmpp:jingle:apps:dtls:0] { j feature -var $f }
         }]
         c.conn feed [j presence -from $::test::vc::RFULL {
             j c -ns http://jabber.org/protocol/caps -hash sha-1 -node http://example.test \
