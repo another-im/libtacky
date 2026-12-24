@@ -6224,6 +6224,16 @@ tacky::type tacky_omemo {
         return [lindex $content 0]
     }
 
+    # RequirePeerDevices for all the profiles $peer's chat may use, as a
+    # message to it asks before it chooses one: for a caller that chooses the
+    # profile itself (jinglefile JetKeys). Nothing without an identity, whose
+    # lack the sending itself says.
+    method RequireLists {peer} {
+        if {!$HaveExtension || $Keys eq ""} return
+        set peer [jid bare $peer]
+        $self RequirePeerDevices $peer [$self ModeProfiles $peer]
+    }
+
     # Raises unless $chatJid's lists under $ps are all in and one names a
     # device: a list still unknown is fetched and holds the send
     # (TACKY_OMEMO_NOT_READY); a peer with none is TACKY_OMEMO_TERMINAL,
@@ -6408,7 +6418,9 @@ tacky::type tacky_omemo {
     # The message the chat gets for one it cannot read: its routing and
     # server-side children, and a notice naming the method in place of the
     # sender's fallback body. `unreadable` on the node (never serialised) is
-    # the row's `encryption`, `unreadable:<namespace>`.
+    # the row's `encryption`, `unreadable:<namespace>`. A Megolm event stays
+    # in it: one read before the account's Matrix gateway is known waits for
+    # its key after all once it is (matrix.tcl WaitAfterAll).
     method SynthesiseUnreadable {origStanza ns name} {
         set name [CleanName $name]
         if {$name eq ""} { set name [CleanName $ns] }
@@ -6417,7 +6429,9 @@ tacky::type tacky_omemo {
         foreach c [dict get $origStanza children] {
             if {[inTable $::xmpp::client::omemo::SERVER_SIDE $c]
                     || [inTable $::xmpp::client::omemo::PEER_SIGNALS $c]
-                    || [inTable $::xmpp::client::omemo::EITHER_SIDE $c]} {
+                    || [inTable $::xmpp::client::omemo::EITHER_SIDE $c]
+                    || ([dict get $c tag] eq "event" && $ns eq "https://ns.another.im/megolm/0"
+                        && [dict getdef $c ns ""] eq $ns)} {
                 lappend children $c
             }
         }

@@ -26,7 +26,8 @@ if 0 {
                     (the edge the query pages on from, `last`, or `first`
                     under -before, is an id further inside the page, and a
                     full page is not `complete`, where the archive stamps no
-                    finer than the millisecond: PageEdge, since 1.5.0)
+                    finer than the millisecond: PageEdge, since 1.5.0;
+                    not in a host's own `mam query`)
         count     - RSM <count/>, the archive's size for the query ("" when
                     the archive gave none; since 1.2.1)
 
@@ -187,8 +188,12 @@ tacky::type tacky_mam {
         set Limits($queryId) [expr {[::tacky::xmpp::isint $maxAsked] && $maxAsked >= 0
             ? $maxAsked + $RESULT_MARGIN : $DEFAULT_RESULT_CAP}]
         set Callbacks($queryId) [dict get $opts -command]
-        # A search's cursor is the host's, and named ids are no page.
-        if {[dict get $opts -fulltext] eq "" && ![llength [dict get $opts -ids]]} {
+        # A search's cursor is the host's, and named ids are no page. Nor
+        # is a page the host asked for itself (`mam query`, which alone
+        # names its -acc) moved: it pages on from the archive's own first
+        # and last, and would read each page's last message again.
+        if {[dict get $opts -fulltext] eq "" && ![llength [dict get $opts -ids]]
+                && ![dict exists $opts -acc]} {
             set Paged($queryId) [list \
                 [expr {[dict get $opts -has-before] ? "older" : "newer"}] $maxAsked $opts]
         }

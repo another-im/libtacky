@@ -1845,14 +1845,15 @@ XEP-0313 message archive queries and the archive's capabilities; XEP-0441 archiv
     MamMetadataReply = {end_timestamp?: int, start_timestamp?: int, ...}
     MamPrefs = {always: [jid], default: MamDefault, never: [jid]}
     MamDefault = "always" | "never" | "roster"
-    MamQueryReply = {complete?: bool, count?: string, messages?: [string], ...}
+    MamQueryReply = {complete?: bool, count?: string, first?: string, last?: string,
+                     messages?: [string], ...}
 
 - `discover_fields`: Discover the archive's search form fields.
 - `form_fields`: The archive's search form fields. A refusal is an error reply with the server's text, or else its condition (it used to answer an empty list).
 - `fulltext_supported`: Whether a chat's archive offers full-text search. A refused form request is an error reply with the server's text, or else its condition, and is not remembered (it used to answer false).
 - `metadata`: The archive's first and last stamps (XEP-0313 metadata); an empty archive answers every field empty. A refusal is an error reply with the server's text, or else its condition (it used to be a reply with error set).
 - `prefs`: The account's archiving preferences, asked of its archive (XEP-0441: an IQ get of \<prefs xmlns='urn:xmpp:mam:2'/\>); a server that does not let them be configured answers feature-not-implemented. Implemented since 1.1.9.
-- `query`: Query the archive directly.
+- `query`: Query the archive directly. The reply is the archive's page as it came: its `first` and `last` are what `before` and `after` go on from, and `complete` is the archive's word. On an archive that stamps no finer than the millisecond and puts the messages of one stamp in any order (Openfire), paging so can pass over a message that shares its stamp with a page's last one; libtacky's own walks (`message` history and catch-up) go round that and miss none, so read a chat's history through them.
 - `set_prefs`: Set the account's archiving preferences (XEP-0441: an IQ set of \<prefs/\>, the lists replaced whole; implemented since 1.1.9); answers what the archive then holds (its echo, else what was set when its result is empty), or the server's error text. A JID in both lists, or a full JID, is refused before anything is sent. For an archive-off privacy switch: default `never`, the lists passed back as `prefs` answered them; with `never` the server archives nothing new, so other devices and a new sign-in no longer catch up on what they missed.
 
 `MamMetadataReply`: A reply or event object; fields not listed arrive as strings.
@@ -1861,7 +1862,7 @@ XEP-0313 message archive queries and the archive's capabilities; XEP-0441 archiv
 
 `MamDefault`: Which messages the account's archive keeps when neither of its lists names the JID (XEP-0441 MAM Preferences, since 1.1.9): `always`, `never`, or `roster` (only those with a roster contact).
 
-`MamQueryReply`: A reply or event object; fields not listed arrive as strings. `count`: The archive's RSM \<count/\> for the query (XEP-0059 §2.6), '' when it gave none; since 1.2.1.
+`MamQueryReply`: A reply or event object; fields not listed arrive as strings. `count`: The archive's RSM \<count/\> for the query (XEP-0059 §2.6), '' when it gave none; since 1.2.1. `first`: The archive id of the page's first message (RSM \<first/\>), to page back from with `before`; '' for an empty page. `last`: The archive id of the page's last message (RSM \<last/\>), to page on from with `after`; '' for an empty page.
 
 Events:
 

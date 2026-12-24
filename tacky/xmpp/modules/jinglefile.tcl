@@ -668,10 +668,19 @@ tacky::type tacky_jinglefile {
         # XEP-0391 §3: JET only to a peer that says it speaks it, with
         # the OMEMO envelope we wrap the key in. A peer without it would
         # take the ciphertext for the file.
-        lassign [$self JetProfile $full] profile cipher
-        if {$profile eq ""} { return {no "the device takes no JET we speak"} }
+        if {$NS_JET ni [$self PeerFeatures $full]} { return {no "the device takes no JET"} }
         if {$size > $JET_MAX} { return [list no "$size bytes is past JET's $JET_MAX"] }
         set bare [jid bare $full]
+        # The profile is chosen once the peer's lists are in, every one its
+        # chat may use, answered or refused: with the OMEMO 2 list still on
+        # its way a device on both read as one of OMEMO 0.3 alone, and its
+        # file's key went under that.
+        if {[catch {$client omemo RequireLists $bare} err opts]
+                && [lindex [dict getdef $opts -errorcode {}] 0] eq "TACKY_OMEMO_NOT_READY"} {
+            return [list wait "no JET key ($err)"]
+        }
+        lassign [$self JetProfile $full] profile cipher
+        if {$profile eq ""} { return {no "the device takes no JET we speak"} }
         set security ""
         if {[catch {
             if {$profile eq "v2"} {
