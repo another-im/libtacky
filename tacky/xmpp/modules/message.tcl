@@ -142,6 +142,9 @@ tacky::type tacky_message {
     typevariable REACTIONS_HELD reactions_held
     # omemo.tcl's keys of the message Classify has in hand, once opened.
     variable OpenedKeys {}
+    # 1 once this process looked for corrections counted as unreadable
+    # (UncountCorrections).
+    variable CorrectionsUncounted 0
     # The messages that wait for their sender's OMEMO device to be known
     # (omemo.tcl KeyWait): {chat id} -> {jid J since T reads N}, id the
     # room's or archive's stanza-id, else the sender's; J the sender the room
@@ -907,6 +910,7 @@ tacky::type tacky_message {
         # A server's word on sealed signals is asked again on this stream.
         set SealedSignalsSeen {}
         $self KeyWaitLater 1
+        $self UncountCorrections
         # A fresh stream. The session keeps every stanza it was handed until
         # the server acks it, across a refused resume and a fresh bind as
         # much as across a resume (sm.tcl's replay at the session's
@@ -5979,6 +5983,19 @@ tacky::type tacky_message {
         set r [$messagestore absorbUnreadable $chatJid [dict get $verdict msg] \
             [dict get $verdict reason]]
         $self NoteRun $chatJid $r
+    }
+
+    # Corrections an older version applied, and then counted as unreadable
+    # when their archive copy no longer opened (until 1.5.0-beta2), taken
+    # out of the counts: only those proven so (messagestore
+    # uncountCorrections). Once a process.
+    method UncountCorrections {} {
+        if {$CorrectionsUncounted} return
+        set CorrectionsUncounted 1
+        set n [$messagestore uncountCorrections]
+        if {!$n} return
+        jlog inform "message: $n correction(s) counted as unreadable were applied long ago; no longer counted"
+        $self FlushRuns
     }
 
     method NoteRun {chatJid r} {
@@ -16845,6 +16862,12 @@ tacky::type tacky_message {
         set how $KeyWaitHow
         if {$how eq ""} {
             set how [expr {$ChatPeeking ? 1 : [$self DecryptPhase] eq "peek" ? "peek" : $FirstWalkLive}]
+        }
+        # A correction this device applied before it kept its keys: its ids
+        # are its message's (message_alias).
+        if {$sealed && [$messagestore correctionBy $chatJid $serverId \
+                [NormalizeAuthorJid $chatJid [xsearch $msgNode -get @from]] [$self OccupantIdOf $msgNode]]} {
+            return [dict create verdict drop timestamp $ts]
         }
         set msgNode [$client omemo decryptForwarded $msgNode $ts $how]
         if {$msgNode ne "" && [dict exists $msgNode omemo_opened]} {

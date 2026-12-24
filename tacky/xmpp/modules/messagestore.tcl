@@ -4110,6 +4110,45 @@ tacky::type tacky_messagestore {
         $self ResettleRun $chatJid $uts
     }
 
+    # Whether the message the archive names $serverId, from $from (its
+    # occupant id in a room $occ), is a correction applied to a message of
+    # the same sender here: its ids became that message's (message_alias, at
+    # ApplyEditVerdict, which only an opened correction reaches). By the
+    # sender too, since an alias may be an id its sender chose: nobody hides
+    # another's message by correcting one of their own under its id. In a
+    # room by the occupant id alone.
+    method correctionBy {chatJid serverId from occ} {
+        if {$serverId eq ""} { return 0 }
+        set orig [$self aliasOf $chatJid $serverId]
+        if {$orig eq ""} { return 0 }
+        foreach row [DirectRows $db $account $chatJid $orig] {
+            if {[IsMucChatJid $chatJid]} {
+                if {$occ ne "" && [dict get $row occupant_id] eq $occ} { return 1 }
+            } elseif {$from ne "" && [dict get $row from_jid] eq $from} {
+                return 1
+            }
+        }
+        return 0
+    }
+
+    # The messages the runs count as `crypto` that are such corrections,
+    # taken out of them (takeReleased has the runs to tell); how many.
+    method uncountCorrections {} {
+        set n 0
+        $db transaction {
+            foreach {chatJid serverId from resource occ} [$db eval {
+                    SELECT u.chat_jid, u.server_id, u.from_jid, u.from_resource, u.occupant_id
+                    FROM chat_unreadable_msg u JOIN message_alias a
+                      ON a.account_id=u.account_id AND a.chat_jid=u.chat_jid AND a.alias_id=u.server_id
+                    WHERE u.account_id=$account AND u.server_id != '' AND u.reason='crypto'}] {
+                if {![$self correctionBy $chatJid $serverId $from $occ]} continue
+                $self ReleaseCounted $chatJid $serverId "" ""
+                incr n
+            }
+        }
+        return $n
+    }
+
     # The message a run of $chatJid counts as `unknown_sender` by $serverId
     # counted for $reason (not_for_us or crypto) instead: another copy of
     # it named its sender and still could not be read (message.tcl Open),

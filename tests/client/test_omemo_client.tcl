@@ -3580,6 +3580,36 @@ test omemo-client-an-opened-correction-is-noted-once-applied-and-not-before {a c
         lappend out [c omemo SignalSeen $good $peer]
     } -result {1 0 0}
 
+test omemo-client-a-correction-applied-by-an-older-version-is-no-unreadable-message {a correction applied before its keys were kept is known by its ids on the message it corrected: its archive copy is not counted, and one counted already is taken out of the count at the start; a message that did not open, and one of another sender under an id a correction claimed, stay counted} \
+    {*}$::test::omemoclient::common -body {
+        lassign [::test::omemoclient::corrected] first m
+        set peer $::test::omemoclient::ROMEO
+        ::test::omemoclient::chainLeft v2
+        # As the older version left it.
+        lassign [c omemo SignalKeys $m $peer] keys
+        [c store] commit [list [::tacky::core::storage::op_module_delete [c account_id] omemo_signal [lindex $keys 0]]]
+        ::test::omemoclient::forgetSignals
+        ::test::omemoclient::peekPage [list [::test::omemoclient::archived $m]]
+        c message SettleSealed 1
+        set out [list [::test::omemoclient::unreadables]]
+        set now [tacky::clock microseconds]
+        set S {c message messagestore}
+        foreach {sid from} [list [xsearch $m stanza-id -get @id] $peer really-lost $peer] {
+            {*}$S absorbUnreadable $peer [dict create timestamp [incr now] server_id $sid origin_id "" from_jid $from] crypto
+        }
+        # A room: mallory corrected his own message under the id of another's.
+        set room lab@chat.capulet.lit?join
+        {*}$S store [list [dict create timestamp [incr now] chat_jid $room from_jid lab@chat.capulet.lit/mal \
+            occupant_id occ-mal server_id mal-1 origin_id "" own_id "" body x]]
+        {*}$S addAlias $room theirs mal-1
+        {*}$S absorbUnreadable $room [dict create timestamp [incr now] server_id theirs origin_id "" \
+            from_jid lab@chat.capulet.lit/tybalt occupant_id occ-ty] crypto
+        set [c.message info vars CorrectionsUncounted] 0
+        c message UncountCorrections
+        lappend out [{*}$S isAbsorbed $peer [xsearch $m stanza-id -get @id]] [{*}$S isAbsorbed $peer really-lost] \
+            [{*}$S isAbsorbed $room theirs]
+    } -result {{{} 0} 0 1 1}
+
 test omemo-client-the-signals-of-a-busy-room-push-out-its-own-alone {the opened messages kept: a room past its bound loses its own oldest, the 1:1 chats' and another room's stay; all rooms together are bounded too} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
