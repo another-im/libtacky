@@ -1735,6 +1735,12 @@ int tacky_media_add_screen_track(tacky_media_pc* pc, const char* track) {
     });
 }
 
+int tacky_media_set_screen_enabled(tacky_media_pc* pc, int on) {
+    return OnPc(pc, [&](Peer* peer) {
+        return VideoSetScreenEnabled(peer, on != 0) ? TACKY_MEDIA_OK : TACKY_MEDIA_E_INVALID;
+    });
+}
+
 int tacky_media_remove_track(tacky_media_pc* pc, const char* track) {
     if (Empty(track)) return TACKY_MEDIA_E_INVALID;
     return OnPc(pc, [&](Peer* peer) {

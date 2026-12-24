@@ -397,6 +397,8 @@ bool VideoAddScreenTrack(Peer* peer, const std::string& track);
 // line of our own making, its camera let go; false for another track.
 bool VideoRemoveTrack(Peer* peer, const std::string& track);
 bool VideoHasScreenTrack(Peer* peer);
+// Its picture sent, or black with the capture kept; false without the track.
+bool VideoSetScreenEnabled(Peer* peer, bool on);
 // Whether the camera's sender is on the screen (tacky_media_set_video_device).
 bool VideoOnScreen(Peer* peer);
 // tacky_media_test_add_video: a video track on the shared camera beside

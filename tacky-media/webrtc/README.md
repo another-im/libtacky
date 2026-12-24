@@ -42,6 +42,8 @@ Both keep the header; where the header leaves room, this one does:
   down and is let in again. libwebrtc keeps a line's SSRCs for good once it
   sent, inactive or not, and an SFU knows a track by them; LiveKit's own
   client publishes on a new line each time too.
+- ABI 1.11: `tacky_media_set_screen_enabled` (optional), the screen
+  track's picture on or black with the capture kept, for a call on hold
 - ABI 1.10: `screenTrack`, where `screenCapture` is
   (`tacky_media_add_screen_track`, `tacky_media_remove_track`, optional
   symbols): the shared screen on a send-only video track of its own beside

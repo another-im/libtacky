@@ -67,6 +67,8 @@
  *                                   over (`wayland:<handle>`, `x11:<XID>`,
  *                                   "" for none); nothing where the library
  *                                   has no tacky_media_set_screen_parent
+ *   tacky::media::rtc::set-screen-enabled H PC BOOL   (ABI 1.11) the
+ *                                   screen track's picture on, or black
  *   tacky::media::rtc::remove-track H PC TRACK   (ABI 1.10) the screen track
  *                                   add-track -source screen made, off the
  *                                   pc; UNSUPPORTED where the library has no
@@ -326,6 +328,8 @@ typedef int (*SetCodecPreferenceFn)(tacky_media_pc *, tacky_media_media_kind, co
  * libtackymedia_webrtc, resolved by name; NULL elsewhere (taken as nothing
  * to do, the picker unparented). */
 typedef int (*SetScreenParentFn)(tacky_media_pc *, const char *);
+/* The screen track's picture on or black (ABI 1.11): likewise. */
+typedef int (*SetScreenEnabledFn)(tacky_media_pc *, int);
 typedef int (*SetVideoLayersFn)(tacky_media_pc *, int);
 /* An ICE restart's next offer (libtacky 1.3.0): likewise optional, NULL
  * where the library has none (capabilities then say restartIce 0). */
@@ -355,6 +359,7 @@ typedef struct Backend {
     GenerateCertificateFn generate_certificate; /* ABI 1.9, or NULL */
     TrackFn add_screen_track;                   /* ABI 1.10, or NULL */
     TrackFn remove_track;                       /* ABI 1.10, or NULL */
+    SetScreenEnabledFn set_screen_enabled;      /* ABI 1.11, or NULL */
     tacky_media_backend *b;
     Tcl_Obj *command;         /* the event callback prefix */
     int fd;                   /* tacky_media_poll_fd, -1: polled from `timer` */
@@ -918,6 +923,8 @@ LoadApi(Tcl_Interp *interp, const char *path, Backend *be)
     memcpy(&be->add_screen_track, &sym, sizeof sym);
     sym = dlsym(be->dl, "tacky_media_remove_track");
     memcpy(&be->remove_track, &sym, sizeof sym);
+    sym = dlsym(be->dl, "tacky_media_set_screen_enabled");
+    memcpy(&be->set_screen_enabled, &sym, sizeof sym);
     be->api = &be->loaded;
     return TCL_OK;
 }
@@ -1761,6 +1768,23 @@ SetScreenParentCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const o
     return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "set-screen-parent");
 }
 
+/* tacky::media::rtc::set-screen-enabled H PC BOOL (ABI 1.11): the screen
+ * track's picture, or black with the capture kept. */
+static int
+SetScreenEnabledCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    tacky_media_pc *pc;
+    int rc, on;
+    (void) cd;
+    if (objc != 4) return atcl_wrong_args(interp, 1, objv, "handle pc bool");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK || Tcl_GetBooleanFromObj(interp, objv[3], &on) != TCL_OK)
+        return TCL_ERROR;
+    if (be->set_screen_enabled == NULL) return NotThere(interp, "set-screen-enabled");
+    rc = be->set_screen_enabled(pc, on);
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "set-screen-enabled");
+}
+
 /* tacky::media::rtc::remove-track H PC TRACK (ABI 1.10): the pc's screen
  * track off it, its capture let go (tacky_media_remove_track). */
 static int
@@ -2018,6 +2042,7 @@ Tackymedia_Init(Tcl_Interp *interp)
         { "set-frame-transform", SetFrameTransformCmd },
         { "set-codec-preference", SetCodecPreferenceCmd },
         { "set-screen-parent", SetScreenParentCmd },
+        { "set-screen-enabled", SetScreenEnabledCmd },
         { "restart-ice", RestartIceCmd },
         { "republish-track", RepublishTrackCmd },
         { "remove-track", RemoveTrackCmd },

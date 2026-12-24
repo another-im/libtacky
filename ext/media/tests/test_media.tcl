@@ -154,7 +154,7 @@ test tackymedia-status {status names the implementation, its ABI, its pcs and th
     set h [rtc open -command ev -frame-dir /tmp/tm-frames]
 } -body {
     rtc status $h
-} -cleanup { rtc close $h } -result {abi 1.10 name datachannel peers 0 frameDir /tmp/tm-frames}
+} -cleanup { rtc close $h } -result {abi 1.11 name datachannel peers 0 frameDir /tmp/tm-frames}
 
 test tackymedia-capabilities {every flag of the header, 0 or 1: datachannel's} -setup {
     set h [rtc open -command ev]
@@ -840,14 +840,14 @@ test tackymedia-frame-transform-webrtc {a call over libwebrtc with a toy frame c
     unset -nocomplain ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO)
 } -result {1 1 0 1 1 0 0}
 
-test tackymedia-capabilities-webrtc {libtackymedia_webrtc is ABI 1.10 and declares 1.6's flags, 1.8's simulcast and 1.9's certificate} -constraints webrtcLib -setup {
+test tackymedia-capabilities-webrtc {libtackymedia_webrtc is ABI 1.11 and declares 1.6's flags, 1.8's simulcast and 1.9's certificate} -constraints webrtcLib -setup {
     set ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) 1
     set h [rtc open -command ev -lib $::WEBRTC]
 } -body {
     set c [rtc capabilities $h]
     list [dict get [rtc status $h] abi] [dict get $c multiReceive] [dict get $c recvonlyOffer] \
         [dict get $c sendonly] [dict get $c frameTransform] [dict get $c simulcast] [dict get $c certificate]
-} -cleanup { rtc close $h } -result {1.10 1 1 1 1 1 1}
+} -cleanup { rtc close $h } -result {1.11 1 1 1 1 1 1}
 
 test tackymedia-screen-track-webrtc {the screen on a track of its own beside the camera's (ABI 1.10): where the library captures a screen it declares screenTrack; add-track -source screen makes a send-only video line named as the caller named it, attach-video-sender on it starts the capture and leaves the camera open, remove-track lets the capture go and the line is inactive in the next offer; a -source that is not a sendonly video track's, and removing another track, are refused} -constraints webrtcLib -setup {
     set ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) 1

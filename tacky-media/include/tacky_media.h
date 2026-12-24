@@ -170,6 +170,7 @@
  *   1.10 TACKY_MEDIA_CAP_SCREEN_TRACK, tacky_media_add_screen_track and
  *        tacky_media_remove_track (the shared screen on a sender of its
  *        own beside the camera's)
+ *   1.11 tacky_media_set_screen_enabled (that track's picture on or black)
  */
 
 #ifndef TACKY_MEDIA_H
@@ -195,7 +196,7 @@ extern "C" {
 /* ------------------------------------------------------------------ */
 
 #define TACKY_MEDIA_ABI_MAJOR 1
-#define TACKY_MEDIA_ABI_MINOR 10
+#define TACKY_MEDIA_ABI_MINOR 11
 #define TACKY_MEDIA_ABI_VERSION ((uint32_t)((TACKY_MEDIA_ABI_MAJOR << 16) | TACKY_MEDIA_ABI_MINOR))
 
 /* The ABI the library implements: (major << 16) | minor. */
@@ -785,6 +786,13 @@ TACKY_MEDIA_API int tacky_media_add_screen_track(tacky_media_pc *pc, const char 
  * video track on the peer's line, stay for the pc's life. An optional
  * symbol, as tacky_media_add_screen_track. */
 TACKY_MEDIA_API int tacky_media_remove_track(tacky_media_pc *pc, const char *track);
+
+/* The picture of the pc's screen track (tacky_media_add_screen_track) sent, or
+ * black frames in its place while the capture is kept (ABI 1.11): what a call
+ * on hold needs, tacky_media_set_video_enabled being the camera's sender's.
+ * Kept for a capture attached later. TACKY_MEDIA_E_INVALID on a pc with no
+ * screen track. An optional symbol, as tacky_media_add_screen_track. */
+TACKY_MEDIA_API int tacky_media_set_screen_enabled(tacky_media_pc *pc, int on);
 
 /* The window the screen picker comes up over (libtacky 1.3.0): the handle
  * xdg-desktop-portal's ScreenCast.Start takes as parent_window,

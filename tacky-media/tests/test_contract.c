@@ -2395,6 +2395,113 @@ static void t_screen_track(void)
     unsetenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN");
 }
 
+/* Both sides of one call share their screens (issue #101, one-to-one calls):
+ * a side's screen, or a camera added later, goes on a line of its own and
+ * never on the one that only brings the peer's, which AddTrack would take;
+ * and tacky_media_set_screen_enabled (ABI 1.11) blackens a side's screen
+ * alone. */
+static rec *two_in(side *s, const char *pc, int from)
+{
+    for (int i = from; i < g_nrec; i++)
+        if (g_rec[i].s == s && g_rec[i].type == TACKY_MEDIA_EV_VIDEO_CHANNEL && strcmp(g_rec[i].pc, pc) == 0 &&
+            g_rec[i].i1 == TACKY_MEDIA_VIDEO_INCOMING)
+            return &g_rec[i];
+    return NULL;
+}
+static side *g_two_side;
+static int two_shown(int from) { return two_in(g_two_side, g_pc, from) != NULL; }
+static void two_share(side *s, tacky_media_pc *pc, const char *track)
+{
+    EQ(tacky_media_add_screen_track(pc, track), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_video_sender(pc, track, TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_local_description(pc, NULL, "offer"), TACKY_MEDIA_OK);
+    (void)s;
+}
+
+static void t_two_shares(void)
+{
+    setenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN", "1", 1);
+    int open = -1, users = -1;
+    A.route = B.route = 1;
+    for (int video = 1; video >= 0; video--) {
+        int from = g_nrec;
+        g_pc = video ? "two" : "two-audio";
+        tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+        tacky_media_pc *a, *b;
+        EQ(tacky_media_create_peer(A.b, g_pc, &c, &a), TACKY_MEDIA_OK);
+        EQ(tacky_media_add_track(a, "mic", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+        EQ(tacky_media_attach_audio(a, "mic", NULL), TACKY_MEDIA_OK);
+        if (video) {
+            EQ(tacky_media_add_track(a, "cam", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+            EQ(tacky_media_attach_video_sender(a, "cam", "test"), TACKY_MEDIA_OK);
+        }
+        B.callee = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+        EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+        CHECK(pump(20.0, both_up, from));
+        b = tacky_media_peer(B.b, g_pc);
+        CHECK(b);
+        EQ(tacky_media_set_screen_enabled(a, 0), TACKY_MEDIA_E_INVALID);
+
+        /* A's screen, then B's. */
+        int r0 = g_nrec;
+        two_share(&A, a, "screen-a");
+        g_two_side = &B;
+        CHECK(pump(10.0, two_shown, r0));
+        rec *of_a = two_in(&B, g_pc, r0);
+        CHECK(frames_wide(of_a->text, 1280, 15.0));
+        int r1 = g_nrec;
+        two_share(&B, b, "screen-b");
+        g_two_side = &A;
+        CHECK(pump(10.0, two_shown, r1));
+        rec *of_b = two_in(&A, g_pc, r1);
+        CHECK(frames_wide(of_b->text, 1280, 15.0));
+        rec *offer = find(&B, g_pc, TACKY_MEDIA_EV_LOCAL_DESCRIPTION, r1);
+        CHECK(offer && strcmp(offer->a, "offer") == 0);
+        printf("  two: B's offer: %d video lines, %d sendonly, %d recvonly\n", sdp_count(offer->text, "a=rtcp-rsize"),
+               sdp_count(offer->text, "a=sendonly"), sdp_count(offer->text, "a=recvonly"));
+        EQ(sdp_count(offer->text, "a=sendonly"), 1);
+        EQ(sdp_count(offer->text, "a=recvonly"), 1);
+        tacky_media_test_screen(&open, &users);
+        CHECK(open == 1 && users == 2);
+
+        if (!video) {
+            /* A voice call with a screen each way: B's camera is a line of
+             * its own too. */
+            int r2 = g_nrec;
+            EQ(tacky_media_add_track(b, "cam-b", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDRECV), TACKY_MEDIA_OK);
+            EQ(tacky_media_attach_video_sender(b, "cam-b", "test"), TACKY_MEDIA_OK);
+            EQ(tacky_media_set_local_description(b, NULL, "offer"), TACKY_MEDIA_OK);
+            CHECK(pump(10.0, two_shown, r2));
+            offer = find(&B, g_pc, TACKY_MEDIA_EV_LOCAL_DESCRIPTION, r2);
+            CHECK(offer && sdp_count(offer->text, "a=recvonly") == 1 && sdp_count(offer->text, "a=sendonly") == 1);
+            CHECK(frames_wide(two_in(&A, g_pc, r2)->text, 640, 15.0));
+            CHECK(frames_wide(of_b->text, 1280, 5.0));
+        } else {
+            /* A on hold: its screen black, B's as it was, the capture kept. */
+            int was = brightest(of_a->text, 1.0);
+            EQ(tacky_media_set_screen_enabled(a, 0), TACKY_MEDIA_OK);
+            settle(1.0);
+            int off = brightest(of_a->text, 1.5), other = brightest(of_b->text, 1.0);
+            printf("  two: brightest luma %d shared, %d disabled, the other side's %d\n", was, off, other);
+            CHECK(was > 100 && off < 32 && other > 100);
+            tacky_media_test_screen(&open, &users);
+            CHECK(open == 1 && users == 2);
+            EQ(tacky_media_set_screen_enabled(a, 1), TACKY_MEDIA_OK);
+            settle(1.0);
+            CHECK(brightest(of_a->text, 1.5) > 100);
+        }
+
+        EQ(errors_on(g_pc, "setRemoteDescription", from), 0);
+        EQ(fatal_errors(g_pc, from), 0);
+        EQ(tacky_media_close_peer(b), TACKY_MEDIA_OK);
+        EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+        tacky_media_test_screen(&open, &users);
+        CHECK(open == 0 && users == 0);
+    }
+    A.route = B.route = 0;
+    unsetenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN");
+}
+
 /* The peer's renegotiation adds an audio and a video line to a call whose
  * microphone and speaker are at 0 (mute, hold) and that sends no video,
  * while the shared camera is open for a preview: A's answer sends on both
@@ -3053,7 +3160,8 @@ static const struct { const char *name; void (*fn)(void); } tests[] = {
 #ifdef TEST_WEBRTC_HOOKS
     { "hooks", t_hooks }, { "republish", t_republish }, { "transform_close", t_transform_close },
     { "pulse", t_pulse }, { "reap", t_reap }, { "screen_stop", t_screen_stop },
-    { "screen_camera_gone", t_screen_camera_gone }, { "screen_track", t_screen_track }, { "muted", t_muted },
+    { "screen_camera_gone", t_screen_camera_gone }, { "screen_track", t_screen_track }, { "two_shares", t_two_shares },
+    { "muted", t_muted },
     { "audio_resume", t_audio_resume },
 #endif
     { "exit", t_exit }, { "flood", t_flood },

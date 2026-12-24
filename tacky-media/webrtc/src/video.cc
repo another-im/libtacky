@@ -607,6 +607,7 @@ struct PeerVideo {
         scoped_refptr<ScreenSource> capture;
         std::string handle;
         bool holds = false;
+        bool want_on = true;   // tacky_media_set_screen_enabled's last word
     } screen;
 };
 
@@ -615,6 +616,36 @@ namespace {
 PeerVideo* VideoOf(Peer* peer) {
     if (peer->video == nullptr) peer->video = new PeerVideo();
     return peer->video;
+}
+
+}  // namespace
+
+namespace {
+
+// `track` on a line of its own. AddTrack takes any line of its kind that
+// never sent, so on a pc whose peer shares its screen our camera or screen
+// would have gone out on the line that only brings the peer's.
+scoped_refptr<RtpSenderInterface> AddOwnLine(Peer* peer, scoped_refptr<VideoTrackInterface> track,
+                                             const std::vector<RtpEncodingParameters>& encodings) {
+    RtpTransceiverInit init;
+    init.direction = RtpTransceiverDirection::kSendRecv;
+    init.stream_ids = {"tacky"};
+    init.send_encodings = encodings;
+    auto made = peer->pc()->AddTransceiver(track, init);
+    return made.ok() ? made.value()->sender() : nullptr;
+}
+
+// Whether AddTrack would put a new video track on a line the pc has. If not
+// it stays AddTrack: such a track goes onto the peer's camera line when the
+// two sides turn their cameras on at once and ours is rolled back.
+bool AddTrackWouldReuse(Peer* peer) {
+    for (auto& t : peer->pc()->GetTransceivers()) {
+        if (t->media_type() == MediaType::VIDEO && !t->stopped() && !t->stopping() &&
+            t->sender()->track() == nullptr) {
+            return true;
+        }
+    }
+    return false;
 }
 
 }  // namespace
@@ -655,10 +686,14 @@ bool VideoAddTrack(Peer* peer, const std::string& track,
                 encodings.push_back(e);
             }
         }
-        auto sender = encodings.empty() ? peer->pc()->AddTrack(video_track, {"tacky"})
-                                        : peer->pc()->AddTrack(video_track, {"tacky"}, encodings);
-        if (!sender.ok()) return false;
-        v->sender = sender.value();
+        if (AddTrackWouldReuse(peer)) {
+            v->sender = AddOwnLine(peer, video_track, encodings);
+        } else {
+            auto sender = encodings.empty() ? peer->pc()->AddTrack(video_track, {"tacky"})
+                                            : peer->pc()->AddTrack(video_track, {"tacky"}, encodings);
+            if (sender.ok()) v->sender = sender.value();
+        }
+        if (v->sender == nullptr) return false;
     }
     v->local_track = video_track;
     v->camera_track = video_track;
@@ -829,7 +864,7 @@ void ScreenTrackAttach(Peer* peer, const std::string& device, const std::string&
     st.capture = Scr().source;
     st.holds = true;
     st.capture->source()->AddOrUpdateSink(st.relay.get(), VideoSinkWants());
-    st.track->set_enabled(true);
+    st.track->set_enabled(st.want_on);
     if (Scr().preview != nullptr) {
         EmitVideoChannel(peer->tag(), st.handle, TACKY_MEDIA_VIDEO_PREVIEW, "video",
                          Scr().preview->name());
@@ -840,6 +875,15 @@ void ScreenTrackAttach(Peer* peer, const std::string& device, const std::string&
 
 bool VideoHasScreenTrack(Peer* peer) {
     return peer->video != nullptr && peer->video->screen.sender != nullptr;
+}
+
+bool VideoSetScreenEnabled(Peer* peer, bool on) {
+    if (!VideoHasScreenTrack(peer)) return false;
+    PeerVideo::ScreenTrack& st = peer->video->screen;
+    st.want_on = on;
+    // Off until a capture is held (ScreenTrackAttach).
+    if (st.holds) st.track->set_enabled(on);
+    return true;
 }
 
 bool VideoOnScreen(Peer* peer) {
@@ -854,9 +898,9 @@ bool VideoAddScreenTrack(Peer* peer, const std::string& track) {
     if (video_track == nullptr) return false;
     // Nothing is sent before a screen is attached.
     video_track->set_enabled(false);
-    auto sender = peer->pc()->AddTrack(video_track, {"tacky"});
-    if (!sender.ok()) return false;
-    v->screen.sender = sender.value();
+    auto sender = AddOwnLine(peer, video_track, {});
+    if (sender == nullptr) return false;
+    v->screen.sender = sender;
     v->screen.track = video_track;
     v->screen.relay = relay;
     v->screen.handle = track;
