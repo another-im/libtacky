@@ -1304,10 +1304,13 @@ tacky::type tacky_chatlist {
             # a workspace's category rules; "" for none or not known.
             dict set entry mux_category [dict getdef $m2 category ""]
         }
-        # none (the lobby, a clear channel), omemo or megolm: before the
-        # first message, and for a channel whose record went.
+        # none (a lobby or a channel in the clear), omemo or megolm, unknown
+        # or unsupported: before the first message, and for a channel whose
+        # record went.
         if {$isRoomEntry && ![catch {$client mux EncryptionOf $chatJid} e] && $e ne ""} {
             dict set entry mux_encryption $e
+            set ask [$client mux LobbyChoice $chatJid]
+            if {$ask ne ""} { dict set entry mux_lobby_choice $ask }
         }
         # A broadcast channel: the kind its https://ns.another.im/room/1 form names
         # (muc KindOf), kept across restarts; since 1.4.0 `threaded` for the

@@ -31,6 +31,7 @@ set CMD_NS http://jabber.org/protocol/commands
 
 proc fake_reset {} {
     set ::end_listens 0
+    set ::ROOM proj@mux.test.example.com
     set ::DEV proj.dev@mux.test.example.com
     set ::handlers {}
     set ::answered {}
@@ -2869,5 +2870,199 @@ test mux-a-converted-room-with-a-dot-is-a-room \
         lappend r [end_left] [end_marks] [expr {"proj.apart@$SVC" in [c muc Occupancies]}] \
             [expr {"proj.notes@$SVC" in [c muc Occupancies]}]
     } -result {member {{proj removed}} {proj.apart proj.own project} 1 0}
+
+# A plain MUC room ROOM (members-only, non-anonymous) this device is in,
+# known for what it is, before its service became MUX.
+proc was_muc {{feats {muc_membersonly muc_nonanonymous}} {room ""}} {
+    if {$room eq ""} { set room $::ROOM }
+    lobby_service "" $room 0 $feats
+    set ::svc_mux 0
+    c muc join -jid $room -nick me
+    fake_run
+    standing $room/me member
+    fake_run
+}
+# The room converted: its disco#info read again, as at the next join.
+proc converted {{enc ""} {feats {muc_membersonly muc_nonanonymous}}} {
+    lobby_service $enc $::ROOM 1 $feats
+    c muc FetchRoomInfo $::ROOM
+    fake_run
+}
+proc had_message {encryption {status ""}} {
+    c message messagestore store [list [dict create timestamp 1700000000000000 chat_jid $::ROOM?join \
+        from_jid $::ROOM from_resource x body hi server_id s1 own_id "" raw_xml "" \
+        server_status $status encryption $encryption]]
+}
+proc choices {} { lmap e $::ev(LobbyChoice) { dict get $e -state } }
+proc lobby_row {} {
+    c bookmarks Put [dict create jid $::ROOM name x autojoin 1 nick me password "" extensions_xml ""]
+    set e [lsearch -inline -glob [c chatlist get] "*jid $::ROOM*"]
+    list [dict getdef $e mux_encryption -] [dict getdef $e mux_lobby_choice -]
+}
+
+test mux-a-group-that-encrypted-in-part-goes-on-and-may-be-asked \
+    {mux-0 6.4 rule 4: a plain MUC room with an encrypted message, converted without the mark: OMEMO stays on, the host is told once that it may ask, the row says so; dismissed, it is not asked again, at the next start neither} \
+    {*}$m2_env -body {
+        events LobbyChoice
+        was_muc
+        had_message omemo
+        converted
+        converted
+        set r [list [choices] [lobby_row] [c omemo IsEnabled $ROOM?join] [c mux MustEncrypt $ROOM]]
+        lappend r [call lobby_choice -room $ROOM -choice dismiss] [choices] [lobby_row] \
+            [c omemo ExplicitChoice $ROOM] [c omemo IsEnabled $ROOM?join]
+        set m [tacky_mux create %AUTO% -client c]
+        lappend r [$m LobbyChoice $ROOM]
+        $m destroy
+        converted
+        lappend r [choices]
+    } -result {ask {none ask} 1 0 {} {ask {}} {none -} {} 1 {} {ask {}}}
+
+test mux-the-answer-is-the-chat-s-omemo-switch \
+    {write unencrypted switches OMEMO off there, keep encrypting on; the switch itself answers the question; a room with no question has none to answer} \
+    {*}$m2_env -body {
+        events LobbyChoice
+        set r {}
+        foreach {how} {clear encrypt switch} {
+            set ::ROOM $how@$SVC
+            set ::ev(LobbyChoice) {}
+            was_muc
+            had_message omemo
+            converted
+            if {$how eq "switch"} { c omemo set_enabled -jid $ROOM?join -value 0; fake_run } else {
+                call lobby_choice -room $ROOM -choice $how
+            }
+            lappend r [choices] [c omemo ExplicitChoice $ROOM] [c omemo IsEnabled $ROOM?join] [c mux LobbyChoice $ROOM]
+        }
+        # Switched on again later: not a new question.
+        c omemo set_enabled -jid $ROOM?join -value 1
+        lappend r [c mux LobbyChoice $ROOM] [call lobby_choice -room other@$SVC -choice clear] \
+            [call lobby_choice -room $ROOM -choice maybe]
+    } -result {{ask {}} 0 0 {} {ask {}} 1 1 {} {ask {}} 0 0 {} {} {ERROR: mux lobby_choice: there is nothing to choose in other@mux.test.example.com} {ERROR: mux lobby_choice: -choice is encrypt, clear or dismiss}}
+
+test mux-where-omemo-is-not-possible-any-more-nothing-goes-before-the-choice \
+    {the operator made the room semi-anonymous at the conversion: required, nothing in the clear, dismissed or not, until the user chose to write unencrypted} \
+    {*}$m2_env -body {
+        events LobbyChoice
+        was_muc
+        c setting set -key omemo.enabled.$ROOM -value 1
+        converted "" {muc_membersonly muc_semianonymous}
+        set r [list [lindex [choices] end] [c mux MustEncrypt $ROOM] [c mux EncryptionOf $ROOM] [lobby_row]]
+        lappend r [call lobby_choice -room $ROOM -choice dismiss] [c mux MustEncrypt $ROOM] \
+            [call lobby_choice -room $ROOM -choice encrypt] [c mux MustEncrypt $ROOM]
+        lappend r [call lobby_choice -room $ROOM -choice clear] [c mux MustEncrypt $ROOM] \
+            [c omemo IsEnabled $ROOM?join] [lindex [choices] end]
+    } -result {required 1 none {none required} required 1 required 1 {} 0 0 {}}
+
+test mux-no-question-where-nothing-was-encrypted \
+    {a room written to in the clear, one with an encrypted line that never went out, one the user switched OMEMO off in, one that was not private, one never known as a MUC, an encrypted lobby: nobody is asked} \
+    {*}$m2_env -body {
+        events LobbyChoice
+        set r {}
+        foreach {n feats enc status sw to} {
+            a {muc_membersonly muc_nonanonymous} "" "" "" ""
+            b {muc_membersonly muc_nonanonymous} omemo failed "" ""
+            c {muc_membersonly muc_nonanonymous} omemo "" 0 ""
+            d {muc_open muc_nonanonymous} omemo "" "" ""
+            e {muc_membersonly muc_nonanonymous} omemo "" "" omemo
+        } {
+            set ::ROOM $n@$SVC
+            was_muc $feats
+            had_message $enc $status
+            if {$sw ne ""} { c setting set -key omemo.enabled.$ROOM -value $sw }
+            converted $to $feats
+            lappend r [c mux LobbyChoice $ROOM]
+        }
+        set ::ROOM f@$SVC
+        had_message omemo
+        lobby_service ""
+        lobby_learn info
+        lappend r [c mux LobbyChoice $ROOM] [choices]
+    } -result {{} {} {} {} {} {} {}}
+
+test mux-a-lobby-that-turns-encrypted-ends-the-question \
+    {asked about a clear lobby, which then says omemo: nothing to ask} \
+    {*}$m2_env -body {
+        events LobbyChoice
+        was_muc
+        had_message omemo
+        converted
+        converted omemo
+        list [choices] [lobby_row]
+    } -result {{ask {}} {omemo -}}
+
+# The service's policy form with VARS.
+proc policy_service {enc args} {
+    lobby_service $enc
+    set ::policy $args
+    set info [dict get $::handlers info]
+    on info [list apply {{info iq p} {
+        if {[xsearch $iq -get @to] ne $::SVC} { return [{*}$info $iq $p] }
+        ok [j query -ns http://jabber.org/protocol/disco#info {
+            j feature -var $::NS
+            j #as-is [form https://ns.another.im/mux/policy/0 [list create local {*}$::policy]]
+        }]
+    }} $info]
+}
+
+test mux-the-policy-says-what-lobbies-and-rooms-can-be-made \
+    {encrypted-lobby and create-by-presence of the policy form; false where the service does not say} \
+    {*}$m2_env -body {
+        policy_service "" encrypted-lobby 1 create-by-presence 1
+        set p [dict get [call service -jid $SVC] policy]
+        policy_service ""
+        set q [dict get [call service -jid $SVC] policy]
+        lmap d [list $p $q] { list [dict get $d encrypted_lobby] [dict get $d create_by_presence] }
+    } -result {{1 1} {0 0}}
+
+test mux-create-with-an-encrypted-lobby \
+    {create -encryption omemo asks the policy, sends the field, and answers the room with its lobby's encryption, which is kept; none the same; without it nothing is asked and the answer says what the service chose} \
+    {*}$m2_env -body {
+        set r {}
+        set nth 0
+        foreach {ask enc} {omemo omemo none none none "" "" omemo} {
+            set ::ROOM r[incr nth]@$SVC
+            policy_service $enc encrypted-lobby 1
+            dict unset ::seen info
+            set m [call create -service $SVC -name x {*}[expr {$ask eq "" ? "" : [list -encryption $ask]}]]
+            lappend r [dict getdef [submitted [Payload [asked create]]] encryption -] [llength [dict getdef $::seen info {}]] \
+                [dict get $m encryption] [dict get [lindex [dict get $m channels] 0] encryption] [c mux EncryptionOf $ROOM]
+        }
+        set r
+    } \
+      -result {encrypted 1 omemo omemo omemo none 1 none none none none 1 none none none - 0 omemo omemo omemo}
+
+test mux-create-an-encrypted-lobby-refused-or-made-otherwise \
+    {a service without encrypted lobbies: omemo is refused before anything is made, none is made without the field; a room made otherwise than asked is an error naming it and what it is; a word of no meaning is refused at once} \
+    {*}$m2_env -body {
+        policy_service ""
+        set r [list [call create -service $SVC -name x -encryption omemo] [llength [dict getdef $::seen create {}]]]
+        lappend r [dict get [call create -service $SVC -name x -encryption none] encryption] \
+            [submitted [Payload [asked create]]]
+        set ::ROOM two@$SVC
+        policy_service none encrypted-lobby 1
+        lappend r [call create -service $SVC -name x -encryption omemo] [c mux EncryptionOf $ROOM]
+        set ::ROOM three@$SVC
+        policy_service omemo encrypted-lobby 1
+        lappend r [call create -service $SVC -name x -encryption none] [c mux EncryptionOf $ROOM]
+        lappend r [catch {c mux create -service $SVC -name x -encryption maybe} e o] [dict get $o -errorcode]
+    } \
+      -result [list {ERROR: This service makes no encrypted rooms} 0 none {name x} \
+          "ERROR: mode_mismatch\ntwo@$SVC\nnone" none "ERROR: mode_mismatch\nthree@$SVC\nomemo" omemo 1 {TACKY MUX MODE}]
+
+test mux-a-lobby-s-encryption-is-in-what-the-host-reads \
+    {room, channels, a join's answer and an invite's card say it, an old service's card none; the chat's row too} \
+    {*}$m2_env -body {
+        lobby_service omemo
+        set r [list [dict get [call room -jid $ROOM] channel encryption] \
+            [dict get [lindex [call channels -room $ROOM] 0] encryption] [dict get [call join -room $ROOM] encryption]]
+        foreach f {{encryption omemo} {}} {
+            on preview [list apply {{f iq p} {
+                ok [j preview -ns $::NS { j #as-is [form ${::NS}#room-info [list name x {*}$f]] }]
+            }} $f]
+            lappend r [dict get [call preview -room $ROOM -token t] encryption]
+        }
+        lappend r [lobby_row]
+    } -result {omemo omemo omemo omemo none {omemo -}}
 
 cleanupTests

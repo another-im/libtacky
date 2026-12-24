@@ -182,8 +182,9 @@ namespace eval ::tacky_backup {
     # A MUX channel's or lobby's mode (mux.tcl ModeOf) only where it is
     # encrypted (ModuleValueKept): a clear one is learnt again from its
     # service. The domains known as MUX services too, so that a room there
-    # takes nothing in the clear before it has said its mode again.
-    variable ModulesKept   {setting roster bookmarks mux_mode mux_domain}
+    # takes nothing in the clear before it has said its mode again, and what
+    # the user answered of an unencrypted lobby (mux.tcl LobbyChoice).
+    variable ModulesKept   {setting roster bookmarks mux_mode mux_domain mux_lobby_choice}
     # The sync store (sync.tcl): its buckets' entries (b:<bid>), what the
     # hosts keep there since 1.3 (drafts, pins, workspaces, chat styles:
     # docs/protocol/sync-0.md 7.1), the account settings of 1.2's place.
@@ -970,6 +971,7 @@ proc ::tacky_backup::ModuleValueKept {module value} {
     switch -- $module {
         mux_mode { return [expr {$value in {encrypted sealed unsupported}}] }
         mux_domain { return [expr {$value eq "1"}] }
+        mux_lobby_choice { return [expr {$value in {ask encrypt clear}}] }
     }
     return 1
 }
