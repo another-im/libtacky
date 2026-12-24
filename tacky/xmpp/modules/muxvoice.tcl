@@ -1044,7 +1044,7 @@ tacky::type tacky_muxvoice {
         set index [xsearch $ks -get @index]
         set me [$self SelfKey $from]
         if {$sender eq "" || [string length $sender] > 256 || $sender eq $me
-                || ![string is entier -strict $index] || $index < 0 || $index > 255} {
+                || ![::tacky::xmpp::isint $index] || $index < 0 || $index > 255} {
             jlog inform "muxvoice: $from: a malformed frame key: dropped"
             return
         }
