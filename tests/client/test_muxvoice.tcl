@@ -163,6 +163,7 @@ proc fake_run {} {
             } else {
                 set a {error feature-not-implemented}
             }
+            if {$a eq "hold"} continue
             Reply $st $a
         }
     }
@@ -2150,6 +2151,124 @@ test muxvoice-a-refused-track-a-backend-keeps-holds-back-later-offers \
     } -result {{{e2ee-track camera}} {PUB -on 0} 1 1 0 0 1}
 
 cleanupTests
+
+# -- a join given up before its answer (since 1.5.0-beta3) ------------------------------
+
+# A join of ours whose answer waits in ::held (each {iq answer}, answer_held
+# hands out the next), with ::ITEMS as the occupancy.
+proc hold_joins {{items {occ-bob bob}}} {
+    set ::ITEMS $items
+    set ::held {}
+    on join {apply {{iq p} { lappend ::held $iq; return hold }}}
+}
+proc answer_held {{answer {}}} {
+    set ::held [lassign $::held iq]
+    if {![llength $answer]} {
+        set answer [ok [j join -ns $::NS -url $::URL -token JWT-V -identity $::ME \
+            -expires 2026-11-22T10:10:00Z -e2ee $::E2EE]]
+    }
+    Reply $iq $answer
+    pump
+}
+proc notify_item {node} {
+    c.conn feed [j message -from $::VC -to user@test.example.com/res -type headline {
+        j event -ns http://jabber.org/protocol/pubsub#event { j items -node $::NODE { j #as-is $node } }
+    }]
+    pump
+}
+# The <leave/>s sent, the sockets dialled, the call here, <Left>s.
+proc given_up {} {
+    list [lmap i [dict getdef $::seen leave {}] { xsearch $i -get @to }] [llength $::vc::ws::Conns] \
+        [c groupcall in_call -jid $::VC] [llength [emitted <Left>]]
+}
+
+test muxvoice-a-join-given-up-is-given-back-once-answered \
+    {the user leaves before the <join/> is answered: <Left> at once and no <leave/> yet (it would overtake the token); the answer starts no call and brings one <leave/>; a refusal brings none} \
+    {*}$vc_env -body {
+        set out {}
+        foreach answer {{} {error not-allowed}} {
+            set ::seen {}
+            hold_joins
+            c groupcall join -jid $VC
+            pump
+            c groupcall leave -jid $VC
+            pump
+            lappend out [given_up]
+            answer_held $answer
+            lappend out [given_up]
+        }
+        set out
+    } -result [list {{} 0 0 1} [list $VC 0 0 1] {{} 0 0 2} {{} 0 0 2}]
+
+test muxvoice-a-join-given-up-before-it-is-sent-sends-nothing \
+    {the user leaves while the channel's disco#info is still asked: no <join/> and no <leave/>} \
+    {*}$vc_env -body {
+        hold_joins
+        c groupcall join -jid $VC
+        c groupcall leave -jid $VC
+        pump
+        list [nasked join] [given_up]
+    } -result {0 {{} 0 0 1}}
+
+test muxvoice-a-join-tried-again-keeps-its-place \
+    {given up and joined again before the first answer: that answer sends no <leave/> and starts nothing, the second one the call; refused instead, or given up too, one <leave/> gives the first's place back} \
+    {*}$vc_env -body {
+        set out {}
+        foreach how {taken refused dropped} {
+            set ::seen {}
+            hold_joins
+            set ::vc::ws::Conns {}
+            c groupcall join -jid $VC
+            pump
+            c groupcall leave -jid $VC
+            c groupcall join -jid $VC
+            pump
+            answer_held
+            lappend out $how [lrange [given_up] 0 2]
+            if {$how eq "dropped"} { c groupcall leave -jid $VC }
+            answer_held [expr {$how eq "taken" ? {} : {error resource-constraint}}]
+            lappend out [lrange [given_up] 0 2]
+            catch {c groupcall leave -jid $VC}
+            pump
+        }
+        set out
+    } -result [list taken {{} 0 0} {{} 1 1} refused {{} 0 0} [list $VC 0 0] dropped {{} 0 0} [list $VC 0 0]]
+
+test muxvoice-a-given-up-join-leaves-another-devices-place \
+    {our member is in the call by another device (its item has another call key, or none): the given-up join's answer sends no <leave/>; with an item of our own key it does} \
+    {*}$vc_env -body {
+        set out {}
+        foreach whose {none other ours} {
+            set ::seen {}
+            hold_joins
+            c groupcall join -jid $VC
+            pump
+            if {$whose ne "none"} {
+                set pub [expr {$whose eq "ours" ? [binary decode base64 [xsearch [Payload [asked join]] key -get @pub]]
+                    : [lindex [::tacky::crypto::generate_keypair] 1]}]
+                notify_item [pk_item $ME me $pub]
+            } else {
+                notify_item [item $ME me]
+            }
+            c groupcall leave -jid $VC
+            answer_held
+            lappend out $whose [lindex [given_up] 0]
+        }
+        set out
+    } -result [list none {} other {} ours $VC]
+
+test muxvoice-a-given-up-join-of-a-room-we-left-sends-nothing \
+    {given up, then the room is left before the answer: no <leave/>} \
+    {*}$vc_env -body {
+        hold_joins
+        c groupcall join -jid $VC
+        pump
+        c groupcall leave -jid $VC
+        c mux destroy -room $ROOM {*}[mcmd]
+        pump
+        answer_held
+        given_up
+    } -result {{} 0 0 1}
 
 # -- a Megolm channel's call: a MatrixRTC session (mux-voice-0 §9.2) -------------
 #
