@@ -42,6 +42,15 @@ pgp = { version = "=0.23.1", default-features = false }
 rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
 zeroize = "1"
 
+# rPGP brings every algorithm of its standards, most of which no message of
+# ours uses, and as it is built by default adds 6.8 MB to a program. For size
+# and as one unit it is 4.7 MB, and a fifth slower (a message to a thousand
+# recipients 44 ms rather than 36).
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+
 [dev-dependencies]
 # tests/openpgp.rs computes a v4 fingerprint itself.
 sha1 = "0.11"

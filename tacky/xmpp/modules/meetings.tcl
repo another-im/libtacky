@@ -361,7 +361,7 @@ tacky::type tacky_meetings {
     method RefuseEncrypted {what chat} {
         if {![$client has omemo]} return
         # An error is no "off".
-        if {![catch {$client omemo IsEnabled $chat} on] && !$on} return
+        if {![catch {{*}[$client message Sealer $chat] IsEnabled $chat} on] && !$on} return
         if {[$client has groupcall]} {
             if {[catch {$client groupcall Seal $chat} how]} {
                 return -code error -errorcode {MEETINGS ENCRYPTED} "meetings $what: $how"

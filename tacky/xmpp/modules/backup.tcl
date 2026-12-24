@@ -200,6 +200,9 @@ namespace eval ::tacky_backup {
     # Delta Chat (chatmail.tcl): the contacts' public keys with what was
     # verified, the groups and the gateway; no invite, no join.
     variable MailKeysKept {peer/ group/ gw/}
+    # OpenPGP (ox.tcl): the contacts' keys with the user's trust in them,
+    # never the account's own key, which has its own backup (XEP-0373 5).
+    variable OxKeysKept {peer.}
     # PEP nodes that are device state and stay out (the Matrix seeds, and
     # the sync store's secret tier since 1.4.0, are sealed to the devices
     # that hold them).
@@ -975,6 +978,7 @@ proc ::tacky_backup::ModuleStateKept {module key} {
     variable MatrixKeysKept
     variable SyncKeysKept
     variable MailKeysKept
+    variable OxKeysKept
     if {$module in $ModulesKept} { return 1 }
     if {$module eq "chatmail"} {
         foreach p $MailKeysKept { if {[string match "$p*" $key]} { return 1 } }
@@ -987,6 +991,9 @@ proc ::tacky_backup::ModuleStateKept {module key} {
     }
     if {$module eq "matrix"} {
         foreach p $MatrixKeysKept { if {[string match "$p*" $key]} { return 1 } }
+    }
+    if {$module eq "ox"} {
+        foreach p $OxKeysKept { if {[string match "$p*" $key]} { return 1 } }
     }
     return 0
 }

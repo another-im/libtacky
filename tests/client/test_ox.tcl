@@ -102,6 +102,27 @@ test ox-on-and-off-again {
         [dict get [c ox status] state]
 } -result {1 none 0 40 ready 1 xmpp:ann@example.net 1 0 0 0 0 1 1 ready}
 
+test ox-a-module-that-cannot-be-made-keeps-no-account-from-signing-in {
+    OpenPGP on for an account whose program does not register the binding: the client is made without the module, and works
+} {*}$::oxf::common -body {
+    ::oxf::up {c e} {}
+    rename ::tacky_ox ::tacky_ox_kept
+    proc ::tacky_ox {args} { error "no binding" }
+    set r [catch {c setting set -key openpgp_enabled -value 1}]
+    set opts [list -host example.net -port 5222 -username zoe -password pass -resource phone -owner ::oxf::owner \
+        -store-path [file join $::oxf::dir z.db] \
+        -data-dir [file join $::oxf::dir e data] -cache-dir [file join $::oxf::dir e cache]]
+    tacky_client z {*}$opts
+    catch {z setting set -key openpgp_enabled -value 1}
+    z destroy
+    tacky_client z {*}$opts
+    set out [list $r [c has ox] [z setting get -key openpgp_enabled] [z has ox] [z has message]]
+    z destroy
+    rename ::tacky_ox {}
+    rename ::tacky_ox_kept ::tacky_ox
+    set out
+} -result {1 0 1 0 1}
+
 test ox-a-beta-key-left-on-pep-goes {
     a 1.3 beta left its key in the store and on PEP, beside another client's, and this account has OpenPGP off: the first connect takes ours off the list and deletes its node, leaves the other client's, and does it once
 } {*}$::oxf::common -body {
@@ -190,6 +211,18 @@ test ox-backup-and-restore {
     lappend out [string match "this device holds another*" $::e1] $::e2 \
         [expr {$::got eq [c ox fingerprint]}] [expr {[e ox secret] eq [c ox secret]}] [dict get [e ox status] state]
 } -result {1 0 1 1 {the backup code does not open the key backup} 1 1 ready}
+
+test ox-an-account-backup-has-the-contacts-keys-not-ours {
+    of the module's state a portable backup takes the contacts' keys with the user's trust, never the account's secret key
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    c ox trust -jid bob@example.org -fingerprint [e ox fingerprint] -state trusted
+    set out {}
+    foreach {key value} [[c store] module_prefix [c account_id] ox] {
+        lappend out [list $key [::tacky_backup::ModuleStateKept ox $key] [string match "*secret*" $value]]
+    }
+    lsort $out
+} -result {{key 0 1} {peer.bob@example.org 1 0}}
 
 test ox-the-key-travels-in-the-sync-stores-secret-tier {
     the key made is put into the sync store's secret tier (sealed to verified devices alone); an entry another device put there is taken by one with no key, ignored by one that has another, and refused when it is not its fingerprint's
@@ -382,6 +415,28 @@ test ox-a-first-message-waits-for-the-keys {
         [lindex [xsearch [lindex $d 1] openpgp -ns $::NS] 0]] payload] 0] body }]
 } -result {pending pending {one two}}
 
+test ox-a-link-that-drops-loses-nothing {
+    the link drops while a contact's keys are being read for a message of ours and for one of his: a new session reads them again, ours goes and his is signed
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    c setting set -key openpgp.chat.bob@example.org -value 1
+    set ::oxf::Mute bob@example.org
+    ::oxf::say c "to bob"
+    c conn feed [j message -type chat -from bob@example.org/x -to ann@example.net -id d1 {
+        j #as-is [::oxf::sealed c [::oxf::xml ann@example.net "from bob"] [e ox secret]]
+    }]
+    ::oxf::pump
+    set out [list [llength $::oxf::Dropped]]
+    c bus publish <Interrupted>
+    set ::oxf::Mute {}
+    c conn fire_ready 0
+    ::oxf::pump
+    set r [::oxf::last c bob@example.org]
+    lappend out [llength $::oxf::Dropped] [lmap r [::oxf::rowsOf c bob@example.org] {
+        list [dict get $r body] [dict get $r server_status] [expr {[dict get $r sender_fp] eq "pgp:[e ox fingerprint]"}] }]
+} -match glob -result {0 1 {{{to bob} pending 0} {{from bob} {} 1}}}
+
 test ox-turned-off-for-a-chat-what-waited-fails {
     a message still waiting for keys when the user turns OpenPGP off for the chat is failed, not sent another way
 } {*}$::oxf::common -body {
@@ -395,6 +450,46 @@ test ox-turned-off-for-a-chat-what-waited-fails {
     set r [::oxf::shown c bob@example.org]
     list $out [dict get $r server_status] [dict get $r fail_reason] [llength $::oxf::Dropped]
 } -result {pending failed encrypt 0}
+
+test ox-a-pin-a-timer-an-app-and-a-call-invite-are-sealed-too {
+    what other modules write to a chat goes under its encryption: a message pinned for both, a disappearing timer, a web app's update; each is one <openpgp/> with nothing of it beside, and does its work at the other end. With OpenPGP turned off none of them goes, in the clear or at all
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    ::oxf::say c "pin me"
+    ::oxf::hand c e
+    set id [dict get [::oxf::shown c bob@example.org] id]
+    set beside {{} { lsort [::oxf::tags [dict get [::oxf::lastSent c] children]] }}
+    c chats pin_shared -jid bob@example.org -id $id
+    ::oxf::pump
+    ::oxf::hand c e
+    set out [list [apply $beside] [llength [e chats shared_pins -jid ann@example.net]]]
+    c ephemeral set_timer -jid bob@example.org -seconds 3600
+    ::oxf::pump
+    ::oxf::hand c e
+    lappend out [apply $beside] [e ephemeral get_timer -jid ann@example.net]
+    c webxdc Deliver bob@example.org [c webxdc Seal send_update bob@example.org] bob@example.org chat u1 \
+        [list [j x -ns urn:xmpp:webxdc:0 { j json -ns urn:xmpp:json:0 -body {{"a":1}} }]] [list [j store -ns urn:xmpp:hints]]
+    ::oxf::pump
+    lappend out [apply $beside] [::oxf::tags [::oxf::inside c e]] [c groupcall Seal bob@example.org]
+    set n [llength $::oxf::Dropped]
+    c setting set -key openpgp_enabled -value 0
+    ::oxf::pump
+    lappend out [::oxf::code {c chats unpin_shared -jid bob@example.org -id $id}] \
+        [catch {c ephemeral set_timer -jid bob@example.org -seconds 60}] \
+        [catch {c webxdc Seal send_update bob@example.org}] [catch {c groupcall Seal bob@example.org}]
+    ::oxf::pump
+    lappend out [expr {[llength $::oxf::Dropped] - $n}]
+} -result {{encryption openpgp origin-id store} 1 {encryption openpgp origin-id store} 3600 {encryption openpgp store} x seal {CHATS ENCRYPT} 1 1 1 0}
+
+test ox-an-opened-message-is-not-logged {
+    log_redact_node of an opened message says nothing of its words
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set n [c ox Open [j message -type chat -from bob@example.org/x -to ann@example.net -id l1 {
+        j #as-is [::oxf::sealed c [::oxf::xml ann@example.net "very private"] [e ox secret]] }] ""]
+    list [string match "*very private*" $n] [string match "*very private*" [log_redact_node $n]]
+} -result {1 0}
 
 test ox-not-for-a-room-or-oneself {
     set_enabled refuses a room, a room's occupant and the chat with oneself; no message of a room is ever claimed

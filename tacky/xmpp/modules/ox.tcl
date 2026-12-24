@@ -96,7 +96,8 @@
 # `peer.<bare JID>` -> {at SECONDS keys {FPR {key B64 date D trust T first
 # SECONDS listed 0|1}}}. The secret key leaves the store only sealed to our own
 # verified devices or under the backup code; it is never logged, never in an
-# event. A backup of the account holds both (backup.tcl). Removing the account
+# event. A backup of the account holds the contacts' keys and the trust in them,
+# never our secret key (backup.tcl): that has its own code. Removing the account
 # removes both here and leaves PEP as it is, as OMEMO's device list is left:
 # another device may have the key. A host that wants it gone turns
 # `openpgp_enabled` off first.
@@ -223,7 +224,7 @@ tacky::type tacky_ox {
     variable accountId
     # The `key` row ({} for none).
     variable Key {}
-    # 1 between <Ready> and <Disconnect>.
+    # 1 while a session is up.
     variable Live 0
     # PEP's list as last read, {FPR DATE} each, newest first (another
     # client's key beside ours); 1 once read this session.
@@ -259,6 +260,8 @@ tacky::type tacky_ox {
         package require tacky::xmpp::ox
         $self Load
         $client bus subscribe $self <Ready> [mymethod OnReady]
+        $client bus subscribe $self <Interrupted> [mymethod OnInterrupted]
+        $client bus subscribe $self <Resumed> [mymethod OnResumed]
         $client bus subscribe $self <Disconnect> [mymethod OnDown]
         $client bus subscribe $self sync:<Settled> [mymethod OnSyncSettled]
         $client pubsub handler $::tacky::xmpp::client::ox::NODE_LIST [mymethod OnListEvent]
@@ -348,33 +351,50 @@ tacky::type tacky_ox {
 
     # ------------------------------------------------------------ the session
 
+    # A new session, the one before gone with its answers (<Interrupted>
+    # alone comes before it when the session reconnects by itself).
     method OnReady {args} {
-        if {$Live} return
         # An anonymous account has no OpenPGP key.
         if {![catch {$client anonymous} anon] && $anon} return
         set Live 1
         set PepRead 0
         set Asked {}
         set NoKey ""
+        $self DropAnswers
         $self ReadList [mymethod AfterList]
+        # A live message still waiting for its sender's keys asks again.
+        foreach bare [dict keys $PeerWait] { $self Fetch $bare [mymethod OnSignerKeys $bare] }
         # A send held while offline (its contact's keys, or ours).
         foreach bare [dict keys $HeldFor] { $self Wake $bare }
     }
 
-    # What waited for an answer of this session gets none: a live message
-    # goes in with the keys known, a request fails.
-    method OnDown {args} {
-        set Live 0
+    # The link dropped: a resume brings the answers still out, a new session
+    # does not.
+    method OnInterrupted {args} { set Live 0 }
+    method OnResumed {args} {
+        if {![catch {$client anonymous} anon] && $anon} return
+        set Live 1
+        foreach bare [dict keys $HeldFor] { $self Wake $bare }
+    }
+
+    # What waited for an answer of a session that is gone, but a live
+    # message (its caller's to deliver or ask for again), hears `error`.
+    method DropAnswers {} {
         set Publishing 0
         set KeyReads {}
         set reading $Reading
         set Reading {}
-        $self FailWaiting "the connection went"
-        dict for {bare stanzas} $PeerWait {
-            dict unset PeerWait $bare
-            foreach s $stanzas { $self Deliver $s }
+        dict for {bare cmds} $reading {
+            foreach cmd $cmds { if {"OnSignerKeys" ni $cmd} { {*}$cmd error } }
         }
-        dict for {bare cmds} $reading { foreach cmd $cmds { {*}$cmd error } }
+    }
+
+    # Offline: a live message goes in with the keys known, a request fails.
+    method OnDown {args} {
+        set Live 0
+        $self DropAnswers
+        $self FailWaiting "the connection went"
+        foreach bare [dict keys $PeerWait] { $self OnSignerKeys $bare error }
     }
 
     # Our own list node: CMD once it is read.
@@ -1121,6 +1141,15 @@ tacky::type tacky_ox {
     }
     method encrypt_bodiless {chat nodes args} { $self Seal $chat $nodes }
 
+    # The verbs of a chat's sealer (message.tcl Sealer), beside those two.
+    method encrypt_envelope {chat nodes} { $self Seal $chat $nodes }
+    method envelope_check {chat} {
+        # Sealing is all a check costs, and says what is missing.
+        if {[catch {$self Seal $chat {}} err opts]} { return [list [dict get $opts -errorcode] $err] }
+        return ""
+    }
+    method IsEnabled {chat} { return 1 }
+    method last_bodiless_legacy {} { return 0 }
     method EnvelopeAlone {chat} { return 1 }
     method CarriesContent {chat} { expr {[$self WhyNot [$self ChatOf $chat]] eq ""} }
     method DefaultPlaintext {chat} { return 0 }
@@ -1142,9 +1171,11 @@ tacky::type tacky_ox {
     }
 
     # Whether BARE's keys are read for a signature nobody known made: a
-    # contact's (asking tells them we are here), not read just now.
+    # contact's (asking tells them we are here), not read just now; being
+    # read already, that answer will do.
     method MayFetch {bare} {
         if {!$Live || $bare in [list "" [$self Me]]} { return 0 }
+        if {[dict exists $Reading $bare]} { return 1 }
         if {[dict getdef $Asked $bare 0] + $::tacky::xmpp::client::ox::FETCH_GAP > [tacky::clock seconds]} { return 0 }
         expr {![catch {$client roster subscription -jid $bare} sub] && $sub in {to from both}}
     }

@@ -50,7 +50,7 @@ are on by default:
 | `WITH_MTPROTO=0` | Telegram-style secret chats (MTProto) |
 | `WITH_LIVEKIT=0` | the LiveKit client: calls on a LiveKit SFU (MatrixRTC, MUX voice channels); takes MatrixRTC with it |
 | `WITH_MATRIXRTC=0` | MatrixRTC calls (needs Olm and LiveKit); voice channels stay |
-| `WITH_OPENPGP=0` | OpenPGP (XEP-0373, XEP-0374); takes Delta Chat with it |
+| `WITH_OPENPGP=0` | OpenPGP (XEP-0373, XEP-0374), and Delta Chat with it; 4.3 MB of a Linux program, 3 MB of a browser's |
 | `WITH_CHATMAIL=0` | Delta Chat through a mail gateway (needs OpenPGP) |
 
 MLS (RFC 9420) is not in 1.3.0 and later; it is parked for 2.0 (the tag

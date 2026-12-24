@@ -2769,7 +2769,7 @@ tacky::type tacky_groupcall {
                 set n
             }]
             try {
-                set enc [$client omemo encrypt_envelope $key $sealedNodes]
+                set enc [{*}[$client message Sealer $key] encrypt_envelope $key $sealedNodes]
             } trap TACKY_OMEMO_NOT_READY {} {
                 set how wait
             } trap TACKY_OMEMO_TERMINAL {err} {
@@ -2819,8 +2819,8 @@ tacky::type tacky_groupcall {
             set ring [dict get $spec ring]
             $client write [j message -to $chat -type $msgType -id $id {
                 j #as-is $enc
-                if {$ring} { j body -body $::xmpp::client::omemo::FALLBACK_BODY }
-                j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+                if {$ring} { j body -body [$client message SealedFallback $enc] }
+                j #as-is [$client message SealedMarker $enc]
                 foreach n $outer { j #as-is $n }
                 j store -ns urn:xmpp:hints
             }]
@@ -2838,12 +2838,13 @@ tacky::type tacky_groupcall {
     method Seal {key} {
         if {![$client has omemo]} { return clear }
         # An error is no "off".
-        if {![catch {$client omemo IsEnabled $key} on] && !$on} { return clear }
-        set why [$client omemo envelope_check $key]
+        set sealer [$client message Sealer $key]
+        if {![catch {{*}$sealer IsEnabled $key} on] && !$on} { return clear }
+        set why [{*}$sealer envelope_check $key]
         if {$why eq ""} { return seal }
         lassign $why code msg
         if {[lindex $code 0] eq "TACKY_OMEMO_NOT_READY"} { return wait }
-        if {![catch {$client omemo DefaultPlaintext $key} plain] && $plain} { return clear }
+        if {![catch {{*}$sealer DefaultPlaintext $key} plain] && $plain} { return clear }
         return -code error -errorcode {TACKY GROUPCALL ENCRYPTED} [Unreadable $key $msg]
     }
 

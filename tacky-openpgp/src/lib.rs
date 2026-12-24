@@ -201,7 +201,8 @@ pub struct Decrypted {
     /// exactly when `signed_by` is not empty.
     pub valid: bool,
     /// The indexes (0-based) of the verifying keys that did not read as
-    /// keys and were skipped: one bad stored key does not make a sender's
+    /// keys, or that a signature names and are revoked or hold no valid
+    /// self-signature, and were skipped: one bad stored key does not make a sender's
     /// mail undecryptable (review of 2026-11-17, M3), and the caller learns
     /// which one to drop.
     pub skipped: Vec<usize>,
@@ -349,15 +350,20 @@ fn key_bytes(bytes: &[u8]) -> Result<Zeroizing<Vec<u8>>> {
     if raw.len() > MAX_KEY { Err(Error::Key) } else { Ok(raw) }
 }
 
-/// A public key, binary or armored; a secret key reads as its public half.
-pub(crate) fn read_public(bytes: &[u8]) -> Result<SignedPublicKey> {
+/// A public key, binary or armored, as it is written, none of its
+/// signatures checked; a secret key reads as its public half.
+fn parse_public(bytes: &[u8]) -> Result<SignedPublicKey> {
     let raw = key_bytes(bytes)?;
-    let key = if first_tag(&raw) == Some(5) {
-        parse_secret(&raw)?.to_public_key()
+    if first_tag(&raw) == Some(5) {
+        Ok(parse_secret(&raw)?.to_public_key())
     } else {
-        SignedPublicKey::from_bytes(&raw[..]).map_err(|_| Error::Key)?
-    };
-    certificate(key)
+        SignedPublicKey::from_bytes(&raw[..]).map_err(|_| Error::Key)
+    }
+}
+
+/// A public key as [`minimal`] keeps it.
+pub(crate) fn read_public(bytes: &[u8]) -> Result<SignedPublicKey> {
+    certificate(parse_public(bytes)?)
 }
 
 fn parse_secret(raw: &[u8]) -> Result<SignedSecretKey> {
@@ -823,17 +829,15 @@ fn check_esks(msg: &Message<'_>, with_password: bool) -> Result<()> {
     if n > MAX_SKESKS { Err(Error::Message) } else { Ok(()) }
 }
 
+/// Whether `sig` may be by `key` or a subkey of it: it names one of them,
+/// or nobody.
+fn may_be_by(sig: &Signature, key: &SignedPublicKey) -> bool {
+    own(sig, &key.primary_key) || key.public_subkeys.iter().any(|s| own(sig, &s.key))
+}
+
 /// Reads a decrypted message to its end (at most `max` bytes) and checks
 /// its signatures against the keys of `verify` that read as keys.
 fn finish_read(msg: Message<'_>, verify: &[&[u8]], max: usize) -> Result<Decrypted> {
-    let mut keys = Vec::with_capacity(verify.len());
-    let mut skipped = Vec::new();
-    for (i, k) in verify.iter().enumerate() {
-        match read_public(k) {
-            Ok(key) => keys.push(key),
-            Err(_) => skipped.push(i),
-        }
-    }
     // Compressed, then signed, then the text, the order every writer uses;
     // a compressed packet inside another is allowed once.
     let mut msg = msg;
@@ -861,22 +865,37 @@ fn finish_read(msg: Message<'_>, verify: &[&[u8]], max: usize) -> Result<Decrypt
         Ok(n) if n <= max => {}
         _ => return Err(Error::Message),
     }
-    let (mut signed_by, mut valid) = (String::new(), false);
+    let mut signatures = Vec::new();
     if let Message::Signed { reader, .. } = &msg {
-        'found: for i in 0..reader.num_signatures().unwrap_or(0) {
-            let hash = reader.signature(i).ok().flatten().and_then(|s| s.hash_alg());
-            if hash.is_none_or(weak_hash) {
-                continue;
+        for i in 0..reader.num_signatures().unwrap_or(0) {
+            if let Ok(Some(sig)) = reader.signature(i)
+                && sig.hash_alg().is_some_and(|h| !weak_hash(h))
+            {
+                signatures.push((i, sig));
             }
-            for key in &keys {
-                for v in verifiers(key) {
-                    if msg.verify_nested_explicit(i, v).is_ok() {
-                        signed_by = hex(&key.fingerprint());
-                        valid = true;
-                        break 'found;
-                    }
-                }
-            }
+        }
+    }
+    // A key's own signatures are checked (`certificate`) only for a key one
+    // of the message's signatures may be by: a caller hands in every key a
+    // sender ever had.
+    let (mut signed_by, mut valid) = (String::new(), false);
+    let mut skipped = Vec::new();
+    for (n, k) in verify.iter().enumerate() {
+        let Ok(key) = parse_public(k) else {
+            skipped.push(n);
+            continue;
+        };
+        let by_it: Vec<usize> = signatures.iter().filter(|(_, s)| may_be_by(s, &key)).map(|(i, _)| *i).collect();
+        if by_it.is_empty() {
+            continue;
+        }
+        let Ok(key) = certificate(key) else {
+            skipped.push(n);
+            continue;
+        };
+        if !valid && by_it.iter().any(|i| verifiers(&key).iter().any(|v| msg.verify_nested_explicit(*i, *v).is_ok())) {
+            signed_by = hex(&key.fingerprint());
+            valid = true;
         }
     }
     Ok(Decrypted { plain, signed_by, valid, skipped })
