@@ -14674,7 +14674,7 @@ tacky::type tacky_message {
     }
 
     # A run settled ($complete 1: the archive read through to now): the
-    # account's, every chat's rows, or a room's own ($chatJid), its rows.
+    # account's, every chat's rows, or a room's own ($settling), its rows.
     # Rows still sealed were not met by the walk (a chat with no citizen
     # below the anchor, a page the server never gave): read now in their
     # order, each as the walk would (its own ids find its row, a sealed
@@ -14687,12 +14687,15 @@ tacky::type tacky_message {
     # the walk reaches them in order, this reading would not. Answers
     # chat -> the rows that now read as messages, for the settle's
     # <CatchupDone> to count.
-    method SettleSealed {complete {chatJid ""}} {
+    method SettleSealed {complete {settling ""}} {
         set opened [dict create]
         if {!$complete} { return $opened }
-        foreach row [$messagestore sealedRows $chatJid] {
+        foreach row [$messagestore sealedRows $settling] {
             set chatJid [dict get $row chat_jid]
-            if {[string match {*\?join} $chatJid] && [$self RoomSyncing $chatJid]} continue
+            # A room's own settle is read while its sync still counts as
+            # running (CatchupSettled closes it after): only the account's
+            # passes over a syncing room.
+            if {$settling eq "" && [string match {*\?join} $chatJid] && [$self RoomSyncing $chatJid]} continue
             # The stanza as it came (RowStanzaId reads raw_xml the same way).
             if {[catch {::tacky::core::xml::parse \
                     "<w xmlns='jabber:client'>[dict get $row raw_xml]</w>"} wrap]} continue
