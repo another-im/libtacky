@@ -1202,6 +1202,21 @@ is shown `unknown` (messagestore RowToDict `encryption_shown`, written as
 under when judged). A row failed `room_unknown` is judged by the room at
 the user's retry (message UnknownRetry).
 
+**"Who reads the room is not known" is not "nobody" (2026-12-24, since
+1.5.0-rc1).** muc `MemberList` answers `presence` or `partial` (lists
+refused: the members are those the presences show) only while we are in
+the room on this stream (`InNow`); before the join, and for a channel
+followed without one, such a list is `none`, and no affiliation list is
+asked of a room that does not have us yet (`FetchMembers`): a stranger is
+refused, and the refusal read as an empty room sealed a line for our own
+devices alone. omemo PlanRoom and matrix NativeFacts wait on `none`; a
+channel fails after CHANNEL_WAIT_MS with a word. The last gate is
+message `AloneGate` in WriteOrFail: a stanza whose OMEMO keys are all our
+own (omemo `SealedForUsAlone`) is written only where the room is known to
+hold nobody else (`RoomOthers` alone), else made again, and failed
+`encrypt` the second time. A room on (a channel, an encrypted lobby) whose
+features are not heard says `mode_pending` in chat_state too.
+
 **A room-relayed invite naming its own occupant (2026-11-10, since 1.2.6,
 interop vm/batch-2 C).** A semi-anonymous room relays a member's mediated
 invitation naming the inviter by occupant JID (`<invite from='room/nick'/>`,

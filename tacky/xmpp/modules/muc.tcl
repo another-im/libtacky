@@ -1916,11 +1916,24 @@ tacky::type tacky_muc {
 
     # The owner, admin and member lists, asked together (`members`): of a
     # room we are in, or of a MUX channel we follow over MUC/Sub alone.
+    #
+    # Never of a room that does not have us yet (a join that is out): the
+    # lists are a member's to read from inside, a stranger is refused, and
+    # the refusal said nothing of who is there (MemberList). They are asked
+    # once we are in (OnJoinedAskMembers, omemo PlanRoom). A followed
+    # channel that refused is not asked again for MEMBERS_AGAIN_MS: what
+    # waits for it is driven again by each answer.
+    typevariable MEMBERS_AGAIN_MS 10000
     method FetchMembers {roomJid} {
         set home [$self MembersHome $roomJid]
         if {$home ne "Rooms" && ![$self SubChannel $roomJid]} return
+        if {$home eq "Rooms" && ![$self InNow $roomJid]} return
         upvar 0 ${home}($roomJid) room
         if {[dict getdef $room memberList none] eq "pending"} return
+        set now [tacky::clock milliseconds]
+        if {$home ne "Rooms" && [dict getdef $room memberList none] in {presence partial}
+                && $now - [dict getdef $room membersAskedAt -1000000000] < $MEMBERS_AGAIN_MS} return
+        dict set room membersAskedAt $now
         set serial [incr MemberSerial]
         dict set room memberList pending
         dict set room memberSerial $serial
@@ -2035,6 +2048,17 @@ tacky::type tacky_muc {
 
     # MemberList $room -> {list none|pending|complete|partial|presence
     #                      members {jid affiliation ...}}
+    #
+    # "Not known" is not "nobody" (since 1.5.0-rc1). `presence` and
+    # `partial` say that the room would not show us its lists, or not all
+    # of them, and that its members are those its presences show: that is
+    # knowledge only while we are in the room on this stream and have seen
+    # them. A list refused to us before the room has us, or to one who
+    # follows a channel without joining it, names nobody because nobody
+    # was shown, and read as "we are alone here" a line was sealed for our
+    # own devices and nobody else. Such a list is `none` here: who reads
+    # the room is not known, and what is written waits (omemo PlanRoom,
+    # matrix NativeFacts).
     method MemberList {roomJid} {
         set roomJid [jid norm $roomJid]
         set home [$self MembersHome $roomJid]
@@ -2042,8 +2066,16 @@ tacky::type tacky_muc {
             return [dict create list none members {}]
         }
         upvar 0 ${home}($roomJid) room
-        return [dict create list [dict getdef $room memberList none] \
-            members [dict get $room members]]
+        set list [dict getdef $room memberList none]
+        if {$list in {presence partial} && ![$self InNow $roomJid]} { set list none }
+        return [dict create list $list members [dict get $room members]]
+    }
+
+    # Whether we are in the room on this stream: its self-presence came,
+    # after the presences of those in it.
+    method InNow {roomJid} {
+        expr {[info exists Rooms($roomJid)] && [dict get $Rooms($roomJid) joined]
+            && [dict getdef $Rooms($roomJid) stream -1] == $StreamSerial}
     }
 
     # The rooms $realJid is a member of.

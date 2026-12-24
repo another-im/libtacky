@@ -12423,6 +12423,9 @@ tacky::type tacky_message {
         # A room's private message, and since 1.3.0 a groupchat line, waits
         # until this client is in the room (PmHeld).
         if {[$self PmHeld $chatJid $oid $stanza]} return
+        # Sealed for our own devices alone, for a room where others read
+        # or whose members are not known: not written (AloneGate).
+        if {[$self AloneGate $chatJid $oid $stanza]} return
         # A silent row's every stanza carries the marker (SilentEl): the
         # first send's, a retry's, an upload's.
         set row [$messagestore rowByOwnId $chatJid $oid]
@@ -12443,6 +12446,39 @@ tacky::type tacky_message {
             jlog warn "message to $chatJid not sent: too large for the server ($emsg)"
             $self MarkOutgoingFailed $chatJid $oid too-large 0 $emsg
         }
+    }
+
+    # The last gate before a room's line is written (since 1.5.0-rc1): one
+    # whose OMEMO carries keys for our own devices alone goes only into a
+    # room known to have no other member. Built while the room's members
+    # were not known, or taken as nobody (a list refused before the room
+    # had us), nobody else could ever read it. It is made again by what
+    # the room's list says now, which waits while the list is not in; made
+    # so twice, it fails with a word rather than go. 1 when it was kept
+    # off the wire.
+    variable AloneTried {}
+    method AloneGate {chatJid oid stanza} {
+        if {![IsRoomChatJid $chatJid]} { return 0 }
+        if {[catch {$client omemo SealedForUsAlone $stanza} alone] || !$alone
+                || ([catch {$client omemo RoomOthers $chatJid} who] ? 0 : $who eq "alone")} {
+            dict unset AloneTried $oid
+            return 0
+        }
+        dict unset PmWaiting $oid
+        $self ClearWired $oid
+        if {[dict exists $AloneTried $oid]} {
+            dict unset AloneTried $oid
+            jlog warn "message: $chatJid oid=$oid: sealed for this account's devices alone again; not sent"
+            $self MarkOutgoingFailed $chatJid $oid encrypt 0 \
+                "not sent: it could be encrypted for this account's own devices alone, and the room has other members"
+            return 1
+        }
+        dict set AloneTried $oid 1
+        jlog inform "message: $chatJid oid=$oid: sealed for this account's devices alone while the room's\
+            members were not known; made again"
+        $self RetrySend [dict create chat_jid $chatJid own_id $oid encryption omemo reply_id "" reply_to "" \
+            body [xsearch $stanza body -get body]]
+        return 1
     }
 
     # A room's private message (room@service/nick) goes only from a client
