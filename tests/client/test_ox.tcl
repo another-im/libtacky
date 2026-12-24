@@ -683,4 +683,66 @@ test ox-a-key-that-is-not-its-fingerprints-or-the-contacts-is-not-taken {
     list [expr {[lmap t $::t { dict get $t fingerprint }] eq [list [dict get $k fpr]]}] [llength $::oxf::Asked(c)]
 } -result {1 9}
 
+# -- keys gone bad, replays, envelopes nobody signed ------------------------------
+
+test ox-a-revoked-key-is-never-used-again {
+    bob's client published his key and later revoked it: the message in between goes to it, none after; the host hears which key and the chat says why; the old copy served again afterwards, dated newer, changes nothing, and what the key signs is untrusted
+} {*}$::oxf::common -body {
+    ::oxf::up c c
+    ::oxf::publish bob@example.org 2026-01-01T00:00:00Z [list $::oxf::BobPub] c
+    c ox ensure [list set ::got]
+    ::oxf::pump
+    c ox set_enabled -jid bob@example.org -value 1
+    ::oxf::pump
+    ::oxf::say c one
+    set out [list [::oxf::reads c $::oxf::BobSec]]
+    set ::_emitted {}
+    ::oxf::publish bob@example.org 2026-02-01T00:00:00Z [list $::oxf::BobRevoked] c
+    set row [lindex [dict get [lindex [::oxf::events ox <TrustList>] end] -trustList] 0]
+    set state {{} { set s [c ox chat_state -jid bob@example.org]; list [dict get $s sendable] [dict get $s reason] }}
+    set n [llength $::oxf::Dropped]
+    ::oxf::say c two
+    lappend out [dict get $row revoked] [dict get $row usable] [dict get $row encrypts] {*}[apply $state]
+    ::oxf::publish bob@example.org 2026-03-01T00:00:00Z [list $::oxf::BobPub] c
+    ::oxf::say c three
+    lappend out {*}[apply $state] [expr {[llength $::oxf::Dropped] - $n}] \
+        [lmap r [::oxf::rowsOf c bob@example.org] { dict get $r server_status }]
+    c conn feed [j message -type chat -from bob@example.org/x -to ann@example.net -id r1 {
+        j #as-is [::oxf::sealed c [::oxf::xml ann@example.net "by the old key"] $::oxf::BobSec]
+    }]
+    ::oxf::pump
+    lappend out [dict get [::oxf::shown c bob@example.org] untrusted_sender]
+} -result {1 1 0 0 0 peer_key_unusable 0 peer_key_unusable 0 {pending failed failed} 1}
+
+test ox-a-key-revoked-before-it-was-read-is-told-too {
+    the first ann reads of bob's key is that he revoked it: it is on the host's list as such, and the chat says why nothing goes
+} {*}$::oxf::common -body {
+    ::oxf::up c c
+    ::oxf::publish bob@example.org 2026-02-01T00:00:00Z [list $::oxf::BobRevoked] c
+    c ox ensure [list set ::got]
+    ::oxf::pump
+    c ox trust_list -jid bob@example.org -command [list set ::t]
+    ::oxf::pump
+    set t [lindex $::t 0]
+    list [dict get $t revoked] [dict get $t usable] [dict get $t encrypts] [dict get $t active] \
+        [dict get [c ox chat_state -jid bob@example.org] reason]
+} -result {1 0 0 1 peer_key_unusable}
+
+test ox-an-expired-key-beside-a-good-one-stops-no-message {
+    bob lists a key that expired in 2021 and a good one: the message goes to the good one; with the expired one alone it does not go, and the chat says why
+} {*}$::oxf::common -body {
+    ::oxf::up c c
+    ::oxf::publish bob@example.org 2026-01-01T00:00:00Z [list $::oxf::BobExpired $::oxf::BobPub] c
+    c ox ensure [list set ::got]
+    ::oxf::pump
+    c ox set_enabled -jid bob@example.org -value 1
+    ::oxf::pump
+    ::oxf::say c one
+    set out [list [::oxf::reads c $::oxf::BobSec] [dict get [c ox chat_state -jid bob@example.org] keys] \
+        [lsort [lmap t [c ox trust_list -jid bob@example.org] { dict get $t encrypts }]]]
+    ::oxf::publish bob@example.org 2026-02-01T00:00:00Z [list $::oxf::BobExpired] c
+    ::oxf::say c two
+    lappend out [dict get [c ox chat_state -jid bob@example.org] reason] [dict get [::oxf::last c bob@example.org] server_status]
+} -result {1 1 {0 1} peer_key_unusable failed}
+
 cleanupTests

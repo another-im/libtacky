@@ -59,6 +59,11 @@
 # whose signature counts (Message.untrusted_sender). An untrusted key is never
 # used. Another key of our own account (another client's, on our list) is
 # sent copies only when the user trusted it: the server writes that list.
+# A key its holder revoked is never used again, for sending or for whose
+# signature counts, though a server serve the old copy later; an expired one,
+# or one without an encryption subkey, is not sent to. The rest of a contact's
+# keys go on; with none left the send fails and chat_state says
+# `peer_key_unusable`, <TrustList> which key (revoked, encrypts).
 #
 # Sending: message.tcl's own path with encryption `openpgp` (OutgoingEncMode
 # asks Chosen), so replies, corrections, reactions, retractions, receipts and
@@ -94,7 +99,8 @@
 # Storage: module_state module `ox`: `key` -> {fpr created public secret
 # published stamp backup}, the keys base64, in the account's encrypted store;
 # `peer.<bare JID>` -> {at SECONDS keys {FPR {key B64 date D trust T first
-# SECONDS listed 0|1}}}. The secret key leaves the store only sealed to our own
+# SECONDS listed 0|1 ?revoked 1?}}} (key "" for one that was revoked before it
+# was ever read). The secret key leaves the store only sealed to our own
 # verified devices or under the backup code; it is never logged, never in an
 # event. A backup of the account holds the contacts' keys and the trust in them,
 # never our secret key (backup.tcl): that has its own code. Removing the account
@@ -122,6 +128,10 @@ namespace eval ::tacky::xmpp::client::ox {
     # A contact's keys read from one list at most, and kept at most.
     variable PEER_KEYS_MAX 8
     variable PEER_KEYS_KEPT 32
+    # The largest key of a contact taken, `minimal` having cut it down. A
+    # GnuPG key of eight RSA-4096 subkeys and sixteen user ids is 23 KB, and
+    # up to this tacky-openpgp remembers one it checked.
+    variable PEER_KEY_BYTES 32768
     # Messages of one contact waiting for their keys, and archived rows
     # waiting to be told their signer, at most.
     variable WAIT_MAX 100
@@ -425,8 +435,19 @@ tacky::type tacky_ox {
     method OnListEvent {stanza} {
         set from [xsearch $stanza -get @from]
         if {$from ne "" && ![catch {jid norm [jid bare $from]} bare] && $bare ne [$self Me]} {
-            # Read again at the next send, or now for one that waits.
+            # Read again at the next send, or now for one that waits, and
+            # now too when a key we know of theirs has another date than we
+            # read it with: it may be revoked, which the host is to hear.
             dict unset Asked $bare
+            set known [$self PeerKeys $bare]
+            foreach e [::tacky::xmpp::client::ox::ListEntries \
+                    [xsearch $stanza event items item public-keys-list -get node]] {
+                lassign $e f d
+                if {[dict exists $known $f] && [dict get $known $f date] ne $d} {
+                    $self Fetch $bare [list apply {{how} {}}]
+                    break
+                }
+            }
             if {[dict exists $HeldFor $bare]} { $self Wake $bare }
             return
         }
@@ -813,6 +834,7 @@ tacky::type tacky_ox {
     # Whether FPR of BARE is used: OMEMO's rule (omemo.tcl Usable).
     method KeyUsable {bare fpr} {
         if {$bare eq [$self Me] && $fpr eq [$self fingerprint]} { return 1 }
+        if {[dict getdef [$self PeerKeys $bare] $fpr revoked 0]} { return 0 }
         switch -- [dict getdef [$self PeerKeys $bare] $fpr trust ""] {
             trusted { return 1 }
             undecided {
@@ -823,13 +845,24 @@ tacky::type tacky_ox {
         return 0
     }
 
-    # The keys a message to BARE goes to: those its list names that are used.
+    # Whether a message can be encrypted to the key of record K now: its
+    # holder has not revoked it, and it has an encryption subkey, neither
+    # expired. Asked at each send: a key expires on its own.
+    proc Encrypts {k} {
+        if {[dict getdef $k revoked 0] || [dict get $k key] eq ""} { return 0 }
+        expr {![catch {::tacky::openpgp info [binary decode base64 [dict get $k key]]} i] && [dict get $i encrypts]}
+    }
+
+    # The keys a message to BARE goes to: those its list names that are used
+    # and can be encrypted to. One that cannot is left out, not the message.
     method SendKeys {bare} {
         set out {}
         dict for {f k} [$self PeerKeys $bare] {
-            if {[dict get $k listed] && [$self KeyUsable $bare $f]} { lappend out [dict get $k key] }
+            if {[dict get $k listed] && [$self KeyUsable $bare $f] && [Encrypts $k]} {
+                lappend out [binary decode base64 [dict get $k key]]
+            }
         }
-        lmap k $out { binary decode base64 $k }
+        return $out
     }
 
     # Every key of BARE known here, for a signature: whose it is; whether it
@@ -837,7 +870,9 @@ tacky::type tacky_ox {
     method SignerKeys {bare} {
         set out {}
         if {$bare eq [$self Me] && [dict size $Key]} { lappend out [$self public] }
-        dict for {f k} [$self PeerKeys $bare] { lappend out [binary decode base64 [dict get $k key]] }
+        dict for {f k} [$self PeerKeys $bare] {
+            if {[dict get $k key] ne ""} { lappend out [binary decode base64 [dict get $k key]] }
+        }
         return $out
     }
 
@@ -907,10 +942,18 @@ tacky::type tacky_ox {
         # Kept down to its holder's newest self-signatures (`minimal`), so
         # that no message pays again for what else a key carries.
         set k [Decode [xsearch $stanza pubsub items item pubkey data -get body]]
-        if {$k ne "" && ![catch {::tacky::openpgp minimal $k} k]
-                && [string toupper [::tacky::openpgp fingerprint $k]] eq $fpr
-                && [NamesOwner $k [dict get $KeyReads $token bare]]} {
-            dict set KeyReads $token got $fpr $k
+        if {$k ne ""} {
+            if {![catch {::tacky::openpgp minimal $k} m opts]} {
+                if {[string length $m] <= $::tacky::xmpp::client::ox::PEER_KEY_BYTES
+                        && [string toupper [::tacky::openpgp fingerprint $m]] eq $fpr
+                        && [NamesOwner $m [dict get $KeyReads $token bare]]} {
+                    dict set KeyReads $token got $fpr $m
+                }
+            } elseif {[lindex [dict get $opts -errorcode] end] eq "REVOKED"
+                    && ![catch {::tacky::openpgp fingerprint $k} f] && [string toupper $f] eq $fpr} {
+                # Signed by the key itself, so nobody else can say it.
+                dict set KeyReads $token revoked $fpr 1
+            }
         }
         dict set KeyReads $token left [expr {[dict get $KeyReads $token left] - 1}]
         if {[dict get $KeyReads $token left] == 0} { $self PeerRead $token }
@@ -938,7 +981,14 @@ tacky::type tacky_ox {
         dict for {f k} $keys { dict set keys $f listed 0 }
         foreach e [dict get $r listed] {
             lassign $e f d
-            if {[dict exists $r got $f]} {
+            if {[dict exists $r revoked $f]} {
+                # For good, whatever copy of it is served later. The key
+                # stays for the messages it signed; one never read before is
+                # noted without it, for the host to be told why.
+                jlog inform "ox: $bare revoked the OpenPGP key $f"
+                dict set keys $f [dict merge [dict create key "" trust undecided first $now] \
+                    [dict getdef $keys $f {}] [dict create date $d listed 1 revoked 1]]
+            } elseif {[dict exists $r got $f]} {
                 set k [dict getdef $keys $f [dict create trust undecided first $now]]
                 dict set keys $f [dict merge $k [dict create key \
                     [binary encode base64 [dict get $r got $f]] date $d listed 1]]
@@ -982,6 +1032,7 @@ tacky::type tacky_ox {
             set own [expr {$bare eq [$self Me] && $f eq [$self fingerprint]}]
             lappend out [dict create fingerprint $f trust [expr {$own ? "trusted" : [dict get $k trust]}] \
                 usable [$self KeyUsable $bare $f] active [dict get $k listed] \
+                revoked [dict getdef $k revoked 0] encrypts [expr {$own || [Encrypts $k]}] \
                 created [dict get $k date] first_seen [dict get $k first]]
         }
         lsort -command {apply {{a b} {
@@ -1060,7 +1111,8 @@ tacky::type tacky_ox {
 
     # Whether a message to J would go now, and why not: `no_key` (this
     # device has none of the account's), `key_elsewhere`, `peer_unknown` (their
-    # keys not read yet), `peer_no_key`, `peer_untrusted`; "" when it would.
+    # keys not read yet), `peer_no_key`, `peer_key_unusable` (all they have
+    # are revoked or expired), `peer_untrusted`; "" when it would.
     tackymethod chat_state {args} {
         set bare [$self ChatOf [dict get $args -jid]]
         set n [llength [$self SendKeys $bare]]
@@ -1073,7 +1125,13 @@ tacky::type tacky_ox {
         if {![dict size $Key]} { return [expr {[llength $PepList] ? "key_elsewhere" : "no_key"}] }
         if {[llength [$self SendKeys $bare]]} { return "" }
         set rec [$self Peer $bare]
-        dict for {f k} [dict get $rec keys] { if {[dict get $k listed]} { return peer_untrusted } }
+        set listed 0
+        dict for {f k} [dict get $rec keys] {
+            if {![dict get $k listed]} continue
+            if {[Encrypts $k]} { return peer_untrusted }
+            set listed 1
+        }
+        if {$listed} { return peer_key_unusable }
         expr {[dict get $rec at] ? "peer_no_key" : "peer_unknown"}
     }
 
@@ -1111,11 +1169,12 @@ tacky::type tacky_ox {
             Terminal NO_PEER_KEY [dict get {
                 peer_unknown   "their OpenPGP keys could not be read"
                 peer_no_key    "they have no OpenPGP key"
+                peer_key_unusable "their OpenPGP key is revoked or expired"
                 peer_untrusted "none of their OpenPGP keys is trusted"
             } [$self WhyNot $bare]]
         }
         dict for {f k} [$self PeerKeys [$self Me]] {
-            if {[dict get $k trust] eq "trusted" && $f ne [dict get $Key fpr]} {
+            if {[dict get $k trust] eq "trusted" && $f ne [dict get $Key fpr] && [Encrypts $k]} {
                 lappend keys [binary decode base64 [dict get $k key]]
             }
         }
