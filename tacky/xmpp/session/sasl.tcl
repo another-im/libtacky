@@ -17,7 +17,8 @@
 #
 # An anonymous session (-anonymous 1, since 1.3.0-rc1) takes none of
 # these: it signs in with ANONYMOUS (RFC 4505) or not at all -- its message
-# empty ("=", RFC 6120 6.4.2) or the proof of work's trace (below) -- and
+# empty ("=" in RFC 6120's <auth/>, 6.4.2; no text in XEP-0388's
+# <initial-response/>) or the proof of work's trace (below) -- and
 # the JID it is bound to is the server's choice (session.tcl's Ready checks
 # the domain alone). Its header carries no `from` (stream.tcl). Since
 # 1.3.0-rc1 it signs in over XEP-0388 SASL2 with an inline XEP-0386 Bind 2
@@ -42,7 +43,7 @@
 # worker), at most POW_DEADLINE_MS, the connect watchdog held meanwhile,
 # and sends ANONYMOUS with the trace `pow:PREFIX:SUFFIX:COUNTER` (RFC 4505,
 # UTF-8);
-# without <pow/> the trace stays empty ("="). Progress goes up as `pow`
+# without <pow/> the trace stays empty. Progress goes up as `pow`
 # events (state solving, progress, solved, failed). What ends it: a label
 # this client will not solve (past POW_MAX_DIGITS, 8 hex digits), an
 # algorithm other than sha-256, the
@@ -1177,9 +1178,11 @@ proc ::tacky::xmpp::session::sasl::PowCancel {S} {
     catch {::tacky::hashcash::cancel $token}
 }
 
-# An initial response as RFC 6120 6.4.2 and XEP-0388 write it: base64, and
+# An initial response as RFC 6120 6.4.2 writes it in <auth/>: base64, and
 # "=" for an empty one (no text at all would mean no initial response, and
-# the server would answer with an empty challenge first).
+# the server would answer with an empty challenge first). XEP-0388 has no
+# such case: an <initial-response/> with no text is the empty one
+# (Authenticate2), and "=" is refused as badly encoded (Openfire).
 proc ::tacky::xmpp::session::sasl::Response {bytes} {
     if {$bytes eq ""} { return = }
     return [B64 $bytes]
@@ -1320,7 +1323,7 @@ proc ::tacky::xmpp::session::sasl::Authenticate2 {S offer pick initial token fas
 
     set kids {}
     if {$initial ne "" || $anonymous} {
-        lappend kids [E initial-response $NS_SASL2 {} {} [Response $initial]]
+        lappend kids [E initial-response $NS_SASL2 {} {} [B64 $initial]]
     }
     # A check of the password (-check-only) asks for the answer alone: no
     # user agent, whose id a server keeps as a device of the account, no

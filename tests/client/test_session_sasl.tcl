@@ -1845,7 +1845,7 @@ proc anon_authenticate {a} {
         [attr [child $bind enable $NS_SM] resume]
 }
 
-test anonymous-sasl2-signs-in-with-bind-2 {an anonymous session offered ANONYMOUS over SASL2 (a server that offers it to a header naming no user) signs in there in one round trip: its header names no from, the <authenticate/> is ANONYMOUS with "=", a user agent with a fresh UUID v4 and no device, and an inline Bind 2 with SM enabled without resumption; no FAST token is presented or asked for (one is held) nor kept from the <success/>, no resume, no upgrade; the channel-binding types beside ANONYMOUS alone are no stripped -PLUS; the <success/>'s JID, a localpart the server chose, is the ready one, with no restart and no RFC 6120 bind} -body {
+test anonymous-sasl2-signs-in-with-bind-2 {an anonymous session offered ANONYMOUS over SASL2 (a server that offers it to a header naming no user) signs in there in one round trip: its header names no from, the <authenticate/> is ANONYMOUS with an empty message, a user agent with a fresh UUID v4 and no device, and an inline Bind 2 with SM enabled without resumption; no FAST token is presented or asked for (one is held) nor kept from the <success/>, no resume, no upgrade; the channel-binding types beside ANONYMOUS alone are no stripped -PLUS; the <success/>'s JID, a localpart the server chose, is the ready one, with no restart and no RFC 6120 bind} -body {
     arig::new -anonymous 1 -username "" -password "" -fast-token tok-0 -fast-token-mechanism HT-SHA-256-NONE \
         -device-name "Ann's phone" -user-agent-id 0b8f6c7e-3c1a-4d2e-9f00-1234567890ab
     arig::open
@@ -1861,6 +1861,23 @@ test anonymous-sasl2-signs-in-with-bind-2 {an anonymous session offered ANONYMOU
     lappend r [lmap e $ev {dict get $e type}] [dict get [lindex [of $ev ready] 0] jid] \
         [dict get [st link] sasl2] [dict get [st link] sasl_mechanism] [llength [out]]
 } -result {0 authenticate:ANONYMOUS {initial-response user-agent bind} {} 1 1 0 {tag enable enable} {} ready guest-0123456789abcdef@example.test/abc 1 ANONYMOUS 0}
+
+test anonymous-an-empty-first-message-per-sasl-version {an anonymous sign-in with no trace says the empty message as each protocol has it: "=" in RFC 6120's <auth/> (6.4.2), an <initial-response/> with no text in XEP-0388's <authenticate/>, where "=" is no encoding of anything (Openfire: incorrect-encoding)} -body {
+    set r {}
+    foreach f [list [mechs PLAIN ANONYMOUS] [anon_sasl2 ANONYMOUS]] {
+        arig::new -anonymous 1 -username "" -password ""
+        arig::open
+        feats $f
+        set a [lindex [out] 0]
+        if {[dict get $a tag] eq "auth"} {
+            lappend r [dict get $a body]
+        } else {
+            set ir [child $a initial-response $NS_SASL2]
+            lappend r [expr {$ir ne ""}] [dict get $ir body]
+        }
+    }
+    set r
+} -result {= 1 {}}
 
 test anonymous-sasl2-user-agent-id-is-new-at-each-sign-in {two anonymous sign-ins of one session over SASL2 name two user-agent ids, neither the device's: the server cannot tie a guest's throwaway JIDs together by it} -body {
     set ids {}
