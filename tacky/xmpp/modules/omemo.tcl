@@ -6224,6 +6224,16 @@ tacky::type tacky_omemo {
         return [lindex $content 0]
     }
 
+    # RequirePeerDevices for all the profiles $peer's chat may use, as a
+    # message to it asks before it chooses one: for a caller that chooses the
+    # profile itself (jinglefile JetKeys). Nothing without an identity, whose
+    # lack the sending itself says.
+    method RequireLists {peer} {
+        if {!$HaveExtension || $Keys eq ""} return
+        set peer [jid bare $peer]
+        $self RequirePeerDevices $peer [$self ModeProfiles $peer]
+    }
+
     # Raises unless $chatJid's lists under $ps are all in and one names a
     # device: a list still unknown is fetched and holds the send
     # (TACKY_OMEMO_NOT_READY); a peer with none is TACKY_OMEMO_TERMINAL,
