@@ -92,3 +92,42 @@ hs_test honest-album-with-thumbnails \
         list $q [llength $thumbs] [llength [lsort -unique $thumbs]] [lsearch -exact $thumbs ""]
     } -result {1 30 30 -1}
 
+
+# --- pubsub events ----------------------------------------------------------
+
+proc hs_event {inner {beside ""} {from alice@example.com}} {
+    return "<message xmlns='jabber:client' from='$from' to='$::acc' type='headline'><event xmlns='http://jabber.org/protocol/pubsub#event'>$inner</event>$beside</message>"
+}
+
+hs_test hostile-event-of-many-items-elements \
+    {a contact's event of many <items/> beside many elements: the last ones are read} {
+        hs_contact
+        set nick http://jabber.org/protocol/nick
+        set q [hs_quick [hs_event [hs_rep 1500 "<items node='urn:xmpp:avatar:metadata'/>"]<items\ node='$nick'><item\ id='1'><nick\ xmlns='$nick'>Alice</nick></item></items> [hs_rep 30000 <a/>]]]
+        list $q [$::_client nick get -jid alice@example.com]
+    } -result {1 Alice}
+
+hs_test hostile-event-of-a-stranger \
+    {the same on a node anyone may publish, from a stranger's bare JID, strangers shut out} {
+        hs_up
+        hs_strangers_out
+        hs_quick [hs_event [hs_rep 3000 "<items node='urn:xmpp:stickers:0'/>"] [hs_rep 30000 <a/>] evil.example]
+    } -result 1
+
+hs_test hostile-event-reads-the-last-children \
+    {of many <items/> in one event the last sixteen are handed on, in their order} {
+        hs_contact
+        set ::hs_seen {}
+        $::_client pubsub handler urn:example:node -contacts {apply {{stanza} {
+            lappend ::hs_seen [xsearch $stanza event items item -get @id]
+        }}}
+        set q [hs_quick [hs_event [hs_each 1300 i {<items node='urn:example:node'><item id='$i'/></items>}]]]
+        list $q [llength $::hs_seen] [lindex $::hs_seen 0] [lindex $::hs_seen end]
+    } -result {1 16 1284 1299}
+
+hs_test honest-event-of-our-own-account \
+    {our own account's event may carry as many <items/> as it likes: every bookmark is taken} {
+        hs_up
+        set q [hs_quick [hs_event [hs_each 40 i {<items node='urn:xmpp:bookmarks:1'><item id='r$i@muc.example.com'><conference xmlns='urn:xmpp:bookmarks:1' name='n$i'/></item></items>}] "" $::acc]]
+        list $q [llength [$::_client bookmarks Rows]]
+    } -result {1 40}
