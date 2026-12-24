@@ -617,4 +617,32 @@ test room-alone-chat-state-says-pending-while-the-room-has-not-said-who-reads-it
         lappend out [list [dict get $st reason] [dict get $st peer_supports] [dict get [c omemo room_status -jid $::t::ROOM] reasons]]
     } -result {{1 mode_pending unknown unknown 1} {1 mode_pending unknown unknown 1} {channel yes {}}}
 
+test room-alone-the-maker-of-a-private-group-writes-before-the-first-guest {a new account's own encrypted group, nobody else in it yet, this its only device: its list is in and names us alone. The line goes, a proper OMEMO stanza sealed for this device, the row omemo, no failure and no holding; followed natively (no XEP-0045 join) or joined} \
+    {*}$::t::common -body {
+        set out {}
+        foreach how {followed joined} {
+            ::t::keptLobby; ::t::up
+            set ::t::MEMBERS [list $::t::JBARE owner]
+            if {$how eq "joined"} {
+                ::t::joinOut
+                ::t::roomSays omemo $::t::PRIVATE
+                c conn feed [::t::presence juliet $::t::JFULL owner occ-juliet 1]
+                ::t::settle
+            }
+            c message send -chat $::t::ROOM?join -body "XYZZY-line $how"
+            ::t::settle
+            ::t::roomSays omemo $::t::PRIVATE
+            ::t::settle
+            set row [::t::row "XYZZY-line $how"]
+            lappend out [list [c omemo RoomOthers $::t::ROOM] [::t::keyed] [dict get $row server_status] \
+                [dict get $row encryption] [dict get $row fail_text]]
+            c conn fire_disconnect "link lost"
+            ::t::settle
+            catch {c muc leave -jid $::t::ROOM}
+            c conn clear
+            array unset ::t::answered *
+        }
+        lappend out [::t::wire]
+    } -result [list [list alone $::t::JBARE pending omemo {}] [list alone $::t::JBARE pending omemo {}] {{} {}}]
+
 cleanupTests
