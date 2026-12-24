@@ -368,6 +368,29 @@ test calls-direct-start-taken-tells-every-other-device {a second device that tak
         lsort [d_sent]
     } -result {{retract peer@example.com/phone} {retract peer@example.com/text}}
 
+test calls-direct-start-taken-retract-is-for-that-device-alone {the retract to the devices that did not get the call is kept from the server's carbons and archive, which would hand it to the one that did; the retract of a hangup is stored as ever} \
+    {*}$direct_env -body {
+        proc d_retract_hints {} {
+            foreach w [lreverse [c.conn get_written]] {
+                if {[xsearch $w retract -ns $::D_JMI -get node] eq ""} continue
+                return [list [xsearch $w -get @to] [lsort [lmap k [dict get $w children] {
+                    if {[dict get $k tag] eq "retract"} continue
+                    list [dict get $k tag] [dict get $k ns]
+                }]]]
+            }
+        }
+        d_online $D_PC $D_CALLS 5
+        d_online $D_PHONE $D_CALLS 1
+        set sid [d_direct]
+        d_ack
+        d_accept $sid $D_PC
+        set out [list [d_retract_hints]]
+        c.calls hangup -sid $sid
+        set sid [d_direct]
+        c.calls hangup -sid $sid
+        lappend out [d_retract_hints]
+    } -result {{peer@example.com/phone {{no-copy urn:xmpp:hints} {no-store urn:xmpp:hints} {private urn:xmpp:carbons:2}}} {peer@example.com {{store urn:xmpp:hints}}}}
+
 test calls-direct-start-hold-and-mute-reach-the-one-that-takes-over {held and muted while the direct start waited, the phone then answers: it is told both once its session is accepted, and a device told already is not told again} \
     {*}$direct_env -body {
         d_online $D_PC $D_CALLS

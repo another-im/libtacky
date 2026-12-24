@@ -3696,7 +3696,13 @@ tacky::type tacky_calls {
         }
         foreach full [lsort -unique $others] {
             if {[jid norm $full] eq [jid norm $peer]} continue
-            $self SendJmi $full $sid [$self BuildJmiMessage $full retract $sid 0 0 cancel]
+            # That device's alone: a carbon of it, or the archive's copy,
+            # would tell the one in the call that the call was retracted.
+            set msg [$self BuildJmiMessage $full retract $sid 0 0 cancel]
+            dict set msg children [list [xsearch $msg retract -get node] \
+                [j private -ns urn:xmpp:carbons:2] [j no-copy -ns urn:xmpp:hints] \
+                [j no-store -ns urn:xmpp:hints]]
+            $self SendJmi $full $sid $msg
         }
     }
 
@@ -4089,8 +4095,9 @@ tacky::type tacky_calls {
     #     <accept/> other_device, its <reject/> declined with reason
     #     other_device, as the ring here ends live;
     #     this device's own <reject/> declined, its <proceed/> and a
-    #     <finish/> ended; the caller's <retract/> missed (one to a sibling's
-    #     full JID after another of ours proceeded is that sibling's).
+    #     <finish/> ended; a <finish/> with no proceed other_device (a
+    #     session started directly with that device); the caller's
+    #     <retract/> missed (one to a sibling's full JID is that sibling's).
     # The stranger and room rules hold for an incoming row as for a ring.
     # Nothing rings, alerts or is told on the bus: the row is history.
     # Only in the full tier: the call tier has no history to file it in,
@@ -4178,10 +4185,12 @@ tacky::type tacky_calls {
                     }
                 } else {
                     dict set e dir in
-                    # To a sibling's full JID while another of ours took the
-                    # call: that sibling lost the race, the call went on.
+                    # To a sibling's full JID: that sibling lost the race to
+                    # another of ours, which took the call with its proceed
+                    # or a session started directly. The call went on.
                     set proceeds [dict get $e proceeds]
-                    if {[jid resource $to] ne "" && [dict size $proceeds] > 1} return
+                    if {[jid resource $to] ne "" && ([dict size $proceeds] > 1
+                            || [jid norm $to] ne [jid norm $myJid])} return
                     if {[dict get $e end] eq ""} {
                         dict set e end [list missed retracted $at]
                     }
@@ -4243,8 +4252,12 @@ tacky::type tacky_calls {
                     if {[dict exists $proceeds $myJid]} {
                         if {$outcome eq "finished"} { set outcome ended }
                         set duration [expr {max(0, ($at - [dict get $proceeds $myJid]) / 1000)}]
-                    } elseif {$outcome eq "finished"} {
-                        set outcome missed
+                    } else {
+                        # Finished, so someone took it, and nobody's proceed:
+                        # another device of ours, in a session the caller
+                        # started directly ("The direct start").
+                        set outcome other_device
+                        set reason ""
                     }
                 }
             } else {
@@ -5414,8 +5427,9 @@ tacky::type tacky_calls {
     }
 
     # {why left} of the peer's session-accept $jingle: `left` the contents
-    # of our offer it does not name (XEP-0166 7.2.8 asks for one or more,
-    # not for all), and `why` it cannot be taken, "" when it can: a content
+    # of our offer it does not take (XEP-0166 7.2.8 asks for one or more,
+    # not for all): not named, or named without an RTP description or an
+    # ice-udp transport, which makes no line of the answer (jinglesdp); and `why` it cannot be taken, "" when it can: a content
     # we did not offer, one named twice, or no audio, without which there is
     # no call.
     method AcceptedContents {sid jingle} {
@@ -5424,6 +5438,7 @@ tacky::type tacky_calls {
         # backend has the say then, as it had.
         if {![dict size $offered]} { return [list "" {}] }
         set names {}
+        set taken {}
         set audio 0
         foreach c [dict get $jingle children] {
             if {[dict get $c tag] ne "content"} continue
@@ -5431,10 +5446,13 @@ tacky::type tacky_calls {
             if {![dict exists $offered $name]} { return [list "content '$name' was not offered" {}] }
             if {$name in $names} { return [list "content '$name' is named twice" {}] }
             lappend names $name
+            if {[xsearch $c description -ns $::tacky_jingle::NS_RTP -get node] eq ""
+                    || [xsearch $c transport -ns $NS_ICE_UDP -get node] eq ""} continue
+            lappend taken $name
             if {[dict get $offered $name media] eq "audio"} { set audio 1 }
         }
         if {!$audio} { return [list "it takes no audio" {}] }
-        list "" [calls_lsubtract [dict keys $offered] $names]
+        list "" [calls_lsubtract [dict keys $offered] $taken]
     }
 
     # Our video call's accept left the video out: a voice call, and the host
