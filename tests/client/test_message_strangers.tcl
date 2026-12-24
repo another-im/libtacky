@@ -479,6 +479,27 @@ test strangers-a-listing-cut-short-or-refused-adds-to-the-kept-one \
         lappend out [apply $seen]
     } -result {{1 1 1} {1 1 1} {0 0 1}}
 
+test strangers-a-listing-that-stops-short-of-its-count-is-not-whole \
+    {a second page that comes back empty, with or without a <last/>, or repeats the first one's <last/>, while <count/> says more, leaves the services listed before in place} \
+    {*}$st_common -body {
+        st_closed
+        st_listed a.example.net b.example.net
+        lmap second {
+            {st_items_answer {} 1}
+            {st_items_answer c.example.net 1}
+            {$::_client conn feed [j iq -type result -id [lindex [st_items_asked] end] -from test.example.com {
+                j query -ns http://jabber.org/protocol/disco#items {
+                    j set -ns http://jabber.org/protocol/rsm { j count -body 99 }
+                }
+            }]}
+        } {
+            st_ready
+            st_items_answer a.example.net 1
+            eval $second
+            $::_client search listed b.example.net
+        }
+    } -result {1 1 1}
+
 test strangers-a-drop-in-the-services-walk-does-not-end-the-lists \
     {a link lost while a service's disco#info is out (<Interrupted>), then a fresh stream: our server is asked its list again, and the new one decides} \
     {*}$st_common -body {

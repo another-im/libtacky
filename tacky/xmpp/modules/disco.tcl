@@ -426,7 +426,8 @@ tacky::type tacky_disco {
         if {[dict getdef $rsm count ""] ne ""} { set count [dict get $rsm count] }
         # More to come: a <last/> that moves on, and a page that brought
         # something (a responder repeating itself would loop for ever).
-        if {[::tacky::rsm::more $rsm [llength $have]] && $got > 0
+        set more [::tacky::rsm::more $rsm [llength $have]]
+        if {$more && $got > 0
                 && [dict get $rsm last] ne $after} {
             if {$page >= $MAX_PAGES} {
                 $self Truncated $jid $node $have $count too-many-pages $command $announce
@@ -436,7 +437,10 @@ tacky::type tacky_disco {
                 [expr {$page + 1}] $announce $count
             return
         }
-        if {$command ne ""} { {*}$command $have {*}[expr {$announce eq "whole" ? 1 : {}}] }
+        # Not whole when it stopped short: a page saying there is more that
+        # leads nowhere, or an empty one before <count/> was reached.
+        if {!$got && $count ne "" && [llength $have] < $count} { set more 1 }
+        if {$command ne ""} { {*}$command $have {*}[expr {$announce eq "whole" ? !$more : {}}] }
     }
 
     # A listing that could not be read to its end: the items that came, and
