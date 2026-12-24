@@ -531,6 +531,37 @@ test chatmail-what-strangers-can-make-us-keep-is-bounded {
         [llength [dict get [c chatmail Group $gid] members]] [expr {[llength [c chatmail Keys mdn/*]] <= 102}]
 } -result {1 1 3 2 1}
 
+test chatmail-what-xml-cannot-say-is-left-out {
+    controls and non-characters in a mail's text, its sender's name, a file's name and a group's: the row is there without them
+} {*}$::mf::common -body {
+    ::cs::hello
+    set bad "a\x00b\x01c\uFFFEd"
+    ::cs::feed c [::cs::mail c [::cs::bob] bob@example.org [dict create text $bad from [dict create name $bad addr bob@example.org] \
+        files [list [dict create name x\uFFFFy.txt mime text/plain data x]]] [e ox secret]]
+    set r [::cs::last c [::cs::bob]]
+    list [dict get $r body] [dict get [lindex [dict get $r attachments] 0] name] [dict get [c chatmail Peer bob@example.org] name]
+} -result {abcd xy.txt abcd}
+
+test chatmail-what-nobody-signed-does-nothing {
+    an unsigned mail (anyone has our public key) with a reaction, a receipt, a retraction or an edit of a message changes none; bob's own retraction of two of his messages takes both
+} {*}$::mf::common -body {
+    ::cs::hello
+    foreach n {1 2 3} {
+        ::cs::feed c [::cs::mail c [::cs::bob] bob@example.org [dict create text t$n msgid Mr.threethree$n@example.org] [e ox secret]]
+    }
+    set mine [dict get [lindex [::cs::rows c [::cs::bob]] 1] own_id]
+    set before [llength [::cs::rows c [::cs::bob]]]
+    foreach o [list [list reaction 👍 in_reply_to $mine] [list mdn_for $mine] [list delete_of Mr.threethree1@example.org] \
+            [list edit_of Mr.threethree1@example.org text forged in_reply_to Mr.threethree1@example.org]] {
+        ::cs::feed c [::cs::mail c [::cs::bob] bob@example.org $o ""]
+    }
+    set own [c message messagestore rowByOwnId [::cs::bob] $mine]
+    set t1 [c message messagestore rowByTarget [::cs::bob] Mr.threethree1@example.org]
+    set out [list [dict get $own remote_status] [dict getdef [c message messagestore RowToDict $own] reactions {}] [dict get $t1 body] [dict get $t1 retracted]]
+    ::cs::feed c [::cs::mail c [::cs::bob] bob@example.org {delete_of {Mr.threethree1@example.org Mr.threethree3@example.org}} [e ox secret]]
+    list {*}$out [lmap n {1 2 3} { dict get [c message messagestore rowByTarget [::cs::bob] Mr.threethree$n@example.org] retracted }]
+} -result {delivered {} t1 0 {1 0 1}}
+
 # ---- order, receipts, forwards, groups ------------------------------------------------
 
 test chatmail-mails-leave-in-the-order-they-were-written {

@@ -764,8 +764,11 @@ tacky::type tacky_chatmail {
         }
     }
 
+    # A mail may say what XML cannot: the controls, lone surrogates and
+    # non-characters go, or the row could not be written.
+    proc Clean {text} { regsub -all {[\x00-\x08\x0B\x0C\x0E-\x1F\uD800-\uDFFF\uFFFE\uFFFF]} $text "" }
     proc Node {tag attrs children {body ""} {ns ""}} {
-        dict create tag $tag attrs $attrs children $children body $body tail {} ns $ns
+        dict create tag $tag attrs [dict map {k v} $attrs { Clean $v }] children $children body [Clean $body] tail {} ns $ns
     }
 
     # The stanza's children kept beside an opened mail.
@@ -991,7 +994,7 @@ tacky::type tacky_chatmail {
             # The name and the picture of the newest mail that said one.
             set at [::tacky::xmpp::chatmail::autocrypt Effective $date $now]
             set newer [expr {$at >= [dict getdef $st said_at 0]}]
-            set name [string range [string trim [dict get $r from name]] 0 255]
+            set name [string range [string trim [Clean [dict get $r from name]]] 0 255]
             if {$newer && $name ne "" && $name ne [dict get $st name]} {
                 dict set st name $name
                 $self HintContact $sender [j name -ns $::tacky::xmpp::client::chatmail::NS -body $name]
@@ -1077,6 +1080,9 @@ tacky::type tacky_chatmail {
         set kids [Kept $stanza]
         set msgid [dict get $r msgid]
         set body [dict get $r text]
+        # A receipt or a reaction nobody signed is anybody's: the gateway has
+        # our public key too.
+        if {$senderFp eq "" && ([llength [dict get $r mdn_for]] || [dict get $r is_reaction])} { return "" }
         if {[llength [dict get $r mdn_for]]} {
             # Of several, the newest: displayed is said of all before it.
             set chat [$self ChatOf $stanza]
@@ -1101,6 +1107,11 @@ tacky::type tacky_chatmail {
             lappend kids [Node retract [dict create id [lindex [dict get $r delete_of] 0]] {} "" urn:xmpp:message-retract:1]
             lappend kids [Node fallback [dict create for urn:xmpp:message-retract:1] {} "" urn:xmpp:fallback:0]
             set body "Message retracted"
+            # A XEP-0424 retraction names one message, a Chat-Delete any
+            # number: the others each on its own.
+            foreach id [lrange [dict get $r delete_of] 1 99] {
+                $self Later RetractToo $stanza [dict merge $r [dict create delete_of [list $id] msgid ""]] $senderFp
+            }
         } elseif {[dict get $r edit_of] ne ""} {
             lappend kids [Node replace [dict create id [dict get $r edit_of]] {} "" urn:xmpp:message-correct:0]
         } else {
@@ -1121,7 +1132,7 @@ tacky::type tacky_chatmail {
                     [Node lon {} {} [dict get $loc lon]]] "" http://jabber.org/protocol/geoloc]
                 if {$body eq ""} { set body "geo:[dict get $loc lat],[dict get $loc lon]" }
             }
-            if {[dict get $r ephemeral] ne "" && [dict get $r ephemeral] > 0} {
+            if {[dict get $r ephemeral] ne "" && [dict get $r ephemeral] > 0 && $senderFp ne ""} {
                 lappend kids [Node ephemeral [dict create timer [dict get $r ephemeral]] {} "" urn:xmpp:ephemeral:0]
             }
         }
@@ -1131,7 +1142,7 @@ tacky::type tacky_chatmail {
         # a foreign encryption's notice.
         if {$msgid ne ""} { lappend kids [Node origin-id [dict create id $msgid] {} "" urn:xmpp:sid:0] }
         # The signed name is the sender's own word on it (XEP-0172).
-        set name [string range [string trim [dict get $r from name]] 0 255]
+        set name [string range [string trim [Clean [dict get $r from name]]] 0 255]
         if {$name ne "" && $senderFp ne "" && ![$self OwnStanza $stanza]
                 && [xsearch $stanza -get @type] ne "groupchat"} {
             lappend kids [Node nick {} {} $name http://jabber.org/protocol/nick]
@@ -1145,6 +1156,15 @@ tacky::type tacky_chatmail {
         dict set n sender_fp $senderFp
         if {[dict exists $stanza archived]} { dict set n archived [dict get $stanza archived] }
         return $n
+    }
+
+    method RetractToo {stanza r senderFp} {
+        set stanza [dict replace $stanza children [lmap c [dict get $stanza children] {
+            if {[dict getdef $c ns ""] eq "urn:xmpp:sid:0"} continue
+            set c
+        }]]
+        set kind [expr {[xsearch $stanza -get @type] eq "groupchat" ? "room" : "live"}]
+        $self HandOn $stanza $kind [$self Render $stanza $r $senderFp]
     }
 
     # A decrypted file part put to rest as an OMEMO file is (file.tcl
@@ -1257,7 +1277,7 @@ tacky::type tacky_chatmail {
         }
         # The name, of the newest mail alone.
         set had [dict getdef $g name ""]
-        set name [string range [string trim [dict get $gr name]] 0 255]
+        set name [string range [string trim [Clean [dict get $gr name]]] 0 255]
         set namedAt [dict getdef $g named_at 0]
         if {$name eq "" || $date < $namedAt} { set name $had } else { set namedAt $date }
         set changed [expr {$first || [llength $changes]}]

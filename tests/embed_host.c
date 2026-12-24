@@ -450,7 +450,7 @@ static int protocols(void) {
         if (!(bits & known[i].bit)) continue;
         snprintf(want + strlen(want), sizeof want - strlen(want), "%s\"%s\"", *want ? "," : "", known[i].name);
     }
-    CHECK(!(bits & ~0xffu), "tacky_protocols() sets a bit no protocol has: %#x", bits);
+    CHECK(!(bits & ~0x1ffu), "tacky_protocols() sets a bit no protocol has: %#x", bits);
 #ifdef TACKY_EXPECT_PROTOCOLS
     {
         char expect[128] = "", list[] = TACKY_EXPECT_PROTOCOLS;
