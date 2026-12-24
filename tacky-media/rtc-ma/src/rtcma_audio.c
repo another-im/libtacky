@@ -724,9 +724,18 @@ int rtcma_enumerate_devices(RtcmaDeviceList *out)
     ma_device_info *cap_infos = NULL;
     ma_uint32       pb_count  = 0;
     ma_uint32       cap_count = 0;
-    if (RTCMA_FAULT(RTCMA_FAULT_GET_DEVICES) ||
-        ma_context_get_devices(&ctx, &pb_infos, &pb_count,
-                               &cap_infos, &cap_count) != MA_SUCCESS) {
+    r = RTCMA_FAULT(RTCMA_FAULT_GET_DEVICES)
+        ? MA_ERROR : ma_context_get_devices(&ctx, &pb_infos, &pb_count,
+                                            &cap_infos, &cap_count);
+    /* libasound loads with no sound card behind it, so ALSA is a backend
+     * there; with no PCM in its configuration its listing is ENOENT, not
+     * an empty one. The same machine with no devices as above. */
+    if (r == MA_DOES_NOT_EXIST && ctx.backend == ma_backend_alsa) {
+        rtcma_log(RTCMA_LOG_WARNING, "enumerate: ALSA defines no devices");
+        ma_context_uninit(&ctx);
+        return 0;
+    }
+    if (r != MA_SUCCESS) {
         rtcma_log(RTCMA_LOG_ERROR, "ma_context_get_devices failed");
         ma_context_uninit(&ctx);
         return -1;

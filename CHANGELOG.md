@@ -50,6 +50,9 @@ Fixed
   server configured on this stream after refusing the publish-options is
   published to as it took them, not configured again at every publish
   (each configuration reached every device as an event).
+- Listing the audio devices where ALSA is installed but defines none
+  (and no PulseAudio answers) gives two empty lists, as on a machine with
+  no sound library, not an error (the datachannel media backend).
 
 ## 1.4.2 — 2026-12-17
 
