@@ -1069,7 +1069,10 @@ tacky::type tacky_chatmail {
         foreach r [lrange $rows 0 9] {
             if {[catch {::tacky::core::xml::parse [dict get $r raw_xml]} stanza] || [MailNode $stanza] eq ""} continue
             dict set stanza archived 1
-            $self Reopen [dict get $r chat_jid] [dict get $r timestamp] $stanza
+            if {[catch {$self Reopen [dict get $r chat_jid] [dict get $r timestamp] $stanza} err]} {
+                # The trace would quote the opened mail.
+                jlog error "chatmail: a mail that waited was not opened: $err"
+            }
         }
         set rows [lrange $rows 10 end]
         if {[llength $rows]} { $self Later RetryWaiting $rows }

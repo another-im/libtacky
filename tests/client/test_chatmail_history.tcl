@@ -644,6 +644,37 @@ test old-a-mail-that-raises-an-error-each-time-is-passed {
     set out
 } -result {1 1 0 3 3 {} 2 0 1 1}
 
+test hist-a-waiting-mail-that-raises-an-error-stops-no-other {
+    mails wait for the key, one of the oldest raises an error whenever it is opened: the key comes and all the others open; it opens once it raises none
+} {*}$::hs::common -body {
+    ::hs::talk
+    ::hs::dUp
+    ::hs::read d
+    set waiting {{} { llength [d message messagestore waitingRows 1000] }}
+    set before [apply $waiting]
+    set ts [lindex [lsort -integer [lmap r [d message messagestore waitingRows 1000] { dict get $r timestamp }]] 1]
+    rename ::d.message ::d.message__real
+    set ::hs::Tried 0
+    set ::hs::Raise 1
+    proc ::d.message {args} [string map [list %TS $ts] {
+        if {[lindex $args 0] eq "OpenWaiting" && [lindex $args 2] == %TS && $::hs::Raise} { incr ::hs::Tried; error "boom" }
+        tailcall ::d.message__real {*}$args
+    }]
+    try {
+        ::hs::keyByCode
+        ::hs::pump
+        set out [list [expr {$before > 10}] [expr {$::hs::Tried > 0}] [apply $waiting]]
+        set ::hs::Raise 0
+        d conn fire_ready 0
+        ::hs::pump
+        lappend out [apply $waiting]
+    } finally {
+        rename ::d.message {}
+        rename ::d.message__real ::d.message
+    }
+    set out
+} -result {1 1 1 0}
+
 test old-a-mail-of-a-long-chat-that-raises-an-error-once-is-tried-again {
     a chat of more pages than one turn has, a notice of the first turn, its envelope in the archive alone, raises an error: the later ones open in that session, each page read once by this walk and once by the OpenPGP module's, and that one opens in the next
 } {*}$::hs::common -body {
