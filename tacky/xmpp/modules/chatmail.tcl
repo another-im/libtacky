@@ -67,6 +67,8 @@
 #   gw/<domain>     1: a gateway, as its disco#info last said
 #   wait/<msgid>    {xml X kind live|room}: a live mail whose ciphertext is
 #                   still fetched, read again after a restart
+#   held/<msgid>    {chat C size BYTES at MICROSECONDS}: a group's mail that
+#                   waits for the one that says its signer is in (Hold)
 #
 # Rules kept:
 #   1. A <mail> is taken only from a mail gateway (FromGateway): from it,
@@ -114,6 +116,11 @@ namespace eval ::tacky::xmpp::client::chatmail {
     variable GROUPS_MAX 2000
     variable MEMBERS_MAX 1000
     variable MDNS_MAX 1000
+    # Mails that wait for their signer to be named a member: how many, the
+    # bytes of their ciphertext, the days. Past any the oldest is given up.
+    variable HELD_MAX 200
+    variable HELD_BYTES [expr {64 * 1024 * 1024}]
+    variable HELD_DAYS 14
     # Message-IDs remembered as read (Fresh).
     variable FRESH_MAX 4096
     # A SecureJoin request answered once in this time per joiner (seconds).
@@ -458,7 +465,12 @@ tacky::type tacky_chatmail {
 
     method Reopen {chat ts stanza} {
         set ctx [list archive $ts $chat "" server $ts]
-        $client message OpenWaiting $chat $ts [$self Open $stanza $ctx]
+        $self OpenHeld $chat $ts $stanza [$self Open $stanza $ctx]
+    }
+    # The placeholder of STANZA, NODE what it opened to: waited for no more
+    # when it did.
+    method OpenHeld {chat ts stanza node} {
+        if {[$client message OpenWaiting $chat $ts $node]} { $self Del held/[xsearch [MailNode $stanza] -get @id] }
     }
 
     method CanOpen {} {
@@ -467,6 +479,7 @@ tacky::type tacky_chatmail {
 
     method Prune {} {
         set now [tacky::clock seconds]
+        $self LetGo
         foreach k [$self Keys invite/*] {
             if {[dict getdef [$self Get $k] expires 0] < $now} { $self Del $k }
         }
@@ -476,6 +489,58 @@ tacky::type tacky_chatmail {
         foreach k [$self Keys join/*] {
             if {[dict getdef [$self Get $k] at 0] + $::tacky::xmpp::client::chatmail::INVITE_TTL < $now} { $self Del $k }
         }
+    }
+
+    # A group's mail (its ciphertext SIZE bytes) whose signer nobody known
+    # named a member yet: anybody with a key can send one, so what waits is
+    # bounded. LetGo once its row is filed.
+    method Hold {stanza ctx size} {
+        set id [xsearch [MailNode $stanza] -get @id]
+        if {$id eq "" || [dict exists $St held/$id]} return
+        set chat [lindex $ctx 2]
+        if {$chat eq ""} {
+            set chat [$self ChatOf $stanza]
+            if {[xsearch $stanza -get @type] eq "groupchat"} { append chat ?join }
+        }
+        $self Put held/$id [dict create chat $chat size $size at [tacky::clock microseconds]]
+        $self Later LetGo
+    }
+
+    # The oldest given up until the bounds hold, the newest never for its
+    # size: the row stays the notice, the mail is still in the archive.
+    method LetGo {} {
+        set held [lsort -integer -index 0 [lmap k [$self Keys held/*] { list [dict get [$self Get $k] at] $k }]]
+        set bytes 0
+        foreach h $held { incr bytes [dict get [$self Get [lindex $h 1]] size] }
+        set n [llength $held]
+        set oldest [expr {[tacky::clock microseconds] - $::tacky::xmpp::client::chatmail::HELD_DAYS * 86400000000}]
+        foreach h $held {
+            lassign $h at k
+            if {$at >= $oldest && $n <= $::tacky::xmpp::client::chatmail::HELD_MAX
+                    && ($bytes <= $::tacky::xmpp::client::chatmail::HELD_BYTES || $n == 1)} break
+            set w [$self Get $k]
+            incr n -1
+            incr bytes -[dict get $w size]
+            $self Del $k
+            $self GiveUp [dict get $w chat] [string range $k 5 end]
+        }
+    }
+
+    # The placeholder of mail MSGID in CHAT waits no more: its notice alone
+    # is kept.
+    method GiveUp {chat msgid} {
+        set row [$client message messagestore rowByTarget $chat $msgid]
+        if {$row eq "" || [dict get $row unreadable] ne "waiting"} return
+        set xml ""
+        if {![catch {::tacky::core::xml::parse [dict get $row raw_xml]} st]} {
+            dict set st children [lmap c [dict get $st children] {
+                if {[dict getdef $c ns ""] eq $::tacky::xmpp::client::chatmail::NS} continue
+                set c
+            }]
+            set xml [::tacky::core::xml::write [dict replace $st ns [StanzaNs $st]]]
+        }
+        $client message messagestore waitingOver $chat [dict get $row timestamp] unreadable:urn:xmpp:openpgp:0 $xml
+        $client message EmitMessagePatch $chat [dict get $row timestamp]
     }
 
     method Hint {to payload {cmd ""}} {
@@ -741,7 +806,7 @@ tacky::type tacky_chatmail {
         if {$kind eq "archive"} {
             lassign $ctx _ ts chat ids clock at
             if {$at eq ""} { set at [$self RowOf $chat $ids [xsearch [MailNode $stanza] -get @id]] }
-            if {$at ne ""} { $client message OpenWaiting $chat $at $node }
+            if {$at ne ""} { $self OpenHeld $chat $at $stanza $node }
             return
         }
         $self WaitOver $stanza
@@ -977,6 +1042,7 @@ tacky::type tacky_chatmail {
             }
             if {$gone eq "" && $date >= [dict getdef $g changed_at 0]} {
                 dict unset Read [dict get $r msgid]
+                $self Hold $stanza $ctx [string length $ct]
                 return [$self Unreadable $stanza "a message to a group its sender is not known to be in" 1]
             }
         }

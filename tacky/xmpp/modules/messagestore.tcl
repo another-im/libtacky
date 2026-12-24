@@ -4943,10 +4943,12 @@ tacky::type tacky_messagestore {
         }
         return $out
     }
-    # One of them given up on: it keeps its place and reads as $reason.
-    method waitingOver {chatJid ts reason} {
+    # One of them given up on: it keeps its place and reads as $reason, its
+    # stanza $rawXml from then on ("": as it is).
+    method waitingOver {chatJid ts reason {rawXml ""}} {
         set ts [Int $ts]
-        $db eval {UPDATE chat_message SET unreadable='', encryption=$reason
+        $db eval {UPDATE chat_message SET unreadable='', encryption=$reason,
+                raw_xml=CASE WHEN $rawXml != '' THEN $rawXml ELSE raw_xml END
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
               AND kind='message' AND unreadable='waiting'}
         expr {[$db changes] ? $ts : ""}
