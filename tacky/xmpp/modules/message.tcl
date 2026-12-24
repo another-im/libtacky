@@ -5325,8 +5325,7 @@ tacky::type tacky_message {
         if {$id eq ""} { set id $originId }
         set occ [$self OccupantIdOf $stanza]
         if {$occ ne ""} {
-            set myOcc [$self MyOccupantIdFor $room]
-            return [if {$myOcc ne "" && $occ eq $myOcc} {string cat $id} else {string cat ""}]
+            return [if {[$self OccupantIsMine $room $occ]} {string cat $id}]
         }
         set myNick [$self MyNickFor $room]
         if {$myNick ne "" && [jid resource [xsearch $stanza -get @from]] eq $myNick} {
@@ -13956,9 +13955,20 @@ tacky::type tacky_message {
         return $mine
     }
 
+    # Whether an occupant id of the room, one it vouches for, is ours: the
+    # one it knows us by now, or one it paired with our own real JID (muc
+    # OccupantIsMe), as the id we had before it gave everybody a new one.
+    method OccupantIsMine {roomJid occ} {
+        if {$occ eq ""} { return 0 }
+        if {![catch {$self MyOccupantIdFor $roomJid} mine] && $mine eq $occ} { return 1 }
+        expr {![catch {$client muc OccupantIsMe $roomJid $occ} is] && $is}
+    }
+
     # The stanza's XEP-0421 occupant-id, or "" unless it comes from a room
     # that vouches for it (muc.tcl TrustsOccupantId): elsewhere it is the
-    # sender's own word.
+    # sender's own word. An id the room handed to someone else since it
+    # showed whose it was (muc OccupantIdTaken) reads as an id of its own,
+    # so its new holder is not taken for the one before.
     method OccupantIdOf {msgNode} {
         set occ [stanza_occupant_id $msgNode]
         if {$occ eq ""} { return "" }
@@ -13966,6 +13976,10 @@ tacky::type tacky_message {
         if {![jid valid $from]} { return "" }
         if {[catch {$client muc TrustsOccupantId [jid bare $from]} ok] || !$ok} {
             return ""
+        }
+        if {![catch {$client muc OccupantIdTaken [jid bare $from] [jid resource $from] $occ $msgNode} by]
+                && $by ne ""} {
+            return "$occ $by"
         }
         return $occ
     }
@@ -15836,8 +15850,7 @@ tacky::type tacky_message {
         if {[xsearch $msgNode -get @type] ne "groupchat"} { return "" }
         set occ [$self OccupantIdOf $msgNode]
         if {$occ eq ""} { return "" }
-        set myOcc [$self MyOccupantIdFor [regsub {\?join$} $chatJid {}]]
-        if {$myOcc eq "" || $occ ne $myOcc} { return "" }
+        if {![$self OccupantIsMine [regsub {\?join$} $chatJid {}] $occ]} { return "" }
         set id [xsearch $msgNode -get @id]
         if {$id eq ""} { set id [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id] }
         return $id
@@ -15866,10 +15879,11 @@ tacky::type tacky_message {
         if {$ownId eq ""} return
         set occ [$self OccupantIdOf $msgNode]
         set myOcc [if {![catch {$self MyOccupantIdFor $room} o]} {string cat $o}]
-        if {$occ ne "" && $myOcc ne ""} {
-            if {$occ eq $myOcc} { $self RemarkArchivedOwn $chatJid $serverId $ownId $occ }
+        if {$occ ne "" && [$self OccupantIsMine $room $occ]} {
+            $self RemarkArchivedOwn $chatJid $serverId $ownId $occ
             return
         }
+        if {$occ ne "" && $myOcc ne ""} return
         # A room that answered without the feature vouches for none.
         if {![catch {$client muc RoomInfoOf $room} info] && [dict getdef $info fetched 0]
                 && ![$client muc TrustsOccupantId $room]} return
@@ -15912,7 +15926,9 @@ tacky::type tacky_message {
             if {$myOcc eq ""} continue
             dict unset ProvisionalOwn $chatJid
             foreach {serverId occ ownId} $held {
-                if {$occ eq $myOcc} { $self RemarkArchivedOwn $chatJid $serverId $ownId $occ }
+                if {[$self OccupantIsMine $room $occ]} {
+                    $self RemarkArchivedOwn $chatJid $serverId $ownId $occ
+                }
             }
         }
     }
@@ -15943,9 +15959,7 @@ tacky::type tacky_message {
         if {[jid norm $fb] ne [jid norm $roomBare]} { return 0 }
         set nick [jid resource [xsearch $msgNode -get @from]]
         set myNick [if {![catch {$self MyNickFor $roomBare} n]} {string cat $n}]
-        set myOcc [if {![catch {$self MyOccupantIdFor $roomBare} o]} {string cat $o}]
-        set byOcc [expr {$myOcc ne "" && $occ ne "" && $occ eq $myOcc}]
-        expr {($myNick ne "" && $nick eq $myNick) || $byOcc}
+        expr {($myNick ne "" && $nick eq $myNick) || [$self OccupantIsMine $roomBare $occ]}
     }
 
     # The own_id of the send of ours still pending in $chatJid that the
@@ -16531,8 +16545,10 @@ tacky::type tacky_message {
         # one, by that JID, else by nick.
         set byJid ""
         catch {set byJid [$client muc OwnByRealJid $roomJid $nick $msgNode]}
-        if {$occ ne "" && $myOcc ne ""} {
-            set isOwn [expr {$occ eq $myOcc}]
+        if {$occ ne "" && [$self OccupantIsMine $roomJid $occ]} {
+            set isOwn 1
+        } elseif {$occ ne "" && $myOcc ne ""} {
+            set isOwn 0
         } elseif {$byJid ne ""} {
             set isOwn $byJid
         } elseif {$occ ne ""} {
@@ -16648,11 +16664,11 @@ tacky::type tacky_message {
             # Another nick: the same person only by the occupant-id the
             # room vouches for (the chat followed them, MovePmChat).
             if {[jid norm $from] ne [jid norm $targetFrom]} {
-                return [expr {![dict exists $sender here_since] && $sid ne ""
-                    && $sid eq $targetOcc}]
+                return [expr {![dict exists $sender here_since]
+                    && [$client muc SameOccupant [jid bare $chatJid] $sid $targetOcc]}]
             }
             if {![dict exists $sender here_since] && $sid ne "" && $targetOcc ne ""} {
-                return [expr {$sid eq $targetOcc}]
+                return [$client muc SameOccupant [jid bare $chatJid] $sid $targetOcc]
             }
             return 1
         }
@@ -16669,7 +16685,7 @@ tacky::type tacky_message {
                 return [expr {$targetTs ne "" && $targetTs >= [dict get $sender nick_since]
                     && [jid resource $targetFrom] eq [dict get $sender nick]}]
             }
-            return [expr {$sid ne "" && $sid eq $targetOcc}]
+            return [$client muc SameOccupant [jid bare [regsub {\?join$} $chatJid {}]] $sid $targetOcc]
         }
         set from [jid bare [dict get $sender from]]
         return [expr {$from eq [jid bare $targetFrom]}]
@@ -17669,7 +17685,7 @@ tacky::type tacky_message {
             set a [dict get $cap occupant_id]
             set b [dict get $target occupant_id]
             if {$a ne "" || $b ne ""} {
-                if {$a ne $b} { return 0 }
+                if {![$client muc SameOccupant [jid bare [regsub {\?join$} $chatJid {}]] $a $b]} { return 0 }
             } elseif {[dict get $cap from_jid] eq "" || [dict get $cap from_jid] ne [dict get $target from_jid]} {
                 return 0
             }
@@ -18688,7 +18704,6 @@ tacky::type tacky_message {
         if {$nick eq "" || $senderNick eq $nick} { return 0 }
         set myBare [jid norm [jid bare [$client cget -jid]]]
         set me [list $myBare [jid norm $room]/$nick]
-        if {[catch {$self MyOccupantIdFor $room} myOcc]} { set myOcc "" }
         set myRole ""
         set myAff ""
         set myHats ""
@@ -18728,7 +18743,7 @@ tacky::type tacky_message {
             } else {
                 set occ [dict getdef $m occupant_id ""]
                 set mjid [dict getdef $m jid ""]
-                if {$occ ne "" && $occ eq $myOcc} {
+                if {[$self OccupantIsMine $room $occ]} {
                     set named 1
                 } elseif {$mjid ne "" && ![catch {jid norm [jid bare $mjid]} b]
                         && $b eq $myBare && [jid resource $mjid] eq ""} {
@@ -18776,8 +18791,7 @@ tacky::type tacky_message {
         set row [$messagestore rowAt $chatJid $ts]
         if {$row eq "" || [dict get $row server_id] ne $replyId} { return 0 }
         if {[dict get $row own_id] ne ""} { return 1 }
-        if {[catch {$self MyOccupantIdFor $room} myOcc]} { return 0 }
-        expr {$myOcc ne "" && [dict get $row occupant_id] eq $myOcc}
+        $self OccupantIsMine $room [dict get $row occupant_id]
     }
 
     # Whether $senderNick may alert the whole room or a group in it with a
