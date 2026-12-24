@@ -540,6 +540,46 @@ test jinglefile-jet2-end-to-end {an OMEMO chat's file goes under JET-OMEMO 2 wit
 } -result [list type $::fs::NS_JET2 cipher $::fs::AES256 enc [list $::fs::NS_V2] name 1 \
     sealed {0 1} done {ok} same 1 enc-row omemo]
 
+# juliet's client as after a sign-in, before romeo's list of $profile is in.
+proc fs_forget_list {profile} {
+    foreach v [c.omemo info vars] {
+        if {[string match *::Lists $v]} { dict unset $v [list $::fs::RBARE $profile] }
+    }
+}
+
+test jinglefile-jet2-waits-for-the-omemo-2-list {a file sent while the peer's OMEMO 2 list is still on its way, its 0.3 list known (or neither), waits for it and goes under JET-OMEMO 2, never under OMEMO 0.3 to a device that has both; with no answer in time it goes by upload} \
+    {*}$fs_env -body {
+    set out {}
+    foreach forget {v2 {v2 legacy}} {
+        set ::fs_wire {}
+        foreach p $forget { fs_forget_list $p }
+        c jinglefile send -id [clock microseconds] -chat $::fs::RBARE -to $::fs::RFULL \
+            -path [fs_write_file secret.bin 3000] -encrypt 1 -command {apply {{args} { lappend ::fs_done $args }}}
+        set sid [lindex [fs_sids c] 0]
+        lappend out [dict get [fs_session c $sid] state]
+        fs_wait {[dict get [fs_session c $sid] state] ne "keys" && [fs_pc c $sid] ne ""} 100
+        mockrtc::fire [fs_pc c $sid] localDescription sdp [fs_sdp offer $::fs::OFFER_FP] sdpType offer
+        fs_wait {[llength [fs_jingles c session-initiate]] > 0} 100
+        lappend out [xsearch [lindex [fs_jingles c session-initiate] 0] content security -ns $::fs::NS_JET -get @type]
+        c jinglefile cancel -sid $sid
+        fs_settle
+    }
+    set wait $::tacky_jinglefile::KEYS_WAIT_MS
+    set ::tacky_jinglefile::KEYS_WAIT_MS 30
+    set ::fs_wire {}
+    set ::fs_done {}
+    try {
+        fs_forget_list v2
+        c jinglefile send -id [clock microseconds] -chat $::fs::RBARE -to $::fs::RFULL \
+            -path [fs_write_file secret.bin 3000] -encrypt 1 -command {apply {{args} { lappend ::fs_done $args }}}
+        # Nobody answers: nothing is pumped.
+        after 60
+        update
+    } finally { set ::tacky_jinglefile::KEYS_WAIT_MS $wait }
+    lappend out [lmap d $::fs_done { list [lindex $d 0] [lindex $d end] }] [llength [fs_sids c]] \
+        [llength [fs_jingles c session-initiate]]
+} -result [list keys $::fs::NS_JET2 keys $::fs::NS_JET2 {{failed 1}} 0 0]
+
 test jinglefile-jet2-aes128-without-the-peers-aes256 {a device that does not advertise AES-256-GCM gets AES-128-GCM under JET-OMEMO 2} \
     {*}$fs_env -body {
     fs_with_features {apply {{full f} { lsearch -all -inline -not -exact $f $::fs::AES256 }}} {
