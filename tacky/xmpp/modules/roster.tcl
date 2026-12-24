@@ -298,10 +298,6 @@ tacky::type tacky_roster {
         return $results
     }
 
-    # Whether the server's roster was ever stored here (an empty one, or one
-    # without a version, included).
-    method filed {} { [$self S] roster_filed [$self A] }
-
     # One contact's item in the shape `get` lists it, "" for a stranger:
     # a lookup by the table's key, for a caller that holds one JID (the
     # chat list's row on every presence change) and must not walk the

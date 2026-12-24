@@ -2127,6 +2127,30 @@ proc callstate_roster {c {items {}}} {
     }
 }
 
+# Our server's disco#items answered with the services JIDS: a whole list,
+# or (WHOLE 0) one whose next page is refused. The kept list is search.tcl's.
+proc callstate_listed {c jids {whole 1}} {
+    set ask ""
+    foreach st [$c conn get_written] {
+        if {[xsearch $st query -ns http://jabber.org/protocol/disco#items -get node] ne ""} { set ask $st }
+    }
+    $c conn feed [j iq -type result -from [xsearch $ask -get @to] -id [xsearch $ask -get @id] {
+        j query -ns http://jabber.org/protocol/disco#items {
+            foreach jid $jids { j item -jid $jid }
+            if {!$whole} {
+                j set -ns http://jabber.org/protocol/rsm { j count -body 9; j last -body p1 }
+            }
+        }
+    }]
+    if {$whole} return
+    foreach st [$c conn get_written] {
+        if {[xsearch $st query -ns http://jabber.org/protocol/disco#items -get node] ne ""} { set ask $st }
+    }
+    $c conn feed [j iq -type error -from [xsearch $ask -get @to] -id [xsearch $ask -get @id] {
+        j error -type cancel { j feature-not-implemented -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+}
+
 proc hinttest_hints {args} {
     set o [dict merge {strangers 0 known {} gateways {} device 0 rooms {} legacy 0} $args]
     ::tacky::callinbox::make_hints [dict get $o strangers] [dict get $o known] \
@@ -2741,7 +2765,9 @@ test hints-the-call-tiers-verdict-is-the-full-tiers \
         }
         set room room@muc.example.com
         set fake fake@evil.example
-        [$a store] commit [list [$a bookmarks PutOp [list jid $room nick Ann autojoin 0]]]
+        [$a store] commit [list [$a bookmarks PutOp [list jid $room nick Ann autojoin 0]] \
+            [$a bookmarks PutOp [list jid r@rooms.example.org nick Ann autojoin 0]]]
+        callstate_listed $a {svc.example.net other.example.net}
         # This rig publishes no OMEMO identity: the device it would name.
         mock_rename ::tacky_omemo device_id device_id.real
         mock_proc ::tacky_omemo device_id {args} { return 7 }
@@ -2767,7 +2793,15 @@ test hints-the-call-tiers-verdict-is-the-full-tiers \
             stranger  [apply $said eve@example.net/x stranger] \
             gwuser    [apply $said 77@telegram.example.com gwuser] \
             gwfrom    [apply $said 77@irc.example.com gwfrom] \
+            ownserver [apply $said example.com ownserver] \
+            subdomain [apply $said muc.example.com subdomain] \
+            listed    [apply $said svc.example.net listed] \
+            rosterdom [apply $said irc.example.com rosterdom] \
+            roomsvc   [apply $said rooms.example.org roomsvc] \
             server    [apply $said example.net server] \
+            domwrote  [told_wrote wrote.example.net] \
+            domanswer [apply $said wrote.example.net domanswer] \
+            dominvite [apply $direct example.net dominvite] \
             carbon    [told_wrote dan@example.net] \
             answer    [apply $said dan@example.net/x answer] \
             secret    [j message -from eve@example.net/x -type chat -id secret { j body -body ?OTRv3? }] \
@@ -2806,7 +2840,7 @@ test hints-the-call-tiers-verdict-is-the-full-tiers \
         set full {}
         foreach {name m} $cases { if {$name in $ids} { lappend full $name } }
         list $call [expr {$call eq $full ? "same" : $full}]
-    } -result {{contact subfrom subto gwuser server answer mention dinvite rknown rcontact} same}
+    } -result {{contact subfrom subto gwuser ownserver subdomain listed rosterdom roomsvc domanswer answer mention dinvite rknown rcontact} same}
 
 # The re-review of 2026-12-24.
 proc told_bookmark {from room} {
@@ -2918,10 +2952,11 @@ test walk-no-floor-where-the-full-clients-walk-stopped-short \
     } -result {0 {{S bob@example.com a1}}}
 
 test hints-before-the-first-bookmarks-any-room-may-be-ours \
-    {locked before the bookmarks were ever read, any room's mention notice is told; read once, empty or none there, only a known room's} \
+    {locked before the bookmarks were ever read, any room's mention notice is told, a timeout or a passing error saying nothing; read once, empty, none there or refused for good, only a known room's} \
     {*}$tiers_env -body {
         set out {}
-        foreach answer {none missing empty} {
+        foreach answer {none {wait internal-server-error} {wait remote-server-timeout} {cancel undefined-condition}
+                {cancel item-not-found} {auth forbidden} {cancel service-unavailable} empty} {
             closetest_open $K1 $K2
             t setting set -key messages_from_strangers -value 0
             set a [callstate_ready alice@example.com]
@@ -2932,7 +2967,7 @@ test hints-before-the-first-bookmarks-any-room-may-be-ours \
                 $a conn feed [if {$answer eq "empty"} {
                     j iq -type result -id $id { j pubsub -ns http://jabber.org/protocol/pubsub { j items -node urn:xmpp:bookmarks:1 } }
                 } else {
-                    j iq -type error -id $id { j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas } }
+                    j iq -type error -id $id { j error -type [lindex $answer 0] { j [lindex $answer 1] -ns urn:ietf:params:xml:ns:xmpp-stanzas } }
                 }]
             }
             t storage close_main
@@ -2941,7 +2976,7 @@ test hints-before-the-first-bookmarks-any-room-may-be-ours \
             $c conn feed [told_mmn some@muc.example.com]
             lappend out [llength [closetest_events notify <Sealed>]]
             t storage lock
-            if {$answer eq "missing"} {
+            if {$answer ne "none"} {
                 # The next account reads its list anew.
                 t storage unlock -key $K1 -mainKey $K2
                 set a [t client alice@example.com]
@@ -2950,21 +2985,21 @@ test hints-before-the-first-bookmarks-any-room-may-be-ours \
             }
         }
         set out
-    } -result {1 0 0}
+    } -result {1 1 1 1 0 0 0 0}
 
 # Issue #141: a sender without a node is anyone's server.
 test hints-a-bare-domain-is-a-stranger-unless-known \
-    {strangers off and our server's disco#items list kept: a bare domain is told of only when it is our own or under it (never merely ending like it), listed, in the roster at any subscription, the service of a room of ours (bookmarked elsewhere since too), pushed into the roster or written to since; with strangers on, with no list kept, or by hints from before, every one is} \
+    {strangers off and our server's whole disco#items list kept, as search.tcl writes it from the answer: a bare domain is told of only when it is our own or under it (never merely ending like it), listed, in the roster at any subscription, the service of a room of ours (bookmarked elsewhere since too), pushed into the roster or written to since; with strangers on, with no list or only a cut one ever kept, or by hints from before, every one is} \
     {*}$tiers_env -body {
         set from {example.com deep.sub.example.com badexample.com svc.example.net gw.example.org muc.example.net muc2.example.net pushed.example.net wrote.example.net evil.example}
         set out {}
-        foreach {strangers list} {0 svc.example.net 0 "" 1 svc.example.net} {
+        foreach {strangers whole} {0 none 0 0 0 1 1 1} {
             closetest_open $K1 $K2
             t setting set -key messages_from_strangers -value $strangers
             set a [callstate_ready alice@example.com]
             callstate_roster $a {gw.example.org none}
-            [$a store] commit [list [$a bookmarks PutOp {jid room@muc.example.net nick Ann autojoin 0}] \
-                [::tacky::core::storage::op_module_put_text [$a account_id] search listed $list]]
+            [$a store] commit [list [$a bookmarks PutOp {jid room@muc.example.net nick Ann autojoin 0}]]
+            if {$whole ne "none"} { callstate_listed $a {svc.example.net other.example.net} $whole }
             t storage close_main
             set c [callstate_ready alice@example.com]
             $c conn feed [told_bookmark alice@example.com new@muc2.example.net]
@@ -2979,4 +3014,71 @@ test hints-a-bare-domain-is-a-stranger-unless-known \
             t storage lock
         }
         lappend out [hinttest_kinds [hinttest_hints] [list [closetest_chat alice@example.com evil.example m1 hi]]]
-    } -result {{badexample.com evil.example} {} {} chat}
+    } -result {{} {} {badexample.com evil.example} {} chat}
+
+test hints-one-broken-source-takes-no-other-with-it \
+    {a value no JID (or no list) in one source of the hints opens that door alone and the hints are written: a contact added since is told of, a stranger still is not where the list of domains is the broken one} \
+    {*}$tiers_env -body {
+        set out {}
+        foreach case {none domains roster told rooms} {
+            closetest_open $K1 $K2
+            t setting set -key messages_from_strangers -value 0
+            set a [callstate_ready alice@example.com]
+            callstate_roster $a {old@example.com both}
+            callstate_listed $a svc.example.net
+            t storage close_main
+            t storage unlock -mainKey $K2
+            set a [callstate_ready alice@example.com]
+            keep_roster_push $a new@example.com
+            switch $case {
+                domains {
+                    [$a store] commit [list [::tacky::core::storage::op_module_put_text \
+                        [$a account_id] search listed {whole 1 jids {a@@b c}}]]
+                    # Read again by a client that has not.
+                    $a destroy
+                    set a [callstate_ready alice@example.com]
+                }
+                roster { [$a store] commit [list [::tacky::core::storage::op_roster_put \
+                    [$a account_id] "x@@y@" -subscription both]] }
+                rooms { [$a store] commit [list [$a bookmarks PutOp {jid "x@@y@" nick Ann autojoin 0}]] }
+                told { [t storage store] commit [list [::tacky::callinbox::cursor_op [t storage store] \
+                    alice@example.com a0 1]]
+                    mock_rename ::tacky_messagestore receivedSince receivedSince.real
+                    mock_proc ::tacky_messagestore receivedSince {s l} { error "disk I/O error" } }
+            }
+            t storage close_main
+            if {$case eq "told"} {
+                mock_rename ::tacky_messagestore receivedSince {}
+                mock_rename ::tacky_messagestore receivedSince.real receivedSince
+            }
+            closetest_capture
+            set c [callstate_ready alice@example.com]
+            foreach from {new@example.com eve@example.net evil.example} {
+                $c conn feed [closetest_chat alice@example.com $from m-$from hi]
+            }
+            $c conn feed [told_mmn some@muc.example.net]
+            lappend out [lmap e [closetest_events notify <Sealed>] { dict get $e -chat }]
+            t storage lock
+        }
+        set out
+    } -result {new@example.com {new@example.com evil.example} {new@example.com eve@example.net evil.example} new@example.com {new@example.com evil.example some@muc.example.net}}
+
+test hints-the-service-of-a-mux-room-is-known \
+    {the service of a room joined natively over MUX is no stranger to the locked device, as to the full tier (mux servesRoom)} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        t setting set -key messages_from_strangers -value 0
+        set a [callstate_ready alice@example.com]
+        callstate_roster $a
+        callstate_listed $a {svc.example.net other.example.net}
+        mock_rename ::tacky_mux roomServices roomServices.real
+        mock_proc ::tacky_mux roomServices {} { return mux.example.org }
+        set full [$a message KnownDomain mux.example.org]
+        t storage close_main
+        mock_rename ::tacky_mux roomServices {}
+        mock_rename ::tacky_mux roomServices.real roomServices
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        foreach from {mux.example.org evil.example} { $c conn feed [closetest_chat alice@example.com $from m-$from hi] }
+        list $full [lmap e [closetest_events notify <Sealed>] { dict get $e -chat }]
+    } -result {1 mux.example.org}

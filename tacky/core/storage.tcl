@@ -2851,13 +2851,6 @@ tacky::type tacky_store {
         $db onecolumn {SELECT version FROM roster_meta WHERE account_id = $account}
     }
 
-    # Whether a roster was stored: a full one always sets its version, NULL
-    # where the server gives none.
-    method roster_filed {account} {
-        $self db
-        $db onecolumn {SELECT EXISTS (SELECT 1 FROM roster_meta WHERE account_id = $account)}
-    }
-
     # Every roster entry as a dict {jid name subscription ask groups approved},
     # in JID order.
     method roster_items {account} {

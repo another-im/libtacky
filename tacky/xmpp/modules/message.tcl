@@ -4370,9 +4370,7 @@ tacky::type tacky_message {
     # subscription), or the service of a room of ours (RoomService).
     method KnownDomain {domain} {
         set domain [jid norm $domain]
-        set own [jid norm [jid domain [$client cget -jid]]]
-        if {$domain eq $own || [string equal .$own \
-                [string range $domain end-[string length $own] end]]} { return 1 }
+        if {[own_domain $domain [$client cget -jid]]} { return 1 }
         if {![catch {$client search listed $domain} listed] && $listed} { return 1 }
         if {![catch {$client roster itemOf $domain} item] && $item ne ""} { return 1 }
         $self RoomService $domain
@@ -4381,15 +4379,40 @@ tacky::type tacky_message {
     # Whether $domain serves a room we are in or joining, are subscribed to
     # or have bookmarked.
     method RoomService {domain} {
-        if {[$client has mux] && ![catch {$client mux servesRoom $domain} serves] && $serves} { return 1 }
+        expr {$domain in [$self RoomServices]}
+    }
+
+    method RoomServices {} {
+        set out {}
+        if {[$client has mux]} { catch {lappend out {*}[$client mux roomServices]} }
         set rooms {}
         catch {lappend rooms {*}[dict keys [$client muc Occupancies]]}
         catch {lappend rooms {*}[$client muc SubscribedRooms]}
         catch {lappend rooms {*}[lmap r [$client bookmarks Rows] { dict get $r jid }]}
-        foreach room $rooms {
-            if {![catch {jid norm [jid domain $room]} d] && $d eq $domain} { return 1 }
+        foreach room $rooms { catch {lappend out [jid norm [jid domain $room]]} }
+        return $out
+    }
+
+    # Whether DOMAIN (normalised) is the server of OWNJID or a subdomain of
+    # it: KnownDomain's, and the call tier's, which has no message module
+    # (callinbox.tcl stranger).
+    proc own_domain {domain ownJid} {
+        set own [jid norm [jid domain $ownJid]]
+        expr {$domain eq $own || [string equal .$own \
+            [string range $domain end-[string length $own] end]]}
+    }
+
+    # Every domain KnownDomain names but those own_domain does, for the call
+    # tier's hints (client.tcl CallInboxHints). Raises where one of its
+    # sources cannot be read.
+    method KnownDomains {} {
+        set out [$client search listedDomains]
+        foreach item [$client roster get] {
+            set b [dict get $item jid]
+            if {[string first @ $b] < 0} { lappend out $b }
         }
-        return 0
+        lappend out {*}[$self RoomServices]
+        lsort -unique [lmap d $out { jid norm $d }]
     }
 
     # Whether what tells a domain of ours was ever here: a whole list of our

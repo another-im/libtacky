@@ -508,12 +508,10 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
 #   gateways {H ...}  a bare domain JID in the roster at to or both (a
 #                   transport we are registered with, XEP-0100)
 #   domains {H ...}  the bare domains that are no strangers (issue #141):
-#                   what our server's disco#items lists, a domain in the
-#                   roster at any subscription, the services of our rooms;
-#                   our own domain and its subdomains need no entry.
-#                   Left out where the server's list was never kept or the
-#                   roster never filed: every sender without a node passes
-#                   then
+#                   message.tcl KnownDomains, our own domain and its
+#                   subdomains needing no entry. Left out where they were
+#                   never known (message.tcl DomainsTold) or could not be
+#                   read: every sender without a node passes then
 #   device N        this device's OMEMO id, 0 for none
 #   rooms {H {me M occupant O nick N} ...}  each room we know (in it,
 #                   bookmarked or subscribed to): the hashes of our nick
@@ -554,22 +552,36 @@ proc ::tacky::callinbox::me_key {salt what room value} {
 # The hints dict from what a full client knows (the header's fields, each
 # address list as plain bare JIDs: they are hashed here), ROOMS a dict of
 # room -> {nick N occupant_id O}. SALT "" makes a new one. DOMAINS "-" is
-# not known.
+# not known. A source with a value that cannot be read (no JID, no list)
+# counts as not known, by itself: it opens the door it guards and takes no
+# other with it.
 proc ::tacky::callinbox::make_hints {strangers known gateways device rooms legacy {salt ""} {anyroom 0} {domains -}} {
     if {$salt eq ""} { set salt [binary encode hex [::tacky::crypto::random 16]] }
     set legacy [expr {$legacy ? 1 : 0}]
     set r [dict create]
-    dict for {room me} $rooms {
-        dict set r [hint_key $salt [jid norm $room]] [RoomEntry $salt $legacy $room $me]
+    if {[catch {
+        dict for {room me} $rooms {
+            dict set r [hint_key $salt [jid norm $room]] [RoomEntry $salt $legacy $room $me]
+        }
+    } err]} {
+        jlog warn "call inbox: the rooms hint not made, any room may be ours: $err"
+        set anyroom 1
+    }
+    foreach field {known gateways domains} {
+        set h($field) {}
+        if {[set $field] eq "-"} continue
+        if {![catch {lsort -unique [lmap j [set $field] { hint_key $salt [jid norm $j] }]} v]} {
+            set h($field) $v
+            continue
+        }
+        jlog warn "call inbox: the $field hint not made, told as without it: $v"
+        if {$field eq "domains"} { set domains - } else { set strangers 1 }
     }
     dict create v 2 salt $salt strangers [expr {$strangers ? 1 : 0}] \
-        known [lsort -unique [lmap b $known { hint_key $salt [jid norm $b] }]] \
-        gateways [lsort -unique [lmap d $gateways { hint_key $salt [jid norm $d] }]] \
+        known $h(known) gateways $h(gateways) \
         device [expr {[string is entier -strict $device] ? $device + 0 : 0}] \
         rooms $r anyroom [expr {$anyroom ? 1 : 0}] legacy $legacy \
-        {*}[if {$domains ne "-"} {
-            list domains [lsort -unique [lmap d $domains { hint_key $salt [jid norm $d] }]]
-        }]
+        {*}[if {$domains ne "-"} { list domains $h(domains) }]
 }
 
 # A rooms entry of the hints for ROOM, ME {nick N occupant_id O}.
@@ -702,8 +714,7 @@ proc ::tacky::callinbox::stranger {hints bare ownJid} {
     set salt [dict getdef $hints salt ""]
     if {[hint_key $salt $bare] in [dict getdef $hints known {}]} { return 0 }
     if {$at < 0} {
-        set own [jid norm [jid domain $ownJid]]
-        if {$bare eq $own || [string match *.$own $bare]} { return 0 }
+        if {[::tacky_message::own_domain $bare $ownJid]} { return 0 }
         return [expr {[hint_key $salt $bare] ni [dict get $hints domains]}]
     }
     set domain [string range $bare [expr {$at + 1}] end]

@@ -139,8 +139,10 @@ tacky::type tacky_search {
     # Whether the account's server listed the bare domain $domain, by the
     # last answer kept.
     method listed {domain} {
-        expr {[jid norm $domain] in [dict get [$self ReadListed] jids]}
+        expr {[jid norm $domain] in [$self listedDomains]}
     }
+    # The domains it answers for.
+    method listedDomains {} { dict get [$self ReadListed] jids }
     # Whether it ever gave its whole list.
     method listedEver {} { dict get [$self ReadListed] whole }
 

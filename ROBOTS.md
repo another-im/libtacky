@@ -2995,8 +2995,8 @@ device (`callinbox::read_by_us`: a sent carbon with content or
 `<displayed/>`, a XEP-0490 event of ours). Since 1.4.3 `callinbox::tell`
 filters and marks the notice by the hints DemoteClients has each full
 client write (tacky_client CallInboxHints, module_state callinbox/hints:
-the stranger rule's setting, the admitted JIDs and, where module state
-`search listed` is there, the known bare domains, the OMEMO device, our
+the stranger rule's setting, the admitted JIDs and, once
+message DomainsTold, the known bare domains (message KnownDomains), the OMEMO device, our
 nick and occupant id per known room, muc_legacy_mentions; keyed hashes,
 the addresses' cut to 24 bits), the call tier adding whom we write to,
 whom a roster push admits and the rooms our own bookmarks events name in
