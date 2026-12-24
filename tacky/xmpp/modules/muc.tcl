@@ -411,6 +411,11 @@ tacky::type tacky_muc {
     # state holds of it read so far; "" for an id the store knows nothing
     # of. Not the room's state, so OnDisconnect leaves it.
     variable KnownOccupants -array {}
+    # {room occId} -> {after HOLDERS}, an occupant id the room gave to
+    # another person than the one it named first (NoteTaken). Module state
+    # muc_occupant_taken, read whole, once.
+    variable TakenOccupants -array {}
+    variable TakenRead 0
     # roomJid -> {nick usSince}: when each occupant now present came in
     # (our clock, microseconds), for a room that vouches for no occupant
     # ids (here_since): XEP-0308 §5 takes a correction there from the same
@@ -4700,6 +4705,7 @@ tacky::type tacky_muc {
         set real [$self OccupantRealJid $occ]
         if {$occId eq "" || $real eq ""} return
         set known [$self OccupantJid $roomJid $occId]
+        if {$known ne ""} { $self NoteTaken $roomJid $occId $known $real }
         if {$known eq $real} return
         if {$known ne ""} {
             jlog warn "$roomJid: occupant-id $occId was $known and is now\
@@ -4747,17 +4753,81 @@ tacky::type tacky_muc {
         expr {$real ne "" && $real eq [jid norm [jid bare [$client cget -jid]]]}
     }
 
-    # The real JID of a live message's sender where the room paired its
+    # The occupant id $occId, $known's by its first word, is $real's now: who
+    # holds it since when, each change of hands ({since REAL ...}), and the
+    # stamp of the newest message stored under it as the first change was
+    # seen, up to which it was the first one's. Nothing while it never was
+    # another's.
+    method NoteTaken {roomJid occId known real} {
+        set taken [$self TakenOccupant $roomJid $occId]
+        if {$taken eq ""} {
+            if {$real eq $known} return
+            set after 0
+            catch {set after [$client message messagestore newestOfOccupant $roomJid?join $occId]}
+            set holders {}
+        } else {
+            lassign $taken after holders
+            if {[lindex $holders end] eq $real} return
+        }
+        # Bounded: a service that hands one id round and round.
+        set holders [lrange [concat $holders [list [tacky::clock microseconds] $real]] end-39 end]
+        set taken [list $after $holders]
+        set TakenOccupants([list $roomJid $occId]) $taken
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] muc_occupant_taken [list $roomJid $occId] $taken]]}
+    }
+
+    method TakenOccupant {roomJid occId} {
+        if {!$TakenRead && ![catch {[$client store] module_prefix [$client account_id] muc_occupant_taken} rows]} {
+            set TakenRead 1
+            foreach {k v} $rows {
+                set v [encoding convertfrom utf-8 $v]
+                if {![catch {llength $v} n] && $n == 2} { set TakenOccupants($k) $v }
+            }
+        }
+        set key [list $roomJid $occId]
+        if {![info exists TakenOccupants($key)]} { return "" }
+        return $TakenOccupants($key)
+    }
+
+    # Whose an archived or delayed message under $occId is, where the room
+    # gave the id to somebody else: "" for the one it named first, a real
+    # JID for a later holder, "?" where it came between the last message
+    # known for the first one's and the change of hands as seen here, and
+    # may be either's. By the message's stamp, the archive's.
+    method OccupantHeld {roomJid occId stanza} {
+        set taken [$self TakenOccupant $roomJid $occId]
+        if {$taken eq ""} { return "" }
+        lassign $taken after holders
+        set ts [dict getdef $stanza archived_at ""]
+        if {$ts eq ""} {
+            set ts [ParseTimestamp [lindex [xsearch $stanza delay -ns urn:xmpp:delay -gather @stamp] 0]]
+            catch {set ts [$client message FromServerClock $ts]}
+        }
+        if {![string is wide -strict $ts]} { return "?" }
+        if {$ts <= $after} { return "" }
+        set by "?"
+        foreach {since real} $holders { if {$ts >= $since} { set by $real } }
+        if {$by eq [$self OccupantJid $roomJid $occId]} { return "" }
+        return $by
+    }
+
+    # The real JID of a message's sender where the room paired its
     # occupant id with another person before, "" otherwise: an id handed to
     # someone else, who is not the one it named (message.tcl OccupantIdOf).
+    # A live message's by who is here under the nick, an archived one's by
+    # when the id changed hands (OccupantHeld).
     method OccupantIdTaken {roomJid nick occId stanza} {
         if {[dict getdef $stanza archived 0]
-                || [llength [xsearch $stanza delay -ns urn:xmpp:delay]]} { return "" }
+                || [llength [xsearch $stanza delay -ns urn:xmpp:delay]]} {
+            return [$self OccupantHeld [jid norm $roomJid] $occId $stanza]
+        }
         set real [$self RealJid $roomJid $nick]
         if {$real eq ""} { return "" }
         set real [jid norm [jid bare $real]]
         if {$real eq [jid norm [jid bare [$client cget -jid]]]} { return "" }
         set known [$self OccupantJid [jid norm $roomJid] $occId]
+        if {$known ne ""} { $self NoteTaken [jid norm $roomJid] $occId $known $real }
         if {$known ne "" && $known ne $real} { return $real }
         return ""
     }

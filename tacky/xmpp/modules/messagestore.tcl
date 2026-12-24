@@ -2988,6 +2988,14 @@ tacky::type tacky_messagestore {
             AND chat_jid=$chatJid LIMIT 1}
     }
 
+    # The stamp of the chat's newest message under the occupant id, 0 for
+    # none (muc.tcl NoteTaken).
+    method newestOfOccupant {chatJid occupantId} {
+        set ts [One $db {SELECT max(timestamp) FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND occupant_id=$occupantId}]
+        expr {$ts eq "" ? 0 : $ts}
+    }
+
     # Whether the user cleared the chat's history with its rows kept
     # (clearChat under preserve_history: message_archive holds them).
     method cleared {chatJid} {
