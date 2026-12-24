@@ -5919,6 +5919,15 @@ tacky::type tacky_messagestore {
               AND encryption=$encryption LIMIT 1)}] > 0}
     }
 
+    # Whether a message of the chat went out or came in under OMEMO: one that
+    # waits to go, or failed, never did. (Not a gateway room's Megolm rows:
+    # matrix.tcl guards that room itself, and OMEMO is not for it.)
+    method wasEncrypted {chatJid} {
+        expr {[One $db {SELECT COUNT(*) FROM (SELECT 1 FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND encryption='omemo'
+              AND server_status NOT IN ('pending', 'uploading', 'failed') LIMIT 1)}] > 0}
+    }
+
     # Row count, for tests: every row, one chat, one kind.
     method count {{chatJid ""} {kind ""}} {
         One $db {SELECT COUNT(*) FROM chat_message WHERE account_id=$account

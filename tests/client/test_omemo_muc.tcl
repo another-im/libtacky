@@ -3386,3 +3386,115 @@ test omemo-muc-upload-file-encrypt-stays-encrypted-when-the-room-opens-during-it
             [expr {[dict get $::t::staged url] eq $url}] \
             [c message upload_encrypt -chat $::t::ROOM?join] [::t::plainKeys]
     } -result {0 1 1 1 0 0}
+
+# -- A room that was encrypted here stays so (since 1.4.3) ---------------------
+#
+# What a room or its service says of itself later -- no longer members-only,
+# no addresses shown, a gateway's -- never turns a room in which messages
+# were encrypted here to the clear: what is written fails, and the user's
+# own set_enabled 0 is the one way out.
+
+# An encrypted message of romeo's as an older version kept it: a row of the
+# history, nothing else known of the room.
+proc ::t::oldEncryptedRow {{encryption omemo}} {
+    variable ROOM; variable ROMEO
+    c message messagestore store [list [dict create \
+        timestamp [expr {[tacky::clock microseconds] - 86400000000}] chat_jid $ROOM?join \
+        from_jid $ROOM from_resource romeo body "from last year" server_id old-1 own_id "" origin_id o-old-1 \
+        encryption $encryption server_status ""]]
+}
+
+# {enabled reason sent failText} after writing $text: how many groupchats
+# went to the room since $before, and the row's words.
+proc ::t::heldTo {text} {
+    variable ROOM
+    set before [llength [sent]]
+    c message send -chat $ROOM?join -body $text
+    settle
+    set row [lindex [rows] end]
+    list [c omemo is_enabled -jid $ROOM] [dict get [c omemo chat_state -jid $ROOM] reason] \
+        [expr {[llength [sent]] - $before}] [dict get $row server_status] [dict get $row fail_reason] \
+        [string match "*can no longer be encrypted*Switch encryption off*" [dict getdef $row fail_text ""]]
+}
+
+test omemo-muc-encrypted-room-whose-service-turns-gateway-fails-closed {a room in which a message went out encrypted, whose service names itself a gateway later: OMEMO stays on, the next message fails `encrypt` with words that name the switch, nothing goes in the clear; switched off by the user, it goes in the clear} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set first [llength [xsearch [::t::say "under the padlock"] encrypted]]
+        c omemo OnRoomGateway $::t::ROOM 1
+        ::t::settle
+        set held [::t::heldTo "after the word"]
+        c omemo set_enabled -jid $::t::ROOM -value 0
+        set s [::t::say "my own choice"]
+        list $first $held [c omemo is_enabled -jid $::t::ROOM] [llength [xsearch $s encrypted]] [xsearch $s body -get body]
+    } -result {1 {1 room_was_encrypted 0 failed encrypt 1} 0 0 {my own choice}}
+
+test omemo-muc-encrypted-history-and-a-gateway-word-before-the-first-answer {a room with an encrypted message in its history (a row kept by an older version) whose service says gateway at the first answer: the message that waited for the answer fails, it is not sent in the clear as a room's never encrypted here is} \
+    {*}$::t::common -body {
+        set ::t::SERVICE silent
+        set ::t::later {gateway telegram conference text}
+        ::t::oldEncryptedRow
+        ::t::privateRoom v2
+        lassign [::t::waitingSend "held for the answer"] held s enc status
+        list $held [llength [::t::sent]] $enc $status [c omemo is_enabled -jid $::t::ROOM] \
+            [dict get [c omemo chat_state -jid $::t::ROOM] reason]
+    } -result {0 0 omemo failed 1 room_was_encrypted}
+
+test omemo-muc-encrypted-room-reconfigured-open-fails-closed {a room in which messages were encrypted that says it is no longer members-only (status 104), or shows no addresses any more (173): the next message fails, a file is not uploaded in the clear, and upload_encrypt still says encrypted} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::say "under the padlock"
+        ::t::reconfigure $::t::OPEN {104}
+        set open [::t::heldTo "to an open room"]
+        ::t::reconfigure {http://jabber.org/protocol/muc muc_membersonly muc_semianonymous
+            urn:xmpp:occupant-id:0 urn:xmpp:sid:0 urn:xmpp:mam:2} {173}
+        set anon [::t::heldTo "to a room without addresses"]
+        set up [::t::sendFile]
+        list $open $anon [c message upload_encrypt -chat $::t::ROOM?join] [dict get $up -encrypt] [::t::plainKeys]
+    } -result {{1 room_was_encrypted 0 failed encrypt 1} {1 room_was_encrypted 0 failed encrypt 1} 1 1 0}
+
+test omemo-muc-encrypted-history-alone-holds-a-room-that-says-otherwise-now {as after a restart or the update: nothing known of the room but an encrypted message in its history, and the room says at the join that it is open: OMEMO is on, the message fails, nothing in the clear; a room with no such history goes in the clear as before} \
+    {*}$::t::common -body {
+        ::t::up
+        ::t::device $::t::ROMEO 11; ::t::publish $::t::ROMEO v2 {11}
+        set ::t::MEMBERS [list $::t::JBARE owner $::t::ROMEO member]
+        ::t::oldEncryptedRow
+        ::t::join $::t::OPEN [list [list romeo $::t::ROMEO/garden member occ-romeo]]
+        ::t::heldTo "after the update"
+    } -result {1 room_was_encrypted 0 failed encrypt 1}
+
+test omemo-muc-megolm-history-is-not-omemo {a gateway's room whose history holds messages read under Megolm (encryption matrix) was not encrypted with OMEMO: OMEMO stays off there and a message is not refused for it} \
+    {*}$::t::common -body {
+        set ::t::SERVICE {gateway matrix conference text}
+        ::t::oldEncryptedRow matrix
+        ::t::privateRoom v2
+        list [c omemo is_enabled -jid $::t::ROOM] [dict get [c omemo chat_state -jid $::t::ROOM] reason] \
+            [xsearch [::t::say "to the bridge"] body -get body]
+    } -result {0 room_not_eligible {to the bridge}}
+
+test omemo-muc-room-never-encrypted-here-goes-as-it-says {a room in which nothing was ever encrypted here that opens, or whose service is a gateway, is written to in the clear as before} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::reconfigure $::t::OPEN {104}
+        set s [::t::say "nothing to protect"]
+        list [c omemo is_enabled -jid $::t::ROOM] [dict get [c omemo chat_state -jid $::t::ROOM] reason] \
+            [llength [xsearch $s encrypted]] [xsearch $s body -get body]
+    } -result {0 room_not_eligible 0 {nothing to protect}}
+
+test omemo-muc-encrypted-room-gone-ineligible-sends-nothing-else-in-the-clear {in a room that was encrypted and says it is open now, a correction, a shared pin, a WebXDC update and a call's or meeting's message are refused: none is written in the clear} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::say "under the padlock"
+        set ts [dict get [lindex [::t::rows] end] timestamp]
+        set id [row_id_of c $::t::ROOM?join $ts]
+        ::t::reconfigure $::t::OPEN {104}
+        c conn clear
+        set edit [catch {c message edit -chat $::t::ROOM?join -id $id -body "rewritten"} e eo]
+        set pin [catch {c chats pin_shared -jid $::t::ROOM?join -id $id} e po]
+        set xdc [catch {c webxdc Seal send_update $::t::ROOM?join} e xo]
+        set call [catch {c groupcall Seal $::t::ROOM?join} e co]
+        ::t::settle
+        list [llength [::t::sent]] $edit [dict get $eo -errorcode] $pin [lindex [dict get $po -errorcode] 0] \
+            $xdc [dict get $xo -errorcode] $call [dict get $co -errorcode]
+    } -result {0 1 {TACKY_MESSAGE EDIT ENCRYPTION} 1 CHATS 1 {WEBXDC ENCRYPTED} 1 {TACKY GROUPCALL ENCRYPTED}}
+
