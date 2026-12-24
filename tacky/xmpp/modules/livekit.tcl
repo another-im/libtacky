@@ -278,8 +278,8 @@ tacky::type::macro livekit_engine {ns} {
 
     # A call key content's key: {INDEX KEY} (media_key, else keys: an
     # object as Element Call writes it, or an array's first; the key in
-    # standard or URL-safe base64, padded or not, 32 bytes), "" for a
-    # malformed one.
+    # standard or URL-safe base64, padded or not: 16 bytes from Element
+    # Call, 32 from us), "" for a malformed one.
     proc CallKeyOf {c} {
         set k [J jget $c media_key]
         if {$k eq ""} {
@@ -292,7 +292,7 @@ tacky::type::macro livekit_engine {ns} {
         set enc [string map {- + _ /} [J jval $k key]]
         while {[string length $enc] % 4} { append enc = }
         if {![string is integer -strict $index] || $index < 0 || $index > 255
-                || [catch {binary decode base64 -strict $enc} key] || [string length $key] != 32} {
+                || [catch {binary decode base64 -strict $enc} key] || [string length $key] ni {16 32}} {
             return ""
         }
         return [list $index $key]

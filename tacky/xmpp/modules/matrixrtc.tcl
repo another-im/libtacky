@@ -1021,7 +1021,9 @@ tacky::type tacky_matrixrtc {
         if {$st eq ""} { return 0 }
         if {[xsearch $stanza -get @type] eq "error"} { return 1 }
         set from [xsearch $stanza -get @from]
-        if {[catch {Bare $from} jid] || ![$self Handles $jid] || ![$self GwRtc $jid]} {
+        # (What the gateway sends right after a start comes before its
+        # disco#info has answered; that it sends this says it speaks it.)
+        if {[catch {Bare $from} jid] || ![$self Handles $jid]} {
             jlog inform "matrixrtc: a call state from $from, no Matrix gateway's, dropped"
             incr Refused
             return 1

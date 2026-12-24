@@ -387,6 +387,33 @@ test matrix-a-member-of-our-own-server-has-its-keys-in-its-own-node \
             [llength [lsearch -all -glob $gw nurse*]] [expr {$::mxg::BOBJID in $gw}]
     } -result {nurse@capulet.lit bob%matrix.org@mx.example 1 0 1}
 
+test matrix-a-forged-edit-in-the-clear-makes-no-edit \
+    {the gateway writes an m.replace beside the ciphertext of a new message bob sealed with no m.new_content: it is a message of its own and the one named stays as it was; and the relation inside the seal wins over another one in the clear} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set one [::mxg::peer::say BOBPHONEAA $room "yes"]
+        set two [::mxg::peer::say BOBPHONEAA $room "typo"]
+        ::mxg::pump
+        rename ::mxg::fromBob ::mxg::fromBobReal
+        proc ::mxg::fromBob {room type content args} {
+            set content [::mxg::M jput $content m.relates_to [::mxg::M jobj rel_type [::mxg::M jstr m.replace] event_id [::mxg::M jstr $::mxg::Rel]]]
+            ::mxg::fromBobReal $room $type $content {*}$args
+        }
+        set ::mxg::Rel $one
+        try {
+            ::mxg::peer::say BOBPHONEAA $room "no"
+            ::mxg::peer::say BOBPHONEAA $room "* typo fixed" [list {m.new_content} \
+                [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr "typo fixed"]] \
+                {m.relates_to} [::mxg::M jobj rel_type [::mxg::M jstr m.replace] event_id [::mxg::M jstr $two]]]
+        } finally {
+            rename ::mxg::fromBob {}
+            rename ::mxg::fromBobReal ::mxg::fromBob
+        }
+        ::mxg::pump
+        lmap r [::mxg::rows c $::mxg::BOBJID] { dict get $r body }
+    } -result {yes {typo fixed} no}
+
 test matrix-events-read-before-the-gateway-is-known-wait-for-their-key \
     {a new device reads bob's encrypted message of the archive before any disco has named the gateway: filed as one it cannot read; once the server's gateway is known it is a placeholder waiting for its key in its own room, and opens when the key comes} \
     {*}$::mxg::common -body {

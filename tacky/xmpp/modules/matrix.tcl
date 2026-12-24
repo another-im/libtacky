@@ -4761,9 +4761,14 @@ tacky::type tacky_matrix {
         set etype [::tacky::xmpp::matrix::jval $p type]
         set c [::tacky::xmpp::matrix::jget $p content]
         # Some clients put an event's relation in the clear alone, where the
-        # spec has it; the sealed one counts when both are there.
+        # spec has it; the sealed one counts when both are there. The clear
+        # one is the gateway's and the homeservers' word: it makes an edit
+        # only of what its sender sealed as one (m.new_content), or they
+        # could turn any new message into a correction of an earlier one.
         set rel [::tacky::xmpp::matrix::jget [dict get $f content] m.relates_to]
-        if {$rel ne "" && $c ne "" && ![dict getdef $f native 0] && [::tacky::xmpp::matrix::jget $c m.relates_to] eq ""} {
+        if {$rel ne "" && $c ne "" && ![dict getdef $f native 0] && [::tacky::xmpp::matrix::jget $c m.relates_to] eq ""
+                && ([::tacky::xmpp::matrix::jval $rel rel_type] ne "m.replace"
+                    || [::tacky::xmpp::matrix::jget $c m.new_content] ne "")} {
             set c [::tacky::xmpp::matrix::jput $c m.relates_to $rel]
         }
         switch -glob -- $etype {
