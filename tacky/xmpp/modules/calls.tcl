@@ -749,6 +749,8 @@ tacky::type tacky_calls {
     #   CMD Jingle SID JINGLE CB a Jingle iq of its call; CB hears a result
     #   CMD GatheringDone SID    the backend has no more candidates
     #   CMD Refused SID COND     the module refused what it fed
+    #   CMD SealedDomains        (optional) the domains all of whose users it
+    #                            seals, kept for the call tier (EncryptedPeer)
 
     # NAME -> {CMD LABEL}: the drivers there are, in the order they came.
     variable Drivers {}
@@ -792,11 +794,26 @@ tacky::type tacky_calls {
     # Whether Jingle must not be spoken with $peer: a chat a driver knows
     # encrypted.
     method EncryptedPeer {peer} {
+        # The call tier has no driver: the hints the full client left say
+        # whose calls are none of the stream's (client.tcl CallSealed).
+        if {![$client has message]} {
+            return [expr {![catch {$client CallSealed $peer} sealed] && $sealed}]
+        }
         set bare [jid bare $peer]
         dict for {name d} $Drivers {
             if {![catch {{*}[lindex $d 0] Sealed $bare} m] && $m == 1} { return 1 }
         }
         return 0
+    }
+
+    # The domains every user of which a driver seals (a mail gateway's), for
+    # the call tier's hints.
+    method SealedDomains {} {
+        set out {}
+        dict for {name d} $Drivers {
+            if {![catch {{*}[lindex $d 0] SealedDomains} list]} { lappend out {*}$list }
+        }
+        lsort -unique $out
     }
 
     # A JMI message of call SID to PEER: the stream's, or the driver's.
@@ -4965,6 +4982,12 @@ tacky::type tacky_calls {
         set id [dict getdef $inv id ""]
         if {$id eq "" && [catch {$client message CallInviteRef $chat $ts} id]} { set id "" }
         if {$id eq ""} return
+        # In the clear in a chat a driver seals, it is no peer's, as a
+        # propose there is not (HandleJmiPropose).
+        if {[dict getdef $inv clear 0] && [$self EncryptedPeer $chat]} {
+            jlog inform "call invite $sid in the clear in the sealed chat $chat ignored"
+            return
+        }
         if {![catch {$client message CallStrangerBlocked $chat \
                 [j message -type chat -from $peer]} blocked] && $blocked} {
             jlog debug "call invite $sid from $chat not rung: calls from strangers are off"

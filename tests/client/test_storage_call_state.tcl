@@ -2946,6 +2946,40 @@ test ring-a-stranger-does-not-ring-a-locked-device \
         lappend out [ringtest_seen $c]
     } -result {{{c1 c2} {c1 c2} {} 0} {{c1 c2} {c1 c2} {} 1} {{c1 c2} {c1 c2} {} 1} {{c1 c2} {c1 c2} {eve@example.net eve@example.net} 1}}
 
+# A call driver of the full client's (calls.tcl "The signalling seam") that
+# seals every user of delta.example.com, as the mail driver seals a mail
+# gateway's contacts.
+proc ringtest_sealer {verb args} {
+    switch -- $verb {
+        SealedDomains { return {delta.example.com} }
+        Claims - Sealed { return [string match *@delta.example.com [lindex $args 0]] }
+        Holds { return 0 }
+        default { return "" }
+    }
+}
+
+test ring-a-sealed-domains-user-does-not-ring-a-locked-device-in-the-clear \
+    {a contact of a domain whose calls a driver of the full client seals (a mail gateway's: their calls are encrypted mails) does not ring a locked device by a propose in the clear, which could only be the gateway's own: nothing rings, nothing is answered; another gateway's user and a contact ring as before; with no such hint nobody is turned away} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        t setting set -key messages_from_strangers -value 1
+        t setting set -key calls_from_strangers -value 1
+        set a [walktest_full_with_cursor]
+        callstate_roster $a {bob@example.com both delta.example.com to telegram.example.com to}
+        $a calls AddDriver sealer ringtest_sealer
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        set ::ringtest_from [llength [$c conn get_written]]
+        foreach {sid from} {m1 carol\\40example.org@delta.example.com/x c1 bob@example.com/phone c2 77@telegram.example.com/gw} {
+            ringtest_propose $c $sid $from
+            ringtest_retract $c $sid $from
+        }
+        list [lrange [ringtest_seen $c] 0 1] \
+            [::tacky::callinbox::sealed_caller {} x@delta.example.com/x] \
+            [::tacky::callinbox::sealed_caller [hinttest_hints] x@delta.example.com/x]
+    } -result {{{c1 c2} {c1 c2}} 0 0}
+
 test ring-strangers-allowed-ring-a-locked-device-as-before \
     {calls_from_strangers 1: a stranger rings a locked device at once and no roster is asked for, messages_from_strangers off or not} \
     {*}$tiers_env -body {

@@ -2547,6 +2547,13 @@ tacky::type tacky_client {
         ::tacky::callinbox::stranger_caller $CallHints $from $options(-jid)
     }
 
+    # Whether the hints say that a call from FROM is not the stream's to
+    # bring (callinbox sealed_caller; calls.tcl EncryptedPeer).
+    method CallSealed {from} {
+        $self CallKept
+        ::tacky::callinbox::sealed_caller $CallHints $from
+    }
+
     # Whether the hints are up to date with the account's other devices: a
     # contact added while no client of ours was on a stream is in the
     # server's roster alone, and one written to since in the archive. Until
@@ -2673,8 +2680,12 @@ tacky::type tacky_client {
         set salt ""
         catch {set salt [dict get $old salt]}
         if {[catch {
+            # The domains whose users' calls a driver signals inside its own
+            # encryption (calls.tcl SealedDomains).
+            set sealed -
+            catch {set sealed [$calls SealedDomains]}
             set hints [::tacky::callinbox::make_hints $strangers $known $gateways $device $rooms $legacy \
-                $salt $anyroom $domains $ring]
+                $salt $anyroom $domains $ring $sealed]
             if {[catch {::tacky::callinbox::carry_hints $hints $old $unfiled} carried]} {
                 jlog warn "call inbox: the call tier's own hints were not read: $carried" -obj $self
             } else {
