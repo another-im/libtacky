@@ -373,19 +373,20 @@ tacky::type tacky_ephemeral {
         set clear [ephemeral::node $seconds]
         set type [expr {[string match {*\?join} $chat] ? "groupchat" : "chat"}]
         if {![$client has omemo] || ![$client has message]
-                || [$client message OutgoingEncMode $chat $type] ne "omemo"} { return [list $clear] }
+                || [$client message OutgoingEncMode $chat $type] eq ""} { return [list $clear] }
+        set sealer [$client message Sealer $chat]
         try {
-            set enc [$client omemo encrypt_bodiless $chat [list $clear] all]
-            set legacy [$client omemo last_bodiless_legacy]
+            set enc [{*}$sealer encrypt_bodiless $chat [list $clear] all]
+            set legacy [{*}$sealer last_bodiless_legacy]
         } trap TACKY_OMEMO_NOT_READY {} {
             return wait
         } trap TACKY_OMEMO_TERMINAL {err opts} {
-            if {![catch {$client omemo DefaultPlaintext $chat} plain] && $plain} { return [list $clear] }
+            if {![catch {{*}$sealer DefaultPlaintext $chat} plain] && $plain} { return [list $clear] }
             return -options $opts $err
         }
         if {$enc eq ""} { return [list $clear] }
         list $enc [expr {$legacy ? $clear
-            : [j encryption -ns urn:xmpp:eme:0 -name OMEMO -namespace urn:xmpp:omemo:2]}]
+            : [$client message SealedMarker $enc]}]
     }
 
     # Write the negotiation $id of $chat, $form's nodes in it; $prev is

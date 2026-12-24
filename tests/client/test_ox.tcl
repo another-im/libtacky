@@ -396,6 +396,46 @@ test ox-turned-off-for-a-chat-what-waited-fails {
     list $out [dict get $r server_status] [dict get $r fail_reason] [llength $::oxf::Dropped]
 } -result {pending failed encrypt 0}
 
+test ox-a-pin-a-timer-an-app-and-a-call-invite-are-sealed-too {
+    what other modules write to a chat goes under its encryption: a message pinned for both, a disappearing timer, a web app's update; each is one <openpgp/> with nothing of it beside, and does its work at the other end. With OpenPGP turned off none of them goes, in the clear or at all
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    ::oxf::say c "pin me"
+    ::oxf::hand c e
+    set id [dict get [::oxf::shown c bob@example.org] id]
+    set beside {{} { lsort [::oxf::tags [dict get [::oxf::lastSent c] children]] }}
+    c chats pin_shared -jid bob@example.org -id $id
+    ::oxf::pump
+    ::oxf::hand c e
+    set out [list [apply $beside] [llength [e chats shared_pins -jid ann@example.net]]]
+    c ephemeral set_timer -jid bob@example.org -seconds 3600
+    ::oxf::pump
+    ::oxf::hand c e
+    lappend out [apply $beside] [e ephemeral get_timer -jid ann@example.net]
+    c webxdc Deliver bob@example.org [c webxdc Seal send_update bob@example.org] bob@example.org chat u1 \
+        [list [j x -ns urn:xmpp:webxdc:0 { j json -ns urn:xmpp:json:0 -body {{"a":1}} }]] [list [j store -ns urn:xmpp:hints]]
+    ::oxf::pump
+    lappend out [apply $beside] [::oxf::tags [::oxf::inside c e]] [c groupcall Seal bob@example.org]
+    set n [llength $::oxf::Dropped]
+    c setting set -key openpgp_enabled -value 0
+    ::oxf::pump
+    lappend out [::oxf::code {c chats unpin_shared -jid bob@example.org -id $id}] \
+        [catch {c ephemeral set_timer -jid bob@example.org -seconds 60}] \
+        [catch {c webxdc Seal send_update bob@example.org}] [catch {c groupcall Seal bob@example.org}]
+    ::oxf::pump
+    lappend out [expr {[llength $::oxf::Dropped] - $n}]
+} -result {{encryption openpgp origin-id store} 1 {encryption openpgp origin-id store} 3600 {encryption openpgp store} x seal {CHATS ENCRYPT} 1 1 1 0}
+
+test ox-an-opened-message-is-not-logged {
+    log_redact_node of an opened message says nothing of its words
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set n [c ox Open [j message -type chat -from bob@example.org/x -to ann@example.net -id l1 {
+        j #as-is [::oxf::sealed c [::oxf::xml ann@example.net "very private"] [e ox secret]] }] ""]
+    list [string match "*very private*" $n] [string match "*very private*" [log_redact_node $n]]
+} -result {1 0}
+
 test ox-not-for-a-room-or-oneself {
     set_enabled refuses a room, a room's occupant and the chat with oneself; no message of a room is ever claimed
 } {*}$::oxf::common -body {

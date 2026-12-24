@@ -7976,14 +7976,38 @@ tacky::type tacky_message {
     # last_left_out, EnvelopeAlone, CarriesContent, DefaultPlaintext and onV2.
     method SealerOf {chatJid} { expr {[$self OpenpgpChosen $chatJid] ? "ox" : "omemo"} }
 
+    # SealerOf as a command prefix, for the modules that seal messages of
+    # their own to a chat (chats, ephemeral, groupcall, meetings, webxdc):
+    # IsEnabled, DefaultPlaintext, encrypt_bodiless, last_bodiless_legacy,
+    # encrypt_envelope and envelope_check follow it. A chat set to OpenPGP
+    # while that is off is encrypted and reaches nobody (OpenpgpOff).
+    method Sealer {chatJid} {
+        if {![$self OpenpgpChosen $chatJid]} { return [list $client omemo] }
+        if {[$client has ox]} { return [list $client ox] }
+        list $client message OpenpgpOff
+    }
+    method OpenpgpOff {what args} {
+        set why "this chat is set to OpenPGP, which is off: turn it on, or choose another encryption"
+        switch -- $what {
+            IsEnabled { return 1 }
+            DefaultPlaintext { return 0 }
+            envelope_check { return [list {TACKY_OMEMO_TERMINAL OPENPGP_OFF} $why] }
+        }
+        return -code error -errorcode {TACKY_OMEMO_TERMINAL OPENPGP_OFF} $why
+    }
+    # The XEP-0380 marker of $enc, one ciphertext Sealer's made.
+    method SealedMarker {enc} { j encryption -ns urn:xmpp:eme:0 -namespace [SealedNs $enc] }
+    # The body beside $enc, for a reader without its encryption.
+    method SealedFallback {enc} {
+        expr {[dict get $enc tag] eq "openpgp" ? $::tacky::xmpp::client::ox::FALLBACK_BODY
+            : $::xmpp::client::omemo::FALLBACK_BODY}
+    }
+
     # METHOD of the module that seals $encMode for $chatJid (encrypt_message,
     # encrypt_bodiless). OpenPGP off is an end for the message, said so.
     method SealAs {encMode method chatJid args} {
         if {$encMode ne "openpgp"} { return [$client omemo $method $chatJid {*}$args] }
-        if {![$client has ox]} {
-            return -code error -errorcode {TACKY_OMEMO_TERMINAL OPENPGP_OFF} \
-                "this chat is set to OpenPGP, which is off: turn it on, or choose another encryption"
-        }
+        if {![$client has ox]} { return [$self OpenpgpOff $method] }
         $client ox $method $chatJid {*}$args
     }
 
@@ -16435,7 +16459,8 @@ tacky::type tacky_message {
         if {[$client has webxdc]
                 && [$client webxdc Observe $chatJid $msgNode $ts $ids $LiveUndelayed \
                     [expr {[dict exists $msgNode omemo_profile]
-                        || [dict exists $msgNode matrix_decrypted]}]]} {
+                        || [dict exists $msgNode matrix_decrypted]
+                        || [dict exists $msgNode openpgp_decrypted]}]]} {
             return [dict create verdict drop timestamp $ts]
         }
         # Read ahead of its turn and not opened (omemo_sealed, the peek):

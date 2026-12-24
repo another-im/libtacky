@@ -468,12 +468,13 @@ tacky::type tacky_webxdc {
         }
         if {![$client has omemo]} { return clear }
         # An error is no "off".
-        if {![catch {$client omemo IsEnabled $chat} on] && !$on} { return clear }
-        set why [$client omemo envelope_check $chat]
+        set sealer [$client message Sealer $chat]
+        if {![catch {{*}$sealer IsEnabled $chat} on] && !$on} { return clear }
+        set why [{*}$sealer envelope_check $chat]
         if {$why eq ""} { return seal }
         lassign $why code msg
         if {[lindex $code 0] eq "TACKY_OMEMO_NOT_READY"} { return wait }
-        if {![catch {$client omemo DefaultPlaintext $chat} plain] && $plain} { return clear }
+        if {![catch {{*}$sealer DefaultPlaintext $chat} plain] && $plain} { return clear }
         return -code error -errorcode {WEBXDC ENCRYPTED} \
             "webxdc $what: $chat is encrypted and none of its devices reads an OMEMO 2 envelope, and an app's [expr {$what eq "send_update" ? "updates" : "data"}] would go in the clear ($msg)"
     }
@@ -514,7 +515,7 @@ tacky::type tacky_webxdc {
             set c
         }]
         try {
-            set enc [$client omemo encrypt_envelope $chat $content]
+            set enc [{*}[$client message Sealer $chat] encrypt_envelope $chat $content]
         } trap TACKY_OMEMO_NOT_READY {} {
             $self Deliver $chat wait $to $msgType $id $content $outside [incr tries]
             return
@@ -527,8 +528,7 @@ tacky::type tacky_webxdc {
         # the app's, never a chat message to push for), the hints as the
         # clear form has them (<store/> keeps an update archived, realtime
         # data's <no-store/> keeps it out).
-        dict set stanza children [list $enc \
-            [j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2] {*}$outside]
+        dict set stanza children [list $enc [$client message SealedMarker $enc] {*}$outside]
         $client write $stanza
     }
 
@@ -1162,8 +1162,9 @@ tacky::type tacky_webxdc {
         }
         if {![$client has omemo]} { return 1 }
         # An error is no "off".
-        if {![catch {$client omemo IsEnabled $chat} on] && !$on} { return 1 }
-        if {![catch {$client omemo DefaultPlaintext $chat} plain] && $plain} { return 1 }
+        set sealer [$client message Sealer $chat]
+        if {![catch {{*}$sealer IsEnabled $chat} on] && !$on} { return 1 }
+        if {![catch {{*}$sealer DefaultPlaintext $chat} plain] && $plain} { return 1 }
         return 0
     }
 

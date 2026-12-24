@@ -1121,6 +1121,15 @@ tacky::type tacky_ox {
     }
     method encrypt_bodiless {chat nodes args} { $self Seal $chat $nodes }
 
+    # The verbs of a chat's sealer (message.tcl Sealer), beside those two.
+    method encrypt_envelope {chat nodes} { $self Seal $chat $nodes }
+    method envelope_check {chat} {
+        # Sealing is all a check costs, and says what is missing.
+        if {[catch {$self Seal $chat {}} err opts]} { return [list [dict get $opts -errorcode] $err] }
+        return ""
+    }
+    method IsEnabled {chat} { return 1 }
+    method last_bodiless_legacy {} { return 0 }
     method EnvelopeAlone {chat} { return 1 }
     method CarriesContent {chat} { expr {[$self WhyNot [$self ChatOf $chat]] eq ""} }
     method DefaultPlaintext {chat} { return 0 }
