@@ -57,6 +57,10 @@ case $voice in
   *) echo "with_mux.sh: MUX_VOICE is builtin or off" >&2; exit 2 ;;
 esac
 
+# Its default lets an account make ten rooms in 30 days, destroyed ones
+# included; the suites of one rig share an account and a service.
+margs+=(-policy-max-rooms 500)
+
 if [ -n "${MUX_SRC:-}" ]; then
   src=$(cd "$MUX_SRC" && pwd)
   log="$data/mux.log"

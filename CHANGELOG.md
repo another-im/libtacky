@@ -405,6 +405,17 @@ Fixed
   do groupcall's in a Muji, MatrixRTC or MUX voice call, also while the
   SFU's connection is being resumed; a share that ended on one leg of a
   Muji call ends on every leg.
+- **A share that ended by itself never shows another call's screen
+  (issue #139).** A call whose share was stopped from the system stayed
+  on the shared capture: a screen shared in a second call went to the
+  first call's peer once its video was unmuted, and was captured until
+  the first call ended. The ended screen is now let go at once, the
+  camera staying shut until our video is turned on, and in a MatrixRTC
+  or MUX voice call such a share now ends for the host and the others
+  too.
+- groupcall's `<Warning>` has the code `track-refused` when the call's
+  LiveKit server does not take a track of ours for another reason than
+  our permission.
 - **A member let speak in a voice channel is heard without joining again
   (issue #105).** Whoever joined a MUX voice channel server-muted, or in
   a stage's audience, published no microphone when LiveKit granted the
