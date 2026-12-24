@@ -1922,6 +1922,7 @@ tacky::type tacky_omemo {
         set NoSession {}
         # The room rows the burst wrote are gone with it.
         set GatewayOf {}
+        set EncryptedRooms {}
         if {$Keys eq "" || $accountJid eq ""} return
         if {[catch {
             set bytes [$store module_get $accountId $::xmpp::client::omemo::MODULE ratchet]
