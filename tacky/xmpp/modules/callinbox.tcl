@@ -558,7 +558,7 @@ proc ::tacky::callinbox::me_key {salt what room value} {
 # not known. A source with a value that cannot be read (no JID, no list)
 # counts as not known, by itself: it opens the door it guards and takes no
 # other with it.
-proc ::tacky::callinbox::make_hints {strangers known gateways device rooms legacy {salt ""} {anyroom 0} {domains -} {calls -}} {
+proc ::tacky::callinbox::make_hints {strangers known gateways device rooms legacy {salt ""} {anyroom 0} {domains -} {calls -} {sealed -}} {
     if {$salt eq ""} { set salt [binary encode hex [::tacky::crypto::random 16]] }
     set legacy [expr {$legacy ? 1 : 0}]
     set r [dict create]
@@ -569,6 +569,13 @@ proc ::tacky::callinbox::make_hints {strangers known gateways device rooms legac
     } err]} {
         jlog warn "call inbox: the rooms hint not made, any room may be ours: $err"
         set anyroom 1
+    }
+    # SEALED: the domains whose users' calls are not the stream's to bring
+    # (sealed_caller), "-" where nobody said.
+    set h(sealed) {}
+    if {$sealed ne "-" && [catch {lsort -unique [lmap j $sealed { hint_key $salt [jid norm $j] }]} h(sealed)]} {
+        jlog warn "call inbox: the sealed domains' hint not made: $h(sealed)"
+        set h(sealed) {}
     }
     foreach field {known gateways domains} {
         set h($field) {}
@@ -585,7 +592,8 @@ proc ::tacky::callinbox::make_hints {strangers known gateways device rooms legac
         device [expr {[::tacky::xmpp::isint $device] ? $device + 0 : 0}] \
         rooms $r anyroom [expr {$anyroom ? 1 : 0}] legacy $legacy \
         {*}[if {$domains ne "-"} { list domains $h(domains) }] \
-        {*}[if {$calls ne "-"} { list calls [expr {$calls ? 1 : 0}] }]
+        {*}[if {$calls ne "-"} { list calls [expr {$calls ? 1 : 0}] }] \
+        {*}[if {[llength $h(sealed)]} { list sealed $h(sealed) }]
 }
 
 # A rooms entry of the hints for ROOM, ME {nick N occupant_id O}.
@@ -739,6 +747,17 @@ proc ::tacky::callinbox::stranger_caller {hints from ownJid} {
     if {[dict getdef $hints calls 1]} { return 0 }
     if {[jid resource $from] ne ""} { dict set hints rooms {} }
     stranger $hints [jid norm [jid bare $from]] $ownJid
+}
+
+# Whether a call from FROM is not the stream's to bring: FROM is a user of
+# a domain the full client's call drivers named sealed (calls.tcl
+# SealedDomains: a mail gateway's, whose contacts' calls are encrypted
+# mails the call tier cannot open; a call in the clear from one is the
+# gateway's own). With no hints, or none of it, nobody's.
+proc ::tacky::callinbox::sealed_caller {hints from} {
+    set sealed [dict getdef $hints sealed {}]
+    if {![llength $sealed] || [catch {jid norm [jid domain $from]} domain]} { return 0 }
+    expr {[hint_key [dict getdef $hints salt ""] $domain] in $sealed}
 }
 
 # The bare JIDs STANZA, a message of ours (a sent carbon, an archived one),

@@ -331,8 +331,12 @@ proc ::tacky::media::host::PayloadTypes {} {
 # A pc of a call whose frames are encrypted says `-e2ee 1` (since 1.3.0):
 # the app must not let it carry media without the frame hook it is given.
 proc ::tacky::media::host::CreatePeer {h args} {
-    set opts [dict merge {-ice-servers {} -room "" -participant "" -data 0 -sfu "" -relay-only 0 -e2ee 0} $args]
+    set opts [dict merge {-ice-servers {} -room "" -participant "" -data 0 -sfu "" -relay-only 0 -e2ee 0
+        -candidate-channel 0} $args]
     set who {}
+    # A call with a Delta Chat app: the app's pc speaks that app's two data
+    # channels beside the media (media_remote.tcl, "The candidate channel").
+    if {[dict get $opts -candidate-channel]} { lappend who -candidateChannel 1 }
     # ice_relay_only: the app's pc takes the ICE transport policy relay.
     if {[dict get $opts -relay-only]} { lappend who -relayOnly 1 }
     if {[dict get $opts -room] ne ""} {

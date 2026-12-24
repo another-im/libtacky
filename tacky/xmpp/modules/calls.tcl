@@ -176,10 +176,11 @@
 # secret: the propose goes to the bare JID, so all of the peer's
 # resources and every server on the path see it.
 #
-# Matrix calls: a call with a Matrix user through a gateway (matrix.tcl)
+# Driven calls: a call with a Matrix user through a gateway (matrix.tcl)
 # is one of these calls with the Matrix VoIP module's events as its
 # signalling, translated by the driver in matrixcall.tcl through the seam
-# below ("The signalling seam"); its sid is the Matrix call_id.
+# below ("The signalling seam"); its sid is the Matrix call_id. A call with
+# a mail contact (chatmail.tcl) is another, its driver chatmailcall.tcl.
 #
 # Group-call legs: tacky_groupcall (XEP-0272 Muji) runs one session per
 # pair of participants through this module. A leg skips JMI -- the room's
@@ -586,12 +587,13 @@ tacky::type tacky_calls {
         calls_require_media start
 
         set bare [jid bare $opts(-to)]
-        # An encrypted Matrix chat is rung only through a gateway that
-        # carries the events of a call (matrix.tcl CallRefused): an invite to
-        # one that does not would ring into silence.
-        set matrix [$self IsMatrixPeer $bare]
-        if {$matrix && [$client matrix CallRefused $bare]} {
-            error "start: $bare is a Matrix chat whose gateway takes no calls"
+        # A chat whose calls a driver signals ("The signalling seam") is
+        # rung only where it has a way: an encrypted Matrix chat through a
+        # gateway that carries the events of a call (matrix.tcl
+        # CallRefused), or an invite to it would ring into silence.
+        set driver [$self PeerDriver $bare]
+        if {$driver ne "" && [set why [{*}[$self DriverCmd $driver] NoWay $bare]] ne ""} {
+            error "start: $why"
         }
         # One call on one microphone: a group or voice call we are in goes
         # first (OneCall).
@@ -604,33 +606,35 @@ tacky::type tacky_calls {
         foreach theirs [$self RingsFrom $bare] {
             if {[string compare $sid $theirs] < 0} { $self DropCrossed $theirs } else { set lost 1 }
         }
-        dict set Calls $sid [$self NewCallDict $bare 1 proposed $wantVideo "" $matrix]
+        dict set Calls $sid [$self NewCallDict $bare 1 proposed $wantVideo "" $driver]
         $self ArmRingTimer $sid
         $client emit calls <Outgoing> -sid $sid -to $bare -video $wantVideo
-        if {$lost && [dict get $Calls $sid matrix]} {
+        if {$lost && [dict get $Calls $sid driver] ne ""} {
             # After the host has the sid.
             tacky::clock after 0 [mymethod LoseCrossed $sid]
             return $sid
         }
-        if {$matrix} {
-            $client matrix CallWay $bare [mymethod Propose $sid]
+        if {$driver ne ""} {
+            {*}[$self DriverCmd $driver] Way $bare [mymethod Propose $sid $driver]
         } else {
-            $self Propose $sid jingle
+            $self Propose $sid "" jingle
         }
         return $sid
     }
 
-    # Our propose, WAY the call's signalling: `jingle`, or `event` for a
-    # Matrix chat's m.call.* events (matrix.tcl CallWay). Until it is known
-    # the call is a Matrix call its driver has not heard of, and ends
-    # without a word to anyone. "": there is none, WHY.
-    method Propose {sid way {why ""}} {
+    # Our propose, WAY the call's signalling: `jingle`, or `event` for the
+    # words of DRIVER, which the peer's chat is of (a Matrix chat's m.call.*
+    # events, matrix.tcl CallWay). Until it is known the call is one its
+    # driver has not heard of, and ends without a word to anyone. "": there
+    # is none, WHY.
+    method Propose {sid driver way {why ""}} {
         if {![dict exists $Calls $sid] || [dict get $Calls $sid state] ne "proposed"} return
         if {$way eq ""} {
             $self Finish $sid failed $why Failed
             return
         }
-        dict set Calls $sid matrix [expr {$way eq "event"}]
+        if {$way ne "event"} { set driver "" }
+        dict set Calls $sid driver $driver
         $self LearnGateway $sid
         set peer [dict get $Calls $sid peer]
         $self SendJmi $peer $sid \
@@ -707,71 +711,126 @@ tacky::type tacky_calls {
     }
 
     # =========================================================================
-    # The signalling seam (the Matrix call driver, matrixcall.tcl)
+    # The signalling seam (a driver per call)
     # =========================================================================
     #
-    # A call with a Matrix user through a gateway (matrix.tcl IsMatrix) in an
-    # encrypted chat is this module's call in every respect -- the same
-    # record, states, methods and events -- except that its signalling is
-    # the Matrix VoIP module's room events (m.call.invite, candidates,
-    # answer, hangup ...) and not JMI and Jingle on the stream. In a chat
-    # that is not encrypted it is an ordinary call (since 1.5.0), unless the
-    # gateway knows the events alone (matrix.tcl CallWay). The call's
-    # `matrix` says which it is, and a call takes only its own kind of
-    # signalling: what comes on the stream can be the gateway's own words,
-    # and never moves a call of the events (OtherWay). Every JMI message and every
-    # Jingle iq of a call leaves through SendJmi / SendJingle, which hand a
-    # Matrix call's to the driver (`matrix Calls`), and the driver feeds
-    # synthesized JMI messages and Jingle iqs back through OnMessage and
-    # OnJingleIq, marked `matrix_call` so AckIq and IqError put nothing on
-    # the wire for them. A description the driver feeds carries the peer's
-    # SDP as it came (`remote_sdp`), which the handlers apply in place of
-    # jinglesdp's rendering once the Jingle checks passed, and our own SDP
-    # is kept on the call (`local_sdp`) for the driver to send as it is.
+    # A call may be this module's call in every respect -- the same record,
+    # states, methods and events -- except that its signalling is not JMI
+    # and Jingle on the stream but the words of another protocol, which a
+    # driver translates: the Matrix VoIP module's room events with a Matrix
+    # user through a gateway in an encrypted chat (matrixcall.tcl, owned by
+    # matrix.tcl; in a chat that is not encrypted it is an ordinary call
+    # since 1.5.0, unless the gateway knows the events alone, matrix.tcl
+    # CallWay), or a mail contact's three encrypted mails (chatmailcall.tcl,
+    # since 1.5.0). A module that has one registers it (AddDriver) and takes
+    # it away when it goes. The call's `driver` names it, "" for the
+    # stream, and a call takes only its own kind of signalling: what comes
+    # on the stream can be a gateway's own words, and never moves a driven
+    # call (OtherWay). Every JMI message and every Jingle iq of a call
+    # leaves through SendJmi / SendJingle, which hand a driven call's to its
+    # driver, and the driver feeds synthesized JMI messages and Jingle iqs
+    # back through OnMessage and OnJingleIq, marked `driver_call` with its
+    # name so AckIq and IqError put nothing on the wire for them. A
+    # description the driver feeds carries the peer's SDP as it came
+    # (`remote_sdp`), which the handlers apply in place of jinglesdp's
+    # rendering once the Jingle checks passed, and our own SDP is kept on
+    # the call (`local_sdp`) for the driver to send as it is.
     # (matrix-e2ee-design.md §10.2.)
+    #
+    # What a driver answers (CMD is a command prefix):
+    #   CMD Claims BARE          whether a chat's calls can be its own
+    #   CMD Sealed BARE          whether nothing of a call may be said to
+    #                            BARE on the stream (an encrypted chat)
+    #   CMD NoWay BARE           why a call to BARE cannot be placed, "" when
+    #                            it may be tried
+    #   CMD Way BARE CB          the way of a call to BARE: {*}CB jingle,
+    #                            {*}CB event (its own words) or {*}CB "" WHY
+    #   CMD Holds SID            whether it holds a call the module does not
+    #   CMD Jmi SID STANZA       a JMI message of its call
+    #   CMD Jingle SID JINGLE CB a Jingle iq of its call; CB hears a result
+    #   CMD GatheringDone SID    the backend has no more candidates
+    #   CMD Refused SID COND     the module refused what it fed
+    #   CMD SealedDomains        (optional) the domains all of whose users it
+    #                            seals, kept for the call tier (EncryptedPeer)
 
-    # Whether a peer is a Matrix chat: its domain is a Matrix gateway
-    # (https://ns.another.im/megolm/0, megolm-0 10). The call tier has no
-    # matrix module.
-    method IsMatrixPeer {peer} {
-        if {![$client has matrix]} { return 0 }
-        expr {![catch {$client matrix IsMatrix [jid bare $peer]} m] && $m == 1}
+    # NAME -> {CMD LABEL}: the drivers there are, in the order they came.
+    variable Drivers {}
+
+    # A module's driver, under NAME (what `driver` and `driver_call` say);
+    # LABEL is how its calls are called in an error's words.
+    method AddDriver {name cmd {label ""}} {
+        if {$label eq ""} { set label $name }
+        dict set Drivers $name [list $cmd $label]
     }
 
-    # Whether call SID is the driver's; one turned away before it was a call
-    # here, when the driver holds it.
-    method IsMatrixCall {sid} {
-        if {[dict exists $Calls $sid]} { return [dict get $Calls $sid matrix] }
-        if {![$client has matrix]} { return 0 }
-        expr {![catch {$client matrix Calls Holds $sid} held] && $held}
+    method RemoveDriver {name} { dict unset Drivers $name }
+
+    method DriverCmd {name} { lindex [dict getdef $Drivers $name ""] 0 }
+
+    # The driver whose chat PEER's is, "" for none. The call tier has none.
+    method PeerDriver {peer} {
+        set bare [jid bare $peer]
+        dict for {name d} $Drivers {
+            if {![catch {{*}[lindex $d 0] Claims $bare} m] && $m == 1} { return $name }
+        }
+        return ""
+    }
+
+    # The driver of call SID, a command prefix; of one turned away before it
+    # was a call here, whichever holds it. "" for a call of the stream.
+    method DriverOf {sid} {
+        if {[dict exists $Calls $sid]} { return [$self DriverCmd [dict get $Calls $sid driver]] }
+        dict for {name d} $Drivers {
+            if {![catch {{*}[lindex $d 0] Holds $sid} held] && $held} { return [lindex $d 0] }
+        }
+        return ""
     }
 
     # Whether STANZA is of the other kind than call SID, which we hold.
     method OtherWay {sid stanza} {
         expr {[dict exists $Calls $sid]
-            && [dict get $Calls $sid matrix] != [dict exists $stanza matrix_call]}
+            && [dict get $Calls $sid driver] ne [dict getdef $stanza driver_call ""]}
     }
 
-    # Whether Jingle must not be spoken with $peer: a Matrix chat this
-    # account knows encrypted.
+    # Whether Jingle must not be spoken with $peer: a chat a driver knows
+    # encrypted.
     method EncryptedPeer {peer} {
-        expr {[$self IsMatrixPeer $peer] && [$client matrix ChatWasEncrypted [jid bare $peer]]}
+        # The call tier has no driver: the hints the full client left say
+        # whose calls are none of the stream's (client.tcl CallSealed).
+        if {![$client has message]} {
+            return [expr {![catch {$client CallSealed $peer} sealed] && $sealed}]
+        }
+        set bare [jid bare $peer]
+        dict for {name d} $Drivers {
+            if {![catch {{*}[lindex $d 0] Sealed $bare} m] && $m == 1} { return 1 }
+        }
+        return 0
+    }
+
+    # The domains every user of which a driver seals (a mail gateway's), for
+    # the call tier's hints.
+    method SealedDomains {} {
+        set out {}
+        dict for {name d} $Drivers {
+            if {![catch {{*}[lindex $d 0] SealedDomains} list]} { lappend out {*}$list }
+        }
+        lsort -unique $out
     }
 
     # A JMI message of call SID to PEER: the stream's, or the driver's.
     method SendJmi {peer sid stanza} {
-        if {[$self IsMatrixCall $sid]} {
-            $client matrix Calls Jmi $sid $stanza
+        if {[set driver [$self DriverOf $sid]] ne ""} {
+            {*}$driver Jmi $sid $stanza
             return
         }
         $client write $stanza
     }
 
-    # A Jingle iq of call SID to its peer; CB hears the answer (the
-    # driver answers a Matrix call's at once, with a bare result).
+    # A Jingle iq of call SID to its peer; CB hears the answer (a driver
+    # answers its call's at once, with a bare result).
     method SendJingle {sid jingle {cb ""}} {
-        if {[dict exists $Calls $sid] && [dict get $Calls $sid matrix]} {
-            $client matrix Calls Jingle $sid $jingle $cb
+        if {[dict exists $Calls $sid] && [dict get $Calls $sid driver] ne ""} {
+            {*}[$self DriverOf $sid] Jingle $sid $jingle $cb
             return
         }
         set args [list -type set -to [dict get $Calls $sid peer] -payload $jingle]
@@ -786,7 +845,7 @@ tacky::type tacky_calls {
     }
 
     # {state S initiator B jingle B accepted B video B} or "" for no call.
-    method MatrixState {sid} {
+    method DriverState {sid} {
         if {![dict exists $Calls $sid]} { return "" }
         set call [dict get $Calls $sid]
         dict create state [dict get $call state] initiator [dict get $call initiator] \
@@ -804,7 +863,8 @@ tacky::type tacky_calls {
     }
 
     # Per-call state dict. peer is bare until proceeded, then full JID.
-    # matrix       : 1 for a call signalled through the Matrix call driver
+    # driver       : the name of the driver that signals the call ("The
+    #                signalling seam"), "" for one of the stream
     # local_sdp    : our last local description, as the backend made it
     # video_local  : 1 if this side offered/wants to send video
     # video_remote : 1 if the peer sends video: on its call, its propose
@@ -837,10 +897,10 @@ tacky::type tacky_calls {
     #                once the session-initiate was acknowledged, direct_rang
     #                the full JIDs that rang for the <propose/> since, and
     #                direct_proceed a <proceed/> waiting for that ack
-    method NewCallDict {peer initiator state wantVideo {group ""} {matrix 0}} {
+    method NewCallDict {peer initiator state wantVideo {group ""} {driver ""}} {
         return [dict create \
             peer $peer initiator $initiator state $state peer_ringing 0 \
-            group $group matrix $matrix local_sdp "" \
+            group $group driver $driver local_sdp "" \
             pc -1 track -1 jingle 0 accepted 0 contents {} \
             local_ice {} remote_ice {} remote_jingle "" restarting 0 restart_answer "" \
             ice_restarts 0 media_up 0 \
@@ -1066,11 +1126,30 @@ tacky::type tacky_calls {
 
     # The same slot as the ring timer (Cleanup cancels it): once a call is
     # answered, the ring is over and the setup is what is timed.
-    method ArmSetupTimer {sid} {
+    method ArmSetupTimer {sid {ms ""}} {
+        if {$ms eq ""} { set ms $SETUP_TIMEOUT_MS }
         set t [dict get $Calls $sid ring_timer]
         if {$t ne ""} { tacky::clock after cancel $t }
         dict set Calls $sid ring_timer \
-            [tacky::clock after $SETUP_TIMEOUT_MS [mymethod OnSetupTimeout $sid]]
+            [tacky::clock after $ms [mymethod OnSetupTimeout $sid]]
+    }
+
+    # A driver's own length of the ring of our call SID, which its peer is
+    # rung by the offer itself (OnSetupTimeout): MS from now, where the
+    # setup watch would give it SETUP_TIMEOUT_MS from our proceed.
+    method DriverRing {sid ms} {
+        if {![dict exists $Calls $sid]} return
+        set call [dict get $Calls $sid]
+        if {[dict get $call driver] eq "" || ![dict get $call initiator] || [dict get $call accepted]
+                || [dict get $call state] ni {proceeded new connecting}} return
+        $self ArmSetupTimer $sid $ms
+    }
+
+    # More options for the pc of a driver's call SID, as createPeer takes
+    # them (a backend ignores what it does not know).
+    method DriverPeerOptions {sid opts} {
+        if {![dict exists $Calls $sid] || [dict get $Calls $sid driver] eq ""} return
+        dict set Calls $sid pc_opts $opts
     }
 
     method OnSetupTimeout {sid} {
@@ -1083,7 +1162,7 @@ tacky::type tacky_calls {
         # unanswered, and the peer's devices told to stop ringing
         # (<expired/> is the driver's invite_timeout).
         set call [dict get $Calls $sid]
-        if {[dict get $call matrix] && [dict get $call initiator] && ![dict get $call accepted]} {
+        if {[dict get $call driver] ne "" && [dict get $call initiator] && ![dict get $call accepted]} {
             $self SendTerminate $sid [dict get $call peer] expired
             $self TeardownMedia $sid
             $self Finish $sid unanswered "rang out"
@@ -1958,6 +2037,7 @@ tacky::type tacky_calls {
             -relay-only [dict getdef $Calls $sid relay_only 0] \
             -sid $sid -emit [list $client emit calls] \
             -video [dict get $Calls $sid video_local] {*}$group \
+            {*}[dict getdef $Calls $sid pc_opts {}] \
             {*}[expr {[dict get $Calls $sid sas_cert] ne ""
                 ? [list -certificate [dict get $Calls $sid sas_cert]] : ""}]
         dict set Calls $sid pc $pc
@@ -2217,7 +2297,7 @@ tacky::type tacky_calls {
         set call [dict get $Calls $sid]
         # The chat was encrypted since the call began: no session is opened
         # in the clear in it. One that stands already goes on.
-        if {$cb eq "" && ![dict get $call matrix] && [$self EncryptedPeer [dict get $call peer]]} {
+        if {$cb eq "" && [dict get $call driver] eq "" && [$self EncryptedPeer [dict get $call peer]]} {
             $self FailCall $sid "the chat is encrypted now" security-error
             return
         }
@@ -2326,7 +2406,7 @@ tacky::type tacky_calls {
     # gateway's, which take no commitment.
     method SasCertificate {sid} {
         set call [dict get $Calls $sid]
-        if {[dict get $call group] ne "" || [dict get $call matrix]} { return 0 }
+        if {[dict get $call group] ne "" || [dict get $call driver] ne ""} { return 0 }
         if {[dict get $call sas_cert] ne ""} { return 1 }
         if {[catch {::tacky::media capability certificate} has] || !$has} { return 0 }
         if {[catch {::tacky::media generateCertificate} cert]} {
@@ -2778,7 +2858,7 @@ tacky::type tacky_calls {
     method NoteGateway {sid gwtype} {
         if {$gwtype eq "" || ![dict exists $Calls $sid]} return
         # A Matrix call's media ends at the Matrix user, not at the gateway.
-        if {[dict get $Calls $sid matrix]} return
+        if {[dict get $Calls $sid driver] ne ""} return
         if {[dict get $Calls $sid gateway] eq $gwtype} return
         jlog inform "call $sid: the peer is a $gwtype gateway's user"
         dict set Calls $sid gateway $gwtype
@@ -2875,8 +2955,8 @@ tacky::type tacky_calls {
     method OnGatheringState {sid state} {
         # A Matrix peer is told when no more candidates come (the VoIP
         # module's end-of-candidates); Jingle has no word for it.
-        if {$state eq "complete" && [dict exists $Calls $sid] && [dict get $Calls $sid matrix]} {
-            catch {$client matrix Calls GatheringDone $sid}
+        if {$state eq "complete" && [dict exists $Calls $sid] && [dict get $Calls $sid driver] ne ""} {
+            catch {{*}[$self DriverOf $sid] GatheringDone $sid}
         }
         return
     }
@@ -3484,8 +3564,8 @@ tacky::type tacky_calls {
         # In an encrypted Matrix chat a call is inside the encryption, and
         # one in the clear is no peer's, as an m.call.* in the clear is not
         # (matrix.tcl): the gateway could write it, and be its other end.
-        set matrix [dict exists $stanza matrix_call]
-        if {!$matrix && [$self EncryptedPeer $from]} {
+        set driver [dict getdef $stanza driver_call ""]
+        if {$driver eq "" && [$self EncryptedPeer $from]} {
             jlog inform "call propose $sid in the clear in the encrypted chat with [jid bare $from] ignored"
             return
         }
@@ -3558,11 +3638,29 @@ tacky::type tacky_calls {
                 set age [expr {max(0, $age - $off)}]
             }
         }
+        # A driver's call rings for what its own protocol leaves of the
+        # ring, which the driver judged by that protocol's own word of when
+        # the call began (`driver_ring_ms` on what it feeds): none left is
+        # the stale call, `driver_age_us` old, and unlike a propose out of
+        # offline storage, whose retract follows it, nothing else will say
+        # that somebody called.
+        set ringMs ""
+        set told 0
+        if {$driver ne "" && [dict exists $stanza driver_ring_ms]} {
+            set ringMs [dict get $stanza driver_ring_ms]
+            set age ""
+            if {$ringMs <= 0} {
+                set age [expr {max([dict getdef $stanza driver_age_us 0], [$self StaleLimitUs] + 1)}]
+                # `driver_untold`: old history, a row and no news.
+                set told [expr {![dict exists $stanza driver_untold]}]
+            }
+        }
         if {$age ne "" && $age > [$self StaleLimitUs]} {
             jlog inform "call propose $sid from [jid bare $from] is [expr {$age / 1000000}] s old; not ringing"
-            dict set Calls $sid [$self NewCallDict $from 0 ringing 0 "" $matrix]
+            dict set Calls $sid [$self NewCallDict $from 0 ringing 0 "" $driver]
             dict set Calls $sid video_remote $hasVideo
             dict set Calls $sid started_ts [expr {[tacky::clock microseconds] - $age}]
+            if {$told} { $self NoteMissed $sid $from $hasVideo stale }
             $self Finish $sid missed stale
             return
         }
@@ -3573,7 +3671,7 @@ tacky::type tacky_calls {
         if {[$self Blocked] ne ""} {
             jlog inform "call propose $sid from [jid bare $from] refused: the account's connections go through a proxy"
             $self SendJmi $from $sid [$self BuildJmiMessage $from reject $sid 0 0 unsupported-transports]
-            dict set Calls $sid [$self NewCallDict $from 0 ringing 0 "" $matrix]
+            dict set Calls $sid [$self NewCallDict $from 0 ringing 0 "" $driver]
             dict set Calls $sid video_remote $hasVideo
             $self NoteMissed $sid $from $hasVideo proxy
             $self Finish $sid missed proxy
@@ -3606,14 +3704,14 @@ tacky::type tacky_calls {
         # and the caller knows why at once.
         if {[dict size $Calls] > 0} {
             $self SendJmi $from $sid [$self BuildJmiMessage $from reject $sid 0 0 busy]
-            dict set Calls $sid [$self NewCallDict $from 0 ringing 0 "" $matrix]
+            dict set Calls $sid [$self NewCallDict $from 0 ringing 0 "" $driver]
             dict set Calls $sid video_remote $hasVideo
             $self NoteMissed $sid $from $hasVideo busy
             $self Finish $sid missed busy
             return
         }
 
-        dict set Calls $sid [$self NewCallDict $from 0 ringing 0 "" $matrix]
+        dict set Calls $sid [$self NewCallDict $from 0 ringing 0 "" $driver]
         dict set Calls $sid video_remote $hasVideo
         $self LearnGateway $sid
         $self NoteAnnouncedDevice $sid $child
@@ -3622,7 +3720,7 @@ tacky::type tacky_calls {
         # send it too (the GUI can still mute the camera).
         dict set Calls $sid video_local $hasVideo
 
-        $self ArmRingTimer $sid
+        $self ArmRingTimer $sid $ringMs
 
         # XEP-0353 §4: tell the initiator this device is alerting the user.
         $self SendJmi $from $sid [$self BuildJmiMessage $from ringing $sid 0]
@@ -3781,7 +3879,7 @@ tacky::type tacky_calls {
     method ArmDirectStart {sid} {
         if {![dict exists $Calls $sid]} return
         set call [dict get $Calls $sid]
-        if {[dict get $call matrix]
+        if {[dict get $call driver] ne ""
                 || [$self DirectResource [dict get $call peer] [dict get $call video_local]] eq ""} return
         dict set Calls $sid direct_timer \
             [tacky::clock after $DIRECT_START_MS [mymethod DirectStart $sid]]
@@ -4886,6 +4984,12 @@ tacky::type tacky_calls {
         set id [dict getdef $inv id ""]
         if {$id eq "" && [catch {$client message CallInviteRef $chat $ts} id]} { set id "" }
         if {$id eq ""} return
+        # In the clear in a chat a driver seals, it is no peer's, as a
+        # propose there is not (HandleJmiPropose).
+        if {[dict getdef $inv clear 0] && [$self EncryptedPeer $chat]} {
+            jlog inform "call invite $sid in the clear in the sealed chat $chat ignored"
+            return
+        }
         if {![catch {$client message CallStrangerBlocked $chat \
                 [j message -type chat -from $peer]} blocked] && $blocked} {
             jlog debug "call invite $sid from $chat not rung: calls from strangers are off"
@@ -6164,7 +6268,7 @@ tacky::type tacky_calls {
     # currently requires a -payload.
     method AckIq {stanza} {
         # The driver's synthesized iq: nothing to answer on the wire.
-        if {[dict exists $stanza matrix_call]} return
+        if {[dict exists $stanza driver_call]} return
         lassign [xsearch $stanza -get {@from @id}] from id
         set ackArgs [list -type result -id $id]
         if {$from ne ""} { lappend ackArgs -to $from }
@@ -6175,10 +6279,10 @@ tacky::type tacky_calls {
     method IqError {stanza condition} {
         # The driver's synthesized iq: the refusal is the driver's to act
         # on (a hangup to the Matrix peer), not the wire's.
-        if {[dict exists $stanza matrix_call]} {
+        if {[dict exists $stanza driver_call]} {
             set sid [xsearch $stanza jingle -ns urn:xmpp:jingle:1 -get @sid]
-            jlog debug "call $sid: a Matrix peer's action refused: $condition"
-            catch {$client matrix Calls Refused $sid $condition}
+            jlog debug "call $sid: a [dict get $stanza driver_call] peer's action refused: $condition"
+            catch {{*}[$self DriverCmd [dict get $stanza driver_call]] Refused $sid $condition}
             return
         }
         jingle_iq_error $client $stanza $condition
@@ -6444,7 +6548,9 @@ tacky::type tacky_calls {
     # Why the call cannot renegotiate now, "" when it can.
     method RenegBlocked {sid} {
         set call [dict get $Calls $sid]
-        if {[dict get $call matrix]} { return "a Matrix call does not renegotiate" }
+        if {[dict get $call driver] ne ""} {
+            return "a [lindex [dict get $Drivers [dict get $call driver]] 1] call does not renegotiate"
+        }
         if {![::tacky::media capability renegotiate]} { return "the media backend does not renegotiate" }
         if {![$self Established $sid]} { return "the session is not established" }
         if {[dict get $call restarting]} { return "an ICE restart is under way" }

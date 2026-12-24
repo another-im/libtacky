@@ -32,8 +32,17 @@ Hints (below) are iqs.
   part of a JID of D to get the address and escapes an address to write to
   it (chatmail.tcl `AddrJid`, `JidAddr`). An address of the user's own
   domain is never a contact: it is the user's XMPP contact.
-- A group (Chat-Group-ID, `[0-9A-Za-z_-]{11,32}`) is the room `<id>@D`. A
-  local part without `\40` names a room, one with it a contact.
+- A group (Chat-Group-ID, `[0-9A-Za-z_-]{11,32}`) is the room whose local
+  part is the id written so that its case survives a server's folding
+  (since 1.5.0-beta3; the library's `jid escape_exact`, megolm-0 1.1's
+  rule): a capital is `\xx`, the hex of its byte, everything else of an id
+  stands for itself, so `AbC…` is `\41b\43…@D` and `abc…` is `abc…@D`, two
+  groups. A local part is read back with `jid unescape_exact` and counts
+  only in that one spelling. Until 1.5.0-beta2 the room was the id in lower
+  case, and two ids differing in case were one room: a device keeps such a
+  room, which its record names, at its old address, and a gateway reads the
+  unescaped spelling for rooms that exist, without case as before. A local
+  part with `\40` names a contact.
 - The user's own address is the bare JID, lower-cased.
 - Message-IDs (`id` below) are RFC 5322 msg-ids without the angle brackets.
 
@@ -49,6 +58,22 @@ Hints (below) are iqs.
   stored as any other client would, the body or the XEP-0380 notice.
 - A device remembers a gateway it found, so that a chat there is a mail
   chat before the next session's disco#info has answered.
+
+### The account's own gateway
+
+Saying the feature makes a domain a mail gateway for the device: its
+contacts are mail chats and its `<mail/>`s are mail. Nothing more. The
+account's **own** gateway is the one its own server lists (disco#items)
+with the feature: the user's rooms, invites and joins are there, and the
+hints about the user go there alone (`<key/>`, `<members/>`, `<name/>`,
+`<avatar/>`, `<invite/>`, the prefs). Another domain that says the feature
+(a second one the server lists, a name under the server's domain that a
+chat names) serves its own contacts and is sent none of these. With two
+listed the device picks once, the first by name, and keeps the choice while
+the server lists it (`chatmail status` `gateway`, `gateways`). A group
+recorded at a domain stays there; a group first heard of is at the
+account's own gateway, whichever gateway's contact brought its mail. With
+none listed the account has no gateway (`{CHATMAIL NO_GATEWAY}`).
 
 ## Gateway → device: a mail that came in
 
@@ -170,16 +195,17 @@ or the room (`type='groupchat'`):
     recipients), and the outer `From` the bare address.
   - `<mime>base64</mime>`: a cleartext MIME entity the device composed (its
     own `Content-Type` and body: `text/plain`, `multipart/mixed`, an RFC 9078
-    reaction, an RFC 8098 MDN), used as the mail's body as given. The device
-    sends cleartext only to a contact it has no key for (a first contact, a
-    classic mailer) and for the `vc-request`/`vg-request` step. `<mime>` is
-    for **text alone** (and those control mails): it never carries a file,
-    so it stays small.
+    reaction, an RFC 8098 MDN), used as the mail's body as given. A
+    libtacky device composes one mail in the clear only (since 1.5.0): the
+    legacy `vc-request`/`vg-request` step. To a contact it has no key for
+    it writes nothing ({CHATMAIL NO_KEY}); while a SecureJoin with them is
+    under way the message waits on the device for the key. `<mime>` is
+    for **text alone**: it never carries a file, so it stays small.
   - neither: the gateway composes the cleartext MIME itself from the
     stanza's `<body>`, XEP-0066/0447 files (which it fetches), XEP-0461,
     XEP-0444, XEP-0308, XEP-0424 and XEP-0333. That is an ordinary XMPP
-    message of any client (no `<mail>` at all), and also a libtacky
-    device's cleartext mail **with a file**: the device uploads the file as
+    message of any client (no `<mail>` at all); until 1.5.0-beta2 also a libtacky
+    device's cleartext mail **with a file**: the device uploaded the file as
     it is to the user's own XEP-0363 service and sends the plain form (the
     body, `<x xmlns='jabber:x:oob'>` and `<file-sharing/>` with the url)
     with a `<mail>` carrying only its `id`, `<to>`s, `<from name/>` and the
@@ -201,6 +227,14 @@ or the room (`type='groupchat'`):
   full JID when the recipients' MX took it (once per message, at the first
   MX), and a `<message type='error' id='<stanza id>'>` with the condition
   (below) and `<text>` naming the remote answer when it finally did not.
+
+### A mail worth nothing later: `expires`
+
+`<mail expires='SECONDS'>` on a mail the device sends (a whole number, 1 to
+172800): the gateway stops trying to deliver it after that many seconds and
+answers `remote-server-timeout`. Without it the usual two days hold; an
+older gateway ignores it. The device sets 120 on the three mails of a call
+(below, "Calls").
 
 ### Local members
 
@@ -446,6 +480,48 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
   own domain is the one recipient not encrypted to (listed in `<to>`, the
   gateway hands them the ciphertext); nothing goes in the clear for them.
   A keyless remote member blocks the send.
+
+## Calls
+
+A call with a Delta Chat contact (chatmail core 2.73: `src/calls.rs`) is
+three encrypted mails like any other; the gateway cannot tell them from
+messages and needs nothing for them but `expires`. 1:1 only. Inside, in the
+protected headers:
+
+| mail | headers | |
+|---|---|---|
+| start | `Chat-Content: call`, `Chat-Webrtc-Room: <the SDP offer>`, `Chat-Webrtc-Has-Video-Initially: 0\|1` | its Message-ID is the call's id |
+| accept | `Chat-Content: call-accepted`, `Chat-Webrtc-Accepted: <the SDP answer>`, `In-Reply-To: <the call>` | hidden |
+| end | `Chat-Content: call-ended`, `In-Reply-To: <the call>` | decline, cancel, hang-up; hidden |
+
+An SDP is one RFC 2047 B word. Offer and answer are complete: the device
+gathers its candidates before it sends either, and nothing trickles over
+mail. The device writes no In-Reply-To outside the encryption for these.
+
+What the device holds to (`tacky/xmpp/modules/chatmailcall.tcl`):
+
+- The mail authenticates the call: the DTLS fingerprints are inside the
+  signature. A start mail rings only when signed by a key known before it
+  for the chat's contact; an accept counts only from the contact called,
+  signed so, once, for a call that is not over; an end only from the call's
+  other side or the user's own other device. Anything else moves nothing.
+- It rings for 120 s from the signed Date. The caller's clock may be off by
+  120 s either way. A Date more than 240 s behind now never rings, whatever
+  the gateway's or server's stamps say; one more than 120 s ahead of the
+  mail's arrival is not believed. A mail the server held longer than 120 s
+  does not ring. What does not ring is a missed call.
+- One ring per Message-ID (the protected one), kept across restarts.
+- A start mail that did not come live rings only after the chat's catch-up,
+  so that an end or the user's other device's accept settles it first.
+- A locked device (storage `call`) cannot open the mail and does not ring;
+  it tells of an encrypted message. It takes no call in the clear from a
+  contact of D either: with a device key that could only be the gateway's.
+- TURN and STUN are the account's own (XEP-0215); under `ice_relay_only`
+  the description carries relay candidates alone.
+
+With a gateway-held key (the user's choice, "Companion") the gateway turns
+the three mails into Jingle and back for a client without the module; that
+is the gateway's and nothing of this wire.
 
 ## What the gateway sees
 

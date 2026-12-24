@@ -28,6 +28,8 @@
 #       name_changed OLDNAME   group_avatar FILENAME|0
 #       user_avatar BYTES|0   securejoin {Secure-Join V Secure-Join-Auth V ...}
 #       autocrypt VALUE (the inner Autocrypt header)   gossip {VALUE ...}
+#       extra {{Name value} ...} (more protected headers, written as given:
+#       a call's Chat-Content and Chat-Webrtc-*)
 #       protect 0|1 (default 1)
 #   chatmail::read BYTES ?OUTER?  -> what a message says (the dict below); OUTER
 #       the outer headers the gateway relayed ({name value ...} lower-cased),
@@ -185,7 +187,7 @@ proc ::tacky::xmpp::chatmail::compose {opts} {
         in_reply_to "" references {} files {} sticker 0 voice 0 duration ""
         location {} reaction -none- edit_of "" delete_of {} mdn_for "" request_mdn 0
         ephemeral "" group {} member_added "" member_removed "" name_changed ""
-        group_avatar "" user_avatar "" securejoin {} autocrypt "" gossip {} protect 1} $opts]
+        group_avatar "" user_avatar "" securejoin {} autocrypt "" gossip {} extra {} protect 1} $opts]
     set M ::tacky::xmpp::chatmail::mime
     set from [dict get $o from]
     set fromAddr [string tolower [dict get $from addr]]
@@ -230,6 +232,7 @@ proc ::tacky::xmpp::chatmail::compose {opts} {
     if {[dict get $o voice]} { lappend h [list Chat-Voice-Message 1] }
     if {[dict get $o duration] ne ""} { lappend h [list Chat-Duration [dict get $o duration]] }
     foreach {k v} [dict get $o securejoin] { lappend h [list $k $v] }
+    foreach x [dict get $o extra] { lappend h [list [lindex $x 0] [lindex $x 1]] }
     set ua [dict get $o user_avatar]
     if {$ua eq "0"} {
         lappend h [list Chat-User-Avatar 0]

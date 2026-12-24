@@ -13,7 +13,7 @@
 # room event of the DM (Megolm-encrypted when the DM is, the plain <event/>
 # otherwise), and turns every m.call.* event the matrix module opens into a
 # synthesized JMI message or Jingle iq fed back to the call module, marked
-# `matrix_call` so nothing is answered on the wire for it. Both ends are
+# `driver_call` so nothing is answered on the wire for it. Both ends are
 # WebRTC (ICE, DTLS-SRTP), so the media runs between the two clients as in
 # any call; only the words change. Owned by the matrix module (`matrix
 # calls`), one per client. matrix-e2ee-design.md §10.2 has the mapping.
@@ -124,6 +124,17 @@ tacky::type tacky_matrixcall {
 
     method Holds {sid} { dict exists $Calls $sid }
 
+    # The seam's questions about a chat (calls.tcl "The signalling seam"),
+    # answered by the matrix module: whether it is a Matrix chat, whether
+    # it is one known encrypted, why a call to it has no way, and its way.
+    method Claims {bare} { expr {[$matrix IsMatrix $bare] == 1} }
+    method Sealed {bare} { expr {[$matrix IsMatrix $bare] == 1 && [$matrix ChatWasEncrypted $bare]} }
+    method NoWay {bare} {
+        if {[$matrix CallRefused $bare]} { return "$bare is a Matrix chat whose gateway takes no calls" }
+        return ""
+    }
+    method Way {bare cb} { $matrix CallWay $bare $cb }
+
     # The record, or "" for a call this driver does not hold.
     method Rec {sid} { dict getdef $Calls $sid "" }
 
@@ -192,7 +203,7 @@ tacky::type tacky_matrixcall {
     # The call module's view of SID, "" when it holds none.
     method State {sid} {
         if {![$client has calls]} { return "" }
-        $client calls MatrixState $sid
+        $client calls DriverState $sid
     }
 
     method Me {} { $client cget -jid }
@@ -575,7 +586,7 @@ tacky::type tacky_matrixcall {
             }
             foreach d $delays { j #as-is $d }
         }]
-        dict set propose matrix_call 1
+        dict set propose driver_call matrix
         $self Later FeedMessage $propose
         if {$auto} { $self Later Accept $sid }
         if {$meta ne ""} { $self Later Metadata $sid $meta }
@@ -787,7 +798,7 @@ tacky::type tacky_matrixcall {
                 }
             }
         }]
-        dict set s matrix_call 1
+        dict set s driver_call matrix
         return $s
     }
 
@@ -796,7 +807,7 @@ tacky::type tacky_matrixcall {
         set s [j iq -type set -from $chat -to [$self Me] -id mxi[incr Seq] {
             j #as-is $jingle
         }]
-        dict set s matrix_call 1
+        dict set s driver_call matrix
         return $s
     }
 

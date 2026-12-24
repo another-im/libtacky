@@ -385,3 +385,38 @@ proc ::mf::makeEnv {{setup {}}} {
         file mkdir [file join $cdir data] [file join $cdir cache]
     }
 }
+
+# A first word from FROM's address to client TO as an ordinary mailer would
+# send it, which no device of ours composes any more (chatmail.tcl rule 2):
+# the gateway hands TO the cleartext mail with the sender's Autocrypt header,
+# and FROM's device hears of it as a message its user wrote elsewhere (a sent
+# carbon). TO then knows FROM's key, and FROM has written to TO.
+proc ::mf::firstWord {from to text} {
+    set fromAddr [bare $from]
+    set msgid Mr.first[clock microseconds]@[domainOf $from]
+    set key [pubkeyOf $fromAddr]
+    $to conn feed [j message -type chat -from [contact $to $fromAddr] -to [bare $to] -id $msgid {
+        j mail -ns $::mf::NS -id $msgid -from $fromAddr -date [clock format [clock seconds] \
+                -format "%Y-%m-%dT%H:%M:%SZ" -timezone :UTC] -size 100 {
+            j to -body [bare $to]
+            if {$key ne ""} {
+                j header -name Autocrypt -body [::tacky::xmpp::chatmail::autocrypt header $fromAddr $key]
+            }
+            j auth -spf pass -dkim pass -domain [domainOf $from]
+        }
+        j body -body $text
+        j origin-id -ns urn:xmpp:sid:0 -id $msgid
+    }]
+    $from conn feed [j message -from $fromAddr -to [full $from] -type chat {
+        j sent -ns urn:xmpp:carbons:2 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j message -ns jabber:client -type chat -from $fromAddr/elsewhere \
+                        -to [contact $from [bare $to]] -id $msgid {
+                    j body -body $text
+                    j origin-id -ns urn:xmpp:sid:0 -id $msgid
+                }
+            }
+        }
+    }]
+    pump
+}

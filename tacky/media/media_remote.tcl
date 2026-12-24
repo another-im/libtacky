@@ -57,6 +57,21 @@
 #                          now, 0 to 1 linear, -1 unknown (tacky::media
 #                          audioLevel), four a second at most
 #
+# The candidate channel (since 1.5.0). A pc created with `-candidate-channel
+# 1` is of a call with a Delta Chat app (chatmailcall.tcl), whose offer and
+# answer travel whole in two mails and are never renegotiated; <MediaOpen>
+# then carries `-candidate_channel 1`, and the page, before its offer or
+# answer, creates two negotiated data channels on the pc beside the media,
+# as that app does: id 1 `iceTrickling`, on which each side sends every ICE
+# candidate it finds after its description was reported as JSON
+# (RTCIceCandidate.toJSON(), `null` for no more) and adds what it receives;
+# and id 3 `mutedState`, on which each side sends {"audioEnabled": bool,
+# "videoEnabled": bool} when either changes. The page still reports every
+# candidate with `calls local_candidate`: those that come before the mail
+# is written go into the description, the later ones are dropped here. A
+# page that does not know the flag opens the pc as ever; the call then
+# lives on the candidates in the two descriptions.
+#
 # The data channel (media.tcl's, over the page): a pc created with `-data 1` is a
 # file transfer's. Its <MediaOpen> carries `-data 1` (and no -video); for
 # `role offer` the page creates the channel (label `file`, protocol
@@ -272,7 +287,8 @@ proc ::tacky::media::remote::PayloadTypes {} {
 proc ::tacky::media::remote::CreatePeer {h args} {
     variable Peer
     set opts [dict merge {-ice-servers {} -sid "" -emit "" -video 0
-                          -room "" -participant "" -data 0 -sfu "" -relay-only 0 -e2ee 0} $args]
+                          -room "" -participant "" -data 0 -sfu "" -relay-only 0 -e2ee 0
+                          -candidate-channel 0} $args]
     if {[dict get $opts -sid] eq "" || [dict get $opts -emit] eq ""} {
         error "remote media backend: createPeer needs -sid and -emit"
     }
@@ -287,6 +303,7 @@ proc ::tacky::media::remote::CreatePeer {h args} {
         sfu         [expr {[dict get $opts -sfu] in {publisher subscriber} ? [dict get $opts -sfu] : ""}] \
         relay       [expr {[dict get $opts -relay-only] ? 1 : 0}] \
         e2ee        [expr {[dict get $opts -e2ee] ? 1 : 0}] \
+        candch      [expr {[dict get $opts -candidate-channel] ? 1 : 0}] \
         opened      0 \
         pending     {}]
     return
@@ -678,6 +695,9 @@ proc ::tacky::media::remote::OpenAs {h role} {
         set sfu {}
         if {[dict get $Peer($h) sfu] ne ""} { set sfu [list -sfu [dict get $Peer($h) sfu]] }
         if {[dict get $Peer($h) e2ee]} { lappend sfu -e2ee 1 }
+        # A call with a Delta Chat app: the page speaks its two data
+        # channels beside the media (the header, "The candidate channel").
+        if {[dict get $Peer($h) candch]} { lappend sfu -candidate_channel 1 }
         Event $h <MediaOpen> -role $role -video [dict get $Peer($h) video] \
             -ice_servers $servers {*}$sfu {*}$relay
     }
