@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # libtacky's build and gate, inside docker/linux.Dockerfile (docker/run.sh
 # docker/in-image.sh), and the Linux release, inside docker/el9.Dockerfile
-# (docker/run.sh el9 docker/in-image.sh release: _build/el9 instead of
+# (`make release` runs it with docker/run.sh el9: _build/el9 instead of
 # _build/linux, sharing only the crates' sources). Every build tree goes
 # under _build/linux/, so a container run never meets a host build's objects
 # in the same checkout; the arguments are extra make goals and variables (default: all, then test).

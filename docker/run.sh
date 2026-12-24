@@ -6,7 +6,8 @@
 #   docker/run.sh make JOBS=$(nproc) test
 #   docker/run.sh bash                    an interactive toolchain shell
 #   docker/run.sh windows docker/in-image-windows.sh   the Windows cross-build
-#   docker/run.sh el9 docker/in-image.sh release       the Linux release packages
+#   docker/run.sh el9 docker/in-image.sh release WASM=0   the Linux release
+#                                         packages alone (all of them: make release)
 #
 # One Dockerfile per image, the first argument naming the profile when it is
 # one of them: `linux` (the default, docker/linux.Dockerfile: the native

@@ -18,7 +18,7 @@ MAKE=${MAKE:-make}
 # gate's trees) through MAKEFLAGS, nor the variables a make exports from its
 # command line into the environment (the gate's REQUIRE=1, its target trees):
 # each case names what it depends on.
-unset MAKEFLAGS MFLAGS MAKELEVEL REQUIRE WASM_TARGET_DIR WASM_PROFILE WASM_OUT WASM_BUILD \
+unset MAKEFLAGS MFLAGS MAKELEVEL REQUIRE WASM WASM_BUILT WASM_TARGET_DIR WASM_PROFILE WASM_OUT WASM_BUILD \
     MEDIA_BACKEND MEDIA_BACKENDS TACKY_MEDIA_DIR TACKY_MEDIA_BUILD TACKY_MEDIA_DL \
     WITH_OMEMO WITH_OLM WITH_OTR WITH_MTPROTO WITH_LIVEKIT WITH_MATRIXRTC WITH_OPENPGP WITH_MLS
 
@@ -270,6 +270,7 @@ test_the_release_refuses_a_file_above_the_glibc_floor() {
     done
     out=$(tools/release/glibc-floor.sh 2.34 "$tmp/old/webrtc/libtackymedia_webrtc.so" "$tmp/old.a" 2>&1) || {
         echo "GLIBC_2.2.5 files were refused: $out"; return 1; }
+    if out=$(tools/release/glibc-floor.sh 2.34 2>&1); then echo "no file to check passed: $out"; return 1; fi
     database | grep -Eq '^release:.*\brelease-glibc\b' || { echo "make release does not check the floor"; return 1; }
 }
 
@@ -281,6 +282,16 @@ test_make_release_builds_the_linux_files_in_the_el9_image() {
     [ "$runs" = "vendor,release-wasm,el9 release," ] || { echo "the runs are '$runs': $out"; return 1; }
     out=$($MAKE -n IN_CONTAINER= HOST= release WASM=0 2>&1)
     case $out in *release-wasm*) echo "WASM=0 still builds the browser backend: $out"; return 1 ;; esac
+}
+
+# `release` asked directly where there is no emcc (the EL9 image) stops,
+# rather than leave the browser's package out unsaid; WASM=0 asks for that.
+test_a_release_without_emcc_is_refused_unless_wasm_0_is_said() {
+    p=/usr/bin:/bin # emcc is in emsdk's own directory (docker/linux.Dockerfile)
+    if out=$(PATH=$p $MAKE -n release 2>&1); then echo "a release without emcc went on"; return 1; fi
+    case $out in *"WASM=0"*) ;; *) echo "the refusal does not say WASM=0: $out"; return 1 ;; esac
+    PATH=$p $MAKE -n release WASM=0 >/dev/null 2>&1 || { echo "WASM=0 was refused"; return 1; }
+    PATH=$p $MAKE -n release-build >/dev/null 2>&1 || { echo "release-build alone was refused"; return 1; }
 }
 
 # One Rust for the archive's crates and the browser's, which the manifest and

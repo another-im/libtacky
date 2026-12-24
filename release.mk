@@ -73,6 +73,13 @@ RELEASE_DOCS     := LICENSE HANDBOOK.md CHANGELOG.md
 # anotherim-js's worker runs too.
 RELEASE_WASM     := $(abspath _build/release-wasm)
 WASM             ?= $(if $(shell command -v emcc 2>/dev/null),1,0)
+# A release short of the browser backend is asked for, never what is left
+# where there is no emcc (the EL9 image, asked directly).
+ifneq ($(filter release,$(MAKECMDGOALS)),)
+ifeq ($(origin WASM)$(WASM),file0)
+$(error release: no emcc here, so no libtacky-wasm package: run `make release` outside the container, or say WASM=0 to leave it out)
+endif
+endif
 # 1: RELEASE_WASM is there already (release-wasm, in the linux image).
 WASM_BUILT       ?= 0
 # The release archive, apart from dist/'s (above).
