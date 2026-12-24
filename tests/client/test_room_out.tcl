@@ -212,6 +212,13 @@ proc ro::restart {svc} {
     set st(svc) $svc
     up
 }
+# The stream dropped and up again, the service still away, the bookmarks
+# fetched on the new one as on any.
+proc ro::drop {} {
+    restart away
+    c bookmarks AutojoinAll
+    run
+}
 proc ro::pass {ms} {
     # In steps, so each timer's join is answered before the next is due.
     while {$ms > 0} {
@@ -464,6 +471,68 @@ test room-out-the-wait-has-a-bound \
         ro::pass 20000
         list $early $due $text [ro::took]
     } -result {{{one pending {}} {two pending {}}} {{one failed not-in-room} {two pending {}}} {Not in the room for 30 minutes: Room server unreachable} {one two three}}
+
+test room-out-the-bound-counts-over-short-streams \
+    {the service away and the stream dropping every 10 minutes, or every 40 s: a line fails after 30 minutes all the same, or an hour, with the reason; one written later waits its own time} \
+    {*}$ro_env -body {
+        ro::enter
+        ro::restart away
+        ro::say stuck
+        set r {}
+        for {set i 1} {$i <= 4} {incr i} {
+            ro::pass 600000
+            ro::restart away
+            lappend r [lindex [ro::rows] 0 1]
+            if {$i == 2} { ro::say later }
+        }
+        lappend r [ro::rows] [dict get [lindex [c message messagestore rows $::ro::CHAT] end-1] fail_text]
+        ro::say short
+        for {set i 0} {$i < 88} {incr i} { ro::pass 40000; ro::drop }
+        lappend r [lindex [ro::rows] end 1]
+        for {set i 0} {$i < 4} {incr i} { ro::pass 40000; ro::drop }
+        lappend r [lindex [ro::rows] end 1] [ro::took]
+    } -result {pending pending failed failed {{stuck failed not-in-room} {later pending {}}} {Not in the room for 30 minutes: Room server unreachable} pending failed {}}
+
+test room-out-the-bound-counts-over-a-restart-of-the-client \
+    {the time a line has waited is kept in the store: a new process fails it once the room has refused it, and sends it when the room takes us at that connect} \
+    {*}$ro_env -body {
+        set r {}
+        foreach svc {away up} {
+            ro::reset
+            ro::enter
+            ro::restart away
+            ro::say $svc
+            ro::pass 1200000
+            c.conn fire_disconnect gone
+            c message DropRoomWaits
+            foreach v {RoomCopies RoomMarks RoomHas RoomSinces WiredNow PmWaiting Held} { set [c message info vars $v] {} }
+            tacky::clock advance 1200000
+            set ::ro::st(svc) $svc
+            set ::ro::st(at) [llength [c.conn get_written]]
+            ro::signIn
+            lappend r [lindex [ro::rows] end 1]
+            ro::pass 90000
+            lappend r [lindex [ro::rows] end 1] [ro::took]
+        }
+        set r
+    } -result {pending failed {} {} {} up}
+
+test room-out-written-with-no-network \
+    {a line written with no network, an hour in a tunnel, has not waited for the room yet: the service back late after the connect, it goes} \
+    {*}$ro_env -body {
+        ro::enter
+        c.conn fire_interrupted "connection reset by peer"
+        set ::ro::st(in) 0
+        c message messagestore store [list [dict create timestamp [tacky::clock microseconds] chat_jid $::ro::CHAT \
+            from_jid $::ro::ROOM/me body tunnel server_id "" own_id tun1 raw_xml "" server_status pending]]
+        tacky::clock advance 3600000
+        ro::restart away
+        ro::pass 900000
+        set r [lindex [ro::rows] 0 1]
+        set ::ro::st(svc) up
+        ro::pass 700000
+        list $r [ro::took] [ro::rows]
+    } -result {pending tunnel {{tunnel {} {}}}}
 
 test room-out-deleted-while-it-waits \
     {a line the user deletes while it waits never goes, one edited goes as it reads now without a correction, one retracted does not go} \

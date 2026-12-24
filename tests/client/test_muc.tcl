@@ -7,6 +7,16 @@ set muc_common [tacky_env -mock conn -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 }]
+# The clock stands in every test of this file and moves by muc_pass alone: a
+# case of a few milliseconds' wait failed on a loaded machine, whose real
+# time went on under it.
+dict append muc_common -setup "\ntacky::clock freeze"
+
+# MS milliseconds pass, each timer that falls due run at its own time.
+proc muc_pass {ms} {
+    tacky::clock advance $ms
+    update
+}
 
 # -- Helpers --
 
@@ -1055,8 +1065,7 @@ test muc-a-rooms-own-status-outlives-our-presence-changes \
             c presence set -show away -status gone
             c presence set_idle -since [clock microseconds]
             update idletasks
-            after 60 {set ::muc_idle_waited 1}
-            vwait ::muc_idle_waited
+            muc_pass 60
         } finally {
             set ::tacky_muc::OwnIdleMs $saved
         }
@@ -1095,13 +1104,11 @@ test muc-an-idle-change-alone-waits-and-a-switch-back-sends-nothing     {a chang
             set out [llength [muc_own_room_presences a@muc.example.com]]
             c presence set_idle -since 0
             update idletasks
-            after 100 {set ::muc_idle_waited 1}
-            vwait ::muc_idle_waited
+            muc_pass 100
             lappend out [llength [muc_own_room_presences a@muc.example.com]]
             c presence set_idle -since [clock microseconds]
             update idletasks
-            after 100 {set ::muc_idle_waited 1}
-            vwait ::muc_idle_waited
+            muc_pass 100
             lappend out [muc_own_room_presences a@muc.example.com] [muc_own_room_presences b@muc.example.com]
             c.conn clear
             c presence set -show away
@@ -2566,8 +2573,7 @@ proc muc_ping_stream_up {} {
 }
 
 proc muc_wait {ms} {
-    after $ms {set ::muc_waited 1}
-    vwait ::muc_waited
+    muc_pass $ms
 }
 
 test muc-self-ping-item-not-found-keeps-room-joined \
@@ -3028,8 +3034,7 @@ test muc-join-times-out {a join the room never answers fails after the timeout, 
             -command [list apply {{r} { set ::got [list ok $r] }}] \
             -onerror [list apply {{e} { set ::got [list error $e] }}]
         c.conn clear
-        after 200 {set ::muc_waited 1}
-        vwait ::muc_waited
+        muc_pass 200
         muc_join_timeout $old
         set p [lindex [c.conn get_written] end]
         list $::got $::errev [xsearch $p -get @to] [xsearch $p -get @type] \
@@ -3047,8 +3052,7 @@ test muc-join-answered-in-time-does-not-time-out {a join the room answers is not
             -onerror [list apply {{e} { lappend ::got error }}]
         c.conn feed [muc_presence from room@muc.example.com/me self 1]
         c.conn clear
-        after 200 {set ::muc_waited 1}
-        vwait ::muc_waited
+        muc_pass 200
         muc_join_timeout $old
         list $::got [c muc is_joined -jid room@muc.example.com] [llength [c.conn get_written]]
     } -result {ok 1 0}
@@ -3060,9 +3064,7 @@ test muc-join-answered-in-time-does-not-time-out {a join the room answers is not
 # machine slept waits out what the running clock says is left. Through
 # 1.2.1 each was "the room did not answer" (2026-11-08).
 proc muc_wait {ms} {
-    set ::muc_waited 0
-    after $ms {set ::muc_waited 1}
-    vwait ::muc_waited
+    muc_pass $ms
 }
 
 proc muc_join_watched {room} {
@@ -3172,7 +3174,7 @@ test muc-join-timer-due-after-a-sleep-waits-out-the-running-clock \
         try {
             muc_join_watched room@muc.example.com
             # Asleep: the wall clock goes on, the running clock does not.
-            after 400
+            muc_pass 400
             update
             set woke [list $::got $::errev [c muc IsJoining room@muc.example.com]]
             c.conn feed [muc_presence from room@muc.example.com/me self 1]
@@ -3199,7 +3201,7 @@ test muc-join-timer-after-a-sleep-still-gives-a-silent-room-up \
         muc_join_timeout 150
         try {
             muc_join_watched room@muc.example.com
-            after 400
+            muc_pass 400
             update
             set woke [c muc IsJoining room@muc.example.com]
             incr ::fakeMono 200
@@ -4044,8 +4046,7 @@ test muc-gone-autojoin-room-is-tried-once \
         set state [lindex [c bookmarks get] 0]
         c.conn clear
         muc_stream_up 1
-        after 50 {set ::waited 1}
-        vwait ::waited
+        muc_pass 50
         list $first [dict get $state room_state] [dict get $state room_error] \
             [c muc is_joined -jid room@muc.example.com] \
             [muc_join_presences room@muc.example.com me]
@@ -4069,8 +4070,7 @@ test muc-destroyed-with-an-alternate-is-not-rejoined \
                 j status -code 110
             }
         }]
-        after 50 {set ::waited 1}
-        vwait ::waited
+        muc_pass 50
         list [dict get $::got -altRoom] [dict get $::got -reason] \
             [c muc is_joined -jid -1234@telegram.example.com] \
             [muc_join_presences -1234@telegram.example.com me]
@@ -4893,7 +4893,7 @@ test muc-noids-correction-after-rejoin-dropped \
     -body {
         muc_noids_room
         c.conn feed [muc_presence from room@muc.example.com/other self 0 type unavailable]
-        after 2
+        muc_pass 2
         c.conn feed [muc_presence from room@muc.example.com/other self 0]
         c.conn feed [j message -type groupchat -id m2 -from room@muc.example.com/other {
             j replace -ns urn:xmpp:message-correct:0 -id m1
@@ -4972,9 +4972,9 @@ test muc-noids-deferred-correction-not-applied-to-the-nicks-next-holder \
             j retract -ns urn:xmpp:message-retract:1 -id later
         }]
         c.conn feed [muc_presence from room@muc.example.com/other self 0 type unavailable]
-        after 2
+        muc_pass 2
         c.conn feed [muc_presence from room@muc.example.com/other self 0]
-        after 2
+        muc_pass 2
         c.conn feed [j message -type groupchat -id later -from room@muc.example.com/other {
             j stanza-id -ns urn:xmpp:sid:0 -id srv9 -by room@muc.example.com
             j body -body "the newcomer's own words"
@@ -5118,7 +5118,7 @@ test muc-edit-by-nick-when-the-original-has-no-occupant-id \
         c muc join -jid room@muc.example.com -nick me
         c.conn feed [muc_presence from room@muc.example.com/other self 0 occupant occ-other]
         c.conn feed [muc_presence from room@muc.example.com/me self 1 occupant occ-me]
-        after 2
+        muc_pass 2
         c.conn feed [j message -type groupchat -id m1 -from room@muc.example.com/other {
             j stanza-id -ns urn:xmpp:sid:0 -id srv1 -by room@muc.example.com
             j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-other
@@ -8349,6 +8349,7 @@ set mucsub_common [tacky_env -mock conn -backend-client {
     -username user -password pass -resource res
 } -extra-setup {mockmucsub::install; mockmucsub::subscribe room@muc.example.com me} \
   -extra-cleanup {mockmucsub::uninstall}]
+dict append mucsub_common -setup "\ntacky::clock freeze"
 
 # An inner presence of the presence/affiliations nodes: from $from, with
 # one muc#user item of $itemAttrs and the status $codes.
@@ -8585,9 +8586,7 @@ test muc-room-info-is-asked-again-with-backoff-while-we-stay \
                         j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
                     }]
                 }
-                set ::waited 0
-                after 400 {set ::waited 1}
-                vwait ::waited
+                muc_pass 400
             }
             list $grows [expr {$asked >= 5}]
         } finally {
@@ -8611,9 +8610,7 @@ test muc-occupant-ids-wait-for-the-rooms-disco-info \
             }]
             c.conn feed [muc_presence from room@muc.example.com/me self 1 occupant occ-me]
             set before [c muc TrustsOccupantId room@muc.example.com]
-            set ::waited 0
-            after 60 {set ::waited 1}
-            vwait ::waited
+            muc_pass 60
             set again [expr {[muc_info_query room@muc.example.com] ne $q}]
             muc_info_answer room@muc.example.com $::muc_features
             list $before $again [c muc TrustsOccupantId room@muc.example.com]
@@ -8636,6 +8633,7 @@ set muc_people_env [tacky_env -mock conn -capture-emit 1 -backend-client {
     -host test.example.com -port 5222
     -username user -password pass -resource res
 }]
+dict append muc_people_env -setup "\ntacky::clock freeze"
 
 # An occupant of room@muc.example.com other than us.
 proc muc_people_occupant {nick role {real ""}} {
@@ -8790,6 +8788,7 @@ set muc_people_sub_env [tacky_env -mock conn -capture-emit 1 -backend-client {
 } -bound-jid user@test.example.com/res \
   -extra-setup {mockmucsub::install; mockmucsub::subscribe room@muc.example.com me} \
   -extra-cleanup {mockmucsub::uninstall}]
+dict append muc_people_sub_env -setup "\ntacky::clock freeze"
 
 # A room on ejabberd: MUC/Sub, occupant ids, semi-anonymous.
 set muc_ejabberd_features [list {*}$::muc_features urn:xmpp:mucsub:0]
@@ -8898,8 +8897,7 @@ test muc-people-a-leave-waits-its-grace {someone who leaves is still present, an
         muc_people_leave juliet {} member juliet@capulet.lit/balcony
         update idletasks
         set during [list [muc_people_all] [muc_people_changed]]
-        after 120 { set ::muc_grace_over 1 }
-        vwait ::muc_grace_over
+        muc_pass 120
         update idletasks
         list $during [muc_people_all] [lsort -unique [muc_people_changed]]
     } -result {{{{juliet@capulet.lit juliet participant 1} {nick:me me participant 1} {nick:romeo romeo participant 1}} {}} {{nick:me me participant 1} {juliet@capulet.lit juliet absent 0}} room@muc.example.com}
@@ -8915,8 +8913,7 @@ test muc-people-a-flap-is-no-change {an occupant who leaves and is back within t
         update idletasks
         set gone [muc_people_changed]
         muc_people_occupant romeo participant
-        after 120 { set ::muc_grace_over 1 }
-        vwait ::muc_grace_over
+        muc_pass 120
         update idletasks
         list $gone [muc_people_all] [llength [muc_people_changed]]
     } -result {{} {{nick:me me participant 1} {nick:romeo romeo participant 1}} 1}
