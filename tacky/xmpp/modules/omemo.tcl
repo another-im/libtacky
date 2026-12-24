@@ -8436,8 +8436,11 @@ tacky::type tacky_omemo {
         }
         # Every other entry and label as published: only the wiped go.
         set labels [dict filter $labels script {dev entry} { expr {$dev in $left} }]
-        $self Publish $node current [deviceListToNode $p $left $labels] 0 \
-            [mymethod OnWipeOwnList $p $left $off]
+        # Not by Publish, which drops an ack once the connection is gone: the
+        # wipe has to end then too (the request is answered with an error).
+        $client pubsub publishItem $node \
+            [j item -id current { j #as-is [deviceListToNode $p $left $labels] }] \
+            {pubsub#access_model open} [mymethod OnWipeOwnList $p $left $off]
     }
 
     method OnWipeOwnList {p left off stanza} {
@@ -8561,6 +8564,14 @@ tacky::type tacky_omemo {
                 lappend taken {*}[dict get $inv lists $q] {*}[dict get $inv bundles $q]
             }
             $self RenewIdentity [lsort -unique -integer $taken] [dict get $w remaining]
+        }
+        # This device was to go and did not: a list read meanwhile went out
+        # without it (Wiped), or its publish came through unanswered. Read
+        # again, a list that lacks it is put right (ApplyDevicelist).
+        if {!$renew && $Connected && $Keys ne ""} {
+            foreach p $::xmpp::client::omemo::PROFILES {
+                if {[dict exists $results [list $own $p]]} { $self FetchDevicelist $accountJid $p }
+            }
         }
         if {$Keys ne ""} { $self EmitTrustList $accountJid }
         if {[llength $offAll]} { $client bus publish omemo:<Wiped> -devices $offAll }

@@ -217,6 +217,10 @@ tacky::type omemo_fake_server {
     # Publishes to $node go unanswered until `unhold`, then are answered.
     method hold {node} { lappend Held $node }
     method unhold {node} { set Held [lsearch -all -inline -not -exact $Held $node] }
+    # What $client has written and is not answered yet never will be.
+    method swallow {client} {
+        foreach s [$client written] { set Answered([xsearch $s -get @id]) 1 }
+    }
     variable Held {}
     # Every set on $node (a publish, a retract, a delete) is answered with
     # the error $condition; and the owner deletes and retractions done, in

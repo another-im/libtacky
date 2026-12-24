@@ -704,3 +704,49 @@ test omemo-retire-refused-without-a-connection {retire is refused while there is
         catch {c omemo retire} - offline
         list [dict get $busy -errorcode] [dict get $offline -errorcode]
     } -result {{OMEMO BUSY} {OMEMO NOT_READY}}
+
+test omemo-wipe-cut-by-a-disconnect-ends {a wipe whose connection goes while its list is out is answered, wipes and retires are taken again, and a wipe of this device that did not come through leaves it on its lists} \
+    {*}$common -body {
+        tacky::clock freeze
+        try {
+            set out {}
+            foreach which {111 own} {
+                if {$which eq "111"} {
+                    ::test::omwipe::upSeeded
+                } else {
+                    # 333 stays on, so the list goes out rather than its delete;
+                    # the bundles keep any prune from publishing the list again.
+                    set which [c omemo device_id]
+                    foreach p {legacy v2} {
+                        ::test::omwipe::putBundle $p 222 $::O222
+                        ::test::omwipe::putBundle $p 333 $::O333
+                        srv put $::test::omwipe::JBARE [::test::omwipe::dnode $p] current \
+                            [::xmpp::client::omemo::deviceListToNode $p [list 333 $which]]
+                    }
+                    c disconnect
+                    ::test::omwipe::up
+                }
+                unset -nocomplain ::got ::err
+                foreach p {legacy v2} { srv hold [::test::omwipe::dnode $p] }
+                c omemo wipe_own_device -device $which -command {set ::got} -onerror {set ::err}
+                ::test::omwipe::settle
+                # The server took the publishes; the acks are lost.
+                foreach p {legacy v2} {
+                    srv put $::test::omwipe::JBARE [::test::omwipe::dnode $p] current \
+                        [::xmpp::client::omemo::deviceListToNode $p {222 333}]
+                }
+                srv swallow c
+                foreach p {legacy v2} { srv unhold [::test::omwipe::dnode $p] }
+                c disconnect
+                c ready
+                for {set i 0} {$i < 12} {incr i} { ::test::omwipe::settle; tacky::clock advance 30000 }
+                ::test::omwipe::settle
+                lappend out [info exists ::got] [catch {c omemo wipe_own_device -device 222 -command list -onerror list} e] \
+                    [lmap p {legacy v2} { expr {[c omemo device_id] in [::test::omwipe::served $p]} }]
+                ::test::omwipe::settle
+            }
+            set out
+        } finally {
+            tacky::clock thaw -drop
+        }
+    } -result {1 0 {1 1} 1 0 {1 1}}
