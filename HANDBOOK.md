@@ -4948,6 +4948,22 @@ JIDs (RFC 7622). Tcl 9 has no Unicode normalisation or property tables: where th
               stricter: tacky::xmpp::megolm::gateway_jid.
   unescape    the text a localpart so written stands for; any other
               backslash stays as it is.
+  escape_exact  a text as a localpart that stands for exactly that text,
+              its case too (since 1.5.0): a server folds the case of a
+              localpart, and where @Bob is not @bob, or a group's id AbC
+              not abc, the address must not lose it. The ASCII a
+              localpart may hold and no server changes stands for
+              itself (a-z 0-9 and . _ = + ~ ! $ * ( ) , ; [ ] ^ { } | `
+              # ? -); every other byte of the text's UTF-8, a capital's,
+              % and the backslash among them, is \xx in lower-case hex.
+              megolm-0 1.1's rule, for any gateway.
+  unescape_exact  the text such a localpart stands for: every \xx
+              undone, the bytes read as UTF-8; an error for a backslash
+              that begins no escape and for bytes that are no UTF-8.
+              unescape_exact [escape_exact T] is T for every T. It reads
+              other spellings of one text too (\62ob beside bob), so
+              where an address must have one spelling the caller writes
+              the result back and compares.
   norm        the PRECIS-like preparation JIDs are compared by:
                 localpart  UsernameCaseMapped: fullwidth forms to their
                            ASCII (width mapping), Unicode lower case,
