@@ -664,15 +664,21 @@ tacky::type tacky_groupcall {
         # Said before the legs: a share this ends on one leg ends on the
         # others (OnLegScreen), their camera as asked here.
         dict set StateX($room) camera [expr {$opts(-on) ? 1 : 0}]
-        # Our video off ends a share the backend captures, for the call and
-        # not only on the legs that carry it by now (issue #139): with
+        # While a leg shares our screen beside the camera (calls.tcl, "Two
+        # videos") the camera is turned alone: a leg that has the screen in
+        # the camera's place keeps it, and gets the camera as asked here once
+        # the share ends (ShareLeg).
+        set sharing [$self BesideLegs $room]
+        # Otherwise our video off ends a share the backend captures, for the
+        # call and not only on the legs that carry it by now (issue #139): with
         # nobody else in the call yet, or a leg still coming up, none said
         # <ScreenShare> 0, and whoever came next was sent the screen.
-        if {!$opts(-on) && [$self SharesNatively]} {
+        if {!$opts(-on) && !$sharing && [$self SharesNatively]} {
             $self set_screen_share -jid $room -enabled 0
         }
         dict for {nick peer} [dict get $Rooms($room) peers] {
             if {[dict get $peer sid] eq ""} continue
+            if {$sharing && [$client calls ShareWay [dict get $peer sid]] eq "instead"} continue
             if {[catch {$client calls set_video -sid [dict get $peer sid] -on $opts(-on)} err]} {
                 jlog debug "groupcall: camera of leg [dict get $peer sid] in $room not set: $err"
             }
@@ -805,6 +811,32 @@ tacky::type tacky_groupcall {
     method ShareLeg {room sid} {
         if {$sid eq "" || ![info exists StateX($room)]} return
         set on [dict getdef $StateX($room) screen 0]
+        # A participant who takes two videos gets the screen beside the
+        # camera (calls.tcl, "Two videos"); one who has not said yet, once
+        # they have (LegShareWay).
+        if {!$on && [$client calls SharesBeside $sid]} {
+            $client calls set_screen_share -sid $sid -enabled 0
+            unset -nocomplain ShareDue($sid)
+            return
+        }
+        set way ""
+        if {$on} { set way [$client calls ShareWay $sid] }
+        switch -- $way {
+            wait {
+                set ShareDue($sid) 1
+                return
+            }
+            beside {
+                if {[catch {$client calls set_screen_share -sid $sid -enabled 1 \
+                        -parent_window [dict getdef $StateX($room) screen_parent ""]} err]} {
+                    jlog debug "groupcall: share of leg $sid in $room not started yet: $err"
+                    set ShareDue($sid) 1
+                    return
+                }
+                unset -nocomplain ShareDue($sid)
+                return
+            }
+        }
         if {[$self SharesNatively]} {
             if {$on} {
                 set err ""
@@ -822,6 +854,23 @@ tacky::type tacky_groupcall {
             return
         }
         unset -nocomplain ShareDue($sid)
+    }
+
+    # How many legs of the call have our screen beside the camera.
+    method BesideLegs {room} {
+        set n 0
+        dict for {nick peer} [dict get $Rooms($room) peers] {
+            if {[$client calls SharesBeside [dict get $peer sid]]} { incr n }
+        }
+        return $n
+    }
+
+    # calls LegTold: the leg's participant said whether it takes two videos,
+    # or ($refused) turned our screen beside the camera away.
+    method LegShareWay {sid {refused 0}} {
+        if {![info exists SidRoom($sid)] || (!$refused && ![info exists ShareDue($sid)])} return
+        set room $SidRoom($sid)
+        if {[info exists StateX($room)] && [dict getdef $StateX($room) screen 0]} { $self ShareLeg $room $sid }
     }
 
     # Whether a share's pixels are the backend's, sent in place of the camera.
@@ -852,6 +901,15 @@ tacky::type tacky_groupcall {
             set nick ""
             dict for {n peer} [dict get $Rooms($room) peers] {
                 if {[dict get $peer sid] eq $sid} { set nick $n; break }
+            }
+            # Beside their camera: a stream of its own.
+            if {[dict exists $args -mid] && [info exists LegX($sid)]} {
+                dict set LegX($sid) screen ""
+                if {[dict get $args -enabled]} {
+                    dict set LegX($sid) screen \
+                        [dict getdef $args -name [dict getdef $args -id [dict get $args -mid]]]
+                }
+                $self Touch $room
             }
             $client emit groupcall <ScreenShare> -jid $room -enabled [dict get $args -enabled] \
                 -self 0 -nick $nick -peer [jid bare [dict get $args -jid]] -sid $sid
@@ -2088,7 +2146,17 @@ tacky::type tacky_groupcall {
         dict set st video $video
         dict set st camera [dict getdef $x camera $video]
         dict set st muted [dict getdef $x muted 0]
-        if {$inCall} { dict set st screen [dict getdef $x screen 0] }
+        if {$inCall} {
+            dict set st screen [dict getdef $x screen 0]
+            # The legs share one capture, so one self-view.
+            dict for {nick peer} [dict get $Rooms($room) peers] {
+                if {![$client calls SharesBeside [dict get $peer sid]]} continue
+                set view [$client calls ScreenPreview [dict get $peer sid]]
+                if {$view eq ""} continue
+                dict set st screen_preview [dict create name $view]
+                break
+            }
+        }
         dict set st unencrypted [info exists Unencrypted($room)]
         return $st
     }
@@ -2125,6 +2193,7 @@ tacky::type tacky_groupcall {
             if {[dict get $LegX($sid) active]} { dict set p leg active }
             dict set p warning [dict get $LegX($sid) warning]
             dict set p stream [dict get $LegX($sid) stream]
+            if {[dict getdef $LegX($sid) screen ""] ne ""} { dict set p screen [dict get $LegX($sid) screen] }
             dict set p audio_muted [dict get $LegX($sid) audio_muted]
             dict set p video_muted [dict get $LegX($sid) video_muted]
             set p [dict merge $p [dict get $LegX($sid) security]]

@@ -101,7 +101,7 @@ test cx-peer {a call peer on another release} -constraints {withServer} -body {
     tacky account enable -acc $J
     wait_events [list [list conn <State> -acc $J -state connected]]
     tacky setting set -key calls_from_strangers -value 1
-    foreach e {<Incoming> <Outgoing> <Ringing> <Active> <Ended> <Failed> <Warning>} {
+    foreach e {<Incoming> <Outgoing> <Ringing> <Active> <Ended> <Failed> <Warning> <ScreenShare> <VideoTrack> <Renegotiated>} {
         tacky listen -tag cx calls $e -acc $J [list ::cxpeer::onEvent $e]
     }
     tacky listen -tag cx message <New> -acc $J ::cxpeer::onMessage

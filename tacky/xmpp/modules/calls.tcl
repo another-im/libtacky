@@ -463,6 +463,8 @@ tacky::type tacky_calls {
     typevariable NS_OMEMO_DTLS http://gultsch.de/xmpp/drafts/omemo/dlts-srtp-verification
     # The SAS commitment (the file header, "The SAS commitment").
     typevariable NS_SAS_COMMIT https://ns.another.im/jingle/sas-commit/0
+    # A shared screen beside the camera ("Two videos").
+    typevariable NS_TWO_VIDEOS https://ns.another.im/jingle/two-videos/0
     # How long a description waits for the peer's OMEMO keys before the call
     # fails closed: this many steps of this many milliseconds. The keys were
     # asked for when the device was announced, so the wait is for a fetch
@@ -474,6 +476,7 @@ tacky::type tacky_calls {
     variable Calls           ;# sid -> dict (see file header)
     # Our video tracks added mid-call get fresh handles (NativeVideoOn).
     variable VideoSeq 0
+    variable RenegSeq 0
     variable SdpErrors       ;# sid -> reason, see TakeSdpError
     # sid -> {from initiate {stanza jingle} rest {stanza ...}}: a group-call
     # initiate groupcall holds (file header, "Group-call legs"), and what its
@@ -905,6 +908,7 @@ tacky::type tacky_calls {
     #                once the session-initiate was acknowledged, direct_rang
     #                the full JIDs that rang for the <propose/> since, and
     #                direct_proceed a <proceed/> waiting for that ack
+    # two .. restart_held : see "Two videos"
     method NewCallDict {peer initiator state wantVideo {group ""} {driver ""}} {
         return [dict create \
             peer $peer initiator $initiator state $state peer_ringing 0 \
@@ -924,6 +928,10 @@ tacky::type tacky_calls {
             sas_nonce "" sas_peer_commit "" sas_peer_nonce "" sas_committed 0 \
             sas_cert "" sas_cert_fp "" sas_peer_fp "" \
             gateway "" \
+            two "" two_timer "" share 0 share_track "" share_name "" share_parent "" share_tries 0 share_on 1 share_refused 0 \
+            screen_preview "" peer_screen "" peer_screen_track "" peer_screen_view {} \
+            offering 0 offer_due 0 video_due "" held_add "" removals {} \
+            restart_due 0 restart_held {} next_timer "" \
             direct 0 direct_try 0 direct_acked 0 direct_rang {} direct_proceed "" \
             started_ts [tacky::clock microseconds] answered_ts "" ring_timer ""]
     }
@@ -1336,12 +1344,18 @@ tacky::type tacky_calls {
     # a backend in this process does when the screen has a track of its
     # own beside the camera's (`screenTrack`); the host app's media, which
     # takes no track of ours mid-call, and a backend with one video sender
-    # do not. A one-to-one call and a Muji call carry one video either way.
+    # do not. In a Muji call the same holds where the backend also does it on
+    # a call's own pc (ShareOwnTrack), leg by leg, a participant who takes one
+    # video seeing the screen in the camera's place. With -sid it is said of
+    # that one-to-one call: the peer has to take two as well ("Two videos").
     tackymethod status {args} {
+        array set opts {-sid ""}
+        array set opts $args
+        if {$opts(-sid) ne "" && ![dict exists $Calls $opts(-sid)]} { error "status: no such call $opts(-sid)" }
         return [dict create media [::tacky::media status] \
             backends [::tacky::media backends] \
             screen [expr {[$self NativeBackend] && [::tacky::media capability screenCapture]}] \
-            screen_with_camera [$self ScreenWithCamera]]
+            screen_with_camera [if {$opts(-sid) eq ""} { $self ScreenWithCamera } else { $self ScreenBeside $opts(-sid) }]]
     }
 
     method ScreenWithCamera {} {
@@ -1384,6 +1398,8 @@ tacky::type tacky_calls {
                 omemo_trust  [dict get $call omemo_trust] \
                 gateway      [dict get $call gateway] \
                 sas_committed [dict get $call sas_committed] \
+                screen       [expr {[dict get $call screen] || [dict get $call share]}] \
+                screen_with_camera [$self ScreenBeside $sid] \
                 {*}[$self CategoryField $sid $call] \
                 {*}[ShownFields $call] \
                 {*}[$self SasFields $call]]
@@ -1400,6 +1416,11 @@ tacky::type tacky_calls {
         foreach {key up} {video_track vrecv video_preview vsend} {
             if {[dict get $call $up] && [dict get $call $key] ne ""} { lappend out $key [dict get $call $key] }
         }
+        foreach key {screen_preview peer_screen} {
+            if {[dict get $call $key] ne ""} { lappend out $key [dict get $call $key] }
+        }
+        set stream [lindex [dict get $call peer_screen_view] 1]
+        if {[dict get $call peer_screen] ne "" && $stream ne ""} { lappend out peer_screen_track $stream }
         return $out
     }
 
@@ -1510,6 +1531,13 @@ tacky::type tacky_calls {
             $self SetMuted $sid video [expr {$opts(-on) ? 0 : 1}]
             return
         }
+        # The screen has a track of its own here ("Two videos"): the camera
+        # is turned alone.
+        if {[dict get $Calls $sid share] && $source eq "screen"} {
+            if {!$opts(-on)} { $self ScreenStop $sid }
+            return
+        }
+        if {!$opts(-on)} { dict set Calls $sid video_due "" }
         if {$source eq "screen" && $opts(-on)} { $self ScreenParent [dict get $Calls $sid pc] $opts(-parent_window) }
         if {$opts(-on) && [$self NativeVideoOn $sid $source]} return
         if {!$opts(-on)} {
@@ -1594,6 +1622,11 @@ tacky::type tacky_calls {
         # Our offer is on its way already (its localDescription to come).
         if {[dict get $Calls $sid vsend]} { return 1 }
         set why [$self RenegBlocked $sid]
+        # The screen's own exchange under way: the camera right after it.
+        if {$why ne "" && [$self TwoVideoPeer $sid] && [$self RenegBusy $sid]} {
+            dict set Calls $sid video_due [if {$source eq ""} {string cat camera} else {string cat $source}]
+            return 1
+        }
         if {$why ne ""} {
             jlog inform "call $sid: no video added: $why"
             $self Renegotiated $sid -rejected 1 -reason $why
@@ -1607,6 +1640,7 @@ tacky::type tacky_calls {
         if {![dict exists $Calls $sid]} { return 1 }
         $self AttachVideoSender $sid $track
         if {![dict exists $Calls $sid]} { return 1 }
+        dict set Calls $sid offering [$self TwoVideoPeer $sid]
         ::tacky::media setLocalDescription $pc -type offer
         return 1
     }
@@ -1660,10 +1694,12 @@ tacky::type tacky_calls {
             error "set_mute: call $sid has no $opts(-media)"
         }
         set medias [expr {$opts(-media) eq "" ? {audio video} : [list $opts(-media)]}]
+        # An unnamed mute would say the screen beside them is muted too.
+        set named [expr {$opts(-media) ne "" || [dict get $Calls $sid share]}]
         foreach media $medias {
-            $self SetMuted $sid $media [expr {$opts(-on) ? 1 : 0}] [expr {$opts(-media) eq ""}]
+            $self SetMuted $sid $media [expr {$opts(-on) ? 1 : 0}] [expr {!$named}]
         }
-        if {$opts(-media) eq ""} {
+        if {!$named} {
             # One unnamed <mute/> covers every content (XEP-0167 §7).
             $self SendSessionInfo $sid [list [j [expr {$opts(-on) ? "mute" : "unmute"}] \
                 -ns $NS_RTP_INFO -creator initiator]]
@@ -1714,11 +1750,13 @@ tacky::type tacky_calls {
         return [dict get $Calls $sid jingle]
     }
 
-    # name creator ... of the session's contents of $media, not removed.
+    # name creator ... of the session's contents of $media, not removed; a
+    # screen beside the camera ("Two videos") is no such content.
     method ContentsOf {sid media} {
         set out {}
         dict for {name content} [dict get $Calls $sid contents] {
-            if {[dict get $content media] ne $media || [dict get $content removed]} continue
+            if {[dict get $content media] ne $media || [dict get $content removed]
+                    || [dict getdef $content screen ""] ne ""} continue
             lappend out $name [dict get $content creator]
         }
         return $out
@@ -2049,6 +2087,7 @@ tacky::type tacky_calls {
             {*}[expr {[dict get $Calls $sid sas_cert] ne ""
                 ? [list -certificate [dict get $Calls $sid sas_cert]] : ""}]
         dict set Calls $sid pc $pc
+        $self AskTwoVideos $sid
         return $pc
     }
 
@@ -2127,6 +2166,10 @@ tacky::type tacky_calls {
         dict set Calls $sid vtrack -1
         dict set Calls $sid vsend  0
         dict set Calls $sid vrecv  0
+        foreach key {share_track share_name screen_preview peer_screen peer_screen_track} {
+            dict set Calls $sid $key ""
+        }
+        dict set Calls $sid share 0
     }
 
     # =========================================================================
@@ -2204,6 +2247,7 @@ tacky::type tacky_calls {
             $self PeerRenegotiationAnswer $sid $sdp
             return
         }
+        if {$sdpType eq "offer"} { dict set Calls $sid offering 0 }
         if {$sdpType eq "offer" && [dict get $call restarting] == 0 && [$self Established $sid]} {
             $self LocalRenegotiation $sid $sdp $prevSdp
             return
@@ -2239,6 +2283,7 @@ tacky::type tacky_calls {
         if {[dict get $call restarting] == 1 && $sdpType eq "answer"} {
             dict set Calls $sid restarting 0
             $self SendIceCredentials $sid
+            $self RenegSettled $sid
             return
         }
         # The caller's side of one: our new offer is set, and the peer's
@@ -2285,6 +2330,7 @@ tacky::type tacky_calls {
             dict set jingle attrs sid $sid
             dict set jingle attrs responder $me
             dict set Calls $sid answered 1
+            $self RenegSettled $sid
             if {[regexp -line {^a=setup:(active|passive)} $sdp -> role]} {
                 dict set Calls $sid our_setup $role
             }
@@ -2303,6 +2349,13 @@ tacky::type tacky_calls {
     method ShipDescription {sid jingle sdpType tries {cb ""}} {
         if {![dict exists $Calls $sid]} return
         set call [dict get $Calls $sid]
+        # A content-add taken back while it waited for the keys.
+        if {[xsearch $jingle -get @action] eq "content-add"} {
+            set reneg [dict get $call reneg]
+            if {$reneg eq "" || [dict get $reneg by] ne "us"
+                    || [xsearch $jingle content -gather @name] ne [dict get $reneg names]
+                    || [llength [dict get $reneg dropped]]} return
+        }
         # The chat was encrypted since the call began: no session is opened
         # in the clear in it. One that stands already goes on.
         if {$cb eq "" && [dict get $call driver] eq "" && [$self EncryptedPeer [dict get $call peer]]} {
@@ -3170,6 +3223,12 @@ tacky::type tacky_calls {
                 || [dict get $call pc] eq -1 || [dict get $call restarting]
                 || [dict get $call ice_restarts] >= $MAX_ICE_RESTARTS
                 || ![::tacky::media capability restartIce]} { return 0 }
+        # A content-add waiting for its answer has the pc's offer: the
+        # restart follows it (RenegNext), which RENEG_TIMEOUT_MS bounds.
+        if {[$self TwoVideoPeer $sid] && [$self RenegBusy $sid]} {
+            dict set Calls $sid restart_due 1
+            return 1
+        }
         dict set Calls $sid ice_restarts [expr {[dict get $call ice_restarts] + 1}]
         dict set Calls $sid restarting 2
         $self ArmRestartWait $sid
@@ -3195,6 +3254,7 @@ tacky::type tacky_calls {
         # Ours (2) as the peer's (3): a restart whose answer never came while
         # the path recovered on its own must not block the next.
         if {[dict get $Calls $sid restarting] in {2 3}} { dict set Calls $sid restarting 0 }
+        $self RenegSettled $sid
         if {[dict get $Calls $sid media_up]} return
         jlog inform "call $sid: the ICE restart did not reconnect"
         $self MediaFailed $sid
@@ -3231,6 +3291,13 @@ tacky::type tacky_calls {
         set call [dict get $Calls $sid]
         set tr [dict get $ev track]
         if {[dict get $ev kind] eq "video"} {
+            # The peer's screen beside its camera.
+            if {[dict getdef $call contents [dict getdef $ev mid ""] screen ""] eq "peer"} {
+                if {[dict get $call peer_screen_track] ne ""} return
+                dict set Calls $sid peer_screen_track $tr
+                ::tacky::media attachVideoReceiver [dict get $call pc] $tr
+                return
+            }
             if {[dict get $call vtrack] ne -1} return
             $self AttachVideoReceiver $sid $tr
             # A camera muted on a backend that renegotiates waits for the
@@ -3250,6 +3317,19 @@ tacky::type tacky_calls {
     # <VideoPreview> for our own self-view.
     method OnVideoChannel {sid ev} {
         set args [$self VideoEventArgs [dict get $ev channel]]
+        set track [dict getdef $ev track ""]
+        if {$track ne "" && [dict get $ev direction] eq "preview"
+                && $track eq [dict get $Calls $sid share_track]} {
+            dict set Calls $sid screen_preview [lindex $args 1]
+            $client emit calls <VideoPreview> -sid $sid -direction preview {*}$args -source screen
+            return
+        }
+        if {$track ne "" && [dict get $ev direction] ne "preview"
+                && $track eq [dict get $Calls $sid peer_screen_track]} {
+            dict set Calls $sid peer_screen_view $args
+            if {[dict get $Calls $sid peer_screen] ne ""} { $self ShowPeerScreen $sid }
+            return
+        }
         dict set Calls $sid [expr {[dict get $ev direction] eq "preview" ? "video_preview" : "video_track"}] \
             [lindex $args 1]
         if {[dict get $ev direction] eq "preview"} {
@@ -3280,6 +3360,13 @@ tacky::type tacky_calls {
     # that never opened.
     method OnDeviceLost {sid ev} {
         if {[dict get $ev kind] eq "camera" && [dict get $ev id] eq "screen"} {
+            if {[dict get $Calls $sid share]} {
+                set why [dict get $ev reason]
+                jlog inform "call $sid: screen share ended: $why"
+                $client emit calls <Warning> -sid $sid -reason "screen sharing ended: $why"
+                if {[dict exists $Calls $sid]} { $self ScreenStop $sid }
+                return
+            }
             $self ScreenLost $sid [dict get $ev reason]
             # The sender off the ended screen and the screen let go, as
             # EndShare does: left there, this call kept the next call's
@@ -3350,6 +3437,11 @@ tacky::type tacky_calls {
     method OnMediaError {sid ev} {
         set op [dict get $ev op]
         set reason [dict get $ev reason]
+        # An offer asked for that will not come.
+        if {$op eq "setLocalDescription" && [dict get $Calls $sid offering]} {
+            dict set Calls $sid offering 0
+            $self RenegSettled $sid
+        }
         switch -- $op {
             setRemoteDescription {
                 # Advisory: the description was applied, but something
@@ -5311,6 +5403,8 @@ tacky::type tacky_calls {
                         $self IqError $stanza bad-request
                         return
                     }
+                    # A screen beside the camera is not the camera.
+                    if {[dict getdef $Calls $sid contents $name screen ""] ne ""} continue
                     set media [dict get $Calls $sid contents $name media]
                     if {$media in {audio video}} {
                         lappend changes peer_${media}_muted $on
@@ -5402,6 +5496,18 @@ tacky::type tacky_calls {
         foreach name $names {
             dict set Calls $sid contents $name removed 1
         }
+        if {[$self TwoVideoPeer $sid]} {
+            dict set Calls $sid remote_jingle \
+                [calls_jingle_without [dict get $Calls $sid remote_jingle] $names]
+        }
+        # A screen beside the camera: ours is let go now (the pc hears of it
+        # in our own next offer), theirs is over.
+        if {[dict get $Calls $sid share_name] in $names} {
+            set names [calls_lsubtract $names [list [dict get $Calls $sid share_name]]]
+            $self ScreenStop $sid
+        }
+        if {[dict get $Calls $sid peer_screen] in $names} { $self PeerScreenOver $sid }
+        if {![dict exists $Calls $sid]} return
         set left 0
         dict for {name content} [dict get $Calls $sid contents] {
             if {![dict get $content removed]} { incr left }
@@ -5410,7 +5516,7 @@ tacky::type tacky_calls {
             $self EndSession $sid [dict get $Calls $sid peer] success
             return
         }
-        $self OfferRemoval $sid $names
+        if {[llength $names]} { $self OfferRemoval $sid $names }
         $self ApplyLocalMedia $sid
     }
 
@@ -5449,7 +5555,7 @@ tacky::type tacky_calls {
             set creator [xsearch $c -get @creator]
             if {$creator ni {initiator responder}} { set creator initiator }
             dict set Calls $sid contents $name [dict create creator $creator \
-                media $media senders $senders negotiated $senders removed 0]
+                media $media senders $senders negotiated $senders removed 0 screen ""]
         }
     }
 
@@ -5464,7 +5570,7 @@ tacky::type tacky_calls {
         set party [expr {$direction eq "send" ? $mine : $theirs}]
         set seen 0
         dict for {name content} $contents {
-            if {[dict get $content media] ne $media} continue
+            if {[dict get $content media] ne $media || [dict getdef $content screen ""] ne ""} continue
             set seen 1
             if {[dict get $content removed]} continue
             if {[dict get $content senders] in [list both $party]} { return 1 }
@@ -5496,6 +5602,7 @@ tacky::type tacky_calls {
         if {[dict get $call vsend]} {
             ::tacky::media setVideoEnabled $pc -on [$self MaySend $sid video]
         }
+        $self ApplyScreen $sid
     }
 
     # And our own hold and mute (set_hold, set_mute): held, we neither
@@ -5843,6 +5950,7 @@ tacky::type tacky_calls {
         $self ReleaseRtcpCandidates $sid $sdp
         if {$why eq "" && [llength $left]} { $self VideoLeftOut $sid }
         $self TellStanding $sid
+        $self RenegSettled $sid
     }
 
     # A call that went to another device after a direct start was given up:
@@ -6037,6 +6145,14 @@ tacky::type tacky_calls {
                 -reason "the peer restarted ICE; this media backend cannot follow"
             return
         }
+        # The pc has another offer on it: after that one (RenegNext). Ours
+        # that lost to the peer's action goes back now.
+        if {[$self TwoVideoPeer $sid] && [$self RenegBusy $sid] && ![$self YieldLost $sid]} {
+            dict set Calls $sid restart_held \
+                [calls_join_restarts [dict get $call restart_held] $restart]
+            return
+        }
+        set call [dict get $Calls $sid]
         set remote [calls_replace_transports [dict get $call remote_jingle] $restart]
         # The description keeps its author: the initiator's offer on the
         # callee's side, the responder's answer on the caller's.
@@ -6084,6 +6200,7 @@ tacky::type tacky_calls {
         set sdp [dict get $Calls $sid restart_answer]
         dict set Calls $sid restart_answer ""
         dict set Calls $sid restarting 0
+        $self RenegSettled $sid
         if {$sdp eq ""} return
         # Our offer keeps the line of a video that was left out, rejected or
         # removed, which the session's description no longer has.
@@ -6557,6 +6674,9 @@ tacky::type tacky_calls {
         if {$timer ne ""} { tacky::clock after cancel $timer }
         set reneg [dict get $Calls $sid reneg]
         if {$reneg ne "" && [dict exists $reneg timer]} { tacky::clock after cancel [dict get $reneg timer] }
+        $self CancelTwoWait $sid
+        set timer [dict get $Calls $sid next_timer]
+        if {$timer ne ""} { tacky::clock after cancel $timer }
         $self CancelInterrupted $sid
         $self CancelRestartWait $sid
         $self CancelMediaWatch $sid
@@ -6594,11 +6714,16 @@ tacky::type tacky_calls {
     #
     # One renegotiation at a time (`reneg`: by us|peer, the names, and for
     # ours the offer and its timer, for the peer's the description with the
-    # new contents): a content-add crossing ours is rejected, and our offer
-    # crossing the peer's is left unanswered, since the host applying the
-    # peer's offer rolls its own back. Only a call on a backend that
-    # renegotiates (`renegotiate`) does any of this, once its session
-    # stands (the accept sent or taken); a Matrix call or a session not
+    # new contents). Of two content-adds that cross, each side rejects the
+    # other's; with a peer that takes two videos (since 1.5.0, "Two videos")
+    # the initiator's wins (XEP-0166 7.2.16): the
+    # initiator answers the other's with <tie-break/>, and the responder
+    # drops its own and takes the initiator's (YieldOwnAdd); a native
+    # backend's is offered again afterwards, the page and the app offer
+    # theirs again once their pc rolled it back. Our offer crossing the
+    # peer's is left unanswered for the same rollback. Only a call on a
+    # backend that renegotiates (`renegotiate`) does any of this, once its
+    # session stands (the accept sent or taken); a Matrix call or a session not
     # yet accepted rejects a content-add. Since 1.3.0-rc9 a group call's
     # leg renegotiates as a 1:1 call does: a participant turning their
     # camera on in an audio Muji call (Dino's way, a content-add on each
@@ -6630,8 +6755,14 @@ tacky::type tacky_calls {
         if {![::tacky::media capability renegotiate]} { return "the media backend does not renegotiate" }
         if {![$self Established $sid]} { return "the session is not established" }
         if {[dict get $call restarting]} { return "an ICE restart is under way" }
-        if {[dict get $call reneg] ne ""} { return "a renegotiation is under way" }
+        if {[$self RenegBusy $sid]} { return "a renegotiation is under way" }
         return ""
+    }
+
+    # An exchange not over: one on the wire, or an offer of ours its native
+    # backend is still making.
+    method RenegBusy {sid} {
+        expr {[dict get $Calls $sid reneg] ne "" || [dict get $Calls $sid offering]}
     }
 
     method OurCreator {sid} {
@@ -6679,7 +6810,8 @@ tacky::type tacky_calls {
         set reneg [dict get $Calls $sid reneg]
         if {$reneg ne ""} { set pending [dict get $reneg names] }
         dict for {name c} [dict get $Calls $sid contents] {
-            if {[dict get $c media] ne "video" || [dict get $c removed]} continue
+            if {[dict get $c media] ne "video" || [dict get $c removed]
+                    || [dict getdef $c screen ""] ne ""} continue
             if {$name in $pending} continue
             if {[dict get $c senders] in [list both $mine]} { set local 1 }
             if {[dict get $c senders] in [list both $theirs]} { set remote 1 }
@@ -6699,6 +6831,7 @@ tacky::type tacky_calls {
         if {$reneg eq ""} { $self SyncNativeVideo $sid $local $remote }
         $client emit calls <Renegotiated> -sid $sid -video_local $local \
             -video_remote $remote {*}$args
+        $self RenegSettled $sid
     }
 
     # A native backend let go of what a renegotiation rejected or removed
@@ -6725,6 +6858,14 @@ tacky::type tacky_calls {
     method LocalRenegotiation {sid sdp prevSdp} {
         set call [dict get $Calls $sid]
         lassign [calls_offer_changes [dict get $call contents] $sdp] added removed
+        lassign [$self ScreenInOffer $sid $sdp $added] sdp added dead
+        if {[set held [dict get $call held_add]] ne ""} {
+            # The initiator's content-add came while this offer was made.
+            dict set Calls $sid held_add ""
+            $self YieldNative $sid $sdp [concat $added $dead]
+            if {[dict exists $Calls $sid]} { $self HandlePeerContentAdd {*}$held }
+            return
+        }
         set why [$self RenegBlocked $sid]
         if {$why ne ""} {
             set reneg [dict get $call reneg]
@@ -6751,7 +6892,7 @@ tacky::type tacky_calls {
         if {![llength $added]} {
             # Nothing for the peer to accept: a removal, or an offer that
             # changes nothing a content says.
-            $self AnswerOwnOffer $sid $sdp {}
+            $self AnswerOwnOffer $sid $sdp $dead
             return
         }
         set jingle [::jinglesdp::from_sdp $sdp -creator [$self OurCreator $sid] \
@@ -6760,12 +6901,16 @@ tacky::type tacky_calls {
         # A name the session had and removed is a new content now.
         foreach name $added { dict unset Calls $sid contents $name }
         $self NoteContents $sid $jingle
+        set share [dict get $Calls $sid share_name]
+        if {$share in $added} { dict set Calls $sid contents $share screen us }
         dict set jingle attrs action content-add
         dict set jingle attrs sid $sid
         set timer [tacky::clock after $RENEG_TIMEOUT_MS [mymethod OnRenegTimeout $sid]]
-        dict set Calls $sid reneg [dict create by us names $added offer $sdp timer $timer]
+        set id [incr RenegSeq]
+        dict set Calls $sid reneg [dict create by us id $id names $added offer $sdp timer $timer \
+            prev $prevSdp lost 0 dropped {}]
         $self ShipDescription $sid $jingle content $KEY_WAIT_STEPS \
-            [mymethod OnContentAddAck $sid]
+            [mymethod OnContentAddAck $sid $id]
     }
 
     # The answer to the host's offer that the peer's description makes,
@@ -6788,11 +6933,13 @@ tacky::type tacky_calls {
         $self Renegotiated $sid {*}$args
     }
 
-    method OnContentAddAck {sid stanza} {
+    method OnContentAddAck {sid id stanza} {
         if {[xsearch $stanza -get @type] ne "error"} return
         if {![dict exists $Calls $sid]} return
         set reneg [dict get $Calls $sid reneg]
-        if {$reneg eq "" || [dict get $reneg by] ne "us"} return
+        if {$reneg eq "" || [dict get $reneg by] ne "us" || [dict get $reneg id] ne $id} return
+        if {[xsearch $stanza error tie-break -ns urn:xmpp:jingle:errors:1] ne ""
+                && [$self TwoVideoPeer $sid] && [$self AwaitTheirs $sid]} return
         set cond [lindex [xsearch $stanza error * -gather tag] 0]
         $self RefuseOwnAdd $sid "the peer refused the content-add ($cond)"
     }
@@ -6814,13 +6961,28 @@ tacky::type tacky_calls {
         if {[dict exists $reneg timer]} { tacky::clock after cancel [dict get $reneg timer] }
         dict set Calls $sid reneg ""
         set names [dict get $reneg names]
+        set share [dict get $Calls $sid share_name]
+        # <Renegotiated> -rejected is the camera's; a share says its own end.
+        set cams {}
+        foreach name $names {
+            if {[dict getdef $Calls $sid contents $name screen ""] eq ""} { lappend cams $name }
+        }
         if {$withdraw} {
             set refs [lmap name $names {list [$self OurCreator $sid] $name ""}]
             $self SendContentAction $sid content-remove $refs
         }
         foreach name $names { dict unset Calls $sid contents $name }
         jlog inform "call $sid: video not added: $reason"
-        $self AnswerOwnOffer $sid [dict get $reneg offer] $names -rejected 1 -reason $reason
+        if {$share ne "" && $share in $names} {
+            # The capture goes before the pc is told.
+            $self ScreenRefused $sid $reason
+            if {![dict exists $Calls $sid]} return
+        }
+        # The offer answered here had all there was to offer.
+        dict set Calls $sid offer_due 0
+        $self AnswerOwnOffer $sid [dict get $reneg offer] $names \
+            {*}[expr {[llength $cams] ? [list -rejected 1 -reason $reason] : {}}]
+        if {[dict exists $Calls $sid] && $share ne "" && $share in $names} { $self LegTold $sid 1 }
     }
 
     # The peer's content-accept of our content-add: the contents it names
@@ -6833,17 +6995,21 @@ tacky::type tacky_calls {
         }
         set contents {}
         set names {}
+        set seen {}
         foreach c [dict get $jingle children] {
             if {[dict get $c tag] ne "content"} continue
             set name [xsearch $c -get @name]
-            if {$name ni [dict get $reneg names] || $name in $names} {
+            if {$name ni [dict get $reneg names] || $name in $seen} {
                 $self IqError $stanza bad-request
                 return
             }
+            lappend seen $name
+            # Taken back since (ScreenStop), the content-remove on its way.
+            if {$name in [dict get $reneg dropped]} continue
             lappend names $name
             lappend contents $c
         }
-        if {![llength $contents]} {
+        if {![llength $seen]} {
             $self IqError $stanza bad-request
             return
         }
@@ -6872,7 +7038,21 @@ tacky::type tacky_calls {
         if {![dict exists $Calls $sid]} return
         $self TakeSdpError $sid
         $self NotePeerCategory $sid $accepted $from
+        dict set Calls $sid share_tries 0
+        set share [dict get $Calls $sid share_name]
+        set refused 0
+        if {$share ne "" && $share in [dict get $reneg names]} {
+            if {$share in $names && [$self ScreenMay $sid]} {
+                dict set Calls $sid had_video 1
+                $self ApplyScreen $sid
+            } else {
+                set refused 1
+                $self ScreenRefused $sid "the peer took no second video"
+            }
+        }
+        if {![dict exists $Calls $sid]} return
         $self Renegotiated $sid
+        if {$refused && [dict exists $Calls $sid]} { $self LegTold $sid 1 }
     }
 
     # The peer's content-reject: of our content-add, or out of order.
@@ -6911,6 +7091,32 @@ tacky::type tacky_calls {
             return
         }
         set refs [$self ContentRefs $jingle]
+        # Crossing an action of ours (XEP-0166 7.2.16): the initiator's wins.
+        # A peer that has not said it takes two videos gets what it always
+        # got: a content-reject, either way round.
+        set reneg [dict get $Calls $sid reneg]
+        if {![$self TwoVideoPeer $sid]} {
+        } elseif {[dict get $Calls $sid offering] || ($reneg ne "" && [dict get $reneg by] eq "us")} {
+            if {[dict get $Calls $sid initiator]} {
+                $self IqError $stanza tie-break
+                return
+            }
+            if {[dict get $Calls $sid offering]} {
+                # Our offer is being made: taken once it is there to drop.
+                if {[dict get $Calls $sid held_add] ne ""} {
+                    $self IqError $stanza tie-break
+                    return
+                }
+                dict set Calls $sid held_add [list $stanza $jingle $sid $from]
+                return
+            }
+            $self YieldOwnAdd $sid
+            if {![dict exists $Calls $sid]} return
+        } elseif {[dict get $Calls $sid restarting] && [$self Established $sid]} {
+            # An ICE restart of ours or theirs has the pc: to be tried again.
+            $self IqError $stanza tie-break
+            return
+        }
         set why [$self RenegBlocked $sid]
         # A content of a name the session has, or one that is no audio or
         # video RTP description, is nothing a call takes.
@@ -6922,6 +7128,9 @@ tacky::type tacky_calls {
                 } elseif {[dict exists $Calls $sid contents $name]
                         && ![dict get $Calls $sid contents $name removed]} {
                     set why "a content name the session has"
+                } elseif {[$self IsScreenContent $sid $c]
+                        && ([dict get $Calls $sid peer_screen] ne "" || [incr screens] > 1)} {
+                    set why "a second shared screen"
                 }
             }
         }
@@ -6945,6 +7154,13 @@ tacky::type tacky_calls {
         set added [calls_jingle_only $merged $names]
         foreach name $names { dict unset Calls $sid contents $name }
         $self NoteContents $sid $added
+        foreach c $contents {
+            if {[$self IsScreenContent $sid $c]} {
+                dict set Calls $sid contents [xsearch $c -get @name] screen peer
+                dict set Calls $sid peer_screen_track ""
+                dict set Calls $sid peer_screen_view {}
+            }
+        }
         dict set Calls $sid reneg [dict create by peer kind add names $names \
             merged $merged added $added from $from]
         $self OfferToHost $sid $offer
@@ -6953,8 +7169,14 @@ tacky::type tacky_calls {
     # The peer's content-remove, applied: an offer for the host with those
     # m-sections rejected, when the call renegotiates at all.
     method OfferRemoval {sid names} {
-        if {[$self RenegBlocked $sid] ne ""} return
         set call [dict get $Calls $sid]
+        if {[$self RenegBlocked $sid] ne ""} {
+            # Another exchange has the pc: after it (RenegNext).
+            if {[$self TwoVideoPeer $sid]} {
+                dict set Calls $sid removals [lsort -unique [concat [dict get $call removals] $names]]
+            }
+            return
+        }
         set remote [calls_jingle_without [dict get $call remote_jingle] $names]
         if {[catch {$self RemoteSdp $sid $remote 0} base]} return
         dict set Calls $sid remote_jingle $remote
@@ -7006,8 +7228,15 @@ tacky::type tacky_calls {
         }
         set rejected [calls_lsubtract $names $kept]
         foreach name $rejected { dict unset Calls $sid contents $name }
+        # Taken back by the peer before this answer (HandleContentRemove).
+        set gone {}
+        dict for {name c} [dict get $Calls $sid contents] {
+            if {[dict get $c removed] && [$self TwoVideoPeer $sid]} { lappend gone $name }
+        }
         dict set Calls $sid remote_jingle \
-            [calls_jingle_without [dict get $reneg merged] $rejected]
+            [calls_jingle_without [dict get $reneg merged] [concat $rejected $gone]]
+        set kept [calls_lsubtract $kept $gone]
+        set jingle [calls_jingle_only $jingle $kept]
         if {[llength $kept]} {
             $self NoteContents $sid $jingle
             dict set jingle attrs action content-accept
@@ -7018,6 +7247,12 @@ tacky::type tacky_calls {
             $self NotePeerCategory $sid \
                 [calls_jingle_only [dict get $reneg added] $kept] [dict get $reneg from]
             $self MuteUnsentVideo $sid $kept
+            foreach name $kept {
+                if {[dict getdef $Calls $sid contents $name screen ""] ne "peer"} continue
+                dict set Calls $sid peer_screen $name
+                dict set Calls $sid had_video 1
+                $self ShowPeerScreen $sid
+            }
         }
         if {[llength $rejected]} {
             $self SendContentAction $sid content-reject \
@@ -7053,6 +7288,7 @@ tacky::type tacky_calls {
         set reneg [dict get $Calls $sid reneg]
         dict set Calls $sid reneg ""
         jlog warn "call $sid: the peer's renegotiation did not apply: $reason"
+        $self RenegSettled $sid
         if {[dict get $reneg kind] ne "add"} return
         foreach name [dict get $reneg names] { dict unset Calls $sid contents $name }
         dict set Calls $sid remote_jingle [calls_jingle_without \
@@ -7066,6 +7302,449 @@ tacky::type tacky_calls {
         if {[xsearch $stanza -get @type] eq "error" && [dict exists $Calls $sid]} {
             $client emit calls <Warning> -sid $sid -reason "content-accept rejected"
         }
+    }
+
+    # -- Two videos: a screen beside the camera (since 1.5.0, issue #101;
+    #    docs/protocol/jingle-two-videos-0.md) -------------------------------
+    #
+    # The shared screen is a video content of its own beside the camera's:
+    # a content-add with senders the sharer's alone and XEP-0507's category
+    # slides, taken off with a content-remove. Only to a peer whose
+    # disco#info says NS_TWO_VIDEOS, asked of its full JID as the pc is made
+    # (`two`: "" not known yet, 0, 1), or its caps, where they are known; to
+    # any other the screen takes the camera's place as before (set_video
+    # -source screen). ScreenBeside says which of the two a call has; `calls
+    # status -sid`, CallRow and <ScreenWithCamera> tell the host.
+    #
+    # Everything here that changes how a renegotiation goes on the wire --
+    # the tie-break, what waits for the exchange under way, an offer made
+    # again -- is for a TwoVideoPeer alone. Any other is dealt with as
+    # before 1.5.0.
+    #
+    #   share        : 1 while we share so; share_track our track's handle,
+    #                  share_name its content (its mid, once offered),
+    #                  share_tries the offers that lost to the peer's
+    #   peer_screen  : the content of the peer's screen, once accepted;
+    #                  peer_screen_track its track, peer_screen_view the
+    #                  -name or -id its frames are shown by
+    #   offering     : a native backend was asked for an offer not here yet
+    #   held_add     : the initiator's content-add that came meanwhile
+    #   offer_due, video_due, removals, restart_due, restart_held : what
+    #                  waits for the exchange under way (RenegNext)
+    #
+    # ScreenStop is the one way a share ends. The track goes first, and the
+    # capture with it, whatever the pc or the wire is busy with; then the
+    # peer is told, then the pc offers again. The camera is never touched.
+
+    typevariable TIE_WAIT_MS 1500
+    typevariable MAX_SHARE_TRIES 5
+    typevariable TWO_WAIT_MS 3000
+
+    # Whether this backend sends a screen beside the camera on a call's pc.
+    method ShareOwnTrack {} {
+        if {[$self NativeBackend]} { return [$self ScreenWithCamera] }
+        ::tacky::media capability twoVideos
+    }
+
+    method TwoVideoPeer {sid} { expr {[dict get $Calls $sid two] eq "1"} }
+
+    method ScreenBeside {sid} {
+        expr {[$self TwoVideoPeer $sid] && ![dict get $Calls $sid share_refused] && [dict get $Calls $sid driver] eq ""
+            && [$self ShareOwnTrack]}
+    }
+
+    # How a group call's leg shares the screen: `beside` the camera,
+    # `instead` of it, or `wait`, the participant not having answered yet.
+    method ShareWay {sid} {
+        if {![dict exists $Calls $sid] || ![$self ShareOwnTrack]} { return instead }
+        if {[$self ScreenBeside $sid]} { return beside }
+        expr {[dict get $Calls $sid two] eq "" && [dict get $Calls $sid two_timer] ne "" ? "wait" : "instead"}
+    }
+
+    method SharesBeside {sid} { expr {[dict exists $Calls $sid] && [dict get $Calls $sid share]} }
+    method ScreenPreview {sid} { dict getdef $Calls $sid screen_preview "" }
+
+    method AskTwoVideos {sid} {
+        dict set Calls $sid two ""
+        if {[dict get $Calls $sid driver] ne "" || ![::tacky::media capability twoVideos]} return
+        set peer [dict get $Calls $sid peer]
+        # A contact's device whose caps are resolved has said it already.
+        if {[dict get $Calls $sid group] eq ""
+                && ![catch {$client presence resources -jid [jid bare $peer]} res]
+                && [llength [set have [dict getdef $res [jid resource $peer] client features {}]]]} {
+            $self NoteTwoVideos $sid [expr {$NS_TWO_VIDEOS in $have}]
+            return
+        }
+        if {[catch {::tacky::disco::ask $client $peer [mymethod TwoVideosSaid $sid $peer] -fresh 1} err]} {
+            jlog debug "call $sid: $peer not asked whether it takes two videos: $err"
+            dict set Calls $sid two 0
+            return
+        }
+        # A leg's share waits this long for the answer, no longer (ShareWay).
+        if {[dict get $Calls $sid group] ne "" && [dict get $Calls $sid two] eq ""} {
+            $self CancelTwoWait $sid
+            dict set Calls $sid two_timer [tacky::clock after $TWO_WAIT_MS [mymethod TwoVideosLate $sid]]
+        }
+    }
+
+    method CancelTwoWait {sid} {
+        if {[dict get $Calls $sid two_timer] eq ""} return
+        tacky::clock after cancel [dict get $Calls $sid two_timer]
+        dict set Calls $sid two_timer ""
+    }
+
+    method TwoVideosLate {sid} {
+        if {![dict exists $Calls $sid]} return
+        dict set Calls $sid two_timer ""
+        $self LegTold $sid
+    }
+
+    method TwoVideosSaid {sid peer stanza} {
+        if {![dict exists $Calls $sid] || [dict get $Calls $sid peer] ne $peer} return
+        set two 0
+        if {[xsearch $stanza -get @type] eq "result"} {
+            set two [expr {$NS_TWO_VIDEOS in [xsearch $stanza \
+                query -ns http://jabber.org/protocol/disco#info feature -gather @var]}]
+        }
+        $self NoteTwoVideos $sid $two
+    }
+
+    method NoteTwoVideos {sid two} {
+        dict set Calls $sid two $two
+        $self CancelTwoWait $sid
+        if {[$self ScreenBeside $sid]} { $client emit calls <ScreenWithCamera> -sid $sid -enabled 1 }
+        $self LegTold $sid
+    }
+
+    # A group call's leg knows how it shares now; $refused 1: its own share
+    # beside the camera was not taken.
+    method LegTold {sid {refused 0}} {
+        if {![dict exists $Calls $sid] || [dict get $Calls $sid group] eq "" || ![$client has groupcall]} return
+        $client groupcall LegShareWay $sid $refused
+    }
+
+    method ScreenStart {sid parent} {
+        dict set Calls $sid share 1
+        dict set Calls $sid share_tries 0
+        dict set Calls $sid share_parent $parent
+        $client emit calls <ScreenShare> -sid $sid -jid [jid bare [$client cget -jid]] -enabled 1
+        if {[dict exists $Calls $sid]} { $self RenegNext $sid }
+    }
+
+    # Our share is over, by the host, by itself, by the peer or with a
+    # refusal ($quiet: the caller says so).
+    method ScreenStop {sid {quiet 0}} {
+        if {![dict get $Calls $sid share]} return
+        set track [dict get $Calls $sid share_track]
+        set name [dict get $Calls $sid share_name]
+        dict set Calls $sid share 0
+        foreach key {share_track share_name screen_preview} { dict set Calls $sid $key "" }
+        if {$track ne "" && [dict get $Calls $sid pc] ne -1} {
+            # Gone already where a description took its line.
+            if {[catch {::tacky::media removeTrack [dict get $Calls $sid pc] $track} err]} {
+                jlog debug "call $sid: screen track $track: $err"
+            }
+            if {[$self NativeBackend]} { dict set Calls $sid offer_due 1 }
+        }
+        set reneg [dict get $Calls $sid reneg]
+        if {$name eq "" || ![dict exists $Calls $sid contents $name]
+                || [dict get $Calls $sid contents $name removed]} {
+            # Not offered yet, or taken off by the peer.
+        } elseif {$reneg ne "" && [dict get $reneg by] eq "us" && $name in [dict get $reneg names]} {
+            if {[dict get $reneg names] eq [list $name]} {
+                $self RefuseOwnAdd $sid "the share ended" [expr {![dict get $reneg lost]}]
+            } else {
+                # Offered with the camera: that one goes on.
+                dict set Calls $sid reneg dropped [list $name]
+                dict set Calls $sid contents $name removed 1
+                $self SendContentAction $sid content-remove [list [list [$self OurCreator $sid] $name ""]]
+            }
+        } else {
+            dict set Calls $sid contents $name removed 1
+            dict set Calls $sid remote_jingle \
+                [calls_jingle_without [dict get $Calls $sid remote_jingle] [list $name]]
+            $self SendContentAction $sid content-remove [list [list [$self OurCreator $sid] $name ""]]
+        }
+        if {![dict exists $Calls $sid]} return
+        if {!$quiet} {
+            $client emit calls <ScreenShare> -sid $sid -jid [jid bare [$client cget -jid]] -enabled 0
+        }
+        if {[dict exists $Calls $sid]} { $self RenegSettled $sid }
+    }
+
+    # The peer did not take the screen beside the camera: the share ends and
+    # this call offers it no more. A group call's leg puts it in the camera's
+    # place instead (LegTold), the call's share going on.
+    method ScreenRefused {sid why} {
+        if {![dict get $Calls $sid share]} return
+        dict set Calls $sid share_refused 1
+        set leg [expr {[dict get $Calls $sid group] ne ""}]
+        $self ScreenStop $sid $leg
+        if {![dict exists $Calls $sid]} return
+        $client emit calls <ScreenWithCamera> -sid $sid -enabled 0
+        if {!$leg} {
+            $client emit calls <Warning> -sid $sid -reason "the screen was not shared: $why"
+        }
+    }
+
+    # Whether our screen's content may be sent on (hold, content-modify).
+    method ScreenMay {sid} {
+        set name [dict get $Calls $sid share_name]
+        if {$name eq "" || ![dict exists $Calls $sid contents $name]} { return 1 }
+        set c [dict get $Calls $sid contents $name]
+        expr {![dict get $c removed] && [dict get $c senders] in [list both [$self OurCreator $sid]]}
+    }
+
+    # The page and the app pause their own.
+    method ApplyScreen {sid} {
+        if {[dict get $Calls $sid share_track] eq "" || ![$self NativeBackend]} return
+        set on [expr {![dict get $Calls $sid held] && [$self ScreenMay $sid]}]
+        if {$on == [dict get $Calls $sid share_on]} return
+        dict set Calls $sid share_on $on
+        ::tacky::media setScreenEnabled [dict get $Calls $sid pc] -on $on
+    }
+
+    # A content-add's video marked slides that only the peer sends on is its
+    # screen, where this backend shows it apart.
+    method IsScreenContent {sid c} {
+        if {![::tacky::media capability twoVideos]
+                || [xsearch $c -get @senders] ne [$self TheirCreator $sid]} { return 0 }
+        set d [lindex [xsearch $c description -ns urn:xmpp:jingle:apps:rtp:1] 0]
+        expr {$d ne "" && [xsearch $d -get @media] eq "video"
+            && [jinglecategory::content [jinglecategory::parse $d]] eq "screen"}
+    }
+
+    method ShowPeerScreen {sid} {
+        set call [dict get $Calls $sid]
+        $client emit calls <ScreenShare> -sid $sid -jid [jid bare [dict get $call peer]] -enabled 1 \
+            -mid [dict get $call peer_screen] {*}[dict get $call peer_screen_view]
+    }
+
+    method PeerScreenOver {sid} {
+        set mid [dict get $Calls $sid peer_screen]
+        dict set Calls $sid peer_screen ""
+        dict set Calls $sid peer_screen_track ""
+        dict set Calls $sid peer_screen_view {}
+        $client emit calls <ScreenShare> -sid $sid -jid [jid bare [dict get $Calls $sid peer]] \
+            -enabled 0 -mid $mid
+    }
+
+    # $jingle without the contents that are a screen beside the camera.
+    method WithoutScreens {sid jingle} {
+        set names {}
+        dict for {name c} [dict get $Calls $sid contents] {
+            if {[dict getdef $c screen ""] ne ""} { lappend names $name }
+        }
+        calls_jingle_without $jingle $names
+    }
+
+    # Our screen in a new local offer: {sdp added dead}, its section marked
+    # a=content:slides, share_name learnt, and the added sections that bring
+    # nothing (a screen taken off since, its line inactive) left out as dead.
+    method ScreenInOffer {sid sdp added} {
+        set call [dict get $Calls $sid]
+        set native [$self NativeBackend]
+        if {![llength $added] || (!$native && ![::tacky::media capability twoVideos])} {
+            return [list $sdp $added {}]
+        }
+        set dead {}
+        set found ""
+        set sections {}
+        foreach s [dict get [calls_sdp_split $sdp] sections] {
+            set mid [dict get $s mid]
+            if {$mid ni $added || [dict get $s media] ne "video"} continue
+            # A native pc's new line that only sends is the screen's (its
+            # msid is no sign: a track offered again has another there).
+            if {$native} {
+                set ours [expr {"a=sendonly" in [dict get $s lines]}]
+            } else {
+                set track [lindex [regexp -inline -line {^a=msid:\S+ (\S+)} [join [dict get $s lines] \n]] 1]
+                set ours [expr {$track eq "screen" || "slides" in [split [string range \
+                    [lsearch -inline [dict get $s lines] a=content:*] 10 end] ,]}]
+            }
+            if {[dict exists $call contents $mid] && "a=inactive" in [dict get $s lines]} {
+                lappend dead $mid
+            } elseif {$ours && [dict get $call share] && $found eq ""
+                    && [dict get $call share_track] ne ""} {
+                set found $mid
+            } elseif {$ours} {
+                lappend dead $mid
+            }
+        }
+        if {$found ne ""} {
+            dict set Calls $sid share_name $found
+            set sdp [calls_sdp_mark $sdp $found a=content:slides]
+        }
+        list $sdp [calls_lsubtract $added $dead] $dead
+    }
+
+    # Our content-add lost to the initiator's action, which is on its way:
+    # the pc keeps our offer until that comes and rolls it back
+    # (YieldOwnAdd). Nothing within TIE_WAIT_MS: offered again, or, on the
+    # page and the app, refused. 0 once it lost too often.
+    method AwaitTheirs {sid} {
+        set reneg [dict get $Calls $sid reneg]
+        if {[dict get $Calls $sid initiator]
+                || [dict get $Calls $sid share_tries] >= $MAX_SHARE_TRIES} { return 0 }
+        dict set Calls $sid share_tries [expr {[dict get $Calls $sid share_tries] + 1}]
+        if {[dict exists $reneg timer]} { tacky::clock after cancel [dict get $reneg timer] }
+        dict set reneg timer [tacky::clock after $TIE_WAIT_MS [mymethod TheirsNeverCame $sid]]
+        dict set reneg lost 1
+        dict set Calls $sid reneg $reneg
+        # The restart it lost to is here already.
+        if {[dict size [dict get $Calls $sid restart_held]]} {
+            $self YieldOwnAdd $sid
+            $self RenegNext $sid
+        }
+        return 1
+    }
+
+    method TheirsNeverCame {sid} {
+        if {![dict exists $Calls $sid]} return
+        set reneg [dict get $Calls $sid reneg]
+        if {$reneg eq "" || [dict get $reneg by] ne "us"} return
+        dict unset reneg timer
+        dict set Calls $sid reneg $reneg
+        if {[$self NativeBackend]} {
+            $self YieldOwnAdd $sid
+            $self RenegNext $sid
+        } else {
+            $self RefuseOwnAdd $sid "the peer's own change came first"
+        }
+    }
+
+    method YieldLost {sid} {
+        set reneg [dict get $Calls $sid reneg]
+        if {[dict get $Calls $sid offering] || $reneg eq "" || [dict get $reneg by] ne "us"
+                || ![dict get $reneg lost]} { return 0 }
+        $self YieldOwnAdd $sid
+        return 1
+    }
+
+    # Our content-add dropped for the peer's action: its contents go. The
+    # page's and the app's pc rolls the offer back as it is given the peer's.
+    # A native one is answered with the lines rejected instead: libwebrtc's
+    # rollback takes the picture of every line the pc receives on away for
+    # good. Our screen moves to a line of the next offer first
+    # (republishTrack), so its capture and the user's pick stay; our camera
+    # is turned on again after the exchange.
+    method YieldOwnAdd {sid} {
+        set reneg [dict get $Calls $sid reneg]
+        if {[dict exists $reneg timer]} { tacky::clock after cancel [dict get $reneg timer] }
+        dict set Calls $sid reneg ""
+        if {[$self NativeBackend]} {
+            $self YieldNative $sid [dict get $reneg offer] [dict get $reneg names]
+            return
+        }
+        dict set Calls $sid local_sdp [dict get $reneg prev]
+        foreach name [dict get $reneg names] { dict unset Calls $sid contents $name }
+        dict set Calls $sid share_name ""
+        $self Renegotiated $sid -rejected 1 -reason "the peer's own change came first"
+    }
+
+    # The offer $offer of a native pc, its lines $names new, given up.
+    method YieldNative {sid offer names} {
+        set call [dict get $Calls $sid]
+        set share [dict get $call share_name]
+        if {$share ne "" && $share in $names} {
+            if {[catch {::tacky::media republishTrack [dict get $call pc] [dict get $call share_track]} err]} {
+                jlog warn "call $sid: the shared screen could not be offered again: $err"
+                $self ScreenStop $sid
+            } else {
+                dict set Calls $sid share_name ""
+                dict set Calls $sid offer_due 1
+            }
+        }
+        if {![dict exists $Calls $sid]} return
+        foreach name $names {
+            if {$name eq $share} continue
+            if {[dict get $call vsend] && ![dict get $call video_muted]} {
+                dict set Calls $sid video_due [expr {[dict get $call vsource] eq "screen" ? "screen" : "camera"}]
+            }
+        }
+        foreach name $names { dict unset Calls $sid contents $name }
+        $self AnswerOwnOffer $sid $offer $names
+    }
+
+    # An exchange is over: what waited for it, once the event under way is
+    # dealt with.
+    method RenegSettled {sid} {
+        if {![dict exists $Calls $sid] || [dict get $Calls $sid next_timer] ne ""} return
+        set call [dict get $Calls $sid]
+        if {![dict get $call offer_due] && [dict get $call video_due] eq "" && ![dict get $call restart_due]
+                && ![dict size [dict get $call restart_held]] && ![llength [dict get $call removals]]
+                && [dict get $call held_add] eq ""
+                && !([dict get $call share] && [dict get $call share_track] eq "")} return
+        dict set Calls $sid next_timer [tacky::clock after 0 [mymethod RenegNext $sid 1]]
+    }
+
+    method RenegNext {sid {timer 0}} {
+        if {![dict exists $Calls $sid]} return
+        if {$timer} { dict set Calls $sid next_timer "" }
+        if {[$self RenegBlocked $sid] ne ""} return
+        if {[set held [dict get $Calls $sid held_add]] ne ""} {
+            dict set Calls $sid held_add ""
+            $self HandlePeerContentAdd {*}$held
+            return
+        }
+        if {[dict size [set held [dict get $Calls $sid restart_held]]]} {
+            dict set Calls $sid restart_held {}
+            $self FollowIceRestart $sid $held
+            return
+        }
+        if {[dict get $Calls $sid restart_due]} {
+            dict set Calls $sid restart_due 0
+            $self RestartIce $sid
+            if {![dict exists $Calls $sid] || [$self RenegBlocked $sid] ne ""} return
+        }
+        if {[llength [set names [dict get $Calls $sid removals]]]} {
+            dict set Calls $sid removals {}
+            $self OfferRemoval $sid $names
+            if {![dict exists $Calls $sid] || [$self RenegBlocked $sid] ne ""} return
+        }
+        if {[set source [dict get $Calls $sid video_due]] ne ""} {
+            dict set Calls $sid video_due ""
+            # The peer's own camera may have brought the content meanwhile.
+            $self set_video -sid $sid -on 1 -source $source
+            if {![dict exists $Calls $sid] || [$self RenegBlocked $sid] ne ""} return
+        }
+        $self ScreenOffer $sid
+    }
+
+    # Our screen on a track of its own, and the offer it (or one taken off)
+    # needs. The page captures, adds and offers by itself.
+    method ScreenOffer {sid} {
+        set pc [dict get $Calls $sid pc]
+        set native [$self NativeBackend]
+        if {[dict get $Calls $sid share] && [dict get $Calls $sid share_track] eq ""} {
+            set track [expr {$native
+                ? "screen-[string index [$self OurCreator $sid] 0][incr VideoSeq]" : "screen"}]
+            dict set Calls $sid share_track $track
+            dict set Calls $sid share_on 1
+            if {[catch {
+                ::tacky::media addTrack $pc $track -kind video -direction sendonly -source screen
+                if {$native} {
+                    $self ScreenParent $pc [dict get $Calls $sid share_parent]
+                    $self ApplyScreen $sid
+                    ::tacky::media attachVideoSender $pc $track -device-id screen
+                }
+            } err]} {
+                if {![dict exists $Calls $sid]} return
+                $client emit calls <Warning> -sid $sid -reason "the screen was not shared: $err"
+                if {[dict exists $Calls $sid]} { $self ScreenStop $sid }
+                return
+            }
+            # Told at once that nothing is captured (OnDeviceLost).
+            if {![dict exists $Calls $sid] || ![dict get $Calls $sid share]} return
+            dict set Calls $sid offer_due $native
+        }
+        if {!$native || ![dict get $Calls $sid offer_due]} {
+            dict set Calls $sid offer_due 0
+            return
+        }
+        dict set Calls $sid offer_due 0
+        dict set Calls $sid offering 1
+        ::tacky::media setLocalDescription $pc -type offer
     }
 
     # -- XEP-0507 Jingle Content Category (since 1.2.0) -------------------
@@ -7088,6 +7767,15 @@ tacky::type tacky_calls {
     tackymethod set_screen_share {args} {
         set sid [$self SessionFor set_screen_share [dict get $args -sid]]
         set on [expr {[string is true -strict [dict get $args -enabled]] ? 1 : 0}]
+        if {[dict get $Calls $sid share]} {
+            if {!$on} { $self ScreenStop $sid }
+            return
+        }
+        if {$on && [dict get $Calls $sid vsource] ne "screen" && ![dict get $Calls $sid screen]
+                && [$self ScreenBeside $sid]} {
+            $self ScreenStart $sid [dict getdef $args -parent_window ""]
+            return
+        }
         if {!$on && [dict get $Calls $sid vsource] eq "screen" && [$self NativeBackend]} {
             $self EndShare $sid
             return
@@ -7119,7 +7807,8 @@ tacky::type tacky_calls {
     method CategoryField {sid call} {
         set video 0
         dict for {name c} [dict get $call contents] {
-            if {[dict get $c media] eq "video" && ![dict get $c removed]} { set video 1; break }
+            if {[dict get $c media] eq "video" && ![dict get $c removed]
+                    && [dict getdef $c screen ""] eq ""} { set video 1; break }
         }
         if {!$video} { return {} }
         list category [expr {[dict get $call peer_category] eq "screen" ? "screen" : "camera"}]
@@ -7145,7 +7834,7 @@ tacky::type tacky_calls {
     # handler, which may have refused it (a third party naming our sid).
     method NotePeerCategory {sid jingle from} {
         if {![$self PeerMatches $sid $from]} return
-        set k [PeerVideoCategory $jingle]
+        set k [PeerVideoCategory [$self WithoutScreens $sid $jingle]]
         if {$k eq ""} return
         $self SetPeerCategory $sid $k
     }
@@ -7181,6 +7870,8 @@ tacky::type tacky_calls {
             return
         }
         $self AckIq $stanza
+        set jingle [$self WithoutScreens $sid $jingle]
+        if {[xsearch $jingle content] eq ""} return
         $self SetPeerCategory $sid [PeerVideoCategory $jingle]
     }
 
@@ -7344,6 +8035,23 @@ proc calls_gateway_type {identities} {
     return ""
 }
 
+# The restart transports $more (content name -> ice-udp transport) over
+# those held, $held: new credentials replace a content's, more candidates
+# under the same ones join them.
+proc calls_join_restarts {held more} {
+    dict for {name t} $more {
+        if {[dict exists $held $name]
+                && [xsearch [dict get $held $name] -get @ufrag] eq [xsearch $t -get @ufrag]} {
+            set old [dict get $held $name]
+            dict set old children [concat [dict get $old children] [dict get $t children]]
+            dict set held $name $old
+        } else {
+            dict set held $name $t
+        }
+    }
+    return $held
+}
+
 proc calls_features {caps} {
     set has [list apply {{caps flag} {
         expr {[dict exists $caps $flag] && [dict get $caps $flag]}
@@ -7353,6 +8061,7 @@ proc calls_features {caps} {
         lappend out urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio \
             urn:xmpp:jingle-message:0
         if {[{*}$has videoCalls]} { lappend out urn:xmpp:jingle:apps:rtp:video }
+        if {[{*}$has twoVideos]} { lappend out https://ns.another.im/jingle/two-videos/0 }
         # What jinglesdp maps both ways on every RTP description, each a
         # MUST to advertise when supported: rtcp-fb and trr-int (XEP-0293
         # §4), rtp-hdrext (XEP-0294 §4), ssrc and ssrc-group (XEP-0339 §3).
@@ -8167,6 +8876,19 @@ proc calls_sdp_split {sdp} {
         lappend out $s
     }
     dict create head $head sections $out
+}
+
+# $sdp with the attribute $line in the section $mid, unless it has one of
+# that name.
+proc calls_sdp_mark {sdp mid line} {
+    set name [lindex [split $line :] 0]:
+    set split [calls_sdp_split $sdp]
+    set lines [dict get $split head]
+    foreach s [dict get $split sections] {
+        lappend lines {*}[dict get $s lines]
+        if {[dict get $s mid] eq $mid && [lsearch [dict get $s lines] $name*] < 0} { lappend lines $line }
+    }
+    return "[join $lines "\r\n"]\r\n"
 }
 
 # A section rejected (RFC 3264 6: port zero), its mid kept.

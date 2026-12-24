@@ -92,7 +92,12 @@ proc ::tacky::media::native::Close {} {
 
 proc ::tacky::media::native::Capabilities {} {
     variable B
-    return [::tacky::media::rtc::capabilities $B]
+    set caps [::tacky::media::rtc::capabilities $B]
+    # Two of the peer's videos in one call, each a stream of its own.
+    foreach flag {renegotiate multiReceive recvonlyOffer} {
+        if {![dict getdef $caps $flag 0]} { return $caps }
+    }
+    return [dict replace $caps twoVideos 1]
 }
 
 proc ::tacky::media::native::Codecs {} {
@@ -216,6 +221,12 @@ proc ::tacky::media::native::RepublishTrack {pc track} {
 proc ::tacky::media::native::SetFrameTransform {pc args} {
     variable B
     ::tacky::media::rtc::set-frame-transform $B $pc [dict get $args -fn] [dict get $args -ctx]
+    return
+}
+
+proc ::tacky::media::native::SetScreenEnabled {pc args} {
+    variable B
+    ::tacky::media::rtc::set-screen-enabled $B $pc [dict get $args -on]
     return
 }
 

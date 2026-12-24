@@ -10,6 +10,7 @@
 # the engine starts; the peer's is 1000 Hz), so each side's level of what it
 # hears says whether sound arrives, beside the packets.
 set ::env(TACKY_MEDIA_WEBRTC_TONE_AUDIO) 440
+set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) 1
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -17,6 +18,7 @@ package require tacky::driver
 package require tacky::xmpp::client
 package require tacky::testwait
 
+testConstraint cxScreen [expr {[server_media_backend] eq "webrtc"}]
 testConstraint crossPeer [expr {[info exists ::env(CX_PEER)] && $::env(CX_PEER) ne ""}]
 
 namespace eval ::test::cx {
@@ -170,6 +172,27 @@ namespace eval ::test::cx {
     test cx-int-video {a video call to the peer} {*}$common -body {
         call 1
     } -result {1 0 0}
+
+    test cx-int-camera-then-screen-on-one-video {in a voice call to a peer that takes one video we turn the camera on, then share the screen in its place and end it: the call is said to have no two at once, the peer hears each step on the one video, and the call stays up on both sides until our hang-up (issue #101)} \
+        {*}$common -constraints {withServer realMedia crossPeer cxScreen} -body {
+        set sid [tacky calls start -acc $ROMEO -to $JULIET]
+        waitUntil {"<Active>" in [states Mine $sid] && "<Active>" in [states Peer $sid]} 45000
+        set r [dict get [tacky calls status -acc $ROMEO -sid $sid] screen_with_camera]
+        set ::test::cx::Count {{name sid} { llength [lsearch -all -exact [states Peer $sid] $name] } ::test::cx}
+        tacky calls set_video -acc $ROMEO -sid $sid -on 1
+        waitUntil {"<Renegotiated>" in [states Peer $sid] && "<VideoTrack>" in [states Peer $sid]}
+        tacky calls set_video -acc $ROMEO -sid $sid -on 1 -source screen
+        tacky calls set_screen_share -acc $ROMEO -sid $sid -enabled 1
+        waitUntil {[apply $::test::cx::Count <ScreenShare> $sid] == 1}
+        tacky calls set_video -acc $ROMEO -sid $sid -on 0
+        waitUntil {[apply $::test::cx::Count <ScreenShare> $sid] == 2}
+        lappend r [apply $::test::cx::Count <Renegotiated> $sid] [apply $::test::cx::Count <VideoTrack> $sid]
+        foreach call [tacky calls list -acc $ROMEO] { lappend r [dict get $call state] }
+        tacky calls hangup -acc $ROMEO -sid $sid
+        waitUntil {"<Ended>" in [states Peer $sid]}
+        lappend r [expr {"<Failed>" in [states Mine $sid]}] [expr {"<Failed>" in [states Peer $sid]}] \
+            [expr {"<Warning>" in [states Mine $sid]}]
+    } -result {0 1 1 active 0 0 0}
 
     test cx-int-relay-only {a call with ice_relay_only (Hide my IP) set here} {*}$common \
         -constraints {withServer realMedia crossPeer turnRig} -body {

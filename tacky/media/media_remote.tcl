@@ -43,6 +43,15 @@
 #   calls <MediaRemoveScreen> -sid $sid   (since 1.3.0)
 #     -> stop that track (and the screen's sound) and take its lines off
 #        the pc, then report the new offer
+#     -> both on a call's pc too (since 1.5.0), of a page opened with
+#        -sfu-caps naming twoVideos: the screen beside the camera
+#        (calls.tcl, "Two videos"). The track goes on a transceiver of its
+#        own (addTransceiver, sendonly: addTrack would reuse the line that
+#        brings the peer's screen), its line carries a=content:slides or a
+#        track id `screen` in its msid, and an offer waits until the pc's
+#        signalling is stable, made again after a rollback. The peer's
+#        screen is the line the <MediaRemote> offer marks a=content:slides,
+#        its mid <ScreenShare>'s -mid
 #
 #   calls local_description -sid $sid -sdp $sdp -type offer|answer
 #   calls local_candidate  -sid $sid -candidate "candidate:..." -mid $mid
@@ -183,7 +192,9 @@ namespace eval ::tacky::media::remote {
     # What the page's pcs do for an SFU call, from `open -sfu-caps`
     # (since 1.3.0; media_host.tcl's SfuCaps).
     variable SfuCaps {}
-    variable SFU_CAPS {multiReceive recvonlyOffer sendonly}
+    # twoVideos (since 1.5.0): a call's pc shares and shows a screen beside
+    # the camera (calls.tcl, "Two videos").
+    variable SFU_CAPS {multiReceive recvonlyOffer sendonly twoVideos}
 }
 
 ::tacky::media register remote ::tacky::media::remote::Op
@@ -260,6 +271,7 @@ proc ::tacky::media::remote::Capabilities {} {
         multiReceive [expr {"multiReceive" in $SfuCaps}] \
         recvonlyOffer [expr {"recvonlyOffer" in $SfuCaps}] \
         sendonly [expr {"sendonly" in $SfuCaps}] \
+        twoVideos [expr {"twoVideos" in $SfuCaps}] \
         audioDevices 0 audioVolume 0 cameras 0 videoDevice 0 videoChannel 0 \
         autoAnswer 1 sdpSanitize 0 trickleIce 1 sharedCapture 1 dataChannel 1 \
         audioCalls 1 videoCalls 1 preview 1 renegotiate 1 \
@@ -354,7 +366,7 @@ proc ::tacky::media::remote::AddTrack {h track args} {
     # A shared screen on an SFU publisher that is up: one more video track,
     # the page's to capture (<MediaAddScreen>).
     if {$track eq "screen" && [dict get $opts -kind] eq "video"} {
-        if {![dict get $Peer($h) opened] || [dict get $Peer($h) sfu] ne "publisher"} {
+        if {![SharesScreen $h]} {
             error "addTrack: a screen goes on an SFU publisher that is up"
         }
         # -audio 1 (since 1.3.0-rc1): its sound too, on a line of its own.
@@ -379,6 +391,16 @@ proc ::tacky::media::remote::AddTrack {h track args} {
     return
 }
 
+# Whether the page is asked to share a screen on this pc: an SFU publisher
+# that is up, or (since 1.5.0) a call's, of a page that said twoVideos.
+proc ::tacky::media::remote::SharesScreen {h} {
+    variable Peer
+    variable SfuCaps
+    if {![dict get $Peer($h) opened]} { return 0 }
+    expr {[dict get $Peer($h) sfu] eq "publisher"
+        || ([dict get $Peer($h) sfu] eq "" && ![dict get $Peer($h) data] && "twoVideos" in $SfuCaps)}
+}
+
 # The shared screen of an SFU publisher stopped (<MediaRemoveScreen>); no
 # other track leaves a pc here.
 proc ::tacky::media::remote::RemoveTrack {h track} {
@@ -393,7 +415,7 @@ proc ::tacky::media::remote::RemoveTrack {h track} {
         dict set Peer($h) video 0
         return
     }
-    if {$track ne "screen" || ![dict get $Peer($h) opened] || [dict get $Peer($h) sfu] ne "publisher"} {
+    if {$track ne "screen" || ![SharesScreen $h]} {
         error "removeTrack: only an SFU publisher's screen leaves a pc"
     }
     Event $h <MediaRemoveScreen>

@@ -312,7 +312,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         omemo_wipe  {ok bool renewed bool device int results {list {dict {device int this bool}}}}
         audio_device {default bool}
         camera      {facing int}
-        call_row    {since int peer_ringing bool video_local bool video_remote bool sas_committed bool sas {list int} sas_emoji list sas_names list held bool audio_muted bool video_muted bool peer_held bool peer_audio_muted bool peer_video_muted bool}
+        call_row    {since int peer_ringing bool video_local bool video_remote bool sas_committed bool sas {list int} sas_emoji list sas_names list held bool audio_muted bool video_muted bool peer_held bool peer_audio_muted bool peer_video_muted bool screen bool screen_with_camera bool}
         ice_server  {}
         goto_result {messages {list message} anchor int bounded_before bool bounded_after bool}
         form        {legacy bool fields {list form_field} reported {list {dict {}}} items {list {list {dict {value list}}}}}
@@ -823,6 +823,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         calls/<MediaData>       {dict {b64 string}}
         calls/<PeerState>       {dict {held bool audio_muted bool video_muted bool}}
         calls/<ScreenShare>     {dict {enabled bool}}
+        calls/<ScreenWithCamera> {dict {enabled bool}}
         calls/<Renegotiated>    {dict {video_local bool video_remote bool rejected bool}}
         calls/<ConferenceInfo>  {dict {info conference_info}}
         meetings/<Invited>      {dict {meeting meeting}}

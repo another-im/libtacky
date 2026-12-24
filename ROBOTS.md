@@ -2401,11 +2401,16 @@ the track), the screen's self-view is the state's `screen_preview`, and
 `calls status` says `screen_with_camera` for a host to read. The
 publisher's offers go one at a time (`PubOffer`, `pub_next`,
 PUB_WAIT_MS): a second sender made the overlap of two unanswered offers
-a real fault. NOT done: a second video content in a one-to-one Jingle
-call or a Muji leg (calls.tcl carries one video: `vtrack`, `vsend`,
-`vsource` are single, OnTrack takes the first video track, and nothing
-on the wire says a peer takes two; set_video -source screen replaces the
-camera there as before).
+a real fault. In a one-to-one Jingle call and a Muji leg since beta3
+(calls.tcl "Two videos", docs/protocol/jingle-two-videos-0.md): the camera
+keeps `vtrack`, `vsend`, `vsource`, the screen beside it has `share*` and
+`peer_screen*`, and a content of `screen` us|peer is left out of
+everything that asks about the camera (ContentsOf, ContentAllows,
+VideoSenders, CategoryField). `two` is the peer's word (disco#info per
+call), never a guess. ScreenStop is the only way out and takes the track
+off first. What finds the pc busy waits in RenegNext. libwebrtc's AddTrack
+reuses a line that never sent, so a screen, or a camera on a pc that has
+such a line, is added with AddTransceiver (video.cc AddOwnLine).
 
 **The LiveKit engine (2026-11-22).** The SFU half of a call
 (WebSocket, session, pcs, tracks, mute, camera, screen share, deafening,

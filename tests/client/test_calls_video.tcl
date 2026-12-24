@@ -1593,4 +1593,712 @@ test video-offer-changes {what an offer adds and removes against the session} \
         calls_offer_changes $contents $sdp
     } -result {{2 3} 1}
 
+# -- Two videos: the screen beside the camera (issue #101; calls.tcl, "Two
+#    videos") -----------------------------------------------------------------
+
+set NS_TWO https://ns.another.im/jingle/two-videos/0
+
+# The mock as webrtc is where it captures a screen.
+proc v2_caps {{more {}}} {
+    mockrtc::caps [dict merge {renegotiate 1 autoAnswer 0 multiReceive 1 recvonlyOffer 1 sendonly 1
+        screenCapture 1 screenTrack 1 iceRestart 1 restartIce 1} $more]
+    tacky_media_reopen
+}
+
+# The peer's answer to our disco#info of its full JID: with the feature, or
+# not, or an error. 0 when nothing was asked.
+proc v2_answers {how} {
+    foreach w [lreverse [c.conn get_written]] {
+        if {[dict get $w tag] ne "iq" || [xsearch $w query -ns http://jabber.org/protocol/disco#info] eq ""
+                || [xsearch $w -get @to] ne $::VPEER} continue
+        set id [xsearch $w -get @id]
+        if {$how eq "error"} {
+            c.conn feed [j iq -type error -from $::VPEER -to user@test.example.com -id $id {
+                j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+        } else {
+            c.conn feed [j iq -type result -from $::VPEER -to user@test.example.com -id $id {
+                j query -ns http://jabber.org/protocol/disco#info {
+                    j identity -category client -type pc
+                    j feature -var urn:xmpp:jingle:1
+                    if {$how eq "two"} { j feature -var $::NS_TWO }
+                }
+            }]
+        }
+        return 1
+    }
+    return 0
+}
+
+# A call of ours, connected, the peer having answered $how; with our camera
+# (contents 0 and 1) when $video.
+proc v2_call {{how two} {video 1}} {
+    set sid [c.calls start -to peer@example.com -video $video]
+    c.conn feed [calls_jmi_in proceed $sid $::VPEER]
+    v_answer_extdisco
+    set asked [expr {$how eq "" ? "" : [v2_answers $how]}]
+    mockrtc::fire [vn_pc $sid] localDescription sdp [expr {$video ? $::VIDEO_OFFER : $::AUDIO_OFFER}] sdpType offer
+    if {$video} {
+        c.conn feed [va_accept $sid [list [va_audio 0] [va_video 1]]]
+        c.calls AttachVideoSender $sid video
+    } else {
+        c.conn feed [v_accept $sid]
+    }
+    mockrtc::fire [vn_pc $sid] connectionState state connected
+    v2_mark
+    return $sid
+}
+
+# A call the peer made (we are the responder), its audio alone, connected.
+proc v2_callee {{how two}} {
+    c.conn feed [calls_jmi_in propose v2in $::VPEER]
+    c.calls accept -sid v2in
+    c.conn feed [v_action v2in session-initiate [list [va_audio 0]] si1]
+    v_answer_extdisco
+    v2_answers $how
+    set answer [vsdp [concat [vhead 0] [string map {actpass active} $::AUDIO_SECTION]]]
+    mockrtc::fire [vn_pc v2in] localDescription sdp $answer sdpType answer
+    mockrtc::fire [vn_pc v2in] connectionState state connected
+    v2_mark
+    return v2in
+}
+
+proc v2_mark {} {
+    c.conn clear
+    set ::_emitted {}
+    vn_mark
+}
+
+# Timers due now run (RenegSettled).
+proc v2_settle {} {
+    after 5 {set ::v2_t 1}
+    vwait ::v2_t
+}
+
+# The media calls since the mark, `name what` each, for the ones that matter.
+proc v2_media {} {
+    set out {}
+    foreach c [vn_calls {add-track remove-track republish-track attach-video-sender attach-video-receiver
+            set-local-description set-remote-description set-video-enabled set-screen-enabled
+            set-video-device restart-ice}] {
+        set name [lindex $c 0]
+        set rest [lrange $c 1 end]
+        switch -- $name {
+            set-local-description - set-remote-description { set rest [media_opt $c -type] }
+        }
+        lappend out [string map [list screen-$::v2_who.. ""] [concat $name $rest]]
+    }
+    return $out
+}
+set v2_who x
+
+# Our own screen's track in the pc, as we named it.
+proc v2_track {sid} { dict get [calls_state] $sid share_track }
+
+# An offer of ours: audio, then `mid track dir port` for each video line.
+proc v2_offer {lines {version 5}} {
+    set names 0
+    set secs {}
+    foreach {mid track dir port} $lines {
+        if {$port} { lappend names $mid }
+        set sec [video_section $mid $port actpass $dir]
+        if {$track ne ""} { lappend sec "a=msid:tacky $track" }
+        lappend secs {*}$sec
+    }
+    vsdp [concat [vhead $names $version] $::AUDIO_SECTION $secs]
+}
+
+# The screen asked for on a call that has our camera: offered as content 2.
+proc v2_share {sid} {
+    c.calls set_screen_share -sid $sid -enabled 1
+    v2_offered $sid
+}
+proc v2_offered {sid {mid 2}} {
+    mockrtc::fire [vn_pc $sid] localDescription sdpType offer \
+        sdp [v2_offer [list 1 video sendrecv 9 $mid [v2_track $sid] sendonly 9]]
+}
+proc v2_taken {sid {mid 2} {creator initiator} {senders initiator}} {
+    set c [v_content $creator $mid CC:DD]
+    dict set c attrs senders $senders
+    c.conn feed [v_action $sid content-accept [list $c] ca9]
+}
+# Shared and taken by the peer.
+proc v2_shared {{video 1}} {
+    set sid [v2_call two $video]
+    v2_share $sid
+    v2_taken $sid
+    return $sid
+}
+
+# The peer's screen as a content-add.
+proc v2_theirs {sid {mid s1} {creator responder} {id ca1}} {
+    set c [v_content $creator $mid CC:DD [j category -ns urn:xmpp:jingle:apps:category:0 -name slides]]
+    dict set c attrs senders $creator
+    c.conn feed [v_action $sid content-add [list $c] $id]
+}
+
+# The jingle error condition we answered the peer's stanza $id with.
+proc v2_error {id} {
+    foreach w [c.conn get_written] {
+        if {[xsearch $w -get @id] eq $id && [xsearch $w -get @type] eq "error"} {
+            return [xsearch $w error * -gather tag]
+        }
+    }
+    return ""
+}
+# The peer turns our last set away with a tie-break.
+proc v2_tie {sid} {
+    set id ""
+    foreach w [c.conn get_written] {
+        if {[xsearch $w jingle -get @action] eq "content-add"} { set id [xsearch $w -get @id] }
+    }
+    c.conn feed [j iq -type error -from $::VPEER -to user@test.example.com -id $id {
+        j error -type cancel {
+            j conflict -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            j tie-break -ns urn:xmpp:jingle:errors:1
+        }
+    }]
+}
+proc v2_told {sid} {
+    set out {}
+    foreach e [v_events $sid] {
+        if {[lindex $e 0] in {<ScreenShare> <ScreenWithCamera> <Warning> <VideoEnded>}} { lappend out $e }
+    }
+    return $out
+}
+
+test video-two-the-peer-is-asked {a call asks the peer's full JID whether it takes two videos: screen_with_camera is 0 before the answer, 1 with the feature (and told), 0 without it or with an error; calls status says it of the call and of no call} \
+    {*}$native_env -body {
+        v2_caps
+        set out {}
+        foreach how {two one error} {
+            set sid [c.calls start -to peer@example.com]
+            c.conn feed [calls_jmi_in proceed $sid $::VPEER]
+            v_answer_extdisco
+            set before [dict get [c.calls status -sid $sid] screen_with_camera]
+            set ::_emitted {}
+            set asked [v2_answers $how]
+            lappend out [list $before $asked [dict get [c.calls status -sid $sid] screen_with_camera] \
+                [dict get [lindex [c.calls list] 0] screen_with_camera] [v2_told $sid]]
+            c.calls hangup -sid $sid
+        }
+        lappend out [dict get [c.calls status] screen_with_camera] [catch {c.calls status -sid nosuch}]
+    } -result {{0 1 1 1 {{<ScreenWithCamera> -sid SID -enabled 1}}} {0 1 0 0 {}} {0 1 0 0 {}} 1 1}
+
+test video-two-is-announced-where-it-works {the feature is announced by a backend that takes two videos of a peer's and shows them apart: webrtc, captured screen or not; not datachannel, not the app's; the page's only when it says so} \
+    {*}$native_env -body {
+        set out [expr {$::NS_TWO in [calls_features [::tacky::media capabilities]]}]
+        v2_caps {screenCapture 0 screenTrack 0}
+        lappend out [expr {$::NS_TWO in [calls_features [::tacky::media capabilities]]}]
+        foreach {name args} {host {-emit list -renegotiate 1} remote {} remote {-sfu-caps twoVideos}} {
+            ::tacky::media open $name {*}$args
+            lappend out [expr {$::NS_TWO in [calls_features [::tacky::media capabilities]]}]
+        }
+        ::tacky::media open remote -sfu-caps {}
+        set out
+    } -result {0 1 0 0 1}
+
+test video-two-datachannel-says-no {a backend with one video sender asks nobody and says 0 of the call} \
+    {*}$native_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn feed [calls_jmi_in proceed $sid $::VPEER]
+        v_answer_extdisco
+        list [v2_answers two] [dict get [c.calls status -sid $sid] screen_with_camera]
+    } -result {0 0}
+
+test video-two-the-screen-is-a-content-of-its-own {set_screen_share with a peer that takes two: the screen on a track of its own, offered in a content-add marked slides that only we send on; the camera, its content and its sender untouched; the self-view told apart} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call]
+        c.calls set_screen_share -sid $sid -enabled 1 -parent_window x11:1f
+        set t [v2_track $sid]
+        set asked [string map [list $t TRACK] [v2_media]]
+        mockrtc::fire [vn_pc $sid] videoChannel track $t direction preview mid video channel {kind stream name /f/screen}
+        v2_offered $sid
+        set jn [v_last_jingle content-add]
+        set c [xsearch $jn content -get node]
+        set sent [v_sent]
+        v2_mark
+        v2_taken $sid
+        set row [lindex [c.calls list] 0]
+        list $asked $sent [xsearch $c -get @senders] [xsearch $c description category -get @name] \
+            [xsearch $c transport fingerprint -get body] [xsearch $jn group content -gather @name] \
+            [v2_media] [v_mlines [vn_remote_sdp answer]] [v_events $sid <Renegotiated>] \
+            [dict get $row screen] [dict get $row screen_preview] [dict get $row video_muted] \
+            [dict get $row category] [vn_infos]
+    } -result {{{add-track TRACK -kind video -direction sendonly -source screen} {attach-video-sender TRACK -device-id screen} {set-local-description offer}} {{content-add 2}} initiator slides AA:BB:CC:DD {0 1 2} {{set-remote-description answer}} {{audio 9 0} {video 9 1} {video 9 2}} {{<Renegotiated> -sid SID -video_local 1 -video_remote 1}} 1 /f/screen 0 camera {}}
+
+test video-two-the-end-of-a-share {set_screen_share 0: the track goes first, then a content-remove of it alone, then the pc's own offer, whose dead line is answered rejected; the camera stays as it was} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_shared]
+        set t [v2_track $sid]
+        v2_mark
+        c.calls set_screen_share -sid $sid -enabled 0
+        set at_once [string map [list $t TRACK] [v2_media]]
+        set sent [v_sent]
+        v2_settle
+        mockrtc::fire [vn_pc $sid] localDescription sdpType offer sdp [v2_offer {1 video sendrecv 9 2 "" inactive 9}]
+        list $at_once $sent [lrange [v2_media] 1 end] [v_sent] [v_mlines [vn_remote_sdp answer]] \
+            [v2_told $sid] [dict get [lindex [c.calls list] 0] screen] [vn_infos]
+    } -result {{{remove-track TRACK}} {{content-remove 2}} {{set-local-description offer} {set-remote-description answer}} {{content-remove 2}} {{audio 9 0} {video 9 1} {video 0 2}} {{<ScreenShare> -sid SID -jid user@test.example.com -enabled 0}} 0 {}}
+
+test video-two-a-second-share {shared again after the end: a new track and a new content} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_shared]
+        set first [v2_track $sid]
+        c.calls set_screen_share -sid $sid -enabled 0
+        v2_settle
+        mockrtc::fire [vn_pc $sid] localDescription sdpType offer sdp [v2_offer {1 video sendrecv 9 2 "" inactive 9}]
+        v2_mark
+        c.calls set_screen_share -sid $sid -enabled 1
+        set t [v2_track $sid]
+        mockrtc::fire [vn_pc $sid] localDescription sdpType offer \
+            sdp [v2_offer [list 1 video sendrecv 9 2 "" inactive 0 3 $t sendonly 9]]
+        set sent [v_sent]
+        v2_taken $sid 3
+        list [expr {$t ne $first}] $sent [v_mlines [vn_remote_sdp answer]]
+    } -result {1 {{content-add 3}} {{audio 9 0} {video 9 1} {video 0 2} {video 9 3}}}
+
+test video-two-the-camera-is-turned-alone {set_video while the screen is shared beside: the camera's mute, named, and nothing of the screen; off and on again the share goes on} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_shared]
+        v2_mark
+        c.calls set_video -sid $sid -on 0
+        c.calls set_video -sid $sid -on 1
+        c.calls set_mute -sid $sid -on 1
+        list [v2_media] [vn_infos] [v2_told $sid] [dict get [lindex [c.calls list] 0] screen]
+    } -result {{{set-video-enabled -on 0} {set-video-enabled -on 1} {set-video-enabled -on 1} {set-video-enabled -on 0}} {{mute 1} {unmute 1} {mute 0} {mute 1}} {} 1}
+
+test video-two-the-screen-without-a-camera {a voice call: the screen alone is shared, the camera added beside it later as its own content} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call two 0]
+        c.calls set_screen_share -sid $sid -enabled 1
+        mockrtc::fire [vn_pc $sid] localDescription sdpType offer sdp [v2_offer [list 1 [v2_track $sid] sendonly 9]]
+        v2_taken $sid 1
+        set out [list [v_sent] [va_video_flags]]
+        v2_mark
+        c.calls set_video -sid $sid -on 1
+        set asked [lmap c [v2_media] { lrange $c 0 1 }]
+        mockrtc::fire [vn_pc $sid] localDescription sdpType offer \
+            sdp [v2_offer [list 1 [v2_track $sid] sendonly 9 2 video-9 sendrecv 9]]
+        set c [v_content initiator 2 CC:DD]
+        c.conn feed [v_action $sid content-accept [list $c] ca9]
+        lappend out [lindex $asked 0 0] [lrange $asked end-1 end] [v_sent] [va_video_flags] \
+            [xsearch [v_last_jingle content-add] content description category]
+    } -result {{{content-add 1}} {0 0} add-track {{attach-video-sender video-2} {set-local-description offer}} {{content-add 2}} {1 1} {}}
+
+test video-two-camera-and-screen-in-quick-succession {the camera turned on while the screen's exchange runs waits for it and is added then, not refused} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call two 0]
+        c.calls set_screen_share -sid $sid -enabled 1
+        c.calls set_video -sid $sid -on 1
+        set early [llength [vn_calls add-track]]
+        mockrtc::fire [vn_pc $sid] localDescription sdpType offer sdp [v2_offer [list 1 [v2_track $sid] sendonly 9]]
+        v2_taken $sid 1
+        v2_settle
+        list $early [llength [vn_calls add-track]] [v2_told $sid]
+    } -result {1 2 {{<ScreenShare> -sid SID -jid user@test.example.com -enabled 1}}}
+
+test video-two-stopped-before-it-is-offered {the share ended while its offer is being made: the capture is let go at once and nothing of it reaches the peer} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call]
+        c.calls set_screen_share -sid $sid -enabled 1
+        set t [v2_track $sid]
+        c.calls set_screen_share -sid $sid -enabled 0
+        set media [lindex [string map [list $t TRACK] [v2_media]] end]
+        mockrtc::fire [vn_pc $sid] localDescription sdpType offer \
+            sdp [v2_offer [list 1 video sendrecv 9 2 $t sendonly 9]]
+        list $media [v_sent] [v_mlines [vn_remote_sdp answer]] [dict get [calls_state] $sid reneg]
+    } -result {{remove-track TRACK} {} {{audio 9 0} {video 9 1} {video 0 2}} {}}
+
+test video-two-stopped-before-it-is-answered {ended with the content-add unanswered: the capture let go, a content-remove, the pc's offer answered without it; the peer's late accept is out of order and shares nothing} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call]
+        v2_share $sid
+        set t [v2_track $sid]
+        v2_mark
+        c.calls set_screen_share -sid $sid -enabled 0
+        set media [string map [list $t TRACK] [v2_media]]
+        v2_taken $sid
+        list $media [v_sent] [v_mlines [vn_remote_sdp answer]] [v2_error ca9] \
+            [dict get [lindex [c.calls list] 0] screen] [v_events $sid <Renegotiated>]
+    } -result {{{remove-track TRACK} {set-remote-description answer}} {{content-remove 2}} {{audio 9 0} {video 9 1} {video 0 2}} {unexpected-request out-of-order} 0 {{<Renegotiated> -sid SID -video_local 1 -video_remote 1}}}
+
+test video-two-refused {the peer said it takes two and turns the screen away: the capture is let go, the share over with a reason, the call told as one-video from then on; camera and call go on} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call]
+        v2_share $sid
+        set t [v2_track $sid]
+        v2_mark
+        c.conn feed [v_action $sid content-reject [list [j content -creator initiator -name 2] \
+            [j reason { j failed-application }]]]
+        set media [string map [list $t TRACK] [v2_media]]
+        v2_settle
+        list $media [v_sent] [v2_told $sid] [v_events $sid <Renegotiated>] \
+            [dict get [c.calls status -sid $sid] screen_with_camera] [dict get [calls_state] $sid state] \
+            [dict get [calls_state] $sid vsend] [llength [vn_calls set-local-description]]
+    } -result {{{remove-track TRACK} {set-remote-description answer}} {} {{<ScreenShare> -sid SID -jid user@test.example.com -enabled 0} {<ScreenWithCamera> -sid SID -enabled 0} {<Warning> -sid SID -reason {the screen was not shared: the peer rejected the content (failed-application)}}} {{<Renegotiated> -sid SID -video_local 1 -video_remote 1}} 0 active 1 0}
+
+test video-two-the-peer-takes-it-off {the peer's content-remove of our screen ends the capture} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_shared]
+        set t [v2_track $sid]
+        v2_mark
+        c.conn feed [v_action $sid content-remove [list [j content -creator initiator -name 2]] cr1]
+        list [string map [list $t TRACK] [v2_media]] [v_sent] [v2_told $sid] [dict get [calls_state] $sid state]
+    } -result {{{remove-track TRACK} {set-video-enabled -on 1}} {} {{<ScreenShare> -sid SID -jid user@test.example.com -enabled 0}} active}
+
+test video-two-the-screen-ends-by-itself {the portal's share stopped: the content goes, the camera stays} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_shared]
+        set t [v2_track $sid]
+        v2_mark
+        mockrtc::fire [vn_pc $sid] deviceLost kind camera id screen reason stopped
+        list [string map [list $t TRACK] [v2_media]] [v_sent] [v2_told $sid] [dict get [calls_state] $sid video_muted]
+    } -result {{{remove-track TRACK}} {{content-remove 2}} {{<Warning> -sid SID -reason {screen sharing ended: stopped}} {<ScreenShare> -sid SID -jid user@test.example.com -enabled 0}} 0}
+
+test video-two-no-capture-at-once {no screen to capture, said while it is asked for: nothing is offered} \
+    {*}$native_env -body {
+        v2_caps
+        mockrtc::fail add-track "no screen" *screen*
+        set sid [v2_call]
+        c.calls set_screen_share -sid $sid -enabled 1
+        list [v_sent] [v2_told $sid] [dict get [lindex [c.calls list] 0] screen] [llength [vn_calls set-local-description]]
+    } -result {{} {{<ScreenShare> -sid SID -jid user@test.example.com -enabled 1} {<Warning> -sid SID -reason {the screen was not shared: no screen}} {<ScreenShare> -sid SID -jid user@test.example.com -enabled 0}} 0 0}
+
+test video-two-hold-stops-both-pictures {held, neither the camera nor the screen is sent; after, both are, the capture having been kept} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_shared]
+        v2_mark
+        c.calls set_hold -sid $sid -on 1
+        c.calls set_hold -sid $sid -on 0
+        v2_media
+    } -result {{set-video-enabled -on 0} {set-screen-enabled 0} {set-video-enabled -on 1} {set-screen-enabled 1}}
+
+test video-two-a-one-video-peer-keeps-the-old-way {a peer without the feature: set_screen_share marks the one video and adds nothing, set_video -source screen puts the screen in the camera's place} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call one]
+        c.calls set_video -sid $sid -on 1 -source screen
+        c.calls set_screen_share -sid $sid -enabled 1
+        set on [list [v2_media] [v_sent]]
+        v2_mark
+        c.calls set_video -sid $sid -on 0
+        list $on [v2_media] [v_sent] [dict get [calls_state] $sid share]
+    } -result {{{{set-video-device -id screen}} {{description-info 1}}} {{set-video-enabled -on 0} {set-video-device -id {}}} {{session-info {}} {description-info 1}} 0}
+
+test video-two-the-peers-screen {the peer's content-add marked slides: its screen, on a stream of its own, told by <ScreenShare> with mid and name and in the row, the camera's flags and category as they were; its content-remove is the end of it alone} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call]
+        v2_theirs $sid
+        mockrtc::fire [vn_pc $sid] track track rs1 kind video mid s1
+        mockrtc::fire [vn_pc $sid] videoChannel track rs1 direction incoming mid s1 channel {kind stream name /f/their-screen}
+        set before [v2_told $sid]
+        mockrtc::fire [vn_pc $sid] localDescription sdpType answer \
+            sdp [v2_offer {1 video sendrecv 9 s1 "" recvonly 9}]
+        set row [lindex [c.calls list] 0]
+        set out [list $before [v2_told $sid] [lsearch -all -inline [v2_media] attach*] [v_sent] \
+            [dict get $row peer_screen] [dict get $row peer_screen_track] [dict get $row category] \
+            [dict get $row video_remote] [vn_infos]]
+        v2_mark
+        c.conn feed [v_action $sid content-remove [list [j content -creator responder -name s1]] cr1]
+        lappend out [v2_told $sid] [dict exists [lindex [c.calls list] 0] peer_screen] \
+            [v_mlines [vn_remote_sdp offer]] [va_video_flags]
+    } -result {{} {{<ScreenShare> -sid SID -jid peer@example.com -enabled 1 -mid s1 -name /f/their-screen}} {{attach-video-receiver rs1}} {{content-accept s1}} s1 /f/their-screen camera 1 {} {{<ScreenShare> -sid SID -jid peer@example.com -enabled 0 -mid s1}} 0 {{audio 9 0} {video 9 1} {video 0 s1}} {1 1}}
+
+test video-two-mutes-and-categories-are-the-cameras {with the peer's screen beside: its mute naming the screen's content moves nothing, a description-info of the camera's is the camera's} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call]
+        v2_theirs $sid
+        mockrtc::fire [vn_pc $sid] localDescription sdpType answer sdp [v2_offer {1 video sendrecv 9 s1 "" recvonly 9}]
+        v2_mark
+        c.conn feed [v_action $sid session-info [list [j mute -ns urn:xmpp:jingle:apps:rtp:info:1 -creator responder -name s1]] m1]
+        set out [dict get [lindex [c.calls list] 0] peer_video_muted]
+        c.conn feed [v_action $sid description-info [list [j content -creator responder -name s1 {
+            j description -ns $::NS_RTP -media video { j category -ns urn:xmpp:jingle:apps:category:0 -name slides }
+        }]] d1]
+        lappend out [v2_told $sid] [dict get [lindex [c.calls list] 0] category]
+    } -result {0 {} camera}
+
+test video-two-a-second-screen-of-theirs-refused {one shared screen of a peer's at a time} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call]
+        v2_theirs $sid
+        mockrtc::fire [vn_pc $sid] localDescription sdpType answer sdp [v2_offer {1 video sendrecv 9 s1 "" recvonly 9}]
+        c.conn clear
+        v2_theirs $sid s2 responder ca2
+        list [v_sent] [dict get [lindex [c.calls list] 0] peer_screen]
+    } -result {{{content-reject s2}} s1}
+
+test video-two-both-share {our screen and the peer's at once: two contents, each its owner's, told apart} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_shared]
+        v2_mark
+        v2_theirs $sid
+        mockrtc::fire [vn_pc $sid] localDescription sdpType answer \
+            sdp [v2_offer [list 1 video sendrecv 9 2 [v2_track $sid] sendonly 9 s1 "" recvonly 9]]
+        set row [lindex [c.calls list] 0]
+        set sent [v_sent]
+        c.calls set_screen_share -sid $sid -enabled 0
+        list $sent [dict get $row screen] [dict get $row peer_screen] [v_sent] \
+            [dict get [lindex [c.calls list] 0] peer_screen]
+    } -result {{{content-accept s1}} 1 s1 {{content-accept s1} {content-remove 2}} s1}
+
+test video-two-crossing-we-are-the-initiator {both add at once, the call ours: the peer's is answered with a tie-break (XEP-0166 7.2.16) and ours goes on, also while our offer is only being made} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call]
+        c.calls set_screen_share -sid $sid -enabled 1
+        v2_theirs $sid s1 responder early
+        v2_offered $sid
+        v2_theirs $sid s1 responder late
+        v2_taken $sid
+        list [v2_error early] [v2_error late] [v_sent] [dict get [lindex [c.calls list] 0] screen] \
+            [dict get [calls_state] $sid share_name]
+    } -result {{conflict tie-break} {conflict tie-break} {{content-add 2}} 1 2}
+
+# We are the responder, the screen offered as content 1.
+proc v2_callee_share {} {
+    set sid [v2_callee]
+    c.calls set_screen_share -sid $sid -enabled 1
+    mockrtc::fire [vn_pc $sid] localDescription sdpType offer sdp [v2_offer [list 1 [v2_track $sid] sendonly 9]]
+    return $sid
+}
+# How it went on: theirs taken, ours offered again on the same track (the
+# user picks once).
+proc v2_after_theirs {sid t} {
+    set media [string map [list $t TRACK] [v2_media]]
+    mockrtc::fire [vn_pc $sid] localDescription sdpType answer sdp [v2_offer {s1 "" recvonly 9}]
+    v2_settle
+    set again [expr {[v2_track $sid] eq $t}]
+    mockrtc::fire [vn_pc $sid] localDescription sdpType offer \
+        sdp [v2_offer [list s1 "" recvonly 9 2 $t sendonly 9]]
+    v2_taken $sid 2 responder responder
+    list $media $again [v_sent] [dict get [lindex [c.calls list] 0] screen] \
+        [dict get [lindex [c.calls list] 0] peer_screen] [v_mlines [vn_remote_sdp offer]] \
+        [v_mlines [vn_remote_sdp answer]] [v2_told $sid]
+}
+set V2_AFTER {{{republish-track TRACK} {set-remote-description answer} {set-remote-description offer} {set-local-description answer}} 1 {{content-accept s1} {content-add 2}} 1 s1 {{audio 9 0} {video 0 1} {video 9 s1}} {{audio 9 0} {video 9 s1} {video 9 2}} {{<ScreenShare> -sid SID -jid peer@example.com -enabled 1 -mid s1}}}
+
+test video-two-crossing-theirs-first {both add at once, the call theirs, their content-add read before the tie-break of ours: theirs is taken, ours offered again after it without a new pick} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_callee_share]
+        set wire [c.conn get_written]
+        set t [v2_track $sid]
+        v2_mark
+        v2_theirs $sid s1 initiator
+        v2_after_theirs $sid $t
+    } -result $V2_AFTER
+
+test video-two-crossing-the-tie-break-first {the same with the tie-break read first: ours waits for theirs} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_callee_share]
+        set t [v2_track $sid]
+        v2_tie $sid
+        v2_mark
+        v2_theirs $sid s1 initiator
+        v2_after_theirs $sid $t
+    } -result $V2_AFTER
+
+test video-two-crossing-while-our-offer-is-made {theirs comes before our offer is even there: held, then taken in its place} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_callee]
+        c.calls set_screen_share -sid $sid -enabled 1
+        set t [v2_track $sid]
+        v2_mark
+        v2_theirs $sid s1 initiator
+        set held [v2_media]
+        mockrtc::fire [vn_pc $sid] localDescription sdpType offer sdp [v2_offer [list 1 $t sendonly 9]]
+        list $held [v2_after_theirs $sid $t]
+    } -result [list {} $V2_AFTER]
+
+test video-two-a-tie-break-and-nothing-after {turned away with a tie-break and no action of the peer's comes: offered again, and given up after MAX_SHARE_TRIES} \
+    {*}$native_env -body {
+        set ::tacky_calls::TIE_WAIT_MS 5
+        set ::tacky_calls::MAX_SHARE_TRIES 2
+        try {
+            v2_caps
+            set sid [v2_callee_share]
+            set t [v2_track $sid]
+            set n {}
+            foreach try {1 2} {
+                v2_tie $sid
+                after 30 {set ::v2_t 1}; vwait ::v2_t
+                lappend n [llength [vn_calls set-local-description]]
+                mockrtc::fire [vn_pc $sid] localDescription sdpType offer sdp [v2_offer [list 1 $t sendonly 9]]
+            }
+            v2_mark
+            c.calls list
+            set was [dict get [lindex [c.calls list] 0] screen]
+            c.conn feed [v_action $sid content-reject [list [j content -creator responder -name 1]]]
+            list $n $was [dict get [lindex [c.calls list] 0] screen] [dict get [calls_state] $sid state]
+        } finally {
+            set ::tacky_calls::TIE_WAIT_MS 1500
+            set ::tacky_calls::MAX_SHARE_TRIES 5
+        }
+    } -result {{2 3} 1 0 active}
+
+test video-two-an-ice-restart-waits {the path breaks while the screen is being added: the restart comes after the exchange and names all three contents} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call]
+        v2_share $sid
+        v2_mark
+        mockrtc::fire [vn_pc $sid] connectionState state failed
+        set early [v2_media]
+        v2_taken $sid
+        v2_settle
+        set media [v2_media]
+        c.conn clear
+        mockrtc::fire [vn_pc $sid] localDescription sdpType offer \
+            sdp [string map {abcd wxyz} [v2_offer [list 1 video sendrecv 9 2 [v2_track $sid] sendonly 9]]]
+        list $early $media [v_sent] [dict get [calls_state] $sid state]
+    } -result {{} {{set-remote-description answer} restart-ice {set-local-description offer}} {{transport-info {0 1 2}}} active}
+
+test video-two-the-peers-restart-waits {the caller restarts ICE while our screen is being added: followed once ours is over, its later candidates with it} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_callee_share]
+        v2_mark
+        foreach n {1 2} {
+            c.conn feed [v_action $sid transport-info [list [j content -creator initiator -name 0 {
+                j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag new -pwd newnewnewnew {
+                    j candidate -component 1 -foundation $n -generation 0 -id c$n -ip 192.0.2.$n -port 5000 \
+                        -priority 1 -protocol udp -type host
+                }
+            }]] ti$n]
+        }
+        set early [v2_media]
+        v2_taken $sid 1 responder responder
+        v2_settle
+        set sdp [vn_remote_sdp offer]
+        list $early [v2_media] [v_lines $sdp {^a=ice-ufrag:}] \
+            [regexp -all -inline {192\.0\.2\.\d} $sdp] [v_mlines $sdp]
+    } -result {{} {{set-remote-description answer} {set-remote-description offer} {set-local-description answer}} {a=ice-ufrag:def a=ice-ufrag:new} {192.0.2.1 192.0.2.2} {{audio 9 0} {video 9 1}}}
+
+test video-two-their-add-during-a-restart {a content-add while an ICE restart has the pc is told to come again (tie-break), not refused for good} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call]
+        mockrtc::fire [vn_pc $sid] connectionState state failed
+        v2_theirs $sid
+        list [v2_error ca1] [v_sent]
+    } -result {{conflict tie-break} {}}
+
+test video-two-a-remove-during-our-exchange {the peer takes its screen off while our camera is being added: over at once for the host, and for the pc after the exchange} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call two 0]
+        v2_theirs $sid
+        mockrtc::fire [vn_pc $sid] localDescription sdpType answer sdp [v2_offer {s1 "" recvonly 9}]
+        c.calls set_screen_share -sid $sid -enabled 1
+        mockrtc::fire [vn_pc $sid] localDescription sdpType offer \
+            sdp [v2_offer [list s1 "" recvonly 9 2 [v2_track $sid] sendonly 9]]
+        v2_mark
+        c.conn feed [v_action $sid content-remove [list [j content -creator responder -name s1]] cr1]
+        set out [list [v2_told $sid] [v2_media]]
+        v2_taken $sid
+        lappend out [v_mlines [vn_remote_sdp answer]]
+        v2_settle
+        lappend out [v_mlines [vn_remote_sdp offer]]
+    } -result {{{<ScreenShare> -sid SID -jid peer@example.com -enabled 0 -mid s1}} {} {{audio 9 0} {video 0 s1} {video 9 2}} {{audio 9 0} {video 0 s1} {video 9 2}}}
+
+test video-two-taken-back-before-our-answer {the peer takes its screen off before our pc answered the content-add: no content-accept, no <ScreenShare>, the line rejected next} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call]
+        v2_theirs $sid
+        c.conn feed [v_action $sid content-remove [list [j content -creator responder -name s1]] cr1]
+        mockrtc::fire [vn_pc $sid] localDescription sdpType answer sdp [v2_offer {1 video sendrecv 9 s1 "" recvonly 9}]
+        v2_settle
+        list [v_sent] [v2_told $sid] [v_mlines [vn_remote_sdp offer]]
+    } -result {{} {} {{audio 9 0} {video 9 1} {video 0 s1}}}
+
+test video-two-the-call-ends-shared {hanging up while sharing closes the pc and leaves no timer} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_shared]
+        c.calls set_screen_share -sid $sid -enabled 0
+        set timer [dict get [calls_state] $sid next_timer]
+        c.calls hangup -sid $sid
+        list [expr {$timer ne ""}] [expr {$timer in [tacky::clock after info]}] [llength [vn_calls close-peer]]
+    } -result {1 0 1}
+
+# The page, one that says it has two videos.
+set page_two_env [tacky_env -mock conn -capture-emit 1 -backend-client {
+    -host test.example.com -port 5222
+    -username user -password pass -resource res
+    -owner ::tacky
+} -bound-jid user@test.example.com/res -backend-args {-media remote -media-sfu-caps twoVideos}]
+
+proc v2_page_call {how} {
+    set sid [c.calls start -to peer@example.com -video 1]
+    c.conn feed [calls_jmi_in proceed $sid $::VPEER]
+    v_answer_extdisco
+    v2_answers $how
+    c.calls local_description -sid $sid -sdp $::VIDEO_OFFER -type offer
+    c.conn feed [va_accept $sid [list [va_audio 0] [va_video 1]]]
+    c.calls media_state -sid $sid -state connected
+    c.conn clear
+    set ::_emitted {}
+    return $sid
+}
+proc v2_page {sid} {
+    lmap e [v_events $sid] { if {![string match <Media* [lindex $e 0]]} continue; lindex $e 0 }
+}
+
+test video-two-the-page {a page that says twoVideos: set_screen_share asks it for the screen on the call's pc, its offer marked a=content:slides (or its msid track id screen) is a content-add with the category, and the end is a content-remove and <MediaRemoveScreen>, its next offer answered} \
+    {*}$page_two_env -body {
+        set sid [v2_page_call two]
+        c.calls set_screen_share -sid $sid -enabled 1
+        set out [list [v2_page $sid]]
+        set offer [v2_offer {1 video sendrecv 9 2 screen sendonly 9}]
+        c.calls local_description -sid $sid -type offer -sdp $offer
+        set c [xsearch [v_last_jingle content-add] content -get node]
+        lappend out [xsearch $c -get {@name @senders}] [xsearch $c description category -get @name]
+        v2_taken $sid
+        lappend out [v_mlines [v_remote_sdp $sid answer]]
+        c.conn clear
+        set ::_emitted {}
+        c.calls set_screen_share -sid $sid -enabled 0
+        lappend out [v_sent] [v2_page $sid]
+        c.calls local_description -sid $sid -type offer -sdp [v2_offer {1 video sendrecv 9 2 "" inactive 9}]
+        lappend out [v_sent] [v_mlines [v_remote_sdp $sid answer]]
+    } -result {<MediaAddScreen> {2 initiator} slides {{audio 9 0} {video 9 1} {video 9 2}} {{content-remove 2}} <MediaRemoveScreen> {{content-remove 2}} {{audio 9 0} {video 9 1} {video 0 2}}}
+
+test video-two-the-page-sees-the-peers {the page gets the peer's screen as a line marked a=content:slides, and <ScreenShare> names its mid} \
+    {*}$page_two_env -body {
+        set sid [v2_page_call one]
+        v2_theirs $sid
+        set line [v_lines [v_remote_sdp $sid offer] {^a=content:}]
+        c.calls local_description -sid $sid -type answer -sdp [v2_offer {1 video sendrecv 9 s1 "" recvonly 9}]
+        list $line [v_events $sid <ScreenShare>] [dict get [lindex [c.calls list] 0] peer_screen] \
+            [dict get [lindex [c.calls list] 0] category]
+    } -result {a=content:slides {{<ScreenShare> -sid SID -jid peer@example.com -enabled 1 -mid s1}} s1 camera}
+
+test video-two-the-page-and-a-one-video-peer {the same page with a peer that takes one: the old way, no <MediaAddScreen>} \
+    {*}$page_two_env -body {
+        set sid [v2_page_call one]
+        c.calls set_screen_share -sid $sid -enabled 1
+        list [v2_page $sid] [v_sent] [dict get [c.calls status -sid $sid] screen_with_camera]
+    } -result {{} {{description-info 1}} 0}
+
 cleanupTests

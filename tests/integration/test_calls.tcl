@@ -344,12 +344,11 @@ namespace eval ::test::calls_int {
 
     # --- The screen in a one-to-one call (issue #101) ---
     #
-    # A one-to-one call carries one video content: the screen goes on it in
-    # place of the camera (set_video -source screen), the peer told by the
-    # content's category, nothing renegotiated and nothing dropped. Camera
-    # and screen at the same time is a call on an SFU's (calls status'
-    # screen_with_camera; test_mux_voice.tcl's mux-voice-camera-and-screen),
-    # and a peer that knows one video gets one from us whatever we run.
+    # On the call's one video the screen goes in place of the camera
+    # (set_video -source screen), the peer told by the content's category,
+    # nothing renegotiated and nothing dropped: what a peer that takes one
+    # video gets. Between two that take two it goes beside the camera
+    # (set_screen_share alone, calls.tcl "Two videos").
     ::tcltest::testConstraint screenMedia [expr {[server_media_backend] eq "webrtc"}]
 
     proc rowOf {acc sid} {
@@ -395,6 +394,39 @@ namespace eval ::test::calls_int {
             lappend out [expr {"failed" in [::test::calls_int::states Romeo $sid]}] \
                 [expr {"failed" in [::test::calls_int::states Juliet $sid]}]
         } -result {1 screen camera active active 1 1 0 0 0 0 0}
+
+    test calls-int-video-call-camera-and-screen-at-once \
+        {Romeo's video call to Juliet, both libtacky's on the webrtc backend: each learns by disco#info that the other takes two videos; Romeo's set_screen_share adds the screen beside his camera, a stream of its own in Juliet's row while her view of his camera stays; Juliet shares too; Romeo's ends and hers goes on; nobody is warned (issue #101)} \
+        {*}$common -constraints {withServer realMedia screenMedia} -body {
+            set sid [tacky calls start -acc $ROMEO -to $JULIET -video 1]
+            waitUntil {[set ::test::calls_int::IncomingSid] eq $sid}
+            tacky calls accept -acc $JULIET -sid $sid
+            waitUntil {
+                "active" in [::test::calls_int::states Romeo $sid] &&
+                "active" in [::test::calls_int::states Juliet $sid]
+            } 30000
+            waitUntil {[dict get [tacky calls status -acc $::test::calls_int::ROMEO -sid $sid] screen_with_camera]
+                && [dict get [tacky calls status -acc $::test::calls_int::JULIET -sid $sid] screen_with_camera]} 15000
+            tacky calls set_screen_share -acc $ROMEO -sid $sid -enabled 1
+            waitUntil {[dict exists [::test::calls_int::rowOf $::test::calls_int::JULIET $sid] peer_screen_track]} 15000
+            set jr [rowOf $JULIET $sid]
+            set out [list [expr {[dict get $jr peer_screen_track] ne [dict get $jr video_track]}] [dict get $jr category]]
+            tacky calls set_screen_share -acc $JULIET -sid $sid -enabled 1
+            waitUntil {[dict exists [::test::calls_int::rowOf $::test::calls_int::ROMEO $sid] peer_screen_track]} 15000
+            tacky calls set_screen_share -acc $ROMEO -sid $sid -enabled 0
+            waitUntil {![dict exists [::test::calls_int::rowOf $::test::calls_int::JULIET $sid] peer_screen]} 15000
+            set rr [rowOf $ROMEO $sid]
+            set jr [rowOf $JULIET $sid]
+            lappend out [dict get $rr screen] [dict get $jr screen] [dict exists $rr peer_screen_track] \
+                [dict get $rr video_remote] [dict get $jr video_remote] [dict get $rr state] [dict get $jr state] \
+                [llength [set ::test::calls_int::RomeoWarnings]] [llength [set ::test::calls_int::JulietWarnings]]
+            tacky calls hangup -acc $ROMEO -sid $sid
+            waitUntil {
+                "ended" in [::test::calls_int::states Romeo $sid] &&
+                "ended" in [::test::calls_int::states Juliet $sid]
+            }
+            set out
+        } -result {1 camera 0 1 1 1 1 active active 0 0}
 
     # The caller's offer with its video as Firefox writes it under max-bundle
     # (RFC 8843): port 0, a=bundle-only. The engine's own is port 9.

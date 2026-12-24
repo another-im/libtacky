@@ -26,8 +26,10 @@ connection:
 It carries `rejected` when the host's own offer was not taken. Only one
 renegotiation runs at a time, so offer only once the call is `<Active>`
 and the previous one has ended. If the two sides add video at the same
-moment, both are rejected; try again. `set_screen_share` needs a video
-content, so call it after video was added. A group call's leg
+moment, both are rejected; try again. With a peer that takes two videos (below)
+the caller's goes through: the other's offer is rolled back by the caller's,
+comes back as `<Renegotiated> -rejected 1`, and is made again after it. `set_screen_share` needs a video content, so call it after
+video was added, unless the screen goes beside the camera (below). A group call's leg
 renegotiates as a 1:1 call does; a Matrix call does not.
 
 Since 1.5.0 `<Renegotiated>` also comes, with both flags false, when the peer
@@ -68,6 +70,51 @@ picker or stops sharing from the system, our video is muted and the host
 gets `<ScreenShare>` for itself with `enabled 0` and a `<Warning>`. Turning
 the camera on again opens the camera. Android, Windows and macOS have no
 screen source yet, and the `remote` backend's host shares its own.
+
+### Camera and screen at the same time
+
+Since 1.5.0 a call can carry both. It takes this device and the peer: read
+`screen_with_camera` in `calls status -sid`, or in the call's row, before you
+offer it. It is false at first and `<ScreenWithCamera>` says when it changes.
+
+Where it is true, the words are those of a group call:
+
+- `set_screen_share -enabled 1` starts the screen and `-enabled 0` ends it,
+  with the camera on, off or never there. `parent_window` is the picker's.
+- `set_video` turns the camera alone.
+- Our screen's self-view is a `<VideoPreview>` with `source screen` and the
+  row's `screen_preview`. The camera keeps its own.
+- The peer's screen is a `<ScreenShare>` with `mid`, and with `name` once it
+  has a stream; in the row, `peer_screen` and `peer_screen_track`. A
+  `<ScreenShare>` without `mid` is the older kind: the screen is in the
+  camera's place, on `<VideoTrack>`'s stream.
+
+Where it is false nothing changed: the screen replaces the camera
+(`set_video -source screen`, then `set_screen_share`). A peer that said it
+takes two and turns the screen away ends the share with a `<Warning>`, and
+the call is one video from then on.
+
+Ending a share lets the capture go at once. A call on hold sends neither
+picture, and keeps the capture. In a Muji call every participant gets the
+screen the way their client takes it, so there `calls status` without a call
+is what to read. `set_video` turns the camera while the share goes on, as long
+as somebody there takes two videos; with nobody who does, our video off still
+ends the share.
+
+A page (the `remote` backend) opts in with `twoVideos` in `-media-sfu-caps`.
+It then gets `<MediaAddScreen>` and `<MediaRemoveScreen>` for a call's own
+peer connection. It must:
+
+- put the screen on a transceiver of its own (`addTransceiver`, `sendonly`),
+  since `addTrack` would take the line that brings the peer's screen;
+- mark the line `a=content:slides` in the offer it reports, or give it a
+  track id `screen`;
+- offer only while its signalling state is `stable`, and again after a
+  rollback;
+- show the line whose mid `<ScreenShare>` names apart from the camera's.
+
+Between libtacky's own clients only this was tried. `datachannel` and `host`
+stay with one video.
 
 ### A contact that does not announce XEP-0353
 

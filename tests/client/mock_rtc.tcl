@@ -51,7 +51,7 @@ namespace eval mockrtc {
         set-audio-volume attach-video-sender attach-video-receiver
         set-video-enabled set-video-device open-preview close-preview stats
         set-frame-transform set-codec-preference set-screen-parent restart-ice
-        republish-track
+        republish-track remove-track set-screen-enabled
         generate-certificate
     }
     # What generate-certificate answers (the `certificate` capability, off

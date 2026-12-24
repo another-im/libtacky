@@ -251,7 +251,7 @@
       "open": true,
       "fields": {
         "audio_muted": {"type": "bool", "required": true, "doc": "We muted our audio (set_mute)."},
-        "category": {"type": "ContentCategory", "doc": "Since 1.2.0. What the peer's video shows (XEP-0507): `camera`, or `screen` while it shares its screen (its video's category slides); absent on a call without video."},
+        "category": {"type": "ContentCategory", "doc": "Since 1.2.0. What the peer's video shows (XEP-0507): `camera`, or `screen` while it shares its screen (its video's category slides); absent on a call without video. A screen beside the camera is peer_screen, not this."},
         "encryption": {"type": "string", "doc": "`none`, or `omemo` once the peer's DTLS fingerprint was opened with OMEMO."},
         "gateway": {"type": "string", "doc": "Since 1.3.0-rc1. The peer is a gateway's user (its domain's disco#info has an identity of category gateway): that identity's type, `telegram` for tackygram; \"\" for anyone else, and until the domain answered. Such a call shows no SAS of ours (sas empty until the gateway's own emoji come, calls.tcl \"A gateway's SAS\"); its contents change as any peer's do (a content-add either way)."},
         "group": {"type": "jid", "doc": "For one leg of a group call (see `groupcall`) the call's room; `\"\"` for a one-to-one call. A leg never rings: it has no <Outgoing> or <Incoming>, and its <Active>, <Ended>, <Failed>, <Warning>, <VideoTrack>, <VideoPreview> and <VideoEnded> are the group call's, by the sid `groupcall <PeerJoined>` gave. Leave legs out of one-to-one call screens."},
@@ -261,11 +261,16 @@
         "peer_audio_muted": {"type": "bool", "required": true, "doc": "The peer muted its audio (<PeerState>)."},
         "peer_held": {"type": "bool", "required": true, "doc": "The peer has us on hold (<PeerState>)."},
         "peer_ringing": {"type": "bool", "required": true},
+        "peer_screen": {"type": "string", "doc": "Since 1.5.0. The peer shares its screen beside its camera: the content's name, which is the mid of the peer connection's line (a page finds the track by it). Its frames are on peer_screen_track. Absent otherwise; a screen in the camera's place is `category` screen."},
+        "peer_screen_track": {"type": "string", "doc": "Since 1.5.0. The stream of that screen, as video_track names the camera's; absent on a page."},
         "peer_video_muted": {"type": "bool", "required": true, "doc": "The peer muted its video (<PeerState>)."},
         "sas": {"type": "list<int>", "doc": "The short authentication string once both DTLS fingerprints are known (calls.tcl, \"The SAS\"): seven indices into the SAS emoji (eight with sas_committed, since 1.3.5), and the emoji and names they stand for, in order. On a call to a gateway's user, once the gateway sent its network's emoji (calls.tcl, \"A gateway's SAS\", since 1.1.15): no indices, those emoji (Telegram's four), and empty names."},
         "sas_committed": {"type": "bool", "doc": "Since 1.3.5. The SAS is the committed one (calls.tcl, \"The SAS commitment\"): eight indices, each side having bound its nonce and DTLS fingerprint (its certificate made before its pc) before it learned the other's nonce, so a fingerprint swapped in the signalling cannot be ground to match. False: the older seven, from a peer without the commitment (or one a server stripped it from): weaker, show it so."},
         "sas_emoji": {"type": "list<string>"},
         "sas_names": {"type": "list<string>"},
+        "screen": {"type": "bool", "doc": "Since 1.5.0. We share our screen in this call (set_screen_share), beside the camera or in its place."},
+        "screen_preview": {"type": "string", "doc": "Since 1.5.0. The self-view of the screen we share beside the camera, as video_preview is the camera's. Absent without one."},
+        "screen_with_camera": {"type": "bool", "doc": "Since 1.5.0. Camera and screen go together in this call: this device sends both and the peer said it takes two videos. set_screen_share then shares the screen beside the camera and set_video turns the camera alone. False until the peer answered (<ScreenWithCamera> tells the change), and for a peer that takes one video: there the screen replaces the camera (set_video source screen, then set_screen_share)."},
         "sid": {"type": "string"},
         "since": {"type": "timestamp_us", "doc": "Since 1.5.0. When the call first connected, as <Active> tells it; absent before."},
         "state": {"type": "string", "doc": "`proposed|ringing|proceeded|new|connecting|active`; nothing terminal is ever listed."},
@@ -313,7 +318,7 @@
         "backends": {"type": "map<string>", "required": true, "doc": "media backends: name -> open, available or loadable."},
         "media": {"type": "MediaStatus", "required": true},
         "screen": {"type": "bool", "doc": "Since 1.2.0: calls share a screen here (set_video source screen): the in-process webrtc backend on desktop Linux, through xdg-desktop-portal and PipeWire. 0 on the page's backend (it shares its own), Android, Windows and macOS."},
-        "screen_with_camera": {"type": "bool", "doc": "Since 1.5.0: in a call on an SFU (a MatrixRTC call, a MUX voice channel's) this device shares its screen while its camera is on, and either is turned on or off without the other (groupcall set_screen_share and set_video, in any order). 1 on the page's backend (it captures both itself; so in the browser build) and on the in-process webrtc backend where it captures a screen (`screen`: desktop Linux), whose screen then has a video track of its own beside the camera's; 0 on the host app's media (it takes no track of ours in a call under way), on a backend with one video sender and where no screen is captured: there a screen is shared only in a call joined without the camera, and set_screen_share with the camera on is an error. Read it before offering both at once. A one-to-one call and a Muji call carry one video whatever this says: the screen replaces the camera there (set_video source screen)."}
+        "screen_with_camera": {"type": "bool", "doc": "Since 1.5.0. Camera and screen go together, either turned without the other. Without `sid`: in a call on an SFU (a MatrixRTC call, a MUX voice channel's), and in a Muji call on the same backends (on the page: of one that said `twoVideos` in -media-sfu-caps), where a participant who takes one video sees the screen in the camera's place. With `sid`: in that one-to-one call, so it depends on the peer too (CallRow.screen_with_camera). 1 on the page's backend and on the in-process webrtc backend where it captures a screen (desktop Linux); 0 on the host app's media, on a backend with one video sender (datachannel) and where no screen is captured. Read it before offering both at once."}
       }
     },
     "CameraDevice": {
@@ -973,7 +978,7 @@
         "preview": {"type": "GroupcallPreview", "required": true, "doc": "Our self-view for the whole call (see GroupcallCall.preview); empty when none."},
         "reason": {"type": "string", "required": true, "doc": "With `ended`, why, as <Left> says it; `\"\"` for our own leave."},
         "screen": {"type": "bool", "doc": "Since 1.3.0, a MatrixRTC call's: we share our screen (set_screen_share). Since 1.3.0-rc9 a Muji call's too, while we are in it: every leg's video sends or is marked the screen, a leg that comes up later included."},
-        "screen_preview": {"type": "GroupcallPreview", "doc": "Since 1.5.0, a MatrixRTC call's and a MUX voice channel's, on the in-process webrtc backend while we share our screen beside the camera (CallsStatus.screen_with_camera): the shared screen's own self-view, a video channel as `preview` is the camera's; absent otherwise. Where the screen takes the one video sender (a backend without that track) the screen's self-view is `preview`, as before."},
+        "screen_preview": {"type": "GroupcallPreview", "doc": "Since 1.5.0, a MatrixRTC call's, a MUX voice channel's and a Muji call's, on the in-process webrtc backend while we share our screen beside the camera (CallsStatus.screen_with_camera): the shared screen's own self-view, a video channel as `preview` is the camera's; absent otherwise. Where the screen takes the one video sender (a backend without that track) the screen's self-view is `preview`, as before."},
         "since": {"type": "timestamp_us", "required": true, "doc": "When we announced ourselves, 0 before."},
         "unencrypted": {"type": "bool", "doc": "Since 1.3.0-rc9, a Muji call's: something of it went unencrypted because the user allowed it (start, invite or join with allow_clear): an invite or answer sent in the clear where it could not be sealed, or a leg whose participant sent its DTLS fingerprint without OMEMO (that participant's encryption `clear`). Show it for the whole call; a <Warning> code `unencrypted` says each time. False otherwise, and never set without the user's allow_clear."},
         "video": {"type": "bool", "required": true, "doc": "We joined with video."},
@@ -1000,7 +1005,7 @@
         "sas": {"type": "list<int>", "doc": "Since 1.0.7. The leg's short authentication string once both DTLS fingerprints are known: seven indices into the SAS emoji, as calls <Security> gives them, sealed or not. Absent before."},
         "sas_emoji": {"type": "list<string>", "doc": "Since 1.0.7. The SAS as emoji (calls <Security> sas_emoji)."},
         "sas_names": {"type": "list<string>", "doc": "Since 1.0.7. The SAS emoji's names (calls <Security> sas_names)."},
-        "screen": {"type": "string", "doc": "Since 1.3.0, a MatrixRTC call's: their shared screen's incoming video, as `stream` names the camera's (a frame stream's name, or the page's track id); `\"\"` while they share none or before it plays. Since 1.3.0-beta6 a MUX voice channel's call's too, only while we watch it (`watching`); since 1.3.0-rc11 a MatrixRTC call's also only while we watch it."},
+        "screen": {"type": "string", "doc": "Since 1.3.0, a MatrixRTC call's: their shared screen's incoming video, as `stream` names the camera's (a frame stream's name, or the page's track id); `\"\"` while they share none or before it plays. Since 1.3.0-beta6 a MUX voice channel's call's too, only while we watch it (`watching`); since 1.3.0-rc11 a MatrixRTC call's also only while we watch it. Since 1.5.0 a Muji call's participant who shares it beside their camera (on the page the mid of the leg's line); one who shares it in the camera's place shows it on `stream`."},
         "stream": {"type": "string", "required": true, "doc": "Their incoming video: a frame stream's name, or on the host backend the track's id, or (since 1.3.0, a MatrixRTC call) on the page the track id it reported with calls media_track; `\"\"` without."},
         "trust": {"type": "string", "doc": "Since 1.0.7. With `omemo`, that device's trust (calls <Security> trust); `\"\"` with `none`."},
         "video": {"type": "bool", "required": true, "doc": "They announced a video content."},
@@ -4950,18 +4955,19 @@
         },
         "set_screen_share": {
           "kind": "request",
-          "doc": "Share the screen on a live video call instead of the camera, or go back to the camera (XEP-0507, since 1.2.0): the call's video contents are marked with their category (slides for the screen, speaker for the camera) in a description-info, so the peer lays the video out as a screen; <ScreenShare> reports it. The pixels are switched apart from it: set_video source screen on an in-process backend that captures a screen (`calls status` screen), or the host's own capture into its track (a host or remote backend). Since 1.5.0 enabled 0 while that backend captures the screen ends the capture too, our video off until set_video turns it on. An error on a call with no video or no session yet.",
+          "doc": "Share the screen on a live call, or stop. Where camera and screen go together in this call (CallRow.screen_with_camera, since 1.5.0) this starts and ends the screen alone, on a video of its own (a Jingle content-add with the category slides, taken off with a content-remove), video or not, the camera untouched: the in-process backend asks the user for the screen, the page gets <MediaAddScreen>. A peer that turns it away ends the share with a <Warning>. In any other call (XEP-0507, since 1.2.0) the call's video is marked with its category (slides, or speaker for the camera) in a description-info, so the peer lays it out as a screen, and the picture is switched apart from it: set_video source screen on an in-process backend that captures one (`calls status` screen), or the host's own capture into its track; enabled 0 while that backend captures the screen ends the capture too, our video off until set_video turns it on (since 1.5.0); an error there on a call with no video. <ScreenShare> reports it. An error on a call with no session yet.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "enabled": {"type": "bool", "required": true, "doc": "Share the screen (1) or the camera (0)."},
+            "enabled": {"type": "bool", "required": true, "doc": "Share the screen (1) or stop (0)."},
+            "parent_window": {"type": "string", "doc": "Since 1.5.0, with enabled 1 and the screen beside the camera: the window the screen picker comes up over, as set_video's."},
             "sid": {"type": "string", "required": true, "doc": "The call."}
           },
           "reply": "string"
         },
         "set_video": {
           "kind": "request",
-          "doc": "Turn the local camera on or off on a live call; off is set_mute's video half, so the peer is told <mute/> for the video content once the session exists. On an audio call whose media backend is in-process and renegotiates (webrtc, since 1.2.0), on adds a video content: the camera is added and offered in a Jingle content-add, and <Renegotiated> says how it ended (rejected, the call goes on as audio). The page (remote backend) adds video by its own offer instead (local_description).",
+          "doc": "Turn the local camera on or off on a live call; off is set_mute's video half, so the peer is told <mute/> for the video content once the session exists. On an audio call whose media backend is in-process and renegotiates (webrtc, since 1.2.0), on adds a video content: the camera is added and offered in a Jingle content-add, and <Renegotiated> says how it ended (rejected, the call goes on as audio). The page (remote backend) adds video by its own offer instead (local_description). While the screen is shared beside the camera (CallRow.screen_with_camera) this turns the camera alone (since 1.5.0).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -4998,7 +5004,8 @@
           "doc": "What calls run on: the media status and every media backend in the build.",
           "since": "0.19.0-alpha1",
           "args": {
-            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "sid": {"type": "string", "doc": "Since 1.5.0. A call: screen_with_camera is then said of it. An error for one that is not there."}
           },
           "reply": "CallsStatus"
         }
@@ -5071,7 +5078,7 @@
           }
         },
         "MediaAddScreen": {
-          "doc": "Share a screen on an SFU publisher that is up (the remote media backend; since 1.3.0): ask the user for one (getDisplayMedia), add it as one more send-only video track whose msid track id is `screen` (the cid the call's server was told), then report the new offer with local_description. A MatrixRTC call's or a MUX voice channel's groupcall set_screen_share.",
+          "doc": "Share a screen on an SFU publisher that is up (the remote media backend; since 1.3.0): ask the user for one (getDisplayMedia), add it as one more send-only video track whose msid track id is `screen` (the cid the call's server was told), then report the new offer with local_description. A MatrixRTC call's or a MUX voice channel's groupcall set_screen_share. Since 1.5.0 on a call's pc too, of a page that said `twoVideos` in -media-sfu-caps (calls set_screen_share beside the camera): one more sendonly transceiver (addTransceiver, never addTrack, which would take the line that brings the peer's screen), its section marked a=content:slides, or its msid track id `screen`, in the reported offer.",
           "since": "1.3.0",
           "dynamic": true,
           "args": {
@@ -5264,7 +5271,7 @@
           }
         },
         "MediaRemoveScreen": {
-          "doc": "Stop the screen <MediaAddScreen> shared and take its track off the pc (and its sound's, since 1.3.0-rc1), then report the new offer with local_description (the remote media backend; since 1.3.0).",
+          "doc": "Stop the screen <MediaAddScreen> shared and take its track off the pc (and its sound's, since 1.3.0-rc1), then report the new offer with local_description (the remote media backend; since 1.3.0). Since 1.5.0 on a call's pc too.",
           "since": "1.3.0",
           "dynamic": true,
           "args": {
@@ -5304,7 +5311,7 @@
           }
         },
         "Renegotiated": {
-          "doc": "A renegotiation of a running one-to-one call is over (XEP-0166 content-add, content-accept, content-reject, content-remove): ours after a mid-call local_description offer, or the peer's after the answer to its MediaRemote offer. Since 1.5.0 also when the peer accepted our video call without its video: both are false then, and it goes on as a voice call. Says whether the call now has a video content we send on and one the peer sends on.",
+          "doc": "A renegotiation of a running one-to-one call is over (XEP-0166 content-add, content-accept, content-reject, content-remove): ours after a mid-call local_description offer, or the peer's after the answer to its MediaRemote offer. Since 1.5.0 also when the peer accepted our video call without its video: both are false then, and it goes on as a voice call. Says whether the call now has a video content we send on and one the peer sends on. A screen beside the camera counts in neither (since 1.5.0): <ScreenShare> tells it.",
           "since": "1.2.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -5324,12 +5331,24 @@
           }
         },
         "ScreenShare": {
-          "doc": "A side of a call started or stopped sharing its screen (XEP-0507 content category): ours after set_screen_share, the peer's from its session-initiate, session-accept or description-info.",
+          "doc": "A side of a call started or stopped sharing its screen (XEP-0507 content category): ours after set_screen_share, the peer's from its session-initiate, session-accept or description-info. Since 1.5.0 also for a screen beside the camera: the peer's then has `mid`, and `name` (or `id`) once its frames have a stream, for which it may come a second time.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "enabled": {"type": "bool", "required": true, "doc": "Sharing the screen (1) or back to the camera (0)."},
+            "id": {"type": "string", "doc": "Since 1.5.0, with mid: the channel's id, as <VideoTrack>'s id."},
             "jid": {"type": "jid", "required": true, "doc": "Who shares: the peer, or the account itself after set_screen_share."},
+            "mid": {"type": "string", "doc": "Since 1.5.0, the peer's screen beside its camera: its content's name, the mid of the peer connection's line. Absent for a screen in the camera's place, and for ours."},
+            "name": {"type": "string", "doc": "Since 1.5.0, with mid on a native media backend: the frame stream of that screen, as <VideoTrack>'s name."},
+            "sid": {"type": "string", "required": true, "doc": "The call."}
+          }
+        },
+        "ScreenWithCamera": {
+          "doc": "Whether camera and screen go together in a call changed (CallRow.screen_with_camera): the peer said it takes two videos, or (enabled 0) turned our second one away.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "enabled": {"type": "bool", "required": true, "doc": "They go together (1), or the screen takes the camera's place (0)."},
             "sid": {"type": "string", "required": true, "doc": "The call."}
           }
         },
@@ -5369,7 +5388,8 @@
             "direction": {"type": "string"},
             "id": {"type": "string", "doc": "With the `host` media backend: the channel's id, the host's own name of the track it renders (a self-view's: the preview's name). Absent when `name` is there. Documented since 1.5.0 (it was always sent)."},
             "name": {"type": "string", "doc": "With a native media backend: the frame stream's name, the full path of the Unix socket the video frames are read from (on Windows the named pipe's), in the frame directory and open to this user alone; a host connects to it to show the video, and it goes when the video ends. Absent with a backend whose video the host renders. Documented since 1.5.0 (it was always sent)."},
-            "sid": {"type": "string"}
+            "sid": {"type": "string"},
+            "source": {"type": "string", "doc": "Since 1.5.0. `screen`: the self-view of the screen shared beside the camera, which keeps its own. Absent for the camera's."}
           }
         },
         "VideoTrack": {
@@ -7078,7 +7098,7 @@
         },
         "set_screen_share": {
           "kind": "request",
-          "doc": "Share our screen in a MatrixRTC call, or stop (since 1.3.0): one more video track on our publisher, announced to the call's server as LiveKit's TrackSource SCREEN_SHARE so the others lay it out as a screen, its frames encrypted as the camera's; <ScreenShare> tells it. The pixels are the media backend's: the page captures the screen itself (calls <MediaAddScreen>, <MediaRemoveScreen>); the webrtc backend shares the screen the user picks (the desktop portal) on a video track of its own beside the camera's (since 1.5.0, where `calls status` says screen_with_camera: with our camera on or off, the camera turned on or off meanwhile, the share ended without touching the camera, its self-view the state's screen_preview); a backend in this process without that track has one video sender, so there a screen is shared only in a call joined without the camera (and the camera cannot be added after); the host app's media does not renegotiate and is refused. Since 1.3.0-rc9 a Muji call shares it too, leg by leg as set_video turns the camera: on a backend in this process that captures the screen (webrtc: one portal screen feeds every leg) each leg's video sends it (calls set_video source screen, a video content added to an audio leg), and every leg's video is marked a screen (calls set_screen_share, XEP-0507) so the others' clients lay it out as one, the host switching the pixels where its backend owns them; a leg that comes up later is shared when it does, and stopping gives each leg the camera back as set_video left it. An error outside a call we are in, and on a backend that cannot; a build without MatrixRTC answers a Matrix chat's {TACKY NOT_BUILT matrixrtc}.",
+          "doc": "Share our screen in a MatrixRTC call, or stop (since 1.3.0): one more video track on our publisher, announced to the call's server as LiveKit's TrackSource SCREEN_SHARE so the others lay it out as a screen, its frames encrypted as the camera's; <ScreenShare> tells it. The pixels are the media backend's: the page captures the screen itself (calls <MediaAddScreen>, <MediaRemoveScreen>); the webrtc backend shares the screen the user picks (the desktop portal) on a video track of its own beside the camera's (since 1.5.0, where `calls status` says screen_with_camera: with our camera on or off, the camera turned on or off meanwhile, the share ended without touching the camera, its self-view the state's screen_preview); a backend in this process without that track has one video sender, so there a screen is shared only in a call joined without the camera (and the camera cannot be added after); the host app's media does not renegotiate and is refused. Since 1.3.0-rc9 a Muji call shares it too, leg by leg as set_video turns the camera: on a backend in this process that captures the screen (webrtc: one portal screen feeds every leg) each leg's video sends it (calls set_video source screen, a video content added to an audio leg), and every leg's video is marked a screen (calls set_screen_share, XEP-0507) so the others' clients lay it out as one, the host switching the pixels where its backend owns them; a leg that comes up later is shared when it does, and stopping gives each leg the camera back as set_video left it. An error outside a call we are in, and on a backend that cannot; a build without MatrixRTC answers a Matrix chat's {TACKY NOT_BUILT matrixrtc}. Since 1.5.0 a Muji leg whose participant takes two videos gets the screen beside the camera (`calls status` screen_with_camera), any other in its place; while such a leg is there set_video turns the camera alone, and the others get it as last set when the share ends.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7091,7 +7111,7 @@
         },
         "set_video": {
           "kind": "request",
-          "doc": "Turn our camera off or on in every leg of the call (the peers hear a <mute/>). Video is set up at join; this does not add it to a call joined without. Off while we share a screen that the media backend captures on the camera's video sender ends the share too (since 1.5.0): a Muji call's, and a MatrixRTC or MUX voice call's on a backend with one video sender; where the screen has a track of its own (`calls status` screen_with_camera) the camera alone goes off and the share goes on.",
+          "doc": "Turn our camera off or on in every leg of the call (the peers hear a <mute/>). Video is set up at join; this does not add it to a call joined without. Off while we share a screen that the media backend captures on the camera's video sender ends the share too (since 1.5.0): on a backend with one video sender; where the screen has a track of its own (`calls status` screen_with_camera) the camera alone goes off and the share goes on.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7224,7 +7244,7 @@
           }
         },
         "ScreenShare": {
-          "doc": "Someone in a MatrixRTC call started or stopped sharing a screen (since 1.3.0): ours after set_screen_share, a participant's as the call's server says their screen-share track came, went or was muted. Their screen's stream is GroupcallStateParticipant.screen once it plays. In a MUX voice channel's call (since 1.3.0-beta6) it fires as well, watched or not, and the screen plays only once watched (watch_stream, <StreamWatch>). In a Muji call (since 1.3.0-rc9) it fires for our own set_screen_share (and for our screen ending by itself), `sid` empty, and for a participant's leg whose video they mark a screen (XEP-0507), `nick` their nick in the call's room, `peer` their bare JID, `sid` the leg; their screen is then that leg's `stream`.",
+          "doc": "Someone in a MatrixRTC call started or stopped sharing a screen (since 1.3.0): ours after set_screen_share, a participant's as the call's server says their screen-share track came, went or was muted. Their screen's stream is GroupcallStateParticipant.screen once it plays. In a MUX voice channel's call (since 1.3.0-beta6) it fires as well, watched or not, and the screen plays only once watched (watch_stream, <StreamWatch>). In a Muji call (since 1.3.0-rc9) it fires for our own set_screen_share (and for our screen ending by itself), `sid` empty, and for a participant's leg whose video they mark a screen (XEP-0507), `nick` their nick in the call's room, `peer` their bare JID, `sid` the leg; their screen is then that leg's `stream`. Since 1.5.0, when they share it beside their camera, it is that leg's GroupcallStateParticipant.screen.",
           "since": "1.3.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

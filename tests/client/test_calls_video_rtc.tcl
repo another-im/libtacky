@@ -184,6 +184,25 @@ proc vc_wait {cond {timeout 20000}} {
     return 1
 }
 
+# The event loop alone until $cond holds, the servers delivering nothing: what
+# both sides do before either hears of the other.
+proc vc_wait_local {cond {timeout 10000}} {
+    set deadline [expr {[clock milliseconds] + $timeout}]
+    while {![uplevel 1 [list expr $cond]]} {
+        if {[clock milliseconds] > $deadline} { return 0 }
+        after 10 {set ::vc_tick 1}
+        vwait ::vc_tick
+    }
+    return 1
+}
+# Whether $client wrote a Jingle $action not carried to the other yet.
+proc vc_wrote {client action} {
+    foreach st [$client.conn get_written] {
+        if {[xsearch $st jingle -ns urn:xmpp:jingle:1 -get @action] eq $action} { return 1 }
+    }
+    return 0
+}
+
 # -- Events, per account -------------------------------------------------
 
 # The calls events one account emitted, oldest first, -acc removed.
@@ -1071,6 +1090,234 @@ proc vc_restarts {sid} {
     if {$ok && ![llength $wrong]} { return 1 }
     list $ok $wrong
 }
+
+# -- Camera and screen at once (issue #101; calls.tcl, "Two videos") ---------
+
+# The width of the pictures on frame stream $name now: the camera's are 640
+# wide, the synthetic screen's 1280. The first is the last one published
+# before, so more than three have to come: a frozen picture is none. "" when
+# too few come, gone or none where there is no stream.
+set ::vc_reader {
+import socket, struct, sys, time
+buf, width, frames = b"", "", 0
+with socket.socket(socket.AF_UNIX) as s:
+    s.connect(sys.argv[1])
+    end = time.monotonic() + float(sys.argv[2])
+    while (left := end - time.monotonic()) > 0:
+        s.settimeout(left)
+        try:
+            got = s.recv(1 << 20)
+        except TimeoutError:
+            break
+        if not got:
+            break
+        buf += got
+        while len(buf) >= 40:
+            _, _, header, _, _, w, h, n = struct.unpack_from("<IHHIIIII", buf)
+            if len(buf) < header + n:
+                break
+            width, buf, frames = w, buf[header + n:], frames + 1
+print(width if frames > 3 else "")
+}
+proc vc_width {name {secs 1.0}} {
+    if {$name eq ""} { return none }
+    if {![file exists $name]} { return gone }
+    set f [open |[list python3 -c $::vc_reader $name $secs 2>@1]]
+    fconfigure $f -blocking 0
+    set ::vc_read($f) ""
+    fileevent $f readable [list apply {{f} {
+        append ::vc_read($f) [read $f]
+        if {[eof $f]} { fileevent $f readable {}; set ::vc_done($f) 1 }
+    }} $f]
+    vc_wait {[info exists ::vc_done($f)]} [expr {int($secs * 1000) + 5000}]
+    fconfigure $f -blocking 1
+    catch {close $f}
+    set out [string trim $::vc_read($f)]
+    unset -nocomplain ::vc_read($f) ::vc_done($f)
+    return $out
+}
+# Wait until the stream's pictures are $width wide; what they are at last.
+proc vc_width_is {name width} {
+    for {set i 0} {$i < 12} {incr i} {
+        if {[set w [vc_width $name]] eq $width} break
+    }
+    return $w
+}
+proc vc_row {client} { lindex [$client.calls list] 0 }
+
+# A video call up, both sides having said that they take two videos.
+proc vc_both_call {} {
+    set sid [c.calls start -to $::test::vc::RBARE -video 1]
+    vc_wait {[vc_has $::test::vc::RBARE <Incoming>]}
+    c2.calls accept -sid $sid
+    vc_wait {[vc_has $::test::vc::JBARE <VideoTrack>] && [vc_has $::test::vc::RBARE <VideoTrack>]
+        && [vc_has $::test::vc::JBARE <ScreenWithCamera>] && [vc_has $::test::vc::RBARE <ScreenWithCamera>]
+        && [vc_has $::test::vc::JBARE <Active>] && [vc_has $::test::vc::RBARE <Active>]}
+    vc_settle
+    return $sid
+}
+
+test video-rtc-screen-beside-the-camera {juliet shares her screen in a video call with romeo, who takes two: he gets both pictures on streams of their own, the camera's and the screen's told apart; her camera off leaves the screen, the share's end leaves the camera, the capture gone at once; and she can share again} \
+    -constraints {nativeMedia renegotiates screenCapture} {*}$vc_env -body {
+        set J $::test::vc::JBARE
+        set R $::test::vc::RBARE
+        set r {}
+        set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) 1
+        set sid [vc_both_call]
+        lappend r [dict get [c.calls status -sid $sid] screen_with_camera]
+        set ::vc_capture {}
+        c.calls set_screen_share -sid $sid -enabled 1
+        vc_wait {[dict exists [vc_row c2] peer_screen_track]}
+        set cam [dict get [vc_row c2] video_track]
+        set scr [dict getdef [vc_row c2] peer_screen_track ""]
+        set ev [vc_event $R <ScreenShare>]
+        lappend r [expr {$scr ne "" && $scr ne $cam && $scr eq [vc_key $ev -name]}] \
+            [expr {[vc_key $ev -mid] eq [dict get [vc_row c2] peer_screen]}]
+        lappend r [list pictures [vc_width_is $cam 640] [vc_width_is $scr 1280]]
+        # What crossed: a sealed content-add marked slides, no fingerprint in
+        # the clear, and its accept.
+        set adds {}
+        foreach x $::vc_capture {
+            set jn [xsearch [lindex $x 1] jingle -ns urn:xmpp:jingle:1 -get node]
+            if {$jn eq "" || ![string match content-* [xsearch $jn -get @action]]} continue
+            lappend adds [list [xsearch $jn -get @action] [xsearch $jn content -get @senders] \
+                [xsearch $jn content description category -get @name] [jingle_has_sealed_only_fingerprint $jn]]
+        }
+        unset ::vc_capture
+        lappend r $adds [dict get [vc_row c2] category] [vc_get $J <VideoPreview> -source]
+
+        # The camera alone.
+        c.calls set_video -sid $sid -on 0
+        vc_wait {[vc_get $R <PeerState> -video_muted] eq "1"}
+        lappend r [list camera-off [vc_width $scr] [dict get [vc_row c] screen] \
+            [dict get [::tacky::media::native::TestScreen] open]]
+        c.calls set_video -sid $sid -on 1
+
+        # The share's end.
+        c.calls set_screen_share -sid $sid -enabled 0
+        lappend r [list capture-gone [dict get [::tacky::media::native::TestScreen] open]]
+        vc_wait {![dict exists [vc_row c2] peer_screen]}
+        vc_settle
+        lappend r [list after [vc_streams [list $scr $cam]] [vc_width_is $cam 640] \
+            [vc_get $R <ScreenShare> -enabled] [vc_has $R <VideoEnded>] [dict get [vc_row c] video_muted]]
+
+        # Again.
+        c.calls set_screen_share -sid $sid -enabled 1
+        vc_wait {[dict exists [vc_row c2] peer_screen_track]}
+        set scr2 [dict getdef [vc_row c2] peer_screen_track ""]
+        lappend r [list again [expr {$scr2 ne $scr}] [vc_width_is $scr2 1280]]
+        c.calls hangup -sid $sid
+        vc_wait {[vc_has $R <Ended>]}
+        lappend r [::tacky::media::native::TestScreen] [vc_has $J <Failed>] [vc_has $R <Failed>] \
+            [vc_has $J <Warning>] [vc_has $R <Warning>]
+        set r
+    } -result {1 1 1 {pictures 640 1280} {{content-add initiator slides 1} {content-accept initiator {} 1}} camera screen {camera-off 1280 1 1} {capture-gone 0} {after {gone socket} 640 0 0 0} {again 1 1280} {open 0 users 0} 0 0 0 0}
+
+test video-rtc-both-share-at-the-same-moment {juliet and romeo press share in the same instant: the caller's content-add goes through, romeo's after it on the same pick, and each sees the other's camera and screen; an ICE restart names every content and both screens go on} \
+    -constraints {nativeMedia renegotiates screenCapture} {*}$vc_env -body {
+        set r {}
+        set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) 1
+        set sid [vc_both_call]
+        set ::vc_capture {}
+        c.calls set_screen_share -sid $sid -enabled 1
+        c2.calls set_screen_share -sid $sid -enabled 1
+        # Both offers out before either side reads anything of the other's.
+        vc_wait_local {[vc_wrote c content-add] && [vc_wrote c2 content-add]}
+        vc_wait {[dict exists [vc_row c] peer_screen_track] && [dict exists [vc_row c2] peer_screen_track]}
+        set ties [llength [lsearch -all -inline $::vc_capture *tie-break*]]
+        unset ::vc_capture
+        lappend r $ties
+        foreach client {c c2} {
+            lappend r [vc_width_is [dict get [vc_row $client] video_track] 640] \
+                [vc_width_is [dict getdef [vc_row $client] peer_screen_track ""] 1280]
+        }
+        lappend r [dict get [::tacky::media::native::TestScreen] users] [vc_restarts $sid]
+        foreach client {c c2} {
+            lappend r [vc_width_is [dict getdef [vc_row $client] peer_screen_track ""] 1280]
+        }
+        c2.calls set_screen_share -sid $sid -enabled 0
+        vc_wait {![dict exists [vc_row c] peer_screen]}
+        vc_settle
+        lappend r [vc_width_is [dict getdef [vc_row c2] peer_screen_track ""] 1280]
+        c.calls hangup -sid $sid
+        vc_settle
+        lappend r [::tacky::media::native::TestScreen] [vc_has $::test::vc::JBARE <Failed>] \
+            [vc_has $::test::vc::RBARE <Failed>] [vc_has $::test::vc::JBARE <Warning>] [vc_has $::test::vc::RBARE <Warning>]
+        set r
+    } -result {1 640 1280 640 1280 2 1 1280 1280 1280 {open 0 users 0} 0 0 0 0}
+
+test video-rtc-cameras-and-a-share-cross {a voice call in which each side does something at the same moment: juliet shares while romeo turns his camera on, then, in a second call, both turn their cameras on; every picture arrives, nobody is warned, and two cameras are one content} \
+    -constraints {nativeMedia renegotiates screenCapture} {*}$vc_env -body {
+        set r {}
+        set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) 1
+        foreach juliet {{set_screen_share -enabled 1} {set_video -on 1}} {
+            set ::_emitted {}
+            set sid [vc_audio_call]
+            vc_wait {[vc_has $::test::vc::JBARE <ScreenWithCamera>] && [vc_has $::test::vc::RBARE <ScreenWithCamera>]}
+            c.calls {*}$juliet -sid $sid
+            c2.calls set_video -sid $sid -on 1
+            vc_wait_local {[vc_wrote c content-add] && [vc_wrote c2 content-add]}
+            vc_wait {[dict exists [vc_row c] video_track] && ![dict get [vc_row c] peer_video_muted]
+                && ([dict exists [vc_row c2] video_track] || [dict exists [vc_row c2] peer_screen_track])}
+            vc_settle
+            lappend r [vc_width_is [dict getdef [vc_row c] video_track ""] 640]
+            if {[dict get [vc_row c] screen]} {
+                lappend r [vc_width_is [dict getdef [vc_row c2] peer_screen_track ""] 1280]
+            } else {
+                lappend r [vc_width_is [dict getdef [vc_row c2] video_track ""] 640]
+            }
+            lappend r [llength [c.calls ContentsOf $sid video]] [vc_has $::test::vc::JBARE <Warning>] \
+                [vc_has $::test::vc::RBARE <Warning>] [dict get [vc_row c] state]
+            c.calls hangup -sid $sid
+            vc_settle
+        }
+        lappend r [::tacky::media::native::TestScreen] [dict get [::tacky::media::native::TestCamera] users]
+        set r
+    } -result {640 1280 2 0 0 active 640 640 2 0 0 active {open 0 users 0} 0}
+
+test video-rtc-screens-in-a-voice-call {a voice call: each side shares its screen, then romeo turns his camera on: his camera is a picture of its own at juliet's, beside his screen} \
+    -constraints {nativeMedia renegotiates screenCapture} {*}$vc_env -body {
+        set r {}
+        set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) 1
+        set sid [vc_audio_call]
+        vc_wait {[vc_has $::test::vc::JBARE <ScreenWithCamera>] && [vc_has $::test::vc::RBARE <ScreenWithCamera>]}
+        c.calls set_screen_share -sid $sid -enabled 1
+        vc_wait {[dict exists [vc_row c2] peer_screen_track]}
+        c2.calls set_screen_share -sid $sid -enabled 1
+        vc_wait {[dict exists [vc_row c] peer_screen_track]}
+        set flags [list [dict get [vc_row c] video_local] [dict get [vc_row c] video_remote]]
+        c2.calls set_video -sid $sid -on 1
+        vc_wait {[dict exists [vc_row c] video_track]}
+        lappend r $flags [vc_width_is [dict getdef [vc_row c] video_track ""] 640] \
+            [vc_width_is [dict getdef [vc_row c] peer_screen_track ""] 1280] \
+            [vc_width_is [dict getdef [vc_row c2] peer_screen_track ""] 1280] \
+            [dict get [vc_row c] video_remote] [dict get [vc_row c2] video_local]
+        c.calls hangup -sid $sid
+        vc_settle
+        lappend r [::tacky::media::native::TestScreen] [dict get [::tacky::media::native::TestCamera] users]
+        set r
+    } -result {{0 0} 640 1280 1280 1 1 {open 0 users 0} 0}
+
+test video-rtc-a-peer-of-one-video {romeo's client does not say that it takes two videos: juliet's camera gives way to her screen on the one video, nothing is added and the call goes on} \
+    -constraints {nativeMedia renegotiates screenCapture} {*}$vc_env -body {
+        set r {}
+        set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) 1
+        c2 caps removeFeature https://ns.another.im/jingle/two-videos/0
+        set sid [c.calls start -to $::test::vc::RBARE -video 1]
+        vc_wait {[vc_has $::test::vc::RBARE <Incoming>]}
+        c2.calls accept -sid $sid
+        vc_wait {[vc_has $::test::vc::RBARE <VideoTrack>] && [vc_has $::test::vc::RBARE <Active>]}
+        vc_settle
+        lappend r [dict get [c.calls status -sid $sid] screen_with_camera]
+        c.calls set_video -sid $sid -on 1 -source screen
+        c.calls set_screen_share -sid $sid -enabled 1
+        vc_wait {[vc_get $::test::vc::RBARE <ScreenShare> -enabled] eq "1"}
+        lappend r [vc_width_is [dict get [vc_row c2] video_track] 1280] [dict get [vc_row c2] category] \
+            [dict exists [vc_row c2] peer_screen] [vc_has $::test::vc::JBARE <Renegotiated>] [dict get [vc_row c2] state]
+        c.calls hangup -sid $sid
+        vc_settle
+        set r
+    } -result {0 1280 screen 0 0 active}
 
 test video-rtc-ice-restart-with-a-rejected-line {an ICE restart on a call whose descriptions keep a rejected video line -- an accept without video, a content-add rejected, a video removed again -- keeps the line in its place on both sides} \
     -constraints webrtcMedia {*}$vc_env -body {

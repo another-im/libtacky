@@ -696,6 +696,209 @@ test groupcall-camera-off-ends-the-share {our video off while the call shares th
         set r
     } -result {{{-id {}} {-id {}}} {{-on 0}} {1 1} 0 0 0}
 
+# -- The screen beside the camera, leg by leg (issue #101; calls.tcl, "Two
+#    videos") -----------------------------------------------------------------
+
+# The mock as webrtc is where it captures a screen.
+proc gc2_native {} {
+    ::tacky::media register webrtc ::mockmedia::Op
+    mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1 autoAnswer 0 multiReceive 1 \
+        recvonlyOffer 1 sendonly 1 screenCapture 1 screenTrack 1 twoVideos 1 sdpSanitize 0]
+    ::tacky::media open webrtc
+}
+
+# $jid's answer to our disco#info: it takes two videos, or one.
+proc gc2_answers {jid how} {
+    foreach w [c.conn get_written] {
+        if {[dict get $w tag] ne "iq" || [xsearch $w -get @to] ne $jid
+                || [xsearch $w query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+        c.conn feed [j iq -type result -from $jid -to user@test.example.com -id [xsearch $w -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j feature -var urn:xmpp:jingle:1
+                if {$how eq "two"} { j feature -var https://ns.another.im/jingle/two-videos/0 }
+            }
+        }]
+        return 1
+    }
+    return 0
+}
+
+# The leg $sid to $jid accepted, video too, and connected.
+proc gc2_up {sid jid} {
+    mockmedia::drive localDescription [gc_pc_of $sid] [gc_offer_sdp_video] offer
+    set mid [xsearch [::jinglesdp::from_sdp [gc_offer_sdp_video]] content -gather @name]
+    c.conn feed [j iq -type set -from $jid -to user@test.example.com -id sa-$sid {
+        j jingle -ns urn:xmpp:jingle:1 -action session-accept -sid $sid {
+            foreach name $mid media {audio video} {
+                j content -creator initiator -name $name -senders both {
+                    j description -ns urn:xmpp:jingle:apps:rtp:1 -media $media {
+                        if {$media eq "audio"} {
+                            j payload-type -id 111 -name opus -clockrate 48000 -channels 2
+                        } else {
+                            j payload-type -id 96 -name VP8 -clockrate 90000
+                        }
+                    }
+                    j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag def -pwd defdefdefdef {
+                        j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 -hash sha-256 -setup active -body CC:DD
+                    }
+                }
+            }
+        }
+    }]
+    c.calls AttachVideoSender $sid video
+    mockmedia::drive connectionState [gc_pc_of $sid] connected
+}
+
+# In the room's call with video, a leg each to Bob, who takes two videos, and
+# Carol, who takes one.
+proc gc2_legs {} {
+    gc2_native
+    gc_room [gc_presence bob -jid $::BOB -contents [list audio [list $::OPUS_111] video [list $::VP8_96]]] \
+        [gc_presence carol -jid $::CAROL -contents [list audio [list $::OPUS_111] video [list $::VP8_96]]]
+    c.groupcall join -allow_clear 1 -jid $::ROOM -video 1
+    gc_echo_preparing
+    gc_answer_services
+    set sids [list [gc_sid_of bob] [gc_sid_of carol]]
+    gc2_answers $::BOB two
+    gc2_answers $::CAROL one
+    foreach sid $sids jid [list $::BOB $::CAROL] { gc2_up $sid $jid }
+    c.conn clear
+    set ::_emitted {}
+    return $sids
+}
+
+# What the media backend was asked of $sid's pc since $from, name and args.
+proc gc2_asked {sid ops} {
+    set out {}
+    foreach op $ops {
+        foreach c [mockmedia::calls $op] {
+            if {[lindex $c 0] eq [gc_pc_of $sid]} {
+                lappend out [regsub -all {screen-[a-z]\d+} [list $op {*}[lrange $c 1 end]] SCREEN]
+            }
+        }
+    }
+    return $out
+}
+proc gc2_shares {} {
+    set out {}
+    foreach row [c.calls list] { lappend out [dict get $row screen] }
+    return $out
+}
+
+test groupcall-two-videos-each-leg-decides {our screen shared in a Muji call: beside the camera on the leg whose participant takes two videos, in its place on the other; the end gives each back what it had} \
+    {*}$groupcall_env -body {
+        lassign [gc2_legs] bob carol
+        c.groupcall set_screen_share -jid $ROOM -enabled 1
+        set out {}
+        foreach sid [list $bob $carol] {
+            lappend out [lrange [gc2_asked $sid {AddTrack SetVideoDevice}] 2 end]
+        }
+        c.groupcall set_screen_share -jid $ROOM -enabled 0
+        foreach sid [list $bob $carol] {
+            lappend out [lrange [gc2_asked $sid {RemoveTrack SetVideoDevice}] end end]
+        }
+        ::tacky::media open mock
+        lappend out [gc_video_muted [list $bob $carol]] [lmap e [gc_screen_events] { dict get $e -enabled }]
+    } -result {{{AddTrack SCREEN -kind video -direction sendonly -source screen}} {{SetVideoDevice -id screen}} {{RemoveTrack SCREEN}} {{SetVideoDevice -id {}}} {0 0} {1 0}}
+
+test groupcall-two-videos-the-camera-alone {the camera off and on during the share: the share goes on on both legs, the camera is turned where it has a video of its own, and the other leg gets it as last set when the share ends} \
+    {*}$groupcall_env -body {
+        lassign [gc2_legs] bob carol
+        c.groupcall set_screen_share -jid $ROOM -enabled 1
+        c.groupcall set_video -jid $ROOM -on 0
+        set out [list [gc_video_muted [list $bob $carol]] [gc2_shares] [dict get [gc_row] screen] [dict get [gc_row] camera]]
+        c.groupcall set_screen_share -jid $ROOM -enabled 0
+        lappend out [gc_video_muted [list $bob $carol]] [gc2_shares]
+        ::tacky::media open mock
+        set out
+    } -result {{1 0} {1 1} 1 0 {1 1} {0 0}}
+
+test groupcall-two-videos-a-newcomer {a participant who joins while we share: nothing is shared with them until they said what they take, then the screen beside our camera, or in its place} \
+    {*}$groupcall_env -body {
+        set out {}
+        foreach how {two one} {
+            gc2_native
+            mockmedia::reset
+            gc2_native
+            gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111] video [list $VP8_96]]]
+            c.groupcall join -allow_clear 1 -jid $ROOM -video 1
+            gc_echo_preparing
+            c.groupcall set_screen_share -jid $ROOM -enabled 1
+            gc_answer_services
+            set sid [gc_sid_of bob]
+            gc2_up $sid $BOB
+            set before [gc2_asked $sid {AddTrack SetVideoDevice}]
+            gc2_answers $BOB $how
+            lappend out [lmap x $before { lindex $x 1 }] [lrange [gc2_asked $sid {AddTrack SetVideoDevice}] [llength $before] end]
+            c.groupcall leave -jid $ROOM
+            c.conn clear
+        }
+        ::tacky::media open mock
+        set out
+    } -result {{audio video} {{AddTrack SCREEN -kind video -direction sendonly -source screen}} {audio video} {{SetVideoDevice -id screen}}}
+
+test groupcall-two-videos-no-answer {a participant whose client never says what it takes gets the screen in the camera's place after TWO_WAIT_MS} \
+    {*}$groupcall_env -body {
+        set ::tacky_calls::TWO_WAIT_MS 20
+        try {
+            gc2_native
+            gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111] video [list $VP8_96]]]
+            c.groupcall join -allow_clear 1 -jid $ROOM -video 1
+            gc_echo_preparing
+            c.groupcall set_screen_share -jid $ROOM -enabled 1
+            gc_answer_services
+            set sid [gc_sid_of bob]
+            gc2_up $sid $BOB
+            set before [gc2_asked $sid SetVideoDevice]
+            after 50 {set ::gc2_t 1}; vwait ::gc2_t
+            set after [gc2_asked $sid SetVideoDevice]
+        } finally { set ::tacky_calls::TWO_WAIT_MS 3000 }
+        ::tacky::media open mock
+        list $before $after
+    } -result {{} {{SetVideoDevice -id screen}}}
+
+test groupcall-two-videos-refused-by-one {a participant who said two and turns the screen away gets it in the camera's place; the call's share goes on} \
+    {*}$groupcall_env -body {
+        lassign [gc2_legs] bob carol
+        c.groupcall set_screen_share -jid $ROOM -enabled 1
+        set track [lindex [lsearch -inline -index 0 [lmap c [mockmedia::calls AddTrack] {
+            if {[lindex $c 0] ne [gc_pc_of $bob] || ![string match screen-* [lindex $c 1]]} continue
+            list [lindex $c 1]
+        }] *] 0]
+        mockmedia::drive localDescription [gc_pc_of $bob] "[gc_offer_sdp_video]m=video 9 UDP/TLS/RTP/SAVPF 96\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:96 VP8/90000\r\na=ice-ufrag:abc\r\na=ice-pwd:xyzxyzxyzxyz\r\na=fingerprint:sha-256 AA:BB\r\na=setup:actpass\r\na=mid:s\r\na=sendonly\r\na=msid:tacky $track\r\n" offer
+        c.conn feed [j iq -type set -from $BOB -to user@test.example.com -id cr1 {
+            j jingle -ns urn:xmpp:jingle:1 -action content-reject -sid $bob {
+                j content -creator initiator -name s
+                j reason { j failed-application }
+            }
+        }]
+        set out [list [lrange [gc2_asked $bob {RemoveTrack SetVideoDevice}] end-1 end] [gc2_shares] \
+            [dict get [gc_row] screen] [lmap e [gc_screen_events] { dict get $e -enabled }]]
+        ::tacky::media open mock
+        set out
+    } -result {{{RemoveTrack SCREEN} {SetVideoDevice -id screen}} {1 1} 1 1}
+
+test groupcall-two-videos-their-screen {a participant's screen beside their camera is their row's `screen`, their camera's stream as it was; gone with its end; our own self-view of the screen is the state's screen_preview} \
+    {*}$groupcall_env -body {
+        lassign [gc2_legs] bob carol
+        c emit calls <VideoTrack> -sid $bob -mid video -direction incoming -name /f/bob
+        c emit calls <ScreenShare> -sid $bob -jid [jid bare $BOB] -enabled 1 -mid s1 -name /f/bob-screen
+        set out {}
+        foreach p [dict get [gc_row] participants] {
+            if {[dict get $p nick] eq "bob"} { lappend out [dict get $p stream] [dict get $p screen] }
+        }
+        c emit calls <ScreenShare> -sid $bob -jid [jid bare $BOB] -enabled 0 -mid s1
+        foreach p [dict get [gc_row] participants] {
+            if {[dict get $p nick] eq "bob"} { lappend out [dict get $p stream] [dict getdef $p screen -] }
+        }
+        c.groupcall set_screen_share -jid $ROOM -enabled 1
+        set track [lindex [mockmedia::calls AddTrack] end 1]
+        ::tacky::media::emit [gc_pc_of $bob] videoChannel track $track direction preview mid video \
+            channel {kind stream name /f/our-screen}
+        lappend out [dict get [gc_row] screen_preview]
+        ::tacky::media open mock
+        set out
+    } -result {/f/bob /f/bob-screen /f/bob - {name /f/our-screen}}
 test groupcall-camera-off-ends-the-share-before-a-newcomer {our video off while the call shares the screen and nobody carries it yet, alone in the call or with a leg still coming up (issue #139): the share is over, and whoever comes gets no screen} \
     {*}$groupcall_env -body {
         gc_native_screen

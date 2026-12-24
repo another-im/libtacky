@@ -152,6 +152,12 @@
 #                 screen beside its camera on an SFU publisher since 1.3.0
 #                 (<MediaAddScreen>) without this flag, which is about the
 #                 backends in this process
+#   twoVideos     a call's pc takes the peer's shared screen on a video line
+#                 of its own beside its camera's and shows the two apart
+#                 (since 1.5.0, calls.tcl "Two videos"): the native webrtc
+#                 backend; the page when it says so (opened with -sfu-caps
+#                 naming it), which then also shares its own that way
+#                 (<MediaAddScreen> on a call's pc)
 #   frameTransform  every encoded frame of a pc passes through a transform
 #                 the caller sets (setFrameTransform, since 1.3.0): a C
 #                 function and its context, tacky-media's frame transform
@@ -269,6 +275,11 @@
 #   tacky::media attachVideoReceiver <pc> <track>
 #   tacky::media setVideoEnabled <pc> -on 0|1
 #   tacky::media setVideoDevice  <pc> -id <id>
+#   tacky::media setScreenEnabled <pc> -on 0|1
+#     ;# since 1.5.0: the picture of the screen's own track (addTrack
+#     ;# -source screen) sent, or black with the capture kept (a call on
+#     ;# hold); setVideoEnabled is the camera's alone. Nothing on a backend
+#     ;# without that track; the page's screen is the page's to pause
 #
 #   tacky::media audioLevel <pc>  -> dict local <L> remote <L>
 #     ;# since 1.3.0, the audio level now, 0 (silence) to 1 (full scale),
@@ -416,7 +427,7 @@ namespace eval ::tacky::media {
         autoAnswer sdpSanitize trickleIce sharedCapture dataChannel
         audioCalls videoCalls iceRestart restartIce preview dataBackpressure
         renegotiate screenCapture multiReceive recvonlyOffer sendonly frameTransform frameCryptor
-        simulcast certificate screenTrack
+        simulcast certificate screenTrack twoVideos
     }
 
     # Key rings opened (frameCryptor): ring -> 1.
@@ -445,7 +456,7 @@ namespace eval ::tacky::media {
         openDataChannel sendData closeData \
         setFrameTransform openKeyRing setFrameKey setFrameKeyIndex ratchetFrameKey \
         setSifTrailer closeKeyRing setFrameCryptor setCodecPreference audioLevel stats rtpReceived \
-        setScreenParent
+        setScreenParent setScreenEnabled
     namespace ensemble create -command ::tacky::media
 }
 
@@ -915,6 +926,12 @@ proc ::tacky::media::setVideoEnabled {pc args} {
 
 proc ::tacky::media::setVideoDevice {pc args} {
     Dispatch SetVideoDevice $pc {*}[dict merge {-id ""} $args]
+    return
+}
+
+proc ::tacky::media::setScreenEnabled {pc args} {
+    if {![capability screenTrack]} return
+    Dispatch SetScreenEnabled $pc {*}[dict merge {-on 1} $args]
     return
 }
 
