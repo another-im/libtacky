@@ -227,6 +227,19 @@ the operator named, the header naming `-domain`, so there is no certificate
 to check. Under a lease the holder alone dials, whichever address it is at;
 two instances may sit at different nodes.
 
+## JIDs a gateway makes
+
+Not this package's, but loaded with it or beside it:
+
+- `jid escape TEXT` and `jid unescape LOCALPART` (since 1.5.0): XEP-0106 as it
+  is written, for a localpart made of somebody's name (tacky/xmpp/jid.tcl).
+- `package require tacky::xmpp::megolm` (tacky/xmpp/megolm.tcl): `user_id BARE`
+  and its reverse `user_jid MXID` for the server's own users, and
+  `gateway_jid MXID GATEWAY` and its reverse `gateway_user_id BARE` for a
+  Matrix user behind a gateway, `u%srv@G`, whose escaping is megolm/0's own
+  (docs/protocol/megolm-0.md §1.1) and not XEP-0106's (all but `user_id`
+  since 1.5.0). Each answers "" for what has none.
+
 ## The answer policy (since 1.5.0)
 
     tacky::xmpp::component new ... -answer-policy CMD
@@ -489,8 +502,12 @@ is item-not-found again, as if never registered.
     tacky::xmpp::component disco H form FORMDICT ?-node NODE?     XEP-0128
     tacky::xmpp::component disco H items LIST|CMD ?-node NODE?
     tacky::xmpp::component disco H entity CMD
+    tacky::xmpp::component disco H remove feature VAR ?VAR ..? ?-node NODE?
     tacky::xmpp::component disco H forget ?-node NODE?
 
+- `remove feature` (since 1.5.0) takes features back one by one, whoever
+  registered them; one that is not there is no error. `forget` drops all a
+  node has.
 - disco#info answers a node's identities sorted by category, type, lang and
   name (`-lang` is written as `xml:lang`, as caps.tcl writes its own),
   its features sorted and unique, and each form through

@@ -41,6 +41,16 @@
 #               IdentifierClass also refuses, are let through: the servers
 #               (nodeprep) register such names. For what a user types (an
 #               account's JID: valid-account; our nick in a room).
+#   escape      XEP-0106's encoding of a text as a localpart (since 1.5.0):
+#               the ten characters no localpart may hold (space " & ' / : <
+#               > @ and the escaping backslash) as \20 \22 .. \5c, a
+#               backslash only where it would read as one of those escapes;
+#               nothing else is touched (no case, no length). An error for a
+#               text that begins or ends with a space (XEP-0106 4.2). Not
+#               the encoding of a Matrix user behind a gateway, which is
+#               stricter: tacky::xmpp::megolm::gateway_jid.
+#   unescape    the text a localpart so written stands for; any other
+#               backslash stays as it is.
 #   norm        the PRECIS-like preparation JIDs are compared by:
 #                 localpart  UsernameCaseMapped: fullwidth forms to their
 #                            ASCII (width mapping), Unicode lower case,
@@ -280,6 +290,11 @@ proc ::jid::PrepResource {s} {
     Nfc [string map $SPACES $s]
 }
 
+# XEP-0106's characters and their escapes, the backslash apart (`jid escape`).
+namespace eval ::jid {
+    variable ESCAPES [list { } {\20} \" {\22} & {\26} ' {\27} / {\2f} : {\3a} < {\3c} > {\3e} @ {\40}]
+}
+
 # RFC 3492 Punycode, the decoding half: the code points an A-label's tail
 # names. Errors on anything that is not Punycode.
 proc ::jid::PunyDecode {input} {
@@ -424,6 +439,17 @@ proc jid {cmd args} {
                 error "Invalid JID: $jid"
             }
             lassign $p e(username) e(domain) e(resource) e(query)
+        }
+
+        escape {lassign $args text
+            if {[string index $text 0] eq " " || [string index $text end] eq " "} {
+                error "a localpart cannot begin or end with a space: \"$text\""
+            }
+            string map $::jid::ESCAPES [regsub -all {\\(?=20|22|26|27|2f|3a|3c|3e|40|5c)} $text {\\5c}]
+        }
+
+        unescape {lassign $args node
+            string map [list {*}[lreverse $::jid::ESCAPES] {\5c} \\] $node
         }
 
         assemble {lassign $args varName
