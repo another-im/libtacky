@@ -2136,12 +2136,21 @@ It was in the 1.3 betas and parked (tag `park/mls-1.4`). What to know:
 - A placeholder that may open later is a node with `carrier_waits` 1, a row
   with unreadable `waiting` whose raw_xml keeps the wire stanza;
   `OpenWaiting CHAT TS NODE` opens it in place as the peek's sealed rows are.
+  A node's `carrier_at` says when it is from (`CarrierAt`: only ever earlier,
+  by a week at most); the opened row moves there.
 - What a mail teaches it teaches once (`Fresh`, by Message-ID) and by its
   signed Date, from the archive as from the stream: do not add a "live only".
 - Who may say what of a group: `KnownKey`/`Speaks`. A key first seen in the
   very mail, or one a contact changed to by itself, states nothing; a key
   known by gossip (`keys` in the group's record) speaks in that group alone.
   The outer envelope never decides it: today's Delta Chat names no group there.
+- What a group mail of ours states of the list (`GroupState`: To, past
+  members, times, keys) others merge, so `times` in the record must be as
+  core keeps it: 0 for what nobody said, the later of added and removed
+  (`Stamped`), never the moment we heard of it. Where a mail states times
+  they alone decide who is in.
+- A Message-ID of ours names no group; a receipt's group is the chat our row
+  is in (`GroupOfOwn`).
 - A verified key changes by `accept_key` and `join -replace_key` alone.
 - `Admit` (a carrier's) sees every incoming node before message.tcl reads
   anything of it: clear markers, reactions and timers stop there.

@@ -22,7 +22,8 @@ A build can leave it out (`WITH_CHATMAIL=0`).
   key was taken off or a contact's revoked. A message under XEP-0374 that
   comes all the same is read.
 - Contacts are JIDs of the gateway (`bob\40example.org@delta.example.net`),
-  groups its rooms. Write to them as to anyone: `message send`, files,
+  groups its rooms. Somebody on your own server who uses a Delta Chat app is
+  such a contact too, once their key is known. Write to them as to anyone: `message send`, files,
   albums, replies, edits, reactions, forwards and retractions all work.
   Polls do not, and a file is at most about 34 MiB: both are refused.
 - Invite and Join: `chatmail invite` gives a code and a link to show as a
@@ -48,8 +49,14 @@ without a key does: the message fails, naming them.
 A mail that came before the device had the account's key, or whose
 ciphertext could not be fetched, is a placeholder: `encryption`
 `unreadable:urn:xmpp:openpgp:0`, `unreadable` `waiting`. It becomes the
-message in its place, with an `<Edited>` and the chat's `<CatchupDone>`, when
-the key comes or the server answers.
+message, with an `<Edited>` and the chat's `<CatchupDone>`, when the key comes
+or the server answers. It may move up to when it was written: then a
+`<Removed>` and a `<New>` with the same id follow. It is no new message, so
+ring for it no second time.
+
+A message to a group from somebody not known to be in it waits the same way
+in the chat with them, until a member's message says they are. At most 200 of
+these wait, for 14 days.
 
 `<KeyChanged>` says a contact's mail is signed by another key than before. For
 a verified contact nothing changes until the user says so; show it like a

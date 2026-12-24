@@ -19,8 +19,10 @@
 #          and the one named; Chat-Group-Member-Removed removes exactly the
 #          one named; any other message changes nothing (the spec's "MUST
 #          NOT construct the member list on other group messages").
-#   groups::msgid DOMAIN ?GID?    -> a new Message-ID: Mr.<rand>@DOMAIN, or
-#                                    Gr.<gid>.<rand>@DOMAIN in a group
+#   groups::msgid DOMAIN ?GID?    -> a new Message-ID: Mr.<rand>@DOMAIN; with
+#                                    GID the old Gr.<gid>.<rand>@DOMAIN, which
+#                                    names the group to whoever carries the
+#                                    mail (no longer written, still read)
 
 namespace eval ::tacky::xmpp::chatmail::groups {}
 

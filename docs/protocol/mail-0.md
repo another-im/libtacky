@@ -30,8 +30,10 @@ Hints (below) are iqs.
 - The contact `bob@example.org` is `bob\40example.org@D` (XEP-0106: the
   whole address escaped into the local part). The device unescapes the local
   part of a JID of D to get the address and escapes an address to write to
-  it (chatmail.tcl `AddrJid`, `JidAddr`). An address of the user's own
-  domain is never a contact: it is the user's XMPP contact.
+  it (chatmail.tcl `JidOf`, `AddrOf`). An address of the user's own domain
+  is the user's XMPP contact, and beside that a contact here when a key is
+  known for it: somebody who uses only a Delta Chat app on this server. With
+  no key known nothing is sent to it here.
 - A group (Chat-Group-ID, `[0-9A-Za-z_-]{11,32}`) is the room `<id>@D`. A
   local part without `\40` names a room, one with it a contact.
 - The user's own address is the bare JID, lower-cased.
@@ -61,7 +63,7 @@ address is `<mail from>`, never the nick).
 <message type='chat' from='bob\40example.org@delta.example.net' to='ann@example.net'
          id='Mr.Xa7…@example.org'>
   <mail xmlns='https://ns.another.im/mail/0' id='Mr.Xa7…@example.org' from='bob@example.org'
-        date='2026-11-17T12:00:00Z' size='4711' group='abcDEF12345'? chat='true' classic='false'>
+        date='2026-11-17T12:00:00Z' received='2026-11-17T12:00:03Z' size='4711' group='abcDEF12345'? chat='true' classic='false'>
     <to>ann@example.net</to>
     <header name='Autocrypt'>addr=bob@example.org; prefer-encrypt=mutual; keydata=…</header>
     <header name='Chat-Version'>1.0</header>
@@ -78,7 +80,9 @@ address is `<mail from>`, never the nick).
 
 - `<mail>` attributes: `id` the Message-ID; `from` the envelope sender's
   address (the `From` addr-spec, lower-cased); `date` the outer `Date`
-  (RFC 3339, UTC); `size` the mail's size in bytes; `group` the group id when
+  (RFC 3339, UTC), random within days on an encrypted mail; `received` when
+  the gateway got the mail, by its clock (RFC 3339; since 1.5.0, a gateway
+  may leave it out); `size` the mail's size in bytes; `group` the group id when
   the gateway found one (`Chat-Group-ID`, or the `Gr.<id>.` Message-ID);
   `chat` `true` when `Chat-Version` was present; `classic` `true` for mail
   without it. Unknown attributes and children are ignored.
@@ -139,9 +143,10 @@ or the room (`type='groupchat'`):
 ```
 
 - `id` on `<mail>` (also the stanza `id` and `<origin-id>`): the
-  Message-ID the device chose, `Mr.<rand>@<user's domain>` for a 1:1 mail,
-  `Gr.<group id>.<rand>@<user's domain>` in a group; `<rand>` at least 11
-  characters of `[0-9A-Za-z_-]`. The gateway writes this Message-ID (the
+  Message-ID the device chose, `Mr.<rand>@<user's domain>`, `<rand>` at least
+  11 characters of `[0-9A-Za-z_-]`. In a group too: the room is the stanza's
+  `to`, and the outer mail names no group. (`Gr.<group id>.<rand>@<user's
+  domain>`, which the 1.3 betas wrote in a group, is taken as well, and read.) The gateway writes this Message-ID (the
   device also put it inside the encrypted part, RFC 9788, and the user's
   other devices learn it from the carbon). A gateway refuses another shape
   or a Message-ID it has sent already (`bad-request`), and writes its own
@@ -226,10 +231,26 @@ name), `To` (the members), `Date` (true), `Message-ID`, `Subject`,
 `Chat-Version`, every `Chat-*` header, `Secure-Join*`, `In-Reply-To`,
 `References`, `Autocrypt` (the user's key, `prefer-encrypt=mutual`),
 `Autocrypt-Gossip` (in groups and SecureJoin messages: one per recipient,
-the recipients' keys), `Ephemeral-Timer`, `Chat-Disposition-Notification-To`,
+the recipients' keys), in a group the member list (below), `Ephemeral-Timer`,
+`Chat-Disposition-Notification-To`,
 and `HP-Outer: Subject: [...]`, `HP-Outer: To: "hidden-recipients": ;`,
 `HP-Outer: Message-ID: <…>` for the headers the gateway writes outside.
 The gateway never sees any of them.
+
+A group mail states the member list as Delta Chat does (chatmail core
+src/mimefactory.rs), so that it settles whatever order the mails come in:
+
+- `To`: every member but the user (the user alone when nobody else is left).
+  A member the mail removes is mailed, so in `<to>`, but not in `To`.
+- `Chat-Group-Past-Members`: who was removed in the last 60 days.
+- `Chat-Group-Member-Timestamps`: unix seconds, for each address of `To` when
+  they were added (0 when nobody said), then for each past member when they
+  were removed. Left out when no member's mail came for 60 days: a list from
+  a restored backup is no news.
+- `Chat-Group-Member-Fpr`: the fingerprints of the keys the mail is encrypted
+  to, in the order of `To`, then the past members' when all are known. Left
+  out when a member of `To` has no key (a local member, above): a reader
+  matches them by their places.
 
 ## Device → gateway: hints
 
@@ -436,12 +457,20 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
   list then replaces the unknown's whole, as the inviter's does after a join.
 - From then on current members alone change it, once per Message-ID, each
   member's coming and going by the newest signed Date, or by
-  `Chat-Group-Member-Timestamps` and `Chat-Group-Past-Members` where they are.
+  `Chat-Group-Member-Timestamps` and `Chat-Group-Past-Members` where they are:
+  then the times alone say who is in, the later of added and removed, and at
+  one time added. A mail that removes the account names it in
+  `Chat-Group-Past-Members` and not in `To`; it counts as written to it.
   A member's key is also known *for that group* when a known member's signed
   mail gossiped it or named it in `Chat-Group-Member-Fpr`. Such a key speaks
   in that group alone: it verifies nobody, replaces no key held, and counts
   nowhere else. What somebody not in the group writes to it waits as a
   placeholder, and what a removed member writes after the removal is a notice.
+  At most 200 such mails, 64 MiB of ciphertext and 14 days wait per account;
+  past that the oldest stays a notice for good (the archive still has it).
+- A mail that cannot be opened yet stands at `received`, once opened at the
+  Date its sender signed; either only when it is earlier than where the
+  message stands, by a week at most. It is not alerted again.
 - A group mail is never sent in the clear. A keyless member of the user's
   own domain is the one recipient not encrypted to (listed in `<to>`, the
   gateway hands them the ciphertext); nothing goes in the clear for them.
@@ -450,7 +479,8 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
 ## What the gateway sees
 
 For encrypted mail: the envelope (sender, recipients, size, time) that SMTP
-shows any MX, the outer `Message-ID` (which carries a group id), the
+shows any MX, the outer `Message-ID` (which names no group), the room the user
+writes to, the
 reduced `From`, the `Autocrypt` header, and, in SecureJoin's first step,
 the INVITENUMBER (never AUTH). It never sees a text, a name of the user's
 contacts unless the device gives it in a hint, a file, a reaction, a group
