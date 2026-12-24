@@ -678,6 +678,22 @@ test chatmail-words-signed-for-somebody-else {
     lappend out [dict get [::cs::last c [::cs::bob]] encryption]
 } -result {{ann@example.net bob@example.org} {for carol} {} 1 unreadable:urn:xmpp:openpgp:0}
 
+test chatmail-its-key-is-not-an-announcement-of-openpgp {
+    Delta Chat on and openpgp_enabled off: disco#info names Delta Chat and neither XEP-0373 nor XEP-0374; openpgp_enabled turned on it names both, off again none, the module and its key there throughout
+} {*}$::mf::common -body {
+    ::cs::hello
+    set out {}
+    set look {{} { list [expr {$::cs::NS in [dict get [c caps own] features]}] \
+        [lsearch -all -inline -regexp [dict get [c caps own] features] {^urn:xmpp:openpgp:(im:)?0$}] [c has ox] [expr {[c ox public] ne ""}] }}
+    lappend out [apply $look]
+    foreach on {1 0} {
+        c setting set -key openpgp_enabled -value $on
+        ::mf::pump
+        lappend out [apply $look]
+    }
+    set out
+} -result {{1 {} 1 1} {1 {urn:xmpp:openpgp:0 urn:xmpp:openpgp:im:0} 1 1} {1 {} 1 1}}
+
 # ---- strangers ----------------------------------------------------------------------
 
 test chatmail-strangers {

@@ -1057,6 +1057,12 @@ tacky::type tacky_client {
             foreach m [if {[$self OptionalOn $mod]} {list {*}$needs $mod} else {list $mod {*}$needs}] {
                 $self SwitchOptional $m
             }
+            # Kept or there already for another's sake: what it says of
+            # itself follows its own setting (ox.tcl Advertise).
+            if {$mod in $_modules && "Advertise" in [info object methods [set $mod] -all -private]
+                    && [[set $mod] Advertise] && ![catch {$self conn state} st] && $st eq "connected"} {
+                catch {$self presence SendOwn}
+            }
         }
         if {[$self has privacy] && $privacy ne ""} { $privacy OnSetting $key $value }
     }

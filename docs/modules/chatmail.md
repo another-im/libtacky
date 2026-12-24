@@ -14,6 +14,13 @@ A build can leave it out (`WITH_CHATMAIL=0`).
 - The key: call `ox ensure` after turning it on. It makes the key once and publishes the public half; other
   devices of the account get it when the user has verified them, or with
   the code from `ox backup` (`ox restore`). Show the code once.
+- What others see: the public key is on the account's PEP, open to anyone,
+  since the gateway puts it into every mail. disco#info names
+  `https://ns.another.im/mail/0`, but not OpenPGP for XMPP (XEP-0373,
+  XEP-0374) unless `openpgp_enabled` is on too. The one trace of it there is
+  `urn:xmpp:openpgp:0:public-keys+notify`, by which this device hears that its
+  key was taken off or a contact's revoked. A message under XEP-0374 that
+  comes all the same is read.
 - Contacts are JIDs of the gateway (`bob\40example.org@delta.example.net`),
   groups its rooms. Write to them as to anyone: `message send`, files,
   albums, replies, edits, reactions, forwards and retractions all work.

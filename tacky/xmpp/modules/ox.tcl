@@ -292,13 +292,25 @@ tacky::type tacky_ox {
         $client bus subscribe $self sync:<Settled> [mymethod OnSyncSettled]
         $client pubsub handler $::tacky::xmpp::client::ox::NODE_LIST [mymethod OnListEvent]
         $client caps addFeature $::tacky::xmpp::client::ox::NODE_LIST+notify
-        $client caps addFeature $::tacky::xmpp::client::ox::NS
-        $client caps addFeature $::tacky::xmpp::client::ox::NS_IM
+        $self Advertise
         if {![catch {$client sync tier secret} T]} {
             $T watch $::tacky::xmpp::client::ox::SYNC_KEY [mymethod OnSecretEntry]
         }
         # Turned on in a session already up.
         if {![catch {$client conn state} st] && $st eq "connected"} { $self OnReady }
+    }
+
+    # XEP-0373 and XEP-0374 in disco#info only where the account turned
+    # OpenPGP on itself: not for one that has this module because another
+    # needs its key (chatmail). What comes under them is read all the same.
+    # Answers whether that changed.
+    method Advertise {} {
+        set was [dict get [$client caps own] features]
+        set how [if {![catch {$client setting get -key openpgp_enabled} v] && $v eq "1"} {string cat add} else {string cat remove}]
+        foreach f [list $::tacky::xmpp::client::ox::NS $::tacky::xmpp::client::ox::NS_IM] {
+            $client caps ${how}Feature $f
+        }
+        expr {[dict get [$client caps own] features] ne $was}
     }
 
     destructor {
