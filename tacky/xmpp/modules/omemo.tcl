@@ -2285,6 +2285,8 @@ tacky::type tacky_omemo {
         # <Ready>.
         incr Generation
         set Connected 0
+        # No channel's wait runs without a stream (ChannelWait).
+        foreach room [dict keys $ChannelWaits] { $self ChannelWaitDone $room }
         $self RetireCut
         set RetireLooking {}
         set OwnChecked {}
@@ -7423,12 +7425,41 @@ tacky::type tacky_omemo {
         expr {![catch {$client has mux} m] && $m && ![catch {$client mux IsClearChannel $room} c] && $c}
     }
 
+    # A room's own address on a MUX service that has not said yet whether
+    # its lobby is encrypted (mux ModePending, mux-0 §6.4 rule 1; since
+    # 1.5.0-beta2): nothing with content goes there until it has, encrypted
+    # or not. An error is no "no" either way: mux MustEncrypt then decides
+    # (IsChannel), and a room it cannot tell of is encrypted.
+    method ModePending {room} {
+        expr {![catch {$client has mux} m] && $m && ![catch {$client mux ModePending $room} p] && $p}
+    }
+
+    # Returns once $room's mode is known; while it is pending (ModePending)
+    # raises as ChannelWait does: NOT_READY while the room is asked, and
+    # {TERMINAL ROOM} once it has not said for CHANNEL_WAIT_MS of a live
+    # stream. Every sender of content to a room passes here before anything
+    # is built (PlanRoom; message.tcl's own gates for what would go in the
+    # clear).
+    method ModeWait {room} {
+        set room [roomOf $room]
+        if {$room eq "" || ![$self ModePending $room]} return
+        # Asked what it is: by the join that is out, else followed as a
+        # channel never joined is.
+        if {$Connected && ([catch {$client muc is_joined -jid $room} joined] || !$joined)
+                && ([catch {$client muc IsKnown $room} known] || !$known)} {
+            catch {$client muc FollowChannel $room}
+        }
+        $self ChannelWait $room "whether $room is encrypted is not known yet" \
+            "the room did not say whether it is encrypted"
+    }
+
     # A MUX channel learnt, or its mode changed: what waited to know goes
     # on (or fails), and the host hears of the switch.
     method OnMuxChannel {args} {
         set room [roomOf [dict get $args -jid]]
         if {$room eq "" || !$HaveExtension} return
-        if {[dict exists $ChannelWaits $room] && [$self IsClear $room]} { $self ChannelWaitDone $room }
+        if {[dict exists $ChannelWaits $room] && ([$self IsClear $room]
+                || (![$self IsChannel $room] && ![$self ModePending $room]))} { $self ChannelWaitDone $room }
         $self WakeRoom $room
         if {[dict exists $Rooms $room]} { $self EmitRoomStatus $room }
     }
@@ -7447,6 +7478,10 @@ tacky::type tacky_omemo {
         # says of itself (PlanRoom fails its sends closed when it cannot
         # be): no switch, never the clear.
         if {[$self IsChannel $room]} { return 1 }
+        # A lobby that has not said its mode yet: as if encrypted, so that
+        # what is written waits for the answer (PlanRoom ModeWait) and is
+        # judged again by it (message.tcl LobbyRejudge).
+        if {[$self ModePending $room]} { return 1 }
         set v [$self ExplicitChoice $room]
         set reasons [$self RoomReasons $room]
         if {[llength $reasons]} {
@@ -7910,6 +7945,9 @@ tacky::type tacky_omemo {
     # their own best profile, so a room of mixed members gets the double
     # envelope.
     method PlanRoom {room ps} {
+        # A lobby whose mode is not known yet takes nothing: it waits to
+        # hear, whatever is known of the room otherwise.
+        $self ModeWait $room
         if {$Keys eq ""} {
             return -code error -errorcode TACKY_OMEMO_NOT_READY \
                 "OMEMO account not initialised yet"
@@ -8065,7 +8103,17 @@ tacky::type tacky_omemo {
     # room is woken, and that send and every later one fail (`encrypt`,
     # TERMINAL ROOM) until the channel answers, rather than stay parked
     # with nothing said. Raises NOT_READY with $why while the time runs.
-    method ChannelWait {room why} {
+    #
+    # The time runs on a live stream alone (since 1.5.0-beta2): offline
+    # nothing can answer, so a send made then waits for the next stream and
+    # the wait starts with it (OnDisconnect drops the waits); the bound on
+    # a send that never gets out stays message.tcl's ParkedTooLong.
+    method ChannelWait {room why {failed ""}} {
+        if {!$Connected || [catch {$client conn state} state] || $state ne "connected"} {
+            $self ChannelWaitDone $room
+            return -code error -errorcode TACKY_OMEMO_NOT_READY "$why (offline)"
+        }
+        if {$failed eq ""} { set failed "the channel did not say who reads it" }
         set now [tacky::clock milliseconds]
         if {![dict exists $ChannelWaits $room]} {
             dict set ChannelWaits $room [dict create since $now \
@@ -8074,7 +8122,7 @@ tacky::type tacky_omemo {
         if {$now - [dict get $ChannelWaits $room since] >= $::xmpp::client::omemo::CHANNEL_WAIT_MS} {
             jlog warn "OMEMO $room: $why after [expr {$::xmpp::client::omemo::CHANNEL_WAIT_MS / 1000}] s; not sent"
             return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
-                "not sent to $room: the channel did not say who reads it ($why)"
+                "not sent to $room: $failed ($why)"
         }
         return -code error -errorcode TACKY_OMEMO_NOT_READY $why
     }

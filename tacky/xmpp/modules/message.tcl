@@ -7157,6 +7157,12 @@ tacky::type tacky_message {
             # The last gate of them all: nothing in the clear to a MUX
             # channel kept as encrypted.
             if {!$omemo && [$self MustEncrypt $chatJid]} {
+                # Or to a room that has not said yet whether it is: the
+                # line waits to hear (NOT_READY), and fails when it cannot.
+                if {[$self LobbyPending $chatJid]} {
+                    dict set LobbyParked $chatJid $oid 1
+                    $client omemo ModeWait $chatJid
+                }
                 return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
                     "$chatJid is encrypted: not sent without encryption"
             }
@@ -7931,8 +7937,13 @@ tacky::type tacky_message {
     # device too (its session with itself), so a device with no other
     # still encrypts a note to itself, and a send that cannot be sealed
     # fails -- never goes in clear on a guess: an error and a retry.
+    #
+    # A MUX room's own address whose mode is not known yet (LobbyPending)
+    # answers omemo: what is written then waits, and is judged again when
+    # the room has said (LobbyNote, LobbyRejudge).
     method OutgoingEncMode {chatJid msgType} {
         if {$msgType in {chat groupchat} && [$client omemo IsEnabled $chatJid]} {
+            if {$msgType eq "groupchat"} { $self LobbyNote $chatJid }
             return omemo
         }
         return ""
@@ -8833,6 +8844,18 @@ tacky::type tacky_message {
     method AlbumNext {chatJid oid ts} {
         set row [$messagestore rowByOwnId $chatJid $oid]
         if {$row eq "" || [dict get $row server_status] ne "uploading"} return
+        # As StartUpload: nothing goes up for a room that has not said its
+        # mode yet, nor in the clear for one that takes nothing so.
+        if {[$self LobbyPending $chatJid]} {
+            $self LobbyDefer $chatJid \
+                [mymethod LobbyUploadGo $chatJid $oid $ts [dict getdef [$self LobbyMarks] $chatJid ""] album] \
+                [mymethod FailUpload $chatJid $oid $ts]
+            return
+        }
+        if {[dict getdef $row encryption ""] ne "omemo" && [$self MustEncrypt $chatJid]} {
+            $self FailUpload $chatJid $oid $ts "the channel is encrypted; send the files again"
+            return
+        }
         set atts [dict getdef $row attachments {}]
         set i 0
         foreach att $atts {
@@ -10013,6 +10036,15 @@ tacky::type tacky_message {
         set opts(-onerror) [tacky_onerror $client message upload_slot \
                 $opts(-command) $opts(-onerror)]
         set chatJid $opts(-chat)
+        # A room that has not said yet whether it is encrypted (since
+        # 1.5.0-beta2): the host waits for its answer, a moment on a live
+        # stream, and is then answered by the room's mode; -onerror has
+        # the words when the room cannot be heard.
+        if {[$self LobbyDefersHost $chatJid]} {
+            $self LobbyDefer $chatJid [mymethod LobbyAgain upload_slot $args $opts(-onerror)] \
+                [list $client file SlotFailed $opts(-onerror)]
+            return
+        }
         lassign [$self DeriveAddressing $chatJid] msgType
         set encMode [$self OutgoingEncMode $chatJid $msgType]
         # Refused here, before the tag below makes an empty file 16 bytes
@@ -10140,6 +10172,13 @@ tacky::type tacky_message {
             }
         }
         $self RefuseSecret $chatJid "a file"
+        # As upload_slot: a room whose mode is not known yet is waited for,
+        # and what this method would raise then goes to -onerror.
+        if {[$self LobbyDefersHost $chatJid]} {
+            $self LobbyDefer $chatJid [mymethod LobbyAgain upload_file $args $opts(-onerror)] \
+                [list $client file SlotFailed $opts(-onerror)]
+            return
+        }
         lassign [$self DeriveAddressing $chatJid] msgType
         set encMode [$self OutgoingEncMode $chatJid $msgType]
         set encrypt [$self UploadEncrypt $encMode $chatJid]
@@ -10191,7 +10230,25 @@ tacky::type tacky_message {
     # progress without a handshake. Progress/terminal state reach the GUI via
     # the file module's `file <Update>` event; OnUploaded is the internal
     # completion that turns the GET URL into the actual outgoing stanza.
+    #
+    # Not while the chat is a room whose mode is not known yet: an
+    # upload's encryption is fixed when it starts, so it starts when the
+    # room has said (LobbyUploadGo), and fails with the wait's words when
+    # the room cannot be heard. Nor in the clear for a chat that takes
+    # nothing in the clear (a row stamped so before its room was known as
+    # encrypted, retried): no byte goes up.
     method StartUpload {chatJid oid ts path att encMode {direct 1}} {
+        if {[$self LobbyPending $chatJid]} {
+            $self LobbyDefer $chatJid \
+                [mymethod LobbyUploadGo $chatJid $oid $ts [dict getdef [$self LobbyMarks] $chatJid ""] file \
+                    $path $att $direct] \
+                [mymethod FailUpload $chatJid $oid $ts]
+            return
+        }
+        if {$encMode ne "omemo" && [$self MustEncrypt $chatJid]} {
+            $self FailUpload $chatJid $oid $ts "the channel is encrypted; send the file again"
+            return
+        }
         $client file upload -id $ts -path $path -name [dict getdef $att name ""] \
             -encrypt [$self UploadEncrypt $encMode $chatJid] \
             -hide [$self UploadHide $encMode $chatJid] \
@@ -10585,6 +10642,11 @@ tacky::type tacky_message {
     # cannot hold it, so its encryption is tried again, until ParkedMaxPasses
     # connects have found it parked (ParkedTooLong).
     method RetryPending {{archiveFloor ""} {complete 0}} {
+        # What waited for a room's mode over the last connection (an
+        # upload, a host's slot) is asked for again on this one.
+        foreach chat [lsort -unique [concat [dict keys $LobbyDeferred] [dict keys [$self LobbyMarks]]]] {
+            $self LobbyWake $chat
+        }
         foreach msg [$self PendingSends all] {
             set chatJid [dict get $msg chat_jid]
             # Written to the current stream: SM owns it for ack or replay,
@@ -10672,6 +10734,11 @@ tacky::type tacky_message {
     method OnOmemoSessionReady {args} {
         array set opts $args
         set peerJid $opts(-jid)
+        # A room that said its mode, or whose wait for it ran out: what
+        # waited for that first (LobbyWake).
+        if {[dict size $LobbyParked] || [dict size $LobbyDeferred] || [dict size [$self LobbyMarks]]} {
+            $self LobbyWake $peerJid
+        }
         set pending [$self PendingSends peer-omemo $peerJid]
         # Said only when there is something to retry: a connect hears this
         # for every contact's device lists, two or three times each.
@@ -11022,9 +11089,22 @@ tacky::type tacky_message {
             jlog debug "RetrySend $chatJid oid=$oid: on the wire already, not sent"
             return
         }
+        set rowTs [expr {$dbRow eq "" ? "" : [dict get $dbRow timestamp]}]
+        # A MUX room that has not said yet whether its lobby is encrypted
+        # (mux-0 §6.4 rule 1): the row waits as it is, whatever its stamp,
+        # and fails when the room cannot be heard (LobbyHolds). One that
+        # has said since: the rows written meanwhile are judged by it first.
+        if {[IsRoomChatJid $chatJid]} {
+            if {[$self LobbyPending $chatJid]} {
+                if {[$self LobbyHolds $chatJid $oid $rowTs]} return
+            } elseif {[dict exists [$self LobbyMarks] $chatJid]} {
+                $self LobbyRejudge $chatJid
+                $self LobbySoon $chatJid
+                return [$self RetrySend [dict remove $msg encryption]]
+            }
+        }
         # Behind an earlier send to the chat still held off the wire: it
         # goes once that one has (FlushHeld).
-        set rowTs [expr {$dbRow eq "" ? "" : [dict get $dbRow timestamp]}]
         if {$rowTs ne "" && [$self HeldBefore $chatJid $rowTs $oid]} {
             jlog debug "RetrySend $chatJid oid=$oid: an earlier send is held, waiting behind it"
             $self Hold $chatJid $oid $rowTs
@@ -11433,6 +11513,14 @@ tacky::type tacky_message {
         if {[string first / $chatJid] < 0 && ![IsRoomChatJid $chatJid]} { return 0 }
         $self NoteSendTry $oid
         if {[$self ClearIntoSealed $chatJid $node]} {
+            # A room that has not said its mode yet: the row waits for it
+            # (RetrySend), the old session's copy never written.
+            if {[$self LobbyPending $chatJid]} {
+                $self ClearWired $oid
+                $self RetrySend [dict create chat_jid $chatJid own_id $oid encryption "" reply_id "" reply_to "" \
+                    body [xsearch $node body -get body]]
+                return 1
+            }
             $self MarkOutgoingFailed $chatJid $oid encrypt 0 "the channel is encrypted now"
             return 1
         }
@@ -17858,12 +17946,289 @@ tacky::type tacky_message {
 
     # Whether STANZA is a line with its words in the clear for a chat that
     # takes none (MustEncrypt).
+    # Since 1.5.0-beta2 also one with no body that carries anything a
+    # channel refuses in the clear (ClearContent): an album's announcement,
+    # a share, a place.
     method ClearIntoSealed {chatJid stanza} {
-        if {[xsearch $stanza body] eq "" || ![$self MustEncrypt $chatJid]} { return 0 }
+        if {![$self MustEncrypt $chatJid]} { return 0 }
+        ClearContent $stanza
+    }
+
+    # What an OMEMO channel lets pass without encryption (mux-0 §6.1 item
+    # 6), by namespace: who reads and types, reactions, a retraction, the
+    # message timer, what rings, and what says nothing by itself. Anything
+    # else in a groupchat without <encrypted/> is content.
+    typevariable CLEAR_PASS_NS {
+        http://jabber.org/protocol/chatstates urn:xmpp:receipts urn:xmpp:chat-markers:0
+        urn:xmpp:reactions:0 urn:xmpp:message-retract:1 urn:xmpp:message-retract:0
+        urn:xmpp:fasten:0 urn:xmpp:ephemeral:0
+        urn:xmpp:call-invites:0 urn:xmpp:call-message:1 urn:xmpp:jingle-message:0
+        http://telepathy.freedesktop.org/muji urn:xmpp:jingle:muji:0
+        urn:xmpp:hints https://ns.another.im/hints/0 urn:xmpp:carbons:2
+        urn:xmpp:sid:0 urn:xmpp:occupant-id:0 http://jabber.org/protocol/nick
+        urn:xmpp:delay urn:xmpp:reply:0 urn:xmpp:fallback:0
+        urn:xmpp:message-correct:0 urn:xmpp:eme:0
+    }
+
+    # Whether the groupchat STANZA would be refused by a channel that takes
+    # no content in the clear: no OMEMO <encrypted/>, and words in its body
+    # (a retraction's fallback is none) or an element not on the list.
+    proc ClearContent {stanza} {
+        set words 0
+        set retract 0
+        set other 0
         foreach n [dict get $stanza children] {
-            if {[dict get $n tag] eq "encrypted"} { return 0 }
+            set tag [dict get $n tag]
+            set ns [dict getdef $n ns ""]
+            if {$tag eq "encrypted"} { return 0 }
+            if {$ns in {"" jabber:client}} {
+                switch -- $tag {
+                    body { if {[dict getdef $n body ""] ne ""} { set words 1 } }
+                    thread {}
+                    subject { set other 1 }
+                    default { set other 1 }
+                }
+            } elseif {$ns ni $CLEAR_PASS_NS} {
+                set other 1
+            } elseif {$tag in {retract apply-to}} {
+                set retract 1
+            }
         }
-        return 1
+        expr {$other || ($words && !$retract)}
+    }
+
+    # -- a MUX room's own address before its mode is known (mux-0 §6.4) ----
+    #
+    # Since 1.5.0-beta2 a room's lobby may be an OMEMO channel, and a
+    # client learns which from the room's own service (mux.tcl). Until it
+    # has (mux ModePending: an address on a known MUX service with no mode
+    # kept -- the first start after the update, a restored store, a room
+    # never asked) nothing with content goes there. A line is stored as
+    # ever and waits: OutgoingEncMode answers omemo, so its row is stamped
+    # so and parks where a channel's does (omemo PlanRoom, ModeWait); a
+    # row stamped in the clear before parks in RetrySend. When the room
+    # has said: an encrypted lobby's rows go as they are; a clear one's,
+    # those stamped while it was pending alone (LobbyMarks), are judged
+    # again by the chat's ordinary rule (LobbyRejudge) -- the one place a
+    # row's stamp falls from omemo to the clear, told by <Status>. A room
+    # that does not say within omemo's CHANNEL_WAIT_MS of a live stream
+    # fails them `encrypt`; offline they wait.
+
+    # room?join -> the time (microseconds) from which its rows stamped
+    # omemo were stamped so by a pending mode; module state message_lobby,
+    # so a restart between the room's answer and the rows' judging loses
+    # nothing. Read once.
+    variable LobbyMarksV {}
+    variable LobbyMarksRead 0
+    # room?join -> own ids -> 1: rows RetrySend (or the wire gate) parked
+    # for the mode whatever their stamp, driven again by LobbyWake.
+    variable LobbyParked {}
+    # room?join -> {{go fail} ...}: what else waits for the mode, in
+    # memory: an upload to start (StartUpload, AlbumNext), a host's own
+    # (upload_slot, upload_file). `go` runs when the mode is known, `fail`
+    # with the words when it could not be learnt.
+    variable LobbyDeferred {}
+    variable LobbyWakes {}
+
+    method LobbyMarks {} {
+        if {!$LobbyMarksRead} {
+            if {![catch {[$client store] module_prefix [$client account_id] message_lobby} rows]} {
+                set LobbyMarksRead 1
+                foreach {k v} $rows {
+                    if {[string is entier -strict $v]} { dict set LobbyMarksV [lindex $k 0] $v }
+                }
+            }
+        }
+        return $LobbyMarksV
+    }
+
+    method LobbyMark {chatJid since} {
+        $self LobbyMarks
+        set acct [$client account_id]
+        if {$since eq ""} {
+            dict unset LobbyMarksV $chatJid
+            set op [::tacky::core::storage::op_module_delete $acct message_lobby [list $chatJid]]
+        } else {
+            dict set LobbyMarksV $chatJid $since
+            set op [::tacky::core::storage::op_module_put_text $acct message_lobby [list $chatJid] $since]
+        }
+        if {[catch {[$client store] commit [list $op]} err]} {
+            jlog error "message: $chatJid: the mark of its pending mode was not stored: $err"
+        }
+    }
+
+    # Whether CHATJID is a room's chat whose address has not said yet
+    # whether it is encrypted (mux ModePending). An error is no "yes":
+    # MustEncrypt then keeps a room's line out of the clear.
+    method LobbyPending {chatJid} {
+        if {![string match {*\?join} $chatJid] || ![$client has mux]} { return 0 }
+        expr {![catch {$client mux ModePending [string range $chatJid 0 end-5]} p] && $p}
+    }
+
+    # OutgoingEncMode answered omemo for a room: while its mode is pending
+    # the rows from now on are marked (a second back: a sender takes its
+    # row's time before it asks); a mark left from before the room said is
+    # judged soon.
+    method LobbyNote {chatJid} {
+        if {[$self LobbyPending $chatJid]} {
+            if {![dict exists [$self LobbyMarks] $chatJid]} {
+                $self LobbyMark $chatJid [expr {[tacky::clock microseconds] - 1000000}]
+            }
+        } elseif {[dict size [$self LobbyMarks]] && [dict exists $LobbyMarksV $chatJid]} {
+            $self LobbySoon $chatJid
+        }
+    }
+
+    # LobbyWake for CHATJID once the caller is done.
+    method LobbySoon {chatJid} {
+        if {[dict exists $LobbyWakes $chatJid]} return
+        dict set LobbyWakes $chatJid [tacky::clock after idle [mymethod LobbyWake $chatJid]]
+    }
+
+    # RetrySend's row OID of a pending room: 1 when it was kept off the
+    # wire (parked, or failed because the room cannot be heard).
+    method LobbyHolds {chatJid oid rowTs} {
+        try {
+            $client omemo ModeWait $chatJid
+        } trap TACKY_OMEMO_NOT_READY {emsg} {
+            jlog debug "RetrySend $chatJid oid=$oid: $emsg, staying pending"
+            dict set LobbyParked $chatJid $oid 1
+            $self Hold $chatJid $oid $rowTs
+            return 1
+        } trap TACKY_OMEMO_TERMINAL {emsg} {
+            jlog debug "RetrySend $chatJid oid=$oid: $emsg, marking failed"
+            dict unset LobbyParked $chatJid $oid
+            $self MarkOutgoingFailed $chatJid $oid encrypt 0 $emsg
+            return 1
+        }
+        return 0
+    }
+
+    # The room said what it is: its rows stamped omemo while it had not
+    # (never built, at or after the mark) go by the chat's rule now. An
+    # encrypted lobby keeps them; in a clear one where OMEMO is not on
+    # (the room not eligible, or switched off) each is stamped in the
+    # clear and told, except one that carries an encrypted file's key,
+    # which fails rather than show it. The mark goes.
+    method LobbyRejudge {chatJid} {
+        set since [dict getdef [$self LobbyMarks] $chatJid ""]
+        if {$since eq ""} return
+        $self LobbyMark $chatJid ""
+        if {[$self MustEncrypt $chatJid] || [catch {$client omemo IsEnabled $chatJid} on] || $on} return
+        foreach row [$messagestore pendingSends omemo $chatJid] {
+            set oid [dict get $row own_id]
+            set ts [dict get $row timestamp]
+            if {$ts < $since || ![NeverLeft $row] || [$self IsWired $oid]} continue
+            if {[RowCarriesAesgcm $row]} {
+                jlog warn "message: $chatJid oid=$oid: made for an encrypted room, the room is not, and\
+                    the row carries an encrypted file's key; failed rather than sent in the clear"
+                $self MarkOutgoingFailed $chatJid $oid encrypt 0 \
+                    "the room is not encrypted: send it again"
+                continue
+            }
+            jlog debug "message: $chatJid oid=$oid: the room is not encrypted; goes as the chat does"
+            $messagestore setEncryption $chatJid $ts ""
+            dict set LobbyParked $chatJid $oid 1
+            $client emit message <Status> -jid $chatJid -timestamp $ts \
+                -server_status pending -fail_reason "" -encryption ""
+        }
+    }
+
+    # A room's mode may be known now, or the wait for it over: what waited
+    # in memory goes or fails, the rows parked whatever their stamp are
+    # driven again (those stamped omemo are OnOmemoSessionReady's).
+    method LobbyWake {chatJid} {
+        if {[dict exists $LobbyWakes $chatJid]} {
+            catch {tacky::clock after cancel [dict get $LobbyWakes $chatJid]}
+            dict unset LobbyWakes $chatJid
+        }
+        if {![IsRoomChatJid $chatJid]} return
+        set items {}
+        if {[$self LobbyPending $chatJid]} {
+            if {[dict exists $LobbyDeferred $chatJid]} {
+                try {
+                    $client omemo ModeWait $chatJid
+                } trap TACKY_OMEMO_NOT_READY {} {
+                } trap TACKY_OMEMO_TERMINAL {emsg} {
+                    set failed [dict get $LobbyDeferred $chatJid]
+                    dict unset LobbyDeferred $chatJid
+                    foreach it $failed {
+                        if {[catch {{*}[lindex $it 1] $emsg} err]} { jlog error "message: $chatJid: $err" }
+                    }
+                }
+            }
+        } else {
+            $self LobbyRejudge $chatJid
+            set items [dict getdef $LobbyDeferred $chatJid {}]
+            dict unset LobbyDeferred $chatJid
+        }
+        foreach it $items {
+            if {[catch {{*}[lindex $it 0]} err]} { jlog error "message: $chatJid: $err" }
+        }
+        set oids [dict keys [dict getdef $LobbyParked $chatJid {}]]
+        dict unset LobbyParked $chatJid
+        foreach oid $oids {
+            set row [$messagestore rowByOwnId $chatJid $oid]
+            if {$row eq "" || [dict get $row server_status] ne "pending" || [$self IsWired $oid]} continue
+            $self RetrySend [dict create chat_jid $chatJid \
+                body [dict get $row body] own_id $oid \
+                reply_id [dict get $row reply_id] reply_to [dict get $row reply_to] \
+                timestamp [dict get $row timestamp] \
+                omemo_profiles [dict get $row omemo_profiles]]
+        }
+    }
+
+    # GO waits until CHATJID's mode is known; FAIL is given the words when
+    # it cannot be learnt.
+    method LobbyDefer {chatJid go fail} {
+        dict lappend LobbyDeferred $chatJid [list $go $fail]
+        $self LobbyWake $chatJid
+    }
+
+    # A deferred upload of row OID goes on: by the row's stamp, which
+    # falls to the clear with the room's (as LobbyRejudge's rows) when the
+    # row was made while the mode was pending ($since, "" for one that was
+    # not).
+    method LobbyUploadGo {chatJid oid ts since how args} {
+        set row [$messagestore rowByOwnId $chatJid $oid]
+        if {$row eq "" || [dict get $row server_status] ne "uploading"} return
+        set enc [dict get $row encryption]
+        if {$enc eq "omemo" && $since ne "" && $ts >= $since && ![$self MustEncrypt $chatJid]
+                && ![catch {$client omemo IsEnabled $chatJid} on] && !$on} {
+            # An album's form was chosen for an encrypted chat.
+            if {$how eq "album"} {
+                $self FailUpload $chatJid $oid $ts "the room is not encrypted: send the files again"
+                return
+            }
+            set enc ""
+            $messagestore setEncryption $chatJid $ts ""
+            $client emit message <Status> -jid $chatJid -timestamp $ts \
+                -server_status uploading -fail_reason "" -encryption ""
+        }
+        if {$how eq "album"} {
+            $self AlbumNext $chatJid $oid $ts
+        } else {
+            lassign $args path att direct
+            $self StartUpload $chatJid $oid $ts $path $att $enc $direct
+        }
+    }
+
+    # A host's own upload asked for while the room's mode was pending
+    # (upload_slot, upload_file), asked again now that it is known: what
+    # the method raises goes to the host's -onerror, as its refusals do.
+    method LobbyAgain {method argv ecb} {
+        if {[catch {$self $method {*}$argv} err]} {
+            $client file SlotFailed $ecb $err
+        }
+    }
+
+    # Whether a host's upload for CHATJID waits for its room's mode: only
+    # on a live stream, where the answer is a moment away; offline it is
+    # answered as an encrypted chat's (nothing in the clear either way,
+    # and upload_encrypt says at the send whether the url still fits).
+    method LobbyDefersHost {chatJid} {
+        expr {[$self LobbyPending $chatJid]
+            && ![catch {$client conn state} st] && $st eq "connected"}
     }
 
     method SecretChat {chatJid} {
