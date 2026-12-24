@@ -297,6 +297,20 @@ il_test idless-opened-omemo-messages-are-each-their-own \
         lsort [il_rows]
     } -result {{ok 1} {ok {}} {ok {}}}
 
+il_test idless-first-copies-with-a-delay-of-their-own-are-each-a-row \
+    {in an archive whose first copies carry the server's delay, two and three equal messages under a second apart, or of one millisecond, are as many rows, and read again no more} {
+        il_up
+        il_at 20
+        set page [list [il_res 1 1.01 yes -delay 1] [il_res 2 1.31 yes -delay 1.3] [il_res 3 1.61 yes -delay 1.6] \
+            [il_res 4 5.01 ok -delay 5] [il_res 5 5.41 ok -delay 5.4] \
+            [il_res 6 9.01 hm -delay 9] [il_res 7 9.01 hm -delay 9]]
+        il_page {*}$page
+        set once [il_rows]
+        il_at 40
+        il_page {*}$page
+        list $once [expr {[il_rows] eq $once}]
+    } -result {{{yes 1} {yes 2} {yes 3} {ok 4} {ok 5} {hm 6} {hm 7}} 1}
+
 # --- a forged <delay/> --------------------------------------------------
 
 il_test idless-forged-delay-hides-no-one-elses-message \

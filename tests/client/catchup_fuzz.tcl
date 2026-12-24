@@ -24,6 +24,11 @@
 # (sim::trimRoom) -- without them no walk ever started from a stamp, and
 # a server clock behind ours could not cost a row there (RVL-TCL M1,
 # L-RVL2); -seed N -v 1 replays one seed with its event log. The run's
+# -ms N is an archive as Openfire's (monitoring plugin 2.8.0): stamps of a
+# millisecond, a page `id past the cursor, in the order of the stamps, the
+# first N`, the messages of one stamp in any order, and now and then one
+# stamped a little before the one its id follows; with bursts (sim::burst)
+# and the walks' pages of N (0, off).
 # result counts the walks that did (fromStart). Environment, for digging into one seed: FUZZ_TRACE=<chat>
 # prints its rows after each answer, FUZZ_DUMP=<chat> its rows and archive
 # at the end, FUZZ_PROCS="<method> ..." traces tacky_message methods,
@@ -139,6 +144,13 @@ proc sim::reset {seed} {
     variable moderating [dict getdef $force -moderate 0]
     variable waking [dict getdef $force -wake 0]
     variable fromStart 0
+    variable milli [dict getdef $force -ms 0]
+    variable bursting 0
+    if {$milli} {
+        set secondStamps 0
+        set neverComplete 0
+        set pageCap 250
+    }
     set ::tacky_message::MaxCatchupPages $maxPages
     say "seed $seed skew $skew secStamps $secondStamps cap $pageCap neverComplete $neverComplete sidLive $stanzaIdLive late $lateAnswers auto $autoAnswer maxPages $maxPages"
 }
@@ -146,7 +158,12 @@ proc sim::reset {seed} {
 # Time passes; the server's stamp for something happening now, never behind
 # the last one.
 proc sim::tick {} {
-    variable now; variable skew; variable lastTs
+    variable now; variable skew; variable lastTs; variable bursting
+    if {$bursting} {
+        incr now [pick {0 100 300 800}]
+        set lastTs [expr {max($now + $skew, $lastTs)}]
+        return [expr {[chance 0.1] ? $lastTs - 1000 : $lastTs}]
+    }
     set step [pick {1000 50000 500000 2000000 60000000 3600000000}]
     if {[chance 0.2]} { set step 0 }
     incr now $step
@@ -157,7 +174,11 @@ proc sim::tick {} {
 }
 
 proc sim::stamp {us} {
-    variable secondStamps
+    variable secondStamps; variable milli
+    if {$milli} {
+        return [string range [FormatTimestampISO [expr {$us / 1000000 * 1000000}]] 0 end-1].[format %03d \
+            [expr {$us / 1000 % 1000}]]Z
+    }
     if {$secondStamps} { set us [expr {$us / 1000000 * 1000000}] }
     FormatTimestampISO $us
 }
@@ -505,6 +526,7 @@ proc sim::selectPage {room query} {
         lappend sel $m
     }
     set n [expr {min($max, $pageCap)}]
+    if {$::sim::milli} { return [milliPage $sel $after $hasBefore $before $n] }
     set ids [lmap m $sel {dict get $m id}]
     if {$after ne ""} {
         set i [lsearch -exact $ids $after]
@@ -527,6 +549,45 @@ proc sim::selectPage {room query} {
     }
     if {$neverComplete} { set complete 0 }
     list ok $page $complete
+}
+
+# selectPage under -ms: `where id > after (or < before) order by stamp
+# limit n`, the ties of a millisecond by an order of their own, `complete`
+# when no id lies past the page's own edge.
+proc sim::milliPage {sel after hasBefore before n} {
+    set num {{m} { regexp {[0-9]+$} [dict get $m id] d; return $d }}
+    set cursor [expr {$after ne "" ? $after : $before}]
+    if {$cursor ne ""} {
+        if {$cursor ni [lmap m $sel {dict get $m id}]} { return {error item-not-found} }
+        regexp {[0-9]+$} $cursor c
+    }
+    set past {{sel num after hasBefore c} {
+        lmap m $sel {
+            if {$c ne "" && ($after ? [apply $num $m] <= $c : [apply $num $m] >= $c)} continue
+            set m
+        }
+    }}
+    set fwd [expr {!$hasBefore}]
+    set rows [lmap m [apply $past $sel $num $fwd $hasBefore [expr {$cursor ne "" ? $c : ""}]] {
+        set d [apply $num $m]
+        list [expr {[dict get $m ts] / 1000}] [expr {$d * 48271 % 101}] $m
+    }]
+    set rows [lsort -integer -index 0 [lsort -integer -index 1 $rows]]
+    set page [lmap r [expr {$fwd ? [lrange $rows 0 $n-1] : [lrange $rows end-[expr {$n - 1}] end]}] { lindex $r 2 }]
+    set edge [lindex $page [expr {$fwd ? "end" : 0}]]
+    set more [expr {$edge eq "" ? {} : [apply $past $sel $num $fwd $hasBefore [apply $num $edge]]}]
+    list ok $page [expr {![llength $more]}]
+}
+
+# A burst under -ms: one contact, or the room, writes some at once.
+proc sim::burst {} {
+    variable milli; variable bursting
+    if {!$milli} return
+    set what [pick {contactSays roomSays roomSays}]
+    [string cat sim:: $what]
+    set bursting 1
+    for {set i [between 3 25]} {$i > 0} {incr i -1} { [string cat sim:: $what] }
+    set bursting 0
 }
 
 # Answer the $idx'th pending query: its results, then its <fin/>.
@@ -780,6 +841,7 @@ proc sim::nextEvent {} {
     variable wakeEvents; variable waking
     set all [expr {$moderating ? [concat $events $moderateEvents] : $events}]
     if {$waking} { set all [concat $all $wakeEvents] }
+    if {$::sim::milli} { lappend all 12 burst }
     set total 0
     foreach {w e} $all { incr total $w }
     set r [expr {[rnd] % $total}]
@@ -832,6 +894,11 @@ proc sim::run {seed nEvents} {
 # {lost {...} inversions N}, lost listing what is missing and any error.
 proc sim::seed {seed nEvents {force {}}} {
     set ::sim::force $force
+    set sizes [list $::tacky_message::ForwardPageMax $::tacky_message::PeekPageMax]
+    if {[dict getdef $force -ms 0]} {
+        set ::tacky_message::ForwardPageMax [dict get $force -ms]
+        set ::tacky_message::PeekPageMax [dict get $force -ms]
+    }
     sim::useClock 1
     try {
         set tenv [tacky_env -mock conn -account $::ACC]
@@ -851,6 +918,7 @@ proc sim::seed {seed nEvents {force {}}} {
         }
         uplevel #0 [dict get $tenv -cleanup]
     } finally {
+        lassign $sizes ::tacky_message::ForwardPageMax ::tacky_message::PeekPageMax
         sim::useClock 0
         catch {mock_trace remove ::tacky_message CatchupFromStart enter \
             [list apply {{args} { incr ::sim::fromStart }}]}
@@ -866,7 +934,7 @@ if {[info exists ::FUZZ_LIB]} return
 
 set opts $::FUZZ_OPTS
 set ::sim::verbose [dict get $opts -v]
-set force [dict filter $opts key -skew -sec -pages -moderate -wake]
+set force [dict filter $opts key -skew -sec -pages -moderate -wake -ms]
 set seeds [expr {[dict get $opts -seed] ne "" ? [list [dict get $opts -seed]] \
     : [lseq [dict get $opts -from] [dict get $opts -to]]}]
 set fails 0
