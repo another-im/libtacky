@@ -1835,14 +1835,15 @@ static void t_pulse(void)
         printf("  pulse: not with this libpulse (test_contract_webrtc_pulse runs it)\n");
         return;
     }
-    static const char *const ids[] = { "", "refused", "failed", "gone", "none", "after" };
+    static const char *const ids[] = { "", "refused", "failed", "gone", "none", "after", "hung", "hung2" };
     /* The server refusing, then failing, each stream; gone in the call; no
-     * device at all; and a call after all that. */
-    for (int mode = 1; mode <= 5; mode++) {
+     * device at all; a call after all that; and a server that comes back and
+     * hangs as the next connection is made, or its first question asked. */
+    for (int mode = 1; mode <= 7; mode++) {
         int from = g_nrec;
         /* A hang is this test's failure: the process ends then. */
         alarm(90);
-        set_mode(mode == 3 || mode == 5 ? 0 : mode);
+        set_mode(mode == 3 || mode >= 5 ? 0 : mode);
         tacky_media_pc *a = pulse_call(ids[mode], from);
         tacky_media_test_audio_side mic, spk;
         if (mode == 3) {
@@ -1853,7 +1854,7 @@ static void t_pulse(void)
             settle(0.3);
             EQ(tacky_media_set_audio_volume(a, TACKY_MEDIA_DEVICE_CAPTURE, 0.7f), TACKY_MEDIA_OK);
         }
-        if (mode != 5) {
+        if (mode < 5) {
             CHECK(pump(20.0, pulse_lost, from));
             EQ(tacky_media_set_audio_volume(a, TACKY_MEDIA_DEVICE_CAPTURE, 0.1f * (float)mode), TACKY_MEDIA_OK);
             EQ(tacky_media_set_audio_volume(a, TACKY_MEDIA_DEVICE_PLAYBACK, 0.5f), TACKY_MEDIA_OK);
@@ -1863,7 +1864,7 @@ static void t_pulse(void)
         }
         /* In the same call once the server lets the stream in. */
         if (mode == 2) set_mode(0);
-        if (mode == 2 || mode == 5) pulse_heard(&mic, &spk);
+        if (mode == 2 || mode >= 5) pulse_heard(&mic, &spk);
         /* And in the same call when the server that went is there again, on
          * a new connection to it, however often. The real thing is
          * test_sound_server's, which the build image has no server for. */
@@ -1873,6 +1874,12 @@ static void t_pulse(void)
             CHECK(mic.running && spk.running);
             set_mode(3);
             settle(0.4 * i);
+        }
+        if (mode > 5) {
+            set_mode(3);
+            settle(1.0);
+            set_mode(mode - 1);
+            settle(4.0);   /* past the next question, 3 s at most */
         }
         double t0 = now_s();
         EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);

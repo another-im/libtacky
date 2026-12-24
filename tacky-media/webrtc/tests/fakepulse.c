@@ -8,8 +8,13 @@
  *      gone), told through its state callback as libpulse tells it
  *   3  the server is gone: every stream and context fails, and a dead context
  *      gives no operation and no stream (NULL), then and whenever a server is
- *      there again: only a new one connects
+ *      there again: only a new one connects. A recording still gets what the
+ *      server sent last, and ends once that is given back (dropped): libpulse
+ *      waits for its shared memory with the loop's lock held
  *   4  as 2, and no source or sink to ask about, nor a default one (NULL)
+ *   5  the server answers a plain main loop (pulse_guard.cc's question) and
+ *      hangs then: a threaded one's context never connects
+ *   6  as 5, one step on: it connects, and no operation ends
  * As libpulse, it aborts on an operation that is NULL and on a volume of no
  * channels.
  * The structs are libpulse's own up to the last field the module reads. */
@@ -53,7 +58,7 @@ typedef struct {
     char rest[512];
 } sink_input_info;
 
-typedef struct { int state, refs; } pa_operation;      /* RUNNING 0, DONE 1 */
+typedef struct { int state, refs; } pa_operation;      /* RUNNING 0, DONE 1, CANCELLED 2 */
 typedef struct loop loop;
 typedef struct pa_context {
     int state;                                         /* READY 4 FAILED 5 TERMINATED 6 */
@@ -62,7 +67,7 @@ typedef struct pa_context {
     struct pa_context *next;
 } pa_context;
 typedef struct pa_stream {
-    int state, record;                                 /* UNCONNECTED 0 CREATING 1 READY 2 FAILED 3 */
+    int state, record, peeked;                         /* UNCONNECTED 0 CREATING 1 READY 2 FAILED 3 */
     pa_sample_spec spec;
     void (*state_cb)(struct pa_stream *, void *); void *state_ud;
     void (*read_cb)(struct pa_stream *, size_t, void *); void *read_ud;
@@ -79,7 +84,7 @@ struct loop {
     pthread_mutex_t lock;
     pthread_cond_t cond;
     pthread_t thread;
-    int running;
+    int running, threaded;
     job *jobs;
     pa_context *contexts;
     pa_stream *streams;
@@ -102,9 +107,10 @@ static int gone(void) { return __atomic_load_n(&mode, __ATOMIC_SEQ_CST) == 3; }
 
 static void turn(loop *l)
 {
-    while (l->jobs) {
-        job *j = l->jobs;
-        l->jobs = j->next;
+    int m = __atomic_load_n(&mode, __ATOMIC_SEQ_CST);
+    for (job **at = &l->jobs, *j; (j = *at);) {
+        if (l->threaded && (m == 5 || (m == 6 && j->op))) { at = &j->next; continue; }
+        *at = j->next;
         j->fn(j);
         if (j->op) { j->op->state = 1; if (--j->op->refs == 0) free(j->op); }
         free(j);
@@ -112,6 +118,8 @@ static void turn(loop *l)
     for (pa_stream *s = l->streams, *next; s; s = next) {
         next = s->next;
         if (s->state == 2 && gone()) {
+            if (s->record && s->read_cb) { s->avail = s->spec.rate / 100 * 2 * s->spec.channels; s->read_cb(s, s->avail, s->read_ud); }
+            while (__atomic_load_n(&s->peeked, __ATOMIC_SEQ_CST)) nanosleep(&(struct timespec){0, 10000000}, NULL);
             s->state = 3;
             if (s->state_cb) s->state_cb(s, s->state_ud);
         }
@@ -154,8 +162,12 @@ loop *pa_threaded_mainloop_new(void)
     pthread_cond_init(&l->cond, NULL);
     return l;
 }
-void pa_threaded_mainloop_free(loop *l) { free(l); }
-int pa_threaded_mainloop_start(loop *l) { l->running = 1; return -pthread_create(&l->thread, NULL, run, l); }
+void pa_threaded_mainloop_free(loop *l)
+{
+    for (job *j; (j = l->jobs); free(j)) l->jobs = j->next;
+    free(l);
+}
+int pa_threaded_mainloop_start(loop *l) { l->running = l->threaded = 1; return -pthread_create(&l->thread, NULL, run, l); }
 void pa_threaded_mainloop_stop(loop *l)
 {
     pthread_mutex_lock(&l->lock);
@@ -169,7 +181,7 @@ void pa_threaded_mainloop_wait(loop *l) { pthread_cond_wait(&l->cond, &l->lock);
 void pa_threaded_mainloop_signal(loop *l, int accept) { (void)accept; pthread_cond_broadcast(&l->cond); }
 void *pa_threaded_mainloop_get_api(loop *l) { return l; }
 loop *pa_mainloop_new(void) { return pa_threaded_mainloop_new(); }
-void pa_mainloop_free(loop *l) { free(l); }
+void pa_mainloop_free(loop *l) { pa_threaded_mainloop_free(l); }
 void *pa_mainloop_get_api(loop *l) { return l; }
 int pa_mainloop_prepare(loop *l, int timeout) { (void)l; (void)timeout; return 0; }
 int pa_mainloop_poll(loop *l) { (void)l; nanosleep(&(struct timespec){0, 10000000}, NULL); return 0; }
@@ -199,9 +211,16 @@ void pa_context_unref(pa_context *c)
 }
 void pa_context_disconnect(pa_context *c)
 {
-    if (c->state >= 5) return;
+    if (c->state < 1 || c->state >= 5) return;
     c->state = 6;
     if (c->cb) c->cb(c, c->ud);
+    for (job *j = c->l->jobs; j; j = j->next) {      /* its operations, cancelled */
+        if (j->a != c || !j->op) continue;
+        j->op->state = 2;
+        if (--j->op->refs == 0) free(j->op);
+        j->op = NULL;
+        j->fn = nothing;
+    }
 }
 int pa_context_errno(pa_context *c) { (void)c; return 15; }
 const char *pa_strerror(int e) { (void)e; return "fake"; }
@@ -322,9 +341,10 @@ int pa_stream_peek(pa_stream *s, const void **data, size_t *n)
     if (s->state != 2) return -15;
     *data = tone;
     *n = s->avail < sizeof tone ? s->avail : sizeof tone;
+    __atomic_store_n(&s->peeked, 1, __ATOMIC_SEQ_CST);
     return 0;
 }
-int pa_stream_drop(pa_stream *s) { if (s->state != 2) return -15; s->avail = 0; return 0; }
+int pa_stream_drop(pa_stream *s) { if (s->state != 2) return -15; s->avail = 0; __atomic_store_n(&s->peeked, 0, __ATOMIC_SEQ_CST); return 0; }
 int pa_stream_write(pa_stream *s, const void *d, size_t n, void *f, int64_t off, int seek)
 {
     (void)d; (void)f; (void)off; (void)seek;

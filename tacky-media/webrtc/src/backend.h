@@ -260,12 +260,9 @@ std::vector<AudioDevice> AudioDevices(webrtc::scoped_refptr<webrtc::AudioDeviceM
                                       bool capture);
 // Whether the device module records or plays now.
 bool AudioRunning(bool capture);
-// The name device `id` had in the list the caller last got from AudioDevices,
-// where its id is only a place in that list; else "".
-std::string AudioDeviceName(bool capture, const std::string& id);
 // The index of device `id` among `adm`'s (its id, the part after another
-// backend's `<backend>:`, or its name), or -1; with a `name`
-// (AudioDeviceName), of the one so named. On the thread `adm` is used on
+// backend's `<backend>:`, or its name), or -1; with a `name`, of the one so
+// named (AudioWatchPin). On the thread `adm` is used on
 // (the worker, but for a module not in use yet).
 int AudioDeviceIndex(webrtc::scoped_refptr<webrtc::AudioDeviceModule> adm, bool capture,
                      const std::string& id, const std::string& name);
@@ -289,7 +286,8 @@ bool AudioWatchAway();
 // On the worker thread, before the watched module is let go: no look after.
 void AudioWatchStop();
 // The device the caller picked for a side ("" the default), which a restart
-// opens again, and its AudioDeviceName; from any thread.
+// opens again, and its name where the id is only a place in a list; from any
+// thread.
 void AudioWatchPin(bool capture, const std::string& id, const std::string& name);
 
 // facing: 0 unknown, 1 front, 2 back, as in rtc-mv.

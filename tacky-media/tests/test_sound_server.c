@@ -14,14 +14,19 @@
  *              defaults are, said as deviceFallback
  *   switch     devices picked while the server is away are the ones used,
  *              and the server going at the very moment of a switch
+ *   unlisted   an id from before this process, picked with no list asked for,
+ *              is the same device after a restart that orders them anew; one
+ *              picked without a server, which could be any device, is not
+ *              taken: the default, said as deviceFallback
  *   level      a mute and the microphone's level hold across a restart, and
  *              so does a level set while the server is away
  *   late       the server is away when the call begins, and goes as it rings
  *   hung       a socket that takes connections and never answers, then the
  *              server; and a hang-up while it does not answer
+ *   frozen     a server that comes back, answers and freezes, hung up on
  *   hangup     hang-ups at every point of a restart, a new call after each
  *
- * switch, late and hung are libtackymedia_webrtc's alone: the other
+ * unlisted, switch, late, hung and frozen are libtackymedia_webrtc's alone: the other
  * library keeps a side's old device when the one picked does not open, and
  * leaves one closed that did not open at attach (tacky_media.h, Devices).
  *
@@ -363,6 +368,34 @@ static void t_chosen(void)
     ctl("stop");
 }
 
+/* The ids are places in the list: 0 the default, then ours as made. */
+static void t_unlisted(void)
+{
+    ctl("start");
+    tacky_media_pc *a = call();
+    /* The second microphone by its place: 0 the default, mic, mic2. */
+    OK(tacky_media_set_audio_device(a, TACKY_MEDIA_DEVICE_CAPTURE, "2"));
+    heard(a, "spk");
+    where_is("spk mic2");
+    ctl("stop");
+    settle(1);
+    ctl("start swapped");
+    heard(a, "spk");
+    where_is("spk mic2");
+    settle(0.5);
+    CHECK(g_fallback == 0);
+    ctl("stop");
+    settle(1);
+    OK(tacky_media_set_audio_device(a, TACKY_MEDIA_DEVICE_CAPTURE, "1"));
+    ctl("start swapped");
+    heard(a, "spk");
+    where_is("spk mic");
+    settle(0.5);
+    CHECK(g_fallback == 1 << TACKY_MEDIA_DEVICE_CAPTURE);
+    hang_up();
+    ctl("stop");
+}
+
 static void t_switch(void)
 {
     ctl("start");
@@ -497,6 +530,24 @@ static void t_hung(void)
     close(fd);
 }
 
+static void t_frozen(void)
+{
+    for (int i = 0; i < 6; i++) {
+        ctl("start");
+        call();
+        settle(0.5);
+        ctl("stop");
+        settle(0.5);
+        /* With no device to be had it is asked for them for 3 s. */
+        ctl("start bare");
+        settle(0.2 * i);
+        ctl("freeze");
+        settle(0.6);
+        hang_up();
+        ctl("stop");
+    }
+}
+
 static void t_hangup(void)
 {
     ctl("start");
@@ -522,8 +573,10 @@ static void t_hangup(void)
 int main(int argc, char **argv)
 {
     static const struct { const char *name; void (*fn)(void); int webrtc_only; } cases[] = {
+        { "unlisted", t_unlisted, 1 },   /* first: no list asked for in the process yet */
         { "restart", t_restart, 0 }, { "away", t_away, 0 }, { "chosen", t_chosen, 0 }, { "level", t_level, 0 },
-        { "switch", t_switch, 1 }, { "late", t_late, 1 }, { "hung", t_hung, 1 }, { "hangup", t_hangup, 0 },
+        { "switch", t_switch, 1 }, { "late", t_late, 1 }, { "hung", t_hung, 1 },
+        { "frozen", t_frozen, 1 }, { "hangup", t_hangup, 0 },
     };
     setvbuf(stdout, NULL, _IOLBF, 0);
     if (!getenv("SOUND_CTL") || !getenv("SOUND_DIR")) {

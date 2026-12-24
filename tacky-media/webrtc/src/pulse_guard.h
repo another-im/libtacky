@@ -7,6 +7,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
 
 namespace tackywebrtc {
 
@@ -15,6 +16,17 @@ namespace tackywebrtc {
 struct SoundServer {
     std::atomic<bool> asked{false};  // the module tried to connect: libpulse is here
     std::atomic<bool> gone{false};   // it could not, or the connection has ended
+
+    // The connection ended from another thread, now or as soon as the module
+    // makes one: whatever the module waits for of a server that hangs, with
+    // no end of its own, is over, as when a server goes.
+    void End();
+
+    // pulse_guard.cc's.
+    std::atomic<bool> ended{false};
+    std::mutex loop_mu;       // `loop` is not freed while this is held
+    void* loop = nullptr;     // the module's main loop
+    void* context = nullptr;  // under that loop's lock
 };
 
 #if defined(WEBRTC_LINUX) && !defined(WEBRTC_ANDROID)
@@ -32,6 +44,8 @@ class SoundServerScope {
 bool SoundServerAnswers(const std::function<bool()>& stop);
 
 #else
+
+inline void SoundServer::End() {}
 
 class SoundServerScope {
  public:

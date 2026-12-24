@@ -18,9 +18,11 @@
 #                            pipewire); WRAP goes before the program
 #
 # and, for the program, over $SOUND_DIR:
-#   start [one | swapped]   the server, up and with its devices; one: not the
-#                  second pair; swapped: that one first in every list
+#   start [one | swapped | bare]   the server, up and with its devices; one:
+#                  not the second pair; swapped: that one first in every
+#                  list; bare: none
 #   stop           killed, as a crash does
+#   freeze         stopped (SIGSTOP): there, and answering nothing
 #   where          the speaker and the microphone the call uses
 #   mic-level      the microphone's level, in per cent
 set -euo pipefail
@@ -53,6 +55,7 @@ start() {
         sleep 0.05
     done
     [ -n "$up" ] || { echo "sound_server.sh: the server did not start:" >&2; tail "$SOUND_DIR/server.log" >&2; exit 1; }
+    [ "${1-}" != bare ] || return 0
     for n in "${order[@]}"; do
         ask load-module module-null-sink "sink_name=spk$n" rate=48000 "sink_properties=device.description=Speaker$n"
         ask load-module module-null-sink "sink_name=mouth$n" rate=48000 "sink_properties=device.description=Mouth$n"
@@ -76,7 +79,7 @@ ask() {
 }
 
 # The server's own processes, and none but those.
-stop() { while read -r pid; do kill -9 "$pid" 2>/dev/null || true; done < "$SOUND_DIR/pids"; }
+stop() { while read -r pid; do kill "${1:--9}" "$pid" 2>/dev/null || true; done < "$SOUND_DIR/pids"; }
 
 name_of() { pactl list short "$1" | awk -v i="$2" '$1 == i { print $2 }'; }
 
@@ -115,6 +118,7 @@ case ${1-} in
     run)    shift; run "$@" ;;
     start)  shift; start "$@" ;;
     stop)   stop ;;
+    freeze) stop -STOP ;;
     where)  where ;;
     mic-level) pactl get-source-volume mic | sed -n 's/^Volume:[^%]* \([0-9]*\)%.*/\1/p' ;;
     *) echo "usage: sound_server.sh run <program> [case ...]" >&2; exit 2 ;;
