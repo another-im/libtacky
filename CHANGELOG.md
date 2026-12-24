@@ -2,6 +2,41 @@
 
 ## Unreleased
 
+Added
+- **Named, sealed pushes on a Prosody server through push.another.im.** An
+  account whose server runs a mod_apush (anotherim-server's
+  `prosody/mod_apush`, beside Prosody's mod_cloud_notify) and names
+  `https://ns.another.im/push/apush/0` in its disco#info gets the pushes our
+  own servers give: `push set_public_target -options` (the envelope key,
+  `apushCalls`, `apushRead`) and `-muteLists` send those fields and the mute
+  lists in that enable (`-muteLists 0` keeps the muted chats from the
+  account's server, the tigase filters below included), and the server
+  seals each summary to the key, so the push names the sender and the chat,
+  receipts, chat states and muted chats wake nothing, and calls and read
+  pushes come. Without the feature the fields stay on the device, as before.
+  `push support` answers `apush`.
+- **A push route that fails is told to the host (`push <Refused>`,
+  `push <Accepted>`).** A public target's register command refused or
+  answered with no secret, and a declared target's automatic enable
+  refused or not answered, are each `<Refused>` with the step, the
+  condition, the server's text, whether asking again can help and when
+  libtacky asks again; `<Accepted>` follows once the server takes it, or at
+  once when only a renewal was refused and the target stands registered. An
+  outage is no refusal and is not told: what it left unanswered goes when
+  the stream is back.
+  Before, both were only logged (a refused renewal is still answered as a
+  success while the declared target stands). The node never goes with it.
+- **`push set_target` and `set_public_target` take `-replaces OLDNODE`.**
+  A rotated token or endpoint is declared and the target under the old
+  node removed, once the new one is registered.
+- **The tigase push filters.** Where the account's disco#info names
+  tigase:push:filter:muted:0 (Prosody's mod_cloud_notify_filters), a
+  target that takes no mute lists of ours, a public one first of all,
+  carries the chats muted without an end, and is enabled again when they
+  change, so the server stops waking the device for them; `-muteLists 0`
+  declines it. Mentions-only rooms are not sent, that filter reading
+  XEP-0372 references only, nor a mute with an end, which it cannot carry.
+
 Fixed
 - **An edit in a room tells the reader only of what newly concerns
   them (the app's issue #287).** A peer's correction that made a
@@ -40,6 +75,28 @@ Fixed
   is a request once its service answers as a conference or MUX one. The
   MUC service (`tacky::xmpp::mucservice`) relays an invitation's
   `<continue/>`.
+- **An automatic enable refused for a while or not answered is sent
+  again** after 30 s, 2, 8 and 30 min, then hourly, public targets too;
+  before, one transient error left the account without a registration
+  for as long as its session kept resuming.
+- **`account remove` disables the account's push targets first**, ahead of
+  the stream's close; the server kept pushing for an account the device
+  could no longer open.
+- **A resumed session re-sends nothing unchanged.** A host declaring its
+  targets again after a resume sent the enable again and, for a public
+  target, the register command (apushd takes ten an hour); now only a
+  fresh session does, and a target declared or removed while the stream was
+  down goes out when it resumes.
+- **A removed target is forgotten once the server answers its disable**;
+  one the stream lost, or the account's client did not hear before it
+  closed, is disabled again when it is back, and one that times out after a
+  while.
+- **A public push target removed while its registration is on its way stays
+  removed.** The App Server's late answer declared and enabled it again; now
+  it is dropped, and that `set_public_target` answers an error.
+- **No log line names a push node** (the device's token or endpoint), and
+  a trace's `-node` and `-replaces`, and the node in a stanza dump and the
+  XML console, are blanked.
 - **A room message corrected while the reader was away is one corrected
   message, not one bubble per correction (issue #102).** A correction its
   reader could not tie to the message's author was kept as a message of

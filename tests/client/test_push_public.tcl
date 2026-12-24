@@ -169,25 +169,43 @@ test push-public-target-is-declared-and-flushed-on-a-fresh-session \
         }]]
         list [dict get $t public] [dict get $t muteLists] [dict get $t options] $cmds \
             [lindex [pub_enables] 0 2]
-    } -result {1 0 {pushModule webpush secret 1.S apushTag tg} 0 {FORM_TYPE http://jabber.org/protocol/pubsub#publish-options pushModule webpush secret 1.S apushTag tg}}
+    } -result {1 1 {pushModule webpush secret 1.S apushTag tg} 0 {FORM_TYPE http://jabber.org/protocol/pubsub#publish-options pushModule webpush secret 1.S apushTag tg}}
 
 test push-public-declared-again-unchanged-sends-no-second-enable \
-    {declared again with the same answer, after the server took the enable this session: the command runs (a rotated key would heal) and no enable is sent} \
+    {declared again unchanged in the session that registered it (a resume included): no command and no enable, answered at once (since 1.4.3; apushd takes ten registrations an hour)} \
     {*}$public_common -body {
         pub_set
         pub_answer [pub_command] 1.S
         pub_ack_enables
         $::_client conn clear
         pub_set
-        pub_answer [pub_command] 1.S
-        list $::pub_got [expr {[pub_command] ne ""}] [llength [pub_enables]]
-    } -result {{ok {}} 1 0}
+        list $::pub_got [pub_command] [llength [pub_enables]]
+    } -result {{ok {}} {} 0}
 
-test push-public-a-new-secret-enables-again \
-    {a rotated secret replaces the stored one and is enabled at once} \
+test push-public-a-fresh-session-runs-the-command-again \
+    {on a fresh session it is declared again with the command, and an unchanged secret sends no second enable} \
     {*}$public_common -body {
         pub_set
         pub_answer [pub_command] 1.S
+        $::_client bus publish <Disconnect>
+        $::_client bus publish <Ready>
+        update idletasks
+        pub_ack_enables
+        $::_client conn clear
+        pub_set
+        pub_answer [pub_command] 1.S
+        list $::pub_got [llength [pub_enables]]
+    } -result {{ok {}} 0}
+
+test push-public-a-new-secret-enables-again \
+    {a rotated secret, answered on a fresh session, replaces the stored one and is enabled at once} \
+    {*}$public_common -body {
+        pub_set
+        pub_answer [pub_command] 1.S
+        pub_ack_enables
+        $::_client bus publish <Disconnect>
+        $::_client bus publish <Ready>
+        update idletasks
         pub_ack_enables
         $::_client conn clear
         pub_set
@@ -331,7 +349,7 @@ test push-support-standard-apart-from-our-services \
         list $before [dict get $after standard] [lmap s [dict get $after tacky] {
             list [dict get $s jid] [lsort [dict get $s features]]
         }]
-    } -result {{standard unknown tacky {}} supported {{push.test.example.com {https://ns.another.im/push/fcm/0 https://ns.another.im/push/webpush/0}}}}
+    } -result {{standard unknown tacky {} apush 0} supported {{push.test.example.com {https://ns.another.im/push/fcm/0 https://ns.another.im/push/webpush/0}}}}
 
 test push-support-no-xep0357 \
     {a server whose account answers without urn:xmpp:push:0 is unsupported} \
@@ -339,5 +357,90 @@ test push-support-no-xep0357 \
         pub_disco_answer {}
         dict get [$::_client push support] standard
     } -result unsupported
+
+# ---- an account server with a mod_apush (https://ns.another.im/push/apush/0) ----
+set APUSH_NS https://ns.another.im/push/apush/0
+set APUSH_OPTS {apushEncryptionPublicKey KEY= apushCalls also apushRead 1}
+
+test push-public-apush-options-wait-for-the-probe \
+    {set_public_target -options: the enable waits for the account's disco#info; with https://ns.another.im/push/apush/0 there it carries the options and the mute lists beside pushModule, secret and apushTag} \
+    {*}$public_common -body {
+        $::_client chats mute -jid alice@example.com
+        pub_set -tag tg -options $::APUSH_OPTS
+        pub_answer [pub_command] 1.S
+        set before [llength [pub_enables]]
+        pub_disco_answer [list urn:xmpp:push:0 $::APUSH_NS]
+        set f [lindex [pub_enables] 0 2]
+        list $::pub_got $before [llength [pub_enables]] [dict get $f pushModule] [dict get $f secret] \
+            [dict get $f apushTag] [dict get $f apushEncryptionPublicKey] [dict get $f apushCalls] \
+            [dict get $f apushRead] [dict get $f apushMuted] [dict get [$::_client push support] apush]
+    } -result {{ok {}} 0 1 webpush 1.S tg KEY= also 1 alice@example.com 1}
+
+test push-public-apush-options-stay-home-without-the-feature \
+    {the account's server names no https://ns.another.im/push/apush/0 (a stock mod_cloud_notify or mod_push): the enable is pushModule, secret and apushTag alone, no key, no calls, no lists} \
+    {*}$public_common -body {
+        $::_client chats mute -jid alice@example.com
+        pub_set -tag tg -options $::APUSH_OPTS
+        pub_answer [pub_command] 1.S
+        pub_disco_answer {urn:xmpp:push:0}
+        list [llength [pub_enables]] [lindex [pub_enables] 0 2] [dict get [$::_client push support] apush]
+    } -result {1 {FORM_TYPE http://jabber.org/protocol/pubsub#publish-options pushModule webpush secret 1.S apushTag tg} 0}
+
+test push-public-apush-known-sends-at-once \
+    {the probe answered before: the enable goes with the secret's answer} \
+    {*}$public_common -body {
+        pub_disco_answer [list urn:xmpp:push:0 $::APUSH_NS]
+        pub_set -options $::APUSH_OPTS
+        pub_answer [pub_command] 1.S
+        list [llength [pub_enables]] [dict get [lindex [pub_enables] 0 2] apushEncryptionPublicKey]
+    } -result {1 KEY=}
+
+test push-public-apush-target-follows-the-mute-lists \
+    {with the feature, a mute enables the public target again with the new lists; with -muteLists 0 it does not, and carries none} \
+    {*}$public_common -body {
+        pub_disco_answer [list urn:xmpp:push:0 $::APUSH_NS]
+        pub_set -options $::APUSH_OPTS
+        pub_answer [pub_command] 1.S
+        set ::pub_got NONE
+        $::_client push set_public_target -serviceJid push.another.im -node OTHER -module webpush \
+            -options $::APUSH_OPTS -muteLists 0 -command {apply {{r} { set ::pub_got ok }}}
+        pub_answer [pub_command] 1.T
+        pub_ack_enables
+        $::_client conn clear
+        $::_client chats mute -jid carol@example.com
+        set flag [testwait::Flag]
+        after 400 [list set $flag 1]
+        testwait::Block $flag 10000 "a quiet 400 ms"
+        list [lmap e [pub_enables] { lindex $e 1 }] [dict get [lindex [pub_enables] 0 2] apushMuted]
+    } -result {TOKEN carol@example.com}
+
+test push-public-apush-held-again-on-a-fresh-session \
+    {a fresh <Ready> asks the account's disco#info again and holds the target's enable until it answers} \
+    {*}$public_common -body {
+        pub_disco_answer [list urn:xmpp:push:0 $::APUSH_NS]
+        pub_set -options $::APUSH_OPTS
+        pub_answer [pub_command] 1.S
+        $::_client conn clear
+        $::_client bus publish <Disconnect>
+        $::_client bus publish <Ready>
+        update idletasks
+        set before [llength [pub_enables]]
+        pub_disco_answer [list urn:xmpp:push:0 $::APUSH_NS]
+        list $before [llength [pub_enables]] [dict get [lindex [pub_enables] 0 2] apushCalls] \
+            [dict get [lindex [$::_client push targets] 0] options]
+    } -result {0 1 also {pushModule webpush secret 1.S}}
+
+test push-public-apush-options-are-checked \
+    {-options takes apushEncryptionPublicKey, apushCalls and apushRead only, a key/value list} \
+    {*}$public_common -body {
+        set out {}
+        foreach o {{pushModule x} {apushMuted a@b} {apushTag t} {secret s} {apushRead}} {
+            lappend out [catch {$::_client push set_public_target -serviceJid push.another.im \
+                -node N -module webpush -options $o} e]
+        }
+        lappend out [catch {$::_client push set_public_target -serviceJid push.another.im \
+            -node N -module webpush -options {apushRead 1} -muteLists maybe}]
+        set out
+    } -result {1 1 1 1 1 1}
 
 cleanupTests

@@ -29,8 +29,11 @@ namespace eval ::tacky::redact {
     # (`socks5://user:pass@host:port`, account.tcl) and the route dict a
     # connection is handed as -proxy carry its login: blanked whole. So is
     # `matrix backup_restore`'s -recovery_key: it opens every
-    # room key in the account's backup.
-    variable secretKeys {secret|password|proxy|passphrase|pin|token|preauth|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|oauth_pending|code(?!\s+(?:ok|error|return|break|continue)\M)|key|recovery_key|deviceKey|mainKey|mainDeviceKey|body|desc}
+    # room key in the account's backup. So is a -node (a push target's is
+    # the device's token or push endpoint, a capability: `push set_target`,
+    # `remove_target`; since the push review of 2026-12-22, TL3), whatever
+    # the method: a pubsub node in a trace goes too.
+    variable secretKeys {secret|password|proxy|passphrase|pin|token|preauth|fast_token|oauth_token|oauth_refresh_token|access_token|refresh_token|client_secret|oauth_client_secret|code_verifier|oauth_pending|code(?!\s+(?:ok|error|return|break|continue)\M)|key|recovery_key|deviceKey|mainKey|mainDeviceKey|body|desc|node|replaces}
 }
 
 # The one redaction of an aesgcm:// URL (XEP-0454 §4, ROBOTS.md rule 6), of

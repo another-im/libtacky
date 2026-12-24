@@ -62,7 +62,7 @@ proc log_redact_node {node {ns ""}} {
     # <revoke/>, a MUX join's or preview's <token/>, XEP-0445's <preauth
     # token/>: room membership, an account on the server), a XEP-0363
     # slot's PUT URL (a signed one on many services lets whoever holds it
-    # write the upload), a XEP-0448 source's key and iv, a web app's url (mtproto/1's <webapp/>: the
+    # write the upload), a XEP-0357 node (the device's token or endpoint), a XEP-0448 source's key and iv, a web app's url (mtproto/1's <webapp/>: the
     # user's login for the contact's site). A child inherits
     # its parent's namespace, as a node built with `j` carries none.
     if {[dict getdef $node ns ""] ne ""} { set ns [dict get $node ns] }
@@ -105,7 +105,8 @@ proc log_redact_put {put} {
 
 # A data form's field that holds a secret: one that says so
 # (text-private), or one whose var names a password, passphrase, secret or
-# token anywhere in it (a MUX service's creation-token), or is `pin`,
+# token anywhere in it (a MUX service's creation-token), or is `pin`
+# or `node` (a push registration's: the device's token or endpoint),
 # whatever its type -- a room's
 # muc#roomconfig_roomsecret (XEP-0045 10.2) declared text-single, a form's
 # old_password with no type. A boolean so named
@@ -117,7 +118,7 @@ proc log_private_field {node} {
     if {$type eq "boolean"} { return 0 }
     if {$type eq "text-private"} { return 1 }
     set var [string tolower [dict getdef $attrs var ""]]
-    expr {$var eq "pin" || [regexp {password|passphrase|secret|token} $var]}
+    expr {$var in {pin node} || [regexp {password|passphrase|secret|token} $var]}
 }
 
 # A decrypted node's text and, below it, its attribute values, as
@@ -566,7 +567,7 @@ tacky::type jlog_type {
         # A XEP-0363 slot's PUT URL and its Authorization and Cookie headers.
         set xml [regsub -all {(<put\s[^>]*?url=)('[^']*'|"[^"]*")} $xml {\1'[redacted]'}]
         set xml [regsub -all -nocase {(<header\s[^>]*?name=['"](?:authorization|cookie)['"][^>]*>)[^<]*(</header>)} $xml {\1[redacted]\2}]
-        set re {<field\s[^>]*?(?:var=['"](?:[^'"]*(?:password|passphrase|secret|token)[^'"]*|pin)['"]|type=['"]text-private['"])[^>]*>.*?</field>}
+        set re {<field\s[^>]*?(?:var=['"](?:[^'"]*(?:password|passphrase|secret|token)[^'"]*|pin|node)['"]|type=['"]text-private['"])[^>]*>.*?</field>}
         while {[regexp -nocase -indices $re $xml m]} {
             lassign $m a b
             append out [string range $xml 0 $a-1]

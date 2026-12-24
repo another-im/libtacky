@@ -84,5 +84,18 @@ namespace eval ::test::quitclose {
             list [llength $f] [lindex $f 0] [lindex $f 1] \
                 [expr {[tacky::core::stream now] - $t0 <= $::tacky::xmpp::session::CLOSE_WAIT_MS}]
         } -result [list 2 $::tacky::xmpp::session::CLOSE_WAIT_MS 0 1]
-}
 
+    test quit-close-account-remove-disables-push-ahead-of-the-footer {account remove: the disable of a declared push target is on the wire before the stream's footer, though the requests still unanswered are withdrawn after it} \
+        -setup { set hs [::test::quitclose::up] } -cleanup { ::test::quitclose::down } -body {
+            set jid [lindex $ACCS 0]
+            set h [lindex $hs 0]
+            tacky push set_target -acc $jid -serviceJid push.example.org -node tok-1
+            mockstream::wire $h
+            mockstream::orphans
+            tacky account remove -acc $jid
+            for {set i 0} {$i < 20} {incr i} { update; after 5 }
+            set w [expr {[mockstream::exists $h] ? [mockstream::wire $h] : ""}][mockstream::orphans]
+            set at [string first <disable $w]
+            list [expr {$at >= 0}] [expr {$at < [string first </stream:stream> $w]}]
+        } -result {1 1}
+}

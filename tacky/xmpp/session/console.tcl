@@ -62,6 +62,7 @@ namespace eval ::tacky::xmpp::session::console {
         https://ns.another.im/mux/0 {token text}
         urn:xmpp:esfs:0 {key text iv text}
         https://ns.another.im/mtproto/1 {webapp {attrs url}}
+        urn:xmpp:push:0 {enable {attrs node} disable {attrs node}}
     }
     # Attributes hidden on any element (a Jingle ICE transport's pwd, an
     # XEP-0215 service's password or credential, XEP-0249's password),
@@ -302,7 +303,7 @@ proc ::tacky::xmpp::session::console::Rule {node {ns ""}} {
                 set type [Attr $node type]
                 set var [string tolower [Attr $node var]]
                 set private [expr {$type eq "text-private" || ($type ne "boolean"
-                    && ([regexp {password|passphrase|secret} $var] || $var in {pin token}))}]
+                    && ([regexp {password|passphrase|secret} $var] || $var in {pin token node}))}]
                 if {$private} {
                     foreach c [dict get $node children] {
                         if {[dict get $c tag] eq "value" && [Text $c] ne ""} { return values }
