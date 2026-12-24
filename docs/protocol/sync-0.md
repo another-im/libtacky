@@ -610,6 +610,10 @@ or entry comes, and nothing is published for it.
    resume, unread. What such a node holds is that device's own list, which
    it keeps and brings in by steps 1 to 3 when it updates.
 
+Seeds a device finds on `matrix-secrets/0` and cannot open, while it holds
+none, are not moved past (since 1.5.0): it makes no new seeds, and reads
+the node again when an own device's trust changes and at each session.
+
 The nodes: `mute/0`, `chatpins/0`, `chatunread/0`, `folders/0` (the
 private list; never the bookmarks' folders/0 or chatlist-channels/0
 extensions), `autofetch-senders/0`, `omemo-chats/0`, `omemo-trust/0`,

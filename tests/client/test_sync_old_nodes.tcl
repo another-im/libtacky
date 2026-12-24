@@ -286,6 +286,31 @@ test sync-old-the-marker-waits-for-the-list-on-the-server {the server refuses th
                 < [lsearch -exact $bids [::tacky_sync::BidOf tacky moved/chatpin]]}]
     } -result {1 0 1 0 1}
 
+test sync-old-no-matrix-seeds-are-made-over-ones-not-readable {matrix-secrets/0 holds the account's seeds, signed by an own device not verified here, and no master key is known: this device makes none and is not moved, session after session; once the user verifies that device it takes the account's seeds} \
+    {*}$so_env -body {
+        set o [so_other]
+        so_up
+        set node https://ns.another.im/matrix-secrets/0
+        set seed [binary encode base64 [string repeat s 32]]
+        so_old $o $node [so_ago 100] "<secrets xmlns='$node' master='$seed' self='$seed' user='$seed'/>"
+        [$::_client cget -owner] setting set -key matrix_e2e_enabled -value 1
+        $::_client matrix OnSetting matrix_e2e_enabled 1
+        # In use here: a user verified on this device.
+        $::_client matrix Put xsign_verified/@bob:m [dict create master MB signed "" ts 5]
+        set out {}
+        foreach i {1 2} {
+            so_up
+            lappend out [$::_client matrix Get xsign] [$::_client sync moved matrix-secrets] \
+                [::drafts_srv has $acc $node]
+        }
+        so_verify $o
+        so_settle
+        lappend out [expr {[dict get [$::_client matrix Get xsign] master] eq $seed}]
+        so_up
+        lappend out [expr {[dict get [$::_client matrix Get xsign] master] eq $seed}] \
+            [$::_client sync moved matrix-secrets] [::drafts_srv has $acc $node]
+    } -result {{} 0 1 {} 0 1 1 1 1 0}
+
 test sync-a-closed-store-re-reads-nothing {a re-read asked for our devices' sake and the account closed before it ran: no background error} \
     {*}$so_env -body {
         so_up
