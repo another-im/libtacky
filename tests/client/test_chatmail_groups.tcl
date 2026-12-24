@@ -631,4 +631,20 @@ test chatmail-an-own-domain-address-is-a-contact-by-its-key {
     lappend out [dict get [lindex [::cg::rows c [::mf::contact c dave@example.net]] end] body]
 } -result {{{dave@example.net 1}} {} {1 {CHATMAIL NO_KEY erin@example.net}} 0 {hello ann}}
 
+test chatmail-one-mail-does-not-grow-the-past-members-without-bound {
+    one mail of a member that states five hundred past members with their times: the group keeps at most two hundred of them and no time of anybody else
+} {*}$::mf::common -body {
+    ::cg::hello
+    set now [clock seconds]
+    set pn 0
+    set past [lmap n [lrepeat 500 x] { string cat p[incr pn]@example.com }]
+    ::cg::says {ann@example.net} [dict create text hi date [expr {$now - 100}]] {} [list [expr {$now - 500}]]
+    ::cg::says {ann@example.net} [dict create text "many gone" date [expr {$now - 50}]] $past \
+        [list [expr {$now - 500}] {*}[lrepeat 500 [expr {$now - 200}]]]
+    set g [c chatmail Group $::cg::Gid]
+    list [expr {[dict size [dict getdef $g former {}]] <= 200}] \
+        [expr {[dict size [dict getdef $g times {}]] <= 200 + [llength [dict get $g members]]}] \
+        [lsort [dict get $g members]]
+} -result {1 1 {ann@example.net bob@example.org}}
+
 ::tcltest::cleanupTests

@@ -125,6 +125,8 @@ namespace eval ::tacky::xmpp::client::chatmail {
     variable PEERS_MAX 5000
     variable GROUPS_MAX 2000
     variable MEMBERS_MAX 1000
+    # The past members of a group kept (who was removed when).
+    variable FORMER_MAX 200
     variable MDNS_MAX 1000
     # First mails that wait for the one with their file (Halves).
     variable HALVES_MAX 500
@@ -2160,7 +2162,11 @@ tacky::type tacky_chatmail {
         if {$changed} { set changedAt [expr {max($changedAt, $date)}] }
         foreach a $before { if {$a ni $members} { dict set former $a $date } }
         foreach a $members { dict unset former $a }
-        if {[dict size $former] > 200} { dict unset former [lindex [dict keys $former] 0] }
+        # However many one mail states: the oldest go until FORMER_MAX are
+        # left, and with them their times below.
+        while {[dict size $former] > $::tacky::xmpp::client::chatmail::FORMER_MAX} {
+            dict unset former [lindex [dict keys $former] 0]
+        }
         set times [dict filter $times script {a t} { expr {$a in $members || [dict exists $former $a]} }]
         # The members' keys by the signer's word.
         set keys [dict getdef $g keys {}]
@@ -2861,6 +2867,18 @@ tacky::type tacky_chatmail {
                 return -code error -errorcode [list CHATMAIL KEY_DIFFERS [dict get $c fpr]] \
                     "this invite names another key for $addr than the one known"
             }
+        }
+        # A chat that is there already, with nobody's key in it: the code
+        # would quietly put one into it, and a code is anybody's text. The
+        # user is asked as for another key; where there is no chat, nothing
+        # is asked, nor for the code of a join that is under way (asked
+        # then, and what was written since waits for its key).
+        if {[$self KnownKey $addr] eq "" && [::tacky::xmpp::chatmail::autocrypt key [$self Peer $addr]] eq ""
+                && [dict getdef [$self Get join/$addr] fpr ""] ne [dict get $c fpr]
+                && ![string is true -strict [dict getdef $args -replace_key 0]]
+                && ![catch {$client message messagestore hasChat [Bare [JidOf $addr $domain]]} has] && $has} {
+            return -code error -errorcode [list CHATMAIL CHAT_EXISTS $addr] \
+                "there is a chat with $addr already and no key of theirs: this invite would give it one"
         }
         $self Put join/$addr [dict create fpr [dict get $c fpr] inv [dict get $c inv] auth [dict get $c auth] \
             gid [dict get $c gid] group [dict get $c group] addrs [dict get $c addrs] step requested at [tacky::clock seconds]]

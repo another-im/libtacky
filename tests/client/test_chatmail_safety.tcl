@@ -710,7 +710,9 @@ test chatmail-strangers {
     # With an invite open, a stranger's mail that is no step is still none of ours.
     ::cs::feed c [::cs::mail c [::cs::bob] bob@example.org [dict create text "still not"] [e ox secret]]
     lappend out [::cs::bodies c [::cs::bob]]
-    e chatmail join -code $code
+    # Bob has a chat with ann already (his first word) and no key of hers:
+    # the code is his to take by his own word.
+    e chatmail join -code $code -replace_key 1
     ::mf::pump
     e message send -chat [::cs::ann] -body "now you do"
     ::mf::pump
