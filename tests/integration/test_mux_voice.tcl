@@ -1325,6 +1325,16 @@ namespace eval ::test::muxvoice_int {
                     j field -var voice-e2ee { j value -body none }
                 }
             }] -command [list set [namespace current]::RawAnswer]
+            for {set i 0} {$i < 50 && $RawAnswer eq ""} {incr i} { settle 200 }
+            if {![catch {xsearch $RawAnswer -get @type} t] && $t eq "error"} {
+                # MUX 0.4 knows no `none`: refused to every client, and the
+                # call goes on, encrypted. The rest needs a service that has it.
+                puts "    to Megolm: $why; to none: $why2; another client's: refused by the service"
+                set k1 [readyAll $VM [list $A $B] 2]
+                leaveAll $VM [list $A $B]
+                catch {callOk $A mux delete_channel -jid $VM}
+                return [list $k0 $mg $nn 1 1 no-e2ee 1 $k1]
+            }
             set la [waitEvent $A $VM <Left> {apply {{x} { return 1 }}} 15000 $ma]
             set lb [waitEvent $B $VM <Left> {apply {{x} { return 1 }}} 15000 $mb]
             puts "    to Megolm: $why; to none: $why2; another client's: [catch {xsearch $RawAnswer -get @type} t] $t; left: [dict getdef $la -reason -] / [dict getdef $lb -reason -]"
