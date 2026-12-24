@@ -6686,6 +6686,11 @@ tacky::type tacky_omemo {
     method PlainOf {stanza r} {
         set r [$self Unshown $stanza $r]
         set kind [dict get $r kind]
+        # A room's message that opened: the room was encrypted here
+        # (WasEncrypted).
+        if {$kind eq "plaintext" && [xsearch $stanza -get @type] eq "groupchat"} {
+            catch {$self NoteEncrypted [jid norm [jid bare [xsearch $stanza -get @from]]]}
+        }
         if {$kind in {keytransport duplicate dropped own}} {
             return [$self SynthesiseBodyless $stanza [dict get $r p]]
         }
@@ -7442,9 +7447,53 @@ tacky::type tacky_omemo {
         # says of itself (PlanRoom fails its sends closed when it cannot
         # be): no switch, never the clear.
         if {[$self IsChannel $room]} { return 1 }
-        if {[llength [$self RoomReasons $room]]} { return 0 }
         set v [$self ExplicitChoice $room]
+        set reasons [$self RoomReasons $room]
+        if {[llength $reasons]} {
+            # A room that was encrypted here stays on whatever it, or its
+            # service, says of itself now (WasEncrypted): its sends fail
+            # (PlanRoom) until the user switches it off.
+            return [expr {$v ne "0" && [$self HeldEncrypted $room $reasons]}]
+        }
         expr {$v eq "" ? 1 : $v}
+    }
+
+    # Whether a message of $room was encrypted here before: one of ours
+    # that went out, or one that came and was kept as encrypted (the
+    # history's rows, so a room of before this rule counts), remembered
+    # with the room (omemo_muc encrypted/$room) so that a cleared history
+    # does not forget it. Since 1.5.0-beta2.
+    #
+    # Such a room is never written to in the clear by anybody's word but
+    # the user's: not when its service starts to name itself a gateway,
+    # nor when the room says it is no longer members-only or shows no
+    # addresses any more. IsRoomEnabled stays on there, PlanRoom fails
+    # what is written, and `set_enabled 0` is the one way to the clear.
+    # A room never encrypted here goes as it says, as before.
+    variable EncryptedRooms {}
+    method WasEncrypted {room} {
+        if {[dict exists $EncryptedRooms $room]} { return [dict get $EncryptedRooms $room] }
+        set was [expr {[$self RoomMemory encrypted/$room] eq "1"}]
+        if {!$was} {
+            # A store that cannot say is no word that it never was.
+            if {[catch {$client message messagestore wasEncrypted ${room}?join} was]} { return 1 }
+            if {$was} { catch {$self SetRoomMemory encrypted/$room 1} }
+        }
+        dict set EncryptedRooms $room $was
+        return $was
+    }
+
+    # WasEncrypted for a room that is not eligible for $reasons: a MUX
+    # channel made in the clear is never encrypted into, whatever was.
+    method HeldEncrypted {room reasons} {
+        expr {"clear_channel" ni $reasons && [$self WasEncrypted $room]}
+    }
+
+    # A message of $room went out encrypted, or one was opened.
+    method NoteEncrypted {room} {
+        if {[dict getdef $EncryptedRooms $room 0]} return
+        dict set EncryptedRooms $room 1
+        catch {$self SetRoomMemory encrypted/$room 1}
     }
 
     # Whether $room's service is a gateway, asked of the service once a
@@ -7879,6 +7928,16 @@ tacky::type tacky_omemo {
             $self ChannelWait $room "the channel $room has not said who reads it yet"
         }
         if {[llength $reasons]} {
+            if {[$self HeldEncrypted $room $reasons]} {
+                # Not known this time what it is: it says at the join.
+                if {$reasons eq "unknown"} {
+                    return -code error -errorcode TACKY_OMEMO_NOT_READY \
+                        "$room has not said what it is yet"
+                }
+                return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
+                    "$room can no longer be encrypted ([join $reasons {, }]): not sent.\
+                     Switch encryption off for this chat to write there"
+            }
             return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
                 "$room cannot use OMEMO ([join $reasons {, }])"
         }
@@ -8029,6 +8088,7 @@ tacky::type tacky_omemo {
 
     # A send that went out: under which profile, and whom it left out.
     method RoomSent {room p {left {}}} {
+        $self NoteEncrypted $room
         dict set Rooms $room profile $p
         if {[dict size $left]} {
             $self RoomLeftOut $room $left 1
@@ -9437,8 +9497,10 @@ tacky::type tacky_omemo {
         if {[$self IsRoom $chatJid]} {
             set room [roomOf $chatJid]
             if {[$self IsChannel $room] || [$self IsClear $room]} { return 0 }
+            # Never a room that was encrypted here (WasEncrypted).
             return [expr {"gateway" in [$self RoomReasons $room]
-                          && [$self ExplicitChoice $room] eq ""}]
+                          && [$self ExplicitChoice $room] eq ""
+                          && ![$self WasEncrypted $room]}]
         }
         if {[$self ExplicitChoice $chatJid] ne ""} { return 0 }
         return [expr {[$self PeerSupport $chatJid] eq "no"}]
@@ -9475,6 +9537,10 @@ tacky::type tacky_omemo {
             set reason unavailable
         } elseif {$isRoom && [$self IsChannel $chat]} {
             set reason channel
+        } elseif {$enabled && $isRoom && $supports eq "no"} {
+            # On although the room is not eligible: it was encrypted here
+            # (WasEncrypted), and only the user turns it off.
+            set reason room_was_encrypted
         } elseif {$enabled} {
             set reason [expr {$explicit ? "explicit" : "default"}]
         } elseif {$isRoom && $supports ne "yes"} {
