@@ -285,9 +285,16 @@ fallback key) and does not advertise the feature. A claimer remembers a
 domain's claim service for a day at most.
 
 **The pool** is the node `https://ns.another.im/megolm/0#otk` on the
-account (open, persist, `max_items` `max`), one item per key, id
-`<device id>.<key id>`, payload
+account (open, persist, `max_items` `max`), one item per key. The item's
+id is `<device id>.<key id>` with the key id WITHOUT its algorithm
+(`DEV.AAAAHg`); the payload's `id` attribute carries the algorithm:
 `<key xmlns='…megolm/0' device='DEV' id='signed_curve25519:AAAAHg'>JSON</key>`.
+Every released device publishes it so. A service compares the ids of its
+record and of `<claimed/>` (which carry the algorithm) with the algorithm
+put before the item's key id; a service MAY also take an item id that
+carries the algorithm, and must then treat the two spellings of one key as
+the same key.
+
 A device publishes a pool only when its account has a claim service;
 without one a pool could only be misused. It keeps fifty keys there and
 tops up under twenty-five, a few at a time with a pause between (five,
