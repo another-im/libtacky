@@ -2577,6 +2577,21 @@ test hints-an-unknown-services-invitation-is-left-to-the-unlock \
             [hinttest_kinds [hinttest_hints {*}$base domains {} strangers 1] [lrange $msgs 0 1]]
     } -result {{- invite invite invite invite invite invite invite invite invite} {invite invite} {invite invite}}
 
+test hints-our-nick-is-looked-for-in-the-start-of-a-long-message \
+    {with legacy mentions on, our nick is found up to NICK_SCAN characters into a body and not looked for past them} \
+    -body {
+        set scan $::tacky::callinbox::NICK_SCAN
+        set ::tacky::callinbox::NICK_SCAN 20
+        try {
+            set room room@muc.example.com
+            set h [hinttest_hints rooms [list $room {nick Al}] legacy 1]
+            lmap pad {5 18 19 40} {
+                set m [j message -from $room/Bob -type groupchat -id m1 { j body -body "[string repeat . $pad]Al" }]
+                dict get [::tacky::callinbox::tell $m alice@example.com/res "" $h] mention
+            }
+        } finally { set ::tacky::callinbox::NICK_SCAN $scan }
+    } -result {1 1 0 0}
+
 test hints-our-own-echo-is-known-by-the-occupant-id \
     {our other device under another nick is our own echo by its occupant id, and whoever took our nick with an id of their own is not; with no id on either side the nick decides, as it is written} \
     -body {

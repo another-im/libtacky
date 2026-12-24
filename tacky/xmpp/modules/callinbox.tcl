@@ -96,6 +96,8 @@ namespace eval ::tacky::callinbox {
     variable MAX_BYTES [expr {64 * 1024 * 1024}]
     # The callers whose turned-away call is kept (`keep_call`), at most.
     variable CALLS_MAX 100
+    # How far into a body `mentions_us` looks for our nick.
+    variable NICK_SCAN 16384
     # The element a sealed page of the account archive is kept in
     # (CallInboxWalk), the archive's <result/>s as they came, in order.
     variable PAGE_NS https://ns.another.im/callinbox/0
@@ -1001,8 +1003,10 @@ proc ::tacky::callinbox::from_us {stanza salt room sender me} {
 # room/nick, and with LEGACY our nick written as a word, caseless. A group
 # mention (#channel, a role, an affiliation, a hat) needs the sender's role,
 # which the call tier does not know, and a mention inside an OMEMO
-# envelope cannot be read here: neither is counted.
+# envelope cannot be read here: neither is counted. The nick is looked for
+# in the body's first NICK_SCAN characters alone.
 proc ::tacky::callinbox::mentions_us {stanza ownJid room salt me legacy} {
+    variable NICK_SCAN
     set myNick [dict getdef $me me ""]
     set myOcc [dict getdef $me occupant ""]
     set myBare [jid norm [jid bare $ownJid]]
@@ -1044,7 +1048,7 @@ proc ::tacky::callinbox::mentions_us {stanza ownJid room salt me legacy} {
     set nick [dict getdef $me nick ""]
     if {$legacy && $nick ne "" && $body ne ""} {
         set n [string tolower $nick]
-        set b [string tolower $body]
+        set b [string tolower [string range $body 0 [expr {$NICK_SCAN - 1}]]]
         set from 0
         while {[set i [string first $n $b $from]] >= 0} {
             set j [expr {$i + [string length $n]}]
