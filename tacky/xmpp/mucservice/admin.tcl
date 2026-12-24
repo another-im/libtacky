@@ -324,8 +324,18 @@ proc ::tacky::xmpp::mucservice::Mav {H k to since} {
 
 # -- muc#owner ----------------------------------------------------------------------------
 
-# The configuration form of a room whose info is INFO.
-proc ::tacky::xmpp::mucservice::ConfigForm {info} {
+# The settings (field variables) that the asker of standing ME may change in
+# a room whose info, as the backend gave it to that asker, is INFO: under
+# -judge backend its `configurable` when it names them, else * (all of the
+# form) for an owner and none for anybody else.
+proc ::tacky::xmpp::mucservice::Configurable {H info me} {
+    if {[Judge $H] && [dict exists $info configurable]} { return [dict get $info configurable] }
+    if {[dict get $me affiliation] eq "owner"} { return * }
+}
+
+# The configuration form of a room whose info is INFO, with the settings
+# VARS (* for all).
+proc ::tacky::xmpp::mucservice::ConfigForm {info {vars *}} {
     set b {{v} { expr {[string is true -strict $v] ? 1 : 0} }}
     set fields [list \
         [dict create var FORM_TYPE type hidden value [list http://jabber.org/protocol/muc#roomconfig]] \
@@ -349,6 +359,9 @@ proc ::tacky::xmpp::mucservice::ConfigForm {info} {
                      {label Moderators value moderators} {label Nobody value none}}] \
         [dict create var muc#maxhistoryfetch type text-single label "History on join" \
             value [list [Getd $info maxhistory 50]]]]
+    if {$vars ne "*"} {
+        set fields [lmap f $fields { expr {[dict get $f var] in [list FORM_TYPE {*}$vars] ? $f : [continue]} }]
+    }
     dict create type form title "Room configuration" fields $fields
 }
 
@@ -379,10 +392,9 @@ proc ::tacky::xmpp::mucservice::OwnerGetting {H req room {after 0}} {
             return
         }
         set info [Value $r]
-        if {[dict get [Standing $H $k $from] affiliation] ne "owner"} {
-            Fail forbidden -text "Only an owner configures the room."
-        }
-        set x [::tacky::forms::offer [ConfigForm $info]]
+        set vars [Configurable $H $info [Standing $H $k $from]]
+        if {$vars eq ""} { Fail forbidden -text "Only an owner configures the room." }
+        set x [::tacky::forms::offer [ConfigForm $info $vars]]
         tacky::xmpp::component reply $H $req [j query -ns $NS_OWNER { j #as-is $x }]
     }
 }
@@ -402,9 +414,13 @@ proc ::tacky::xmpp::mucservice::OwnerSetting {H req room viewer} {
         set from [Full [Attr $req from]]
         set info [V $H room $room $viewer {*}[Cx $H purpose owner from $from]]
         set me [Standing $H $k $from]
-        if {[dict get $me affiliation] ne "owner"} { Fail forbidden -text "Only an owner configures the room." }
+        set vars [Configurable $H $info $me]
         set q [lindex [xsearch $req query -ns $NS_OWNER] 0]
         set d [lindex [xsearch $q destroy] 0]
+        # to destroy the room is an owner's, whatever settings are whose
+        if {$d ne "" ? [dict get $me affiliation] ne "owner" : $vars eq ""} {
+            Fail forbidden -text "Only an owner configures the room."
+        }
         if {$d ne ""} {
             set alt [Attr $d jid]
             set reason [xsearch $d reason -get body]
@@ -432,6 +448,7 @@ proc ::tacky::xmpp::mucservice::OwnerSetting {H req room viewer} {
         foreach f [xsearch $x field] {
             set var [Attr $f var]
             if {$var eq "" || $var eq "FORM_TYPE"} continue
+            if {$vars ne "*" && $var ni $vars} { Fail forbidden -text "You may not change that setting of the room." }
             dict set values $var [xsearch $f value -gather body]
         }
         set tell [expr {$locked || [dict size $values]}]

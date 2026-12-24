@@ -246,4 +246,32 @@ test mucservice-a-refusals-application-condition-is-passed-on {the application e
     lappend out [apply $last [enter $ROMEO Romeo]]
 } -result {{{forbidden text not-encrypted} x} {{policy-violation text not-encrypted} x} {{policy-violation text} {}} {{gone not-encrypted} x} {{forbidden not-encrypted} x} {{not-acceptable not-encrypted} x} {{not-allowed text not-encrypted} x}}
 
+test mucservice-owner-the-judging-backend-says-who-may-set-what {under -judge backend a moderator the backend lets name the room gets a form of that one setting and its submit reaches configure; a submit of another setting and a <destroy/> are forbidden and the backend hears neither; an owner given an empty list gets no form; where the backend names no settings, and with the service judging, a moderator gets forbidden and an owner the whole form} {*}$common -body {
+    set NS http://jabber.org/protocol/muc#owner
+    set submit {{var v} { string cat "<query xmlns='http://jabber.org/protocol/muc#owner'><x xmlns='jabber:x:data' type='submit'><field var='$var'><value>$v</value></field></x></query>" }}
+    set vars {{nodes} {
+        set v [xsearch [lindex $nodes 0] query x -ns jabber:x:data field -gather @var]
+        if {[llength $v] > 3} { return all }
+        if {[llength $v]} { return $v }
+        lindex [condition [lindex $nodes 0]] 1
+    }}
+    set out {}
+    foreach judge {backend service} {
+        if {$::H ne ""} cleanup
+        up -judge $judge
+        tacky::xmpp::mucservice::mem member $::M $R1 juliet@example.test admin
+        lappend out [apply $vars [iq get $JULIET $R1 "<query xmlns='$NS'/>"]] [apply $vars [iq get owner@example.test/o $R1 "<query xmlns='$NS'/>"]]
+        tacky::xmpp::mucservice::mem room $::M $R1 {configurable muc#roomconfig_roomname}
+        lappend out [apply $vars [iq get $JULIET $R1 "<query xmlns='$NS'/>"]]
+        foreach p [list [apply $submit muc#roomconfig_roomname Den] [apply $submit muc#roomconfig_membersonly 1] "<query xmlns='$NS'><destroy/></query>"] {
+            set r [lindex [iq set $JULIET $R1 $p] 0]
+            lappend out [attr $r type][lindex [condition $r] 1]
+        }
+        lappend out [llength [tacky::xmpp::mucservice::mem calls $::M configure]] [llength [tacky::xmpp::mucservice::mem calls $::M destroy]]
+        tacky::xmpp::mucservice::mem room $::M $R1 {configurable {}}
+        lappend out [apply $vars [iq get owner@example.test/o $R1 "<query xmlns='$NS'/>"]]
+    }
+    set out
+} -result {forbidden all {FORM_TYPE muc#roomconfig_roomname} result errorforbidden errorforbidden 1 0 forbidden forbidden all forbidden errorforbidden errorforbidden errorforbidden 0 0 all}
+
 cleanupTests

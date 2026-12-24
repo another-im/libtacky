@@ -175,6 +175,8 @@ ROOMINFO keys (all optional): `name description subject subject_nick lang`,
 `anonymity semi|non`, `allowpm anyone|participants|moderators|none`,
 `maxhistory`, `avatar_hash`, `contacts` (JIDs), `occupants_count`,
 `locked` (a boolean, 0 when not given: "Rooms made by presence"),
+`configurable` (since 1.5.0, read under `-judge backend` alone: the
+`muc#roomconfig_*` variables this VIEWER may change; below),
 `identities` (extra disco identities beside conference/text, `{{category C
 type T ?name N?} ..}`: a room that is also a pubsub service),
 `features` (extra disco features), `roominfo` (extra roominfo fields, var →
@@ -182,6 +184,15 @@ values), `forms` (extra disco forms, form dicts), `items occupants|none`
 (the room's disco#items: its occupants to a session of the room, or, by
 default, none), `url` and `vcard` (the room vCard's URL, and nodes of the
 backend's own for it).
+
+Who configures the room: an owner, with the whole form. Under `-judge
+backend` the backend may say otherwise for each asker, owners too, by
+`configurable` in its answer to `room` (purpose owner, asked for the form and
+again for the submit): the form then holds those settings alone, a submit
+that names another is forbidden, and an empty list is "no form for you". A
+moderator who may only name the room gets `configurable
+muc#roomconfig_roomname`. A backend that does not give the key keeps the rule
+of the owner. `<destroy/>` is an owner's in any case.
 
 CONTEXT (with `-context 1`) is the dict `{purpose P from FULLJID}` for
 `room`, `{purpose admin|mav from FULLJID affiliation A}` for
