@@ -32,8 +32,17 @@ Hints (below) are iqs.
   part of a JID of D to get the address and escapes an address to write to
   it (chatmail.tcl `AddrJid`, `JidAddr`). An address of the user's own
   domain is never a contact: it is the user's XMPP contact.
-- A group (Chat-Group-ID, `[0-9A-Za-z_-]{11,32}`) is the room `<id>@D`. A
-  local part without `\40` names a room, one with it a contact.
+- A group (Chat-Group-ID, `[0-9A-Za-z_-]{11,32}`) is the room whose local
+  part is the id written so that its case survives a server's folding
+  (since 1.5.0-beta3; the library's `jid escape_exact`, megolm-0 1.1's
+  rule): a capital is `\xx`, the hex of its byte, everything else of an id
+  stands for itself, so `AbC…` is `\41b\43…@D` and `abc…` is `abc…@D`, two
+  groups. A local part is read back with `jid unescape_exact` and counts
+  only in that one spelling. Until 1.5.0-beta2 the room was the id in lower
+  case, and two ids differing in case were one room: a device keeps such a
+  room, which its record names, at its old address, and a gateway reads the
+  unescaped spelling for rooms that exist, without case as before. A local
+  part with `\40` names a contact.
 - The user's own address is the bare JID, lower-cased.
 - Message-IDs (`id` below) are RFC 5322 msg-ids without the angle brackets.
 

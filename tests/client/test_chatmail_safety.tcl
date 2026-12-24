@@ -578,7 +578,7 @@ test chatmail-the-inviters-list-is-the-list {
     set eve [::tacky::openpgp keygen Ann ann@example.net]
     set room [c chatmail create_group -name Team]
     ::mf::pump
-    set gid [lindex [split $room @] 0]
+    set gid [c chatmail GidOf $room]
     set code [dict get [c chatmail invite -room $room] code]
     ::mf::firstWord e c "hello"
     ::cs::feed e [::cs::groupMail e [::cs::ann] ann@example.net [dict get $eve secret] $gid Team {bob@example.org ghost@evil.example} \
@@ -973,8 +973,8 @@ test chatmail-a-groups-receipt {
     ::mf::pump
     c message send -chat $room?join -body "for the team"
     ::mf::pump
-    set gid [lindex [split $room @] 0]
-    set theirs [string tolower $gid]@delta.example.org?join
+    set gid [c chatmail GidOf $room]
+    set theirs [e chatmail RoomJid $gid]?join
     set n [llength [::cs::written e]]
     e message mark_displayed -chat $theirs -id [row_id_of e $theirs [dict get [::cs::last e $theirs] timestamp]]
     ::mf::pump
@@ -1028,13 +1028,13 @@ test chatmail-a-group-we-left-or-were-removed-from {
     set none [::cs::fail { c chatmail create_group -name T -members [list [::mf::contact c nobody@x.org]] }]
     set room [c chatmail create_group -name Team -members [list [::cs::bob]]]
     ::mf::pump
-    set gid [lindex [split $room @] 0]
+    set gid [c chatmail GidOf $room]
     set add [::cs::fail { c chatmail add_member -room $room -jid [::mf::contact c nobody@x.org] }]
     set mem [lsort [dict get [e chatmail Group $gid] members]]
     c chatmail remove_member -room $room -jid [::cs::bob]
     ::mf::pump
     list $none $add $mem [dict get [e chatmail Group $gid] members] \
-        [::cs::fail { e message send -chat $gid@delta.example.org?join -body "still here" }]
+        [::cs::fail { e message send -chat [e chatmail RoomJid $gid]?join -body "still here" }]
 } -result {{CHATMAIL NO_MEMBER_KEY} {CHATMAIL NO_MEMBER_KEY} {ann@example.net bob@example.org} ann@example.net {CHATMAIL NOT_MEMBER}}
 
 test chatmail-what-the-archive-teaches {

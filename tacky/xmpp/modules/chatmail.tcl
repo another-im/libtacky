@@ -230,10 +230,35 @@ tacky::type tacky_chatmail {
     # A group's row, keyed without case (a room JID's localpart is
     # case-folded; a group id is not): {id name members}, id as the
     # headers spell it.
-    method Group {gid} { $self Get group/[string tolower $gid] }
+    # A group's id has a case (chatmail spec: AbC and abc are two groups),
+    # which neither a record's key nor a room's address may lose. The record
+    # lies under the id's exact escape (jid escape_exact: a capital is \xx),
+    # and the room's local part is that escape too (RoomLocal). Until
+    # 1.5.0-beta2 both were the id in lower case, so that two ids differing
+    # in case were one group: a record written so is still read, for the id
+    # it names alone, and its room keeps the address its rows are under.
+    method GroupKey {gid} {
+        set k group/[jid escape_exact $gid]
+        if {[dict exists $St $k]} { return $k }
+        set old group/[string tolower $gid]
+        if {$old ne $k && [dict getdef [$self Get $old] id ""] eq $gid} { return $old }
+        return $k
+    }
+    method Group {gid} {
+        set g [$self Get [$self GroupKey $gid]]
+        # The lower-case key of an id without capitals may hold an older
+        # record of another id: not this group's.
+        if {$g ne "" && [dict getdef $g id $gid] ne $gid} { return "" }
+        return $g
+    }
     method PutGroup {gid g} {
         if {![dict exists $g id]} { dict set g id $gid }
-        $self Put group/[string tolower $gid] $g
+        $self Put [$self GroupKey $gid] $g
+    }
+    # The local part of the room of group GID.
+    method RoomLocal {gid} {
+        if {[$self GroupKey $gid] eq "group/[string tolower $gid]"} { return [string tolower $gid] }
+        jid escape_exact $gid
     }
     method GroupId {gid} { dict getdef [$self Group $gid] id $gid }
 
@@ -331,8 +356,15 @@ tacky::type tacky_chatmail {
         set b [Bare $jid]
         if {$b eq ""} { return "" }
         set node [jid username $b]
-        if {![::tacky::xmpp::chatmail::groups idOk $node] || ![$self IsGateway [jid domain $b]]} { return "" }
-        return $node
+        if {![$self IsGateway [jid domain $b]]} { return "" }
+        # The id the local part stands for, in its one spelling (RoomLocal);
+        # a room of before 1.5.0-beta3, whose address is its id in lower
+        # case, is known by its record.
+        if {[catch {jid unescape_exact $node} id] || [jid escape_exact $id] ne $node
+                || ![::tacky::xmpp::chatmail::groups idOk $id]} { return "" }
+        set was [dict getdef [$self Get group/$node] id ""]
+        if {$was ne "" && [string tolower $was] eq $node} { return $was }
+        return $id
     }
 
     # ================================================================ gateways
@@ -1020,7 +1052,7 @@ tacky::type tacky_chatmail {
                 return [$self Unreadable $stanza "a message to a group its sender is not known to be in" 1]
             }
         }
-        set room [string tolower [$self GroupId $gid]]@$domain
+        set room [$self RoomLocal [$self GroupId $gid]]@$domain
         set stanza2 [$self Moved $stanza groupchat $room/[$self NickIn $gid $sender [if {$here eq $room} {
             Unescape [jid resource [xsearch $stanza -get @from]]}]]]
         set node [$self Render $stanza2 $r $fp]
@@ -1645,7 +1677,7 @@ tacky::type tacky_chatmail {
     }
 
     method RoomJid {gid} {
-        foreach d [$self Gateways] { return $gid@$d }
+        foreach d [$self Gateways] { return [$self RoomLocal $gid]@$d }
         return ""
     }
     method HintMembers {room members} {
@@ -1820,7 +1852,7 @@ tacky::type tacky_chatmail {
                 set j [$self Get join/$sender]
                 set gid [dict getdef [dict get $r group] id ""]
                 if {$j eq "" || [dict get $j step] ne "auth-sent" || [dict getdef $j gid ""] eq ""
-                        || [string tolower [dict get $j gid]] ne [string tolower $gid]
+                        || [dict get $j gid] ne $gid
                         || [dict getdef [dict get $r group] member_added ""] ne [$client bare]
                         || $signer ne [dict get $j fpr]} { return 0 }
                 $self JoinDone $sender $j
@@ -2016,7 +2048,7 @@ tacky::type tacky_chatmail {
             j store -ns urn:xmpp:hints
         }]
         $client emit chatmail <SecureJoin> -jid $to -step request -role joiner -group [dict get $c gid]
-        if {[dict get $c gid] ne ""} { return [Bare [dict get $c gid]@$domain] }
+        if {[dict get $c gid] ne ""} { return [Bare [$self RoomLocal [dict get $c gid]]@$domain] }
         return $to
     }
 
