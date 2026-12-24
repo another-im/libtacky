@@ -2337,7 +2337,7 @@ test mux-a-room-s-own-jid-and-its-channels-do-not-change-places \
     } -result {{} {} none clear 1 omemo 1 {{proj.dev@mux.test.example.com encrypted clear}}}
 
 test mux-a-channel-s-address-not-learnt-yet-takes-nothing-in-the-clear \
-    {room.chan@service of a service known as a MUX one, joined by MUC before anything said what it is: encrypted until its own disco#info says clear; so is a room's own address there (since 1.5.0-beta2); a dotted room elsewhere is as any room} \
+    {room.chan@service of a service known as a MUX one, joined by MUC before anything said what it is: encrypted until its own disco#info says clear; so is a room's own address there (since 1.5.0-beta2); a dotted room elsewhere is as any room: one never heard here takes nothing in the clear either, until it says what it is (test_room_unheard.tcl), and no dot makes it a channel} \
     {*}$m2_env -body {
         clear_learn item {}
         set new proj.new@$SVC
@@ -2346,7 +2346,8 @@ test mux-a-channel-s-address-not-learnt-yet-takes-nothing-in-the-clear \
         clear_service [list $CLEAR]
         call room -jid $new
         lappend r [clear_state $new]
-    } -result {1 {} 1 0 1 {none 0 1 0 0}}
+        lappend r [c mux ChannelOf team.x@conference.example.org] [c mux EncryptionOf team.x@conference.example.org?join]
+    } -result {1 {} 1 1 1 {none 0 1 0 0} {} {}}
 
 test mux-a-chat-encrypted-before-it-was-known-as-a-channel \
     {OMEMO switched on for the room, or a message that came encrypted, before mux knew the channel: its first word that it is clear is not taken; a line only waiting to go says nothing} \
@@ -2548,12 +2549,13 @@ test mux-an-accounts-modes-go-with-it \
     } -result {encrypted {}}
 
 test mux-a-restored-store-knows-its-mux-services \
-    {a store with a kept mode and no channel's record (a restored one), its service not heard of yet: another channel's address there takes nothing in the clear, before it is learnt} \
+    {a store with a kept mode and no channel's record (a restored one), its service not heard of yet: another channel's address there takes nothing in the clear, before it is learnt; a room elsewhere is pending only as any room never heard is, and not once something says what it is} \
     {*}$m2_env -body {
         [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] mux_mode [list $DEV] encrypted]]
         list [c mux MustEncrypt $DEV] [c mux MustEncrypt proj.new@$SVC?join] [c omemo IsEnabled proj.new@$SVC?join] \
-            [c mux MustEncrypt proj.new@elsewhere.example?join]
-    } -result {1 1 1 0}
+            [c mux MustEncrypt proj.new@elsewhere.example?join] \
+            [c muc KeepFeatures proj.new@elsewhere.example {muc_open}] [c mux MustEncrypt proj.new@elsewhere.example?join]
+    } -result {1 1 1 1 - 0}
 
 # The store takes no mode (1), or does again (0).
 proc modes_unwritable {on} {
@@ -2755,13 +2757,15 @@ test mux-a-lobby-of-an-unknown-mode-turns-omemo-alone \
     } -result [list $LODD [list [list $ROOM encrypted clear]] $LSEALED]
 
 test mux-a-room-on-a-mux-service-is-pending-until-it-says \
-    {an address on a service known as MUX, with a dot or not, never learnt: nothing in the clear, its encryption unknown, at the next start too; its own answer settles it, told once on the bus with the mode; an address elsewhere is not pending} \
+    {an address on a service known as MUX, with a dot or not, never learnt: nothing in the clear, its encryption unknown, at the next start too; its own answer settles it, told once on the bus with the mode; a room elsewhere, never heard, is pending too but its encryption is no MUX room's `unknown`, and one heard before is not pending} \
     {*}$m2_env -body {
         lobby_service none
         call service -jid $SVC
         settled
+        c muc KeepFeatures y@conference.example.org {muc_open}
         set r [list [lobby_state] [lobby_state a.b@$SVC] [c mux ModePending $ROOM?join] \
-            [c mux ModePending x@conference.example.org?join] [c mux ModePending $SVC]]
+            [list [c mux ModePending x@conference.example.org?join] [c mux EncryptionOf x@conference.example.org?join] \
+                [c mux ModePending y@conference.example.org?join]] [c mux ModePending $SVC]]
         set m [tacky_mux create %AUTO% -client c]
         lappend r [$m ModePending $ROOM?join] [c omemo IsEnabled $ROOM?join]
         $m destroy
@@ -2770,7 +2774,7 @@ test mux-a-room-on-a-mux-service-is-pending-until-it-says \
         lobby_service omemo a.b@$SVC
         lobby_learn info a.b@$SVC
         lappend r [lobby_state a.b@$SVC] [c mux RoomOf a.b@$SVC] $::settled
-    } -result [list $LPENDING $LPENDING 1 0 0 1 1 $LCLEAR [list [list $ROOM none]] \
+    } -result [list $LPENDING $LPENDING 1 {1 {} 0} 0 1 1 $LCLEAR [list [list $ROOM none]] \
         $LSEALED a.b@$SVC [list [list $ROOM none] [list a.b@$SVC omemo]]]
 
 test mux-a-person-on-a-mux-service-s-domain-is-no-room \

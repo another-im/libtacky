@@ -8390,10 +8390,10 @@ tacky::type tacky_message {
             } trap TACKY_OMEMO_NOT_READY {emsg} {
                 # Stays pending; warming kicks via encrypt side effect.
                 jlog debug "send $opts(-chat): OMEMO not ready ($emsg), parking pending oid=$oid"
-            } trap TACKY_OMEMO_TERMINAL {emsg} {
+            } trap TACKY_OMEMO_TERMINAL {emsg eopts} {
                 jlog debug "send $opts(-chat): OMEMO terminal ($emsg), marking failed oid=$oid"
                 set status "failed"
-                set failReason "encrypt"
+                set failReason [TerminalReason $eopts]
                 set failText $emsg
             }
         }
@@ -10466,6 +10466,12 @@ tacky::type tacky_message {
         # Told only when a row changed: one retracted or moved on meanwhile
         # is not failed now.
         set reason [expr {$text eq "cancelled" ? "cancelled" : "upload"}]
+        # Its room did not say what it is (LobbyWake): room_unknown, as a
+        # line's row.
+        if {[string match "* $ROOM_UNKNOWN" $text]} {
+            set reason room_unknown
+            set text [string range $text 0 end-[expr {[string length $ROOM_UNKNOWN] + 1}]]
+        }
         if {![$messagestore markUploadFailed $chatJid $oid $text $reason]} return
         set extra [expr {$text ne "" ? [list -error $text] : {}}]
         lappend extra {*}$direct
@@ -11142,6 +11148,19 @@ tacky::type tacky_message {
         return 0
     }
 
+    # Whether a file of the row's own went up without encryption: an
+    # attachment with an http(s) url. A sticker's picture and a forwarded
+    # message's file are somebody else's upload, public before.
+    proc RowCarriesClearFile {row} {
+        if {[dict getdef $row sticker_pack ""] ne "" || [dict getdef $row forward ""] ne ""} { return 0 }
+        set atts [dict getdef $row attachments {}]
+        if {[catch {llength $atts}]} { return 0 }
+        foreach att $atts {
+            if {![catch {dict getdef $att url ""} url] && [regexp -nocase {^https?://} $url]} { return 1 }
+        }
+        return 0
+    }
+
     # What a stored row goes out with, rebuilt from it (RetrySend): a dict
     # {body replyId replyTo share oobUrl extra thread threadParent} for
     # BuildMessageStanza, or "" when an encrypted sticker's fallback had to
@@ -11335,9 +11354,23 @@ tacky::type tacky_message {
         # an encrypted one: it goes by the channel's mode now, never in the
         # clear. The other way (written as encrypted, the channel in the
         # clear) it fails `encrypt` below: the user may send it again.
-        if {$encMode eq "" && [$self MustEncrypt $chatJid]} {
+        #
+        # And a line for any room where OMEMO is on now, written in the
+        # clear before it was, or before the room had said what it is
+        # (RoomEncryptsNow). A file of such a row went up in the clear: its
+        # link is not sent into a room that encrypts, the row fails with a
+        # word and the user sends the file again.
+        if {[dict getdef $msg plaintext 0]} { dict set PlainByUser $oid 1 } else { dict unset PlainByUser $oid }
+        if {$encMode eq "" && ([$self MustEncrypt $chatJid] || [$self RoomEncryptsNow $chatJid $oid])} {
             if {[$self MatrixRoutes $chatJid]} {
                 $self MarkOutgoingFailed $chatJid $oid encrypt 0 "the channel is encrypted with Megolm"
+                return
+            }
+            if {$dbRow ne "" && ![$self MustEncrypt $chatJid] && [RowCarriesClearFile $dbRow]} {
+                jlog warn "RetrySend $chatJid oid=$oid: written in the clear, the room is encrypted now, and\
+                    its file went up unencrypted; failed rather than sent"
+                $self MarkOutgoingFailed $chatJid $oid encrypt 0 \
+                    "the room is encrypted now, and the file was uploaded without encryption: send it again"
                 return
             }
             set encMode omemo
@@ -11426,9 +11459,9 @@ tacky::type tacky_message {
             jlog debug "RetrySend $chatJid oid=$oid: still NOT_READY, staying pending"
             $self Hold $chatJid $oid $rowTs
             return
-        } trap TACKY_OMEMO_TERMINAL {emsg} {
+        } trap TACKY_OMEMO_TERMINAL {emsg eopts} {
             jlog debug "RetrySend $chatJid oid=$oid: TERMINAL, marking failed"
-            $self MarkOutgoingFailed $chatJid $oid encrypt 0 $emsg
+            $self MarkOutgoingFailed $chatJid $oid [TerminalReason $eopts] 0 $emsg
             return
         }
 
@@ -11559,7 +11592,7 @@ tacky::type tacky_message {
 
         $self RetrySend [dict create \
             chat_jid $chatJid body $body own_id $oid encryption $enc \
-            reply_id $replyId reply_to $replyTo user 1]
+            reply_id $replyId reply_to $replyTo user 1 plaintext $opts(-plaintext)]
     }
 
     # retry -chat X -id ID
@@ -11596,7 +11629,7 @@ tacky::type tacky_message {
         $self NoteSendTry $oid
         # Built in the clear before its MUX channel was known as encrypted
         # (it waited for the join): made again.
-        if {[$self ClearIntoSealed $chatJid $stanza]} {
+        if {[$self ClearIntoSealed $chatJid $stanza $oid]} {
             dict unset PmWaiting $oid
             $self ClearWired $oid
             $self RetrySend [dict create chat_jid $chatJid own_id $oid encryption "" reply_id "" reply_to "" \
@@ -11728,10 +11761,12 @@ tacky::type tacky_message {
         set chatJid [lindex $chats 0]
         if {[string first / $chatJid] < 0 && ![IsRoomChatJid $chatJid]} { return 0 }
         $self NoteSendTry $oid
-        if {[$self ClearIntoSealed $chatJid $node]} {
+        if {[$self ClearIntoSealed $chatJid $node $oid]} {
             # A room that has not said its mode yet: the row waits for it
-            # (RetrySend), the old session's copy never written.
-            if {[$self LobbyPending $chatJid]} {
+            # (RetrySend), the old session's copy never written. One
+            # where OMEMO is on by the room's own rule now: made again
+            # under it.
+            if {[$self LobbyPending $chatJid] || ![$self MustEncrypt $chatJid]} {
                 $self ClearWired $oid
                 $self RetrySend [dict create chat_jid $chatJid own_id $oid encryption "" reply_id "" reply_to "" \
                     body [xsearch $node body -get body]]
@@ -13225,10 +13260,10 @@ tacky::type tacky_message {
         } trap TACKY_OMEMO_NOT_READY {emsg} {
             # Parked like a send: RetrySend rebuilds the wrapper from the row.
             jlog debug "forward $target: OMEMO not ready ($emsg), parking pending oid=$oid"
-        } trap TACKY_OMEMO_TERMINAL {emsg} {
+        } trap TACKY_OMEMO_TERMINAL {emsg eopts} {
             jlog debug "forward $target: OMEMO terminal ($emsg), marking failed oid=$oid"
             set status failed
-            set failReason encrypt
+            set failReason [TerminalReason $eopts]
         }
         set msg [dict create timestamp $sentAt chat_jid $target \
             from_jid $fromJid from_resource $fromRes \
@@ -18592,8 +18627,12 @@ tacky::type tacky_message {
     # Since 1.5.0-beta2 also one with no body that carries anything a
     # channel refuses in the clear (ClearContent): an album's announcement,
     # a share, a place.
-    method ClearIntoSealed {chatJid stanza} {
-        if {![$self MustEncrypt $chatJid]} { return 0 }
+    #
+    # And one for a room where OMEMO is on now (RoomEncryptsNow; $oid the
+    # row's own id): built in the clear before the room was known for what
+    # it is, it is made again by what the room is when it leaves.
+    method ClearIntoSealed {chatJid stanza {oid ""}} {
+        if {![$self MustEncrypt $chatJid] && ($oid eq "" || ![$self RoomEncryptsNow $chatJid $oid])} { return 0 }
         ClearContent $stanza
     }
 
@@ -18672,6 +18711,36 @@ tacky::type tacky_message {
     # with the words when it could not be learnt.
     variable LobbyDeferred {}
     variable LobbyWakes {}
+
+    # What ends the words of an upload refused because its room did not say
+    # what it is (upload_slot, upload_file: -onerror).
+    typevariable ROOM_UNKNOWN "{MESSAGE ROOM_UNKNOWN}"
+
+    # A row's fail_reason for a send omemo gave up on ($eopts, the error's
+    # options): room_unknown when the room did not say within the wait
+    # whether it is encrypted (omemo ModeWait: {TACKY_OMEMO_TERMINAL ROOM
+    # UNKNOWN}; since 1.5.0-beta2), so a host can offer the chat's switch;
+    # encrypt for every other.
+    proc TerminalReason {eopts} {
+        expr {[lindex [dict getdef $eopts -errorcode {}] 2] eq "UNKNOWN" ? "room_unknown" : "encrypt"}
+    }
+
+    # Whether the room's lines go under OMEMO by what the room is now,
+    # whatever a row's stamp says (since 1.5.0-beta2): a pending row is
+    # judged when it leaves, never by what was believed when it was
+    # written. A row an older version left in the clear, one written
+    # before the room said it is private or before OMEMO was switched on
+    # there, is encrypted then (RetrySend; a stanza built before, made
+    # again: WriteOrFail). Not one the user sent again without encryption
+    # (`resend -plaintext 1`, PlainByUser). The other way is not taken
+    # here: a row written as encrypted never leaves in the clear because
+    # the room says otherwise now (omemo HeldEncrypted, LobbyRejudge's
+    # marks alone). An error asking is no permission.
+    variable PlainByUser {}
+    method RoomEncryptsNow {chatJid oid} {
+        if {![IsRoomChatJid $chatJid] || [dict exists $PlainByUser $oid]} { return 0 }
+        expr {[catch {$client omemo IsEnabled $chatJid} on] || $on}
+    }
 
     method LobbyMarks {} {
         if {!$LobbyMarksRead} {
@@ -18758,10 +18827,10 @@ tacky::type tacky_message {
             dict set LobbyParked $chatJid $oid 1
             $self Hold $chatJid $oid $rowTs
             return 1
-        } trap TACKY_OMEMO_TERMINAL {emsg} {
+        } trap TACKY_OMEMO_TERMINAL {emsg eopts} {
             jlog debug "RetrySend $chatJid oid=$oid: $emsg, marking failed"
             if {[dict exists $LobbyParked $chatJid]} { dict unset LobbyParked $chatJid $oid }
-            $self MarkOutgoingFailed $chatJid $oid encrypt 0 $emsg
+            $self MarkOutgoingFailed $chatJid $oid [TerminalReason $eopts] 0 $emsg
             return 1
         }
         return 0
@@ -18812,7 +18881,10 @@ tacky::type tacky_message {
                 try {
                     $client omemo ModeWait $chatJid
                 } trap TACKY_OMEMO_NOT_READY {} {
-                } trap TACKY_OMEMO_TERMINAL {emsg} {
+                } trap TACKY_OMEMO_TERMINAL {emsg eopts} {
+                    # The room could not be heard: the words end in the
+                    # code a host knows it by (FailUpload reads it too).
+                    if {[TerminalReason $eopts] eq "room_unknown"} { append emsg " " $ROOM_UNKNOWN }
                     set failed [dict get $LobbyDeferred $chatJid]
                     dict unset LobbyDeferred $chatJid
                     foreach it $failed {

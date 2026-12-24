@@ -1122,6 +1122,35 @@ after a conversion and chosen by nobody, is set once from the chat's alert
 level (`SetLevel`); a MUC/Sub subscription does not follow the nick on a MUX
 service, where a subscribe is a choice of the level.
 
+**A room that has never said what it is (2026-12-24, since 1.5.0-beta2).**
+The same pending state holds for any `room?join` this device has not heard
+from: no disco#info of this connection, no kept `muc_features` (a backup
+has them), no refusal (muc `Heard`), no gateway known to serve it, no
+switch set by the user (omemo `RoomUnheard`, asked by mux `Unsaid`; a guest
+and a build without OMEMO never wait). A fresh device knows a room by its
+bookmark alone, and what it wrote before the room's first answer went, and
+its files went up, in the clear. Now the row is stamped `omemo` under a
+mark, uploads and a host's `upload_slot`/`upload_file` wait (LobbyDefer),
+and the room's word decides (mux `RoomHeard` to `mux:<ModeSettled>`,
+LobbyRejudge): private encrypted, any other in the clear, in order. An
+error is an answer only as feature-not-implemented or service-unavailable
+while we are in the room (a room that does not do disco#info can tell
+nobody that it is private); item-not-found, forbidden, a timeout and our
+server's remote-server-* are silence. Silence for omemo CHANNEL_WAIT_MS of
+a live stream fails the row `room_unknown` (not `encrypt`; a lobby's too),
+and an upload with words ending in `{MESSAGE ROOM_UNKNOWN}`. `set_enabled
+0` is the way out at once (LineGate lets the line pass too). `chat_state`
+says `mode_pending`, `room_status` enabled with reasons `unknown`, and
+both are told when it ends, changed or not (TellRoomNow).
+ChatEntry.mux_encryption says `unknown` on a known MUX service only.
+And a pending row is judged when it leaves, not when it was written
+(message `RoomEncryptsNow` in RetrySend, WriteOrFail, PmReplay): written
+in the clear for a room where OMEMO is on now, it is stamped and sent
+under OMEMO; one whose own file went up unencrypted fails `encrypt` with
+a word. `resend -plaintext 1` stays the user's way to the clear. The other
+direction is not opened: a row written as encrypted falls to the clear by
+LobbyRejudge's mark alone.
+
 **A room-relayed invite naming its own occupant (2026-11-10, since 1.2.6,
 interop vm/batch-2 C).** A semi-anonymous room relays a member's mediated
 invitation naming the inviter by occupant JID (`<invite from='room/nick'/>`,
