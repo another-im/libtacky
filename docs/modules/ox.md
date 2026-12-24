@@ -30,7 +30,12 @@ by itself (only while OpenPGP is on there too). For any other:
 
 - `ox backup` answers a 24-character code and stores the key on the server
   encrypted with it. Show the code once; the library keeps no copy.
-- `ox restore -code` brings the key to a new device.
+- `ox restore -code` brings the key to a new device. Messages it read before
+  that show as ones it cannot read, and open in place once the key is there;
+  nothing has to be fetched again. A device that made a key of its own keeps
+  it (error `OTHER_KEY`), and still opens the old messages with the backup's.
+  The code is what makes a key the user's own: tell them never to type one
+  that somebody else gave them.
 - An account backup (`backup export`) leaves the key out: that code is its
   backup.
 - `ox ensure -new 1` makes another key when the old one is lost. Say first
@@ -39,6 +44,11 @@ by itself (only while OpenPGP is on there too). For any other:
   user's verified devices carry the new key alone. Only a device that still
   has the earlier key reads what was sealed to it (the same for Delta Chat
   mail).
+- `ox ensure -new 1` is not for a key that was stolen: where this device has
+  the account's key, or gets it from another verified one, it answers that key
+  and makes none.
+- OpenPGP turned off with one of these still under way, it is answered with an
+  error.
 
 In the browser build a panic of the OpenPGP library would end the worker with
 every account in it; elsewhere it is an error of that one call. No message or

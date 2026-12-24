@@ -1281,7 +1281,7 @@ test omemo-eme-hint-on-a-chat-state-is-ignored {a hint on a message with no body
         }]
     } -result 0
 
-test omemo-eme-archived-openpgp-is-a-notice {an archived OpenPGP message is the same notice, its stanza-id kept} \
+test omemo-eme-archived-openpgp-is-a-notice {an archived OpenPGP message is the same notice, its stanza-id kept, and its <openpgp/>, to be opened once the key is here (ox.tcl OpenOld)} \
     {*}$common -body {
         ::test::omemo::up
         set n [c omemo decryptForwarded [j message -from $::test::omemo::ROMEO/garden -to $::test::omemo::JULIET -type chat {
@@ -1292,7 +1292,7 @@ test omemo-eme-archived-openpgp-is-a-notice {an archived OpenPGP message is the 
         list [xsearch $n body -get body] [dict get $n unreadable] [xsearch $n stanza-id -get @id] \
              [llength [xsearch $n openpgp]] [dict exists $n decrypted] \
              [expr {[c omemo decryptForwarded $n] eq $n}]
-    } -result {{[OpenPGP for XMPP] This message is encrypted in a way this client cannot read.} unreadable:urn:xmpp:openpgp:0 s1 0 0 1}
+    } -result {{[OpenPGP for XMPP] This message is encrypted in a way this client cannot read.} unreadable:urn:xmpp:openpgp:0 s1 1 0 1}
 
 test omemo-inbound-replay-is-silent {the same stanza twice is delivered once, with no failure event} \
     {*}$common -body {

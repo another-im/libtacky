@@ -6422,7 +6422,10 @@ tacky::type tacky_omemo {
     # sender's fallback body. `unreadable` on the node (never serialised) is
     # the row's `encryption`, `unreadable:<namespace>`. A Megolm event stays
     # in it: one read before the account's Matrix gateway is known waits for
-    # its key after all once it is (matrix.tcl WaitAfterAll).
+    # its key after all once it is (matrix.tcl WaitAfterAll). So does an
+    # <openpgp/>, which opens once the account's key is here (ox.tcl OpenOld),
+    # and a mail gateway's <mail/> beside the notice of OpenPGP, for the
+    # module that reads it once it is on (chatmail.tcl OpenOldRow).
     method SynthesiseUnreadable {origStanza ns name} {
         set name [CleanName $name]
         if {$name eq ""} { set name [CleanName $ns] }
@@ -6433,9 +6436,15 @@ tacky::type tacky_omemo {
                     || [inTable $::xmpp::client::omemo::PEER_SIGNALS $c]
                     || [inTable $::xmpp::client::omemo::EITHER_SIDE $c]
                     || ([dict get $c tag] eq "event" && $ns eq "https://ns.another.im/megolm/0"
-                        && [dict getdef $c ns ""] eq $ns)} {
+                        && [dict getdef $c ns ""] eq $ns)
+                    || ([dict get $c tag] eq "openpgp" && [dict getdef $c ns ""] eq "urn:xmpp:openpgp:0")
+                    || ([dict get $c tag] eq "mail" && $ns eq "urn:xmpp:openpgp:0"
+                        && [dict getdef $c ns ""] eq "https://ns.another.im/mail/0")} {
                 lappend children $c
             }
+        }
+        if {$ns eq "urn:xmpp:openpgp:0" && [info commands ::tacky::xmpp::client::ox::Filed] ne ""} {
+            ::tacky::xmpp::client::ox::Filed $client $origStanza
         }
         return [dict create tag message body {} tail {} children $children \
             ns [dict get $origStanza ns] attrs [dict get $origStanza attrs] \

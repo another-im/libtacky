@@ -59,7 +59,8 @@ Hints (below) are iqs.
 - The device advertises `https://ns.another.im/mail/0` in its caps while the
   account has Delta Chat on (its setting `chatmail_enabled`, off by
   default). With it off a `<mail>` is an unknown element: the stanza is
-  stored as any other client would, the body or the XEP-0380 notice.
+  stored as any other client would, the body or the XEP-0380 notice. A
+  notice opens in place once the module is on and the key there.
 - A device remembers a gateway it found, so that a chat there is a mail
   chat before the next session's disco#info has answered.
 

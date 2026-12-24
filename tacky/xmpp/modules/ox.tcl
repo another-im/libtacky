@@ -109,7 +109,7 @@
 # SECONDS listed 0|1 ?revoked 1?}}} (key "" for one that was revoked before it
 # was ever read); `seen.<digest>` -> {TIME IDS} of each signed envelope, ours
 # and theirs, the newest SEEN_MAX; `wait.<n>` -> {bare us xml}, a live
-# message waiting for its signer's keys. The secret key leaves the store only sealed to our own
+# message waiting for its signer's keys; `old` -> <FPR> ?more?, `oldpos`, `oldmute`, `oldbad` (OpenOld). The secret key leaves the store only sealed to our own
 # verified devices or under the backup code; it is never logged, never in an
 # event. A backup of the account holds the contacts' keys and the trust in them,
 # never our secret key (backup.tcl): that has its own code. Removing the account
@@ -158,6 +158,41 @@ namespace eval ::tacky::xmpp::client::ox {
     # archive its replay would be a second row among those of its day.
     variable SEEN_MAX 20000
     variable FALLBACK_BODY "Encrypted message (OpenPGP)"
+    # The text of a message filed before the key was here (omemo.tcl
+    # SynthesiseUnreadable), a glob; one that did not open has FALLBACK_BODY.
+    variable FOREIGN_GLOB {?* This message is encrypted in a way this client cannot read.}
+    # Of those, opened a turn, and the archive's pages asked for in a session.
+    variable OLD_SLICE 10
+    # How long a pass waits for one answer (a contact's keys are two requests
+    # of a minute): an error in whoever reads it would hold it for good.
+    variable OLD_WAIT_MS 180000
+    # How long the messages of a contact whose server does not answer wait
+    # for the keys they were signed with.
+    variable OLD_MUTE_S 86400
+    # The times a message that raises an error is tried.
+    variable OLD_TRIES 3
+    variable OLD_ASKS_MAX 200
+}
+
+# STANZA was filed as one this device cannot read: OpenOld has something to do
+# again, when it is one it would open, a one-to-one <openpgp/> that is no mail
+# gateway's.
+proc ::tacky::xmpp::client::ox::Filed {client stanza} {
+    variable MODULE
+    variable NS
+    if {[xsearch $stanza -get @type] in {groupchat error} || ![llength [xsearch $stanza openpgp -ns $NS]]
+            || [xsearch $stanza mail -ns https://ns.another.im/mail/0 -get node] ne ""} return
+    set acc [$client account_id]
+    catch {
+        set old [[$client store] module_get_text $acc $MODULE old]
+        if {[llength $old] == 1} {
+            [$client store] commit [list [::tacky::core::storage::op_module_put_text $acc $MODULE old [list {*}$old more]]]
+        }
+        # It may lie before where the reading stopped.
+        if {[[$client store] module_get_text $acc $MODULE oldpos] ne ""} {
+            [$client store] commit [list [::tacky::core::storage::op_module_delete $acc $MODULE oldpos]]
+        }
+    }
 }
 
 # The account's key off PEP: its key node deleted, the list published
@@ -332,7 +367,18 @@ tacky::type tacky_ox {
     }
 
     destructor {
+        # What a host or another module still waits for: `ensure`, `backup`,
+        # `restore`. A command of this module's own goes with it.
+        set mine [lindex [mymethod Refused] 0]
+        foreach onerror [concat [lmap w $Waiting { lindex $w 1 }] [lmap {n c} $Codes { lindex $c 1 }]] {
+            if {$onerror ne "" && [lindex $onerror 0] ne $mine} {
+                catch {$self Refused $onerror "OpenPGP was turned off for the account"}
+            }
+        }
         tacky::clock after cancel $OwnTimer
+        tacky::clock after cancel $OldNextTurn
+        tacky::clock after cancel $OldGuard
+        if {$OldQuery ne ""} { catch {$client mam cancel $OldQuery} }
         catch {$client bus unsubscribe $self}
         catch {$client pubsub unhandler $::tacky::xmpp::client::ox::NODE_LIST}
         catch {$client caps removeFeature $::tacky::xmpp::client::ox::NODE_LIST+notify}
@@ -436,6 +482,7 @@ tacky::type tacky_ox {
         if {![catch {$client anonymous} anon] && $anon} return
         set Live 1
         foreach bare [dict keys $HeldFor] { $self Wake $bare }
+        if {$OldAgain} { $self OldStart }
     }
 
     # What waited for an answer of a session that is gone, but a live
@@ -523,6 +570,7 @@ tacky::type tacky_ox {
 
     method AfterList {} {
         if {[dict size $Key]} {
+            $self OldStart
             if {![$self Listed [dict get $Key fpr]] || ![dict getdef $Key published 0]} {
                 $self Publish
             } else {
@@ -765,8 +813,8 @@ tacky::type tacky_ox {
     # Another device's key: taken when this one has none, checked against
     # its fingerprint. A deletion is ignored, as the Matrix seeds' is.
     method TakeEntry {entry} {
-        if {$entry eq "" || [dict get $entry del]} return
         if {[catch {
+            if {$entry eq "" || [dict get $entry del]} return
             set v [::tacky::core::json::parse [dict get $entry value]]
             $self TakeSecret [Decode [dict get $v secret]] [dict get $v fpr] [dict getdef $v created ""] \
                 [dict get $entry ts]
@@ -794,6 +842,7 @@ tacky::type tacky_ox {
             published [$self Listed $f] stamp $stamp backup $backup]
         jlog inform "ox: took the account's OpenPGP key $f"
         $self Emit
+        $self OldStart
         if {[dict get $Key published]} {
             $client bus publish ox:<Published> -fpr $f
             $self Done
@@ -801,6 +850,351 @@ tacky::type tacky_ox {
             $self Publish
         }
         return 1
+    }
+
+    # ------------------------------------------------------------ messages read before the key was here
+
+    # What a device files with OpenPGP off, or on and without the account's
+    # key, is a notice (omemo.tcl SynthesiseUnreadable). Once the key is here
+    # each is opened where it stands: a message in its row, an edit, a
+    # reaction or a retraction on the message it names, a receipt gone. Chat
+    # by chat, the oldest first, so that a change comes after what it changes,
+    # OLD_SLICE of them a turn. Their signers first: the contact's keys are
+    # read before the chat's rows are opened. The envelope is the row's own; for a row filed by a
+    # version that did not keep it, the archive's, asked for from the row's
+    # time on, a page serving the rows that follow it.
+    #
+    # The store's entry `old` is the fingerprint of the key all were gone
+    # through with, so that a session with nothing to open reads nothing, and
+    # `more` after it once a message was filed as a notice later (Filed). One
+    # that does not open says so in its text and is not tried with that key
+    # again; another key of the account goes over it once more. A server that
+    # does not answer leaves its chat for the next session.
+    #
+    # Past OLD_ASKS_MAX pages the archive is asked no more in the session; what
+    # keeps its envelope opens all the same, in this chat and the others. How
+    # far each chat was gone through is kept (`oldpos`, {FPR {CHAT TS ...}}),
+    # so that the next session goes on from there and it ends.
+    variable OldPos {}
+    # 1 once a row of the chat was left: its place in OldPos stands.
+    variable OldHeld 0
+    #
+    # A device that holds a key keeps it: a backup of another one restored
+    # there (OnBackupRead) opens what was sealed to that one, in memory for the
+    # pass alone, and is told as refused all the same.
+    #
+    # A secret key or a backup code goes from step to step in a variable, never
+    # as an argument of a script or a callback: the trace of an error prints
+    # those (the log, `error <Background>`).
+    variable OldSecret ""
+    # A restored key whose pass is to come.
+    variable OldQueued ""
+    # 1 when a pass was asked for while one ran, or one was cut off with the
+    # stream: it starts again when that is back.
+    variable OldAgain 0
+    # Chats whose contact's server did not answer, since when (`oldmute`).
+    variable OldMute {}
+    # 1 while the chat's rows are opened with no answer of it.
+    variable OldBlind 0
+    variable OldChats {}
+    # The chat under way, its rows not yet gone through; what the archive's
+    # last two pages brought of it, id -> stanza, up to when it was read (our
+    # clock) and the archive's id to page on from.
+    variable OldChat ""
+    variable OldRows {}
+    variable OldFound {}
+    variable OldPageRows {}
+    variable OldUpTo 0
+    variable OldLast ""
+    # 1 while a pass runs; 1 when it left something; its queries so far.
+    variable OldRuns 0
+    variable OldLeft 0
+    variable OldAsks 0
+    variable OldNextTurn ""
+    variable OldQuery ""
+
+    # A pass asked for, with this device's key or the one in OldQueued: now, or
+    # after the one that runs, whose own turn (OldNextTurn) is left alone.
+    method OldStart {} {
+        if {$OldRuns} { set OldAgain 1; return }
+        $self OldLater OpenOld
+    }
+
+    method OpenOld {} {
+        if {$OldRuns} return
+        set OldSecret $OldQueued
+        set OldQueued ""
+        set OldAgain 0
+        set OldPos {}
+        if {![$self Usable]} { set OldSecret ""; return }
+        if {!$Live} { $self OldCut; return }
+        set tried $::tacky::xmpp::client::ox::FALLBACK_BODY
+        if {$OldSecret eq ""} {
+            set old [$store module_get_text $accountId $::tacky::xmpp::client::ox::MODULE old]
+            if {[lindex $old 0] eq [dict get $Key fpr]} {
+                if {[llength $old] < 2} return
+                set tried ""
+            }
+            set pos [$store module_get_text $accountId $::tacky::xmpp::client::ox::MODULE oldpos]
+            if {[lindex $pos 0] eq [dict get $Key fpr]} { set OldPos [lindex $pos 1] }
+        }
+        set OldMute [$store module_get_text $accountId $::tacky::xmpp::client::ox::MODULE oldmute]
+        set by [dict create]
+        foreach {chat ts} [$client message messagestore foreignRows $::tacky::xmpp::client::ox::NS \
+                $::tacky::xmpp::client::ox::FOREIGN_GLOB openpgp $tried] { dict lappend by $chat $ts }
+        # The chat with the newest message first.
+        set OldChats [lsort -integer -decreasing -stride 2 -index {1 end} $by]
+        set OldRuns 1
+        set OldLeft 0
+        set OldAsks 0
+        if {[dict size $by]} { jlog inform "ox: opening what was read before the OpenPGP key was here, [dict size $by] chat(s)" }
+        $self OldNext
+    }
+
+    # The pass's next step (a method's name), a turn later.
+    method OldLater {step} {
+        tacky::clock after cancel $OldNextTurn
+        set OldNextTurn [tacky::clock after idle [mymethod OldTurn $step]]
+    }
+
+    # The answer to a wait of the pass, a method's name, which gets what it
+    # brings; or OldOver, once.
+    variable OldWait 0
+    variable OldGuard ""
+    method OldAwait {step} {
+        tacky::clock after cancel $OldGuard
+        set n [incr OldWait]
+        set OldGuard [tacky::clock after $::tacky::xmpp::client::ox::OLD_WAIT_MS [mymethod OldAnswer $n OldOver]]
+        mymethod OldAnswer $n $step
+    }
+    method OldAnswer {n step args} {
+        if {$n != $OldWait} return
+        incr OldWait
+        tacky::clock after cancel $OldGuard
+        $self OldTurn $step {*}$args
+    }
+    method OldOver {} {
+        set OldLeft 1
+        $self OldLater OldNext
+    }
+
+    # The stream is gone: a restored key waits for it, unless another came.
+    method OldCut {} {
+        set OldRuns 0
+        if {$OldQueued eq ""} { set OldQueued $OldSecret }
+        set OldSecret ""
+        set OldAgain 1
+    }
+
+    # An error ends the pass, which the next session starts again; one that
+    # was to come after it does.
+    method OldTurn {step args} {
+        if {[catch {$self $step {*}$args} err opts]} {
+            tacky::clock after cancel $OldGuard
+            incr OldWait
+            set OldRuns 0
+            set OldSecret ""
+            if {$OldAgain} { $self OldStart }
+            return -options $opts $err
+        }
+    }
+
+    # The next chat. A contact's keys first, as they are now.
+    method OldNext {} {
+        set OldFound {}
+        set OldPageRows {}
+        set OldUpTo 0
+        set OldLast ""
+        set OldHeld 0
+        set OldBlind 0
+        if {!$Live} { $self OldCut; return }
+        if {![llength $OldChats]} {
+            set OldRuns 0
+            if {$OldSecret eq "" && !$OldLeft} {
+                $self Put old [dict get $Key fpr]
+                $store commit [lmap k {oldpos oldmute oldbad} {
+                    ::tacky::core::storage::op_module_delete $accountId $::tacky::xmpp::client::ox::MODULE $k
+                }]
+            }
+            set OldSecret ""
+            if {$OldAgain} { $self OldStart }
+            return
+        }
+        set OldChats [lassign $OldChats OldChat OldRows]
+        if {![catch {jid norm [jid bare $OldChat]} bare] && $bare ne [$self Me] && [$self IsContact $bare]} {
+            $self Fetch $bare [$self OldAwait OldKeys]
+        } else {
+            $self OldLater OldSlice
+        }
+    }
+    # HOW `error`: the contact's server did not answer, or was not found. What
+    # needs no key of theirs opens; the rest would stay without a signer for
+    # good, an edit of theirs lost, so it has a day (OLD_MUTE_S) for the
+    # server to be back.
+    method OldKeys {how} {
+        if {$how eq "error"} {
+            if {!$Live} { $self OldOver; return }
+            set now [tacky::clock seconds]
+            if {![dict exists $OldMute $OldChat]} {
+                dict set OldMute $OldChat $now
+                $self Put oldmute $OldMute
+            }
+            set OldBlind [expr {$now - [dict get $OldMute $OldChat] < $::tacky::xmpp::client::ox::OLD_MUTE_S}]
+        }
+        $self OldLater OldSlice
+    }
+
+    method OldSlice {} {
+        set said 0
+        set n 0
+        set pos [dict getdef $OldPos $OldChat 0]
+        while {[llength $OldRows] && [incr n] <= $::tacky::xmpp::client::ox::OLD_SLICE} {
+            set ts [lindex $OldRows 0]
+            if {$ts <= [dict getdef $OldPos $OldChat 0]} {
+                set OldRows [lrange $OldRows 1 end]
+                continue
+            }
+            set row [$client message messagestore rowAt $OldChat $ts]
+            set stanza [if {$row ne ""} { $self OldStanza $row }]
+            if {$stanza eq "wait"} {
+                if {$OldAsks < $::tacky::xmpp::client::ox::OLD_ASKS_MAX} break
+                set OldLeft 1
+                set OldHeld 1
+                set OldRows [lrange $OldRows 1 end]
+                continue
+            }
+            set OldRows [lrange $OldRows 1 end]
+            if {$row eq ""} continue
+            if {[catch {incr said [$self OpenRow $OldChat $ts $stanza]} err]} {
+                # The trace would quote the opened message.
+                jlog error "ox: a message read before the key was here was not opened: $err"
+                if {[$self OldBad $OldChat $ts]} {
+                    set OldLeft 1
+                    set OldHeld 1
+                }
+            }
+            if {!$OldHeld} { dict set OldPos $OldChat $ts }
+        }
+        # Without the archive a chat is soon gone through again.
+        if {$OldSecret eq "" && $OldAsks && [dict getdef $OldPos $OldChat 0] ne $pos} {
+            $self Put oldpos [list [dict get $Key fpr] $OldPos]
+        }
+        if {$said} { $client message OpenedSome $OldChat $said }
+        if {![llength $OldRows]} {
+            $self OldLater OldNext
+        } elseif {$n > $::tacky::xmpp::client::ox::OLD_SLICE} {
+            $self OldLater OldSlice
+        } else {
+            $self OldAsk $ts
+        }
+    }
+
+    # The row at TS of CHAT raised an error: 1 when a later session is to try
+    # it again, 0 from the OLD_TRIES'th time on, for it would hold its chat's
+    # place for good.
+    method OldBad {chat ts} {
+        set bad [$store module_get_text $accountId $::tacky::xmpp::client::ox::MODULE oldbad]
+        set n [expr {[dict getdef $bad [list $chat $ts] 0] + 1}]
+        $self Put oldbad [dict replace $bad [list $chat $ts] $n]
+        expr {$n < $::tacky::xmpp::client::ox::OLD_TRIES}
+    }
+
+    # The stanza ROW was filed for, its envelope in it: the row's own or the
+    # archive's; "" for none anywhere, `wait` when the archive is to be asked.
+    method OldStanza {row} {
+        set node ""
+        catch {
+            set node [lindex [dict get [::tacky::core::xml::parse \
+                "<w xmlns='jabber:client'>[dict get $row raw_xml]</w>"] children] 0]
+        }
+        if {$node ne "" && ([OxNode $node] ne "" || [IsMail $node])} { return $node }
+        # In a room's private chat the account's archive cannot be asked so.
+        if {[string first / [dict get $row chat_jid]] >= 0} { return "" }
+        foreach col {server_id origin_id own_id wire_id} {
+            set id [dict getdef $row $col ""]
+            if {$id ne "" && [dict exists $OldFound $id]} { return [dict get $OldFound $id] }
+        }
+        # The archive's stamps may be whole seconds, a live row's time ours.
+        expr {[dict get $row timestamp] < $OldUpTo - 60000000 ? "" : "wait"}
+    }
+
+    # The archive asked for the chat from the row at TS on.
+    method OldAsk {ts} {
+        incr OldAsks
+        if {!$Live} {
+            set OldLeft 1
+            $self OldLater OldNext
+            return
+        }
+        # On from the last page, or, a gap ahead, from past it.
+        if {$OldLast ne "" && $ts < $OldUpTo + 3600000000} {
+            set from [list -after $OldLast]
+        } else {
+            # A row filed live stands at our clock's time, a little off.
+            set from [list -start [FormatTimestampISO [expr {[$client message ToServerClock $ts] - 60000000}]]]
+        }
+        set OldQuery [$client mam query -with $OldChat {*}$from -max 100 -command [$self OldAwait OldPage]]
+    }
+
+    method OldPage {page} {
+        set OldQuery ""
+        if {[dict getdef $page error 0]} {
+            set OldLeft 1
+            $self OldLater OldNext
+            return
+        }
+        set found {}
+        foreach r [dict get $page messages] {
+            set fwd [lindex [xsearch $r forwarded -ns urn:xmpp:forward:0] 0]
+            if {$fwd eq ""} continue
+            set at [ParseTimestamp [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp]]
+            if {$at ne ""} { set OldUpTo [expr {max($OldUpTo, [$client message FromServerClock $at])}] }
+            set node [$client ingressAddresses [lindex [xsearch $fwd message] 0]]
+            if {$node eq "" || ([OxNode $node] eq "" && ![IsMail $node])} continue
+            foreach id [list [xsearch $node -get @id] [xsearch $node origin-id -ns urn:xmpp:sid:0 -get @id] \
+                    [xsearch $r -get @id]] {
+                if {$id ne ""} { dict set found $id $node }
+            }
+        }
+        set OldFound [dict merge $OldPageRows $found]
+        set OldPageRows $found
+        set OldLast [dict getdef $page last ""]
+        if {[dict get $page complete] || $OldLast eq ""} {
+            # Past every row there is.
+            set OldUpTo [expr {[lindex $OldRows end] + 120000000}]
+        }
+        $self OldLater OldSlice
+    }
+
+    proc IsMail {stanza} { expr {[xsearch $stanza mail -ns https://ns.another.im/mail/0 -get node] ne ""} }
+
+    # The key messages are opened with while OpenRow opens one, "" for ours.
+    variable OpenWith ""
+
+    # The notice at TS of CHAT opened: 1 when it is a message now.
+    method OpenRow {chat ts stanza} {
+        set store_ [list $client message messagestore]
+        set ns $::tacky::xmpp::client::ox::NS
+        if {$stanza ne ""} {
+            # A mail gateway's is chatmail's, which reads its own.
+            if {[IsMail $stanza]} { return 0 }
+            dict set stanza archived 1
+            set OpenWith $OldSecret
+            try { set n [$self decryptForwarded $stanza $ts] } finally { set OpenWith "" }
+            if {$OldBlind && $n ne "" && [dict getdef $n unsigned 0]} {
+                set OldLeft 1
+                set OldHeld 1
+                return 0
+            }
+            if {$n eq "" || ![dict exists $n unreadable]} {
+                {*}$store_ foreignWaits $chat $ts $ns
+                return [expr {[$client message OpenWaiting $chat $ts $n 0] == 2}]
+            }
+        }
+        if {[{*}$store_ foreignStays $chat $ts $ns $::tacky::xmpp::client::ox::FALLBACK_BODY]} {
+            $client message EmitMessagePatch $chat $ts
+        }
+        return 0
     }
 
     # ------------------------------------------------------------ the backup of XEP-0373 5
@@ -837,11 +1231,25 @@ tacky::type tacky_ox {
             j secretkey -ns $::tacky::xmpp::client::ox::NS -body [binary encode base64 $blob]
         }]
         $client pubsub publishPrivate $::tacky::xmpp::client::ox::NODE_SECRET $item \
-            {pubsub#access_model whitelist} [mymethod OnBackedUp $code $cmd $onerror]
+            {pubsub#access_model whitelist} [mymethod OnBackedUp [$self KeepCode $code $onerror] $cmd $onerror]
         return
     }
 
-    method OnBackedUp {code cmd onerror stanza} {
+    # The code of a `backup` or a `restore` under way, under a number its
+    # callback takes it by.
+    variable Codes {}
+    method KeepCode {code onerror} {
+        dict set Codes [incr Serial] [list $code $onerror]
+        return $Serial
+    }
+    method TakeCode {n} {
+        set code [lindex [dict get $Codes $n] 0]
+        dict unset Codes $n
+        return $code
+    }
+
+    method OnBackedUp {n cmd onerror stanza} {
+        set code [$self TakeCode $n]
         if {[xsearch $stanza -get @type] ne "result"} {
             $self Refused $onerror "the key backup was not stored: [stanza_error_text $stanza]"
             return
@@ -860,14 +1268,27 @@ tacky::type tacky_ox {
         set grouped [join [regexp -all -inline {.{1,4}} $code] -]
         $client iq request -type get -to [$self Me] -payload [j pubsub -ns $::tacky::xmpp::client::ox::NS_PUBSUB {
             j items -node $::tacky::xmpp::client::ox::NODE_SECRET -max_items 1
-        }] -command [mymethod OnBackupRead $grouped $cmd $onerror]
+        }] -command [mymethod OnBackupRead [$self KeepCode $grouped $onerror] $cmd $onerror]
         return
     }
 
-    method OnBackupRead {code cmd onerror stanza} {
-        set blob [Decode [xsearch $stanza pubsub items item secretkey -get body]]
-        if {[xsearch $stanza -get @type] ne "result" || $blob eq ""} {
+    method OnBackupRead {n cmd onerror stanza} {
+        set code [$self TakeCode $n]
+        # "There is none" only where the server says so.
+        set ok [expr {[xsearch $stanza -get @type] eq "result"}]
+        if {$ok ? ![llength [xsearch $stanza pubsub items item]] : [dict get [stanza_error $stanza] condition] eq "item-not-found"} {
             $self Refused $onerror "no key backup on the server" NO_BACKUP
+            return
+        }
+        if {!$ok} {
+            if {!$Live} { $self Refused $onerror "not connected" OFFLINE; return }
+            $self Refused $onerror "the key backup could not be read from the server:\
+                [stanza_error_text $stanza] ([dict get [stanza_error $stanza] condition])"
+            return
+        }
+        set blob [Decode [xsearch $stanza pubsub items item secretkey -get body]]
+        if {$blob eq ""} {
+            $self Refused $onerror "what the server has as the key backup is none"
             return
         }
         if {[catch {::tacky::openpgp secret_decrypt $blob $code} sec opts]} {
@@ -882,12 +1303,25 @@ tacky::type tacky_ox {
         }
         # A device that holds another key keeps it: a backup over it would
         # leave messages neither of the two opens.
-        if {[catch {$self TakeSecret $sec "" "" [tacky::clock microseconds] 1} took] || !$took} {
+        if {[catch {$self TakeSecret $sec "" "" [tacky::clock microseconds] 1} took opts] || !$took} {
+            # What was sealed to it opens all the same (OpenOld).
+            if {![dict get $opts -code]} {
+                $self Former [string toupper [::tacky::openpgp fingerprint $sec]]
+                set OldQueued $sec
+                $self OldStart
+            }
             $self Refused $onerror "this device holds another OpenPGP key ([dict getdef $Key fpr ""])" OTHER_KEY
             return
         }
         $self MirrorSecret
         if {$cmd ne ""} { {*}$cmd [dict get $Key fpr] }
+    }
+
+    # FPR was the account's key: what it signed is our own.
+    method Former {fpr} {
+        set had [dict getdef $Key former {}]
+        if {$fpr in $had} return
+        $self Save [dict replace $Key former [lrange [linsert $had 0 $fpr] 0 7]]
     }
 
     # ------------------------------------------------------------ contacts' keys
@@ -954,6 +1388,7 @@ tacky::type tacky_ox {
     method SignerKeys {bare} {
         set out {}
         if {$bare eq [$self Me] && [dict size $Key]} { lappend out [$self public] }
+        if {$bare eq [$self Me] && $OpenWith ne ""} { lappend out [::tacky::openpgp minimal $OpenWith] }
         dict for {f k} [$self PeerKeys $bare] {
             if {[dict get $k key] ne ""} { lappend out [binary decode base64 [dict get $k key]] }
         }
@@ -966,7 +1401,7 @@ tacky::type tacky_ox {
         if {![string match pgp:* $fp]} { return "" }
         set fpr [string range $fp 4 end]
         if {[catch {jid norm [jid bare $from]} bare]} { return 1 }
-        if {$bare eq [$self Me] && $fpr eq [$self fingerprint]} { return 0 }
+        if {$bare eq [$self Me] && ($fpr eq [$self fingerprint] || $fpr in [dict getdef $Key former {}])} { return 0 }
         expr {![$self KeyUsable $bare $fpr]}
     }
 
@@ -993,7 +1428,9 @@ tacky::type tacky_ox {
         if {![dict exists $Reading $bare]} return
         set ok [expr {[xsearch $stanza -get @type] eq "result"}]
         # "They have none" only from an answer that says so: the node is
-        # not there, or closed to us. Anything else is no news.
+        # not there, or closed to us. Anything else is no news, a domain not
+        # found with it: our own server says so of everybody while its
+        # resolver or its link is down.
         if {!$ok && [dict get [stanza_error $stanza] condition] ni {item-not-found not-authorized
                 forbidden not-allowed feature-not-implemented service-unavailable}} {
             $self Fetched $bare error
@@ -1559,7 +1996,7 @@ tacky::type tacky_ox {
     # carrier's word (LiveUs, the archive's stamp), "" for now.
     method Open {stanza at {live 0}} {
         set bare [$self SignerOf $stanza]
-        if {[catch {::tacky::xmpp::ox opencrypt [OxNode $stanza] [$self secret] [$self SignerKeys $bare] $at} r]} {
+        if {[catch {::tacky::xmpp::ox opencrypt [OxNode $stanza] [if {$OpenWith ne ""} {set OpenWith} else {$self secret}] [$self SignerKeys $bare] $at} r]} {
             jlog inform "ox: an OpenPGP message does not open: [lindex $::errorCode 1]"
             return [$self Unreadable $stanza]
         }
@@ -1604,8 +2041,10 @@ tacky::type tacky_ox {
         return $n
     }
 
+    # The <openpgp/> stays in it, for another key of the account (OpenOld).
     method Unreadable {stanza} {
         set n [$self Outer $stanza]
+        dict lappend n children [OxNode $stanza]
         dict lappend n children [j body -body $::tacky::xmpp::client::ox::FALLBACK_BODY]
         dict set n unreadable unreadable:urn:xmpp:openpgp:0
         return $n

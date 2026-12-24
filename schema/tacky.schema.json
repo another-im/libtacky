@@ -2458,7 +2458,7 @@
       "doc": "Since 1.5.0. The account's OpenPGP key (`ox status`).",
       "kind": "object",
       "fields": {
-        "backup": {"type": "bool", "required": true, "doc": "A backup was made or restored on this device."},
+        "backup": {"type": "bool", "required": true, "doc": "A backup was made or restored on this device. 0 says nothing of the server's: `restore` finds out."},
         "fpr": {"type": "string", "required": true, "doc": "The fingerprint, \"\" for none."},
         "state": {"type": "OxKeyState", "required": true, "doc": "none: no key anywhere; ready: here and published; unpublished: here, the server not yet in step; elsewhere: the server lists a key this device has no secret for."}
       }
@@ -12459,14 +12459,14 @@
         },
         "restore": {
           "kind": "request",
-          "doc": "The secret key out of the server's backup with its code: answers the fingerprint.",
+          "doc": "The secret key out of the server's backup with its code: answers the fingerprint. What this device read before it had the key, filed as messages it cannot read (`encryption` `unreadable:urn:xmpp:openpgp:0`), then opens where it stands, a few at a time: message <Edited> for each, <Removed> for a receipt or an edit that is no message of its own, one <CatchupDone> a batch. The same when the key comes from another device or OpenPGP is turned on with the key there. A device that holds another key keeps it and answers the error (code OTHER_KEY), but opens in the same way what was sealed to the key in the backup.",
           "since": "1.5.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "code": {"type": "string", "required": true, "doc": "The backup code; case, spaces and dashes are ignored."}
           },
           "reply": "string",
-          "notes": "Refused when there is no backup ({OX NO_BACKUP}), the code does not open it ({OX BAD_CODE}), it holds an RSA key (another client's; not used here: {OX KEY_KIND}), this device has another key ({OX OTHER_KEY}), or there is no stream ({OX OFFLINE}): the code words a host that asked for an error's detail reads beside the text."
+          "notes": "Refused when the server says that there is no backup ({OX NO_BACKUP}), the code does not open it ({OX BAD_CODE}), it holds an RSA key (another client's; not used here: {OX KEY_KIND}), this device has another key ({OX OTHER_KEY}), or there is no stream ({OX OFFLINE}): the code words a host that asked for an error's detail reads beside the text. A backup that could not be looked for (no answer, a refusal) is an error with no code word, the server's words and condition in it: do not say then that there is none."
         },
         "set_enabled": {
           "kind": "request",

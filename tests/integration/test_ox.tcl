@@ -140,4 +140,68 @@ namespace eval ::test::ox_int {
         waitUntil {[row $p $ME $one] ne ""}
         lappend out [dict get [row $p $ME $one] encryption]
     } -result {encrypt peer_no_key openpgp}
+
+    test ox-int-the-key-after-the-archive {
+        a new device of the account reads the chat's archive with OpenPGP off: notices; it is turned on and the key restored: the notices become the messages where they stand, in order, once each, signed, the edit and the reaction applied, and the archive read again adds nothing
+    } -constraints withServer -setup {
+        ::test::ox_int::setup
+        set C ""
+    } -cleanup {
+        if {$C ne ""} {
+            catch {$C setting set -key openpgp_enabled -value 0}
+            ::test::ox_int::settle 500
+            catch {$C destroy}
+        }
+        ::test::ox_int::cleanup
+    } -body {
+        variable HOST
+        variable ME
+        variable PEER
+        set a [tacky client $ME]
+        set p [tacky client $PEER]
+        ask $a ensure -new 1
+        ask $p ensure -new 1
+        $a ox set_enabled -jid $PEER -value 1
+        $p ox set_enabled -jid $ME -value 1
+        set tag [clock microseconds]
+        foreach {from to chat words} [list $a $p $PEER one $p $a $ME two $a $p $PEER three] {
+            $from message send -chat $chat -body "$words $tag"
+            waitUntil {[row $to [expr {$from eq $a ? $ME : $PEER}] "$words $tag"] ne ""}
+        }
+        $a message edit -chat $PEER -id [dict get [row $a $PEER "one $tag"] id] -body "one edited $tag"
+        waitUntil {[row $p $ME "one edited $tag"] ne ""}
+        $p message react -chat $ME -id [dict get [row $p $ME "three $tag"] id] -emoji 👍
+        waitUntil {[dict size [dict getdef [row $a $PEER "three $tag"] reactions {}]] > 0}
+        settle 1000
+        set C [tacky_client [namespace current]::devc -username twodev -password twodevpass \
+            -host $HOST -resource devc-[clock microseconds] -owner ::tacky \
+            -core [tacky::xmpp::session::core_open] {*}[server_args]]
+        $C connect
+        waitUntil {[jid resource [$C cget -jid]] ne "" && [$C conn isReady]}
+        set texts [list apply {{c chat tag} {
+            lmap m [dict get [$c message messagestore get latest $chat 90] messages] {
+                set t [::test::helpers::msgText $m]
+                if {![string match "*$tag" $t]} continue
+                list [string range $t 0 end-[expr {[string length $tag] + 1}]] [dict getdef $m encryption ""] \
+                    [dict getdef $m untrusted_sender 0] [dict size [dict getdef $m reactions {}]]
+            }
+        }} $C $PEER $tag]
+        proc unread {c chat} {
+            llength [lsearch -all [lmap m [dict get [$c message messagestore get latest $chat 90] messages] {
+                dict getdef $m encryption "" }] unreadable:urn:xmpp:openpgp:0]
+        }
+        set got ""
+        $C message history -chat $PEER -limit 90 -command [list set [namespace current]::hist]
+        waitUntil {[unread $C $PEER] >= 3}
+        set out [list [{*}$texts]]
+        $C setting set -key openpgp_enabled -value 1
+        set code [dict get [ask $a backup] code]
+        lappend out [expr {[ask $C restore -code $code] eq [$a ox fingerprint]}]
+        waitUntil {[llength [{*}$texts]] == 3}
+        settle 1500
+        lappend out [{*}$texts]
+        $C message history -chat $PEER -limit 90 -command [list set [namespace current]::hist]
+        settle 1500
+        lappend out [llength [{*}$texts]]
+    } -result {{} 1 {{{one edited} openpgp 0 0} {two openpgp 0 0} {three openpgp 0 1}} 3}
 }

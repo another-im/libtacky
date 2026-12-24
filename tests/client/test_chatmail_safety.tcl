@@ -617,6 +617,38 @@ test chatmail-a-new-members-first-words {
     lappend out [expr {[dict get [c chatmail contact -jid $cj] fpr] eq [dict get $carol fpr]}]
 } -result {{ann@example.net bob@example.org carol@example.com dave@example.com} {ann@example.net bob@example.org carol@example.com} {first words} 1 0 1}
 
+test chatmail-an-old-mail-puts-no-earlier-key-of-a-member-back {
+    bob's mails to a group say carol's key: a newer mail replaces an older one's, an older mail read after it does not; one of the same time does; and a group kept before the dates were holds its keys as its newest mail's
+} {*}$::mf::common -body {
+    ::cs::hello
+    set gid abcdefghijk
+    set now [clock seconds]
+    set fprs {}
+    foreach n {1 2 3} {
+        set k [::tacky::openpgp keygen Carol carol@example.com]
+        dict set fprs $n [string toupper [dict get $k fpr]]
+        dict set hdrs $n [::tacky::xmpp::chatmail::autocrypt header carol@example.com [dict get $k public]]
+    }
+    set say [list apply {{gid hdr at more} {
+        ::cs::feed c [::cs::groupMail c [::cs::bob] bob@example.org [e ox secret] $gid T {ann@example.net carol@example.com} \
+            [dict create text x$at gossip [list $hdr] date $at {*}$more]]
+    }} $gid]
+    set has [list apply {{gid} { dict getdef [dict getdef [c chatmail Group $gid] keys {}] carol@example.com "" }} $gid]
+    set out {}
+    foreach {n ago more} {1 100 {member_added carol@example.com} 2 50 {} 1 80 {} 3 50 {} 1 51 {} 2 10 {}} {
+        {*}$say [dict get $hdrs $n] [expr {$now - $ago}] $more
+        lappend out [lsearch -exact [dict values $fprs] [{*}$has]]
+    }
+    # A record of before.
+    set g [c chatmail Group $gid]
+    c chatmail PutGroup $gid [dict remove $g keys_at]
+    foreach {n ago} {1 60 3 5} {
+        {*}$say [dict get $hdrs $n] [expr {$now - $ago}] {}
+        lappend out [lsearch -exact [dict values $fprs] [{*}$has]]
+    }
+    set out
+} -result {0 1 1 2 2 1 1 2}
+
 test chatmail-who-is-no-member-is-not-heard {
     dave writes to the group before the mail that adds him is here: his words wait, and are read once it is; after he was removed, what he writes is a notice in the chat with him, while what he wrote before stays
 } {*}$::mf::common -body {

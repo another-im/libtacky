@@ -153,6 +153,13 @@ Other limits, said plainly:
   encrypted goes out as an ordinary XMPP message. The gateway refuses it.
 - A second invite exchange with the same contact counts only when its mail
   is dated later than the one that verified them before.
+- Messages a device read while Delta Chat was off there show as ones it
+  cannot read. Once it is on and the key is there they open in place, and the
+  account's own messages of that time are read from the archive. A call that
+  was started less than its ring ago, two minutes, rings then: it is still
+  going on. Its own
+  messages from before the contact's oldest one in a chat, and chats where
+  only the account wrote, are not brought back.
 
 - Groups need a gateway of version 0.2: an older one refuses what is sent to
   them.

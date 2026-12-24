@@ -3527,6 +3527,13 @@ Other limits, said plainly:
   encrypted goes out as an ordinary XMPP message. The gateway refuses it.
 - A second invite exchange with the same contact counts only when its mail
   is dated later than the one that verified them before.
+- Messages a device read while Delta Chat was off there show as ones it
+  cannot read. Once it is on and the key is there they open in place, and the
+  account's own messages of that time are read from the archive. A call that
+  was started less than its ring ago, two minutes, rings then: it is still
+  going on. Its own
+  messages from before the contact's oldest one in a chat, and chats where
+  only the account wrote, are not brought back.
 
 - Groups need a gateway of version 0.2: an older one refuses what is sent to
   them.
@@ -4551,7 +4558,7 @@ One key per account, Ed25519 with a Cv25519 subkey, made when first needed (`ens
 - `chat_state`: Whether a chat goes under OpenPGP and whether a message could be sent now.
 - `ensure`: The account's key made and published when it has none: answers its fingerprint once PEP holds it. Refused when the server lists a key this device has no secret for, or the sync store may hold one (`restore` it with the backup code, or verify a device that has it), and when the publish fails.
 - `is_enabled`: Whether the user set the chat to OpenPGP.
-- `restore`: The secret key out of the server's backup with its code: answers the fingerprint. Refused when there is no backup ({OX NO_BACKUP}), the code does not open it ({OX BAD_CODE}), it holds an RSA key (another client's; not used here: {OX KEY_KIND}), this device has another key ({OX OTHER_KEY}), or there is no stream ({OX OFFLINE}): the code words a host that asked for an error's detail reads beside the text.
+- `restore`: The secret key out of the server's backup with its code: answers the fingerprint. What this device read before it had the key, filed as messages it cannot read (`encryption` `unreadable:urn:xmpp:openpgp:0`), then opens where it stands, a few at a time: message \<Edited\> for each, \<Removed\> for a receipt or an edit that is no message of its own, one \<CatchupDone\> a batch. The same when the key comes from another device or OpenPGP is turned on with the key there. A device that holds another key keeps it and answers the error (code OTHER_KEY), but opens in the same way what was sealed to the key in the backup. Refused when the server says that there is no backup ({OX NO_BACKUP}), the code does not open it ({OX BAD_CODE}), it holds an RSA key (another client's; not used here: {OX KEY_KIND}), this device has another key ({OX OTHER_KEY}), or there is no stream ({OX OFFLINE}): the code words a host that asked for an error's detail reads beside the text. A backup that could not be looked for (no answer, a refusal) is an error with no code word, the server's words and condition in it: do not say then that there is none.
 - `set_enabled`: Write to a one-to-one chat under OpenPGP (1), or as before (0: OMEMO, or as `omemo set_enabled` says), a message to one of the contact's devices (a full JID) too. What was written before and has not left goes under it as well: its \<Status\> says `encryption` openpgp; a file that was going up in the clear fails, to be sent again. Kept on this device. Turning it on makes the account's key if there is none and reads the contact's. Answers the new value. errorcode {OX ROOM} for a room or its occupant, {OX SELF} for the chat with oneself. Messages still waiting to be encrypted when it is turned off are failed, not sent another way.
 - `status`: The account's key as this device sees it.
 - `trust`: The user's word on a contact's key, by its fingerprint. As with OMEMO, once one key of a contact is `trusted` the others are not used until they are too. Answers the fingerprint. errorcode {OX NO_KEY} for a fingerprint not known here.
@@ -4561,7 +4568,7 @@ One key per account, Ed25519 with a Cv25519 subkey, made when first needed (`ens
 
 `OxChatState`: Since 1.5.0. A chat's OpenPGP (`ox chat_state`). `enabled`: The user set the chat to OpenPGP. `jid`: The contact's bare JID. `keys`: How many keys of the contact a message goes to. `reason`: Why a message could not go now, "" when it could: `no_key` (the account has no key yet; the first message makes one), `key_elsewhere` (its key is on another device), `peer_unknown` (the contact's keys were not read yet; the first message reads them), `peer_no_key`, `peer_key_unusable` (all they have are revoked or expired: `ox trust_list` says which), `peer_untrusted` (none of theirs is trusted). `sendable`: A message would go now.
 
-`OxStatus`: Since 1.5.0. The account's OpenPGP key (`ox status`). `backup`: A backup was made or restored on this device. `fpr`: The fingerprint, "" for none. `state`: none: no key anywhere; ready: here and published; unpublished: here, the server not yet in step; elsewhere: the server lists a key this device has no secret for.
+`OxStatus`: Since 1.5.0. The account's OpenPGP key (`ox status`). `backup`: A backup was made or restored on this device. 0 says nothing of the server's: `restore` finds out. `fpr`: The fingerprint, "" for none. `state`: none: no key anywhere; ready: here and published; unpublished: here, the server not yet in step; elsewhere: the server lists a key this device has no secret for.
 
 `OxKeyTrust`: Since 1.5.0. The user's word on an OpenPGP key: `undecided` keys are used while none of the contact's is `trusted` (setting omemo.blind_trust), `untrusted` ones never.
 
@@ -4609,7 +4616,12 @@ by itself (only while OpenPGP is on there too). For any other:
 
 - `ox backup` answers a 24-character code and stores the key on the server
   encrypted with it. Show the code once; the library keeps no copy.
-- `ox restore -code` brings the key to a new device.
+- `ox restore -code` brings the key to a new device. Messages it read before
+  that show as ones it cannot read, and open in place once the key is there;
+  nothing has to be fetched again. A device that made a key of its own keeps
+  it (error `OTHER_KEY`), and still opens the old messages with the backup's.
+  The code is what makes a key the user's own: tell them never to type one
+  that somebody else gave them.
 - An account backup (`backup export`) leaves the key out: that code is its
   backup.
 - `ox ensure -new 1` makes another key when the old one is lost. Say first
@@ -4618,6 +4630,11 @@ by itself (only while OpenPGP is on there too). For any other:
   user's verified devices carry the new key alone. Only a device that still
   has the earlier key reads what was sealed to it (the same for Delta Chat
   mail).
+- `ox ensure -new 1` is not for a key that was stolen: where this device has
+  the account's key, or gets it from another verified one, it answers that key
+  and makes none.
+- OpenPGP turned off with one of these still under way, it is answered with an
+  error.
 
 In the browser build a panic of the OpenPGP library would end the worker with
 every account in it; elsewhere it is an error of that one call. No message or

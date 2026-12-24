@@ -2280,6 +2280,18 @@ It was in the 1.3 betas and parked (tag `park/mls-1.4`). What to know:
 - One hostile mail is bounded in chatmail/mime.tcl over the whole message;
   tests/client/test_chatmail_mime.tcl has the shapes that were slow.
 - A 1.3 beta's module_state rows are read again as they are.
+- Mail filed while the module was off (the XEP-0380 notice of OpenPGP;
+  omemo.tcl SynthesiseUnreadable keeps the `<mail/>` in the row, ox.tcl's
+  own walk leaves such a row alone) opens in place once the module is on and
+  the key here (chatmail.tcl `OpenOld`): per chat at a gateway the archive is
+  read again from the oldest notice on (`message FileAgain`: the account's
+  own mails, which no notice stands for, and the envelope of a row filed by
+  a version before 1.5.0 final), then the notices, oldest first, ten a turn.
+  The archive first, because KnownKey asks whether we wrote; 20 pages a chat
+  and turn, 200 a session, the notices opened as far as was read and the place
+  kept (`oldpos`). A step's error ends the walk (`OldStep`). The store's
+  entry `old` is `done` after it; `chatmail::Off` (client.tcl SwitchOptional)
+  and a gateway newly found take it away. tests/client/test_chatmail_history.tcl.
 
 **OpenPGP (1.3.0 betas; back in 1.5.0).** XEP-0373 and XEP-0374 came with
 1.3.0-beta, went before 1.3.0 (the tag `park/mls-1.4`) and are back by the
@@ -2316,6 +2328,13 @@ Megolm"), reshaped:
   restamped when it is sent (`StampOpenpgp`), and `client write` is the last
   gate (`message OpenpgpRefuses`): a new message with content for a contact
   goes through `Sealer` or `groupcall Post`, or it is refused there.
+- What was filed as a notice before the key was here opens in place
+  (ox.tcl `OpenOld`, `message OpenWaiting`), chat by chat, oldest first, the
+  contact's keys read first, ten a turn; the envelope is the row's own
+  (omemo.tcl keeps it), or, for a row a version before 1.5.0 final filed, the
+  archive's. The store's entry `old` names the key all were tried with; another key of
+  the account goes over them once more. 4 ms a message
+  (2026-12-24). tests/client/test_ox_history.tcl.
 - Not done: rooms, syncing the chats' choice and the trust between devices,
   a real server and another client (the rigs), the browser build's figures.
 

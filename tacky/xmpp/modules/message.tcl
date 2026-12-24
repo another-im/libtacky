@@ -20154,8 +20154,10 @@ tacky::type tacky_message {
     # opened in place, as the peek's sealed ones are (ApplyOpened); one that
     # says something now is told as history is, its chat's <CatchupDone>.
     # It moves to the time its carrier gives the message (CarrierAt).
-    # A node that waits still changes nothing. 1 when it was opened.
-    method OpenWaiting {chatJid ts node} {
+    # A node that waits still changes nothing. 1 when it was opened. With
+    # $tell 0 its caller tells of a batch at once (OpenedSome): 2 for one that
+    # says something now.
+    method OpenWaiting {chatJid ts node {tell 1}} {
         set row [$messagestore rowAt $chatJid $ts]
         if {$row eq "" || [dict get $row unreadable] ne "waiting"} { return 0 }
         if {$node ne "" && [dict getdef $node carrier_waits 0]} { return 0 }
@@ -20169,6 +20171,7 @@ tacky::type tacky_message {
         set said [$self ApplyOpened $chatJid [dict create verdict opened timestamp $ts \
             stored_ts $ts clock server inner $inner]]
         $self FlushRuns
+        if {!$tell} { return [expr {$said ? 2 : 1}] }
         if {$said} {
             # Not one that opened to nothing shown (its timer had run out).
             if {[dict getdef [$messagestore rowAt $chatJid $ts] attached_ts 0] == 0} {
@@ -20178,6 +20181,24 @@ tacky::type tacky_message {
             $client emit message <CatchupDone> -jid $chatJid -count 1
         }
         return 1
+    }
+
+    # A page of the archive read again for a chat's carrier, which was not
+    # there when the page was first read: what is there already stays as
+    # it is, the rest is filed as history. How many rows it brought.
+    method FileAgain {chatJid mamResult} {
+        lassign [$self IngestMamBatch $chatJid $mamResult] parsed toStore
+        if {![llength $toStore]} { return 0 }
+        set stored [$messagestore store $toStore]
+        $self FlushRuns
+        llength [dict get $stored inserted]
+    }
+
+    # $n rows of the chat opened in place say something now: history, told
+    # as a catch-up is.
+    method OpenedSome {chatJid n} {
+        $self EmitTail $chatJid
+        $client emit message <CatchupDone> -jid $chatJid -count $n
     }
 
     # Where a carrier's $node belongs that stands, or would, at $ts: its
