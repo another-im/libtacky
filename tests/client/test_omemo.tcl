@@ -2726,6 +2726,28 @@ test omemo-untrusted-device-is-read {a message from a device the user marked unt
             [c events <DecryptFailed>]
     } -result {live archived 1 1 {}}
 
+# A stanza with no id at all: what makes two copies of one ciphertext one
+# message is its key, which opens it once.
+test omemo-archive-copy-of-a-live-ciphertext-without-an-id-shows-nothing {the archive's copy of an OMEMO message read live, with no id on either, has nothing to show; another message with the same text does} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::warm
+        ::test::omemo::romeoLearnsJuliet
+        set msg [::test::omemo::romeoSends "ok"]
+        dict unset msg attrs id
+        set again [::test::omemo::romeoSends "ok"]
+        dict unset again attrs id
+        c clear
+        c feed $msg
+        set out [::test::omemo::bodies]
+        foreach m [list $msg $again] {
+            set copy [c omemo decryptForwarded $m]
+            lappend out [llength [xsearch $copy body]]
+        }
+        set out
+    } -result {ok 0 1}
+
 test omemo-compromised-device-is-read-under-its-pinned-key {a compromised device's messages under the key pinned for it are read; one under the key it now claims is not, and is told once} \
     {*}$common -body {
         ::test::omemo::up
