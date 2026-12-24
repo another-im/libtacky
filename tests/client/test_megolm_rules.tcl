@@ -16,7 +16,8 @@ fconfigure stderr -encoding utf-8
 
 namespace eval ::t {}
 foreach p {user_id ace device_id bound_to dm_room_id room_id event_id check_device
-           check_fallback binding_omemo_bytes binding_ed_bytes user_jid gateway_jid gateway_user_id} {
+           check_fallback binding_omemo_bytes binding_ed_bytes user_jid gateway_jid gateway_user_id
+           gateway_room_jid gateway_room_id} {
     interp alias {} ::t::$p {} ::tacky::xmpp::megolm::$p
 }
 proc ::t::code {script} {
@@ -254,3 +255,42 @@ test megolm-rules-gateway-jid-refuses {an id that is none, a NUL, one over 255 b
         [::t::gateway_jid @a\0:x.org g] [::t::gateway_jid @[string repeat a 250]:x.org g] [::t::gateway_jid @bob:x.org ""] \
         [::t::gateway_jid @bob:x.org "a b"] [::t::gateway_jid @bob:x.org g/r]
 } -result {{} {} {} {} {} {} {} {} {}}
+
+test megolm-rules-gateway-room-jid {a room's JID behind a gateway: the sigil bare, the rest as a user's localpart, no percent for an id that names no server} -body {
+    lmap id {!AbC:example.org #Räume:example.org !AbC !a%b:x.org !#x:x.org ##x:x.org !a:x.org:8448} { ::t::gateway_room_jid $id g }
+} -result {{!\41b\43%example.org@g} {#\52\c3\a4ume%example.org@g} {!\41b\43@g} {!a\25b%x.org@g} !#x%x.org@g ##x%x.org@g {!a%x.org\3a8448@g}}
+
+test megolm-rules-gateway-room-jid-round-trip {every room id and alias comes back from its JID, also after a server prepared it, no two share one, and none reads as a user's; nor a user's as a room's} -body {
+    set ids [list !AbC:x.org !abc:x.org !AbC !abc !a%x.org !a:x.org {!a\25x.org} #A:x.org #a:x.org !a:X.org !a:x.org:1 !!:x.org !#:x.org \
+        #!:x.org !% #%:% {!\:x.org} {! :x.org} !é #é:x.org !31hneApxJ_1o-63DmFrpeqnkFfWppnzWso1JvH3ogLM \
+        ![string repeat É 124]:x.org ![string repeat É 127]]
+    for {set i 1} {$i < 256} {incr i} { if {$i != 58} { lappend ids !a[format %c $i]z:x.org !a[format %c $i]z #a[format %c $i]z:x.org } }
+    set seen {}
+    set bad {}
+    foreach id $ids {
+        set j [::t::gateway_room_jid $id mx.example]
+        if {$j eq "" || ![jid valid $j] || [jid norm [string toupper $j]] ne $j || [::t::gateway_room_id $j] ne $id
+                || [::t::gateway_user_id $j] ne "" || [dict exists $seen $j]} { lappend bad $id }
+        dict set seen $j 1
+        # The user of the same letters, its sigil part of the name.
+        if {[string first : $id] < 0} { append id :x.org }
+        if {[string length [encoding convertto utf-8 $id]] > 254} continue
+        set u [::t::gateway_jid @$id mx.example]
+        if {$u eq "" || [::t::gateway_room_id $u] ne "" || [::t::gateway_user_id $u] ne "@$id"} { lappend bad @$id }
+    }
+    list $bad [expr {[dict size $seen] - [llength $ids]}]
+} -result {{} 0}
+
+test megolm-rules-gateway-room-refuses {ids and JIDs that are no room's: a user's, no sigil, an alias or a percent with no server, an empty name, a NUL, over 255 bytes, a gateway that makes the JID too long; a JID spelt otherwise} -body {
+    list [lmap id [list @a:x.org a:x.org #a #a: !a: ! !:x.org #:x.org !a\0:x.org ![string repeat a 249]:x.org ![string repeat é 128]] {
+        ::t::gateway_room_jid $id g
+    }] [::t::gateway_room_jid !a:x.org [string repeat a 1024]] [::t::gateway_room_jid !a:x.org ""] [::t::gateway_room_jid !a:x.org g/r] \
+    [lmap j [list g a%x.org@g {\21a%x.org@g} #a@g !@g !%x.org@g !a%@g !é%x.org@g {!\61%x.org@g} {!\c3\A9%x.org@g} !A%x.org@g !a%b%x.org@g \
+            {!a\3ab%x.org@g} {!a\3ax.org@g} {!a\2@g} {!a\ff@g} {!a\00@g} ![string repeat a 249]%x.org@g] { ::t::gateway_room_id $j }]
+} -result [list [lrepeat 11 {}] {} {} {} [lrepeat 18 {}]]
+
+test megolm-rules-gateway-room-id-at-the-bound {255 bytes of id are a room, with a localpart three times as long inside a JID's 1023} -body {
+    set id !\U1F600[string repeat É 122]:x.org
+    set j [::t::gateway_room_jid $id mx.example]
+    list [string length [encoding convertto utf-8 $id]] [string length [jid bare $j]] [expr {[::t::gateway_room_id $j] eq $id}]
+} -result {255 762 1}

@@ -236,7 +236,8 @@ Not this package's, but loaded with it or beside it:
 - `package require tacky::xmpp::megolm` (tacky/xmpp/megolm.tcl): `user_id BARE`
   and its reverse `user_jid MXID` for the server's own users, and
   `gateway_jid MXID GATEWAY` and its reverse `gateway_user_id BARE` for a
-  Matrix user behind a gateway, `u%srv@G`, whose escaping is megolm/0's own
+  Matrix user behind a gateway, `u%srv@G`, and `gateway_room_jid ID GATEWAY`
+  and `gateway_room_id BARE` for a room or an alias there, whose escaping is megolm/0's own
   (docs/protocol/megolm-0.md §1.1) and not XEP-0106's (all but `user_id`
   since 1.5.0). Each answers "" for what has none.
 

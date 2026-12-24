@@ -90,6 +90,16 @@ above.
   could stand beside the real contact as a second one, with a trust and a
   block list of its own.
 - A user id over 255 bytes has no such JID.
+- **A room** at the gateway, `!opaque:srv` or `#alias:srv`, is the JID
+  `!esc(opaque)%esc(srv)@G` or `#esc(alias)%esc(srv)@G`: the sigil stands bare
+  in front and is what marks a room, all after it is escaped as a user's is
+  (`!AbC:example.org` is `!\41b\43%example.org@G`, `#Räume:example.org` is
+  `#\52\c3\a4ume%example.org@G`). A room id that names no server (room
+  version 12) has no `%`: `!\41b\43@G`; by which server one gets into it is no
+  part of the address. An alias always has one. The reverse reads as a user's
+  does (the last `%`, if there is one; no `:` in `opaque` or `alias`), and the
+  same MUST holds: written back and compared, or the JID names no room. A
+  room id or an alias over 255 bytes has no such JID.
 - This is not XEP-0106, whose escapes it shares: that one leaves capitals,
   `%` and what is outside ASCII alone, and a `\` where nothing could be
   misread. A JID an earlier gateway wrote with a capital unescaped reached
