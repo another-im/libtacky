@@ -2571,6 +2571,18 @@ test file-slot-answers-a-dict {slot discovers, asks and answers put/get/headers}
 } -result [list {pic.png 2048 image/png} https://up.example/PUT/pic.png \
     https://dl.example/GET/pic.png {Authorization {Bearer xyz}} 5242880]
 
+test file-slot-is-an-object-on-the-wire {a host gets the slot as an object, its headers a list and its limit a number: through 1.5.0-rc1 it was one string} \
+    {*}$file_env -body {
+    slot_resolve_service 5242880
+    set ::_got NONE
+    $::_client file slot -name pic.png -size 2048 -mime image/png \
+        -command [list apply {{d} {set ::_got $d}}]
+    slot_answer
+    set json [::tacky::core::wire::jsonify convert file/slot $::_got string]
+    list [regexp {"headers":\["Authorization","Bearer xyz"\]} $json] [regexp {"max_file_size":5242880[,\}]} $json] \
+        [dict keys [::tacky::core::json::parse $json]]
+} -result {1 1 {put_url get_url headers max_file_size content_type}}
+
 # The mime is the caller's to leave out; a browser has one from the File but a
 # `File` picked out of a paste often does not.
 test file-slot-guesses-mime {a slot with no -mime takes one from the name} \

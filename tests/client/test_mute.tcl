@@ -8,6 +8,7 @@
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
+package require tacky::core::wire
 
 set acc user@example.com
 set NS_MUTE https://ns.another.im/mute/0
@@ -115,6 +116,18 @@ test mute-chats-verbs-answer-once {chats mute and unmute, handing their work to 
         }
         set out
     } -result {result result}
+
+test mute-chats-verbs-answer-the-policy-as-an-object {chats mute and unmute answer what notify get says, as an object with booleans on the wire: through 1.5.0-rc1 it was one string} \
+    {*}$mute_env -body {
+        set out {}
+        foreach verb {mute unmute} {
+            tacky chats $verb -acc $acc -jid alice@example.com -command {set ::mute_said}
+            lappend out [expr {$::mute_said eq [tacky notify get -acc $acc -chat alice@example.com]}] \
+                [regexp -inline {"muted":[a-z]+} [::tacky::core::wire::jsonify convert chats/$verb $::mute_said string]]
+        }
+        unset ::mute_said
+        set out
+    } -result {1 {{"muted":true}} 1 {{"muted":false}}}
 
 test mute-a-change-puts-only-its-chat {a change puts the entry of its own chat alone, at a newer stamp; the other chats' entries stay as they were} \
     {*}$mute_env -body {
