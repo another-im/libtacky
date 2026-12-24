@@ -96,6 +96,11 @@ backend alone, and `tackyd-json-<version>-linux-x86_64`. `make
 release-android` and `make release-windows` package what `android-lib`
 with `webrtc-android`, or `docker-windows`, left in `dist/`.
 
+The Linux files run on glibc 2.34 and later (Debian 12, Ubuntu 22.04,
+EL9). `make release` builds them in an image of its own, Rocky Linux 9
+(`docker/el9.Dockerfile`), and stops when one of them asks for a newer
+glibc; `RELEASE_GLIBC_MAX` is the limit.
+
 `manifest.json` says what the tree is: `version` (LibraryVersion),
 `commit`, `platform`, `abi` (`TACKY_ABI_VERSION` in `tacky.h`), `wire`
 (the schema's version), the build switches (`MEDIA_BACKEND`, `WITH_*`, the

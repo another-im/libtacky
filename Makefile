@@ -13,7 +13,8 @@
 # starts the container and runs the same goals with the same command-line
 # variables there -- the Linux ones through docker/in-image.sh, so their
 # build trees are the gate's under _build/linux, the Windows slice's in the
-# windows image.
+# windows image. `release` comes last and in the EL9 image, for its old glibc
+# (release.mk), its browser backend first in the linux one.
 #
 # Never from inside a container or a make: a client's build image calling
 # this make (anotherim-js's `make libtacky`, its android image's slices) is
@@ -58,7 +59,9 @@ in-container:
 ifneq ($(filter $(WINDOWS_GOALS),$(GOALS)),)
 	@docker/run.sh windows make $(GOALS) $(DELEGATE_VARS)
 else
-	@docker/run.sh docker/in-image.sh $(GOALS) $(DELEGATE_VARS)
+	$(if $(filter-out release,$(GOALS)),@docker/run.sh docker/in-image.sh $(filter-out release,$(GOALS)) $(DELEGATE_VARS))
+	$(if $(filter release,$(GOALS)),$(if $(filter 0,$(WASM)),,@docker/run.sh docker/in-image.sh release-wasm $(DELEGATE_VARS)))
+	$(if $(filter release,$(GOALS)),@docker/run.sh el9 docker/in-image.sh release $(DELEGATE_VARS) WASM=$(or $(WASM),1) WASM_BUILT=1)
 endif
 
 else

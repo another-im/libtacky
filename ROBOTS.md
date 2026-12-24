@@ -2512,10 +2512,13 @@ again (standard XMPP first).
 
 **Releases.** Tags `v1.0.0-alpha1` to `alpha5`; alpha5 (2026-10-07) is
 pushed. The API is frozen except where the user accepts a break (it is
-still alpha); a break bumps the alpha. Release native libraries (the
-AppImage's above all) are built in a Rocky Linux image for an old glibc
-floor (the user aims at 2.35; Rocky 9 gives 2.34); a Debian-built library
-is not release material. Check with `objdump -T | grep GLIBC_`.
+still alpha); a break bumps the alpha. Release native libraries are
+built in a Rocky Linux 9 image for its old glibc, 2.34 (`make release`:
+`docker/el9.Dockerfile`, tree `_build/el9`, after the browser backend in
+the linux image; the AppImage's in anotherim-js's own); a Debian-built
+library is not release material, and `release-glibc`
+(`tools/release/glibc-floor.sh`, `RELEASE_GLIBC_MAX`) refuses one, a static
+archive too, by linking all of it.
 
 ## Upgrading a host pin past v1.0.0-alpha6
 

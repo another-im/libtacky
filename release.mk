@@ -36,6 +36,12 @@
 # protocols, the rustc) and where each part lies. A front-end pins version, abi and
 # wire (anotherim-js: LIBTACKY_VERSION, LIBTACKY_PREBUILT).
 #
+# The Linux binaries run on glibc RELEASE_GLIBC_MAX and later. A binary's
+# floor is the glibc it was built on, so `make release` runs in the EL9 image
+# (docker/el9.Dockerfile, glibc 2.34; the Makefile's in-container rule), after
+# `release-wasm` built the browser backend in the linux image, which has
+# emcc. It fails when a file asks for more, as one built on Debian would.
+#
 # `dist` stays what it has always been, the archive alone (dist/libtacky.a,
 # which the clients' builds link from a checkout), and keeps the profile
 # deps.mk defaults to; the release archive is the release profile, built by
@@ -56,12 +62,15 @@ RELEASE_PLATFORM ?= linux-$(shell uname -m)
 RELEASE_ABI      := $(shell sed -n 's/^\#define TACKY_ABI_VERSION *\([0-9][0-9]*\).*/\1/p' $(TACKY_DIR)/embed/tacky.h)
 RELEASE_WIRE     := $(shell sed -n 's/^  "version": *\([0-9][0-9]*\).*/\1/p' $(TACKY_DIR)/schema/tacky.schema.json | head -n 1)
 RELEASE_STAGE    := $(abspath _build/release-stage)
+RELEASE_GLIBC_MAX ?= 2.34
 RELEASE_HEADERS  := embed/tacky.h $(TACKY_CORE_DIR)/include/tacky_core.h $(TACKY_CORE_DIR)/include/tacky_ffi.h
 RELEASE_DOCS     := LICENSE HANDBOOK.md CHANGELOG.md
 # The browser's backend: one recipe for it, platforms/wasm.mk's, which
 # anotherim-js's worker runs too.
 RELEASE_WASM     := $(abspath _build/release-wasm)
 WASM             ?= $(if $(shell command -v emcc 2>/dev/null),1,0)
+# 1: RELEASE_WASM is there already (release-wasm, in the linux image).
+WASM_BUILT       ?= 0
 # The release archive, apart from dist/'s (above).
 RELEASE_BUILD    := $(abspath $(BUILDDIR))/release
 RELEASE_LIB      := $(RELEASE_BUILD)/lib$(LIB_NAME).a
@@ -88,7 +97,7 @@ PYTHON3 ?= python3
 # where the image has no zstd program).
 TARZST = $(PYTHON3) $(TACKY_DIR)/tools/release/tarzst.py
 
-.PHONY: release release-build release-android release-windows install fetch vendor wasm-core
+.PHONY: release release-build release-wasm release-glibc release-android release-windows install fetch vendor wasm-core
 
 ## wasm-core: only tacky-core for wasm32-unknown-emscripten, release
 ##   (platforms/wasm.mk's lib/libtacky_core.a under dist/wasm)
@@ -106,11 +115,23 @@ release-build:
 	$(CXX) -o $(RELEASE_TACKYD) $(TACKYD_OBJ) $(RELEASE_LIB) -pthread $(TCL_SYSLIBS) -lrt $(SIZE_LDFLAGS)
 	strip -s $(RELEASE_TACKYD)
 	$(if $(MEDIA_WEBRTC),$(MAKE) webrtc-lib)
-	$(if $(filter 1,$(WASM)),$(MAKE) -f $(TACKY_DIR)/platforms/wasm.mk TACKY_DIR=$(TACKY_DIR) WASM_OUT=$(RELEASE_WASM) WASM_PROFILE=release wasm)
+	$(if $(filter 1,$(WASM)),$(if $(filter 1,$(WASM_BUILT)),,$(MAKE) release-wasm))
+
+# The browser backend alone, which `make release` builds in the linux image
+# before the rest in the EL9 one.
+release-wasm:
+	$(MAKE) -f $(TACKY_DIR)/platforms/wasm.mk TACKY_DIR=$(TACKY_DIR) WASM_OUT=$(RELEASE_WASM) WASM_PROFILE=release wasm
+
+# The glibc the Linux files ask for, no newer than RELEASE_GLIBC_MAX.
+release-glibc: release-build
+	LIBS='$(RELEASE_LIBS_PRIVATE_linux)' $(TACKY_DIR)/tools/release/glibc-floor.sh $(RELEASE_GLIBC_MAX) \
+	    $(RELEASE_TACKYD) $(RELEASE_LIB) $(if $(MEDIA_WEBRTC),$(WEBRTC_SO))
 
 ## release: the release packages and their SHA256SUMS in dist/release/ (the
-##   header of release.mk lists them; WASM=0 without the browser backend)
-release: release-build handbook
+##   header of release.mk lists them; WASM=0 without the browser backend),
+##   the Linux ones built in the EL9 image and refused when they need a glibc
+##   newer than RELEASE_GLIBC_MAX (2.34)
+release: release-build release-glibc handbook
 	rm -rf $(RELEASE_STAGE) $(RELEASE_DIR)/libtacky-$(RELEASE_VERSION)-$(RELEASE_PLATFORM) $(RELEASE_DIR)/libtacky-$(RELEASE_VERSION)-wasm
 	mkdir -p $(RELEASE_DIR) $(RELEASE_STAGE)
 	$(STAGE_PY) --root $(RELEASE_DIR)/libtacky-$(RELEASE_VERSION)-$(RELEASE_PLATFORM) \
@@ -119,10 +140,12 @@ release: release-build handbook
 	    $(if $(MEDIA_WEBRTC),--private $(WEBRTC_SO)) \
 	    --schema schema/tacky.schema.json --scripts tacky \
 	    $(if $(filter 1,$(WASM)),--wasm $(RELEASE_WASM)) \
-	    $(addprefix --doc ,$(RELEASE_DOCS)) --libs-private '$(RELEASE_LIBS_PRIVATE_linux)'
+	    $(addprefix --doc ,$(RELEASE_DOCS)) \
+	    --libs-private '$(RELEASE_LIBS_PRIVATE_linux)'
 	$(if $(filter 1,$(WASM)),$(STAGE_PY) --root $(RELEASE_DIR)/libtacky-$(RELEASE_VERSION)-wasm \
 	    --platform wasm32-emscripten $(RELEASE_STAGE_ARGS) $(RELEASE_SWITCHES) \
-	    --schema schema/tacky.schema.json --wasm $(RELEASE_WASM) $(addprefix --doc ,$(RELEASE_DOCS)))
+	    --schema schema/tacky.schema.json --wasm $(RELEASE_WASM) \
+	    $(addprefix --doc ,$(RELEASE_DOCS)))
 	for d in libtacky-$(RELEASE_VERSION)-$(RELEASE_PLATFORM) $(if $(filter 1,$(WASM)),libtacky-$(RELEASE_VERSION)-wasm); do \
 	    $(TARZST) $(RELEASE_DIR) $$d $(RELEASE_DIR)/$$d.tar.zst || exit 1; done
 	cp -f $(RELEASE_TACKYD) $(RELEASE_DIR)/tackyd-json-$(RELEASE_VERSION)-$(RELEASE_PLATFORM)

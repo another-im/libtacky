@@ -256,6 +256,42 @@ test_webrtc_verify_refuses_a_glibc_floor_above_its_maximum() {
         echo "a GLIBC_2.2.5 library was refused"; return 1; }
 }
 
+# The release's glibc floor (tools/release/glibc-floor.sh, issue #127): a
+# shared object or an archive asking for a newer glibc is refused by symbol,
+# the archive by all its objects.
+test_the_release_refuses_a_file_above_the_glibc_floor() {
+    glibc_probe_libs || { echo "the probe libraries did not build"; return 1; }
+    for k in old new; do
+        cc -fPIC -c -o "$tmp/$k.o" "$tmp/$k.c" && rm -f "$tmp/$k.a" && ar rcs "$tmp/$k.a" "$tmp/$k.o" || return 1
+    done
+    for f in "$tmp/new/webrtc/libtackymedia_webrtc.so" "$tmp/new.a"; do
+        if out=$(tools/release/glibc-floor.sh 2.34 "$tmp/old.a" "$f" 2>&1); then echo "$f passed: $out"; return 1; fi
+        case $out in *"_dl_find_object (GLIBC_2.35)"*) ;; *) echo "the refusal does not name the symbol: $out"; return 1 ;; esac
+    done
+    out=$(tools/release/glibc-floor.sh 2.34 "$tmp/old/webrtc/libtackymedia_webrtc.so" "$tmp/old.a" 2>&1) || {
+        echo "GLIBC_2.2.5 files were refused: $out"; return 1; }
+    database | grep -Eq '^release:.*\brelease-glibc\b' || { echo "make release does not check the floor"; return 1; }
+}
+
+# `make release` outside: whatever else was asked and the browser backend in
+# the linux image, then the packages in the EL9 one.
+test_make_release_builds_the_linux_files_in_the_el9_image() {
+    out=$($MAKE -n IN_CONTAINER= HOST= release vendor 2>&1) || { echo "$out"; return 1; }
+    runs=$(printf '%s\n' "$out" | sed -n 's/^docker\/run\.sh \(el9 \)\{0,1\}docker\/in-image\.sh \([a-z-]*\) .*/\1\2/p' | tr '\n' ',')
+    [ "$runs" = "vendor,release-wasm,el9 release," ] || { echo "the runs are '$runs': $out"; return 1; }
+    out=$($MAKE -n IN_CONTAINER= HOST= release WASM=0 2>&1)
+    case $out in *release-wasm*) echo "WASM=0 still builds the browser backend: $out"; return 1 ;; esac
+}
+
+# One Rust for the archive's crates and the browser's, which the manifest and
+# the notices name once.
+test_the_el9_image_has_the_linux_image_s_rust() {
+    for a in RUST_VERSION RUSTUP_VERSION RUSTUP_SHA256; do
+        l=$(sed -n "s/^ARG $a=//p" docker/linux.Dockerfile); e=$(sed -n "s/^ARG $a=//p" docker/el9.Dockerfile)
+        [ -n "$l" ] && [ "$l" = "$e" ] || { echo "$a: linux '$l', el9 '$e'"; return 1; }
+    done
+}
+
 test_the_header_check_refuses_a_cbindgen_of_another_version() {
     printf '#!/bin/sh\necho "cbindgen 0.26.0"\n' > "$tmp/cbindgen"; chmod +x "$tmp/cbindgen"
     if $MAKE -s check-cbindgen CBINDGEN="$tmp/cbindgen" >/dev/null 2>&1; then
