@@ -48,7 +48,9 @@ root=$(cd "$here/.." && pwd)
 cd "$root"
 logs=$root/_build/gate
 ALL=(WITH_OMEMO=1 WITH_OLM=1 WITH_OTR=1 WITH_MTPROTO=1 WITH_LIVEKIT=1 WITH_OPENPGP=1)
-mkdir -p "$logs"
+# dist/ too: a lane that mounts its own over a missing one leaves it made by
+# the container, and the webrtc lane cannot write there.
+mkdir -p "$logs" dist
 read -r -a vars <<< "${GATE_VARS-}"
 status=0
 
