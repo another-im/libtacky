@@ -662,6 +662,23 @@ tacky::type tacky_message {
     # was filed before that copy (RearchivedRow): where the scan for it
     # runs.
     variable RearchivedChats {}
+    # The id-less 1:1 rows of this session a live copy stands for already
+    # (chat, stamp -> 1): each stands for one (LiveCopyOf). The newest
+    # MaxLiveTaken.
+    variable LiveTaken {}
+    typevariable MaxLiveTaken 1000
+    # When this session was seen available (our presence came back), "" not
+    # yet: what the server archives from then on it hands over live too.
+    variable AvailableUs ""
+    # How near two stamps of one message are: the server's own two (its
+    # archive's and its <delay/>'s, up to 160 ms apart on Openfire), or the
+    # archive's and our arrival's, which comes behind it by the way here
+    # and, moved onto our clock, may read a little before it.
+    typevariable IdlessNearUs 1000000
+    typevariable IdlessLateUs 5000000
+    # How long after a message the server may route it once more
+    # (messagestore RearchiveWindowUs).
+    typevariable IdlessHeldUs 900000000
     # How long after a send a bounce (type=error with our id) still fails
     # the row once our server has acked it (OnMessage).
     typevariable BounceWindowUs [expr {10 * 60 * 1000000}]
@@ -889,6 +906,8 @@ tacky::type tacky_message {
         # after this <Ready>, is the server's (AskGap).
         $self GapReset
         set PresenceSeen 0
+        set AvailableUs ""
+        set LiveTaken {}
         set floor [$self StoredActivity]
         set OfflineFloorUs [expr {$floor eq "" ? $SessionStartUs - $OfflineFloorBoundUs : $floor}]
         set HeardFloorUs [$self HeardFloor]
@@ -5014,6 +5033,9 @@ tacky::type tacky_message {
         set LiveUndelayed [expr {!$held}]
         set verdict [$self Classify $chatJid $stanza $ts $ids $tsClock]
         set LiveUndelayed 0
+        if {[dict get $verdict verdict] eq "new"} {
+            set verdict [$self LiveCopyOf $chatJid $stanza $verdict $isOwn]
+        }
         # History a room replays on join, or what the server kept while we
         # were away, is not news: no call invite rings for it. Only a stamp
         # TrustedStamp believes says so; a <delay/> is the sender's to
@@ -5045,6 +5067,177 @@ tacky::type tacky_message {
                 }
             }
         }
+    }
+
+    # A live message no row holds by an id ($verdict, Classify's `new`):
+    # that verdict, its row marked `live` where words alone are not to match
+    # it (messagestore IsDuplicate), or `duplicate` when it is the copy of a
+    # 1:1 row though neither names an id. A server that stamps no stanza-id
+    # live (Openfire) hands over a sender's id-less message twice in two
+    # ways, and only these are taken for one message, on the whole stanza
+    # being the same (SameStanza) and each row standing for one live copy a
+    # session (LiveTaken), so two real ones stay two:
+    #   - the archive's page brought it first: a row from the archive
+    #     stamped after we were available, so its live copy is still to
+    #     come, within IdlessNearUs of now;
+    #   - it was delivered to a session that closed before acking it, and is
+    #     routed on with our server's <delay/>, the time it first came: a
+    #     row within IdlessNearUs of that. Only where the archive speaks for
+    #     this chat (ArchiveSpeaks): should it be another message after all,
+    #     the archive's copy of it finds no row left and is stored. The
+    #     <delay/> may be the sender's own forgery, so not when we wrote
+    #     something since: all it can hide is a sender's repeat of its own
+    #     words with nothing of ours between.
+    # An opened OMEMO message is never a copy: its key opens one ciphertext
+    # once, and the ratchet dropped a second one before this.
+    method LiveCopyOf {chatJid stanza verdict isOwn} {
+        set msg [dict get $verdict msg]
+        # An invitation is still matched by its words: the same one twice is
+        # one to the reader.
+        if {[dict getdef $msg invite ""] ne ""} { return $verdict }
+        if {[IsMucChatJid $chatJid]} {
+            if {![llength [xsearch $stanza delay -ns urn:xmpp:delay]]} {
+                dict set verdict msg live 1
+            }
+            return $verdict
+        }
+        dict set verdict msg live 1
+        if {$isOwn || [dict get $msg server_id] ne "" || [dict get $msg origin_id] ne ""
+                || [dict get $msg encryption] ne ""} { return $verdict }
+        set now [tacky::clock microseconds]
+        set held [$self ServerDelay $stanza]
+        if {$held ne ""} {
+            if {![$self ArchiveSpeaks $chatJid]} { return $verdict }
+            set near [$self FromServerClock $held]
+            set which any
+        } elseif {![$self ServerHeld $stanza] && $AvailableUs ne ""} {
+            set near $now
+            set which named
+        } else {
+            return $verdict
+        }
+        foreach row [$messagestore idlessRows $chatJid [dict get $msg from_jid] \
+                [dict get $msg from_resource] [dict get $msg body] \
+                [expr {$near - $IdlessNearUs}] [expr {$near + $IdlessNearUs}] $near $which] {
+            set at [dict get $row timestamp]
+            if {[dict exists $LiveTaken [list $chatJid $at]]} continue
+            if {$held eq "" && $at < $AvailableUs} continue
+            if {$held ne "" && [$messagestore ownBetween $chatJid $at $now]} continue
+            if {![$self SameStanza $stanza [RawNode [dict get $row raw_xml]]]} continue
+            $self TakeLive $chatJid $at
+            jlog debug "live: an id-less message of $chatJid is the row at $at"
+            return [dict create verdict duplicate timestamp [dict get $verdict timestamp] \
+                stored_ts $at clock server sid_filled 0 sealed 0]
+        }
+        return $verdict
+    }
+
+    # The row of $chatJid at $at stands for a live copy of this session.
+    method TakeLive {chatJid at} {
+        dict set LiveTaken [list $chatJid $at] 1
+        if {[dict size $LiveTaken] > $MaxLiveTaken} {
+            set LiveTaken [lrange $LiveTaken end-[expr {$MaxLiveTaken - 1}] end]
+        }
+    }
+
+    # Whether our archive holds $chatJid's messages, so that one taken for
+    # a copy by mistake is stored from there: it answers, and it named a row
+    # of the chat (a XEP-0313 preference may leave a contact out).
+    method ArchiveSpeaks {chatJid} {
+        expr {$AccountArchive ne "0" && [$messagestore hasArchived $chatJid]}
+    }
+
+    # Whether a 1:1 archive copy with no id of the sender's (ids {$serverId
+    # own ""}) is a message stored already: the stamp of the row it is the
+    # server's second archive copy of, or "" -- also when it gave a row
+    # stored live its archive id, by which reconcile then finds it. Where
+    # the live copy has no stanza-id (Openfire) nothing names one in the
+    # other. Taken for one message only:
+    #   - the whole stanza is the same (SameStanza), the sender's resource
+    #     and the addressee included, and no copy names an id;
+    #   - live and archived: the row holds no archive id yet, so it takes
+    #     one copy's and two real messages, two copies in the archive, are
+    #     two rows; stamped where the archive's stamp is, by arrival or by
+    #     the <delay/> our server wrote on it. Should the copy be another
+    #     message than the row's, the row's own copy, in the archive too,
+    #     finds the row taken and is stored: the count is right;
+    #   - archived twice (Openfire archives again what it routes on from a
+    #     session that closed before acking it, its <delay/> the first
+    #     copy's time): a row the archive named, within IdlessNearUs of that
+    #     <delay/>. The routed copy is never a message of its own: its first
+    #     copy lies below it in the same archive. The sender may have forged
+    #     the <delay/>, so not when we wrote something in between: all it can
+    #     hide is a sender's repeat of its own words.
+    # The first copy met after the routed one (a page's border between them,
+    # newest first) stays a second row: nothing says then which of two equal
+    # messages the routed one is.
+    method IdlessCopy {chatJid serverId msgNode ts ids} {
+        lassign $ids _ ownId originId
+        if {$serverId eq "" || $originId ne ""} { return "" }
+        set body [xsearch $msgNode body -get body]
+        set rawFrom [xsearch $msgNode -get @from]
+        if {$body eq "" || ![jid valid $rawFrom]} { return "" }
+        set fromJid [NormalizeAuthorJid $chatJid $rawFrom]
+        set res [SplitFromResource $chatJid $rawFrom]
+        set own [expr {$ownId ne ""}]
+        set held [$self ServerDelay $msgNode]
+        if {$held ne "" && !$own} {
+            set first [$self FromServerClock $held]
+            foreach row [$messagestore idlessRows $chatJid $fromJid $res $body \
+                    [expr {$first - $IdlessNearUs}] [expr {min($first + $IdlessNearUs, $ts)}] \
+                    $first named] {
+                set at [dict get $row timestamp]
+                if {[$messagestore ownBetween $chatJid $at $ts]} continue
+                if {[$self SameStanza $msgNode [RawNode [dict get $row raw_xml]]]} { return $at }
+            }
+        }
+        foreach row [$messagestore idlessRows $chatJid $fromJid $res $body \
+                [expr {$ts - $IdlessNearUs}] [expr {$ts + $IdlessHeldUs}] $ts unnamed $own] {
+            set at [dict get $row timestamp]
+            set node [RawNode [dict get $row raw_xml]]
+            set rowHeld [$self ServerDelay $node]
+            if {$held ne ""} {
+                if {$rowHeld ne $held} continue
+            } elseif {$rowHeld ne ""} {
+                if {abs([$self FromServerClock $rowHeld] - $ts) > $IdlessNearUs} continue
+            } elseif {$at - $ts > $IdlessLateUs} {
+                continue
+            }
+            if {![$self SameStanza $msgNode $node]} continue
+            if {[$messagestore nameRow $chatJid $at $serverId]} {
+                jlog debug "MAM: $chatJid's row at $at, stored live with no id, is the archive's '$serverId'"
+                return ""
+            }
+        }
+        return ""
+    }
+
+    # The moment our server says it first took a stanza it held or routed on:
+    # the one <delay/> from our domain, in microseconds of its clock. "" for
+    # none, and for more than one, of which one at least is not its own.
+    method ServerDelay {stanza} {
+        set myJid [$client cget -jid]
+        if {$stanza eq "" || $myJid eq ""} { return "" }
+        set domain [string tolower [jid domain $myJid]]
+        set stamps {}
+        foreach d [xsearch $stanza delay -ns urn:xmpp:delay] {
+            if {[string tolower [xsearch $d -get @from]] eq $domain} {
+                lappend stamps [ParseTimestamp [xsearch $d -get @stamp]]
+            }
+        }
+        expr {[llength $stamps] == 1 ? [lindex $stamps 0] : ""}
+    }
+
+    # Whether two copies are one stanza but for what our server adds to one:
+    # its <delay/> and its <stanza-id/>. The type, the addresses and every
+    # element beside the body count, so a correction, a hint or a file is
+    # never taken for the plain message with its words.
+    method SameStanza {a b} {
+        if {$a eq "" || $b eq ""} { return 0 }
+        set me [jid bare [$client cget -jid]]
+        # Both read back from text, so they compare as one parser has them.
+        set a [CanonicalStanza [RawNode [::tacky::core::xml::write $a]] $me]
+        expr {$a ne "" && $a eq [CanonicalStanza $b $me]}
     }
 
     # Whether a <delay/> on the stanza is our server's (from our domain):
@@ -5404,6 +5597,7 @@ tacky::type tacky_message {
         if {[xsearch $stanza -get @type] ne ""} return
         if {[catch {expr {[jid norm [xsearch $stanza -get @from]] eq [jid norm [$client cget -jid]]}} own]
                 || !$own} return
+        set AvailableUs [tacky::clock microseconds]
         $self GapPresenceSeen
     }
 
@@ -5664,6 +5858,11 @@ tacky::type tacky_message {
                 set msg [dict get $verdict msg]
                 if {[$self MergeP2pAnnouncement $chatJid msg]} return
                 set result [$messagestore store [list $msg]]
+                # An id-less 1:1 row stands for this copy alone (LiveCopyOf).
+                if {[dict getdef $msg live 0] && ![IsMucChatJid $chatJid]
+                        && [dict get $msg server_id] eq "" && [dict get $msg origin_id] eq ""} {
+                    foreach at [dict get $result inserted] { $self TakeLive $chatJid $at }
+                }
                 # A message a run counted, opened by this copy: the run
                 # told (messagestore ReleaseCounted).
                 $self FlushRuns
@@ -15423,6 +15622,15 @@ tacky::type tacky_message {
                         '[lindex $moved 1]', the archive's is '$serverId'; taking the archive's"
                 }
             }
+            # A copy with no id of the sender's: by the stanza itself.
+            if {!$gateway && $known eq "" && $tomb eq "" && ![IsMucChatJid $chatJid]} {
+                set at [$self IdlessCopy $chatJid $serverId $msgNode $ts $ids]
+                if {$at ne ""} {
+                    jlog debug "MAM: $chatJid's archive copy '$serverId', routed on by the server, is the row at $at"
+                    return [dict create verdict duplicate timestamp $ts stored_ts $at \
+                        clock $tsClock sid_filled 0 sealed 0]
+                }
+            }
         }
         # History, not live traffic (NickIsOurs).
         dict set msgNode archived 1
@@ -20121,6 +20329,34 @@ proc CallBody {call own} {
         return [expr {$own ? "You started a $what" : [string totitle $what 0 0]}]
     }
     return [expr {$own ? "You started a group $what" : "Group $what"}]
+}
+
+# A <message/> as a value two copies of it compare by (message.tcl
+# SameStanza): its attributes, and its children less our server's <delay/>
+# and the <stanza-id/> by our account ($me, a bare JID).
+proc CanonicalStanza {node me} {
+    if {$node eq ""} { return "" }
+    set domain [string tolower [jid domain $me]]
+    dict set node children [lmap c [dict getdef $node children {}] {
+        switch -- [list [dict get $c ns] [dict get $c tag]] {
+            {urn:xmpp:delay delay} {
+                if {[string tolower [xsearch $c -get @from]] eq $domain} continue
+            }
+            {urn:xmpp:sid:0 stanza-id} {
+                if {[jid matches-bare [xsearch $c -get @by] $me]} continue
+            }
+        }
+        set c
+    }]
+    CanonicalNode $node
+}
+
+proc CanonicalNode {node} {
+    list [dict getdef $node ns ""] [dict get $node tag] \
+        [lsort -stride 2 [dict getdef $node attrs {}]] [dict getdef $node body ""] \
+        [lmap c [dict getdef $node children {}] {
+            list [CanonicalNode $c] [dict getdef $c tail ""]
+        }]
 }
 
 # A stored stanza (raw_xml) as a node, or "" when it does not parse.

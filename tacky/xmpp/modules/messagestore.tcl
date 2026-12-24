@@ -488,8 +488,11 @@ tacky::type tacky_messagestore {
                 # page's row below one the catch-up's newest page stored
                 # first), read before MessageRow keeps the columns alone.
                 set below [dict getdef $m before_stored 0]
+                # The caller's word that this copy came live (message.tcl
+                # ingestLive), which bounds what words alone may match.
+                set live [dict getdef $m live 0]
                 set m [MessageRow $m]
-                lassign [IsDuplicate $db $account $jid $m] dupTs status
+                lassign [IsDuplicate $db $account $jid $m $live] dupTs status
                 # A copy of a message the user deleted here (deleteRows) is
                 # known as a stored row is, and stored no more.
                 if {$dupTs eq "" && [IsDeleted $db $account $jid \
@@ -755,7 +758,15 @@ tacky::type tacky_messagestore {
     # its body is what its decrypt gave and the copy's what the copy's
     # gave, a placeholder when the copy's key was spent live, and the copy
     # under another archive id would be a second, unreadable row.
-    proc IsDuplicate {db account jid m} {
+    #
+    # $live 1: the copy came live and nothing says the server held it, or it
+    # is a 1:1's, whose copies message.tcl has told apart already
+    # (LiveCopyOf). A server hands a stream one stanza once, so such a copy
+    # is another message however alike it is: a contact does write "ok"
+    # twice within a second, and the second was lost. Its words then match
+    # only a send of ours still pending, a room's row from the room's
+    # archive, or a row that names the same id.
+    proc IsDuplicate {db account jid m {live 0}} {
         set server_id [dict get $m server_id]
         set own_id [dict get $m own_id]
         set origin_id [dict get $m origin_id]
@@ -824,12 +835,16 @@ tacky::type tacky_messagestore {
         set body [dict get $m body]
         set attachments [dict get $m attachments]
         set wire_id [dict get $m wire_id]
+        set room [expr {!$anyResource}]
         $db eval {SELECT timestamp, server_status FROM chat_message
             WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND call=''
               AND timestamp BETWEEN $base AND $end AND from_jid=$from_jid AND body=$body
               AND attachments=$attachments
               AND (origin_id='' OR $origin_id=''
                    OR origin_id=$origin_id OR wire_id=$origin_id
+                   OR ($wire_id != '' AND origin_id=$wire_id))
+              AND (NOT $live OR server_status='pending' OR ($room AND server_id != '')
+                   OR ($origin_id != '' AND (origin_id=$origin_id OR wire_id=$origin_id))
                    OR ($wire_id != '' AND origin_id=$wire_id))
             LIMIT 1}
     }
@@ -3198,6 +3213,53 @@ tacky::type tacky_messagestore {
         $db eval {UPDATE chat_message SET server_id=$serverId
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$at}
         return [list $at ""]
+    }
+
+    # The plain rows of $chatJid with no id of the sender's that may be the
+    # same message as a copy with none either (message.tcl IdlessCopy,
+    # LiveCopyOf): from $fromJid's $resource, with the words $body, stamped
+    # from $lo to $hi, neither corrected nor retracted; the 64 nearest $ts,
+    # nearest first, each {timestamp T server_id S raw_xml X}. $which:
+    # `unnamed` those holding no archive id, `named` those holding one,
+    # `any` both. $own 1 looks at our own from another device, filed under
+    # an id minted here (message.tcl ingestLive), else at a peer's.
+    method idlessRows {chatJid fromJid resource body lo hi ts which {own 0}} {
+        set out {}
+        if {$body eq ""} { return $out }
+        $db eval {SELECT timestamp, server_id, raw_xml FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND timestamp BETWEEN $lo AND $hi AND from_jid=$fromJid
+              AND from_resource=$resource AND body=$body
+              AND origin_id='' AND wire_id='' AND encryption='' AND unreadable=''
+              AND edited_ts=0 AND retracted=0
+              AND ($which='any' OR ($which='named') = (server_id != ''))
+              AND (CASE WHEN $own THEN own_id GLOB 'own:*' ELSE own_id='' END)
+            ORDER BY abs(timestamp - $ts), timestamp LIMIT 64} r {
+            lappend out [list timestamp $r(timestamp) server_id $r(server_id) raw_xml $r(raw_xml)]
+        }
+        return $out
+    }
+
+    # The row at $ts, stored live with no archive id, takes $serverId. 1
+    # when it did: a row takes one once.
+    method nameRow {chatJid ts serverId} {
+        $db eval {UPDATE chat_message SET server_id=$serverId
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND kind='message' AND server_id=''}
+        expr {[$db changes] > 0}
+    }
+
+    # Whether we wrote in $chatJid after $lo and before $hi.
+    method ownBetween {chatJid lo hi} {
+        Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND own_id != ''
+            AND timestamp > $lo AND timestamp < $hi}
+    }
+
+    # Whether $chatJid has a row the archive named.
+    method hasArchived {chatJid} {
+        Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND server_id != ''}
     }
 
     # A message the server archived twice (MongooseIM archives again what

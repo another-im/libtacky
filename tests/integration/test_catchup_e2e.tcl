@@ -288,7 +288,8 @@ namespace eval ::test::catchup_e2e {
 
     # $n messages from $from to $to, bodies "$Tag $label $i": `plain` as a
     # plain client writes them (a receipt asked, markable, an origin-id),
-    # `omemo` through the sender's own `message send`. Returns the bodies.
+    # `bare` with no id of any kind (a script, a bot), `omemo` through the
+    # sender's own `message send`. Returns the bodies.
     proc write {from to n mode label {sendFe ""}} {
         variable Tag
         set out {}
@@ -302,6 +303,8 @@ namespace eval ::test::catchup_e2e {
                     j markable -ns urn:xmpp:chat-markers:0
                     j origin-id -ns urn:xmpp:sid:0 -id $id
                 }]
+            } elseif {$mode eq "bare"} {
+                [c $from] conn writeImmediate [j message -type chat -to $to { j body -body $body }]
             } elseif {$sendFe ne ""} {
                 $sendFe message send -acc $from -chat $to -body $body
             } else {
@@ -346,8 +349,8 @@ namespace eval ::test::catchup_e2e {
         variable Tag
         if {$chat eq ""} { set chat $from }
         set body "anchor $Tag"
-        if {$mode eq "plain"} {
-            write $from $acc 1 plain anchor
+        if {$mode in {plain bare}} {
+            write $from $acc 1 $mode anchor
             set body "$Tag anchor 0"
         } else {
             tacky message send -acc $from -chat $acc -body $body
@@ -797,6 +800,19 @@ namespace eval ::test::catchup_e2e {
         {plain messages sent to a hibernated session are all stored once each when the app is killed and started again on its store} \
         -constraints {withServer} {*}$common -body {
             hibernated $::test::catchup_e2e::B $::test::catchup_e2e::A restart plain
+        } -result {}
+
+    # On Openfire neither copy of such a message names an id: the anchor's
+    # live and archived ones, and the queue's, which the server routes on
+    # and archives again (message.tcl IdlessCopy, LiveCopyOf). The newest
+    # page at its real size, which holds both copies: with a page's border
+    # between them, the later one read first, both are kept.
+    test catchup-e2e-1to1-no-ids-hibernated-then-app-restarted \
+        {the same with messages whose sender gave them no id: each stored once} \
+        -constraints {withServer} {*}$common -body {
+            variable Knobs
+            set ::tacky_message::PeekPageMax [lindex $Knobs 1]
+            hibernated $::test::catchup_e2e::B $::test::catchup_e2e::A restart bare
         } -result {}
 
     test catchup-e2e-1to1-live-while-paging \

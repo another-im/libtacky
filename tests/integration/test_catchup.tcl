@@ -45,6 +45,29 @@ namespace eval ::test::catchup_int {
         wait_value ::test::catchup_int::pinged [llength $SENDERS] $TIMEOUT
     }
 
+    # Until the server has ended $full's session: a disco#info from juliet
+    # to that resource answered with an error (RFC 6120 10.5.3.2). A message
+    # written while the session is still closing goes into it, and Openfire
+    # then routes and archives it once more.
+    proc gone {full} {
+        variable HOST
+        variable TIMEOUT
+        set deadline [expr {[clock milliseconds] + $TIMEOUT}]
+        while 1 {
+            set ::test::catchup_int::answer ""
+            [tacky client juliet@$HOST] iq request -type get -to $full \
+                -payload [j query -ns http://jabber.org/protocol/disco#info] \
+                -command {apply {{st} {
+                    set ::test::catchup_int::answer [xsearch $st -get @type]
+                }}}
+            wait_var ::test::catchup_int::answer $TIMEOUT
+            if {$::test::catchup_int::answer eq "error"} return
+            if {[clock milliseconds] > $deadline} { error "$full still answers" }
+            after 200 {set ::test::catchup_int::tick 1}
+            vwait ::test::catchup_int::tick
+        }
+    }
+
     # The senders signed in; the recipient holding one stored message (the
     # anchor the forward walk continues after), then signed out while the
     # backlog is sent.
@@ -69,7 +92,9 @@ namespace eval ::test::catchup_int {
         tacky account add -acc $ME -password search6apass -domain $HOST -username search6a
         tacky account enable -acc $ME
         wait_events [list [list message <CatchupDone> -acc $ME -jid ""]] $TIMEOUT
+        set full [[tacky client $ME] cget -jid]
         tacky account disable -acc $ME
+        gone $full
         for {set i 0} {$i < $EACH} {incr i} {
             foreach u $SENDERS {
                 [tacky client $u@$HOST] conn writeImmediate [j message -type chat -to $ME {
@@ -303,4 +328,56 @@ namespace eval ::test::catchup_int {
             lassign [comeBack] count pages
             list $count [expr {$pages <= 4 ? "at most 4" : $pages}]
         } -result {600 {at most 4}}
+
+    # Openfire puts no stanza-id on a live one-to-one message, so one whose
+    # sender gave it no id names nothing its archive copy could be known by
+    # (messages with an id: test_message.tcl's Openfire cases). The two "ok"
+    # are two messages, written in one go.
+    test catchup-int-messages-with-no-id-are-stored-once-each \
+        {messages with no id, two of them equal, received live and read again from the archive at the next sign-in are one row each, and so are those sent while the account was away} \
+        -setup {
+            ::test::catchup_int::setupFresh
+        } -cleanup {
+            ::test::catchup_int::cleanup
+        } -constraints withServer -body {
+            variable ME
+            variable HOST
+            variable TIMEOUT
+            comeBack
+            set tag $::test::catchup_int::freshTag
+            tacky account add -acc juliet@$HOST -password [pass juliet] -domain $HOST -username juliet
+            tacky account enable -acc juliet@$HOST
+            wait_events [list [list message <CatchupDone> -acc juliet@$HOST -jid ""]] $TIMEOUT
+            set texts [list "one $tag" "ok $tag" "ok $tag" "two $tag"]
+            set write {{texts} {
+                foreach b $texts {
+                    [tacky client romeo@example.local] conn writeImmediate \
+                        [j message -type chat -to search6a@example.local { j body -body $b }]
+                }
+                wait_call [tacky client romeo@example.local] iq request -type get \
+                    -to example.local -payload [j ping -ns urn:xmpp:ping]
+                after 1000 {set ::test::catchup_int::tick 1}
+                vwait ::test::catchup_int::tick
+            }}
+            set rows {{tag} {
+                set n {}
+                foreach m [dict get [[tacky client search6a@example.local] message messagestore \
+                        get latest romeo@example.local 1000] messages] {
+                    set t [::test::helpers::msgText $m]
+                    if {[string match "fresh *" $t] || ![string match "* $tag" $t]} continue
+                    dict incr n [lindex $t 0]
+                }
+                lsort -stride 2 $n
+            }}
+            apply $write $texts
+            set out [list [apply $rows $tag]]
+            set full [[tacky client $ME] cget -jid]
+            tacky account disable -acc $ME
+            gone $full
+            apply $write $texts
+            comeBack
+            after 2000 {set ::test::catchup_int::tick 1}
+            vwait ::test::catchup_int::tick
+            lappend out [apply $rows $tag]
+        } -result {{ok 2 one 1 two 1} {ok 4 one 2 two 2}}
 }
