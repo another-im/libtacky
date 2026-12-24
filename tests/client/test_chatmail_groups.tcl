@@ -412,6 +412,37 @@ test chatmail-a-date-does-not-bury-a-row {
     }
 } -result {{buried 0} {unsigned 5}}
 
+test chatmail-a-row-does-not-become-read-by-moving {
+    the user reads the chat, then a mail that waited unread moves to a Date below where they read to: it stays unread (unread_again `waited`), is counted, and is read when the user reads it; one they had passed as a placeholder is not made unread, and in the group's chat it holds as in the contact's
+} {*}$::mf::common -body {
+    ::cg::hello
+    set now [clock seconds]
+    ::cg::says {ann@example.net} [dict create text start date [expr {$now - 9000}]]
+    set mine [list ::cg::mail bob@example.org [e ox secret]]
+    set held [{*}$mine [dict create text held date [expr {$now - 7200}]]]
+    set inGroup [::cg::groupMail bob@example.org [e ox secret] {ann@example.net} [dict create text "held there" date [expr {$now - 7000}]]]
+    set seen [{*}$mine [dict create text seen date [expr {$now - 7100}]]]
+    set read [list apply {{chat} {
+        c message mark_own_read -chat $chat -id [row_id_of c $chat [dict get [lindex [::cg::rows c $chat] end] timestamp]]
+    }}]
+    ::cg::lock
+    ::cg::feed c $seen
+    {*}$read [::cg::bob]
+    {*}$read $::cg::Room
+    ::cg::feed c $held
+    ::cg::feed c $inGroup
+    ::cg::unlock
+    set out {}
+    foreach {chat body} [list [::cg::bob] held [::cg::bob] seen $::cg::Room "held there"] {
+        set r [lindex [lmap r [::cg::rows c $chat] { if {[dict get $r body] ne $body} continue; set r }] 0]
+        lappend out [dict get $r unread_again]
+    }
+    lappend out [c message messagestore unreadCount [::cg::bob]] [c message messagestore unreadCount $::cg::Room]
+    set ts [dict get [lindex [lmap r [::cg::rows c [::cg::bob]] { if {[dict get $r body] ne "held"} continue; set r }] 0] timestamp]
+    c message mark_own_read -chat [::cg::bob] -id [row_id_of c [::cg::bob] $ts]
+    lappend out [c message messagestore unreadCount [::cg::bob]]
+} -result {waited {} waited 1 1 0}
+
 # Mails of COUNT people nobody added to the group.
 proc ::cg::outsiders {count {pad 0}} {
     set now [clock seconds]
@@ -432,7 +463,7 @@ proc ::cg::waiting {count} {
 
 set ::cg::bounded [list -setup {
     set saved {}
-    foreach v {HELD_MAX HELD_BYTES} { lappend saved $v [set ::tacky::xmpp::client::chatmail::$v] }
+    foreach v {HELD_MAX HELD_BYTES HELD_MAX_SENDER HELD_BYTES_SENDER} { lappend saved $v [set ::tacky::xmpp::client::chatmail::$v] }
     eval [dict get $::mf::common -setup]
 } -cleanup {
     eval [dict get $::mf::common -cleanup]
@@ -472,6 +503,29 @@ test chatmail-mails-of-unknown-signers-wait-by-size-and-time {
     ::cg::unlock
     set out
 } -result {{{} waiting} {{} {}} 0 waiting}
+
+test chatmail-one-sender-does-not-fill-what-waits {
+    one address sends mail after mail to the group nobody added it to: its own oldest are given up, by number and by bytes, and somebody else's older one still waits and opens
+} {*}$::cg::bounded -body {
+    ::cg::hello
+    ::cg::says {ann@example.net} [dict create text start date [expr {[clock seconds] - 100}]]
+    set out {}
+    foreach {n bytes} {2 100000000 100 1} {
+        set ::tacky::xmpp::client::chatmail::HELD_MAX_SENDER $n
+        set ::tacky::xmpp::client::chatmail::HELD_BYTES_SENDER $bytes
+        ::cg::outsiders 1
+        set k [::tacky::openpgp keygen X flood@example.com]
+        for {set i 0} {$i < 4} {incr i} {
+            ::cg::feed c [::cg::groupMail flood@example.com [dict get $k secret] {ann@example.net bob@example.org} \
+                [dict create text "flood $i" date [clock seconds] \
+                    autocrypt [::tacky::xmpp::chatmail::autocrypt header flood@example.com [dict get $k public]]]]
+        }
+        lappend out [lmap r [lrange [::cg::rows c [::mf::contact c flood@example.com]] end-3 end] { dict get $r unreadable }] \
+            [dict get [lindex [::cg::rows c [::mf::contact c p1@example.com]] 0] unreadable]
+    }
+    ::cg::says {ann@example.net p1@example.com} [dict create text add member_added p1@example.com]
+    lappend out [expr {"words 1" in [::cg::bodies c $::cg::Room]}]
+} -result {{{} {} waiting waiting} waiting {{} {} {} waiting} waiting 1}
 
 # ---- contacts of our own domain ---------------------------------------------------
 

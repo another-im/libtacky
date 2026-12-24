@@ -169,6 +169,8 @@ test securejoin3-verifies-both-sides {
         set d [::tacky::openpgp symmetric_decrypt [binary decode base64 [xsearch $x mail encrypted -get body]] [::sj::secret $code] \
             -verify [list [c ox public]]]
         set r [$::sj::C read [dict get $d plain]]
+        # No Chat-Version, as core's have none (mimefactory.rs:2198-2230).
+        if {[dict exists $r headers chat-version]} { error "a Chat-Version in a sealed step" }
         list [dict get $r securejoin step] [dict get $r securejoin auth] [dict get $d valid] \
             [expr {[dict get $r autocrypt] ne ""}] [dict get $r from] [dict get $r to]
     }]
