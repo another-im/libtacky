@@ -7405,7 +7405,8 @@ tacky::type tacky_omemo {
     # error is no "no": a room mux cannot tell of is encrypted.
     method IsChannel {room} {
         if {[catch {$client has mux} m] || !$m} { return 0 }
-        if {[catch {$client mux SealedByOmemo $room} c]} {
+        # As the room it is: a bare JID on a gateway's domain may be a person's.
+        if {[catch {$client mux SealedByOmemo $room?join} c]} {
             jlog error "OMEMO: whether $room is an encrypted channel is not known ($c); taken as one"
             return 1
         }
