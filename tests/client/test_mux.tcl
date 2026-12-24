@@ -2356,4 +2356,28 @@ test mux-a-mode-the-store-did-not-take-is-not-lost \
         set r
     } -result {{} 1 1 0 encrypted encrypted {} 1 clear 1 encrypted}
 
+test mux-an-old-record-is-kept-as-its-mode-says \
+    {a 1.4 record naming the clear mark, of a chat OMEMO was on in: encrypted, and its requirements no longer name the mark, in the chat entry and in the store too} \
+    {*}$m2_env -body {
+        set store [c store]; set a [c account_id]
+        $store commit [list [::tacky::core::storage::op_module_put_text $a mux_channel [list $DEV] \
+            [list room $ROOM kind text requires [list $CLEAR]]]]
+        c setting set -key omemo.enabled.$DEV -value 1
+        c bookmarks Put [dict create jid $DEV name x autojoin 1 nick "" password "" extensions_xml ""]
+        set e [lsearch -inline -glob [c chatlist get] "*$DEV*"]
+        list [dict get $e mux_encryption] [dict get $e requires] [clear_state] \
+            [$store module_get_text $a mux_channel [list $DEV]] [mode_row]
+    } -result [list omemo {} $SEALED [list room $ROOM kind text] encrypted]
+
+test mux-a-clear-channel-whose-record-went-says-so \
+    {a clear channel whose disco#info no longer describes a channel still says none, in its chat entry too, while its lines go in the clear} \
+    {*}$m2_env -body {
+        clear_learn info [list $CLEAR]
+        c bookmarks Put [dict create jid $DEV name x autojoin 1 nick "" password "" extensions_xml ""]
+        set ::csay ""
+        call room -jid $DEV
+        set e [lsearch -inline -glob [c chatlist get] "*$DEV*"]
+        list [c mux ChannelOf $DEV] [c mux EncryptionOf $DEV] [dict getdef $e mux_encryption -] [c mux MustEncrypt $DEV]
+    } -result {{} none none 0}
+
 cleanupTests

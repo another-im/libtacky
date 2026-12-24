@@ -1000,6 +1000,11 @@ tacky::type tacky_mux {
         }
         if {$ch ne ""} { dict set MuxDomains [jid domain $jid] 1 }
         if {[$self ChannelOf $jid] eq $ch} return
+        $self StoreRecord $jid $ch
+        $client bus publish mux:<Channel> -jid $jid
+    }
+
+    method StoreRecord {jid ch} {
         set Channels($jid) $ch
         catch {
             set acct [$client account_id]
@@ -1007,7 +1012,6 @@ tacky::type tacky_mux {
                 ? [::tacky::core::storage::op_module_delete $acct mux_channel [list $jid]]
                 : [::tacky::core::storage::op_module_put_text $acct mux_channel [list $jid] $ch]}]]
         }
-        $client bus publish mux:<Channel> -jid $jid
     }
 
     method ChannelOf {jid} {
@@ -1017,7 +1021,9 @@ tacky::type tacky_mux {
         catch {set v [[$client store] module_get_text [$client account_id] mux_channel [list $jid]]}
         if {[catch {dict get $v room}]} { set v "" }
         set Channels($jid) $v
-        return $v
+        # Held to its mode before anyone reads it.
+        if {$v ne ""} { $self ModeOf $jid }
+        return $Channels($jid)
     }
 
     # -- a channel's mode (mux-0 §6.3, since 1.5.0-beta1) ------------------------
@@ -1049,7 +1055,9 @@ tacky::type tacky_mux {
         # that turned encrypted, its mode then not stored, a record that
         # says so.
         if {$v in {"" clear} && [set c [$self ChannelOf $jid]] ne "" && [dict get $c room] ne $jid} {
-            $self Pin $jid $c
+            # And the record as it is kept from here on.
+            set kept [$self Pin $jid $c]
+            if {$kept ne $c} { $self StoreRecord $jid $kept }
         }
         return $Mode($jid)
     }
@@ -1191,14 +1199,14 @@ tacky::type tacky_mux {
         expr {$jid ne "" && [$self ModeOf $jid] eq "sealed"}
     }
 
-    # none (the lobby, a clear channel), omemo or megolm, as kept; "" for a
-    # JID that is no channel we know of.
+    # none (the lobby, a clear channel, also one whose record went), omemo
+    # or megolm, as kept; "" for a JID that is no channel we know of.
     method EncryptionOf {jid} {
         if {[$self MustEncrypt $jid]} {
             return [expr {[$self IsMegolmChannel $jid] ? "megolm" : "omemo"}]
         }
         set jid [Keyed $jid]
-        expr {$jid eq "" || [$self ChannelOf $jid] eq "" ? "" : "none"}
+        expr {$jid eq "" || ([$self ChannelOf $jid] eq "" && [$self ModeOf $jid] ne "clear") ? "" : "none"}
     }
 
     # Whether JID's domain is a MUX service we learnt a channel or a room
