@@ -592,6 +592,59 @@ test vcard4-set-never-writes-over-an-unread-card {vcard-temp refused for another
         set out
     } -result {forbidden 0 0 remote-server-timeout 0 0 internal-server-error 0 0 service-unavailable 0 0 forbidden 0 0}
 
+test vcard4-older-writers-where-vcard-temp-is-not-offered {set_name, set_nick and set_fields write our vCard4 item, made when there is none, where vcard-temp is refused as not offered, at the read or only at the write; each answers as it always did (issue #153)} \
+    {*}$v4_common \
+    -body {
+        v4_error [v4_iq temp-get] service-unavailable
+        v4_own_info 1
+        v4_items [v4_iq v4-get] ""
+        set out {}
+        foreach at {read write} {
+            foreach call {{set_name -fn Ana -given Ana -family Bell} {set_nick -nick annie} {set_fields -email a@x.org -title Cook}} {
+                c.conn clear
+                set ::got none
+                c vcard {*}$call -command {apply {{{v {}}} { set ::got $v }}} -onerror {apply {{m} { set ::got [list error $m] }}}
+                if {$at eq "read"} {
+                    v4_error [v4_iq temp-get] service-unavailable
+                } else {
+                    v4_error [v4_iq temp-get] item-not-found
+                    v4_error [v4_iq temp-set] feature-not-implemented
+                }
+                v4_answer [v4_iq v4-pub] result
+                if {[lindex $call 0] eq "set_fields"} { set ::got [v4_pick $::got {fn nickname email title}] }
+                lappend out [v4_count v4-pub] $::got
+            }
+        }
+        lappend out [v4_pick [c vcard get] {fn family nickname email title source}] [c vcard nick]
+    } -result {1 {fn Ana given Ana family Bell nickname {}} 1 {} 1 {Ana annie a@x.org Cook} 1 {fn Ana given Ana family Bell nickname {}} 1 {} 1 {Ana annie a@x.org Cook} {Ana Bell annie a@x.org Cook vcard4} annie}
+
+test vcard4-mirror-not-offered-is-no-failure {the avatar's vcard-temp copy, set or cleared, and the mirror of set refused as not offered answer as done; refused for another reason they are errors as before} \
+    {*}$v4_common \
+    -body {
+        v4_own_up {} [j vcard -ns $::NS4 { j fn { j text -body Ana } }]
+        set out {}
+        foreach call {{set_photo -type image/png -data x} {clear_photo}} {
+            foreach {get set} {service-unavailable "" item-not-found service-unavailable item-not-found forbidden forbidden ""} {
+                c.conn clear
+                set ::got none
+                c vcard {*}$call -command {apply {{args} { set ::got ok }}} -onerror {apply {{m} { set ::got $m }}}
+                v4_error [v4_iq temp-get] $get
+                if {$set ne ""} { v4_error [v4_iq temp-set] $set }
+                lappend out $::got
+            }
+        }
+        foreach set {service-unavailable forbidden} {
+            c.conn clear
+            set ::got none
+            c vcard set -fn Bea-$set -command {apply {{p} { set ::got [dict get $p fn] }}} -onerror {apply {{m} { set ::got $m }}}
+            v4_error [v4_iq temp-get] item-not-found
+            v4_answer [v4_iq v4-pub] result
+            v4_error [v4_iq temp-set] $set
+            lappend out $::got
+        }
+        set out
+    } -result {ok ok forbidden forbidden ok ok forbidden forbidden Bea-service-unavailable forbidden}
+
 test vcard4-set-where-no-profile-is-kept {neither vcard-temp nor PEP: set and get of our own address are errors that say so} \
     {*}$v4_common \
     -body {

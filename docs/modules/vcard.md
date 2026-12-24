@@ -75,7 +75,8 @@ The order:
    feature-not-implemented does not offer it. The vCard4 item is then
    written and read alone, and nothing is mirrored. `vcard get` with our own
    address answers the item. Where the server offers no PEP either, both
-   are an error. The older methods below keep failing there.
+   are an error. The older methods below write the item there too, and the
+   avatar's vcard-temp mirror has nothing to do, which is no failure.
 2. The vCard4 item `current` is published with `pubsub#access_model`
    `presence` (access `contacts`, the default) or `open` (`public`). With
    no `access` given, the last choice is kept. That choice is read off

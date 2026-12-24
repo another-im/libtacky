@@ -383,7 +383,8 @@ A host started with the option `-error-detail 1` (`--error-detail 1` for
 `tackyd-json`; since 1.5.0) gets a fourth element in an error reply when a
 stanza error is behind it, with the defined condition and the type (RFC
 6120, 8.3). Without the option an error reply always has three elements, as
-before 1.5.0, so turn it on only in a host whose reader takes four:
+before 1.5.0, so turn it on only in a host whose reader takes four. An
+older library does not know the option and does not start with it:
 
     ["error", 1, "Not possible here", {"condition": "forbidden", "type": "auth"}]
 
@@ -2238,7 +2239,8 @@ The order:
    feature-not-implemented does not offer it. The vCard4 item is then
    written and read alone, and nothing is mirrored. `vcard get` with our own
    address answers the item. Where the server offers no PEP either, both
-   are an error. The older methods below keep failing there.
+   are an error. The older methods below write the item there too, and the
+   avatar's vcard-temp mirror has nothing to do, which is no failure.
 2. The vCard4 item `current` is published with `pubsub#access_model`
    `presence` (access `contacts`, the default) or `open` (`public`). With
    no `access` given, the last choice is kept. That choice is read off
