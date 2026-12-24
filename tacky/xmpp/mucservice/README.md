@@ -113,10 +113,12 @@ disco H items`, on the first page) then the backend's public rooms.
 
 A command prefix, called `{*}BACKEND METHOD ARG.. CB`; it answers by
 calling `{*}CB RESULT` exactly once, now or later, with `{ok 1 value V}`
-or `{ok 0 condition C ?type T? ?text TEXT?}` (C an RFC 6120 condition: the
-service puts it on the wire as the stanza's error). `tacky::xmpp::mucservice
+or `{ok 0 condition C ?type T? ?text TEXT? ?app NODE?}` (C an RFC 6120
+condition: the service puts it on the wire as the stanza's error; NODE, since
+1.5.0, the application's own condition, an element node dict that goes into
+the `<error/>` after them). `tacky::xmpp::mucservice
 sync CMD` turns a synchronous backend (`{*}CMD METHOD ARG..` returning V or
-raising `tacky::xmpp::component fail C ?-text T?`) into one. A method a
+raising `tacky::xmpp::component fail C ?-type T? ?-text T? ?-app NODE?`) into one. A method a
 backend does not have answers `feature-not-implemented`.
 
 Names: ROOM is the prepared bare room JID; VIEWER the asker's prepared bare
@@ -313,7 +315,7 @@ synchronous command that returns the list.
 | `config_changed` | `-codes {104}` | the status message; the room's info fetched again |
 | `destroyed` | `-alternate -reason` | one unavailable with `<destroy/>` each |
 | `message` | MID STANZA `-id ARCHIVE-ID -nick -stamp` | the stanza from room/<nick> with the room's identity (the author shown first; a `<nick/>` of the backend's kept, the author's added only without one); MID "" is the room's own message, from the bare room JID |
-| `posted` | TOKEN `-id ARCHIVE-ID` or `-condition C ?-text T?` | the post answered `{pending TOKEN}` reflected now, or bounced to its sender |
+| `posted` | TOKEN `-id ARCHIVE-ID` or `-condition C ?-text T? ?-app NODE?` | the post answered `{pending TOKEN}` reflected now, or bounced to its sender |
 | `nick_changed` | MID NICK | 303 then the new presence (per room: a backend whose nicks span several rooms notifies each of them) |
 | `subject_changed` | TEXT `-nick` | the subject message |
 | `retracted` | ID `-moderator MID` or `-mid MID`, `-reason` | XEP-0425 retraction by the room, or the author's XEP-0424 |

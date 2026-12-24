@@ -133,7 +133,7 @@ proc ::tacky::xmpp::mucservice::MessageGuard {H node script} {
     if {$code != 1} return
     if {[::tacky::xmpp::fail::is $opts]} {
         lassign [FailArgs $opts] cond type text app uri
-        Bounce $H $node $cond $text $type $uri
+        Bounce $H $node $cond $text $type $uri $app
         return
     }
     return -options $opts $msg
@@ -809,7 +809,8 @@ proc ::tacky::xmpp::mucservice::Posted {H k token opts} {
     set cond [Getd $opts -condition]
     if {$cond ne ""} {
         if {![dict exists $::tacky::xmpp::fail::Conditions $cond]} { set cond undefined-condition }
-        Bounce $H [dict get $p node] $cond [Getd $opts -text] [Getd $opts -type] [Getd $opts -uri]
+        Bounce $H [dict get $p node] $cond [Getd $opts -text] [Getd $opts -type] [Getd $opts -uri] \
+            [AppNode [Getd $opts -app]]
         return
     }
     dict with p {}

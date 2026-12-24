@@ -208,4 +208,42 @@ test mucservice-the-rooms-vcard-has-the-backends-fields {the room's vCard carrie
     list [xsearch [q $v] URL -get body] [xsearch [q $v] NICKNAME -get body] [xsearch [q $v] FN -get body]
 } -result {https://t.me/news news {Room One}}
 
+test mucservice-a-refusals-application-condition-is-passed-on {the application element of a backend's refusal stands in the <error/> after the condition and the text: of a join, a groupchat, an iq and a gone room, of a late answer (notify posted -app), and of a synchronous backend's `component fail -app`; what is no node is left out and the refusal goes out all the same} {*}$common -body {
+    up
+    set app [j not-encrypted -ns urn:example:app -mode x]
+    set last {{nodes} {
+        foreach n $nodes {
+            if {[attr $n type] ne "error"} continue
+            set e [lindex [xsearch $n error] 0]
+            return [list [lmap c [dict get $e children] { dict get $c tag }] [xsearch $e not-encrypted -ns urn:example:app -get @mode]]
+        }
+    }}
+    set out {}
+    tacky::xmpp::mucservice::mem refuse $::M admit forbidden "No" "" $app
+    lappend out [apply $last [enter $ROMEO Romeo]]
+    tacky::xmpp::mucservice::mem refuse $::M admit
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice::mem refuse $::M post policy-violation "Encrypt" "" $app
+    lappend out [apply $last [say $ROMEO hi]]
+    tacky::xmpp::mucservice::mem refuse $::M post policy-violation "Encrypt" "" "no node"
+    lappend out [apply $last [say $ROMEO hi]]
+    tacky::xmpp::mucservice::mem refuse $::M post
+    tacky::xmpp::mucservice::mem refuse $::M room gone "" xmpp:new@muc.example.test $app
+    lappend out [apply $last [iq get $ROMEO $R1 "<vCard xmlns='vcard-temp'/>"]]
+    tacky::xmpp::mucservice::mem refuse $::M room forbidden "" "" $app
+    lappend out [apply $last [iq get $ROMEO $R1 "<vCard xmlns='vcard-temp'/>"]]
+    tacky::xmpp::mucservice::mem refuse $::M room
+    tacky::xmpp::mucservice::mem room $::M $R1 {post_pending 1}
+    tacky::xmpp::mucservice::mem delay $::M post 1
+    say $ROMEO later m9
+    set token [lindex [dict keys [::tacky::xmpp::mucservice::RGet [::tacky::xmpp::mucservice::K $::H $R1 romeo@example.test] pending]] 0]
+    tacky::xmpp::mucservice notify $::H posted $R1 $token -condition not-acceptable -app $app
+    lappend out [apply $last [gather]]
+    tacky::xmpp::mucservice unserve $::H
+    tacky::xmpp::mucservice serve $::H [tacky::xmpp::mucservice sync [list apply {{app args} {
+        tacky::xmpp::component fail not-allowed -text "No" -app $app
+    }} $app]]
+    lappend out [apply $last [enter $ROMEO Romeo]]
+} -result {{{forbidden text not-encrypted} x} {{policy-violation text not-encrypted} x} {{policy-violation text} {}} {{gone not-encrypted} x} {{forbidden not-encrypted} x} {{not-acceptable not-encrypted} x} {{not-allowed text not-encrypted} x}}
+
 cleanupTests
