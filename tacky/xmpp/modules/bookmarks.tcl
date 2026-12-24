@@ -44,6 +44,12 @@
 #   the native GUI's "Leave Room" menu item, which is this call unadorned).
 #   Pass -leave 0 to drop the bookmark without leaving a room you're in -
 #   a plain unstar, as opposed to leaving-and-forgetting.
+#   A MUX room's bookmarks, its channels' too, are removed by the mux module
+#   when our membership of the room ends (mux <Left>), or only have their
+#   autojoin turned off where all we have is the service saying it has no
+#   such room, with no word from the lobby
+#   (mux.tcl, "The end of a membership"): a service that lost its store
+#   says so of every room.
 # tacky bookmarks nick -acc $jid -jid $roomJid -nick $nick
 # tacky bookmarks leave -acc $jid -jid $roomJid
 # tacky bookmarks autojoin -acc $jid -jid $roomJid
@@ -1869,6 +1875,7 @@ tacky::type tacky_bookmarks {
             if {![dict get $row autojoin]} continue
             if {[$self InOrJoining [dict get $row jid]]} continue
             if {[$self CaptchaWaits [dict get $row jid]]} continue
+            if {[$self MuxHolds [dict get $row jid]]} continue
             $self Join [dict get $row jid] [dict get $row nick] [dict get $row password] 1
         }
     }
@@ -1882,8 +1889,15 @@ tacky::type tacky_bookmarks {
         if {$row eq ""} return
         if {![dict get $row autojoin]} return
         if {[$self InOrJoining $jid]} return
-        if {$gate && [$self CaptchaWaits $jid]} return
+        if {$gate && ([$self CaptchaWaits $jid] || [$self MuxHolds $jid])} return
         $self Join $jid [dict get $row nick] [dict get $row password] $gate
+    }
+
+    # Whether $jid is a channel of a MUX room being asked whether we are
+    # still a member (mux Check): mux has it joined once the room has
+    # answered, if we are.
+    method MuxHolds {jid} {
+        expr {[$client has mux] && [$client mux HoldsJoin $jid]}
     }
 
     # Whether room $jid's join CAPTCHA went to the user, on this stream or

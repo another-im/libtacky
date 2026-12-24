@@ -3055,7 +3055,7 @@ Events:
 
 ## bookmarks
 
-XEP-0402 bookmarks (XEP-0048 in private XML storage where the server has no PEP bookmarks): the rooms we keep, autojoin, nicknames and notification settings.
+XEP-0402 bookmarks (XEP-0048 in private XML storage where the server has no PEP bookmarks): the rooms we keep, autojoin, nicknames and notification settings. Since 1.4.3 the bookmarks of a MUX room and its channels go when our membership of it ends (mux \<Left\>); where all we have is the service saying it has no such room they stay, autojoin off.
 
     bookmarks autojoin {acc: jid, jid: jid}                     -> bool
     bookmarks compat {acc: jid}                                 -> string
@@ -3887,7 +3887,7 @@ MUX (https://ns.another.im/mux/0, the MUX design), since 1.3.0-rc1: multi-channe
 - `invite`: Make an invite link to a MUX room (XEP-0488 \<request/\> with MUX's \<invite/\>).
 - `invites`: The invites of a MUX room we may see (ours; an admin's: all), without their tokens.
 - `join`: Join a MUX room as a member (the native \<join/\> IQ to the room JID): membership, not a session; a text channel's chat is then muc join's (one with requirements has none and is not joined). Errors in words by condition: registration-required (a knock filed, waiting for approval), not-authorized (an invite needed, or the token expired, used up or revoked), forbidden (banned), conflict (the nick is another member's), item-not-found, gone, redirect. Each refusal is also \<JoinRefused\> with the condition and the application condition (approval-required for a knock filed), for a host to tell them apart without reading the words. On success the room's space node notifications are taken (\<ChannelsChanged\>) and \<Joined\> and \<PermissionsChanged\> follow. A member's join again is no new membership: the token is not used. Since 1.3.0-rc1 the join carries our XEP-0115 caps, a channel whose requirements (MuxChannel.requires) this client lacks is left out of the subscriptions, and a refusal for missing features (not-acceptable with \<requires/\>) is the word missing_features and each feature a line after it.
-- `leave`: End our membership of a MUX room (\<leave/\>); the room's only owner may not. \<Left\> follows; the space node's notifications are no longer taken.
+- `leave`: End our membership of a MUX room (\<leave/\>); the room's only owner may not. Since 1.4.3, on every join model, the lobby and the room's channels are left and the bookmarks of all of them removed too, so the account stays out on all its devices (chats and their history stay on the device), and a room that no longer knows us ends the same way: \<Left\>, no error. \<Left\> follows; the space node's notifications are no longer taken.
 - `overwrites`: A MUX channel's overwrites (manage-channels or manage-hats).
 - `participants`: One page of a MUX room's members (\<participants/\> with XEP-0059).
 - `permissions`: Our own effective permissions in a MUX room or channel (\<permissions/\>). \<PermissionsChanged\> follows when the version moved.
@@ -3955,7 +3955,7 @@ Events:
     mux <ChannelsChanged> {acc: jid, room: jid, changed?: [jid], removed?: [jid]}
     mux <JoinRefused> {acc: jid, condition: string, room: jid, app?: string, text?: string}
     mux <Joined> {acc: jid, room: jid, nick?: string, occupant_id?: string}
-    mux <Left> {acc: jid, room: jid}
+    mux <Left> {acc: jid, reason: string, room: jid}
     mux <PermissionsChanged> {acc: jid, room: jid, allow?: [string], channel?: jid,
                               until?: timestamp_us, version?: string}
     mux <RoomChanged> {acc: jid, room: jid, gone?: bool}
@@ -3964,7 +3964,7 @@ Events:
 - `<ChannelsChanged>`: A MUX room's channel list moved: its space node told of a channel made, changed, renamed, removed or hidden from us, or we made or removed one; mux channels has the new list.
 - `<JoinRefused>`: A mux join was refused: beside the words -onerror gets, the stanza error's conditions, so a host tells a knock filed (registration-required with approval-required) from a refusal without reading the words.
 - `<Joined>`: We became (or were again) a member of a MUX room: mux join's answer.
-- `<Left>`: Our membership of a MUX room ended through mux leave, or the room was destroyed.
+- `<Left>`: Our membership of a MUX room ended: through mux leave or mux destroy, or (since 1.4.3) by somebody else, heard live in the room's lobby or found at the next connection, where every room we were a member of is asked once; the service has confirmed it either way. The room's channels are left and their bookmarks removed by then. Where nothing was heard from the lobby and the service only says it has no such room (a private room's answer to who is no member, but also a service's that lost its store), the bookmarks are kept with autojoin off instead, so the room can be joined again if it comes back; after our own mux leave they are removed on that answer too. A room whose service gives no definite answer is not told.
 - `<PermissionsChanged>`: Our permissions in a MUX room or channel are known anew: from a join's answer, a permissions answer, or our own presence in a channel carrying \<permissions/\>.
 - `<RoomChanged>`: A MUX room changed: created, its settings changed or destroyed through our methods, or its disco#info answered otherwise than before (name, description, join model, invite rule, channel count).
 - `<SubscriptionsChanged>`: The room's default rules moved some of our subscriptions in a MUX room (a rule changed, a channel made or moved, a hat given or taken): the rows that moved, a row that went at level none.

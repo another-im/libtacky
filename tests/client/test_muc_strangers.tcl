@@ -672,3 +672,100 @@ test muc-strangers-a-declined-invite-is-not-merged-into \
         ms_invite_reason new@muc.example.org friend@example.org again
         lsort [ms_invite_rows new@muc.example.org?join]
     } -result {{again pending} {first declined}}
+
+# -- An invitation that was accepted waits no more (issue #134) ----------------
+
+# A mediated invitation into new@muc.example.org by its occupant bob, as
+# Prosody relays it, the room answering its disco#info when asked.
+proc ms_occupant_invite {reason} {
+    set n [llength [$::_client conn get_written]]
+    ms_invite_reason new@muc.example.org new@muc.example.org/bob $reason
+    foreach st [lrange [$::_client conn get_written] $n end] {
+        if {[xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+        ms_info_answer new@muc.example.org conference
+        return
+    }
+}
+
+proc ms_left {room} {
+    $::_client conn feed [j presence -from $room/me -type unavailable {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role none -affiliation member
+            j status -code 110
+        }
+    }]
+}
+
+proc ms_states {chat} {
+    [[$::_client store] db] eval {SELECT invite_state FROM chat_message
+        WHERE chat_jid=$chat AND invite != '' ORDER BY timestamp}
+}
+
+test muc-strangers-an-accepted-invite-is-no-pending-request \
+    {issue #134: an invitation accepted, the room joined, its bookmark removed: the next one is an <Invite> and a row of its own; repeated while that one is pending it is the same request again, no event and no row} \
+    {*}$ms_common -body {
+        ms_closed
+        set room new@muc.example.org
+        ms_occupant_invite first
+        set out [ms_events <Invite>]
+        set m [lindex [dict get [$::_client message messagestore get latest $room?join] messages] 0]
+        $::_client muc accept_invite -chat $room?join -id [dict get $m id]
+        ms_join $room
+        lappend out [$::_client message messagestore pendingInvite $room?join]
+        $::_client bookmarks remove -jid $room -onerror list
+        ms_left $room
+        ms_occupant_invite second
+        lappend out [ms_events <Invite>] [ms_states $room?join]
+        ms_occupant_invite third
+        ms_occupant_invite fourth
+        lappend out [ms_events <Invite>] [ms_states $room?join]
+    } -result {1 0 2 {accepted {}} 2 {accepted {}}}
+
+test muc-strangers-an-invite-while-in-the-room-is-used-up-by-the-stay \
+    {issue #134: one that comes while we are in the room is no request once we left it; a join that failed uses none up} \
+    {*}$ms_common -body {
+        ms_closed
+        set room new@muc.example.org
+        ms_join $room
+        ms_occupant_invite inside
+        ms_left $room
+        set out [list [ms_states $room?join]]
+        ms_occupant_invite outside
+        $::_client muc join -jid $room -nick me
+        $::_client conn feed [j presence -type error -from $room/me {
+            j error -type auth { j registration-required -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        lappend out [ms_states $room?join]
+        ms_occupant_invite again
+        lappend out [ms_events <Invite>]
+    } -result {accepted {accepted {}} 2}
+
+test muc-strangers-invites-accepted-before-are-marked-once \
+    {issue #134, rows an earlier version stored: at the first start an unanswered invitation of a room this account was in (its features kept) is marked accepted, one of a room never entered stays pending, a direct one in its inviter's chat is left alone; it runs once} \
+    {*}$ms_common -body {
+        ms_open
+        ms_invite_reason new@muc.example.org friend@example.org a
+        ms_invite_reason other@muc.example.org friend@example.org b
+        ms_direct friend@example.org/pc new@muc.example.org
+        $::_client muc KeepFeatures new@muc.example.org {}
+        set tidy {{} {
+            $::_client message TidyAcceptedInvites
+            list [ms_states new@muc.example.org?join] [ms_states other@muc.example.org?join] [ms_states friend@example.org]
+        }}
+        set before [apply $tidy]
+        [$::_client store] commit [list [::tacky::core::storage::op_module_delete \
+            [$::_client account_id] message invites_accepted]]
+        list $before [apply $tidy] [$::_client message messagestore pendingInvite new@muc.example.org?join]
+    } -result {{{{}} {{}} {{}}} {accepted {{}} {{}}} 0}
+
+test muc-strangers-invites-into-a-mux-room-left-are-used-up \
+    {issue #134: once our membership of a MUX room ended (mux <Left>), the invitations into it and its channels are no pending request, though no muc join ever entered them (a voice channel's); another room's stays} \
+    {*}$ms_common -body {
+        ms_open
+        foreach r {proj@mux.example.org proj.voice@mux.example.org project@mux.example.org} {
+            ms_invite_reason $r friend@example.org a
+        }
+        $::_client mux KeepChannel proj@mux.example.org {room proj@mux.example.org kind text}
+        $::_client bus publish mux:<Left> -acc user@test.example.com -room proj@mux.example.org -reason removed
+        lmap r {proj@mux.example.org proj.voice@mux.example.org project@mux.example.org} { ms_states $r?join }
+    } -result {accepted accepted {{}}}

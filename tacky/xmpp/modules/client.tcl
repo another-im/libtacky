@@ -894,6 +894,9 @@ tacky::type tacky_client {
             if {[catch {$message TidyInvites} err]} {
                 jlog warn "invites not tidied: $err" -obj $self
             }
+            if {[catch {$message TidyAcceptedInvites} err]} {
+                jlog warn "accepted invites not marked: $err" -obj $self
+            }
         }
 
         # The account's call inbox key (callinbox.tcl), made by a full
