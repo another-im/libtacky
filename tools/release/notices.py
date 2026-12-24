@@ -140,6 +140,10 @@ def add_crate(notices, crate, rust_doc):
         files = [os.path.join(rust_doc, "licenses", "Apache-2.0.txt")]
         if not os.path.isfile(files[0]):
             fail(f"{name} {version} ships no licence text, and there is no {files[0]}")
+    # A crate whose authors ship none: the text we keep for that very version.
+    kept = os.path.join(os.path.dirname(os.path.abspath(__file__)), "licences", f"{name}-{version}.txt")
+    if not files and os.path.isfile(kept):
+        files = [kept]
     numbers = []
     for f in files:
         with open(f, "rb") as h:
