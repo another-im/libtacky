@@ -4257,8 +4257,8 @@ One key per account, Ed25519 with a Cv25519 subkey, made when first needed (`ens
     OxChatState = {enabled: bool, jid: jid, keys: int, reason: string, sendable: bool}
     OxStatus = {backup: bool, fpr: string, state: OxKeyState}
     OxKeyTrust = "trusted" | "undecided" | "untrusted"
-    OxTrust = {active: bool, created: string, fingerprint: string, first_seen: timestamp_s,
-               trust: OxKeyTrust, usable: bool}
+    OxTrust = {active: bool, created: string, encrypts: bool, fingerprint: string,
+               first_seen: timestamp_s, revoked: bool, trust: OxKeyTrust, usable: bool}
 
 - `backup`: A new backup code (24 characters in six groups of four, XEP-0373 5.4) and the secret key under it on the server, on a node only the account can read. The code is answered once and kept nowhere: the host shows it to the user. Refused with no key on this device, or offline.
 - `chat_state`: Whether a chat goes under OpenPGP and whether a message could be sent now.
@@ -4272,13 +4272,13 @@ One key per account, Ed25519 with a Cv25519 subkey, made when first needed (`ens
 
 `OxBackup`: Since 1.5.0. A key backup (`ox backup`). `code`: The backup code, shown once. `fpr`: The key's fingerprint.
 
-`OxChatState`: Since 1.5.0. A chat's OpenPGP (`ox chat_state`). `enabled`: The user set the chat to OpenPGP. `jid`: The contact's bare JID. `keys`: How many keys of the contact a message goes to. `reason`: Why a message could not go now, "" when it could: `no_key` (the account has no key yet; the first message makes one), `key_elsewhere` (its key is on another device), `peer_unknown` (the contact's keys were not read yet; the first message reads them), `peer_no_key`, `peer_untrusted` (none of theirs is trusted). `sendable`: A message would go now.
+`OxChatState`: Since 1.5.0. A chat's OpenPGP (`ox chat_state`). `enabled`: The user set the chat to OpenPGP. `jid`: The contact's bare JID. `keys`: How many keys of the contact a message goes to. `reason`: Why a message could not go now, "" when it could: `no_key` (the account has no key yet; the first message makes one), `key_elsewhere` (its key is on another device), `peer_unknown` (the contact's keys were not read yet; the first message reads them), `peer_no_key`, `peer_key_unusable` (all they have are revoked or expired: `ox trust_list` says which), `peer_untrusted` (none of theirs is trusted). `sendable`: A message would go now.
 
 `OxStatus`: Since 1.5.0. The account's OpenPGP key (`ox status`). `backup`: A backup was made or restored on this device. `fpr`: The fingerprint, "" for none. `state`: none: no key anywhere; ready: here and published; unpublished: here, the server not yet in step; elsewhere: the server lists a key this device has no secret for.
 
 `OxKeyTrust`: Since 1.5.0. The user's word on an OpenPGP key: `undecided` keys are used while none of the contact's is `trusted` (setting omemo.blind_trust), `untrusted` ones never.
 
-`OxTrust`: Since 1.5.0. One OpenPGP key of a contact with its trust (`ox trust_list`). `active`: On the contact's key list as last read. One that is not is kept for the messages it signed. `created`: The key's date as the list gives it (XEP-0082), "" for none. `fingerprint`: 40 hex digits, uppercase. `first_seen`: When this device first read the key. `trust`: The user's word. `usable`: Messages go to it, and its signature counts.
+`OxTrust`: Since 1.5.0. One OpenPGP key of a contact with its trust (`ox trust_list`). `active`: On the contact's key list as last read. One that is not is kept for the messages it signed. `created`: The key's date as the list gives it (XEP-0082), "" for none. `encrypts`: A message can be encrypted to it now: not revoked, not expired, with an encryption subkey. `fingerprint`: 40 hex digits, uppercase. `first_seen`: When this device first read the key. `revoked`: Its holder revoked it: never used again, whatever copy of it is served later. A message it signed is `untrusted_sender`. `trust`: The user's word. `usable`: Its signature counts, and messages go to it while it is on the list and `encrypts`.
 
 Events:
 
@@ -5560,20 +5560,23 @@ tacky::xmpp::ox -- the two OpenPGP forms of XMPP clients, with no XMPP session, 
 XEP-0374:
 
 ```
-  ox::signcrypt TOS PAYLOAD KEYS SECRET
+  ox::signcrypt TOS PAYLOAD KEYS SECRET ?DIGESTVAR?
       -> the <openpgp xmlns='urn:xmpp:openpgp:0'/> node of a <signcrypt/>
          naming the bare JIDs TOS, with <time/> now and an <rpad/>, its
          <payload/> the nodes PAYLOAD (an element of no namespace is
          jabber:client's), encrypted to KEYS (the sender's own included
          by the caller) and signed with SECRET; SEIPDv1 (-format v1),
-         since the other XEP-0374 clients are GnuPG's and read no SEIPDv2
+         since the other XEP-0374 clients are GnuPG's and read no SEIPDv2;
+         DIGESTVAR is set to what `digest` below will be
   ox::opencrypt EL SECRET VERIFY ?AT?
-      -> {to {JID ...} time T payload {NODE ...} signer FPR}: EL (an
+      -> {to {JID ...} time T payload {NODE ...} signer FPR digest D}: EL (an
          <openpgp/> node) opened with SECRET, the signature checked against
          the keys VERIFY (signer "" when none of them verified it), the
          <time/> within TIME_WINDOW of AT (unix seconds, "" for now), the
          payload's children but those of UNSAFE_NS, jabber:client's in
-         the stanza's namespace (""). Errors {OX MALFORMED} (not base64,
+         the stanza's namespace (""). D, 32 hex digits, is of the text that
+         was signed: the same for one envelope however it is written or
+         encrypted anew. Errors {OX MALFORMED} (not base64,
          no <signcrypt/>, no <to/>, no <time/>, no <payload/>), {OX
          DECRYPT}, {OX STALE} (the time out of the window)
   ox::payload BODY ?URL?         -> the payload of a chat message: <body/>,
@@ -8193,12 +8196,13 @@ openpgp.c - the Tcl 9 binding of tacky-openpgp (include/tacky_openpgp.h), the pa
   tacky::openpgp secret_encrypt SECRET PASSPHRASE | secret_decrypt BLOB PASSPHRASE
                                                -> XEP-0373's backup and back
   tacky::openpgp info KEY -> {fpr HEX userids {...} created SECS algo NAME
-          subkeys {{fpr .. algo .. created .. usage ..} ...} secret 0|1}
+          subkeys {{fpr .. algo .. created .. usage ..} ...} secret 0|1
+          encrypts 0|1 (a message can be encrypted to it now)}
 ```
 
-Keys, messages and data are byte arrays (binary or armored keys and messages both read); NAME, ADDR and passphrases are text, passed as UTF-8. `signed_by` is the verifying key whose signature checked, "" when none did, never a claimed issuer; `skipped` the indexes of the -verify keys that did not read. A plaintext over -max (64 MiB when absent, 256 MiB at most) is the MESSAGE error and nothing of it is kept. RSA, DSA and Elgamal secret keys are refused (KEY).
+Keys, messages and data are byte arrays (binary or armored keys and messages both read); NAME, ADDR and passphrases are text, passed as UTF-8. `signed_by` is the verifying key whose signature checked, "" when none did, never a claimed issuer; `skipped` the indexes of the -verify keys that did not read. A plaintext over -max (64 MiB when absent, 256 MiB at most) is the MESSAGE error and nothing of it is kept. RSA secret keys are refused, DSA, Elgamal, Ed448 and X448 keys not read (KEY).
 
-Errors raise with -errorcode {TACKY OPENPGP \<NAME\>}: ARG, KEY, MESSAGE, DECRYPT, PASSPHRASE or INTERNAL.
+Errors raise with -errorcode {TACKY OPENPGP \<NAME\>}: ARG, KEY, MESSAGE, DECRYPT, PASSPHRASE, REVOKED (its holder revoked the key; `fingerprint` still answers) or INTERNAL.
 
 Built with -DUSE_TCL_STUBS against the Tcl 9 stub library and libtacky_openpgp.a (deps.mk); an embedder that links it statically registers Tackyopenpgp_Init.
 

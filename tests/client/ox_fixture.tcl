@@ -301,3 +301,58 @@ proc ::oxf::makeEnv {{setup {}}} {
         file mkdir [file join $cdir data] [file join $cdir cache]
     }
 }
+
+# Keys GnuPG 2.4 made, base64: Bob's public key (user id xmpp:bob@example.org),
+# its secret half, the same key revoked, and one that expired in 2021.
+set ::oxf::BobPub [binary decode base64 {
+mDMEayzsmBYJKwYBBAHaRw8BAQdAXGDejunmEgTwwla5PvTh1K/l7WA4EYVfOXZyytO50W20FHhtcHA6Ym9iQGV4YW1wbGUub3Jn
+iJAEExYKADgWIQSnlt6zHrqim74EoMiGXrN0VnTRFAUCayzsmAIbAwULCQgHAgYVCgkICwIEFgIDAQIeAQIXgAAKCRCGXrN0VnTR
+FG2IAQC260qhv8E3R7uYCbu+6re1CBOqy1vyax8VI+KFW2D0VgEAo3c5K1Li+PpqjVDa+OeulrkDrUaL9ATFfEz3+wHFNQK4OARr
+LOyYEgorBgEEAZdVAQUBAQdAYfIDDIBtf8POXsI1Pxvw3j3LBU9We25Hdoi/YO8ZojADAQgHiHgEGBYKACAWIQSnlt6zHrqim74E
+oMiGXrN0VnTRFAUCayzsmAIbDAAKCRCGXrN0VnTRFFXhAQCyw2S5v5ktU3XBCY78E/0cviZd4LUZfW1qZAxH8ayL+gEA/Q3wb50a
+qsaoA+bGdyGuTZpAiez52Eaet5r8642k4wQ=
+}]
+set ::oxf::BobSec [binary decode base64 {
+lFgEayzsmBYJKwYBBAHaRw8BAQdAXGDejunmEgTwwla5PvTh1K/l7WA4EYVfOXZyytO50W0AAP99zWlo5DZkJSbyJ8ogHs/ZhGNn
+K4zDZ4Ix/RP0JkMS/BAJtBR4bXBwOmJvYkBleGFtcGxlLm9yZ4iQBBMWCgA4FiEEp5besx66opu+BKDIhl6zdFZ00RQFAmss7JgC
+GwMFCwkIBwIGFQoJCAsCBBYCAwECHgECF4AACgkQhl6zdFZ00RRtiAEAtutKob/BN0e7mAm7vuq3tQgTqstb8msfFSPihVtg9FYB
+AKN3OStS4vj6ao1Q2vjnrpa5A61Gi/QExXxM9/sBxTUCnF0EayzsmBIKKwYBBAGXVQEFAQEHQGHyAwyAbX/Dzl7CNT8b8N49ywVP
+VntuR3aIv2DvGaIwAwEIBwAA/30bt12F9nUP3UA2uKZKUsB27uYESUpzQLXCDPuY7CIYEIeIeAQYFgoAIBYhBKeW3rMeuqKbvgSg
+yIZes3RWdNEUBQJrLOyYAhsMAAoJEIZes3RWdNEUVeEBALLDZLm/mS1TdcEJjvwT/Ry+Jl3gtRl9bWpkDEfxrIv6AQD9DfBvnRqq
+xqgD5sZ3Ia5NmkCJ7PnYRp63mvzrjaTjBA==
+}]
+set ::oxf::BobRevoked [binary decode base64 {
+mDMEayzsmBYJKwYBBAHaRw8BAQdAXGDejunmEgTwwla5PvTh1K/l7WA4EYVfOXZyytO50W2IeAQgFgoAIBYhBKeW3rMeuqKbvgSg
+yIZes3RWdNEUBQJrLOyYAh0AAAoJEIZes3RWdNEUuQ0BAIZDnr92pDAPSvBos+YZ92o4Azf9eqFis2T5yc0ZryhzAPwOiL1SWu5A
+BevuSldCa1sdQP2s/YXUE0Uw2X/IN6lTDrQUeG1wcDpib2JAZXhhbXBsZS5vcmeIkAQTFgoAOBYhBKeW3rMeuqKbvgSgyIZes3RW
+dNEUBQJrLOyYAhsDBQsJCAcCBhUKCQgLAgQWAgMBAh4BAheAAAoJEIZes3RWdNEUbYgBALbrSqG/wTdHu5gJu77qt7UIE6rLW/Jr
+HxUj4oVbYPRWAQCjdzkrUuL4+mqNUNr4566WuQOtRov0BMV8TPf7AcU1Arg4BGss7JgSCisGAQQBl1UBBQEBB0Bh8gMMgG1/w85e
+wjU/G/DePcsFT1Z7bkd2iL9g7xmiMAMBCAeIeAQYFgoAIBYhBKeW3rMeuqKbvgSgyIZes3RWdNEUBQJrLOyYAhsMAAoJEIZes3RW
+dNEUVeEBALLDZLm/mS1TdcEJjvwT/Ry+Jl3gtRl9bWpkDEfxrIv6AQD9DfBvnRqqxqgD5sZ3Ia5NmkCJ7PnYRp63mvzrjaTjBA==
+}]
+set ::oxf::BobExpired [binary decode base64 {
+mDMEXgvhABYJKwYBBAHaRw8BAQdAZi+OClxWducRHUZfVdw4wH9rt3jnnZsVBLMPjapqNR60FU9sZCA8Ym9iQGV4YW1wbGUub3Jn
+PoiWBBMWCgA+FiEEJbjNRWZoXcbKNiNYL9Wrna5AD7YFAl4L4QACGwMFCQHjEaAFCwkIBwIGFQoJCAsCBBYCAwECHgECF4AACgkQ
+L9Wrna5AD7ZdqQD/W4tRc9VcMr1g7BewoQTtt+K/i4Pr6OrIht7Y3ByCsTMBAJPlC2XeOyKmXOQAGG53vBfCUXchnN1nBST9/Nqm
+hz8FuDgEXgvhPBIKKwYBBAGXVQEFAQEHQGNnk4gUBPMM40Q95DE31gVtA8Q5D4G49quRYhXDKVRRAwEIB4h+BBgWCgAmFiEEJbjN
+RWZoXcbKNiNYL9Wrna5AD7YFAl4L4TwCGwwFCQHjEWQACgkQL9Wrna5AD7YQagEAomqYN0eSgczJnfzKEMsF7vHdafJE3OmUEneh
+QsIqXZkA/3yvk+u9YMrNnGtZCajIqqp8Wq6QOKjO3cpdTqG2TvoP
+}]
+
+# ACCOUNT's list and key nodes as another client of it writes them: KEYS
+# (public) under DATE each, told to client TO by an event.
+proc ::oxf::publish {account date keys to} {
+    set entries {}
+    foreach k $keys {
+        set f [string toupper [::tacky::openpgp fingerprint $k]]
+        lappend entries [list $f $date]
+        dict set ::oxf::Pep $account urn:xmpp:openpgp:0:public-keys:$f [list $date [j item -id $date {
+            j pubkey -ns urn:xmpp:openpgp:0 -date $date { j data -body [binary encode base64 $k] } }]]
+    }
+    set item [::tacky::xmpp::client::ox::ListItem $entries]
+    dict set ::oxf::Pep $account urn:xmpp:openpgp:0:public-keys [list current $item]
+    $to conn feed [j message -type headline -from $account -to [full $to] {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:openpgp:0:public-keys { j #as-is $item } } }]
+    pump
+}

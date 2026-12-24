@@ -59,6 +59,11 @@
 # whose signature counts (Message.untrusted_sender). An untrusted key is never
 # used. Another key of our own account (another client's, on our list) is
 # sent copies only when the user trusted it: the server writes that list.
+# A key its holder revoked is never used again, for sending or for whose
+# signature counts, though a server serve the old copy later; an expired one,
+# or one without an encryption subkey, is not sent to. The rest of a contact's
+# keys go on; with none left the send fails and chat_state says
+# `peer_key_unusable`, <TrustList> which key (revoked, encrypts).
 #
 # Sending: message.tcl's own path with encryption `openpgp` (OutgoingEncMode
 # asks Chosen), so replies, corrections, reactions, retractions, receipts and
@@ -79,7 +84,13 @@
 #   decryptForwarded NODE ?TS?      an archived one opened (message.tcl)
 # It is opened with our key, must name us (for our own copy, the peer) in
 # <to/>, and hold a <time/> within a day of its stanza's; what does not is the
-# notice `unreadable:urn:xmpp:openpgp:0`. The signature is checked against the
+# notice `unreadable:urn:xmpp:openpgp:0`. A signed envelope is one message, the
+# one it first came as (Seen): under another id, or again on a live stream, it
+# is a replay and nothing. A correction, reaction or pin counts by its signed
+# <time/>, not by when it came (message.tcl ParsePatch). What asks for a sealed
+# message -- an app's update, a pin, a meeting taken back, a call's answer --
+# gets it from a signature by a key we use alone (`openpgp_sealed`): encrypting
+# to us is open to everybody. The signature is checked against the
 # sender's keys as known here; of a contact whose key is not known yet they
 # are read from PEP first (a live message waits for that, an archived row is
 # told its signer after), at most once per FETCH_GAP and never of someone who
@@ -94,7 +105,9 @@
 # Storage: module_state module `ox`: `key` -> {fpr created public secret
 # published stamp backup}, the keys base64, in the account's encrypted store;
 # `peer.<bare JID>` -> {at SECONDS keys {FPR {key B64 date D trust T first
-# SECONDS listed 0|1}}}. The secret key leaves the store only sealed to our own
+# SECONDS listed 0|1 ?revoked 1?}}} (key "" for one that was revoked before it
+# was ever read); `seen.<digest>` -> {TIME IDS} of each signed envelope, ours
+# and theirs, the newest SEEN_MAX. The secret key leaves the store only sealed to our own
 # verified devices or under the backup code; it is never logged, never in an
 # event. A backup of the account holds the contacts' keys and the trust in them,
 # never our secret key (backup.tcl): that has its own code. Removing the account
@@ -122,9 +135,17 @@ namespace eval ::tacky::xmpp::client::ox {
     # A contact's keys read from one list at most, and kept at most.
     variable PEER_KEYS_MAX 8
     variable PEER_KEYS_KEPT 32
+    # The largest key of a contact taken, `minimal` having cut it down. A
+    # GnuPG key of eight RSA-4096 subkeys and sixteen user ids is 23 KB, and
+    # up to this tacky-openpgp remembers one it checked.
+    variable PEER_KEY_BYTES 32768
     # Messages of one contact waiting for their keys, and archived rows
     # waiting to be told their signer, at most.
     variable WAIT_MAX 100
+    # Signed envelopes remembered (`seen.<digest>`, some 100 bytes each). A
+    # forgotten one is older than a live message may be (TIME_WINDOW); in the
+    # archive its replay would be a second row among those of its day.
+    variable SEEN_MAX 20000
     variable FALLBACK_BODY "Encrypted message (OpenPGP)"
 }
 
@@ -211,7 +232,7 @@ proc ::tacky::xmpp::client::ox::ListEntries {list} {
         if {![regexp {^[0-9A-F]{40}$} $f] || [dict exists $seen $f]} continue
         dict set seen $f 1
         set d [xsearch $m -get @date]
-        lappend out [list $f [expr {[string length $d] > 40 ? "" : $d}]]
+        lappend out [list $f [if {[string length $d] <= 40} {set d}]]
     }
     lsort -decreasing -index 1 $out
 }
@@ -249,6 +270,11 @@ tacky::type tacky_ox {
     variable Unsigned {}
     # bare JID -> 1: a send is held for this contact's keys, or ours.
     variable HeldFor {}
+    # The digests of what Seal made and no stanza carried yet: ciphertext's
+    # hash -> {TIME DIGEST}.
+    variable Sealing {}
+    # Envelopes noted since the last count of them.
+    variable Noted 0
     # Why this session makes no key for a send (a refusal of ensure), "".
     variable NoKey ""
 
@@ -323,6 +349,9 @@ tacky::type tacky_ox {
         binary decode base64 [dict get $Key secret]
     }
 
+    # A short name for TEXT in this module's tables (a hash's first half).
+    proc Short {text} { ::tacky::xmpp::ox::Digest [encoding convertto utf-8 $text] }
+
     proc Now {} { ::tacky::xmpp::ox stamp }
     proc Decode {data} {
         if {[catch {binary decode base64 -strict [string map {"\n" "" "\r" "" " " "" "\t" ""} $data]} b]} { return "" }
@@ -344,7 +373,8 @@ tacky::type tacky_ox {
     }
 
     method ShownFpr {} {
-        expr {[dict size $Key] ? [dict get $Key fpr] : [lindex $PepList 0 0]}
+        if {[dict size $Key]} { return [dict get $Key fpr] }
+        lindex $PepList 0 0
     }
 
     method Emit {} { $client emit ox <State> -fpr [$self ShownFpr] -state [$self State] }
@@ -425,8 +455,19 @@ tacky::type tacky_ox {
     method OnListEvent {stanza} {
         set from [xsearch $stanza -get @from]
         if {$from ne "" && ![catch {jid norm [jid bare $from]} bare] && $bare ne [$self Me]} {
-            # Read again at the next send, or now for one that waits.
+            # Read again at the next send, or now for one that waits, and
+            # now too when a key we know of theirs has another date than we
+            # read it with: it may be revoked, which the host is to hear.
             dict unset Asked $bare
+            set known [$self PeerKeys $bare]
+            foreach e [::tacky::xmpp::client::ox::ListEntries \
+                    [xsearch $stanza event items item public-keys-list -get node]] {
+                lassign $e f d
+                if {[dict exists $known $f] && [dict get $known $f date] ne $d} {
+                    $self Fetch $bare [list apply {{how} {}}]
+                    break
+                }
+            }
             if {[dict exists $HeldFor $bare]} { $self Wake $bare }
             return
         }
@@ -813,6 +854,7 @@ tacky::type tacky_ox {
     # Whether FPR of BARE is used: OMEMO's rule (omemo.tcl Usable).
     method KeyUsable {bare fpr} {
         if {$bare eq [$self Me] && $fpr eq [$self fingerprint]} { return 1 }
+        if {[dict getdef [$self PeerKeys $bare] $fpr revoked 0]} { return 0 }
         switch -- [dict getdef [$self PeerKeys $bare] $fpr trust ""] {
             trusted { return 1 }
             undecided {
@@ -823,13 +865,24 @@ tacky::type tacky_ox {
         return 0
     }
 
-    # The keys a message to BARE goes to: those its list names that are used.
+    # Whether a message can be encrypted to the key of record K now: its
+    # holder has not revoked it, and it has an encryption subkey, neither
+    # expired. Asked at each send: a key expires on its own.
+    proc Encrypts {k} {
+        if {[dict getdef $k revoked 0] || [dict get $k key] eq ""} { return 0 }
+        expr {![catch {::tacky::openpgp info [binary decode base64 [dict get $k key]]} i] && [dict get $i encrypts]}
+    }
+
+    # The keys a message to BARE goes to: those its list names that are used
+    # and can be encrypted to. One that cannot is left out, not the message.
     method SendKeys {bare} {
         set out {}
         dict for {f k} [$self PeerKeys $bare] {
-            if {[dict get $k listed] && [$self KeyUsable $bare $f]} { lappend out [dict get $k key] }
+            if {[dict get $k listed] && [$self KeyUsable $bare $f] && [Encrypts $k]} {
+                lappend out [binary decode base64 [dict get $k key]]
+            }
         }
-        lmap k $out { binary decode base64 $k }
+        return $out
     }
 
     # Every key of BARE known here, for a signature: whose it is; whether it
@@ -837,7 +890,9 @@ tacky::type tacky_ox {
     method SignerKeys {bare} {
         set out {}
         if {$bare eq [$self Me] && [dict size $Key]} { lappend out [$self public] }
-        dict for {f k} [$self PeerKeys $bare] { lappend out [binary decode base64 [dict get $k key]] }
+        dict for {f k} [$self PeerKeys $bare] {
+            if {[dict get $k key] ne ""} { lappend out [binary decode base64 [dict get $k key]] }
+        }
         return $out
     }
 
@@ -907,10 +962,18 @@ tacky::type tacky_ox {
         # Kept down to its holder's newest self-signatures (`minimal`), so
         # that no message pays again for what else a key carries.
         set k [Decode [xsearch $stanza pubsub items item pubkey data -get body]]
-        if {$k ne "" && ![catch {::tacky::openpgp minimal $k} k]
-                && [string toupper [::tacky::openpgp fingerprint $k]] eq $fpr
-                && [NamesOwner $k [dict get $KeyReads $token bare]]} {
-            dict set KeyReads $token got $fpr $k
+        if {$k ne ""} {
+            if {![catch {::tacky::openpgp minimal $k} m opts]} {
+                if {[string length $m] <= $::tacky::xmpp::client::ox::PEER_KEY_BYTES
+                        && [string toupper [::tacky::openpgp fingerprint $m]] eq $fpr
+                        && [NamesOwner $m [dict get $KeyReads $token bare]]} {
+                    dict set KeyReads $token got $fpr $m
+                }
+            } elseif {[lindex [dict get $opts -errorcode] end] eq "REVOKED"
+                    && ![catch {::tacky::openpgp fingerprint $k} f] && [string toupper $f] eq $fpr} {
+                # Signed by the key itself, so nobody else can say it.
+                dict set KeyReads $token revoked $fpr 1
+            }
         }
         dict set KeyReads $token left [expr {[dict get $KeyReads $token left] - 1}]
         if {[dict get $KeyReads $token left] == 0} { $self PeerRead $token }
@@ -938,7 +1001,14 @@ tacky::type tacky_ox {
         dict for {f k} $keys { dict set keys $f listed 0 }
         foreach e [dict get $r listed] {
             lassign $e f d
-            if {[dict exists $r got $f]} {
+            if {[dict exists $r revoked $f]} {
+                # For good, whatever copy of it is served later. The key
+                # stays for the messages it signed; one never read before is
+                # noted without it, for the host to be told why.
+                jlog inform "ox: $bare revoked the OpenPGP key $f"
+                dict set keys $f [dict merge [dict create key "" trust undecided first $now] \
+                    [dict getdef $keys $f {}] [dict create date $d listed 1 revoked 1]]
+            } elseif {[dict exists $r got $f]} {
                 set k [dict getdef $keys $f [dict create trust undecided first $now]]
                 dict set keys $f [dict merge $k [dict create key \
                     [binary encode base64 [dict get $r got $f]] date $d listed 1]]
@@ -980,13 +1050,15 @@ tacky::type tacky_ox {
         set out {}
         dict for {f k} [$self PeerKeys $bare] {
             set own [expr {$bare eq [$self Me] && $f eq [$self fingerprint]}]
-            lappend out [dict create fingerprint $f trust [expr {$own ? "trusted" : [dict get $k trust]}] \
+            lappend out [dict create fingerprint $f trust [if {$own} {string cat trusted} else {dict get $k trust}] \
                 usable [$self KeyUsable $bare $f] active [dict get $k listed] \
+                revoked [dict getdef $k revoked 0] encrypts [expr {$own || [Encrypts $k]}] \
                 created [dict get $k date] first_seen [dict get $k first]]
         }
         lsort -command {apply {{a b} {
             set d [expr {[dict get $b active] - [dict get $a active]}]
-            expr {$d ? $d : [string compare [dict get $b created] [dict get $a created]]}
+            if {$d} { return $d }
+            string compare [dict get $b created] [dict get $a created]
         }}} $out
     }
 
@@ -1060,7 +1132,8 @@ tacky::type tacky_ox {
 
     # Whether a message to J would go now, and why not: `no_key` (this
     # device has none of the account's), `key_elsewhere`, `peer_unknown` (their
-    # keys not read yet), `peer_no_key`, `peer_untrusted`; "" when it would.
+    # keys not read yet), `peer_no_key`, `peer_key_unusable` (all they have
+    # are revoked or expired), `peer_untrusted`; "" when it would.
     tackymethod chat_state {args} {
         set bare [$self ChatOf [dict get $args -jid]]
         set n [llength [$self SendKeys $bare]]
@@ -1073,7 +1146,13 @@ tacky::type tacky_ox {
         if {![dict size $Key]} { return [expr {[llength $PepList] ? "key_elsewhere" : "no_key"}] }
         if {[llength [$self SendKeys $bare]]} { return "" }
         set rec [$self Peer $bare]
-        dict for {f k} [dict get $rec keys] { if {[dict get $k listed]} { return peer_untrusted } }
+        set listed 0
+        dict for {f k} [dict get $rec keys] {
+            if {![dict get $k listed]} continue
+            if {[Encrypts $k]} { return peer_untrusted }
+            set listed 1
+        }
+        if {$listed} { return peer_key_unusable }
         expr {[dict get $rec at] ? "peer_no_key" : "peer_unknown"}
     }
 
@@ -1084,7 +1163,7 @@ tacky::type tacky_ox {
 
     # NODES (and BODY) for CHAT inside one <openpgp/>, to every used key of
     # the contact and ours.
-    method Seal {chat nodes} {
+    method Seal {chat nodes {check 0}} {
         set bare [$self ChatOf $chat]
         if {![dict size $Key]} {
             if {!$Live || (![llength $PepList] && $NoKey eq "")} {
@@ -1093,7 +1172,7 @@ tacky::type tacky_ox {
                 if {![llength $Waiting]} { $self ensure [mymethod KeyMade $bare] [mymethod KeyNotMade $bare] }
                 NotReady "the account's OpenPGP key is not ready"
             }
-            Terminal NO_KEY [expr {$NoKey ne "" ? $NoKey : "the account's OpenPGP key is on another device"}]
+            Terminal NO_KEY [if {$NoKey ne ""} {set NoKey} else {string cat "the account's OpenPGP key is on another device"}]
         }
         set keys [$self SendKeys $bare]
         # The list as this session read it, within the hour.
@@ -1111,16 +1190,23 @@ tacky::type tacky_ox {
             Terminal NO_PEER_KEY [dict get {
                 peer_unknown   "their OpenPGP keys could not be read"
                 peer_no_key    "they have no OpenPGP key"
+                peer_key_unusable "their OpenPGP key is revoked or expired"
                 peer_untrusted "none of their OpenPGP keys is trusted"
             } [$self WhyNot $bare]]
         }
         dict for {f k} [$self PeerKeys [$self Me]] {
-            if {[dict get $k trust] eq "trusted" && $f ne [dict get $Key fpr]} {
+            if {[dict get $k trust] eq "trusted" && $f ne [dict get $Key fpr] && [Encrypts $k]} {
                 lappend keys [binary decode base64 [dict get $k key]]
             }
         }
-        if {[catch {::tacky::xmpp::ox signcrypt [list $bare] $nodes [list {*}$keys [$self public]] [$self secret]} el]} {
+        if {[catch {::tacky::xmpp::ox signcrypt [list $bare] $nodes [list {*}$keys [$self public]] [$self secret] digest} el]} {
             Terminal FAILED "the message was not encrypted: $el"
+        }
+        if {!$check} {
+            dict set Sealing [Short [dict get $el body]] [list [tacky::clock seconds] $digest]
+            if {[dict size $Sealing] > $::tacky::xmpp::client::ox::WAIT_MAX} {
+                dict unset Sealing [lindex [dict keys $Sealing] 0]
+            }
         }
         return $el
     }
@@ -1145,7 +1231,7 @@ tacky::type tacky_ox {
     method encrypt_envelope {chat nodes} { $self Seal $chat $nodes }
     method envelope_check {chat} {
         # Sealing is all a check costs, and says what is missing.
-        if {[catch {$self Seal $chat {}} err opts]} { return [list [dict get $opts -errorcode] $err] }
+        if {[catch {$self Seal $chat {} 1} err opts]} { return [list [dict get $opts -errorcode] $err] }
         return ""
     }
     method IsEnabled {chat} { return 1 }
@@ -1185,6 +1271,64 @@ tacky::type tacky_ox {
         expr {[$self Usable] && [xsearch $stanza -get @type] ni {error groupchat} && [OxNode $stanza] ne ""}
     }
 
+    # ------------------------------------------------------------ replays
+
+    # A stanza's own ids, what a copy of it (a carbon, the archive's) has too.
+    proc IdsOf {stanza} {
+        Short "[xsearch $stanza -get @id]\n[xsearch $stanza origin-id -ns urn:xmpp:sid:0 -get @id]"
+    }
+
+    # A signed envelope DIGEST of the time TIME, come in a stanza of the ids
+    # IDS: 1 when it is a replay. The first is noted and a message. After
+    # it, one with other ids is not: whoever carries our messages can wrap
+    # what was once said in a new stanza. Nor one with the same ids that
+    # comes LIVE, whose first was handled; the archive's is, for its row's
+    # archive id and for a store that lost the row.
+    method Seen {digest time ids live} {
+        set t [$store module_get_text $accountId $::tacky::xmpp::client::ox::MODULE seen.$digest]
+        if {$t eq ""} {
+            $self Note $digest $time $ids
+            return 0
+        }
+        if {!$live && [lindex $t 1] eq $ids} { return 0 }
+        jlog inform "ox: an OpenPGP message that came before is not taken again"
+        return 1
+    }
+
+    method Note {digest time ids} {
+        $self Put seen.$digest [list $time $ids]
+        if {[incr Noted] == 1 || $Noted > $::tacky::xmpp::client::ox::SEEN_MAX / 10} {
+            set Noted 1
+            tacky::clock after idle [mymethod PruneSeen]
+        }
+    }
+
+    # The oldest of the noted past SEEN_MAX, by their signed time, go.
+    method PruneSeen {} {
+        set all {}
+        foreach {k v} [$store module_prefix $accountId $::tacky::xmpp::client::ox::MODULE seen.] {
+            lappend all [list [lindex $v 0] $k]
+        }
+        set over [expr {[llength $all] - $::tacky::xmpp::client::ox::SEEN_MAX}]
+        if {$over <= 0} return
+        $store commit [lmap e [lrange [lsort -integer -index 0 $all] 0 $over-1] {
+            ::tacky::core::storage::op_module_delete $accountId $::tacky::xmpp::client::ox::MODULE [lindex $e 1]
+        }]
+    }
+
+    # STANZA was written (client.tcl write): the id our envelope went under,
+    # so that a server cannot bring it back as another message of ours.
+    method Wrote {stanza} {
+        if {![dict size $Sealing]} return
+        set el [OxNode $stanza]
+        if {$el eq ""} return
+        set k [Short [dict get $el body]]
+        if {![dict exists $Sealing $k]} return
+        lassign [dict get $Sealing $k] time digest
+        dict unset Sealing $k
+        $self Note $digest $time [IdsOf $stanza]
+    }
+
     # The live chain: a 1:1 <openpgp/>. One with a mail gateway's <mail/>
     # beside it is not XEP-0374's.
     method OnMessage {stanza} {
@@ -1204,7 +1348,8 @@ tacky::type tacky_ox {
             }
             return 1
         }
-        set n [$self Open $stanza ""]
+        set n [$self Open $stanza "" 1]
+        if {$n eq ""} { return 1 }
         if {[dict getdef $n unsigned 0] && [$self MayFetch $bare]} {
             dict set PeerWait $bare [list $stanza]
             $self Fetch $bare [mymethod OnSignerKeys $bare]
@@ -1220,11 +1365,14 @@ tacky::type tacky_ox {
         foreach s $waiting { $self Deliver $s }
     }
 
-    method Deliver {stanza} { $client message OnMessage [$self Open $stanza ""] }
+    method Deliver {stanza} {
+        set n [$self Open $stanza "" 1]
+        if {$n ne ""} { $client message OnMessage $n }
+    }
 
     # An archived <openpgp/> (message.tcl Open): opened with the keys known
     # now, or the node. A contact's whose signer is not known yet is noted,
-    # to be told once their keys are read (Sign).
+    # to be told once their keys are read (Sign). "" for a replay.
     method decryptForwarded {node {ts ""}} {
         if {[xsearch $node -get @type] in {error groupchat}} { return $node }
         if {[OxNode $node] eq "" || [xsearch $node mail -ns https://ns.another.im/mail/0 -get node] ne ""
@@ -1233,11 +1381,12 @@ tacky::type tacky_ox {
         }
         set at [expr {[string is entier -strict $ts] && $ts > 0 ? $ts / 1000000 : ""}]
         set n [$self Open $node $at]
+        if {$n eq ""} { return "" }
         set bare [$self SignerOf $node]
         if {[dict getdef $n unsigned 0] && [xsearch $node -get @id] ne ""
                 && ([dict exists $Unsigned $bare] || [$self MayFetch $bare])} {
             set first [expr {![dict exists $Unsigned $bare]}]
-            dict lappend Unsigned $bare [list $node $at]
+            dict lappend Unsigned $bare [list $node $at $ts]
             dict set Unsigned $bare [lrange [dict get $Unsigned $bare] end-[expr {
                 $::tacky::xmpp::client::ox::WAIT_MAX - 1}] end]
             if {$first} { $self Fetch $bare [mymethod OnUnsignedKeys $bare] }
@@ -1256,18 +1405,22 @@ tacky::type tacky_ox {
         set rows [dict getdef $Unsigned $bare {}]
         dict unset Unsigned $bare
         foreach r $rows {
-            lassign $r node at
+            lassign $r node at ts
             set n [$self Open $node $at]
             set fp [dict getdef $n sender_fp ""]
             if {$fp eq ""} continue
-            catch {$client message SetSigner $bare [xsearch $node -get @id] $fp}
+            if {[catch {$client message SetSigner $bare [xsearch $node -get @id] $fp $node $ts} err]} {
+                jlog warn "ox: an archived message not told its signer: $err"
+            }
         }
     }
 
     # STANZA's <openpgp/> opened into a plaintext stanza (openpgp_decrypted,
-    # sender_fp pgp:<signer>, `unsigned` 1 when no key known here signed it),
-    # or its notice row when it does not open.
-    method Open {stanza at} {
+    # sender_fp pgp:<signer> with openpgp_time, when it was signed, and
+    # openpgp_sealed for a key we use; `unsigned` 1 when no key known here
+    # signed it), its notice row when it does not open, or "" for a replay,
+    # LIVE 1 for one that is not the archive's.
+    method Open {stanza at {live 0}} {
         set bare [$self SignerOf $stanza]
         if {$at eq ""} {
             set d [xsearch $stanza delay -ns urn:xmpp:delay -get @stamp]
@@ -1284,12 +1437,21 @@ tacky::type tacky_ox {
             jlog inform "ox: an OpenPGP message for someone else refused"
             return [$self Unreadable $stanza]
         }
+        set signer [dict get $r signer]
+        if {$signer ne "" && [$self Seen [dict get $r digest] [dict get $r time] [IdsOf $stanza] $live]} {
+            return ""
+        }
         set n [$self Outer $stanza [dict get $r payload]]
         dict lappend n children {*}[dict get $r payload]
         dict set n openpgp_decrypted 1
-        set signer [dict get $r signer]
-        dict set n sender_fp [expr {$signer ne "" ? "pgp:$signer" : ""}]
-        if {$signer eq ""} { dict set n unsigned 1 }
+        if {$signer eq ""} {
+            dict set n sender_fp ""
+            dict set n unsigned 1
+        } else {
+            dict set n sender_fp pgp:$signer
+            dict set n openpgp_time [dict get $r time]
+            if {[$self KeyUsable $bare $signer]} { dict set n openpgp_sealed 1 }
+        }
         return $n
     }
 

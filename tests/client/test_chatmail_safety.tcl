@@ -906,6 +906,16 @@ test chatmail-an-old-correction-takes-nothing-back {
     list $out [dict get [c message messagestore rowByTarget [::cs::bob] $id] body]
 } -result {newest newest}
 
+test chatmail-a-text-that-reads-as-a-number {
+    a message 0x10 and a group of that name: the text and the subject stay as written
+} {*}$::mf::common -body {
+    ::cs::hello
+    ::cs::feed c [::cs::mail c [::cs::bob] bob@example.org {text "0x10"} [e ox secret]]
+    set c [::tacky::xmpp::chatmail compose {from {name 007 addr bob@example.org} to ann@example.net msgid Mr.subjectsubj1@example.org text x
+        group {id abcdefghijk name 0x10}}]
+    list [dict get [::cs::last c [::cs::bob]] body] [dict get [::tacky::xmpp::chatmail::read [dict get $c message]] subject]
+} -result {0x10 0x10}
+
 # ---- order, receipts, forwards, groups ------------------------------------------------
 
 test chatmail-mails-leave-in-the-order-they-were-written {

@@ -718,4 +718,200 @@ test ox-a-key-that-is-not-its-fingerprints-or-the-contacts-is-not-taken {
     list [expr {[lmap t $::t { dict get $t fingerprint }] eq [list [dict get $k fpr]]}] [llength $::oxf::Asked(c)]
 } -result {1 9}
 
+# -- keys gone bad, replays, envelopes nobody signed ------------------------------
+
+test ox-a-revoked-key-is-never-used-again {
+    bob's client published his key and later revoked it: the message in between goes to it, none after; the host hears which key and the chat says why; the old copy served again afterwards, dated newer, changes nothing, and what the key signs is untrusted
+} {*}$::oxf::common -body {
+    ::oxf::up c c
+    ::oxf::publish bob@example.org 2026-01-01T00:00:00Z [list $::oxf::BobPub] c
+    c ox ensure [list set ::got]
+    ::oxf::pump
+    c ox set_enabled -jid bob@example.org -value 1
+    ::oxf::pump
+    ::oxf::say c one
+    set out [list [::oxf::reads c $::oxf::BobSec]]
+    set ::_emitted {}
+    ::oxf::publish bob@example.org 2026-02-01T00:00:00Z [list $::oxf::BobRevoked] c
+    set row [lindex [dict get [lindex [::oxf::events ox <TrustList>] end] -trustList] 0]
+    set state {{} { set s [c ox chat_state -jid bob@example.org]; list [dict get $s sendable] [dict get $s reason] }}
+    set n [llength $::oxf::Dropped]
+    ::oxf::say c two
+    lappend out [dict get $row revoked] [dict get $row usable] [dict get $row encrypts] {*}[apply $state]
+    ::oxf::publish bob@example.org 2026-03-01T00:00:00Z [list $::oxf::BobPub] c
+    ::oxf::say c three
+    lappend out {*}[apply $state] [expr {[llength $::oxf::Dropped] - $n}] \
+        [lmap r [::oxf::rowsOf c bob@example.org] { dict get $r server_status }]
+    c conn feed [j message -type chat -from bob@example.org/x -to ann@example.net -id r1 {
+        j #as-is [::oxf::sealed c [::oxf::xml ann@example.net "by the old key"] $::oxf::BobSec]
+    }]
+    ::oxf::pump
+    lappend out [dict get [::oxf::shown c bob@example.org] untrusted_sender]
+} -result {1 1 0 0 0 peer_key_unusable 0 peer_key_unusable 0 {pending failed failed} 1}
+
+test ox-a-key-revoked-before-it-was-read-is-told-too {
+    the first ann reads of bob's key is that he revoked it: it is on the host's list as such, and the chat says why nothing goes
+} {*}$::oxf::common -body {
+    ::oxf::up c c
+    ::oxf::publish bob@example.org 2026-02-01T00:00:00Z [list $::oxf::BobRevoked] c
+    c ox ensure [list set ::got]
+    ::oxf::pump
+    c ox trust_list -jid bob@example.org -command [list set ::t]
+    ::oxf::pump
+    set t [lindex $::t 0]
+    list [dict get $t revoked] [dict get $t usable] [dict get $t encrypts] [dict get $t active] \
+        [dict get [c ox chat_state -jid bob@example.org] reason]
+} -result {1 0 0 1 peer_key_unusable}
+
+test ox-an-expired-key-beside-a-good-one-stops-no-message {
+    bob lists a key that expired in 2021 and a good one: the message goes to the good one; with the expired one alone it does not go, and the chat says why
+} {*}$::oxf::common -body {
+    ::oxf::up c c
+    ::oxf::publish bob@example.org 2026-01-01T00:00:00Z [list $::oxf::BobExpired $::oxf::BobPub] c
+    c ox ensure [list set ::got]
+    ::oxf::pump
+    c ox set_enabled -jid bob@example.org -value 1
+    ::oxf::pump
+    ::oxf::say c one
+    set out [list [::oxf::reads c $::oxf::BobSec] [dict get [c ox chat_state -jid bob@example.org] keys] \
+        [lsort [lmap t [c ox trust_list -jid bob@example.org] { dict get $t encrypts }]]]
+    ::oxf::publish bob@example.org 2026-02-01T00:00:00Z [list $::oxf::BobExpired] c
+    ::oxf::say c two
+    lappend out [dict get [c ox chat_state -jid bob@example.org] reason] [dict get [::oxf::last c bob@example.org] server_status]
+} -result {1 1 {0 1} peer_key_unusable failed}
+
+# STANZA as the archive holds it under SID, stamped now, taken in by CL.
+proc ::oxf::archived {cl chat stanza sid} {
+    dict set stanza ns jabber:client
+    set res [j result -ns urn:xmpp:mam:2 -id $sid { j forwarded -ns urn:xmpp:forward:0 {
+        j delay -ns urn:xmpp:delay -stamp [now]
+        j #as-is $stanza
+    } }]
+    lassign [$cl message IngestMamBatch $chat [dict create messages [list $res]]] parsed toStore
+    $cl message messagestore store $toStore
+    pump
+}
+proc ::oxf::words {cl chat} { lmap r [rowsOf $cl $chat] { dict get $r body } }
+
+test ox-an-envelope-seen-before-is-no-new-message {
+    bob's message handed over again under another id, live or from the archive, and once more under its own, is one row; its archive copy is that row too; ann's own message brought back as a carbon under another id is no second one of hers; the same words said twice are two
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    ::oxf::say e "pay him"
+    set s [::oxf::hand e c]
+    set again $s
+    dict set again attrs id other
+    dict set again children [lmap k [dict get $s children] { if {[dict get $k tag] eq "origin-id"} continue; set k }]
+    c conn feed $again
+    c conn feed $s
+    ::oxf::pump
+    ::oxf::archived c bob@example.org $again arch-1
+    ::oxf::archived c bob@example.org $s arch-2
+    set out [list [::oxf::words c bob@example.org]]
+    ::oxf::say e "pay him"
+    ::oxf::hand e c
+    lappend out [::oxf::words c bob@example.org]
+    ::oxf::say c "I agree"
+    set mine [::oxf::lastSent c]
+    dict set mine attrs id mine2
+    dict set mine attrs from ann@example.net/other
+    dict set mine attrs to bob@example.org
+    dict set mine ns jabber:client
+    dict set mine children [lmap k [dict get $mine children] { if {[dict get $k tag] eq "origin-id"} continue; set k }]
+    c conn feed [j message -from ann@example.net -to ann@example.net/phone {
+        j sent -ns urn:xmpp:carbons:2 { j forwarded -ns urn:xmpp:forward:0 { j #as-is $mine } } }]
+    ::oxf::pump
+    ::oxf::archived c bob@example.org $mine arch-3
+    lappend out [llength [::oxf::rowsOf c bob@example.org]]
+} -result {{{pay him}} {{pay him} {pay him}} 3}
+
+test ox-an-old-correction-undoes-no-newer-one {
+    a correction and a reaction the server held back and brings after newer ones, live or from the archive: the newer stand; in the order they were made, within one second too, the last one does
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    ::oxf::say e "zero"
+    ::oxf::hand e c
+    set id [dict get [::oxf::last c bob@example.org] origin_id]
+    set at {{ago} { clock format [expr {[clock seconds] - $ago}] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC }}
+    set n 0
+    set change {{ago body {how live} {emoji ""}} {
+        upvar 1 at at id id n n
+        set more [if {$emoji eq ""} { string cat "<replace xmlns='urn:xmpp:message-correct:0' id='$id'/>"
+            } else { string cat "<reactions xmlns='urn:xmpp:reactions:0' id='$id'><reaction>$emoji</reaction></reactions>" }]
+        set s [j message -type chat -from bob@example.org/laptop -to ann@example.net -id ed[incr n] {
+            j #as-is [::oxf::sealed c [::oxf::xml ann@example.net $body [apply $at $ago] $more] [e ox secret]]
+        }]
+        if {$how eq "live"} { c conn feed $s; ::oxf::pump } else { ::oxf::archived c bob@example.org $s arch-ed$n }
+        lindex [::oxf::words c bob@example.org] 0
+    }}
+    set out [list [apply $change 100 two] [apply $change 200 one] [apply $change 300 older archive] \
+        [apply $change 50 three] [apply $change 50 four] [apply $change 20 five archive]]
+    apply $change 10 x live 👍
+    apply $change 30 x live 👎
+    lappend out [dict keys [dict get [::oxf::shown c bob@example.org] reactions]] [llength [::oxf::rowsOf c bob@example.org]]
+} -result {two two two three four five 👍 1}
+
+test ox-what-nobody-signed-is-not-sealed {
+    a pin of a sealed message, an app's update and a call's answer in an envelope without a signature, which anyone can make: not taken; bob's own, signed, are
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    ::oxf::say e "pin me"
+    ::oxf::hand e c
+    set id [dict get [::oxf::last c bob@example.org] origin_id]
+    set out {}
+    set n 0
+    foreach sign [list "" [e ox secret]] {
+        foreach more [list "<pin xmlns='https://ns.another.im/pin/0' id='$id' action='pin'/>" \
+                "<x xmlns='urn:xmpp:webxdc:0'><json xmlns='urn:xmpp:json:0'>{\"a\":1}</json></x><thread xmlns='jabber:client'>app1</thread>"] {
+            set xml "<signcrypt xmlns='$::NS'><to jid='ann@example.net'/><time stamp='[::oxf::now]'/><rpad>x[incr n]</rpad><payload>$more</payload></signcrypt>"
+            c conn feed [j message -type chat -from bob@example.org/laptop -to ann@example.net -id u$n {
+                j origin-id -ns urn:xmpp:sid:0 -id u$n
+                j #as-is [::oxf::sealed c $xml $sign]
+            }]
+            ::oxf::pump
+        }
+        lappend out [llength [c chats shared_pins -jid bob@example.org]] [llength [::oxf::events webxdc <Update>]]
+    }
+    set row [dict create encryption openpgp sender_fp pgp:X]
+    foreach r [list {encryption ""} {encryption openpgp sender_fp ""} {encryption openpgp sender_fp pgp:X}] {
+        lappend out [::tacky_message::SealedRetractionOk $r $row]
+    }
+    set out
+} -result {0 0 1 1 0 0 1}
+
+test ox-an-archived-change-counts-once-its-signer-is-known {
+    a pin in the archive, read before bob's key was: taken once the key is
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set res {}
+    foreach {id more} {m1 {<body xmlns='jabber:client'>words</body>} m2 {<pin xmlns='https://ns.another.im/pin/0' id='m1' action='pin'/>}} {
+        set xml "<signcrypt xmlns='$::NS'><to jid='ann@example.net'/><time stamp='[::oxf::now]'/><rpad>$id</rpad><payload>$more</payload></signcrypt>"
+        lappend res [j result -ns urn:xmpp:mam:2 -id arch-$id { j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp [::oxf::now]
+            j message -ns jabber:client -type chat -from bob@example.org/x -to ann@example.net -id $id {
+                j origin-id -ns urn:xmpp:sid:0 -id $id
+                j #as-is [::oxf::sealed c $xml [e ox secret]]
+            }
+        } }]
+    }
+    lassign [c message IngestMamBatch bob@example.org [dict create messages $res]] parsed toStore
+    c message messagestore store $toStore
+    set before [llength [c chats shared_pins -jid bob@example.org]]
+    ::oxf::pump
+    list $before [llength [c chats shared_pins -jid bob@example.org]]
+} -result {0 1}
+
+test ox-the-envelopes-remembered-are-bounded {
+    of the envelopes noted the newest by their signed time stay
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    set max $::tacky::xmpp::client::ox::SEEN_MAX
+    set ::tacky::xmpp::client::ox::SEEN_MAX 5
+    foreach t {9 3 8 1 7 2 6} { c ox Note d$t $t x }
+    c ox PruneSeen
+    set ::tacky::xmpp::client::ox::SEEN_MAX $max
+    lmap {k v} [[c store] module_prefix [c account_id] ox seen.] { lindex $v 0 }
+} -result {3 6 7 8 9}
+
 cleanupTests

@@ -189,13 +189,18 @@ proc ::tacky::xmpp::chatmail::compose {opts} {
     set M ::tacky::xmpp::chatmail::mime
     set from [dict get $o from]
     set fromAddr [string tolower [dict get $from addr]]
-    set date [expr {[dict get $o date] eq "" ? [tacky::clock seconds] : [dict get $o date]}]
+    set date [dict get $o date]
+    if {$date eq ""} { set date [tacky::clock seconds] }
     set group [dict get $o group]
     set gid [dict getdef $group id ""]
     set gname [dict getdef $group name ""]
     set subject [dict get $o subject]
     if {$subject eq ""} {
-        set subject [expr {$gid ne "" ? $gname : "Message from [expr {[dict getdef $from name ""] ne "" ? [dict get $from name] : $fromAddr}]"}]
+        set subject $gname
+        if {$gid eq ""} {
+            set who [dict getdef $from name ""]
+            set subject "Message from [if {$who ne ""} {string cat $who} else {string cat $fromAddr}]"
+        }
     }
 
     # Headers, in mimefactory.rs's order where it matters.

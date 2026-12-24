@@ -260,7 +260,7 @@ tacky::type tacky_chatmail {
         # The first key ever seen of them (KnownKey).
         if {[dict getdef $st first_fpr ""] eq "" && [dict get $st public_key] ne ""} {
             set f [Fpr [dict get [$self Peer $addr] public_key]]
-            dict set st first_fpr [expr {$f ne "" ? $f : [Fpr [dict get $st public_key]]}]
+            dict set st first_fpr [if {$f ne ""} {string cat $f} else {Fpr [dict get $st public_key]}]
         }
         foreach k {public_key gossip_key verified_key} {
             if {[dict get $st $k] ne ""} { dict set st $k [binary encode base64 [dict get $st $k]] }
@@ -481,7 +481,7 @@ tacky::type tacky_chatmail {
     method Hint {to payload {cmd ""}} {
         if {!$Live} return
         $client iq request -type set -to $to -payload $payload \
-            -command [expr {$cmd eq "" ? [$self Cb OnHinted $to] : $cmd}]
+            -command [if {$cmd eq ""} {$self Cb OnHinted $to} else {string cat $cmd}]
     }
     method OnHinted {to stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
@@ -643,7 +643,7 @@ tacky::type tacky_chatmail {
         if {[xsearch $mail auth -get @dkim] eq "fail"} return
         set h [OuterHeaders $mail]
         set date [RfcTime [xsearch $mail -get @date]]
-        set ac [expr {[dict exists $h autocrypt] ? [::tacky::xmpp::chatmail::autocrypt parse [dict get $h autocrypt]] : ""}]
+        set ac [if {[dict exists $h autocrypt]} {::tacky::xmpp::chatmail::autocrypt parse [dict get $h autocrypt]}]
         # The keydata must be a key, or sends to the contact would fail.
         if {$ac ne ""} {
             dict set ac keydata [PeerKey [dict get $ac keydata]]
@@ -828,7 +828,7 @@ tacky::type tacky_chatmail {
 
     proc StanzaNs {stanza} {
         set ns [dict getdef $stanza ns ""]
-        expr {$ns eq "" ? "jabber:client" : $ns}
+        if {$ns eq ""} {string cat jabber:client} else {string cat $ns}
     }
 
     # One encrypted mail opened into a plaintext stanza for message.tcl
@@ -918,7 +918,7 @@ tacky::type tacky_chatmail {
         # Whether the signer's key was known before this mail to speak for the
         # sender, everywhere or in this group (Speaks): what may change a
         # group or hand on keys.
-        set known [expr {$own || $sender eq [$client bare] ? $signer ne "" : [$self Speaks $sender $signer $gid]}]
+        set known [expr {($own || $sender eq [$client bare]) ? $signer ne "" : !![$self Speaks $sender $signer $gid]}]
         # Taught once, live or archived (rule 6); a stranger's mail for its
         # step alone.
         set fresh [expr {($signer ne "" || [dict get $o step_signer] ne "") && [$self Fresh [dict get $r msgid]]}]
@@ -978,8 +978,8 @@ tacky::type tacky_chatmail {
             }
         }
         set room [string tolower [$self GroupId $gid]]@$domain
-        set stanza2 [$self Moved $stanza groupchat $room/[$self NickIn $gid $sender [expr {$here eq $room
-            ? [Unescape [jid resource [xsearch $stanza -get @from]]] : ""}]]]
+        set stanza2 [$self Moved $stanza groupchat $room/[$self NickIn $gid $sender [if {$here eq $room} {
+            Unescape [jid resource [xsearch $stanza -get @from]]}]]]
         set node [$self Render $stanza2 $r $fp]
         if {$node ne ""} { dict set node carrier_author mail:$sender }
         $client message MarkCarried $room chatmail
@@ -1011,8 +1011,8 @@ tacky::type tacky_chatmail {
                 if {$m ne $sender && [dict getdef [$self Get peer/$m] name ""] eq $name} { set alone 0 }
             }
         }
-        if {$here ne "" && $here in [list $sender "$name ($sender)" [expr {$alone ? $name : $sender}]]} { return $here }
-        set nick [expr {$name eq "" ? $sender : $alone ? $name : "$name ($sender)"}]
+        if {$here ne "" && $here in [list $sender "$name ($sender)" [if {$alone} {string cat $name} else {string cat $sender}]]} { return $here }
+        set nick [if {$name eq ""} {string cat $sender} elseif {$alone} {string cat $name} else {string cat "$name ($sender)"}]
         if {[string first / $nick] >= 0 || ![jid valid x@y.z/$nick]} { set nick [Escape $sender] }
         return $nick
     }
@@ -2125,7 +2125,7 @@ tacky::type tacky_chatmail {
         set g [$self Group $gid]
         if {$g eq "" || [dict getdef $g by ""] ne ""} {
             return -code error -errorcode {CHATMAIL GROUP_UNKNOWN} \
-                "nobody known here says who is in this group: write to [expr {$g eq "" ? "a member" : [lindex [dict get $g by] 0]}] first, or join by an invite"
+                "nobody known here says who is in this group: write to [if {$g eq ""} {string cat "a member"} else {lindex [dict get $g by] 0}] first, or join by an invite"
         }
         if {[$client bare] ni [dict getdef $g members {}]} {
             return -code error -errorcode {CHATMAIL NOT_MEMBER} "we are not in this group (any more)"
@@ -2226,9 +2226,11 @@ tacky::type tacky_chatmail {
             if {$mime eq ""} { set mime application/octet-stream }
             set name [file tail [dict getdef $att name ""]]
             if {$name eq ""} {
-                set name [expr {[dict getdef $row sticker 0]
-                    ? "sticker[dict getdef {image/png .png image/gif .gif image/jpeg .jpg image/webp .webp} $mime .webp]"
-                    : [file tail $path]}]
+                set name [if {[dict getdef $row sticker 0]} {
+                    string cat sticker [dict getdef {image/png .png image/gif .gif image/jpeg .jpg image/webp .webp} $mime .webp]
+                } else {
+                    file tail $path
+                }]
             }
             lappend out [dict create name $name mime $mime data $data]
         }
@@ -2305,7 +2307,7 @@ tacky::type tacky_chatmail {
     # marker (their rows ask for none).
     method Displayed {chat ts} {
         if {[catch {$client message MarkersEnabled} on] || !$on || ![llength [dict keys $St mdn/*]]} return
-        set own [expr {[$self GidOf $chat] ne "" ? "" : [$client bare]}]
+        set own [if {[$self GidOf $chat] eq ""} {$client bare}]
         set to {}
         foreach r [$client message messagestore inboundRowsBetween $chat 0 $ts $own 50] {
             set row [$client message messagestore rowAt $chat [dict get $r timestamp]]
@@ -2574,7 +2576,7 @@ tacky::type tacky_chatmail {
             return
         }
         set text [dict getdef $job text ""]
-        set body [expr {$text ne "" ? $text : [dict get [lindex $shares 0] url]}]
+        set body [if {$text ne ""} {string cat $text} else {dict get [lindex $shares 0] url}]
         if {[dict get $job kind] eq "message"} { $self StampRow $chat [dict get $job msgid] "" }
         $self WriteMail $job $to $hdrs shares $shares $body
     }
@@ -2604,7 +2606,7 @@ tacky::type tacky_chatmail {
         set msgid [dict get $job msgid]
         lassign [$self Addressing [dict get $job chat]] mtype to
         set clear [expr {$how in {mime shares}}]
-        set name [expr {$clear ? [$self OwnName] : ""}]
+        set name [if {$clear} {$self OwnName}]
         set stanza [j message -to $to -type $mtype -id $msgid {
             j mail -ns $NS -id $msgid {
                 foreach a $rcpts { j to -body $a }
@@ -2826,7 +2828,7 @@ tacky::type tacky_chatmail {
         set fpr ""
         if {$k ne "" && $Crypto} { catch {set fpr [string toupper [::tacky::openpgp fingerprint [dict get $k key]]]} }
         dict create addr $addr fpr $fpr verified [expr {[dict get $st verified_key] ne ""}] \
-            prefer [dict get $st prefer_encrypt] source [expr {$k eq "" ? "" : [dict get $k source]}] \
+            prefer [dict get $st prefer_encrypt] source [if {$k ne ""} {dict get $k source}] \
             recommendation [::tacky::xmpp::chatmail::autocrypt recommend $st]
     }
 

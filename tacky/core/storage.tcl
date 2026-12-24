@@ -607,7 +607,7 @@ set ::tacky::core::storage::MESSAGE_PATCH_SQL {
 # A correction's or reaction's time is on one of two clocks, which can be
 # minutes apart: 'server' (the archive's stamp, or a <delay/> the message
 # module trusts) or 'local' (ours: our own action, or a live stanza with no
-# stamp); '' is a row from before v3, read as local. A local one's mark
+# stamp), or its author's, 'signed' (an OpenPGP message's); '' is a row from before v3, read as local. A local one's mark
 # (edited_after, after_ts) is the newest server stamp its chat had shown
 # when it was taken, kept here per chat: it happened after that
 # (messagestore.tcl PatchWins).

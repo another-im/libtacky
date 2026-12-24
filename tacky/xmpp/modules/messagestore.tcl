@@ -2469,8 +2469,16 @@ tacky::type tacky_messagestore {
     # kept, read as local) with mark $heldAfter. Two server stamps that tie
     # go to the incoming one when $tieWins says it came after the other in
     # the archive's order (message.tcl EditTieWins).
+    #
+    # A third clock, `signed`: a signed OpenPGP message's own time, its
+    # author's word (message.tcl ParsePatch). It says when the patch was
+    # made however and whenever it came, so one is weighed by it against
+    # whatever is held, and what else comes from the archive against it.
     proc PatchWins {inTs inClock heldTs heldClock heldAfter {tieWins 0}} {
         if {$heldTs eq "" || $heldTs == 0} { return 1 }
+        if {$inClock eq "signed" || ($heldClock eq "signed" && $inClock eq "server")} {
+            return [expr {$inTs > $heldTs || ($tieWins && $inTs == $heldTs)}]
+        }
         if {$inClock ne "server"} { return 1 }
         if {$heldClock eq "server"} {
             return [expr {$inTs > $heldTs || ($tieWins && $inTs == $heldTs)}]

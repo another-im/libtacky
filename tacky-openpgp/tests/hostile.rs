@@ -2,6 +2,7 @@
 //! every limit reached and refused, a revoked key and subkey, other people's
 //! certifications, weak hashes and the secret keys this crate never takes.
 
+use std::num::NonZero;
 use std::time::{Duration, Instant};
 
 use pgp::composed::{
@@ -14,13 +15,12 @@ use pgp::packet::{
     SymEncryptedProtectedData,
 };
 use pgp::ser::Serialize;
-use pgp::types::{KeyDetails, Password, StringToKey, Tag, Timestamp};
-use rand::rand_core::UnwrapErr;
-use rand::rngs::SysRng;
+use pgp::types::{ExpirationDuration, KeyDetails, Password, StringToKey, Tag, Timestamp};
+use rand_core::OsRng;
 use tacky_openpgp::{self as openpgp, Error, MAX_ESKS, MAX_KEY, MAX_KEY_PARTS, MAX_SIGNATURES};
 
-fn rng() -> UnwrapErr<SysRng> {
-    UnwrapErr(SysRng)
+fn rng() -> OsRng {
+    OsRng
 }
 
 fn secret_of(k: &openpgp::Keypair) -> SignedSecretKey {
@@ -235,7 +235,9 @@ fn a_revoked_key_and_a_revoked_subkey_are_not_used() {
             .unwrap(),
     );
     let bytes = revoked.to_bytes().unwrap();
-    assert_eq!(openpgp::encrypt(b"x", &[&bytes], None, true).unwrap_err(), Error::Key);
+    assert_eq!(openpgp::encrypt(b"x", &[&bytes], None, true).unwrap_err(), Error::Revoked);
+    assert_eq!(openpgp::minimal(&bytes).unwrap_err(), Error::Revoked);
+    assert_eq!(openpgp::fingerprint(&bytes).unwrap(), a.fpr, "it can still be told which key");
     let d = openpgp::decrypt(&msg, &b.secret, b"", &[&bytes], 0).unwrap();
     assert_eq!((d.valid, d.skipped), (false, vec![0]));
     // Somebody else's word does not revoke it.
@@ -314,4 +316,104 @@ fn damaged_input_never_panics() {
             }
         }
     }
+}
+
+/// Keys GnuPG 2.4 made: a DSA one is not read at all; of an Ed25519 key with
+/// an Elgamal, a Cv25519 and a DSA subkey what is of today is, and used.
+#[test]
+fn old_algorithms_are_left_out_unparsed() {
+    let dsa = include_bytes!("openpgp/gnupg-dsa.pub");
+    let mixed = include_bytes!("openpgp/gnupg-mixed.pub");
+    assert_eq!(openpgp::fingerprint(dsa).unwrap_err(), Error::Key);
+    assert_eq!(openpgp::minimal(dsa).unwrap_err(), Error::Key);
+    let i = openpgp::info(mixed).unwrap();
+    assert_eq!(i.subkeys.iter().map(|s| s.algo.as_str()).collect::<Vec<_>>(), ["cv25519"]);
+    assert!(i.encrypts);
+    assert!(openpgp::encrypt(b"x", &[mixed], None, true).is_ok());
+    quick("1000 DSA keys refused", || (0..1000).for_each(|_| assert!(openpgp::minimal(dsa).is_err())));
+}
+
+/// A key of 2020, it and its subkey expiring so many days later.
+fn aged(key_days: Option<u32>, sub_days: Option<u32>) -> openpgp::Keypair {
+    use pgp::composed::{EncryptionCaps, SubkeyParamsBuilder};
+    use pgp::crypto::ecc_curve::ECCCurve;
+    use pgp::packet::KeyFlags;
+    let old = Timestamp::from_secs(1_600_000_000);
+    let mut sub = SubkeyParamsBuilder::default();
+    sub.key_type(KeyType::ECDH(ECCCurve::Curve25519Legacy)).can_encrypt(EncryptionCaps::All).created_at(old);
+    let mut k = SecretKeyParamsBuilder::default()
+        .key_type(KeyType::Ed25519Legacy)
+        .can_certify(true)
+        .can_sign(true)
+        .created_at(old)
+        .primary_user_id("old".into())
+        .subkey(sub.build().unwrap())
+        .build()
+        .unwrap()
+        .generate(&mut rng())
+        .unwrap();
+    let with = |typ, days: Option<u32>, flags: Option<KeyFlags>| {
+        let mut c = config(&k, typ, 1_600_000_000);
+        if let Some(d) = days {
+            let d = ExpirationDuration::from_secs(NonZero::new(d * 86_400).unwrap());
+            c.hashed_subpackets.push(Subpacket::regular(SubpacketData::KeyExpirationTime(d)).unwrap());
+        }
+        if let Some(f) = flags {
+            c.hashed_subpackets.push(Subpacket::regular(SubpacketData::KeyFlags(f)).unwrap());
+        }
+        c
+    };
+    let id = k.details.users[0].id.clone();
+    let cert = with(SignatureType::CertPositive, key_days, None)
+        .sign_certification(&k.primary_key, k.primary_key.public_key(), &Password::empty(), Tag::UserId, &id)
+        .unwrap();
+    let mut flags = KeyFlags::default();
+    flags.set_encrypt_comms(true);
+    let bind = with(SignatureType::SubkeyBinding, sub_days, Some(flags))
+        .sign_subkey_binding(&k.primary_key, k.primary_key.public_key(), &Password::empty(), k.secret_subkeys[0].key.public_key())
+        .unwrap();
+    k.details.users[0].signatures = vec![cert];
+    k.secret_subkeys[0].signatures = vec![bind];
+    openpgp::Keypair {
+        secret: k.to_bytes().unwrap().into(),
+        public: k.to_public_key().to_bytes().unwrap(),
+        fpr: format!("{:X}", k.fingerprint()),
+    }
+}
+
+#[test]
+fn an_expired_key_signs_and_receives_nothing() {
+    let me = openpgp::keygen("", "me@example.org").unwrap();
+    for (key, sub, signs, encrypts) in [(None, None, true, true), (Some(30), None, false, false), (None, Some(30), true, false)] {
+        let k = aged(key, sub);
+        let m = openpgp::encrypt(b"x", &[&me.public], Some((&k.secret, b"")), false).unwrap();
+        let d = openpgp::decrypt(&m, &me.secret, b"", &[&k.public], 0).unwrap();
+        assert_eq!(d.valid, signs, "{key:?} {sub:?}");
+        assert_eq!(openpgp::info(&k.public).unwrap().encrypts, encrypts);
+        assert_eq!(openpgp::encrypt(b"x", &[&k.public], None, false).is_ok(), encrypts);
+    }
+}
+
+#[test]
+fn a_signature_that_names_nobody_counts_as_none() {
+    let a = openpgp::keygen("", "ann@example.org").unwrap();
+    let sk = secret_of(&a);
+    let at = Subpacket::regular(SubpacketData::SignatureCreationTime(Timestamp::now())).unwrap();
+    let mut m = MessageBuilder::from_bytes("", &b"text"[..]);
+    m.sign_with_subpackets(&sk.primary_key, Password::empty(), HashAlgorithm::Sha256,
+        pgp::composed::SubpacketConfig::UserDefined { hashed: vec![at], unhashed: vec![] });
+    let sealed = seal(&m.to_vec(&mut rng()).unwrap(), &a);
+    let d = openpgp::decrypt(&sealed, &a.secret, b"", &[&a.public], 0).unwrap();
+    assert_eq!((d.valid, &d.plain[..]), (false, &b"text"[..]));
+}
+
+/// rPGP 0.22 reads a session key packet of more than 8 KiB as several.
+#[test]
+fn a_session_key_packet_of_many_kilobytes_is_refused() {
+    let a = openpgp::keygen("", "ann@example.org").unwrap();
+    let good = seal(&literal(b"hi"), &a);
+    let mut body = vec![3u8; 9000];
+    body[1..9].fill(0);
+    body[9] = 18;
+    assert_eq!(openpgp::decrypt(&[packet(1, &body), good].concat(), &a.secret, b"", &[], 0).unwrap_err(), Error::Message);
 }

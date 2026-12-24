@@ -2410,7 +2410,7 @@
         "enabled": {"type": "bool", "required": true, "doc": "The user set the chat to OpenPGP."},
         "jid": {"type": "jid", "required": true, "doc": "The contact's bare JID."},
         "keys": {"type": "int", "required": true, "doc": "How many keys of the contact a message goes to."},
-        "reason": {"type": "string", "required": true, "doc": "Why a message could not go now, \"\" when it could: `no_key` (the account has no key yet; the first message makes one), `key_elsewhere` (its key is on another device), `peer_unknown` (the contact's keys were not read yet; the first message reads them), `peer_no_key`, `peer_untrusted` (none of theirs is trusted)."},
+        "reason": {"type": "string", "required": true, "doc": "Why a message could not go now, \"\" when it could: `no_key` (the account has no key yet; the first message makes one), `key_elsewhere` (its key is on another device), `peer_unknown` (the contact's keys were not read yet; the first message reads them), `peer_no_key`, `peer_key_unusable` (all they have are revoked or expired: `ox trust_list` says which), `peer_untrusted` (none of theirs is trusted)."},
         "sendable": {"type": "bool", "required": true, "doc": "A message would go now."}
       }
     },
@@ -2439,10 +2439,12 @@
       "fields": {
         "active": {"type": "bool", "required": true, "doc": "On the contact's key list as last read. One that is not is kept for the messages it signed."},
         "created": {"type": "string", "required": true, "doc": "The key's date as the list gives it (XEP-0082), \"\" for none."},
+        "encrypts": {"type": "bool", "required": true, "doc": "A message can be encrypted to it now: not revoked, not expired, with an encryption subkey."},
         "fingerprint": {"type": "string", "required": true, "doc": "40 hex digits, uppercase."},
         "first_seen": {"type": "timestamp_s", "required": true, "doc": "When this device first read the key."},
+        "revoked": {"type": "bool", "required": true, "doc": "Its holder revoked it: never used again, whatever copy of it is served later. A message it signed is `untrusted_sender`."},
         "trust": {"type": "OxKeyTrust", "required": true, "doc": "The user's word."},
-        "usable": {"type": "bool", "required": true, "doc": "Messages go to it, and its signature counts."}
+        "usable": {"type": "bool", "required": true, "doc": "Its signature counts, and messages go to it while it is on the list and `encrypts`."}
       }
     },
     "PendingUpload": {

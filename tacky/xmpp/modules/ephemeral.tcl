@@ -389,8 +389,7 @@ tacky::type tacky_ephemeral {
             return -options $opts $err
         }
         if {$enc eq ""} { return [list $clear] }
-        list $enc [expr {$legacy ? $clear
-            : [$client message SealedMarker $enc]}]
+        list $enc [if {$legacy} {set clear} else {$client message SealedMarker $enc}]
     }
 
     # Write the negotiation $id of $chat, $form's nodes in it; $prev is

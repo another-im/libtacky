@@ -158,7 +158,7 @@ proc ::tacky::xmpp::chatmail::securejoin::parse {code} {
 
 # The SecureJoin step of a message whose headers (lower-cased names) are H.
 proc ::tacky::xmpp::chatmail::securejoin::step {h} {
-    set get [list apply {{h n} { expr {[dict exists $h $n] ? [string trim [dict get $h $n]] : ""} }} $h]
+    set get [list apply {{h n} { if {[dict exists $h $n]} { string trim [dict get $h $n] } }} $h]
     set inv [{*}$get secure-join-invitenumber]
     set sj [string tolower [{*}$get secure-join]]
     set out [dict create step "" kind vc inv "" auth [{*}$get secure-join-auth] \

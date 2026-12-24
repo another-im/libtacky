@@ -126,7 +126,6 @@ tacky/xmpp/modules/disco.tcl
     $Now
     [{*}$value $from $node] | $value
 tacky/xmpp/modules/ephemeral.tcl
-    $clear
     $t
     [dict get $Chats $chat]
     [dict getdef [dict get $Chats $chat] from read]

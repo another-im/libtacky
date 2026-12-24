@@ -26,18 +26,20 @@
  *   tacky::openpgp secret_encrypt SECRET PASSPHRASE | secret_decrypt BLOB PASSPHRASE
  *                                                -> XEP-0373's backup and back
  *   tacky::openpgp info KEY -> {fpr HEX userids {...} created SECS algo NAME
- *           subkeys {{fpr .. algo .. created .. usage ..} ...} secret 0|1}
+ *           subkeys {{fpr .. algo .. created .. usage ..} ...} secret 0|1
+ *           encrypts 0|1 (a message can be encrypted to it now)}
  *
  * Keys, messages and data are byte arrays (binary or armored keys and
  * messages both read); NAME, ADDR and passphrases are text, passed as
  * UTF-8. `signed_by` is the verifying key whose signature checked, "" when
  * none did, never a claimed issuer; `skipped` the indexes of the -verify
  * keys that did not read. A plaintext over -max (64 MiB when absent, 256 MiB
- * at most) is the MESSAGE error and nothing of it is kept. RSA, DSA and
- * Elgamal secret keys are refused (KEY).
+ * at most) is the MESSAGE error and nothing of it is kept. RSA secret
+ * keys are refused, DSA, Elgamal, Ed448 and X448 keys not read (KEY).
  *
  * Errors raise with -errorcode {TACKY OPENPGP <NAME>}: ARG, KEY, MESSAGE,
- * DECRYPT, PASSPHRASE or INTERNAL.
+ * DECRYPT, PASSPHRASE, REVOKED (its holder revoked the key; `fingerprint`
+ * still answers) or INTERNAL.
  *
  * Built with -DUSE_TCL_STUBS against the Tcl 9 stub library and
  * libtacky_openpgp.a (deps.mk); an embedder that links it statically
@@ -61,6 +63,7 @@ pgp_fail(Tcl_Interp *interp, int rc)
     case TACKY_OPENPGP_E_MESSAGE:    name = "MESSAGE";    msg = "openpgp: not a readable OpenPGP message"; break;
     case TACKY_OPENPGP_E_DECRYPT:    name = "DECRYPT";    msg = "openpgp: the message does not decrypt with this key or passphrase"; break;
     case TACKY_OPENPGP_E_PASSPHRASE: name = "PASSPHRASE"; msg = "openpgp: the passphrase does not unlock the secret key"; break;
+    case TACKY_OPENPGP_E_REVOKED:    name = "REVOKED";    msg = "openpgp: a revoked key"; break;
     default:                        name = "INTERNAL";   msg = "openpgp: internal error"; break;
     }
     ec = Tcl_NewListObj(0, NULL);
@@ -72,6 +75,17 @@ pgp_fail(Tcl_Interp *interp, int rc)
     return TCL_ERROR;
 }
 
+/* A string buffer freed, zeroed first: what it held may be a passphrase or
+ * the backup code (the Tcl value it came from is Tcl's to free). */
+static void
+pgp_ds_free(Tcl_DString *ds)
+{
+    volatile char *p = Tcl_DStringValue(ds);
+    Tcl_Size n = Tcl_DStringLength(ds);
+    while (n-- > 0) *p++ = 0;
+    Tcl_DStringFree(ds);
+}
+
 static int
 pgp_usage(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[], const char *usage)
 {
@@ -80,8 +94,7 @@ pgp_usage(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[], const char *
 }
 
 /* A text argument as UTF-8 bytes in `ds` (freed by the caller with
- * Tcl_DStringFree, which wipes nothing: a passphrase lives in the Tcl
- * value anyway). */
+ * pgp_ds_free). */
 static int
 pgp_utf8(Tcl_Interp *interp, Tcl_Obj *obj, Tcl_DString *ds)
 {
@@ -96,7 +109,7 @@ pgp_utf8(Tcl_Interp *interp, Tcl_Obj *obj, Tcl_DString *ds)
     rc = Tcl_UtfToExternalDStringEx(interp, utf8, src, len, TCL_ENCODING_PROFILE_STRICT, ds, NULL);
     Tcl_FreeEncoding(utf8);
     if (rc != TCL_OK) {
-        Tcl_DStringFree(ds);
+        pgp_ds_free(ds);
         return TCL_ERROR;
     }
     return TCL_OK;
@@ -223,13 +236,13 @@ PgpKeygenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     if (objc != 3) return pgp_usage(interp, 1, objv, "name addr");
     if (pgp_utf8(interp, objv[1], &name) != TCL_OK) return TCL_ERROR;
     if (pgp_utf8(interp, objv[2], &addr) != TCL_OK) {
-        Tcl_DStringFree(&name);
+        pgp_ds_free(&name);
         return TCL_ERROR;
     }
     rc = tacky_openpgp_keygen((const uint8_t *) Tcl_DStringValue(&name), (size_t) Tcl_DStringLength(&name),
                                      (const uint8_t *) Tcl_DStringValue(&addr), (size_t) Tcl_DStringLength(&addr), &r);
-    Tcl_DStringFree(&name);
-    Tcl_DStringFree(&addr);
+    pgp_ds_free(&name);
+    pgp_ds_free(&addr);
     if (rc != 0) return pgp_fail(interp, rc);
     pub = tacky_openpgp_public(r, &plen);
     d = Tcl_NewDictObj();
@@ -291,7 +304,7 @@ PgpArmorCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     } else {
         if (pgp_text_or_bytes(interp, objv[1], &in) != TCL_OK) return TCL_ERROR;
         rc = tacky_openpgp_dearmor((const uint8_t *) Tcl_DStringValue(&in), (size_t) Tcl_DStringLength(&in), &r);
-        Tcl_DStringFree(&in);
+        pgp_ds_free(&in);
     }
     if (rc != 0) return pgp_fail(interp, rc);
     p = tacky_openpgp_data(r, &len);
@@ -328,13 +341,13 @@ PgpEncryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
         && Tcl_GetIndexFromObj(interp, v[O_FORMAT], formats, "format", 0, &format) != TCL_OK) return TCL_ERROR;
     if (pgp_utf8(interp, v[O_PASS], &pass) != TCL_OK) return TCL_ERROR;
     if (pgp_key_list(interp, v[O_TO], &to, &toLens, &nTo) != TCL_OK) {
-        Tcl_DStringFree(&pass);
+        pgp_ds_free(&pass);
         return TCL_ERROR;
     }
     rc = tacky_openpgp_encrypt(plain, (size_t) plainLen, to, toLens, nTo, sign, (size_t) signLen,
                                       (const uint8_t *) Tcl_DStringValue(&pass), (size_t) Tcl_DStringLength(&pass),
                                       (compress ? TACKY_OPENPGP_COMPRESS : 0) | formatFlags[format], &r);
-    Tcl_DStringFree(&pass);
+    pgp_ds_free(&pass);
     if (to) Tcl_Free((char *) to);
     if (toLens) Tcl_Free((char *) toLens);
     if (rc != 0) return pgp_fail(interp, rc);
@@ -375,7 +388,7 @@ PgpDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[]
     rc = tacky_openpgp_decrypt(msg, (size_t) msgLen, key, (size_t) keyLen,
                                       (const uint8_t *) Tcl_DStringValue(&pass), (size_t) Tcl_DStringLength(&pass),
                                       ver, verLens, nVer, max, &r);
-    Tcl_DStringFree(&pass);
+    pgp_ds_free(&pass);
     if (ver) Tcl_Free((char *) ver);
     if (verLens) Tcl_Free((char *) verLens);
     if (rc != 0) return pgp_fail(interp, rc);
@@ -403,7 +416,7 @@ PgpSignCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     if (pgp_utf8(interp, v[1], &pass) != TCL_OK) return TCL_ERROR;
     rc = tacky_openpgp_sign(data, (size_t) dataLen, key, (size_t) keyLen,
                                    (const uint8_t *) Tcl_DStringValue(&pass), (size_t) Tcl_DStringLength(&pass), &r);
-    Tcl_DStringFree(&pass);
+    pgp_ds_free(&pass);
     if (rc != 0) return pgp_fail(interp, rc);
     Tcl_SetObjResult(interp, pgp_data(r));
     tacky_openpgp_free(r);
@@ -448,14 +461,14 @@ PgpSymEncryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
     if (v[0] != NULL && (sign = atcl_bytes(interp, v[0], &signLen)) == NULL) return TCL_ERROR;
     if (pgp_utf8(interp, objv[2], &pass) != TCL_OK) return TCL_ERROR;
     if (pgp_utf8(interp, v[1], &signPass) != TCL_OK) {
-        Tcl_DStringFree(&pass);
+        pgp_ds_free(&pass);
         return TCL_ERROR;
     }
     rc = tacky_openpgp_symmetric_encrypt(data, (size_t) dataLen,
             (const uint8_t *) Tcl_DStringValue(&pass), (size_t) Tcl_DStringLength(&pass), sign, (size_t) signLen,
             (const uint8_t *) Tcl_DStringValue(&signPass), (size_t) Tcl_DStringLength(&signPass), &r);
-    Tcl_DStringFree(&pass);
-    Tcl_DStringFree(&signPass);
+    pgp_ds_free(&pass);
+    pgp_ds_free(&signPass);
     if (rc != 0) return pgp_fail(interp, rc);
     Tcl_SetObjResult(interp, pgp_data(r));
     tacky_openpgp_free(r);
@@ -488,7 +501,7 @@ PgpSymDecryptCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const obj
     }
     rc = tacky_openpgp_symmetric_decrypt(msg, (size_t) msgLen,
             (const uint8_t *) Tcl_DStringValue(&pass), (size_t) Tcl_DStringLength(&pass), ver, verLens, nVer, max, &r);
-    Tcl_DStringFree(&pass);
+    pgp_ds_free(&pass);
     if (ver) Tcl_Free((char *) ver);
     if (verLens) Tcl_Free((char *) verLens);
     if (rc != 0) return pgp_fail(interp, rc);
@@ -511,7 +524,7 @@ PgpSecretCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     if (pgp_utf8(interp, objv[2], &pass) != TCL_OK) return TCL_ERROR;
     rc = (cd ? tacky_openpgp_secret_encrypt : tacky_openpgp_secret_decrypt)(
         in, (size_t) inLen, (const uint8_t *) Tcl_DStringValue(&pass), (size_t) Tcl_DStringLength(&pass), &r);
-    Tcl_DStringFree(&pass);
+    pgp_ds_free(&pass);
     if (rc != 0) return pgp_fail(interp, rc);
     Tcl_SetObjResult(interp, pgp_data(r));
     tacky_openpgp_free(r);
@@ -557,6 +570,7 @@ PgpInfoCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     }
     Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("subkeys", -1), subs);
     Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("secret", -1), Tcl_NewIntObj(secret));
+    Tcl_DictObjPut(NULL, d, Tcl_NewStringObj("encrypts", -1), Tcl_NewIntObj(tacky_openpgp_info_encrypts(info)));
     tacky_openpgp_info_free(info);
     Tcl_SetObjResult(interp, d);
     return TCL_OK;

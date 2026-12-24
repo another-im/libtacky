@@ -357,7 +357,7 @@ tacky::type tacky_chats {
         # An OpenPGP message is held to the same (ox.tcl).
         set sealed [expr {([dict exists $msgNode decrypted]
             && [dict getdef $msgNode omemo_profile ""] eq "v2")
-            || [dict exists $msgNode openpgp_decrypted]}]
+            || [dict exists $msgNode openpgp_sealed]}]
         if {!$sealed && [$self TargetSealed $chat $target]} {
             jlog inform "shared pin of $target in $chat from $from dropped: the message came sealed, the marker did not"
             return $drop
@@ -468,7 +468,7 @@ tacky::type tacky_chats {
     method ApplySharedPin {chat r} {
         $self LoadShared $chat
         set target [dict get $r target_id]
-        set at [dict get $r timestamp]
+        set at [dict getdef $r order_ts [dict get $r timestamp]]
         set mid [dict get $r marker_id]
         set clock [dict getdef $r clock server]
         set sealed [dict getdef $r sealed 1]
@@ -481,6 +481,14 @@ tacky::type tacky_chats {
             set old [dict get $pins $target]
             set prev [dict getdef $old sealed_prev ""]
             if {$mid ne "" && [dict get $old marker] eq $mid} {
+                # The same marker, read again now that its signer is known
+                # (message.tcl SetSigner): what the sealed one says.
+                if {$sealed && ![dict getdef $old sealed 1]} {
+                    dict set pins $target $entry
+                    $self StoreShared $chat $pins
+                    $client emit chats <SharedPins> -jid $chat -pins [$self SharedList $chat]
+                    return
+                }
                 if {$clock eq "server" && [dict getdef $old clock server] ne "server"} {
                     dict set old at $at
                     dict set old clock server

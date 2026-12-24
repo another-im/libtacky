@@ -8044,13 +8044,21 @@ tacky::type tacky_message {
         $client ox $method $chatJid {*}$args
     }
 
-    # An archived OpenPGP row whose signer is known now (ox.tcl Sign).
-    method SetSigner {chatJid id fp} {
+    # An archived OpenPGP message whose signer is known now (ox.tcl Sign):
+    # its row is told, or, when it left none -- a pin, an app's update, a
+    # reaction, refused or not while nobody had signed it -- $node, the
+    # stanza as it came with the stamp $ts, is read again.
+    method SetSigner {chatJid id fp node ts} {
+        set rows 0
         foreach row [$messagestore rowsByTarget $chatJid $id] {
             if {[dict get $row encryption] ne "openpgp" || [dict get $row sender_fp] ne ""} continue
             $messagestore setSenderFp $chatJid [dict get $row timestamp] $fp
             $self EmitMessagePatch $chatJid [dict get $row timestamp]
+            set rows 1
         }
+        if {$rows || $ts eq ""} return
+        $self ApplyPatchVerdict $chatJid \
+            [$self Classify $chatJid $node $ts [$self ExtractEnvelopeIds $node $chatJid]] 1
     }
 
     # Whether a chat JID is the account's own bare JID: the chat with oneself.
@@ -8937,7 +8945,7 @@ tacky::type tacky_message {
             from_jid $fromJid from_resource $fromRes \
             body "" server_id "" own_id $oid origin_id $oid raw_xml "" \
             reply_id $replyId reply_to $replyTo \
-            encryption [expr {$envelope || $byFile ? $encMode : ""}] attachments $atts attach $attach \
+            encryption [if {$envelope || $byFile} {set encMode}] attachments $atts attach $attach \
             thread $opts(-thread) thread_parent $opts(-thread_parent) \
             server_status uploading silent $silent]
         set inserted [dict get [$messagestore store [list $msg]] inserted]
@@ -16594,6 +16602,8 @@ tacky::type tacky_message {
         # A XEP-0374 message (ox.tcl): opened, or its notice.
         if {[$client has ox]} {
             set msgNode [$client ox decryptForwarded $msgNode $ts]
+            # Its envelope came before, as another message (ox.tcl Seen).
+            if {$msgNode eq ""} { return [dict create verdict drop timestamp $ts] }
         }
         if {[$client has matrix]} {
             set msgNode [$client matrix decryptForwarded $msgNode $ts]
@@ -16662,7 +16672,7 @@ tacky::type tacky_message {
                 && [$client webxdc Observe $chatJid $msgNode $ts $ids $LiveUndelayed \
                     [expr {[dict exists $msgNode omemo_profile]
                         || [dict exists $msgNode matrix_decrypted]
-                        || [dict exists $msgNode openpgp_decrypted]}]]} {
+                        || [dict exists $msgNode openpgp_sealed]}]]} {
             return [dict create verdict drop timestamp $ts]
         }
         # Read ahead of its turn and not opened (omemo_sealed, the peek):
@@ -16754,7 +16764,8 @@ tacky::type tacky_message {
                 is_own [dict get $sender is_own] sender_id [dict get $sender sender_id] \
                 from [xsearch $msgNode -get @from] \
                 encryption [OpenedBy $msgNode] \
-                omemo_profile [dict getdef $msgNode omemo_profile ""]]
+                omemo_profile [dict getdef $msgNode omemo_profile ""] \
+                sender_fp [dict getdef $msgNode sender_fp ""]]
         }
         return ""
     }
@@ -16775,7 +16786,25 @@ tacky::type tacky_message {
     # it names, never stored as a message of its own, and applied (with the
     # same authorisation, against the row then) when a row carrying that id
     # is stored (OnInserted).
+    #
+    # A signed OpenPGP message says itself when it was written (ox.tcl): that
+    # is its LWW time, `order_ts` on the clock `signed`, so that an old
+    # correction or reaction a server brings late, or again, does not undo
+    # a newer one.
     method ParsePatch {chatJid msgNode ts {ids {}} {clock server}} {
+        set v [$self ReadPatch $chatJid $msgNode $ts $ids $clock]
+        if {![dict exists $msgNode openpgp_time]
+                || [dict getdef $v verdict ""] ni {reaction edit sharedpin}} { return $v }
+        # Whole seconds; within one, as they came (0 to a second, the
+        # further from the signed time the slower).
+        set at [expr {[dict get $msgNode openpgp_time] * 1000000}]
+        set d [expr {double($ts - $at)}]
+        dict set v order_ts [expr {$at + int(499999 * (1 + $d / (abs($d) + 1000000)))}]
+        dict set v clock signed
+        return $v
+    }
+
+    method ReadPatch {chatJid msgNode ts ids clock} {
         # A shared pin's marker (https://ns.another.im/pin/0, chats.tcl): pin state of
         # the message it names, never a row of its own, its fallback body
         # included; one its sender may not set is dropped there.
@@ -17540,7 +17569,13 @@ tacky::type tacky_message {
     # else); and a 0.3-only device's retraction of a message its sender's
     # OMEMO 2 device sent reaches no libtacky reader. The same rule holds
     # an XEP-0482 answer to a call invite (ApplyCallVerdict, issue #96).
+    # A row read under OpenPGP takes only what came under OpenPGP, signed
+    # when the row was: anyone can encrypt to our key.
     proc SealedRetractionOk {r row} {
+        if {[dict get $row encryption] eq "openpgp"} {
+            return [expr {[dict getdef $r encryption ""] eq "openpgp"
+                && ([dict get $row sender_fp] eq "" || [dict getdef $r sender_fp ""] ne "")}]
+        }
         if {[dict get $row encryption] ne "omemo"} { return 1 }
         if {"v2" ni [dict getdef $row omemo_profiles ""]} { return 1 }
         expr {[dict getdef $r encryption ""] eq "omemo" && [dict getdef $r omemo_profile ""] eq "v2"}
@@ -17553,7 +17588,7 @@ tacky::type tacky_message {
         set targetTs [$messagestore applyReaction $chatJid \
             [dict get $verdict target_id] [dict get $verdict sender_id] \
             [dict get $verdict sender_label] [dict get $verdict is_own] \
-            [dict get $verdict emojis] [dict get $verdict timestamp] \
+            [dict get $verdict emojis] [dict getdef $verdict order_ts [dict get $verdict timestamp]] \
             [dict getdef $verdict clock server] [$self SameReactors $chatJid $verdict]]
         if {$targetTs eq ""} return
         $self EmitReactionPatch $chatJid $targetTs
@@ -17616,12 +17651,12 @@ tacky::type tacky_message {
             # XEP-0439: a bot editing its keyboard, its words as they were,
             # is no revision of what was said and does not mark it edited.
             set targetTs [$messagestore applyQuickAt $chatJid $rowTs \
-                [dict get $columns quick] [dict get $verdict timestamp] \
+                [dict get $columns quick] [dict getdef $verdict order_ts [dict get $verdict timestamp]] \
                 [dict getdef $verdict clock server]]
         } else {
             set targetTs [$messagestore applyEditAt $chatJid \
                 $rowTs [dict get $verdict new_body] \
-                [dict get $verdict raw_xml] [dict get $verdict timestamp] \
+                [dict get $verdict raw_xml] [dict getdef $verdict order_ts [dict get $verdict timestamp]] \
                 [dict create encryption [dict get $verdict encryption] \
                     sender_fp [dict get $verdict sender_fp] \
                     omemo_profiles [dict getdef $verdict omemo_profiles ""] \
@@ -18908,7 +18943,9 @@ tacky::type tacky_message {
     # for a displayless stanza (control type or bodyless payload).
     # What opened a node, as its row's `encryption`: `matrix` (matrix.tcl),
     # `openpgp` (ox.tcl), `omemo`, or "" for one that came in the
-    # clear. Flags on the node dict alone, never serialised, so no peer can
+    # clear. An OpenPGP one says nothing of who sealed it, which anybody
+    # can: what asks for a sealed message asks for `openpgp_sealed`, signed
+    # by a key of the sender's we use. Flags on the node dict alone, never serialised, so no peer can
     # set them.
     proc OpenedBy {node} {
         expr {[dict exists $node matrix_decrypted] ? "matrix"

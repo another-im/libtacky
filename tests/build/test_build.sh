@@ -28,7 +28,8 @@ unset MAKEFLAGS MFLAGS MAKELEVEL REQUIRE WASM WASM_BUILT WASM_TARGET_DIR WASM_PR
 SQLCIPHER_VER=$(sed -n 's/^SQLCIPHER_VER *:= *//p' deps.mk)
 
 # make's database, for a rule's prerequisites, without building anything.
-database() { $MAKE -f Makefile -pq __no_such_goal__ "$@" 2>/dev/null; }
+# OpenPGP on unless a case says otherwise, whatever protocols.mk's default.
+database() { $MAKE -f Makefile -pq __no_such_goal__ WITH_OPENPGP=1 "$@" 2>/dev/null; }
 
 test_a_tcl_tarball_that_fails_its_checksum_is_not_kept() {
     d=$tmp/tcl-deps; mkdir -p "$d"
@@ -349,7 +350,7 @@ EOF
 }
 
 test_the_notices_follow_the_pins() {
-    out=$($MAKE -n IN_CONTAINER=1 release MEDIA_BACKEND=webrtc WASM=0 LIBRESSL_VER=9.8.7 2>&1)
+    out=$($MAKE -n IN_CONTAINER=1 release WITH_OPENPGP=1 MEDIA_BACKEND=webrtc WASM=0 LIBRESSL_VER=9.8.7 2>&1)
     line=$(printf '%s\n' "$out" | grep -e 'notices.py.*/THIRD-PARTY')
     for w in 'LibreSSL|9.8.7|' 'libressl-9.8.7.tar.gz:COPYING' "sqlcipher-$SQLCIPHER_VER.tar.gz" \
              "$(sed -n 's/^WEBRTC_RELEASE *?= *//p' tacky-media/webrtc.mk)/linux-x86_64/NOTICE"; do
@@ -557,7 +558,7 @@ test_mls_is_parked() {
 test_openpgp_is_a_protocol_of_its_own() {
     out=$($MAKE -s -f deps.mk WITH_OPENPGP=0 config 2>&1) || { echo "WITH_OPENPGP=0 refused: $out"; return 1; }
     case $out in *'openpgp         off  (WITH_OPENPGP=0)'*) ;; *) echo "config does not say openpgp is off: $out"; return 1 ;; esac
-    db=$(database)
+    db=$(database WITH_OPENPGP=1)
     libs=$(printf '%s\n' "$db" | sed -n 's/^TACKY_STATIC_LIBS := //p')
     case $libs in *libtackyopenpgp.a*libtacky_openpgp.a*) ;; *) echo "OpenPGP is not merged: $libs"; return 1 ;; esac
     db=$(database WITH_OPENPGP=0)
@@ -572,8 +573,16 @@ test_openpgp_is_a_protocol_of_its_own() {
     for f in tacky-*/Cargo.lock; do
         [ "$f" = tacky-openpgp/Cargo.lock ] || ! grep -q '^name = "pgp"' "$f" || { echo "$f carries rPGP"; return 1; }
     done
-    ! grep -A1 '^name = "rsa"' tacky-openpgp/Cargo.lock | grep -q '"0\.[0-9]\."' || {
-        echo "tacky-openpgp locks an rsa before 0.10 (RUSTSEC-2023-0071)"; return 1; }
+    # audit.toml lets two advisories through for tacky-openpgp alone, and it
+    # is on a release of rPGP with no pre-release crate in it.
+    for f in tacky-*/Cargo.lock; do
+        case $f in tacky-openpgp/*) continue ;; esac
+        ! grep -q '^name = "rsa"' "$f" || { echo "$f carries rsa (RUSTSEC-2023-0071)"; return 1; }
+        ! grep -A1 '^name = "curve25519-dalek"' "$f" | grep -q '"[0-4]\.\|"5\.0\.' || {
+            echo "$f locks a curve25519-dalek before 5.1 (RUSTSEC-2026-0620)"; return 1; }
+    done
+    ! grep -B1 '^version = "[0-9.]*-' tacky-openpgp/Cargo.lock | grep '^name' || {
+        echo "tacky-openpgp locks a pre-release of the crates above"; return 1; }
     return 0
 }
 

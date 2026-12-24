@@ -202,14 +202,14 @@ proc ::tacky::xmpp::chatmail::mime::params {value} {
                 append bytes [encoding convertto utf-8 $v]
             }
         }
-        dict set out $base [Convert $bytes [expr {$charset eq "" ? "utf-8" : $charset}]]
+        dict set out $base [Convert $bytes [if {$charset eq ""} {string cat utf-8} else {string cat $charset}]]
     }
     list $main $out
 }
 
 proc ::tacky::xmpp::chatmail::mime::Charset2231 {v} {
     if {[regexp {^([^']*)'[^']*'(.*)$} $v -> cs rest]} {
-        return [Convert [PercentDecode $rest] [expr {$cs eq "" ? "utf-8" : $cs}]]
+        return [Convert [PercentDecode $rest] [if {$cs eq ""} {string cat utf-8} else {string cat $cs}]]
     }
     return $v
 }
@@ -357,7 +357,7 @@ proc ::tacky::xmpp::chatmail::mime::Entity {bytes depth spentVar defaultType} {
             set type text/plain
         }
     }
-    lassign [expr {$cd eq "" ? {"" {}} : [params $cd]}] disp dparams
+    lassign [if {$cd eq ""} {list "" {}} else {params $cd}] disp dparams
     set e [dict create headers $headers type $type params $params \
         disposition $disp dparams $dparams body "" parts {}]
     if {[string match multipart/* $type]} {
@@ -495,10 +495,10 @@ proc ::tacky::xmpp::chatmail::mime::IdOk {id} {
 proc ::tacky::xmpp::chatmail::mime::msgid {value} {
     set v [string trim $value]
     if {[regexp {<([^<>\s]+)>} $v -> id]} {
-        return [expr {[IdOk $id] ? $id : ""}]
+        return [if {[IdOk $id]} {string cat $id}]
     }
     regsub -all {\s} $v "" v
-    expr {[IdOk $v] ? $v : ""}
+    if {[IdOk $v]} {string cat $v}
 }
 
 proc ::tacky::xmpp::chatmail::mime::msgids {value} {
