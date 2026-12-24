@@ -479,3 +479,12 @@ fn a_key_that_may_not_sign_counts_for_no_message() {
     let d = openpgp::decrypt(&sealed, &a.secret, b"", &[&g.public], 0).unwrap();
     assert_eq!((d.valid, &d.plain[..]), (false, &b"text"[..]));
 }
+
+#[test]
+fn a_damaged_armored_signature_is_an_error() {
+    let a = openpgp::keygen("", "ann@example.org").unwrap();
+    let armored = openpgp::armor(&openpgp::sign(b"data", &a.secret, b"").unwrap()).unwrap();
+    assert!(openpgp::verify(b"data", armored.as_bytes(), &a.public).unwrap());
+    let cut = armored.replace("END PGP SIGNATURE", "END PGP MESSAGE");
+    assert_eq!(openpgp::verify(b"data", cut.as_bytes(), &a.public).unwrap_err(), Error::Message);
+}

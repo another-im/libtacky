@@ -1159,7 +1159,9 @@ pub fn sign(data: &[u8], secret: &[u8], passphrase: &[u8]) -> Result<Vec<u8>> {
 /// signature over `data` by `public`'s primary key or a signing subkey.
 pub fn verify(data: &[u8], sig: &[u8], public: &[u8]) -> Result<bool> {
     let key = read_public(public)?;
-    let (sig, _) = DetachedSignature::from_reader_single(sig).map_err(|_| Error::Message)?;
+    // Out of its armor here, so that nothing reads rPGP's armor reader on
+    // after an error: it panics then.
+    let sig = DetachedSignature::from_bytes(&message_bytes(sig)?[..]).map_err(|_| Error::Message)?;
     if sig.signature.hash_alg().is_none_or(weak_hash) {
         return Ok(false);
     }

@@ -4391,6 +4391,10 @@ by itself (only while OpenPGP is on there too). For any other:
 - `ox ensure -new 1` makes another key when the old one is lost. Say first
   that older messages stay unreadable.
 
+In the browser build a panic of the OpenPGP library would end the worker with
+every account in it; elsewhere it is an error of that one call. No message or
+key is known to cause one. A host that restarts its worker is safe either way.
+
 Tell the user what OpenPGP lacks beside OMEMO: whoever gets the secret key
 reads every earlier message. Rooms are not covered.
 
