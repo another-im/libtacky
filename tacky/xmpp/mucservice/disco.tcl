@@ -202,19 +202,19 @@ proc ::tacky::xmpp::mucservice::ServiceItems {H req} {
             set paged 1
             set max [xsearch $rsm max -get body]
             if {$max eq ""} { set max 100 }
-            if {![string is entier -strict $max] || $max < 0} { Fail bad-request -text "max" }
+            if {[set max [tacky::xmpp::uint $max]] eq ""} { Fail bad-request -text "max" }
             set after [xsearch $rsm after -get body]
             set before [xsearch $rsm before]
             if {$after ne ""} {
                 set keep {}
-                foreach r $page { if {[lindex $r 0] > $after} { lappend keep $r } }
+                foreach r $page { if {[string compare [lindex $r 0] $after] > 0} { lappend keep $r } }
                 set page $keep
                 set page [lrange $page 0 [expr {$max - 1}]]
             } elseif {[llength $before]} {
                 set b [lindex [xsearch $rsm before -gather body] 0]
                 if {$b ne ""} {
                     set keep {}
-                    foreach r $page { if {[lindex $r 0] < $b} { lappend keep $r } }
+                    foreach r $page { if {[string compare [lindex $r 0] $b] < 0} { lappend keep $r } }
                     set page $keep
                 }
                 set page [lrange $page [expr {max(0, [llength $page] - $max)}] end]

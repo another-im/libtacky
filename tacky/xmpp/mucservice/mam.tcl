@@ -94,9 +94,9 @@ proc ::tacky::xmpp::mucservice::MamQuerying {H req room} {
         }]} { Fail bad-request -text "start or end is not an XEP-0082 date-time" }
         set rsm [lindex [xsearch $q set -ns $NS_RSM] 0]
         if {$rsm ne "" && [llength [xsearch $rsm index]]} { Fail feature-not-implemented -text "no RSM index" }
-        set max [expr {$rsm eq "" ? "" : [xsearch $rsm max -get body]}]
+        set max [if {$rsm ne ""} {xsearch $rsm max -get body}]
         if {$max eq ""} { set max $MAM_DEFAULT }
-        if {![string is entier -strict $max] || $max < 0} { Fail bad-request -text "max" }
+        if {[set max [tacky::xmpp::uint $max]] eq ""} { Fail bad-request -text "max" }
         set max [expr {min($max, [Opt $H -mam-max])}]
         set query [dict create max $max last 0]
         if {$start ne ""} { dict set query start $start }
