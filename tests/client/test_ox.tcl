@@ -1170,4 +1170,18 @@ test ox-a-retraction-is-sealed-or-refused {
     lappend out [dict get [::oxf::last c bob@example.org] retracted] [expr {[llength $::oxf::Dropped] - $n}]
 } -result {{1 0 1} {retract body fallback} {TACKY_MESSAGE RETRACT ENCRYPTION} 0 0}
 
+test ox-a-strangers-key-list-is-not-read-on-an-event {
+    a list event naming a key we know with another date: read again for a contact, not for one who is no contact any more
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    set out {}
+    foreach {sub date} {both 2026-01-01T00:00:00Z none 2026-02-01T00:00:00Z} {
+        ::oxf::contact c bob@example.org $sub
+        set ::oxf::Asked(c) {}
+        ::oxf::publish bob@example.org $date [list [e ox public]] c
+        lappend out [expr {[llength [lsearch -all -glob $::oxf::Asked(c) bob*]] > 0}]
+    }
+    set out
+} -result {1 0}
+
 cleanupTests

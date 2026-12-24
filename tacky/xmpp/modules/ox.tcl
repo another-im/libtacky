@@ -468,10 +468,11 @@ tacky::type tacky_ox {
         set from [xsearch $stanza -get @from]
         if {$from ne "" && ![catch {jid norm [jid bare $from]} bare] && $bare ne [$self Me]} {
             # Read again at the next send, or now for one that waits, and
-            # now too when a key we know of theirs has another date than we
-            # read it with: it may be revoked, which the host is to hear.
+            # now too when a key we know of a contact's has another date than
+            # we read it with: it may be revoked, which the host is to hear.
+            # Not of anybody else: the reading would tell them we are here.
             dict unset Asked $bare
-            set known [$self PeerKeys $bare]
+            set known [if {[$self IsContact $bare]} { $self PeerKeys $bare }]
             foreach e [::tacky::xmpp::client::ox::ListEntries \
                     [xsearch $stanza event items item public-keys-list -get node]] {
                 lassign $e f d
@@ -1277,6 +1278,11 @@ tacky::type tacky_ox {
         if {!$Live || $bare in [list "" [$self Me]]} { return 0 }
         if {[dict exists $Reading $bare]} { return 1 }
         if {[dict getdef $Asked $bare 0] + $::tacky::xmpp::client::ox::FETCH_GAP > [tacky::clock seconds]} { return 0 }
+        $self IsContact $bare
+    }
+
+    # Whether BARE is on our roster, subscribed either way.
+    method IsContact {bare} {
         expr {![catch {$client roster subscription -jid $bare} sub] && $sub in {to from both}}
     }
 
