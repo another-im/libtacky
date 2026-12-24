@@ -1231,7 +1231,10 @@ tacky::type tacky_chatmail {
             if {$gone ne "" && $date >= $gone} {
                 return [$self Unreadable $stanza "a message to a group its sender is no member of"]
             }
-            if {$gone eq "" && $date >= [dict getdef $g changed_at 0]} {
+            # One that waits is let in by the list alone, not by a change of it
+            # that is newer than the mail.
+            if {$gone eq "" && ($date >= [dict getdef $g changed_at 0]
+                    || [dict exists $St held/[xsearch $mail -get @id]])} {
                 dict unset Read [dict get $r msgid]
                 $self Hold $stanza $ctx [string length $ct]
                 return [$self Unreadable $stanza "a message to a group its sender is not known to be in" 1]
