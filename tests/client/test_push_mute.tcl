@@ -471,3 +471,98 @@ proc mute_mux_room {room channels} {
         $::_client mux KeepChannel $c [list room $room kind text]
     }
 }
+
+# A mention sealed inside an encrypted room is invisible to its server
+# (push.tcl, "Sealed mentions"): a target that asks has such a room pushed
+# whole, marked quiet, and is told to fetch rather than to show it.
+proc sealed_target {node args} {
+    $::_client push set_target -serviceJid push.example.org -node $node \
+        -options {pushModule exampleIOSprod apushEncryptionPublicKey KEY=} {*}$args
+}
+# NODE's last enable, as {mentions-only quiet}.
+proc sealed_lists {node} {
+    foreach e [lreverse [mute_enables]] {
+        lassign $e n fields
+        if {$n eq $node} { return [list [mute_field $fields apushMentionsOnly] [mute_field $fields apushQuiet]] }
+    }
+    return none
+}
+# Two rooms on mentions only, one under OMEMO and one in the clear, and a
+# quiet contact.
+proc sealed_rooms {} {
+    foreach {room features} {
+        secret@conf.example.com {http://jabber.org/protocol/muc muc_membersonly muc_nonanonymous}
+        open@conf.example.com {http://jabber.org/protocol/muc muc_open muc_semianonymous}
+    } {
+        $::_client bookmarks item -jid $room -nick bob
+        $::_client muc KeepFeatures $room $features
+        $::_client notify set -chat $room?join -muted 1 -mentions 1
+    }
+    $::_client notify set -chat alice@example.com -quiet 1
+    $::_client conn clear
+}
+proc sealed_envelope {args} {
+    set pub [binary decode base64 [$::_client push encryption_public_key_base64]]
+    set head [split {"v":2|"account":"user@test.example.com"|"count":1|"id":"m1"} |]
+    if {![dict exists $args kind]} { dict set args kind {"message"} }
+    set json "{[join [concat $head [lmap {k v} $args { string cat "\"$k\":" $v }]] ,]}"
+    set s [$::_client push decryptEnvelope [tacky::crypto::box_seal apush-v2 $pub [encoding convertto utf-8 $json]]]
+    dict getdef $s fetch -
+}
+
+test push-mute-sealed-mentions-only-for-the-target-that-asks \
+    {a mentions-only room under OMEMO goes on apushQuiet for a target declared with -sealedMentions 1, beside the quiet chat, and stays on apushMentionsOnly for one that did not ask; the clear room is mentions-only for both; no field names the option} \
+    {*}$mute_common -body {
+        sealed_rooms
+        sealed_target plain
+        sealed_target asks -sealedMentions 1
+        list [lsort [lindex [sealed_lists plain] 0]] [lindex [sealed_lists plain] 1] \
+            [lindex [sealed_lists asks] 0] [lsort [lindex [sealed_lists asks] 1]] \
+            [lsearch -all -inline -glob [dict keys [lindex [mute_enables] end 1]] *ealed*]
+    } -result {{{open@conf.example.com bob} {secret@conf.example.com bob}} alice@example.com {{open@conf.example.com bob}} {alice@example.com {secret@conf.example.com bob}} {}}
+
+test push-mute-sealed-mentions-follow-the-rooms-encryption \
+    {a room whose OMEMO is switched off, and on again, moves between the lists of the target that asked, once each; the target that did not ask is not enabled again} \
+    {*}$mute_common -body {
+        sealed_rooms
+        sealed_target plain
+        sealed_target asks -sealedMentions 1
+        foreach iq [$::_client conn get_written] { catch {$::_client conn feed [j iq -type result -id [xsearch $iq -get @id]]} }
+        set out {}
+        foreach on {0 1} {
+            $::_client conn clear
+            $::_client omemo set_enabled -jid secret@conf.example.com?join -value $on
+            mute_await 1 "the room's move"
+            mute_quiet
+            lappend out [lmap e [mute_enables] { lindex $e 0 }] [lsort [lindex [sealed_lists asks] 1]]
+            foreach iq [$::_client conn get_written] { catch {$::_client conn feed [j iq -type result -id [xsearch $iq -get @id]]} }
+        }
+        set out
+    } -result {asks alice@example.com asks {alice@example.com {secret@conf.example.com bob}}}
+
+test push-mute-sealed-mentions-envelope-says-fetch \
+    {decrypt_envelope answers fetch for a quiet push of the encrypted mentions-only room alone: not for a mention there, for the quiet contact, the clear room, or a call} \
+    {*}$mute_common -body {
+        sealed_rooms
+        sealed_target asks -sealedMentions 1
+        list [sealed_envelope chat {"secret@conf.example.com"} quiet true silent true] \
+            [sealed_envelope chat {"secret@conf.example.com"} mention true] \
+            [sealed_envelope chat {"alice@example.com"} quiet true silent true] \
+            [sealed_envelope chat {"open@conf.example.com"} quiet true] \
+            [sealed_envelope kind {"call"} chat {"secret@conf.example.com"}]
+    } -result {true - - - -}
+
+test push-mute-sealed-mentions-are-kept-and-taken-back \
+    {the option is stored with the target and goes with it on a fresh session; declared again without it, the room is mentions-only again; a value that is no boolean is refused} \
+    {*}$mute_common -body {
+        sealed_rooms
+        sealed_target asks -sealedMentions 1
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        mute_await 1 "the fresh session's enable"
+        set kept [lsort [lindex [sealed_lists asks] 1]]
+        $::_client conn clear
+        sealed_target asks
+        list $kept [sealed_lists asks] [dict exists [lindex [$::_client push targets] 0] sealedMentions] \
+            [catch {sealed_target asks -sealedMentions maybe} err] $err
+    } -result {{alice@example.com {secret@conf.example.com bob}} {{{open@conf.example.com bob} {secret@conf.example.com bob}} alice@example.com} 0 1 {push set_target: -sealedMentions must be a boolean}}
