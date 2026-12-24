@@ -386,7 +386,28 @@ test matrix-calls-glare \
         ::mxc::plain $room m.call.invite [::mxc::invite zzz BOBPARTY $::mxc::BOB_OFFER]
         lappend out [llength [c calls list]] [lindex [lindex [c calls list] 0] 1]
         string map [list $sid SID $sid2 SID2] $out
-    } -result {{<Ended> -sid SID -outcome unanswered -direction out -video 0} SID -sid 2 1 SID2}
+    } -result {{<Ended> -sid SID -outcome unanswered -direction out -video 0 -reason tie-break} SID -sid 2 1 SID2}
+
+test matrix-calls-our-call-over-bobs-ring \
+    {we call bob while his call rings here: with the greater call id his is hung up and ours goes out; with the lesser ours ends at once, no invite sent, since he would never answer it, and his rings on} \
+    {*}$::mxc::env -body {
+        ::mxg::up c
+        set room [::mxc::plainDm]
+        ::mxc::callIn $room zzz
+        set sid [::mxc::callOut $room]
+        set out [list [::mxc::lastEvent <Ended>] [::mxc::M jval [lindex [::mxc::sentPlain m.call.hangup] end] call_id] \
+            [llength [::mxc::sentPlain m.call.invite]] [lmap x [c calls list] {dict get $x sid}]]
+        c calls hangup -sid $sid
+        ::mxg::pump
+        ::mxc::callIn $room abc
+        set sid2 [c calls start -to $::mxg::BOBJID]
+        # Told once the host has the sid.
+        lappend out [llength [c calls list]]
+        ::mxg::pump
+        lappend out [::mxc::lastEvent <Ended>] [llength [::mxc::sentPlain m.call.invite]] \
+            [lmap x [c calls list] {list [dict get $x sid] [dict get $x state]}]
+        string map [list $sid SID $sid2 SID2] $out
+    } -result {{<Ended> -sid zzz -outcome declined -direction in -video 0 -reason tie-break} zzz 1 SID 2 {<Ended> -sid SID2 -outcome unanswered -direction out -video 0 -reason tie-break} 1 {{abc ringing}}}
 
 # ---- during the call ---------------------------------------------------------------
 

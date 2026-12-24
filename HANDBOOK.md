@@ -2408,8 +2408,8 @@ Events:
     calls <ConferenceInfo> {acc: jid, info: ConferenceInfo, sid: string}
     calls <Encryption> {acc: jid, device?: int, encryption?: string, fingerprint?: string,
                         sid?: string, trust?: string}
-    calls <Ended> {acc: jid, direction?: string, duration_ms?: int, outcome?: string, sid?: string,
-                   video?: bool}
+    calls <Ended> {acc: jid, direction?: string, duration_ms?: int, outcome?: string,
+                   reason?: string, sid?: string, video?: bool}
     calls <Failed> {acc: jid, direction?: string, duration_ms?: int, outcome?: string,
                     reason?: string, sid?: string, video?: bool}
     calls <Incoming> {acc: jid, from?: jid, sid?: string, video?: bool}

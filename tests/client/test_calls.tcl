@@ -288,7 +288,7 @@ test calls-crossing-propose-with-the-lower-sid-wins \
         string map [list $sid SID] [list [dict keys [calls_state]] \
             [lsearch -inline -index 0 [calls_events] <Ended>] \
             [dict get [calls_state] tk-0 state]]
-    } -result {tk-0 {<Ended> -sid SID -outcome unanswered -direction out -duration_ms 0 -video 0} ringing}
+    } -result {tk-0 {<Ended> -sid SID -outcome unanswered -direction out -duration_ms 0 -video 0 -reason tie-break} ringing}
 
 test calls-crossing-propose-with-the-same-sid-goes-to-the-lower-jid \
     {proposes crossing with one sid are decided by JID: peer@example.com is below user@test.example.com, so theirs rings in place of ours} \
@@ -298,6 +298,97 @@ test calls-crossing-propose-with-the-same-sid-goes-to-the-lower-jid \
         string map [list $sid SID] [list [dict get [calls_state] $sid initiator] \
             [dict get [calls_state] $sid state] [lindex [lsearch -inline -index 0 [calls_events] <Ended>] 4]]
     } -result {0 ringing unanswered}
+
+# Proposes that cross with theirs read first (anotherim-js #279): it rings
+# here already as our user presses Call. The peer settles the two by the
+# sids and says nothing for the one it gives up, so its ring is ours to end.
+
+# What we wrote of XEP-0353: {action sid to}, tie-break added where it says so.
+proc calls_jmi_wire {} {
+    set out {}
+    foreach w [c.conn get_written] {
+        set n [xsearch $w * -ns urn:xmpp:jingle-message:0 -get node]
+        if {$n eq ""} continue
+        set e [list [dict get $n tag] [xsearch $n -get @id] [xsearch $w -get @to]]
+        if {[xsearch $n tie-break -get node] ne ""} {
+            lappend e [lindex [xsearch $n reason * -gather tag] 0]/tie-break
+        }
+        lappend out $e
+    }
+    return $out
+}
+
+proc calls_with_tie_break {msg} {
+    set n [lindex [dict get $msg children] 0]
+    dict lappend n children [j tie-break -ns urn:xmpp:jingle-message:0]
+    dict set msg children [list $n]
+    return $msg
+}
+
+test calls-start-over-their-ring-ours-wins {their call rings here as we call them, and our sid is the lower: theirs is rejected for the tie-break and its ring ends, told with the reason, before ours goes out; no row, nothing missed} \
+    {*}$calls_env -body {
+        set ::missed {}
+        c bus subscribe _ calls:<Missed> {apply {{args} { lappend ::missed $args }}}
+        c.conn feed [calls_jmi_in propose zz-theirs $::PEER]
+        c.conn clear
+        set ::_emitted {}
+        set sid [c.calls start -to peer@example.com -video 1]
+        set row [lindex [c.calls list] 0]
+        string map [list $sid SID] [list [calls_jmi_wire] [calls_events] [dict keys [calls_state]] \
+            [dict get $row state] [dict get $row video_local] [calls_logged peer@example.com] $::missed]
+    } -result {{{reject zz-theirs peer@example.com/phone expired/tie-break} {propose SID peer@example.com}} {{<Ended> -sid zz-theirs -outcome declined -direction in -duration_ms 0 -video 0 -reason tie-break} {<Outgoing> -sid SID -to peer@example.com -video 1}} SID proposed 1 {} {}}
+
+test calls-start-over-their-ring-theirs-wins {theirs has the lower sid: ours goes out all the same, for the peer to turn away, which ends ours with the reason and no row; theirs rings on and is answered as any} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-0 $::PEER]
+        c.conn clear
+        set sid [c.calls start -to peer@example.com]
+        set out [list [calls_jmi_wire] [dict get [calls_state] tk-0 state]]
+        c.conn feed [calls_with_tie_break [calls_jmi_in reject $sid $::PEER expired]]
+        lappend out [lindex [calls_events] end] [dict keys [calls_state]]
+        c.conn clear
+        c.calls accept -sid tk-0
+        lappend out [calls_jmi_wire] [dict get [calls_state] tk-0 state] [calls_logged peer@example.com]
+        string map [list $sid SID] $out
+    } -result {{{propose SID peer@example.com}} ringing {<Ended> -sid SID -outcome unanswered -direction out -duration_ms 0 -video 0 -reason tie-break} tk-0 {{proceed tk-0 peer@example.com/phone}} proceeded {}}
+
+test calls-accept-theirs-while-ours-waits {their call answered here before the peer turned ours away: ours is retracted, so that it rings on none of their devices, and one call is left} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-0 $::PEER]
+        set sid [c.calls start -to peer@example.com]
+        c.conn clear
+        c.calls accept -sid tk-0
+        string map [list $sid SID] [list [calls_jmi_wire] [lindex [calls_events] end] \
+            [dict keys [calls_state]] [calls_logged peer@example.com]]
+    } -result {{{retract SID peer@example.com expired/tie-break} {proceed tk-0 peer@example.com/phone}} {<Ended> -sid SID -outcome unanswered -direction out -duration_ms 0 -video 0 -reason tie-break} tk-0 {}}
+
+test calls-ours-answered-while-theirs-rings {another device of the contact's answers our call while theirs, with the lower sid, still rings here: theirs is over} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-0 $::PEER]
+        set sid [c.calls start -to peer@example.com]
+        c.conn clear
+        c.conn feed [calls_jmi_in proceed $sid peer@example.com/desktop]
+        string map [list $sid SID] [list [calls_jmi_wire] [lindex [calls_events] end] \
+            [dict keys [calls_state]] [dict get [calls_state] $sid peer]]
+    } -result {{{reject tk-0 peer@example.com/phone expired/tie-break}} {<Ended> -sid tk-0 -outcome declined -direction in -duration_ms 0 -video 0 -reason tie-break} SID peer@example.com/desktop}
+
+test calls-start-leaves-another-contacts-ring {a call to one contact while another's rings: that ring is nobody's tie-break} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose zz-other other@example.com/phone]
+        c.conn clear
+        set sid [c.calls start -to peer@example.com]
+        string map [list $sid SID] [list [calls_jmi_wire] [dict get [calls_state] zz-other state]]
+    } -result {{{propose SID peer@example.com}} ringing}
+
+test calls-crossing-leaves-no-row {ours given up for theirs, by their propose or by their reject: no row for the call that went} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn feed [calls_jmi_in propose tk-0 $::PEER]
+        c.calls reject -sid tk-0
+        set sid2 [c.calls start -to peer@example.com]
+        c.conn feed [calls_with_tie_break [calls_jmi_in reject $sid2 $::PEER expired]]
+        calls_logged peer@example.com
+    } -result {{declined in 0 0 tk-0}}
 
 test calls-message-without-a-to-is-still-read {a JMI message the server delivered with no to attribute is handled, not refused} \
     {*}$calls_env -body {
@@ -1396,6 +1487,28 @@ test calls-sibling-outgoing-cancelled-is-logged {our other device's propose and 
         c.conn feed [calls_carbon sent [calls_jmi_out retract tk-sb1 $::SIB peer@example.com]]
         list [calls_logged peer@example.com] [calls_events] [llength [c.conn get_written]]
     } -result {{{unanswered out 0 0 tk-sb1}} {} 0}
+
+test calls-sibling-tie-break-ends-the-ring-with-no-row {our other device called the contact and rejected their crossing call: the ring here ends for the tie-break, not as declined elsewhere, and leaves no row; nor does the archive's or a carbon's of a call that never rang here} \
+    {*}$calls_env -body {
+        set sib user@test.example.com/desktop
+        c.conn feed [calls_jmi_in propose tk-tb1 $::PEER]
+        c.conn feed [calls_carbon sent [calls_with_tie_break \
+            [dict replace [calls_jmi_in reject tk-tb1 $sib expired] attrs [dict create from $sib to $::PEER type chat]]]]
+        set out [list [lindex [calls_events] end]]
+        set reject [calls_with_tie_break \
+            [dict replace [calls_jmi_in reject tk-tb2 $sib expired] attrs [dict create from $sib to $::PEER type chat]]]
+        c.calls ObserveArchive [list \
+            [calls_archived [calls_propose_to_bare tk-tb2 $::PEER] 3620] [calls_archived $reject 3619]]
+        # Their reject of our other device's call.
+        c.conn feed [calls_carbon sent [calls_jmi_out propose tk-tb3 $sib peer@example.com]]
+        c.conn feed [calls_carbon received [calls_with_tie_break \
+            [dict replace [calls_jmi_in reject tk-tb3 $::PEER expired] attrs [dict create from $::PEER to $sib type chat]]]]
+        # Within the last ring, the propose read from the archive after it.
+        set reject [calls_with_tie_break \
+            [dict replace [calls_jmi_in reject tk-tb4 $sib expired] attrs [dict create from $sib to $::PEER type chat]]]
+        c.calls ObserveArchive [list [calls_archived $reject 5] [calls_archived [calls_propose_to_bare tk-tb4 $::PEER] 6]]
+        lappend out [calls_logged peer@example.com]
+    } -result {{<Ended> -sid tk-tb1 -outcome declined -direction in -duration_ms 0 -video 0 -reason tie-break} {}}
 
 test calls-sibling-outgoing-answered-is-logged-with-its-length {our other device's call the peer took and both finished: an outgoing row with the span from the proceed to the finish, once} \
     {*}$calls_env -body {

@@ -563,6 +563,16 @@ test calls-direct-start-crossing-propose {the contact calls us while our direct 
         list [d_sent] [d_state $sid] [dict get [calls_state] aa-lower state]
     } -result {{{session-terminate/cancel peer@example.com/pc} {ringing peer@example.com/phone}} gone ringing}
 
+test calls-direct-start-not-while-theirs-rings {their call, with the lower sid, rings here as we call them: it knows XEP-0353 whatever it announces, and theirs is the call that goes on} \
+    {*}$direct_env -body {
+        d_online $D_PC $D_CALLS
+        c.conn feed [calls_jmi_in propose aa-lower $D_PC]
+        c.conn clear
+        set sid [c.calls start -to $D_BARE]
+        d_wait 60
+        list [d_sent] [d_state $sid] [dict get [calls_state] aa-lower state]
+    } -result {{{propose peer@example.com}} {proposed peer@example.com 0} ringing}
+
 test calls-direct-start-stranger-s-answer-is-nothing {a ringing, proceed or reject from another account changes nothing} \
     {*}$direct_env -body {
         d_online $D_PC $D_CALLS

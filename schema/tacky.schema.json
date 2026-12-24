@@ -4894,6 +4894,7 @@
             "direction": {"type": "string", "doc": "`in` or `out`."},
             "duration_ms": {"type": "int"},
             "outcome": {"type": "string", "doc": "How the call ended: `ended` (connected, then hung up), `missed` (incoming, nobody here answered), `unanswered` (outgoing, the peer never answered), `declined` (turned down: by us, another device of ours, or the peer), `busy` (since 1.3.0-rc8, outgoing: the peer was in another call, its <reject/> or session-terminate named <busy/>; `declined` with reason `busy` before), `failed`, `other_device` (another device of ours took or ended it)."},
+            "reason": {"type": "string", "doc": "Since 1.4.3, only for a call dropped for the other of two that crossed, each side having called the other (XEP-0353): `tie-break`. The other call goes on, and the chat gets no row for this one. Absent otherwise."},
             "sid": {"type": "string"},
             "video": {"type": "bool"}
           }
