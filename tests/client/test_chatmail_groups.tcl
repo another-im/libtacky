@@ -509,11 +509,11 @@ test chatmail-one-sender-does-not-fill-what-waits {
 } {*}$::cg::bounded -body {
     ::cg::hello
     ::cg::says {ann@example.net} [dict create text start date [expr {[clock seconds] - 100}]]
+    ::cg::outsiders 1
     set out {}
     foreach {n bytes} {2 100000000 100 1} {
         set ::tacky::xmpp::client::chatmail::HELD_MAX_SENDER $n
         set ::tacky::xmpp::client::chatmail::HELD_BYTES_SENDER $bytes
-        ::cg::outsiders 1
         set k [::tacky::openpgp keygen X flood@example.com]
         for {set i 0} {$i < 4} {incr i} {
             ::cg::feed c [::cg::groupMail flood@example.com [dict get $k secret] {ann@example.net bob@example.org} \
