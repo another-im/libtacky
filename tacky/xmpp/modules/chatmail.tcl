@@ -33,7 +33,8 @@
 #   invite ?-room?         -> ChatmailInvite {code link fpr expires}: a SecureJoin
 #                             code for the account (or for a group's room);
 #                             announced to the gateway (<invite/>)
-#   join -code             -> the contact's or room's JID: SecureJoin started
+#   accept_key -jid -fpr   the user's word on a contact's other key
+#   join -code ?-replace_key 1?  -> the contact's or room's JID: SecureJoin started
 #   prefs ?-classic? ?-strangers? ?-mdn?   -> the gateway's settings for the
 #                             account (<prefs/>), set when given, then read
 #   create_group -name -members {JID ...}  -> the new room's JID
@@ -53,7 +54,10 @@
 # Storage: module_state module `chatmail`, text dicts:
 #   peer/<addr>     the Autocrypt peer state (autocrypt.tcl's, keys base64),
 #                   with name (the last From name hinted) and fpr
-#   invite/<inv>    {auth A gid G group NAME expires T} ours, 7 days
+#   invite/<inv>    {auth A gid G group NAME expires T asked {{ADDR FPR} AT ...}}
+#                   ours, 7 days; asked: the requests it answered
+#   offer/<addr>    {key K fpr F at T gid G}: a verified contact who answered
+#                   an invite of ours with another key, waiting for the user
 #   join/<addr>     {fpr F inv I auth A gid G group NAME step S at T} ours
 #   group/<gid>     {name N members {A ...}} the group as the headers say
 #   mdn/<msgid>     the address that asked for a receipt of this message
@@ -150,7 +154,7 @@ tacky::type tacky_chatmail {
     variable SendBusy {}
     # Message-ID -> 1, read for what they teach (Fresh), oldest first.
     variable Read {}
-    # addr -> when its SecureJoin request was last answered.
+    # addr -> {{AT FPR} ...}: its SecureJoin requests answered lately.
     variable Answered {}
 
     constructor args {
@@ -225,7 +229,7 @@ tacky::type tacky_chatmail {
 
     # A peer's Autocrypt state, its keys as bytes.
     method Peer {addr} {
-        set st [dict merge [::tacky::xmpp::chatmail::autocrypt state] {name "" mdn ""} [$self Get peer/$addr]]
+        set st [dict merge [::tacky::xmpp::chatmail::autocrypt state] {name "" mdn "" first_fpr "" accepted_fpr ""} [$self Get peer/$addr]]
         foreach k {public_key gossip_key verified_key} {
             if {[dict get $st $k] ne ""} { dict set st $k [binary decode base64 [dict get $st $k]] }
         }
@@ -459,6 +463,9 @@ tacky::type tacky_chatmail {
         set now [tacky::clock seconds]
         foreach k [$self Keys invite/*] {
             if {[dict getdef [$self Get $k] expires 0] < $now} { $self Del $k }
+        }
+        foreach k [$self Keys offer/*] {
+            if {[dict getdef [$self Get $k] at 0] + $::tacky::xmpp::client::chatmail::INVITE_TTL < $now} { $self Del $k }
         }
         foreach k [$self Keys join/*] {
             if {[dict getdef [$self Get $k] at 0] + $::tacky::xmpp::client::chatmail::INVITE_TTL < $now} { $self Del $k }
@@ -876,7 +883,10 @@ tacky::type tacky_chatmail {
         if {$step ne ""} {
             set StepTaken 1
             if {!$own && $fresh} {
-                $self EncStep $sender $r [dict get $o step_signer] [dict get $o step_key]
+                # A step its domain did not sign is nobody's.
+                if {[xsearch $mail auth -get @dkim] ne "fail"} {
+                    $self EncStep $sender $r [dict get $o step_signer] [dict get $o step_key]
+                }
                 # A step can verify the very key that signed it.
                 if {$step eq "member-added" && $signer eq "" && [dict get $o step_signer] ne ""
                         && [$self VerifiedFpr $sender] eq [dict get $o step_signer]} {
@@ -1328,7 +1338,7 @@ tacky::type tacky_chatmail {
     # next step must be signed by: nothing is kept of it (anyone can write
     # one). Answered once in a while per joiner, however often it comes.
     method ClearStep {mail} {
-        if {![$self CanOpen]} return
+        if {![$self CanOpen] || [xsearch $mail auth -get @dkim] eq "fail"} return
         set sender [string tolower [xsearch $mail -get @from]]
         if {$sender eq "" || $sender eq [$client bare] || ![$self Fresh [xsearch $mail -get @id]]} return
         set h [OuterHeaders $mail]
@@ -1346,10 +1356,23 @@ tacky::type tacky_chatmail {
             jlog inform "chatmail: a SecureJoin request with no key ignored"
             return
         }
-        if {$now - [dict getdef $Answered $sender 0] < $::tacky::xmpp::client::chatmail::ANSWER_AGAIN} return
+        # The same key's request once in a while, and few keys for one
+        # address: each is a mail of ours.
+        set fpr [Fpr [dict get $ac keydata]]
+        set was [lmap a [dict getdef $Answered $sender {}] { if {$now - [lindex $a 0] > 600} continue; set a }]
+        foreach a $was {
+            if {[lindex $a 1] eq $fpr && $now - [lindex $a 0] < $::tacky::xmpp::client::chatmail::ANSWER_AGAIN} return
+        }
+        if {[llength $was] >= 5} return
         dict unset Answered $sender
-        dict set Answered $sender $now
+        dict set Answered $sender [list {*}$was [list $now $fpr]]
         if {[dict size $Answered] > 1000} { dict unset Answered [lindex [dict keys $Answered] 0] }
+        # Whose request this invite has: only its key's next step goes on.
+        set asked [dict getdef $i asked {}]
+        dict unset asked [list $sender $fpr]
+        dict set asked [list $sender $fpr] $now
+        if {[dict size $asked] > 100} { dict unset asked [lindex [dict keys $asked] 0] }
+        $self Put invite/[dict get $step inv] [dict replace $i asked $asked]
         set kind [expr {[dict getdef $i gid ""] ne "" ? "vg" : "vc"}]
         $self SendStep $sender [list Secure-Join $kind-auth-required] [dict get $ac keydata]
         $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step auth-required -role inviter \
@@ -1385,10 +1408,14 @@ tacky::type tacky_chatmail {
                 if {$j eq "" || [dict get $j step] ne "requested"
                         || ![$self JoinLive $j [dict get $r date]]} return
                 if {$signer ne [dict get $j fpr]} {
-                    jlog warn "chatmail: SecureJoin with $sender stopped: the key is not the code's"
-                    $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step failed -role joiner \
-                        -group [dict getdef $j gid ""]
-                    $self Del join/$sender
+                    jlog warn "chatmail: a SecureJoin answer from $sender whose key is not the code's"
+                    # Told once; anybody can send one, so the genuine one is
+                    # still waited for.
+                    if {![dict getdef $j failed 0]} {
+                        $self Put join/$sender [dict replace $j failed 1]
+                        $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step failed -role joiner \
+                            -group [dict getdef $j gid ""]
+                    }
                     return
                 }
                 set kind [expr {[dict getdef $j gid ""] ne "" ? "vg" : "vc"}]
@@ -1426,14 +1453,25 @@ tacky::type tacky_chatmail {
                     jlog warn "chatmail: an old SecureJoin step from $sender ignored"
                     return
                 }
-                $self Verify $sender $signerKey $at
-                set gid [dict getdef $i gid ""]
-                if {$gid eq ""} {
-                    $self SendStep $sender [list Secure-Join vc-contact-confirm] $signerKey
-                } else {
-                    $self AddMemberMail $gid $sender 1
+                # Bound to a request of this address and key that this invite
+                # answered.
+                if {![dict exists [dict getdef $i asked {}] [list $sender $signer]]} {
+                    jlog warn "chatmail: a SecureJoin request-with-auth from $sender that asked for nothing refused"
+                    return
                 }
-                $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step done -role inviter -group $gid
+                set offer [dict create key [binary encode base64 $signerKey] fpr $signer at $at \
+                    gid [dict getdef $i gid ""]]
+                # Whoever has the code can write in this address's name: a key
+                # verified before stays until the user says otherwise
+                # (accept_key).
+                set known [$self VerifiedFpr $sender]
+                if {$known ne "" && $known ne $signer} {
+                    jlog warn "chatmail: $sender answered our invite with another key than the verified one; the user decides"
+                    $self Put offer/$sender $offer
+                    $client emit chatmail <KeyChanged> -jid [$self ContactJid $sender] -fpr $signer -old $known -verified 1
+                    return
+                }
+                $self InviteDone $sender $offer
             }
             contact-confirm {
                 set j [$self Get join/$sender]
@@ -1463,6 +1501,44 @@ tacky::type tacky_chatmail {
         }
     }
 
+    # The inviter's end: OFFER's key verified, the joiner told (a group: added
+    # to it).
+    method InviteDone {sender offer} {
+        set key [binary decode base64 [dict get $offer key]]
+        set gid [dict get $offer gid]
+        $self Verify $sender $key [dict get $offer at]
+        if {$gid eq ""} {
+            $self SendStep $sender [list Secure-Join vc-contact-confirm] $key
+        } else {
+            $self AddMemberMail $gid $sender 1
+        }
+        $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step done -role inviter -group $gid
+    }
+
+    # The user's word on a contact's other key FPR (<KeyChanged>): the one
+    # an answered invite is waiting on, which is verified and the invite goes
+    # on; or, for a contact nobody verified, the one their mail is signed by
+    # now, which then speaks for them as the old one did.
+    tackymethod accept_key {args} {
+        set addr [$self AddrOf [dict get $args -jid]]
+        if {$addr eq ""} { error "chatmail accept_key: [dict get $args -jid] is no Delta Chat contact" }
+        set fpr [string toupper [string map {" " ""} [dict get $args -fpr]]]
+        set offer [$self Get offer/$addr]
+        if {$offer ne "" && [dict get $offer fpr] eq $fpr} {
+            $self Del offer/$addr
+            $self InviteDone $addr $offer
+            return
+        }
+        set st [$self Peer $addr]
+        if {[dict get $st verified_key] eq "" && [Fpr [dict get $st public_key]] eq $fpr && $fpr ne ""} {
+            dict set st accepted_fpr $fpr
+            $self SavePeer $addr $st
+            return
+        }
+        return -code error -errorcode {CHATMAIL NO_OFFER} \
+            "no such key is waiting for $addr: exchange an invite"
+    }
+
     # Whether a step dated DATE can answer the join J: not one from before
     # we asked (a replay of an earlier join; an hour for the clocks).
     method JoinLive {j date} {
@@ -1490,11 +1566,16 @@ tacky::type tacky_chatmail {
         if {$key eq ""} return
         dict set st verified_key $key
         dict set st verified_at [tacky::clock seconds]
+        set old [Fpr [dict get $st public_key]]
         dict set st public_key $key
         dict set st gossip_key ""
+        dict set st first_fpr [Fpr $key]
         if {$at ne ""} { dict set st step_at $at }
         $self SavePeer $addr $st
         set VerifiedFprs ""
+        if {$old ne "" && $old ne [Fpr $key]} {
+            $client emit chatmail <KeyChanged> -jid [$self ContactJid $addr] -fpr [Fpr $key] -old $old -verified 0
+        }
         catch {
             $client emit chatmail <Verified> -jid [$self ContactJid $addr] \
                 -fpr [string toupper [::tacky::openpgp fingerprint $key]]
@@ -1577,6 +1658,13 @@ tacky::type tacky_chatmail {
         set domain [$self NeedGateway]
         if {[$client ox fingerprint] eq ""} {
             return -code error -errorcode {CHATMAIL NO_KEY} "no OpenPGP key yet: ox ensure first"
+        }
+        # A code naming another key than the one verified for its address: the
+        # user is asked, a code can say anything.
+        set known [$self VerifiedFpr $addr]
+        if {$known ne "" && $known ne [dict get $c fpr] && ![string is true -strict [dict getdef $args -replace_key 0]]} {
+            return -code error -errorcode [list CHATMAIL KEY_DIFFERS [dict get $c fpr]] \
+                "this invite names another key for $addr than the one verified before"
         }
         $self Put join/$addr [dict create fpr [dict get $c fpr] inv [dict get $c inv] auth [dict get $c auth] \
             gid [dict get $c gid] group [dict get $c group] step requested at [tacky::clock seconds]]

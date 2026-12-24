@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 712 methods, 263 events, 267 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 713 methods, 263 events, 267 types.
 
 ## Contents
 
@@ -3161,11 +3161,12 @@ Events:
 
 Since 1.5.0. Delta Chat (chatmail) through the mail gateway of the account's domain (https://ns.another.im/mail/0, docs/protocol/mail-0.md). Off until the account turns it on (`setting set -acc A -key chatmail_enabled -value 1`), and a build option (WITH_CHATMAIL, which needs WITH_OPENPGP): off, there is no module, nothing is advertised, asked or published, and every method answers {TACKY MODULE_OFF chatmail}. On, module `ox` (the account's OpenPGP key) is on with it, whatever openpgp_enabled says; the host runs `ox ensure` once. The account's bare JID is its mail address; a Delta Chat contact bob@example.org is the JID bob\\40example.org@\<gateway\> (XEP-0106), a group the room \<group id\>@\<gateway\>; their chats are ordinary chats and rooms whose `message send`, `send_file`, `send_album` (a mail a file), `edit`, `retract`, `react`, `forward`, `resend`, `retry_upload` and `mark_displayed` go through this module: the chatmail MIME (chatmail spec 0.37, RFC 9788 header protection), encrypted with OpenPGP to every recipient's key and our own and signed with the account's (`ox`), or in the clear to a contact no key was ever known of. Never in the clear in a group, nor in a chat that was encrypted before: a message without a key there fails (fail_reason `openpgp`, the address in `error`), and with the module off or its gateway unknown it is refused, {MESSAGE CARRIER_OFF chatmail}. Refused, {CHATMAIL REFUSED ...}: polls, captions changed later, files over about 34 MiB; {CHATMAIL NOT_MEMBER} in a group we left. The account's profile picture goes inside the next encrypted mail to each contact after it changes (at most 64 KiB). A mail whose ciphertext is over 64 KiB goes up to the account's upload service and travels by url both ways. Received mail is decrypted and stored as any message (Message.encryption `openpgp`): replies, files, stickers, voice, places, reactions, edits, retractions (kept, never deleted), receipts and timers with their XEPs' semantics; `untrusted_sender` unless SecureJoin verified the key that signed it. A mail that came before this device had the account's key, or whose ciphertext did not come, is a placeholder (Message.unreadable `waiting`) that turns into the message (`message <Edited>`, and the chat's \<CatchupDone\>) once it can be read.
 
+    chatmail accept_key {acc: jid, fpr: string, jid: jid}       -> string
     chatmail add_member {acc: jid, jid: jid, room: jid}         -> string
     chatmail contact {acc: jid, jid: jid}                       -> ChatmailContact
     chatmail create_group {acc: jid, name: string, members?: [jid]} -> jid
     chatmail invite {acc: jid, room?: jid}                      -> ChatmailInvite
-    chatmail join {acc: jid, code: string}                      -> jid
+    chatmail join {acc: jid, code: string, replace_key?: bool}  -> jid
     chatmail prefs {acc: jid, classic?: string, mdn?: bool, strangers?: bool} -> ChatmailPrefs
     chatmail remove_member {acc: jid, jid: jid, room: jid}      -> string
     chatmail rename_group {acc: jid, name: string, room: jid}   -> string
@@ -3179,11 +3180,12 @@ Since 1.5.0. Delta Chat (chatmail) through the mail gateway of the account's dom
     ChatmailStatus = {fpr: string, gateway: string, key_state: OxKeyState}
     OxKeyState = "none" | "ready" | "unpublished" | "elsewhere"
 
+- `accept_key`: The user's word on another key of a contact, the one \<KeyChanged\> named. A contact SecureJoin verified who answered an invite of ours with it: it is verified in place of the old one and the invite goes on (\<Verified\>, \<SecureJoin\> done). A contact nobody verified whose mail it signs now: it speaks for them (groups) as the old one did. Errorcode {CHATMAIL NO_OFFER} when no such key is waiting.
 - `add_member`: A member added to a group: the Chat-Group-Member-Added mail to every member. Errorcode {CHATMAIL NO_MEMBER_KEY} for a member elsewhere whose key is not known: a group is never written to in the clear, and one such member would stop every message. {CHATMAIL NOT_MEMBER} in a group we left.
 - `contact`: What this device knows of a Delta Chat contact's key (Autocrypt).
 - `create_group`: A new Delta Chat group: a room of the gateway with a new group id, its name and members told to the gateway, the first mail adding every member. Answers the room's JID. Errorcode {CHATMAIL NO_MEMBER_KEY} as add_member, {CHATMAIL NO_GATEWAY}, {CHATMAIL NO_KEY}: nothing is made then.
 - `invite`: A SecureJoin invite (securejoin.delta.chat) for the account, or for a group's room: the OPENPGP4FPR: code and its https://i.delta.chat/ link, both for a QR code. The INVITENUMBER is announced to the gateway; the invite lives seven days. A Delta Chat app or another libtacky client that scans it gets verified with this account both ways (chatmail \<SecureJoin\>). Errorcode {CHATMAIL NO_KEY} before `ox ensure`, {CHATMAIL NO_GATEWAY}.
-- `join`: Join with a scanned or pasted SecureJoin code (either scheme): the handshake starts with the inviter (or the group's inviter) and goes on by itself; answers the contact's or room's JID. Errorcode {CHATMAIL SECUREJOIN BAD_CODE} for what is no invite, {CHATMAIL REFUSED v3} for an invite with no INVITENUMBER, {CHATMAIL NO_GATEWAY}, {CHATMAIL NO_KEY}.
+- `join`: Join with a scanned or pasted SecureJoin code (either scheme): the handshake starts with the inviter (or the group's inviter) and goes on by itself; answers the contact's or room's JID. Errorcode {CHATMAIL SECUREJOIN BAD_CODE} for what is no invite, {CHATMAIL REFUSED v3} for an invite with no INVITENUMBER, {CHATMAIL KEY_DIFFERS \<fingerprint\>} for one naming another key than the one verified for its address (ask the user, then -replace_key 1), {CHATMAIL NO_GATEWAY}, {CHATMAIL NO_KEY}.
 - `prefs`: The gateway's settings for the account, set when given, then read back.
 - `remove_member`: A member removed from a group: the Chat-Group-Member-Removed mail to every member, the removed one included. With our own JID, we leave: the group stays readable and takes no message.
 - `rename_group`: A group's new name: the Chat-Group-Name-Changed mail to every member, the room's name told to the gateway.
@@ -3207,7 +3209,7 @@ Events:
     chatmail <SecureJoin> {acc: jid, group: string, jid: jid, role: string, step: string}
     chatmail <Verified> {acc: jid, fpr: string, jid: jid}
 
-- `<KeyChanged>`: A contact's mail is signed by another key than before (Delta Chat set up anew, or somebody else). For a contact SecureJoin verified (`verified`) nothing changes: mail still goes to the verified key alone, and the message is shown untrusted, until an invite is run again. For any other the new key is the one mail goes to from here on.
+- `<KeyChanged>`: A contact has another key than before (Delta Chat set up anew, or somebody else). `verified` true: SecureJoin verified the old one, and the new one answered an invite of ours; nothing changes until the user says so (`accept_key`). `verified` false: the contact's mail is signed by it now, or an invite was exchanged with it, and mail goes to it from here on.
 - `<NoKey>`: A message went in the clear to a contact who prefers encryption and whose key is not known yet.
 - `<SecureJoin>`: A SecureJoin step happened (one line each for the host): request, auth-required, request-with-auth, done, failed.
 - `<Verified>`: A contact's key is verified (SecureJoin).

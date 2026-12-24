@@ -5571,6 +5571,18 @@
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/chatmail.tcl"],
       "methods": {
+        "accept_key": {
+          "kind": "request",
+          "doc": "The user's word on another key of a contact, the one <KeyChanged> named. A contact SecureJoin verified who answered an invite of ours with it: it is verified in place of the old one and the invite goes on (<Verified>, <SecureJoin> done). A contact nobody verified whose mail it signs now: it speaks for them (groups) as the old one did.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "fpr": {"type": "string", "required": true, "doc": "The new key's fingerprint, as <KeyChanged> gave it."},
+            "jid": {"type": "jid", "required": true, "doc": "The contact's JID at the gateway."}
+          },
+          "reply": "string",
+          "notes": "Errorcode {CHATMAIL NO_OFFER} when no such key is waiting."
+        },
         "add_member": {
           "kind": "request",
           "doc": "A member added to a group: the Chat-Group-Member-Added mail to every member.",
@@ -5622,10 +5634,11 @@
           "since": "1.5.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "code": {"type": "string", "required": true, "doc": "The OPENPGP4FPR: code or the https://i.delta.chat/ link."}
+            "code": {"type": "string", "required": true, "doc": "The OPENPGP4FPR: code or the https://i.delta.chat/ link."},
+            "replace_key": {"type": "bool", "required": false, "doc": "The user agreed that the code's key takes the place of the one verified for its address before."}
           },
           "reply": "jid",
-          "notes": "Errorcode {CHATMAIL SECUREJOIN BAD_CODE} for what is no invite, {CHATMAIL REFUSED v3} for an invite with no INVITENUMBER, {CHATMAIL NO_GATEWAY}, {CHATMAIL NO_KEY}."
+          "notes": "Errorcode {CHATMAIL SECUREJOIN BAD_CODE} for what is no invite, {CHATMAIL REFUSED v3} for an invite with no INVITENUMBER, {CHATMAIL KEY_DIFFERS <fingerprint>} for one naming another key than the one verified for its address (ask the user, then -replace_key 1), {CHATMAIL NO_GATEWAY}, {CHATMAIL NO_KEY}."
         },
         "prefs": {
           "kind": "request",
@@ -5684,7 +5697,7 @@
       },
       "events": {
         "KeyChanged": {
-          "doc": "A contact's mail is signed by another key than before (Delta Chat set up anew, or somebody else). For a contact SecureJoin verified (`verified`) nothing changes: mail still goes to the verified key alone, and the message is shown untrusted, until an invite is run again. For any other the new key is the one mail goes to from here on.",
+          "doc": "A contact has another key than before (Delta Chat set up anew, or somebody else). `verified` true: SecureJoin verified the old one, and the new one answered an invite of ours; nothing changes until the user says so (`accept_key`). `verified` false: the contact's mail is signed by it now, or an invite was exchanged with it, and mail goes to it from here on.",
           "since": "1.5.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

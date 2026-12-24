@@ -231,31 +231,102 @@ test chatmail-a-changed-key-is-told-and-a-header-changes-none {
         [expr {[dict get [e chatmail contact -jid [::cs::ann]] fpr] eq [c ox fingerprint]}]
 } -result {1 1 {{1 1 0}} {again a new one} {} 1 1}
 
-test chatmail-a-verified-contact-with-a-new-key-is-verified-again {
-    a contact bob verified comes back with another key: SecureJoin run again ends with that key verified on both sides
-} {*}$::mf::common -body {
-    ::mf::up
-    ::mf::keys
-    e chatmail join -code [dict get [c chatmail invite] code]
-    ::mf::pump
-    set old [c ox fingerprint]
-    set again $::tacky::xmpp::client::chatmail::ANSWER_AGAIN
-    set ::tacky::xmpp::client::chatmail::ANSWER_AGAIN 0
-    # ann starts over: another key, nothing known.
+# ann starts over: another key, nothing known.
+proc ::cs::startOver {} {
     set new [::tacky::openpgp keygen Ann ann@example.net]
     c ox Save [dict create fpr [dict get $new fpr] created 2026-12-24T00:00:00Z published 0 stamp 1 \
         public [binary encode base64 [dict get $new public]] secret [binary encode base64 [dict get $new secret]]]
     c ox Publish
     ::mf::pump
     c chatmail Del peer/bob@example.org
-    set before [dict get [e chatmail contact -jid [::cs::ann]] fpr]
+    return $new
+}
+
+test chatmail-a-verified-key-is-replaced-by-the-users-word-alone {
+    ann, verified by bob, comes back with another key and answers his new invite: his verified key stays, he is asked (<KeyChanged> verified 1), and accept_key ends it verified on both sides; a wrong fingerprint is no answer
+} {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
     e chatmail join -code [dict get [c chatmail invite] code]
     ::mf::pump
-    set b [e chatmail contact -jid [::cs::ann]]
+    set old [c ox fingerprint]
+    set new [::cs::startOver]
+    set code [dict get [e chatmail invite] code]
+    set ::_emitted {}
+    c chatmail join -code $code
+    ::mf::pump
+    set mid [e chatmail contact -jid [::cs::ann]]
+    set told [lmap ev [::mf::events chatmail <KeyChanged>] { if {![dict get $ev -verified]} continue; expr {[dict get $ev -fpr] eq [dict get $new fpr] && [dict get $ev -old] eq $old} }]
+    set wrong [::cs::fail { e chatmail accept_key -jid [::cs::ann] -fpr [string repeat A 40] }]
+    e chatmail accept_key -jid [::cs::ann] -fpr [dict get $new fpr]
+    ::mf::pump
+    list [expr {[dict get $mid fpr] eq $old}] $told $wrong \
+        [expr {[dict get [e chatmail contact -jid [::cs::ann]] fpr] eq [dict get $new fpr]}] \
+        [dict get [c chatmail contact -jid [::cs::bob]] verified]
+} -result {1 1 {CHATMAIL NO_OFFER} 1 1}
+
+test chatmail-a-code-with-another-key-asks-first {
+    a code naming another key than the one verified for its address is refused, naming the key, until the user agrees
+} {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
+    e chatmail join -code [dict get [c chatmail invite] code]
+    ::mf::pump
+    set new [::cs::startOver]
+    set code [dict get [c chatmail invite] code]
+    set refused [::cs::fail { e chatmail join -code $code }]
+    ::mf::pump
+    set held [expr {[dict get [e chatmail contact -jid [::cs::ann]] fpr] ne [dict get $new fpr]}]
+    set again $::tacky::xmpp::client::chatmail::ANSWER_AGAIN
+    set ::tacky::xmpp::client::chatmail::ANSWER_AGAIN 0
+    e chatmail join -code $code -replace_key 1
+    ::mf::pump
     set ::tacky::xmpp::client::chatmail::ANSWER_AGAIN $again
-    list [expr {$before eq $old}] [expr {[dict get $b fpr] eq [dict get $new fpr]}] [dict get $b verified] \
+    list [expr {$refused eq [list CHATMAIL KEY_DIFFERS [dict get $new fpr]]}] $held \
+        [expr {[dict get [e chatmail contact -jid [::cs::ann]] fpr] eq [dict get $new fpr]}] \
         [dict get [c chatmail contact -jid [::cs::bob]] verified]
 } -result {1 1 1 1}
+
+test chatmail-an-answer-to-no-question {
+    a request-with-auth that knows the code but whose address and key never asked, and one whose domain did not sign it, verify nobody
+} {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
+    c chatmail invite
+    set key [lindex [c chatmail Keys invite/*] 0]
+    set inv [string range $key 7 end]
+    set auth [dict get [c chatmail Get $key] auth]
+    set me [::tacky::xmpp::chatmail::autocrypt header ann@example.net [c ox public]]
+    set bobs [::tacky::xmpp::chatmail::autocrypt header bob@example.org [e ox public]]
+    set step {
+        ::cs::mail c [::cs::bob] bob@example.org [dict create text x gossip [list $me] autocrypt $bobs \
+            securejoin [list Secure-Join vc-request-with-auth Secure-Join-Auth $auth Secure-Join-Fingerprint [e ox fingerprint]]] [e ox secret]
+    }
+    ::cs::feed c [eval $step]
+    set out [dict get [c chatmail contact -jid [::cs::bob]] verified]
+    set ask {j message -type chat -from [::cs::bob] -to ann@example.net -id ask$n {
+        j mail -ns $::cs::NS -id ask$n -from bob@example.org {
+            j header -name Autocrypt -body $bobs
+            j header -name Secure-Join -body vc-request
+            j header -name Secure-Join-Invitenumber -body $inv
+            j auth -spf pass -dkim $dkim -domain example.org
+        }
+    }}
+    set n 1; set dkim fail
+    ::cs::feed c [eval $ask]
+    lappend out [llength [::cs::written c]]
+    set n 2; set dkim pass
+    ::cs::feed c [eval $ask]
+    lappend out [llength [::cs::written c]]
+    set s [eval $step]
+    set mail [xsearch $s mail -get node]
+    dict lappend mail children [j auth -spf fail -dkim fail -domain example.org]
+    dict set s children [lmap k [dict get $s children] { expr {[dict get $k tag] eq "mail" ? $mail : $k} }]
+    ::cs::feed c $s
+    lappend out [dict get [c chatmail contact -jid [::cs::bob]] verified]
+    ::cs::feed c [eval $step]
+    lappend out [dict get [c chatmail contact -jid [::cs::bob]] verified]
+} -result {0 0 1 0 1}
 
 # ---- SecureJoin ---------------------------------------------------------------------
 
@@ -300,6 +371,7 @@ test chatmail-securejoin-refuses-what-does-not-fit {
     c chatmail invite
     set key [lindex [c chatmail Keys invite/*] 0]
     set auth [dict get [c chatmail Get $key] auth]
+    c chatmail Put $key [dict replace [c chatmail Get $key] asked [list [list bob@example.org [e ox fingerprint]] 1]]
     set me [::tacky::xmpp::chatmail::autocrypt header ann@example.net [c ox public]]
     set step [list apply {{auth fpr gossip} {
         ::cs::feed c [::cs::mail c [::cs::bob] bob@example.org [dict create text x gossip $gossip \
