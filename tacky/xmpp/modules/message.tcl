@@ -14425,7 +14425,9 @@ tacky::type tacky_message {
         if {[catch {[$client store] module_prefix [$client account_id] $REACTIONS_HELD ""} rows]} return
         foreach {key value} $rows {
             set v [encoding convertfrom utf-8 $value]
-            if {[catch {llength $key} n] || $n != 2 || [catch {dict size $v} n] || $n != 4} continue
+            # With `lobby` where it waits for a room's mode (SendReactions).
+            if {[catch {llength $key} n] || $n != 2
+                    || [catch {foreach f {emojis rid sender old} { dict get $v $f }}]} continue
             dict set HeldReactions $key $v
         }
     }
