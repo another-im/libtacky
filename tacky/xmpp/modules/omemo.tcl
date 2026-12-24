@@ -7506,14 +7506,15 @@ tacky::type tacky_omemo {
             # A room that was encrypted here stays on whatever it, or its
             # service, says of itself now (WasEncrypted): its sends fail
             # (PlanRoom) until the user switches it off.
-            return [expr {[$self HeldEncrypted $room $reasons] && [$self ExplicitChoice $room] ne "0"}]
+            # So does one the user switched on (HeldEncrypted).
+            return [$self HeldEncrypted $room $reasons]
         }
         set v [$self ExplicitChoice $room]
         expr {$v eq "" ? 1 : $v}
     }
 
-    # Whether $room was encrypted with OMEMO here: a message of ours went
-    # out under OMEMO and the server took it, or one that came was opened
+    # Whether $room was encrypted with OMEMO here: a message of ours was
+    # written under OMEMO (RoomSent), or one that came was opened
     # while the room was one OMEMO is on in (members-only and
     # non-anonymous as it said then, or a MUX channel). Remembered with the
     # room (omemo_muc encrypted/$room), so a cleared history does not
@@ -7533,15 +7534,8 @@ tacky::type tacky_omemo {
     # what is written, and `set_enabled 0` is the one way to the clear.
     # A room never encrypted here goes as it says, as before.
     variable EncryptedRooms {}
-    # room -> 1: a message of ours was built for it under OMEMO on this run;
-    # until the server took one (its row confirmed) the history is asked
-    # each time, so an answer of "no" does not outlive the confirmation.
-    variable EncryptedSent {}
     method WasEncrypted {room} {
-        if {[dict exists $EncryptedRooms $room]
-                && ([dict get $EncryptedRooms $room] || ![dict exists $EncryptedSent $room])} {
-            return [dict get $EncryptedRooms $room]
-        }
+        if {[dict exists $EncryptedRooms $room]} { return [dict get $EncryptedRooms $room] }
         set was [expr {[$self RoomMemory encrypted/$room] eq "1"}]
         if {!$was} {
             # A store that cannot say is no word that it never was.
@@ -7564,13 +7558,19 @@ tacky::type tacky_omemo {
         }
     }
 
-    # WasEncrypted for a room that is not eligible for $reasons: a MUX
-    # channel made in the clear is never encrypted into, whatever was.
+    # Whether a room not eligible for $reasons is held to OMEMO all the
+    # same: it was encrypted here (WasEncrypted), or the user switched
+    # OMEMO on in it, which holds as in a chat with a contact (their word
+    # is not undone by the room's). Never one the user switched off, nor a
+    # MUX channel made in the clear, which is never encrypted into.
     method HeldEncrypted {room reasons} {
-        expr {"clear_channel" ni $reasons && [$self WasEncrypted $room]}
+        if {"clear_channel" in $reasons} { return 0 }
+        set v [$self ExplicitChoice $room]
+        expr {$v ne "0" && ($v eq "1" || [$self WasEncrypted $room])}
     }
 
-    # A message of $room was opened while OMEMO is on there.
+    # A message of ours was written to $room under OMEMO, or one was
+    # opened while OMEMO is on there.
     method NoteEncrypted {room} {
         if {[dict getdef $EncryptedRooms $room 0]} return
         dict set EncryptedRooms $room 1
@@ -8185,9 +8185,12 @@ tacky::type tacky_omemo {
 
     # A send that went out: under which profile, and whom it left out.
     method RoomSent {room p {left {}}} {
-        # Once the server took it the room was encrypted here: the history
-        # is asked again (WasEncrypted).
-        if {![dict getdef $EncryptedRooms $room 0]} { dict set EncryptedSent $room 1 }
+        # A message of ours is written under OMEMO, which PlanRoom lets
+        # happen in a room eligible now alone: the room was encrypted here
+        # from this moment, whether its reflection comes or not, and
+        # whatever becomes of the history (WasEncrypted). Nobody but us
+        # causes this.
+        $self NoteEncrypted $room
         dict set Rooms $room profile $p
         if {[dict size $left]} {
             $self RoomLeftOut $room $left 1
@@ -9638,7 +9641,8 @@ tacky::type tacky_omemo {
             set reason channel
         } elseif {$enabled && $isRoom && $supports eq "no"} {
             # On although the room is not eligible: it was encrypted here
-            # (WasEncrypted), and only the user turns it off.
+            # or switched on by the user (HeldEncrypted), and only the
+            # user turns it off.
             set reason room_was_encrypted
         } elseif {$enabled} {
             set reason [expr {$explicit ? "explicit" : "default"}]
