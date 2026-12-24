@@ -267,10 +267,13 @@
         "sas_emoji": {"type": "list<string>"},
         "sas_names": {"type": "list<string>"},
         "sid": {"type": "string"},
+        "since": {"type": "timestamp_us", "doc": "Since 1.5.0. When the call first connected, as <Active> tells it; absent before."},
         "state": {"type": "string", "doc": "`proposed|ringing|proceeded|new|connecting|active`; nothing terminal is ever listed."},
         "video_local": {"type": "bool", "required": true},
         "video_muted": {"type": "bool", "required": true, "doc": "We muted our video (set_mute, set_video off)."},
-        "video_remote": {"type": "bool", "required": true, "doc": "The peer sends video: the call has a video content whose senders include it. On an incoming call its propose says so at first; on ours it is false until the peer accepts, and is then what its accept says (since 1.5.0; false for the whole call before). A renegotiation moves it (<Renegotiated>). A peer whose camera is off keeps it true: that is peer_video_muted."}
+        "video_preview": {"type": "string", "doc": "Since 1.5.0. Our self-view, as the last <VideoPreview> told it: its `name` with a native media backend, its `id` with the `host` one. Absent while there is none, and always on a page with its own peer connection."},
+        "video_remote": {"type": "bool", "required": true, "doc": "The peer sends video: the call has a video content whose senders include it. On an incoming call its propose says so at first; on ours it is false until the peer accepts, and is then what its accept says (since 1.5.0; false for the whole call before). A renegotiation moves it (<Renegotiated>). A peer whose camera is off keeps it true: that is peer_video_muted."},
+        "video_track": {"type": "string", "doc": "Since 1.5.0. The peer's video, as the last <VideoTrack> told it: its `name` or `id`, as video_preview. Absent while there is none; it promises no picture (video_remote and peer_video_muted say that)."}
       }
     },
     "CallStats": {
