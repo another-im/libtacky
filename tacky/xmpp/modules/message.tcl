@@ -20641,10 +20641,13 @@ tacky::type tacky_message {
             set wireId [xsearch $msgNode -get @id]
             if {$wireId eq $originId} { set wireId "" }
         }
+        # What the room's service sent us because it names us (mux.tcl
+        # MentionCopy) does.
         # A relayed invite in a room's chat names us, as far as alerting goes.
         # And so does someone else's call invite there.
         set mentionsMe [expr {$invite ne "" && $ownId eq "" && [IsRoomChatJid $chatJid]
             && ($relayed || ([dict get $invite kind] eq "call" && !$callOwn)) ? 1
+            : [dict getdef $msgNode mentions_us 0] && $ownId eq "" && $body ne "" ? 1
             : [$self MentionsMe $chatJid $body $ownId [jid resource $rawFrom] $mentions $replyId]}]
         dict create \
             timestamp  [dict get $args -timestamp] \

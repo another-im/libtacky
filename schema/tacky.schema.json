@@ -9302,7 +9302,7 @@
             "nick": {"type": "string", "doc": "Since 1.2.0: the sender's nick in the room."},
             "timestamp": {"type": "timestamp_us", "doc": "Since 1.2.0: when it was said, the room's stamp (never later than now)."}
           },
-          "notes": "Emitted since 1.2.0 (reserved at 0.9.9-alpha6), only from a room the account knows (joined, bookmarked or followed) and not while we are in it; a live XEP-0513 mention in a room we are in is the message's mentions_me, not this."
+          "notes": "Emitted since 1.2.0 (reserved at 0.9.9-alpha6), only from a room the account knows (joined, bookmarked or followed) and not while we are in it; since 1.5.0 not for a channel of a MUX room of ours, whose copy is the message itself: filed, and told as `<New>` with mentions_me 1; a live XEP-0513 mention in a room we are in is the message's mentions_me, not this."
         },
         "New": {
           "doc": "A new message was stored.",

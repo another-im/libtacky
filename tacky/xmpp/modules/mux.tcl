@@ -2769,7 +2769,90 @@ tacky::type tacky_mux {
         $self Check $room
     }
 
+    # -- a mention's copy (mux-0 §8, since 1.5.0) ------------------------------------
+    #
+    # A member subscribed to a channel at `mentions` is sent, by XEP-0452's
+    # notification, a copy of each message that names it, and nothing else
+    # of the channel: it is filed and told as a message of the channel's is
+    # (message OnSubscribedRoomMessage, which hears the channel itself first
+    # and keeps to its encryption). From a channel of a room we are a member
+    # of alone. One this device has not heard of is held while its room is
+    # asked for its channels, MENTION_HELD_MAX of them and one question a
+    # room in MENTION_ASK_MS, and dropped unless the room lists it.
+    typevariable MENTION_HELD_MAX 32
+    typevariable MENTION_ASK_MS 60000
+    # room JID -> {at MS held {{jid message} ..}}, held only while it is asked
+    variable MentionAsked {}
+
+    # STANZA, of the bare JID $jid, with the groupchat INNER in it: 1 when it
+    # is the MUX rooms' to say (filed, held or dropped), 0 when not.
+    method MentionCopy {jid stanza inner} {
+        # The service has judged that it names us (by our occupant id, a hat,
+        # our role), which a channel we are not in does not let us tell. Not
+        # our own message's copy.
+        set own [expr {"own" in [xsearch $stanza no-push -gather @kind]}]
+        dict set inner mentions_us [expr {!$own}]
+        set c [$self ChannelOf $jid]
+        if {$c ne ""} {
+            if {[$self MemberState [dict get $c room]] ne "member"} { return 0 }
+            $client message OnSubscribedRoomMessage $jid $inner
+            return 1
+        }
+        set room [$self MemberRoomFor $jid]
+        if {$room eq ""} { return 0 }
+        set a [dict getdef $MentionAsked $room {at "" held {}}]
+        set now [tacky::clock milliseconds]
+        if {![llength [dict get $a held]]
+                && [dict get $a at] ne "" && $now - [dict get $a at] < $MENTION_ASK_MS} {
+            jlog inform "mux: a mention from $jid, which $room did not list just now: dropped"
+            return 1
+        }
+        if {[llength [dict get $a held]] >= $MENTION_HELD_MAX} {
+            jlog warn "mux: more than $MENTION_HELD_MAX mentions wait for $room's channels: one from $jid dropped"
+            return 1
+        }
+        set ask [expr {![llength [dict get $a held]]}]
+        dict lappend a held [list $jid $inner]
+        if {$ask} { dict set a at $now }
+        dict set MentionAsked $room $a
+        if {$ask} {
+            $self channels -room $room -command [mymethod OnMentionListed $room] \
+                -onerror [mymethod OnMentionListed $room]
+        }
+        return 1
+    }
+
+    # The room we are a member of whose channel $jid may be by its address
+    # (InRoom -1), "" for none: the longest name, should several fit.
+    method MemberRoomFor {jid} {
+        if {[$self IsGuest] || [string first . [jid username $jid]] < 0
+                || [catch {[$client store] module_prefix [$client account_id] mux_member} rows]} { return "" }
+        set best ""
+        foreach {room state} $rows {
+            if {$state eq "member" && [$self InRoom $room $jid] == -1
+                    && [string length $room] > [string length $best]} { set best $room }
+        }
+        return $best
+    }
+
+    # The room's list is in (LearnItem kept its channels), or was refused.
+    method OnMentionListed {room answer} {
+        if {![dict exists $MentionAsked $room]} return
+        set held [dict get $MentionAsked $room held]
+        dict set MentionAsked $room held {}
+        foreach h $held {
+            lassign $h jid inner
+            set c [$self ChannelOf $jid]
+            if {$c eq "" || [dict get $c room] ne $room || [$self MemberState $room] ne "member"} {
+                jlog inform "mux: a mention from $jid, which is no channel $room lists: dropped"
+                continue
+            }
+            $client message OnSubscribedRoomMessage $jid $inner
+        }
+    }
+
     method OnReady {args} {
+        set MentionAsked {}
         set Checking {}
         set Held {}
         set DomainAsked {}
