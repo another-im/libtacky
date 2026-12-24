@@ -277,6 +277,82 @@ test chatmail-a-list-without-times-claims-none {
     set out
 } -result {{ann@example.net bob@example.org dave@example.com} bob@example.org 10 dave@example.com 0 carol@example.com 20}
 
+# ---- whose key, whose name -----------------------------------------------------------
+
+test chatmail-compose-names-the-key-and-the-names-time {
+    Chat-Group-Member-Added-Fpr, Chat-Group-Member-Removed-Fpr beside the address and Chat-Group-Name-Timestamp beside the name (mimefactory.rs:1504-1509, 1532-1558); the removed key and the time read back
+} -body {
+    set C ::tacky::xmpp::chatmail
+    set f [string repeat A1 20]
+    set base [dict create from {addr ann@example.net} to {bob@example.org} msgid Mr.x@example.net text hi \
+        group {id abcdefghijk name Team name_stamp 1700000000}]
+    set out {}
+    foreach how {added removed} {
+        set r [$C read [dict get [$C compose [dict merge $base [dict create member_$how carol@example.com member_${how}_fpr $f]]] message]]
+        lappend out [expr {[::cg::H $r chat-group-member-$how-fpr] eq $f}] [dict get $r group name_stamp] \
+            [expr {[dict get $r group member_removed_fpr] eq $f}]
+    }
+    set out
+} -result {1 1700000000 0 1 1700000000 1}
+
+test chatmail-our-changes-name-the-key-and-the-names-time {
+    who is added or removed is named by the key too, and a group's name with the time it was given: core finds a removed member by the key (receive_imf.rs:2489-2497) and settles the name by the time (receive_imf.rs:2719-2760)
+} {*}$::mf::common -body {
+    ::cg::hello
+    set carol [::cg::known carol@example.com]
+    set cj [::mf::contact c carol@example.com]
+    set room [c chatmail create_group -name Team -members [list [::cg::bob]]]
+    ::mf::pump
+    set r [::cg::inside [lindex [::cg::written] end]]
+    set t0 [::cg::H $r chat-group-name-timestamp]
+    set out [list [expr {[::cg::H $r chat-group-member-added-fpr] eq [e ox fingerprint]}] \
+        [expr {[string is entier -strict $t0] && abs([clock seconds] - $t0) < 60}]]
+    c chatmail add_member -room $room -jid $cj
+    c chatmail remove_member -room $room -jid $cj
+    c chatmail rename_group -room $room -name "Dream Team"
+    ::mf::pump
+    lassign [lmap m [lrange [::cg::written] end-2 end] { ::cg::inside $m }] add remove rename
+    set f [string toupper [dict get $carol fpr]]
+    lappend out [expr {[::cg::H $add chat-group-member-added-fpr] eq $f}] [expr {[::cg::H $remove chat-group-member-removed-fpr] eq $f}] \
+        [expr {[::cg::H $rename chat-group-name-timestamp] > $t0}] [dict get [e chatmail Group [c chatmail GidOf $room]] name]
+} -result {1 1 1 1 1 {Dream Team}}
+
+test chatmail-a-groups-name-goes-by-its-time {
+    the name with the newest Chat-Group-Name-Timestamp is the group's, whichever mail comes last; at one time the lesser of two names, that everybody ends with the same; a mail that states no time and says of no change renames nothing
+} {*}$::mf::common -body {
+    ::cg::hello
+    set now [clock seconds]
+    set say [list apply {{name at {stamp ""} {changed ""}} {
+        ::cg::feed c [::cg::mail bob@example.org [e ox secret] [dict create text x date $at name_changed $changed \
+            group [dict create id $::cg::Gid name $name]] [if {$stamp ne ""} {list [list Chat-Group-Name-Timestamp $stamp]}]]
+        dict get [c chatmail Group $::cg::Gid] name
+    }}]
+    list [{*}$say One [expr {$now - 100}] [expr {$now - 500}]] [{*}$say Zero [expr {$now - 90}] [expr {$now - 600}]] \
+        [{*}$say Two [expr {$now - 80}] [expr {$now - 400}]] [{*}$say Stale [expr {$now - 70}]] \
+        [{*}$say Apple [expr {$now - 60}] [expr {$now - 400}]] [{*}$say Zebra [expr {$now - 50}] [expr {$now - 400}]] \
+        [{*}$say Late [expr {$now - 450}] "" Two] [{*}$say New [expr {$now - 40}] "" Apple]
+} -result {One One Two Two Apple Apple Apple New}
+
+test chatmail-a-removal-is-of-the-key-it-names {
+    Chat-Group-Member-Removed-Fpr says who is removed, whatever the address beside it: a key nobody in the group has removes nobody, another key at our address is not us, and a member's key under an earlier address is that member
+} {*}$::mf::common -body {
+    ::cg::hello
+    set carol [::cg::known carol@example.com]
+    set now [clock seconds]
+    ::cg::says {ann@example.net carol@example.com} [dict create text one date [expr {$now - 100}]]
+    set out {}
+    foreach {addr fpr past} [list carol@example.com [string repeat 0 40] {} ann@example.net [string repeat 0 40] ann@example.net \
+            carol@old.example [dict get $carol fpr] {}] {
+        set h [list [list Chat-Group-Member-Removed-Fpr $fpr]]
+        if {$past ne ""} { lappend h [list Chat-Group-Past-Members $past] }
+        ::cg::feed c [::cg::mail bob@example.org [e ox secret] [dict create text bye date $now member_removed $addr \
+            to [if {$past eq ""} {list ann@example.net carol@example.com} else {list carol@example.com}] \
+            group [dict create id $::cg::Gid name Team]] $h]
+        lappend out [::cg::members c $::cg::Gid]
+    }
+    set out
+} -result {{ann@example.net bob@example.org carol@example.com} {ann@example.net bob@example.org carol@example.com} {ann@example.net bob@example.org}}
+
 # ---- rows that wait --------------------------------------------------------------
 
 # The account's key taken from client c, and given back.
