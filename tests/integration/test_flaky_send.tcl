@@ -702,14 +702,17 @@ namespace eval ::test::flaky {
                 if {$OmemoNow} { warmOmemo }
                 set c [tacky client $ROMEO]
                 set tagb [body "burst @RT@ $OmemoNow"]
+                until {[dict get [$c conn status] unacked] == 0} 15000 "romeo's start acknowledged"
                 $proxy mode s2c drop
-                set specs {}
-                for {set i 0} {$i < 10} {incr i} { lappend specs [list message <New> -acc $JULIET -jid $ROMEO] }
-                set got [expect_events $specs]
                 for {set i 0} {$i < 10} {incr i} {
                     tacky message send -acc $ROMEO -chat $JULIET -body "$tagb #$i"
                 }
-                wait_expected $got 20000
+                until {[llength [rowsLike $JULIET $ROMEO $tagb]]} 20000 "the first of them with juliet"
+                # The rest of the ten, or as many as stream management's byte
+                # window lets out unacknowledged (sm.tcl WINDOW_BYTES; to an
+                # account of many devices a sealed message is long), well
+                # before the -ack-timeout ends the link by itself.
+                catch {until {[llength [rowsLike $JULIET $ROMEO $tagb]] >= 10} 1500}
                 $proxy mode c2s drop
                 for {set i 10} {$i < 20} {incr i} {
                     tacky message send -acc $ROMEO -chat $JULIET -body "$tagb #$i"
@@ -723,7 +726,14 @@ namespace eval ::test::flaky {
                 waitConnected $ROMEO
                 $c conn configure -resume-timeout 5000
                 $c conn ConfigureSession 0
-                sleep 3000
+                # All twenty replayed, read and acknowledged, however long a
+                # loaded server takes (2026-12-24: a fixed three seconds saw
+                # 19, the last still under way): one that never comes is the
+                # loss this case is for. Then the window a second copy would
+                # show in.
+                catch {until {[llength [lsort -unique [rowsLike $JULIET $ROMEO $tagb]]] >= 20
+                    && [dict get [$c conn status] unacked] == 0} 60000}
+                sleep 2000
                 set j [lsort [rowsLike $JULIET $ROMEO $tagb]]
                 set r [lsort [rowsLike $ROMEO $JULIET $tagb]]
                 set dupJ [expr {[llength $j] - [llength [lsort -unique $j]]}]
