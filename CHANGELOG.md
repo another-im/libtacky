@@ -1,5 +1,20 @@
 # Changes
 
+## 1.4.4 — 2026-12-24
+
+A patch of the 1.4 line for messages in encrypted rooms. No C ABI or schema
+change.
+
+Fixed
+- **No message of an encrypted room stays unread, and no empty bubble,
+  after a restart.** What the newest page of a room's archive could not open
+  in its turn is kept sealed until the room's catch-up has settled, and the
+  room's own settle passed over it: a message could stay unread for good,
+  and somebody's edited message came back as an empty bubble beside the
+  right one. It showed when the account's catch-up was through before the
+  room's page came. Rows an earlier version left so are read, or taken off
+  the chat, at the room's next join.
+
 ## 1.4.3 — 2026-12-24
 
 A security patch of the 1.4 line; updating is advised, for apps and for
