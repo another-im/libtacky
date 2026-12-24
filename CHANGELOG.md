@@ -369,6 +369,19 @@ Changed
   says that the chat is encrypted and it takes no calls there.
 
 Fixed
+- **No false "1 encrypted message cannot be read on this device" where an edit
+  was.** After a restart the archive's copy of an edit, a deletion, a reaction
+  or a poll vote that had been read already was opened once more. Its key was
+  used, so it counted as unreadable. Such messages are now remembered once they
+  took effect, under OMEMO 2 and 0.3, in 1:1 chats, rooms and private messages
+  of rooms.
+- Notices of this kind that an edit left behind disappear at the first start,
+  where it is certain that the edit was applied. Those left by a deletion or a
+  reaction cannot be told from real ones and stay.
+- A program run by `tackyd` can turn Delta Chat on: it did not know that the
+  build has it, and `chatmail_enabled` did nothing. `openpgp_enabled` or
+  `chatmail_enabled` 1 in a build without the module is an error now
+  (`{TACKY NOT_BUILT openpgp}`, `{TACKY NOT_BUILT chatmail}`).
 - **The first message of a new member is no longer lost.** A message from an
   OMEMO device this one did not know yet stayed "no key for this device yet"
   for good, though the key was fetched a moment later. That could happen to
