@@ -119,6 +119,9 @@ address is `<mail from>`, never the nick).
 - The stanza's `id` and its `<origin-id>` are the Message-ID, so a
   reference by XEP-0461/0444/0308/0424/0333 to a mail (the device's or the
   gateway's) names the Message-ID. The server stamps `<stanza-id>` as usual.
+- Beside `<mail>` a contact's message may carry its name (`<nick>`,
+  XEP-0172), and a cleartext mail handed on over 30 s after it was sent a
+  `<delay>` (XEP-0203); an encrypted one never, its time is `received`.
 - A mail sent by the user from another mail client (or from a Delta Chat
   app holding the same key) never reaches the gateway as incoming.
 
@@ -206,6 +209,10 @@ or the room (`type='groupchat'`):
   full JID when the recipients' MX took it (once per message, at the first
   MX), and a `<message type='error' id='<stanza id>'>` with the condition
   (below) and `<text>` naming the remote answer when it finally did not.
+  After a restart the gateway may know no more which device sent a mail: a
+  1:1 mail's answer then goes to the bare JID, a group mail's is the room's to
+  tell. The Message-ID does not say which of the two a mail is.
+- One message holds at most 512 children and 4096 elements.
 
 ### Local members
 
@@ -252,6 +259,10 @@ src/mimefactory.rs), so that it settles whatever order the mails come in:
   out when a member of `To` has no key (a local member, above): a reader
   matches them by their places.
 
+One difference from core is meant: a core whose own list was not confirmed for
+60 days takes the next member's `To` for the list. The device does not; it
+only stops stating times, and goes on merging what members state.
+
 ## Device → gateway: hints
 
 `<iq type='set'>` from a device of the user (the gateway takes hints only
@@ -266,7 +277,7 @@ from the user's own full JIDs; the bare JID is the account), payload in
 | a room | `<name>Our Group</name>` | the group's name (`Chat-Group-Name`): the room's name and subject |
 | a room | `<avatar …/>` | the group's image (`Chat-Group-Avatar`), as above |
 | D | `<prefs classic='none\|contacts\|all' strangers='true\|false' mdn='true\|false'/>` | the user's settings (frames `prefs.set`); any attribute may be left out. `<iq type='get'>` with `<prefs/>` answers the current ones in the same element |
-| D | `<invite inv='INVITENUMBER' expires='unix seconds' group='id'?/>` | a SecureJoin code the device made: a cleartext `vc-request`/`vg-request` naming `inv` gets in until `expires` (at most 7 days; at most 16 live per user) |
+| D | `<invite inv='INVITENUMBER' expires='unix seconds' group='id'?/>` | a SecureJoin code the device made: a cleartext `vc-request`/`vg-request` naming `inv` gets in until `expires` (at most 7 days; at most 16 live per user; `inv` at most 128 characters) |
 | D | `<key/>` | the user published (or removed) a key: the gateway reads PEP again at once |
 
 Errors: `bad-request` (malformed, a value out of range), `forbidden` (not the
@@ -480,8 +491,7 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
 
 For encrypted mail: the envelope (sender, recipients, size, time) that SMTP
 shows any MX, the outer `Message-ID` (which names no group), the room the user
-writes to, the
-reduced `From`, the `Autocrypt` header, and, in SecureJoin's first step,
+writes to, the reduced `From`, the `Autocrypt` header, and, in SecureJoin's first step,
 the INVITENUMBER (never AUTH). It never sees a text, a name of the user's
 contacts unless the device gives it in a hint, a file, a reaction, a group
 member list unless hinted, or a key but public ones. Cleartext chat mail
@@ -498,6 +508,7 @@ condition: `recipient-unavailable` (5.1.x: no such address),
 `not-acceptable` (5.7.x: refused by policy, e.g. a chatmail relay refusing
 cleartext), `policy-violation` + `<too-large xmlns='https://ns.another.im/mail/0'/>`
 (the size bound), `remote-server-timeout` (the two days ran out),
+`undefined-condition` (a failure the gateway cannot name),
 `bad-request` (the stanza itself), `service-unavailable` (the gateway's
 engine is down), and `<text>` with the remote server's answer. The device
 marks the row failed with the text as its reason.
