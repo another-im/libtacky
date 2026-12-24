@@ -8233,7 +8233,8 @@ tacky::type tacky_muc {
             # went with it. Out, so the room is joined again (bookmarks), and
             # the line waits for that as one refused from outside (message
             # RoomRefused).
-            if {$condition in {remote-server-not-found remote-server-timeout}} {
+            if {$condition in {remote-server-not-found remote-server-timeout}
+                    && ![$client message WasHeld $id]} {
                 jlog inform "$roomJid: its service is not there ($condition); we are out"
                 $self SelfLeft $roomJid 1 {}
                 $client message RoomRefused $roomJid $stanza
@@ -8254,6 +8255,9 @@ tacky::type tacky_muc {
                 }
                 return
             }
+            # Refused again after a join: the line fails. Whether the room has
+            # us after all is asked as on any hint, once in PingRetryMs.
+            if {[$client message WasHeld $id]} { $self PingOnHint $roomJid "a line of ours was refused again" }
         }
         if {[catch {$client message MarkOutgoingFailed $chat $id \
                 $condition 1 [dict get $serr text]} err]} {

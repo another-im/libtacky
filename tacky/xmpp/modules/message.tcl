@@ -11287,6 +11287,12 @@ tacky::type tacky_message {
     variable RefusedUnacked {}
     # own id -> 1: written while no stream was up, so in the session's queue.
     variable RoomQueued {}
+    # own id -> 1: a line refused and held already, to go again after a join:
+    # refused again it fails, whatever the words, so that a room which takes
+    # our joins and not our line has one of each from us. Until the room shows
+    # it or the user sends it again; in memory, so after a restart of the
+    # process a line still pending is held once more.
+    variable RoomHeldOnce {}
     # room -> {own id -> the refusal's words}: lines a room we take ourselves
     # to be in refused, until it has said whether it has us (RefusedInRoom).
     variable RefusedHere {}
@@ -11479,6 +11485,7 @@ tacky::type tacky_message {
         set oid [xsearch $stanza -get @id]
         if {![dict exists $RoomCopies $oid]} return
         dict set RoomHas $oid 1
+        dict unset RoomHeldOnce $oid
         if {[dict size $RoomHas] > $RoomCopiesMax} { DropOldestKey RoomHas }
     }
 
@@ -11563,7 +11570,7 @@ tacky::type tacky_message {
             return 1
         }
         if {[dict getdef $WiredNow $id 0]} { dict set RefusedUnacked $id 1 }
-        if {$waits} {
+        if {$waits && [$self HoldOnce $roomJid $id]} {
             jlog inform "$roomJid: our message $id refused ($condition) while not in the room; it waits for the join"
             $self RowWaits $chat $row
             $self AwaitRoom $chat $id $text
@@ -11587,7 +11594,8 @@ tacky::type tacky_message {
     # ourselves to be in, which is asked now whether it has us: held until it
     # has said (RefusedStands, OnRoomLeft), and 1. A stream that ends first
     # leaves the row pending for the next one (RetryPending). 0 for one that is
-    # none of ours to hold: no row, or the room has shown it.
+    # none of ours to hold: no row, the room has shown it, or it was held before
+    # (HoldOnce).
     method RefusedInRoom {roomJid oid text} {
         set row [$messagestore rowByOwnId $roomJid?join $oid]
         if {$row eq "" || [dict get $row server_status] ni {pending ""} || [dict get $row server_id] ne ""
@@ -11595,11 +11603,24 @@ tacky::type tacky_message {
         dict set RoomCopies $oid [expr {max([dict getdef $RoomCopies $oid 1] - 1, 0)}]
         if {[dict exists $RoomHas $oid] || [dict get $RoomCopies $oid] > 0} { return 0 }
         if {[dict getdef $WiredNow $oid 0]} { dict set RefusedUnacked $oid 1 }
+        if {![$self HoldOnce $roomJid $oid]} { return 0 }
         $self RowWaits $roomJid?join $row
         $self ClearWired $oid
         dict set RefusedHere $roomJid $oid $text
         return 1
     }
+
+    # Our line $oid refused: 1 when it may be held (now it is, once), 0 when it
+    # was before. One that waits already is held, however many of its copies are
+    # refused.
+    method HoldOnce {roomJid oid} {
+        if {[dict exists $RoomWaits $roomJid ids $oid] || [$self AsksRefused $roomJid $oid]} { return 1 }
+        if {[$self WasHeld $oid]} { return 0 }
+        dict set RoomHeldOnce $oid 1
+        if {[dict size $RoomHeldOnce] > $RoomCopiesMax} { DropOldestKey RoomHeldOnce }
+        return 1
+    }
+    method WasHeld {oid} { dict exists $RoomHeldOnce $oid }
 
     # Whether a line refused so waits for the room's answer; $oid: that one.
     method AsksRefused {roomJid {oid ""}} {
@@ -11630,9 +11651,6 @@ tacky::type tacky_message {
                 jlog inform "$room: did not have us when it refused our message $oid; it waits for the join"
                 $self AwaitRoom $room?join $oid $text
             }
-            # The user is writing there: joined now, not after the wait between
-            # two rejoins (bookmarks RejoinSpacingMs), once <Left> is through.
-            if {[dict size $refused]} { tacky::clock after idle [list $client bookmarks JoinSoon $room] }
         }
     }
 
@@ -11755,6 +11773,11 @@ tacky::type tacky_message {
         dict for {room t} $HistoryWaits { tacky::clock after cancel $t }
         set HistoryWaits {}
         set HistoryFloor {}
+        # A line whose room had not said yet whether it has us was not held for
+        # a join: it may be once more.
+        dict for {room refused} $RefusedHere {
+            foreach oid [dict keys $refused] { dict unset RoomHeldOnce $oid }
+        }
         set RefusedHere {}
     }
 
@@ -12391,6 +12414,7 @@ tacky::type tacky_message {
         # fail_reason if it fails again.
         $self ClearWired $oid
         dict unset ParkedPasses $oid
+        dict unset RoomHeldOnce $oid
         $messagestore retryPending $chatJid $ts
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status pending -fail_reason "" {*}$stamp

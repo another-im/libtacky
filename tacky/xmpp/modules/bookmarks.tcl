@@ -178,6 +178,10 @@ tacky::type tacky_bookmarks {
     variable JoinFailedAt {}
     typevariable JoinAgainMs 5000
     variable JoinSoonTimers {}
+    # room -> when it last took us. A room that did and does not have us within
+    # RejoinSpacingMs is joined out of turn (JoinSoon) no sooner than that
+    # after: no answer of a room drives our joins faster.
+    variable JoinedAt {}
 
     # A gateway's room (its service a gateway, XEP-0100: identity category
     # gateway, roster IfGateway) is no room on a MUC service: it is the
@@ -820,6 +824,7 @@ tacky::type tacky_bookmarks {
         array set opts $args
         $self ForgetJoinRetry $opts(-jid)
         dict unset JoinFailedAt $opts(-jid)
+        dict set JoinedAt $opts(-jid) [tacky::clock milliseconds]
         dict set mucStatus $opts(-jid) joined
         dict unset mucReason $opts(-jid)
         $self EmitRoomState $opts(-jid)
@@ -914,9 +919,18 @@ tacky::type tacky_bookmarks {
     # The autojoin room $jid is wanted now (the user writes to it, or it
     # refused a line as from outside): joined at once, unless we are in it or
     # joining; JoinAgainMs after its last join failed when that was sooner, so
-    # a burst of lines asks once.
+    # a burst of lines asks once; RejoinSpacingMs after it last took us, as a
+    # rejoin after a removal (JoinedAt).
     method JoinSoon {jid} {
-        if {$jid eq "" || [catch {jid norm [jid bare $jid]} jid]} return
+        if {$jid eq "" || [catch {jid norm [jid bare $jid]} jid] || [$self InOrJoining $jid]} return
+        set since [expr {[tacky::clock milliseconds] - [dict getdef $JoinedAt $jid 0]}]
+        if {$since < $RejoinSpacingMs} {
+            if {![dict exists $RejoinLater $jid]} {
+                dict set RejoinLater $jid [tacky::clock after [expr {$RejoinSpacingMs - $since}] \
+                    [mymethod RejoinNow $jid]]
+            }
+            return
+        }
         if {[dict exists $JoinFailedAt $jid]
                 && [tacky::clock milliseconds] - [dict get $JoinFailedAt $jid] < $JoinAgainMs} {
             if {![dict exists $JoinSoonTimers $jid]} {
@@ -1034,6 +1048,7 @@ tacky::type tacky_bookmarks {
         dict for {jid t} $JoinSoonTimers { tacky::clock after cancel $t }
         set JoinSoonTimers {}
         set JoinFailedAt {}
+        set JoinedAt {}
         set GatewayFailed {}
     }
 
