@@ -77,7 +77,7 @@ All private PEP nodes of the account, sealed to its own devices.
 | `https://ns.another.im/spans/0` | Hidden links and spoilers over a message's text, with a fallback range | Implemented (read only) | v1.1.5 | [spans-0.md](spans-0.md) |
 | `https://ns.another.im/push/register/0` | The XEP-0357 `secret` for a push through a public App Server of ours (push.another.im) from an account on another server: an ad-hoc command, then the enable's publish-options | Implemented (the client side) | v1.2.17 | [push-register-0.md](push-register-0.md) |
 | `https://ns.another.im/push-hint/0` | `<no-push/>` beside an album's sources or an encrypted caption (before v1.2.0 also a vote or a poll's results): the push service skips it | Superseded in v1.4.0 by hints/0 ([hints-0.md](hints-0.md)): read, never written; removed in the release after 1.4.0 | v1.1.5 | [push-hint-0.md](push-hint-0.md) |
-| `https://ns.another.im/push/sealed-signals/0` | A server's disco#info feature: its push service tells a sealed receipt, marker or reaction from a message, so a 1:1 OMEMO 2 chat's signals may go sealed | Superseded in v1.4.0 by hints/0#sealed-signals ([hints-0.md](hints-0.md)): accepted beside it; removed in the release after 1.4.0 | v1.2.4 | [push-sealed-signals-0.md](push-sealed-signals-0.md) |
+| `https://ns.another.im/push/sealed-signals/0` | A server's disco#info feature: its push service tells a sealed receipt, marker or reaction from a message, so a 1:1 OMEMO 2 chat's receipts and markers may go sealed (its reactions go sealed without asking, since 1.5.0) | Superseded in v1.4.0 by hints/0#sealed-signals ([hints-0.md](hints-0.md)): accepted beside it; removed in the release after 1.4.0 | v1.2.4 | [push-sealed-signals-0.md](push-sealed-signals-0.md) |
 
 ## Gateways
 

@@ -21,7 +21,7 @@ how loudly to tell of it, in one namespace:
   stanza): under encryption the push service cannot see what it is.
 - `#sealed-signals`: a server says its push service tells a bodyless OMEMO 2
   message (a sealed receipt, marker or reaction) from a message, so a
-  client may seal those signals without a push for each.
+  client may seal receipts and markers without a push for each.
 
 The two elements are written so that this can become an extension of
 XEP-0334 (Message Processing Hints): empty elements, direct children of the
@@ -79,10 +79,13 @@ own. A move to `urn:xmpp:hints` would change the namespace only.
 - libtacky writes `<no-push/>` on an album's source messages, on an
   encrypted caption with no reply or mention in it, and on every OTR stanza
   (`kind='otr'`).
-- A receipt, chat marker or reaction in a 1:1 chat on OMEMO 2 goes sealed
+- A receipt or chat marker in a 1:1 chat on OMEMO 2 goes sealed
   only when our server and the peer's both name `#sealed-signals`;
   otherwise in the clear (the hold and its rules: push-sealed-signals-0.md
-  §3).
+  §3). A reaction does not ask (since 1.5.0): it is sealed wherever every
+  device it goes to is on OMEMO 2, in rooms too, with no `<body/>` beside
+  the envelope. A push service that does not name the feature may push for
+  one as for a message.
 
 ### 4.2 Receiver
 

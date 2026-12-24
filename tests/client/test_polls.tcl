@@ -283,6 +283,7 @@ test polls-tally-a-1-1-poll-of-1-1-x-gets-numbered-emojis \
 test polls-vote-is-our-reaction-set \
     {polls vote sends our reactions on the poll: the chosen emoji in place of the poll emoji we had, our other reactions kept; an empty vote withdraws; my_choices follows} \
     {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
         $::_client conn feed [j message -type chat -id P1 -from bob@example.com/pc {
             j body -body "📊 Poll: Q"
             j poll -ns $NS { j title -body Q; j option -emoji 1️⃣ -body a; j option -emoji 2️⃣ -body b }
