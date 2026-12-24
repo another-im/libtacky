@@ -8851,7 +8851,7 @@
           }
         },
         "CatchupDone": {
-          "doc": "A chat's catch-up finished. `reason` is `no-archive` (since 1.2.0) when the account, or the room, keeps no archive: its disco#info lists none, or the archive was refused as a service the server does not have (service-unavailable or feature-not-implemented, not of type wait); nothing was asked or bracketed, and the account's holes are taken back. With `jid` empty, the account's archive walk; since 1.1.9 also a call-tier client's (storage `call`), whose walk seals what it fetched for the main tier instead of filing it, `count` the messages it sealed, and the unlock tells each chat its sealed archive pages filed into with one of these.",
+          "doc": "A chat's catch-up finished. `reason` is `no-archive` (since 1.2.0) when the account, or the room, keeps no archive: its disco#info lists none, or the archive was refused as a service the server does not have (service-unavailable or feature-not-implemented, not of type wait); nothing was asked or bracketed, and the account's holes are taken back. With `jid` empty, the account's archive walk; since 1.1.9 also a call-tier client's (storage `call`), whose walk seals what it fetched for the main tier instead of filing it, `count` the messages it sealed; since 1.5.0 it comes after the ring or the `<Blocked>` of a call still waiting to be judged by `calls_from_strangers` as the walk ends, up to 5 seconds later, and once for that walk in any case; and the unlock tells each chat its sealed archive pages filed into with one of these.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

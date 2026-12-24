@@ -316,6 +316,9 @@ tacky::type tacky_client {
     # 1 once this client asked for the roster itself and has the answer
     # (CallRosterAsk): from then on pushes keep it.
     variable CallRosterTold 0
+    # The arguments of each <CatchupDone> kept back while a call the walk or
+    # the stream brought is not decided yet (CallInboxWalkDone, CallsDecided).
+    variable CallWalkDones {}
     # The call tier's word of a chat read on another device across a fresh
     # session (CallReadPoints): the XEP-0490 read point it last knew per
     # item (callinbox read_points' key -> stanza-id).
@@ -515,6 +518,7 @@ tacky::type tacky_client {
     method HandOver {} {
         if {$Handed || $conn eq "" || !$options(-enabled)} { return "" }
         if {[$conn state] eq "disconnected"} { return "" }
+        $self CallsLeftUndecided
         if {[$self has muc]} {
             foreach {room nick} [$muc Occupancies] {
                 catch {$conn write [j presence -to $room/$nick -type unavailable]}
@@ -1081,6 +1085,7 @@ tacky::type tacky_client {
     method shutdown {reason} {
         if {$Closed} return
         set Closed 1
+        $self CallsLeftUndecided
         $self PublishStanza <Closing> -reason $reason
         $self disconnect
         # Off the network from here (-enabled, `write`): what the handlers
@@ -2818,16 +2823,39 @@ tacky::type tacky_client {
         # A server with no archive has nothing more to say.
         set CallWalkShort [expr {$reason ni {"" "archive refused: service-unavailable"
             "archive refused: feature-not-implemented"}}]
+        $calls WalkOver
         if {$CallRosterTold} { $calls ReleaseDeferred }
+        set done [list -jid "" -count $WalkSealed]
         if {$reason ne ""} {
             jlog warn "call tier: the archive walk stopped ($reason) after $WalkSealed message(s); the next session goes on" -obj $self
-            $self emit message <CatchupDone> -jid "" -count $WalkSealed -reason $reason
-            return
-        }
-        if {$WalkSealed} {
+            lappend done -reason $reason
+        } elseif {$WalkSealed} {
             jlog inform "call tier: $WalkSealed archived message(s) kept sealed" -obj $self
         }
-        $self emit message <CatchupDone> -jid "" -count $WalkSealed
+        # A host woken by a push alone may stop once this is told, and with
+        # it the ring of a caller who still waits for the roster (calls.tcl
+        # Defer): told after the call then.
+        lappend CallWalkDones $done
+        if {![$calls undecided]} { $self CallsDecided }
+    }
+
+    # No call waits any more (calls.tcl ReleaseDeferred, at most
+    # ROSTER_WAIT_MS after the first one did): the walks' ends kept back
+    # for them are told.
+    method CallsDecided {} {
+        set dones $CallWalkDones
+        set CallWalkDones {}
+        foreach done $dones { $self emit message <CatchupDone> {*}$done }
+    }
+
+    # This client is going: a call still waiting is not rung by it, nor its
+    # caller answered. The propose is in the archive, for the next client's
+    # walk. Before the requests are failed, the roster's among them, whose
+    # failure rings what waits.
+    method CallsLeftUndecided {} {
+        if {$options(-tier) ne "call"} return
+        catch {$calls DropDeferred}
+        $self CallsDecided
     }
 
     # The call tier's cursor written from this full client: the newest

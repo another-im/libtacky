@@ -3115,6 +3115,119 @@ test ring-our-other-devices-call-is-no-strangers \
         ringtest_seen $c
     } -result {{} {} {} 0}
 
+# The calls and the walks as the host is told of them, in order: a ring, its
+# end, a refusal, a walk begun and one done (with its count and reason).
+proc ringtest_order {} {
+    set out {}
+    foreach e $::closetest_events {
+        set a [lrange $e 2 end]
+        switch [lindex $e 1] {
+            <Incoming> { lappend out [list ring [dict get $a -sid]] }
+            <Ended> { lappend out [list [dict get $a -outcome] [dict get $a -sid]] }
+            <Blocked> { lappend out [list blocked [dict get $a -from]] }
+            <CatchupStarted> { lappend out started }
+            <CatchupDone> { lappend out [string trim "done [dict get $a -count] [dict getdef $a -reason {}]"] }
+        }
+    }
+    return $out
+}
+
+# RESULTS are {id action sid from}: the walk's page of $c, answered.
+proc ringtest_walk {c results {complete true}} {
+    walktest_answer $c [walktest_query $c] [concat {*}[lmap r $results {
+        lassign $r id action sid from
+        list $id [told_stamp] [walktest_jmi $action $sid $from alice@example.com]
+    }]] $complete
+}
+
+proc ringtest_sleep {ms} {
+    after $ms {set ::closetest_wait 1}
+    vwait ::closetest_wait
+}
+
+# In each, $c is a locked client with calls_from_strangers 0, its walk asked
+# for and unanswered; new@example.net is a contact the hints do not name.
+foreach {name says do result} {
+    ring {the ring of a contact added on another device goes first} {
+        ringtest_walk $c {{e1 propose n1 new@example.net/x}}
+        lappend out [ringtest_order]
+        callstate_roster $c {new@example.net both}
+    } {started {started {ring n1} {done 1}}}
+    blocked {a stranger's refusal goes first} {
+        ringtest_walk $c {{e1 propose s1 eve@example.net/x}}
+        lappend out [ringtest_order]
+        callstate_roster $c {bob@example.com both}
+    } {started {started {blocked eve@example.net} {done 1}}}
+    several {several calls wait, one of them live, and all are decided first} {
+        ringtest_walk $c {{e1 propose s1 eve@example.net/x} {e2 propose n1 new@example.net/x} {e3 retract n1 new@example.net/x}}
+        ringtest_propose $c s2 mallory@example.net/x
+        lappend out [ringtest_order]
+        callstate_roster $c {new@example.net both}
+    } {started {started {blocked eve@example.net} {missed n1} {blocked mallory@example.net} {done 3}}}
+    withdrawn {the caller gives up while the call waits} {
+        ringtest_walk $c {{e1 propose n1 new@example.net/x}}
+        ringtest_retract $c n1 new@example.net/x
+        lappend out [ringtest_order]
+        callstate_roster $c {new@example.net both}
+    } {started {started {ring n1} {missed n1} {done 1}}}
+    no-answer {no roster comes, and the wait ends by itself} {
+        ringtest_walk $c {{e1 propose n1 new@example.net/x}}
+        lappend out [ringtest_order]
+        ringtest_sleep 300
+    } {started {started {ring n1} {done 1}}}
+    session-lost {the session is lost for good while the call waits} {
+        ringtest_walk $c {{e1 propose n1 new@example.net/x}}
+        $c conn fire_disconnect "link lost"
+        lappend out [ringtest_order]
+        ringtest_sleep 300
+    } {started {started {ring n1} {done 1}}}
+    new-session {a fresh session's walk begins while the last one's call waits: one word of each walk} {
+        ringtest_walk $c {{e1 propose n1 new@example.net/x}}
+        set c [callstate_ready alice@example.com]
+        lappend out [ringtest_order]
+        ringtest_sleep 300
+        ringtest_walk $c {}
+    } {{started started} {started started {ring n1} {done 1} {done 0}}}
+    unlocked {the store is unlocked while the call waits: the full client judges it by its own walk} {
+        ringtest_walk $c {{e1 propose n1 new@example.net/x}}
+        lappend out [ringtest_order]
+        t storage unlock -mainKey $K2
+        lappend out [ringtest_order]
+        ringtest_sleep 300
+    } {started {started {done 1} started} {started {done 1} started}}
+    unlocked-mid-walk {the store is unlocked with a contact's call held for the walk's next page: the client that goes does not ring it} {
+        ringtest_walk $c {{e1 propose c1 bob@example.com/phone}} false
+        t storage unlock -mainKey $K2
+    } {{started {done 1 archive refused: undefined-condition} started}}
+    closed {the account is disabled while the call waits} {
+        ringtest_walk $c {{e1 propose n1 new@example.net/x}}
+        lappend out [ringtest_order]
+        t account disable -acc alice@example.com
+        ringtest_sleep 300
+    } {started {started {done 1}}}
+    cut-short {the walk stops with a contact's call held for the next page: no page comes, so it rings at once} {
+        ringtest_walk $c {{e1 propose c1 bob@example.com/phone}} false
+        lappend out [ringtest_order]
+        walktest_refuse $c [walktest_query $c] internal-server-error
+    } {started {started {ring c1} {done 1 archive refused: internal-server-error}}}
+    no-call {nothing waits: told as the walk ends, a contact's call or none} {
+        ringtest_walk $c {{e1 propose c1 bob@example.com/phone}}
+    } {{started {ring c1} {done 1}}}
+} {
+    test ring-the-walks-end-is-told-after-its-calls-$name \
+        "message <CatchupDone> of the call tier's walk waits for a call not decided yet, and comes once: $says" \
+        {*}$tiers_env -body [string map [list DO $do] {
+            set wait $::tacky_calls::ROSTER_WAIT_MS
+            set ::tacky_calls::ROSTER_WAIT_MS 150
+            set out {}
+            try {
+                set c [ringtest_locked $K1 $K2 0]
+                DO
+                lappend out [ringtest_order]
+            } finally { set ::tacky_calls::ROSTER_WAIT_MS $wait }
+        }] -result $result
+}
+
 # After the unlock the replay goes before the archive's answers: <Ready>
 # asks for them, and the replay follows in the same turn. But the call tier
 # may have kept a page of its own walk with the message ahead of the live

@@ -6176,6 +6176,28 @@ tacky::type tacky_calls {
         expr {![catch {$client message CallStrangerBlocked [jid bare $from] $msg} blocked] && $blocked}
     }
 
+    # Whether a call waits to be judged (Deferred), and the call tier's
+    # <CatchupDone> with it (client.tcl CallInboxWalkDone).
+    method undecided {} { expr {[llength $Deferred] > 0} }
+
+    # The call tier's walk is over: a propose held for its next page
+    # (HeldProposes) is judged now, behind what waits for the roster.
+    method WalkOver {} {
+        if {![dict size $HeldProposes] && ![llength $Deferred]} return
+        $self ObserveArchive {}
+    }
+
+    # What waits is judged here no more (client.tcl CallsLeftUndecided).
+    method DropDeferred {} {
+        if {$DeferTimer ne ""} { tacky::clock after cancel $DeferTimer }
+        set DeferTimer ""
+        set RosterPending 0
+        set Deferred {}
+        if {$HeldTimer ne ""} { tacky::clock after cancel $HeldTimer }
+        set HeldTimer ""
+        set HeldProposes [dict create]
+    }
+
     # ITEM waits for the roster (Deferred); the call tier asks for it now.
     method Defer {item} {
         lappend Deferred $item
@@ -6239,6 +6261,7 @@ tacky::type tacky_calls {
                 jlog warn "calls: a JMI message held for the roster not read: $err"
             }
         }
+        if {![$client has message]} { $client CallsDecided }
     }
 
     method SendTerminate {sid peer reason {text ""}} {
