@@ -2280,6 +2280,16 @@ It was in the 1.3 betas and parked (tag `park/mls-1.4`). What to know:
 - One hostile mail is bounded in chatmail/mime.tcl over the whole message;
   tests/client/test_chatmail_mime.tcl has the shapes that were slow.
 - A 1.3 beta's module_state rows are read again as they are.
+- Mail filed while the module was off (the XEP-0380 notice of OpenPGP;
+  omemo.tcl SynthesiseUnreadable keeps the `<mail/>` in the row, ox.tcl's
+  own walk leaves such a row alone) opens in place once the module is on and
+  the key here (chatmail.tcl `OpenOld`): per chat at a gateway the archive is
+  read again from the oldest notice on (`message FileAgain`: the account's
+  own mails, which no notice stands for, and the envelope of a row filed by
+  a version before 1.5.0 final), then the notices, oldest first, ten a turn.
+  The archive first, because KnownKey asks whether we wrote. The store's
+  entry `old` is `done` after it; `chatmail::Off` (client.tcl SwitchOptional)
+  and a gateway newly found take it away. tests/client/test_chatmail_history.tcl.
 
 **OpenPGP (1.3.0 betas; back in 1.5.0).** XEP-0373 and XEP-0374 came with
 1.3.0-beta, went before 1.3.0 (the tag `park/mls-1.4`) and are back by the

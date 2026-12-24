@@ -1038,6 +1038,10 @@ tacky::type tacky_client {
             set _modules [lsearch -all -inline -not -exact $_modules $mod]
             [set $mod] destroy
             set $mod ""
+            # What it wants to know of when it is back (chatmail.tcl Off).
+            if {[info commands ::tacky::xmpp::client::${mod}::Off] ne ""} {
+                catch {::tacky::xmpp::client::${mod}::Off $self}
+            }
             # What it published goes with it (ox.tcl Leave).
             if {[info commands ::tacky::xmpp::client::${mod}::Leave] ne "" && ![catch {$self conn state} st]
                     && $st eq "connected"} {

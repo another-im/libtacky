@@ -19,6 +19,8 @@ set ::hs::common [::mf::makeEnv {
     # The fixture's cleanup knows c and e; d of the test before goes here.
     catch {d destroy}
     catch {removeDirectory chatmail-d}
+    set ::hs::Queries {}
+    set ::hs::Extra {}
     set ::hs::ddir [makeDirectory chatmail-d]
     file mkdir [file join $::hs::ddir data] [file join $::hs::ddir cache]
     tacky_client d -host example.net -port 5222 -username ann -password pass -resource tablet \
@@ -41,12 +43,77 @@ proc ::hs::pump {} {
         if {![llength $written]} break
         foreach s $written {
             switch -- [dict get $s tag] {
-                iq { ::mf::iq d $s }
+                iq { if {![::hs::mam $s]} { ::mf::iq d $s } }
                 message { ::mf::message d $s }
             }
         }
     }
     ::mf::pump
+}
+
+# d's own query of the archive of a chat: the page a server gives (with,
+# start, after, max). What it asked is kept.
+set ::hs::Queries {}
+set ::hs::Extra {}
+proc ::hs::mam {s} {
+    set q [lindex [xsearch $s query -ns urn:xmpp:mam:2] 0]
+    if {$q eq "" || [xsearch $s -get @type] ne "set"} { return 0 }
+    set opt {}
+    foreach f [xsearch $q x -ns jabber:x:data field -gather node] {
+        dict set opt [xsearch $f -get @var] [xsearch $f value -get body]
+    }
+    if {![dict exists $opt with]} { return 0 }
+    lappend ::hs::Queries $opt
+    set set [lindex [xsearch $q set -ns http://jabber.org/protocol/rsm] 0]
+    set max [xsearch $set max -get body]
+    if {$max eq ""} { set max 50 }
+    set after [xsearch $set after -get body]
+    set all [if {[dict get $opt with] eq [bob]} { archive }]
+    set from 0
+    if {[dict exists $opt start]} {
+        set from [llength $all]
+        for {set i 0} {$i < [llength $all]} {incr i} {
+            set st [xsearch [lindex $all $i] forwarded -ns urn:xmpp:forward:0 delay -ns urn:xmpp:delay -get @stamp]
+            if {[ParseTimestamp $st] >= [ParseTimestamp [dict get $opt start]]} { set from $i; break }
+        }
+    }
+    if {$after ne ""} { set from [expr {[lsearch -exact [lmap r $all { xsearch $r -get @id }] $after] + 1}] }
+    set page [lrange $all $from [expr {$from + $max - 1}]]
+    foreach r $page {
+        dict set r attrs queryid [xsearch $q -get @queryid]
+        d conn feed [j message -to ann@example.net/tablet { j #as-is $r }]
+    }
+    set ids [lmap r $page { xsearch $r -get @id }]
+    d conn feed [j iq -type result -id [xsearch $s -get @id] -to ann@example.net/tablet {
+        j fin -ns urn:xmpp:mam:2 {*}[if {$from + $max >= [llength $all]} {string cat {-complete true}}] {
+            j set -ns http://jabber.org/protocol/rsm {
+                if {[llength $ids]} { j first -body [lindex $ids 0]; j last -body [lindex $ids end] }
+            }
+        }
+    }]
+    return 1
+}
+
+# A mail from bob to ann as the gateway hands it over, for the archive
+# (Extra): OPTS are compose's, HEADERS further inner {Name value}s.
+proc ::hs::bobMail {opts {headers {}}} {
+    set id [binary encode hex [::tacky::crypto::random 16]]@localhost
+    set opts [dict merge [dict create from [dict create addr bob@example.org name Bob] to ann@example.net \
+        msgid $id date [clock seconds] \
+        autocrypt [::tacky::xmpp::chatmail::autocrypt header bob@example.org [e ox public]]] $opts]
+    if {[llength $headers]} { dict set opts extra $headers }
+    set msg [dict get [::tacky::xmpp::chatmail compose $opts] message]
+    set ct [::tacky::openpgp encrypt $msg -to [list [c ox public] [e ox public]] -sign [e ox secret]]
+    set id [dict get $opts msgid]
+    j message -type chat -from [bob] -to ann@example.net -id $id {
+        j mail -ns $::mf::NS -id $id -from bob@example.org {
+            j to -body ann@example.net
+            j encrypted -body [binary encode base64 $ct]
+        }
+        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:openpgp:0 -name OpenPGP
+        j body -body "Encrypted message from Delta Chat"
+        j origin-id -ns urn:xmpp:sid:0 -id $id
+    }
 }
 
 # Both accounts know each other's keys, then N messages each way: among ann's
@@ -87,21 +154,26 @@ proc ::hs::talk {} {
 proc ::hs::archive {} {
     set out {}
     set n 0
-    foreach m [lrange $::mf::Mails $::hs::from end] {
+    foreach m [concat [lrange $::mf::Mails $::hs::from end] [lmap x $::hs::Extra { list x $x }]] {
         lassign $m cl s
         set mail [xsearch $s mail -ns $::mf::NS -get node]
         set enc [xsearch $mail encrypted -get node]
         if {$enc eq ""} continue
         set id [xsearch $mail -get @id]
-        if {$cl eq "c"} {
+        if {$cl eq "x"} {
+            set st $s
+        } elseif {$cl eq "c"} {
             set st [dict replace $s attrs [dict replace [dict get $s attrs] from ann@example.net/phone]]
         } else {
             set st [j message -type chat -from [bob] -to ann@example.net -id $id {
                 j mail -ns $::mf::NS -id $id -from bob@example.org {
                     j to -body ann@example.net
+                    j header -name Autocrypt -body [::tacky::xmpp::chatmail::autocrypt header bob@example.org [e ox public]]
                     j #as-is $enc
                 }
+                j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:openpgp:0 -name OpenPGP
                 j body -body "Encrypted message from Delta Chat"
+                j origin-id -ns urn:xmpp:sid:0 -id $id
             }]
         }
         lappend out [j result -ns urn:xmpp:mam:2 -id arch[incr n] {
@@ -284,5 +356,143 @@ test hist-a-changed-key-leaves-earlier-mail-to-the-device-that-had-the-key {
         [expr {[lsort $had] eq [lsort [list {hello ann} {hi bob} {*}$::hs::ALL]]}] \
         [expr {[dict get $entry fpr] eq [d ox fingerprint]}] [lsort [dict keys $entry]]
 } -result {1 51 {{{Encrypted message (Delta Chat)} unreadable:urn:xmpp:openpgp:0}} 1 1 {created fpr secret}}
+
+# ---- mail filed while the module was off ---------------------------------------------
+
+# d reads the archive with Delta Chat off: what it filed, as a host has it.
+proc ::hs::readOff {} {
+    d setting set -key chatmail_enabled -value 0
+    dUp
+    read d
+    set rows [rows d]
+    list [llength $rows] [lsort -unique [lmap r $rows { list [dict get $r body] [dict get $r encryption] [dict get $r unreadable] }]]
+}
+proc ::hs::old {} { expr {[d chatmail Get old] eq "done"} }
+set ::hs::NOTICE {[OpenPGP for XMPP] This message is encrypted in a way this client cannot read.}
+set ::hs::FILED [list 25 [list [list $::hs::NOTICE unreadable:urn:xmpp:openpgp:0 {}]]]
+
+test old-mail-filed-with-the-module-off-opens-once-it-is-on-and-the-key-is-here {
+    a new device signs in with Delta Chat off and reads the archive: each mail of the contact is filed as the notice of an encryption it cannot read, and nothing of the account's own; then the module is turned on and the key restored: the messages stand where the notices stood, the account's own among them, as on a device that had both from the start; told as history, with no alert; and nothing is asked or changed a second time
+} {*}$::hs::common -body {
+    ::hs::talk
+    set before [::hs::readOff]
+    set ::_emitted {}
+    d setting set -key chatmail_enabled -value 1
+    ::hs::pump
+    set still [list [llength [::hs::rows d]] [::hs::old]]
+    ::hs::keyByCode
+    ::hs::pump
+    set st [::hs::state d]
+    set done [::hs::events message <CatchupDone>]
+    set asked [llength $::hs::Queries]
+    d conn fire_ready 0
+    ::hs::pump
+    list [expr {$before eq $::hs::FILED}] $still [expr {[lindex $st 0] eq $::hs::ALL}] [::hs::page d] [lrange $st 1 end] \
+        [expr {[llength $done] > 0}] [llength [::hs::events notify <Notify>]] \
+        [::hs::old] [expr {$asked > 0 && [llength $::hs::Queries] == $asked}] [expr {[::hs::state d] eq $st}]
+} -result {1 {25 0} 1 25 {0 1 1 👍 1} 1 0 1 1 1}
+
+test old-mail-filed-with-the-module-off-opens-when-the-key-was-here-first {
+    the same with the key restored while the module is still off and OpenPGP on: OpenPGP's own walk over what it could not read leaves each mail's notice as it is, its envelope in it, and turning Delta Chat on opens them
+} {*}$::hs::common -body {
+    ::hs::talk
+    set before [::hs::readOff]
+    d setting set -key openpgp_enabled -value 1
+    ::hs::pump
+    ::hs::keyByCode
+    ::hs::pump
+    set rows [::hs::rows d]
+    set still [list [llength $rows] [expr {[lsort -unique [lmap r $rows { dict get $r body }]] eq [list $::hs::NOTICE]}] \
+        [llength [lmap r $rows { if {![string match *<mail* [dict get $r raw_xml]]} continue; set r }]]]
+    set ::_emitted {}
+    d setting set -key chatmail_enabled -value 1
+    ::hs::pump
+    set st [::hs::state d]
+    list [expr {$before eq $::hs::FILED}] $still [expr {[lindex $st 0] eq $::hs::ALL}] [lrange $st 1 end] \
+        [llength [::hs::events notify <Notify>]] [::hs::old]
+} -result {1 {25 1 25} 1 {0 1 1 👍 1} 0 1}
+
+test old-a-notice-an-earlier-version-filed-without-its-envelope-opens-from-the-archive {
+    the notices were filed by a version that kept nothing of the mail in the row: the envelope is the archive's, read once for the chat (and once by OpenPGP's own walk), and the messages stand as with the envelope kept
+} {*}$::hs::common -body {
+    ::hs::talk
+    set before [::hs::readOff]
+    [[d store] db] eval "UPDATE chat_message SET raw_xml=
+        substr(raw_xml, 1, instr(raw_xml, '<mail') - 1) || substr(raw_xml, instr(raw_xml, '</mail>') + 7)
+        WHERE instr(raw_xml, '<mail') > 0"
+    set bare [llength [lmap r [::hs::rows d] { if {![string match *<mail* [dict get $r raw_xml]]} continue; set r }]]
+    d setting set -key chatmail_enabled -value 1
+    ::hs::pump
+    ::hs::keyByCode
+    ::hs::pump
+    set st [::hs::state d]
+    list $bare [expr {[lindex $st 0] eq $::hs::ALL}] [lrange $st 1 end] [expr {[llength $::hs::Queries] in {1 2}}] [::hs::old]
+} -result {0 1 {0 1 1 👍 1} 1 1}
+
+test old-a-group-and-a-call-among-the-mails-filed-with-the-module-off {
+    among the mails filed with the module off are one to a group and the start of a call nobody answered: once the module is on and the key here the group's message stands in the group's chat and not in the contact's, and the call is a missed call in the chat that rings nothing and is told to nobody; no notice and no empty row is left of either
+} {*}$::hs::common -body {
+    ::hs::talk
+    lappend ::hs::Extra [::hs::bobMail [dict create to {ann@example.net bob@example.org} text "to the team" \
+        group [dict create id abcdefghijk name Team]]]
+    lappend ::hs::Extra [::hs::bobMail [dict create text "\[call\]" date [expr {[clock seconds] - 3 * 86400}]] \
+        [list [list Chat-Content call] [list Chat-Webrtc-Room "=?utf-8?B?[binary encode base64 "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=setup:actpass\r\na=mid:0\r\na=sendrecv\r\na=ice-ufrag:abc\r\na=ice-pwd:0123456789012345678901\r\na=fingerprint:sha-256 AA:BB:CC\r\n"]?="]]]
+    set before [lindex [::hs::readOff] 0]
+    set ::_emitted {}
+    d setting set -key chatmail_enabled -value 1
+    ::hs::pump
+    ::hs::keyByCode
+    ::hs::pump
+    after 900 {set ::hs::waited 1}; vwait ::hs::waited
+    ::hs::pump
+    set room [d chatmail RoomJid abcdefghijk]?join
+    set calls [lmap m [dict get [d message messagestore get latest [::hs::bob] 200] messages] {
+        set ct [dict get $m content]
+        if {[dict get $ct type] ne "call"} continue
+        list [dict get $ct state] [dict get $ct direction]
+    }]
+    set shown [dict get [d message messagestore get latest [::hs::bob] 200] messages]
+    list $before [list [expr {[llength $shown] == [llength $::hs::ALL] + 1}] \
+            [lsort -unique [lmap m $shown { dict get $m content type }]]] \
+        [expr {$room ne ""}] [if {$room ne ""} { lmap r [d message messagestore rows $room] { if {[dict get $r kind] ne "message"} continue; dict get $r body } }] \
+        $calls [llength [::hs::events calls <Incoming>]] [llength [::hs::events notify <Notify>]] [::hs::old]
+} -result {27 {1 {call media text}} 1 {{to the team}} {{missed in}} 0 0 1}
+
+test old-mail-filed-after-the-module-was-turned-off-again-opens-too {
+    the module was on, is turned off, a mail comes and is filed as a notice, the module is turned on again: the mail opens (what says that nothing is left to open goes with the module)
+} {*}$::hs::common -body {
+    ::hs::talk
+    ::hs::dUp
+    ::hs::keyByCode
+    ::hs::read d
+    ::hs::pump
+    set was [::hs::old]
+    d setting set -key chatmail_enabled -value 0
+    ::hs::pump
+    lappend ::hs::Extra [::hs::bobMail [dict create text "while it was off"]]
+    ::hs::read d
+    set filed [lindex [::hs::bodies d] end]
+    d setting set -key chatmail_enabled -value 1
+    ::hs::pump
+    list $was $filed [lindex [::hs::bodies d] end] [expr {[lrange [::hs::bodies d] 0 end-1] eq $::hs::ALL}] [::hs::old]
+} -result [list 1 $::hs::NOTICE {while it was off} 1 1]
+
+test old-a-mail-shaped-message-of-a-contact-elsewhere-stays-what-it-was {
+    a message with a <mail/> in it and the notice of OpenPGP from a contact who is at no gateway, filed while the module was off: nothing opens it, it stays the notice it was, and the archive is not asked for its chat
+} {*}$::hs::common -body {
+    ::hs::talk
+    d setting set -key chatmail_enabled -value 0
+    ::hs::dUp
+    set m [::hs::bobMail [dict create text "not a mail"]]
+    dict set m attrs from mallory@example.net/x
+    d conn feed $m
+    ::hs::pump
+    d setting set -key chatmail_enabled -value 1
+    ::hs::pump
+    ::hs::keyByCode
+    ::hs::pump
+    list [expr {[lmap r [d message messagestore rows mallory@example.net] { dict get $r body }] eq [list $::hs::NOTICE]}] \
+        [lsearch -all -inline -index 1 $::hs::Queries mallory@example.net] [::hs::old]
+} -result {1 {} 1}
 
 cleanupTests

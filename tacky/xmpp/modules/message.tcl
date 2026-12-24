@@ -20159,6 +20159,17 @@ tacky::type tacky_message {
         return 1
     }
 
+    # A page of the archive read again for a chat's carrier, which was not
+    # there when the page was first read: what is there already stays as
+    # it is, the rest is filed as history. How many rows it brought.
+    method FileAgain {chatJid mamResult} {
+        lassign [$self IngestMamBatch $chatJid $mamResult] parsed toStore
+        if {![llength $toStore]} { return 0 }
+        set stored [$messagestore store $toStore]
+        $self FlushRuns
+        llength [dict get $stored inserted]
+    }
+
     # $n rows of the chat opened in place say something now: history, told
     # as a catch-up is.
     method OpenedSome {chatJid n} {

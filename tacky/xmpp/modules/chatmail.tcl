@@ -75,6 +75,8 @@
 #                   still fetched, read again after a restart
 #   held/<msgid>    {chat C from ADDR size BYTES at MICROSECONDS}: a group's mail that
 #                   waits for the one that says its signer is in (Hold)
+#   old             done: nothing filed while the module was off is left to
+#                   open (OpenOld); gone when the module is turned off (Off)
 #
 # Rules kept:
 #   1. A <mail> is taken only from a mail gateway (FromGateway): from it,
@@ -113,6 +115,11 @@ namespace eval ::tacky::xmpp::client::chatmail {
     variable FETCHES 3
     variable WAITS_MAX 200
     variable RETRY_MAX 200
+    # The archive's pages read again in a session for the account's own
+    # mails of the time the module was off (OpenOld).
+    variable OLD_ASKS_MAX 200
+    # Notices filed while the module was off opened a turn.
+    variable OLD_SLICE 10
     variable FALLBACK_BODY "Encrypted message (Delta Chat)"
     variable INVITE_TTL [expr {7 * 86400}]
     variable INVITES_MAX 16
@@ -157,6 +164,13 @@ namespace eval ::tacky::xmpp::client::chatmail {
 proc ::tacky::xmpp::client::chatmail::Back {obj method args} {
     if {[info commands $obj] eq ""} return
     $obj $method {*}$args
+}
+
+# The module was turned off on this device: what is filed from now on is
+# for OpenOld when it is back.
+proc ::tacky::xmpp::client::chatmail::Off {client} {
+    variable MODULE
+    [$client store] commit [list [::tacky::core::storage::op_module_delete [$client account_id] $MODULE old]]
 }
 
 tacky::type tacky_chatmail {
@@ -654,7 +668,12 @@ tacky::type tacky_chatmail {
     # a mail chat before the next session has asked again.
     method GatewaySaid {domain is} {
         dict set Gw $domain $is
-        if {$is && [$self Get gw/$domain] eq ""} { $self Put gw/$domain 1 }
+        if {$is && [$self Get gw/$domain] eq ""} {
+            $self Put gw/$domain 1
+            # What was filed of its chats while the module was off.
+            $self Del old
+            $self Later OpenOld
+        }
         if {!$is} { $self Del gw/$domain }
     }
 
@@ -729,10 +748,14 @@ tacky::type tacky_chatmail {
         $self Later ReadWaits
         $self Later RetryWaiting
         $self Later ReadOut
+        $self Later OpenOld
     }
     method OnDown {args} {
         set Live 0
         set OldMembers {}
+        if {$OldQuery ne ""} { catch {$client mam cancel $OldQuery} }
+        set OldQuery ""
+        set OldRuns 0
     }
 
     # The account's key made, taken from a sibling, restored or published:
@@ -747,8 +770,179 @@ tacky::type tacky_chatmail {
             if {[set d [$self Home]] ne ""} { $self Hint $d [j key -ns $::tacky::xmpp::client::chatmail::NS] }
         }
         $self Later RetryWaiting
+        $self Later OpenOld
     }
     variable KeySaid {}
+
+    # ---------------------------------------------- mail filed while the module was off
+
+    # A device that reads the archive with this module off files a mail of
+    # a contact as the notice of an encryption it cannot read (the gateway
+    # names OpenPGP beside the mail; omemo.tcl SynthesiseUnreadable, which
+    # keeps the <mail/>; OpenPGP's own walk over such notices leaves a
+    # mail's alone, ox.tcl OpenRow), and files nothing of the account's own
+    # mails. Once the module is on and the key here, chat by chat, only in
+    # a chat at a gateway:
+    #
+    # First the chat's archive is read again from its oldest notice on
+    # (message FileAgain), which brings the account's own mails of that
+    # time, OLD_ASKS_MAX pages a session: first, because whom the account
+    # wrote to is what makes a contact's key known (KnownKey), as it was
+    # for a device that read both in order. The pages also give the
+    # envelope of a notice filed by a version that did not keep it (before
+    # 1.5.0 final). Then each notice is opened where it stands, as a
+    # placeholder of ours is (Reopen), the oldest first, so that a change
+    # comes after what it changes, OLD_SLICE a turn. Told as history: no
+    # alert, and an old call is a row that rings nothing.
+    #
+    # The store's entry `old` is `done` once all were gone through; turning
+    # the module off takes it away (Off), a gateway newly found too. A chat
+    # whose domain has not said yet what it is, or whose archive did not
+    # answer, is left for the next sign-in.
+    variable OldChats {}
+    variable OldChat ""
+    variable OldRows {}
+    # The archive's ids of the chat's notices with no envelope, and the
+    # stanzas the pages had for them.
+    variable OldNeed {}
+    variable OldFound {}
+    variable OldRuns 0
+    variable OldLeft 0
+    variable OldAsks 0
+    variable OldQuery ""
+
+    method OpenOld {} {
+        if {$OldRuns || !$Live || ![$self CanOpen] || [$self Get old] eq "done"} return
+        set OldRuns 1
+        set OldLeft 0
+        set OldAsks 0
+        set OldChats {}
+        set undecided 0
+        # The notices alone: no placeholder of ours (RetryWaiting's), which
+        # the store would add for an element's name; \x01 is in none.
+        foreach {chat ts} [$client message messagestore foreignRows $::tacky::xmpp::client::chatmail::NS_OX \
+                $::tacky::xmpp::client::ox::FOREIGN_GLOB \x01] {
+            if {[dict exists $OldChats $chat]} {
+                dict lappend OldChats $chat $ts
+            } elseif {[$self IsMailChat $chat]} {
+                dict set OldChats $chat [list $ts]
+            } elseif {[$self Undecided $chat]} {
+                set OldLeft 1
+            }
+        }
+        if {[dict size $OldChats]} { jlog inform "chatmail: opening what was filed while the module was off, [dict size $OldChats] chat(s)" }
+        $self OldNext
+    }
+
+    # The next chat: its archive from the oldest notice on.
+    method OldNext {} {
+        if {!$OldRuns} return
+        set OldNeed {}
+        set OldFound {}
+        if {!$Live || ![dict size $OldChats]} {
+            set OldRuns 0
+            if {$Live && !$OldLeft} { $self Put old done }
+            return
+        }
+        set OldChat [lindex [dict keys $OldChats] 0]
+        set OldRows [dict get $OldChats $OldChat]
+        dict unset OldChats $OldChat
+        foreach ts $OldRows {
+            set row [$client message messagestore rowAt $OldChat $ts]
+            if {$row eq "" || [OldEnvelope $row] ne ""} continue
+            foreach col {server_id origin_id own_id wire_id} {
+                if {[set id [dict getdef $row $col ""]] ne ""} { dict set OldNeed $id 1 }
+            }
+        }
+        $self OldAsk [list -start [FormatTimestampISO [expr {[$client message ToServerClock [lindex $OldRows 0]] - 60000000}]]]
+    }
+    # The stanza a notice's ROW keeps, when a mail's envelope is in it.
+    proc OldEnvelope {row} {
+        set raw [dict get $row raw_xml]
+        if {[string first <mail $raw] < 0
+                || [catch {lindex [dict get [::tacky::core::xml::parse "<w xmlns='jabber:client'>$raw</w>"] children] 0} node]
+                || [MailNode $node] eq ""} { return "" }
+        return $node
+    }
+    method OldAsk {from} {
+        if {!$Live || [incr OldAsks] > $::tacky::xmpp::client::chatmail::OLD_ASKS_MAX} {
+            set OldLeft 1
+            set OldChats {}
+            $self Later OldNext
+            return
+        }
+        set OldQuery [$client mam query -with $OldChat {*}$from -max 100 -command [mymethod OldPage]]
+    }
+    method OldPage {page} {
+        set OldQuery ""
+        if {!$OldRuns} return
+        if {[dict getdef $page error 0]} {
+            set OldLeft 1
+            $self Later OldNext
+            return
+        }
+        if {[dict size $OldNeed]} {
+            foreach r [dict get $page messages] {
+                set fwd [lindex [xsearch $r forwarded -ns urn:xmpp:forward:0] 0]
+                if {$fwd eq ""} continue
+                set node [$client ingressAddresses [lindex [xsearch $fwd message] 0]]
+                if {$node eq "" || [MailNode $node] eq ""} continue
+                set ids [list [xsearch $node -get @id] [xsearch $node origin-id -ns urn:xmpp:sid:0 -get @id] [xsearch $r -get @id]]
+                foreach id $ids {
+                    if {$id eq "" || ![dict exists $OldNeed $id]} continue
+                    foreach i $ids { if {$i ne ""} { dict set OldFound $i $node } }
+                    break
+                }
+            }
+        }
+        if {[catch {$client message FileAgain $OldChat $page} n]} {
+            jlog error "chatmail: a page of the archive read again was not filed: $n\n$::errorInfo"
+            set OldLeft 1
+            set n 0
+        }
+        if {$n} { $client message OpenedSome $OldChat $n }
+        set last [dict getdef $page last ""]
+        if {[dict getdef $page complete 1] || $last eq ""} {
+            $self Later OldSlice
+        } else {
+            $self OldAsk [list -after $last]
+        }
+    }
+
+    # The chat's notices, a few.
+    method OldSlice {} {
+        if {!$OldRuns} return
+        set said 0
+        foreach ts [lrange $OldRows 0 [expr {$::tacky::xmpp::client::chatmail::OLD_SLICE - 1}]] {
+            if {[catch {incr said [$self OpenOldRow $OldChat $ts]} err]} {
+                jlog error "chatmail: a mail filed while the module was off was not opened: $err\n$::errorInfo"
+                set OldLeft 1
+            }
+        }
+        if {$said} { $client message OpenedSome $OldChat $said }
+        set OldRows [lrange $OldRows $::tacky::xmpp::client::chatmail::OLD_SLICE end]
+        $self Later [if {[llength $OldRows]} {string cat OldSlice} else {string cat OldNext}]
+    }
+
+    # The notice at TS of CHAT: how many messages it is now (0, 1). One
+    # with no envelope anywhere stays the notice it is.
+    method OpenOldRow {chat ts} {
+        set row [$client message messagestore rowAt $chat $ts]
+        if {$row eq "" || [dict get $row encryption] ne "unreadable:$::tacky::xmpp::client::chatmail::NS_OX"} { return 0 }
+        set stanza [OldEnvelope $row]
+        if {$stanza eq ""} {
+            foreach col {server_id origin_id own_id wire_id} {
+                set id [dict getdef $row $col ""]
+                if {$id ne "" && [dict exists $OldFound $id]} { set stanza [dict get $OldFound $id]; break }
+            }
+        }
+        if {$stanza eq "" || ![$self FromGateway $stanza] || ![$self IsEncrypted [MailNode $stanza]]
+                || [$self ChatOf $stanza] ne $chat} { return 0 }
+        dict set stanza archived 1
+        set node [$self Open $stanza [list archive $ts $chat "" server $ts]]
+        $client message messagestore foreignWaits $chat $ts $::tacky::xmpp::client::chatmail::NS_OX
+        expr {[$client message OpenWaiting $chat $ts $node 0] == 2}
+    }
 
     # The placeholders read again (a key that came, a fetch that failed),
     # the newest of them, oldest first (a correction after what it
