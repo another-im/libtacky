@@ -127,6 +127,20 @@ Changed
   command (a room's hats, `register invite` and `create_account`) end the
   same way.
 
+Added
+- **One-time keys with a claim service that is not the server**
+  (megolm-0 §4.1). On a server without the claim service, an entity its
+  disco#items lists with `https://ns.another.im/megolm/0#claim` (the
+  lowest JID of several) is the account's claim service: the device
+  publishes its pool for it, retracts the keys its `<claimed/>` messages
+  name, asks it at every connect which ones it handed out, and tops up,
+  two hundred new keys a day at most. A claimer whose peer's server
+  answers `service-unavailable` asks the service that server lists before
+  the live claim and the fallback key. A pool key a pre-key message used
+  is retracted when its item is still there, and a pool a listed service
+  had is replaced before another claim service gets one. With a server that has the
+  claim service it stays the one used.
+
 Fixed
 - **A component that is told much and says nothing stays connected on
   Openfire.** Its keepalive counted from the last read alone, so one that

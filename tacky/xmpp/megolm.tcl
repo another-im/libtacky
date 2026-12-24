@@ -35,6 +35,12 @@
 #   ::tacky::xmpp::megolm::bound_to JID DEVICE ED25519_B64 -> 1 when DEVICE
 #          is §1.2's id for that full JID and key (the strong rule of §2.1)
 #
+# One-time keys (§4.1):
+#
+#   ::tacky::xmpp::megolm::claim_order JIDS -> JIDS, each once, by their
+#          lower-case UTF-8 bytes: of the listed claim services the first
+#          is an account's, for its devices and for claimers alike
+#
 # The OMEMO binding (§8.3): the bytes each side signs.
 #
 #   ::tacky::xmpp::megolm::binding_omemo_bytes BARE DEVICE ED25519_B64
@@ -168,6 +174,12 @@ proc ::tacky::xmpp::megolm::user_id {bare} {
     set id @[EncLocal $local]:$domain
     if {[string length $id] > $USER_MAX} { return "" }
     return $id
+}
+
+proc ::tacky::xmpp::megolm::claim_order {jids} {
+    set by [dict create]
+    foreach j $jids { dict set by [Utf8 [string tolower $j]] $j }
+    lmap k [lsort [dict keys $by]] { dict get $by $k }
 }
 
 proc ::tacky::xmpp::megolm::KeyBytes {b64} {
