@@ -142,6 +142,12 @@ Other limits, said plainly:
 
 #### Limits
 
+- With Delta Chat turned off for the account, or from a second device that
+  does not have it, a message to a gateway's contact whose chat was never
+  encrypted goes out as an ordinary XMPP message. The gateway refuses it.
+- A second invite exchange with the same contact counts only when its mail
+  is dated later than the one that verified them before.
+
 - Groups need a gateway of version 0.2: an older one refuses what is sent to
   them.
 - A group is joined by a link that has an invite number (`i=`); a contact's

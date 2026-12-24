@@ -897,6 +897,18 @@ tacky::type tacky_roster {
                 if {$nick ne ""} { lappend nameArgs -name $nick }
                 $self item -jid $bare {*}$nameArgs
                 $self subscribe -jid $bare
+            } elseif {[set word [$self CarrierSays $bare]] eq "approve"} {
+                # A contact a module that carries its chats vouches for (a
+                # mail gateway's contact whose SecureJoin with this account
+                # is finished): the gateway asks on its behalf, as a
+                # subscribed transport's does.
+                $self TransportApprove $bare $nick $status
+                return
+            } elseif {$word eq "wait"} {
+                # The exchange that would vouch for them still runs: the
+                # question waits for its end (Reconsider).
+                dict set Waiting $bare [list $nick $status]
+                return
             } elseif {[$self ExpectsAsk $bare]} {
                 # Asked back by someone we asked first (or see, or
                 # pre-approved): the other half of a contact both sides
@@ -919,6 +931,32 @@ tacky::type tacky_roster {
             }
         }
         $self Asked $bare $type_ $nick $status $preauth
+    }
+
+    # What a carrier (message.tcl "Carriers") says of a subscribe from
+    # $bare: approve, wait, or "" for no word.
+    method CarrierSays {bare} {
+        if {[catch {$client message carriers} mods]} { return "" }
+        foreach m $mods {
+            if {![catch {$client $m SubscribeWord $bare} w] && $w in {approve wait}} { return $w }
+        }
+        return ""
+    }
+
+    # bare -> {nick status}: subscribes that wait for a carrier's word.
+    variable Waiting {}
+
+    # A carrier's word may have changed: every subscribe that waited is
+    # approved, waits on, or is asked of the user as any request.
+    method Reconsider {} {
+        dict for {bare ns} $Waiting {
+            lassign $ns nick status
+            switch -- [$self CarrierSays $bare] {
+                approve { dict unset Waiting $bare; $self TransportApprove $bare $nick $status }
+                wait {}
+                default { dict unset Waiting $bare; $self Asked $bare subscribe $nick $status "" }
+            }
+        }
     }
 
     # Whether $bare is a room or channel of ours rather than a person:

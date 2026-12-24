@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 715 methods, 265 events, 269 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 715 methods, 266 events, 269 types.
 
 ## Contents
 
@@ -3256,6 +3256,7 @@ Since 1.5.0. Delta Chat (chatmail) through the mail gateway of the account's dom
 
 Events:
 
+    chatmail <ChangeFailed> {acc: jid, id: string, jid: jid, kind: string, reason: string}
     chatmail <Judged> {acc: jid}
     chatmail <KeyChanged> {acc: jid, fpr: string, jid: jid, old: string, verified: bool}
     chatmail <NoKey> {acc: jid, jid: jid}                       reserved, not emitted yet
@@ -3263,6 +3264,7 @@ Events:
                            reason?: string}
     chatmail <Verified> {acc: jid, fpr: string, jid: jid}
 
+- `<ChangeFailed>`: Since 1.5.0. An edit, a retraction or a reaction of ours in a Delta Chat chat could not be sent after it was taken (the upload of its mail failed, a key went meanwhile): the others still have the message as it was. One that cannot be sent when it is asked for is refused at once instead, {CHATMAIL NO_KEY}, and nothing changes here. A change waits over a restart until it went.
 - `<Judged>`: Every mail `judged` counted as pending has been judged: fetched and opened, rung or filed. Once after a `judged` that answered more than 0.
 - `<KeyChanged>`: A contact has another key than before (Delta Chat set up anew, or somebody else). `verified` true: SecureJoin verified the old one, and the new one answered an invite of ours; nothing changes until the user says so (`accept_key`). `verified` false: the contact's mail is signed by it now, or an invite was exchanged with it, and mail goes to it from here on.
 - `<NoKey>`: No longer sent (since 1.5.0-beta3: nothing goes in the clear). Before: a message went in the clear to a contact who prefers encryption and whose key is not known yet.
@@ -3412,6 +3414,12 @@ Other limits, said plainly:
   chatmail core 2.73/2.74's source.
 
 #### Limits
+
+- With Delta Chat turned off for the account, or from a second device that
+  does not have it, a message to a gateway's contact whose chat was never
+  encrypted goes out as an ordinary XMPP message. The gateway refuses it.
+- A second invite exchange with the same contact counts only when its mail
+  is dated later than the one that verified them before.
 
 - Groups need a gateway of version 0.2: an older one refuses what is sent to
   them.

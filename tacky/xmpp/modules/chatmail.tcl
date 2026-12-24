@@ -144,6 +144,8 @@ namespace eval ::tacky::xmpp::client::chatmail {
     # How long a message waits for the key a SecureJoin under way is to
     # bring (seconds), from when it was written.
     variable KEY_WAIT_S 172800
+    # Changes of ours (edits, retractions, reactions) kept until they went.
+    variable OUT_MAX 200
 }
 
 # A callback into a module that may be gone by the time it comes (turned
@@ -719,6 +721,7 @@ tacky::type tacky_chatmail {
         $self Prune
         $self Later ReadWaits
         $self Later RetryWaiting
+        $self Later ReadOut
     }
     method OnDown {args} {
         set Live 0
@@ -791,6 +794,7 @@ tacky::type tacky_chatmail {
                 # A join nobody answered in its time is over, and said so.
                 set j [$self Get $k]
                 $self Del $k
+                $self Later SubscribesAgain
                 catch {
                     $client emit chatmail <SecureJoin> -jid [$self ContactJid [string range $k 5 end]] -step failed \
                         -role joiner -group [dict getdef $j gid ""] -reason expired
@@ -2558,6 +2562,7 @@ tacky::type tacky_chatmail {
             # waited for.
             if {![dict getdef $j failed 0]} {
                 $self Put join/$sender [dict replace $j failed 1]
+                $self Later SubscribesAgain
                 $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step failed -role joiner \
                     -group [dict getdef $j gid ""] -reason key_mismatch
             }
@@ -2649,6 +2654,7 @@ tacky::type tacky_chatmail {
         $self SavePeer $addr $st
         $self Put who/[Fpr $key] $addr
         set VerifiedFprs ""
+        $self Later SubscribesAgain
         $self AdoptGroups $addr
         if {$old ne "" && $old ne [Fpr $key]} {
             $client emit chatmail <KeyChanged> -jid [$self ContactJid $addr] -fpr [Fpr $key] -old $old -verified 0
@@ -2817,6 +2823,22 @@ tacky::type tacky_chatmail {
         list chat $b
     }
 
+    # What this module says of a presence subscribe from BARE (roster.tcl
+    # CarrierSays): `approve` for a contact at the account's own gateway
+    # whose key a finished SecureJoin of this account verified, either way
+    # round (nothing else sets verified_key: not a code, not a step taken
+    # again, not a first mail); `wait` while such an exchange with them is
+    # under way; "" for anybody else, who is asked of the user as ever.
+    method SubscribeWord {bare} {
+        set addr [$self AddrOf $bare]
+        if {$addr eq "" || [catch {jid domain $bare} d] || $d ne [$self Home]} { return "" }
+        if {[dict get [$self Peer $addr] verified_key] ne ""} { return approve }
+        if {[$self Awaited $addr]} { return wait }
+        return ""
+    }
+    # An exchange ended, well or not: the subscribes that waited for it.
+    method SubscribesAgain {} { catch {$client roster Reconsider} }
+
     # -- waiting for a key ---------------------------------------------
     #
     # Whether a key of ADDR is on its way: a SecureJoin with them is under
@@ -2862,6 +2884,27 @@ tacky::type tacky_chatmail {
         }
     }
 
+    # For the row MSGID of CHAT that waited for a key (fail_reason `key`):
+    # "" when the key now held for ADDR is the one it waited for -- the
+    # code's, while our join with them is open; else the one a finished
+    # exchange verified --, `wait` while the exchange still runs with
+    # another key in hand, `fail` when it is over and brought none. "" for
+    # a row that never waited.
+    method WaitedKey {chat msgid addr} {
+        set row [$client message messagestore rowByOwnId [Bare $chat] $msgid]
+        if {$row eq "" || [dict get $row fail_reason] ne "key"} { return "" }
+        set st [$self Peer $addr]
+        set j [$self Get join/$addr]
+        if {$j ne "" && ![dict getdef $j failed 0]} {
+            set k [::tacky::xmpp::chatmail::autocrypt key $st]
+            if {$k ne "" && [string toupper [Fpr [dict get $k key]]] eq [string toupper [dict get $j fpr]]} { return "" }
+            return wait
+        }
+        if {[dict get $st verified_key] ne ""} { return "" }
+        if {[$self Awaited $addr]} { return wait }
+        return fail
+    }
+
     # The head of CHAT's line waits no more (its key is here, or it failed).
     method KeyWaitOver {chat msgid} {
         set chat [Bare $chat]
@@ -2890,6 +2933,7 @@ tacky::type tacky_chatmail {
     # still going up holds the ones behind it.
 
     method Enqueue {job} {
+        $self KeepOut $job
         dict lappend SendQ [Bare [dict get $job chat]] $job
         $self Later Pump [Bare [dict get $job chat]]
     }
@@ -2905,6 +2949,9 @@ tacky::type tacky_chatmail {
     }
     # The first of the line is over: the next.
     method Over {job} {
+        if {[dict get $job kind] in {edit delete reaction} && [dict exists $St out/[dict get $job msgid]]} {
+            $self Del out/[dict get $job msgid]
+        }
         set chat [Bare [dict get $job chat]]
         if {[dict getdef $SendBusy $chat ""] ne [dict get $job msgid]} return
         dict unset SendBusy $chat
@@ -3158,10 +3205,61 @@ tacky::type tacky_chatmail {
         return $out
     }
 
+    # An error unless a change of ours to CHAT (WHAT: an edit, a retraction,
+    # a reaction) can be sent now: every recipient's key is here. Asked
+    # before the change is made here, since one that cannot go would show
+    # as done and reach nobody (the audit's M3). A member of our own domain
+    # without a key does not stand in the way, as for a message (Deliver).
+    method Sendable {chat what} {
+        $self Writable $chat
+        lassign [$self Recipients $chat] to gid
+        lassign [$self KeysOf $to] keys missing
+        if {$gid ne ""} {
+            set dom [string tolower [jid domain [$client bare]]]
+            set missing [lmap a $missing { if {[string tolower [lindex [split $a @] end]] eq $dom} continue; set a }]
+        }
+        if {![llength $to] || [llength $missing] || [catch {$client ox public} own] || $own eq ""} {
+            return -code error -errorcode [list CHATMAIL NO_KEY [lindex $missing 0]] \
+                "$what cannot be sent: no key here for [if {[llength $missing]} {join $missing {, }} else {string cat "this chat"}]"
+        }
+    }
+
+    # A change of ours waits for its turn in the store too (out/<msgid>),
+    # so that a process that ends before it went sends it at the next
+    # sign-in (ReadOut); OUT_MAX of them, the oldest given up and told.
+    method KeepOut {job} {
+        if {[dict get $job kind] ni {edit delete reaction}} return
+        set keys [$self Keys out/*]
+        if {[llength $keys] >= $::tacky::xmpp::client::chatmail::OUT_MAX} {
+            set old [lindex $keys 0]
+            set j [$self Get $old]
+            $self Del $old
+            catch {$self TellChangeFailed $j "too many changes waited"}
+        }
+        $self Put out/[dict get $job msgid] $job
+    }
+    method ReadOut {} {
+        foreach k [$self Keys out/*] {
+            set job [$self Get $k]
+            if {[catch {dict get $job chat} chat] || [$self Queued $chat [dict get $job msgid]]} continue
+            dict lappend SendQ [Bare $chat] $job
+            $self Later Pump [Bare $chat]
+        }
+    }
+    # The host is told that a change of ours did not go: what, of which
+    # message, and why.
+    method TellChangeFailed {job why} {
+        set kind [dict get $job kind]
+        set target [expr {$kind eq "delete" ? [lindex [dict getdef $job delete_of {}] 0]
+            : [dict getdef $job edit_of [dict getdef $job reply ""]]}]
+        $client emit chatmail <ChangeFailed> -jid [dict get $job chat] \
+            -kind [dict get {edit edit delete retraction reaction reaction} $kind] -id $target -reason $why
+    }
+
     method Edit {args} {
         array set opts $args
         set chat $opts(-chat)
-        $self Writable $chat
+        $self Sendable $chat "an edit"
         set row [$client message messagestore rowAt $chat $opts(-timestamp)]
         if {$row eq "" || [dict get $row own_id] eq "" || [dict get $row retracted]} {
             return -code error -errorcode {TACKY_MESSAGE EDIT NOT_OURS} \
@@ -3190,6 +3288,7 @@ tacky::type tacky_chatmail {
         if {[dict get $row server_status] eq "failed"} {
             # It never went: nothing to ask of anyone.
         } else {
+            $self Sendable $chat "a retraction"
             $self Enqueue [dict create kind delete chat $chat msgid [$self NewMsgid $chat] \
                 delete_of [list [RowId $row]]]
         }
@@ -3297,6 +3396,19 @@ tacky::type tacky_chatmail {
                 $self FailJob $job "no key yet for [join $missing {, }]"
             }
             return
+        }
+        # A message that waited for an exchange's key leaves with THAT key:
+        # another one that turned up for the address meanwhile (a header in
+        # the clear, gossip, a card) does not end the wait, and where the
+        # exchange failed or ran out the message fails rather than take it.
+        if {$gid eq "" && $isRow} {
+            switch -- [$self WaitedKey $chat $msgid [lindex $to 0]] {
+                wait { $self WaitForKey $job [lindex $to 0]; return }
+                fail {
+                    $self FailJob $job "the invite exchange with [lindex $to 0] did not finish: no key of it"
+                    return
+                }
+            }
         }
         $self KeyWaitOver $chat $msgid
         if {$isRow} {
@@ -3441,6 +3553,10 @@ tacky::type tacky_chatmail {
 
     method FailJob {job why args} {
         jlog inform "chatmail: a mail to [dict get $job chat] was not sent: $why"
+        if {[dict get $job kind] in {edit delete reaction}} {
+            $self Del out/[dict get $job msgid]
+            catch {$self TellChangeFailed $job $why}
+        }
         dict unset KeyWait [Bare [dict get $job chat]]
         if {[dict exists $job failed]} { catch {{*}[dict get $job failed] $why} }
         if {[dict get $job kind] eq "message"} {

@@ -512,6 +512,14 @@ test mailcall-old-calls-in-the-archive-are-rows-and-no-news \
         list [llength [lsearch -all -index 0 [::mc::events] <Incoming>]] $::mc::missed [::mc::callRows c [::mc::bobJid]]
     } -result {0 {} {{missed in 0}}}
 
+test mailcall-an-old-start-mail-handed-in-live-is-no-news \
+    {a start mail whose signed Date is days old, handed in as if it had just come (a replay), is a missed call in the chat and told to nobody} \
+    {*}$::mc::common -body {
+        ::mc::hello
+        ::mc::ring -date [expr {[clock seconds] - 3 * 86400}]
+        list [llength [lsearch -all -index 0 [::mc::events] <Incoming>]] $::mc::missed [::mc::callRows c [::mc::bobJid]]
+    } -result {0 {} {{missed in 0}}}
+
 test mailcall-a-call-rings-once-per-message-id-across-a-restart \
     {the id of a start mail is kept with how its call stands (the protected Message-ID, in the module's store): after the module is made anew a declined call's mail does not ring again, and a call still ringing does, for what is left} \
     {*}$::mc::common -body {

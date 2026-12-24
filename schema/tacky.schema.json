@@ -5744,6 +5744,17 @@
         }
       },
       "events": {
+        "ChangeFailed": {
+          "doc": "Since 1.5.0. An edit, a retraction or a reaction of ours in a Delta Chat chat could not be sent after it was taken (the upload of its mail failed, a key went meanwhile): the others still have the message as it was. One that cannot be sent when it is asked for is refused at once instead, {CHATMAIL NO_KEY}, and nothing changes here. A change waits over a restart until it went.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "required": true, "doc": "The id of the message the change was of."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat."},
+            "kind": {"type": "string", "required": true, "doc": "`edit`, `retraction` or `reaction`."},
+            "reason": {"type": "string", "required": true, "doc": "Why, in words."}
+          }
+        },
         "Judged": {
           "doc": "Every mail `judged` counted as pending has been judged: fetched and opened, rung or filed. Once after a `judged` that answered more than 0.",
           "since": "1.5.0",
