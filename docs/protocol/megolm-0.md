@@ -12,7 +12,8 @@ three devices, no gateway), `test_matrix*.tcl` (a gateway that only
 translates), `test_megolm_claims.tcl` (§4.1's claim services). Bounds of
 this implementation, §4.1: the last choice of a claim service, the keys
 published in a day and the used ones not retracted yet outlive a restart,
-what other domains list does not; as a claimer it asks the 64 lowest JIDs
+what other domains list does not; a listed service that has never answered
+the device's question gets no pool and is asked again every ten minutes; as a claimer it asks the 64 lowest JIDs
 of a domain's disco#items at most, eight at a time, remembers "none" for
 an hour, and lets a claim go on to §4.2 after ten seconds of looking. The
 Olm account numbers one-time keys and fallback keys apart, so one of each
@@ -267,8 +268,9 @@ asked.
 A device works the choice out at every connect and keeps it for the
 session. When it differs from the last one (a service added or removed,
 the server gaining the feature), the device takes `<claimed/>` from the
-new one only and asks it at once (the iq below); the new service has no
-record for the account, so the rule for that case replaces the pool. A
+new one only and asks it at once (the iq below), before it publishes
+another key; the new service has no record for the account, so the rule
+for that case replaces the pool. A
 listed service looks at the server's disco#info and disco#items at start
 and every hour; while the server has the feature, or a listed entity with
 a lower JID has it, the service takes nothing from any pool (it answers
@@ -323,9 +325,11 @@ every item then in the pool as handed out, names them all in `<claimed/>`
 and answers that claim with the fallback key.
 
 A service bounds what one asker takes: at most ten pool keys of one device
-an hour for one claiming server or bare JID, and a pool key at all only
-for a claimer who shares a room or a direct chat with the account, where
-the service can know that (a Matrix gateway can); every other claim is
+an hour for one claiming server (a Matrix server, or the whole domain of
+an XMPP claimer of another server, where new accounts may cost nothing) or
+for one bare JID of its own server, and a pool key at all only for a
+claimer who shares a room or a direct chat with the account, where the
+service can know that (a Matrix gateway can); every other claim is
 answered with the fallback key, never an error.
 
 **The device.** It takes `<claimed/>` only in a message whose `from` is
@@ -342,9 +346,15 @@ the service
 
 and the result lists, as `<key id/>` children, the keys of that device the
 service holds as handed out (asked by the account itself only; anyone else
-gets `forbidden`); it retracts those too. Retracting an item does not
-forget its private half: the device keeps it as it keeps any published
-one-time key, until a pre-key message uses it. A device that uses a
+gets `forbidden`); it retracts those too. This question makes the
+service's record for the account when there is none (everything then in
+the pool counts as handed out), so a device MUST ask it before it first
+publishes a pool to a service, and after a change of the chosen service:
+the record then starts empty and no first pool is wasted. A listed service
+also stands down while the server's disco#items does not list it, and when
+it stands down for another service it drops its records. Retracting an
+item does not forget its private half: the device keeps it as it keeps any
+published one-time key, until a pre-key message uses it. A device that uses a
 one-time key from an inbound pre-key message retracts its item if it is
 still there. It retracts pool items for no other reason while the device
 lives; a device being removed retracts its items and its device item

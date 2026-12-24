@@ -114,22 +114,59 @@ test claims-an-entity-the-server-does-not-list-is-none \
     } -result {{} 0 0}
 
 test claims-a-changed-service-is-asked-at-once \
-    {another service with a lower JID is listed at the next connect: the device takes it, asks it at once, and takes <claimed/> from it alone; its first claim replaces the pool} \
+    {another service with a lower JID is listed at the next connect: the device takes it and asks it at once, which begins its record and replaces the pool; <claimed/> from the one it had is ignored} \
     {*}$::mgc::listed -body {
         ::mgx::up c
         set was [::mgx::pool $::mgx::JULIET]
         ::mgx::list_service capulet.lit gw.capulet.lit
         ::mgx::reconnect c
-        set out [list [::mgc::chosen c] [llength [::mgc::asked gw.capulet.lit claimed]]]
-        # The one it had: ignored now.
-        ::mgx::claimedNotice $::mgc::GW $::mgx::JULIET [lrange $was 0 2]
-        ::mgx::pump
-        lappend out [llength [::mgx::retracted c]]
-        ::mgx::listedClaim gw.capulet.lit $::mgx::JULIET [::mgx::dev c]
-        ::mgx::pump
         set now [::mgx::pool $::mgx::JULIET]
-        lappend out [lsort -unique [lmap id $was { expr {$id in $now} }]] [llength $now]
-    } -result {gw.capulet.lit 1 0 0 50}
+        set out [list [::mgc::chosen c] [llength [::mgc::asked gw.capulet.lit claimed]] \
+            [lsort -unique [lmap id $was { expr {$id in $now} }]] [llength $now]]
+        # The one it had: ignored now.
+        ::mgx::claimedNotice $::mgc::GW $::mgx::JULIET [lrange $now 0 2]
+        ::mgx::pump
+        lappend out [llength [::mgx::pool $::mgx::JULIET]] \
+            [xsearch [::mgx::listedClaim gw.capulet.lit $::mgx::JULIET [::mgx::dev c]] -get @fallback]
+    } -result {gw.capulet.lit 1 0 50 50 0}
+
+test claims-the-question-comes-before-the-first-pool \
+    {a service the device has not used is asked before any key is published to it, so its record begins empty: no key of the first pool is replaced and the first claim gets one} \
+    {*}$::mgc::listed -body {
+        ::mgx::up c
+        set order {}
+        foreach w $::mgx::Wire {
+            lassign $w who s
+            if {[xsearch $s claimed -ns $::mgx::NS -get node] ne ""} { lappend order question }
+            if {[xsearch $s pubsub publish -get @node] eq "$::mgx::NS#otk"} { lappend order key }
+        }
+        list [lindex $order 0] [llength [lsearch -all -exact $order question]] [llength $order] \
+            [dict get $::mgx::Record [list $::mgc::GW $::mgx::JULIET]] [llength [::mgx::retracted c]] \
+            [xsearch [::mgx::listedClaim $::mgc::GW $::mgx::JULIET [::mgx::dev c]] -get @fallback]
+    } -result {question 1 51 {} 0 0}
+
+test claims-no-first-pool-until-the-question-is-answered \
+    {a new service that refuses the question gets no pool: it is asked again ten minutes later, and the pool follows its answer; one that answered before keeps its pool topped up though it refuses now} \
+    {*}$::mgc::listed -body {
+        tacky::clock freeze
+        rename ::mgx::listedIq ::mgx::realIq
+        proc ::mgx::listedIq {cl s q svc ns} {
+            if {$::mgc::refusing && [dict get $q tag] eq "claimed"} { ::mgx::refuse $cl $s service-unavailable; return }
+            ::mgx::realIq $cl $s $q $svc $ns
+        }
+        set ::mgc::refusing 1
+        ::mgx::up c
+        set out [llength [::mgx::pool $::mgx::JULIET]]
+        set ::mgc::refusing 0
+        tacky::clock advance 600001
+        ::mgx::pump
+        lappend out [llength [::mgx::pool $::mgx::JULIET]]
+        dict set ::mgx::Pep $::mgx::JULIET $::mgx::NS#otk [dict create]
+        set ::mgc::refusing 1
+        ::mgx::reconnect c
+        lappend out [llength [::mgx::pool $::mgx::JULIET]]
+    } -cleanup "rename ::mgx::listedIq {}; rename ::mgx::realIq ::mgx::listedIq
+        tacky::clock thaw -drop\n[dict get $::mgc::listed -cleanup]" -result {0 50 50}
 
 test claims-the-server-gaining-the-claim-takes-over \
     {the server gains the feature: at the next connect it is the claim service, and the listed one's <claimed/> is ignored} \
@@ -227,6 +264,7 @@ test claims-a-service-that-lost-its-record-replaces-the-pool \
     {*}$::mgc::listed -body {
         ::mgx::up c
         set was [::mgx::pool $::mgx::JULIET]
+        set ::mgx::Record [dict create]
         set k [::mgx::listedClaim $::mgc::GW $::mgx::JULIET [::mgx::dev c]]
         ::mgx::pump
         set now [::mgx::pool $::mgx::JULIET]

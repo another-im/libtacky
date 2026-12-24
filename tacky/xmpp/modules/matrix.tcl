@@ -107,8 +107,9 @@
 #   inbox/<seq>           a to-device message taken and not yet processed
 #   seq                   the newest inbox seq taken
 #   pool                  the one-time-key pool (megolm-0 4.1): {service
-#                         server|JID|"" sent {ms count ...} used {pub ...}},
-#                         the claim service last chosen, the keys published
+#                         server|JID|"" asked 0|1 sent {ms count ...} used
+#                         {pub ...}}, the claim service last chosen, whether
+#                         it (a listed one) ever answered us, the keys published
 #                         in the last day, those a pre-key message used whose
 #                         item is not known to be gone
 # A backup carries device/, user/ and xsign_verified/ only (backup.tcl).
@@ -202,6 +203,9 @@ namespace eval ::tacky::xmpp::client::matrix {
     # the most keys one <claimed/> is read for (used keys remembered, too).
     variable POOL_PER_DAY 200
     variable POOL_NAMED_MAX 200
+    # A listed claim service new to us that did not answer our question is
+    # asked again this much later.
+    variable CLAIMED_RETRY_MS 600000
     # The claim service another domain lists: remembered a day, an hour
     # when there is none; a claim waits this long for the lookup, which
     # asks LISTED_ASKS entities at a time and the LISTED_MAX lowest at most.
@@ -6350,9 +6354,8 @@ tacky::type tacky_matrix {
     }
 
     # The session's claim service: `server`, a listed service's JID or "".
-    # A listed one is asked which of our keys it handed out (a notice we
-    # missed), then the pool is counted. The last choice is kept in the
-    # `pool` row for the log's word on a change: every choice asks at once.
+    # A listed one is asked which of our keys it handed out (AskClaimed),
+    # then the pool is counted. The choice is kept in the `pool` row.
     method TakeClaimService {svc} {
         set ClaimChosen 1
         set ClaimAt $svc
@@ -6361,11 +6364,22 @@ tacky::type tacky_matrix {
         if {$last ne $svc} {
             jlog inform "matrix: the account's claim service is [expr {$svc eq "" ? "none" : $svc}][expr {$last ne "" ? " (was $last)" : ""}]"
             dict set row service $svc
+            dict set row asked 0
             $self Put pool $row
         }
         if {$svc eq ""} return
         if {$svc eq "server"} { $self PoolCheck; return }
-        $self Iq get $svc [j claimed -ns $::tacky::xmpp::client::matrix::NSM -device [$self OwnDevice]] \
+        $self AskClaimed
+    }
+
+    # The listed service asked which keys it handed out: what a notice we
+    # missed said, and, of a service that has no record of us, the start of
+    # one. It counts everything then in the pool as handed out, so a service
+    # new to us is asked before any key is published for it.
+    method AskClaimed {} {
+        set PoolTimer ""
+        if {!$Live || $ClaimAt in {"" server}} return
+        $self Iq get $ClaimAt [j claimed -ns $::tacky::xmpp::client::matrix::NSM -device [$self OwnDevice]] \
             [mymethod OnClaimedList $PoolGen]
     }
 
@@ -6373,8 +6387,20 @@ tacky::type tacky_matrix {
         if {$gen != $PoolGen} return
         if {$verdict eq "ok"} {
             $self PoolHandedOut [xsearch $answer claimed -ns $::tacky::xmpp::client::matrix::NSM -get node] 1
+            set row [$self Get pool]
+            if {![dict getdef $row asked 0]} {
+                dict set row asked 1
+                $self Put pool $row
+            }
         } else {
             jlog inform "matrix: $ClaimAt did not say which one-time keys it handed out: [ErrorText $answer]"
+            # Never answered yet: no pool for it until it has.
+            if {![dict getdef [$self Get pool] asked 0]} {
+                if {$Live && $PoolTimer eq ""} {
+                    set PoolTimer [tacky::clock after $::tacky::xmpp::client::matrix::CLAIMED_RETRY_MS [mymethod AskClaimed]]
+                }
+                return
+            }
         }
         $self PoolCheck
     }

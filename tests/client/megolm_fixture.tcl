@@ -295,6 +295,11 @@ proc ::mgx::listedIq {cl s q svc ns} {
     }
     if {[dict get $q tag] eq "claimed"} {
         set dev [xsearch $q -get @device]
+        # The question makes the record when there is none: everything then
+        # in the pool counts as handed out.
+        if {![dict exists $::mgx::Record [list $svc [bare $cl]]]} {
+            dict set ::mgx::Record [list $svc [bare $cl]] [pool [bare $cl]]
+        }
         answer $cl $s result [j claimed -ns $ns {
             foreach id [dict getdef $::mgx::Record [list $svc [bare $cl]] {}] {
                 if {[string match $dev.* $id] && $id in [pool [bare $cl]]} {
