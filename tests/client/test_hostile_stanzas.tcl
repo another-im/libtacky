@@ -142,3 +142,30 @@ hs_test hostile-status-code \
         list [hs_quick [hs_msg $x - evil.example normal]] \
             [$::_client muc ParseStatusCodes [::tacky::core::xml::parse $x]]
     } -result {1 110}
+
+# --- the log ----------------------------------------------------------------
+
+hs_test hostile-stanza-in-the-log \
+    {an event from a stranger's full JID with many elements: dropped, logged once and cut} {
+        hs_up
+        hs_strangers_out
+        set ::hs_log {}
+        jlog configure -logproc {apply {{rec} { lappend ::hs_log $rec }}}
+        set q [hs_quick [hs_event "<items node='urn:xmpp:avatar:metadata'/>" [hs_rep 58000 <a/>] evil@example.net/x] 700]
+        set recs [lmap r $::hs_log { if {![dict exists $r -stanza]} continue; dict get $r -stanza }]
+        set last [lindex [dict get [lindex $recs 0] children] end]
+        list $q [llength $recs] [dict get $last tag] [expr {[dict get $last attrs elements] > 50000}]
+    } -result {1 1 cut 1}
+
+hs_test hostile-omemo-element-in-the-log \
+    {a malformed <encrypted/> of many elements: a placeholder, and the log line is cut} {
+        hs_contact
+        set q [hs_quick [hs_msg "<encrypted xmlns='eu.siacs.conversations.axolotl'><header sid='x'>[hs_rep 45000 <a/>]</header></encrypted>"] 700]
+        list $q [llength [hs_rows]]
+    } -result {1 1}
+
+test log-cut-node {the first elements and texts stay; what is past the bounds is counted, no part of a text kept} -body {
+    set n [::tacky::core::xml::parse "<a xmlns='urn:x' x='12345'><b>12345</b><c><d/><e/><f/></c><g/></a>"]
+    list [expr {[log_cut_node $n] eq $n}] \
+        [::tacky::core::xml::write [log_cut_node $n 4 8]]
+} -result {1 {<a xmlns='urn:x' x='12345'><b>[5 characters cut]</b><c><d/><cut elements='2'/></c><cut elements='1'/></a>}}
