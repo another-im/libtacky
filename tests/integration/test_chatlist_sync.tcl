@@ -125,7 +125,7 @@ test chatlist-sync-int-pins-made-on-both-at-once-are-both-kept {A and B each pin
         list [expr {[pins [A] $jids] eq [pins $B $jids]}] [expr {[lsort [pins [A] $jids]] eq [lsort $jids]}]
     } -result {1 1}
 
-test chatlist-sync-int-the-move-from-an-old-node {a pinned chats list published on the old node the 1.3.10 way is read once by A, which held pins, and put into the store; B takes those pins from the store; nothing goes to the old node again} \
+test chatlist-sync-int-the-move-from-an-old-node {a pinned chats list published on the old node the 1.3.10 way is read once by A, which held pins, and put into the store; B takes those pins from the store; the old node is deleted then} \
     -constraints withServer -setup ::test::chatlist_sync_int::setup -cleanup ::test::chatlist_sync_int::cleanup -body {
         variable B
         variable NS_PINS
@@ -156,20 +156,19 @@ test chatlist-sync-int-the-move-from-an-old-node {a pinned chats list published 
         tacky account enable -acc $::test::chatlist_sync_int::ME
         waitUntil {[$a sync moved chatpin]}
         waitUntil {[pins $B $jids] eq [list $old2 $old3]}
-        # The old node holds what it held: nothing was published over it.
-        set ::clsi_items ""
-        $a iq request -type get -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
-            j items -node $NS_PINS
-        }] -command {apply {{st} { set ::clsi_items $st }}}
-        waitUntil {$::clsi_items ne ""}
-        set stamp ""
-        foreach it [xsearch $::clsi_items pubsub items item] {
-            set stamp [::xmpp::client::pte_seal::stampOf [$a pte_seal pteEnvelope [::xmpp::client::pte::find $it]]]
-        }
+        # The old node is gone once the list is in the store.
+        waitUntil {[apply {{a node} {
+            set ::clsi_items ""
+            $a iq request -type get -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node $node
+            }] -command {apply {{st} { set ::clsi_items $st }}}
+            waitUntil {$::clsi_items ne ""}
+            expr {[xsearch $::clsi_items pubsub items item] eq ""}
+        }} $a $NS_PINS]}
         list $::clsi_pub [expr {[pins $a $jids] eq [list $old2 $old3]}] \
-            [expr {[pins $B $jids] eq [list $old2 $old3]}] [expr {$stamp == $t1}] \
+            [expr {[pins $B $jids] eq [list $old2 $old3]}] \
             [expr {[dict get [[$a sync tier open] own_get chatpin/$old2] ts] == $t1}]
-    } -result {result 1 1 1 1}
+    } -result {result 1 1 1}
 
 }
 

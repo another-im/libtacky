@@ -430,7 +430,8 @@ test chatpins-move-waits-for-an-old-node-read-that-failed {a read of the old nod
             $::_client setting set -key sync_moved:$type -value 0
             $::_client setting set -key sync_old_deleted:$type -value ""
             [chatpins_T] own_delete moved/$type
-            ::drafts_srv put $acc $node current [j x -ns $node]
+            ::drafts_srv put $acc $node current [::drafts_h::pteFromOther $::_client $o $node current $t0 \
+                [::tacky::core::xml::write [j chats -ns $node]]]
         }
         ::drafts_srv put $acc $NS_PINS current [chatpins_old $o [expr {$t0 + 1000000}] {bob@example.com}]
         $::_client chatlist DeclareOld
@@ -495,14 +496,15 @@ test chatpins-a-fresh-device-on-a-moved-account-skips-the-old-node {a device wit
         list [chatpins_old_reads] [$::_client setting get -key chatlist_pinned] [$::_client sync moved chatpin]
     } -result {0 {} 1}
 
-test chatpins-a-fresh-device-on-an-account-not-moved-reads-the-old-node {a device with no pins whose store holds no moved/chatpin reads the old node once and marks the move done} \
+test chatpins-a-fresh-device-on-an-account-not-moved-reads-the-old-node {a device with no pins whose store holds no moved/chatpin reads the old node once; a list signed by an own device not verified here is not taken, so the device has moved but the account is not told so and the node stays for a device that can read it} \
     {*}$chatpins_env -body {
         set o [chatpins_other]
         chatpins_roster bob@example.com
         ::drafts_srv put $acc $NS_PINS current [chatpins_old $o [chatpins_later] {bob@example.com}]
         chatpins_up
-        list [chatpins_old_reads] [$::_client sync moved chatpin] [$::_client sync was_moved open chatpin]
-    } -result {1 1 1}
+        list [chatpins_old_reads] [$::_client sync moved chatpin] [$::_client sync was_moved open chatpin] \
+            [::drafts_srv has $acc $NS_PINS]
+    } -result {1 1 0 1}
 
 test chatpins-pins-made-before-the-sync-move-at-the-lowest-stamp {pins kept with no stamp go into the store at the lowest stamp, so an entry another device wrote wins over them} \
     {*}$chatpins_env -body {

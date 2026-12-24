@@ -10283,8 +10283,8 @@ tacky::type tacky_omemo {
     # by then. MoveDone puts every element held here into the store at its
     # own stamp (puts only), applies what the store holds newer, writes
     # moved/<type> and marks the device (sync_moved:<type>), and retires the
-    # old list: it is not read again nor written, and deleted once at the
-    # mark (sync.tcl DeleteOld; 1.3.10 devices keep using it and put it back). Without an OMEMO identity the store is local
+    # old list: it is not read again nor written, and is deleted
+    # (sync.tcl OldRun). Without an OMEMO identity the store is local
     # and a list held here moves without the old node (one that holds none
     # waits for the identity). A store too full for the marker leaves the
     # move to be tried at the next session.
@@ -10382,7 +10382,13 @@ tacky::type tacky_omemo {
             return
         }
         jlog debug "OMEMO: $type moves into the sync store: its old node is read once"
-        if {[catch {$client pte_seal want $type}]} { $self MoveDone $type }
+        if {[catch {$client pte_seal want $type}]} {
+            $self MoveDone $type
+        } elseif {![$client pte_seal settling $type]} {
+            # Read this session already, and not moved since the store had
+            # no room (MoveDone): the next session's.
+            dict unset Moving $type
+        }
     }
 
     # The old node's read failed (a timeout, the stream gone, an error

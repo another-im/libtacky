@@ -87,7 +87,8 @@ proc rs_id {node id} {
 # draft for bob, all stamped $ts. The pinned chats' node (chatpins/0) is an
 # old node since 1.4.0, read once to move it into the sync store and never
 # sealed again: its item keeps the recipients it had (the third of each
-# result below).
+# result below), or is gone after a session's start, which deletes such a
+# node put back (sync.tcl OldSweep).
 proc rs_seed {o os ts} {
     ::drafts_srv put $::acc $::NS_LIST current [rs_sealed $o $os $::NS_LIST current $ts [rs_list bob@example.com]]
     ::drafts_srv put $::acc $::NS_SYNC $::RS_BID1 [rs_sealed $o $os $::NS_SYNC $::RS_BID1 $ts [rs_pins alice@example.com sid-1]]
@@ -101,7 +102,11 @@ proc rs_seed {o os ts} {
 proc rs_items {} {
     lmap {node id} [list $::NS_LIST current $::NS_SYNC $::RS_BID1 $::NS_CHATPINS current $::NS_SYNC $::RS_BID2] {
         set item [::drafts_srv item $::acc $node $id]
-        list $node [::drafts_h::rids $item] [::drafts_h::stamp $item]
+        if {$item eq ""} {
+            list $node {} 0
+        } else {
+            list $node [::drafts_h::rids $item] [::drafts_h::stamp $item]
+        }
     }
 }
 

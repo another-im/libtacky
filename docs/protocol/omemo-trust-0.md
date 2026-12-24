@@ -9,24 +9,19 @@
 > the rules below, to move its list into the store (each decision at its
 > own stamp, the newer per device winning, §7.5), and never writes it,
 > subscribes to it (`+notify`) or seals it again; once moved it deletes it
-> (an owner `<delete/>`, once per device; sync-0.md §7.5), and a 1.3.10
-> device puts it back at its next session.
+> (sync-0.md §7.5).
 > A pull of `<NewDevice>` at a start waits for the tier's read, and on a
 > device not moved yet for this node's read after it. What the move adds
 > to the list, and how a verification from before it is applied, is
 > section 9.
 >
-> A 1.3.10 device keeps reading and writing this node, alone or with other
-> 1.3.10 devices; it never reads the store's `omemo-trust` entries (the
-> verified tier is a node it does not know). A decision taken on an
-> updated device reaches it only as the XEP-0434/0450 trust message the
-> updated device sends when the account has automatic trust on, as
-> before; nothing reaches it otherwise. Its own decisions reach the
-> updated devices the same way, or when it updates (its list then goes
-> into the store at each decision's stamp, a newer decision per device
-> winning). It never sees a `blind` from an updated device here (it
-> leaves that state out anyway, §3). The rest of this file describes the
-> node as 1.3.10 wrote it.
+> Since 1.5.0 no device of 1.3 is supported beside an updated one: the node
+> one puts back is deleted again, unread, once a session. Its decisions stay
+> on it (it never clears its own for a node gone) and reach the updated
+> devices when it updates, each at its own stamp, a newer decision per
+> device winning; until then only an XEP-0434/0450 trust message, sent when
+> the account has automatic trust on, passes between the two. The rest of
+> this file describes the node as 1.3.10 wrote it.
 
 | | |
 |---|---|

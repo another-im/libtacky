@@ -1223,6 +1223,18 @@ the pins, are entries of the sync store's open tier (`unread/<chat>`,
 `chatpin/<chat>`; sync-0.md section 7.4), the old nodes read once to move
 them in.
 
+**1.5 supports no 1.3 device beside it (2026-12-24, since 1.5.0, lane
+drop13).** The owner: "on 1.5 we must stop supporting the 1.3 branch",
+the update kept. A store of 1.3 still updates straight to 1.5, every
+owner's move (sync-0.md 7.5 steps 1-3) is as it was. What went is living
+together: a node a 1.3 device puts back is deleted again (sync.tcl
+OldSweep: one disco#items a session, one try a node), and history/0's
+`<pending/>`, `<ready/>` and `<Waiting>`. The rule for every delete is in
+sync.tcl OldRun: never before the node was read (`old_read`) and the
+tier, its head included, is on the server. Do not turn mute/0's
+retraction into a `<delete/>`: a 1.3 device without OMEMO unmutes
+everything at that event, and Prosody sends it.
+
 **Chat styles (2026-11-18, since 1.3.0).** The user: "synced per-chat
 selectable wallpapers/styles, signed and sealed; where do we store the
 wallpaper?" (design: chatstyle-design-1.3.md, round r13 lane CS). One
@@ -1351,8 +1363,8 @@ verified device only after `history allow` (`<pending/>` beside the
 the user says yes), or with the setting `history_sync` "auto". In 1.4.0
 the owner dropped the question ("verified both ways = may sync"): `allow`,
 `deny`, `<Asked>` and the stored yes/no are gone, the holder answers every
-verified device, and the asker still reads an older holder's `<pending/>`
-and `<ready/>`. Biometry before a link is the host's. The same day the owner ruled
+verified device; since 1.5.0 the asker does not read an older holder's
+`<pending/>` and `<ready/>` either. Biometry before a link is the host's. The same day the owner ruled
 that for OWN devices "trusted" = "verified": OwnDeviceVerified is the
 row's trust `trusted`, used by history/0 and every `-signer verified` /
 `-recipients verified` list (since 1.4.0 the sync store's verified and

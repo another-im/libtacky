@@ -7,10 +7,8 @@
 > store once (section 7.5), at that moment's stamp and only for a room the
 > store holds nothing for, and from then on neither reads nor writes the
 > element; one already in a bookmark stays there through every rewrite
-> (XEP-0402 §4.2), unread. A device of 1.3.10 still reads and writes the
-> element, sees no change made on an updated device, and its own changes
-> reach no updated device that has moved. The rest of this file describes
-> the element as 1.3.10 used it.
+> (XEP-0402 §4.2), unread, for a device still to be updated to move.
+> The rest of this file describes the element as 1.3.10 used it.
 
 | | |
 |---|---|

@@ -1996,7 +1996,7 @@ tacky::type tacky_bookmarks {
     # first session with the store's read in (OnSyncSettled), and from then
     # on neither reads nor writes that element; one already in a bookmark
     # stays there through every rewrite (every other extension is kept,
-    # XEP-0402 4.2), for devices of 1.3.10 to read.
+    # XEP-0402 4.2), for a device still to be updated to move.
     typevariable LISTED_NS https://ns.another.im/chatlist-channels/0
 
     # The channels an old <channels/> extension names: each valid bare

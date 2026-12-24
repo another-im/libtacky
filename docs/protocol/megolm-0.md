@@ -504,11 +504,12 @@ Superseded in 1.4.0: before, the seeds were one sealed item
 `https://ns.another.im/matrix-verified/0` ([matrix-e2e-0.md](matrix-e2e-0.md)
 describes both). A 1.4.0 device reads each once to move it into the store
 (sync-0.md §7.5), then never reads, publishes or advertises them again,
-and deletes each once moved (an owner `<delete/>`, once per device). A
-1.3.10 device puts them back at its next session and keeps reading and
-writing them as it last left them, with other 1.3.10 devices alone: it gets
-no seeds or verifications from updated devices nor they from it, until it
-updates and its lists are merged in at their stamps.
+and deletes each once moved. Since 1.5.0 no device of 1.3 is supported
+beside an updated one: the node one puts back is deleted again, unread,
+once a session, and its lists are merged in at their stamps when it
+updates. A fresh 1.3 device finds no seeds there: on an account already
+cross-signed it makes none and says cross-signing is unavailable;
+resetting it there would give the account a new identity.
 
 A device that finds the account cross-signed (§2.2's item is there) and
 has no seeds waits for them: it never makes keys of its own unasked, which

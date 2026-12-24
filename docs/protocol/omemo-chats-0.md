@@ -6,13 +6,12 @@
 > merged per chat. An updated device reads this node once, under the rules
 > below, to move its list into the store (§7.5), and never writes it,
 > subscribes to it (`+notify`) or seals it again; once moved it deletes it
-> (an owner `<delete/>`, once per device; sync-0.md §7.5). A 1.3.10 device
-> puts it back at its next session and sees it as it last wrote it and goes on reading
-> and writing it, alone or with other 1.3.10 devices: it gets no choice made
-> on an updated device, nor they one of its, until it updates and its list
-> is put into the store at the list's stamp (a newer entry there wins; a
-> chat switched back to the default meanwhile elsewhere may come back). The
-> rest of this file describes the node as 1.3.10 wrote it.
+> (sync-0.md §7.5). Since 1.5.0 no device of 1.3 is supported beside an
+> updated one: the node one puts back is deleted again, unread, once a
+> session, and its list comes across when it updates, put into the store at
+> the list's stamp (a newer entry there wins; a chat switched back to the
+> default meanwhile elsewhere may come back). The rest of this file
+> describes the node as 1.3.10 wrote it.
 
 | | |
 |---|---|

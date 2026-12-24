@@ -148,8 +148,8 @@
 # microseconds. Until 1.3.10 the module that owns the data kept its list in
 # step through such a node; since 1.4.0 every one of them lives in the sync
 # store (sync.tcl, one entry per element) and its node is a -legacy list,
-# read once for the move and then retired, the node deleted once by
-# sync.tcl's DeleteOld (docs/protocol/sync-0.md 7.5):
+# read once for the move and then retired, the node deleted by sync.tcl
+# (OldRun, docs/protocol/sync-0.md 7.5) once it was read here (old_read):
 #
 #   https://ns.another.im/chatpins/0      the chat list's pinned chats (chatlist.tcl)
 #   https://ns.another.im/chatunread/0    chats marked unread (chatlist.tcl)
@@ -1084,6 +1084,9 @@ tacky::type tacky_pte_list {
     variable Refetches 0
     # A legacy list's want made while no session was up: read at the next.
     variable WantPending 0
+    # 1 when the item Apply had last was a list opened here, or one no newer
+    # than ours (OnResult).
+    variable Took 0
 
     constructor args {
         $self configurelist $args
@@ -1281,11 +1284,15 @@ tacky::type tacky_pte_list {
         }
         set Ready 1
         set behind 0
+        set took 1
         if {[xsearch $stanza -get @type] ne "error"} {
             xsearch $stanza pubsub items item -script itemNode {
                 if {[$self Apply $itemNode]} { set behind 1 }
+                if {!$Took} { set took 0 }
             }
         }
+        # An old node may go only once a device read it (sync.tcl).
+        if {$options(-legacy)} { catch {$client sync old_read $node $took} }
         if {$behind || [$self Ahead]} { $self publish }
         $self Settled
     }
@@ -1310,6 +1317,7 @@ tacky::type tacky_pte_list {
     # The item applied when it is a newer list than ours that opens here; 1
     # when a merging list should go up again, 0 otherwise.
     method Apply {itemNode} {
+        set Took 0
         set enc [::xmpp::client::pte::find $itemNode]
         if {$enc eq ""} {
             $self Refused "not sealed"
@@ -1340,6 +1348,7 @@ tacky::type tacky_pte_list {
                 jlog debug "pte_seal: $options(-list) on the server is the one here (stamp $ts), not applied again"
             }
             $self SawStamp $ts
+            set Took 1
             return 0
         }
         set context [list $node [xsearch $itemNode -get @id]]
@@ -1376,6 +1385,7 @@ tacky::type tacky_pte_list {
             return 0
         }
         $self SawStamp $ts
+        set Took 1
         return [expr {$options(-merge) && $behind && !$stale}]
     }
 
