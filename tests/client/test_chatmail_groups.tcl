@@ -527,6 +527,25 @@ test chatmail-one-sender-does-not-fill-what-waits {
     lappend out [expr {"words 1" in [::cg::bodies c $::cg::Room]}]
 } -result {{{} {} waiting waiting} waiting {{} {} {} waiting} waiting 1}
 
+test chatmail-one-message-id-is-one-that-waits {
+    five senders under one Message-ID, and one sender with one Message-ID for five mails: as many rows wait as are counted, so the bounds hold; the first still opens
+} {*}$::cg::bounded -body {
+    ::cg::hello
+    ::cg::says {ann@example.net} [dict create text start date [expr {[clock seconds] - 100}]]
+    set k [::tacky::openpgp keygen X same@example.com]
+    for {set i 0} {$i < 5} {incr i} {
+        foreach {from key id} [list p$i@example.com [::tacky::openpgp keygen X p$i@example.com] one@localhost same@example.com $k two@localhost] {
+            ::cg::feed c [::cg::groupMail $from [dict get $key secret] {ann@example.net bob@example.org} \
+                [dict create text "$from $i" date [clock seconds] msgid $id \
+                    autocrypt [::tacky::xmpp::chatmail::autocrypt header $from [dict get $key public]]]]
+        }
+    }
+    set wait [lmap r [c message messagestore waitingRows 100] { dict get $r chat_jid }]
+    set out [list [llength $wait] [llength [c chatmail Keys held/*]] [llength [::cg::rows c [::mf::contact c same@example.com]]]]
+    ::cg::says {ann@example.net p0@example.com} [dict create text add member_added p0@example.com]
+    lappend out [expr {"p0@example.com 0" in [::cg::bodies c $::cg::Room]}] [llength [c message messagestore waitingRows 100]]
+} -result {2 2 5 1 1}
+
 # ---- contacts of our own domain ---------------------------------------------------
 
 test chatmail-an-own-domain-address-is-a-contact-by-its-key {

@@ -52,12 +52,12 @@ proc ::rl::stanza {from id bytes {dkim pass}} {
 }
 # A mail to client c from the address FROM, signed by SECRET, the certificate
 # CERT in it ("" for none).
-proc ::rl::mail {from opts {cert two} {secret secret}} {
+proc ::rl::mail {from opts {cert two} {secret secret} {dkim pass}} {
     set o [dict merge [dict create from [dict create addr $from] to {ann@example.net} \
         msgid [binary encode hex [::tacky::crypto::random 16]]@localhost] $opts]
     if {$cert ne ""} { dict set o autocrypt [$::rl::A header $from [key $cert]] }
     stanza $from [dict get $o msgid] [::tacky::openpgp encrypt [dict get [$::rl::C compose $o] message] \
-        -to [list [c ox public]] -sign [key $secret]]
+        -to [list [c ox public]] -sign [key $secret]] $dkim
 }
 proc ::rl::says {from text {cert two} {more {}}} { feed [mail $from [dict merge [dict create text $text] $more] $cert] }
 # A keyupdate as core writes it (mimefactory.rs:2384-2438): unsigned, a report
@@ -117,6 +117,7 @@ test relays-a-message-goes-to-every-address {
     }
     ::rl::says other@somewhere.example hi other
     c chatmail SavePeer other@somewhere.example [dict replace [c chatmail Peer other@somewhere.example] public_key [::rl::key other]]
+    c chatmail Put who/[string toupper [::tacky::openpgp fingerprint [::rl::key other]]] other@somewhere.example
     lappend out [::rl::goesTo other@somewhere.example]
 } -result {{dora@one.example 1} {dora@one.example 1} {{dora@one.example dora@two.example} 1} {{dora@one.example dora@two.example a@r.example b@r.example c@r.example} 1} {{other@else.example dora@two.example} 1}}
 
@@ -181,6 +182,65 @@ test relays-a-contact-on-the-move-is-no-stranger {
     list [::rl::bodies $::rl::One] [::rl::bodies dora@new.example] [::rl::bodies other@else.example] [c chatmail Get peer/other@else.example]
 } -result {{one {hello dora} moved} {} {} {}}
 
+test relays-a-key-nobody-proved-moves-no-mail {
+    a list counts only in a key that spoke for the address: one from a header in the clear, one gossiped for a member and one from a signed mail whose domain did not sign it say where nobody lives, and what we write goes to the address itself
+} {*}$::mf::common -body {
+    ::rl::known
+    # In the clear, under a name of somebody's.
+    set id Mr.plantplantpl1@somewhere.example
+    ::rl::feed [j message -type chat -from [::mf::contact c victim@somewhere.example] -to ann@example.net -id $id {
+        j mail -ns $::rl::NS -id $id -from victim@somewhere.example {
+            j to -body ann@example.net
+            j header -name Autocrypt -body [$::rl::A header victim@somewhere.example [::rl::key other]]
+            j auth -spf none -dkim none -domain somewhere.example
+        }
+        j body -body "hi"
+    }]
+    set out [list [::rl::goesTo victim@somewhere.example]]
+    # Gossiped by a member bob is.
+    set o [dict create from {addr bob@example.org} to {ann@example.net erin@example.com} text start msgid g1@localhost \
+        group [dict create id $::rl::Gid name Team] gossip [list [$::rl::A header erin@example.com [::rl::key many] nopreference]]]
+    ::rl::feed [::rl::stanza bob@example.org g1@localhost [::tacky::openpgp encrypt [dict get [$::rl::C compose $o] message] \
+        -to [list [c ox public]] -sign [e ox secret]]]
+    lappend out [::rl::goesTo erin@example.com]
+    c message send -chat $::rl::Room -body "hello team"
+    ::mf::pump
+    lappend out [lsort [xsearch [lindex [::mf::mails c] end] mail to -gather body]]
+    # Signed, and its domain says it is not from there.
+    ::rl::feed [::rl::mail frank@example.com {text hi} two secret fail]
+    lappend out [::rl::goesTo frank@example.com]
+} -result {{victim@somewhere.example 1} {erin@example.com 1} {bob@example.org erin@example.com} {frank@example.com 1}}
+
+test relays-what-the-host-is-told-of-addresses {
+    chatmail contact names the addresses messages to a contact go to
+} {*}$::mf::common -body {
+    ::rl::up
+    ::rl::says $::rl::One hi two
+    list [dict get [c chatmail contact -jid [::mf::contact c $::rl::One]] addrs] [dict get [c chatmail contact -jid [::mf::contact c new@x.example]] addrs]
+} -result {{dora@one.example dora@two.example} new@x.example}
+
+test relays-a-contacts-group-mail-from-a-new-address-is-not-lost {
+    with strangers kept out a contact writes to a group from an address never heard of, before the mail that adds her: it waits as a row, and is in the group once she is a member; the same from somebody else leaves nothing
+} {*}$::mf::common -body {
+    ::rl::known
+    ::rl::says $::rl::One hi
+    c message send -chat [::mf::contact c $::rl::One] -body "hello dora"
+    ::mf::pump
+    set o [dict create from {addr bob@example.org} to {ann@example.net} text start group [dict create id $::rl::Gid name Team] \
+        date [expr {[clock seconds] - 60}] msgid g1@localhost]
+    set bobs [list apply {{o} { ::rl::feed [::rl::stanza bob@example.org [dict get $o msgid] [::tacky::openpgp encrypt \
+        [dict get [$::rl::C compose $o] message] -to [list [c ox public]] -sign [e ox secret]]] }}]
+    {*}$bobs $o
+    c setting set -key messages_from_strangers -value 0
+    set team [dict create text "me first" to {ann@example.net bob@example.org} group [dict create id $::rl::Gid name Team]]
+    ::rl::feed [::rl::mail dora@newer.example $team]
+    ::rl::feed [::rl::mail other@else.example $team other other-secret]
+    set out [list [lmap r [c message messagestore rows [::mf::contact c dora@newer.example]] { dict get $r unreadable }] \
+        [llength [c message messagestore rows [::mf::contact c other@else.example]]] [llength [c chatmail Keys held/*]]]
+    {*}$bobs [dict merge $o [dict create to [list ann@example.net $::rl::One] text add member_added $::rl::One msgid g2@localhost date [clock seconds]]]
+    lappend out [lsort [lmap r [c message messagestore rows $::rl::Room] { dict get $r body }]] [llength [c chatmail Keys held/*]]
+} -result {waiting 0 1 {add {me first} start} 0}
+
 # ---- keyupdate -----------------------------------------------------------------------------
 
 test relays-keyupdate-teaches-addresses-alone {
@@ -232,6 +292,23 @@ test relays-securejoin-answered-from-another-address {
     ::rl::says $::rl::Two "hello ann"
     lappend out [::rl::bodies $::rl::One] [::rl::bodies $::rl::Two]
 } -result {{dora@one.example dora@two.example} auth-sent 1 0 {} {{hello ann}} {}}
+
+test relays-a-code-does-not-take-a-contact-over {
+    a code is its author's text: one that names a contact's address with another key than the one we have is refused until the user agrees, verified or not, and its steps count from the code's own addresses alone
+} {*}$::mf::common -body {
+    ::rl::known
+    set link "https://i.delta.chat/#[::rl::fpr]&i=inv1234567&s=auth1234567&n=X&a="
+    set out [list [expr {[::rl::fail { c chatmail join -code ${link}bob%40example.org }] eq [list CHATMAIL KEY_DIFFERS [::rl::fpr]]}] \
+        [c chatmail Keys join/*]]
+    # Of somebody new: dora's key answers from an address the code does not name.
+    c chatmail join -code ${link}frank%40example.com
+    ::mf::pump
+    ::rl::says mallory@evil.example "Secure-Join: vc-auth-required" two {securejoin {Secure-Join vc-auth-required}}
+    lappend out [dict get [c chatmail Get join/frank@example.com] step] [c chatmail Get peer/frank@example.com]
+    ::rl::says frank@example.com "Secure-Join: vc-auth-required" two {securejoin {Secure-Join vc-auth-required}}
+    lappend out [dict get [c chatmail Get join/frank@example.com] step] \
+        [expr {[dict get [c chatmail contact -jid [::rl::bob]] fpr] eq [e ox fingerprint]}]
+} -result {1 {} requested {} auth-sent 1}
 
 test relays-an-invite-of-ours-asked-from-another-address {
     who joins by our invite from an address of theirs we did not know is the contact we had, verified
