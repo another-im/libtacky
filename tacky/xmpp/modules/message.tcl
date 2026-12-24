@@ -652,6 +652,12 @@ tacky::type tacky_message {
     # MaxProvisionalOwn a room. Kept over a reconnect: the rows stay
     # filed as they were until the room's ids are in.
     variable ProvisionalOwn {}
+    # A room's corrections shown as messages of their own (RefusedEdit):
+    # {chat target sender} -> {ids timestamp} of the one shown, so its
+    # sender's next correction of the same message goes onto it. In memory,
+    # the latest MaxRefusedEdits.
+    variable RefusedEdits {}
+    typevariable MaxRefusedEdits 500
     typevariable MaxProvisionalOwn 1000
     # Pages of our own archive held until the subscribed rooms whose copies
     # they hold have answered their disco#info (RoomInfoFirst): token ->
@@ -5328,8 +5334,7 @@ tacky::type tacky_message {
         if {$id eq ""} { set id $originId }
         set occ [$self OccupantIdOf $stanza]
         if {$occ ne ""} {
-            set myOcc [$self MyOccupantIdFor $room]
-            return [if {$myOcc ne "" && $occ eq $myOcc} {string cat $id} else {string cat ""}]
+            return [if {[$self OccupantIsMine $room $occ]} {string cat $id}]
         }
         set myNick [$self MyNickFor $room]
         if {$myNick ne "" && [jid resource [xsearch $stanza -get @from]] eq $myNick} {
@@ -14060,9 +14065,20 @@ tacky::type tacky_message {
         return $mine
     }
 
+    # Whether an occupant id of the room, one it vouches for, is ours: the
+    # one it knows us by now, or one it paired with our own real JID (muc
+    # OccupantIsMe), as the id we had before it gave everybody a new one.
+    method OccupantIsMine {roomJid occ} {
+        if {$occ eq ""} { return 0 }
+        if {![catch {$self MyOccupantIdFor $roomJid} mine] && $mine eq $occ} { return 1 }
+        expr {![catch {$client muc OccupantIsMe $roomJid $occ} is] && $is}
+    }
+
     # The stanza's XEP-0421 occupant-id, or "" unless it comes from a room
     # that vouches for it (muc.tcl TrustsOccupantId): elsewhere it is the
-    # sender's own word.
+    # sender's own word. An id the room handed to someone else since it
+    # showed whose it was (muc OccupantIdTaken) reads as an id of its own,
+    # so its new holder is not taken for the one before.
     method OccupantIdOf {msgNode} {
         set occ [stanza_occupant_id $msgNode]
         if {$occ eq ""} { return "" }
@@ -14070,6 +14086,10 @@ tacky::type tacky_message {
         if {![jid valid $from]} { return "" }
         if {[catch {$client muc TrustsOccupantId [jid bare $from]} ok] || !$ok} {
             return ""
+        }
+        if {![catch {$client muc OccupantIdTaken [jid bare $from] [jid resource $from] $occ $msgNode} by]
+                && $by ne ""} {
+            return "$occ $by"
         }
         return $occ
     }
@@ -15940,8 +15960,7 @@ tacky::type tacky_message {
         if {[xsearch $msgNode -get @type] ne "groupchat"} { return "" }
         set occ [$self OccupantIdOf $msgNode]
         if {$occ eq ""} { return "" }
-        set myOcc [$self MyOccupantIdFor [regsub {\?join$} $chatJid {}]]
-        if {$myOcc eq "" || $occ ne $myOcc} { return "" }
+        if {![$self OccupantIsMine [regsub {\?join$} $chatJid {}] $occ]} { return "" }
         set id [xsearch $msgNode -get @id]
         if {$id eq ""} { set id [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id] }
         return $id
@@ -15970,10 +15989,11 @@ tacky::type tacky_message {
         if {$ownId eq ""} return
         set occ [$self OccupantIdOf $msgNode]
         set myOcc [if {![catch {$self MyOccupantIdFor $room} o]} {string cat $o}]
-        if {$occ ne "" && $myOcc ne ""} {
-            if {$occ eq $myOcc} { $self RemarkArchivedOwn $chatJid $serverId $ownId $occ }
+        if {$occ ne "" && [$self OccupantIsMine $room $occ]} {
+            $self RemarkArchivedOwn $chatJid $serverId $ownId $occ
             return
         }
+        if {$occ ne "" && $myOcc ne ""} return
         # A room that answered without the feature vouches for none.
         if {![catch {$client muc RoomInfoOf $room} info] && [dict getdef $info fetched 0]
                 && ![$client muc TrustsOccupantId $room]} return
@@ -16016,7 +16036,9 @@ tacky::type tacky_message {
             if {$myOcc eq ""} continue
             dict unset ProvisionalOwn $chatJid
             foreach {serverId occ ownId} $held {
-                if {$occ eq $myOcc} { $self RemarkArchivedOwn $chatJid $serverId $ownId $occ }
+                if {[$self OccupantIsMine $room $occ]} {
+                    $self RemarkArchivedOwn $chatJid $serverId $ownId $occ
+                }
             }
         }
     }
@@ -16047,9 +16069,7 @@ tacky::type tacky_message {
         if {[jid norm $fb] ne [jid norm $roomBare]} { return 0 }
         set nick [jid resource [xsearch $msgNode -get @from]]
         set myNick [if {![catch {$self MyNickFor $roomBare} n]} {string cat $n}]
-        set myOcc [if {![catch {$self MyOccupantIdFor $roomBare} o]} {string cat $o}]
-        set byOcc [expr {$myOcc ne "" && $occ ne "" && $occ eq $myOcc}]
-        expr {($myNick ne "" && $nick eq $myNick) || $byOcc}
+        expr {($myNick ne "" && $nick eq $myNick) || [$self OccupantIsMine $roomBare $occ]}
     }
 
     # The own_id of the send of ours still pending in $chatJid that the
@@ -16550,7 +16570,7 @@ tacky::type tacky_message {
         if {$reaction ne ""} {
             return [dict create verdict reaction timestamp $ts clock $clock {*}$reaction]
         }
-        set edit [$self ParseCorrection $chatJid $msgNode $ids]
+        set edit [$self ParseCorrection $chatJid $msgNode $ids $ts]
         if {[dict exists $edit drop]} {
             return [dict create verdict drop timestamp $ts]
         }
@@ -16635,8 +16655,10 @@ tacky::type tacky_message {
         # one, by that JID, else by nick.
         set byJid ""
         catch {set byJid [$client muc OwnByRealJid $roomJid $nick $msgNode]}
-        if {$occ ne "" && $myOcc ne ""} {
-            set isOwn [expr {$occ eq $myOcc}]
+        if {$occ ne "" && [$self OccupantIsMine $roomJid $occ]} {
+            set isOwn 1
+        } elseif {$occ ne "" && $myOcc ne ""} {
+            set isOwn 0
         } elseif {$byJid ne ""} {
             set isOwn $byJid
         } elseif {$occ ne ""} {
@@ -16752,11 +16774,11 @@ tacky::type tacky_message {
             # Another nick: the same person only by the occupant-id the
             # room vouches for (the chat followed them, MovePmChat).
             if {[jid norm $from] ne [jid norm $targetFrom]} {
-                return [expr {![dict exists $sender here_since] && $sid ne ""
-                    && $sid eq $targetOcc}]
+                return [expr {![dict exists $sender here_since]
+                    && [$client muc SameOccupant [jid bare $chatJid] $sid $targetOcc]}]
             }
             if {![dict exists $sender here_since] && $sid ne "" && $targetOcc ne ""} {
-                return [expr {$sid eq $targetOcc}]
+                return [$client muc SameOccupant [jid bare $chatJid] $sid $targetOcc]
             }
             return 1
         }
@@ -16773,7 +16795,7 @@ tacky::type tacky_message {
                 return [expr {$targetTs ne "" && $targetTs >= [dict get $sender nick_since]
                     && [jid resource $targetFrom] eq [dict get $sender nick]}]
             }
-            return [expr {$sid ne "" && $sid eq $targetOcc}]
+            return [$client muc SameOccupant [jid bare [regsub {\?join$} $chatJid {}]] $sid $targetOcc]
         }
         set from [jid bare [dict get $sender from]]
         return [expr {$from eq [jid bare $targetFrom]}]
@@ -16791,7 +16813,9 @@ tacky::type tacky_message {
     # the sender's word, so omemo.tcl's SynthesisePlain drops it (keeping it
     # only for the legacy profile, which has nowhere else to put it). Reading
     # the wire stanza here would take it back.
-    method ParseCorrection {chatJid msgNode {ids {}}} {
+    method ParseCorrection {chatJid msgNode {ids {}} {ts ""}} {
+        # Refused already, and filed as the message it is (FileRefusedEdit).
+        if {[dict getdef $msgNode refused_edit 0]} { return "" }
         set plainNode [$client omemo decryptForwarded $msgNode]
         set rep [lindex [xsearch $plainNode replace \
             -ns urn:xmpp:message-correct:0] 0]
@@ -16910,7 +16934,7 @@ tacky::type tacky_message {
             encryption $enc sender_fp $senderFp sender $sender \
             omemo_profiles [dict getdef $plainNode omemo_profile ""] \
             alias_ids [lsort -unique [lsearch -all -inline -not -exact $ids ""]] \
-            raw_xml [::tacky::core::xml::write $plainNode]]
+            ids $ids raw_xml [::tacky::core::xml::write $plainNode]]
         # A room whose disco#info has not answered on this stream yet
         # (a fresh stream's join, a subscription's first event) vouches
         # for no occupant id until it does, and a correction carrying one
@@ -16930,9 +16954,12 @@ tacky::type tacky_message {
                 return $corr
             }
         }
+        # No stable identity to match any row by: a message of its own, but
+        # for a copy (the join's history, the archive) of a correction that
+        # was applied when it came live.
         if {[IsRoomChatJid $chatJid] && ![dict get $sender is_own]
                 && [dict get $sender sender_id] eq ""} {
-            return [dict create drop 1]
+            return [if {[$self AppliedAlready $chatJid $corr]} {dict create drop 1}]
         }
         dict set sender from [xsearch $msgNode -get @from]
         dict set corr sender $sender
@@ -16942,20 +16969,21 @@ tacky::type tacky_message {
             return $corr
         }
         if {$row eq ""} {
-            # Not its author's to correct (XEP-0308 §5). One from our own
-            # other device naming a message we did not write (a peer's live
-            # share, say) would become an outgoing row of words we never
-            # sent as a message, and is dropped. So is a room's correction
-            # that no row it names is its sender's: kept as a message of its
-            # own, every correction its reader could not tie to the
-            # message's author (by a nick that came in after the message,
-            # a row read before the room vouched) showed as a bubble beside
-            # the message, one per correction (issue #102). A peer's other
-            # refusal -- a 1:1 partner naming our message, a correction the
-            # message's encryption does not take (issue #98) -- stays a
-            # message of its own: its words are the sender's.
-            if {[dict get $sender is_own]
-                    || ([IsRoomChatJid $chatJid] && ![$self AuthorsRowNamed $chatJid $corr])} {
+            # Not its author's to correct (XEP-0308 §5), as far as can be
+            # proven. In a room it is shown as a message of its own, never
+            # applied: its words are its sender's, and the room may only have
+            # given its author a new occupant id (muc SameOccupant). In a 1:1
+            # a peer's stays one too, but one from our own other device naming
+            # a message we did not write (a peer's live share, say) would
+            # become an outgoing row of words we never sent as a message, and
+            # is dropped.
+            if {[IsRoomChatJid $chatJid]} {
+                lassign [$self RefusedEdit $chatJid $corr $ts] how at
+                switch -- $how {
+                    seen { return [dict create drop 1] }
+                    onto { return [dict merge $corr $at] }
+                }
+            } elseif {[dict get $sender is_own]} {
                 jlog inform "correction of '$targetId' in $chatJid from [dict get $sender from] dropped: not its author's"
                 return [dict create drop 1]
             }
@@ -16990,17 +17018,89 @@ tacky::type tacky_message {
         return {1 ""}
     }
 
-    # Whether any stored row the correction $corr names is its sender's
-    # (SameAuthor alone, not what its encryption takes).
-    method AuthorsRowNamed {chatJid corr} {
-        foreach row [$messagestore rowsByTarget $chatJid [dict get $corr target_id]] {
-            if {[$self SameAuthor $chatJid [dict get $corr sender] \
-                    [$self RowOccupantId $chatJid $row] [dict get $row from_jid] \
-                    [expr {[dict get $row own_id] ne ""}] [dict get $row timestamp]]} {
-                return 1
-            }
+    # Whether the correction $corr went onto a message before: its ids are
+    # that message's aliases (ApplyEditVerdict).
+    method AppliedAlready {chatJid corr} {
+        foreach id [dict get $corr alias_ids] {
+            if {[$messagestore aliasOf $chatJid $id] ne ""} { return 1 }
         }
         return 0
+    }
+
+    # A room's correction $corr, stamped $ts, that no message it names is
+    # its sender's (ParseCorrection): what becomes of it, as {how at}.
+    #   shown  it is a message of its own
+    #   seen   a copy of one that corrected a message already
+    #   onto   a correction of the message its sender's earlier correction of
+    #          the same message is shown as: $at is what of $corr says so.
+    #          One bubble for each author then, not one for each correction
+    #          (issue #102). The usual rule (CorrectionAllowed) decides.
+    method RefusedEdit {chatJid corr ts} {
+        set mine [dict get $corr alias_ids]
+        if {[$self AppliedAlready $chatJid $corr]} { return seen }
+        set key [list $chatJid [dict get $corr target_id] [dict get $corr sender sender_id]]
+        if {[dict exists $RefusedEdits $key]} {
+            lassign [dict get $RefusedEdits $key] ids at
+            foreach id $ids { if {$id in $mine} { return shown } }
+            # An older one (an archive read backwards) does not replace it.
+            if {$ts ne "" && $at ne "" && $ts < $at} { return shown }
+            foreach id $ids {
+                dict set corr target_id $id
+                lassign [$self PatchTarget $chatJid edit $corr] found row
+                if {$found && $row ne ""} {
+                    return [list onto [dict create target_id $id target_ts [dict get $row timestamp]]]
+                }
+            }
+        }
+        if {[llength $mine]} {
+            dict unset RefusedEdits $key
+            # The room's stanza-id first: no sender chooses it.
+            dict set RefusedEdits $key [list [lsort -unique -command [list apply {{sid a b} {
+                expr {$a eq $b ? 0 : $a eq $sid ? -1 : $b eq $sid ? 1 : [string compare $a $b]}
+            }} [lindex [dict getdef $corr ids {}] 0]] $mine] $ts]
+            if {[dict size $RefusedEdits] > $MaxRefusedEdits} { DropOldestKey RefusedEdits }
+        }
+        return shown
+    }
+
+    # A room's correction that waited (for its message, or for the room's
+    # disco#info) and turned out not to be of its author's message: filed as
+    # the message of its own it would have been at once (RefusedEdit), its
+    # stanza read as it was opened then.
+    method FileRefusedEdit {chatJid ts patch} {
+        set target [dict get $patch target_id]
+        jlog inform "correction of '$target' in $chatJid is not its author's: shown as a message of its own"
+        lassign [$self RefusedEdit $chatJid $patch $ts] how at
+        if {$how eq "seen"} return
+        if {$how eq "onto"} {
+            $self ApplyEditVerdict $chatJid [dict merge $patch [list timestamp $ts] $at]
+            return
+        }
+        set node [RawNode [dict getdef $patch raw_xml ""]]
+        if {$node eq ""} return
+        dict set node refused_edit 1
+        set enc [dict getdef $patch encryption ""]
+        if {$enc eq "matrix"} {
+            dict set node matrix_decrypted 1
+        } elseif {$enc ne ""} {
+            dict set node decrypted 1
+        }
+        foreach {k v} {sender_fp sender_fp omemo_profile omemo_profiles} {
+            if {[dict getdef $patch $v ""] ne ""} { dict set node $k [dict get $patch $v] }
+        }
+        set archived [dict getdef $patch archive 0]
+        if {$archived} { dict set node archived 1 }
+        set ids [dict getdef $patch ids {}]
+        if {[llength $ids] != 3} { set ids [$self ExtractEnvelopeIds $node $chatJid] }
+        set verdict [$self Classify $chatJid $node $ts $ids [dict getdef $patch clock server]]
+        if {$archived && [dict get $verdict verdict] eq "new"
+                && ([$self RoomSyncing $chatJid] || [$self CatchupRun ""] ne "")} {
+            # As the page that brought it files its rows.
+            $messagestore store [list [dict get $verdict msg]]
+            return
+        }
+        dict set verdict delayed $archived
+        $self DispatchLive $chatJid $verdict
     }
 
     # The occupant id a room's row is its author's by (XEP-0421): its
@@ -17224,9 +17324,22 @@ tacky::type tacky_message {
             [dict get $verdict target_id] [dict get $verdict sender_id] \
             [dict get $verdict sender_label] [dict get $verdict is_own] \
             [dict get $verdict emojis] [dict get $verdict timestamp] \
-            [dict getdef $verdict clock server]]
+            [dict getdef $verdict clock server] [$self SameReactors $chatJid $verdict]]
         if {$targetTs eq ""} return
         $self EmitReactionPatch $chatJid $targetTs
+    }
+
+    # The other ids a room's reactor set reactions on the same message
+    # under, by the real JID the room paired with each (muc SameOccupant):
+    # the new set replaces those too.
+    method SameReactors {chatJid verdict} {
+        if {![IsRoomChatJid $chatJid] || [dict get $verdict is_own]} { return {} }
+        set me [dict get $verdict sender_id]
+        set room [jid bare [regsub {\?join$} $chatJid {}]]
+        lmap id [$messagestore reactorsOf $chatJid [dict get $verdict target_id]] {
+            if {$id eq $me || ![$client muc SameOccupant $room $me $id]} continue
+            set id
+        }
     }
 
     method EmitReactionPatch {chatJid targetTs} {
@@ -17773,7 +17886,7 @@ tacky::type tacky_message {
             set a [dict get $cap occupant_id]
             set b [dict get $target occupant_id]
             if {$a ne "" || $b ne ""} {
-                if {$a ne $b} { return 0 }
+                if {![$client muc SameOccupant [jid bare [regsub {\?join$} $chatJid {}]] $a $b]} { return 0 }
             } elseif {[dict get $cap from_jid] eq "" || [dict get $cap from_jid] ne [dict get $target from_jid]} {
                 return 0
             }
@@ -17810,8 +17923,10 @@ tacky::type tacky_message {
             # its sender had sent: one that came after the patch is a
             # later holder's of the nick, who may have reused the id.
             if {$kind in {edit retract} && $ts > $pts
-                    && ([dict exists $patch sender here_since] || [dict exists $patch sender nick_since])} {
+                    && ([dict exists $patch sender here_since] || ([dict exists $patch sender nick_since]
+                        && [$self RowOccupantId $chatJid $row] eq ""))} {
                 jlog debug "patch $chatJid: a waiting $kind by a nick's tenure does not reach a later message"
+                if {$kind eq "edit"} { $self FileRefusedEdit $chatJid $pts $patch }
                 continue
             }
             switch -- $kind {
@@ -17824,7 +17939,10 @@ tacky::type tacky_message {
                         $self RetryAwaitingPatch $chatJid $pts $patch
                         continue
                     }
-                    if {![$self CorrectionAllowed $chatJid $patch $row]} continue
+                    if {![$self CorrectionAllowed $chatJid $patch $row]} {
+                        if {[IsRoomChatJid $chatJid]} { $self FileRefusedEdit $chatJid $pts $patch }
+                        continue
+                    }
                     $self ApplyEditVerdict $chatJid $patch
                 }
                 sources {
@@ -17854,7 +17972,8 @@ tacky::type tacky_message {
     # <RoomInfo>, OnMucRoomInfo): their author off the stanza they came in
     # as the room vouches now (resolveSender), then as any correction --
     # applied to their author's row, waiting for a row not stored yet,
-    # dropped when no author is to be had or the row is not theirs.
+    # a message of its own when no author is to be had or the row is not
+    # theirs.
     method RetryAwaitingPatches {chatJid} {
         if {![$messagestore hasPendingPatches $chatJid]} return
         foreach p [$messagestore takeAwaitingPatches $chatJid] {
@@ -17877,7 +17996,7 @@ tacky::type tacky_message {
         set patch [dict remove $patch await_info sender_xml archived sender_key]
         dict set patch timestamp $pts
         if {![dict get $sender is_own] && [dict get $sender sender_id] eq ""} {
-            jlog inform "correction of '$targetId' in $chatJid dropped: no author the room vouches for"
+            $self FileRefusedEdit $chatJid $pts $patch
             return
         }
         dict set sender from [xsearch $node -get @from]
@@ -17889,7 +18008,7 @@ tacky::type tacky_message {
             return
         }
         if {$row eq ""} {
-            jlog inform "correction of '$targetId' in $chatJid from [dict get $sender from] dropped: not its author's"
+            $self FileRefusedEdit $chatJid $pts $patch
             return
         }
         dict set patch target_ts [dict get $row timestamp]
@@ -19081,7 +19200,6 @@ tacky::type tacky_message {
         if {$nick eq "" || $senderNick eq $nick} { return 0 }
         set myBare [jid norm [jid bare [$client cget -jid]]]
         set me [list $myBare [jid norm $room]/$nick]
-        if {[catch {$self MyOccupantIdFor $room} myOcc]} { set myOcc "" }
         set myRole ""
         set myAff ""
         set myHats ""
@@ -19121,7 +19239,7 @@ tacky::type tacky_message {
             } else {
                 set occ [dict getdef $m occupant_id ""]
                 set mjid [dict getdef $m jid ""]
-                if {$occ ne "" && $occ eq $myOcc} {
+                if {[$self OccupantIsMine $room $occ]} {
                     set named 1
                 } elseif {$mjid ne "" && ![catch {jid norm [jid bare $mjid]} b]
                         && $b eq $myBare && [jid resource $mjid] eq ""} {
@@ -19169,8 +19287,7 @@ tacky::type tacky_message {
         set row [$messagestore rowAt $chatJid $ts]
         if {$row eq "" || [dict get $row server_id] ne $replyId} { return 0 }
         if {[dict get $row own_id] ne ""} { return 1 }
-        if {[catch {$self MyOccupantIdFor $room} myOcc]} { return 0 }
-        expr {$myOcc ne "" && [dict get $row occupant_id] eq $myOcc}
+        $self OccupantIsMine $room [dict get $row occupant_id]
     }
 
     # Whether $senderNick may alert the whole room or a group in it with a

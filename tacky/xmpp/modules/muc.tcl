@@ -4706,6 +4706,41 @@ tacky::type tacky_muc {
         return $real
     }
 
+    # A room service may give everybody new occupant ids once (ejabberd
+    # 26.12 does with its update), so one person's messages carry two. Two
+    # different ids are one person's only by the real JID the room itself
+    # paired with each (LearnOccupant: an occupant's presence, which shows
+    # it in a non-anonymous room, to a moderator, and of ourselves), never
+    # by a nick, nor by a JID a message names, which not every service
+    # strips. Where the room showed none, nothing is proven.
+    method SameOccupant {roomJid a b} {
+        if {$a eq "" || $b eq ""} { return 0 }
+        if {$a eq $b} { return 1 }
+        set roomJid [jid norm $roomJid]
+        set real [$self OccupantJid $roomJid $a]
+        expr {$real ne "" && $real eq [$self OccupantJid $roomJid $b]}
+    }
+
+    # Whether the room paired $occId with our own account.
+    method OccupantIsMe {roomJid occId} {
+        set real [$self OccupantJid [jid norm $roomJid] $occId]
+        expr {$real ne "" && $real eq [jid norm [jid bare [$client cget -jid]]]}
+    }
+
+    # The real JID of a live message's sender where the room paired its
+    # occupant id with another person before, "" otherwise: an id handed to
+    # someone else, who is not the one it named (message.tcl OccupantIdOf).
+    method OccupantIdTaken {roomJid nick occId stanza} {
+        if {[dict getdef $stanza archived 0]
+                || [llength [xsearch $stanza delay -ns urn:xmpp:delay]]} { return "" }
+        set real [$self RealJid $roomJid $nick]
+        if {$real eq ""} { return "" }
+        set real [jid norm [jid bare $real]]
+        if {$real eq [jid norm [jid bare [$client cget -jid]]]} { return "" }
+        set known [$self OccupantJid [jid norm $roomJid] $occId]
+        expr {$known ne "" && $known ne $real ? $real : ""}
+    }
+
     # The real bare JID behind a room message's sender (room/$nick, the
     # message's occupant id $occId as the row keeps it: one the room
     # vouched for), for a judgement about the person -- file.tcl's
@@ -6882,7 +6917,7 @@ tacky::type tacky_muc {
         set occ ""
         if {[$self TrustsOccupantId $roomJid]} {
             set myOcc [dict get $Rooms($roomJid) myOccupantId]
-            set occ [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
+            set occ [$client message OccupantIdOf $stanza]
         }
         # Fail closed: with an occupant-id on the stanza but none captured for
         # ourselves, nick equality would let another occupant take our nick and
@@ -6895,8 +6930,12 @@ tacky::type tacky_muc {
         # the room shows is ours when that JID is: our other device under a
         # nick of its own, in a room that stamps no ids or before ours is
         # known (OwnByRealJid).
+        # An id the room paired with our own JID is ours as well: the one
+        # it gave us before it changed everybody's (SameOccupant).
         set byJid [$self OwnByRealJid $roomJid $nick $stanza]
-        if {$occ ne "" && $myOcc ne ""} {
+        if {$occ ne "" && [$self OccupantIsMe $roomJid $occ]} {
+            set isOwn 1
+        } elseif {$occ ne "" && $myOcc ne ""} {
             set isOwn [expr {$occ eq $myOcc}]
         } elseif {$byJid ne ""} {
             set isOwn $byJid

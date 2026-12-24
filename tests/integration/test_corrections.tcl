@@ -421,7 +421,7 @@ namespace eval ::test::corrections_int {
     # once, corrected. Not on MongooseIM (`notMongoose`): its rooms stamp
     # no XEP-0421 occupant ids, and in the archive a nick says nothing of
     # who held it then, so the archived correction is tied to no author
-    # (XEP-0308 §5) and is dropped.
+    # (XEP-0308 §5) and is a message of its own.
     test corrections-int-a-fresh-join-folds-the-room-archive \
         {joining a room again on a fresh store shows a corrected room message once, as last corrected} \
         {*}$common -constraints {withServer notMongoose} \

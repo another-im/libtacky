@@ -4558,8 +4558,8 @@ test muc-edit-occupant-spoof-rejected \
 # A room without occupant-ids (MongooseIM): nothing ties a correction to the
 # original's author, so it is dropped, not stored as a message of its own
 # (which showed the corrected text twice).
-test muc-edit-without-occupant-id-dropped \
-    {a correction from another occupant with no occupant-id is dropped, not stored as a new message} \
+test muc-edit-without-occupant-id-is-a-message-of-its-own \
+    {a correction from another occupant with no occupant-id changes nothing and is shown as a message of its own} \
     {*}$muc_common \
     -body {
         muc_join room@muc.example.com me -occupant occ-me
@@ -4574,7 +4574,7 @@ test muc-edit-without-occupant-id-dropped \
         }]
         set m [lindex [muc_msgs] 0]
         list [dict get $m content body] [dict get $m edited] [llength [muc_msgs]]
-    } -result {helo 0 1}
+    } -result {helo 0 2}
 
 test muc-reaction-ignores-origin-id-collision \
     {a reaction by stanza-id does not also land on a message whose origin-id equals it} \
@@ -4906,8 +4906,36 @@ test muc-noids-delayed-correction-dropped \
         list [dict get $m content body] [dict get $m edited]
     } -result {helo 0}
 
+test muc-noids-a-correction-replayed-by-the-history-adds-nothing \
+    {in a room without occupant ids a correction taken live, a peer's and our own, that the join's history brings again (no telling whose) is no message of its own; one never seen is} \
+    {*}$muc_common \
+    -body {
+        muc_noids_room
+        c message send -chat room@muc.example.com?join -body "mine"
+        set sent [lindex [c.conn get_written] end]
+        c.conn feed [j message -type groupchat -id [xsearch $sent -get @id] -from room@muc.example.com/me { j body -body "mine" }]
+        set id [dict get [lindex [c message messagestore rows room@muc.example.com?join] end] id]
+        c message edit -chat room@muc.example.com?join -id $id -body "mine, edited"
+        set edit [lindex [c.conn get_written] end]
+        c.conn feed [j message -type groupchat -id m2 -from room@muc.example.com/other {
+            j replace -ns urn:xmpp:message-correct:0 -id m1
+            j body -body "hello"
+        }]
+        set before [llength [muc_msgs]]
+        foreach {nick eid target body} [list other m2 m1 hello \
+                me [xsearch $edit -get @id] [xsearch $edit replace -get @id] "mine, edited" other m9 m1 "unseen"] {
+            c.conn feed [j message -type groupchat -id $eid -from room@muc.example.com/$nick {
+                j replace -ns urn:xmpp:message-correct:0 -id $target
+                j body -body $body
+                j delay -ns urn:xmpp:delay -from room@muc.example.com -stamp 2024-01-01T00:00:00Z
+            }]
+            lappend before [llength [muc_msgs]]
+        }
+        set before
+    } -result {2 2 2 3}
+
 test muc-noids-deferred-correction-not-applied-to-the-nicks-next-holder \
-    {in a room without occupant ids a live correction (and a retraction) naming an id not stored waits; when its author left and someone else, under the same nick, sends a message under that id, the waiting patches do not touch it} \
+    {in a room without occupant ids a live correction (and a retraction) naming an id not stored waits; when its author left and someone else, under the same nick, sends a message under that id, the waiting patches do not touch it, and the correction is a message of its own} \
     {*}$muc_common \
     -body {
         muc_noids_room
@@ -4927,7 +4955,7 @@ test muc-noids-deferred-correction-not-applied-to-the-nicks-next-holder \
             j body -body "the newcomer's own words"
         }]
         lmap r [muc_msgs] { list [dict getdef [dict getdef $r content {}] body ""] [dict get $r edited] [dict get $r retracted] }
-    } -result {{helo 0 0} {{the newcomer's own words} 0 0}}
+    } -result {{helo 0 0} {HACKED 0 0} {{the newcomer's own words} 0 0}}
 
 test muc-noids-live-retraction-by-present-nick \
     {in a room without occupant ids the present author's live retraction tombstones its row} \

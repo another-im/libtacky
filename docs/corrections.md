@@ -129,13 +129,17 @@ that lost to a newer one.
   same encryption and the same sender key, and one read under OMEMO 2
   only by a correction opened under OMEMO 2: a `<replace/>` beside an
   OMEMO 0.3 ciphertext is the server's to write there (issue #98). A
-  message read under 0.3 takes the 0.3 form. A room's correction that no
-  message it names is its sender's is dropped, never a message of its own
-  (issue #102: kept as one, every correction its reader could not tie to
-  the message showed as a bubble beside it); so is one from another device
-  of ours naming a message not ours. Another refused correction from a
-  peer (a 1:1 partner naming our message, one the message's encryption
-  does not take) stays a message of its own. In a room whose disco#info
+  message read under 0.3 takes the 0.3 form. A room's correction that cannot
+  be proven to be of its sender's own message changes nothing in it and is
+  a message of its own; the sender's next corrections of the same message
+  go onto that one, so there is one bubble, not one for each (issue #102;
+  1.5.0-beta1 dropped them). Two different occupant ids are one person's
+  only where the room itself showed the same real JID with both (a service
+  may change everybody's ids once); in a room that shows none such an edit
+  stays a message of its own. Another refused correction from a peer (a 1:1
+  partner naming our message, one the message's encryption does not take)
+  is a message of its own too; one from another device of ours naming a
+  1:1 partner's message is dropped. In a room whose disco#info
   has not answered on this stream yet, a correction carrying an occupant
   id waits for the answer and is then judged by it.
 - **Of a retracted message.** It stays retracted (XEP-0424: a retraction
