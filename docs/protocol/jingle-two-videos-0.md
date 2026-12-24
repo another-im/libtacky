@@ -30,9 +30,9 @@ In a running session the entity
 - takes it off at a content-remove, the rest of the session untouched.
 
 An entity that cannot do all three on its present media stack does not
-advertise it. libtacky does with the webrtc backend, and with a page that
-said so (`-media-sfu-caps` naming `twoVideos`); not with datachannel or the
-embedding app's own media.
+advertise it. libtacky does with the webrtc backend or a page, and only when
+the host said that it shows both (`-media-sfu-caps` naming `twoVideos`); not
+with datachannel or the embedding app's own media.
 
 ## 3. Rules for the sharer
 

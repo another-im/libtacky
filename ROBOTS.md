@@ -2406,8 +2406,10 @@ a real fault. In a one-to-one Jingle call and a Muji leg since beta3
 keeps `vtrack`, `vsend`, `vsource`, the screen beside it has `share*` and
 `peer_screen*`, and a content of `screen` us|peer is left out of
 everything that asks about the camera (ContentsOf, ContentAllows,
-VideoSenders, CategoryField). `two` is the peer's word (disco#info per
-call), never a guess. ScreenStop is the only way out and takes the track
+VideoSenders, CategoryField). It is off until the host says `twoVideos` in
+-media-sfu-caps (the capability of that name): a host that does not show
+the second picture must not announce it. `two` is the peer's word (its caps,
+or a disco#info per call), never a guess. ScreenStop is the only way out and takes the track
 off first. What finds the pc busy waits in RenegNext. libwebrtc's AddTrack
 reuses a line that never sent, so a screen, or a camera on a pc that has
 such a line, is added with AddTransceiver (video.cc AddOwnLine).

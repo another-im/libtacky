@@ -154,11 +154,13 @@ tacky::type tacky_media {
         set requested $name
         if {$name eq "auto"} { set name [$self Pick] }
         set common {}
+        # A native backend reads one word of it, twoVideos (media_native.tcl).
+        set native [list -sfu-caps $options(-sfu-caps)]
         if {$options(-frame-dir) ne ""} {
             lappend common -frame-dir $options(-frame-dir)
         }
-        set perBackend [dict create datachannel $common \
-            webrtc [concat $common [list -lib [$self WebrtcPath]]] \
+        set perBackend [dict create datachannel [concat $common $native] \
+            webrtc [concat $common $native [list -lib [$self WebrtcPath]]] \
             remote [concat $common [list -frame-e2ee $options(-frame-e2ee) \
                 -sfu-caps $options(-sfu-caps)]]]
         # host is a conversation with the frontend: with no backend to emit

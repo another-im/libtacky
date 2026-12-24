@@ -1602,7 +1602,7 @@ set NS_TWO https://ns.another.im/jingle/two-videos/0
 proc v2_caps {{more {}}} {
     mockrtc::caps [dict merge {renegotiate 1 autoAnswer 0 multiReceive 1 recvonlyOffer 1 sendonly 1
         screenCapture 1 screenTrack 1 iceRestart 1 restartIce 1} $more]
-    tacky_media_reopen
+    tacky_media_reopen -sfu-caps twoVideos
 }
 
 # The peer's answer to our disco#info of its full JID: with the feature, or
@@ -1636,7 +1636,8 @@ proc v2_call {{how two} {video 1}} {
     set sid [c.calls start -to peer@example.com -video $video]
     c.conn feed [calls_jmi_in proceed $sid $::VPEER]
     v_answer_extdisco
-    set asked [expr {$how eq "" ? "" : [v2_answers $how]}]
+    set ::v2_asked ""
+    if {$how ne ""} { set ::v2_asked [v2_answers $how] }
     mockrtc::fire [vn_pc $sid] localDescription sdp [expr {$video ? $::VIDEO_OFFER : $::AUDIO_OFFER}] sdpType offer
     if {$video} {
         c.conn feed [va_accept $sid [list [va_audio 0] [va_video 1]]]
@@ -1785,18 +1786,42 @@ test video-two-the-peer-is-asked {a call asks the peer's full JID whether it tak
         lappend out [dict get [c.calls status] screen_with_camera] [catch {c.calls status -sid nosuch}]
     } -result {{0 1 1 1 {{<ScreenWithCamera> -sid SID -enabled 1}}} {0 1 0 0 {}} {0 1 0 0 {}} 1 1}
 
-test video-two-is-announced-where-it-works {the feature is announced by a backend that takes two videos of a peer's and shows them apart: webrtc, captured screen or not; not datachannel, not the app's; the page's only when it says so} \
+test video-two-is-announced-where-it-works {the feature is announced where the host said that it shows two videos (-sfu-caps twoVideos) and the backend takes them: webrtc, a screen captured or not, and the page; never unsaid, never on datachannel or the app's} \
     {*}$native_env -body {
-        set out [expr {$::NS_TWO in [calls_features [::tacky::media capabilities]]}]
+        set said {{} { expr {$::NS_TWO in [calls_features [::tacky::media capabilities]]} }}
+        tacky_media_reopen -sfu-caps twoVideos
+        set out [apply $said]
         v2_caps {screenCapture 0 screenTrack 0}
-        lappend out [expr {$::NS_TWO in [calls_features [::tacky::media capabilities]]}]
+        lappend out [apply $said]
+        tacky_media_reopen
+        lappend out [apply $said]
+        tacky_media_reopen -sfu-caps {multiReceive sendonly}
+        lappend out [apply $said]
         foreach {name args} {host {-emit list -renegotiate 1} remote {} remote {-sfu-caps twoVideos}} {
             ::tacky::media open $name {*}$args
-            lappend out [expr {$::NS_TWO in [calls_features [::tacky::media capabilities]]}]
+            lappend out [apply $said]
         }
         ::tacky::media open remote -sfu-caps {}
         set out
-    } -result {0 1 0 0 1}
+    } -result {0 1 0 0 0 0 1}
+
+test video-two-unsaid-is-the-old-way {webrtc under a host that did not say twoVideos: nobody is asked, the call says no two at once (a call on an SFU still does), a peer that would take two gets the screen in the camera's place, and its content-add crossing ours is rejected as before} \
+    {*}$native_env -body {
+        v2_caps
+        tacky_media_reopen
+        set sid [v2_call two]
+        set out [list $::v2_asked [dict get [c.calls status -sid $sid] screen_with_camera] [dict get [c.calls status] screen_with_camera]]
+        c.calls set_video -sid $sid -on 1 -source screen
+        c.calls set_screen_share -sid $sid -enabled 1
+        lappend out [v2_media] [v_sent] [dict get [calls_state] $sid share]
+        c.calls hangup -sid $sid
+        set sid [v2_call two 0]
+        c.calls set_video -sid $sid -on 1
+        mockrtc::fire [vn_pc $sid] localDescription sdp $::VIDEO_OFFER sdpType offer
+        c.conn clear
+        v2_theirs $sid
+        lappend out [v_sent] [v2_error ca1]
+    } -result {0 0 1 {{set-video-device -id screen}} {{description-info 1}} 0 {{content-reject s1}} {}}
 
 test video-two-datachannel-says-no {a backend with one video sender asks nobody and says 0 of the call} \
     {*}$native_env -body {

@@ -41,6 +41,8 @@ namespace eval ::tacky::media::native {
     # Compiled): a webrtc build's binding links none.
     variable Have [expr {$Binding && $::tacky::media::rtc::linked}]
     variable B ""           ;# the open backend's handle
+    # Open's -sfu-caps names twoVideos: the host shows a peer's second video.
+    variable TwoVideos 0
     # When set, every pc gathers ICE on this local address only (libjuice's
     # bind address): the loopback suites set 127.0.0.1, since on a host
     # whose IPv6 addresses do not reach themselves libjuice otherwise fails
@@ -75,9 +77,14 @@ proc ::tacky::media::native::Compiled {} {
 
 # -frame-dir: where the video frame streams listen; -lib: the library that
 # implements tacky_media.h, when it is not the one the binding was linked
-# against (webrtc's, always).
+# against (webrtc's, always). -sfu-caps: the one word of it that is read here
+# is twoVideos (since 1.5.0), by which the host says that it shows the peer's
+# shared screen beside its camera; the others are a page's or an app's to say.
 proc ::tacky::media::native::Open {args} {
     variable B
+    variable TwoVideos
+    set TwoVideos [expr {"twoVideos" in [dict getdef $args -sfu-caps {}]}]
+    dict unset args -sfu-caps
     set B [::tacky::media::rtc::open -command ::tacky::media::emit {*}$args]
     return
 }
@@ -92,8 +99,11 @@ proc ::tacky::media::native::Close {} {
 
 proc ::tacky::media::native::Capabilities {} {
     variable B
+    variable TwoVideos
     set caps [::tacky::media::rtc::capabilities $B]
-    # Two of the peer's videos in one call, each a stream of its own.
+    # Two of the peer's videos in one call, each a stream of its own: what
+    # this can, and only where the host said that it shows both.
+    if {!$TwoVideos} { return $caps }
     foreach flag {renegotiate multiReceive recvonlyOffer} {
         if {![dict getdef $caps $flag 0]} { return $caps }
     }

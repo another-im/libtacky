@@ -425,7 +425,10 @@ tacky::type tacky_type {
     # On the host and remote backends (since 1.3.0): what the app's or
     # page's pcs do for an SFU call, any of `multiReceive`, `recvonlyOffer`
     # and `sendonly` (tacky/media/media.tcl's capabilities of those names);
-    # unsaid, none.
+    # unsaid, none. On the remote backend and the native ones also
+    # `twoVideos` (since 1.5.0): the host shows a peer's shared screen beside
+    # its camera in a call (calls.tcl, "Two videos"). Unsaid, that is neither
+    # announced nor done.
     option -media-sfu-caps -readonly yes -default {}
     # The browser client's older spelling of the same thing: `-media remote`
     # is `-media-backend remote` (the page holds the peer connection and

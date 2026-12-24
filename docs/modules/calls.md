@@ -73,8 +73,16 @@ screen source yet, and the `remote` backend's host shares its own.
 
 ### Camera and screen at the same time
 
-Since 1.5.0 a call can carry both. It takes this device and the peer: read
-`screen_with_camera` in `calls status -sid`, or in the call's row, before you
+Since 1.5.0 a call can carry both, for a host that can show both. Say so when
+you create Tacky: `-media-sfu-caps twoVideos` (a list, so it stands beside the
+words an SFU call needs). Until then nothing of this section is there: peers
+are not told that we take two videos, `calls status -sid` says 0, and a peer's
+screen comes in its camera's place as before. Say it only once your call screen
+shows the peer's second picture. The word is read when Tacky is created and
+holds for every account; it cannot be changed later, only by creating Tacky
+again.
+
+With it said, a call still takes the peer too: read `screen_with_camera` in `calls status -sid`, or in the call's row, before you
 offer it. It is false at first and `<ScreenWithCamera>` says when it changes.
 
 Where it is true, the words are those of a group call:
@@ -101,8 +109,7 @@ is what to read. `set_video` turns the camera while the share goes on, as long
 as somebody there takes two videos; with nobody who does, our video off still
 ends the share.
 
-A page (the `remote` backend) opts in with `twoVideos` in `-media-sfu-caps`.
-It then gets `<MediaAddScreen>` and `<MediaRemoveScreen>` for a call's own
+A page (the `remote` backend) that says `twoVideos` gets `<MediaAddScreen>` and `<MediaRemoveScreen>` for a call's own
 peer connection. It must:
 
 - put the screen on a transceiver of its own (`addTransceiver`, `sendonly`),
@@ -114,7 +121,7 @@ peer connection. It must:
 - show the line whose mid `<ScreenShare>` names apart from the camera's.
 
 Between libtacky's own clients only this was tried. `datachannel` and `host`
-stay with one video.
+stay with one video; `host` refuses the word.
 
 ### A contact that does not announce XEP-0353
 

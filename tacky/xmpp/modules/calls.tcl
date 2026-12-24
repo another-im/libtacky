@@ -7340,10 +7340,12 @@ tacky::type tacky_calls {
     typevariable MAX_SHARE_TRIES 5
     typevariable TWO_WAIT_MS 3000
 
-    # Whether this backend sends a screen beside the camera on a call's pc.
+    # Whether this backend sends a screen beside the camera on a call's pc:
+    # only for a host that said it shows two videos (twoVideos in
+    # -media-sfu-caps), without which nothing here is announced or done.
     method ShareOwnTrack {} {
-        if {[$self NativeBackend]} { return [$self ScreenWithCamera] }
-        ::tacky::media capability twoVideos
+        if {![::tacky::media capability twoVideos]} { return 0 }
+        expr {![$self NativeBackend] || [$self ScreenWithCamera]}
     }
 
     method TwoVideoPeer {sid} { expr {[dict get $Calls $sid two] eq "1"} }
@@ -7544,7 +7546,7 @@ tacky::type tacky_calls {
     method ScreenInOffer {sid sdp added} {
         set call [dict get $Calls $sid]
         set native [$self NativeBackend]
-        if {![llength $added] || (!$native && ![::tacky::media capability twoVideos])} {
+        if {![llength $added] || ![::tacky::media capability twoVideos]} {
             return [list $sdp $added {}]
         }
         set dead {}

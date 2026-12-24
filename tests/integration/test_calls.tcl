@@ -144,7 +144,7 @@ namespace eval ::test::calls_int {
         }
     }
 
-    proc setup {} {
+    proc setup {args} {
         variable HOST
         variable ROMEO
         variable JULIET
@@ -152,7 +152,7 @@ namespace eval ::test::calls_int {
         reset
         muteAudio
 
-        server_tacky
+        server_tacky {*}$args
 
         # Prosody's rig has no mod_external_services, so the extdisco
         # fetch comes back empty and ICE converges off host candidates
@@ -396,8 +396,8 @@ namespace eval ::test::calls_int {
         } -result {1 screen camera active active 1 1 0 0 0 0 0}
 
     test calls-int-video-call-camera-and-screen-at-once \
-        {Romeo's video call to Juliet, both libtacky's on the webrtc backend: each learns by disco#info that the other takes two videos; Romeo's set_screen_share adds the screen beside his camera, a stream of its own in Juliet's row while her view of his camera stays; Juliet shares too; Romeo's ends and hers goes on; nobody is warned (issue #101)} \
-        {*}$common -constraints {withServer realMedia screenMedia} -body {
+        {Romeo's video call to Juliet, both libtacky's on the webrtc backend under a host that said twoVideos: each learns by disco#info that the other takes two videos; Romeo's set_screen_share adds the screen beside his camera, a stream of its own in Juliet's row while her view of his camera stays; Juliet shares too; Romeo's ends and hers goes on; nobody is warned (issue #101)} \
+        {*}[dict replace $common -setup { ::test::calls_int::setup -media-sfu-caps twoVideos }] -constraints {withServer realMedia screenMedia} -body {
             set sid [tacky calls start -acc $ROMEO -to $JULIET -video 1]
             waitUntil {[set ::test::calls_int::IncomingSid] eq $sid}
             tacky calls accept -acc $JULIET -sid $sid

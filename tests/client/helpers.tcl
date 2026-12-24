@@ -131,13 +131,13 @@ proc tacky_backend_args {backend} {
 # Open the fixture's backend again on ::tacky::media itself, after a test
 # that put another in its place; webrtc's library by path, as backend's loader
 # opens it.
-proc tacky_media_reopen {} {
+proc tacky_media_reopen {args} {
     set backend [tacky_test_backend]
     if {$backend eq "webrtc"} {
         ::tacky::media::native::RegisterWebrtc
-        ::tacky::media open webrtc -lib $::tacky_webrtc_lib
+        ::tacky::media open webrtc -lib $::tacky_webrtc_lib {*}$args
     } else {
-        ::tacky::media open $backend
+        ::tacky::media open $backend {*}$args
     }
 }
 

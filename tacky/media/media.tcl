@@ -155,8 +155,9 @@
 #   twoVideos     a call's pc takes the peer's shared screen on a video line
 #                 of its own beside its camera's and shows the two apart
 #                 (since 1.5.0, calls.tcl "Two videos"): the native webrtc
-#                 backend; the page when it says so (opened with -sfu-caps
-#                 naming it), which then also shares its own that way
+#                 backend and the page, each only when opened with -sfu-caps
+#                 naming it, by which the host says that it shows the second
+#                 picture; the page then also shares its own that way
 #                 (<MediaAddScreen> on a call's pc)
 #   frameTransform  every encoded frame of a pc passes through a transform
 #                 the caller sets (setFrameTransform, since 1.3.0): a C
