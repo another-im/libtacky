@@ -11,6 +11,7 @@
 # beside it.
 set -eu
 max=${1:?usage: glibc-floor.sh MAX FILE...}; shift
+[ $# -gt 0 ] || { echo "usage: glibc-floor.sh MAX FILE...: no file to check" >&2; exit 2; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 bad=0
 for f in "$@"; do

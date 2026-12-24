@@ -1201,12 +1201,13 @@ namespace eval ::test::muxvoice_int {
 
     # A mode change in the middle of a call (mux-voice-0 §9): the service
     # refuses Megolm after creation (not-acceptable); pairwise -> none is
-    # the owner's to make, and the service then ends the call for everyone
-    # in it (they rejoin under the new mode). Nobody hangs: both are told
-    # (<Left>), and a rejoin is refused by the pin (e2ee-downgrade), never
-    # taken into the clear without the user's yes.
+    # refused here before anything is sent (since 1.5.0), but another client
+    # of the owner's can ask it (a raw <update/>), and the service then ends
+    # the call for everyone in it. Nobody hangs: both are told (<Left>), and
+    # a rejoin is refused (no-e2ee), the user's yes to a downgrade or not;
+    # once the owner turned the encryption on again the call is joined.
     test mux-voice-mode-change \
-        {vox1 and vox2 in a pairwise channel `mode`: the owner's change to Megolm is refused; its change to none ends the call for both (<Left>, the server's reason); vox1's rejoin is refused (e2ee-downgrade or no-e2ee) and nothing joined} \
+        {vox1 and vox2 in a pairwise channel `mode`: the owner's change to Megolm is refused; -voice_e2ee none is refused by the client; another client's change to none ends the call for both (<Left>, the server's reason); vox1's rejoin, -allow_downgrade 1 too, is refused no-e2ee and nothing joined; after -voice_e2ee pairwise both are in an encrypted call again} \
         {*}$common -constraints {withServer muxVoiceRig livekitClient realMedia toneAudio} -body {
             variable A
             variable B
@@ -1222,23 +1223,32 @@ namespace eval ::test::muxvoice_int {
             set ma [mark $A]
             set mb [mark $B]
             set nn [catch {callOk $A mux update_channel -jid $VM -voice_e2ee none} why2]
+            variable RawAnswer ""
+            [c $A] iq request -type set -to $VM -payload [j update -ns https://ns.another.im/mux/0 {
+                j x -ns jabber:x:data -type submit {
+                    j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/mux/0#channelconfig }
+                    j field -var voice-e2ee { j value -body none }
+                }
+            }] -command [list set [namespace current]::RawAnswer]
             set la [waitEvent $A $VM <Left> {apply {{x} { return 1 }}} 15000 $ma]
             set lb [waitEvent $B $VM <Left> {apply {{x} { return 1 }}} 15000 $mb]
-            puts "    to Megolm: $why; to none: $nn; left: [dict getdef $la -reason -] / [dict getdef $lb -reason -]"
+            puts "    to Megolm: $why; to none: $why2; another client's: [catch {xsearch $RawAnswer -get @type} t] $t; left: [dict getdef $la -reason -] / [dict getdef $lb -reason -]"
             set m [mark $A]
-            set rj [catch {tacky groupcall join -acc $A -jid $VM}]
+            catch {tacky groupcall join -acc $A -jid $VM -allow_downgrade 1}
             set w [waitEvent $A $VM <Warning> {apply {{x} { return 1 }}} 10000 $m]
             settle 1000
             set gst [anyGet $A $VM]
             catch {tacky groupcall leave -acc $A -jid $VM}
+            puts "    vox1's rejoin refused: [dict getdef $w -code -] [dict getdef $w -reason -]"
+            callOk $A mux update_channel -jid $VM -voice_e2ee pairwise
+            joinLive $A $VM
+            joinLive $B $VM
+            set k1 [readyAll $VM [list $A $B] 2]
+            leaveAll $VM [list $A $B]
             catch {callOk $A mux delete_channel -jid $VM}
-            # The refusal's code: e2ee-downgrade when the channel's #info is
-            # read again, no-e2ee when the join's answer names the weaker mode
-            # (muxvoice's own words for each, both before anything is sent).
-            puts "    vox1's rejoin refused: [dict getdef $w -code -]"
-            list $k0 $mg $nn [expr {$la ne ""}] [expr {$lb ne ""}] [expr {[dict getdef $w -code ""] in {e2ee-downgrade no-e2ee}}] \
-                [expr {[dict getdef $gst -phase ""] ne "live"}]
-        } -result {{ready ready} 1 0 1 1 1 1}
+            list $k0 $mg $nn [expr {$la ne ""}] [expr {$lb ne ""}] [dict getdef $w -code ""] \
+                [expr {[dict getdef $gst -phase ""] ne "live"}] $k1
+        } -result {{ready ready} 1 1 1 1 no-e2ee 1 {ready ready}}
 
     if {$Up} {
         catch {callOk $A mux destroy -room $ROOM -reason rig}

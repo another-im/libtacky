@@ -775,13 +775,18 @@ tacky::type tacky_mux {
     # A voice channel's options given in O (-voice_max, _video, _screen,
     # _stage, _e2ee; since 1.3.0, mux-voice-0 §3.1; _chat since 1.3.0-rc9,
     # §12) as #channelconfig
-    # fields; those left empty are not sent.
+    # fields; those left empty are not sent. A voice channel's media is
+    # always encrypted (since 1.5.0): -voice_e2ee none is an error.
     proc VoiceFields {o} {
         set out {}
         foreach {opt var bool} {-voice_max voice-max 0 -voice_video voice-video 1 -voice_screen voice-screen 1
                 -voice_stage voice-stage 1 -voice_chat voice-chat 1 -voice_e2ee voice-e2ee 0} {
             set v [dict get $o $opt]
             if {$v eq ""} continue
+            if {$opt eq "-voice_e2ee" && [string tolower [string trim $v]] eq "none"} {
+                return -code error -errorcode {TACKY MUX MODE} \
+                    "mux: a voice channel's media is always encrypted (-voice_e2ee none is gone since 1.5.0)"
+            }
             if {$bool} { set v [BoolWord $v] }
             lappend out $var [list $v]
         }

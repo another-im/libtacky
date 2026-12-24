@@ -23,8 +23,7 @@
 # says SCREEN_OPT_IN (WatchStream, ScreenGate), the
 # speakers (<AudioLevels>), our microphone and camera published again when
 # the permission to comes back (OurTrackGone), the frame E2EE's
-# per-track binding (E2ee: tacky::media::e2ee, a no-op for e2ee `none`),
-# leaving and tearing down, and the host's view (Status, Participants,
+# per-track binding (E2ee: tacky::media::e2ee), leaving and tearing down, and the host's view (Status, Participants,
 # List, Get, StateOf, <State>). A call may hold more than one connection
 # (the members' other SFUs, "The other members' SFUs" below): the
 # speakers, the shared screens and their watch, the mutes, deafening and
@@ -117,7 +116,6 @@ tacky::type::macro livekit_engine {ns} {
     # tacky::media::e2ee's verb on JID's call; a call whose frame E2EE is
     # not open (keys before the JoinResponse are kept by OnKey) is logged.
     method E2ee {verb jid args} {
-        if {[dict exists $Sess $jid] && [dict get $Sess $jid e2ee] eq "none"} { return 1 }
         if {[catch {::tacky::media::e2ee::$verb [$self E2eeId $jid] {*}$args} err]} {
             jlog warn "[$self LogTag]: $jid: frame e2ee $verb: $err"
             return 0

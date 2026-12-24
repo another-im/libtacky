@@ -363,6 +363,26 @@ test mux-a-voice-channel's-options-are-sent \
         list $created [submitted [Payload [asked update]]]
     } -result {{slug dev kind voice voice-max 12 voice-stage 1 voice-e2ee pairwise} {voice-video 0 voice-screen 1 voice-chat 0}}
 
+test mux-a-voice-channel-is-never-unencrypted \
+    {since 1.5.0: create_channel and update_channel refuse -voice_e2ee none (errorcode TACKY MUX MODE), in words, and send nothing; -voice_e2ee pairwise alone turns the encryption of a channel made without it on again, one that carries the clear mark too} \
+    {*}$m2_env -body {
+        on create-channel {apply {{iq p} { ok [j created -ns $::NS -room $::ROOM] }}}
+        on update {apply {{iq p} { ok }}}
+        set r {}
+        foreach verb [list [list create_channel -room $ROOM -slug dev -kind voice] [list update_channel -jid $DEV -name Dev]] {
+            foreach none {none " None"} {
+                lappend r [catch {c mux {*}$verb -voice_e2ee $none -command [list apply {{x} {}}] \
+                    -onerror [list apply {{x} {}}]} err opts] [dict get $opts -errorcode] [string match "*always encrypted*" $err]
+            }
+        }
+        fake_run
+        lappend r [llength [dict getdef $::seen create-channel {}]] [llength [dict getdef $::seen update {}]]
+        c mux LearnItem $ROOM [dict create jid $DEV name Dev kind voice position 1 category "" \
+            requires https://ns.another.im/mux/clear/0 encryption omemo autojoin 0 node ""]
+        call update_channel -jid $DEV -voice_e2ee pairwise
+        lappend r [submitted [Payload [asked update]]]
+    } -result {1 {TACKY MUX MODE} 1 1 {TACKY MUX MODE} 1 1 {TACKY MUX MODE} 1 1 {TACKY MUX MODE} 1 0 0 {voice-e2ee pairwise}}
+
 test mux-a-megolm-channel's-rotation-periods-are-sent \
     {since 1.3.0-rc11 (megolm-0 5.2, mux-0's megolm-rotation-period-ms and -msgs): create_channel sends -rotation_period_ms and -rotation_period_msgs beside the megolm/0 requirement; update_channel sends them too and the service's refusal (not-acceptable: chosen when a channel is made) is the error in its own words; one not a positive whole number is refused before anything is sent; those not given are not sent} \
     {*}$m2_env -body {
