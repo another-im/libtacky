@@ -174,6 +174,24 @@ test chatmail-compose-read-round-trips {
 } -result [list "yes\n-- not a footer?" "q1\nq2" 1 s.webp 1 4200 Mr.old@example.net fixed Mr.gone@example.net \
     [list ❤️] 1 1 {} Mr.t@example.org abcdefghijk Team carol@example.com {lat 52.500000 lon 13.400000}]
 
+test chatmail-compose-text-of-latin-letters-is-utf-8 {
+    a text whose letters are all below U+0100 goes out as UTF-8, as any other does, not as Latin-1 bytes under a utf-8 label
+} -body {
+    lmap text [list "\u00e9" "T\u00f5esti \u00fcks \u00f6\u00f6" "\u00c3\u00a9" "\u017e\u00e9"] {
+        set e [$::t::M parse [$::t::M entity -type text/plain -body $text]]
+        expr {[dict get $e body] eq [encoding convertto utf-8 $text] && [$::t::M text $e] eq $text}
+    }
+} -result {1 1 1 1}
+
+test chatmail-an-attached-text-file-keeps-its-bytes {
+    a text file's bytes go as they are: another charset, line ends of its own, no utf-8 label put on them
+} -body {
+    lmap bytes [list "caf\xe9\nx\r\n" "a\nb\n" "\xc3\xa9"] {
+        set e [$::t::M parse [$::t::M entity -type text/plain -bytes 1 -disposition attachment -filename a.txt -body $bytes]]
+        list [expr {[dict get $e body] eq $bytes}] [dict get $e params]
+    }
+} -result {{1 {}} {1 {}} {1 {}}}
+
 test chatmail-read-a-vcard-teaches-a-key {
     a contact card attachment: EMAIL, FN and KEY read; the card is a file as well
 } -body {

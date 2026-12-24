@@ -262,7 +262,7 @@ proc ::tacky::xmpp::chatmail::compose {opts} {
             set mt [dict getdef $f mime application/octet-stream]
             if {![regexp {^[a-z0-9.+-]+/[a-z0-9.+-]+$} $mt]} { set mt application/octet-stream }
             lappend parts [$M entity -type $mt -disposition attachment -filename [dict get $f name] \
-                -body [dict get $f data]]
+                -bytes 1 -body [dict get $f data]]
         }
         if {[llength [dict get $o location]]} {
             lappend parts [$M entity -type application/vnd.google-earth.kml+xml \

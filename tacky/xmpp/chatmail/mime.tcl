@@ -32,9 +32,11 @@
 #   mime::leaves E               -> every non-multipart entity, depth first
 #
 #   mime::entity -type T ?-params {k v}? ?-headers {{N v} ...}?
-#                ?-disposition D? ?-filename F? ?-body BYTES? ?-parts LIST?
+#                ?-disposition D? ?-filename F? ?-body TEXT? ?-bytes B? ?-parts LIST?
 #       -> the entity's bytes, CRLF line ends: a text body 7bit when ASCII
-#          with short lines else base64, any other body base64 in 76-column
+#          with short lines else base64, its characters as UTF-8; with
+#          -bytes 1 a text type's body is a file's bytes, left as they are
+#          with no charset put on them. Any other body base64 in 76-column
 #          lines, a multipart's parts (each entity bytes) under a random
 #          boundary. Header values are written as given (callers encode
 #          names with mime::encodeWord).
@@ -646,7 +648,7 @@ proc ::tacky::xmpp::chatmail::mime::Quote {v} {
 
 proc ::tacky::xmpp::chatmail::mime::entity {args} {
     set o [dict merge {-type text/plain -params {} -headers {} -disposition "" -filename ""
-        -body "" -parts {} -raw 0} $args]
+        -body "" -bytes 0 -parts {} -raw 0} $args]
     set type [dict get $o -type]
     set params [dict get $o -params]
     set head {}
@@ -664,9 +666,13 @@ proc ::tacky::xmpp::chatmail::mime::entity {args} {
         return $out
     }
     set body [dict get $o -body]
-    set istext [string match text/* $type]
-    if {$istext && ![dict exists $params charset]} { dict set params charset utf-8 }
-    if {$istext && [regexp {[^\x00-\xff]} $body]} { set body [encoding convertto utf-8 $body] }
+    # Text is characters and leaves as UTF-8 whatever its letters are: "\u00e9"
+    # alone looks like one byte and is not one. A file's bytes say so (-bytes).
+    set istext [expr {[string match text/* $type] && ![dict get $o -bytes]}]
+    if {$istext} {
+        dict set params charset utf-8
+        set body [encoding convertto utf-8 $body]
+    }
     set ct $type
     foreach {k v} $params { append ct "; $k=[Quote $v]" }
     lappend head [fold Content-Type $ct]
