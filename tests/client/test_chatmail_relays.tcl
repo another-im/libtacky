@@ -394,4 +394,30 @@ test relays-the-gateway-hears-of-a-members-move {
     list [llength $hints] [lsort [xsearch [lindex [lindex $hints 0] 1] member addr -gather body]]
 } -result {1 {bob@example.org dora@one.example dora@two.example}}
 
-::tcltest::cleanupTests
+::tcltest::test relays-a-call-from-another-address-is-the-contacts-call {
+    dora, whose key is known, calls from her second address: the call rings as hers, in the chat with her; her end mail from the first address ends that same call; a start mail from her second address signed by another key rings nobody
+} {*}$::mf::common -body {
+    ::rl::up
+    ::rl::says $::rl::One one
+    c message send -chat [::mf::contact c $::rl::One] -body "got it"
+    ::mf::pump
+    set f [open [file join [file dirname [file normalize [info script]]] fixtures sdp-browsers firefox-157.0-voice-offer.sdp] rb]
+    set sdp [encoding convertfrom utf-8 [read $f]]
+    close $f
+    set word "=?utf-8?B?[binary encode base64 [encoding convertto utf-8 $sdp]]?="
+    set call [list [list Chat-Content call] [list Chat-Webrtc-Room $word]]
+    set other [::tacky::openpgp keygen Dora $::rl::Two]
+    set o [dict create from [dict create addr $::rl::Two] to {ann@example.net} msgid forged1@localhost text call extra $call \
+        autocrypt [$::rl::A header $::rl::Two [dict get $other public]]]
+    ::rl::feed [::rl::stanza $::rl::Two forged1@localhost [::tacky::openpgp encrypt [dict get [$::rl::C compose $o] message] \
+        -to [list [c ox public]] -sign [dict get $other secret]]]
+    set forged [llength [::mf::events calls <Incoming>]]
+    ::rl::feed [::rl::mail $::rl::Two [dict create msgid call1@localhost text call extra $call]]
+    set rang [lindex [::mf::events calls <Incoming>] end]
+    ::rl::feed [::rl::mail $::rl::One [dict create text ended in_reply_to call1@localhost extra [list [list Chat-Content call-ended]]]]
+    set ended [lindex [::mf::events calls <Ended>] end]
+    list $forged [dict get $rang -sid] [expr {[dict get $rang -from] eq [::mf::contact c $::rl::One]}] \
+        [dict get $ended -sid] [dict get $ended -outcome]
+} -result {0 call1@localhost 1 call1@localhost missed}
+
+cleanupTests
