@@ -26,6 +26,9 @@ A build can leave it out (`WITH_CHATMAIL=0`).
   such a contact too, once their key is known. Write to them as to anyone: `message send`, files,
   albums, replies, edits, reactions, forwards and retractions all work.
   Polls do not, and a file is at most about 34 MiB: both are refused.
+- A Delta Chat user may have several mail addresses. They are one contact and
+  one chat all the same, known by their key: a message goes to every address,
+  and one from any of them is in that chat.
 - Invite and Join: `chatmail invite` gives a code and a link to show as a
   QR code; `chatmail join` takes one scanned or pasted. Both sides end up
   verified (`<Verified>`), which is the lock on their messages; before

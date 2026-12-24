@@ -25,6 +25,15 @@
 #   autocrypt::recommend STATE    -> disable | discourage | available | encrypt
 #                                    (Level 1 2.4.3, our own prefer mutual)
 #
+#   autocrypt::relays KEY         -> {at UNIX addrs {A ...}}: the addresses the
+#                                    key's holder has, five at most, by
+#                                    chatmail core's notation relays@chatmail.at
+#                                    (src/pgp.rs addresses_from_public_key) on
+#                                    its direct signature, made at UNIX; 0 and
+#                                    {} for no such signature. KEY as
+#                                    tacky::openpgp minimal gives it: that
+#                                    checked the signatures, this does not
+#
 # A peer state: last_seen autocrypt_timestamp public_key prefer_encrypt
 # gossip_timestamp gossip_key (Level 1's names), and verified_key (the key
 # SecureJoin confirmed, never replaced by a header: only another SecureJoin
@@ -141,6 +150,85 @@ proc ::tacky::xmpp::chatmail::autocrypt::recommend {st} {
     if {[dict get $st autocrypt_timestamp] + $STALE < [dict get $st last_seen]} { return discourage }
     if {[dict get $st prefer_encrypt] eq "mutual"} { return encrypt }
     return available
+}
+
+# One packet or subpacket length of BYTES at AT (RFC 9580 4.2.1, 5.2.3.7):
+# {LENGTH OCTETS}, {-1 0} for one that is not there or has no end stated.
+proc ::tacky::xmpp::chatmail::autocrypt::Length {bytes at} {
+    if {![binary scan $bytes @${at}cu a]} { return {-1 0} }
+    if {$a < 192} { return [list $a 1] }
+    if {$a < 224 && [binary scan $bytes @[expr {$at + 1}]cu b]} { return [list [expr {(($a - 192) << 8) + $b + 192}] 2] }
+    if {$a == 255 && [binary scan $bytes @[expr {$at + 1}]Iu n]} { return [list $n 5] }
+    return {-1 0}
+}
+
+proc ::tacky::xmpp::chatmail::autocrypt::relays {key} {
+    set none {at 0 addrs {}}
+    set size [string length $key]
+    set at 0
+    while {$at < $size} {
+        # rPGP writes the header a packet came with: today's or the old one.
+        binary scan $key @${at}cu tag
+        incr at
+        if {($tag & 0xC0) == 0xC0} {
+            lassign [Length $key $at] len n
+            set tag [expr {$tag & 63}]
+        } elseif {$tag & 0x80} {
+            set len -1
+            set n [expr {1 << ($tag & 3)}]
+            if {$n < 8} { binary scan $key @$at[dict get {1 cu 2 Su 4 Iu} $n] len }
+            set tag [expr {($tag >> 2) & 15}]
+        } else {
+            return $none
+        }
+        if {$len < 0 || $at + $n + $len > $size} { return $none }
+        incr at $n
+        # A signature, version 4 or 6, of the key itself: its hashed part.
+        if {$tag == 2 && [binary scan $key @${at}cucu version type] == 2 && $type == 0x1F && $version in {4 6}} {
+            set body [string range $key $at [expr {$at + $len - 1}]]
+            set hashed [if {$version == 4} {
+                if {![binary scan $body @4Su m]} { return $none }
+                string range $body 6 [expr {5 + $m}]
+            } else {
+                if {![binary scan $body @4Iu m]} { return $none }
+                string range $body 8 [expr {7 + $m}]
+            }]
+            return [Relays $hashed]
+        }
+        incr at $len
+    }
+    return $none
+}
+
+# The creation time and the list of a signature's hashed subpackets.
+proc ::tacky::xmpp::chatmail::autocrypt::Relays {hashed} {
+    set made 0
+    set addrs {}
+    set listed 0
+    set at 0
+    while {$at < [string length $hashed]} {
+        lassign [Length $hashed $at] len n
+        if {$len < 1 || $at + $n + $len > [string length $hashed]} break
+        incr at $n
+        set data [string range $hashed [expr {$at + 1}] [expr {$at + $len - 1}]]
+        binary scan $hashed @${at}cu type
+        incr at $len
+        switch [expr {$type & 127}] {
+            2 { binary scan $data Iu made }
+            20 {
+                if {$listed || [binary scan $data x4SuSu nl vl] != 2
+                        || [string range $data 8 [expr {7 + $nl}]] ne "relays@chatmail.at"} continue
+                set listed 1
+                set value [string range $data [expr {8 + $nl}] [expr {7 + $nl + $vl}]]
+                foreach a [split $value ,] {
+                    set a [string tolower [string trim $a]]
+                    if {[llength $addrs] < 5 && $a ni $addrs && [regexp {^[!-;=?A-~]+@[!-;=?A-~]+$} $a]
+                            && [string length $a] <= 254 && [regexp -all @ $a] == 1} { lappend addrs $a }
+                }
+            }
+        }
+    }
+    dict create at $made addrs $addrs
 }
 
 namespace eval ::tacky::xmpp::chatmail::autocrypt {

@@ -68,9 +68,10 @@
 # chatmail::read's dict: msgid from {name N addr A} to {A ...} cc {A ...} date subject
 # text quote in_reply_to references files {{name mime data part} ...}
 # sticker voice duration reaction (a list of emoji, or "" for none)
-# is_reaction edit_of delete_of mdn_for request_mdn ephemeral group {id name
+# is_reaction edit_of delete_of mdn_for report (1 for an RFC 8098 report: with
+# no mdn_for it is about no mail, core's keyupdate) request_mdn ephemeral group {id name
 # name_stamp member_added member_removed member_removed_fpr name_changed avatar past {ADDR ...} stamps {ADDR UNIX GONE ...}
-# fprs {ADDR FPR ...}} user_avatar securejoin
+# fprs {ADDR FPR ...} past_fprs {ADDR FPR ...}} user_avatar securejoin
 # (securejoin::step's dict) autocrypt (the inner header's value) gossip
 # {VALUE ...} location vcards {{email fn key} ...} forwarded protected
 # headers (the merged header dict, lower-cased names).
@@ -458,7 +459,7 @@ proc ::tacky::xmpp::chatmail::read {bytes {outer {}}} {
         files {} sticker 0 voice 0 duration "" reaction "" is_reaction 0 \
         edit_of [$M msgid [dict getdef $h chat-edit ""]] \
         delete_of [$M msgids [dict getdef $h chat-delete ""]] \
-        mdn_for {} request_mdn [expr {[string trim [dict getdef $h chat-disposition-notification-to ""]] ne ""}] \
+        mdn_for {} report 0 request_mdn [expr {[string trim [dict getdef $h chat-disposition-notification-to ""]] ne ""}] \
         ephemeral "" group {} user_avatar "" \
         securejoin [::tacky::xmpp::chatmail::securejoin::step $h] \
         autocrypt [dict getdef $h autocrypt ""] gossip $gossip location "" vcards {} \
@@ -487,7 +488,7 @@ proc ::tacky::xmpp::chatmail::read {bytes {outer {}}} {
             member_removed_fpr [string toupper [string trim [dict getdef $h chat-group-member-removed-fpr ""]]] \
             name_stamp [if {[regexp {^[0-9]{1,12}$} $stamp]} {scan $stamp %lld}] \
             name_changed [expr {[dict exists $h chat-group-name-changed]}] \
-            avatar $gav past {} stamps {} fprs {}]
+            avatar $gav past {} stamps {} fprs {} past_fprs {}]
         # Today's core says of every member when they were added, of the past
         # ones when they were removed, and which key is whose; the lists go
         # with To and Chat-Group-Past-Members, or say nothing. The keys may
@@ -511,12 +512,16 @@ proc ::tacky::xmpp::chatmail::read {bytes {outer {}}} {
             foreach a $to f [lrange $fprs 0 [llength $to]-1] {
                 dict set out group fprs [list {*}[dict get $out group fprs] $a [string toupper $f]]
             }
+            foreach a $past f [lrange $fprs [llength $to] [llength $who]-1] {
+                if {$f ne "" && $a ne ""} { dict set out group past_fprs [list {*}[dict get $out group past_fprs] $a [string toupper $f]] }
+            }
         }
     }
 
     # The parts: an MDN, a reaction, the text and the files.
     if {[dict get $top type] eq "multipart/report"
             && [dict getdef [dict get $top params] report-type ""] eq "disposition-notification"} {
+        dict set out report 1
         foreach p [$M leaves $top] {
             if {[dict get $p type] eq "message/disposition-notification"} {
                 set f [$M Headers [dict get $p body]]

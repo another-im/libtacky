@@ -36,6 +36,8 @@ Hints (below) are iqs.
   no key known nothing is sent to it here.
 - A group (Chat-Group-ID, `[0-9A-Za-z_-]{11,32}`) is the room `<id>@D`. A
   local part without `\40` names a room, one with it a contact.
+- A person is an OpenPGP key and may have several addresses (below, "Several
+  addresses"): one contact JID, of the address the device first knew.
 - The user's own address is the bare JID, lower-cased.
 - Message-IDs (`id` below) are RFC 5322 msg-ids without the angle brackets.
 
@@ -158,7 +160,8 @@ or the room (`type='groupchat'`):
   same Message-ID again (the row is keyed by it on every device of the
   user); the gateway takes it as a new attempt, since the first one ended.
 - `<to>`: the recipients' addresses, one each. For a 1:1 mail it may be left
-  out (the contact). In a group: every member but the user, own-domain
+  out (the contact); a contact with several addresses has one `<to>` for each,
+  the stanza going to the one contact JID. In a group: every address of every member but the user, own-domain
   members included (the gateway delivers those over XMPP or drops them, never
   by SMTP).
 - `<from name='Ann'/>`: the display name for the outer `From`, for
@@ -229,6 +232,29 @@ remote members alone, and nothing goes out. `Autocrypt-Gossip` carries only
 the members with keys. Once a local member's key is known, the next mail is
 encrypted to it too.
 
+### Several addresses
+
+Delta Chat lists a person's addresses in their key, by the notation
+`relays@chatmail.at` (comma-separated) of its direct key signature (chatmail
+core src/key.rs, src/pgp.rs).
+
+- The device mails all of a key's list, five at most, and only its list where
+  it has one. A mail has at most 480 `<to>`, everybody's first address before
+  anybody's second.
+- A mail is of whoever signed it. From an address of no contact, or another
+  contact's, it comes from that address's JID like any mail; the device files
+  it in the chat of the contact whose key signed it. An address in a list is
+  its holder's claim: it proves nothing of who writes from there, and no two
+  contacts become one by an address.
+- A *keyupdate* (core src/keyupdate.rs) is an encrypted mail nobody signed, a
+  `multipart/report` that names no message, with the new key in its
+  `Autocrypt` header inside. It is the one unsigned mail that teaches
+  something, and only addresses: of a key the device holds (the same primary
+  fingerprint), by a direct signature of that key that verifies and is newer
+  than the one known. The key itself stays as it is kept, so nothing left out
+  of that copy (a revoked subkey) and no longer expiry comes with it; a
+  revoked key teaches nothing. It is no row.
+
 ### What the device puts inside an encrypted mail
 
 The OpenPGP message (signed with the user's key, encrypted to every
@@ -282,7 +308,7 @@ from the user's own full JIDs; the bare JID is the account), payload in
 |---|---|---|
 | a contact | `<name>Bob Example</name>` | the display name the device read from a decrypted `From` (or a contact card). The gateway shows it (roster name, vCard `FN`, nick in rooms). Empty clears |
 | a contact | `<avatar type='image/jpeg' sha1='hex'>base64</avatar>` or `<avatar/>` | the profile image the device read (`Chat-User-Avatar`), at most 64 KiB; empty clears. The gateway publishes it (XEP-0084, XEP-0153) |
-| a room | `<members><member addr='bob@example.org' name='Bob'/>…</members>` | the group's member list the device read (the sender, `To`, `Chat-Group-Member-Added/-Removed`); replaces the gateway's occupants. The user is left out; own-domain members are listed by address |
+| a room | `<members><member fpr='HEX' name='Bob'><addr>bob@example.org</addr><addr>bob@relay.example</addr></member>…</members>` | the group's member list the device read (the sender, `To`, `Chat-Group-Member-Added/-Removed`); replaces the gateway's occupants. A member is a key with its addresses, the first the one of their contact JID (the occupant's); one without a key known is `<member addr='…' name='…'/>`. The user is left out. To a gateway that answers `bad-request` the device tells every member the second way, for the session |
 | a room | `<name>Our Group</name>` | the group's name (`Chat-Group-Name`): the room's name and subject |
 | a room | `<avatar …/>` | the group's image (`Chat-Group-Avatar`), as above |
 | D | `<prefs classic='none\|contacts\|all' strangers='true\|false' mdn='true\|false'/>` | the user's settings (frames `prefs.set`); any attribute may be left out. `<iq type='get'>` with `<prefs/>` answers the current ones in the same element |
@@ -346,7 +372,7 @@ step is cleartext, so it gets in only for an announced INVITENUMBER.
    the AUTH inside is that invite's and the `From` inside the sender's, and
    answers `vc-pubkey` under the same passphrase, signed, with its key in the
    `Autocrypt` header inside.
-4. The joiner's device takes the answer from the address it asked, dated after
+4. The joiner's device takes the answer from any address of the code, dated after
    the join, signed by the key it brings, when that is the code's. From here on
    it is steps 4 to 6 below. The request named no key: the first one that comes
    back with the AUTH from that address is the one it stood for.
@@ -460,7 +486,7 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
   cleartext mail gives a key where none is held and never replaces one: a
   contact's new key comes in a mail it signed, or by SecureJoin, and the host
   is told (`<KeyChanged>`). A gossiped key is never one. Unsigned mail is
-  shown without the lock and teaches no key.
+  shown without the lock and teaches no key (a keyupdate teaches addresses).
 - A signature counts for whom the mail is written to: the account must be in
   the protected `To` or `Cc`, and among the intended recipients where the
   signature names any (RFC 9580 5.2.3.36). Words signed for somebody else and
@@ -487,7 +513,7 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
   (or its sealed one, v3) is answered at most once in 20 seconds. Every encrypted step must be signed
   by the expected key (the code's fingerprint, or the joiner's announced
   one); the key that ends up verified is the one whose fingerprint was
-  checked, and a group join ends only on the inviter's signed
+  checked, whichever address of theirs a step came from, and a group join ends only on the inviter's signed
   `vg-member-added`.
 - No step replaces a verified key. A joiner with another key than the one
   verified for the address is told to the host (`<KeyChanged>`, `verified` 1)
