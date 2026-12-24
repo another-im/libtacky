@@ -74,6 +74,14 @@ proc ::rl::keyupdate {from cert} {
     feed [stanza $from $id [::tacky::openpgp encrypt $text -to [list [c ox public]] -compress 0]]
 }
 proc ::rl::up {} { ::mf::up; ::mf::keys }
+# ... and bob, client e, a contact written to.
+proc ::rl::known {} {
+    up
+    e message send -chat [::mf::contact e ann@example.net] -body "hello ann"
+    ::mf::pump
+    c message send -chat [bob] -body "hi bob"
+    ::mf::pump
+}
 # The addresses client c's next message to ADDR's chat goes to, and the chat.
 proc ::rl::goesTo {addr} {
     set n [llength [::mf::mails c]]
@@ -338,13 +346,6 @@ proc ::rl::group {at {more {}}} {
         group [dict create id $::rl::Gid name Team fprs [list [c ox fingerprint] [::rl::fpr]]]] $more]
     feed [stanza bob@example.org [dict get $o msgid] [::tacky::openpgp encrypt [dict get [$::rl::C compose $o] message] \
         -to [list [c ox public]] -sign [e ox secret]]]
-}
-proc ::rl::known {} {
-    up
-    e message send -chat [::mf::contact e ann@example.net] -body "hello ann"
-    ::mf::pump
-    c message send -chat [bob] -body "hi bob"
-    ::mf::pump
 }
 
 test relays-a-member-is-a-key {

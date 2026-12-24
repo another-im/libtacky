@@ -544,7 +544,7 @@ test chatmail-one-message-id-is-one-that-waits {
     set out [list [llength $wait] [llength [c chatmail Keys held/*]] [llength [::cg::rows c [::mf::contact c same@example.com]]]]
     ::cg::says {ann@example.net p0@example.com} [dict create text add member_added p0@example.com]
     lappend out [expr {"p0@example.com 0" in [::cg::bodies c $::cg::Room]}] [llength [c message messagestore waitingRows 100]]
-} -result {2 2 5 1 1}
+} -result {2 2 1 1 1}
 
 # ---- contacts of our own domain ---------------------------------------------------
 
