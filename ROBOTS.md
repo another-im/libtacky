@@ -2142,6 +2142,11 @@ It was in the 1.3 betas and parked (tag `park/mls-1.4`). What to know:
   `write` refuses a <message/> with content to a carried chat that its
   carrier did not make (`Passes`). A new way to send in message.tcl needs
   its CarrierOf line; the `write` net catches a forgotten one.
+- A big file of core's is two mails (`Halves`): the first to come is the row,
+  the other patches it as a XEP-0447 late source does (`attach-to`; message.tcl
+  `ParseLateSources` takes the file and the words of a node with
+  `carrier_files`). Joined by signer and chat, never by the metadata, which is
+  for showing alone. `half/*` in the module's state is what a restart needs.
 - A placeholder that may open later is a node with `carrier_waits` 1, a row
   with unreadable `waiting` whose raw_xml keeps the wire stanza;
   `OpenWaiting CHAT TS NODE` opens it in place as the peek's sealed rows are.
