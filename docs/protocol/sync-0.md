@@ -622,7 +622,8 @@ seal key) is never deleted.
 
 `mute/0` is not deleted: its item `current` is retracted (XEP-0060 §7.2,
 without `notify`), and the empty node stays; step 5 asks which items
-it holds (disco#items on the node) and retracts only when there is one. A server may tell a deletion
+it holds (disco#items on the node) and retracts only when there is one, or when the server
+does not say (Openfire answers that question `item-not-found`). A server may tell a deletion
 (Prosody does, to every device with the node's `+notify`; ejabberd's PEP
 does not), and a 1.3 device with no OMEMO identity takes a `<delete/>` or
 `<purge/>` event of `mute/0` for an emptied list and unmutes every chat;

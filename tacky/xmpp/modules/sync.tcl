@@ -588,9 +588,12 @@ tacky::type tacky_sync {
         }
     }
 
+    # An error says nothing of the items: Openfire lists the node and answers
+    # item-not-found for them. Retracted then, once this session; an empty
+    # node answers that with item-not-found too.
     method OnOldItems {type stanza} {
-        if {[xsearch $stanza -get @type] eq "result"
-                && [llength [xsearch $stanza query -ns $NS_DISCO_ITEMS item]]} { $self OldWant $type }
+        if {[xsearch $stanza -get @type] ne "result"
+                || [llength [xsearch $stanza query -ns $NS_DISCO_ITEMS item]]} { $self OldWant $type }
     }
 
     method OnOldDeleted {type node stanza} {
