@@ -762,6 +762,10 @@ tacky::type tacky_message {
         # A stranger the rule dropped messages from, now a contact: their
         # chat's newest archive page (StrangerAdmitted).
         $client bus subscribe $self roster:<Changed> [mymethod OnRosterAdmit]
+        # Likewise a bare domain dropped, once something says it is known.
+        foreach ev {search:<Listed> bookmarks:<Changed> muc:<Joined> mux:<Joined>} {
+            $client bus subscribe $self $ev [mymethod AdmitDomains]
+        }
         $client bus subscribe $self roster:<Changed> [mymethod OnRosterIn]
         $client bus subscribe $self roster:<Unavailable> [mymethod OnRosterIn]
         $client bus subscribe $self message:<ReadPointsIn> [mymethod ChatPeekSourcesIn]
@@ -4278,13 +4282,27 @@ tacky::type tacky_message {
         }]
         foreach jid $jids {
             if {![$self StrangerDropped has $jid]} continue
-            if {[catch {$client roster subscription -jid $jid} sub] || $sub ni {to from both}} continue
-            # Asked on a live stream only; held until then.
-            if {!$Live || $AccountArchive eq "0"} continue
-            $self StrangerDropped remove $jid
-            jlog debug "$jid is a contact now: asking the archive for what the stranger rule dropped"
-            $self QueryServer $jid "" "" 50 list list "" 0 0
+            if {[string first @ $jid] < 0} {
+                if {![$self KnownDomain $jid]} continue
+            } elseif {[catch {$client roster subscription -jid $jid} sub] || $sub ni {to from both}} continue
+            $self AskDropped $jid
         }
+    }
+
+    # Our server's list, a bookmark or a room join came: the same for the
+    # bare domains held that are known by it now (KnownDomain).
+    method AdmitDomains {args} {
+        foreach jid [$self StrangerDropped list] {
+            if {[string first @ $jid] < 0 && [$self KnownDomain $jid]} { $self AskDropped $jid }
+        }
+    }
+
+    method AskDropped {jid} {
+        # Asked on a live stream only; held until then.
+        if {!$Live || $AccountArchive eq "0"} return
+        $self StrangerDropped remove $jid
+        jlog debug "$jid is no stranger now: asking the archive for what the stranger rule dropped"
+        $self QueryServer $jid "" "" 50 list list "" 0 0
     }
 
     # Whether the stranger rule drops a stanza from $fromBare (see OnMessage);

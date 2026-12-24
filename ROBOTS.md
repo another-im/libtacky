@@ -3157,7 +3157,9 @@ from/none and other domains are unchanged. Tests at the end of
 **The disappearing timer's negotiation is sealed (issue #17, the owner's
 ruling, since 1.4.3).** ephemeral.tcl `Form`: `omemo encrypt_bodiless ...
 all`, the clear copy beside for a 0.3-only device, clear where no OMEMO 2
-device is reached; held for keys (`Held`, FlushHeld), refused on TERMINAL.
+device is reached; held for keys (`Held`, FlushHeld; kept over a
+restart, sent only once the chat's archive is read and, for a room, we are
+in it, dropped when we leave it), refused on TERMINAL.
 A clear copy for old readers (before 1.2.0-rc3) is not sent.
 
 **No clear marker of a sealed mention (issue #58, the owner's ruling).** A
@@ -3178,7 +3180,9 @@ subscribed to or have bookmarked (RoomService, MUX's too); any other is
 judged as a user is (written to, asked for). Decided at once, never held: a
 stanza is acked once the chain had it. Until a whole list and a roster were
 ever here (DomainsTold) an unknown domain's message passes, while its call
-or file offer (IsStranger's `answered`) is not answered. A CAPTCHA from the
+or file offer (IsStranger's `answered`) is not answered. What was dropped
+from a domain that is known later (a new list, the roster, a bookmark, a
+join) is asked of the archive then (AdmitDomains, StrangerDropped). A CAPTCHA from the
 server of someone we wrote to, whom its form names, is still taken
 (captcha.tcl AsksForReached).
 

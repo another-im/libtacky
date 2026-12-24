@@ -500,6 +500,45 @@ test strangers-a-listing-that-stops-short-of-its-count-is-not-whole \
         }
     } -result {1 1 1}
 
+# The JIDs a chat's archive was asked for since $from in what was written.
+proc st_mam_with {from} {
+    set out {}
+    foreach s [lrange [$::_client conn get_written] $from end] {
+        foreach f [xsearch $s query -ns urn:xmpp:mam:2 x field] {
+            if {[xsearch $f -get @var] eq "with"} { lappend out [xsearch $f value -get body] }
+        }
+    }
+    return $out
+}
+
+test strangers-a-domain-known-later-has-its-dropped-messages-asked-for \
+    {a bare domain dropped as a stranger's has its chat's newest archive page asked for, once, when our server's new list names it, when it comes into the roster at none, when a room it serves is bookmarked and when one is joined; one still unknown is not} \
+    {*}$st_common -body {
+        st_closed
+        st_listed
+        st_ready
+        foreach d {evil.example new.example.net gw.example.org rooms.example.org muc.example.net} {
+            st_feed $d {j body -body hi}
+        }
+        set out {}
+        foreach step {
+            {st_items_answer new.example.net}
+            {$::_client roster OnPush [j iq -type set -id p1 { j query -ns jabber:iq:roster {
+                j item -jid gw.example.org -subscription none -ask subscribe } }]}
+            {$::_client bookmarks StoreItem book@rooms.example.org [j item -id book@rooms.example.org {
+                j conference -ns urn:xmpp:bookmarks:1 -name B }]
+             $::_client emit bookmarks <Changed> -action add -jid book@rooms.example.org}
+            {st_join room@muc.example.net}
+            {st_roster_fetched}
+        } {
+            set n [llength [$::_client conn get_written]]
+            eval $step
+            update
+            lappend out [st_mam_with $n]
+        }
+        list $out [$::_client message StrangerDropped list]
+    } -result {{new.example.net gw.example.org rooms.example.org muc.example.net {}} evil.example}
+
 test strangers-a-drop-in-the-services-walk-does-not-end-the-lists \
     {a link lost while a service's disco#info is out (<Interrupted>), then a fresh stream: our server is asked its list again, and the new one decides} \
     {*}$st_common -body {
