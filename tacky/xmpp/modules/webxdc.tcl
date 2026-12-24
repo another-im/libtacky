@@ -1028,7 +1028,8 @@ tacky::type tacky_webxdc {
     # JID> and our nick (PEP, else vCard), else our JID's local part.
     method Self {chat} {
         set bare [jid bare [$client cget -jid]]
-        if {[IsMucChatJid $chat]} {
+        # A secret chat's JID may have a resource too, the contact's device.
+        if {[IsMucChatJid $chat] && [$client message PrivateChat $chat] eq ""} {
             set me [$client message OwnAddressIn $chat]
             set occ ""
             catch {set occ [$client message MyOccupantIdFor [jid bare $me]]}

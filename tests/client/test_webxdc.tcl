@@ -975,6 +975,14 @@ test webxdc-in-a-rooms-private-chat-self-is-our-address-in-the-room \
         set out
     } -result {{occ-me me} {xmpp:room@muc.example.com/me me} {xmpp:room@muc.example.com {}}}
 
+test webxdc-in-a-secret-chat-self-is-ours \
+    {in an OTR and an MTProto secret chat, keyed by a JID with a resource as a room's private chat is, an app is given our own bare JID and name, never the contact's} -constraints {otrBuilt mtprotoBuilt} \
+    {*}$wx_common -body {
+        dict set [$::_client.otr info vars Chats] juliet@capulet.lit/phone {}
+        dict set [$::_client.mtproto info vars Chats] juliet@capulet.lit/e2e-42 {}
+        lmap chat {juliet@capulet.lit/phone juliet@capulet.lit/e2e-42} { $::_client webxdc Self $chat }
+    } -result {{xmpp:user@test.example.com user} {xmpp:user@test.example.com user}}
+
 test webxdc-the-wire-answers-describe-typed \
     {describe as tacky::core::wire serialises it: the icon in base64, sizes and the serial numbers, files a list of objects} \
     {*}$wx_common -body {
