@@ -191,10 +191,17 @@ proc ::tacky::media::native::SetLocalDescription {pc args} {
 
 # ABI 1.6: the pair is another native library's (a frame cipher's binding
 # hands it to Tcl as two integers); the binding passes it on.
-# A pc's tracks stay for its life here (tacky_media.h: one video sender per
-# pc, no removal); an SFU call's shared screen is muted and let go instead.
+# A pc's tracks stay for its life here, but the screen's own (ABI 1.10, the
+# `screenTrack` capability: addTrack -source screen): that one leaves the pc,
+# its capture let go, and the caller asks for the pc's next offer. Without
+# the capability an SFU call's shared screen is muted and let go instead.
 proc ::tacky::media::native::RemoveTrack {pc track} {
-    error "removeTrack: the [::tacky::media backend] media backend keeps a pc's tracks"
+    variable B
+    if {![::tacky::media capability screenTrack]} {
+        error "removeTrack: the [::tacky::media backend] media backend keeps a pc's tracks"
+    }
+    ::tacky::media::rtc::remove-track $B $pc $track
+    return
 }
 
 # webrtc's optional tacky_media_republish_track; datachannel throws.

@@ -540,6 +540,21 @@ void ReleaseScreen(uint64_t user) {
     StopScreen();
 }
 
+// What a screen track of a pc sends (TACKY_MEDIA_CAP_SCREEN_TRACK): a source
+// of its own, so the track is there, under the caller's name, before any
+// screen is picked, and outlives a capture that ended. While the pc holds
+// the shared screen it is one more sink of that capture's fan-out.
+class ScreenRelay : public VideoTrackSource, public VideoSinkInterface<VideoFrame> {
+ public:
+    ScreenRelay() : VideoTrackSource(/*remote=*/false) { SetState(kLive); }
+    VideoSourceInterface<VideoFrame>* source() override { return &fanout_; }
+    bool is_screencast() const override { return true; }
+    void OnFrame(const VideoFrame& frame) override { fanout_.Broadcast(frame); }
+
+ private:
+    Fanout fanout_;
+};
+
 }  // namespace
 
 struct PeerVideo {
@@ -577,6 +592,19 @@ struct PeerVideo {
         scoped_refptr<VideoTrackInterface> track;   // nullptr: no such track
     };
     std::map<std::string, Incoming> incoming;
+    // The shared screen on a sender of its own beside the camera's
+    // (VideoAddScreenTrack): the track on its relay from the add, the
+    // capture held from attachVideoSender until the track is removed, the
+    // capture ends or the pc closes. `capture` is the shared source the
+    // relay is a sink of.
+    struct ScreenTrack {
+        scoped_refptr<RtpSenderInterface> sender;
+        scoped_refptr<VideoTrackInterface> track;
+        scoped_refptr<ScreenRelay> relay;
+        scoped_refptr<ScreenSource> capture;
+        std::string handle;
+        bool holds = false;
+    } screen;
 };
 
 namespace {
@@ -679,6 +707,12 @@ void UseScreen(Peer* peer, const std::string& dir, const char* op) {
         EmitError(peer->tag(), op, "no video sender on this pc", false);
         return;
     }
+    // The pc's screen track is the screen's: the camera's sender stays the
+    // camera's, and what it sends is not touched.
+    if (v->screen.sender != nullptr) {
+        EmitError(peer->tag(), op, "this pc shares the screen on a track of its own", false);
+        return;
+    }
     const bool over = v->holds_screen && (v->screen_source != Scr().source || Scr().source->ended);
     if (v->on_screen && v->holds_screen && !over) return;
     std::string why;
@@ -758,11 +792,97 @@ void UseCamera(Peer* peer, const std::string& device, const std::string& dir, co
     }
 }
 
+// The screen track off the shared capture: no frame reaches it once this
+// returns (the fan-out's Remove waits for a delivery under way).
+void ScreenTrackRelease(Peer* peer) {
+    PeerVideo::ScreenTrack& st = peer->video->screen;
+    if (!st.holds) return;
+    if (st.capture != nullptr) st.capture->source()->RemoveSink(st.relay.get());
+    st.capture = nullptr;
+    st.holds = false;
+    if (st.track != nullptr) st.track->set_enabled(false);
+    ReleaseScreen(peer->tag());
+}
+
+// attachVideoSender on the pc's screen track: the user's pick, or the
+// capture another pc already shares. A failure is the screen lost
+// (deviceLost kind camera id screen), which is what the caller ends a
+// share on; the camera's sender is not touched either way.
+void ScreenTrackAttach(Peer* peer, const std::string& device, const std::string& dir) {
+    PeerVideo::ScreenTrack& st = peer->video->screen;
+    if (device != TACKY_MEDIA_SCREEN_DEVICE) {
+        EmitError(peer->tag(), "attachVideoSender", "a screen track sends the screen only", false);
+        return;
+    }
+    // Held on a capture that ended, or that another replaced: let go first.
+    if (st.holds && (st.capture != Scr().source || Scr().source->ended)) ScreenTrackRelease(peer);
+    if (st.holds) return;
+    std::string why;
+    if (!AcquireScreen(peer->tag(), dir, &why)) {
+        EmitScreenLost(peer->tag(), "screen capture is not available: " + why);
+        return;
+    }
+    st.capture = Scr().source;
+    st.holds = true;
+    st.capture->source()->AddOrUpdateSink(st.relay.get(), VideoSinkWants());
+    st.track->set_enabled(true);
+    if (Scr().preview != nullptr) {
+        EmitVideoChannel(peer->tag(), st.handle, TACKY_MEDIA_VIDEO_PREVIEW, "video",
+                         Scr().preview->name());
+    }
+}
+
 }  // namespace
+
+bool VideoHasScreenTrack(Peer* peer) {
+    return peer->video != nullptr && peer->video->screen.sender != nullptr;
+}
+
+bool VideoOnScreen(Peer* peer) {
+    return peer->video != nullptr && (peer->video->on_screen || peer->video->holds_screen);
+}
+
+bool VideoAddScreenTrack(Peer* peer, const std::string& track) {
+    PeerVideo* v = VideoOf(peer);
+    if (v->screen.sender != nullptr) return false;
+    auto relay = make_ref_counted<ScreenRelay>();
+    auto video_track = E()->factory->CreateVideoTrack(relay, track);
+    if (video_track == nullptr) return false;
+    // Nothing is sent before a screen is attached.
+    video_track->set_enabled(false);
+    auto sender = peer->pc()->AddTrack(video_track, {"tacky"});
+    if (!sender.ok()) return false;
+    v->screen.sender = sender.value();
+    v->screen.track = video_track;
+    v->screen.relay = relay;
+    v->screen.handle = track;
+    peer->local_tracks[track] = video_track;
+    return true;
+}
+
+bool VideoRemoveScreenTrack(Peer* peer, const std::string& track) {
+    PeerVideo* v = peer->video;
+    if (v == nullptr || v->screen.sender == nullptr || v->screen.handle != track) return false;
+    ScreenTrackRelease(peer);
+    // The sender leaves the pc: its line is inactive in the next offer.
+    auto gone = peer->pc()->RemoveTrackOrError(v->screen.sender);
+    if (!gone.ok()) {
+        RTC_LOG(LS_WARNING) << "tacky: screen track " << track << " not removed: "
+                            << gone.message();
+        v->screen.sender->SetTrack(nullptr);
+    }
+    peer->local_tracks.erase(track);
+    v->screen = PeerVideo::ScreenTrack();
+    return true;
+}
 
 void VideoAttachSender(Peer* peer, const std::string& track, const std::string& device,
                        const std::string& dir) {
     PeerVideo* v = VideoOf(peer);
+    if (v->screen.sender != nullptr && track == v->screen.handle) {
+        ScreenTrackAttach(peer, device, dir);
+        return;
+    }
     // The sender, not the camera: VideoAddTrack takes the camera before it
     // can fail, and a reaped sender leaves it; neither sends, so neither
     // holds the camera (or the screen) open.
@@ -953,12 +1073,14 @@ bool VideoAddExtra(Peer* peer, const std::string& track) {
 void VideoMoveSender(Peer* peer, const scoped_refptr<RtpSenderInterface>& from,
                      const scoped_refptr<RtpSenderInterface>& to) {
     if (peer->video != nullptr && peer->video->sender == from) peer->video->sender = to;
+    if (peer->video != nullptr && peer->video->screen.sender == from) peer->video->screen.sender = to;
 }
 
 bool VideoSending(Peer* peer) { return peer->video != nullptr && peer->video->sender != nullptr; }
 
 void VideoState(Peer* peer, bool* sending, bool* receiving) {
-    *sending = peer->video != nullptr && (peer->video->holds_camera || peer->video->holds_screen);
+    *sending = peer->video != nullptr && (peer->video->holds_camera || peer->video->holds_screen ||
+                                          peer->video->screen.holds);
     *receiving = peer->video != nullptr && !peer->video->incoming.empty();
 }
 
@@ -992,10 +1114,14 @@ void VideoReap(Peer* peer) {
     // drops one once the description that stopped it is applied), so what
     // is gone is what no live transceiver still carries.
     bool sender_live = false;
+    bool screen_live = false;
     std::set<const MediaStreamTrackInterface*> live_tracks;
     for (auto& transceiver : peer->pc()->GetTransceivers()) {
         if (Ended(transceiver)) continue;
         if (v->sender != nullptr && transceiver->sender() == v->sender) sender_live = true;
+        if (v->screen.sender != nullptr && transceiver->sender() == v->screen.sender) {
+            screen_live = true;
+        }
         auto track = transceiver->receiver()->track();
         if (track != nullptr) live_tracks.insert(track.get());
     }
@@ -1018,6 +1144,16 @@ void VideoReap(Peer* peer) {
         v->sender = nullptr;
         v->local_handle.clear();
     }
+    if (v->screen.sender != nullptr && !screen_live) {
+        RTC_LOG(LS_INFO) << "tacky: screen track " << v->screen.handle
+                         << " ended by a renegotiation";
+        const bool held = v->screen.holds;
+        ScreenTrackRelease(peer);
+        peer->local_tracks.erase(v->screen.handle);
+        v->screen = PeerVideo::ScreenTrack();
+        // The caller still shows a share: told it is over.
+        if (held) EmitScreenLost(peer->tag(), "the peer no longer takes it");
+    }
     for (auto it = v->incoming.begin(); it != v->incoming.end();) {
         PeerVideo::Incoming& in = it->second;
         if (in.track == nullptr ||
@@ -1039,6 +1175,7 @@ void VideoClosePeer(Peer* peer) {
     }
     if (v->holds_camera) ReleaseCamera(peer->tag());
     if (v->holds_screen) ReleaseScreen(peer->tag());
+    ScreenTrackRelease(peer);
     delete v;
     peer->video = nullptr;
 }

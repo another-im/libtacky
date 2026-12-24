@@ -133,7 +133,7 @@ test tackymedia-commands {the binding's commands, one per call of the header} -b
     set-audio-device set-audio-volume attach-video-sender attach-video-receiver
     set-video-enabled set-video-device open-preview close-preview stats
     test-camera test-screen test-streams set-frame-transform set-codec-preference
-    set-screen-parent restart-ice republish-track generate-certificate
+    set-screen-parent restart-ice republish-track generate-certificate remove-track
 }]
 
 # -- the backend ------------------------------------------------------------
@@ -154,13 +154,13 @@ test tackymedia-status {status names the implementation, its ABI, its pcs and th
     set h [rtc open -command ev -frame-dir /tmp/tm-frames]
 } -body {
     rtc status $h
-} -cleanup { rtc close $h } -result {abi 1.9 name datachannel peers 0 frameDir /tmp/tm-frames}
+} -cleanup { rtc close $h } -result {abi 1.10 name datachannel peers 0 frameDir /tmp/tm-frames}
 
 test tackymedia-capabilities {every flag of the header, 0 or 1: datachannel's} -setup {
     set h [rtc open -command ev]
 } -body {
     rtc capabilities $h
-} -cleanup { rtc close $h } -result {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1 videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1 sharedCapture 1 dataChannel 1 audioCalls 1 videoCalls 1 iceRestart 0 preview 0 dataBackpressure 1 renegotiate 0 screenCapture 0 multiReceive 0 recvonlyOffer 0 sendonly 0 frameTransform 0 simulcast 0 certificate 1 restartIce 0}
+} -cleanup { rtc close $h } -result {audioDevices 1 audioVolume 1 cameras 1 videoDevice 1 videoChannel 1 autoAnswer 1 sdpSanitize 1 trickleIce 1 sharedCapture 1 dataChannel 1 audioCalls 1 videoCalls 1 iceRestart 0 preview 0 dataBackpressure 1 renegotiate 0 screenCapture 0 multiReceive 0 recvonlyOffer 0 sendonly 0 frameTransform 0 simulcast 0 certificate 1 screenTrack 0 restartIce 0}
 
 test tackymedia-capabilities-older-minor {an ABI 1.1 library: the flags 1.1 defines, by its names, and no later one asked for; restartIce, no flag, 0} -constraints oldabi -setup {
     set h [rtc open -lib $OLDABI -command ev]
@@ -840,14 +840,48 @@ test tackymedia-frame-transform-webrtc {a call over libwebrtc with a toy frame c
     unset -nocomplain ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO)
 } -result {1 1 0 1 1 0 0}
 
-test tackymedia-capabilities-webrtc {libtackymedia_webrtc is ABI 1.9 and declares 1.6's flags, 1.8's simulcast and 1.9's certificate} -constraints webrtcLib -setup {
+test tackymedia-capabilities-webrtc {libtackymedia_webrtc is ABI 1.10 and declares 1.6's flags, 1.8's simulcast and 1.9's certificate} -constraints webrtcLib -setup {
     set ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) 1
     set h [rtc open -command ev -lib $::WEBRTC]
 } -body {
     set c [rtc capabilities $h]
     list [dict get [rtc status $h] abi] [dict get $c multiReceive] [dict get $c recvonlyOffer] \
         [dict get $c sendonly] [dict get $c frameTransform] [dict get $c simulcast] [dict get $c certificate]
-} -cleanup { rtc close $h } -result {1.9 1 1 1 1 1 1}
+} -cleanup { rtc close $h } -result {1.10 1 1 1 1 1 1}
+
+test tackymedia-screen-track-webrtc {the screen on a track of its own beside the camera's (ABI 1.10): where the library captures a screen it declares screenTrack; add-track -source screen makes a send-only video line named as the caller named it, attach-video-sender on it starts the capture and leaves the camera open, remove-track lets the capture go and the line is inactive in the next offer; a -source that is not a sendonly video track's, and removing another track, are refused} -constraints webrtcLib -setup {
+    set ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) 1
+    set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) 1
+    set ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA) 1
+    reset
+    set h [rtc open -command relay -lib $::WEBRTC -frame-dir [makeDirectory tm-st]]
+} -body {
+    rtc create-peer $h st -role offerer
+    rtc add-track $h st cam -kind video -direction sendonly
+    rtc attach-video-sender $h st cam
+    set out [list [dict get [rtc capabilities $h] screenTrack]]
+    lappend out [catch {rtc add-track $h st screen -kind video -direction sendrecv -source screen}] [lrange $::errorCode 0 2] \
+        [catch {rtc add-track $h st screen -kind audio -direction sendonly -source screen}] \
+        [catch {rtc add-track $h st screen -kind video -direction sendonly -source window}]
+    rtc add-track $h st screen -kind video -direction sendonly -source screen
+    lappend out [dict get [rtc test-screen $h] open]
+    rtc attach-video-sender $h st screen -device-id screen
+    lappend out [dict get [rtc test-screen $h] open] [catch {rtc remove-track $h st cam}] [lrange $::errorCode 0 2]
+    rtc set-local-description $h st
+    waitFor {[llength [events st localDescription]] >= 1}
+    set sdp [dict get [lindex [events st localDescription] 0] sdp]
+    lappend out [regexp -all {a=sendonly} $sdp] [regexp {a=msid:tacky screen\r} $sdp]
+    rtc remove-track $h st screen
+    lappend out [dict get [rtc test-screen $h] open]
+    rtc set-local-description $h st
+    waitFor {[llength [events st localDescription]] >= 2}
+    set sdp [dict get [lindex [events st localDescription] 1] sdp]
+    lappend out [regexp -all {a=sendonly} $sdp] [regexp -all {a=inactive} $sdp]
+} -cleanup {
+    rtc close $h
+    removeDirectory tm-st
+    unset -nocomplain ::env(TACKY_MEDIA_WEBRTC_DUMMY_AUDIO) ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) ::env(TACKY_MEDIA_WEBRTC_FAKE_CAMERA)
+} -result {1 1 {TACKY tacky::media::rtc -1} 1 1 0 1 1 {TACKY tacky::media::rtc -1} 2 1 0 1 1}
 
 # ABI 1.9: a certificate made ahead, and a pc made with it (create-peer
 # -certificate): its PEM and SHA-256 fingerprint; one that is not a

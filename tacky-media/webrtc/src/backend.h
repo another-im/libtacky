@@ -365,6 +365,15 @@ void VideoClosePeer(Peer* peer);
 void VideoReap(Peer* peer);
 // Drops the shared camera; before the engine's threads go.
 void VideoCloseAll();
+// The shared screen on a sender of its own beside the camera's (ABI 1.10):
+// a send-only track `track`, which attachVideoSender puts on the screen;
+// false when the pc has one. Under g_ops.
+bool VideoAddScreenTrack(Peer* peer, const std::string& track);
+// That track off the pc, its capture let go; false for another track.
+bool VideoRemoveScreenTrack(Peer* peer, const std::string& track);
+bool VideoHasScreenTrack(Peer* peer);
+// Whether the camera's sender is on the screen (tacky_media_set_video_device).
+bool VideoOnScreen(Peer* peer);
 // tacky_media_test_add_video: a video track on the shared camera beside
 // the pc's sender.
 bool VideoAddExtra(Peer* peer, const std::string& track);

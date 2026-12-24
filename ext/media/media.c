@@ -67,6 +67,10 @@
  *                                   over (`wayland:<handle>`, `x11:<XID>`,
  *                                   "" for none); nothing where the library
  *                                   has no tacky_media_set_screen_parent
+ *   tacky::media::rtc::remove-track H PC TRACK   (ABI 1.10) the screen track
+ *                                   add-track -source screen made, off the
+ *                                   pc; UNSUPPORTED where the library has no
+ *                                   tacky_media_remove_track
  *   tacky::media::rtc::republish-track H PC TRACK
  *                                   a track of ours on a new line under new
  *                                   SSRCs in the pc's next offer; UNSUPPORTED
@@ -329,6 +333,8 @@ typedef int (*RestartIceFn)(tacky_media_pc *);
 /* A track published anew (libtacky 1.5.0): likewise. */
 typedef int (*RepublishTrackFn)(tacky_media_pc *, const char *);
 typedef int (*GenerateCertificateFn)(tacky_media_backend *, char **, char **);
+/* The screen's own track (ABI 1.10): likewise optional. */
+typedef int (*TrackFn)(tacky_media_pc *, const char *);
 
 /* One open backend. */
 typedef struct Backend {
@@ -347,6 +353,8 @@ typedef struct Backend {
     RepublishTrackFn republish_track;           /* or NULL */
     SetVideoLayersFn set_video_layers;          /* ABI 1.8, or NULL */
     GenerateCertificateFn generate_certificate; /* ABI 1.9, or NULL */
+    TrackFn add_screen_track;                   /* ABI 1.10, or NULL */
+    TrackFn remove_track;                       /* ABI 1.10, or NULL */
     tacky_media_backend *b;
     Tcl_Obj *command;         /* the event callback prefix */
     int fd;                   /* tacky_media_poll_fd, -1: polled from `timer` */
@@ -906,6 +914,10 @@ LoadApi(Tcl_Interp *interp, const char *path, Backend *be)
     memcpy(&be->set_video_layers, &sym, sizeof sym);
     sym = dlsym(be->dl, "tacky_media_generate_certificate");
     memcpy(&be->generate_certificate, &sym, sizeof sym);
+    sym = dlsym(be->dl, "tacky_media_add_screen_track");
+    memcpy(&be->add_screen_track, &sym, sizeof sym);
+    sym = dlsym(be->dl, "tacky_media_remove_track");
+    memcpy(&be->remove_track, &sym, sizeof sym);
     be->api = &be->loaded;
     return TCL_OK;
 }
@@ -963,6 +975,7 @@ OpenCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
      * ABI spoken says whether it is the header's. */
     if ((be->abi & 0xffffu) < 6) be->set_frame_transform = NULL, be->set_codec_preference = NULL;
     if ((be->abi & 0xffffu) < 9) be->generate_certificate = NULL;
+    if ((be->abi & 0xffffu) < 10) be->add_screen_track = NULL, be->remove_track = NULL;
     cfg.frame_dir = Str(v[2]);
     cfg.on_event = OnEvent;
     cfg.user = be;
@@ -1303,15 +1316,18 @@ ClosePeerCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 }
 
 /* tacky::media::rtc::add-track H PC TRACK ?-kind audio|video? ?-direction D?
- *                              ?-layers 1|2|3?
+ *                              ?-layers 1|2|3? ?-source screen?
  * -layers: a video track's simulcast layers (tacky_media_set_video_layers,
  * said to the library before each video track it has the symbol for; more
- * than 1 is UNSUPPORTED where it has not). */
+ * than 1 is UNSUPPORTED where it has not).
+ * -source screen (ABI 1.10): the shared screen's own send-only video track
+ * beside the camera's (tacky_media_add_screen_track; -kind video
+ * -direction sendonly, one layer); UNSUPPORTED where the library has none. */
 static int
 AddTrackCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
-    static const char *const opts[] = { "-kind", "-direction", "-layers", NULL };
-    Tcl_Obj *v[3];
+    static const char *const opts[] = { "-kind", "-direction", "-layers", "-source", NULL };
+    Tcl_Obj *v[4];
     Backend *be;
     tacky_media_pc *pc;
     int kind, dir, rc, layers = 1;
@@ -1326,6 +1342,17 @@ AddTrackCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     if (v[2] && Tcl_GetIntFromObj(interp, v[2], &layers) != TCL_OK) return TCL_ERROR;
     if (layers < 1 || layers > 3 || (layers > 1 && kind != TACKY_MEDIA_VIDEO))
         return Refused(interp, be, TACKY_MEDIA_E_INVALID, "add-track: -layers is 1 to 3, of a video track");
+    if (v[3] && *Tcl_GetString(v[3]) != '\0') {
+        if (strcmp(Tcl_GetString(v[3]), "screen") != 0 || kind != TACKY_MEDIA_VIDEO
+            || dir != TACKY_MEDIA_SENDONLY || layers != 1)
+            return Refused(interp, be, TACKY_MEDIA_E_INVALID,
+                           "add-track: -source is screen, of a sendonly video track of one layer");
+        if (be->add_screen_track == NULL)
+            return Refused(interp, be, TACKY_MEDIA_E_UNSUPPORTED,
+                           "add-track: this library sends no screen on a track of its own");
+        rc = be->add_screen_track(pc, Tcl_GetString(objv[3]));
+        return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "add-track");
+    }
     if (layers > 1 && be->set_video_layers == NULL)
         return Refused(interp, be, TACKY_MEDIA_E_UNSUPPORTED, "add-track: this library sends no simulcast layers");
     if (kind == TACKY_MEDIA_VIDEO && be->set_video_layers != NULL
@@ -1734,6 +1761,22 @@ SetScreenParentCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const o
     return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "set-screen-parent");
 }
 
+/* tacky::media::rtc::remove-track H PC TRACK (ABI 1.10): the pc's screen
+ * track off it, its capture let go (tacky_media_remove_track). */
+static int
+RemoveTrackCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    Backend *be;
+    tacky_media_pc *pc;
+    int rc;
+    (void) cd;
+    if (objc != 4) return atcl_wrong_args(interp, 1, objv, "handle pc track");
+    if (GetPc(interp, objv, &be, &pc) != TCL_OK) return TCL_ERROR;
+    if (be->remove_track == NULL) return NotThere(interp, "remove-track");
+    rc = be->remove_track(pc, Tcl_GetString(objv[3]));
+    return rc == TACKY_MEDIA_OK ? TCL_OK : Refused(interp, be, rc, "remove-track");
+}
+
 /* tacky::media::rtc::republish-track H PC TRACK: the track on a line of its
  * own, under new SSRCs, in the pc's next offer. */
 static int
@@ -1977,6 +2020,7 @@ Tackymedia_Init(Tcl_Interp *interp)
         { "set-screen-parent", SetScreenParentCmd },
         { "restart-ice", RestartIceCmd },
         { "republish-track", RepublishTrackCmd },
+        { "remove-track", RemoveTrackCmd },
         { "generate-certificate", GenerateCertificateCmd },
         { "stats", StatsCmd },
         { "test-camera", TestCameraCmd },

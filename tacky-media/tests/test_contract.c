@@ -2094,6 +2094,220 @@ static void t_screen_camera_gone(void)
     free(keep);
 }
 
+/* ABI 1.10, TACKY_MEDIA_CAP_SCREEN_TRACK: the camera and the screen at the
+ * same time (issue #101). A call up with the camera gets the screen on a
+ * track of its own in a new offer: B has two pictures, the camera's 640x480
+ * and the screen's 1280x720, each on its stream; the camera off leaves the
+ * screen flowing; the screen removed lets the capture go, its line inactive,
+ * and leaves the camera flowing; shared again it is a new line; one that
+ * ends by itself is deviceLost on the pc and the camera goes on. What is not
+ * the screen's is refused without touching either sender. A frame transform
+ * is on both pcs throughout, as in an encrypted call: the screen's frames go
+ * through it under the track's name, and B sees the screen only because its
+ * transform undoes A's on that track too. */
+static int g_both_video;
+static int both_streams(int from)
+{
+    int n = 0;
+    for (int i = from; i < g_nrec; i++)
+        if (g_rec[i].s == &B && g_rec[i].type == TACKY_MEDIA_EV_VIDEO_CHANNEL && strcmp(g_rec[i].pc, "both") == 0 &&
+            g_rec[i].i1 == TACKY_MEDIA_VIDEO_INCOMING)
+            n++;
+    return n >= g_both_video;
+}
+static int both_answered(int from) { return find(&B, "both", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, from) != NULL; }
+static int both_lost(int from) { return find(&A, "both", TACKY_MEDIA_EV_DEVICE_LOST, from) != NULL; }
+static rec *both_stream(int from)
+{
+    for (int i = from; i < g_nrec; i++)
+        if (g_rec[i].s == &B && g_rec[i].type == TACKY_MEDIA_EV_VIDEO_CHANNEL && strcmp(g_rec[i].pc, "both") == 0 &&
+            g_rec[i].i1 == TACKY_MEDIA_VIDEO_INCOMING)
+            return &g_rec[i];
+    return NULL;
+}
+/* Frames of `w` pixels' width on a stream within `secs`: the stream's first
+ * ones may be the size before. */
+static int frames_wide(const char *name, int want_w, double secs)
+{
+    double end = now_s() + secs;
+    int w = 0, h = 0, frames = 0;
+    while (now_s() < end) {
+        frames = read_frames(name, 3, 2.0, &w, &h);
+        if (frames >= 3 && w == want_w) return frames;
+    }
+    fprintf(stderr, "  both: %s: %d frames, %dx%d, wanted width %d\n", name, frames, w, h, want_w);
+    return 0;
+}
+
+static void t_screen_track(void)
+{
+    setenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN", "1", 1);
+    uint32_t need = TACKY_MEDIA_CAP_SCREEN_TRACK | TACKY_MEDIA_CAP_SCREEN_CAPTURE | TACKY_MEDIA_CAP_RENEGOTIATE |
+                    TACKY_MEDIA_CAP_SENDONLY;
+    uint32_t caps = 0;
+    EQ(tacky_media_capabilities(A.b, &caps), TACKY_MEDIA_OK);
+    EQ(caps & need, need);
+    int from = g_nrec, open = -1, users = -1;
+    g_pc = "both";
+    tacky_media_peer_config c = local_cfg(0, TACKY_MEDIA_ROLE_OFFERER);
+    tacky_media_pc *a;
+    EQ(tacky_media_create_peer(A.b, "both", &c, &a), TACKY_MEDIA_OK);
+    toy_init(&g_xa);
+    toy_init(&g_xb);
+    EQ(tacky_media_set_frame_transform(a, toy_transform, &g_xa), TACKY_MEDIA_OK);
+    B.xf = toy_transform;
+    B.xf_ctx = &g_xb;
+    EQ(tacky_media_add_track(a, "mic", TACKY_MEDIA_AUDIO, TACKY_MEDIA_SENDONLY), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_track(a, "cam", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDONLY), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_audio(a, "mic", NULL), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_video_sender(a, "cam", "test"), TACKY_MEDIA_OK);
+    B.callee = local_cfg(0, TACKY_MEDIA_ROLE_AUTO);
+    A.route = B.route = 1;
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(20.0, both_up, from));
+    g_both_video = 1;
+    CHECK(pump(10.0, both_streams, from));
+    tacky_media_pc *bp = tacky_media_peer(B.b, "both");
+    CHECK(bp);
+    rec *cam_in = both_stream(from);
+    CHECK(cam_in && frames_wide(cam_in->text, 640, 15.0));
+
+    /* The screen beside it, the call up. */
+    int r0 = g_nrec;
+    EQ(tacky_media_remove_track(a, "cam"), TACKY_MEDIA_E_INVALID);
+    EQ(tacky_media_remove_track(a, "screen"), TACKY_MEDIA_E_INVALID);
+    EQ(tacky_media_add_screen_track(a, "cam"), TACKY_MEDIA_E_EXISTS);
+    EQ(tacky_media_add_screen_track(a, "screen"), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_screen_track(a, "screen"), TACKY_MEDIA_E_EXISTS);
+    EQ(tacky_media_add_screen_track(a, "screen2"), TACKY_MEDIA_E_STATE);
+    tacky_media_test_screen(&open, &users);
+    CHECK(open == 0 && users == 0);                /* nothing captured before the attach */
+    EQ(tacky_media_attach_video_sender(a, "screen", "test"), TACKY_MEDIA_OK);
+    settle(0.2);
+    EQ(errors_on("both", "attachVideoSender", r0), 1);
+    tacky_media_test_screen(&open, &users);
+    CHECK(open == 0 && users == 0);
+    EQ(tacky_media_attach_video_sender(a, "screen", TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    tacky_media_test_screen(&open, &users);
+    CHECK(open == 1 && users == 1);
+    tacky_media_test_camera_state cam;
+    tacky_media_test_camera(&cam);
+    CHECK(cam.open == 1 && cam.users == 1);
+    /* The camera's sender is not the screen's. */
+    EQ(tacky_media_set_video_device(a, TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    settle(0.2);
+    EQ(errors_on("both", "setVideoDevice", r0), 1);
+    tacky_media_test_camera(&cam);
+    CHECK(cam.open == 1 && cam.users == 1);
+    /* The screen's preview under its track's name. */
+    int previews = 0;
+    for (int i = r0; i < g_nrec; i++)
+        if (g_rec[i].s == &A && g_rec[i].type == TACKY_MEDIA_EV_VIDEO_CHANNEL && strcmp(g_rec[i].pc, "both") == 0 &&
+            g_rec[i].i1 == TACKY_MEDIA_VIDEO_PREVIEW && strcmp(g_rec[i].a, "screen") == 0)
+            previews++;
+    EQ(previews, 1);
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(10.0, both_answered, r0));
+    g_both_video = 1;
+    CHECK(pump(10.0, both_streams, r0));
+    rec *reoffer = find(&A, "both", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, r0);
+    CHECK(reoffer && strcmp(reoffer->a, "offer") == 0);
+    EQ(sdp_count(reoffer->text, "a=sendonly"), 3);
+    CHECK(strstr(reoffer->text, "a=msid:tacky screen\r\n") != NULL);
+    CHECK(strstr(reoffer->text, "a=msid:tacky cam\r\n") != NULL);
+    rec *scr_in = both_stream(r0);
+    CHECK(scr_in && strcmp(scr_in->text, cam_in->text) != 0);
+    CHECK(frames_wide(scr_in->text, 1280, 15.0));
+    CHECK(frames_wide(cam_in->text, 640, 5.0));
+    pthread_mutex_lock(&g_xa.mu);
+    printf("  both: camera 640 and screen 1280 wide on two streams; transformed on send:%s\n", g_xa.send_tracks);
+    CHECK(strstr(g_xa.send_tracks, " screen ") && strstr(g_xa.send_tracks, " cam "));
+    pthread_mutex_unlock(&g_xa.mu);
+    EQ(atomic_load(&g_xa.bad) + atomic_load(&g_xb.bad) + atomic_load(&g_xb.foreign), 0);
+
+    /* The camera off: the screen goes on; on again. */
+    EQ(tacky_media_set_video_enabled(a, 0), TACKY_MEDIA_OK);
+    tacky_media_test_screen(&open, &users);
+    CHECK(open == 1 && users == 1);
+    CHECK(frames_wide(scr_in->text, 1280, 5.0));
+    EQ(tacky_media_set_video_enabled(a, 1), TACKY_MEDIA_OK);
+
+    /* The screen off: its capture let go, its line inactive, the camera on. */
+    int r1 = g_nrec;
+    EQ(tacky_media_remove_track(a, "screen"), TACKY_MEDIA_OK);
+    tacky_media_test_screen(&open, &users);
+    CHECK(open == 0 && users == 0);
+    EQ(tacky_media_remove_track(a, "screen"), TACKY_MEDIA_E_INVALID);
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(10.0, both_answered, r1));
+    reoffer = find(&A, "both", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, r1);
+    CHECK(reoffer && strcmp(reoffer->a, "offer") == 0);
+    EQ(sdp_count(reoffer->text, "a=sendonly"), 2);
+    EQ(sdp_count(reoffer->text, "a=inactive"), 1);
+    settle(0.7);
+    int w = 0, h = 0;
+    CHECK(read_frames(scr_in->text, 3, 1.5, &w, &h) <= 1);      /* at most the one a reader is met with */
+    CHECK(frames_wide(cam_in->text, 640, 5.0));
+    tacky_media_test_camera(&cam);
+    CHECK(cam.open == 1 && cam.users == 1);
+
+    /* Shared again: a new line, a new stream at the peer. */
+    int r2 = g_nrec;
+    EQ(tacky_media_add_screen_track(a, "screen"), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_video_sender(a, "screen", TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(10.0, both_answered, r2));
+    g_both_video = 1;
+    CHECK(pump(10.0, both_streams, r2));
+    rec *scr2 = both_stream(r2);
+    CHECK(scr2 && frames_wide(scr2->text, 1280, 15.0));
+    CHECK(frames_wide(cam_in->text, 640, 5.0));
+    EQ(tacky_media_remove_track(a, "screen"), TACKY_MEDIA_OK);
+
+    /* A screen that ends by itself: deviceLost camera `screen` on the pc,
+     * the camera untouched; removed, nothing holds the capture. */
+    int r3 = g_nrec;
+    setenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN", "end:300", 1);
+    EQ(tacky_media_add_screen_track(a, "screen"), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_video_sender(a, "screen", TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    CHECK(pump(5.0, both_lost, r3));
+    rec *lost = find(&A, "both", TACKY_MEDIA_EV_DEVICE_LOST, r3);
+    CHECK(lost && lost->i1 == TACKY_MEDIA_DEVICE_CAMERA && strcmp(lost->a, TACKY_MEDIA_SCREEN_DEVICE) == 0);
+    EQ(tacky_media_remove_track(a, "screen"), TACKY_MEDIA_OK);
+    tacky_media_test_screen(&open, &users);
+    CHECK(open == 0 && users == 0);
+    /* And one that cannot be captured at all (no portal in the build image). */
+    int r4 = g_nrec;
+    EQ(tacky_media_add_screen_track(a, "screen"), TACKY_MEDIA_OK);
+    unsetenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN");
+    EQ(tacky_media_attach_video_sender(a, "screen", TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    CHECK(pump(5.0, both_lost, r4));
+    EQ(tacky_media_remove_track(a, "screen"), TACKY_MEDIA_OK);
+    CHECK(frames_wide(cam_in->text, 640, 5.0));
+    tacky_media_test_camera(&cam);
+    CHECK(cam.open == 1 && cam.users == 1);
+
+    /* The camera's sender on the screen (the one-sender way): no second. */
+    setenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN", "1", 1);
+    EQ(tacky_media_set_video_device(a, TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    EQ(tacky_media_add_screen_track(a, "screen"), TACKY_MEDIA_E_STATE);
+    EQ(tacky_media_set_video_device(a, "test"), TACKY_MEDIA_OK);
+    /* A screen track held when the pc closes lets the capture go. */
+    EQ(tacky_media_add_screen_track(a, "screen"), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_video_sender(a, "screen", TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    tacky_media_test_screen(&open, &users);
+    CHECK(open == 1 && users == 1);
+    EQ(fatal_errors("both", from), 0);
+    EQ(tacky_media_close_peer(bp), TACKY_MEDIA_OK);
+    EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
+    tacky_media_test_screen(&open, &users);
+    CHECK(open == 0 && users == 0);
+    A.route = B.route = 0;
+    B.xf = NULL;
+    B.xf_ctx = NULL;
+    unsetenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN");
+}
+
 /* The peer's renegotiation adds an audio and a video line to a call whose
  * microphone and speaker are at 0 (mute, hold) and that sends no video,
  * while the shared camera is open for a preview: A's answer sends on both
@@ -2751,7 +2965,7 @@ static const struct { const char *name; void (*fn)(void); } tests[] = {
     { "callback", t_callback }, { "refused", t_refused },
 #ifdef TEST_WEBRTC_HOOKS
     { "hooks", t_hooks }, { "republish", t_republish }, { "pulse", t_pulse }, { "reap", t_reap }, { "screen_stop", t_screen_stop },
-    { "screen_camera_gone", t_screen_camera_gone }, { "muted", t_muted },
+    { "screen_camera_gone", t_screen_camera_gone }, { "screen_track", t_screen_track }, { "muted", t_muted },
     { "audio_resume", t_audio_resume },
 #endif
     { "exit", t_exit }, { "flood", t_flood },

@@ -165,6 +165,9 @@
  *   1.9  TACKY_MEDIA_CAP_CERTIFICATE, tacky_media_generate_certificate and
  *        tacky_media_peer_config.certificate (a DTLS certificate made
  *        before the pc, for a fingerprint bound in the signalling first)
+ *   1.10 TACKY_MEDIA_CAP_SCREEN_TRACK, tacky_media_add_screen_track and
+ *        tacky_media_remove_track (the shared screen on a sender of its
+ *        own beside the camera's)
  */
 
 #ifndef TACKY_MEDIA_H
@@ -190,7 +193,7 @@ extern "C" {
 /* ------------------------------------------------------------------ */
 
 #define TACKY_MEDIA_ABI_MAJOR 1
-#define TACKY_MEDIA_ABI_MINOR 9
+#define TACKY_MEDIA_ABI_MINOR 10
 #define TACKY_MEDIA_ABI_VERSION ((uint32_t)((TACKY_MEDIA_ABI_MAJOR << 16) | TACKY_MEDIA_ABI_MINOR))
 
 /* The ABI the library implements: (major << 16) | minor. */
@@ -336,12 +339,20 @@ typedef enum {
                                             works: a video track of ours is sent
                                             as 2 or 3 simulcast layers (an SFU's
                                             publisher) */
-    TACKY_MEDIA_CAP_CERTIFICATE    = 1u << 22  /* ABI 1.9: tacky_media_generate_certificate
+    TACKY_MEDIA_CAP_CERTIFICATE    = 1u << 22, /* ABI 1.9: tacky_media_generate_certificate
                                             works and a pc made with
                                             tacky_media_peer_config.certificate
                                             uses that certificate for DTLS */
+    TACKY_MEDIA_CAP_SCREEN_TRACK   = 1u << 23  /* ABI 1.10: tacky_media_add_screen_track
+                                            and tacky_media_remove_track work: a
+                                            pc sends the shared screen on a
+                                            second, send-only video track beside
+                                            the camera's, added and removed while
+                                            the pc is up (comes with
+                                            SCREEN_CAPTURE, RENEGOTIATE and
+                                            SENDONLY) */
 } tacky_media_cap;
-#define TACKY_MEDIA_CAP_COUNT 23
+#define TACKY_MEDIA_CAP_COUNT 24
 
 /* The name of one flag ("audioDevices", ...), NULL if it is not one. */
 TACKY_MEDIA_API const char *tacky_media_capability_name(tacky_media_cap flag);
@@ -734,6 +745,39 @@ TACKY_MEDIA_API int tacky_media_attach_video_sender(tacky_media_pc *pc, const ch
  * the camera opened only when it is enabled. One screen for
  * the process, shared by every sender on it, as the camera is. */
 #define TACKY_MEDIA_SCREEN_DEVICE "screen"
+
+/* The shared screen on a sender of its own (ABI 1.10, with
+ * TACKY_MEDIA_CAP_SCREEN_TRACK): a second, send-only video track named
+ * `track` on the pc, beside the one tacky_media_add_track made for the
+ * camera or with none, before the pc's first offer or while it is up; it is
+ * in the pc's next offer (tacky_media_set_local_description, type offer) as
+ * a line of its own, its msid's track id `track`, one layer whatever
+ * tacky_media_set_video_layers said. It sends nothing until
+ * tacky_media_attach_video_sender names it with TACKY_MEDIA_SCREEN_DEVICE
+ * (the only device it takes): the user's pick then, the screen's preview
+ * stream as videoChannel direction preview with this track's name, and the
+ * camera's sender, device and preview untouched; tacky_media_set_video_enabled
+ * and tacky_media_set_video_device stay the camera's sender's. A screen that
+ * cannot be captured, and one that ends by itself, are deviceLost kind
+ * camera id TACKY_MEDIA_SCREEN_DEVICE on the pc: the track sends nothing more
+ * and the caller removes it. One screen track per pc, and not while the
+ * camera's sender is on the screen (tacky_media_set_video_device):
+ * TACKY_MEDIA_E_STATE; TACKY_MEDIA_E_EXISTS for a track name the pc has. The
+ * frame transform and the codec preference of the pc apply to it. An
+ * optional symbol outside the ABI's table, as tacky_media_set_screen_parent:
+ * libtackymedia_webrtc has it, libtackymedia (one video sender, no
+ * renegotiation) does not. */
+TACKY_MEDIA_API int tacky_media_add_screen_track(tacky_media_pc *pc, const char *track);
+
+/* Take the screen track tacky_media_add_screen_track made off the pc (ABI
+ * 1.10): its capture is let go at once (the portal session ends unless
+ * another pc shares the same screen), its sender leaves the pc and its line
+ * is inactive in the pc's next offer, which the caller asks for; a later
+ * tacky_media_add_screen_track is a new line. The camera's sender goes on
+ * as it was. TACKY_MEDIA_E_INVALID for a track that is not the pc's screen
+ * track: the other tracks stay for the pc's life. An optional symbol, as
+ * tacky_media_add_screen_track. */
+TACKY_MEDIA_API int tacky_media_remove_track(tacky_media_pc *pc, const char *track);
 
 /* The window the screen picker comes up over (libtacky 1.3.0): the handle
  * xdg-desktop-portal's ScreenCast.Start takes as parent_window,

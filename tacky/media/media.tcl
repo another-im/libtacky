@@ -135,6 +135,23 @@
 #                 (webrtc: tacky_media_set_video_layers, tacky-media ABI
 #                 1.8; since 1.3.0-rc9). Asked only of a backend that
 #                 declares it
+#   screenTrack   the shared screen goes on a video track of its own beside
+#                 the camera's (since 1.5.0; tacky-media ABI 1.10): addTrack
+#                 -kind video -direction sendonly -source screen on a pc,
+#                 before its first offer or while it is up, then
+#                 attachVideoSender -device-id screen on that track starts
+#                 the capture (the screen's preview is videoChannel
+#                 direction preview with that track's name), removeTrack
+#                 takes it off and lets the capture go, and the caller asks
+#                 for the pc's next offer either time; the camera's sender
+#                 and setVideoEnabled / setVideoDevice are untouched. A
+#                 screen that cannot be captured or that ends by itself is
+#                 deviceLost kind camera id screen, after which the caller
+#                 removes the track. webrtc declares it where it declares
+#                 screenCapture (desktop Linux). The page has shared its
+#                 screen beside its camera on an SFU publisher since 1.3.0
+#                 (<MediaAddScreen>) without this flag, which is about the
+#                 backends in this process
 #   frameTransform  every encoded frame of a pc passes through a transform
 #                 the caller sets (setFrameTransform, since 1.3.0): a C
 #                 function and its context, tacky-media's frame transform
@@ -207,13 +224,18 @@
 #     ;# a DTLS certificate made before its pc, F its SHA-256 fingerprint
 #   tacky::media closePeer  <pc>
 #   tacky::media addTrack   <pc> <track> -kind audio|video ?-direction <d>?
+#                           ?-source screen?
+#     ;# -source screen (since 1.5.0, the `screenTrack` capability): the
+#     ;# shared screen's own send-only video track beside the camera's
 #   tacky::media removeTrack <pc> <track>
-#     ;# since 1.3.0: take our track off a pc that is up and renegotiate
-#     ;# (the pc reports its new offer), what an SFU call's shared screen
-#     ;# needs to stop. Only the page takes it, for the track `screen` of
-#     ;# an SFU publisher (<MediaRemoveScreen>); the native backends (one
-#     ;# video sender per pc, kept for the pc's life) and the host app (no
-#     ;# renegotiation) throw
+#     ;# since 1.3.0: take our track off a pc that is up and renegotiate,
+#     ;# what an SFU call's shared screen needs to stop. The page takes it
+#     ;# for the track `screen` of an SFU publisher (<MediaRemoveScreen>)
+#     ;# and reports its new offer; a native backend declaring
+#     ;# `screenTrack` (since 1.5.0) takes it for the track addTrack
+#     ;# -source screen made, and the caller asks for the new offer
+#     ;# (setLocalDescription -type offer). The other native tracks stay
+#     ;# for the pc's life, and the host app (no renegotiation) throws
 #   tacky::media republishTrack <pc> <track>
 #     ;# since 1.5.0: a track of ours on a line of its own under new SSRCs
 #     ;# in the pc's next offer, the line it had inactive, for an SFU
@@ -386,7 +408,7 @@ namespace eval ::tacky::media {
         autoAnswer sdpSanitize trickleIce sharedCapture dataChannel
         audioCalls videoCalls iceRestart restartIce preview dataBackpressure
         renegotiate screenCapture multiReceive recvonlyOffer sendonly frameTransform frameCryptor
-        simulcast certificate
+        simulcast certificate screenTrack
     }
 
     # Key rings opened (frameCryptor): ring -> 1.

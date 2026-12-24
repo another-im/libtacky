@@ -1087,8 +1087,9 @@ uint32_t Capabilities() {
            TACKY_MEDIA_CAP_FRAME_TRANSFORM | TACKY_MEDIA_CAP_MULTI_RECEIVE |
            TACKY_MEDIA_CAP_RECVONLY_OFFER | TACKY_MEDIA_CAP_SENDONLY | TACKY_MEDIA_CAP_SIMULCAST |
            TACKY_MEDIA_CAP_CERTIFICATE |
+           // The screen's own track is of use only where a screen is captured.
            (ScreenCompiled() || getenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN") != nullptr
-                ? TACKY_MEDIA_CAP_SCREEN_CAPTURE : 0u);
+                ? TACKY_MEDIA_CAP_SCREEN_CAPTURE | TACKY_MEDIA_CAP_SCREEN_TRACK : 0u);
 }
 
 struct DeviceIn {
@@ -1694,6 +1695,34 @@ int tacky_media_republish_track(tacky_media_pc* pc, const char* track) {
             return TACKY_MEDIA_OK;
         }
         return TACKY_MEDIA_E_INVALID;
+    });
+}
+
+// ABI 1.10: the shared screen on a sender of its own beside the camera's.
+int tacky_media_add_screen_track(tacky_media_pc* pc, const char* track) {
+    if (Empty(track)) return TACKY_MEDIA_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        if ((Capabilities() & TACKY_MEDIA_CAP_SCREEN_TRACK) == 0) return TACKY_MEDIA_E_UNSUPPORTED;
+        if (peer->local_tracks.count(track) != 0) return TACKY_MEDIA_E_EXISTS;
+        if (pc->no_video || pc->data) return TACKY_MEDIA_E_STATE;
+        // One screen per pc: on a track of its own, or on the camera's sender.
+        if (VideoHasScreenTrack(peer) || VideoOnScreen(peer)) return TACKY_MEDIA_E_STATE;
+        std::string err;
+        if (!VideoAddScreenTrack(peer, track)) return TACKY_MEDIA_E_FAILURE;
+        if (!SetDirection(peer, track, TACKY_MEDIA_SENDONLY, &err)) {
+            VideoRemoveScreenTrack(peer, track);
+            return TACKY_MEDIA_E_FAILURE;
+        }
+        ApplyCodecPrefs(peer);
+        TransformInstall(peer);
+        return TACKY_MEDIA_OK;
+    });
+}
+
+int tacky_media_remove_track(tacky_media_pc* pc, const char* track) {
+    if (Empty(track)) return TACKY_MEDIA_E_INVALID;
+    return OnPc(pc, [&](Peer* peer) {
+        return VideoRemoveScreenTrack(peer, track) ? TACKY_MEDIA_OK : TACKY_MEDIA_E_INVALID;
     });
 }
 
