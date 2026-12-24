@@ -3630,10 +3630,18 @@ tacky::type tacky_muc {
         # (preview, which answers strangers), then to the address itself.
         # The one that knows it is joined natively; where neither does, and
         # with no token to show, the address is joined as the XEP-0045 room
-        # it reads as.
+        # it reads as. Only on a service known as a MUX one, or that says so
+        # now: a password is shown to no address but the invitation's own
+        # where x.y and x may be strangers to each other.
         if {$password ne "" && $stanza ne "" && [xsearch $stanza -get @type] eq "error"
                 && [$client has mux]
                 && [regexp {^([^.@/]+)\.[^@/]+@([^@/]+)$} $room -> rlocal domain]} {
+            if {![$client mux OnMuxDomain $room]} {
+                $client iq request -type get -to $domain \
+                    -payload [j query -ns http://jabber.org/protocol/disco#info] \
+                    -command [mymethod AcceptInviteOn $domain $room $jid $password $stanza]
+                return
+            }
             set r [jid norm $rlocal@$domain]
             jlog inform "muc: the invite to $room: its info was refused ([dict get [stanza_error $stanza] condition]); asking whether its token is the MUX room $r's or its own"
             $client mux preview -room $r -token $password \
@@ -3659,6 +3667,18 @@ tacky::type tacky_muc {
         }
         if {![catch {$client mux IsMuxRoom $room} isMux] && $isMux} {
             $self AcceptMuxRoom $room $jid $password
+            return
+        }
+        $client bookmarks item -jid $jid -autojoin 1 -password $password
+    }
+
+    # What DOMAIN, the service of an invitation's room that hides itself
+    # (STANZA its refusal), says it is: a MUX one, whose rooms the token is
+    # asked of, or any other, whose room is joined with the password.
+    method AcceptInviteOn {domain room jid password stanza answer} {
+        catch {$client mux ServiceOf $domain $answer}
+        if {![catch {$client mux OnMuxDomain $room} mux] && $mux} {
+            $self AcceptInviteAs $room $jid $password $stanza
             return
         }
         $client bookmarks item -jid $jid -autojoin 1 -password $password
