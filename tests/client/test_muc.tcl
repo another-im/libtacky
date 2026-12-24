@@ -1988,6 +1988,58 @@ test muc-accept-relayed-invite-to-a-mux-channel-joins-room-and-channel \
             [dict get [c bookmarks Row $room] autojoin] [dict get [c bookmarks Row $ch] autojoin]
     } -result {proj@mux.example.com {{proj@mux.example.com all} {proj.dev@mux.example.com all}} 1 1}
 
+# $jid's disco#info refused.
+proc muc_info_refused {jid condition} {
+    c.conn feed [j iq -type error -from $jid -id [xsearch [muc_info_query $jid] -get @id] {
+        j error -type cancel { j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+}
+
+# mux-0 §3: a room's address may hold dots, so x.y@D is a channel of x@D
+# only where the service says so.
+proc mux_preview_answer {to {name ""}} {
+    set iq [mux_iq preview]
+    if {[xsearch $iq -get @to] ne $to} { return "asked [xsearch $iq -get @to]" }
+    if {$name eq ""} {
+        c.conn feed [j iq -type error -from $to -id [xsearch $iq -get @id] {
+            j error -type auth { j not-authorized -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+    } else {
+        c.conn feed [j iq -type result -from $to -id [xsearch $iq -get @id] {
+            j preview -ns $::NS_MUX {
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body ${::NS_MUX}#room-info }
+                    j field -var name { j value -body $name }
+                }
+            }
+        }]
+    }
+    return ok
+}
+
+test muc-accept-invite-to-a-dotted-address-that-hides \
+    {a tokened invite to x.y whose disco#info is refused: the token shown to x, which knows it, is a channel's: x joined natively; known to x.y alone, x.y is a room and joined itself; known to neither, x.y is joined as a XEP-0045 room with it} \
+    {*}$muc_common \
+    -body {
+        set out {}
+        foreach {n knows} {1 x 2 xy 3 none} {
+            set x a$n@mux.example.com
+            set xy a$n.b@mux.example.com
+            c.conn feed [muc_invite sid inv-6$n from $xy password Zk3v]
+            c muc accept_invite -chat $xy?join -id [row_id_of c $xy?join [muc_invite_ts $xy?join]]
+            muc_info_refused $xy item-not-found
+            lappend out [mux_preview_answer $x [expr {$knows eq "x" ? "X" : ""}]]
+            if {$knows ne "x"} { lappend out [mux_preview_answer $xy [expr {$knows eq "xy" ? "XY" : ""}]] }
+            if {[set join [mux_iq join]] ne ""} {
+                lappend out [xsearch $join -get @to] [xsearch $join join token -get body]
+            }
+            c.conn clear
+            set bm [c bookmarks Row $xy]
+            if {$bm ne ""} { lappend out [dict get $bm autojoin] [dict get $bm password] }
+        }
+        set out
+    } -result {ok a1@mux.example.com Zk3v ok ok a2.b@mux.example.com Zk3v ok ok 1 Zk3v}
+
 # Membership is the bookmark, however it moves: every invite to the room
 # follows it, the one in someone's 1:1 as much as the room's own.
 test muc-invite-state-follows-membership {an invite's state tracks the room's bookmark} \
@@ -2275,6 +2327,39 @@ test muc-direct-invite-with-a-password-to-a-mux-room-stays-direct \
         c muc direct_invite -jid proj@mux.example.com -to bob@example.com -password tok
         list [mux_invites] [muc_info_query proj@mux.example.com]
     } -result {{{bob@example.com direct tok}} {}}
+
+test muc-accept-invite-without-a-token-never-joins-another-room \
+    {an invite without a password to x.y whose disco#info is refused joins x.y as a room, never x natively, whatever is known of x} \
+    {*}$muc_common \
+    -body {
+        mux_known
+        set xy proj.b@mux.example.com
+        c.conn feed [muc_invite sid inv-70 from $xy password ""]
+        c muc accept_invite -chat $xy?join -id [row_id_of c $xy?join [muc_invite_ts $xy?join]]
+        muc_info_refused $xy item-not-found
+        list [mux_iq join] [dict get [c bookmarks Row $xy] autojoin]
+    } -result {{} 1}
+
+test muc-direct-invite-to-a-dotted-address-asks-what-it-is \
+    {direct_invite to x.y, x known as a MUX room, asks x.y what it is first: a room of that name gets a token of its own, a channel one of x scoped to it, and one that does not say goes out as it is} \
+    {*}$muc_common \
+    -body {
+        set room proj@mux.example.com
+        set out {}
+        foreach {xy how} {proj.a@mux.example.com room proj.c@mux.example.com channel proj.d@mux.example.com error} {
+            mux_known
+            c muc direct_invite -jid $xy -to bob@example.com
+            lappend out [mux_invites]
+            switch -- $how {
+                room { mux_info $xy room $xy {join-model open}; mux_info $xy room $xy {join-model open} }
+                channel { mux_info $xy channel $room {privacy hats}; mux_info $room room $room {join-model open} }
+                error { muc_info_refused $xy item-not-found }
+            }
+            set iq [mux_iq request]
+            lappend out [if {$iq ne ""} { xsearch $iq -get @to }] [mux_token] [mux_invites]
+        }
+        set out
+    } -result {{} proj.a@mux.example.com {} {{bob@example.com direct Zk3v}} {} proj@mux.example.com proj.c@mux.example.com {{bob@example.com direct Zk3v}} {} {} none {{bob@example.com direct {}}}}
 
 # What direct_invite sends, as the invitee's libtacky gets it: one row, in
 # the inviter's chat, in our words; none with the room's JID, and no

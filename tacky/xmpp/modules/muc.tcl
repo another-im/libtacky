@@ -3313,13 +3313,33 @@ tacky::type tacky_muc {
             error "muc direct_invite: -continue is true or false, not \"$opts(-continue)\""
         }
         # A MUX room or channel (mux-0 §5.3): how depends on what a
-        # stranger sees of it (DirectInviteMux).
-        if {$opts(-password) eq "" && [$client has mux] && [set r [$self MuxRoomOf $room]] ne ""} {
+        # stranger sees of it (DirectInviteMux). An address of a MUX
+        # service not known yet says what it is first: x.y may be a channel
+        # of x or a room of that name (mux-0 §3).
+        if {$opts(-password) eq "" && [$client has mux]} {
             set opts(-jid) $room
-            $self DirectInviteAsk $r $r [array get opts]
-            return
+            if {[$self MuxRoomOf $room] ne ""} {
+                $self DirectInviteLearnt $room [array get opts] ""
+                return
+            }
+            if {![catch {$client mux OnMuxDomain $room} mux] && $mux} {
+                $client iq request -type get -to $room \
+                    -payload [j query -ns http://jabber.org/protocol/disco#info] \
+                    -command [mymethod DirectInviteLearnt $room [array get opts]]
+                return
+            }
         }
         $self DirectInviteSend {*}[array get opts]
+    }
+
+    method DirectInviteLearnt {room invite stanza} {
+        if {$stanza ne ""} { catch {$client mux LearnInfo $room $stanza} }
+        set r [$self MuxRoomOf $room]
+        if {$r eq ""} {
+            $self DirectInviteSend {*}$invite
+        } else {
+            $self DirectInviteAsk $r $r $invite
+        }
     }
 
     method DirectInviteAsk {jid r invite} {
@@ -3468,8 +3488,8 @@ tacky::type tacky_muc {
             set AcceptedInvites($room) $before
         }
         if {$password eq ""} {
-            # A MUX room or channel (known, or a channel's shape: room.chan@
-            # service) is no XEP-0045 room to bookmark blindly: a private
+            # A MUX room or channel (known, or an address that may be a
+            # channel's: room.chan@service) is no XEP-0045 room to bookmark blindly: a private
             # room's channel answers a non-member "No such room", and the
             # bookmark would be dropped again at once. Its room's native join
             # first; then the channel. One a room relayed is asked too: a
@@ -3508,29 +3528,24 @@ tacky::type tacky_muc {
         if {$stanza ne ""} { catch {$client mux LearnInfo $room $stanza} }
         # A MUX channel hides itself from whoever is not in its room yet
         # (its disco#info answers item-not-found), so an invitation to a
-        # channel (the channel's JID and a token scoped to it) cannot be told from a XEP-0045 room by its info:
-        # joined as one, it was refused "No such room" and nothing ever
-        # reached the channel's group. A channel's JID is room.chan@service
-        # (mux-0 §2): the token is shown to the service first (preview,
-        # which answers strangers), and a service that knows it is a MUX
-        # one, the room's native join redeems it.
-        if {$stanza ne "" && [xsearch $stanza -get @type] eq "error" && [$client has mux]
-                && [regexp {^([^.@/]+)\.[^.@/]+@([^@/]+)$} $room -> rlocal domain]} {
+        # channel (the channel's JID and a token scoped to it) cannot be
+        # told from one to a room by its info: joined as a room, it was
+        # refused "No such room" and nothing ever reached the channel's
+        # group. A channel's JID is mostly room.chan@service, but a room's
+        # may have that form too (mux-0 §3), so the form only says whom to
+        # ask: the token is shown to the room it would be a channel of
+        # (preview, which answers strangers), then to the address itself.
+        # The one that knows it is joined natively; where neither does, and
+        # with no token to show, the address is joined as the XEP-0045 room
+        # it reads as.
+        if {$password ne "" && $stanza ne "" && [xsearch $stanza -get @type] eq "error"
+                && [$client has mux]
+                && [regexp {^([^.@/]+)\.[^@/]+@([^@/]+)$} $room -> rlocal domain]} {
             set r [jid norm $rlocal@$domain]
-            jlog inform "muc: the invite to $room: its info was refused ([dict get [stanza_error $stanza] condition]); asking whether it is a channel of the MUX room $r"
-            if {$password eq ""} {
-                # No token to show: the room's native join as we are (a
-                # member already, or an open room) is the only way in; a
-                # refusal is said (mux <JoinRefused>), nothing bookmarked.
-                $self AcceptChannelInvite $room $jid "" $r ""
-                return
-            }
-            $client mux preview -room $room -token $password \
+            jlog inform "muc: the invite to $room: its info was refused ([dict get [stanza_error $stanza] condition]); asking whether its token is the MUX room $r's or its own"
+            $client mux preview -room $r -token $password \
                 -command [mymethod AcceptChannelInvite $room $jid $password $r] \
-                -onerror [list apply {{client jid password room text} {
-                    jlog inform "muc: the invite to $room is no MUX channel's ($text): joined as a room"
-                    $client bookmarks item -jid $jid -autojoin 1 -password $password
-                }} $client $jid $password $room]
+                -onerror [mymethod AcceptDottedRoom $room $jid $password]
             return
         }
         # An invitation to a MUX channel with requirements (no XEP-0045
@@ -3550,15 +3565,34 @@ tacky::type tacky_muc {
             return
         }
         if {![catch {$client mux IsMuxRoom $room} isMux] && $isMux} {
-            $client mux join -room $room -token $password \
-                -subscriptions [if {$password eq ""} {list $room all}] \
-                -command [list apply {{client jid r} {
-                    $client bookmarks item -jid $jid -autojoin 1 -password ""
-                }} $client $jid] \
-                -onerror [mymethod AcceptInviteRefused $room]
+            $self AcceptMuxRoom $room $jid $password
             return
         }
         $client bookmarks item -jid $jid -autojoin 1 -password $password
+    }
+
+    method AcceptMuxRoom {room jid password} {
+        $client mux join -room $room -token $password \
+            -subscriptions [if {$password eq ""} {list $room all}] \
+            -command [list apply {{client jid r} {
+                $client bookmarks item -jid $jid -autojoin 1 -password ""
+            }} $client $jid] \
+            -onerror [mymethod AcceptInviteRefused $room]
+    }
+
+    # The invitation's token is not one of the room the address x.y would
+    # be a channel of: a room x.y that hides itself knows it, else the
+    # address is no MUX one's and the password a room's.
+    method AcceptDottedRoom {room jid password text} {
+        jlog inform "muc: the invite to $room is no MUX channel's ($text); asking the room itself"
+        $client mux preview -room $room -token $password \
+            -command [list apply {{self room jid password preview} {
+                $self AcceptMuxRoom $room $jid $password
+            }} $self $room $jid $password] \
+            -onerror [list apply {{client jid password room text} {
+                jlog inform "muc: $room is no MUX room either ($text): joined as a room"
+                $client bookmarks item -jid $jid -autojoin 1 -password $password
+            }} $client $jid $password $room]
     }
 
     # A MUX channel's invitation the service recognised (its preview
@@ -3598,22 +3632,17 @@ tacky::type tacky_muc {
         catch {$client bookmarks item -jid $c -autojoin 1 -password ""}
     }
 
-    # The MUX room JID belongs to (itself for a room), "" for none known:
-    # by what mux learnt, else by a channel's shape under a room known as
-    # MUX (a channel just made, not listed yet).
+    # The MUX room JID belongs to (itself for a room) by what mux learnt,
+    # "" for none known: never by the form of the address.
     method MuxRoomOf {jid} {
         if {![catch {$client mux ChannelOf $jid} ch] && $ch ne ""} { return [dict get $ch room] }
-        if {[regexp {^([^.@/]+)\.[^.@/]+@([^@/]+)$} $jid -> rlocal domain]
-                && ![catch {jid norm $rlocal@$domain} r]
-                && ![catch {$client mux IsMuxRoom $r} isMux] && $isMux} {
-            return $r
-        }
         return ""
     }
 
-    # A channel's JID by its shape (mux-0 §2: room.chan@service).
+    # An address that may be a MUX channel's, or a room's with a dot in it
+    # (mux-0 §3): it is asked which.
     method MuxShaped {jid} {
-        regexp {^[^.@/]+\.[^.@/]+@[^@/]+$} $jid
+        regexp {^[^.@/]+\.[^@/]+@[^@/]+$} $jid
     }
 
     method AcceptInviteRefused {room text} {
