@@ -7436,7 +7436,7 @@ tacky::type tacky_omemo {
     # or not. An error is no "no" either way: mux MustEncrypt then decides
     # (IsChannel), and a room it cannot tell of is encrypted.
     method ModePending {room} {
-        expr {![catch {$client has mux} m] && $m && ![catch {$client mux ModePending $room} p] && $p}
+        expr {![catch {$client has mux} m] && $m && ![catch {$client mux ModePending $room?join} p] && $p}
     }
 
     # Returns once $room's mode is known; while it is pending (ModePending)
@@ -7453,11 +7453,11 @@ tacky::type tacky_omemo {
     method ModeWait {room} {
         set room [roomOf $room]
         if {$room eq "" || [catch {$client has mux} m] || !$m} return
-        if {![catch {$client mux Unwritable $room} u] && $u} {
+        if {![catch {$client mux Unwritable $room?join} u] && $u} {
             return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
                 "not sent to $room: it is encrypted in a way this version does not know"
         }
-        if {![catch {$client mux LobbyChoice $room} c] && $c eq "required"} {
+        if {![catch {$client mux LobbyChoice $room?join} c] && $c eq "required"} {
             return -code error -errorcode TACKY_OMEMO_NOT_READY \
                 "whether to go on encrypting in $room is the user's to choose first"
         }

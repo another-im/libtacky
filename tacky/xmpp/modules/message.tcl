@@ -18074,9 +18074,8 @@ tacky::type tacky_message {
     # written the same way, and its rows are judged by the choice.
     method LobbyPending {chatJid} {
         if {![string match {*\?join} $chatJid] || ![$client has mux]} { return 0 }
-        set room [string range $chatJid 0 end-5]
-        expr {(![catch {$client mux ModePending $room} p] && $p)
-            || (![catch {$client mux LobbyChoice $room} c] && $c eq "required")}
+        expr {(![catch {$client mux ModePending $chatJid} p] && $p)
+            || (![catch {$client mux LobbyChoice $chatJid} c] && $c eq "required")}
     }
 
     # mux:<ModeSettled> -jid J: the room said what it is.
@@ -18118,7 +18117,7 @@ tacky::type tacky_message {
             return 1
         } trap TACKY_OMEMO_TERMINAL {emsg} {
             jlog debug "RetrySend $chatJid oid=$oid: $emsg, marking failed"
-            dict unset LobbyParked $chatJid $oid
+            if {[dict exists $LobbyParked $chatJid]} { dict unset LobbyParked $chatJid $oid }
             $self MarkOutgoingFailed $chatJid $oid encrypt 0 $emsg
             return 1
         }
