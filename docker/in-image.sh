@@ -40,6 +40,9 @@ for a in "$@"; do
     esac
 done
 [ "${#goals[@]}" -gt 0 ] || goals=(all test)
+# SQLCipher's sources and objects too are the image's own: the release's first
+# run unpacks them anew, under whatever the linux image builds meanwhile.
+[ "$tree" = linux ] || vars=("SQLCIPHER_BUILD=$build/sqlcipher" ${vars[@]+"${vars[@]}"})
 
 run() {
     make -C /src \
