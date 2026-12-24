@@ -10,6 +10,9 @@
 # and dummy audio device on a default build, datachannel with its audio devices
 # stubbed out below on a MEDIA_BACKEND=datachannel one; nothing here depends on
 # which.
+# The webrtc backend's synthetic screen, for the screen case below: said
+# before the media backend opens, which is when it declares what it captures.
+set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) 1
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -338,6 +341,60 @@ namespace eval ::test::calls_int {
                 [llength [set ::test::calls_int::JulietWarnings]] \
                 [loggedCalls $ROMEO $JULIET $sid] [loggedCalls $JULIET $ROMEO $sid]
         } -result {{1 1 8 1} 1 1 1 1 0 0 {{ended out 1}} {{ended in 1}}}
+
+    # --- The screen in a one-to-one call (issue #101) ---
+    #
+    # A one-to-one call carries one video content: the screen goes on it in
+    # place of the camera (set_video -source screen), the peer told by the
+    # content's category, nothing renegotiated and nothing dropped. Camera
+    # and screen at the same time is a call on an SFU's (calls status'
+    # screen_with_camera; test_mux_voice.tcl's mux-voice-camera-and-screen),
+    # and a peer that knows one video gets one from us whatever we run.
+    ::tcltest::testConstraint screenMedia [expr {[server_media_backend] eq "webrtc"}]
+
+    proc rowOf {acc sid} {
+        foreach c [tacky calls list -acc $acc] {
+            if {[dict get $c sid] eq $sid} { return $c }
+        }
+        return {}
+    }
+
+    test calls-int-video-call-shares-the-screen-in-place-of-the-camera \
+        {Romeo's video call to Juliet on the webrtc backend's synthetic screen: set_video -source screen with set_screen_share puts the screen on the call's one video, Juliet's row says category screen; back to the camera it says camera; no content is added or removed (no <Renegotiated> on either side), both stay active with video both ways, nobody is warned, and the call ends by the hang-up alone} \
+        {*}$common -constraints {withServer realMedia screenMedia} -body {
+            variable Reneg {}
+            foreach acc [list $ROMEO $JULIET] {
+                tacky listen -tag calls_int calls <Renegotiated> -acc $acc \
+                    [list apply {{acc ev} { lappend ::test::calls_int::Reneg [list $acc $ev] }} $acc]
+            }
+            set sid [tacky calls start -acc $ROMEO -to $JULIET -video 1]
+            waitUntil {[set ::test::calls_int::IncomingSid] eq $sid}
+            tacky calls accept -acc $JULIET -sid $sid
+            waitUntil {
+                "active" in [::test::calls_int::states Romeo $sid] &&
+                "active" in [::test::calls_int::states Juliet $sid]
+            } 30000
+            set out [list [dict get [tacky calls status -acc $ROMEO] screen]]
+            tacky calls set_video -acc $ROMEO -sid $sid -on 1 -source screen
+            tacky calls set_screen_share -acc $ROMEO -sid $sid -enabled 1
+            waitUntil {[dict getdef [::test::calls_int::rowOf $::test::calls_int::JULIET $sid] category ""] eq "screen"} 15000
+            lappend out [dict getdef [rowOf $JULIET $sid] category ""]
+            tacky calls set_video -acc $ROMEO -sid $sid -on 1 -source camera
+            tacky calls set_screen_share -acc $ROMEO -sid $sid -enabled 0
+            waitUntil {[dict getdef [::test::calls_int::rowOf $::test::calls_int::JULIET $sid] category ""] eq "camera"} 15000
+            set rr [rowOf $ROMEO $sid]
+            set jr [rowOf $JULIET $sid]
+            lappend out [dict getdef $jr category ""] [dict get $rr state] [dict get $jr state] \
+                [dict getdef $rr video_local 0] [dict getdef $jr video_remote 0] [llength $Reneg] \
+                [llength [set ::test::calls_int::RomeoWarnings]] [llength [set ::test::calls_int::JulietWarnings]]
+            tacky calls hangup -acc $ROMEO -sid $sid
+            waitUntil {
+                "ended" in [::test::calls_int::states Romeo $sid] &&
+                "ended" in [::test::calls_int::states Juliet $sid]
+            }
+            lappend out [expr {"failed" in [::test::calls_int::states Romeo $sid]}] \
+                [expr {"failed" in [::test::calls_int::states Juliet $sid]}]
+        } -result {1 screen camera active active 1 1 0 0 0 0 0}
 
     # --- Hang-up after an answered XEP-0353 call, at each point ---
     #

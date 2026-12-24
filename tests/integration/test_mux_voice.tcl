@@ -28,6 +28,13 @@
 #              no audio; undeafened, it hears again, unmuted as before
 #   hand       vox2's raised hand is in its item at the other two
 #   camera     vox1's camera is a CAMERA track at LiveKit and <camera/>
+#   both       vox1 shares its screen beside its camera (issue #101; the
+#              webrtc backend's synthetic screen,
+#              TACKY_MEDIA_WEBRTC_FAKE_SCREEN): LiveKit lists a CAMERA and
+#              a SCREEN_SHARE track of vox1's; vox2 watches the screen and
+#              decodes it beside the camera; the camera off leaves the
+#              share, the share's end leaves the camera, the screen is
+#              shared again, and nobody leaves the call
 #   mute       vox1 server-mutes vox2: enforced at LiveKit, unmute refused
 #   mic-back   vox2 heard again once the mute is lifted, muted in the call
 #              or before joining it
@@ -43,6 +50,9 @@
 # Needs MUX_E2E=1 and MUX_LIVEKIT_API/_KEY/_SECRET (with_mux.sh); skipped
 # otherwise. The installation's matrix_rtc_private_focus is 1 here, so the
 # client dials the rig's ws://127.0.0.1 SFU.
+# The webrtc backend's synthetic screen, for the `both` case: said before
+# the media backend opens, which is when it declares what it captures.
+set ::env(TACKY_MEDIA_WEBRTC_FAKE_SCREEN) 1
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -699,6 +709,91 @@ namespace eval ::test::muxvoice_int {
             set off [waitItem $B $VC $Oid($A) {apply {{p} { expr {[::test::muxvoice_int::kid $p camera] eq ""} }}} 20000]
             list [expr {$item ne ""}] [expr {"CAMERA" in $srcs}] [expr {$st ne ""}] [expr {$off ne ""}] $sim $decoded
         } -result {1 1 1 1 {true 2} 1}
+
+    # LiveKit's word for OID's tracks in ROOM: {SOURCE muted ..}, once MATCH
+    # takes it or MS ran out.
+    proc lkSources {room oid match {ms 20000}} {
+        set end [expr {[clock milliseconds] + $ms}]
+        while 1 {
+            set out {}
+            foreach t [dict getdef [lkParticipant $room $oid] tracks {}] {
+                lappend out [dict getdef $t source ""] [expr {[dict getdef $t muted false] ? 1 : 0}]
+            }
+            if {[{*}$match $out] || [clock milliseconds] > $end} { return $out }
+            settle 300
+        }
+    }
+    # The largest picture ACC's subscriber in CH decodes: {frames width}.
+    proc seen {acc ch} {
+        set pc [[c $acc] muxvoice Pc $ch sub]
+        if {$pc eq "" || [catch {::tacky::media::rtc::stats $::tacky::media::native::B $pc} vs]} { return {-1 -1} }
+        list [dict getdef $vs videoFramesReceived -1] [dict getdef $vs videoWidthReceived -1]
+    }
+
+    test mux-voice-camera-and-screen \
+        {camera and screen at the same time (issue #101): calls status says screen_with_camera; with vox1's camera on, groupcall set_screen_share adds a SCREEN_SHARE track beside the CAMERA track at LiveKit; vox2 watches it and its row of vox1 has both a camera stream and a screen stream, the screen's 1280 wide picture decoded; vox1's camera off leaves the screen shared and watched; the camera on again and the share ended, LiveKit keeps the camera unmuted and vox2's screen stream goes; shared a second time it is listed again; all three stay in the call} \
+        {*}$common -body {
+            variable A
+            variable B
+            variable VC
+            variable Oid
+            variable LkRoom
+            set has {apply {{want srcs} {
+                foreach {src muted} $want { if {[dict getdef $srcs $src ""] ne $muted} { return 0 } }
+                return 1
+            }}}
+            set out [list [dict getdef [tacky calls status -acc $A] screen_with_camera 0]]
+            tacky groupcall set_video -acc $A -jid $VC -on 1
+            lappend out [expr {[lkSources $LkRoom($VC) $Oid($A) [list {*}$has {CAMERA 0}]] ne ""}]
+            tacky groupcall set_screen_share -acc $A -jid $VC -enabled 1
+            set both [lkSources $LkRoom($VC) $Oid($A) [list {*}$has {CAMERA 0 SCREEN_SHARE 0}]]
+            puts "    vox1's tracks at LiveKit with both on: $both"
+            lappend out [{*}$has {CAMERA 0 SCREEN_SHARE 0} $both]
+            # vox2 watches the screen: both streams in vox1's row.
+            tacky groupcall watch_stream -acc $B -jid $VC -occupant_id $Oid($A) -enabled 1
+            set twoStreams [list apply {{o a} {
+                set r [::test::muxvoice_int::row $a $o]
+                expr {$r ne "" && [dict getdef $r stream ""] ne "" && [dict getdef $r screen ""] ne ""
+                    && [dict getdef $r stream ""] ne [dict getdef $r screen ""]}
+            }} $Oid($A)]
+            lappend out [expr {[waitGet $B $VC $twoStreams 20000] ne ""}]
+            set end [expr {[clock milliseconds] + 20000}]
+            while {[lindex [seen $B $VC] 1] != 1280 && [clock milliseconds] < $end} { settle 300 }
+            puts "    vox2's subscriber video with the screen watched: frames, width [seen $B $VC]"
+            lappend out [lindex [seen $B $VC] 1]
+            set mine [waitGet $A $VC {apply {{a} { expr {[dict getdef $a -screen 0] && [dict getdef $a -camera 0]} }}} 5000]
+            lappend out [expr {$mine ne ""}] [expr {[dict size [dict getdef $mine -screen_preview {}]] > 0}]
+            # The camera off: the share goes on.
+            tacky groupcall set_video -acc $A -jid $VC -on 0
+            lappend out [{*}$has {CAMERA 1 SCREEN_SHARE 0} [lkSources $LkRoom($VC) $Oid($A) [list {*}$has {CAMERA 1 SCREEN_SHARE 0}]]]
+            set f0 [lindex [seen $B $VC] 0]
+            settle 2000
+            lappend out [expr {[lindex [seen $B $VC] 0] > $f0}] \
+                [expr {[waitGet $A $VC {apply {{a} { expr {[dict getdef $a -screen 0] && ![dict getdef $a -camera 1]} }}} 5000] ne ""}]
+            # The camera on, the share ended: the camera stays.
+            tacky groupcall set_video -acc $A -jid $VC -on 1
+            lkSources $LkRoom($VC) $Oid($A) [list {*}$has {CAMERA 0}]
+            tacky groupcall set_screen_share -acc $A -jid $VC -enabled 0
+            set noScreen {apply {{srcs} { expr {[dict getdef $srcs CAMERA ""] eq "0" && [dict getdef $srcs SCREEN_SHARE 1] == 1} }}}
+            set after [lkSources $LkRoom($VC) $Oid($A) $noScreen]
+            puts "    vox1's tracks at LiveKit after the share's end: $after"
+            lappend out [{*}$noScreen $after]
+            lappend out [expr {[waitGet $B $VC [list apply {{o a} {
+                set r [::test::muxvoice_int::row $a $o]
+                expr {$r ne "" && [dict getdef $r stream ""] ne "" && [dict getdef $r screen ""] eq ""}
+            }} $Oid($A)] 20000] ne ""}]
+            set f0 [lindex [seen $B $VC] 0]
+            settle 2000
+            lappend out [expr {[lindex [seen $B $VC] 0] > $f0}]
+            # Shared again: a new track, listed and unmuted.
+            tacky groupcall set_screen_share -acc $A -jid $VC -enabled 1
+            lappend out [{*}$has {CAMERA 0 SCREEN_SHARE 0} [lkSources $LkRoom($VC) $Oid($A) [list {*}$has {CAMERA 0 SCREEN_SHARE 0}]]]
+            tacky groupcall set_screen_share -acc $A -jid $VC -enabled 0
+            lkSources $LkRoom($VC) $Oid($A) $noScreen
+            tacky groupcall set_video -acc $A -jid $VC -on 0
+            lappend out [llength [callIds [waitGet $B $VC [nIn 3] 10000]]] \
+                [llength [lmap e $::test::muxvoice_int::Events($A) { expr {[lindex $e 0] eq "<Left>" ? 1 : [continue]} }]]
+        } -result {1 1 1 1 1280 1 1 1 1 1 1 1 1 1 3 0}
 
     test mux-voice-server-mute \
         {vox1 (owner) server-mutes vox2: vox2's item says <server-mute by=vox1/>, LiveKit takes MICROPHONE from its publish sources, vox2's own unmute is refused; lifted (-value 0), the microphone is allowed again} \
