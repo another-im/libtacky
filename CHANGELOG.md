@@ -25,6 +25,21 @@ Fixed
   carries those whose words the new text still has, and
   `Message.mentions` follows every correction, ours and a peer's; it had
   kept the old text's offsets.
+- **An invitation into a private MUX room reaches clients that ask before
+  they join (anotherim-server issue #8).** Such a room is item-not-found
+  to a stranger, so Gajim dropped `muc direct_invite`'s direct invitation
+  before it could use the token in it. Into a MUX room neither public nor
+  open, and a channel of it every member sees, the invitation now goes
+  through the room (XEP-0045 7.8.2), which makes the invitee a member at
+  once, or files a request when the inviter may not invite; a refusal is
+  `<InviteFailed>`, and the inviter's 1:1 chat keeps the invitation. Open
+  and public rooms, a channel of its own privacy and an explicit
+  `-password` stay direct. The invitee's side: `muc accept_invite` of a
+  relayed invite without a password asks the room what it is and joins a
+  MUX one natively, and a relayed invitation from a room that hides itself
+  is a request once its service answers as a conference or MUX one. The
+  MUC service (`tacky::xmpp::mucservice`) relays an invitation's
+  `<continue/>`.
 - **A room message corrected while the reader was away is one corrected
   message, not one bubble per correction (issue #102).** A correction its
   reader could not tie to the message's author was kept as a message of

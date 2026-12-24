@@ -56,7 +56,8 @@
 # tacky listen muc <Subject> $cmd            ;# -jid $room -nick $nick -subject $text
 # NOTE: MUC messages are delivered via message <New>, not muc events.
 # tacky listen muc <InviteFailed> $cmd        ;# -jid $room -to $jid -error $condition -text $t
-#   The room refused a mediated invite of ours (an error message with its id).
+#   The room refused a mediated invite of ours (an error message with its id),
+#   direct_invite's into a private MUX room included, or a direct one bounced.
 # tacky listen muc <Invite> $cmd             ;# -jid $room -from $inviterJid -reason $t -password $pw -continue $thread
 #   Fires for both XEP-0045 mediated invites and XEP-0249 direct ones (jabber:x:conference) -- identical event either way.
 # tacky listen muc <Decline> $cmd            ;# -jid $room -from $declinerJid -reason $text
@@ -3266,8 +3267,10 @@ tacky::type tacky_muc {
     # Invitations
     # =====================================================================
 
+    # -continue and -thread as direct_invite's (XEP-0045 7.9): its own
+    # when it goes through the room, not the wire's.
     method invite {args} {
-        array set opts {-reason ""}
+        array set opts {-reason "" -continue 0 -thread ""}
         array set opts $args
 
         set now [tacky::clock milliseconds]
@@ -3282,6 +3285,9 @@ tacky::type tacky_muc {
                 j invite -to $opts(-to) {
                     if {$opts(-reason) ne ""} {
                         j reason -body $opts(-reason)
+                    }
+                    if {$opts(-continue)} {
+                        j continue {*}[if {$opts(-thread) ne ""} {list -thread $opts(-thread)}]
                     }
                 }
             }
@@ -3306,38 +3312,96 @@ tacky::type tacky_muc {
         if {![string is boolean -strict $opts(-continue)]} {
             error "muc direct_invite: -continue is true or false, not \"$opts(-continue)\""
         }
-        # A MUX room or channel (mux-0 §5.3) lets in whoever brings a
-        # token of it and nobody else: a private room's channels answer a
-        # stranger item-not-found ("No such room"). An
-        # invitation to one without a password carries a single-use token
-        # made for it here, scoped to the channel when it is one; the
-        # invitee's accept_invite redeems it by the room's native join and
-        # then joins the channel.
+        # A MUX room or channel (mux-0 §5.3): how depends on what a
+        # stranger sees of it (DirectInviteMux).
         if {$opts(-password) eq "" && [$client has mux] && [set r [$self MuxRoomOf $room]] ne ""} {
-            set inv [list -room $r -uses 1]
-            if {$r ne $room} { lappend inv -channel $room }
-            set again [array get opts]
-            $client mux invite {*}$inv \
-                -command [list apply {{self again invite} {
-                    dict set again -password [dict get $invite token]
-                    $self direct_invite {*}$again
-                }} $self $again] \
-                -onerror [list apply {{self again room text} {
-                    # No token ours to make (a member a room does not let
-                    # invite): the invitation as it is, the room's to admit.
-                    jlog warn "muc direct_invite: no invite token for $room ($text); invited without one"
-                    dict set again -password ""
-                    $self DirectInviteSend {*}$again
-                }} $self $again $room]
+            set opts(-jid) $room
+            $self DirectInviteAsk $r $r [array get opts]
             return
         }
         $self DirectInviteSend {*}[array get opts]
     }
 
+    method DirectInviteAsk {jid r invite} {
+        $client iq request -type get -to $jid \
+            -payload [j query -ns http://jabber.org/protocol/disco#info] \
+            -command [mymethod DirectInviteMux $jid $r $invite]
+    }
+
+    # An invitation without a password to a MUX room R or a channel of it,
+    # once JID (R, then the channel) has said what it is. A room neither
+    # public nor open hides itself from strangers: a client that asks its
+    # disco#info before it joins (Gajim) reads item-not-found and drops a
+    # direct invitation, token and all. So that one goes through the room
+    # (XEP-0045 7.8.2), which makes the invitee a member before it relays
+    # it, or, from a member who may not invite, files a request the
+    # invitee's join confirms; a refusal is <InviteFailed>. Everything else
+    # stays direct, with a token: a room strangers see, one that said
+    # nothing, and a channel of its own privacy, which membership of the
+    # room does not open and the token does.
+    method DirectInviteMux {jid r invite stanza} {
+        set room [dict get $invite -jid]
+        set info [::tacky::mux::room_info $jid $stanza]
+        if {$info eq ""} {
+            set direct 1
+        } elseif {$jid eq $r} {
+            set direct [expr {[dict get $info public] || [dict get $info join_model] in {"" open}}]
+        } else {
+            set direct [expr {[dict getdef $info channel privacy ""] ne "inherit"}]
+        }
+        if {$direct} {
+            $self DirectInviteToken $r $invite
+        } elseif {$jid ne $room} {
+            $self DirectInviteAsk $room $r $invite
+        } else {
+            $self invite {*}$invite
+            # The room's copy goes to the invitee alone: ours is kept in
+            # our chat with them, as a direct one's is.
+            $client message StoreOwnInvite [jid norm [jid bare [dict get $invite -to]]] \
+                [$self DirectInviteStanza [new_wire_id] $invite]
+        }
+    }
+
+    # The direct invitation with a single-use token of the room made for
+    # it, scoped to the channel when it is one; the invitee's accept_invite
+    # redeems it by the room's native join and then joins the channel.
+    method DirectInviteToken {r invite} {
+        set room [dict get $invite -jid]
+        set inv [list -room $r -uses 1]
+        if {$r ne $room} { lappend inv -channel $room }
+        $client mux invite {*}$inv \
+            -command [list apply {{self again invite} {
+                dict set again -password [dict get $invite token]
+                $self DirectInviteSend {*}$again
+            }} $self $invite] \
+            -onerror [list apply {{self again room text} {
+                # No token ours to make (a member a room does not let
+                # invite): the invitation as it is, the room's to admit.
+                jlog warn "muc direct_invite: no invite token for $room ($text); invited without one"
+                $self DirectInviteSend {*}$again
+            }} $self $invite $room]
+    }
+
     # direct_invite's stanza, its password (a MUX token) already settled.
     method DirectInviteSend {args} {
-        array set opts {-reason "" -password "" -continue 0 -thread ""}
         array set opts $args
+        set room [jid norm $opts(-jid)]
+        # An id and an origin-id: the copy our archive and our other
+        # devices' carbons keep is then known as ours (message.tcl
+        # ExtractEnvelopeIds), never an invitation to us.
+        set id [new_wire_id]
+        # Kept as `invite`'s are: a bounce of it is told as <InviteFailed>.
+        set now [tacky::clock milliseconds]
+        foreach {k v} [array get SentInvites] {
+            if {$now - [lindex $v 2] > 600000} { unset SentInvites($k) }
+        }
+        set SentInvites($id) [list $room $opts(-to) $now direct]
+        $client write [$self DirectInviteStanza $id $args]
+    }
+
+    method DirectInviteStanza {id invite} {
+        array set opts {-reason "" -password "" -continue 0 -thread ""}
+        array set opts $invite
         set room [jid norm $opts(-jid)]
         set attrs [list -jid $room]
         if {$opts(-password) ne ""} { lappend attrs -password $opts(-password) }
@@ -3352,17 +3416,7 @@ tacky::type tacky_muc {
         # instead (ours files its own words: message.tcl InviteBody).
         set body "[jid norm [jid bare [$client cget -jid]]] invites you to the room $room"
         if {$opts(-reason) ne ""} { append body " ($opts(-reason))" }
-        # An id and an origin-id: the copy our archive and our other
-        # devices' carbons keep is then known as ours (message.tcl
-        # ExtractEnvelopeIds), never an invitation to us.
-        set id [new_wire_id]
-        # Kept as `invite`'s are: a bounce of it is told as <InviteFailed>.
-        set now [tacky::clock milliseconds]
-        foreach {k v} [array get SentInvites] {
-            if {$now - [lindex $v 2] > 600000} { unset SentInvites($k) }
-        }
-        set SentInvites($id) [list $room $opts(-to) $now direct]
-        $client write [j message -to $opts(-to) -id $id {
+        return [j message -to $opts(-to) -id $id {
             j origin-id -ns urn:xmpp:sid:0 -id $id
             j x -ns jabber:x:conference {*}$attrs
             j body -body $body
@@ -3418,8 +3472,10 @@ tacky::type tacky_muc {
             # service) is no XEP-0045 room to bookmark blindly: a private
             # room's channel answers a non-member "No such room", and the
             # bookmark would be dropped again at once. Its room's native join
-            # first; then the channel.
-            if {[$client has mux] && ([$self MuxShaped $room]
+            # first; then the channel. One a room relayed is asked too: a
+            # MUX room made us a member with it, and its native join is
+            # what subscribes us.
+            if {[$client has mux] && ([string match {*\?join} $opts(-chat)] || [$self MuxShaped $room]
                     || (![catch {$client mux ChannelOf $room} ch] && $ch ne ""))} {
                 $client iq request -type get -to $room \
                     -payload [j query -ns http://jabber.org/protocol/disco#info] \
@@ -3495,6 +3551,7 @@ tacky::type tacky_muc {
         }
         if {![catch {$client mux IsMuxRoom $room} isMux] && $isMux} {
             $client mux join -room $room -token $password \
+                -subscriptions [if {$password eq ""} {list $room all}] \
                 -command [list apply {{client jid r} {
                     $client bookmarks item -jid $jid -autojoin 1 -password ""
                 }} $client $jid] \
@@ -3509,7 +3566,12 @@ tacky::type tacky_muc {
     # subscribed, then the channel joined as its room's list says it is.
     method AcceptChannelInvite {c jid password r preview} {
         jlog inform "muc: the invite to $c is to a channel of the MUX room $r: joining the room"
-        $client mux join -room $r -token $password -subscriptions [list $c all] \
+        # Without a token we may be a member already, made one by the
+        # room's own invitation and subscribed to nothing: the lobby is
+        # asked for as a join with a token gives it.
+        set subs [list $c all]
+        if {$password eq ""} { set subs [list $r all {*}$subs] }
+        $client mux join -room $r -token $password -subscriptions $subs \
             -command [mymethod AcceptedRoomOf $c $r] \
             -onerror [mymethod AcceptInviteRefused $c]
     }
@@ -6213,7 +6275,8 @@ tacky::type tacky_muc {
 
     # Ask $room, which sent a mediated invitation naming a contact, for its
     # disco#info: a conference identity makes it an <Invite> with -request
-    # 1, anything else (an error, no answer, a user's account) a <Blocked>,
+    # 1 (its service's when the room is item-not-found: OnInviteVetted),
+    # anything else (an error, no answer, a user's account) a <Blocked>,
     # or, with $tell 0 (an inviter named by occupant JID), nothing. More
     # invitations while it is asked are the same one ($stanza "" is none
     # live: ArchivedInvite's question).
@@ -6234,14 +6297,29 @@ tacky::type tacky_muc {
             -command [mymethod OnInviteVetted $room]
     }
 
-    method OnInviteVetted {room answer} {
+    # A room that hides itself from strangers (a private MUX one, inviting
+    # for a member who may not make us one) answers item-not-found: its
+    # service is asked then, and the word of a conference service (or a MUX
+    # one, whatever it calls itself) is enough, no user having an address
+    # there.
+    method OnInviteVetted {room answer {service 0}} {
         if {![info exists InviteVetting($room)]} return
+        if {!$service && [xsearch $answer -get @type] eq "error"
+                && [dict get [stanza_error $answer] condition] eq "item-not-found"} {
+            $client iq request -type get -to [jid domain $room] \
+                -payload [j query -ns http://jabber.org/protocol/disco#info] \
+                -command [list apply {{cb room answer} { {*}$cb $room $answer 1 }} [mymethod OnInviteVetted] $room]
+            return
+        }
         set v $InviteVetting($room)
         unset InviteVetting($room)
         set conference 0
         if {[xsearch $answer -get @type] eq "result"} {
             foreach i [xsearch $answer query -ns http://jabber.org/protocol/disco#info identity] {
                 if {[xsearch $i -get @category] eq "conference"} { set conference 1 }
+            }
+            if {$service && "https://ns.another.im/mux/0" in [xsearch $answer query feature -gather @var]} {
+                set conference 1
             }
         }
         if {!$conference} {

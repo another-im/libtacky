@@ -1076,6 +1076,19 @@ the inviter's bare JID, where the full client files it; it used to be kind
 `chat` with a body and nothing without one, so a locked Android missed the
 app's grant-plus-direct invitation (r11).
 
+**An invitation into a private MUX room goes through it (2026-12-24,
+anotherim-server issue #8).** The owner's ruling: `muc direct_invite`
+without a password into a MUX room that hides itself (neither muc_public
+nor join-model open, its disco#info asked at each invitation) is the
+XEP-0045 mediated one, since Gajim asks disco#info first and drops what is
+item-not-found; the invitee being a member before consenting is the
+accepted cost. A channel with a privacy of its own stays direct with a
+scoped token: the service's OnInvite makes a member of the room and opens
+no channel (a legacy client still cannot enter that one). The room's copy
+goes to the invitee alone, so ours is a local row (StoreOwnInvite), on
+this device only. The service pre-adds with no subscription, so
+accept_invite's native join asks for the lobby at `all`.
+
 **A room-relayed invite naming its own occupant (2026-11-10, since 1.2.6,
 interop vm/batch-2 C).** A semi-anonymous room relays a member's mediated
 invitation naming the inviter by occupant JID (`<invite from='room/nick'/>`,

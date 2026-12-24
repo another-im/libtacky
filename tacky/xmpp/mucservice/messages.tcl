@@ -554,10 +554,14 @@ proc ::tacky::xmpp::mucservice::Invite {H k from node} {
         if {[dict exists $v relay] && [string is false -strict [dict get $v relay]]} continue
         if {[string is true -strict [AnswerKey $v delivered]]} continue
         set pw [xsearch $node x -ns $NS_USER password -get body]
+        # The 1:1 conversation the room carries on (XEP-0045 7.9).
+        set continue [lindex [xsearch $i continue] 0]
+        set thread [Attr $continue thread]
         Send $H [j message -from $room -to $to {
             j x -ns $NS_USER {
                 j invite -from [Bare $from] {
                     if {$reason ne ""} { j reason -body $reason }
+                    if {$continue ne ""} { j continue {*}[if {$thread ne ""} {list -thread $thread}] }
                 }
                 if {$pw ne ""} { j password -body $pw }
             }

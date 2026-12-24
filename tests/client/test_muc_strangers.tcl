@@ -115,14 +115,40 @@ test muc-strangers-contact-named-invite-from-an-unknown-room-is-a-request \
     } -result {1 1 new@muc.example.org friend@example.org/pc 1 {}}
 
 test muc-strangers-contact-named-invite-from-a-room-that-does-not-answer-is-dropped \
-    {a contact-named invitation whose room answers its disco#info with an error is told as <Blocked>} \
+    {a contact-named invitation whose room answers its disco#info with an error, its service no conference one, is told as <Blocked>} \
     {*}$ms_common -body {
         ms_closed
         ms_friend friend@example.org
         ms_invite gone@muc.example.org friend@example.org/pc
         ms_info_answer gone@muc.example.org error
+        ms_info_answer muc.example.org server im
         list [ms_events <Invite>] [ms_blocked]
     } -result {0 gone@muc.example.org}
+
+# anotherim-server issue #8: a private MUX room is item-not-found to who is
+# no member yet, as the invitee of a member who may not invite is.
+test muc-strangers-contact-named-invite-from-a-hidden-room-is-a-request \
+    {a contact-named invitation whose room answers item-not-found is asked of the room's service: a conference one, or a MUX one by its feature, makes it an <Invite> with request 1, one row, no <Blocked>} \
+    {*}$ms_common -body {
+        ms_closed
+        ms_friend friend@example.org
+        ms_invite hidden@muc.example.org friend@example.org/pc
+        ms_info_answer hidden@muc.example.org error
+        set before [ms_events <Invite>]
+        ms_info_answer muc.example.org conference
+        set ev [ms_event <Invite>]
+        ms_invite proj@mux.example.org friend@example.org/pc
+        ms_info_answer proj@mux.example.org error
+        $::_client conn feed [j iq -type result -from mux.example.org \
+                -id [xsearch [ms_info_query mux.example.org] -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category component -type generic
+                j feature -var https://ns.another.im/mux/0
+            }
+        }]
+        list $before [dict get $ev -jid] [dict get $ev -request] [ms_events <Invite>] [ms_blocked] \
+            [ms_rows hidden@muc.example.org?join] [ms_rows proj@mux.example.org?join]
+    } -result {0 hidden@muc.example.org 1 2 {} 1 1}
 
 test muc-strangers-stranger-named-invite-from-an-unknown-room-is-dropped-unasked \
     {a mediated invitation from an unknown room naming a stranger is told as <Blocked> at once, and the room is not asked} \
@@ -163,6 +189,7 @@ test muc-strangers-occupant-named-invite-from-no-room-is-dropped-untold \
         ms_closed
         ms_invite gone@muc.example.org gone@muc.example.org/alice
         ms_info_answer gone@muc.example.org error
+        ms_info_answer muc.example.org server im
         ms_invite acct@example.net acct@example.net/pc
         ms_info_answer acct@example.net account registered
         list [ms_events <Invite>] [ms_blocked] [ms_rows gone@muc.example.org?join]
