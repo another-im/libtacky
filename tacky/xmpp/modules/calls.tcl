@@ -7234,7 +7234,7 @@ proc calls_merge_fingerprints {jingle byName} {
     foreach c [dict get $jingle children] {
         if {[dict get $c tag] eq "content"} {
             set name [xsearch $c -get @name]
-            set fp [expr {[dict exists $byName $name] ? [dict get $byName $name] : $first}]
+            set fp [if {[dict exists $byName $name]} {dict get $byName $name} else {string cat $first}]
             set kids {}
             foreach k [dict get $c children] {
                 if {[dict get $k tag] eq "transport" && [dict get $k ns] eq $::tacky_jingle::NS_ICE_UDP
