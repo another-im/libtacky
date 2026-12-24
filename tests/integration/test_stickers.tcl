@@ -235,6 +235,28 @@ namespace eval ::test::stickers_int {
                 [dict get $m reply_body] [dict get $m content caption]
         } -result {1 1 {a flower for you} lily}
 
+    # Until $from has read a device list of $to's that names the device $to
+    # signed in with here. Each case is a new device (its store is not
+    # kept), and for its first second or so the list on the server is the
+    # one from before it: a message sent then is encrypted for the devices
+    # of the cases before, or waits when none is listed, on any server.
+    proc deviceSeen {from to} {
+        variable TIMEOUT
+        set f [tacky client $from]
+        set t [tacky client $to]
+        set deadline [expr {[clock milliseconds] + $TIMEOUT}]
+        while 1 {
+            call omemo prepare_chat -acc $from -jid $to
+            set dev [$t omemo device_id]
+            if {$dev ni {"" 0} && $dev in [$f omemo device_list -jid $to]} return
+            if {[clock milliseconds] > $deadline} {
+                error "$from never read $to's device $dev (listed: [$f omemo device_list -jid $to])"
+            }
+            after 200 {set ::test::stickers_int::tick 1}
+            vwait ::test::stickers_int::tick
+        }
+    }
+
     # Under OMEMO the body a client without stickers reads is the aesgcm://
     # url of a copy romeo uploads encrypted for the send (the user,
     # 2026-10-25: Conversations showed our stickers as their names); juliet,
@@ -259,6 +281,7 @@ namespace eval ::test::stickers_int {
                 if {[dict getdef $m sticker 0]} { set $var $m }
             }} $var]]
             [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 1
+            deviceSeen $ROMEO $JULIET
             set ts [tacky stickers send -acc $ROMEO -jid $JULIET -pack_id $id \
                 -sticker_id [dict get [lindex [dict get $p stickers] 0] id]]
             wait_var $var [expr {3 * $::test::stickers_int::TIMEOUT}]
