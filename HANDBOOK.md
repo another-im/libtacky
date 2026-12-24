@@ -3760,7 +3760,7 @@ XEP-0483 HTTP Online Meetings, since 1.2.0 (reserved at 1.1.6): a meeting on a w
 - `leave`: Tell the inviter the account left the meeting (\<left id/\>).
 - `providers`: Since 1.3.0: who offers to create meetings, with their types: the server (asked of its disco#info) and the items of its disco#items, the first 50 without a node, each asked of its disco#info (urn:xmpp:http:online-meetings:initiate:0 and one urn:xmpp:http:online-meetings#\<type\> each). The server first, then the items in the order it lists them; empty when none offers any. A refusal of the server's disco#info reaches -onerror; an item that refuses is left out.
 - `reject`: Decline an invitation (\<reject id/\>).
-- `retract`: Withdraw an invitation the account sent (\<retract id/\>).
+- `retract`: Withdraw an invitation the account sent (\<retract id/\>). Since 1.5.0 also one of a message sent under OpenPGP that cannot be encrypted (RETRACT ENCRYPTION): the message stays.
 - `services`: The meeting service types the account's server offers to create meetings with, asked of its disco#info (urn:xmpp:http:online-meetings:initiate:0 and one urn:xmpp:http:online-meetings#\<type\> each); since 1.3.0 with the types of the providers its disco#items lists (as providers walks them), each once, the server's first; empty when none offers any.
 
 `Meeting`: An HTTP online meeting (XEP-0483): its service type and the URLs to join and to create it. Since 1.2.0 (reserved at 1.1.6). `desc`: Its description, '' when none. `initiate_url`: What the requester opens first to create and configure it (\<initiate\>\<url/\>), '' when the server created it already. `type`: The meeting service's type (jitsi, galene, ...). `url`: What invitees open to join (the invitation's \<external uri/\>).
@@ -4371,6 +4371,14 @@ account:
   Only a change to an earlier OMEMO message goes as that message did.
 - `ox trust_list` and `ox trust` show and decide a contact's keys. As with
   OMEMO, all are used until you trust one.
+
+Edits, reactions, retractions, receipts and read markers go inside the
+encryption too, or not at all. The server still sees that something was
+sent, to whom and when, and:
+
+- beside an encrypted retraction, the id of the message it takes back, so that
+  the server's archive drops it (setting `retract_hint` 0 leaves it out);
+- that the user is typing, and the signals that set up a call.
 
 One key serves all of the user's devices. A device the user verified gets it
 by itself (only while OpenPGP is on there too). For any other:

@@ -13688,6 +13688,17 @@ tacky::type tacky_message {
             return -code error -errorcode {TACKY_MESSAGE RETRACT NO_ID} \
                 "The message has no id to retract it by"
         }
+        # Under OpenPGP it is sealed or nothing: one that nobody could read
+        # is an error, and the message stays (a failed one never went).
+        if {[$self PatchEncMode $chatJid [lindex [$self DeriveAddressing $chatJid] 0] $targetId] eq "openpgp"
+                && [dict get $row server_status] ne "failed"} {
+            set why [if {[$client has ox]} {$client ox envelope_check $chatJid} else {
+                $self OpenpgpOff envelope_check}]
+            if {$why ne "" && [lindex $why 0 0] ne "TACKY_OMEMO_NOT_READY"} {
+                return -code error -errorcode {TACKY_MESSAGE RETRACT ENCRYPTION} \
+                    "The retraction could not be encrypted: [lindex $why 1]"
+            }
+        }
         $self SendRetraction $chatJid $targetId
         # An album or a captioned file of ours (XEP-0367): its caption's
         # message and each of its source
@@ -13763,12 +13774,13 @@ tacky::type tacky_message {
     # The encryption of a correction or a retraction of the message $targetId
     # names: the chat's now, but the message's own when both are encrypted
     # and the user went from one to the other since, for a reader takes a
-    # change of an encrypted message only as the message came.
+    # change of an encrypted message only as the message came. One of a
+    # message that went under OpenPGP goes so whatever the chat is set to.
     method PatchEncMode {chatJid msgType targetId} {
         set mode [$self OutgoingEncMode $chatJid $msgType]
-        if {![Encrypts $mode]} { return $mode }
         foreach row [$messagestore rowsByTarget $chatJid $targetId] {
-            if {[Encrypts [dict get $row encryption]]} { return [dict get $row encryption] }
+            set enc [dict get $row encryption]
+            if {$enc eq "openpgp" || ([Encrypts $mode] && [Encrypts $enc])} { return $enc }
         }
         return $mode
     }
@@ -13785,6 +13797,11 @@ tacky::type tacky_message {
                 jlog debug "message: retraction of $targetId in $chatJid held for keys: $enc"
                 lappend HeldRetractions [list $chatJid $targetId $deadline]
                 $self ArmRetractionTimer
+                return
+            }
+            if {$mode eq "openpgp"} {
+                # The contact's client takes none but a sealed one.
+                jlog warn "message: retraction of $targetId in $chatJid not sent: it could not be encrypted: $enc"
                 return
             }
             jlog debug "message: retraction of $targetId in $chatJid not sealed ($enc): the bare <retract/> alone"
@@ -13890,7 +13907,19 @@ tacky::type tacky_message {
     # fetched again after every sign-in) wait for them: the first receipt
     # after a sign-in would go in the clear. Any other chat goes on clear
     # while either is so.
+    #
+    # In a chat set to OpenPGP: sealed whatever the servers name (a server
+    # pushes for a body, or for OMEMO's <encrypted/>, and here is neither),
+    # {wait keys}, or `drop` when it cannot be sealed. Never clear.
     method SealedSignal {chatJid content} {
+        if {[$self OpenpgpChosen $chatJid]} {
+            if {![catch {$self SealAs openpgp encrypt_bodiless $chatJid $content} enc opts]} {
+                return [list sealed $enc]
+            }
+            if {[lindex [dict getdef $opts -errorcode {}] 0] eq "TACKY_OMEMO_NOT_READY"} { return {wait keys} }
+            jlog debug "message: a signal to $chatJid not sent: $enc"
+            return drop
+        }
         if {[IsMucChatJid $chatJid]} { return clear }
         set mode [$self OutgoingEncMode $chatJid chat]
         if {![Encrypts $mode]} { return clear }
@@ -13927,6 +13956,7 @@ tacky::type tacky_message {
         switch -- [lindex $v 0] {
             sealed { $self {*}$write [lindex $v 1]; return }
             clear  { $self {*}$write ""; return }
+            drop   return
         }
         set why [lindex $v 1]
         if {[tacky::clock milliseconds] >= $deadline} {
@@ -13952,7 +13982,7 @@ tacky::type tacky_message {
         }
         # A warning, so a host at its default level sees why the peer got no
         # tick: no event says it, the hold is the library's.
-        jlog warn "message: a receipt or marker to $chatJid not sent: the chat's OMEMO keys did not come within ${SignalHoldMs}ms, and it is never sent in the clear"
+        jlog warn "message: a receipt or marker to $chatJid not sent: the chat's keys did not come within ${SignalHoldMs}ms, and it is never sent in the clear"
     }
 
     # Try the held signals again: each written, still held, or given up on

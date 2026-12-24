@@ -1117,4 +1117,57 @@ test ox-an-app-takes-nothing-in-the-clear-without-omemo {
     set out
 } -result {0 0 1}
 
+# -- signals (since 1.5.0-rc1) -------------------------------------------------------
+
+test ox-receipts-and-markers-go-sealed {
+    a receipt and a read marker in a chat set to OpenPGP go inside an envelope though no server names sealed signals, and tick the message at the other end; with nothing to seal them with they are not sent
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    foreach cl {c e} { foreach k {send_chat_markers send_receipts} { catch {$cl setting set -key $k -value 1} } }
+    ::oxf::say e hello
+    set mid [xsearch [::oxf::lastSent e] -get @id]
+    set n [llength $::oxf::Dropped]
+    ::oxf::hand e c
+    set out [list [::oxf::leaves c $mid $n] [lsort [::oxf::tags [::oxf::inside c e]]]]
+    ::oxf::hand c e
+    set n [llength $::oxf::Dropped]
+    c message mark_displayed -chat bob@example.org -id [dict get [::oxf::shown c bob@example.org] id]
+    ::oxf::pump
+    lappend out [::oxf::leaves c $mid $n] [lsort [::oxf::tags [::oxf::inside c e]]]
+    set ::_emitted {}
+    ::oxf::hand c e
+    lappend out [lsort -unique [lmap e $::_emitted { if {[lindex $e 0] ne "message"} continue; lindex $e 1 }]]
+    ::oxf::say e again
+    c setting set -key openpgp_enabled -value 0
+    ::oxf::pump
+    set n [llength $::oxf::Dropped]
+    c message SendMarker bob@example.org displayed urn:xmpp:chat-markers:0 $mid bob@example.org
+    ::oxf::pump
+    lappend out [expr {[llength $::oxf::Dropped] - $n}]
+} -result {{1 0 1} {received received} {1 0 1} displayed {<Readers> <Status>} 0}
+
+test ox-a-retraction-is-sealed-or-refused {
+    a retraction of a message sent under OpenPGP goes sealed, though the chat was turned off since; one that cannot be sealed is an error, the message stands and nothing is written, not even its id
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    ::oxf::say c one
+    ::oxf::say c two
+    set ids [lmap m [dict get [c message messagestore get latest bob@example.org 9] messages] { dict get $m id }]
+    c ox set_enabled -jid bob@example.org -value 0
+    ::oxf::clear
+    ::oxf::pump
+    set n [llength $::oxf::Dropped]
+    c message retract -chat bob@example.org -id [lindex $ids 0]
+    ::oxf::pump
+    set out [list [::oxf::leaves c "was retracted" $n] [::oxf::tags [::oxf::inside c e]]]
+    c ox set_enabled -jid bob@example.org -value 1
+    ::oxf::pump
+    c setting set -key openpgp_enabled -value 0
+    ::oxf::pump
+    set n [llength $::oxf::Dropped]
+    lappend out [::oxf::code {c message retract -chat bob@example.org -id [lindex $ids 1]}]
+    ::oxf::pump
+    lappend out [dict get [::oxf::last c bob@example.org] retracted] [expr {[llength $::oxf::Dropped] - $n}]
+} -result {{1 0 1} {retract body fallback} {TACKY_MESSAGE RETRACT ENCRYPTION} 0 0}
+
 cleanupTests

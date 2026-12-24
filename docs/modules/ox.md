@@ -17,6 +17,14 @@ account:
 - `ox trust_list` and `ox trust` show and decide a contact's keys. As with
   OMEMO, all are used until you trust one.
 
+Edits, reactions, retractions, receipts and read markers go inside the
+encryption too, or not at all. The server still sees that something was
+sent, to whom and when, and:
+
+- beside an encrypted retraction, the id of the message it takes back, so that
+  the server's archive drops it (setting `retract_hint` 0 leaves it out);
+- that the user is typing, and the signals that set up a call.
+
 One key serves all of the user's devices. A device the user verified gets it
 by itself (only while OpenPGP is on there too). For any other:
 
