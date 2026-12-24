@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+Fixed
+- **A Matrix one-time key's id is never published twice with different
+  keys.** The Olm account was stored only once the server had answered a
+  round of pool keys: a crash or a kill before that made the next start
+  publish the same ids for new keys, and a session a contact opened with the
+  first key could not be read. It is stored before they go out now.
+
 ## 1.5.0-beta1 — 2026-12-24
 
 The first beta of the 1.5 line: a call, push and notification round, MUX

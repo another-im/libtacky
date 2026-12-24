@@ -6282,6 +6282,11 @@ tacky::type tacky_matrix {
         set ns $::tacky::xmpp::client::matrix::NSM
         set ids [::tacky::xmpp::matrix::jkeys $otks]
         if {![llength $ids]} return
+        # Spoken for and stored before they go out: one the server took in
+        # must never be handed out again by a live claim, nor its id be made
+        # again for another key by a device that died before the answer.
+        ::tacky::olm account mark_published $Acc
+        $store commit [list [$self AccountOp]]
         set Uploading 1
         set PoolLeft [llength $ids]
         set PoolOk 1
@@ -6302,10 +6307,6 @@ tacky::type tacky_matrix {
         if {!$PoolOk} {
             jlog warn "matrix: the one-time-key pool was not published whole: [ErrorText [$self ErrorOf $stanza]]"
         }
-        # Published or not, these keys are spoken for: one the server took
-        # in must never be handed out again by a live claim.
-        catch {::tacky::olm account mark_published $Acc}
-        $store commit [list [$self AccountOp]]
         # The next few after a pause; a round that failed ends the filling
         # until the next connect.
         if {!$PoolOk} { set PoolFilling 0; return }

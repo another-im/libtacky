@@ -1007,6 +1007,31 @@ test megolm-the-pool-is-filled-a-few-keys-at-a-time \
         list $first $second
     } -result {5 10}
 
+test megolm-a-crash-while-publishing-gives-no-key-id-twice \
+    {the account is stored before its pool keys go out: a device read back from its store after a publish nobody answered makes keys with other ids} \
+    {*}$::mgx::makeEnvClaim -body {
+        ::mgx::up {c}
+        # The next few of the filling, not the first: a sign-in stores the
+        # account for its device item too. Stopped where the keys are written
+        # and the server has not read them.
+        c matrix PoolCheck
+        set sent {}
+        for {set i 0} {$i < 40} {incr i} {
+            update
+            foreach s [c conn get_written] {
+                if {[xsearch $s pubsub publish -get @node] ne "$::mgx::NS#otk"} continue
+                set id [xsearch $s pubsub publish item -get @id]
+                lappend sent [string range $id [string first . $id]+1 end]
+            }
+            if {[llength $sent]} break
+            ::mgx::pump 1
+        }
+        set acc [::tacky::olm account from_bytes [[c store] module_get [c account_id] matrix olm_account]]
+        ::tacky::olm account generate_one_time_keys $acc 5
+        set next [dict keys [::tacky::olm account one_time_keys $acc]]
+        list [llength $sent] [llength $next] [llength [lmap id $next { if {$id ni $sent} continue; set id }]]
+    } -result {5 5 0}
+
 # ---- files (megolm-0 §6) ------------------------------------------------------------------
 
 test megolm-a-file-is-an-encrypted-file-on-our-own-upload-service \
