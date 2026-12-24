@@ -150,6 +150,32 @@ test chatmail-a-group-mail-states-its-list {
         [::cg::H $r chat-group-past-members] [expr {[c chatmail GidOf $room] eq [::cg::H $r chat-group-id]}]
 } -result {{1 1} groupchat 1 bob@example.org 1 1 {} 1}
 
+test chatmail-a-refused-group-message-fails {
+    the gateway answers a message to a group of ours with an error, whether this device is in the room or never came in (its join refused): the message is failed with the gateway's words, not left waiting; an error by another JID or for another id fails nothing, and no chat with the room's bare JID comes of it
+} {*}$::mf::common -body {
+    ::cg::hello
+    set out {}
+    foreach joined {1 0} {
+        set room [c chatmail create_group -name Team$joined -members [list [::cg::bob]]]
+        ::mf::pump
+        if {!$joined} { c muc leave -jid $room; ::mf::pump }
+        c message send -chat $room?join -body "for the team"
+        ::mf::pump
+        set id [xsearch [lindex [::cg::written] end] -get @id]
+        foreach {from of} [list $room other@example.net mallory@evil.example $id $room $id] {
+            ::cg::feed c [j message -type error -from $from -to [c cget -jid] -id $of {
+                j error -type modify {
+                    j bad-request -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                    j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "no such room"
+                }
+            }]
+            lappend out [dict get [lindex [::cg::rows c $room?join] end] server_status]
+        }
+        lappend out [llength [::cg::rows c $room]]
+    }
+    set out
+} -result {pending pending failed 0 pending pending failed 0}
+
 test chatmail-a-removal-as-core-states-it {
     carol removed: the mail goes to her too, but To names who is left and Chat-Group-Past-Members her, removed later than she was added though both were in one second (chat.rs:3469-3490 MAX(add_timestamp+1, now)); the next mails go on saying so, for 60 days (mimefactory.rs:668)
 } {*}$::mf::common -body {
