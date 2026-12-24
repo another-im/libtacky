@@ -625,6 +625,12 @@ Toolchain
   handshake with a peer that sends more than 32 signature algorithms.
   Our DTLS MTU patch is still needed and applies.
 
+Known in this beta
+- On Openfire a message whose sender gave it no id (a script, a bot) can be
+  stored twice when the server archives it twice, as in 1.4.
+- MongooseIM lists no private node to its owner, so an old list a 1.3
+  device puts back there stays on the server, unread.
+
 ## 1.4.2 — 2026-12-17
 
 A patch of the 1.4 line for the app's 0.10.2; no C ABI change and no

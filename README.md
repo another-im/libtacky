@@ -99,17 +99,17 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 <!-- stats:architecture -->
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
-| **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 4,235 | 1,854 | 99.5 % procs |
-|  | C | `ext/core`: the Tcl binding of tacky-core and the keyring; the SQLCipher crypto provider | 4,713 | 3,915 | 97.5 % lines |
-|  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 16,826 | 9,001 | 98.2 % lines |
-| **crypto** | C | `ext/crypto`: the `tacky::crypto` binding | 739 | 593 | 97.5 % lines |
+| **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 4,283 | 1,859 | 99.5 % procs |
+|  | C | `ext/core`: the Tcl binding of tacky-core and the keyring; the SQLCipher crypto provider | 4,714 | 3,919 | 97.5 % lines |
+|  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 16,837 | 9,035 | 98.2 % lines |
+| **crypto** | C | `ext/crypto`: the `tacky::crypto` binding | 782 | 611 | 97.5 % lines |
 |  | Rust | `tacky-crypto`: hashes, HMAC, HKDF, PBKDF2, AES, X25519 with a C ABI | 886 | 1,638 | 99.8 % lines |
 | **http** | Tcl | `tacky/http`: HTTP/1.1 client for uploads and downloads | 1,212 | 2,350 | 100.0 % procs |
-| **livekit** | C | `ext/livekit`: the `tacky::livekit` binding of the LiveKit client (and `tacky::matrixrtc` over it) | 1,176 | 271 | 95.7 % lines |
-|  | Rust | `tacky-livekit`: LiveKit's signalling, its frame end-to-end encryption and the outbound key policy, without I/O, with a C ABI | 3,121 | 1,545 | 98.0 % lines |
-| **media** | Tcl | `tacky/media`: the call media contract and its backends | 1,803 | 2,470 | 97.1 % procs |
-|  | C | `ext/media`: the binding; `tacky-media`: the media C API over libdatachannel, with audio (Opus) and video (VP8) engines | 10,553 | 11,858 | -- |
-|  | C++ | `tacky-media/webrtc`: the same C API over libwebrtc | 5,992 | 554 | -- |
+| **livekit** | C | `ext/livekit`: the `tacky::livekit` binding of the LiveKit client (and `tacky::matrixrtc` over it) | 1,189 | 272 | 95.7 % lines |
+|  | Rust | `tacky-livekit`: LiveKit's signalling, its frame end-to-end encryption and the outbound key policy, without I/O, with a C ABI | 3,277 | 1,704 | 98.0 % lines |
+| **media** | Tcl | `tacky/media`: the call media contract and its backends | 1,819 | 2,471 | 97.1 % procs |
+|  | C | `ext/media`: the binding; `tacky-media`: the media C API over libdatachannel, with audio (Opus) and video (VP8) engines | 10,595 | 12,224 | -- |
+|  | C++ | `tacky-media/webrtc`: the same C API over libwebrtc | 6,161 | 805 | -- |
 | **mtproto** | C | `ext/mtproto`: the `tacky::mtproto` binding; the secret chats' protocol is tacky/xmpp's | 346 | 192 | 97.6 % lines |
 |  | Rust | `tacky-mtproto`: MTProto 2.0's end-to-end encryption (Telegram's secret chats), with a C ABI | 538 | 669 | 99.9 % lines |
 | **olm** | C | `ext/olm`: the `tacky::olm` binding of Olm and Megolm; Matrix above it is the client's | 1,155 | 403 | 99.8 % lines |
@@ -118,9 +118,9 @@ Calls use one native media backend per build, chosen by `MEDIA_BACKEND`.
 |  | Rust | `tacky-omemo`: X3DH, Double Ratchet, XEdDSA; OMEMO 0.3 and OMEMO 2 | 2,289 | 4,444 | 99.7 % lines |
 | **otr** | C | `ext/otr`: the `tacky::otr` binding; the protocol is tacky/xmpp's | 662 | 154 | 99.1 % lines |
 |  | Rust | `tacky-otr`: OTR version 3's DSA keys, AKE keys, data keys and SMP, with a C ABI | 1,537 | 1,115 | 99.6 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 125,337 | 236,630 | 98.6 % procs |
-| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 13,413 | 9,409 | -- |
-| **total** (without *everything else*) | Tcl 132,587 · C/C++ 26,385 · Rust 26,178 | | **185,150** | **281,238** | Tcl 98.6 % procs · Rust 98.6 % lines · C 97.7 % lines |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 130,193 | 247,626 | 98.6 % procs |
+| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 13,740 | 9,615 | -- |
+| **total** (without *everything else*) | Tcl 137,507 · C/C++ 26,653 · Rust 26,345 | | **190,505** | **293,073** | Tcl 98.6 % procs · Rust 98.6 % lines · C 97.7 % lines |
 
 *code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-12-17 at commit `3a3b948e3`.
 <!-- /stats:architecture -->
@@ -162,26 +162,26 @@ Nothing has been checked by hand against public servers or other clients
 yet. That is why no feature is DONE.
 
 <!-- stats:summary -->
-185,150 lines of code, 281,238 lines of tests (41,620 of them integration suites), 14,596 test cases. Coverage: Tcl 98.6 % procs · Rust 98.6 % lines · C 97.7 % lines (`make coverage-all` on 2026-12-17 at commit `3a3b948e3`).
+190,505 lines of code, 293,073 lines of tests (42,169 of them integration suites), 15,087 test cases. Coverage: Tcl 98.6 % procs · Rust 98.6 % lines · C 97.7 % lines (`make coverage-all` on 2026-12-17 at commit `3a3b948e3`).
 <!-- /stats:summary -->
 
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/http, tests/tcl) | 317 | 11055 |
-| Tacky integration suites (tests/integration, need a server) | 134 | 867 |
-| Rust: tacky-core | 67 | 527 |
+| Tacky unit suites (tests/client, tests/http, tests/tcl) | 324 | 11517 |
+| Tacky integration suites (tests/integration, need a server) | 135 | 879 |
+| Rust: tacky-core | 67 | 528 |
 | Rust: tacky-keyring | 6 | 54 |
 | Rust: tacky-crypto | 10 | 74 |
 | Rust: tacky-omemo | 16 | 191 |
 | Rust: tacky-olm | 5 | 28 |
 | Rust: tacky-otr | 11 | 46 |
 | Rust: tacky-mtproto | 5 | 34 |
-| Rust: tacky-livekit | 16 | 55 |
-| Tcl extensions (ext/*) | 28 | 1617 |
-| C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 42 | 42 |
-| C++: tacky-media: webrtc (ctest programs) | 7 | 6 |
-| **total** | **664** | **14596** |
+| Rust: tacky-livekit | 16 | 61 |
+| Tcl extensions (ext/*) | 28 | 1626 |
+| C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 44 | 43 |
+| C++: tacky-media: webrtc (ctest programs) | 8 | 6 |
+| **total** | **675** | **15087** |
 <!-- /stats:tests -->
 
 `make docs` regenerates these numbers. Coverage comes from the last
