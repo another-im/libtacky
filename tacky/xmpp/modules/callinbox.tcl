@@ -487,10 +487,8 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
 #
 # A notice from `notice` alone is told of messages the full tier then drops
 # or never alerts for: a stranger's 1:1 where messages_from_strangers is
-# off, an OMEMO message not keyed for this device (filed as one of the
-# day's unreadable run; since 1.4.3 a 1:1 chat's is counted and alerted
-# for once the full tier files it, message.tcl CountsUnreadable), and it
-# cannot tell a room's message that
+# off, a room's OMEMO message not keyed for this device (filed as one of the
+# day's unreadable run, no alert), and it cannot tell a room's message that
 # names us from the rest, so a host dropped every room notice (the push
 # review of 2026-12-22, M7 and M13). A full client therefore leaves its
 # call tier a few hints as the main tier closes (`put_hints`, client.tcl
@@ -755,6 +753,9 @@ proc ::tacky::callinbox::wrote_to {stanza ownJid} {
 # as a sender may use an id again. TOLD_MAX keys at most, the oldest going
 # first; F is the stamp below which a walk tells nothing, where the full
 # client had more and had read the archive through.
+# `unreadable` in it, where there is one, names the chats told of a message
+# this device cannot read and not read since (`unreadable_mark`); the
+# closing full client writes the record without it.
 
 namespace eval ::tacky::callinbox {
     variable TOLD_MAX 300
@@ -806,30 +807,56 @@ proc ::tacky::callinbox::told_add {told key mention} {
     dict set told keys $keys
 }
 
-# Whether an OMEMO message carries a key for DEVICE: 1 for one that does,
-# for any other message, and where DEVICE is 0 (none known).
+# Whether an OMEMO message carries a key for DEVICE, in either element where
+# it has both (a chat of mixed devices): 1 for one that does, for any other
+# message, and where DEVICE is 0 (none known).
 proc ::tacky::callinbox::keyed_for {stanza device ownJid} {
     if {!$device} { return 1 }
-    set enc [xsearch $stanza encrypted -ns eu.siacs.conversations.axolotl -get node]
-    if {$enc ne ""} {
-        foreach rid [xsearch $enc header key -gather @rid] {
-            if {[string is entier -strict $rid] && $rid == $device} { return 1 }
-        }
-        return 0
-    }
-    set enc [xsearch $stanza encrypted -ns urn:xmpp:omemo:2 -get node]
-    if {$enc ne ""} {
+    set rids {}
+    set legacy [xsearch $stanza encrypted -ns eu.siacs.conversations.axolotl -get node]
+    if {$legacy ne ""} { lappend rids {*}[xsearch $legacy header key -gather @rid] }
+    set v2 [xsearch $stanza encrypted -ns urn:xmpp:omemo:2 -get node]
+    if {$v2 ne ""} {
         set own [jid norm [jid bare $ownJid]]
-        foreach keys [xsearch $enc header keys] {
+        foreach keys [xsearch $v2 header keys] {
             set kj [xsearch $keys -get @jid]
             if {$kj eq "" || ![jid valid $kj] || [jid norm $kj] ne $own} continue
-            foreach rid [xsearch $keys key -gather @rid] {
-                if {[string is entier -strict $rid] && $rid == $device} { return 1 }
-            }
+            lappend rids {*}[xsearch $keys key -gather @rid]
         }
-        return 0
     }
-    return 1
+    if {$legacy eq "" && $v2 eq ""} { return 1 }
+    foreach rid $rids {
+        if {[string is entier -strict $rid] && $rid == $device} { return 1 }
+    }
+    return 0
+}
+
+# Whether the server marked STANZA as held for us (a <delay/> from our
+# domain: its offline store, a resumed queue): no live message. A sender can
+# forge one, which quiets only its own.
+proc ::tacky::callinbox::server_held {stanza ownJid} {
+    set domain [string tolower [jid domain $ownJid]]
+    foreach by [xsearch $stanza delay -ns urn:xmpp:delay -gather @from] {
+        if {[string tolower $by] eq $domain} { return 1 }
+    }
+    return 0
+}
+
+# TOLD with CHAT's notice of a message this device cannot read (`tell`'s
+# `unreadable`) told, or with $on 0 read since: one is told a chat until it
+# is read, as notify.tcl Unreadable has it. `unreadable` in TOLD, keyed
+# hashes, TOLD_MAX at most.
+proc ::tacky::callinbox::unreadable_told {told salt chat} {
+    expr {[KeyedHash $salt unreadable $chat 16] in [dict getdef $told unreadable {}]}
+}
+proc ::tacky::callinbox::unreadable_mark {told salt chat on} {
+    variable TOLD_MAX
+    set was [dict getdef $told unreadable {}]
+    set h [KeyedHash $salt unreadable $chat 16]
+    set now [lsearch -all -inline -not -exact $was $h]
+    if {$on} { set now [lrange [linsert $now end $h] end-[expr {$TOLD_MAX - 1}] end] }
+    if {$now ne $was} { dict set told unreadable $now }
+    return $told
 }
 
 # Whether the room's message from ROOM/SENDER is our own (ME what the hints
@@ -915,8 +942,12 @@ proc ::tacky::callinbox::mentions_us {stanza ownJid room salt me legacy} {
 # nothing of a stranger's message where the full tier drops strangers' (a
 # 1:1, a direct invitation, a secret chat; a private or a groupchat message
 # of a room not ours; a relayed invitation of such a room whose inviter is
-# a stranger too, muc.tcl OnMessage), nothing of an OMEMO message with no
-# key for this device, nothing of our own echo in a room; `mention` 1 for a
+# a stranger too, muc.tcl OnMessage), of an OMEMO message with no key for
+# this device only what the full tier alerts for (message.tcl
+# CountsUnreadable): a 1:1 one with a body beside it that came live, with
+# `unreadable` not_for_us, so not one the server held (`server_held`), nor,
+# by client.tcl CallNotice, one of the archive or a second of a chat not
+# read since; nothing of our own echo in a room; `mention` 1 for a
 # room's message that names us (`mentions_us`). With hints, a room's
 # message that comes wrapped (`room_inner`) is told as the room's message
 # it carries.
@@ -937,7 +968,9 @@ proc ::tacky::callinbox::tell {stanza ownJid carbon hints} {
     set kind [dict get $n kind]
     if {[dict get $n encrypted] && $kind ne "secret"
             && ![keyed_for $stanza [dict getdef $hints device 0] $ownJid]} {
-        return ""
+        if {$kind ne "chat" || [string trim [xsearch $stanza body -get body]] eq ""
+                || [server_held $stanza $ownJid]} { return "" }
+        dict set n unreadable not_for_us
     }
     set from [jid norm [jid bare [xsearch $stanza -get @from]]]
     if {![dict getdef $hints strangers 0] && [stranger $hints $from $ownJid]

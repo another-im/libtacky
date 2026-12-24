@@ -1847,9 +1847,8 @@ test omemo-client-a-sealed-message-decrypts-once-after-the-promotion \
     } -result {{} 0 {} {{kept while closed}} {{kept while closed}} 0}
 
 # anotherim-js #271: what this device cannot read counts as unread when it
-# came live, to the call tier as to the full one. The call tier tells of one
-# keyed for this device (its session broken) as of any message, so once
-# unlocked the chat has it unread.
+# came live, to the call tier as to the full one. The call tier tells of both
+# live ones, the one not keyed for this device marked so.
 test omemo-client-a-sealed-message-that-cannot-be-read-counts-if-it-came-live \
     {of the messages the call tier kept, one keyed for this device that does not open and one not keyed for it are unread and alerted once after the replay, and one the server had held is neither} \
     {*}$::test::omemoclient::inbox -body {
@@ -1870,7 +1869,8 @@ test omemo-client-a-sealed-message-that-cannot-be-read-counts-if-it-came-live \
             -from capulet.lit -stamp [clock format [expr {[clock seconds] - 60}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]]]
         set hints [::tacky::callinbox::make_hints 1 {} {} $dev {} 0]
         set tells [lmap m [list $broken $other] {
-            expr {[::tacky::callinbox::tell $m $::test::omemoclient::JBARE "" $hints] ne ""}
+            set n [::tacky::callinbox::tell $m $::test::omemoclient::JBARE "" $hints]
+            dict getdef $n unreadable [expr {$n ne ""}]
         }]
         keep $held
         c CallInboxReplay
@@ -1889,7 +1889,7 @@ test omemo-client-a-sealed-message-that-cannot-be-read-counts-if-it-came-live \
             set n [lrange $e 2 end]
             list [dict get $n -unread] [dict get $n -unreadable]
         }]
-    } -result {{1 0} 0 2 run {{2 crypto}}}
+    } -result {{1 not_for_us} 0 2 run {{2 crypto}}}
 
 # The row is gone from accounts.db once the chain had it, so what the chain
 # does not take at once has no other copy here (issue #141's first fix held it).
