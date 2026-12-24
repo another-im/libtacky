@@ -292,12 +292,17 @@ tacky::type tacky_matrix {
     #          id or session id holding a slash is found as a glob found it
     #          (`Keys NS/PREFIX/*`)
     #   Ed, Curve   a device/ row's ed25519 / curve25519 key -> {KEY 1}
+    #   Bind   the OMEMO device a devx/ row is bound to, as "MXID DEVICE" ->
+    #          {KEY 1} (BoundMegolm: asked for every device of every trust
+    #          list, and on an account of forty the scan over them all was
+    #          most of a sign-in)
     #   Sfx    a megolm_in/ key's last part (after its last "/") -> {KEY 1}
     #          (RoomOfSession)
     variable Ns {}
     variable Sub {}
     variable Ed {}
     variable Curve {}
+    variable Bind {}
     variable Sfx {}
     typevariable SubNs {device devgone devx olm megolm_in pending}
     # The Olm account's handle, "" until made or read.
@@ -538,6 +543,8 @@ tacky::type tacky_matrix {
             if {$ns eq "device"} {
                 if {![catch {dict get $v ed25519} pub]} { dict lappend Ed $pub $k 1 }
                 if {![catch {dict get $v curve25519} pub]} { dict lappend Curve $pub $k 1 }
+            } elseif {$ns eq "devx"} {
+                if {[set b [BindKey $k $v]] ne ""} { dict lappend Bind $b $k 1 }
             } elseif {$ns eq "megolm_in"} {
                 dict lappend Sfx [string range $k [string last / $k]+1 end] $k 1
             }
@@ -622,8 +629,19 @@ tacky::type tacky_matrix {
         }
     }
 
-    # A device/ row KEY of VALUE into (ON 1) or out of (0) Ed and Curve.
+    # A devx/ row KEY of VALUE by Bind's key, "" when it is bound to none.
+    proc BindKey {key value} {
+        if {[catch {dict get $value omemo device} od] || $od eq ""} { return "" }
+        return "[string range $key 5 [string last / $key]-1] $od"
+    }
+
+    # A device/ row KEY of VALUE into (ON 1) or out of (0) Ed and Curve, a
+    # devx/ row Bind.
     method IndexDevice {key value on} {
+        if {[string match devx/* $key]} {
+            if {[set b [BindKey $key $value]] ne ""} { Mark Bind [list $b] $key $on }
+            return
+        }
         if {![string match device/* $key]} return
         foreach {f var} {ed25519 Ed curve25519 Curve} {
             if {![catch {dict get $value $f} pub]} { Mark $var [list $pub] $key $on }
@@ -7727,8 +7745,7 @@ tacky::type tacky_matrix {
         if {![$self Enabled] || [catch {jid norm [jid bare $jid]} b]} { return "" }
         set m [$self MxidOfJid $b]
         if {$m eq "" || [$self JidOf $m] ne $b} { return "" }
-        foreach k [$self Keys devx/$m/*] {
-            if {[dict getdef [dict getdef [$self Get $k] omemo {}] device ""] ne $od} continue
+        foreach k [lsort [dict keys [dict getdef $Bind "$m $od" {}]]] {
             set dev [lindex [split $k /] end]
             if {[dict get [$self BindingOf $m $dev] bound]} { return $dev }
         }

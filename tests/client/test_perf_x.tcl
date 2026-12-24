@@ -186,6 +186,52 @@ test perf-x01-b-a-new-module-over-the-same-store-answers-as-the-glob-from-the-in
     } -cleanup [concat {catch {c.matrix2 destroy};} [dict get $::mxg::common -cleanup]] \
     -result {{} {1 1 1 1 1} !v:x.org 0}
 
+test perf-x01-c-the-device-an-omemo-device-is-bound-to-is-found-by-an-index \
+    {BoundMegolm's index over the devx/ rows: a row made, bound to another OMEMO device, unbound and deleted, two of one OMEMO device, one that is bound to none and one that does not read; it names what the walk names, and a new module's Load builds the same} \
+    {*}$::mxg::common -body {
+        proc ::perfx::bound {m} {
+            set by [set [lindex [{*}$m info vars Bind] 0]]
+            set out {}
+            foreach u {@ann:x.org @amy:x.org} {
+                foreach od {11 12 13} { lappend out [lsort [dict keys [dict getdef $by "$u $od" {}]]] }
+            }
+            return $out
+        }
+        proc ::perfx::walked {} {
+            set out {}
+            foreach u {@ann:x.org @amy:x.org} {
+                foreach od {11 12 13} {
+                    set l {}
+                    foreach k [c matrix Keys "\[d\]evx/$u/*"] {
+                        if {![catch {dict get [c matrix Get $k] omemo device} d] && $d eq $od} { lappend l $k }
+                    }
+                    lappend out [lsort $l]
+                }
+            }
+            return $out
+        }
+        set out {}
+        foreach step {
+            {Put devx/@ann:x.org/A {omemo {device 11 sig s ed_sig e}}}
+            {Put devx/@ann:x.org/B {omemo {device 11 sig s ed_sig e}}}
+            {Put devx/@amy:x.org/A {omemo {device 11 sig s ed_sig e}}}
+            {Put devx/@ann:x.org/N {name none}}
+            {Put devx/@ann:x.org/U {omemo {device}}}
+            {Put devx/@ann:x.org/A {omemo {device 12 sig s ed_sig e}}}
+            {Put devx/@ann:x.org/B {name gone}}
+            {Del devx/@amy:x.org/A}
+            {Put devx/@amy:x.org/C {omemo {device 13 sig s ed_sig e}}}
+        } {
+            c matrix {*}$step
+            lappend out [expr {[::perfx::bound {c matrix}] eq [::perfx::walked]}]
+        }
+        set was [::perfx::walked]
+        c matrix destroy
+        tacky_matrix c.matrix2 -client c
+        lappend out [expr {[::perfx::bound c.matrix2] eq $was}] $was
+    } -cleanup [concat {catch {c.matrix2 destroy};} [dict get $::mxg::common -cleanup]] \
+    -result {1 1 1 1 1 1 1 1 1 1 {{} devx/@ann:x.org/A {} {} {} devx/@amy:x.org/C}}
+
 # X02 ---- the reverse lookups ------------------------------------------------------
 
 test perf-x02-a-rows-sender-trust-a-curve-and-a-sessions-room-are-found-without-walking-every-row \

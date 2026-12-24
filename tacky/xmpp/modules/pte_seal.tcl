@@ -546,10 +546,7 @@ tacky::type tacky_pte_seal {
     # link (trust_list's `verified`), not blind trust, which OMEMO's
     # AnyVerified skips too: what ends blind trust for our own devices.
     proc OwnVerified {h acc} {
-        foreach row [$h trust_list -jid $acc] {
-            if {[dict get $row verified]} { return 1 }
-        }
-        return 0
+        $h HasVerified $acc
     }
 
     # The device of ours that signed a sealed envelope, once its signature

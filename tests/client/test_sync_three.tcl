@@ -270,3 +270,68 @@ test sync-three-a-verification-answered-by-its-read-is-not-kept \
         }
         set out
     } -result {reading c 0 offline b 0}
+
+# What is refused is judged by its signer's key and trust here (sync.tcl
+# Rejudge). Through 1.5.0-rc1 every trust list told while one was refused
+# read the whole tier again: with forty devices that was most of a sign-in.
+test sync-three-a-trust-list-with-nothing-new-in-it-reads-nothing \
+    {a, verified with c, holds an item of b's refused: told its own trust list again and again it asks the server for nothing; when b is verified the item is read and taken} \
+    {*}$::three::env -body {
+        proc ::three::onReply {cmd op} {
+            if {[lindex $cmd 1] ne "Reply"} return
+            set st [lindex $cmd 2]
+            if {[xsearch $st pubsub items -get @node] eq "https://ns.another.im/sync/0#secret"} { incr ::three::Gets }
+        }
+        set ::three::Gets 0
+        trace add execution ::three_pep enter ::three::onReply
+        try {
+            set k [::three::keys 1]
+            foreach who {a b c} { ::three::up $who }
+            ::three::verify a c
+            ::three::put b secret $k B
+            ::three::down a; ::three::up a
+            set out [list refused [::three::got a secret $k] reads [expr {$::three::Gets > 0}]]
+            set ::three::Gets 0
+            for {set i 0} {$i < 5} {incr i} {
+                ::c emit omemo <TrustList> -jid $::three::ACC -trustList {}
+                ::three::settle
+            }
+            lappend out told $::three::Gets
+            ::three::verify a b
+            lappend out verified [::three::got a secret $k] reads [expr {$::three::Gets > 0}]
+        } finally { trace remove execution ::three_pep enter ::three::onReply }
+        set out
+    } -result {refused - reads 1 told 0 verified B reads 1}
+
+test sync-three-whether-an-own-device-is-verified-is-what-the-trust-list-says \
+    {HasVerified and TrustsOf against trust_list at every state of our other devices: none verified, one, taken back, blocked, both, blind trust off} \
+    {*}$::three::env -body {
+        foreach who {a b c} { ::three::up $who }
+        set jid $::three::ACC
+        set out {}
+        foreach step {
+            {} {b trusted} {c untrusted} {b undecided} {c trusted} {b trusted} {blind 0} {b untrusted} {c undecided} {blind 1}
+        } {
+            lassign $step who state
+            if {$who eq "blind"} {
+                ::c omemo set_blind_trust -value $state
+            } elseif {$who ne ""} {
+                ::c omemo SetTrust -jid $jid -device [::three::dev $who] -state $state
+            }
+            ::three::settle
+            set h [::c omemo handle]
+            set verified 0
+            set trusted {}
+            foreach row [$h trust_list -jid $jid] {
+                if {[dict get $row verified]} { set verified 1 }
+                if {[dict get $row trust] eq "trusted" && ![dict getdef $row blind 0]} { lappend trusted [dict get $row device] }
+            }
+            set mine {}
+            dict for {dev t} [$h TrustsOf $jid] {
+                if {$dev ne "" && [lindex $t 0] eq "trusted"} { lappend mine $dev }
+            }
+            lappend out [$h HasVerified $jid]
+            if {[$h HasVerified $jid] != $verified || [lsort $mine] ne [lsort $trusted]} { lappend out differs $step $verified $trusted $mine }
+        }
+        set out
+    } -result {0 1 1 0 1 1 1 1 0 0}

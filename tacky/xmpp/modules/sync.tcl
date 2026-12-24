@@ -373,6 +373,10 @@ tacky::type tacky_sync {
     variable ReadFailed 0
     variable FailedBids {}
     variable HeadUnread 0
+    # What the signatures of the read under way, or of the last one, were
+    # judged by (omemo TrustsOf), so that a trust list told with nothing new
+    # in it reads nothing again (Rejudge).
+    variable ReadTrusts {}
     # When each was first found unreadable (ms; "head" for the head), kept
     # across sessions and restarts in the module state. Past
     # UNREAD_GRACE_MS it holds nothing back any more: the device that sealed
@@ -1080,6 +1084,7 @@ tacky::type tacky_sync {
         set SessionRead [expr {$session || $over || $RereadOver}]
         set RereadOver 0
         set Verified [$self VerifiedOwn]
+        set ReadTrusts [$self OwnTrusts]
         set Again {}
         if {!$session} {
             foreach bid [concat [dict keys $Unverified] [dict keys $UnreadBids]] {
@@ -1244,6 +1249,7 @@ tacky::type tacky_sync {
             return
         }
         if {$State eq "reading"} { set RereadWanted 1; return }
+        if {!$RereadOver && ![$self Rejudge]} return
         if {$State eq "ready" && !$RereadWanted} {
             set RereadWanted 1
             set RereadToken [tacky::clock after idle [mymethod Reread]]
@@ -1260,12 +1266,32 @@ tacky::type tacky_sync {
         }
     }
 
+    # Whether another read may say something new of what the last one left
+    # out. A refused item (Unverified) is judged by its signer's key and
+    # trust here: with neither changed since the read began it is refused
+    # again, and the reads of it were the whole tier each time, one for every
+    # trust list a sign-in tells. What waits for a key is read as ever.
+    method Rejudge {} {
+        if {[dict size $UnreadBids] || $HeadUnread} { return 1 }
+        set now [$self OwnTrusts]
+        foreach dev [concat [list ""] [dict values $Unverified]] {
+            if {[dict getdef $now $dev ""] ne [dict getdef $ReadTrusts $dev ""]} { return 1 }
+        }
+        return 0
+    }
+
+    method OwnTrusts {} {
+        set out {}
+        catch { set out [[$client omemo handle] TrustsOf [$client bare]] }
+        return $out
+    }
+
     # Our other devices the user verified (pte_seal OwnDeviceVerified).
     method VerifiedOwn {} {
         set out {}
         catch {
-            foreach row [[$client omemo handle] trust_list -jid [$client bare]] {
-                if {[dict get $row trust] eq "trusted" && ![dict getdef $row blind 0]} { lappend out [dict get $row device] }
+            dict for {dev t} [[$client omemo handle] TrustsOf [$client bare]] {
+                if {$dev ne "" && [lindex $t 0] eq "trusted"} { lappend out $dev }
             }
         }
         return $out
@@ -1493,7 +1519,8 @@ tacky::type tacky_sync {
         $self Settle
         if {$RereadWanted} {
             set RereadWanted 0
-            if {[dict size $UnreadBids] || $HeadUnread || [dict size $Unverified]} {
+            if {([dict size $UnreadBids] || $HeadUnread || [dict size $Unverified])
+                    && ($RereadOver || [$self Rejudge])} {
                 set RereadWanted 1
                 set RereadToken [tacky::clock after idle [mymethod Reread]]
             } else {
