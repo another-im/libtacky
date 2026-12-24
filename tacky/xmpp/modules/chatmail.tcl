@@ -899,6 +899,10 @@ tacky::type tacky_chatmail {
         # refuses those whose signature names its recipients). Our own mail,
         # handed into another chat, is not that chat's.
         set named [list {*}[dict get $r to] {*}[dict get $r cc]]
+        # Core names the member a mail removes among the past ones, not in To
+        # (mimefactory.rs, from_msg); a past member is named by nothing else.
+        set gone [dict getdef [dict get $r group] member_removed ""]
+        if {$gone ne "" && $gone in [dict getdef [dict get $r group] past {}]} { lappend named $gone }
         if {$own} {
             set to [$self AddrOf [xsearch $stanza -get @to]]
             if {$to ne "" && $to ni $named} {
@@ -952,8 +956,7 @@ tacky::type tacky_chatmail {
         # still of its own. A receipt names no group but by the message it is
         # for.
         if {$gid eq "" && [llength [dict get $r mdn_for]]} {
-            set of [::tacky::xmpp::chatmail::groups ofMsgid [lindex [dict get $r mdn_for] 0]]
-            if {$of ne "" && $sender in [dict getdef [$self Group $of] members {}]} { set gid $of }
+            set gid [$self GroupOfOwn [lindex [dict get $r mdn_for] 0] $sender]
         }
         set domain [jid domain [xsearch $stanza -get @from]]
         set here [Bare [xsearch $stanza -get @from]]
@@ -985,6 +988,17 @@ tacky::type tacky_chatmail {
         $client message MarkCarried $room chatmail
         if {$here eq $room && [xsearch $stanza -get @type] eq "groupchat"} { return $node }
         $self Refile $room?join $node $ctx
+        return ""
+    }
+
+    # The group our message MSGID went to, MEMBER being in it, else "": by
+    # the chat it is in, since a Message-ID names none (one of before 1.5.0
+    # does).
+    method GroupOfOwn {msgid member} {
+        set gids [lmap chat [$client message messagestore ownIdChats $msgid 0] { $self GidOf $chat }]
+        foreach gid [list {*}$gids [::tacky::xmpp::chatmail::groups ofMsgid $msgid]] {
+            if {$gid ne "" && $member in [dict getdef [$self Group $gid] members {}]} { return $gid }
+        }
         return ""
     }
 
@@ -1443,7 +1457,8 @@ tacky::type tacky_chatmail {
     # The record: id name members changed_at named_at seen, by, former {ADDR
     # AT ...} the ones removed, keys {ADDR FPR ...} the members' keys by the
     # group's word, times {ADDR {ADDED REMOVED} ...} as today's core states
-    # them (Chat-Group-Member-Timestamps).
+    # them (Chat-Group-Member-Timestamps; 0 for what nobody said), listed_at
+    # the Date of the newest member's mail, by which core judges a list stale.
     method GroupHeaders {gid sender r own signer known joined} {
         if {!$own && $signer eq ""} return
         set g [$self Group $gid]
@@ -1476,19 +1491,30 @@ tacky::type tacky_chatmail {
         set former [dict getdef $g former {}]
         set times [dict getdef $g times {}]
         set changedAt [dict getdef $g changed_at 0]
-        if {$first || $date >= $changedAt} {
+        # Where the times are stated they alone say who is in, as in core
+        # (receive_imf.rs apply_group_changes): a list written by somebody who
+        # had not heard of a removal brings nobody back.
+        if {$first || (![llength [dict get $gr stamps]] && $date >= $changedAt)} {
             set res [::tacky::xmpp::chatmail::groups apply $members [dict get $r headers] $sender \
                 [dict get $r to] [$client bare] $first]
             set members [dict get $res members]
             foreach c [dict get $res changes] {
                 lassign $c how a
-                if {$how eq "added"} { dict set times $a [list $date 0] } else { dict set times $a [list 0 $date] }
+                # When the others of a group new here were added, this mail
+                # does not say.
+                if {$first && $how eq "added" && $a ne $sender} {
+                    dict set times $a {0 0}
+                } else {
+                    dict set times $a [Stamped [dict getdef $times $a {0 0}] [expr {$how eq "added"}] $date]
+                }
             }
         }
         # Who was added and removed when, as the signer states it.
         foreach {a stamp gone} [dict get $gr stamps] {
             lassign [dict getdef $times $a {0 0}] add rem
-            set stamp [expr {min($stamp, $now)}]
+            # A minute for the clocks, as core has it: who is added and
+            # removed in one second is removed a second later.
+            set stamp [expr {min($stamp, $now + 60)}]
             if {$gone} { set rem [expr {max($rem, $stamp)}] } else { set add [expr {max($add, $stamp)}] }
             dict set times $a [list $add $rem]
             set in [expr {$add >= $rem}]
@@ -1526,6 +1552,7 @@ tacky::type tacky_chatmail {
         if {$msgid ne ""} { set seen [lrange [list {*}$seen $msgid] end-63 end] }
         $self PutGroup $gid [dict create id [dict getdef $g id $gid] name $name members $members \
             changed_at $changedAt named_at $namedAt seen $seen former $former keys $keys times $times \
+            listed_at [expr {max([dict getdef $g listed_at 0], $date)}] \
             by [expr {$known || $own || $joined ? "" : [list $sender $signer]}]]
         # Placeholders of members not known to be ones then.
         if {$changed} { $self Later RetryWaiting }
@@ -1551,6 +1578,55 @@ tacky::type tacky_chatmail {
                 }
             }
         }
+    }
+
+    # A member's {ADDED REMOVED} once added (IN 1) or removed at AT: the later
+    # of the two says which, and at one time it is the adding (core's
+    # chats_contacts).
+    proc Stamped {t in at} {
+        lassign $t add rem
+        if {$in} { list [expr {max($rem, $at)}] $rem } else { list $add [expr {max($add + 1, $at)}] }
+    }
+
+    # What a mail to the group G states of its list, as today's core does
+    # (mimefactory.rs, from_msg and render_headers): {to past stamps fprs} for
+    # chatmail::compose. TO is every member but us, or us alone; past who was
+    # removed in the last 60 days. No times from a list nobody confirmed for
+    # as long (a backup restored). The keys are the ones we encrypt to: all
+    # of TO's or none, since they are matched by their places.
+    method GroupState {g} {
+        set DAYS60 [expr {60 * 86400}]
+        set now [tacky::clock seconds]
+        set me [$client bare]
+        set members [dict getdef $g members {}]
+        set to [lsearch -all -inline -not -exact $members $me]
+        if {![llength $to]} { set to [list $me] }
+        set times [dict getdef $g times {}]
+        set stamps [lmap a $to { lindex [dict getdef $times $a {0 0}] 0 }]
+        set past {}
+        dict for {a at} [dict getdef $g former {}] {
+            # When they were removed, not when we heard of it: a later word
+            # could undo an adding we do not know of.
+            set rem [lindex [dict getdef $times $a {0 0}] 1]
+            if {$rem == 0} { set rem $at }
+            if {$a in $members || $rem + $DAYS60 <= $now} continue
+            lappend past $a
+            lappend stamps $rem
+        }
+        set listed [expr {max([dict getdef $g listed_at 0], [dict getdef $g changed_at 0])}]
+        if {$now + 60 >= $listed + $DAYS60} { set stamps {} }
+        set fprs [lmap a $to { $self StatedFpr $a }]
+        if {"" in $fprs} {
+            set fprs {}
+        } else {
+            set more [lmap a $past { $self StatedFpr $a }]
+            if {"" ni $more} { lappend fprs {*}$more }
+        }
+        dict create to $to past $past stamps $stamps fprs $fprs
+    }
+    method StatedFpr {addr} {
+        if {$addr eq [$client bare]} { return [$client ox fingerprint] }
+        Fpr [dict getdef [::tacky::xmpp::chatmail::autocrypt key [$self Peer $addr]] key ""]
     }
 
     # Whether another group can be kept: the oldest nobody known stated makes
@@ -2076,10 +2152,9 @@ tacky::type tacky_chatmail {
         return ""
     }
 
+    # A new one: a group's names no group either, the gateway would read it.
     method NewMsgid {chat} {
-        set gid [$self GidOf $chat]
-        if {$gid ne ""} { set gid [$self GroupId $gid] }
-        ::tacky::xmpp::chatmail::groups msgid [jid domain [$client bare]] $gid
+        ::tacky::xmpp::chatmail::groups msgid [jid domain [$client bare]]
     }
 
     # The job of a row of ours: what its mail says, and the replied-to
@@ -2415,7 +2490,11 @@ tacky::type tacky_chatmail {
             if {[llength $avatar]} { dict set opts user_avatar [lindex $avatar 1] }
         }
         if {$gid ne ""} {
-            dict set opts group [dict create id $gid name [dict getdef $g name $gid]]
+            # The envelope keeps $to: who is removed is mailed, not in To.
+            set state [$self GroupState $g]
+            dict set opts to [dict get $state to]
+            dict set opts group [dict merge [dict create id $gid name [dict getdef $g name $gid]] \
+                [dict remove $state to]]
             foreach k {member_added member_removed name_changed group_avatar} {
                 if {[dict exists $job $k]} { dict set opts $k [dict get $job $k] }
             }
@@ -2704,8 +2783,9 @@ tacky::type tacky_chatmail {
         foreach a $members { $self NeedKey $a }
         set gid [::tacky::xmpp::chatmail::groups newId]
         set now [tacky::clock seconds]
-        $self PutGroup $gid [dict create name $name members [lsort -unique [list $me {*}$members]] \
-            changed_at $now named_at $now]
+        set all [lsort -unique [list $me {*}$members]]
+        $self PutGroup $gid [dict create name $name members $all changed_at $now named_at $now listed_at $now \
+            times [concat {*}[lmap a $all { list $a [list $now 0] }]]]
         set room [$self RoomJid $gid]
         $self Hint $room [j name -ns $::tacky::xmpp::client::chatmail::NS -body $name]
         $self HintMembers $room $members
@@ -2718,7 +2798,7 @@ tacky::type tacky_chatmail {
     # The record G with ADDR added (IN 1) or removed by us at AT.
     proc ChangedNow {g addr in at} {
         dict set g changed_at $at
-        dict set g times $addr [expr {$in ? [list $at 0] : [list 0 $at]}]
+        dict set g times $addr [Stamped [dict getdef [dict getdef $g times {}] $addr {0 0}] $in $at]
         if {$in} { if {[dict exists $g former $addr]} { dict unset g former $addr } } else { dict set g former $addr $at }
         return $g
     }
