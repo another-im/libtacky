@@ -114,7 +114,7 @@ class WatchedAdm : public AudioDeviceModule {
                std::shared_ptr<SoundServer> server, AudioTellFn tell)
         : inner_(std::move(inner)), server_(std::move(server)), env_(env), tell_(std::move(tell)),
           never_served_(server_->gone) {}
-    ~WatchedAdm() override { quit_.Set(); }
+    ~WatchedAdm() override { Quit(); }
 
     // On the worker thread: the first look is a tick from now.
     void Start() {
@@ -130,7 +130,7 @@ class WatchedAdm : public AudioDeviceModule {
     // and no server is waited for.
     void Stop() {
         stopped_ = true;
-        quit_.Set();
+        Quit();
         wait_.Finalize();
         std::lock_guard<std::mutex> guard(g_current_mu);
         if (g_current == this) g_current = nullptr;
@@ -353,6 +353,23 @@ class WatchedAdm : public AudioDeviceModule {
                (p.id.empty() ? "(default)" : p.name.empty() ? p.id : p.name);
     }
 
+    // The waiting thread's end: its own waits, and the module's it is making,
+    // which has none of its own when a server hangs just after it answered.
+    void Quit() {
+        quit_.Set();
+        std::shared_ptr<SoundServer> next;
+        {
+            std::lock_guard<std::mutex> guard(next_mu_);
+            next = next_;
+        }
+        if (next != nullptr) next->End();
+    }
+
+    void SetNext(std::shared_ptr<SoundServer> server) {
+        std::lock_guard<std::mutex> guard(next_mu_);
+        next_ = std::move(server);
+    }
+
     // The sound server is gone: a thread waits for the next. One at a time.
     void Await() {
         waiting_ = true;
@@ -366,14 +383,16 @@ class WatchedAdm : public AudioDeviceModule {
 
     // On the waiting thread, which Stop ends and joins, so `this` is there:
     // a module connected to the server that answers, handed to the worker.
-    // It gives up only with the call. Stop's join is short: every wait here
-    // ends with quit_, and a server that just answered answers the Init.
+    // It gives up only with the call. Stop's join is short: Quit ends every
+    // wait here.
     void AwaitServer(int64_t wait) {
         auto quit = [this] { return quit_.Wait(TimeDelta::Zero()); };
         for (int tries = 1; !quit_.Wait(TimeDelta::Millis(wait)); tries++) {
             wait = std::min(std::max<int64_t>(500, wait * 2), kMaxAskMs);
             if (!SoundServerAnswers(quit) || quit()) continue;
             auto server = std::make_shared<SoundServer>();
+            SetNext(server);
+            if (quit()) break;   // a Quit from now on sees `server`
             scoped_refptr<AudioDeviceModule> adm = CreatePlatformAdm(env_, server);
             if (adm == nullptr) continue;
             for (int waited = 0; waited < kDeviceWaitMs && !server->gone && !Listed(adm); waited += 250) {
@@ -383,6 +402,7 @@ class WatchedAdm : public AudioDeviceModule {
                 adm->Terminate();
                 continue;
             }
+            SetNext(nullptr);
             scoped_refptr<WatchedAdm> self(this);
             queue_->PostTask([self = std::move(self), adm = std::move(adm), server, tries]() mutable {
                 self->Replace(std::move(adm), std::move(server), tries);
@@ -543,6 +563,8 @@ class WatchedAdm : public AudioDeviceModule {
     std::mutex pin_mu_;
     Picked pin_[2];
     Event quit_{/*manual_reset=*/true, /*initially_signaled=*/false};
+    std::mutex next_mu_;
+    std::shared_ptr<SoundServer> next_;        // of the module being made
     PlatformThread wait_;                      // last: joined first
 };
 

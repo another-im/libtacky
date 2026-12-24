@@ -65,29 +65,37 @@ bool AudioRunning(bool capture) {
         [&] { return !AudioWatchAway() && (capture ? e->adm->Recording() : e->adm->Playing()); });
 }
 
-std::string AudioDeviceName(bool capture, const std::string& id) {
+namespace {
+
+// The name to know a device by from now on where its id is only a place in
+// a list. Not the default's: that is whichever is the default then.
+std::string NameToKeep(const AudioDevice& d) { return d.by_place && !d.is_default ? d.name : ""; }
+
+// The name device `id` had in the list the caller last got from
+// AudioDevices, or "".
+std::string ListedName(bool capture, const std::string& id) {
     std::lock_guard<std::mutex> guard(listed_mu);
     for (const AudioDevice& d : listed[capture ? 1 : 0]) {
-        // Not the default's: that is whichever is the default then.
-        if (d.id == id) return d.by_place && !d.is_default ? d.name : "";
+        if (d.id == id) return NameToKeep(d);
     }
     return "";
 }
 
-// libwebrtc addresses devices by index; -1 when the id is unknown.
+}  // namespace
+
+namespace {
+
+// libwebrtc addresses devices by index; -1 when the device is not there.
 //
-// The id may be another backend's. The preferred device is one setting for
-// the process (audio_output_device), and the rtc backend's rtcma writes it as
-// `<backend>:<name>` -- `pulse:alsa_output.pci-0000_00_1f.3.analog-stereo`
-// -- where this module's guid is the bare PulseAudio sink or source name. A
-// user who picked a speaker on the one backend keeps it on the other, so the
-// part after the colon is matched too, and the human-readable name last: the
-// alternative was "output device unavailable, using default" on every call
-// after switching backends, for a device that is right there.
-int AudioDeviceIndex(scoped_refptr<AudioDeviceModule> adm, bool capture, const std::string& id,
-                     const std::string& name) {
-    if (id.empty()) return -1;
-    std::vector<AudioDevice> devices = ListDevices(adm.get(), capture);
+// With a `name`, the device so named. Without, by `id`, and the id may be
+// another backend's: the preferred device is one setting for the process
+// (audio_output_device), and rtcma writes it as `<backend>:<device>`, so
+// the part after the colon is matched too, and the name last. On Linux
+// neither helps with rtcma's `pulse:<sink>`: libwebrtc's PulseAudio module
+// gives no id at all and names a device by its description, so its ids here
+// are places in the list (AudioDevice::by_place) and such a preference is
+// deviceFallback.
+int FindDevice(const std::vector<AudioDevice>& devices, const std::string& id, const std::string& name) {
     if (!name.empty()) {
         // In its old place if it is still there: two may have one name.
         int found = -1;
@@ -96,6 +104,7 @@ int AudioDeviceIndex(scoped_refptr<AudioDeviceModule> adm, bool capture, const s
         }
         return found;
     }
+    if (id.empty()) return -1;
     for (size_t i = 0; i < devices.size(); i++) {
         if (devices[i].id == id) return static_cast<int>(i);
     }
@@ -110,6 +119,18 @@ int AudioDeviceIndex(scoped_refptr<AudioDeviceModule> adm, bool capture, const s
         if (devices[i].name == id) return static_cast<int>(i);
     }
     return -1;
+}
+
+// Whether `id` can only be a place in a list, and not the default's.
+bool OnlyAPlace(const std::string& id) {
+    return id != "0" && !id.empty() && id.find_first_not_of("0123456789") == std::string::npos;
+}
+
+}  // namespace
+
+int AudioDeviceIndex(scoped_refptr<AudioDeviceModule> adm, bool capture, const std::string& id,
+                     const std::string& name) {
+    return id.empty() ? -1 : FindDevice(ListDevices(adm.get(), capture), id, name);
 }
 
 namespace {
@@ -151,14 +172,21 @@ void SelectDevice(uint64_t tag, bool capture, const std::string& id) {
     auto kind = capture ? TACKY_MEDIA_DEVICE_CAPTURE : TACKY_MEDIA_DEVICE_PLAYBACK;
     // Looked up and used in one go on the worker: a sound server back in
     // between numbers its devices anew.
-    const std::string name = AudioDeviceName(capture, id);
+    std::string name = ListedName(capture, id);
     const char* why = E()->worker->BlockingCall([&]() -> const char* {
-        int index = AudioWatchAway() ? -1 : AudioDeviceIndex(E()->adm, capture, id, name);
+        int index = -1;
+        if (!AudioWatchAway()) {
+            std::vector<AudioDevice> devices = ListDevices(E()->adm.get(), capture);
+            index = FindDevice(devices, id, name);
+            // The caller may have an id from before this process, and no list.
+            if (index >= 0) name = NameToKeep(devices[index]);
+        }
         bool ok = index >= 0 && UseDevice(capture, index);
         // What a restart of the side opens again (audio_watch.cc), and what
         // a sound server that is away, or went just now, is asked for when
-        // it is back.
-        bool keep = ok || AudioWatchAway();
+        // it is back; but not a mere place in a list nobody has seen, which
+        // could be any device's then, another microphone's too.
+        bool keep = ok || (AudioWatchAway() && (!name.empty() || !OnlyAPlace(id)));
         AudioWatchPin(capture, keep ? id : "", name);
         if (keep) return nullptr;
         return index < 0 ? "no such device in this backend" : "device could not be opened";

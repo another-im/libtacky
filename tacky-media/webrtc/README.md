@@ -97,8 +97,12 @@ Both keep the header; where the header leaves room, this one does:
   last is written again when the server comes back with the microphone at
   full; one that remembers it is left alone. libwebrtc's PulseAudio module
   has no device ids, so an id is a place in the list
-  `tacky_media_enumerate_audio_devices` gave last, and the device is found
-  again by its name. A call that began without its server gets it the same
+  `tacky_media_enumerate_audio_devices` gave last (or, never asked, in the
+  module's own at the pick), and the device is found again by its name; a
+  place picked without a server and with no list to name it gives way to the
+  default, it could be any device's. The call's end ends the module the
+  thread is making too (`SoundServer::End`), so a server that hangs after it
+  answered holds up no hang-up. A call that began without its server gets it the same
   way.
 - When no platform module
   opens at all (no sound server), libwebrtc's dummy stands in so calls still
@@ -180,7 +184,9 @@ call (issue #106). Such a stream now counts as started and moves nothing, and
 the device watch restarts it and says the device is lost. The guard also
 notes when a module's connection ends, for the watch to replace the module,
 and gives it empty names where a server just up has no default device yet,
-which crashed it.
+which crashed it. And it copies a recording's data
+at the peek: the module kept libpulse's shared memory across threads, and a
+server that went in that moment left both waiting for each other.
 `test_contract_webrtc_pulse` plays it over a libpulse of its own
 (`tests/fakepulse.c`), and `make test-sound-server`
 (`../tests/test_sound_server.c`, in the `sound` image, by hand) kills and

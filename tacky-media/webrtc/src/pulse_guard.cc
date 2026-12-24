@@ -29,6 +29,12 @@
 // module copies the default's name from NULL, and asks libpulse for a volume
 // of no channels, an assertion too. It gets an empty name and one channel.
 //
+// The module peeks at a recording's data in libpulse's thread and drops it,
+// which gives it back, in its own, under the main loop's lock. A server that
+// goes in between has libpulse wait, holding that lock, for the shared memory
+// the data is in to be given back: neither thread goes on, nor then does the
+// worker. The data is copied and dropped at the peek.
+//
 // The module connects once, in its Init, and a server that restarts leaves
 // it dead for good: the connection's end is noted here (SoundServer), for
 // audio_watch.cc to put a new module in its place.
@@ -38,6 +44,7 @@
 #include <mutex>
 #include <set>
 #include <utility>
+#include <vector>
 
 #include <dlfcn.h>
 #include <stdint.h>
@@ -106,6 +113,43 @@ int Disconnect(void* stream) {
     return 0;
 }
 
+int (*g_peek)(void*, const void**, size_t*);
+int (*g_drop)(void*);
+void (*g_stream_unref)(void*);
+
+// What each recording was last peeked at, under g_mu; the module reads it
+// until its next peek of that stream or the stream's end.
+std::map<void*, std::vector<char>>& Peeked() {
+    static auto* peeked = new std::map<void*, std::vector<char>>;   // never destroyed
+    return *peeked;
+}
+
+// Under the main loop's lock.
+int Peek(void* stream, const void** data, size_t* size) {
+    int rc = g_peek(stream, data, size);
+    if (rc != 0 || *size == 0) return rc;
+    {
+        std::lock_guard<std::mutex> guard(g_mu);
+        std::vector<char>& copy = Peeked()[stream];
+        // NULL is a hole in the recording: silence.
+        if (*data == nullptr) copy.assign(*size, 0);
+        else copy.assign(static_cast<const char*>(*data), static_cast<const char*>(*data) + *size);
+        *data = copy.data();
+    }
+    g_drop(stream);
+    return 0;
+}
+
+int Drop(void*) { return 0; }
+
+void StreamUnref(void* stream) {
+    {
+        std::lock_guard<std::mutex> guard(g_mu);
+        Peeked().erase(stream);
+    }
+    g_stream_unref(stream);
+}
+
 // A module's context and the state callback it set, which ours goes before.
 struct Context {
     std::shared_ptr<SoundServer> server;
@@ -139,12 +183,66 @@ void OnContextState(void* context, void*) {
     if (c.cb != nullptr) c.cb(context, c.arg);
 }
 
+// The main loops of modules with a SoundServer, under g_mu.
+std::map<void*, std::shared_ptr<SoundServer>>& Loops() {
+    static auto* loops = new std::map<void*, std::shared_ptr<SoundServer>>;   // never destroyed
+    return *loops;
+}
+
+void* (*g_loop_new)();
+void (*g_loop_free)(void*);
+void (*g_loop_lock)(void*);
+void (*g_loop_unlock)(void*);
+int (*g_context_connect)(void*, const char*, int, const void*);
+void (*g_context_disconnect)(void*);
+
+void* LoopNew() {
+    void* loop = g_loop_new();
+    if (loop == nullptr || t_server == nullptr) return loop;
+    {
+        std::lock_guard<std::mutex> guard(t_server->loop_mu);
+        t_server->loop = loop;
+    }
+    std::lock_guard<std::mutex> guard(g_mu);
+    Loops()[loop] = t_server;
+    return loop;
+}
+
+void LoopFree(void* loop) {
+    std::shared_ptr<SoundServer> server;
+    {
+        std::lock_guard<std::mutex> guard(g_mu);
+        auto it = Loops().find(loop);
+        if (it != Loops().end()) {
+            server = std::move(it->second);
+            Loops().erase(it);
+        }
+    }
+    if (server != nullptr) {
+        // An End under way is let finish.
+        std::lock_guard<std::mutex> guard(server->loop_mu);
+        server->loop = nullptr;
+    }
+    g_loop_free(loop);
+}
+
+// The module's next three calls are made under its loop's lock.
+int ContextConnect(void* context, const char* name, int flags, const void* api) {
+    {
+        std::lock_guard<std::mutex> guard(g_mu);
+        auto it = Contexts().find(context);
+        if (it != Contexts().end() && it->second.server->ended) return -1;
+    }
+    return g_context_connect(context, name, flags, api);
+}
+
 void SetContextCallback(void* context, void (*cb)(void*, void*), void* arg) {
     if (t_server == nullptr) {
         g_set_context_callback(context, cb, arg);
         return;
     }
     t_server->asked = true;
+    t_server->context = context;
     {
         std::lock_guard<std::mutex> guard(g_mu);
         Contexts()[context] = Context{t_server, cb, arg};
@@ -155,7 +253,11 @@ void SetContextCallback(void* context, void (*cb)(void*, void*), void* arg) {
 void ContextUnref(void* context) {
     {
         std::lock_guard<std::mutex> guard(g_mu);
-        Contexts().erase(context);
+        auto it = Contexts().find(context);
+        if (it != Contexts().end()) {
+            it->second.server->context = nullptr;
+            Contexts().erase(it);
+        }
     }
     g_context_unref(context);
 }
@@ -220,6 +322,19 @@ namespace tackywebrtc {
 SoundServerScope::SoundServerScope(std::shared_ptr<SoundServer> server) { t_server = std::move(server); }
 SoundServerScope::~SoundServerScope() { t_server = nullptr; }
 
+// The module waits on its loop's condition, which gives the lock up; libpulse
+// ends every operation of a context that is disconnected and tells the
+// module, whose waits all look again then. Ended before the module connects,
+// it does not (ContextConnect, under the same lock).
+void SoundServer::End() {
+    ended = true;
+    std::lock_guard<std::mutex> guard(loop_mu);
+    if (loop == nullptr) return;
+    g_loop_lock(loop);
+    if (context != nullptr) g_context_disconnect(context);
+    g_loop_unlock(loop);
+}
+
 // On a main loop run right here, so that no wait of it is without end, as
 // each of the module's own is; and quiet, where every failed Init of the
 // module is three errors in the host's log.
@@ -231,14 +346,10 @@ bool SoundServerAnswers(const std::function<bool()>& stop) {
     int (*loop_dispatch)(void*);
     void (*loop_free)(void*);
     void* (*context_new)(void*, const char*);
-    int (*context_connect)(void*, const char*, int, const void*);
-    void (*context_disconnect)(void*);
     if (g_libpulse == nullptr || !Find(&loop_new, "pa_mainloop_new") ||
         !Find(&loop_api, "pa_mainloop_get_api") || !Find(&loop_prepare, "pa_mainloop_prepare") ||
         !Find(&loop_poll, "pa_mainloop_poll") || !Find(&loop_dispatch, "pa_mainloop_dispatch") ||
-        !Find(&loop_free, "pa_mainloop_free") || !Find(&context_new, "pa_context_new") ||
-        !Find(&context_connect, "pa_context_connect") ||
-        !Find(&context_disconnect, "pa_context_disconnect")) {
+        !Find(&loop_free, "pa_mainloop_free") || !Find(&context_new, "pa_context_new")) {
         return false;
     }
     void* loop = loop_new();
@@ -247,7 +358,7 @@ bool SoundServerAnswers(const std::function<bool()>& stop) {
     int state = kContextFailed;
     if (context != nullptr) {
         const int kNoAutospawn = 1, kPollUs = 50000;
-        if (context_connect(context, nullptr, kNoAutospawn, nullptr) >= 0) {
+        if (g_context_connect(context, nullptr, kNoAutospawn, nullptr) >= 0) {
             for (int waited = 0; waited < 10 * 1000 * 1000; waited += kPollUs) {
                 state = g_context_state(context);
                 if (state >= kContextReady || stop()) break;
@@ -256,7 +367,7 @@ bool SoundServerAnswers(const std::function<bool()>& stop) {
                 if (loop_prepare(loop, kPollUs) < 0 || loop_poll(loop) < 0 || loop_dispatch(loop) < 0) break;
             }
         }
-        context_disconnect(context);
+        g_context_disconnect(context);
         g_context_unref(context);
     }
     loop_free(loop);
@@ -274,6 +385,21 @@ void* __wrap_dlsym(void* handle, const char* name) {
         memcpy(&g_context_state, &found, sizeof(found));
         return found;
     }
+    if (strcmp(name, "pa_threaded_mainloop_lock") == 0) {
+        memcpy(&g_loop_lock, &found, sizeof(found));
+        return found;
+    }
+    if (strcmp(name, "pa_threaded_mainloop_unlock") == 0) {
+        memcpy(&g_loop_unlock, &found, sizeof(found));
+        return found;
+    }
+    if (strcmp(name, "pa_context_disconnect") == 0) {
+        memcpy(&g_context_disconnect, &found, sizeof(found));
+        return found;
+    }
+    if (strcmp(name, "pa_threaded_mainloop_new") == 0) return Swap(&g_loop_new, found, &LoopNew);
+    if (strcmp(name, "pa_threaded_mainloop_free") == 0) return Swap(&g_loop_free, found, &LoopFree);
+    if (strcmp(name, "pa_context_connect") == 0) return Swap(&g_context_connect, found, &ContextConnect);
     if (strcmp(name, "pa_context_set_state_callback") == 0) {
         return Swap(&g_set_context_callback, found, &SetContextCallback);
     }
@@ -286,6 +412,9 @@ void* __wrap_dlsym(void* handle, const char* name) {
     }
     if (strcmp(name, "pa_stream_connect_record") == 0) return Swap(&g_connect_record, found, &ConnectRecord);
     if (strcmp(name, "pa_stream_disconnect") == 0) return Swap(&g_disconnect, found, &Disconnect);
+    if (strcmp(name, "pa_stream_peek") == 0) return Swap(&g_peek, found, &Peek);
+    if (strcmp(name, "pa_stream_drop") == 0) return Swap(&g_drop, found, &Drop);
+    if (strcmp(name, "pa_stream_unref") == 0) return Swap(&g_stream_unref, found, &StreamUnref);
     if (strcmp(name, "pa_stream_writable_size") == 0) return Swap(&g_writable_size, found, &WritableSize);
     if (strcmp(name, "pa_operation_get_state") == 0) return Swap(&g_operation_state, found, &OperationState);
     if (strcmp(name, "pa_operation_unref") == 0) return Swap(&g_operation_unref, found, &OperationUnref);
