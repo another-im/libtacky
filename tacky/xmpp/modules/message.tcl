@@ -8857,7 +8857,7 @@ tacky::type tacky_message {
         if {[$self LobbyPending $chatJid]} {
             $self LobbyDefer $chatJid \
                 [mymethod LobbyUploadGo $chatJid $oid $ts [dict getdef [$self LobbyMarks] $chatJid ""] album] \
-                [mymethod FailUpload $chatJid $oid $ts]
+                [mymethod FailUpload $chatJid $oid $ts] $ts
             return
         }
         if {[dict getdef $row encryption ""] ne "omemo" && [$self MustEncrypt $chatJid]} {
@@ -10190,7 +10190,7 @@ tacky::type tacky_message {
         # and what this method would raise then goes to -onerror.
         if {[$self LobbyDefersHost $chatJid]} {
             $self LobbyDefer $chatJid [mymethod LobbyAgain upload_file $args $opts(-onerror)] \
-                [list $client file SlotFailed $opts(-onerror)]
+                [list $client file SlotFailed $opts(-onerror)] $opts(-id)
             return
         }
         lassign [$self DeriveAddressing $chatJid] msgType
@@ -10258,7 +10258,7 @@ tacky::type tacky_message {
             $self LobbyDefer $chatJid \
                 [mymethod LobbyUploadGo $chatJid $oid $ts [dict getdef [$self LobbyMarks] $chatJid ""] file \
                     $path $att $direct] \
-                [mymethod FailUpload $chatJid $oid $ts]
+                [mymethod FailUpload $chatJid $oid $ts] $ts
             return
         }
         if {$encMode ne "omemo" && [$self MustEncrypt $chatJid]} {
@@ -18342,10 +18342,28 @@ tacky::type tacky_message {
     }
 
     # GO waits until CHATJID's mode is known; FAIL is given the words when
-    # it cannot be learnt.
-    method LobbyDefer {chatJid go fail} {
-        dict lappend LobbyDeferred $chatJid [list $go $fail]
+    # it cannot be learnt. ID: the transfer it is to be, for a cancel.
+    method LobbyDefer {chatJid go fail {id ""}} {
+        dict lappend LobbyDeferred $chatJid [list $go $fail $id]
         $self LobbyWake $chatJid
+    }
+
+    # `file cancel` of a transfer ID that is still waiting here: it ends as
+    # a cancelled transfer does. 1 when there was one.
+    method LobbyCancel {id} {
+        if {$id eq ""} { return 0 }
+        dict for {chatJid items} $LobbyDeferred {
+            set at [lsearch -exact -index 2 $items $id]
+            if {$at < 0} continue
+            set fail [lindex $items $at 1]
+            set items [lreplace $items $at $at]
+            if {[llength $items]} { dict set LobbyDeferred $chatJid $items } else {
+                dict unset LobbyDeferred $chatJid
+            }
+            {*}$fail cancelled
+            return 1
+        }
+        return 0
     }
 
     # A deferred upload of row OID goes on: by the row's stamp, which
