@@ -352,7 +352,7 @@ EOF
 }
 
 test_the_notices_follow_the_pins() {
-    out=$($MAKE -n IN_CONTAINER=1 release WITH_OPENPGP=1 MEDIA_BACKEND=webrtc WASM=0 LIBRESSL_VER=9.8.7 2>&1)
+    out=$($MAKE -n IN_CONTAINER=1 release $ALL MEDIA_BACKEND=webrtc WASM=0 LIBRESSL_VER=9.8.7 2>&1)
     line=$(printf '%s\n' "$out" | grep -e 'notices.py.*/THIRD-PARTY')
     for w in 'LibreSSL|9.8.7|' 'libressl-9.8.7.tar.gz:COPYING' "sqlcipher-$SQLCIPHER_VER.tar.gz" \
              "$(sed -n 's/^WEBRTC_RELEASE *?= *//p' tacky-media/webrtc.mk)/linux-x86_64/NOTICE"; do
@@ -362,6 +362,10 @@ test_the_notices_follow_the_pins() {
     for c in core crypto omemo olm otr mtproto livekit openpgp; do
         case $out in *"/tacky-$c/Cargo.toml|"*) ;; *) echo "no crates of tacky-$c"; return 1 ;; esac
     done
+    # And none it does not.
+    out=$($MAKE -n IN_CONTAINER=1 release WITH_OTR=0 MEDIA_BACKEND=webrtc WASM=0 2>&1)
+    case $out in *"/tacky-otr/Cargo.toml|"*) echo "tacky-otr is named in a build without it"; return 1 ;; esac
+    case $out in *"/tacky-omemo/Cargo.toml|"*) ;; *) echo "no crates of tacky-omemo by default"; return 1 ;; esac
 }
 
 test_the_header_check_refuses_a_cbindgen_of_another_version() {
