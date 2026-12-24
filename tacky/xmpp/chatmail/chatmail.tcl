@@ -24,11 +24,19 @@
 #       delete_of {MSGID ...}   mdn_for {MSGID ...} (an RFC 8098 receipt for
 #       them, the others as Additional-Message-IDs)
 #       request_mdn 0|1   ephemeral SECONDS
-#       group {id G name N}   member_added A   member_removed A
+#       group {id G name N ?name_stamp UNIX? ?past {A ...}? ?stamps {UNIX ...}? ?fprs {FPR ...}?}:
+#       name_stamp when the name was given (Chat-Group-Name-Timestamp), past the past members (Chat-Group-Past-Members), stamps when each of
+#       `to` was added and then each of past removed
+#       (Chat-Group-Member-Timestamps), fprs their keys in the same order, of
+#       `to` alone or of both (Chat-Group-Member-Fpr); in an encrypted mail only
+#       member_added A   member_removed A   member_added_fpr F
+#       member_removed_fpr F (their keys)
 #       name_changed OLDNAME   group_avatar FILENAME|0
 #       user_avatar BYTES|0   securejoin {Secure-Join V Secure-Join-Auth V ...}
 #       autocrypt VALUE (the inner Autocrypt header)   gossip {VALUE ...}
-#       protect 0|1 (default 1)
+#       extra {{Name value} ...} (more protected headers, written as given:
+#       a call's Chat-Content and Chat-Webrtc-*)
+#       protect 0|1 (default 1)   chat_version 0|1 (default 1: Chat-Version)
 #   chatmail::read BYTES ?OUTER?  -> what a message says (the dict below); OUTER
 #       the outer headers the gateway relayed ({name value ...} lower-cased),
 #       read under the inner ones (RFC 9788: a protected header wins)
@@ -62,9 +70,10 @@
 # chatmail::read's dict: msgid from {name N addr A} to {A ...} cc {A ...} date subject
 # text quote in_reply_to references files {{name mime data part} ...}
 # sticker voice duration reaction (a list of emoji, or "" for none)
-# is_reaction edit_of delete_of mdn_for request_mdn ephemeral group {id name
-# member_added member_removed name_changed avatar stamps {ADDR UNIX GONE ...}
-# fprs {ADDR FPR ...}} user_avatar securejoin
+# is_reaction edit_of delete_of mdn_for report (1 for an RFC 8098 report: with
+# no mdn_for it is about no mail, core's keyupdate) request_mdn ephemeral group {id name
+# name_stamp member_added member_removed member_removed_fpr name_changed avatar past {ADDR ...} stamps {ADDR UNIX GONE ...}
+# fprs {ADDR FPR ...} past_fprs {ADDR FPR ...}} user_avatar securejoin
 # (securejoin::step's dict) autocrypt (the inner header's value) gossip
 # {VALUE ...} location vcards {{email fn key} ...} forwarded protected
 # headers (the merged header dict, lower-cased names).
@@ -184,8 +193,8 @@ proc ::tacky::xmpp::chatmail::compose {opts} {
     set o [dict merge {from {} to {} msgid "" date "" subject "" text "" quote ""
         in_reply_to "" references {} files {} sticker 0 voice 0 duration ""
         location {} reaction -none- edit_of "" delete_of {} mdn_for "" request_mdn 0
-        ephemeral "" group {} member_added "" member_removed "" name_changed ""
-        group_avatar "" user_avatar "" securejoin {} autocrypt "" gossip {} protect 1} $opts]
+        ephemeral "" group {} member_added "" member_removed "" member_added_fpr "" member_removed_fpr "" name_changed ""
+        group_avatar "" user_avatar "" securejoin {} autocrypt "" gossip {} extra {} protect 1 chat_version 1} $opts]
     set M ::tacky::xmpp::chatmail::mime
     set from [dict get $o from]
     set fromAddr [string tolower [dict get $from addr]]
@@ -206,13 +215,23 @@ proc ::tacky::xmpp::chatmail::compose {opts} {
     # Headers, in mimefactory.rs's order where it matters.
     set h {}
     set to [dict get $o to]
-    lappend h [list Chat-Version 1.0]
+    if {[dict get $o chat_version]} { lappend h [list Chat-Version 1.0] }
     if {$gid ne ""} {
         lappend h [list Chat-Group-ID $gid] [list Chat-Group-Name [$M encodeWord $gname]]
-        if {[dict get $o member_added] ne ""} { lappend h [list Chat-Group-Member-Added [dict get $o member_added]] }
-        if {[dict get $o member_removed] ne ""} { lappend h [list Chat-Group-Member-Removed [dict get $o member_removed]] }
+        if {[dict getdef $group name_stamp ""] ne ""} { lappend h [list Chat-Group-Name-Timestamp [dict get $group name_stamp]] }
+        foreach {k name} {member_added Chat-Group-Member-Added member_added_fpr Chat-Group-Member-Added-Fpr
+                member_removed Chat-Group-Member-Removed member_removed_fpr Chat-Group-Member-Removed-Fpr} {
+            if {[dict get $o $k] ne ""} { lappend h [list $name [dict get $o $k]] }
+        }
         if {[dict get $o name_changed] ne ""} { lappend h [list Chat-Group-Name-Changed [$M encodeWord [dict get $o name_changed]]] }
         if {[dict get $o group_avatar] ne ""} { lappend h [list Chat-Group-Avatar [dict get $o group_avatar]] }
+        # The list as core states it (mimefactory.rs render_headers).
+        if {[dict get $o protect]} {
+            foreach {k name sep} {past Chat-Group-Past-Members ", " stamps Chat-Group-Member-Timestamps " "
+                    fprs Chat-Group-Member-Fpr " "} {
+                if {[llength [dict getdef $group $k {}]]} { lappend h [list $name [join [dict get $group $k] $sep]] }
+            }
+        }
     }
     if {[dict get $o in_reply_to] ne ""} { lappend h [list In-Reply-To "<[dict get $o in_reply_to]>"] }
     set refs [dict get $o references]
@@ -230,6 +249,7 @@ proc ::tacky::xmpp::chatmail::compose {opts} {
     if {[dict get $o voice]} { lappend h [list Chat-Voice-Message 1] }
     if {[dict get $o duration] ne ""} { lappend h [list Chat-Duration [dict get $o duration]] }
     foreach {k v} [dict get $o securejoin] { lappend h [list $k $v] }
+    foreach x [dict get $o extra] { lappend h [list [lindex $x 0] [lindex $x 1]] }
     set ua [dict get $o user_avatar]
     if {$ua eq "0"} {
         lappend h [list Chat-User-Avatar 0]
@@ -442,7 +462,7 @@ proc ::tacky::xmpp::chatmail::read {bytes {outer {}}} {
         files {} sticker 0 voice 0 duration "" reaction "" is_reaction 0 \
         edit_of [$M msgid [dict getdef $h chat-edit ""]] \
         delete_of [$M msgids [dict getdef $h chat-delete ""]] \
-        mdn_for {} request_mdn [expr {[string trim [dict getdef $h chat-disposition-notification-to ""]] ne ""}] \
+        mdn_for {} report 0 request_mdn [expr {[string trim [dict getdef $h chat-disposition-notification-to ""]] ne ""}] \
         ephemeral "" group {} user_avatar "" \
         securejoin [::tacky::xmpp::chatmail::securejoin::step $h] \
         autocrypt [dict getdef $h autocrypt ""] gossip $gossip location "" vcards {} \
@@ -463,17 +483,22 @@ proc ::tacky::xmpp::chatmail::read {bytes {outer {}}} {
         [list [dict get $out in_reply_to]] [dict get $out references]]
     if {$gid ne ""} {
         set gav [string trim [dict getdef $h chat-group-avatar ""]]
+        set stamp [string trim [dict getdef $h chat-group-name-timestamp ""]]
         dict set out group [dict create id $gid \
             name [$M words [dict getdef $h chat-group-name ""]] \
             member_added [string tolower [$M msgid [dict getdef $h chat-group-member-added ""]]] \
             member_removed [string tolower [$M msgid [dict getdef $h chat-group-member-removed ""]]] \
+            member_removed_fpr [string toupper [string trim [dict getdef $h chat-group-member-removed-fpr ""]]] \
+            name_stamp [if {[regexp {^[0-9]{1,12}$} $stamp]} {scan $stamp %lld}] \
             name_changed [expr {[dict exists $h chat-group-name-changed]}] \
-            avatar $gav stamps {} fprs {}]
+            avatar $gav past {} stamps {} fprs {} past_fprs {}]
         # Today's core says of every member when they were added, of the past
         # ones when they were removed, and which key is whose; the lists go
-        # with To and Chat-Group-Past-Members, or say nothing.
+        # with To and Chat-Group-Past-Members, or say nothing. The keys may
+        # be To's alone (core's receive_imf.rs asks for no more).
         set to [dict get $out to]
         set past [lmap a [$M addresses [dict getdef $h chat-group-past-members ""]] { lindex $a 1 }]
+        dict set out group past $past
         set who [list {*}$to {*}$past]
         set stamps [split [regsub -all {\s+} [string trim [dict getdef $h chat-group-member-timestamps ""]] " "] " "]
         if {[llength $who] && [llength $stamps] == [llength $who]
@@ -485,10 +510,13 @@ proc ::tacky::xmpp::chatmail::read {bytes {outer {}}} {
             }
         }
         set fprs [split [regsub -all {\s+} [string trim [dict getdef $h chat-group-member-fpr ""]] " "] " "]
-        if {[llength $who] && [llength $fprs] == [llength $who]
+        if {[llength $to] && [llength $fprs] >= [llength $to]
                 && ![llength [lsearch -all -inline -not -regexp $fprs {^[0-9A-Fa-f]{40}([0-9A-Fa-f]{24})?$}]]} {
             foreach a $to f [lrange $fprs 0 [llength $to]-1] {
                 dict set out group fprs [list {*}[dict get $out group fprs] $a [string toupper $f]]
+            }
+            foreach a $past f [lrange $fprs [llength $to] [llength $who]-1] {
+                if {$f ne "" && $a ne ""} { dict set out group past_fprs [list {*}[dict get $out group past_fprs] $a [string toupper $f]] }
             }
         }
     }
@@ -496,6 +524,7 @@ proc ::tacky::xmpp::chatmail::read {bytes {outer {}}} {
     # The parts: an MDN, a reaction, the text and the files.
     if {[dict get $top type] eq "multipart/report"
             && [dict getdef [dict get $top params] report-type ""] eq "disposition-notification"} {
+        dict set out report 1
         foreach p [$M leaves $top] {
             if {[dict get $p type] eq "message/disposition-notification"} {
                 set f [$M Headers [dict get $p body]]

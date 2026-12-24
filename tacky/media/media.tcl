@@ -217,6 +217,10 @@
 #     ;# encrypted, so a pc whose frame hook never came must not carry
 #     ;# media (createPeer's `e2ee`, <MediaOpen>'s -e2ee); the native
 #     ;# backends ignore it
+#     ;# -candidate-channel 1 (since 1.5.0): the pc is of a call with a
+#     ;# Delta Chat app, for the page and the app to speak its candidate
+#     ;# channel (media_remote.tcl; createPeer's `candidateChannel`,
+#     ;# <MediaOpen>'s -candidate_channel); the native backends ignore it
 #     ;# -certificate <pem> (since 1.3.5, the `certificate` capability):
 #     ;# the DTLS certificate generateCertificate made, used by the pc
 #   tacky::media generateCertificate         -> {pem P fingerprint F}

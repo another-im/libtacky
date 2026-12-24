@@ -2028,6 +2028,8 @@ test muc-accept-invite-to-a-dotted-address-that-hides \
             c.conn feed [muc_invite sid inv-6$n from $xy password Zk3v]
             c muc accept_invite -chat $xy?join -id [row_id_of c $xy?join [muc_invite_ts $xy?join]]
             muc_info_refused $xy item-not-found
+            # The service says once what it is.
+            if {$n == 1} { muc_info_answer mux.example.com {http://jabber.org/protocol/muc https://ns.another.im/mux/0} }
             lappend out [mux_preview_answer $x [expr {$knows eq "x" ? "X" : ""}]]
             if {$knows ne "x"} { lappend out [mux_preview_answer $xy [expr {$knows eq "xy" ? "XY" : ""}]] }
             if {[set join [mux_iq join]] ne ""} {
@@ -2039,6 +2041,29 @@ test muc-accept-invite-to-a-dotted-address-that-hides \
         }
         set out
     } -result {ok a1@mux.example.com Zk3v ok ok a2.b@mux.example.com Zk3v ok ok 1 Zk3v}
+
+test muc-accept-invite-shows-the-password-to-the-invitations-room-alone \
+    {the password of x.y on a service that is no MUX one, or does not say, its disco#info refused: x is shown nothing and x.y is joined with it} \
+    {*}$muc_common \
+    -body {
+        set out {}
+        foreach {n says} {1 muc 2 refused} {
+            set xy team.dev@muc$n.example.org
+            c.conn feed [muc_invite sid inv-9$n from $xy password S3cret]
+            c muc accept_invite -chat $xy?join -id [row_id_of c $xy?join [muc_invite_ts $xy?join]]
+            muc_info_refused $xy forbidden
+            if {$says eq "muc"} { muc_info_answer muc$n.example.org http://jabber.org/protocol/muc
+            } else { muc_info_refused muc$n.example.org service-unavailable }
+            foreach st [c.conn get_written] {
+                if {[string first S3cret $st] >= 0 && [xsearch $st -get @to] ne ""} {
+                    lappend out [xsearch $st -get @to] [dict get $st tag]
+                }
+            }
+            lappend out [dict get [c bookmarks Row $xy] password]
+            c.conn clear
+        }
+        set out
+    } -result {team.dev@muc1.example.org/user presence S3cret team.dev@muc2.example.org/user presence S3cret}
 
 # Membership is the bookmark, however it moves: every invite to the room
 # follows it, the one in someone's 1:1 as much as the room's own.

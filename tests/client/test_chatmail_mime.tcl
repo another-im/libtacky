@@ -303,7 +303,7 @@ test chatmail-securejoin-steps {
     }
     lappend out [dict get [$::t::S step {secure-join vc-request-with-auth secure-join-fingerprint "ab cd"}] fpr]
     set out
-} -result {{request vc} {auth-required vg} {request-with-auth vc} {contact-confirm vc} {member-added vg} {v3 vc} {deprecated vc} {unknown vc} {{} vc} ABCD}
+} -result {{request vc} {auth-required vg} {request-with-auth vc} {contact-confirm vc} {member-added vg} {pubkey vc} {deprecated vc} {unknown vc} {{} vc} ABCD}
 
 test chatmail-securejoin-tokens {
     tokens are 24 base64url characters and differ

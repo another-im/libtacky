@@ -736,7 +736,7 @@ tacky::type tacky_shared {
 
     method Failed {onerror code text} {
         if {$onerror ne ""} {
-            {*}$onerror $text
+            ::tacky::xmpp::refusal::coded $code {*}$onerror $text
             return
         }
         return -code error -errorcode $code $text

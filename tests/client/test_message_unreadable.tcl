@@ -403,14 +403,39 @@ test message-unreadable-heals-still-run \
         list $::_decrypts [unr_runs alice@example.com]
     } -result {3 {{3 1 2}}}
 
-test message-unreadable-other-failures-keep-their-placeholder \
-    {a message refused for another reason (an untrusted key) keeps its placeholder row in a catch-up} \
+test message-unreadable-a-changed-key-is-a-warning-of-its-own \
+    {a message refused because its sender's key changed says `key_changed`, live and from a catch-up: a row of its own, unread, the preview and alerted for with the same word, while the others beside it go into the day's run; an ordinary row stored with the same words before says nothing} \
     {*}$unr_common -body {
-        unr_catchup [list [unr_archived u1 2024-01-01T10:00:00Z untrusted]]
-        set m [lindex [unr_rows alice@example.com] end]
-        list [dict exists $m unreadable] [string match {*identity key changed*} [dict get $m content body]] \
-            [unr_runs alice@example.com]
-    } -result {0 1 {}}
+        set changed [dict get $::xmpp::client::omemo::DECRYPT_FAILED untrusted]
+        set out {}
+        # Live, in a chat already told of an unreadable one.
+        foreach {id reason} {m1 crypto m2 untrusted m3 crypto} {
+            set node [$::_client omemo SynthesisePlain [j message -type chat -from alice@example.com/phone -to $::acc -id $id {
+                j stanza-id -ns urn:xmpp:sid:0 -id s-$id -by $::acc
+            }] [dict get $::xmpp::client::omemo::DECRYPT_FAILED $reason] "" legacy {} $reason]
+            $::_client conn feed $node
+        }
+        lappend out [lmap m [unr_rows alice@example.com] { dict getdef $m unreadable "" }] \
+            [lmap n $::_notes { dict getdef $n -unreadable "" }] \
+            [$::_client message messagestore unreadCount alice@example.com]
+        # From the archive, while this device was away.
+        set ::_notes {}
+        [$::_client cget -owner] setting set -key notify_floor -value 1
+        lassign [unr_same_day_ago] a b
+        unr_catchup [list [unr_archived a1 [msg_iso $a] crypto bob@example.com/x] \
+            [unr_archived a2 [msg_iso $b] untrusted bob@example.com/x]]
+        # The read points never come in here: judged without them.
+        $::_client notify ReleaseHeld
+        set m [lindex [unr_rows bob@example.com] end]
+        lappend out [dict getdef $m unreadable ""] [dict getdef $m fail_reason ""] [expr {[dict get $m content body] eq $changed}] \
+            [unr_runs bob@example.com] [$::_client message messagestore unreadCount bob@example.com] \
+            [dict getdef [$::_client message messagestore lastMessage bob@example.com] unreadable ""] \
+            [lmap n $::_notes { dict getdef $n -unreadable "" }]
+        # As an older version stored it.
+        $::_client message messagestore store [list [dict create timestamp [tacky::clock microseconds] \
+            chat_jid carol@example.com from_jid carol@example.com body $changed encryption omemo server_id c1]]
+        lappend out [dict exists [$::_client message messagestore lastMessage carol@example.com] unreadable]
+    } -result {{crypto key_changed crypto} {crypto key_changed} 3 key_changed {} 1 {{1 0 1}} 1 key_changed key_changed 0}
 
 test message-unreadable-run-row-carries-no-ids \
     {a run row has no ids, body or sender; what it counts is kept by id beside it} \

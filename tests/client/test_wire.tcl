@@ -52,3 +52,13 @@ test tackyd-3.2 {boot installs the sink before backend exists, so the constructo
     ::tacky::core::wire::boot bootSink -transient 1
     set ::bootFrames
 } -cleanup bootCleanup -result {{["event","account","Added",{"acc":"a@b"}]}}
+
+test tackyd-3.3 {boot takes -error-detail for the wire, 0 unless given, and hands the backend no such option} -setup bootSetup -body {
+    lmap opts {{} {--error-detail 1} {-error-detail 0} {-error-detail yes} {-error-detail junk}} {
+        ::tacky::core::wire::boot bootSink -transient 1 {*}$opts
+        list $::tacky::core::wire::error_detail $::bootCreated
+    }
+} -cleanup {
+    bootCleanup
+    set ::tacky::core::wire::error_detail 0
+} -result [lmap on {0 1 0 1 0} { list $on {create ::tacky::backend {-transient 1}} }]

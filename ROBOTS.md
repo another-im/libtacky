@@ -226,6 +226,10 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   needs `tacky::core`'s XML and `tacky::crypto`'s randomness): XEP-0420's
   envelope as OMEMO 2 uses it, `wrap`/`serialize`/`parse`/`unwrap`, its
   vectors from Python and QXmpp in `tests/client/fixtures/sce/`.
+  `share.tcl` there (since 1.5.0) reads and writes the files a message
+  shares; message.tcl's readers and SfsNode and StickerNodes stand on it.
+  `nicktables.tcl` is generated (`tools/nicktables.py`, from RFC 3454) and
+  read only when `jid nick-safe` needs it.
   `tacky/xmpp/component/`: the XEP-0114 component host (`tacky::xmpp::component`),
   a handle over one `tacky::xmpp::session` with no client loaded; its README is
   the contract between its files.
@@ -235,7 +239,9 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
 - `tacky/core/`: core's Tcl beside the `tacky::core` extension: the wire
   (`wire.tcl`, `tacky::core::wire`, with the generated `methods.tcl`), the
   store (`storage.tcl`, `tacky::core::storage`, `tacky_store`), the
-  keyring's typed layer (`keyring.tcl`, `tacky::core::keyring`) and the net
+  keyring's typed layer (`keyring.tcl`, `tacky::core::keyring`), the link to
+  a child process in JSON lines (`child.tcl`, `tacky::core::child`, for
+  server-side programs) and the net
   package (`net/net.tcl`, `tacky::core::net`, over the binding's `socket`
   and `tls` commands; `net/http.tcl` was the interim HTTP engine and is
   `tacky/http/`'s history once the library lands).
@@ -318,7 +324,8 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   beside `tackymedia.so`, whose RUNPATH is `$ORIGIN`, so `_build/ext/media/`
   can move as a unit.
   `embed/`: the host-facing C API (`tacky.h`), the daemon `tackyd.c` that
-  hosts it on stdin/stdout, and `tclimage.tcl`, which zips `tacky/` into the
+  hosts it on stdin/stdout, `tackyd_main.c`, which runs a Tcl program (a host's
+  own extensions: `tackyd.h`), and `tclimage.tcl`, which zips `tacky/` into the
   archive.
 - `schema/tacky.schema.json`: the wire contract. `tools/api/`: its checker and
   generators; the handbook (the signatures from the schema, the prose from
@@ -2084,12 +2091,21 @@ once with `<Ended>` (other_device or missed) and its row, never rung; one
 still open rings for what is left of the ring (ArmRingTimer's remainder).
 `Settled` keeps the sids Finish ended for two rings, so no propose for them
 rings again (a resent queue, the archive).
-`calls.tcl` has one seam ("The signalling seam"): every JMI message and
-Jingle iq of a call leaves through `SendJmi`/`SendJingle`, a Matrix call's
-to the driver `tacky/xmpp/modules/matrixcall.tcl` (`tacky_matrixcall`,
-owned by the matrix module, `matrix Calls`), which feeds synthesized JMI
-and Jingle back through `OnMessage`/`OnJingleIq` marked `matrix_call` (no
-ack or error on the wire for them); a description the driver feeds carries
+`calls.tcl` has one seam ("The signalling seam", a driver per call since
+1.5.0): a module registers a driver (`calls AddDriver NAME CMD LABEL`), a
+call's `driver` names it ("" for the stream), and every JMI message and
+Jingle iq of a call leaves through `SendJmi`/`SendJingle`, a driven call's
+to its driver: `tacky/xmpp/modules/matrixcall.tcl` (`tacky_matrixcall`,
+owned by the matrix module) for a Matrix chat, `chatmailcall.tcl` for a
+mail contact (chatmail.tcl Open hands it every mail whose protected
+Chat-Content is call, call-accepted or call-ended; it keeps `call/<id>` in
+the chatmail module's store, rings by the signed Date held against the
+arrival, holds a start that did not come live until `message Quiet` is
+over, and leaves its gateways as `sealed` in the call tier's hints, where
+there is no driver and a propose in the clear from them is ignored;
+`tests/client/test_chatmail_calls.tcl`). A driver feeds synthesized JMI
+and Jingle back through `OnMessage`/`OnJingleIq` marked `driver_call` with
+its name (no ack or error on the wire for them); a description the driver feeds carries
 the peer's SDP as it came (`remote_sdp`), applied after the Jingle checks,
 and our own SDP (`local_sdp`) goes out as the backend made it, because
 jinglesdp's rendering has no `a=msid`. Our propose is proceeded at once
@@ -2199,12 +2215,32 @@ It was in the 1.3 betas and parked (tag `park/mls-1.4`). What to know:
 - A placeholder that may open later is a node with `carrier_waits` 1, a row
   with unreadable `waiting` whose raw_xml keeps the wire stanza;
   `OpenWaiting CHAT TS NODE` opens it in place as the peek's sealed rows are.
+  A node's `carrier_at` says when it is from (`CarrierAt`: only ever earlier,
+  by a week at most); the opened row moves there.
 - What a mail teaches it teaches once (`Fresh`, by Message-ID) and by its
   signed Date, from the archive as from the stream: do not add a "live only".
 - Who may say what of a group: `KnownKey`/`Speaks`. A key first seen in the
   very mail, or one a contact changed to by itself, states nothing; a key
   known by gossip (`keys` in the group's record) speaks in that group alone.
   The outer envelope never decides it: today's Delta Chat names no group there.
+- What a group mail of ours states of the list (`GroupState`: To, past
+  members, times, keys) others merge, so `times` in the record must be as
+  core keeps it: 0 for what nobody said, the later of added and removed
+  (`Stamped`), never the moment we heard of it. Where a mail states times
+  they alone decide who is in.
+- A Message-ID of ours names no group; a receipt's group is the chat our row
+  is in (`GroupOfOwn`).
+- A person is a key (`who/<FPR>`, `Person`), by what they signed or SecureJoin
+  alone: never by a header in the clear, by gossip or by an address in a key's
+  list. After `Open` has the signer, `sender` is the contact and `envelope` the
+  address the mail came from; only the SecureJoin `asked` goes by the latter.
+  `relays/<FPR>` is the newest signed list; an unsigned keyupdate moves that and
+  never the key. It says where mail goes only with `who` for that address
+  (`Reach`).
+- SecureJoin v3 (1:1): the first two steps are mails under a passphrase
+  (`SealedStep`), tried with every open join and invite, so only the cheap form
+  (`securejoin sealed`); from the inviter's key on it is the classic exchange
+  (`InviterAnswered`). Its request names no key: the invite's `asked` has "".
 - A verified key changes by `accept_key` and `join -replace_key` alone.
 - `Admit` (a carrier's) sees every incoming node before message.tcl reads
   anything of it: clear markers, reactions and timers stop there.
@@ -3269,9 +3305,16 @@ told each time, `quiet` from the second on until the chat is read, for a
 host's count. A stranger's propose is refused there by the same hints
 (`calls`, `callinbox::stranger_caller`; hints without it, beta1's, ring):
 a caller they do not name waits in calls' Deferred for a roster get, sent
-only then (tacky_client CallRosterAsk), and the walk's end; what cannot be
-told (`callersKnown`) rings after ROSTER_WAIT_MS. The refused propose is
+only then (tacky_client CallRosterAsk), and the walk's end, ROSTER_WAIT_MS
+at most, and is then judged by what is known, whatever was not read
+(2026-12-24). Refused while the hints may lack
+the caller (`CallersSure` 0), the call is kept sealed (callinbox/c:<caller>:<sid>
+hashes, `keep_call`, one a caller, CALLS_MAX) for the unlock to log as
+missed (CallInboxCalls), and rings after all when a later answer admits its
+caller within the ring (calls Rejudge). The refused propose itself is
 not sealed: like every JMI message it is the archive's to bring back.
+A full inbox still reads whom we write to and bookmark into the hints
+(CallHintsLearn).
 It still acks and drops, logged and counted at info when the client goes,
 where it cannot seal: no inbox key yet (no full client since 1.1.3), the
 inbox past 50,000 rows or 64 MiB, no accounts.db handed in (-call-store).

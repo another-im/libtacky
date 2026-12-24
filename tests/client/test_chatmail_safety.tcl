@@ -20,8 +20,7 @@ namespace eval ::cs {
 proc ::cs::hello {} {
     ::mf::up
     ::mf::keys
-    e message send -chat [ann] -body "hello ann"
-    ::mf::pump
+    ::mf::firstWord e c "hello ann"
     c message send -chat [bob] -body "hi bob"
     ::mf::pump
 }
@@ -288,7 +287,8 @@ test chatmail-a-changed-key-is-told-and-a-header-changes-none {
     ::cs::feed e [::cs::mail e [::cs::ann] ann@example.net [dict create text "new phone" autocrypt $hdr] [dict get $eve secret]]
     lappend out [expr {[dict get [e chatmail contact -jid [::cs::ann]] fpr] eq [dict get $eve fpr]}] \
         [lmap ev [::mf::events chatmail <KeyChanged>] { list [expr {[dict get $ev -fpr] eq [dict get $eve fpr]}] [expr {[dict get $ev -old] eq [c ox fingerprint]}] [dict get $ev -verified] }]
-    e chatmail join -code [dict get [c chatmail invite] code]
+    # Another key than the one held now: the user agrees.
+    e chatmail join -code [::mf::classic [dict get [c chatmail invite] code]] -replace_key 1
     ::mf::pump
     ::cs::feed e [::cs::mail e [::cs::ann] ann@example.net [dict create text "again a new one" autocrypt $hdr] [dict get $eve secret]]
     set r [::cs::last e [::cs::ann]]
@@ -313,11 +313,11 @@ test chatmail-a-verified-key-is-replaced-by-the-users-word-alone {
 } {*}$::mf::common -body {
     ::mf::up
     ::mf::keys
-    e chatmail join -code [dict get [c chatmail invite] code]
+    e chatmail join -code [::mf::classic [dict get [c chatmail invite] code]]
     ::mf::pump
     set old [c ox fingerprint]
     set new [::cs::startOver]
-    set code [dict get [e chatmail invite] code]
+    set code [::mf::classic [dict get [e chatmail invite] code]]
     set ::_emitted {}
     c chatmail join -code $code
     ::mf::pump
@@ -336,10 +336,10 @@ test chatmail-a-code-with-another-key-asks-first {
 } {*}$::mf::common -body {
     ::mf::up
     ::mf::keys
-    e chatmail join -code [dict get [c chatmail invite] code]
+    e chatmail join -code [::mf::classic [dict get [c chatmail invite] code]]
     ::mf::pump
     set new [::cs::startOver]
-    set code [dict get [c chatmail invite] code]
+    set code [::mf::classic [dict get [c chatmail invite] code]]
     set refused [::cs::fail { e chatmail join -code $code }]
     ::mf::pump
     set held [expr {[dict get [e chatmail contact -jid [::cs::ann]] fpr] ne [dict get $new fpr]}]
@@ -401,7 +401,7 @@ test chatmail-securejoin-steps-count-once {
 } {*}$::mf::common -body {
     ::mf::up
     ::mf::keys
-    e chatmail join -code [dict get [c chatmail invite] code]
+    e chatmail join -code [::mf::classic [dict get [c chatmail invite] code]]
     ::mf::pump
     set st [c chatmail Peer bob@example.org]
     set n [llength [::cs::written c]]
@@ -457,7 +457,7 @@ test chatmail-securejoin-an-old-answer-is-no-answer {
     ::mf::up
     ::mf::keys
     set ::mf::Deaf c
-    set code [dict get [c chatmail invite] code]
+    set code [::mf::classic [dict get [c chatmail invite] code]]
     e chatmail join -code $code
     ::mf::pump
     lmap age {86400 0} {
@@ -473,7 +473,7 @@ test chatmail-securejoin-while-we-were-away {
 } {*}$::mf::common -body {
     ::mf::up
     ::mf::keys
-    set code [dict get [c chatmail invite] code]
+    set code [::mf::classic [dict get [c chatmail invite] code]]
     ::mf::pump
     # bob's gateway mail is kept from ann and brought by her archive.
     set ::mf::Deaf c
@@ -579,14 +579,14 @@ test chatmail-the-inviters-list-is-the-list {
     set eve [::tacky::openpgp keygen Ann ann@example.net]
     set room [c chatmail create_group -name Team]
     ::mf::pump
-    set gid [lindex [split $room @] 0]
+    set gid [c chatmail GidOf $room]
     set code [dict get [c chatmail invite -room $room] code]
-    e message send -chat [::cs::ann] -body "hello"
-    ::mf::pump
+    ::mf::firstWord e c "hello"
     ::cs::feed e [::cs::groupMail e [::cs::ann] ann@example.net [dict get $eve secret] $gid Team {bob@example.org ghost@evil.example} \
         [dict create text seeded autocrypt [::tacky::xmpp::chatmail::autocrypt header ann@example.net [dict get $eve public]]]]
     set before [::cs::members e $gid]
-    e chatmail join -code $code
+    # Another key than the seeder's: the user agrees.
+    e chatmail join -code $code -replace_key 1
     ::mf::pump
     set g [e chatmail Group $gid]
     list $before [dict get $g members] [dict get $g by] [expr {[dict get [e chatmail contact -jid [::cs::ann]] fpr] eq [c ox fingerprint]}]
@@ -702,12 +702,11 @@ test chatmail-strangers {
     ::mf::up
     ::mf::keys
     c setting set -key messages_from_strangers -value 0
-    e message send -chat [::cs::ann] -body "you do not know me"
-    ::mf::pump
+    ::mf::firstWord e c "you do not know me"
     ::cs::feed c [::cs::mail c [::cs::bob] bob@example.org [dict create text "nor me" \
         autocrypt [::tacky::xmpp::chatmail::autocrypt header bob@example.org [e ox public]]] [e ox secret]]
     set out [list [::cs::bodies c [::cs::bob]] [c chatmail Get peer/bob@example.org]]
-    set code [dict get [c chatmail invite] code]
+    set code [::mf::classic [dict get [c chatmail invite] code]]
     # With an invite open, a stranger's mail that is no step is still none of ours.
     ::cs::feed c [::cs::mail c [::cs::bob] bob@example.org [dict create text "still not"] [e ox secret]]
     lappend out [::cs::bodies c [::cs::bob]]
@@ -837,7 +836,7 @@ test chatmail-what-strangers-can-make-us-keep-is-bounded {
 } -body {
     ::mf::up
     ::mf::keys
-    e chatmail join -code [dict get [c chatmail invite] code]
+    e chatmail join -code [::mf::classic [dict get [c chatmail invite] code]]
     ::mf::pump
     set st [dict merge [c chatmail Peer nobody@x.org]]
     for {set i 0} {$i < 300} {incr i} { c chatmail SavePeer s$i@x.org [dict replace $st last_seen $i] }
@@ -976,8 +975,8 @@ test chatmail-a-groups-receipt {
     ::mf::pump
     c message send -chat $room?join -body "for the team"
     ::mf::pump
-    set gid [lindex [split $room @] 0]
-    set theirs [string tolower $gid]@delta.example.org?join
+    set gid [c chatmail GidOf $room]
+    set theirs [e chatmail RoomJid $gid]?join
     set n [llength [::cs::written e]]
     e message mark_displayed -chat $theirs -id [row_id_of e $theirs [dict get [::cs::last e $theirs] timestamp]]
     ::mf::pump
@@ -1031,13 +1030,13 @@ test chatmail-a-group-we-left-or-were-removed-from {
     set none [::cs::fail { c chatmail create_group -name T -members [list [::mf::contact c nobody@x.org]] }]
     set room [c chatmail create_group -name Team -members [list [::cs::bob]]]
     ::mf::pump
-    set gid [lindex [split $room @] 0]
+    set gid [c chatmail GidOf $room]
     set add [::cs::fail { c chatmail add_member -room $room -jid [::mf::contact c nobody@x.org] }]
     set mem [lsort [dict get [e chatmail Group $gid] members]]
     c chatmail remove_member -room $room -jid [::cs::bob]
     ::mf::pump
     list $none $add $mem [dict get [e chatmail Group $gid] members] \
-        [::cs::fail { e message send -chat $gid@delta.example.org?join -body "still here" }]
+        [::cs::fail { e message send -chat [e chatmail RoomJid $gid]?join -body "still here" }]
 } -result {{CHATMAIL NO_MEMBER_KEY} {CHATMAIL NO_MEMBER_KEY} {ann@example.net bob@example.org} ann@example.net {CHATMAIL NOT_MEMBER}}
 
 test chatmail-what-the-archive-teaches {

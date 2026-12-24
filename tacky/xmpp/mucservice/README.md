@@ -143,6 +143,16 @@ of its vCard's PHOTO): its presence to every session carries
 photo the backend does not know), so that clients ask `room@D/nick` for
 the vCard (the host's, as before serve); a later `occupant_changed` with
 another `avatar_hash` sends the presence again.
+`item` (since 1.5.0) is a list of element node dicts of the backend's own
+inside the `<item/>` of the member's muc#user, in its presence to every
+session, available or not (MUX marks a guest there: `<guest/>`). They add
+and never replace: each needs a namespace of its own, and one in none, in
+XEP-0045's (`http://jabber.org/protocol/muc` and its `#..`) or a stream's
+(`jabber:..`), or one that cannot be written as XML, is left out while the
+rest of the presence goes. `occupant_changed` with another `item` sends the
+presence again (`{}` takes the nodes away; without the key they stay), and
+at `affiliation_changed` the `member` the service asks for has the word.
+Everybody in the room sees them: nothing private belongs there.
 
 | method | answers | used for |
 |---|---|---|
@@ -177,6 +187,8 @@ ROOMINFO keys (all optional): `name description subject subject_nick lang`,
 `locked` (a boolean, 0 when not given: "Rooms made by presence"),
 `configurable` (since 1.5.0, read under `-judge backend` alone: the
 `muc#roomconfig_*` variables this VIEWER may change; below),
+`sender_jids` (since 1.5.0, a boolean, 0 when not given: "The sender's real
+address" below),
 `identities` (extra disco identities beside conference/text, `{{category C
 type T ?name N?} ..}`: a room that is also a pubsub service),
 `features` (extra disco features), `roominfo` (extra roominfo fields, var →
@@ -316,6 +328,35 @@ synchronous command that returns the list.
   `-audience` does not send it live, or the messages come back as
   duplicates with the next join or catch-up.
 
+## The sender's real address
+
+Since 1.5.0 a groupchat can name its author's real JID, as an OMEMO client
+wants it in a non-anonymous room. ROOMINFO's `sender_jids 1` asks for it, a
+room at a time, and nothing else turns it on. The copy to a session then
+ends in
+
+    <x xmlns='http://jabber.org/protocol/muc#user'><item jid='romeo@example.org'/></x>
+
+- **Only to a receiver whose own member dict says `sees_jids 1`**, the
+  author's own sessions included. Here a dict that says nothing is a no,
+  whatever the room's anonymity or the receiver's role.
+- The JID is bare: the member dict's `jid`, else the address the message
+  came from. An author with neither (a remote member) is not named. The
+  member dict's `item` nodes are in the item as they are in presence.
+- It is in every groupchat that has an author: a session's post, at once or
+  by `posted`, and the notifies `message` and `retracted` with a MID. The
+  room's own messages, the subject and private messages have none.
+- **`post`, `-audience` and `reflected` get the stanza without it**, so
+  neither an archive nor a copy the backend sends elsewhere (MUC/Sub,
+  another room) has the JID unless the backend writes it there, for a
+  receiver it has checked itself.
+- A join's history and MAM come from `history`, whose stanzas the backend
+  may dress for the VIEWER in the same way. For an asker who is shown no
+  real JIDs (`sees_jids 0`; without the key, by the room's rule) the service
+  takes everything of muc#user out of them.
+- What a client writes of muc#user in a message is taken out always, also
+  inside a message it forwards (XEP-0297).
+
 ## Notifies
 
     tacky::xmpp::mucservice notify H EVENT ROOM ARG.. ?-viewer JID? ?-opt v ..?
@@ -371,7 +412,7 @@ subject (always, even empty) → live traffic.
 - Same bare JID, same nick, several sessions; groupchat goes to all.
 - Reflection keeps the client's id, adds `<stanza-id by=room>` (the archive
   id), `<occupant-id/>` and XEP-0172 `<nick/>`; it strips the client's
-  occupant-id, stanza-id by the room, muc#user, hats, nick, delay and any
+  occupant-id, stanza-id by the room, muc#user (at any depth), hats, nick, delay and any
   XEP-0425 `<moderated/>` (also inside a `<retract/>`: a moderation is the
   room's), and a `<subject/>` beside a body (a subject change has none).
   Visitors may react, mark and type, not speak; a member without a session

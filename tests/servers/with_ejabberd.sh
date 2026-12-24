@@ -704,9 +704,23 @@ lib_pull_image "$IMAGE"
 # check_start, each status poll, each register -- waited out the full SYN
 # retry budget, over two minutes, and the 50s readiness budget could never
 # be met. With the port fixed, ejabberd is up in about a second.
+#
+# Its database lies in memory. ejabberd commits every archived message to
+# SQLite by itself, and on a disk that others write to each commit waits
+# for it: a thousand messages took over three minutes, and
+# test_catchup_history.tcl 15 to 32 minutes, its waits of 60 s run out.
+# Three of its cases side by side (2026-12-24): 838 s on disk, 44 s in
+# memory; the whole suite then 614 s, all passed, on a machine at load 50.
+# podman copies what the image has there into the tmpfs; docker
+# does not, so there it stays on disk.
+DATABASE_MOUNT=()
+case $("$CTR" --version 2>/dev/null) in
+  *[Pp]odman*) DATABASE_MOUNT=(--tmpfs /opt/ejabberd/database:rw,mode=1777) ;;
+esac
 "$CTR" run -d \
   --name "${CONTAINER_NAME}" \
   $(lib_net_args) \
+  ${DATABASE_MOUNT[@]+"${DATABASE_MOUNT[@]}"} \
   -e ERL_DIST_PORT="${ERL_DIST_PORT}" \
   -v "${TEST_DIR}/conf/ejabberd.yml":/opt/ejabberd/conf/ejabberd.yml:ro \
   -v "${TEST_DIR}/certs":/opt/ejabberd/certs:ro \

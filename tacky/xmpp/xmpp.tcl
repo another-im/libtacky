@@ -14,6 +14,9 @@
 #   fail.tcl    `::tacky::xmpp::fail`: the failure rule of an iq handler,
 #               which the client's and the component's routers both answer
 #               as that stanza error, and `::tacky::xmpp::stanza_error`
+#   share.tcl   `::tacky::xmpp::share::*`: the files a message shares, read and
+#               written: XEP-0447 with XEP-0446, XEP-0385, XEP-0066, and the
+#               sticker of XEP-0449
 #   caps2.tcl   `::tacky::caps2::*`: XEP-0390 Entity Capabilities 2.0, the hash
 #               input, hash sets, <c/> and hash nodes (a skeleton since 1.1.6;
 #               nothing calls it)
@@ -41,6 +44,7 @@ source [file join [file dirname [info script]] number.tcl]
 source [file join [file dirname [info script]] forms.tcl]
 source [file join [file dirname [info script]] bob.tcl]
 source [file join [file dirname [info script]] fail.tcl]
+source [file join [file dirname [info script]] share.tcl]
 source [file join [file dirname [info script]] caps2.tcl]
 source [file join [file dirname [info script]] tm.tcl]
 source [file join [file dirname [info script]] atm.tcl]

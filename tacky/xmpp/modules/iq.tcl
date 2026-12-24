@@ -190,7 +190,7 @@ tacky::type iq {
                     }
                 }
                 if {$handler ne ""} {
-                    {*}$handler $stanza
+                    ::tacky::xmpp::refusal::during $stanza {*}$handler $stanza
                 } else {
                     jlog debug "Unrequested response?" -stanza $stanza
                 }
@@ -243,9 +243,10 @@ tacky::type iq {
     method Failed {stanza answered msg opts} {
         if {[::tacky::xmpp::fail::is $opts]} {
             if {$answered} return
-            lassign [::tacky::xmpp::fail::args $opts] cond etype text app
+            lassign [::tacky::xmpp::fail::args $opts] cond etype text app uri
+            if {$cond ni {gone redirect}} { set uri "" }
             if {[catch {
-                ::tacky::xmpp::fail::error_node $cond -type $etype -text $text -app $app
+                ::tacky::xmpp::fail::error_node $cond -type $etype -text $text -app $app -uri $uri
             } err]} {
                 jlog warn "iq handler failed with an unusable condition: $err" -stanza $stanza
                 set err [::tacky::xmpp::fail::error_node internal-server-error]
@@ -416,12 +417,13 @@ tacky::type iq {
         if {$to ne ""} {
             set optionalFrom [list -from $to]
         }
-        {*}$handler [j iq {*}$optionalFrom -type error -id $id {
+        set answer [j iq {*}$optionalFrom -type error -id $id {
             j error -type $errType {
                 j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
                 j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body $text
             }
         }]
+        ::tacky::xmpp::refusal::during $answer {*}$handler $answer
     }
 
     # Use: $client iq defer NSLIST ... $client iq release
@@ -530,7 +532,7 @@ tacky::type iq {
                     j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Not sent: $err"
                 }
             }]
-            tacky::clock after idle [list {*}$command $answer]
+            tacky::clock after idle [list ::tacky::xmpp::refusal::during $answer {*}$command $answer]
             return
         }
     }

@@ -208,47 +208,16 @@ proc ::tacky::xmpp::megolm::user_jid {mxid} {
     # an escape that need not be one, a localpart no server would prepare
     # so and an id that is too long.
     if {[catch {
-        set bare [Unhex [string map {= \\} $local]]@[::jid::PrepDomain $domain]
+        set bare [jid unescape_exact [string map {= \\} $local]]@[::jid::PrepDomain $domain]
         # A slash in LOCAL would make it another JID, a domain's resource.
         if {![jid valid $bare] || [jid resource $bare] ne "" || [jid norm $bare] ne $bare || [user_id $bare] ne $mxid} { set bare "" }
     }]} { return "" }
     return $bare
 }
 
-# TEXT with every \xx undone, its bytes read as UTF-8; an error for a broken
-# escape and for bytes that are not UTF-8.
-proc ::tacky::xmpp::megolm::Unhex {text} {
-    if {[string is ascii $text] && [string first \\ $text] < 0} { return $text }
-    set bytes [encoding convertto -profile strict utf-8 $text]
-    if {[regexp {\\(?![0-9A-Fa-f]{2})} $bytes]} { error "a broken escape" }
-    set out ""
-    set at 0
-    foreach m [regexp -all -inline -indices {\\..} $bytes] {
-        append out [string range $bytes $at [lindex $m 0]-1] \
-            [binary decode hex [string range $bytes [lindex $m 0]+1 [lindex $m 1]]]
-        set at [expr {[lindex $m 1] + 1}]
-    }
-    append out [string range $bytes $at end]
-    encoding convertfrom -profile strict utf-8 $out
-}
-
-# §1.1's escaping of a Matrix user behind a gateway: the ASCII a localpart
-# may hold and no server changes stands for itself, but % and \; every other
-# byte, a capital's among them (a server folds the case of a localpart, and
-# @Bob is not @bob), is \xx.
-proc ::tacky::xmpp::megolm::GwEscape {text} {
-    if {[regexp {^[a-z0-9._-]*$} $text]} { return $text }
-    set out ""
-    foreach byte [split [encoding convertto -profile strict utf-8 $text] ""] {
-        if {[regexp {^[a-z0-9._=+~!$*(),;\[\]^{}|`#?-]$} $byte]} {
-            append out $byte
-        } else {
-            append out \\[binary encode hex $byte]
-        }
-    }
-    return $out
-}
-
+# megolm-0 1.1's escaping of a Matrix user behind a gateway is `jid
+# escape_exact` and `jid unescape_exact` (jid.tcl, the library's one rule for
+# an address whose case counts; private here until 1.5.0).
 # {USER SERVER} of a Matrix user id that may have a gateway JID, {} for any
 # other: a colon in USER cannot be, the server beginning at the first one. A
 # server's name is ASCII (an XMPP domain's is its `ace`).
@@ -264,11 +233,11 @@ proc ::tacky::xmpp::megolm::SplitMxid {mxid} {
 # alias's address at the gateway, so a user's is escaped. The server's name by
 # the same bytes: a plain one is itself, a port's colon could not be in a JID.
 proc ::tacky::xmpp::megolm::GwLocal {user server} {
-    set local [GwEscape $user]
+    set local [jid escape_exact $user]
     if {[string index $local 0] in {! #}} {
         set local \\[binary encode hex [string index $local 0]][string range $local 1 end]
     }
-    return $local%[GwEscape $server]
+    return $local%[jid escape_exact $server]
 }
 
 proc ::tacky::xmpp::megolm::gateway_jid {mxid gateway} {
@@ -284,8 +253,8 @@ proc ::tacky::xmpp::megolm::gateway_user_id {bare} {
     set at [string last % $e(username)]
     if {$at < 1} { return "" }
     if {[catch {
-        set user [Unhex [string range $e(username) 0 $at-1]]
-        set server [Unhex [string range $e(username) $at+1 end]]
+        set user [jid unescape_exact [string range $e(username) 0 $at-1]]
+        set server [jid unescape_exact [string range $e(username) $at+1 end]]
     }]} { return "" }
     set mxid @$user:$server
     if {[SplitMxid $mxid] ne [list $user $server]} { return "" }
@@ -312,8 +281,8 @@ proc ::tacky::xmpp::megolm::SplitRoomId {id} {
 # The localpart of a room: its sigil bare, which no user's is, the rest by the
 # bytes of a user's.
 proc ::tacky::xmpp::megolm::GwRoomLocal {sigil name server} {
-    set local $sigil[GwEscape $name]
-    if {$server ne ""} { append local % [GwEscape $server] }
+    set local $sigil[jid escape_exact $name]
+    if {$server ne ""} { append local % [jid escape_exact $server] }
     return $local
 }
 
@@ -331,10 +300,10 @@ proc ::tacky::xmpp::megolm::gateway_room_id {bare} {
     set at [string last % $local]
     if {[catch {
         if {$at < 0} {
-            set id [string index $local 0][Unhex [string range $local 1 end]]
+            set id [string index $local 0][jid unescape_exact [string range $local 1 end]]
         } else {
-            set id [string index $local 0][Unhex [string range $local 1 $at-1]]
-            append id : [Unhex [string range $local $at+1 end]]
+            set id [string index $local 0][jid unescape_exact [string range $local 1 $at-1]]
+            append id : [jid unescape_exact [string range $local $at+1 end]]
         }
     }]} { return "" }
     lassign [SplitRoomId $id] sigil name server

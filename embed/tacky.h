@@ -6,7 +6,10 @@
  *
  *   - tacky_send()  feeds a request  ["module","method",{args}]        (or +token)
  *   - the emit callback delivers replies ["result",token,data] /
- *     ["error",token,msg] and events ["event",module,"Event",{args}]
+ *     ["error",token,msg] and events ["event",module,"Event",{args}];
+ *     with the option "-error-detail", "1" an error reply may have a fourth
+ *     element, an object with the stanza error's condition and type or the
+ *     library's own code (since 1.5.0)
  *
  * Threading contract (TDLib-style):
  *   - The emit callback fires on the BACKEND thread, not the caller's. Copy the

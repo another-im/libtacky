@@ -7120,6 +7120,8 @@ tacky::type tacky_omemo {
     # $sealed: the catch-up's peek left the message for the walk (DoDecrypt,
     # $failed why): an empty message marked `omemo_sealed`, which message.tcl
     # stores as a placeholder with the stanza as it came, to open in order.
+    # `untrusted` marks it `omemo_key_changed`: no such message but a
+    # warning, a row of its own always (message.tcl Open).
     method SynthesisePlain {origStanza plaintext fp p {content {}} {failed ""} {sealed 0}} {
         set out [dict create tag message body {} tail {} children {} \
             ns [dict get $origStanza ns] attrs [dict get $origStanza attrs] \
@@ -7129,6 +7131,7 @@ tacky::type tacky_omemo {
         # placeholder has no sender_fp, and so none.
         if {$fp ne "" && $p ne ""} { dict set out omemo_profile $p }
         if {$failed in {not_for_us crypto unknown_sender}} { dict set out omemo_unreadable $failed }
+        if {$failed eq "untrusted"} { dict set out omemo_key_changed 1 }
         # An archive's node stays one (message.tcl NickIsOurs).
         if {[dict exists $origStanza archived]} {
             dict set out archived [dict get $origStanza archived]
@@ -10202,12 +10205,16 @@ tacky::type tacky_omemo {
         }
     }
 
-    # trust -jid J -device D -state S ?-blind 1?: undecided, trusted and
+    # trust -jid J -device D -state S ?-blind 1? ?-fingerprint F?: undecided, trusted and
     # untrusted move freely; compromised is the module's to set, and only
     # accept_identity leaves it. {OMEMO TRUST_TRANSITION} for a move not
     # allowed (this device's own trust included), {OMEMO TRUST_NO_DEVICE} for
     # a device never seen, {OMEMO TRUST_NO_KEY} for trusting a device whose
-    # key is not in yet.
+    # key is not in yet. F is the fingerprint the user was shown (issue
+    # #154): while blind trust decides, an undecided device's key is replaced
+    # without asking (AutoAcceptKey), and the word would go to a key never
+    # seen. When the device's key is another by now, for whatever state S,
+    # {OMEMO FINGERPRINT_MISMATCH} and nothing changes.
     # -blind 1, with trusted alone, is the new-device prompt's "trust blind":
     # trusted but not verified (the row's `blind`, nothing in omemo_verified),
     # so it does not end blind trust for the JID's other devices. It syncs to
@@ -10232,6 +10239,18 @@ tacky::type tacky_omemo {
                 "OWN_VERIFY: a device of this account is trusted only by comparing keys: use verify start -device [dict get $args -device]"
         }
         $self SetTrust {*}$args
+    }
+
+    # The -fingerprint of trust's and accept_identity's arguments, as a
+    # row's key is written; "" when none was given.
+    proc ShownKey {argv} {
+        string tolower [regsub -all {[\s:]} [dict getdef $argv -fingerprint ""] ""]
+    }
+
+    # Their error for a device whose key is not the one shown.
+    proc AnotherKey {jid dev verb} {
+        return -level 2 -code error -errorcode {OMEMO FINGERPRINT_MISMATCH} \
+            "$jid/$dev now $verb another key than the one shown"
     }
 
     # trust's work, for the callers that compared a key (above); the same
@@ -10261,6 +10280,7 @@ tacky::type tacky_omemo {
             return -code error -errorcode {OMEMO TRUST_TRANSITION} \
                 "this device's own trust is not settable"
         }
+        set shown [ShownKey $args]
         set row [$self Row $peerJid $peerDev]
         if {$row eq ""} {
             # Listed but its key not in yet (a device just logged in). A
@@ -10275,6 +10295,7 @@ tacky::type tacky_omemo {
                 return -code error -errorcode {OMEMO TRUST_NO_DEVICE} \
                     "no trust row for $peerJid/$peerDev"
             }
+            if {$shown ne ""} { AnotherKey $peerJid $peerDev has }
             if {$newState eq "trusted"} {
                 return -code error -errorcode {OMEMO TRUST_NO_KEY} \
                     "$peerJid/$peerDev: its key is not in yet, and an unseen key cannot be trusted"
@@ -10299,6 +10320,7 @@ tacky::type tacky_omemo {
         if {$current eq "compromised"} {
             return -code error -errorcode {OMEMO TRUST_TRANSITION} "compromised is sticky"
         }
+        if {$shown ne "" && $shown ne [dict get $row key]} { AnotherKey $peerJid $peerDev has }
         set new [dict remove [dict replace $row trust $newState] kept]
         if {$blind} { dict set new blind 1 } else { dict unset new blind }
         set moved [expr {[TrustLevel $new] ne [TrustLevel $row]}]
@@ -10435,11 +10457,8 @@ tacky::type tacky_omemo {
                 "$peerJid/$peerDev has no new key to accept"
         }
         set newKey [dict get $row new_key]
-        set shown [string tolower [regsub -all {[\s:]} [dict getdef $args -fingerprint ""] ""]]
-        if {$shown ne "" && $shown ne $newKey} {
-            return -code error -errorcode {OMEMO FINGERPRINT_MISMATCH} \
-                "$peerJid/$peerDev now claims another key than the one shown"
-        }
+        set shown [ShownKey $args]
+        if {$shown ne "" && $shown ne $newKey} { AnotherKey $peerJid $peerDev claims }
         $self AcceptKey $peerJid $peerDev $newKey
         $self RecordDecision $peerJid $peerDev accepted
     }

@@ -544,6 +544,12 @@ tacky::type tacky_muxvoice {
     # channel JID -> our call before and while the SFU holds it: {state
     # asking|joined video V ours O identity ID muted M deaf D hand H gen N}
     variable Calls {}
+    # The joins given up before their answer, gen -> {jid J pub P} (P our
+    # public key in the <join/>), and the tokens such joins were given,
+    # channel JID -> {OID P} (OID our occupant id), until a <leave/> says
+    # that nobody uses them (GiveBack).
+    variable GivenUp {}
+    variable Given {}
     # channel JID -> {at MS video V}: our call there that the SFU ended
     # (not our leave), for a <moved/> arriving after it (MOVED_GRACE_MS).
     variable Ended {}
@@ -1406,12 +1412,43 @@ tacky::type tacky_muxvoice {
         tacky::clock after 0 [list catch [mymethod DropUnwatched $jid]]
     }
 
-    # Still asking for the token: no further.
+    # Still asking for the token: no further. A <join/> on its way is
+    # answered yet, and the service then counts us in for a while: that
+    # answer is what the <leave/> waits for (OnJoinAnswer, GiveBack). Sent
+    # now it would be read before the service, which asks the SFU first, has
+    # anything to take back.
     method LeavePending {jid} {
         if {![dict exists $Calls $jid]} return
+        set c [dict get $Calls $jid]
+        if {[dict exists $c sent]} {
+            dict set GivenUp [dict get $c gen] [dict create jid $jid pub [lindex [dict getdef $c kp {}] 1]]
+        }
         dict unset Calls $jid
         $client emit groupcall <Left> -jid $jid -chat $jid -reason left -kind $KIND
+        if {![dict exists $c sent]} { $self GiveBack $jid }
         tacky::clock after 0 [list catch [mymethod DropUnwatched $jid]]
+    }
+
+    # The token a given-up join of $jid was given is not used: <leave/>, by
+    # which the service stops counting us at once. Not while a later join of
+    # ours is asking or in (the leave would be read as that one's: its own
+    # end gives this one back too), nor with our member in the call by
+    # another device, whose place it is.
+    method GiveBack {jid} {
+        if {![dict exists $Given $jid] || [$self InCallOrAsking $jid]} return
+        lassign [dict get $Given $jid] oid pub
+        dict unset Given $jid
+        if {![$self Elsewhere $jid $oid $pub]} { $self LeaveSignal $jid {} }
+    }
+
+    # Whether the occupancy has our member OID in the call by another
+    # device: its item names a full JID or a call key that is not ours (PUB),
+    # or neither.
+    method Elsewhere {jid oid pub} {
+        if {![dict exists [dict getdef $Members $jid {}] $oid]} { return 0 }
+        set full [dict getdef [dict getdef $Jids $jid {}] $oid ""]
+        if {$full ne ""} { return [expr {$full ne [jid norm [$client cget -jid]]}] }
+        expr {$pub eq "" || [dict getdef [dict getdef $Pubs $jid {}] $oid ""] ne $pub}
     }
 
     # A server mute holds our microphone: our own unmute is refused, so the
@@ -1490,17 +1527,23 @@ tacky::type tacky_muxvoice {
     # <Left>; with CHANNELS, only in those.
     method OutOfRoom {room reason {channels ""}} {
         if {[catch {jid norm [jid bare $room]} room]} return
-        foreach jid [lsort -unique [concat [dict keys $Calls] [dict keys $Sess]]] {
+        set given [lmap {n g} $GivenUp { dict get $g jid }]
+        foreach jid [lsort -unique [concat [dict keys $Calls] [dict keys $Sess] $given [dict keys $Given]]] {
             if {$channels ne ""} {
                 if {$jid ni $channels} continue
             } elseif {$jid ne $room && [$self RoomOfChannel $jid] ne $room} {
                 continue
             }
+            # A given-up join there has nothing to give back any more.
+            set GivenUp [dict filter $GivenUp script {n g} { expr {[dict get $g jid] ne $jid} }]
+            dict unset Given $jid
+            if {![$self InCallOrAsking $jid]} continue
             jlog inform "muxvoice: $jid: $reason; out of its call"
             if {[dict exists $Sess $jid]} {
                 $self Leave $jid $reason
             } else {
                 $self LeavePending $jid
+                set GivenUp [dict filter $GivenUp script {n g} { expr {[dict get $g jid] ne $jid} }]
             }
         }
     }
@@ -1757,6 +1800,7 @@ tacky::type tacky_muxvoice {
     }
 
     method OnReady {args} {
+        set Given {}
         # Headlines are not kept for us: every followed channel read again.
         if {[catch {$client pubsub subscriptionsKept $KIND} kept]} return
         foreach k $kept {
@@ -1901,6 +1945,7 @@ tacky::type tacky_muxvoice {
 
     method JoinNow {jid n} {
         $self Watch $jid
+        dict set Calls $jid sent 1
         $client iq request -type set -to $jid -payload [$self JoinPayload $jid] \
             -command [mymethod OnJoinAnswer $jid $n]
     }
@@ -1920,13 +1965,25 @@ tacky::type tacky_muxvoice {
     }
 
     method OnJoinAnswer {jid n stanza} {
-        if {![$self Asking $jid $n]} return
+        if {![$self Asking $jid $n]} {
+            # Given up meanwhile: the answer starts nothing.
+            if {![dict exists $GivenUp $n]} return
+            set pub [dict get $GivenUp $n pub]
+            dict unset GivenUp $n
+            set a [::tacky::muxvoice::answer $stanza]
+            if {[xsearch $stanza -get @type] eq "result" && $a ne ""} {
+                dict set Given $jid [list [dict get $a identity] $pub]
+            }
+            $self GiveBack $jid
+            return
+        }
         set a [$self TokenOf $jid $stanza]
         if {[lindex $a 0] ne "ok"} {
             lassign $a - why code
             $self Failed $jid $code $why
             return
         }
+        dict unset Given $jid
         lassign $a - url token identity
         set c [dict get $Calls $jid]
         dict set Calls $jid identity $identity
@@ -2037,6 +2094,7 @@ tacky::type tacky_muxvoice {
             $client emit groupcall <StartFailed> -chat $jid -reason $why -kind $KIND
         }
         $client emit groupcall <Left> -jid $jid -chat $jid -reason $why -kind $KIND
+        $self GiveBack $jid
     }
 
     # <state/>: what we say of ourselves, whole (not the engine's

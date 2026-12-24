@@ -232,6 +232,24 @@ test jid-escape-and-unescape-are-xep-0106s {the XEP's own examples: the ten char
     {\3cfoo\3e} {user\40host} {c\3a\net} {c\3a\\net} {c\3a\cool\20stuff} {c\3a\5c5commas} {\5c5c} \
     {\5c3and\2is\5\40example.com} Ünï%]
 
+test jid-escape-exact-is-reversed-exactly {every text comes back from its exact escape byte for byte, capitals, %, the backslash, what is not ASCII and what reads as an escape included; the escape itself is one no server changes (preparing it leaves it as it is)} -body {
+    set bad {}
+    foreach t [list "" bob Bob BOB a.b_c-d {a b} {a@b.c} {50%} {a\b} {\62ob} {\5c} "É" "\U1F600x" AbCdEfGhIjK abcdefghijk \
+            {=+~!$*(),;[]^{}|`#?} "tab\there" "\u00e9\u0301" {a/b} {"q"} {<&'>:} ] {
+        set e [jid escape_exact $t]
+        if {[jid unescape_exact $e] ne $t} { lappend bad [list back $t] }
+        if {$e ne "" && [jid norm $e@example.com] ne "$e@example.com"} { lappend bad [list folded $t] }
+        if {![regexp {^[\x21-\x7e]*$} $e] || [regexp {[A-Z%@/:<>&'"]} $e]} { lappend bad [list bytes $t $e] }
+    }
+    list $bad [jid escape_exact Bob] [jid escape_exact AbC] [jid escape_exact {a\b%}] [jid unescape_exact {\42ob}] \
+        [expr {[jid escape_exact Bob] ne [jid escape_exact bob]}]
+} -result {{} {\42ob} {\41b\43} {a\5cb\25} Bob 1}
+
+test jid-unescape-exact-refuses-what-is-no-escape {a backslash that begins no escape, and bytes that are no UTF-8, are errors; another spelling of a text is read, for the caller to write back and compare} -body {
+    list [catch {jid unescape_exact {a\zz}}] [catch {jid unescape_exact "a\\"}] [catch {jid unescape_exact {\ff\fe}}] \
+        [jid unescape_exact {\62ob}] [expr {[jid escape_exact [jid unescape_exact {\62ob}]] eq {\62ob}}]
+} -result {1 1 1 bob 0}
+
 test jid-escape-refuses-a-space-at-an-end {XEP-0106 lets no localpart begin or end with \20} -body {
     list [catch {jid escape " a"}] [catch {jid escape "a "}] [jid escape ""]
 } -result {1 1 {}}

@@ -811,6 +811,57 @@ test mux-a-room-cannot-claim-another-room-or-its-channels \
             [c mux ChannelOf $DEV] [lmap e $::ev(ChannelsChanged) { list [dict get $e -changed] [dict get $e -removed] }]
     } -result {proj.dev@mux.test.example.com {room other@mux.test.example.com kind text} {room other@mux.test.example.com kind text} 1 {room proj@mux.test.example.com kind text} {{{} {}}}}
 
+# How many records and modes of channels the store holds.
+proc kept_rows {} {
+    lmap m {mux_channel mux_mode} {
+        expr {[llength [[c store] module_prefix [c account_id] $m proj.c]] / 2}
+    }
+}
+
+test mux-a-room-lists-no-more-channels-than-are-kept \
+    {of a room's list and its later notifications no more than LISTED_MAX channels are taken, a known one always; a channel taken off the list goes with its record and its mode and makes room, unless we have a word of ours or a message there: its mode stays then; leaving the room takes what is left} \
+    {*}$m2_env -body {
+        set max $::tacky_mux::LISTED_MAX
+        set ::tacky_mux::LISTED_MAX 3
+        try {
+            joined_answer
+            on pubsub {apply {{iq p} {
+                ok [j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node urn:xmpp:spaces:0 {
+                        foreach n {1 2 3 4 5} {
+                            j item -id proj.c$n@mux.test.example.com { j conference -ns urn:xmpp:bookmarks:1 -name c$n }
+                        }
+                    }
+                }]
+            }}}
+            call join -room $ROOM
+            set out [list [llength [call channels -room $ROOM]] [kept_rows]]
+            set tell {{room tag n} {
+                c.conn feed [j message -type headline -from $room {
+                    j event -ns http://jabber.org/protocol/pubsub#event {
+                        j items -node urn:xmpp:spaces:0 {
+                            j $tag -id proj.c$n@mux.test.example.com { if {$tag eq "item"} { j conference -ns urn:xmpp:bookmarks:1 -name c$n } }
+                        }
+                    }
+                }]
+            }}
+            apply $tell $ROOM item 6
+            apply $tell $ROOM item 2
+            lappend out [kept_rows]
+            c message messagestore store [list [dict create timestamp 1000000 \
+                chat_jid proj.c1@mux.test.example.com?join from_jid proj.c1@mux.test.example.com/bob \
+                body earlier server_id r-1 own_id "" raw_xml ""]]
+            apply $tell $ROOM retract 1
+            apply $tell $ROOM retract 2
+            lappend out [kept_rows] [c mux ModeOf proj.c1@mux.test.example.com] [c mux ModeOf proj.c2@mux.test.example.com]
+            apply $tell $ROOM item 6
+            lappend out [kept_rows] [c mux ChannelOf proj.c6@mux.test.example.com]
+            on leave {apply {{iq p} { ok }}}
+            call leave -room $ROOM
+            lappend out [kept_rows]
+        } finally { set ::tacky_mux::LISTED_MAX $max }
+    } -result {3 {3 3} {3 3} {2 2} encrypted {} {3 3} {room proj@mux.test.example.com kind text} {1 1}}
+
 test mux-a-channel's-heading-is-learnt-and-follows-a-move {since 1.3.0-rc4: a channel's heading (category) is kept from the room's list, from a space node item published after the join (a channel moved to another heading) and from its disco#info, and is its chat row's mux_category; a channel listed with no heading is kept too (since 1.3.0, the OM round: it is an OMEMO channel before its first join)} \
     {*}$m2_env -body {
         on pubsub {apply {{iq p} {
@@ -1808,6 +1859,36 @@ test mux-the-room-tells-a-device-in-no-channel-of-the-end \
         }
         set out
     } -result {{1 {proj removed} project} {1 {proj banned} project} {1 {proj destroyed} project} {1 {proj left} project} {1 {proj removed} project}}
+
+test mux-the-services-own-headlines-end-a-private-rooms-membership \
+    {the stanzas as MUX 0.4 writes them (mux-0 5.1, with id, reason and alternate) to a member of a private room in none of its channels, which then answers <no-such-room/>: <Left> at once with removed, banned and destroyed apart, the bookmarks gone, no message kept; a copy that comes late, after the user is back in, has the room asked and ends nothing} \
+    {*}$m2_env -body {
+        set ::shown 0
+        foreach e {<New> <Blocked>} { tacky listen message $e {apply {{args} { incr ::shown }}} }
+        set out {}
+        foreach kids {
+            {<item affiliation='none' role='none' jid='user@test.example.com'><reason>Moved on</reason></item>}
+            {<item affiliation='outcast' role='none' jid='user@test.example.com'><reason>Spam</reason></item>}
+            {<item affiliation='none' role='none' jid='user@test.example.com'/><destroy jid='other@mux.test.example.com'><reason>Closing</reason></destroy>}
+        } {
+            end_setup
+            end_perms member
+            c bus publish <Ready>
+            fake_run
+            on permissions {apply {{iq p} { list error item-not-found "No such room" [no_such_room] }}}
+            set told "<message xmlns='jabber:client' type='headline' from='$ROOM' to='user@test.example.com' id='ended-0a1b2c3d4e5f'><x xmlns='http://jabber.org/protocol/muc#user'>$kids</x>"
+            c.conn feed [::tacky::core::xml::parse $told</message>]
+            fake_run
+            lappend out {*}[end_left] [end_marks] $::shown
+            end_perms member
+            c mux NoteMember $ROOM
+            set n [llength [dict get $::seen permissions]]
+            c.conn feed [::tacky::core::xml::parse "$told<delay xmlns='urn:xmpp:delay' stamp='2026-12-24T10:00:00Z'/></message>"]
+            fake_run
+            lappend out [expr {[llength [dict get $::seen permissions]] - $n}] [llength [end_left]] [c mux MemberState $ROOM]
+        }
+        set out
+    } -result {{proj removed} project 0 1 1 member {proj banned} project 0 1 1 member {proj destroyed} project 0 1 1 member}
 
 test mux-the-room's-headline-of-a-membership-that-goes-on-ends-nothing \
     {the headline of a removal that is over (the room still says that we are a member), one from another room or an occupant of ours, a normal message of the same content from elsewhere, one about affiliation member: nothing is told or removed, and only the first has the room asked} \

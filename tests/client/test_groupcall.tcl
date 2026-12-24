@@ -90,6 +90,10 @@ set VP8_98   {-id 98 -name VP8 -clockrate 90000}
 
 # Join the room as "me" with the given other occupants already in.
 proc gc_room {args} {
+    # The room has said what it is here before, as any room joined once
+    # has: one never heard takes nothing with content, a call's invitation
+    # neither, until it has (test_room_unheard.tcl).
+    c muc KeepFeatures $::ROOM {muc_open}
     c muc join -jid $::ROOM -nick me
     foreach pres $args { c.conn feed $pres }
     c.conn feed [gc_presence me -self 1 -jid user@test.example.com/res]
@@ -359,6 +363,8 @@ test groupcall-announce-wait-ends-with-leave {leaving while the announcement wai
 test groupcall-message-to-a-room-being-entered-waits {a call message for a group chat we are still entering waits for the room's self-presence and goes as a groupchat, never as a chat message to the room's bare JID (MongooseIM refuses that)} \
     {*}$groupcall_env -body {
         set ::tacky_groupcall::JOIN_POLL_MS 20
+        # (A room heard before: gc_room.)
+        c muc KeepFeatures $ROOM {muc_open}
         c muc join -jid $ROOM -nick me
         c.conn clear
         c.groupcall SendToChat $ROOM [j invite -ns urn:xmpp:call-invites:0 -id inv9]
@@ -689,6 +695,56 @@ test groupcall-camera-off-ends-the-share {our video off while the call shares th
         ::tacky::media open mock
         set r
     } -result {{{-id {}} {-id {}}} {{-on 0}} {1 1} 0 0 0}
+
+test groupcall-camera-off-ends-the-share-before-a-newcomer {our video off while the call shares the screen and nobody carries it yet, alone in the call or with a leg still coming up (issue #139): the share is over, and whoever comes gets no screen} \
+    {*}$groupcall_env -body {
+        gc_native_screen
+        gc_room [gc_presence bob -jid $BOB -contents [list audio [list $OPUS_111] video [list $VP8_96]]]
+        c.groupcall join -allow_clear 1 -jid $ROOM -video 1
+        gc_echo_preparing
+        set sid [gc_sid_of bob]
+        c.groupcall set_screen_share -jid $ROOM -enabled 1
+        c.groupcall set_video -jid $ROOM -on 0
+        set told [list [dict get [gc_row] screen] [lmap e [gc_screen_events] { dict get $e -enabled }]]
+        gc_answer_services
+        mockmedia::drive localDescription [gc_pc_of $sid] [gc_offer_sdp_video] offer
+        c.conn clear
+        c emit calls <Active> -sid $sid
+        set r [list $told [lsearch -all -inline [mockmedia::calls SetVideoDevice] *screen*] \
+            [lsearch -all -inline [mockmedia::calls AttachVideoSender] *screen*] \
+            [gc_categories_written] [gc_video_muted [list $sid]]]
+        ::tacky::media open mock
+        set r
+    } -result {{0 {1 0}} {} {} {} 1}
+
+test groupcall-share-ended-leaves-the-camera-off {the share ended in a call whose camera was never on, joined with sound alone or with the camera turned off before it: no leg's video comes on and no camera is asked for with it on (issue #139)} \
+    {*}$groupcall_env -body {
+        gc_native_screen
+        set out {}
+        foreach video {1 0} {
+            if {$video} {
+                set sids [gc_two_video_legs]
+                c.groupcall set_video -jid $ROOM -on 0
+            } else {
+                c.groupcall leave -jid $ROOM
+                set ::_emitted {}
+                c.conn clear
+                c.groupcall join -allow_clear 1 -jid $ROOM -video 0
+                gc_echo_preparing
+                gc_answer_services
+                set sids [list [gc_sid_of bob] [gc_sid_of carol]]
+                foreach sid $sids { mockmedia::drive localDescription [gc_pc_of $sid] [gc_offer_sdp] offer }
+            }
+            c.groupcall set_screen_share -jid $ROOM -enabled 1
+            mockmedia::reset
+            gc_native_screen
+            c.groupcall set_screen_share -jid $ROOM -enabled 0
+            lappend out [lsearch -all -inline [mockmedia::calls SetVideoEnabled] *-on\ 1*] \
+                [mockmedia::calls AttachVideoSender] [dict get [gc_row] camera] [dict get [gc_row] screen]
+        }
+        ::tacky::media open mock
+        set out
+    } -result {{} {} 0 0 {} {} 0 0}
 
 test groupcall-set-screen-share-outside-a-call-is-an-error {set_screen_share on a room whose call we are not in is an error, nothing sent} \
     {*}$groupcall_env -body {

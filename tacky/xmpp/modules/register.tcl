@@ -70,7 +70,9 @@ if 0 {
                                             form now answers ("" for none)
     <MediaReady> -token $tok -var $v        Media data available for field
     <Success>    -token $tok                Registration succeeded
-    <Error>      -token $tok -message $msg  Registration failed
+    <Error>      -token $tok -message $msg  Registration failed; when the
+                 server refused, also -condition, -type and -text of its
+                 stanza error (the text as it sent it, "" when none)
 
     == Proof of work or a CAPTCHA (XEP-0158) ==
 
@@ -949,7 +951,7 @@ tacky::type tacky_register_session {
                         set errText "Registration failed"
                     }
                 }
-                $self FireEvent <Error> -message $errText
+                $self FireEvent <Error> -message $errText {*}[::tacky::xmpp::refusal::flags $stanza]
             }
         }
     }

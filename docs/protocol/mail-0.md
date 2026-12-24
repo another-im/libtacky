@@ -30,10 +30,23 @@ Hints (below) are iqs.
 - The contact `bob@example.org` is `bob\40example.org@D` (XEP-0106: the
   whole address escaped into the local part). The device unescapes the local
   part of a JID of D to get the address and escapes an address to write to
-  it (chatmail.tcl `AddrJid`, `JidAddr`). An address of the user's own
-  domain is never a contact: it is the user's XMPP contact.
-- A group (Chat-Group-ID, `[0-9A-Za-z_-]{11,32}`) is the room `<id>@D`. A
-  local part without `\40` names a room, one with it a contact.
+  it (chatmail.tcl `JidOf`, `AddrOf`). An address of the user's own domain
+  is the user's XMPP contact, and beside that a contact here when a key is
+  known for it: somebody who uses only a Delta Chat app on this server. With
+  no key known nothing is sent to it here.
+- A group (Chat-Group-ID, `[0-9A-Za-z_-]{11,32}`) is the room whose local
+  part is the id written so that its case survives a server's folding
+  (since 1.5.0-beta3; the library's `jid escape_exact`, megolm-0 1.1's
+  rule): a capital is `\xx`, the hex of its byte, everything else of an id
+  stands for itself, so `AbC…` is `\41b\43…@D` and `abc…` is `abc…@D`, two
+  groups. A local part is read back with `jid unescape_exact` and counts
+  only in that one spelling. Until 1.5.0-beta2 the room was the id in lower
+  case, and two ids differing in case were one room: a device keeps such a
+  room, which its record names, at its old address, and a gateway reads the
+  unescaped spelling for rooms that exist, without case as before. A local
+  part with `\40` names a contact.
+- A person is an OpenPGP key and may have several addresses (below, "Several
+  addresses"): one contact JID, of the address the device first knew.
 - The user's own address is the bare JID, lower-cased.
 - Message-IDs (`id` below) are RFC 5322 msg-ids without the angle brackets.
 
@@ -50,6 +63,22 @@ Hints (below) are iqs.
 - A device remembers a gateway it found, so that a chat there is a mail
   chat before the next session's disco#info has answered.
 
+### The account's own gateway
+
+Saying the feature makes a domain a mail gateway for the device: its
+contacts are mail chats and its `<mail/>`s are mail. Nothing more. The
+account's **own** gateway is the one its own server lists (disco#items)
+with the feature: the user's rooms, invites and joins are there, and the
+hints about the user go there alone (`<key/>`, `<members/>`, `<name/>`,
+`<avatar/>`, `<invite/>`, the prefs). Another domain that says the feature
+(a second one the server lists, a name under the server's domain that a
+chat names) serves its own contacts and is sent none of these. With two
+listed the device picks once, the first by name, and keeps the choice while
+the server lists it (`chatmail status` `gateway`, `gateways`). A group
+recorded at a domain stays there; a group first heard of is at the
+account's own gateway, whichever gateway's contact brought its mail. With
+none listed the account has no gateway (`{CHATMAIL NO_GATEWAY}`).
+
 ## Gateway → device: a mail that came in
 
 Every mail the gateway let in, as a `<message>` to the user's bare JID:
@@ -61,7 +90,7 @@ address is `<mail from>`, never the nick).
 <message type='chat' from='bob\40example.org@delta.example.net' to='ann@example.net'
          id='Mr.Xa7…@example.org'>
   <mail xmlns='https://ns.another.im/mail/0' id='Mr.Xa7…@example.org' from='bob@example.org'
-        date='2026-11-17T12:00:00Z' size='4711' group='abcDEF12345'? chat='true' classic='false'>
+        date='2026-11-17T12:00:00Z' received='2026-11-17T12:00:03Z' size='4711' group='abcDEF12345'? chat='true' classic='false'>
     <to>ann@example.net</to>
     <header name='Autocrypt'>addr=bob@example.org; prefer-encrypt=mutual; keydata=…</header>
     <header name='Chat-Version'>1.0</header>
@@ -78,7 +107,9 @@ address is `<mail from>`, never the nick).
 
 - `<mail>` attributes: `id` the Message-ID; `from` the envelope sender's
   address (the `From` addr-spec, lower-cased); `date` the outer `Date`
-  (RFC 3339, UTC); `size` the mail's size in bytes; `group` the group id when
+  (RFC 3339, UTC), random within days on an encrypted mail; `received` when
+  the gateway got the mail, by its clock (RFC 3339; since 1.5.0, a gateway
+  may leave it out); `size` the mail's size in bytes; `group` the group id when
   the gateway found one (`Chat-Group-ID`, or the `Gr.<id>.` Message-ID);
   `chat` `true` when `Chat-Version` was present; `classic` `true` for mail
   without it. Unknown attributes and children are ignored.
@@ -95,8 +126,9 @@ address is `<mail from>`, never the nick).
   `fail`, `none`) and the domain they were checked for. A device reads no
   `Autocrypt` header of a mail whose `dkim` is `fail`.
 - **Encrypted mail** (`multipart/encrypted`, RFC 3156): `<encrypted>`
-  holds the second part (`application/octet-stream`, the OpenPGP message,
-  binary, base64 here, ASCII armor removed) when it is at most 64 KiB, else
+  holds the second part (`application/octet-stream`, the OpenPGP message)
+  in base64, in its ASCII armor as the mail has it or binary (a device reads
+  both, and sends binary: the gateway armors what goes out), when it is at most 64 KiB, else
   `<encrypted url='https://…' size='n'/>` names a blob the gateway put into
   the server's XEP-0363 upload service (ciphertext; the device fetches it
   with the account's HTTP, at most `size` bytes and at most the account's
@@ -115,6 +147,9 @@ address is `<mail from>`, never the nick).
 - The stanza's `id` and its `<origin-id>` are the Message-ID, so a
   reference by XEP-0461/0444/0308/0424/0333 to a mail (the device's or the
   gateway's) names the Message-ID. The server stamps `<stanza-id>` as usual.
+- Beside `<mail>` a contact's message may carry its name (`<nick>`,
+  XEP-0172), and a cleartext mail handed on over 30 s after it was sent a
+  `<delay>` (XEP-0203); an encrypted one never, its time is `received`.
 - A mail sent by the user from another mail client (or from a Delta Chat
   app holding the same key) never reaches the gateway as incoming.
 
@@ -139,9 +174,10 @@ or the room (`type='groupchat'`):
 ```
 
 - `id` on `<mail>` (also the stanza `id` and `<origin-id>`): the
-  Message-ID the device chose, `Mr.<rand>@<user's domain>` for a 1:1 mail,
-  `Gr.<group id>.<rand>@<user's domain>` in a group; `<rand>` at least 11
-  characters of `[0-9A-Za-z_-]`. The gateway writes this Message-ID (the
+  Message-ID the device chose, `Mr.<rand>@<user's domain>`, `<rand>` at least
+  11 characters of `[0-9A-Za-z_-]`. In a group too: the room is the stanza's
+  `to`, and the outer mail names no group. (`Gr.<group id>.<rand>@<user's
+  domain>`, which the 1.3 betas wrote in a group, is taken as well, and read.) The gateway writes this Message-ID (the
   device also put it inside the encrypted part, RFC 9788, and the user's
   other devices learn it from the carbon). A gateway refuses another shape
   or a Message-ID it has sent already (`bad-request`), and writes its own
@@ -149,7 +185,8 @@ or the room (`type='groupchat'`):
   same Message-ID again (the row is keyed by it on every device of the
   user); the gateway takes it as a new attempt, since the first one ended.
 - `<to>`: the recipients' addresses, one each. For a 1:1 mail it may be left
-  out (the contact). In a group: every member but the user, own-domain
+  out (the contact); a contact with several addresses has one `<to>` for each,
+  the stanza going to the one contact JID. In a group: every address of every member but the user, own-domain
   members included (the gateway delivers those over XMPP or drops them, never
   by SMTP).
 - `<from name='Ann'/>`: the display name for the outer `From`, for
@@ -170,16 +207,17 @@ or the room (`type='groupchat'`):
     recipients), and the outer `From` the bare address.
   - `<mime>base64</mime>`: a cleartext MIME entity the device composed (its
     own `Content-Type` and body: `text/plain`, `multipart/mixed`, an RFC 9078
-    reaction, an RFC 8098 MDN), used as the mail's body as given. The device
-    sends cleartext only to a contact it has no key for (a first contact, a
-    classic mailer) and for the `vc-request`/`vg-request` step. `<mime>` is
-    for **text alone** (and those control mails): it never carries a file,
-    so it stays small.
+    reaction, an RFC 8098 MDN), used as the mail's body as given. A
+    libtacky device composes one mail in the clear only (since 1.5.0): the
+    legacy `vc-request`/`vg-request` step. To a contact it has no key for
+    it writes nothing ({CHATMAIL NO_KEY}); while a SecureJoin with them is
+    under way the message waits on the device for the key. `<mime>` is
+    for **text alone**: it never carries a file, so it stays small.
   - neither: the gateway composes the cleartext MIME itself from the
     stanza's `<body>`, XEP-0066/0447 files (which it fetches), XEP-0461,
     XEP-0444, XEP-0308, XEP-0424 and XEP-0333. That is an ordinary XMPP
-    message of any client (no `<mail>` at all), and also a libtacky
-    device's cleartext mail **with a file**: the device uploads the file as
+    message of any client (no `<mail>` at all); until 1.5.0-beta2 also a libtacky
+    device's cleartext mail **with a file**: the device uploaded the file as
     it is to the user's own XEP-0363 service and sends the plain form (the
     body, `<x xmlns='jabber:x:oob'>` and `<file-sharing/>` with the url)
     with a `<mail>` carrying only its `id`, `<to>`s, `<from name/>` and the
@@ -201,6 +239,18 @@ or the room (`type='groupchat'`):
   full JID when the recipients' MX took it (once per message, at the first
   MX), and a `<message type='error' id='<stanza id>'>` with the condition
   (below) and `<text>` naming the remote answer when it finally did not.
+  After a restart the gateway may know no more which device sent a mail: a
+  1:1 mail's answer then goes to the bare JID, a group mail's is the room's to
+  tell. The Message-ID does not say which of the two a mail is.
+- One message holds at most 512 children and 4096 elements.
+
+### A mail worth nothing later: `expires`
+
+`<mail expires='SECONDS'>` on a mail the device sends (a whole number, 1 to
+172800): the gateway stops trying to deliver it after that many seconds and
+answers `remote-server-timeout`. Without it the usual two days hold; an
+older gateway ignores it. The device sets 120 on the three mails of a call
+(below, "Calls").
 
 ### Local members
 
@@ -216,6 +266,31 @@ remote members alone, and nothing goes out. `Autocrypt-Gossip` carries only
 the members with keys. Once a local member's key is known, the next mail is
 encrypted to it too.
 
+### Several addresses
+
+Delta Chat lists a person's addresses in their key, by the notation
+`relays@chatmail.at` (comma-separated) of its direct key signature (chatmail
+core src/key.rs, src/pgp.rs).
+
+- The device mails all of a key's list, five at most, and only its list where
+  it has one, once the key is proven the contact's: by a mail they signed (not one
+  whose `dkim` is `fail`) or by SecureJoin. The list of a key from a header in
+  the clear, from gossip or from a contact card moves no mail. A mail has at most 480 `<to>`, everybody's first address before
+  anybody's second.
+- A mail is of whoever signed it. From an address of no contact, or another
+  contact's, it comes from that address's JID like any mail; the device files
+  it in the chat of the contact whose key signed it. An address in a list is
+  its holder's claim: it proves nothing of who writes from there, and no two
+  contacts become one by an address.
+- A *keyupdate* (core src/keyupdate.rs) is an encrypted mail nobody signed, a
+  `multipart/report` that names no message, with the new key in its
+  `Autocrypt` header inside. It is the one unsigned mail that teaches
+  something, and only addresses: of a key the device holds (the same primary
+  fingerprint), by a direct signature of that key that verifies and is newer
+  than the one known. The key itself stays as it is kept, so nothing left out
+  of that copy (a revoked subkey) and no longer expiry comes with it; a
+  revoked key teaches nothing. It is no row.
+
 ### What the device puts inside an encrypted mail
 
 The OpenPGP message (signed with the user's key, encrypted to every
@@ -226,10 +301,38 @@ name), `To` (the members), `Date` (true), `Message-ID`, `Subject`,
 `Chat-Version`, every `Chat-*` header, `Secure-Join*`, `In-Reply-To`,
 `References`, `Autocrypt` (the user's key, `prefer-encrypt=mutual`),
 `Autocrypt-Gossip` (in groups and SecureJoin messages: one per recipient,
-the recipients' keys), `Ephemeral-Timer`, `Chat-Disposition-Notification-To`,
+the recipients' keys), in a group the member list (below), `Ephemeral-Timer`,
+`Chat-Disposition-Notification-To`,
 and `HP-Outer: Subject: [...]`, `HP-Outer: To: "hidden-recipients": ;`,
 `HP-Outer: Message-ID: <…>` for the headers the gateway writes outside.
 The gateway never sees any of them.
+
+A group mail states the member list as Delta Chat does (chatmail core
+src/mimefactory.rs), so that it settles whatever order the mails come in:
+
+- `To`: every member but the user (the user alone when nobody else is left).
+  A member the mail removes is mailed, so in `<to>`, but not in `To`.
+- `Chat-Group-Past-Members`: who was removed in the last 60 days.
+- `Chat-Group-Member-Timestamps`: unix seconds, for each address of `To` when
+  they were added (0 when nobody said), then for each past member when they
+  were removed. Left out when no member's mail came for 60 days: a list from
+  a restored backup is no news.
+- `Chat-Group-Member-Fpr`: the fingerprints of the keys the mail is encrypted
+  to, in the order of `To`, then the past members' when all are known. Left
+  out when a member of `To` has no key (a local member, above): a reader
+  matches them by their places.
+
+A mail that adds or removes somebody names their key beside the address
+(`Chat-Group-Member-Added-Fpr`, `Chat-Group-Member-Removed-Fpr`), and a
+removal is of the member with that key where it names one. The name goes with
+`Chat-Group-Name-Timestamp`, when it was given: the newest wins, whichever
+mail comes last, and of two given at one time the lesser. A mail that states
+no time renames only when it says so (`Chat-Group-Name-Changed`), as of its
+Date.
+
+One difference from core is meant: a core whose own list was not confirmed for
+60 days takes the next member's `To` for the list. The device does not; it
+only stops stating times, and goes on merging what members state.
 
 ## Device → gateway: hints
 
@@ -241,11 +344,11 @@ from the user's own full JIDs; the bare JID is the account), payload in
 |---|---|---|
 | a contact | `<name>Bob Example</name>` | the display name the device read from a decrypted `From` (or a contact card). The gateway shows it (roster name, vCard `FN`, nick in rooms). Empty clears |
 | a contact | `<avatar type='image/jpeg' sha1='hex'>base64</avatar>` or `<avatar/>` | the profile image the device read (`Chat-User-Avatar`), at most 64 KiB; empty clears. The gateway publishes it (XEP-0084, XEP-0153) |
-| a room | `<members><member addr='bob@example.org' name='Bob'/>…</members>` | the group's member list the device read (the sender, `To`, `Chat-Group-Member-Added/-Removed`); replaces the gateway's occupants. The user is left out; own-domain members are listed by address |
+| a room | `<members><member fpr='HEX' name='Bob'><addr>bob@example.org</addr><addr>bob@relay.example</addr></member>…</members>` | the group's member list the device read (the sender, `To`, `Chat-Group-Member-Added/-Removed`); replaces the gateway's occupants. A member is a key with its addresses, the first the one of their contact JID (the occupant's); one without a key known is `<member addr='…' name='…'/>`. The user is left out. To a gateway that answers `bad-request` the device tells every member the second way, for the session |
 | a room | `<name>Our Group</name>` | the group's name (`Chat-Group-Name`): the room's name and subject |
 | a room | `<avatar …/>` | the group's image (`Chat-Group-Avatar`), as above |
 | D | `<prefs classic='none\|contacts\|all' strangers='true\|false' mdn='true\|false'/>` | the user's settings (frames `prefs.set`); any attribute may be left out. `<iq type='get'>` with `<prefs/>` answers the current ones in the same element |
-| D | `<invite inv='INVITENUMBER' expires='unix seconds' group='id'?/>` | a SecureJoin code the device made: a cleartext `vc-request`/`vg-request` naming `inv` gets in until `expires` (at most 7 days; at most 16 live per user) |
+| D | `<invite inv='INVITENUMBER' expires='unix seconds' group='id'?/>` | a SecureJoin code the device made: a cleartext `vc-request`/`vg-request` naming `inv` gets in until `expires` (at most 7 days; at most 16 live per user; `inv` at most 128 characters) |
 | D | `<key/>` | the user published (or removed) a key: the gateway reads PEP again at once |
 
 Errors: `bad-request` (malformed, a value out of range), `forbidden` (not the
@@ -284,8 +387,38 @@ The gateway's own documentation has the details.
 ## SecureJoin through the gateway
 
 The steps are Delta Chat's (securejoin.delta.chat; chatmail core
-src/securejoin.rs); the gateway relays them as any mail, with one rule: the
-first step is cleartext, so it gets in only for an announced INVITENUMBER.
+src/securejoin.rs); the gateway relays them as any mail. There are two ways
+in. Since 1.5.0 a contact's code (`v=3`) is answered by SecureJoin v3, whose
+every step is an `<encrypted>` mail like any other. A group's code, and any
+without `v=3`, goes the classic way, with one rule for the gateway: its first
+step is cleartext, so it gets in only for an announced INVITENUMBER.
+
+**SecureJoin v3** (a contact alone):
+
+1. The inviter's code is the classic one with `v=3`, which core writes as
+   `https://i.delta.chat/#<FPR>&v=3&i=<inv>&s=<auth>&a=<addr>&r=<more>&n=<name>`:
+   `r` further addresses of the inviter, five in all with `a`; `i` may be
+   missing.
+2. The joiner's device sends `Secure-Join: vc-request-pubkey` with
+   `Secure-Join-Auth`, to every address of the code (one `<to>` each, the
+   stanza to the first's contact), encrypted under the passphrase
+   `securejoin/<FPR>/<auth>` (the fingerprint in capitals; a salted S2K, SEIPD
+   version 2), unsigned and with no key of its own.
+3. The inviter's device finds the invite whose passphrase opens it, checks that
+   the AUTH inside is that invite's and the `From` inside the sender's, and
+   answers `vc-pubkey` under the same passphrase, signed, with its key in the
+   `Autocrypt` header inside.
+4. The joiner's device takes the answer from any address of the code, dated after
+   the join, signed by the key it brings, when that is the code's. From here on
+   it is steps 4 to 6 below. The request named no key: the first one that comes
+   back with the AUTH from that address is the one it stood for.
+
+A mail under a passphrase is never a row, and one no open join or invite
+of the device opens is dropped: another device of the user's may have the
+code. A device tries only a single salted passphrase, the form core writes,
+since each such mail is tried with every open invite.
+
+**The classic exchange:**
 
 1. The inviter's device makes INVITENUMBER and AUTH (random, 16 bytes,
    base64url without padding) and the code
@@ -293,8 +426,7 @@ first step is cleartext, so it gets in only for an announced INVITENUMBER.
    `&g=<group name>&x=<group id>`; values percent-encoded; shown also as
    `https://i.delta.chat/#<FPR>&a=…`), sends `<invite inv expires/>` to D and
    keeps the pending invite 7 days.
-2. The joiner's device parses the code (either scheme; `v=3` codes are read
-   and answered with the classic `vc-request`) and sends a cleartext mail:
+2. The joiner's device parses the code (either scheme) and sends a cleartext mail:
    `<mime>` a `multipart/mixed` with a `text/plain` part `Secure-Join:
    vc-request` (or `vg-request`), and `<header name='Secure-Join'>` +
    `<header name='Secure-Join-Invitenumber'>`; no name. The gateway adds the
@@ -315,7 +447,7 @@ An invite code, its INVITENUMBER and AUTH, stays good for any number of
 joiners until it expires (7 days), as Delta Chat's QR codes do; `chatmail
 invite` again makes a new one (a device keeps its 16 newest).
 
-Every encrypted step carries `Autocrypt-Gossip` for its recipient (Delta
+Every step encrypted to a key carries `Autocrypt-Gossip` for its recipient (Delta
 Chat ignores a step without the recipient's own key gossiped). A device
 answers each step only once per invite; every step is a `chatmail
 <SecureJoin>` event for the host, and no step is a row in the chat: the
@@ -324,10 +456,10 @@ cleartext `vc-request` reaches the device with its `Secure-Join` and
 stored. For a group the joiner's steps go to the inviter's contact JID (not
 the room), and the inviter's `vg-member-added` is the group's member-added
 mail itself (encrypted, to the room, every member gossiped), which also
-carries `Secure-Join: vg-member-added` for older chatmail cores. A code with
-`v=3` and an `i=` is answered with this classic exchange (Delta Chat still
-takes it); one without an INVITENUMBER needs SecureJoin v3's symmetric
-first step, which this version does not speak (`{CHATMAIL REFUSED v3}`).
+carries `Secure-Join: vg-member-added` for older chatmail cores. A group's code
+with `v=3` and an `i=` is answered with this classic exchange (Delta Chat
+still takes it); one without an INVITENUMBER needs v3 for a group, which this
+version does not speak (`{CHATMAIL REFUSED v3}`).
 
 ## Receipts
 
@@ -390,7 +522,7 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
   cleartext mail gives a key where none is held and never replaces one: a
   contact's new key comes in a mail it signed, or by SecureJoin, and the host
   is told (`<KeyChanged>`). A gossiped key is never one. Unsigned mail is
-  shown without the lock and teaches no key.
+  shown without the lock and teaches no key (a keyupdate teaches addresses).
 - A signature counts for whom the mail is written to: the account must be in
   the protected `To` or `Cc`, and among the intended recipients where the
   signature names any (RFC 9580 5.2.3.36). Words signed for somebody else and
@@ -414,15 +546,16 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
   request-with-auth counts only from a joiner whose request was answered with
   that invite, one older than the last taken from the joiner is ignored, one
   that fails DKIM (`dkim='fail'`) is refused, and a joiner's cleartext request
-  is answered at most once in 20 seconds. Every encrypted step must be signed
+  (or its sealed one, v3) is answered at most once in 20 seconds. Every encrypted step must be signed
   by the expected key (the code's fingerprint, or the joiner's announced
   one); the key that ends up verified is the one whose fingerprint was
-  checked, and a group join ends only on the inviter's signed
+  checked, whichever address of theirs a step came from, and a group join ends only on the inviter's signed
   `vg-member-added`.
 - No step replaces a verified key. A joiner with another key than the one
   verified for the address is told to the host (`<KeyChanged>`, `verified` 1)
   and stays as it was until the user takes the key (`chatmail accept_key`); a
-  code naming another key is refused (`{CHATMAIL KEY_DIFFERS fpr}`) until the
+  code naming another key than the one known for its address, verified or not, is
+  refused (`{CHATMAIL KEY_DIFFERS fpr}`) until the
   user agrees (`chatmail join -replace_key 1`).
 - Which chat a mail is in, its protected headers say: today's Delta Chat
   names no group outside, so a group's mail comes as `type='chat'` from its
@@ -436,23 +569,76 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
   list then replaces the unknown's whole, as the inviter's does after a join.
 - From then on current members alone change it, once per Message-ID, each
   member's coming and going by the newest signed Date, or by
-  `Chat-Group-Member-Timestamps` and `Chat-Group-Past-Members` where they are.
+  `Chat-Group-Member-Timestamps` and `Chat-Group-Past-Members` where they are:
+  then the times alone say who is in, the later of added and removed, and at
+  one time added. A mail that removes the account names it in
+  `Chat-Group-Past-Members` and not in `To`; it counts as written to it.
   A member's key is also known *for that group* when a known member's signed
   mail gossiped it or named it in `Chat-Group-Member-Fpr`. Such a key speaks
   in that group alone: it verifies nobody, replaces no key held, and counts
   nowhere else. What somebody not in the group writes to it waits as a
-  placeholder, and what a removed member writes after the removal is a notice.
+  placeholder, and what a removed member writes after the removal is a notice, by the
+  Date they signed; of somebody never known in the group no Date lets a mail in.
+  At most 200 such mails, 64 MiB of ciphertext and 14 days wait per account, and
+  20 and 8 MiB of one sender's address, whose own oldest go first;
+  a Message-ID stands for one of them, and
+  past that the oldest stays a notice for good (the archive still has it).
+- A mail that cannot be opened yet stands at `received`, once opened at the
+  Date its sender signed; either only when it is earlier than where the
+  message stands, by a week at most. It is not alerted again.
 - A group mail is never sent in the clear. A keyless member of the user's
   own domain is the one recipient not encrypted to (listed in `<to>`, the
   gateway hands them the ciphertext); nothing goes in the clear for them.
   A keyless remote member blocks the send.
 
+## Calls
+
+A call with a Delta Chat contact (chatmail core 2.73: `src/calls.rs`) is
+three encrypted mails like any other; the gateway cannot tell them from
+messages and needs nothing for them but `expires`. 1:1 only. Inside, in the
+protected headers:
+
+| mail | headers | |
+|---|---|---|
+| start | `Chat-Content: call`, `Chat-Webrtc-Room: <the SDP offer>`, `Chat-Webrtc-Has-Video-Initially: 0\|1` | its Message-ID is the call's id |
+| accept | `Chat-Content: call-accepted`, `Chat-Webrtc-Accepted: <the SDP answer>`, `In-Reply-To: <the call>` | hidden |
+| end | `Chat-Content: call-ended`, `In-Reply-To: <the call>` | decline, cancel, hang-up; hidden |
+
+An SDP is one RFC 2047 B word. Offer and answer are complete: the device
+gathers its candidates before it sends either, and nothing trickles over
+mail. The device writes no In-Reply-To outside the encryption for these.
+
+What the device holds to (`tacky/xmpp/modules/chatmailcall.tcl`):
+
+- The mail authenticates the call: the DTLS fingerprints are inside the
+  signature. A start mail rings only when signed by a key known before it
+  for the chat's contact; an accept counts only from the contact called,
+  signed so, once, for a call that is not over; an end only from the call's
+  other side or the user's own other device. Anything else moves nothing.
+- It rings for 120 s from the signed Date. The caller's clock may be off by
+  120 s either way. A Date more than 240 s behind now never rings, whatever
+  the gateway's or server's stamps say; one more than 120 s ahead of the
+  mail's arrival is not believed. A mail the server held longer than 120 s
+  does not ring. What does not ring is a missed call.
+- One ring per Message-ID (the protected one), kept across restarts.
+- A start mail that did not come live rings only after the chat's catch-up,
+  so that an end or the user's other device's accept settles it first.
+- A locked device (storage `call`) cannot open the mail and does not ring;
+  it tells of an encrypted message. It takes no call in the clear from a
+  contact of D either: with a device key that could only be the gateway's.
+- TURN and STUN are the account's own (XEP-0215); under `ice_relay_only`
+  the description carries relay candidates alone.
+
+With a gateway-held key (the user's choice, "Companion") the gateway turns
+the three mails into Jingle and back for a client without the module; that
+is the gateway's and nothing of this wire.
+
 ## What the gateway sees
 
 For encrypted mail: the envelope (sender, recipients, size, time) that SMTP
-shows any MX, the outer `Message-ID` (which carries a group id), the
-reduced `From`, the `Autocrypt` header, and, in SecureJoin's first step,
-the INVITENUMBER (never AUTH). It never sees a text, a name of the user's
+shows any MX, the outer `Message-ID` (which names no group), the room the user
+writes to, the reduced `From`, the `Autocrypt` header, and, in the classic
+SecureJoin's first step, the INVITENUMBER (never AUTH). It never sees a text, a name of the user's
 contacts unless the device gives it in a hint, a file, a reaction, a group
 member list unless hinted, or a key but public ones. Cleartext chat mail
 and classic mail it reads, as any mail server would. A gateway (or the
@@ -468,6 +654,7 @@ condition: `recipient-unavailable` (5.1.x: no such address),
 `not-acceptable` (5.7.x: refused by policy, e.g. a chatmail relay refusing
 cleartext), `policy-violation` + `<too-large xmlns='https://ns.another.im/mail/0'/>`
 (the size bound), `remote-server-timeout` (the two days ran out),
+`undefined-condition` (a failure the gateway cannot name),
 `bad-request` (the stanza itself), `service-unavailable` (the gateway's
 engine is down), and `<text>` with the remote server's answer. The device
 marks the row failed with the text as its reason.

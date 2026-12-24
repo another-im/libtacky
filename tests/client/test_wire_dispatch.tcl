@@ -343,3 +343,125 @@ test dispatch-every-base64-argument-of-the-schema-is-decoded \
         }
         lsort $missing
     } -result {}
+
+# -- a stanza error beside the message (issue #156) ---------------------------
+
+# backend is a stub that asks through a real iq module, so the refusal takes
+# the way it takes in the client; dwAnswered is what the method does with it.
+proc dwRefusedSetup {} {
+    dwSetup
+    set ::tacky::core::wire::error_detail 1
+    set ::dwSent {}
+    iq ::dwIq -send-command {apply {{s} { lappend ::dwSent $s }}}
+    proc ::tacky::backend {module method args} {
+        ::dwIq request -to $method.example -payload [j query -ns urn:test] \
+            -command [list dwAnswered $method [dict get $args -command] [dict get $args -onerror]]
+    }
+}
+proc dwAnswered {method cmd ecb stanza} {
+    switch -- $method {
+        info  { {*}$ecb [stanza_error_text $stanza] }
+        items {
+            # The refused question is followed by another, whose answer
+            # is no error: what fails on it was not refused.
+            if {[xsearch $stanza -get @type] eq "error"} {
+                ::dwIq request -to info.example -payload [j query -ns urn:test] -command [list dwAnswered items $cmd $ecb]
+            } else {
+                {*}$ecb "nothing there"
+            }
+        }
+        default {
+            # Another call made while the refusal is handled fails by itself.
+            tacky_call dwThrows disco info -command $cmd -onerror $ecb
+        }
+    }
+}
+proc dwThrows {args} { error "not connected" }
+proc dwRefuse {to type children} {
+    set id [xsearch [lindex $::dwSent end] -get @id]
+    set error [dict create tag error ns {} attrs {} body {} tail {} children $children]
+    if {$type ne ""} { dict set error attrs type $type }
+    ::dwIq feed [j iq -type error -id $id -from $to { j #as-is $error }]
+}
+proc dwRefusedCleanup {} {
+    catch {::dwIq destroy}
+    set ::tacky::core::wire::error_detail 0
+    dwCleanup
+}
+set dwr {-setup dwRefusedSetup -cleanup dwRefusedCleanup}
+set dwNs urn:ietf:params:xml:ns:xmpp-stanzas
+
+test dispatch-a-refused-request-names-condition-and-type \
+    {an error reply behind which is a stanza error has a fourth element with its condition and type; the message is the server's text as before (issue #156)} \
+    {*}$dwr -body {
+        ::tacky::core::wire::dispatch {["disco","info",{"acc":"a@b","jid":"c.d"},1]}
+        dwRefuse info.example auth [list [j text -ns $dwNs -body "Not possible here"] [j forbidden -ns $dwNs]]
+        ::tacky::core::wire::dispatch {["disco","info",{"acc":"a@b","jid":"c.d"},2]}
+        dwRefuse info.example "" {}
+        set ::dwFrames
+    } -result {{["error",1,"Not possible here",{"condition":"forbidden","type":"auth"}]} {["error",2,"unknown",{"condition":"unknown","type":""}]}}
+
+test dispatch-a-host-that-did-not-ask-gets-three-elements \
+    {without -error-detail an error reply is what it was before 1.5.0, whatever is behind it: a reader that takes exactly three (anotherim-js) goes on working} \
+    {*}$dwr -body {
+        set ::tacky::core::wire::error_detail 0
+        ::tacky::core::wire::dispatch {["disco","info",{"acc":"a@b","jid":"c.d"},1]}
+        dwRefuse info.example auth [list [j text -ns $dwNs -body "Not possible here"] [j forbidden -ns $dwNs]]
+        set ::dwFrames
+    } -result {{["error",1,"Not possible here"]}}
+
+test dispatch-an-error-of-the-call-itself-has-three-elements \
+    {a request refused before anything was sent, one that failed on an answer that was no error, and a call that threw while another's refusal was handled carry no condition} \
+    {*}$dwr -body {
+        ::tacky::core::wire::dispatch {["nope","nope",{},1]}
+        ::tacky::core::wire::dispatch {["disco","items",{"acc":"a@b","jid":"c.d"},2]}
+        dwRefuse items.example cancel [list [j item-not-found -ns $dwNs]]
+        ::dwIq feed [j iq -type result -id [xsearch [lindex $::dwSent end] -get @id] -from info.example]
+        ::tacky::core::wire::dispatch {["extdisco","fetch",{"acc":"a@b","jid":"c.d"},3]}
+        dwRefuse fetch.example cancel [list [j item-not-found -ns $dwNs]]
+        list {*}$::dwFrames [::tacky::xmpp::refusal::current]
+    } -result {{["error",1,"unknown method: nope nope"]} {["error",2,"nothing there"]} {["error",3,"not connected"]} {}}
+
+test dispatch-a-request-libtacky-answers-itself-names-its-condition \
+    {a request given up on is answered as its peer would have, condition and type too, also to an -onerror called later (refusal kept)} \
+    {*}$dwr -body {
+        ::tacky::core::wire::dispatch {["disco","info",{"acc":"a@b","jid":"c.d"},1]}
+        ::dwIq failAll "account closed"
+        set later [::tacky::xmpp::refusal::during [j iq -type error { j error -type wait { j resource-constraint -ns $dwNs } }] \
+            ::tacky::xmpp::refusal::kept {tacky emit callback <Error> -token 2 -result}]
+        {*}$later "too much"
+        set ::dwFrames
+    } -result {{["error",1,"account closed",{"condition":"undefined-condition","type":"cancel"}]} {["error",2,"too much",{"condition":"resource-constraint","type":"wait"}]}}
+
+# -- the library's own code (issue #156's reply, for a host that must not match words) --
+
+test dispatch-an-errorcode-of-the-librarys-own-is-the-code \
+    {an error the library raised with an errorcode of its own has its words as `code`, a refused stanza's condition beside it where a module adds one} \
+    {*}$dwr -body {
+        proc ::tacky::backend {module method args} {
+            switch -- $method {
+                info    { return -code error -errorcode {CHATS ENCRYPT} "not sent" }
+                items   { return -code error -errorcode {TACKY MODULE_OFF ox} "off" }
+                default {
+                    ::tacky::xmpp::refusal::during [j iq -type error { j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas } }] \
+                        ::tacky::xmpp::refusal::coded {TACKY SHARED REFUSED} {*}[dict get $args -onerror] "no"
+                }
+            }
+        }
+        ::tacky::core::wire::dispatch {["disco","info",{"acc":"a@b","jid":"c.d"},1]}
+        ::tacky::core::wire::dispatch {["disco","items",{"acc":"a@b","jid":"c.d"},2]}
+        ::tacky::core::wire::dispatch {["extdisco","fetch",{"acc":"a@b","jid":"c.d"},3]}
+        set ::dwFrames
+    } -result {{["error",1,"not sent",{"code":"CHATS ENCRYPT"}]} {["error",2,"off",{"code":"TACKY MODULE_OFF ox"}]} {["error",3,"no",{"condition":"forbidden","type":"auth","code":"TACKY SHARED REFUSED"}]}}
+
+test dispatch-only-fixed-words-of-an-errorcode-get-out \
+    {Tcl's own codes, a path, a peer's text, an address and a value in an errorcode never reach a host: the words stop at the first that is not the library's} \
+    -body {
+        lmap code {
+            NONE {} {POSIX ENOENT {no such file or directory}} {TCL LOOKUP DICT secret} {ARITH DIVZERO {divide by zero}}
+            {TACKY tacky::core::keyring::native 1 ARG} {TACKY_MEDIA webrtc {no device /dev/video0}} {TACKY XMPP FAIL forbidden auth {go away} {}}
+            {TACKY SETTING INVALID omemo.mode.bob@example.com} {TACKY MESSAGE SEND_DIRECT too_large 1048576}
+            {OMEMO ROOM_NOT_ELIGIBLE open anonymous} {MEGOLM ITEM keys} {MTPROTO REFUSED {a thing of theirs}}
+            {CHATS ENCRYPT /home/me/file} OMEMO {OMEMO} {unbalanced "}
+        } { ::tacky::xmpp::refusal::code $code }
+    } -result {{} {} {} {} {} {} {} {TACKY XMPP FAIL} {TACKY SETTING INVALID} {TACKY MESSAGE SEND_DIRECT too_large} {OMEMO ROOM_NOT_ELIGIBLE open anonymous} {MEGOLM ITEM} {MTPROTO REFUSED} {CHATS ENCRYPT} {} {} {}}

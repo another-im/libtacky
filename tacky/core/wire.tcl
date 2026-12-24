@@ -414,8 +414,9 @@ tacky::type ::tacky::core::wire::jsonify_type {
         meetings/providers      {list meeting_provider}
         otr/state               {dict {fingerprint_changed bool}}
         otr/resources           list
-        chatmail/status         {dict {}}
-        chatmail/contact        {dict {verified bool}}
+        chatmail/judged         {dict {pending int}}
+        chatmail/status         {dict {gateways list}}
+        chatmail/contact        {dict {verified bool addrs {list string}}}
         chatmail/invite         {dict {expires int}}
         chatmail/prefs          {dict {strangers bool mdn bool}}
         ox/status               {dict {backup bool}}
@@ -748,9 +749,9 @@ tacky::type ::tacky::core::wire::jsonify_type {
         muc/<VoiceRequest>      {dict {form form}}
         muc/<RoomInfo>          {dict {info room_info}}
         chatlist/<Item>         {dict {item chat_entry}}
-        notify/<Notify>         {dict {timestamp int nick string unread int mention bool silent bool quiet bool spoiler bool edited bool}}
+        notify/<Notify>         {dict {timestamp int nick string unread int mention bool silent bool quiet bool spoiler bool edited bool file_duration int}}
         notify/<Settings>       {dict {muted bool mentions bool quiet bool}}
-        notify/<Sealed>         {dict {chat string nick string name string kind string encrypted bool timestamp int silent bool mention bool quiet bool}}
+        notify/<Sealed>         {dict {chat string nick string name string kind string encrypted bool timestamp int silent bool mention bool quiet bool file_duration int}}
         notify/<SealedRead>     {dict {chat string timestamp int}}
         push/<Refused>          {dict {public bool definitive bool retry int}}
         push/<Accepted>         {dict {public bool}}
@@ -805,7 +806,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         calls/<Failed>          {dict {duration_ms int video bool}}
         calls/<Encryption>      {dict {device int}}
         calls/<Security>        {dict {device int sas_committed bool sas {list int} sas_emoji list sas_names list}}
-        calls/<MediaOpen>       {dict {video bool data bool relay_only bool e2ee bool ice_servers {list ice_server}}}
+        calls/<MediaOpen>       {dict {video bool data bool relay_only bool e2ee bool candidate_channel bool ice_servers {list ice_server}}}
         calls/<MediaAddScreen>  {dict {audio bool}}
         calls/<MediaKeyRingOpen> {dict {ratchet_window int failure_tolerance int key_ring_size int}}
         calls/<MediaFrameKey>   {dict {index int}}
@@ -1018,7 +1019,7 @@ proc install_emit {sink} {
         namespace ensemble create -command ::tacky
         proc emit {module event args} {
             variable sink
-            # Callback results/errors -> ["result", token, data] / ["error", token, msg]
+            # Callback results/errors -> ["result", token, data] / ["error", token, msg ?, {condition, type, code}?]
             if {$module eq "callback" && [dict exists $args -token]} {
                 set token [dict get $args -token]
                 if {[dict exists $::tacky::core::wire::token_schemas $token]} {
@@ -1030,10 +1031,20 @@ proc install_emit {sink} {
                 set result [dict get $args -result]
                 set token [::tacky::core::wire::token_json $token]
                 if {$event eq "<Error>"} {
+                    # What refused it (::tacky::xmpp::refusal, fail.tcl): a
+                    # stanza error's condition and type, the library's own
+                    # code. The fourth element, when there is any and the
+                    # host asked for it (error_detail).
+                    set refusal [::tacky::xmpp::refusal::current]
                     {*}$sink [::tacky::core::json::array \
                         [::tacky::core::json::string error] \
                         $token \
-                        [::tacky::core::json::string $result]]
+                        [::tacky::core::json::string $result] \
+                        {*}[if {$::tacky::core::wire::error_detail && [dict size $refusal]} {
+                            set pairs {}
+                            dict for {k v} $refusal { lappend pairs $k [::tacky::core::json::string $v] }
+                            list [::tacky::core::json::object {*}$pairs]
+                        }]]
                 } elseif {[llength $schema] == 2} {
                     # {schema field}: one value of the record, typed as it.
                     {*}$sink [::tacky::core::json::array \
@@ -1061,6 +1072,12 @@ proc install_emit {sink} {
     }
 }
 
+# Whether an error reply may have a fourth element: only for a host that says
+# at its start that it reads one (boot's -error-detail 1, since 1.5.0). One
+# written before takes three and may refuse a longer frame, as anotherim-js's
+# checkInbound does, and its request would never be answered.
+variable error_detail 0
+
 # Bring the backend up behind $sink, a command prefix taking one complete JSON
 # message; requests then go to dispatch. $args is the host's argv as it came:
 # tacky_type's options and jlog's -debug-* flags, each spelt -x or --x
@@ -1070,6 +1087,9 @@ proc boot {sink args} {
     # Before backend: its constructor emits for the accounts it already knows.
     install_emit $sink
     lassign [split_argv $args] debug backendArgs
+    variable error_detail
+    set error_detail [string is true -strict [dict getdef $backendArgs -error-detail 0]]
+    set backendArgs [dict remove $backendArgs -error-detail]
     # Before backend too: its constructor logs.
     jlog configureDebug {*}$debug
     # ::tacky::backend, not backend: inside this namespace the bare name would make

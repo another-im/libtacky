@@ -74,11 +74,17 @@
 #   that many addresses share it, so a guessed one that matches is a
 #   likelihood and no proof.
 #
+# - A call the stranger rule turned away while the call tier could not know
+#   everything the account knows (client.tcl CallersSure) is kept too, a
+#   `c:` row sealed as the messages are (`keep_call`), beside the inbox and
+#   not counted in its caps: the unlock shows it as a missed call.
+#
 # Where nothing is sealed the message is acked and dropped (counted and
 # logged, client.tcl): an account with no public key in accounts.db (no
 # full client of it has run yet), and an inbox
 # past MAX_ROWS rows or MAX_BYTES bytes, which a call tier left up for weeks
-# on a busy account could reach.
+# on a busy account could reach. What such a message says of whom the account
+# knows is still taken into the hints (client.tcl CallInboxKeep).
 
 package require tacky::crypto
 
@@ -88,6 +94,10 @@ namespace eval ::tacky::callinbox {
     variable LABEL tacky-callinbox-v1
     variable MAX_ROWS 50000
     variable MAX_BYTES [expr {64 * 1024 * 1024}]
+    # The callers whose turned-away call is kept (`keep_call`), at most.
+    variable CALLS_MAX 100
+    # How far into a body `mentions_us` looks for our nick.
+    variable NICK_SCAN 16384
     # The element a sealed page of the account archive is kept in
     # (CallInboxWalk), the archive's <result/>s as they came, in order.
     variable PAGE_NS https://ns.another.im/callinbox/0
@@ -302,6 +312,69 @@ proc ::tacky::callinbox::open_row {client envelope} {
     list $at [::tacky::core::xml::parse $xml]
 }
 
+# A call from BARE turned away with a doubt (the header), kept for the
+# unlock: SID, whether it was a VIDEO call, when it came (AT, microseconds).
+# One a caller, the last; a new caller past CALLS_MAX is not kept. Its key
+# has hashes of the caller (short, as in the hints) and of the sid, so that
+# `drop_call` finds it. Returns 1 when it was kept.
+proc ::tacky::callinbox::keep_call {callStore jid salt bare sid video at} {
+    variable MODULE
+    variable LABEL
+    variable CALLS_MAX
+    set acc [call_account $callStore $jid]
+    if {$acc eq ""} { return 0 }
+    set pub [$callStore module_get $acc $MODULE pub]
+    if {[string length $pub] != 32} { return 0 }
+    set caller c:[hint_key $salt [jid norm $bare]]:
+    set old {}
+    set others 0
+    foreach k [CallKeys $callStore $acc] {
+        if {[string first $caller $k] == 0} { lappend old $k } else { incr others }
+    }
+    if {$others >= $CALLS_MAX} { return 0 }
+    set call [dict create body {} tail {} children {} ns $::tacky::callinbox::PAGE_NS \
+        attrs [dict create jid [jid norm $bare] sid $sid video $video] tag call]
+    set plain [encoding convertto utf-8 "v1\n$at\n[::tacky::core::xml::write $call]"]
+    $callStore commit [list \
+        {*}[lmap k $old { ::tacky::core::storage::op_module_delete $acc $MODULE $k }] \
+        [::tacky::core::storage::op_module_put $acc $MODULE $caller[KeyedHash $salt call $sid 8] \
+            [::tacky::crypto::box_seal $LABEL $pub $plain]]]
+    return 1
+}
+
+proc ::tacky::callinbox::CallKeys {callStore acc} {
+    variable MODULE
+    [$callStore db] eval {
+        SELECT key FROM module_state
+        WHERE account_id = $acc AND module = $MODULE AND substr(key, 1, 2) = 'c:'
+    }
+}
+
+# The call SID is kept no more: it rang after all, or another device of
+# ours answered it.
+proc ::tacky::callinbox::drop_call {callStore jid salt sid} {
+    variable MODULE
+    set acc [call_account $callStore $jid]
+    if {$acc eq ""} return
+    set h [KeyedHash $salt call $sid 8]
+    set ops [lmap k [CallKeys $callStore $acc] {
+        if {[lindex [split $k :] 2] ne $h} continue
+        ::tacky::core::storage::op_module_delete $acc $MODULE $k
+    }]
+    if {[llength $ops]} { $callStore commit $ops }
+}
+
+# The kept calls, as `rows` gives the messages: {key envelope ...}.
+proc ::tacky::callinbox::calls {callStore jid} {
+    variable MODULE
+    set acc [call_account $callStore $jid]
+    if {$acc eq ""} { return {} }
+    [$callStore db] eval {
+        SELECT key, value FROM module_state
+        WHERE account_id = $acc AND module = $MODULE AND substr(key, 1, 2) = 'c:'
+    }
+}
+
 # Every counter dropped: accounts.db closed (storage CloseStore), and the
 # next file opened under the same command may be another.
 proc ::tacky::callinbox::forget {} {
@@ -376,7 +449,9 @@ proc ::tacky::callinbox::stamped {stanza at domain {ownBare ""}} {
 # <nick/>, trimmed, at most 256 characters, as message.tcl CarriedNick
 # reads it), "" for any other kind or none: the roster's names are in the
 # shut main tier, and without it a host could name the sender only by
-# the address -- a gateway's contact by its number (since 1.5.0).
+# the address -- a gateway's contact by its number (since 1.5.0). `file`,
+# of a clear message alone: its first file's -file_kind and -file_duration
+# (message.tcl notice_file), absent for none.
 proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     if {$carbon eq "sent"} { return "" }
     set type [xsearch $stanza -get @type]
@@ -453,6 +528,14 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
         }
     }
     set ids [list id $id server_id $serverId]
+    # What kind of file a clear message brings, as notify <Notify> says it
+    # (since 1.5.0): never of an encrypted one, whatever stands beside the
+    # ciphertext, nor of a spoiler's.
+    if {!$encrypted && !$invite && !$direct
+            && [xsearch $stanza spoiler -ns urn:xmpp:spoiler:0 -get node] eq ""} {
+        set file [notice_file [ExtractAttachments $stanza $body]]
+        if {[llength $file]} { lappend ids file $file }
+    }
     # A room's relayed invitation is kind `invite`, its chat the room's
     # own (room?join), where the full client files it: told as a 1:1 from
     # the room's bare JID it would open a chat with the room itself, the
@@ -558,7 +641,7 @@ proc ::tacky::callinbox::me_key {salt what room value} {
 # not known. A source with a value that cannot be read (no JID, no list)
 # counts as not known, by itself: it opens the door it guards and takes no
 # other with it.
-proc ::tacky::callinbox::make_hints {strangers known gateways device rooms legacy {salt ""} {anyroom 0} {domains -} {calls -}} {
+proc ::tacky::callinbox::make_hints {strangers known gateways device rooms legacy {salt ""} {anyroom 0} {domains -} {calls -} {sealed -}} {
     if {$salt eq ""} { set salt [binary encode hex [::tacky::crypto::random 16]] }
     set legacy [expr {$legacy ? 1 : 0}]
     set r [dict create]
@@ -569,6 +652,13 @@ proc ::tacky::callinbox::make_hints {strangers known gateways device rooms legac
     } err]} {
         jlog warn "call inbox: the rooms hint not made, any room may be ours: $err"
         set anyroom 1
+    }
+    # SEALED: the domains whose users' calls are not the stream's to bring
+    # (sealed_caller), "-" where nobody said.
+    set h(sealed) {}
+    if {$sealed ne "-" && [catch {lsort -unique [lmap j $sealed { hint_key $salt [jid norm $j] }]} h(sealed)]} {
+        jlog warn "call inbox: the sealed domains' hint not made: $h(sealed)"
+        set h(sealed) {}
     }
     foreach field {known gateways domains} {
         set h($field) {}
@@ -585,7 +675,8 @@ proc ::tacky::callinbox::make_hints {strangers known gateways device rooms legac
         device [expr {[::tacky::xmpp::isint $device] ? $device + 0 : 0}] \
         rooms $r anyroom [expr {$anyroom ? 1 : 0}] legacy $legacy \
         {*}[if {$domains ne "-"} { list domains $h(domains) }] \
-        {*}[if {$calls ne "-"} { list calls [expr {$calls ? 1 : 0}] }]
+        {*}[if {$calls ne "-"} { list calls [expr {$calls ? 1 : 0}] }] \
+        {*}[if {[llength $h(sealed)]} { list sealed $h(sealed) }]
 }
 
 # A rooms entry of the hints for ROOM, ME {nick N occupant_id O}.
@@ -731,6 +822,16 @@ proc ::tacky::callinbox::stranger {hints bare ownJid} {
     expr {![llength [room_hint $hints $bare]]}
 }
 
+# Whether DOMAIN is a service HINTS do not know: not our own server's, no
+# gateway of ours, and not among the domains; where they name none, no
+# domain is.
+proc ::tacky::callinbox::unknown_service {hints domain ownJid} {
+    if {[hint_key [dict getdef $hints salt ""] [jid norm $domain]] in [dict getdef $hints gateways {}]} {
+        return 0
+    }
+    stranger $hints $domain $ownJid
+}
+
 # Whether HINTS would have a call from FROM (its full JID) turned away as a
 # stranger's: message.tcl CallStrangerBlocked's rule. With no hints, or
 # none of the calls setting, nobody's. A room admits its messages and not
@@ -739,6 +840,17 @@ proc ::tacky::callinbox::stranger_caller {hints from ownJid} {
     if {[dict getdef $hints calls 1]} { return 0 }
     if {[jid resource $from] ne ""} { dict set hints rooms {} }
     stranger $hints [jid norm [jid bare $from]] $ownJid
+}
+
+# Whether a call from FROM is not the stream's to bring: FROM is a user of
+# a domain the full client's call drivers named sealed (calls.tcl
+# SealedDomains: a mail gateway's, whose contacts' calls are encrypted
+# mails the call tier cannot open; a call in the clear from one is the
+# gateway's own). With no hints, or none of it, nobody's.
+proc ::tacky::callinbox::sealed_caller {hints from} {
+    set sealed [dict getdef $hints sealed {}]
+    if {![llength $sealed] || [catch {jid norm [jid domain $from]} domain]} { return 0 }
+    expr {[hint_key [dict getdef $hints salt ""] $domain] in $sealed}
 }
 
 # The bare JIDs STANZA, a message of ours (a sent carbon, an archived one),
@@ -901,8 +1013,10 @@ proc ::tacky::callinbox::from_us {stanza salt room sender me} {
 # room/nick, and with LEGACY our nick written as a word, caseless. A group
 # mention (#channel, a role, an affiliation, a hat) needs the sender's role,
 # which the call tier does not know, and a mention inside an OMEMO
-# envelope cannot be read here: neither is counted.
+# envelope cannot be read here: neither is counted. The nick is looked for
+# in the body's first NICK_SCAN characters alone.
 proc ::tacky::callinbox::mentions_us {stanza ownJid room salt me legacy} {
+    variable NICK_SCAN
     set myNick [dict getdef $me me ""]
     set myOcc [dict getdef $me occupant ""]
     set myBare [jid norm [jid bare $ownJid]]
@@ -944,7 +1058,7 @@ proc ::tacky::callinbox::mentions_us {stanza ownJid room salt me legacy} {
     set nick [dict getdef $me nick ""]
     if {$legacy && $nick ne "" && $body ne ""} {
         set n [string tolower $nick]
-        set b [string tolower $body]
+        set b [string tolower [string range $body 0 [expr {$NICK_SCAN - 1}]]]
         set from 0
         while {[set i [string first $n $b $from]] >= 0} {
             set j [expr {$i + [string length $n]}]
@@ -962,7 +1076,8 @@ proc ::tacky::callinbox::mentions_us {stanza ownJid room salt me legacy} {
 # nothing of a stranger's message where the full tier drops strangers' (a
 # 1:1, a direct invitation, a secret chat; a private or a groupchat message
 # of a room not ours; a relayed invitation of such a room whose inviter is
-# a stranger too, muc.tcl OnMessage), of an OMEMO message with no key for
+# a stranger too, muc.tcl OnMessage, or an occupant of a room on a service
+# we do not know), of an OMEMO message with no key for
 # this device only what the full tier alerts for (message.tcl
 # CountsUnreadable): a 1:1 one with a <body/> beside it, empty or not (with
 # none it is a sealed signal, omemo.tcl Unshown), that came live, with
@@ -997,13 +1112,15 @@ proc ::tacky::callinbox::tell {stanza ownJid carbon hints} {
             && !($kind in {pm groupchat invite} && [dict getdef $hints anyroom 0])} {
         if {$kind ne "invite" || ![string match {*\?join} [dict get $n chat]]} { return "" }
         # The full tier asks an unknown room what it is where the inviter
-        # is a contact or named by the room's own occupant JID.
+        # is a contact or named by the room's own occupant JID. Nothing can
+        # be asked here, and an occupant is anyone's to name whose address
+        # says it is a room: one is told only from a service we know, any
+        # other's left to the unlock.
         set by [xsearch $stanza x -ns http://jabber.org/protocol/muc#user invite -get @from]
         if {$by eq "" || ![jid valid $by]} { return "" }
         set byBare [jid norm [jid bare $by]]
-        if {!($byBare eq $from && [jid resource $by] ne "") && [stranger $hints $byBare $ownJid]} {
-            return ""
-        }
+        if {[stranger $hints $byBare $ownJid] && ($byBare ne $from || [jid resource $by] eq ""
+                || [unknown_service $hints [jid domain $from] $ownJid])} { return "" }
     }
     if {$kind eq "groupchat"} {
         set me [room_hint $hints $from]

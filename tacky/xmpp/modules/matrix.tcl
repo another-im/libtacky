@@ -428,6 +428,7 @@ tacky::type tacky_matrix {
         $self HealStamps
         if {[$client has calls]} {
             set Driver [tacky_matrixcall %AUTO% -client $client -matrix $self]
+            $client calls AddDriver matrix $Driver Matrix
         }
         set ns $::tacky::xmpp::client::matrix::NS
         $client iq handler get $::tacky::xmpp::client::matrix::NSM [mymethod OnNativeIq]
@@ -490,7 +491,10 @@ tacky::type tacky_matrix {
     destructor {
         catch {$client iq unhandler get $::tacky::xmpp::client::matrix::NSM}
         catch {$client bus unsubscribe $self}
-        if {$Driver ne ""} { catch {$Driver destroy} }
+        if {$Driver ne ""} {
+            catch {$client calls RemoveDriver matrix}
+            catch {$Driver destroy}
+        }
         catch {$Backup destroy}
         if {$TickTimer ne ""} { tacky::clock after cancel $TickTimer }
         if {$XsignTimer ne ""} { tacky::clock after cancel $XsignTimer }

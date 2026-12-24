@@ -322,7 +322,7 @@ tacky::type tacky_client {
     variable WalkRun 0
     variable WalkSealed 0
     # 1 while it runs, and 1 once one stopped before the archive's end:
-    # whom we wrote to from another device may not be known (callersKnown).
+    # whom we wrote to from another device may not be known (CallersSure).
     variable CallWalking 0
     variable CallWalkShort 0
     # 1 once this client asked for the roster itself and has the answer
@@ -639,6 +639,7 @@ tacky::type tacky_client {
         }
         jlog inform "the kept stream is this client's: [llength $replay] presence(s) replayed" -obj $self
         $self CallInboxReplay
+        $self CallInboxCalls
     }
 
     # Our caps elements on the stream (WireCaps): caps.tcl's resend says
@@ -1574,6 +1575,7 @@ tacky::type tacky_client {
         # store as it was, so a gap from before the call tier is still
         # walked; before anything the new stream brings, which is newer.
         $self CallInboxReplay
+        $self CallInboxCalls
         if {!$resumed} { $self CallInboxWalk }
     }
 
@@ -2119,7 +2121,18 @@ tacky::type tacky_client {
             }
             set stanza $addressed
         }
-        switch -- $tag {
+        # What fails on an error presence or message (a join refused) says
+        # its condition as what fails on an iq's answer does (fail.tcl
+        # refusal).
+        if {$tag in {message presence} && [dict getdef $stanza attrs type ""] eq "error"} {
+            ::tacky::xmpp::refusal::during $stanza $self HandleAddressed $stanza
+        } else {
+            $self HandleAddressed $stanza
+        }
+    }
+
+    method HandleAddressed {stanza} {
+        switch -- [dict get $stanza tag] {
             iq       { $iq feed $stanza }
             message  {
                 # Replace carbon wrappers with their inner forwarded
@@ -2278,7 +2291,12 @@ tacky::type tacky_client {
         set cs $options(-call-store)
         if {$cs eq ""} { return nostore }
         set why [::tacky::callinbox::refuses $cs $options(-jid)]
-        if {$why ne ""} { return $why }
+        if {$why ne ""} {
+            # Not kept, but read for whom it shows we know, whose call then
+            # rings.
+            $self CallHintsLearn $stanza
+            return $why
+        }
         set original [expr {$ChainOriginal ne "" ? $ChainOriginal : $stanza}]
         set at [tacky::clock microseconds]
         $self CallKept
@@ -2312,10 +2330,37 @@ tacky::type tacky_client {
         foreach chat $read {
             $self emit notify <SealedRead> -chat $chat -timestamp $at
         }
+        if {$CallHints ne [lindex $before 0]} { $calls Rejudge }
         dict for {key point} [::tacky::callinbox::event_read_points $stanza $options(-jid) $CarbonKind] {
             if {[dict get $point sid] ne ""} { dict set CallReadPoints $key [dict get $point sid] }
         }
         return ""
+    }
+
+    # What STANZA, a message the inbox does not take, says of whom the
+    # account knows (one another device of ours wrote to, a room it
+    # bookmarked), into the hints, written now.
+    method CallHintsLearn {stanza} {
+        $self CallKept
+        set before [list $CallHints $CallTold]
+        if {$CarbonKind eq "sent"} {
+            set CallHints [::tacky::callinbox::admit $CallHints \
+                [::tacky::callinbox::wrote_to $stanza $options(-jid)]]
+        }
+        set CallHints [::tacky::callinbox::admit_rooms $CallHints \
+            [::tacky::callinbox::bookmarked $stanza $options(-jid) $CarbonKind]]
+        $self CallHintsWrite $before
+    }
+
+    # What changed of the hints since BEFORE (CallKeptOps) written by itself.
+    # Not written, it still holds for this client.
+    method CallHintsWrite {before} {
+        set ops [$self CallKeptOps $before]
+        if {![llength $ops]} return
+        if {[catch {$options(-call-store) commit $ops} err]} {
+            jlog warn "call tier: whom the account knows was not kept: $err" -obj $self
+        }
+        $calls Rejudge
     }
 
     # CallHints and CallTold read from accounts.db, once.
@@ -2402,6 +2447,7 @@ tacky::type tacky_client {
             -name [dict get $n name] -kind [dict get $n kind] -encrypted [dict get $n encrypted] -timestamp $at \
             -silent [dict get $n silent] -id [dict get $n id] -server_id [dict get $n server_id] \
             -mention [dict get $n mention] \
+            {*}[dict getdef $n file {}] \
             {*}[if {$unreadable ne ""} {list -unreadable $unreadable -quiet $quiet}]
     }
 
@@ -2532,12 +2578,7 @@ tacky::type tacky_client {
         $self CallKept
         set before [list $CallHints $CallTold]
         set CallHints [::tacky::callinbox::admit $CallHints $known $gateways $domains]
-        set ops [$self CallKeptOps $before]
-        if {![llength $ops]} return
-        # Not written, it still holds for this client.
-        if {[catch {$options(-call-store) commit $ops} err]} {
-            jlog warn "call tier: a roster push was not kept: $err" -obj $self
-        }
+        $self CallHintsWrite $before
     }
 
     # Whether the hints alone would have a call from FROM turned away
@@ -2547,15 +2588,39 @@ tacky::type tacky_client {
         ::tacky::callinbox::stranger_caller $CallHints $from $options(-jid)
     }
 
+    # Whether the hints say that a call from FROM is not the stream's to
+    # bring (callinbox sealed_caller; calls.tcl EncryptedPeer).
+    method CallSealed {from} {
+        $self CallKept
+        ::tacky::callinbox::sealed_caller $CallHints $from
+    }
+
     # Whether the hints are up to date with the account's other devices: a
     # contact added while no client of ours was on a stream is in the
-    # server's roster alone, and one written to since in the archive. Until
-    # both were read, and while the inbox takes nothing (CallInboxKeep reads
-    # nothing then either), the call tier cannot tell who is a stranger, and
-    # rings.
-    method callersKnown {} {
+    # server's roster alone, and one written to since in the archive. A
+    # caller they do not name is turned away all the same (calls.tcl
+    # StrangerCall), but where this says 0 the call leaves its trace
+    # (CallUnsure).
+    method CallersSure {} {
         expr {$CallRosterTold && !$CallWalking && !$CallWalkShort
             && [::tacky::callinbox::refuses $options(-call-store) $options(-jid)] eq ""}
+    }
+
+    # A call turned away while the hints may lack its caller, kept for the
+    # unlock to show as missed (callinbox.tcl keep_call), and taken back.
+    method CallUnsure {bare sid video at} {
+        if {[catch {::tacky::callinbox::keep_call $options(-call-store) $options(-jid) \
+                [dict getdef $CallHints salt ""] $bare $sid $video $at} kept] || !$kept} {
+            jlog warn "call tier: a call turned away is not kept for the unlock: $kept" -obj $self
+        }
+    }
+    method CallUnsureDrop {sid} {
+        $self CallKept
+        if {$options(-call-store) eq ""} return
+        if {[catch {::tacky::callinbox::drop_call $options(-call-store) $options(-jid) \
+                [dict getdef $CallHints salt ""] $sid} err]} {
+            jlog warn "call tier: a call answered after all is still kept as missed: $err" -obj $self
+        }
     }
 
     # Asked by the call module when the first call comes from someone the
@@ -2569,7 +2634,7 @@ tacky::type tacky_client {
 
     method OnCallRoster {stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
-            jlog inform "call tier: no roster, a stranger's call is not told from a contact's and rings" -obj $self
+            jlog inform "call tier: no roster, a caller is judged by what the lock left" -obj $self
             $calls ReleaseDeferred
             return
         }
@@ -2673,8 +2738,12 @@ tacky::type tacky_client {
         set salt ""
         catch {set salt [dict get $old salt]}
         if {[catch {
+            # The domains whose users' calls a driver signals inside its own
+            # encryption (calls.tcl SealedDomains).
+            set sealed -
+            catch {set sealed [$calls SealedDomains]}
             set hints [::tacky::callinbox::make_hints $strangers $known $gateways $device $rooms $legacy \
-                $salt $anyroom $domains $ring]
+                $salt $anyroom $domains $ring $sealed]
             if {[catch {::tacky::callinbox::carry_hints $hints $old $unfiled} carried]} {
                 jlog warn "call inbox: the call tier's own hints were not read: $carried" -obj $self
             } else {
@@ -2911,6 +2980,14 @@ tacky::type tacky_client {
             set before [list $CallHints $CallTold]
             set why [::tacky::callinbox::refuses $cs $jid]
             if {$why ne ""} {
+                # Not kept, but whom we wrote to is read off it.
+                foreach r $results {
+                    set msg [lindex [xsearch $r forwarded -ns urn:xmpp:forward:0 message] 0]
+                    if {$msg eq "" || ![jid fromMe [xsearch $msg -get @from] $options(-jid)]} continue
+                    set CallHints [::tacky::callinbox::admit $CallHints \
+                        [::tacky::callinbox::wrote_to $msg $options(-jid)]]
+                }
+                $self CallHintsWrite $before
                 $self CallInboxWalkDone $run $why
                 return
             }
@@ -2929,6 +3006,7 @@ tacky::type tacky_client {
                 return
             }
             incr WalkSealed [llength $results]
+            if {$CallHints ne [lindex $before 0]} { $calls Rejudge }
             set after $id
             set ts $stamp
         }
@@ -3094,6 +3172,44 @@ tacky::type tacky_client {
         # filed here were one.
         if {$pages} { $bus publish mam:<QueryEnd> -id callinbox }
         jlog inform "call inbox: $filed row(s) the call tier kept filed, $unread unreadable" -obj $self
+    }
+
+    # The calls the call tier turned away with a doubt (callinbox.tcl
+    # keep_call) into the history as missed, once what it kept is filed,
+    # and gone from accounts.db. One the history or the archive's pages
+    # answer for already gets no second row, and the archive's walk rings
+    # or logs none of them again (calls NoteSettled). One that may still be
+    # ringing is left until its ring is over (unless ALL): this client's own
+    # walk may ring it, by its own rule.
+    method CallInboxCalls {{all 0}} {
+        set cs $options(-call-store)
+        if {$options(-tier) ne "full" || $cs eq "" || $options(-store-throwaway)} return
+        if {[catch {::tacky::callinbox::calls $cs $options(-jid)} rows] || ![llength $rows]} return
+        set keys {}
+        set later 0
+        foreach {key env} $rows {
+            if {[catch {::tacky::callinbox::open_row $self $env} row]} { set row {0 {}} }
+            lassign $row at call
+            set left [expr {[$calls RingMs] - ([tacky::clock microseconds] - $at) / 1000}]
+            if {$left > 0 && !$all} {
+                set later [expr {max($later, min($left, [$calls RingMs]))}]
+                continue
+            }
+            if {[catch {
+                set bare [xsearch $call -get @jid]
+                set sid [xsearch $call -get @sid]
+                if {![$message CallLogged $bare $sid] && ![$calls Observes $sid]} {
+                    $message LogCall $bare [dict create state missed direction in duration_ms 0 \
+                        video [xsearch $call -get @video] sid $sid reason stranger] $at
+                }
+                $calls NoteSettled $sid
+            } err]} {
+                jlog warn "call inbox: a call the call tier turned away was not logged: $err" -obj $self
+            }
+            lappend keys $key
+        }
+        ::tacky::callinbox::remove $cs $options(-jid) $keys
+        if {$later} { $self after [expr {$later + 100}] [mymethod CallInboxCalls] }
     }
 
     # Called at the top of OnStanza, before the stanza is handled: see

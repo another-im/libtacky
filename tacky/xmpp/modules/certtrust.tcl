@@ -13,13 +13,21 @@
 #                        into that account's store (register.tcl)
 #
 # A record is a dict {sha256 trusted_at ignore_until ignored_at
-# ignore_sha256 pin_use}, "" for what is not set: sha256 the pinned leaf
+# ignore_sha256 pin_use other_sha256 other_trusted_at ignore_use}, "" for what is not set: sha256 the pinned leaf
 # (AB:CD:...), pin_use what the pin is for (since 1.3.8: `xmpp`, the
 # account's XMPP connection, or `https`, its HTTPS transfers -- the source
 # of the <CertificateUntrusted> it answered -- and "" for both: a pin taken
 # before 1.3.8, or with no refusal to tell, keeps meaning both, so no stored
-# pin stops working), ignore_until the end of an ignore_certificate_errors
-# exception, ignore_sha256 the one leaf that exception accepts -- the one
+# pin stops working), other_sha256 and other_trusted_at the pin for the
+# other use (since 1.5.0, issue #155: a host may have one for each use, and
+# taking one leaves the other alone, where the second took the first's
+# place and the first's certificate changing was then no alarm). It stands
+# only beside a pin_use of `xmpp`, so an older version of this library reads
+# the connection's pin and does not know the transfers': `pins` reads both,
+# `pinned` writes them. ignore_until is the end of an
+# ignore_certificate_errors exception, ignore_use what the refusal it
+# answered was for (as pin_use, "" for both or not known; the exception
+# holds for both all the same), ignore_sha256 the one leaf that exception accepts -- the one
 # the last <CertificateUntrusted> for the host showed the user (`shown`),
 # since an exception for any certificate would accept an attacker's as
 # readily, and say nothing. What the session and the HTTPS client are
@@ -31,7 +39,8 @@ namespace eval ::tacky_cert {}
 
 # A record with nothing set.
 proc ::tacky_cert::blank {} {
-    return [dict create sha256 "" trusted_at "" ignore_until "" ignored_at "" ignore_sha256 "" pin_use ""]
+    return [dict create sha256 "" trusted_at "" ignore_until "" ignored_at "" ignore_sha256 "" pin_use "" \
+        other_sha256 "" other_trusted_at "" ignore_use ""]
 }
 
 # A record as it came out of a store (UTF-8 bytes of a dict), completed.
@@ -48,6 +57,12 @@ proc ::tacky_cert::decode {raw} {
 proc ::tacky_cert::complete {rec} {
     # A use that is neither (a document's text) pins for both, as before.
     if {[dict getdef $rec pin_use ""] ni {xmpp https}} { dict set rec pin_use "" }
+    if {[dict getdef $rec ignore_use ""] ni {xmpp https}} { dict set rec ignore_use "" }
+    # The other use's pin stands beside the connection's alone.
+    if {[dict get $rec pin_use] ne "xmpp" || [dict getdef $rec sha256 ""] eq ""} {
+        dict set rec other_sha256 ""
+        dict set rec other_trusted_at ""
+    }
     if {[dict get $rec ignore_until] eq ""} { return $rec }
     if {[dict get $rec ignore_sha256] ne ""
             && ![catch {fingerprint -sha256 [dict get $rec ignore_sha256]} fp]} {
@@ -89,10 +104,55 @@ proc ::tacky_cert::fingerprint {args} {
     return [join [regexp -all -inline {..} $hex] :]
 }
 
-# trust_certificate's record: the pin, for `use` (xmpp, https, "" for
-# both), an exception held there ended (the pin is the narrower answer).
-proc ::tacky_cert::pinned {fp {use ""}} {
-    return [dict merge [blank] [dict create sha256 $fp trusted_at [tacky::clock seconds] pin_use $use]]
+# trust_certificate's record from what was held for the host (`rec`, {} for
+# nothing): the pin, for `use` (xmpp, https, "" for both). A pin held for
+# the other use stays, one held for both staying for the other; one for both
+# takes the place of all. An exception held there ends (the pin is the
+# narrower answer), unless it answered the other use's refusal alone.
+proc ::tacky_cert::pinned {fp {use ""} {rec {}}} {
+    set new [blank]
+    set rec [dict merge $new $rec]
+    set by [dict create $use [list $fp [tacky::clock seconds]]]
+    if {$use ne ""} {
+        set other [expr {$use eq "xmpp" ? "https" : "xmpp"}]
+        set held [pin_of $rec $other]
+        if {[llength $held]} { dict set by $other $held }
+        if {[dict get $rec ignore_use] eq $other} {
+            foreach k {ignore_until ignored_at ignore_sha256 ignore_use} { dict set new $k [dict get $rec $k] }
+        }
+    }
+    # The connection's first, the one an older version reads.
+    set first [lindex [lsort -decreasing [dict keys $by]] 0]
+    lassign [dict get $by $first] sha at
+    dict set new pin_use $first
+    dict set new sha256 $sha
+    dict set new trusted_at $at
+    if {[dict size $by] == 2} {
+        lassign [dict get $by https] sha at
+        dict set new other_sha256 $sha
+        dict set new other_trusted_at $at
+    }
+    return $new
+}
+
+# The pins of the record: a list of {use sha256 trusted_at}, none to two.
+proc ::tacky_cert::pins {rec} {
+    if {[dict get $rec sha256] eq ""} { return {} }
+    set use [dict getdef $rec pin_use ""]
+    set out [list [list $use [dict get $rec sha256] [dict get $rec trusted_at]]]
+    if {$use eq "xmpp" && [dict getdef $rec other_sha256 ""] ne ""} {
+        lappend out [list https [dict get $rec other_sha256] [dict getdef $rec other_trusted_at ""]]
+    }
+    return $out
+}
+
+# {sha256 trusted_at} of the pin that holds for `use` ("" asks for any, the
+# connection's first), {} when none does.
+proc ::tacky_cert::pin_of {rec use} {
+    foreach p [pins $rec] {
+        if {$use eq "" || [lindex $p 0] in [list "" $use]} { return [lrange $p 1 2] }
+    }
+    return {}
 }
 
 # What a pin is for, as a record's pin_use takes it: `source` (xmpp or
@@ -111,13 +171,6 @@ proc ::tacky_cert::use {keys host fp {source ""}} {
         if {$h eq $host && [same $sha $fp] && $src in {xmpp https} && $src ni $seen} { lappend seen $src }
     }
     return [expr {[llength $seen] == 1 ? [lindex $seen 0] : ""}]
-}
-
-# Whether the record `r` pins a leaf for `use` ("" asks for any use).
-proc ::tacky_cert::pins_for {r use} {
-    if {[dict get $r sha256] eq ""} { return 0 }
-    set u [dict getdef $r pin_use ""]
-    expr {$use eq "" || $u eq "" || $u eq $use}
 }
 
 # The fingerprint of the certificate last shown to the user for the host:
@@ -170,15 +223,17 @@ proc ::tacky_cert::remember {seen report max} {
 }
 
 # ignore_certificate_errors' record from what was held (`records` may lack
-# the host): the exception for the leaf `fp` from now, a pin kept so a
-# change is flagged again after it.
-proc ::tacky_cert::ignored {records host fp} {
+# the host): the exception for the leaf `fp` from now, the pins kept so a
+# change is flagged again after it; `use` is what refused the leaf (`use`
+# above).
+proc ::tacky_cert::ignored {records host fp {use ""}} {
     set rec [blank]
     if {[dict exists $records $host]} { set rec [dict merge $rec [dict get $records $host]] }
     set now [tacky::clock seconds]
     dict set rec ignore_until [expr {$now + [ignore_seconds]}]
     dict set rec ignored_at $now
     dict set rec ignore_sha256 $fp
+    dict set rec ignore_use $use
     return $rec
 }
 
@@ -190,7 +245,8 @@ proc ::tacky_cert::overrides {records {use ""}} {
     set out {}
     dict for {host r} $records {
         set o [dict create host $host]
-        if {[pins_for $r $use]} { dict set o sha256 [dict get $r sha256] }
+        set pin [pin_of $r $use]
+        if {[llength $pin]} { dict set o sha256 [lindex $pin 0] }
         if {[dict get $r ignore_until] ne ""} { dict set o ignore_until [dict get $r ignore_until] }
         if {[dict get $r ignore_sha256] ne ""} { dict set o ignore_sha256 [dict get $r ignore_sha256] }
         lappend out $o
@@ -199,7 +255,8 @@ proc ::tacky_cert::overrides {records {use ""}} {
 }
 
 # What `certificates` answers (the schema's CertificateTrust): one dict per
-# host, the times 0 when not set, expired for an ended exception, and
+# host, two for a host with a pin for each use (the exception in both, as it
+# holds for both), the times 0 when not set, expired for an ended exception, and
 # ignore_sha256 the leaf the exception is for.
 proc ::tacky_cert::listing {records} {
     set now [tacky::clock seconds]
@@ -207,14 +264,20 @@ proc ::tacky_cert::listing {records} {
     dict for {host r} $records {
         set until [dict get $r ignore_until]
         set expired [expr {$until ne "" && $until <= $now}]
-        foreach k {trusted_at ignore_until ignored_at} {
+        foreach k {ignore_until ignored_at} {
             set v($k) [dict get $r $k]
             if {$v($k) eq ""} { set v($k) 0 }
         }
-        lappend out [dict create host $host sha256 [dict get $r sha256] \
-            trusted_at $v(trusted_at) ignore_until $v(ignore_until) \
-            ignored_at $v(ignored_at) ignore_sha256 [dict get $r ignore_sha256] \
-            pin_use [dict getdef $r pin_use ""] expired $expired]
+        set pins [pins $r]
+        if {![llength $pins]} { set pins [list [list "" "" 0]] }
+        foreach p $pins {
+            lassign $p use sha at
+            if {$at eq ""} { set at 0 }
+            lappend out [dict create host $host sha256 $sha \
+                trusted_at $at ignore_until $v(ignore_until) \
+                ignored_at $v(ignored_at) ignore_sha256 [dict get $r ignore_sha256] \
+                pin_use $use expired $expired]
+        }
     }
     return $out
 }
@@ -223,13 +286,18 @@ proc ::tacky_cert::listing {records} {
 # not_before not_after detail) against what is held: the event's fields,
 # as -name value pairs, with -changed and -previous_sha256 when a pin for
 # the host, or an exception there that has not ended, held another
-# certificate, and -exception_ended when an exception there has ended. Logs a changed certificate loudly, with `logargs` (an
-# -acc for jlog, or nothing).
+# certificate, and -exception_ended when an exception there has ended. The
+# pin for the refused use counts first, then the exception, then the pin
+# for the other use: a host whose transfers present another certificate than
+# the connection's pinned one is no first question. -previous_use says what
+# the previous certificate was accepted for (as pin_use). Logs a changed
+# certificate loudly, with `args` (an -acc for jlog, or nothing).
 proc ::tacky_cert::judge {records source report args} {
     set host [string tolower [dict get $report host]]
     set fp [dict get $report sha256]
     set changed 0
     set previous ""
+    set previousUse ""
     set ended 0
     if {[dict exists $records $host]} {
         set r [dict get $records $host]
@@ -237,24 +305,35 @@ proc ::tacky_cert::judge {records source report args} {
         if {$until ne "" && $until <= [tacky::clock seconds]} {
             set ended 1
         }
-        if {[pins_for $r $source] && [dict get $r sha256] ne $fp} {
+        set own {}
+        set other {}
+        foreach p [pins $r] {
+            if {[lindex $p 0] in [list "" $source]} { set own $p } else { set other $p }
+        }
+        if {[llength $own] && [lindex $own 1] ne $fp} {
             set changed 1
-            set previous [dict get $r sha256]
+            lassign $own previousUse previous
             set held pinned
         } elseif {$until ne "" && !$ended && [dict get $r ignore_sha256] ni [list "" $fp]} {
             set changed 1
             set previous [dict get $r ignore_sha256]
+            set previousUse [dict getdef $r ignore_use ""]
             set held "accepted for now"
+        } elseif {![llength $own] && [llength $other] && [lindex $other 1] ne $fp} {
+            set changed 1
+            lassign $other previousUse previous
+            set held "pinned for $previousUse"
         }
     }
     if {$changed} {
-        jlog error "the certificate of $host changed: $held $previous, presented $fp" {*}$args
+        jlog error "the certificate of $host changed: $held $previous, presented $fp ($source)" {*}$args
     }
     return [list -source $source -host $host -reason [dict get $report reason] -sha256 $fp \
         -subject [dict get $report subject] -issuer [dict get $report issuer] \
         -not_before [dict get $report not_before] -not_after [dict get $report not_after] \
         -detail [dict get $report detail] \
-        -changed $changed -previous_sha256 $previous -exception_ended $ended]
+        -changed $changed -previous_sha256 $previous -previous_use $previousUse \
+        -exception_ended $ended]
 }
 
 # The key a report is asked about once by: the session's retries (or a

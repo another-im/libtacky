@@ -6834,13 +6834,33 @@ tacky::type tacky_message {
         set ts [dict get $verdict timestamp]
         if {$ts eq "" || $storedTs eq "" || $storedTs - $ts <= $ResumeSkewUs} return
         if {$storedTs < $SuspectFromUs || $storedTs > $SuspectUntilUs} return
+        $self MoveRow $chatJid $storedTs $ts
+    }
+
+    # The row at $storedTs moved to $ts (messagestore relocate), told as
+    # Relocate's header has it; with $keep one still unread stays so
+    # (KeepUnread).
+    method MoveRow {chatJid storedTs ts {keep 0}} {
         set newTs [$messagestore relocate $chatJid $storedTs $ts]
         if {$newTs eq "" || $newTs == $storedTs} return
+        if {$keep} { $self KeepUnread $chatJid $storedTs $newTs }
         $client emit message <Removed> -jid $chatJid -timestamp $storedTs \
             -id [$messagestore idAt $chatJid $newTs]
         set row [lindex [$messagestore get ids $chatJid [list $newTs]] 0]
         if {$row ne ""} { $client emit message <New> -jid $chatJid -message $row }
         $self EmitTail $chatJid
+    }
+
+    # The row at $ts, which stood at $was until it could be read: unread
+    # there, it is not read for standing at or below the read point now, but
+    # unread again (messagestore's "Unread again") until the user reads it.
+    method KeepUnread {chatJid was ts} {
+        set readTs [dict get [$messagestore ownRead $chatJid] read_ts]
+        if {$was <= $readTs || $ts > $readTs} return
+        set reason [if {[dict getdef [$messagestore rowAt $chatJid $ts] mentions_me 0] == 1} {string cat mention} else {string cat waited}]
+        if {[$messagestore setUnreadAgain $chatJid $ts $reason]} {
+            $client emit message <OwnRead> -jid $chatJid -timestamp $readTs
+        }
     }
 
     # $ownSend 1: the row is a send of this device's (a forward, our own
@@ -14745,6 +14765,9 @@ tacky::type tacky_message {
         # here.
         set matrix [$self MatrixRoutes $chatJid]
         set carrier [if {!$matrix} {$self CarrierOf $chatJid}]
+        # A carrier that could not say it now refuses before the set is ours
+        # here: a reaction shown and told to nobody is worse than none.
+        if {$carrier ne ""} { $client $carrier Sendable $chatJid "a reaction" }
         set old [$messagestore ownReactions $chatJid $targetId $ownId]
         set key [list $chatJid $targetId]
         if {[dict exists $HeldReactions $key]} { set old [dict get $HeldReactions $key old] }
@@ -15075,7 +15098,9 @@ tacky::type tacky_message {
         if {[catch {[$client store] module_prefix [$client account_id] $REACTIONS_HELD ""} rows]} return
         foreach {key value} $rows {
             set v [encoding convertfrom utf-8 $value]
-            if {[catch {llength $key} n] || $n != 2 || [catch {dict size $v} n] || $n ni {4 5 6}} continue
+            # With `lobby` where it waits for a room's mode (SendReactions).
+            if {[catch {llength $key} n] || $n != 2
+                    || [catch {foreach f {emojis rid sender old} { dict get $v $f }}]} continue
             dict set HeldReactions $key $v
         }
     }
@@ -16412,6 +16437,7 @@ tacky::type tacky_message {
             if {[catch {[$client store] module_prefix [$client account_id] $KEY_WAITS ""} rows]} { return {} }
             set KeyWaits [dict create]
             foreach {key value} $rows {
+                set value [encoding convertfrom utf-8 $value]
                 if {[catch {llength $key} n] || $n != 2 || [catch {dict get $value jid}]
                         || ![string is entier -strict [dict getdef $value since ""]]} continue
                 # Lists are counted by this process (omemo ListReads).
@@ -16808,6 +16834,7 @@ tacky::type tacky_message {
         }
         # History, not live traffic (NickIsOurs).
         dict set msgNode archived 1
+        dict set msgNode archived_at $ts
         # The archive's id of it, for a sealed signal opened live already
         # (omemo.tcl SignalSeen): not every archive repeats it inside.
         if {!$roomCopy && !$gateway && $serverId ne ""} { dict set msgNode archive_id $serverId }
@@ -17501,7 +17528,7 @@ tacky::type tacky_message {
             if {$msgNode eq ""} { return [dict create verdict drop timestamp $ts] }
         }
         if {[dict getdef $msgNode carrier_waits 0]} {
-            set msg [$self ParseMessage $msgNode -chat_jid $chatJid -timestamp $ts \
+            set msg [$self ParseMessage $msgNode -chat_jid $chatJid -timestamp [$self CarrierAt $msgNode $ts] \
                 -server_id $serverId -own_id $ownId -origin_id $originId]
             if {$msg eq ""} { return [dict create verdict drop timestamp $ts] }
             dict set msg unreadable waiting
@@ -17631,6 +17658,13 @@ tacky::type tacky_message {
         }
         if {$silent} { dict set msg silent 1 }
         dict set msg eph_ttl [expr {$eph eq "" ? 0 : $eph}]
+        # Refused because its sender's identity key changed: a warning for
+        # the user, so a row like a message's, live or archived (unread, the
+        # chat's preview, alerted for, never counted in a day's run), that
+        # says what it is (messagestore KEY_CHANGED).
+        if {[dict exists $msgNode omemo_key_changed]} {
+            dict set msg fail_reason $::tacky_messagestore::KEY_CHANGED
+        }
         return [dict create verdict new timestamp $ts msg $msg]
     }
 
@@ -18237,7 +18271,7 @@ tacky::type tacky_message {
             if {[dict getdef $patch $v ""] ne ""} { dict set node $k [dict get $patch $v] }
         }
         set archived [dict getdef $patch archive 0]
-        if {$archived} { dict set node archived 1 }
+        if {$archived} { dict set node archived 1; dict set node archived_at $ts }
         set ids [dict getdef $patch ids {}]
         if {[llength $ids] != 3} { set ids [$self ExtractEnvelopeIds $node $chatJid] }
         set verdict [$self Classify $chatJid $node $ts $ids [dict getdef $patch clock server]]
@@ -19637,7 +19671,10 @@ tacky::type tacky_message {
     #   decryptRoom ROOM STANZA / decryptForwarded NODE TS {CHAT IDS CLOCK}
     #                            opened, unchanged, or "" for no row; a node
     #                            with carrier_waits 1 is a placeholder to be
-    #                            opened later (OpenWaiting), one with
+    #                            opened later (OpenWaiting), which stands,
+    #                            and once opened moves, where carrier_at
+    #                            (microseconds, our clock) says (CarrierAt);
+    #                            one with
     #                            carrier_author the stable id of who wrote a
     #                            room's message, never ourselves
     #   Sealed NODE              1 for a stanza decryptForwarded would open
@@ -19716,6 +19753,7 @@ tacky::type tacky_message {
     # carrier made of the row's stanza, or "" for what is no row. The row is
     # opened in place, as the peek's sealed ones are (ApplyOpened); one that
     # says something now is told as history is, its chat's <CatchupDone>.
+    # It moves to the time its carrier gives the message (CarrierAt).
     # A node that waits still changes nothing. 1 when it was opened.
     method OpenWaiting {chatJid ts node} {
         set row [$messagestore rowAt $chatJid $ts]
@@ -19732,10 +19770,24 @@ tacky::type tacky_message {
             stored_ts $ts clock server inner $inner]]
         $self FlushRuns
         if {$said} {
+            # Not one that opened to nothing shown (its timer had run out).
+            if {[dict getdef [$messagestore rowAt $chatJid $ts] attached_ts 0] == 0} {
+                $self MoveRow $chatJid $ts [$self CarrierAt $node $ts] 1
+            }
             $self EmitTail $chatJid
             $client emit message <CatchupDone> -jid $chatJid -count 1
         }
         return 1
+    }
+
+    # Where a carrier's $node belongs that stands, or would, at $ts: its
+    # carrier_at when that is earlier by a second at least (the times it is
+    # made of have no fractions) and by a week at most, else $ts. Never
+    # later, so a row told of is not told of again, and none is buried.
+    method CarrierAt {node ts} {
+        set at [dict getdef $node carrier_at ""]
+        if {![string is entier -strict $at] || $at > $ts - 1000000 || $at < $ts - 604800000000} { return $ts }
+        return $at
     }
 
     method RefuseSecret {chatJid what} {
@@ -22894,6 +22946,24 @@ proc media_kinds {attachments body} {
         if {[dict exists $found $k]} { lappend out $k }
     }
     return [join $out " "]
+}
+
+# The first of a message's files as notify <Notify> and <Sealed> say it, for
+# a notice in the reader's language: -file_kind picture, video, voice,
+# audio or file, and with a stated running time -file_duration in
+# milliseconds; {} for no file.
+proc notice_file {attachments} {
+    set att [lindex $attachments 0]
+    if {$att eq "" || [catch {dict size $att}]} { return {} }
+    set word [lindex [split [media_kinds [list $att] ""]] 0]
+    set kind [dict getdef {image picture video video audio audio} $word file]
+    if {$kind eq "audio" && [dict getdef $att kind ""] eq "voice"} { set kind voice }
+    set out [list -file_kind $kind]
+    set ms [dict getdef $att duration 0]
+    if {$kind in {video voice audio} && [string is entier -strict $ms] && $ms > 0 && $ms <= 0x7fffffff} {
+        lappend out -file_duration $ms
+    }
+    return $out
 }
 
 # The http(s), mailto: and geo: URLs a body names, in order, trailing

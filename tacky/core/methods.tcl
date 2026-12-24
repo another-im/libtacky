@@ -66,8 +66,8 @@ namespace eval ::tacky::core::wire {
             close get mark_unread move pin reopen unpin
         }
         chatmail {
-            accept_key add_member contact create_group invite join prefs
-            remove_member rename_group set_group_avatar status
+            accept_key add_member contact create_group invite join judged
+            prefs remove_member rename_group set_group_avatar status
         }
         chats {
             hide latest looking mute pin_shared shared_pins show unmute
@@ -408,6 +408,7 @@ namespace eval ::tacky::core::wire {
         chatmail/create_group {acc name}
         chatmail/invite {acc}
         chatmail/join {acc code}
+        chatmail/judged {acc}
         chatmail/prefs {acc}
         chatmail/remove_member {acc jid room}
         chatmail/rename_group {acc name room}
@@ -1212,6 +1213,7 @@ namespace eval ::tacky::core::wire {
         chatmail/create_group {acc jid members list}
         chatmail/invite {acc jid room jid}
         chatmail/join {acc jid}
+        chatmail/judged {acc jid}
         chatmail/prefs {acc jid}
         chatmail/remove_member {acc jid jid jid room jid}
         chatmail/rename_group {acc jid room jid}
