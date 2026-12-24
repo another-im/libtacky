@@ -112,8 +112,8 @@
 # which the entity's iq router answers internal-server-error.
 #
 # The reply is <command node sessionid status> with <actions execute=DEFAULT>
-# when the stage named real actions (none for a single-stage command), one
-# <note/> per note, the form through ::tacky::forms::offer, and after it one
+# when the stage named real actions (none for a single-stage command), the
+# form through ::tacky::forms::offer, one <note/> per note, and after them one
 # XEP-0231 <data/> per cid in `data` ($E bob data CID, the blobs the
 # entity's bob module serves: a QR code the form's media points at). A
 # canceled reply carries no form and no data, its notes kept.
@@ -634,7 +634,10 @@ tacky::type tacky_adhoc {
     }
 
     # The <command/> reply: ACTIONS (wire-shaped) as <actions execute=DEFAULT>,
-    # left out when empty; STAGE's notes, its form (offered) and its data.
+    # left out when empty; STAGE's form (offered), its notes and its data.
+    # The form first: XEP-0050 prescribes no order, and Cheogram and Monocles
+    # draw the first of the two alone, so a note before it hid the form, and
+    # their Next then sent none.
     # A canceled command reads no more input: no form, no data.
     method SendStage {request sid cnode status actions default stage {data {}}} {
         set notes [Get $stage notes]
@@ -646,10 +649,10 @@ tacky::type tacky_adhoc {
                     foreach a $actions { j $a }
                 }
             }
+            if {$form ne ""} { j #as-is [::tacky::forms::offer $form] }
             foreach n $notes {
                 j note -type [Get $n type info] -body [Get $n text]
             }
-            if {$form ne ""} { j #as-is [::tacky::forms::offer $form] }
             foreach d $data { j #as-is $d }
         }]
         $client iq respond -for $request -type result -payload $payload
@@ -833,9 +836,9 @@ tacky::type tacky_adhoc {
         if {$sess eq "" || [dict get $sess node] ne $cnode || [dict get $sess requester] ne $bare
                 || [dict get $sess at] ne $at} {
             if {$sess eq "" && [$self Expired $sessionid $bare $cnode]} {
-                Refuse not-allowed -app [AppCondition session-expired]
+                Refuse not-allowed -text "This command has ended. Run it again." -app [AppCondition session-expired]
             }
-            Refuse bad-request -app [AppCondition bad-sessionid]
+            Refuse bad-request -text "This command is not running. Run it again." -app [AppCondition bad-sessionid]
         }
         set cmd [dict get $sess cmd]
         set sid $sessionid

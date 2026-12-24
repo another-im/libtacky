@@ -251,6 +251,20 @@ tacky::type tacky_chats {
     # the server the same (the pinned message's id and the action), and a
     # ciphertext of nothing would read as an empty message at some 0.3
     # readers.
+    #
+    # Into a room that takes nothing in the clear (message MustEncrypt: a
+    # MUX channel, an encrypted lobby, a lobby that has not said its mode
+    # yet) a marker goes sealed or not at all (since 1.5.0-beta2; mux-0
+    # §6.1 item 6 refuses a shared pin without <encrypted/>): {CHATS
+    # ENCRYPT} where it would go in the clear -- this build has no OMEMO,
+    # or every device there reads OMEMO 0.3 alone.
+    method PinClearInto {chat} {
+        if {[catch {$client message MustEncrypt $chat} m] || $m} {
+            return -code error -errorcode {CHATS ENCRYPT} \
+                "$chat is end-to-end encrypted: the pin was not sent without encryption"
+        }
+    }
+
     method SharedPinStanza {chat toJid msgType oid target action} {
         set pin [j pin -ns $NS_PIN -id $target -action $action]
         set clear [j message -to $toJid -type $msgType -id $oid {
@@ -259,6 +273,7 @@ tacky::type tacky_chats {
             j store -ns urn:xmpp:hints
         }]
         if {[$client message OutgoingEncMode $chat $msgType] eq ""} {
+            $self PinClearInto $chat
             return $clear
         }
         set sealer [$client message Sealer $chat]
@@ -271,7 +286,10 @@ tacky::type tacky_chats {
         } trap TACKY_OMEMO_TERMINAL {emsg} {
             return -code error -errorcode {CHATS ENCRYPT} $emsg
         }
-        if {$enc eq ""} { return $clear }
+        if {$enc eq ""} {
+            $self PinClearInto $chat
+            return $clear
+        }
         j message -to $toJid -type $msgType -id $oid {
             j origin-id -ns urn:xmpp:sid:0 -id $oid
             j #as-is $enc

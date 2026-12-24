@@ -179,11 +179,14 @@ namespace eval ::tacky_backup {
     # Which per-account state, beyond the tables the specification covers,
     # travels in <module-state/>: the user's own decisions, never a cache and
     # never this device's keys. OMEMO is listed by key prefix.
-    # A MUX channel's mode (mux.tcl ModeOf) only where it is encrypted: a
-    # clear one is learnt again from its service. The chats a module
-    # carried encrypted (message.tcl "Carriers") too: they take no cleartext
-    # after a restore either.
-    variable ModulesKept   {setting roster bookmarks mux_mode carried}
+    # A MUX channel's or lobby's mode (mux.tcl ModeOf) only where it is
+    # encrypted (ModuleValueKept): a clear one is learnt again from its
+    # service. The domains known as MUX services too, so that a room there
+    # takes nothing in the clear before it has said its mode again, and what
+    # the user answered of an unencrypted lobby (mux.tcl LobbyChoice). The
+    # chats a module carried encrypted (message.tcl "Carriers") too: they take
+    # no cleartext after a restore either.
+    variable ModulesKept   {setting roster bookmarks mux_mode mux_domain mux_lobby_choice carried}
     # The sync store (sync.tcl): its buckets' entries (b:<bid>), what the
     # hosts keep there since 1.3 (drafts, pins, workspaces, chat styles:
     # docs/protocol/sync-0.md 7.1), the account settings of 1.2's place.
@@ -879,7 +882,7 @@ proc ::tacky_backup::WriteUser {store settings passwords {emit ""}} {
     }
     $db eval {SELECT module, key, value FROM module_state WHERE account_id = $acc ORDER BY module, key} r {
         if {![ModuleStateKept $r(module) $r(key)]} continue
-        if {$r(module) eq "mux_mode" && $r(value) ni {encrypted sealed}} continue
+        if {![ModuleValueKept $r(module) $r(value)]} continue
         set value [WithoutSecret $r(module) $r(key) $r(value) $secret]
         if {$r(module) eq "sync"} { set value [SyncBucketOut $value $secret] }
         if {$value eq "-"} continue
@@ -970,6 +973,15 @@ proc ::tacky_backup::SyncBucketIn {value} {
     }
     if {![dict size $out]} { return "" }
     return [Utf8 [dict create entries $out gc [dict getdef $text gc 0] seen "" dirty 1]]
+}
+
+proc ::tacky_backup::ModuleValueKept {module value} {
+    switch -- $module {
+        mux_mode { return [expr {$value in {encrypted sealed unsupported}}] }
+        mux_domain { return [expr {$value eq "1"}] }
+        mux_lobby_choice { return [expr {$value in {ask encrypt clear}}] }
+    }
+    return 1
 }
 
 proc ::tacky_backup::ModuleStateKept {module key} {
@@ -2263,7 +2275,7 @@ proc ::tacky_backup::ImportClientChild {el} {
             set key [Attr $el key]
             if {$key eq "" || ![ModuleStateKept $module $key]} return
             set value [UnB64 [Text $el]]
-            if {$module eq "mux_mode" && $value ni {encrypted sealed}} return
+            if {![ModuleValueKept $module $value]} return
             if {$module eq "sync"} {
                 set value [SyncBucketIn $value]
                 if {$value eq ""} return

@@ -208,4 +208,70 @@ test mucservice-the-rooms-vcard-has-the-backends-fields {the room's vCard carrie
     list [xsearch [q $v] URL -get body] [xsearch [q $v] NICKNAME -get body] [xsearch [q $v] FN -get body]
 } -result {https://t.me/news news {Room One}}
 
+test mucservice-a-refusals-application-condition-is-passed-on {the application element of a backend's refusal stands in the <error/> after the condition and the text: of a join, a groupchat, an iq and a gone room, of a late answer (notify posted -app), and of a synchronous backend's `component fail -app`; what is no node is left out and the refusal goes out all the same} {*}$common -body {
+    up
+    set app [j not-encrypted -ns urn:example:app -mode x]
+    set last {{nodes} {
+        foreach n $nodes {
+            if {[attr $n type] ne "error"} continue
+            set e [lindex [xsearch $n error] 0]
+            return [list [lmap c [dict get $e children] { dict get $c tag }] [xsearch $e not-encrypted -ns urn:example:app -get @mode]]
+        }
+    }}
+    set out {}
+    tacky::xmpp::mucservice::mem refuse $::M admit forbidden "No" "" $app
+    lappend out [apply $last [enter $ROMEO Romeo]]
+    tacky::xmpp::mucservice::mem refuse $::M admit
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice::mem refuse $::M post policy-violation "Encrypt" "" $app
+    lappend out [apply $last [say $ROMEO hi]]
+    tacky::xmpp::mucservice::mem refuse $::M post policy-violation "Encrypt" "" "no node"
+    lappend out [apply $last [say $ROMEO hi]]
+    tacky::xmpp::mucservice::mem refuse $::M post
+    tacky::xmpp::mucservice::mem refuse $::M room gone "" xmpp:new@muc.example.test $app
+    lappend out [apply $last [iq get $ROMEO $R1 "<vCard xmlns='vcard-temp'/>"]]
+    tacky::xmpp::mucservice::mem refuse $::M room forbidden "" "" $app
+    lappend out [apply $last [iq get $ROMEO $R1 "<vCard xmlns='vcard-temp'/>"]]
+    tacky::xmpp::mucservice::mem refuse $::M room
+    tacky::xmpp::mucservice::mem room $::M $R1 {post_pending 1}
+    tacky::xmpp::mucservice::mem delay $::M post 1
+    say $ROMEO later m9
+    set token [lindex [dict keys [::tacky::xmpp::mucservice::RGet [::tacky::xmpp::mucservice::K $::H $R1 romeo@example.test] pending]] 0]
+    tacky::xmpp::mucservice notify $::H posted $R1 $token -condition not-acceptable -app $app
+    lappend out [apply $last [gather]]
+    tacky::xmpp::mucservice unserve $::H
+    tacky::xmpp::mucservice serve $::H [tacky::xmpp::mucservice sync [list apply {{app args} {
+        tacky::xmpp::component fail not-allowed -text "No" -app $app
+    }} $app]]
+    lappend out [apply $last [enter $ROMEO Romeo]]
+} -result {{{forbidden text not-encrypted} x} {{policy-violation text not-encrypted} x} {{policy-violation text} {}} {{gone not-encrypted} x} {{forbidden not-encrypted} x} {{not-acceptable not-encrypted} x} {{not-allowed text not-encrypted} x}}
+
+test mucservice-owner-the-judging-backend-says-who-may-set-what {under -judge backend a moderator the backend lets name the room gets a form of that one setting and its submit reaches configure; a submit of another setting and a <destroy/> are forbidden and the backend hears neither; an owner given an empty list gets no form; where the backend names no settings, and with the service judging, a moderator gets forbidden and an owner the whole form} {*}$common -body {
+    set NS http://jabber.org/protocol/muc#owner
+    set submit {{var v} { string cat "<query xmlns='http://jabber.org/protocol/muc#owner'><x xmlns='jabber:x:data' type='submit'><field var='$var'><value>$v</value></field></x></query>" }}
+    set vars {{nodes} {
+        set v [xsearch [lindex $nodes 0] query x -ns jabber:x:data field -gather @var]
+        if {[llength $v] > 3} { return all }
+        if {[llength $v]} { return $v }
+        lindex [condition [lindex $nodes 0]] 1
+    }}
+    set out {}
+    foreach judge {backend service} {
+        if {$::H ne ""} cleanup
+        up -judge $judge
+        tacky::xmpp::mucservice::mem member $::M $R1 juliet@example.test admin
+        lappend out [apply $vars [iq get $JULIET $R1 "<query xmlns='$NS'/>"]] [apply $vars [iq get owner@example.test/o $R1 "<query xmlns='$NS'/>"]]
+        tacky::xmpp::mucservice::mem room $::M $R1 {configurable muc#roomconfig_roomname}
+        lappend out [apply $vars [iq get $JULIET $R1 "<query xmlns='$NS'/>"]]
+        foreach p [list [apply $submit muc#roomconfig_roomname Den] [apply $submit muc#roomconfig_membersonly 1] "<query xmlns='$NS'><destroy/></query>"] {
+            set r [lindex [iq set $JULIET $R1 $p] 0]
+            lappend out [attr $r type][lindex [condition $r] 1]
+        }
+        lappend out [llength [tacky::xmpp::mucservice::mem calls $::M configure]] [llength [tacky::xmpp::mucservice::mem calls $::M destroy]]
+        tacky::xmpp::mucservice::mem room $::M $R1 {configurable {}}
+        lappend out [apply $vars [iq get owner@example.test/o $R1 "<query xmlns='$NS'/>"]]
+    }
+    set out
+} -result {forbidden all {FORM_TYPE muc#roomconfig_roomname} result errorforbidden errorforbidden 1 0 forbidden forbidden all forbidden errorforbidden errorforbidden errorforbidden 0 0 all}
+
 cleanupTests

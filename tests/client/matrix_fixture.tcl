@@ -71,6 +71,10 @@ proc ::mxg::reset {} {
     # More features the gateway advertises (test_matrixrtc.tcl's
     # https://ns.another.im/matrix-rtc/0).
     set ::mxg::ExtraFeatures {}
+    # And those of its users alone (calls as Jingle: XEP-0353's).
+    set ::mxg::UserFeatures {}
+    # Every stanza our devices wrote, which the pump takes off their streams.
+    set ::mxg::Wire {}
     # Users the gateway answers as it does when it cannot refresh them:
     # fresh='0', no device keys, no master key.
     set ::mxg::Stale {}
@@ -191,6 +195,7 @@ proc ::mxg::pump {{rounds 80}} {
             $cl conn clear
             foreach s $written {
                 set moved 1
+                lappend ::mxg::Wire $s
                 switch -- [dict get $s tag] {
                     iq { ::mxg::iq $cl $s }
                     message { ::mxg::message $cl $s }
@@ -363,6 +368,7 @@ proc ::mxg::iq {cl s} {
             if {$::mxg::Features} { j feature -var $::mxg::NS }
             if {$::mxg::Features && $::mxg::Calls} { j feature -var $::mxg::NS#calls }
             foreach f $::mxg::ExtraFeatures { j feature -var $f }
+            if {[string first @ $to] >= 0} { foreach f $::mxg::UserFeatures { j feature -var $f } }
         }]
         return
     }

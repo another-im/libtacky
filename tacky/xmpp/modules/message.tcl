@@ -652,6 +652,12 @@ tacky::type tacky_message {
     # MaxProvisionalOwn a room. Kept over a reconnect: the rows stay
     # filed as they were until the room's ids are in.
     variable ProvisionalOwn {}
+    # A room's corrections shown as messages of their own (RefusedEdit):
+    # {chat target sender} -> {ids timestamp} of the one shown, so its
+    # sender's next correction of the same message goes onto it. In memory,
+    # the latest MaxRefusedEdits.
+    variable RefusedEdits {}
+    typevariable MaxRefusedEdits 500
     typevariable MaxProvisionalOwn 1000
     # Pages of our own archive held until the subscribed rooms whose copies
     # they hold have answered their disco#info (RoomInfoFirst): token ->
@@ -768,6 +774,9 @@ tacky::type tacky_message {
         # The same two for a chat under OpenPGP (ox.tcl).
         $client bus subscribe $self ox:<SessionReady> [mymethod OnOmemoSessionReady -encryption openpgp]
         $client bus subscribe $self ox:<SwitchedOff> [mymethod OnOmemoSwitchedOff]
+        # A MUX room said whether its lobby is encrypted: what waited to
+        # hear goes on (LobbyWake).
+        $client bus subscribe $self mux:<ModeSettled> [mymethod OnModeSettled]
         # A notice for the chat (see "Notices").
         $client bus subscribe $self omemo:<LegacySession> \
             [mymethod OnOmemoLegacySession]
@@ -4008,7 +4017,7 @@ tacky::type tacky_message {
             # Where the person is now; not in the room, their chat stays.
             set now ""
             catch {set now [$client muc NickOfMention $room $occ $real]}
-            set target [expr {$now ne "" ? "$room/$now" : $other}]
+            set target [if {$now ne ""} {string cat "$room/$now"} else {string cat $other}]
             if {$other ne $target && ![$self MovePmChat $other $target]} {
                 set target $other
             }
@@ -5335,8 +5344,7 @@ tacky::type tacky_message {
         if {$id eq ""} { set id $originId }
         set occ [$self OccupantIdOf $stanza]
         if {$occ ne ""} {
-            set myOcc [$self MyOccupantIdFor $room]
-            return [if {$myOcc ne "" && $occ eq $myOcc} {string cat $id} else {string cat ""}]
+            return [if {[$self OccupantIsMine $room $occ]} {string cat $id}]
         }
         set myNick [$self MyNickFor $room]
         if {$myNick ne "" && [jid resource [xsearch $stanza -get @from]] eq $myNick} {
@@ -7176,6 +7184,12 @@ tacky::type tacky_message {
             # The last gate of them all: nothing in the clear to a MUX
             # channel kept as encrypted.
             if {!$omemo && [$self MustEncrypt $chatJid]} {
+                # Or to a room that has not said yet whether it is: the
+                # line waits to hear (NOT_READY), and fails when it cannot.
+                if {[$self LobbyPending $chatJid]} {
+                    dict set LobbyParked $chatJid $oid 1
+                    $client omemo ModeWait $chatJid
+                }
                 return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
                     "$chatJid is encrypted: not sent without encryption"
             }
@@ -7960,9 +7974,14 @@ tacky::type tacky_message {
     # device too (its session with itself), so a device with no other
     # still encrypts a note to itself, and a send that cannot be sealed
     # fails -- never goes in clear on a guess: an error and a retry.
+    #
+    # A MUX room's own address whose mode is not known yet (LobbyPending)
+    # answers omemo: what is written then waits, and is judged again when
+    # the room has said (LobbyNote, LobbyRejudge).
     method OutgoingEncMode {chatJid msgType} {
         if {$msgType eq "chat" && [$self OpenpgpChosen $chatJid]} { return openpgp }
         if {$msgType in {chat groupchat} && [$client omemo IsEnabled $chatJid]} {
+            if {$msgType eq "groupchat"} { $self LobbyNote $chatJid }
             return omemo
         }
         return ""
@@ -8933,6 +8952,18 @@ tacky::type tacky_message {
     method AlbumNext {chatJid oid ts} {
         set row [$messagestore rowByOwnId $chatJid $oid]
         if {$row eq "" || [dict get $row server_status] ne "uploading"} return
+        # As StartUpload: nothing goes up for a room that has not said its
+        # mode yet, nor in the clear for one that takes nothing so.
+        if {[$self LobbyPending $chatJid]} {
+            $self LobbyDefer $chatJid \
+                [mymethod LobbyUploadGo $chatJid $oid $ts [dict getdef [$self LobbyMarks] $chatJid ""] album] \
+                [mymethod FailUpload $chatJid $oid $ts]
+            return
+        }
+        if {[dict getdef $row encryption ""] ne "omemo" && [$self MustEncrypt $chatJid]} {
+            $self FailUpload $chatJid $oid $ts "the channel is encrypted; send the files again"
+            return
+        }
         set atts [dict getdef $row attachments {}]
         set i 0
         foreach att $atts {
@@ -10133,8 +10164,23 @@ tacky::type tacky_message {
         set opts(-onerror) [tacky_onerror $client message upload_slot \
                 $opts(-command) $opts(-onerror)]
         set chatJid $opts(-chat)
+        # A room that has not said yet whether it is encrypted (since
+        # 1.5.0-beta2): the host waits for its answer, a moment on a live
+        # stream, and is then answered by the room's mode; -onerror has
+        # the words when the room cannot be heard.
+        if {[$self LobbyDefersHost $chatJid]} {
+            $self LobbyDefer $chatJid [mymethod LobbyAgain upload_slot $args $opts(-onerror)] \
+                [list $client file SlotFailed $opts(-onerror)]
+            return
+        }
         lassign [$self DeriveAddressing $chatJid] msgType
         set encMode [$self OutgoingEncMode $chatJid $msgType]
+        # No slot for a file in the clear where nothing goes in the clear
+        # (a build without OMEMO in an encrypted room).
+        if {$encMode ne "omemo" && [$self MustEncrypt $chatJid]} {
+            $client file SlotFailed $opts(-onerror) "the room is encrypted: no file goes up for it without encryption"
+            return
+        }
         # Refused here, before the tag below makes an empty file 16 bytes
         # that `file slot` would ask a slot for.
         if {$opts(-size) == 0} {
@@ -10261,9 +10307,18 @@ tacky::type tacky_message {
             }
         }
         $self RefuseSecret $chatJid "a file"
+        # As upload_slot: a room whose mode is not known yet is waited for,
+        # and what this method would raise then goes to -onerror.
+        if {[$self LobbyDefersHost $chatJid]} {
+            $self LobbyDefer $chatJid [mymethod LobbyAgain upload_file $args $opts(-onerror)] \
+                [list $client file SlotFailed $opts(-onerror)]
+            return
+        }
         lassign [$self DeriveAddressing $chatJid] msgType
         set encMode [$self OutgoingEncMode $chatJid $msgType]
         set encrypt [$self UploadEncrypt $encMode $chatJid]
+        # Nor for a room that takes nothing in the clear, asked or not.
+        if {!$encrypt && [$self MustEncrypt $chatJid]} { set opts(-encrypt) 1 }
         if {[string is true -strict $opts(-encrypt)] && !$encrypt} {
             return -code error -errorcode {TACKY MESSAGE UPLOAD_CLEAR} \
                 "upload_file: UPLOAD_CLEAR, the chat's file would go up in the clear; nothing was uploaded"
@@ -10312,7 +10367,25 @@ tacky::type tacky_message {
     # progress without a handshake. Progress/terminal state reach the GUI via
     # the file module's `file <Update>` event; OnUploaded is the internal
     # completion that turns the GET URL into the actual outgoing stanza.
+    #
+    # Not while the chat is a room whose mode is not known yet: an
+    # upload's encryption is fixed when it starts, so it starts when the
+    # room has said (LobbyUploadGo), and fails with the wait's words when
+    # the room cannot be heard. Nor in the clear for a chat that takes
+    # nothing in the clear (a row stamped so before its room was known as
+    # encrypted, retried): no byte goes up.
     method StartUpload {chatJid oid ts path att encMode {direct 1}} {
+        if {[$self LobbyPending $chatJid]} {
+            $self LobbyDefer $chatJid \
+                [mymethod LobbyUploadGo $chatJid $oid $ts [dict getdef [$self LobbyMarks] $chatJid ""] file \
+                    $path $att $direct] \
+                [mymethod FailUpload $chatJid $oid $ts]
+            return
+        }
+        if {$encMode ne "omemo" && [$self MustEncrypt $chatJid]} {
+            $self FailUpload $chatJid $oid $ts "the channel is encrypted; send the file again"
+            return
+        }
         $client file upload -id $ts -path $path -name [dict getdef $att name ""] \
             -encrypt [$self UploadEncrypt $encMode $chatJid] \
             -hide [$self UploadHide $encMode $chatJid] \
@@ -10718,6 +10791,11 @@ tacky::type tacky_message {
     # cannot hold it, so its encryption is tried again, until ParkedMaxPasses
     # connects have found it parked (ParkedTooLong).
     method RetryPending {{archiveFloor ""} {complete 0}} {
+        # What waited for a room's mode over the last connection (an
+        # upload, a host's slot) is asked for again on this one.
+        foreach chat [lsort -unique [concat [dict keys $LobbyDeferred] [dict keys [$self LobbyMarks]]]] {
+            $self LobbyWake $chat
+        }
         foreach msg [$self PendingSends all] {
             set chatJid [dict get $msg chat_jid]
             # Written to the current stream: SM owns it for ack or replay,
@@ -10784,6 +10862,11 @@ tacky::type tacky_message {
     # user. One already written stays SM's.
     method OnOmemoSwitchedOff {args} {
         set jid [dict get $args -jid]
+        # A room whose rows waited for its mode or the user's choice of it
+        # (LobbyMarks): this is the choice, and they go by it.
+        if {[dict exists [$self LobbyMarks] ${jid}?join] && ![$self LobbyPending ${jid}?join]} {
+            $self LobbyWake ${jid}?join
+        }
         foreach msg [$self PendingSends all] {
             set chatJid [dict get $msg chat_jid]
             if {$chatJid ne $jid && $chatJid ne "${jid}?join"} continue
@@ -10806,6 +10889,11 @@ tacky::type tacky_message {
     method OnOmemoSessionReady {args} {
         array set opts [list -encryption omemo {*}$args]
         set peerJid $opts(-jid)
+        # A room that said its mode, or whose wait for it ran out: what
+        # waited for that first (LobbyWake).
+        if {[dict size $LobbyParked] || [dict size $LobbyDeferred] || [dict size [$self LobbyMarks]]} {
+            $self LobbyWake $peerJid
+        }
         set pending [$self PendingSends peer-$opts(-encryption) $peerJid]
         # Said only when there is something to retry: a connect hears this
         # for every contact's device lists, two or three times each.
@@ -11163,9 +11251,22 @@ tacky::type tacky_message {
             jlog debug "RetrySend $chatJid oid=$oid: on the wire already, not sent"
             return
         }
+        set rowTs [expr {$dbRow eq "" ? "" : [dict get $dbRow timestamp]}]
+        # A MUX room that has not said yet whether its lobby is encrypted
+        # (mux-0 §6.4 rule 1): the row waits as it is, whatever its stamp,
+        # and fails when the room cannot be heard (LobbyHolds). One that
+        # has said since: the rows written meanwhile are judged by it first.
+        if {[IsRoomChatJid $chatJid]} {
+            if {[$self LobbyPending $chatJid]} {
+                if {[$self LobbyHolds $chatJid $oid $rowTs]} return
+            } elseif {[dict exists [$self LobbyMarks] $chatJid]} {
+                $self LobbyRejudge $chatJid
+                $self LobbySoon $chatJid
+                return [$self RetrySend [dict remove $msg encryption]]
+            }
+        }
         # Behind an earlier send to the chat still held off the wire: it
         # goes once that one has (FlushHeld).
-        set rowTs [expr {$dbRow eq "" ? "" : [dict get $dbRow timestamp]}]
         if {$rowTs ne "" && [$self HeldBefore $chatJid $rowTs $oid]} {
             jlog debug "RetrySend $chatJid oid=$oid: an earlier send is held, waiting behind it"
             $self Hold $chatJid $oid $rowTs
@@ -11573,6 +11674,14 @@ tacky::type tacky_message {
         if {[string first / $chatJid] < 0 && ![IsRoomChatJid $chatJid]} { return 0 }
         $self NoteSendTry $oid
         if {[$self ClearIntoSealed $chatJid $node]} {
+            # A room that has not said its mode yet: the row waits for it
+            # (RetrySend), the old session's copy never written.
+            if {[$self LobbyPending $chatJid]} {
+                $self ClearWired $oid
+                $self RetrySend [dict create chat_jid $chatJid own_id $oid encryption "" reply_id "" reply_to "" \
+                    body [xsearch $node body -get body]]
+                return 1
+            }
             $self MarkOutgoingFailed $chatJid $oid encrypt 0 "the channel is encrypted now"
             return 1
         }
@@ -12328,7 +12437,7 @@ tacky::type tacky_message {
     # network too. A thread read past older unread of another thread moves
     # the chat's read point nowhere: no marker would leave the other unread.
     method ThreadRead {chatJid scope ts} {
-        set thread [expr {$scope eq $GENERAL ? "" : $scope}]
+        set thread [if {$scope eq $GENERAL} {string cat ""} else {string cat $scope}]
         set moved [$messagestore markThreadRead $chatJid $thread $ts]
         set safe [$messagestore threadSafeRead $chatJid]
         if {$safe ne ""} {
@@ -14135,9 +14244,20 @@ tacky::type tacky_message {
         return $mine
     }
 
+    # Whether an occupant id of the room, one it vouches for, is ours: the
+    # one it knows us by now, or one it paired with our own real JID (muc
+    # OccupantIsMe), as the id we had before it gave everybody a new one.
+    method OccupantIsMine {roomJid occ} {
+        if {$occ eq ""} { return 0 }
+        if {![catch {$self MyOccupantIdFor $roomJid} mine] && $mine eq $occ} { return 1 }
+        expr {![catch {$client muc OccupantIsMe $roomJid $occ} is] && $is}
+    }
+
     # The stanza's XEP-0421 occupant-id, or "" unless it comes from a room
     # that vouches for it (muc.tcl TrustsOccupantId): elsewhere it is the
-    # sender's own word.
+    # sender's own word. An id the room handed to someone else since it
+    # showed whose it was (muc OccupantIdTaken) reads as an id of its own,
+    # so its new holder is not taken for the one before.
     method OccupantIdOf {msgNode} {
         if {[dict getdef $msgNode carrier_author ""] ne ""} { return [dict get $msgNode carrier_author] }
         set occ [stanza_occupant_id $msgNode]
@@ -14146,6 +14266,10 @@ tacky::type tacky_message {
         if {![jid valid $from]} { return "" }
         if {[catch {$client muc TrustsOccupantId [jid bare $from]} ok] || !$ok} {
             return ""
+        }
+        if {![catch {$client muc OccupantIdTaken [jid bare $from] [jid resource $from] $occ $msgNode} by]
+                && $by ne ""} {
+            return "$occ $by"
         }
         return $occ
     }
@@ -14172,13 +14296,21 @@ tacky::type tacky_message {
             foreach e $emojis { j reaction -body $e }
         }]
         set waited [expr {[dict exists $HeldReactions $key] && [dict get $HeldReactions $key rid] eq $rid}]
-        lassign [$self ReactionForm $chatJid $msgType $node $waited] form what
+        # A set held for a room's pending mode (not for a chat's keys) goes
+        # by the mode: in the clear where the lobby turned out so, under the
+        # condition a line's stamp falls by (LobbyNote's mark).
+        set forMode [expr {$waited && [dict getdef [dict get $HeldReactions $key] lobby 0]}]
+        lassign [$self ReactionForm $chatJid $msgType $node [expr {$waited && !$forMode}]] form what
         # Sealing it told of keys (an omemo event), and the flush that set
         # off has sent it already.
         if {$waited && (![dict exists $HeldReactions $key] || [dict get $HeldReactions $key rid] ne $rid)} { return "" }
         if {$form eq "wait"} {
             jlog debug "message: a reaction in $chatJid waits for its OMEMO keys"
-            $self HoldReactions $key [dict create emojis $emojis rid $rid sender $sender old $old]
+            set held [dict create emojis $emojis rid $rid sender $sender old $old]
+            if {$forMode || ([$self LobbyPending $chatJid] && [dict exists [$self LobbyMarks] $chatJid])} {
+                dict set held lobby 1
+            }
+            $self HoldReactions $key $held
             return ""
         }
         $self HoldReactions $key ""
@@ -15703,8 +15835,8 @@ tacky::type tacky_message {
             set peer [jid norm [jid bare $chatJid]]
             set from [xsearch $msgNode -get @from]
             set rawTo [xsearch [lindex [xsearch $fwdNode message] 0] -get @to]
-            set fromBare [expr {[jid valid $from] ? [jid norm [jid bare $from]] : ""}]
-            set toBare [expr {$rawTo ne "" && [jid valid $rawTo] ? [jid norm [jid bare $rawTo]] : ""}]
+            set fromBare [if {[jid valid $from]} {jid norm [jid bare $from]}]
+            set toBare [if {$rawTo ne "" && [jid valid $rawTo]} {jid norm [jid bare $rawTo]}]
             set ok [expr {$fromBare eq $me ? $toBare in [list $peer ""] : $fromBare eq $peer}]
             if {!$ok} {
                 jlog warn "MAM: a page of $peer holds a message from '$from' to '$rawTo'; not filed there"
@@ -16017,8 +16149,7 @@ tacky::type tacky_message {
         if {[xsearch $msgNode -get @type] ne "groupchat"} { return "" }
         set occ [$self OccupantIdOf $msgNode]
         if {$occ eq ""} { return "" }
-        set myOcc [$self MyOccupantIdFor [regsub {\?join$} $chatJid {}]]
-        if {$myOcc eq "" || $occ ne $myOcc} { return "" }
+        if {![$self OccupantIsMine [regsub {\?join$} $chatJid {}] $occ]} { return "" }
         set id [xsearch $msgNode -get @id]
         if {$id eq ""} { set id [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id] }
         return $id
@@ -16047,10 +16178,11 @@ tacky::type tacky_message {
         if {$ownId eq ""} return
         set occ [$self OccupantIdOf $msgNode]
         set myOcc [if {![catch {$self MyOccupantIdFor $room} o]} {string cat $o}]
-        if {$occ ne "" && $myOcc ne ""} {
-            if {$occ eq $myOcc} { $self RemarkArchivedOwn $chatJid $serverId $ownId $occ }
+        if {$occ ne "" && [$self OccupantIsMine $room $occ]} {
+            $self RemarkArchivedOwn $chatJid $serverId $ownId $occ
             return
         }
+        if {$occ ne "" && $myOcc ne ""} return
         # A room that answered without the feature vouches for none.
         if {![catch {$client muc RoomInfoOf $room} info] && [dict getdef $info fetched 0]
                 && ![$client muc TrustsOccupantId $room]} return
@@ -16093,7 +16225,9 @@ tacky::type tacky_message {
             if {$myOcc eq ""} continue
             dict unset ProvisionalOwn $chatJid
             foreach {serverId occ ownId} $held {
-                if {$occ eq $myOcc} { $self RemarkArchivedOwn $chatJid $serverId $ownId $occ }
+                if {[$self OccupantIsMine $room $occ]} {
+                    $self RemarkArchivedOwn $chatJid $serverId $ownId $occ
+                }
             }
         }
     }
@@ -16124,9 +16258,7 @@ tacky::type tacky_message {
         if {[jid norm $fb] ne [jid norm $roomBare]} { return 0 }
         set nick [jid resource [xsearch $msgNode -get @from]]
         set myNick [if {![catch {$self MyNickFor $roomBare} n]} {string cat $n}]
-        set myOcc [if {![catch {$self MyOccupantIdFor $roomBare} o]} {string cat $o}]
-        set byOcc [expr {$myOcc ne "" && $occ ne "" && $occ eq $myOcc}]
-        expr {($myNick ne "" && $nick eq $myNick) || $byOcc}
+        expr {($myNick ne "" && $nick eq $myNick) || [$self OccupantIsMine $roomBare $occ]}
     }
 
     # The own_id of the send of ours still pending in $chatJid that the
@@ -16656,7 +16788,7 @@ tacky::type tacky_message {
         if {$reaction ne ""} {
             return [dict create verdict reaction timestamp $ts clock $clock {*}$reaction]
         }
-        set edit [$self ParseCorrection $chatJid $msgNode $ids]
+        set edit [$self ParseCorrection $chatJid $msgNode $ids $ts]
         if {[dict exists $edit drop]} {
             return [dict create verdict drop timestamp $ts]
         }
@@ -16746,8 +16878,10 @@ tacky::type tacky_message {
         # one, by that JID, else by nick.
         set byJid ""
         catch {set byJid [$client muc OwnByRealJid $roomJid $nick $msgNode]}
-        if {$occ ne "" && $myOcc ne ""} {
-            set isOwn [expr {$occ eq $myOcc}]
+        if {$occ ne "" && [$self OccupantIsMine $roomJid $occ]} {
+            set isOwn 1
+        } elseif {$occ ne "" && $myOcc ne ""} {
+            set isOwn 0
         } elseif {$byJid ne ""} {
             set isOwn $byJid
         } elseif {$occ ne ""} {
@@ -16863,11 +16997,11 @@ tacky::type tacky_message {
             # Another nick: the same person only by the occupant-id the
             # room vouches for (the chat followed them, MovePmChat).
             if {[jid norm $from] ne [jid norm $targetFrom]} {
-                return [expr {![dict exists $sender here_since] && $sid ne ""
-                    && $sid eq $targetOcc}]
+                return [expr {![dict exists $sender here_since]
+                    && [$client muc SameOccupant [jid bare $chatJid] $sid $targetOcc]}]
             }
             if {![dict exists $sender here_since] && $sid ne "" && $targetOcc ne ""} {
-                return [expr {$sid eq $targetOcc}]
+                return [$client muc SameOccupant [jid bare $chatJid] $sid $targetOcc]
             }
             return 1
         }
@@ -16884,7 +17018,7 @@ tacky::type tacky_message {
                 return [expr {$targetTs ne "" && $targetTs >= [dict get $sender nick_since]
                     && [jid resource $targetFrom] eq [dict get $sender nick]}]
             }
-            return [expr {$sid ne "" && $sid eq $targetOcc}]
+            return [$client muc SameOccupant [jid bare [regsub {\?join$} $chatJid {}]] $sid $targetOcc]
         }
         set from [jid bare [dict get $sender from]]
         return [expr {$from eq [jid bare $targetFrom]}]
@@ -16902,7 +17036,9 @@ tacky::type tacky_message {
     # the sender's word, so omemo.tcl's SynthesisePlain drops it (keeping it
     # only for the legacy profile, which has nowhere else to put it). Reading
     # the wire stanza here would take it back.
-    method ParseCorrection {chatJid msgNode {ids {}}} {
+    method ParseCorrection {chatJid msgNode {ids {}} {ts ""}} {
+        # Refused already, and filed as the message it is (FileRefusedEdit).
+        if {[dict getdef $msgNode refused_edit 0]} { return "" }
         set plainNode [$client omemo decryptForwarded $msgNode]
         set rep [lindex [xsearch $plainNode replace \
             -ns urn:xmpp:message-correct:0] 0]
@@ -17021,7 +17157,7 @@ tacky::type tacky_message {
             encryption $enc sender_fp $senderFp sender $sender \
             omemo_profiles [dict getdef $plainNode omemo_profile ""] \
             alias_ids [lsort -unique [lsearch -all -inline -not -exact $ids ""]] \
-            raw_xml [::tacky::core::xml::write $plainNode]]
+            ids $ids raw_xml [::tacky::core::xml::write $plainNode]]
         # A room whose disco#info has not answered on this stream yet
         # (a fresh stream's join, a subscription's first event) vouches
         # for no occupant id until it does, and a correction carrying one
@@ -17041,9 +17177,12 @@ tacky::type tacky_message {
                 return $corr
             }
         }
+        # No stable identity to match any row by: a message of its own, but
+        # for a copy (the join's history, the archive) of a correction that
+        # was applied when it came live.
         if {[IsRoomChatJid $chatJid] && ![dict get $sender is_own]
                 && [dict get $sender sender_id] eq ""} {
-            return [dict create drop 1]
+            return [if {[$self AppliedAlready $chatJid $corr]} {dict create drop 1}]
         }
         dict set sender from [xsearch $msgNode -get @from]
         dict set corr sender $sender
@@ -17053,20 +17192,21 @@ tacky::type tacky_message {
             return $corr
         }
         if {$row eq ""} {
-            # Not its author's to correct (XEP-0308 §5). One from our own
-            # other device naming a message we did not write (a peer's live
-            # share, say) would become an outgoing row of words we never
-            # sent as a message, and is dropped. So is a room's correction
-            # that no row it names is its sender's: kept as a message of its
-            # own, every correction its reader could not tie to the
-            # message's author (by a nick that came in after the message,
-            # a row read before the room vouched) showed as a bubble beside
-            # the message, one per correction (issue #102). A peer's other
-            # refusal -- a 1:1 partner naming our message, a correction the
-            # message's encryption does not take (issue #98) -- stays a
-            # message of its own: its words are the sender's.
-            if {[dict get $sender is_own]
-                    || ([IsRoomChatJid $chatJid] && ![$self AuthorsRowNamed $chatJid $corr])} {
+            # Not its author's to correct (XEP-0308 §5), as far as can be
+            # proven. In a room it is shown as a message of its own, never
+            # applied: its words are its sender's, and the room may only have
+            # given its author a new occupant id (muc SameOccupant). In a 1:1
+            # a peer's stays one too, but one from our own other device naming
+            # a message we did not write (a peer's live share, say) would
+            # become an outgoing row of words we never sent as a message, and
+            # is dropped.
+            if {[IsRoomChatJid $chatJid]} {
+                lassign [$self RefusedEdit $chatJid $corr $ts] how at
+                switch -- $how {
+                    seen { return [dict create drop 1] }
+                    onto { return [dict merge $corr $at] }
+                }
+            } elseif {[dict get $sender is_own]} {
                 jlog inform "correction of '$targetId' in $chatJid from [dict get $sender from] dropped: not its author's"
                 return [dict create drop 1]
             }
@@ -17101,17 +17241,89 @@ tacky::type tacky_message {
         return {1 ""}
     }
 
-    # Whether any stored row the correction $corr names is its sender's
-    # (SameAuthor alone, not what its encryption takes).
-    method AuthorsRowNamed {chatJid corr} {
-        foreach row [$messagestore rowsByTarget $chatJid [dict get $corr target_id]] {
-            if {[$self SameAuthor $chatJid [dict get $corr sender] \
-                    [$self RowOccupantId $chatJid $row] [dict get $row from_jid] \
-                    [expr {[dict get $row own_id] ne ""}] [dict get $row timestamp]]} {
-                return 1
-            }
+    # Whether the correction $corr went onto a message before: its ids are
+    # that message's aliases (ApplyEditVerdict).
+    method AppliedAlready {chatJid corr} {
+        foreach id [dict get $corr alias_ids] {
+            if {[$messagestore aliasOf $chatJid $id] ne ""} { return 1 }
         }
         return 0
+    }
+
+    # A room's correction $corr, stamped $ts, that no message it names is
+    # its sender's (ParseCorrection): what becomes of it, as {how at}.
+    #   shown  it is a message of its own
+    #   seen   a copy of one that corrected a message already
+    #   onto   a correction of the message its sender's earlier correction of
+    #          the same message is shown as: $at is what of $corr says so.
+    #          One bubble for each author then, not one for each correction
+    #          (issue #102). The usual rule (CorrectionAllowed) decides.
+    method RefusedEdit {chatJid corr ts} {
+        set mine [dict get $corr alias_ids]
+        if {[$self AppliedAlready $chatJid $corr]} { return seen }
+        set key [list $chatJid [dict get $corr target_id] [dict get $corr sender sender_id]]
+        if {[dict exists $RefusedEdits $key]} {
+            lassign [dict get $RefusedEdits $key] ids at
+            foreach id $ids { if {$id in $mine} { return shown } }
+            # An older one (an archive read backwards) does not replace it.
+            if {$ts ne "" && $at ne "" && $ts < $at} { return shown }
+            foreach id $ids {
+                dict set corr target_id $id
+                lassign [$self PatchTarget $chatJid edit $corr] found row
+                if {$found && $row ne ""} {
+                    return [list onto [dict create target_id $id target_ts [dict get $row timestamp]]]
+                }
+            }
+        }
+        if {[llength $mine]} {
+            dict unset RefusedEdits $key
+            # The room's stanza-id first: no sender chooses it.
+            dict set RefusedEdits $key [list [lsort -unique -command [list apply {{sid a b} {
+                expr {$a eq $b ? 0 : $a eq $sid ? -1 : $b eq $sid ? 1 : [string compare $a $b]}
+            }} [lindex [dict getdef $corr ids {}] 0]] $mine] $ts]
+            if {[dict size $RefusedEdits] > $MaxRefusedEdits} { DropOldestKey RefusedEdits }
+        }
+        return shown
+    }
+
+    # A room's correction that waited (for its message, or for the room's
+    # disco#info) and turned out not to be of its author's message: filed as
+    # the message of its own it would have been at once (RefusedEdit), its
+    # stanza read as it was opened then.
+    method FileRefusedEdit {chatJid ts patch} {
+        set target [dict get $patch target_id]
+        jlog inform "correction of '$target' in $chatJid is not its author's: shown as a message of its own"
+        lassign [$self RefusedEdit $chatJid $patch $ts] how at
+        if {$how eq "seen"} return
+        if {$how eq "onto"} {
+            $self ApplyEditVerdict $chatJid [dict merge $patch [list timestamp $ts] $at]
+            return
+        }
+        set node [RawNode [dict getdef $patch raw_xml ""]]
+        if {$node eq ""} return
+        dict set node refused_edit 1
+        set enc [dict getdef $patch encryption ""]
+        if {$enc eq "matrix"} {
+            dict set node matrix_decrypted 1
+        } elseif {$enc ne ""} {
+            dict set node decrypted 1
+        }
+        foreach {k v} {sender_fp sender_fp omemo_profile omemo_profiles} {
+            if {[dict getdef $patch $v ""] ne ""} { dict set node $k [dict get $patch $v] }
+        }
+        set archived [dict getdef $patch archive 0]
+        if {$archived} { dict set node archived 1 }
+        set ids [dict getdef $patch ids {}]
+        if {[llength $ids] != 3} { set ids [$self ExtractEnvelopeIds $node $chatJid] }
+        set verdict [$self Classify $chatJid $node $ts $ids [dict getdef $patch clock server]]
+        if {$archived && [dict get $verdict verdict] eq "new"
+                && ([$self RoomSyncing $chatJid] || [$self CatchupRun ""] ne "")} {
+            # As the page that brought it files its rows.
+            $messagestore store [list [dict get $verdict msg]]
+            return
+        }
+        dict set verdict delayed $archived
+        $self DispatchLive $chatJid $verdict
     }
 
     # The occupant id a room's row is its author's by (XEP-0421): its
@@ -17339,9 +17551,22 @@ tacky::type tacky_message {
             [dict get $verdict target_id] [dict get $verdict sender_id] \
             [dict get $verdict sender_label] [dict get $verdict is_own] \
             [dict get $verdict emojis] [dict get $verdict timestamp] \
-            [dict getdef $verdict clock server]]
+            [dict getdef $verdict clock server] [$self SameReactors $chatJid $verdict]]
         if {$targetTs eq ""} return
         $self EmitReactionPatch $chatJid $targetTs
+    }
+
+    # The other ids a room's reactor set reactions on the same message
+    # under, by the real JID the room paired with each (muc SameOccupant):
+    # the new set replaces those too.
+    method SameReactors {chatJid verdict} {
+        if {![IsRoomChatJid $chatJid] || [dict get $verdict is_own]} { return {} }
+        set me [dict get $verdict sender_id]
+        set room [jid bare [regsub {\?join$} $chatJid {}]]
+        lmap id [$messagestore reactorsOf $chatJid [dict get $verdict target_id]] {
+            if {$id eq $me || ![$client muc SameOccupant $room $me $id]} continue
+            set id
+        }
     }
 
     method EmitReactionPatch {chatJid targetTs} {
@@ -17888,7 +18113,7 @@ tacky::type tacky_message {
             set a [dict get $cap occupant_id]
             set b [dict get $target occupant_id]
             if {$a ne "" || $b ne ""} {
-                if {$a ne $b} { return 0 }
+                if {![$client muc SameOccupant [jid bare [regsub {\?join$} $chatJid {}]] $a $b]} { return 0 }
             } elseif {[dict get $cap from_jid] eq "" || [dict get $cap from_jid] ne [dict get $target from_jid]} {
                 return 0
             }
@@ -17925,8 +18150,10 @@ tacky::type tacky_message {
             # its sender had sent: one that came after the patch is a
             # later holder's of the nick, who may have reused the id.
             if {$kind in {edit retract} && $ts > $pts
-                    && ([dict exists $patch sender here_since] || [dict exists $patch sender nick_since])} {
+                    && ([dict exists $patch sender here_since] || ([dict exists $patch sender nick_since]
+                        && [$self RowOccupantId $chatJid $row] eq ""))} {
                 jlog debug "patch $chatJid: a waiting $kind by a nick's tenure does not reach a later message"
+                if {$kind eq "edit"} { $self FileRefusedEdit $chatJid $pts $patch }
                 continue
             }
             switch -- $kind {
@@ -17939,7 +18166,10 @@ tacky::type tacky_message {
                         $self RetryAwaitingPatch $chatJid $pts $patch
                         continue
                     }
-                    if {![$self CorrectionAllowed $chatJid $patch $row]} continue
+                    if {![$self CorrectionAllowed $chatJid $patch $row]} {
+                        if {[IsRoomChatJid $chatJid]} { $self FileRefusedEdit $chatJid $pts $patch }
+                        continue
+                    }
                     $self ApplyEditVerdict $chatJid $patch
                 }
                 sources {
@@ -17969,7 +18199,8 @@ tacky::type tacky_message {
     # <RoomInfo>, OnMucRoomInfo): their author off the stanza they came in
     # as the room vouches now (resolveSender), then as any correction --
     # applied to their author's row, waiting for a row not stored yet,
-    # dropped when no author is to be had or the row is not theirs.
+    # a message of its own when no author is to be had or the row is not
+    # theirs.
     method RetryAwaitingPatches {chatJid} {
         if {![$messagestore hasPendingPatches $chatJid]} return
         foreach p [$messagestore takeAwaitingPatches $chatJid] {
@@ -17992,7 +18223,7 @@ tacky::type tacky_message {
         set patch [dict remove $patch await_info sender_xml archived sender_key]
         dict set patch timestamp $pts
         if {![dict get $sender is_own] && [dict get $sender sender_id] eq ""} {
-            jlog inform "correction of '$targetId' in $chatJid dropped: no author the room vouches for"
+            $self FileRefusedEdit $chatJid $pts $patch
             return
         }
         dict set sender from [xsearch $node -get @from]
@@ -18004,7 +18235,7 @@ tacky::type tacky_message {
             return
         }
         if {$row eq ""} {
-            jlog inform "correction of '$targetId' in $chatJid from [dict get $sender from] dropped: not its author's"
+            $self FileRefusedEdit $chatJid $pts $patch
             return
         }
         dict set patch target_ts [dict get $row timestamp]
@@ -18077,12 +18308,309 @@ tacky::type tacky_message {
 
     # Whether STANZA is a line with its words in the clear for a chat that
     # takes none (MustEncrypt).
+    # Since 1.5.0-beta2 also one with no body that carries anything a
+    # channel refuses in the clear (ClearContent): an album's announcement,
+    # a share, a place.
     method ClearIntoSealed {chatJid stanza} {
-        if {[xsearch $stanza body] eq "" || ![$self MustEncrypt $chatJid]} { return 0 }
+        if {![$self MustEncrypt $chatJid]} { return 0 }
+        ClearContent $stanza
+    }
+
+    # What an OMEMO channel lets pass without encryption (mux-0 §6.1 item
+    # 6), by namespace: who reads and types, reactions, a retraction, the
+    # message timer, what rings, and what says nothing by itself. Anything
+    # else in a groupchat without <encrypted/> is content.
+    typevariable CLEAR_PASS_NS {
+        http://jabber.org/protocol/chatstates urn:xmpp:receipts urn:xmpp:chat-markers:0
+        urn:xmpp:reactions:0 urn:xmpp:message-retract:1 urn:xmpp:message-retract:0
+        urn:xmpp:fasten:0 urn:xmpp:ephemeral:0
+        urn:xmpp:call-invites:0 urn:xmpp:call-message:1 urn:xmpp:jingle-message:0
+        http://telepathy.freedesktop.org/muji urn:xmpp:jingle:muji:0
+        urn:xmpp:hints https://ns.another.im/hints/0 urn:xmpp:carbons:2
+        urn:xmpp:sid:0 urn:xmpp:occupant-id:0 http://jabber.org/protocol/nick
+        urn:xmpp:delay urn:xmpp:reply:0 urn:xmpp:fallback:0
+        urn:xmpp:message-correct:0 urn:xmpp:eme:0
+    }
+
+    # Whether the groupchat STANZA would be refused by a channel that takes
+    # no content in the clear: no OMEMO <encrypted/>, and words in its body
+    # (a retraction's fallback is none) or an element not on the list.
+    proc ClearContent {stanza} {
+        set words 0
+        set retract 0
+        set other 0
         foreach n [dict get $stanza children] {
-            if {[dict get $n tag] eq "encrypted"} { return 0 }
+            set tag [dict get $n tag]
+            set ns [dict getdef $n ns ""]
+            if {$tag eq "encrypted"} { return 0 }
+            if {$ns in {"" jabber:client}} {
+                switch -- $tag {
+                    body { if {[dict getdef $n body ""] ne ""} { set words 1 } }
+                    thread {}
+                    subject { set other 1 }
+                    default { set other 1 }
+                }
+            } elseif {$ns ni $CLEAR_PASS_NS} {
+                set other 1
+            } elseif {$tag in {retract apply-to}} {
+                set retract 1
+            }
         }
-        return 1
+        expr {$other || ($words && !$retract)}
+    }
+
+    # -- a MUX room's own address before its mode is known (mux-0 §6.4) ----
+    #
+    # Since 1.5.0-beta2 a room's lobby may be an OMEMO channel, and a
+    # client learns which from the room's own service (mux.tcl). Until it
+    # has (mux ModePending: an address on a known MUX service with no mode
+    # kept -- the first start after the update, a restored store, a room
+    # never asked) nothing with content goes there. A line is stored as
+    # ever and waits: OutgoingEncMode answers omemo, so its row is stamped
+    # so and parks where a channel's does (omemo PlanRoom, ModeWait); a
+    # row stamped in the clear before parks in RetrySend. When the room
+    # has said: an encrypted lobby's rows go as they are; a clear one's,
+    # those stamped while it was pending alone (LobbyMarks), are judged
+    # again by the chat's ordinary rule (LobbyRejudge) -- the one place a
+    # row's stamp falls from omemo to the clear, told by <Status>. A room
+    # that does not say within omemo's CHANNEL_WAIT_MS of a live stream
+    # fails them `encrypt`; offline they wait.
+
+    # room?join -> the time (microseconds) from which its rows stamped
+    # omemo were stamped so by a pending mode; module state message_lobby,
+    # so a restart between the room's answer and the rows' judging loses
+    # nothing. Read once.
+    variable LobbyMarksV {}
+    variable LobbyMarksRead 0
+    # room?join -> own ids -> 1: rows RetrySend (or the wire gate) parked
+    # for the mode whatever their stamp, driven again by LobbyWake.
+    variable LobbyParked {}
+    # room?join -> {{go fail} ...}: what else waits for the mode, in
+    # memory: an upload to start (StartUpload, AlbumNext), a host's own
+    # (upload_slot, upload_file). `go` runs when the mode is known, `fail`
+    # with the words when it could not be learnt.
+    variable LobbyDeferred {}
+    variable LobbyWakes {}
+
+    method LobbyMarks {} {
+        if {!$LobbyMarksRead} {
+            if {![catch {[$client store] module_prefix [$client account_id] message_lobby} rows]} {
+                set LobbyMarksRead 1
+                foreach {k v} $rows {
+                    if {[string is entier -strict $v]} { dict set LobbyMarksV [lindex $k 0] $v }
+                }
+            }
+        }
+        return $LobbyMarksV
+    }
+
+    method LobbyMark {chatJid since} {
+        $self LobbyMarks
+        set acct [$client account_id]
+        if {$since eq ""} {
+            dict unset LobbyMarksV $chatJid
+            set op [::tacky::core::storage::op_module_delete $acct message_lobby [list $chatJid]]
+        } else {
+            dict set LobbyMarksV $chatJid $since
+            set op [::tacky::core::storage::op_module_put_text $acct message_lobby [list $chatJid] $since]
+        }
+        if {[catch {[$client store] commit [list $op]} err]} {
+            jlog error "message: $chatJid: the mark of its pending mode was not stored: $err"
+        }
+    }
+
+    # Whether CHATJID is a room's chat whose address has not said yet
+    # whether it is encrypted (mux ModePending). An error is no "yes":
+    # MustEncrypt then keeps a room's line out of the clear.
+    #
+    # A lobby in the clear where the user must first choose whether to go
+    # on encrypting (mux LobbyChoice `required`, §6.4 rule 4) holds what is
+    # written the same way, and its rows are judged by the choice.
+    method LobbyPending {chatJid} {
+        if {![string match {*\?join} $chatJid] || ![$client has mux]} { return 0 }
+        expr {(![catch {$client mux ModePending $chatJid} p] && $p)
+            || (![catch {$client mux LobbyChoice $chatJid} c] && $c eq "required")}
+    }
+
+    # mux:<ModeSettled> -jid J: the room said what it is.
+    method OnModeSettled {args} {
+        set jid [dict get $args -jid]
+        if {[string first / $jid] >= 0} return
+        $self OnOmemoSessionReady -jid [regsub {\?join$} $jid {}]?join
+    }
+
+    # OutgoingEncMode answered omemo for a room: while its mode is pending
+    # the rows from now on are marked (a second back: a sender takes its
+    # row's time before it asks); a mark left from before the room said is
+    # judged soon.
+    #
+    # Not where the chat's own rule puts the line under OMEMO anyway (omemo
+    # RoomRule: the room's last word of itself members-only and
+    # non-anonymous and the switch not off, or the switch on): that row was
+    # written as encrypted by the user's rule, and fails closed like one of
+    # a plain room if the room turns out not to be for OMEMO. An error
+    # asking is no mark.
+    method LobbyNote {chatJid} {
+        if {[$self LobbyPending $chatJid]} {
+            if {![dict exists [$self LobbyMarks] $chatJid]
+                    && ![catch {$client omemo RoomRule [string range $chatJid 0 end-5]} rule] && !$rule} {
+                $self LobbyMark $chatJid [expr {[tacky::clock microseconds] - 1000000}]
+            }
+        } elseif {[dict size [$self LobbyMarks]] && [dict exists $LobbyMarksV $chatJid]} {
+            $self LobbySoon $chatJid
+        }
+    }
+
+    # LobbyWake for CHATJID once the caller is done.
+    method LobbySoon {chatJid} {
+        if {[dict exists $LobbyWakes $chatJid]} return
+        dict set LobbyWakes $chatJid [tacky::clock after idle [mymethod LobbyWake $chatJid]]
+    }
+
+    # RetrySend's row OID of a pending room: 1 when it was kept off the
+    # wire (parked, or failed because the room cannot be heard).
+    method LobbyHolds {chatJid oid rowTs} {
+        try {
+            $client omemo ModeWait $chatJid
+        } trap TACKY_OMEMO_NOT_READY {emsg} {
+            jlog debug "RetrySend $chatJid oid=$oid: $emsg, staying pending"
+            dict set LobbyParked $chatJid $oid 1
+            $self Hold $chatJid $oid $rowTs
+            return 1
+        } trap TACKY_OMEMO_TERMINAL {emsg} {
+            jlog debug "RetrySend $chatJid oid=$oid: $emsg, marking failed"
+            if {[dict exists $LobbyParked $chatJid]} { dict unset LobbyParked $chatJid $oid }
+            $self MarkOutgoingFailed $chatJid $oid encrypt 0 $emsg
+            return 1
+        }
+        return 0
+    }
+
+    # The room said what it is: its rows stamped omemo while it had not
+    # (never built, at or after the mark) go by the chat's rule now. An
+    # encrypted lobby keeps them; in a clear one where OMEMO is not on
+    # (the room not eligible, or switched off) each is stamped in the
+    # clear and told, except one that carries an encrypted file's key,
+    # which fails rather than show it. The mark goes.
+    method LobbyRejudge {chatJid} {
+        set since [dict getdef [$self LobbyMarks] $chatJid ""]
+        if {$since eq ""} return
+        $self LobbyMark $chatJid ""
+        if {[$self MustEncrypt $chatJid] || [catch {$client omemo IsEnabled $chatJid} on] || $on} return
+        foreach row [$messagestore pendingSends omemo $chatJid] {
+            set oid [dict get $row own_id]
+            set ts [dict get $row timestamp]
+            if {$ts < $since || ![NeverLeft $row] || [$self IsWired $oid]} continue
+            if {[RowCarriesAesgcm $row]} {
+                jlog warn "message: $chatJid oid=$oid: made for an encrypted room, the room is not, and\
+                    the row carries an encrypted file's key; failed rather than sent in the clear"
+                $self MarkOutgoingFailed $chatJid $oid encrypt 0 \
+                    "the room is not encrypted: send it again"
+                continue
+            }
+            jlog debug "message: $chatJid oid=$oid: the room is not encrypted; goes as the chat does"
+            $messagestore setEncryption $chatJid $ts ""
+            dict set LobbyParked $chatJid $oid 1
+            $client emit message <Status> -jid $chatJid -timestamp $ts \
+                -server_status pending -fail_reason "" -encryption ""
+        }
+    }
+
+    # A room's mode may be known now, or the wait for it over: what waited
+    # in memory goes or fails, the rows parked whatever their stamp are
+    # driven again (those stamped omemo are OnOmemoSessionReady's).
+    method LobbyWake {chatJid} {
+        if {[dict exists $LobbyWakes $chatJid]} {
+            catch {tacky::clock after cancel [dict get $LobbyWakes $chatJid]}
+            dict unset LobbyWakes $chatJid
+        }
+        if {![IsRoomChatJid $chatJid]} return
+        set items {}
+        if {[$self LobbyPending $chatJid]} {
+            if {[dict exists $LobbyDeferred $chatJid]} {
+                try {
+                    $client omemo ModeWait $chatJid
+                } trap TACKY_OMEMO_NOT_READY {} {
+                } trap TACKY_OMEMO_TERMINAL {emsg} {
+                    set failed [dict get $LobbyDeferred $chatJid]
+                    dict unset LobbyDeferred $chatJid
+                    foreach it $failed {
+                        if {[catch {{*}[lindex $it 1] $emsg} err]} { jlog error "message: $chatJid: $err" }
+                    }
+                }
+            }
+        } else {
+            $self LobbyRejudge $chatJid
+            set items [dict getdef $LobbyDeferred $chatJid {}]
+            dict unset LobbyDeferred $chatJid
+        }
+        foreach it $items {
+            if {[catch {{*}[lindex $it 0]} err]} { jlog error "message: $chatJid: $err" }
+        }
+        set oids [dict keys [dict getdef $LobbyParked $chatJid {}]]
+        dict unset LobbyParked $chatJid
+        foreach oid $oids {
+            set row [$messagestore rowByOwnId $chatJid $oid]
+            if {$row eq "" || [dict get $row server_status] ne "pending" || [$self IsWired $oid]} continue
+            $self RetrySend [dict create chat_jid $chatJid \
+                body [dict get $row body] own_id $oid \
+                reply_id [dict get $row reply_id] reply_to [dict get $row reply_to] \
+                timestamp [dict get $row timestamp] \
+                omemo_profiles [dict get $row omemo_profiles]]
+        }
+    }
+
+    # GO waits until CHATJID's mode is known; FAIL is given the words when
+    # it cannot be learnt.
+    method LobbyDefer {chatJid go fail} {
+        dict lappend LobbyDeferred $chatJid [list $go $fail]
+        $self LobbyWake $chatJid
+    }
+
+    # A deferred upload of row OID goes on: by the row's stamp, which
+    # falls to the clear with the room's (as LobbyRejudge's rows) when the
+    # row was made while the mode was pending ($since, "" for one that was
+    # not).
+    method LobbyUploadGo {chatJid oid ts since how args} {
+        set row [$messagestore rowByOwnId $chatJid $oid]
+        if {$row eq "" || [dict get $row server_status] ne "uploading"} return
+        set enc [dict get $row encryption]
+        if {$enc eq "omemo" && $since ne "" && $ts >= $since && ![$self MustEncrypt $chatJid]
+                && ![catch {$client omemo IsEnabled $chatJid} on] && !$on} {
+            # An album's form was chosen for an encrypted chat.
+            if {$how eq "album"} {
+                $self FailUpload $chatJid $oid $ts "the room is not encrypted: send the files again"
+                return
+            }
+            set enc ""
+            $messagestore setEncryption $chatJid $ts ""
+            $client emit message <Status> -jid $chatJid -timestamp $ts \
+                -server_status uploading -fail_reason "" -encryption ""
+        }
+        if {$how eq "album"} {
+            $self AlbumNext $chatJid $oid $ts
+        } else {
+            lassign $args path att direct
+            $self StartUpload $chatJid $oid $ts $path $att $enc $direct
+        }
+    }
+
+    # A host's own upload asked for while the room's mode was pending
+    # (upload_slot, upload_file), asked again now that it is known: what
+    # the method raises goes to the host's -onerror, as its refusals do.
+    method LobbyAgain {method argv ecb} {
+        if {[catch {$self $method {*}$argv} err]} {
+            $client file SlotFailed $ecb $err
+        }
+    }
+
+    # Whether a host's upload for CHATJID waits for its room's mode: only
+    # on a live stream, where the answer is a moment away; offline it is
+    # answered as an encrypted chat's (nothing in the clear either way,
+    # and upload_encrypt says at the send whether the url still fits).
+    method LobbyDefersHost {chatJid} {
+        expr {[$self LobbyPending $chatJid]
+            && ![catch {$client conn state} st] && $st eq "connected"}
     }
 
     method SecretChat {chatJid} {
@@ -19031,7 +19559,6 @@ tacky::type tacky_message {
         if {$nick eq "" || $senderNick eq $nick} { return 0 }
         set myBare [jid norm [jid bare [$client cget -jid]]]
         set me [list $myBare [jid norm $room]/$nick]
-        if {[catch {$self MyOccupantIdFor $room} myOcc]} { set myOcc "" }
         set myRole ""
         set myAff ""
         set myHats ""
@@ -19071,7 +19598,7 @@ tacky::type tacky_message {
             } else {
                 set occ [dict getdef $m occupant_id ""]
                 set mjid [dict getdef $m jid ""]
-                if {$occ ne "" && $occ eq $myOcc} {
+                if {[$self OccupantIsMine $room $occ]} {
                     set named 1
                 } elseif {$mjid ne "" && ![catch {jid norm [jid bare $mjid]} b]
                         && $b eq $myBare && [jid resource $mjid] eq ""} {
@@ -19119,8 +19646,7 @@ tacky::type tacky_message {
         set row [$messagestore rowAt $chatJid $ts]
         if {$row eq "" || [dict get $row server_id] ne $replyId} { return 0 }
         if {[dict get $row own_id] ne ""} { return 1 }
-        if {[catch {$self MyOccupantIdFor $room} myOcc]} { return 0 }
-        expr {$myOcc ne "" && [dict get $row occupant_id] eq $myOcc}
+        $self OccupantIsMine $room [dict get $row occupant_id]
     }
 
     # Whether $senderNick may alert the whole room or a group in it with a
@@ -19396,7 +19922,7 @@ proc ParseMentions {msgNode wireBody fbRanges} {
         set b [xsearch $ref -get @begin]
         set e [xsearch $ref -get @end]
         set uri [xsearch $ref -get @uri]
-        if {![string is entier -strict $b] || ![string is entier -strict $e]
+        if {![::tacky::xmpp::isint $b] || ![::tacky::xmpp::isint $e]
                 || $b < 0 || $e <= $b || $e > $len} continue
         set uri [MentionUriFromWire $uri]
         if {$uri eq ""} continue
@@ -19462,7 +19988,7 @@ proc ParseExplicitMentions {msgNode wireBody fbRanges room} {
             set nb 0
             set ne 0
         } else {
-            if {![string is entier -strict $b] || ![string is entier -strict $e]
+            if {![::tacky::xmpp::isint $b] || ![::tacky::xmpp::isint $e]
                     || $b < 0 || $e <= $b || $e > $len} continue
             set nb [reply::map_offset $fbRanges $b]
             set ne [reply::map_offset $fbRanges [expr {$e - 1}]]
@@ -19692,7 +20218,7 @@ proc XmlTextMentions {raw mentions} {
     lmap m $mentions {
         if {![catch {dict size $m}]} {
             foreach k {begin end} {
-                if {![dict exists $m $k] || ![string is entier -strict [dict get $m $k]]} continue
+                if {![dict exists $m $k] || ![::tacky::xmpp::isint [dict get $m $k]]} continue
                 set at [dict get $m $k]
                 set n 0
                 foreach g $gone {
@@ -19726,7 +20252,7 @@ proc CaptionMentions {raw caption mentions} {
         set mentions [lmap m $mentions {
             if {![catch {dict size $m}] && !([dict getdef $m begin 0] == 0 && [dict getdef $m end 0] == 0)} {
                 foreach k {begin end} {
-                    if {[dict exists $m $k] && [string is entier -strict [dict get $m $k]]} {
+                    if {[dict exists $m $k] && [::tacky::xmpp::isint [dict get $m $k]]} {
                         dict set m $k [expr {[dict get $m $k] - $lead}]
                     }
                 }
@@ -19820,10 +20346,10 @@ proc CheckMentions {body mentions} {
             error "send: a mention is {begin B end E uri xmpp:...}, got \"$m\""
         }
         set uri [dict getdef $m uri ""]
-        if {$group && [string is entier -strict $b] && [string is entier -strict $e]
+        if {$group && [::tacky::xmpp::isint $b] && [::tacky::xmpp::isint $e]
                 && $b == 0 && $e == 0} {
             # No span: the group is named, no word of the body marked.
-        } elseif {![string is entier -strict $b] || ![string is entier -strict $e]
+        } elseif {![::tacky::xmpp::isint $b] || ![::tacky::xmpp::isint $e]
                 || $b < 0 || $e <= $b || $e > $len} {
             error "send: mention $b-$e is not a range of the body"
         }
@@ -20471,7 +20997,7 @@ proc ParseLocation {msgNode body} {
             return $loc
         }
     }
-    set num {[+-]?[0-9]+(?:\.[0-9]+)?}
+    set num {[+-]?[0-9]{1,9}(?:\.[0-9]{1,40})?}
     set re [string map [list N $num] {^geo:(N),(N)(?:,N)?((?:;[^;\s]*)*)$}]
     if {![regexp -nocase $re [string trim $body] -> lat lon params]} {
         return ""
@@ -20481,7 +21007,7 @@ proc ParseLocation {msgNode body} {
     foreach p [split [string range $params 1 end] ";"] {
         lassign [split $p =] k v
         if {[string tolower $k] eq "crs" && [string tolower $v] ne "wgs84"} { return "" }
-        if {[string tolower $k] eq "u" && [string is double -strict $v] && $v >= 0} {
+        if {[string tolower $k] eq "u" && [::tacky::xmpp::isdecimal $v] && $v >= 0} {
             set acc [expr {double($v)}]
         }
     }
@@ -20653,7 +21179,7 @@ proc ServiceCall {service} {
     set attrs [dict get $service attrs]
     set reason [dict getdef $attrs reason ""]
     set secs [dict getdef $attrs duration 0]
-    if {![string is entier -strict $secs] || $secs < 0} { set secs 0 }
+    if {![::tacky::xmpp::isint $secs] || $secs < 0} { set secs 0 }
     dict create type call direction in sid "" reason $reason \
         state [expr {$reason in {missed busy} ? "missed" : "ended"}] \
         duration_ms [expr {$reason in {missed busy} ? 0 : $secs * 1000}] \
@@ -21010,7 +21536,7 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
             [xsearch $fs -get @disposition]]
         # The thumbnail sits on <file/> as it does in SIMS, and $fs has that
         # child where MergeThumbnail looks for it.
-        lappend atts [MergeThumbnail $msgNode $fs $att]
+        lappend atts [MergeThumbnail $msgNode $fs $att bobs]
     }
     return $atts
 }
@@ -21105,10 +21631,10 @@ proc ExtractSimsAttachments {msgNode {body ""}} {
         set hashes [hash_nodes [xsearch $ms file -get node]]
         if {[llength $hashes]} { dict set att hashes $hashes }
         set length [xsearch $ms file length -get body]
-        set disposition [expr {$sourceless && [string is entier -strict $length]
+        set disposition [expr {$sourceless && [::tacky::xmpp::isint $length]
             && $length > 0 ? "inline" : ""}]
         set att [MergeMediaKind $att $length $disposition]
-        lappend atts [MergeThumbnail $msgNode $ms $att]
+        lappend atts [MergeThumbnail $msgNode $ms $att bobs]
     }
     return $atts
 }
@@ -21128,7 +21654,7 @@ proc MergeFileMetadata {att fileNode} {
     if {$desc ne ""} { dict set att desc $desc }
     foreach key {width height} {
         set v [string trim [xsearch $fileNode $key -get body]]
-        if {[string is entier -strict $v] && $v > 0 && $v < 1000000} { dict set att $key $v }
+        if {[::tacky::xmpp::isint $v] && $v > 0 && $v < 1000000} { dict set att $key $v }
     }
     # XEP-0446 before 0.2 (and XEP-0449's examples): <dimensions>WxH</...>.
     if {[regexp {^\s*(\d{1,6})x(\d{1,6})\s*$} [xsearch $fileNode dimensions -get body] -> w h]
@@ -21156,7 +21682,7 @@ proc MergeFileMetadata {att fileNode} {
 # audio with a length is a note -- the reading both clients already made of
 # a length-bearing audio file from a client that marks nothing.
 proc MergeMediaKind {att length disposition} {
-    if {[string is entier -strict $length] && $length > 0} {
+    if {[::tacky::xmpp::isint $length] && $length > 0} {
         dict set att duration $length
     }
     if {[dict get $att kind] ne ""} { return $att }
@@ -21173,8 +21699,11 @@ proc MergeMediaKind {att length disposition} {
 # Put the stanza's XEP-0264 thumbnail on an attachment, if it has one we can
 # use. Left alone otherwise: a missing thumbnail is the normal case, and the
 # host derives one after downloading, from the bytes `file read` hands it.
-proc MergeThumbnail {msgNode ms att} {
-    set thumbs [xsearch $ms file thumbnail -ns urn:xmpp:thumbs:1]
+# The first 8 thumbnails of a file are looked at; $bobsVar is an array the
+# message's files share, in which BobData keeps what it has read.
+proc MergeThumbnail {msgNode ms att bobsVar} {
+    upvar 1 $bobsVar bobs
+    set thumbs [lrange [xsearch $ms file thumbnail -ns urn:xmpp:thumbs:1] 0 7]
     if {![llength $thumbs]} { return $att }
     # A received Matrix event's thumbnail (matrix.tcl MediaShare: its
     # mxc:// or megolm+https:// url, the key in the fragment), taken only
@@ -21204,7 +21733,7 @@ proc MergeThumbnail {msgNode ms att} {
         set u [xsearch $t -get @uri]
         if {[string match "cid:*" $u]} {
             if {$pick eq ""} { set pick $t }
-            if {[lindex [BobData $msgNode [string range $u 4 end]] 1] ne ""} {
+            if {[lindex [BobData $msgNode [string range $u 4 end] bobs] 1] ne ""} {
                 set pick $t
                 set inline ""
                 break
@@ -21218,11 +21747,11 @@ proc MergeThumbnail {msgNode ms att} {
         }
     }
     if {$inline ne "" && ($pick eq "" || [lindex [BobData $msgNode \
-            [string range [xsearch $pick -get @uri] 4 end]] 1] eq "")} {
+            [string range [xsearch $pick -get @uri] 4 end] bobs] 1] eq "")} {
         dict set att thumb $inline
         foreach {attr key} {@width thumb_width @height thumb_height} {
             set v [xsearch $inlineNode -get $attr]
-            if {[string is entier -strict $v] && $v > 0} { dict set att $key $v }
+            if {[::tacky::xmpp::isint $v] && $v > 0} { dict set att $key $v }
         }
         return $att
     }
@@ -21235,7 +21764,7 @@ proc MergeThumbnail {msgNode ms att} {
     # avoid.
     if {![string match "cid:*" $uri]} { return $att }
     set cid [string range $uri 4 end]
-    lassign [BobData $msgNode $cid] bobMime b64
+    lassign [BobData $msgNode $cid bobs] bobMime b64
     if {$b64 eq ""} {
         # Not inlined (or not what its cid says): the cid is kept for
         # ParseMessage to fetch from the sender when it may (FetchThumbnails).
@@ -21244,7 +21773,7 @@ proc MergeThumbnail {msgNode ms att} {
             dict set att thumb_cid_type $mime
             foreach {attr key} {@width thumb_width @height thumb_height} {
                 set v [xsearch $pick -get $attr]
-                if {[string is entier -strict $v] && $v > 0} { dict set att $key $v }
+                if {[::tacky::xmpp::isint $v] && $v > 0} { dict set att $key $v }
             }
         }
         return $att
@@ -21255,7 +21784,7 @@ proc MergeThumbnail {msgNode ms att} {
     dict set att thumb $data
     foreach {attr key} {@width thumb_width @height thumb_height} {
         set v [xsearch $pick -get $attr]
-        if {[string is entier -strict $v] && $v > 0} { dict set att $key $v }
+        if {[::tacky::xmpp::isint $v] && $v > 0} { dict set att $key $v }
     }
     return $att
 }
@@ -21263,14 +21792,28 @@ proc MergeThumbnail {msgNode ms att} {
 # XEP-0231: the <data/> in this stanza with that content id, as {mime base64}.
 # Only a <data/> whose bytes hash to its cid (::tacky::bob::check) counts:
 # a stanza could otherwise carry any picture under a name that promises
-# another.
-proc BobData {msgNode cid} {
-    foreach node [xsearch $msgNode data -ns urn:xmpp:bob] {
-        if {[xsearch $node -get @cid] ne $cid} continue
-        if {[catch {::tacky::bob::check $cid [xsearch $node -get body] [thumb_max_bytes]} bytes]} continue
-        return [list [xsearch $node -get @type] [binary encode base64 $bytes]]
+# another. One <data/> of a cid, the first, is read, and once for all the
+# message's files: $bobsVar is an array this fills, `index` the <data/>s by
+# cid and `at,CID` a cid's answer.
+proc BobData {msgNode cid bobsVar} {
+    upvar 1 $bobsVar bobs
+    if {![info exists bobs(index)]} {
+        set index [dict create]
+        foreach node [xsearch $msgNode data -ns urn:xmpp:bob] {
+            set c [xsearch $node -get @cid]
+            if {![dict exists $index $c]} { dict set index $c $node }
+        }
+        set bobs(index) $index
     }
-    return {}
+    if {[info exists bobs(at,$cid)]} { return $bobs(at,$cid) }
+    set bobs(at,$cid) {}
+    if {[dict exists $bobs(index) $cid]} {
+        set node [dict get $bobs(index) $cid]
+        if {![catch {::tacky::bob::check $cid [xsearch $node -get body] [thumb_max_bytes]} bytes]} {
+            set bobs(at,$cid) [list [xsearch $node -get @type] [binary encode base64 $bytes]]
+        }
+    }
+    return $bobs(at,$cid)
 }
 
 # A received attachment has no `path`: only our own send sets one.
@@ -21473,7 +22016,7 @@ proc ShareAttachment {args} {
     # the XEP-0447 id a later <sources/> names.
     foreach {key opt} {width -width height -height} {
         set v $opts($opt)
-        dict set thumb $key [expr {[string is entier -strict $v] && $v > 0 ? $v : 0}]
+        dict set thumb $key [expr {[::tacky::xmpp::isint $v] && $v > 0 ? $v : 0}]
     }
     dict set thumb desc $opts(-desc)
     dict set thumb sfs_id [sfs_new_id]

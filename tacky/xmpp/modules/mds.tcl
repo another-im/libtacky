@@ -526,7 +526,7 @@ tacky::type tacky_mds {
         }
         if {$moved eq "" && $body ne ""} {
             set stamp [xsearch $result forwarded -ns urn:xmpp:forward:0 delay -ns urn:xmpp:delay -get @stamp]
-            if {$stamp ne "" && ![catch {ParseTimestamp $stamp} us] && [string is entier -strict $us]} {
+            if {$stamp ne "" && ![catch {ParseTimestamp $stamp} us] && [::tacky::xmpp::isint $us]} {
                 catch {set us [$message FromServerClock $us]}
                 set moved [$messagestore adoptArchiveIdNear $chatJid $sid $author $body $us]
             }

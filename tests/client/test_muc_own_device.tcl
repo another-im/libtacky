@@ -189,14 +189,15 @@ test mod-real-jid-never-decides-history \
         lindex [mod_row "said before"] 0
     } -result 0
 
-test mod-our-occupant-id-outranks-the-real-jid \
-    {where the room vouches for ids and ours is known, the id decides: another occupant id under a nick whose shown JID is ours is not ours} \
+test mod-an-occupant-id-paired-with-our-jid-is-ours \
+    {where the room vouches for ids and ours is known, another id is ours when the room paired it with our own JID (an id from before it changed everybody's), and not by a nick} \
     {*}$mod_common -body {
         mod_join old occ-me $FEATURES $::acc/res
         mod_presence new 0 occ-other $::acc/desktop
-        mod_message new occ-other m1 "id says no"
-        lindex [mod_row "id says no"] 0
-    } -result 0
+        mod_message new occ-other m1 "ours"
+        mod_message old occ-third m2 "not ours"
+        list [lindex [mod_row "ours"] 0] [lindex [mod_row "not ours"] 0]
+    } -result {1 0}
 
 # The room's archive (issue #50): a message our other client wrote while
 # this one was away -- under our nick, with the occupant id of our own

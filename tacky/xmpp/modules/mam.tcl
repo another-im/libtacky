@@ -184,7 +184,7 @@ tacky::type tacky_mam {
 
         set Results($queryId) {}
         set maxAsked [dict get $opts -max]
-        set Limits($queryId) [expr {[string is integer -strict $maxAsked] && $maxAsked >= 0
+        set Limits($queryId) [expr {[::tacky::xmpp::isint $maxAsked] && $maxAsked >= 0
             ? $maxAsked + $RESULT_MARGIN : $DEFAULT_RESULT_CAP}]
         set Callbacks($queryId) [dict get $opts -command]
         # A search's cursor is the host's, and named ids are no page.
@@ -325,7 +325,7 @@ tacky::type tacky_mam {
         }
         if {!$milli || "" in $stamps} { return $asItCame }
         set Coarse($archive) 1
-        set numbers [expr {![llength [lsearch -all -not -regexp $ids {^[0-9]+$}]]}]
+        set numbers [expr {![llength [lsearch -all -not -regexp $ids {^[0-9]{1,19}$}]]}]
         if {$numbers} {
             set rows [lsort -integer -index 0 [lsort -dictionary -index 1 \
                 [lmap m $messages id $ids us $stamps { list $us $id $m }]]]
@@ -337,7 +337,7 @@ tacky::type tacky_mam {
             set ids [lreverse $ids]
             set stamps [lreverse $stamps]
         }
-        if {[string is integer -strict $max] && $max > 1 && $n >= $max && $n < $WIDEST
+        if {[::tacky::xmpp::isint $max] && $max > 1 && $n >= $max && $n < $WIDEST
                 && abs([lindex $stamps [expr {$n / 2}]] - [lindex $stamps 0]) <= $RUN_US} {
             return ""
         }
@@ -350,7 +350,7 @@ tacky::type tacky_mam {
             set edge [lindex [lsort -dictionary [expr {$dir eq "older" ? "-decreasing" : "-increasing"}] \
                 [lrange $ids 0 $at]] 0]
         }
-        if {$complete && [string is integer -strict $max] && $n >= $max} { set complete 0 }
+        if {$complete && [::tacky::xmpp::isint $max] && $n >= $max} { set complete 0 }
         if {$dir eq "older"} { set first $edge } else { set last $edge }
         list $first $last $complete $messages
     }

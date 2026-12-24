@@ -254,11 +254,11 @@ foreach {mode} {live delayed} {
         } -result {1 {{{hello world} 1}}}
 }
 
-# A correction its reader cannot tie to the message's author (here a room
-# that vouches for no occupant ids, the correction by a nick that came in
-# after the message) is dropped, never a message of its own.
-test corrections-history-room-refused-correction-is-no-row \
-    {a live correction refused as not its author's leaves the message as it was and adds no row} \
+# A correction its reader cannot tie to the message's author changes
+# nothing in the message and is one of its own (since 1.5.0-beta2), its
+# sender's next correction of the same message going onto that one.
+test corrections-history-room-refused-correction-is-a-row-of-its-own \
+    {live corrections refused as not its author's leave the message as it was and are one message of their sender's, with the last words} \
     {*}$ch_common -body {
         ch_join 1
         lassign [ch_four both] o c1 c2 c3
@@ -266,8 +266,10 @@ test corrections-history-room-refused-correction-is-no-row \
         tacky_mam_until_quiet ch_room_query {apply {{iq} { tacky_mam_answer $iq {} true }}}
         # Another occupant naming grib's message.
         ch_live [ch_room_msg eve occ-e s9 e-1 "not yours" -origin e-1 -replace m-1]
-        ch_rows
-    } -result {{{helo >world} 0}}
+        set first [ch_rows]
+        ch_live [ch_room_msg eve occ-e s10 e-2 "not yours at all" -origin e-2 -replace m-1]
+        list $first [ch_rows]
+    } -result {{{{helo >world} 0} {{not yours} 0}} {{{helo >world} 0} {{not yours at all} 1}}}
 
 # -- A 1:1 chat's catch-up, both orders -----------------------------------
 

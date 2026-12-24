@@ -538,7 +538,7 @@ proc ::tacky::xmpp::session::sasl::SelectWith {offered creds encrypted bindable 
         set have {}
         if {$ours ne ""} { lappend have $ours }
         if {$endPoint ne ""} { lappend have tls-server-end-point }
-        set list [expr {[llength $cbtypes] ? [join $cbtypes ", "] : "no type"}]
+        set list [if {[llength $cbtypes]} {join $cbtypes ", "} else {string cat "no type"}]
         if {[llength $have]} {
             Refuse "authentication failed: the server binds SCRAM only to $list, and this stream can offer [join $have { and }] alone"
         }
@@ -576,7 +576,7 @@ proc ::tacky::xmpp::session::sasl::SelectBound {offered creds bindable cbtypes} 
     variable EXCEPTION_ONLY
     set plus [lsearch -all -inline -glob $offered SCRAM-*-PLUS]
     if {![llength $plus]} {
-        set listed [expr {[llength $offered] ? [join $offered ", "] : "nothing"}]
+        set listed [if {[llength $offered]} {join $offered ", "} else {string cat "nothing"}]
         Refuse "authentication failed: $EXCEPTION_ONLY, and the server offers $listed"
     }
     if {[dict get $creds password] eq ""} {
@@ -605,7 +605,7 @@ proc ::tacky::xmpp::session::sasl::SelectPinned {offered creds bindable cbtypes 
     set scram [lsearch -all -inline -glob $offered SCRAM-*]
     if {$plain && "PLAIN" in $offered} { lappend scram PLAIN }
     if {![llength $scram]} {
-        set listed [expr {[llength $offered] ? [join $offered ", "] : "nothing"}]
+        set listed [if {[llength $offered]} {join $offered ", "} else {string cat "nothing"}]
         RefusePinned "authentication failed: $PINNED_ONLY, and the server offers $listed"
     }
     if {[dict get $creds password] eq ""} {
@@ -745,7 +745,7 @@ proc ::tacky::xmpp::session::sasl::Initial {S pick} {
             return [encoding convertto utf-8 "\x00$user\x00[Cfg $S -password]"]
         }
         bearer {
-            set token [expr {[dict exists $pick discover] ? "" : [OAuth $S]}]
+            set token [if {[dict exists $pick discover]} {string cat ""} else {OAuth $S}]
             return [BearerInitial [Authzid $user [Cfg $S -domain]] $token]
         }
         xoauth2 {
@@ -1922,7 +1922,7 @@ proc ::tacky::xmpp::session::sasl::Continue {S node} {
         if {$t in [Take $S upgrades]} { set task $t; break }
     }
     if {$task eq ""} {
-        set named [expr {[llength $tasks] ? [join $tasks ", "] : "(unnamed)"}]
+        set named [if {[llength $tasks]} {join $tasks ", "} else {string cat "(unnamed)"}]
         Fail $S "authentication failed: server requires a SASL2 task this client does not support: $named"
         return
     }

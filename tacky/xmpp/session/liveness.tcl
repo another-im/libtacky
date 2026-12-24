@@ -32,6 +32,7 @@
 # The dict, Get $S liveness: started, dial_deadline, resuming, next_attempt,
 # redial_now, srtt, probe, probe_failed, ack_due, ack_holds (the ack
 # timeouts held in a row by bytes read, Settle), resume_asked, last_read,
+# last_sent (the last element written, KeepaliveSince),
 # last_wall, last_mono, heard_wall, slept, ping_id, pings, online, timer,
 # timer_at, hold_until (when the server's resumption window of an offline
 # hold ends), hold_n (the hedges of the hold so far), streak {attempt
@@ -154,7 +155,7 @@ proc ::tacky::xmpp::session::liveness::P {S k v} { dict set ::tacky::xmpp::sessi
 proc ::tacky::xmpp::session::liveness::Init {S} {
     Set $S liveness [dict create started "" dial_deadline "" resuming 0 next_attempt "" \
         redial_now 0 srtt "" probe "" probe_failed 0 ack_due "" ack_holds 0 resume_asked "" \
-        last_read 0 last_wall 0 last_mono 0 heard_wall 0 slept 0 ping_id "" pings 0 online 1 \
+        last_read 0 last_sent 0 last_wall 0 last_mono 0 heard_wall 0 slept 0 ping_id "" pings 0 online 1 \
         timer "" timer_at "" hold_until "" hold_n 0 streak "" conflicts {} \
         rerolled "" reroll 0]
 }
@@ -178,6 +179,7 @@ proc ::tacky::xmpp::session::liveness::Dialling {S resuming} {
     P $S next_attempt ""
     P $S started $now
     P $S last_read $now
+    P $S last_sent $now
     P $S last_mono $now
     P $S last_wall [Wall]
     csi::Reset $S
@@ -428,8 +430,11 @@ proc ::tacky::xmpp::session::liveness::Hedge {S now} {
 # that is given up as one (TEXT says why: replaced streams), `offline HEDGE`
 # with no network,
 # `redial DELAY ATONCE ATTEMPT` under -autoreconnect, `stop` otherwise.
-# `serr` is the server's stream error condition when one ended it.
-proc ::tacky::xmpp::session::liveness::Ended {S kind {serr ""}} {
+# `serr` is the server's stream error condition when one ended it; `more` 1
+# when another address of the list is to be tried first (session.tcl
+# NextAddress): dialled at once, as part of the same attempt, under
+# -autoreconnect 0 too.
+proc ::tacky::xmpp::session::liveness::Ended {S kind {serr ""} {more 0}} {
     variable FAST_FAILURE
     variable FAST_FAILURE_WAIT
     variable FAST_FAILURE_ATTEMPTS
@@ -443,6 +448,11 @@ proc ::tacky::xmpp::session::liveness::Ended {S kind {serr ""}} {
     set cfg [Get $S config]
     set auto [dict get $cfg -autoreconnect]
     if {$kind eq "auth"} { return auth }
+    if {$more && [G $S online]} {
+        P $S streak ""
+        P $S next_attempt $now
+        return [list redial 0 1 [Get $S attempt]]
+    }
     if {!$auto} { return stop }
     if {$serr eq "conflict"} {
         variable CONFLICT_MAX
@@ -519,6 +529,7 @@ proc ::tacky::xmpp::session::liveness::Ended {S kind {serr ""}} {
 proc ::tacky::xmpp::session::liveness::HostDial {S} {
     P $S conflicts {}
     P $S rerolled ""
+    Set $S round 0
 }
 
 # Whether the end Ended just judged asks for another resource (taken once).
@@ -544,6 +555,7 @@ proc ::tacky::xmpp::session::liveness::Stop {S} {
     P $S rerolled ""
     P $S reroll 0
     Set $S attempt 0
+    Set $S round 0
     P $S next_attempt ""
     P $S redial_now 0
     ClearConn $S
@@ -648,6 +660,17 @@ proc ::tacky::xmpp::session::liveness::KeepaliveDue {S} {
             || ([Get $S mode] eq "component" && [dict get [Get $S config] -ping-to] ne ""))}]
 }
 
+# When the keepalive's silence began: the last read; on a component stream
+# the last write, when that is longer ago. A server may close a component it
+# has read nothing from, whatever it told it meanwhile, and pings no
+# component first (Openfire, xmpp.component.idle, six minutes): one that is
+# told presences all day and answers none has to say something too.
+proc ::tacky::xmpp::session::liveness::KeepaliveSince {S} {
+    set read [G $S last_read]
+    if {[Get $S mode] ne "component"} { return $read }
+    return [expr {min($read, [G $S last_sent])}]
+}
+
 # What the session owes the wire, the deadlines that have passed, the redial
 # that is due, and the timer for the soonest deadline left.
 proc ::tacky::xmpp::session::liveness::Settle {S} {
@@ -663,12 +686,12 @@ proc ::tacky::xmpp::session::liveness::Settle {S} {
         set fa [Get $S flush_at]
         if {$fa ne "" && [Get $S ready] && $now >= $fa} { session::Flush $S }
         set interval [dict get $cfg -ping-interval]
-        if {[KeepaliveDue $S] && $now - [G $S last_read] >= $interval} {
+        if {[KeepaliveDue $S] && $now - [KeepaliveSince $S] >= $interval} {
             # Bytes read but not yet delivered count as heard from.
             set read [CoreRead $S]
             if {$read ne "" && $read > [G $S last_read]} { P $S last_read $read }
         }
-        if {[KeepaliveDue $S] && $now - [G $S last_read] >= $interval} {
+        if {[KeepaliveDue $S] && $now - [KeepaliveSince $S] >= $interval} {
             if {[sm::Enabled $S]} {
                 sm::AskNow $S
                 set what "<r/>"
@@ -686,7 +709,7 @@ proc ::tacky::xmpp::session::liveness::Settle {S} {
                 P $S ping_id $id
                 set what "an XEP-0199 ping"
             }
-            session::Log $S verbose "keepalive: nothing read for ${interval}ms, $what sent, [Grace $S]ms to answer"
+            session::Log $S verbose "keepalive: nothing [expr {$now - [G $S last_read] >= $interval ? "read" : "written"}] for ${interval}ms, $what sent, [Grace $S]ms to answer"
             P $S probe $now
         }
         sm::Release $S
@@ -809,7 +832,7 @@ proc ::tacky::xmpp::session::liveness::Deadline {S} {
         lappend due [csi::Deadline $S] [sm::Deadline $S]
         if {$ready} { lappend due [Get $S flush_at] }
         if {[KeepaliveDue $S]} {
-            lappend due [expr {[G $S last_read] + [dict get $cfg -ping-interval]}]
+            lappend due [expr {[KeepaliveSince $S] + [dict get $cfg -ping-interval]}]
         }
     } elseif {[Get $S state] in $WAITS} {
         lappend due [G $S next_attempt]

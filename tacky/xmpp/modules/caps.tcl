@@ -1155,7 +1155,7 @@ tacky::type tacky_caps {
         if {![jid valid $full]} { return $full }
         set bare [jid norm [jid bare $full]]
         set res [jid resource $full]
-        expr {$res eq "" ? $bare : "$bare/$res"}
+        if {$res eq ""} {string cat $bare} else {string cat "$bare/$res"}
     }
 
     method TakeJidInfo {from stanza} {
@@ -1300,7 +1300,7 @@ tacky::type tacky_caps {
         # What the presence named: the ver itself but for a JidOnly key.
         set named $ver
         if {[string match jid:* $ver]} {
-            set named [expr {[info exists JidAsked($from)] ? $JidAsked($from) : ""}]
+            set named [if {[info exists JidAsked($from)]} {string cat $JidAsked($from)}]
             set payload [j query -ns http://jabber.org/protocol/disco#info]
         } else {
             set payload [j query -ns http://jabber.org/protocol/disco#info \

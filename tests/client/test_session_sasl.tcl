@@ -507,6 +507,18 @@ test exception-oauth-token-not-sent {under an exception, OAUTHBEARER and X-OAUTH
     set out
 } -result {0 1 0 1}
 
+test oauth-token-that-reads-as-a-number {an OAuth token of digits goes out in OAUTHBEARER as it is, its zeros too, as in X-OAUTH2} -body {
+    set out {}
+    foreach t {0012345 0x10 1e5} {
+        set S [arig::new -password "" -oauth-token $t]
+        foreach kind {bearer xoauth2} {
+            set first [::tacky::xmpp::session::sasl::Initial $S [dict create kind $kind mech X]]
+            lappend out [regexp "(?:Bearer |\0)$t\\M" $first]
+        }
+    }
+    set out
+} -result {1 1 1 1 1 1}
+
 test exception-select-bound-cases {the exception's other refusals and passes: nothing offered; -PLUS with nothing to bind; the end point alone with no types named (n would follow, refused); no password for -PLUS; an OAuth token held beside a password is left unsent and -PLUS proves the password; a pin is no exception (auth.rs a_stream_an_exception_let_through_uses_only_scram_plus)} -body {
     set both [dict create exporter $::arig::EX end-point $::arig::EP]
     list \

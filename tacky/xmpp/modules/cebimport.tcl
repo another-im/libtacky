@@ -1132,7 +1132,7 @@ proc ::tacky_ceb::MessageRow {m convs me} {
     if {$convJid eq "" || ![jid valid $convJid]} { return "" }
     set room [expr {[dict getdef $conv mode 0] eq "1"}]
     set bare [jid norm [jid bare $convJid]]
-    set chat [expr {$room ? "$bare?join" : $bare}]
+    set chat [if {$room} {string cat "$bare?join"} else {string cat $bare}]
     if {$contact ne "" && ![jid valid $contact]} { set contact "" }
 
     set body [{*}$g $m body]
@@ -1169,7 +1169,7 @@ proc ::tacky_ceb::MessageRow {m convs me} {
             if {$contact eq "" || [jid resource $contact] eq ""} { return "" }
             dict set row from_jid [string cat [jid norm [jid bare $contact]] / [jid resource $contact]]
         } else {
-            set who [expr {$contact eq "" ? $bare : [jid norm [jid bare $contact]]}]
+            set who [if {$contact eq ""} {string cat $bare} else {jid norm [jid bare $contact]}]
             dict set row from_jid $who
             if {$contact ne ""} { dict set row from_resource [jid resource $contact] }
         }
@@ -1181,12 +1181,12 @@ proc ::tacky_ceb::MessageRow {m convs me} {
     } else {
         # MessageGenerator: our stanza's id and origin-id are the uuid,
         # remoteMsgId a copy's id from another device.
-        set id [expr {$remoteId ne "" ? $remoteId : [{*}$g $m uuid]}]
+        set id [if {$remoteId ne ""} {string cat $remoteId} else {{*}$g $m uuid}]
         dict set row own_id $id
         dict set row origin_id $id
         if {$room} {
-            set nick [expr {$contact ne "" ? [jid resource $contact] : ""}]
-            dict set row from_jid [expr {$nick eq "" ? [jid norm [jid bare $convJid]] : "[jid norm [jid bare $convJid]]/$nick"}]
+            set nick [if {$contact ne ""} {jid resource $contact}]
+            dict set row from_jid [if {$nick eq ""} {jid norm [jid bare $convJid]} else {string cat "[jid norm [jid bare $convJid]]/$nick"}]
         } else {
             dict set row from_jid $me
         }
@@ -1574,7 +1574,7 @@ proc ::tacky_ceb::WriteOmemo {client omemo} {
         lassign $d jid dev row
         set k device/$jid/$dev
         set old [dict getdef $here $k ""]
-        set pin [expr {$old eq "" ? "" : [dict getdef $old key ""]}]
+        set pin [if {$old eq ""} {string cat ""} else {dict getdef $old key ""}]
         if {$pin ne "" && $pin ne [dict get $row key]} {
             dict set changed $k 1
             set theirs [dict get $row key]

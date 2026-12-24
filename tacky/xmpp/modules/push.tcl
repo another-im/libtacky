@@ -1405,10 +1405,10 @@ tacky::type tacky_push {
                             set nick [dict get $nicks $bare]
                         }
                     }
-                    lappend quiet [list $at [expr {$nick ne "" ? "$bare $nick" : $bare}]]
+                    lappend quiet [list $at [if {$nick ne ""} {string cat "$bare $nick"} else {string cat $bare}]]
                 }
                 none {
-                    lappend muted [list $at [expr {$future ? "$bare $until" : $bare}]]
+                    lappend muted [list $at [if {$future} {string cat "$bare $until"} else {string cat $bare}]]
                 }
                 mentions {
                     if {!$room} continue

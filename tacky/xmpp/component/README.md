@@ -82,12 +82,13 @@ through the entity, never through the client's `jlog` or `tacky emit`.
         ?-max-sessions 1000? ?-max-sessions-per-jid 10? ?-defer-timeout 30000?
         ?-standby 0? ?-warming 0? ?-warming-presence drop|refuse? ?-warming-hold 0?
         ?-warming-text "The service is starting; try again shortly."?
+        ?-answer-policy CMD?
             -> H (tackycomponentN)
     tacky::xmpp::component connect H      dial; nothing while connecting or connected
     tacky::xmpp::component close H        polite close, no reconnect; `disconnected` follows
     tacky::xmpp::component destroy H      polite close if up, cancel every timer, forget H
     tacky::xmpp::component status H       -> dict state connected ready domain server attempt
-                                       retry_in_ms last_error link pending requests sessions
+                                       retry_in_ms last_error link address pending requests sessions
                                        standby warming held
     tacky::xmpp::component send H NODE    a message, presence or iq
     tacky::xmpp::component request H NODE -command CB ?-timeout MS?    -> the id
@@ -110,6 +111,9 @@ through the entity, never through the client's `jlog` or `tacky emit`.
   with its leftmost label removed (component.example.local ->
   example.local); a `-domain` with no dot needs `-server` ("-server is
   required when -domain has no parent").
+- `-host` is a list of addresses, one of them as a rule (Several addresses,
+  below); `-answer-policy` is asked before the package answers a request by
+  itself (The answer policy, below).
 - `connect` reads the session's own state, not the last `state` event:
   a `close` and a `connect` in one call stack dial again. A connect also
   cancels a conflict's redial (Events) and starts its count over.
@@ -187,6 +191,84 @@ first wait for the first conflict, the next for the next), three times in
 a row: each is `error ... fatal 0` with `retry_in_ms`, then `state
 waiting`. A ready stream starts the count over; the fourth conflict in a
 row is fatal. Under `-reconnect 0` a conflict is fatal at once.
+
+## Several addresses (since 1.5.0)
+
+    tacky::xmpp::component new ... -host {xmpp1.lan xmpp2.lan:5348 [2001:db8::3]:5347} -port 5347
+
+`-host` is a list of addresses of one server, a cluster's nodes, each
+`HOST`, `HOST:PORT` or `[V6]:PORT`; one that names no port is dialled at
+`-port`. (Brackets are Tcl's too: write the list in braces or build it with
+`list`.) A single host is a list of one, and everything is as it was.
+
+- A dial that does not get to `ready` is followed at once by one to the next
+  address, until each has been tried: that is one attempt. Only then comes
+  the wait, `-backoff`'s next entry, and the round goes on from the address
+  after the last. Each such failure is `error ... retry_in_ms 0 fatal 0` with
+  the reason, and `state` stays `connecting`; the session's info log names
+  each address dialled.
+- A stream that was ready and ended is followed by the next address, after
+  the wait there always was (`-backoff`'s first entry). The first address is
+  not preferred: a component stays where it is as long as that works.
+- `-connect-timeout` (20 s) is per address, dial to ready: a node that is off
+  and answers nothing costs that much, so set it lower with several.
+- A server that answers and refuses (`not-authorized`, `host-unknown`,
+  `conflict`, `improper-addressing`) is not an address that is down: the next
+  one is not tried, and the refusal is fatal, or the conflict retried at the
+  same address, as Events says.
+- Under `-reconnect 0` a `connect` tries each address once, then says
+  `disconnected`; a stream that was ready and ended is `disconnected` at once.
+- `status`'s `address` is `{host H port P}`: the address in use, or, while
+  there is no connection, the one dialled next. `link` says what the open
+  connection is made of, as before.
+
+The stream is what it was at every address: XEP-0114 in the clear to a host
+the operator named, the header naming `-domain`, so there is no certificate
+to check. Under a lease the holder alone dials, whichever address it is at;
+two instances may sit at different nodes.
+
+## JIDs a gateway makes
+
+Not this package's, but loaded with it or beside it:
+
+- `jid escape TEXT` and `jid unescape LOCALPART` (since 1.5.0): XEP-0106 as it
+  is written, for a localpart made of somebody's name (tacky/xmpp/jid.tcl).
+- `package require tacky::xmpp::megolm` (tacky/xmpp/megolm.tcl): `user_id BARE`
+  and its reverse `user_jid MXID` for the server's own users, and
+  `gateway_jid MXID GATEWAY` and its reverse `gateway_user_id BARE` for a
+  Matrix user behind a gateway, `u%srv@G`, and `gateway_room_jid ID GATEWAY`
+  and `gateway_room_id BARE` for a room or an alias there, whose escaping is megolm/0's own
+  (docs/protocol/megolm-0.md §1.1) and not XEP-0106's (all but `user_id`
+  since 1.5.0). Each answers "" for what has none.
+
+## The answer policy (since 1.5.0)
+
+    tacky::xmpp::component new ... -answer-policy CMD
+    {*}CMD H FROM TO NS TYPE  ->  serve | CONDITION | {CONDITION TEXT}
+
+Asked before the package answers an iq by itself: ping, version and time
+(when served), disco#info and disco#items, bob, ad-hoc commands (each stage).
+FROM is the asker's JID and TO the address asked, both prepared and with
+their resource when they have one (FROM the server's domain when the request
+names nobody); NS the payload's namespace; TYPE `get` or `set`. `serve`
+answers as ever; anything else refuses with that stanza error condition (RFC
+6120 8.3.3, its default type) and TEXT.
+
+    proc policy {H from to ns type} {
+        if {[known [jid bare $from]]} { return serve }
+        return {forbidden "Register first."}
+    }
+
+- `tacky::xmpp::component fail ...` raised in CMD refuses as it says. Any
+  other error, or an answer that is neither `serve` nor a condition, refuses
+  with internal-server-error and is logged at error: never served.
+- CMD answers at once; it cannot wait for something. The asker waits for it
+  and so does every other stanza.
+- Not asked: for a request the host has its own `handle` for; for one nobody
+  handles (service-unavailable) or that fails the addressing check
+  (bad-request); while warming up, for one answered `wait`; for a request to
+  a room of `tacky::xmpp::mucservice`, or for the service's list of rooms.
+- With no CMD nothing is asked and nothing costs more.
 
 ## Standby and warming up
 
@@ -306,6 +388,24 @@ prefix: every callback is a prefix the host registered, called with nodes
 and dicts as arguments only. The secret is never logged (the session sends
 only its digest).
 
+## Numbers off the wire
+
+What a stanza carries is any stranger's, and Tcl reads a text of digits as a
+number however long it is, in time that grows with the square of its length
+(`string is integer`, `==`, `<`, `min`, `scan %d`, `incr`, and the result of
+`expr {$c ? $text : ""}`): seconds for one attribute of 250,000 digits. A host
+asks the package `tacky::xmpp` first, which this one loads:
+
+- `tacky::xmpp::isint V`: 1 when V is an integer of at most 19 digits, within
+  64 bits, a sign and white space around it allowed; else 0.
+- `tacky::xmpp::isdecimal V`: 1 when V is a decimal number of at most 64
+  characters.
+- `tacky::xmpp::uint V ?MAX?`: V as a number when it is an integer from 0 to MAX
+  (2^63-1 by default), else `""`.
+
+Texts are compared with `eq`, `ne` and `string compare`, never with `==` or `<`.
+`tacky::xmpp::mucservice` reads its queries' numbers so.
+
 ## State: `::tacky::xmpp::component::State(H)`
 
 One dict per handle, read with `[Get H key ?default?]` and written with
@@ -318,7 +418,7 @@ one key of a file's own dict). component.tcl's keys:
     server       the server's domain
     opts         {name reconnect request_timeout session_timeout max_sessions
                   max_sessions_per_jid defer_timeout backoff standby
-                  warming_presence warming_hold warming_text}
+                  warming_presence warming_hold warming_text answer_policy}
     warming      1 while warming up
     pass         the namespaces answered while warming (`warming -pass`)
     wflags       {TYPE NS} -> 1 : the handlers marked -while-warming
@@ -421,8 +521,12 @@ is item-not-found again, as if never registered.
     tacky::xmpp::component disco H form FORMDICT ?-node NODE?     XEP-0128
     tacky::xmpp::component disco H items LIST|CMD ?-node NODE?
     tacky::xmpp::component disco H entity CMD
+    tacky::xmpp::component disco H remove feature VAR ?VAR ..? ?-node NODE?
     tacky::xmpp::component disco H forget ?-node NODE?
 
+- `remove feature` (since 1.5.0) takes features back one by one, whoever
+  registered them; one that is not there is no error. `forget` drops all a
+  node has.
 - disco#info answers a node's identities sorted by category, type, lang and
   name (`-lang` is written as `xml:lang`, as caps.tcl writes its own),
   its features sorted and unique, and each form through
@@ -496,7 +600,8 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
   that has ended (completed, canceled or timed out; remembered for
   `-session-timeout` ms, at most `-max-sessions` of them) is `not-allowed`
   with `<session-expired/>`; anything else is `bad-request` with
-  `<bad-sessionid/>` (XEP-0050 4.6). An unknown node is `item-not-found`.
+  `<bad-sessionid/>` (XEP-0050 4.6), both with a `<text/>` that says to run
+  the command again. An unknown node is `item-not-found`.
   `action` (default `execute`) outside the five XEP-0050 actions is
   `bad-request` with `<malformed-action/>` (not understood); a first
   request with anything but `execute` or `cancel`, or a continuation with
@@ -604,7 +709,10 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
    `-domain`); a component's ping carries `from` = `-domain` and `to` =
    `-ping-to`, and only an answer from `-ping-to` counts (a missing `from`
    is not the server's on a component stream). A component session with no
-   `-ping-to` is not probed. This module always passes `-ping-to` =
+   `-ping-to` is not probed. The interval counts from the last read or the
+   last write, whichever is longer ago: a server may close a component it
+   reads nothing from (Openfire, six minutes, with no ping of its own),
+   however much it told it meanwhile. This module always passes `-ping-to` =
    `-server`.
 2. **The server domain** is `-server`, by default `-domain` minus its
    leftmost label. It is the ping's target and "the server" of the answer

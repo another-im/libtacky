@@ -28,7 +28,7 @@ tests/client/mock_session.tcl); the namespace was `::tacky::session` until
     tacky::xmpp::session::console_backlog H -> list of {dir xml bytes ts}
     tacky::xmpp::session::status H -> dict state connected ready sm_enabled encrypted
                                      cert_exception resumable csi unacked pending durable_h attempt
-                                     retry_in_ms last_error last_heard_ms slept link {..}
+                                     retry_in_ms last_error last_heard_ms slept address {..} link {..}
     tacky::xmpp::session::fast_token_stored H TOKEN
     tacky::xmpp::session::finishing SCRIPT
 
@@ -99,7 +99,13 @@ Two words are the Tcl session's own: `-mode component` needs `-port` (no
 fallback to 5222), and `-ping-to DOMAIN` (default "": the keepalive's ping
 goes to `-domain`) names where the XEP-0199 ping goes; a component stream,
 whose `-domain` is its own, is pinged only when it is set, the ping carries
-`from` = `-domain`, and only an answer from DOMAIN counts. `-sm 0` (default
+`from` = `-domain`, and only an answer from DOMAIN counts. `-addresses
+{{HOST PORT} ..}` (since 1.5.0) stands in for `-host` and `-port`: several
+addresses of one server, a dial that ends before Ready followed at once by
+one to the next, the backoff once each has been tried, a stream error that
+refuses (`REFUSALS`) staying at the address that said it (session.tcl
+NextAddress); `status`'s `address` is the one in use or dialled next,
+`{host H port P}`, "" for an SRV or WebSocket dial. `-sm 0` (default
 1) asks for no XEP-0198 even when the server offers it: no `<enable/>` and
 no `<resume/>`, on either path. `-iap` (XEP-0509 Initial Authentication
 Pipelining, iap.tcl) and `-happy-eyeballs` (XEP-0495, eyeballs.tcl) are

@@ -143,7 +143,7 @@ proc ::mxc::plainDm {} {
 # ---- discovery -------------------------------------------------------------------
 
 test matrix-calls-a-chat-is-callable-when-its-gateway-carries-calls \
-    {the chat list's callable is 1 for a Matrix 1:1 chat whose gateway advertises https://ns.another.im/matrix-e2e/0#calls, and 0 (with start refused) when it does not} \
+    {the chat list's callable is 1 for a Matrix 1:1 chat whose gateway advertises https://ns.another.im/megolm/0#calls, and 0 when it does not, the start of a call in the chat, encrypted, refused} \
     {*}$::mxc::env -body {
         ::mxg::up c
         set with [dict get [c chatlist EntryFor $::mxg::BOBJID] callable]
@@ -155,6 +155,9 @@ test matrix-calls-a-chat-is-callable-when-its-gateway-carries-calls \
             j feature -var $::mxg::NS
         }}]
         set without [dict get [c chatlist EntryFor $::mxg::BOBJID] callable]
+        ::mxg::dm
+        c matrix RoomInfo $::mxg::BOBJID ::list
+        ::mxg::pump
         set refused [catch {c calls start -to $::mxg::BOBJID} err]
         list $with $roomCallable $without $refused [string match "*takes no calls*" $err]
     } -result {1 0 0 1 1}
@@ -408,6 +411,227 @@ test matrix-calls-our-call-over-bobs-ring \
             [lmap x [c calls list] {list [dict get $x sid] [dict get $x state]}]
         string map [list $sid SID $sid2 SID2] $out
     } -result {{<Ended> -sid zzz -outcome declined -direction in -video 0 -reason tie-break} zzz 1 SID 2 {<Ended> -sid SID2 -outcome unanswered -direction out -video 0 -reason tie-break} 1 {{abc ringing}}}
+
+# ---- calls in the clear: as Jingle (since 1.5.0) ---------------------------------
+
+namespace eval ::mxc {
+    variable JMI urn:xmpp:jingle-message:0
+    variable JINGLE urn:xmpp:jingle:1
+    variable BOBFULL $::mxg::BOBJID/matrix
+    # Firefox's voice and video offer (fixtures/sdp-browsers): the video
+    # port 0 with a=bundle-only.
+    variable FIREFOX [apply {dir {
+        set f [open [lindex [glob [file join $dir fixtures sdp-browsers firefox-*-voice-video-offer.sdp]] 0] rb]
+        set sdp [string map {\n \r\n} [read $f]]
+        close $f
+        return $sdp
+    }} [file dirname [file normalize [info script]]]]
+}
+
+# A gateway that carries calls as Jingle: its users announce XEP-0353, and
+# it announces the events of encrypted chats when EVENTS.
+proc ::mxc::jingleGateway {{events 1}} {
+    set ::mxg::Calls $events
+    set ::mxg::UserFeatures [list urn:xmpp:jingle:1 urn:xmpp:jingle:apps:rtp:1 urn:xmpp:jingle:apps:rtp:audio \
+        urn:xmpp:jingle:transports:ice-udp:1 urn:xmpp:jingle:apps:dtls:0 $::mxc::JMI]
+}
+
+# What went to bob on the stream of a call: the JMI elements and the
+# actions of the Jingle iqs, in order.
+proc ::mxc::wire {} {
+    set out {}
+    foreach s $::mxg::Wire {
+        if {![string match $::mxg::BOBJID* [xsearch $s -get @to]]} continue
+        foreach n [dict get $s children] {
+            if {[dict getdef $n ns ""] eq $::mxc::JMI} { lappend out [dict get $n tag] }
+            if {[dict getdef $n ns ""] eq $::mxc::JINGLE} { lappend out [xsearch $n -get @action] }
+        }
+    }
+    return $out
+}
+
+proc ::mxg::gw::jingle {cl s q to} { ::mxg::answer $cl $s result }
+
+proc ::mxc::jmi {action sid} {
+    c conn feed [j message -from $::mxc::BOBFULL -to [::mxg::full c] -type chat {
+        j $action -ns $::mxc::JMI -id $sid {
+            if {$action eq "propose"} { j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio }
+        }
+    }]
+    ::mxg::pump
+}
+
+# Bob's SDP as the Jingle ACTION.
+proc ::mxc::session {action sid sdp} {
+    set jingle [::jinglesdp::from_sdp $sdp -creator initiator -initiator [expr {$action eq "session-initiate"}]]
+    dict set jingle attrs action $action
+    dict set jingle attrs sid $sid
+    c conn feed [j iq -type set -id gw[incr ::mxg::EvSeq] -from $::mxc::BOBFULL -to [::mxg::full c] { j #as-is $jingle }]
+    ::mxg::pump
+}
+
+test matrix-calls-in-a-plain-chat-go-as-jingle \
+    {in a chat that is not encrypted a call to a Matrix user goes as to any contact: <propose/>, session-initiate to the device that proceeds, no m.call.* event; the accept makes it active} \
+    {*}$::mxc::env -body {
+        ::mxc::jingleGateway
+        ::mxg::up c
+        ::mxc::plainDm
+        set ::mxg::Wire {}
+        set sid [c calls start -to $::mxg::BOBJID]
+        ::mxg::pump
+        ::mxc::jmi proceed $sid
+        mockmedia::drive localDescription [::mxc::pc] $::mxc::OFFER offer
+        ::mxg::pump
+        ::mxc::session session-accept $sid $::mxc::BOB_ANSWER
+        mockmedia::drive connectionState [::mxc::pc] connected
+        ::mxg::pump
+        set out [list [::mxc::wire] [lindex [::mxc::lastEvent <Active>] 0] [llength [::mxc::sentPlain m.call.invite]]]
+        c calls hangup -sid $sid
+        ::mxg::pump
+        lappend out [lrange [::mxc::wire] end-1 end] [lreplace [lindex [calls_logged $::mxg::BOBJID] end] 2 2]
+        string map [list $sid SID] $out
+    } -result {{propose session-initiate} <Active> 0 {session-terminate finish} {ended out 0 SID}}
+
+test matrix-calls-in-a-plain-chat-nothing-announced \
+    {a gateway that announces no calls at all, its users neither: a call in a chat that is not encrypted is still XEP-0353's} \
+    {*}$::mxc::env -body {
+        set ::mxg::Calls 0
+        ::mxg::up c
+        ::mxc::plainDm
+        set ::mxg::Wire {}
+        c calls start -to $::mxg::BOBJID
+        ::mxg::pump
+        list [::mxc::wire] [llength [::mxc::sentPlain m.call.invite]]
+    } -result {propose 0}
+
+test matrix-calls-a-plain-chat-is-callable-by-what-its-user-announces \
+    {a gateway without the events: the row of a chat that is not encrypted becomes callable when its user's disco#info names XEP-0353, asked once; an encrypted one's does not, and its call is refused} \
+    {*}$::mxc::env -body {
+        ::mxc::jingleGateway 0
+        ::mxg::up c
+        ::mxc::plainDm
+        c matrix RoomInfo $::mxg::BOBJID ::list
+        ::mxg::pump
+        set ask {dict get [c chatlist EntryFor $::mxg::BOBJID] callable}
+        eval $ask
+        ::mxg::pump
+        eval $ask
+        ::mxg::pump
+        set out [eval $ask]
+        set asked 0
+        foreach g $::mxg::Got {
+            set s [lindex $g 1]
+            if {[xsearch $s -get @to] eq $::mxg::BOBJID
+                    && [llength [xsearch $s query -ns http://jabber.org/protocol/disco#info]]} { incr asked }
+        }
+        dict set ::mxg::Rooms [::mxg::roomOfJid $::mxg::BOBJID] encrypted 1
+        c matrix RoomInfo $::mxg::BOBJID ::list
+        ::mxg::pump
+        lappend out $asked [eval $ask] [catch {c calls start -to $::mxg::BOBJID}]
+    } -result {1 1 0 1}
+
+test matrix-calls-never-jingle-in-an-encrypted-chat \
+    {in an encrypted chat a call is events inside Megolm, whatever its user announces, also when this device first hears of the encryption as the call is placed; the gateway's Jingle and JMI for it change nothing, and its <propose/> does not ring} \
+    {*}$::mxc::env -body {
+        ::mxc::jingleGateway
+        ::mxg::up c
+        ::mxg::dm
+        set ::mxg::Wire {}
+        set sid [::mxc::callOut [::mxg::roomOfJid $::mxg::BOBJID]]
+        set out [list [::mxc::wire] [llength [::mxc::read m.call.invite]] [llength [::mxc::sentPlain m.call.invite]]]
+        set n [llength [mockmedia::calls SetRemoteDescription]]
+        ::mxc::session session-accept $sid $::mxc::BOB_ANSWER
+        ::mxc::jmi reject $sid
+        lappend out [expr {[llength [mockmedia::calls SetRemoteDescription]] - $n}] [llength [c calls list]]
+        c calls hangup -sid $sid
+        ::mxg::pump
+        ::mxc::jmi propose forged1
+        lappend out [llength [c calls list]] [::mxc::wire]
+    } -result {{} 1 0 0 1 0 {}}
+
+test matrix-calls-no-way-in-an-encrypted-chat \
+    {a chat whose encryption is first heard of as the call is placed, its gateway without the events: the call fails, nothing sent} \
+    {*}$::mxc::env -body {
+        ::mxc::jingleGateway 0
+        ::mxg::up c
+        ::mxg::dm
+        set ::mxg::Wire {}
+        set sid [c calls start -to $::mxg::BOBJID]
+        ::mxg::pump
+        string map [list $sid SID] [list [::mxc::wire] [::mxc::lastEvent <Failed>] [llength [c calls list]]]
+    } -result {{} {<Failed> -sid SID -outcome failed -direction out -video 0 -reason {the gateway takes no calls in an encrypted chat}} 0}
+
+test matrix-calls-the-chat-turns-encrypted-while-it-rings \
+    {a call begun as Jingle, the chat encrypted before its session: the session-initiate does not go out in the clear, and the call fails} \
+    {*}$::mxc::env -body {
+        ::mxc::jingleGateway
+        ::mxg::up c
+        set room [::mxc::plainDm]
+        set ::mxg::Wire {}
+        set sid [c calls start -to $::mxg::BOBJID]
+        ::mxg::pump
+        ::mxc::jmi proceed $sid
+        dict set ::mxg::Rooms $room encrypted 1
+        c matrix RoomInfo $::mxg::BOBJID ::list
+        ::mxg::pump
+        mockmedia::drive localDescription [::mxc::pc] $::mxc::OFFER offer
+        ::mxg::pump
+        string map [list $sid SID] [list [expr {"session-initiate" in [::mxc::wire]}] [::mxc::lastEvent <Failed>]]
+    } -result {0 {<Failed> -sid SID -outcome failed -direction out -video 0 -reason {the chat is encrypted now}}}
+
+test matrix-calls-hung-up-before-its-way-is-known \
+    {a call hung up while the gateway is still asked whether the chat is encrypted ends with nothing sent, and stays over when the answer comes} \
+    {*}$::mxc::env -body {
+        ::mxc::jingleGateway
+        ::mxg::up c
+        ::mxc::plainDm
+        set ::mxg::Wire {}
+        set sid [c calls start -to $::mxg::BOBJID]
+        c calls hangup -sid $sid
+        ::mxg::pump
+        list [::mxc::wire] [llength [::mxc::sentPlain m.call.invite]] [llength [::mxc::sentPlain m.call.hangup]] [llength [c calls list]]
+    } -result {{} 0 0 0}
+
+test matrix-calls-bobs-jingle-call-in-a-plain-chat \
+    {the gateway's <propose/> rings, our <proceed/> goes to it on the stream, and its session-initiate of Firefox's offer, the video bundle-only, is applied with both sections; our session-accept has both contents} \
+    {*}$::mxc::env -body {
+        ::mxc::jingleGateway
+        ::mxg::up c
+        ::mxc::plainDm
+        set ::mxg::Wire {}
+        ::mxc::jmi propose bobcall1
+        c calls accept -sid bobcall1
+        ::mxg::pump
+        ::mxc::session session-initiate bobcall1 $::mxc::FIREFOX
+        set applied [lindex [mockmedia::calls SetRemoteDescription] end]
+        set sdp [lindex $applied [lsearch -exact $applied -sdp]+1]
+        set out [list [::mxc::wire] [regexp -all -inline -line {^m=\w+ \d+} $sdp]]
+        mockmedia::drive localDescription [::mxc::pc] [string map {actpass active "m=video 0" "m=video 9" "a=bundle-only\r\n" ""} $::mxc::FIREFOX] answer
+        ::mxg::pump
+        foreach s $::mxg::Wire {
+            set jn [xsearch $s jingle -ns $::mxc::JINGLE -get node]
+            if {$jn ne "" && [xsearch $jn -get @action] eq "session-accept"} {
+                lappend out [xsearch $jn content -gather @name]
+            }
+        }
+        set out
+    } -result {{ringing proceed} {{m=audio 9} {m=video 9}} {0 1}}
+
+test matrix-calls-an-older-gateway-keeps-the-events \
+    {a gateway that announces the events, its users no XEP-0353, gets the call in a chat that is not encrypted as the events, and no Jingle; a Firefox invite's bundle-only video there rings as video, with both contents} \
+    {*}$::mxc::env -body {
+        ::mxg::up c
+        set room [::mxc::plainDm]
+        set ::mxg::Wire {}
+        set sid [::mxc::callOut $room]
+        set out [list [::mxc::wire] [llength [::mxc::sentPlain m.call.invite]]]
+        c calls hangup -sid $sid
+        ::mxg::pump
+        ::mxc::callIn $room bobcall1 $::mxc::FIREFOX
+        c calls accept -sid bobcall1
+        ::mxg::pump
+        lappend out [lindex [::mxc::lastEvent <Incoming>] end] [dict keys [dict get [calls_state] bobcall1 contents]]
+    } -result {{} 1 1 {0 1}}
 
 # ---- during the call ---------------------------------------------------------------
 

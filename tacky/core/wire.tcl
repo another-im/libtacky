@@ -305,7 +305,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         omemo_wipe  {ok bool renewed bool device int results {list {dict {device int this bool}}}}
         audio_device {default bool}
         camera      {facing int}
-        call_row    {peer_ringing bool video_local bool video_remote bool sas_committed bool sas {list int} sas_emoji list sas_names list held bool audio_muted bool video_muted bool peer_held bool peer_audio_muted bool peer_video_muted bool}
+        call_row    {since int peer_ringing bool video_local bool video_remote bool sas_committed bool sas {list int} sas_emoji list sas_names list held bool audio_muted bool video_muted bool peer_held bool peer_audio_muted bool peer_video_muted bool}
         ice_server  {}
         goto_result {messages {list message} anchor int bounded_before bool bounded_after bool}
         form        {legacy bool fields {list form_field} reported {list {dict {}}} items {list {list {dict {value list}}}}}
@@ -325,7 +325,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         xep_support {supported bool}
         node        {attrs {map string} children {list node}}
         mux_service {may_create bool policy mux_policy}
-        mux_policy {create list local_domains list max_rooms_per_user int slug_max_length int invite_max_lifetime int invite_max_uses int}
+        mux_policy {create list local_domains list max_rooms_per_user int slug_max_length int invite_max_lifetime int invite_max_uses int encrypted_lobby bool create_by_presence bool}
         mux_room_item {}
         mux_channel_info {position int requires list}
         mux_room   {is_room bool members int online int channels int public bool token_invite bool guests bool features list channel mux_channel_info member bool hats {list hat}}

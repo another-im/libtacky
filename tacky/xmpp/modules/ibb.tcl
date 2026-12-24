@@ -78,7 +78,7 @@ tacky::type tacky_ibb {
         set to $opts(-to)
         set block $opts(-block-size)
         if {$sid eq "" || $to eq ""} { error "ibb open: -to and -sid required" }
-        if {![string is integer -strict $block] || $block < 1 || $block > $MAX_BLOCK} {
+        if {![::tacky::xmpp::isint $block] || $block < 1 || $block > $MAX_BLOCK} {
             error "ibb open: -block-size must be 1..$MAX_BLOCK"
         }
         if {[info exists Out($sid)]} { error "ibb open: stream $sid already open" }
@@ -223,7 +223,7 @@ tacky::type tacky_ibb {
     method OnOpen {stanza node sid from} {
         set block [xsearch $node -get @block-size]
         set form [xsearch $node -get @stanza]
-        if {$sid eq "" || ![string is integer -strict $block] || $block < 1} {
+        if {$sid eq "" || ![::tacky::xmpp::isint $block] || $block < 1} {
             $self IqError $stanza bad-request
             return
         }
@@ -267,7 +267,7 @@ tacky::type tacky_ibb {
             return
         }
         set seq [xsearch $node -get @seq]
-        if {![string is integer -strict $seq] || $seq != [dict get $st seq]} {
+        if {![::tacky::xmpp::isint $seq] || $seq != [dict get $st seq]} {
             unset In($sid)
             $self IqError $stanza unexpected-request
             $self SendClose [dict get $st peer] $sid

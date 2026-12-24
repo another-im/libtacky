@@ -1537,14 +1537,8 @@ tacky::type tacky_bookmarks {
                             continue
                         }
                         set attrs [dict get $setting attrs]
-                        set setCat [expr {
-                            [dict exists $attrs identity-category]
-                                ? [dict get $attrs identity-category] : ""
-                        }]
-                        set setType [expr {
-                            [dict exists $attrs identity-type]
-                                ? [dict get $attrs identity-type] : ""
-                        }]
+                        set setCat [if {[dict exists $attrs identity-category]} {dict get $attrs identity-category}]
+                        set setType [if {[dict exists $attrs identity-type]} {dict get $attrs identity-type}]
                         if {$setCat eq $category && $setType eq $type} {
                             lappend kept {*}[dict get $setting children]
                             continue

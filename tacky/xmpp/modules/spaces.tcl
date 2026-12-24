@@ -305,7 +305,7 @@ proc ::tacky::spaces::parent {iq} {
 }
 
 proc ::tacky::spaces::uri {service node} {
-    return "xmpp:$service?;node=[::tacky::UriEncode $node]"
+    return "xmpp:[::tacky::XmppUriPath $service]?;node=[::tacky::UriEncode $node]"
 }
 
 # xmpp:service?;node=NODE (XEP-0060 §12.22's form, an empty query type),

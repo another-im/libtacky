@@ -267,10 +267,13 @@
         "sas_emoji": {"type": "list<string>"},
         "sas_names": {"type": "list<string>"},
         "sid": {"type": "string"},
+        "since": {"type": "timestamp_us", "doc": "Since 1.5.0. When the call first connected, as <Active> tells it; absent before."},
         "state": {"type": "string", "doc": "`proposed|ringing|proceeded|new|connecting|active`; nothing terminal is ever listed."},
         "video_local": {"type": "bool", "required": true},
         "video_muted": {"type": "bool", "required": true, "doc": "We muted our video (set_mute, set_video off)."},
-        "video_remote": {"type": "bool", "required": true, "doc": "The peer sends video: the call has a video content whose senders include it. On an incoming call its propose says so at first; on ours it is false until the peer accepts, and is then what its accept says (since 1.5.0; false for the whole call before). A renegotiation moves it (<Renegotiated>). A peer whose camera is off keeps it true: that is peer_video_muted."}
+        "video_preview": {"type": "string", "doc": "Since 1.5.0. Our self-view, as the last <VideoPreview> told it: its `name` with a native media backend, its `id` with the `host` one. Absent while there is none, and always on a page with its own peer connection."},
+        "video_remote": {"type": "bool", "required": true, "doc": "The peer sends video: the call has a video content whose senders include it. On an incoming call its propose says so at first; on ours it is false until the peer accepts, and is then what its accept says (since 1.5.0; false for the whole call before). A renegotiation moves it (<Renegotiated>). A peer whose camera is off keeps it true: that is peer_video_muted."},
+        "video_track": {"type": "string", "doc": "Since 1.5.0. The peer's video, as the last <VideoTrack> told it: its `name` or `id`, as video_preview. Absent while there is none; it promises no picture (video_remote and peer_video_muted say that)."}
       }
     },
     "CallStats": {
@@ -379,7 +382,7 @@
         "ask": {"type": "string", "doc": "`subscribe` while our own request is unanswered."},
         "autojoin": {"type": "bool", "required": true},
         "bot": {"type": "bool", "doc": "Since 1.2.0. A 1:1 chat whose contact is a bot: its disco identity (through the XEP-0115 caps of a device online, or a disco#info answer of theirs) has category `client` type `bot`, on any server, a gateway's users among them. Learnt lazily and kept in the account's store, so a restart has it before any answer; a later answer that says otherwise changes it and the row is said again. False for a room, a room PM, a secret chat and a contact not (yet) known to be a bot."},
-        "callable": {"type": "bool", "doc": "Whether the peer can take a call right now: an online resource of a 1:1 contact advertises Jingle RTP audio over ICE-UDP (`tacky_caps`; and XEP-0353 or, since 1.5.0, DTLS-SRTP in its place: a client need not announce XEP-0353, and calls start copes with both), or the chat is a Matrix user's through a gateway that carries calls (since 1.2.0; since 1.3.0 https://ns.another.im/megolm/0#calls)."},
+        "callable": {"type": "bool", "doc": "Whether the peer can take a call right now: an online resource of a 1:1 contact advertises Jingle RTP audio over ICE-UDP (`tacky_caps`; and XEP-0353 or, since 1.5.0, DTLS-SRTP in its place: a client need not announce XEP-0353, and calls start copes with both), or the chat is a Matrix user's through a gateway that carries calls (since 1.2.0; since 1.3.0 https://ns.another.im/megolm/0#calls; since 1.5.0, in a chat that is not encrypted, also one whose users announce XEP-0353)."},
         "channel": {"type": "bool", "doc": "Since 1.2.0. A room (kind `muc`) that is a broadcast channel: its disco#info carries a `https://ns.another.im/room/1` form whose `kind` is `channel` (a gateway's Telegram channel). Learnt from the room's disco#info and kept in the account's store, so a restart has it before the room answers again; a later answer that says otherwise changes it and the row is said again. False for every other room (a group, supergroup, forum or gigagroup, and a plain XEP-0045 room) and for every 1:1 chat."},
         "closed": {"type": "bool", "doc": "Whether the user closed the chat (`chatlist close`): the row stays -- a contact is still a contact, a room's bookmark still there -- but a front end leaves it out of its conversations until a new message or `chatlist reopen` clears it."},
         "encrypted_possible": {"type": "bool"},
@@ -402,8 +405,9 @@
         "muted": {"type": "string", "doc": "Whether the chat's alerts are muted, the expiry (`muted_until`) applied; `notify` says it in one word. `1` or `0`, as a string. Documented since 1.5.0 (it was always sent)."},
         "muted_until": {"type": "string"},
         "mux_category": {"type": "string", "doc": "Since 1.3.0-rc4, beside mux_room: the heading the room's channel list puts the channel under (its space node item's, or its disco#info's, `category`), as last learnt: the room's list read, its notifications, the channel's disco#info; empty for none or not known. A workspace's `room_categories` rules match it."},
-        "mux_encryption": {"type": "string", "doc": "Since 1.5.0-beta1, a MUX room's or channel's row: how its messages go, known before the first one is written: `none` (the lobby, or a clear channel: not end-to-end encrypted, to be shown so in the list, the header and at the composer), `omemo` or `megolm` (MuxChannel.encryption). Also on the row of a channel known as encrypted whose record went, and of a channel's address on a MUX service that has not said what it is: such a chat takes nothing in the clear. Absent for other chats."},
+        "mux_encryption": {"type": "string", "doc": "Since 1.5.0-beta1, a MUX room's or channel's row: how its messages go, known before the first one is written: `none` (not end-to-end encrypted, to be shown so in the list, the header and at the composer), `omemo` (since 1.5.0-beta2 a room's lobby too) or `megolm`. Since 1.5.0-beta2 also `unknown`: an address on a MUX service that has not said what it is, a room's or a channel's; what is written meanwhile waits for it, and nothing goes in the clear (every lobby is so after an upgrade from before, until its room has answered once); and `unsupported`: a lobby encrypted in a way this client does not know, where nothing with content can be written (an update of the app may). Before 1.5.0-beta2 an unknown channel's address said `omemo`. Also on the row of a channel whose record went. Absent for other chats."},
         "mux_kind": {"type": "string", "doc": "Since 1.3.0-rc1, beside mux_room: the channel's kind, text, voice or feed."},
+        "mux_lobby_choice": {"type": "string", "doc": "Since 1.5.0-beta2, on the row of a MUX room whose lobby is not encrypted (mux_encryption `none`), and which this device knew as a plain MUC room and used OMEMO in: `ask`, we go on encrypting there and the user can be asked once, on opening it, whether to (`Not everyone here encrypts. Keep encrypting your messages?`); `required`, OMEMO is not possible there any more, and what is written waits until the user has chosen. Answered with mux `lobby_choice`. Absent when there is nothing to ask."},
         "mux_room": {"type": "jid", "doc": "Since 1.3.0-rc1. A room row that is a MUX channel (its disco#info carries the https://ns.another.im/mux/0#channel form): the MUX room it belongs to, so a host groups a room's channels under it (the lobby's is its own JID). Learnt from the channel's disco#info and kept in the account's store; absent for every other row."},
         "name": {"type": "string", "doc": "The room's bookmark name, else (since 1.2.1) the name the room's disco#info identity gives, kept across restarts (a bookmark `accept_invite` or `bookmarks join` wrote names none); for a MUC PM the nick when nothing else names it; for a person the roster name, else the nick they publish (XEP-0172 over PEP), else the nick their own latest 1:1 message or subscribe carried (XEP-0172 §4.2/§4.3; never a room's, a PM's or a relayed one, never for a JID the roster names). \"\" when none says."},
         "name_source": {"type": "string", "doc": "Since 1.1.3, for a person's row: what `name` comes from, `roster` (the user's own name for the contact), `pep` (the nick the person publishes) or `carried` (the nick a stranger's own message or subscribe carried, which nobody vouched for: show the address beside it); '' for a room's, a PM's or no name. A carried nick arrives with control and invisible format characters (bidi overrides, zero-width) taken out."},
@@ -1864,7 +1868,7 @@
       "fields": {
         "autojoin": {"type": "bool", "doc": "The bookmark's autojoin (the lobby's is true)."},
         "category": {"type": "string", "doc": "The heading it is listed under; empty for none."},
-        "encryption": {"type": "string", "doc": "Since 1.5.0-beta1. How its messages go, before the first one: `none` (the lobby, and a clear channel: https://ns.another.im/mux/clear/0 in its requirements, an ordinary XEP-0045 room that is never encrypted into), `omemo` or `megolm`, as kept on this device: the first mode learnt for the JID stays (ModeConflict). A host shows `none` as not encrypted; there is no switch in either direction."},
+        "encryption": {"type": "string", "doc": "Since 1.5.0-beta1. How its messages go, before the first one: `none` (a lobby in the clear, and a clear channel: https://ns.another.im/mux/clear/0 in its requirements, an ordinary XEP-0045 room that is never encrypted into), `omemo` (since 1.5.0-beta2 a lobby too, mux-0 6.4) or `megolm`; since 1.5.0-beta2 also `unsupported` (a lobby encrypted in a way this client does not know: nothing with content can be written there) and `unknown` (the address has not said yet). As kept on this device: the first mode learnt for the JID stays (ModeConflict). A host shows `none` as not encrypted; there is no switch in either direction."},
         "jid": {"type": "jid", "required": true, "doc": "The channel's JID."},
         "kind": {"type": "string", "required": true, "doc": "text, voice or feed."},
         "name": {"type": "string", "doc": "Its name."},
@@ -1880,7 +1884,7 @@
       "kind": "object",
       "fields": {
         "category": {"type": "string", "doc": "The heading it is listed under; empty for none."},
-        "encryption": {"type": "string", "doc": "Since 1.5.0-beta1. none, omemo or megolm, as MuxChannel's."},
+        "encryption": {"type": "string", "doc": "Since 1.5.0-beta1. How its messages go, as MuxChannel's: none, omemo or megolm. Since 1.5.0-beta2 a room's own JID (its lobby) says omemo where the lobby is end-to-end encrypted (mux-0 6.4; before, always none), or `unsupported`, encrypted in a way this client does not know: nothing with content can be written there."},
         "kind": {"type": "string", "required": true, "doc": "text, voice or feed."},
         "position": {"type": "int", "doc": "Its place in the room's channel list."},
         "privacy": {"type": "string", "doc": "inherit, hats or explicit."},
@@ -1903,6 +1907,7 @@
       "kind": "object",
       "fields": {
         "channels": {"type": "list<MuxChannel>", "required": true, "doc": "The channels made (jid, kind, name)."},
+        "encryption": {"type": "string", "doc": "Since 1.5.0-beta2, a room's creation: what the service made its lobby, `none`, `omemo` or `unsupported` (MuxChannelInfo.encryption), also when `encryption` was not given: since the service's 0.4.0-beta2 a private group's or a team's lobby is encrypted by default. The lobby's entry in `channels` says it too. Absent for a channel's creation."},
         "invite": {"type": "MuxInvite", "doc": "Since 1.3.0-rc1: the invite link a `meeting` room is made with (its <created><invite uri expire/>), for its creator to share: token, uri and expire set, no id (revoke_invite takes its token). Absent for any other template."},
         "room": {"type": "jid", "required": true, "doc": "The room's JID."}
       }
@@ -1959,6 +1964,7 @@
       "kind": "object",
       "fields": {
         "archives": {"type": "list<MuxArchive>", "doc": "Each subscribed channel's archive bounds."},
+        "encryption": {"type": "string", "doc": "Since 1.5.0-beta2: how the lobby's messages go, as kept on this device (MuxChannelInfo.encryption)."},
         "nick": {"type": "string", "doc": "Our room-wide nick."},
         "occupant_id": {"type": "string", "doc": "Our occupant id there (XEP-0421), the same in every channel of the room."},
         "permissions": {"type": "MuxPermissions", "doc": "Our permissions in the lobby."},
@@ -2035,7 +2041,9 @@
       "fields": {
         "anonymous_users": {"type": "string", "doc": "Since 1.3.0-rc1: the regular expression the service finds anonymous logins of its server by (`anonymous-users`, local parts); empty when the operator says the server has none, so guests cannot sign in there."},
         "create": {"type": "list<string>", "doc": "Who may create: admins, local, allowlist, token, anyone."},
+        "create_by_presence": {"type": "bool", "doc": "Since 1.5.0-beta2: joining an address nobody uses makes a room there, as in XEP-0045 (`create-by-presence`, mux-0 4.3); false from a service that does not say."},
         "create_challenge": {"type": "string", "doc": "none, captcha or pow (XEP-0158)."},
+        "encrypted_lobby": {"type": "bool", "doc": "Since 1.5.0-beta2: a room's lobby can be made end-to-end encrypted (`encrypted-lobby`, mux-0 6.4), so `create`'s `encryption` can be offered; false from a service that does not say (its lobbies are never encrypted)."},
         "invite_max_lifetime": {"type": "int", "doc": "The longest an invite lives, in seconds."},
         "invite_max_uses": {"type": "int", "doc": "The most uses of one invite; 0 for no bound."},
         "local_domains": {"type": "list<string>", "doc": "The domains `local` means."},
@@ -2051,6 +2059,7 @@
       "fields": {
         "avatar": {"type": "string", "doc": "Its avatar's hash; empty for none."},
         "description": {"type": "string", "doc": "Its description."},
+        "encryption": {"type": "string", "doc": "Since 1.5.0-beta2: the room's lobby is end-to-end encrypted, `omemo` (`unsupported`: in a way this client does not know), or not, `none`: a visitor without an account cannot write in an encrypted one."},
         "expire": {"type": "timestamp_us", "doc": "When the invite expires; 0 for never."},
         "guests": {"type": "bool", "doc": "Since 1.3.0-rc1: the room lets guests in (its `guests`), so a join page offers the guest's way in."},
         "inviter": {"type": "string", "doc": "The issuer's nick."},
@@ -2209,7 +2218,7 @@
         "legacy_jids": {"type": "list<jid>", "required": true, "doc": "Since 1.0.0-beta2. The recipients (the peer, or members of a room) with a usable device that speaks OMEMO 0.3 alone (on a 0.3 device list and not on their OMEMO 2 one), sorted; whatever the mode, so under `modern` these are the ones not reached. Empty when there are none."},
         "peer_supports": {"type": "string", "required": true, "doc": "`yes`: the peer announces an OMEMO device, or has had one on record here (once seen with OMEMO a peer keeps the default on, so a withheld list cannot turn the chat to plaintext); `no`: every device list we speak is known and empty (no node, a server without PEP, a gateway's transport JID); `unknown`: a list is still to come (prepare_chat fetches them). For a room: `yes` when it is eligible (members-only, non-anonymous), `unknown` while it has not said, `no` otherwise."},
         "profiles": {"type": "list<string>", "required": true, "doc": "Since 1.0.0-beta2. The OMEMO versions a message to the chat would be written in now, best first: `v2` (OMEMO 2), `legacy` (OMEMO 0.3), both (a chat whose recipients' devices are mixed gets the double envelope), or none while no device of theirs can be written to (lists still to come, none trusted, a chat without OMEMO). From the recipients' devices alone -- the peer's, or every member's of a room; our own other devices are not counted -- each usable for a send (trusted, or undecided under blind trust) under the best version its lists name that the chat's `mode` allows. Whether the chat is encrypted at all is `enabled`."},
-        "reason": {"type": "string", "required": true, "doc": "Why, as one word: `explicit` (on, switched on by the user), `default` (on by default: the peer has OMEMO, or its lists are still to come and a send waits for them), `off_by_user`, `peer_unsupported` (off by default: the peer announces no OMEMO device), `room_not_eligible` (a room that is not members-only and non-anonymous, or that a gateway serves, or a MUX channel made without encryption), `unavailable` (this build has no OMEMO), `channel` (since 1.3.0-rc7: on, always: a MUX channel, OmemoRoomStatus.channel)."},
+        "reason": {"type": "string", "required": true, "doc": "Why, as one word: `explicit` (on, switched on by the user), `default` (on by default: the peer has OMEMO, or its lists are still to come and a send waits for them), `off_by_user`, `peer_unsupported` (off by default: the peer announces no OMEMO device), `room_not_eligible` (a room that is not members-only and non-anonymous, or that a gateway serves, or a MUX channel made without encryption), `unavailable` (this build has no OMEMO), `channel` (since 1.3.0-rc7: on, always: a MUX channel, OmemoRoomStatus.channel), `mode_pending` (since 1.5.0-beta2: a MUX room's own address that has not said yet whether its lobby is encrypted, ChatEntry.mux_encryption `unknown`; `enabled` is true because nothing is sent there in the clear meanwhile, and what is written waits: show neither a padlock nor an open one until <ChatState> says otherwise, a moment on a live connection), `room_was_encrypted` (since 1.5.0: on, though the room is not eligible any more -- it says it is no longer members-only or non-anonymous, or its service a gateway -- because messages were encrypted in it here before, or the user switched OMEMO on in it: what is written there fails, never goes in the clear, until the user switches encryption off for the chat with set_enabled; a host says so and offers the switch)."},
         "unknown_lists": {"type": "list<string>", "doc": "Since 1.5.0. The OMEMO versions the chat may be written in, `v2` and/or `legacy`, whose device list of the peer is not known on this connection: not read yet, or the server answered its read with a passing error and it is asked for again. A message to the chat waits, pending, until every one of them is known, since a version left out would leave devices out: when one stays here while a message waits, that list is why. Empty for a room, for the account itself and for a peer without OMEMO."}
       }
     },
@@ -4645,7 +4654,7 @@
       }
     },
     "calls": {
-      "doc": "One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a Matrix user through a gateway, signalled as Matrix VoIP events: the sid is the Matrix call_id), and the page-side media bridge the browser uses.",
+      "doc": "One-to-one Jingle audio and video calls (and, since 1.2.0, the same calls with a Matrix user through a gateway, signalled as Matrix VoIP events in an encrypted chat, the sid being the Matrix call_id; since 1.5.0 as Jingle in any other, where the gateway carries that), and the page-side media bridge the browser uses.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/calls.tcl"],
       "methods": {
@@ -10899,12 +10908,13 @@
         },
         "create": {
           "kind": "request",
-          "doc": "Create a MUX room on a service (the <create/> IQ with the #roomconfig form); we are its owner.",
+          "doc": "Create a MUX room on a service (the <create/> IQ with the #roomconfig form); we are its owner. Without `encryption` the service decides, and from its 0.4.0-beta2 on a private group or a team that is not public, not open and takes no guests gets an end-to-end encrypted lobby: **every member of such a group then sees every other member's address** (OMEMO needs them), where before only its admins did. A host tells the user so before it is made.",
           "since": "1.3.0-rc1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "creation_token": {"type": "string", "doc": "A creation token, when the policy asks one."},
             "description": {"type": "string", "doc": "Its description."},
+            "encryption": {"type": "string", "doc": "Since 1.5.0-beta2. The lobby's mode, chosen here for good (mux-0 6.4): `omemo`, end-to-end encrypted: members alone read it, every member sees every member's address, and no guest without an account can write; `none`: not encrypted. To be offered only where MuxPolicy.encrypted_lobby is true: the policy is read before anything is made, and a service without it answers `omemo` with \"This service makes no encrypted rooms\" and is asked `none` as before. A room made otherwise than asked is the error `mode_mismatch`, a newline, the room's JID, a newline and what it is: the room exists, and the user is told before anything is written. Absent: the service's default (MuxCreated.encryption says which)."},
             "guests": {"type": "bool", "doc": "Since 1.3.0-rc1: guests may join (the service's default when absent: 1 for a public room or a meeting, else 0)."},
             "join_model": {"type": "string", "doc": "open, knock, invite (default) or closed."},
             "name": {"type": "string", "required": true, "doc": "The room's name."},
@@ -11056,6 +11066,18 @@
           },
           "reply": "string",
           "notes": "<Left> follows; the space node's notifications are no longer taken."
+        },
+        "lobby_choice": {
+          "kind": "request",
+          "doc": "The user's answer about a room that is not encrypted and that we encrypted in (<LobbyChoice>, ChatEntry.mux_lobby_choice). encrypt and clear set the chat's OMEMO switch too, where it can be changed later; that switch answers the question as well.",
+          "since": "1.5.0-beta2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "choice": {"type": "string", "required": true, "doc": "encrypt: keep encrypting; clear: write unencrypted; dismiss: not answered, which keeps encrypting."},
+            "room": {"type": "jid", "required": true, "doc": "The room's bare JID."}
+          },
+          "reply": "string",
+          "notes": "The answer is what is left to ask: empty, or `required` where OMEMO is not possible: only clear ends that, and what is written waits until then. An error for a room with no such question."
         },
         "overwrites": {
           "kind": "request",
@@ -11315,12 +11337,21 @@
             "room": {"type": "jid", "required": true, "doc": "The room's JID."}
           }
         },
+        "LobbyChoice": {
+          "doc": "A room this device knew as a plain MUC room, and used OMEMO in, is a MUX room now whose lobby is not encrypted (mux-0 6.4: a group in which some encrypt and some do not). We go on encrypting; the host may ask the user once, on opening the room, and answers with `lobby_choice`. Dismissing or not answering means going on encrypting. Told when the state changes; the chat's row carries it (ChatEntry.mux_lobby_choice). Each device asks for itself; one installed anew does not. In the state `required` what the user writes there is kept pending and is not sent until they have answered, with no time limit: a host that does not show the question leaves those messages waiting for good, so it must show it (or call `lobby_choice`) wherever it lets the user write.",
+          "since": "1.5.0-beta2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "room": {"type": "jid", "required": true, "doc": "The room's JID."},
+            "state": {"type": "string", "required": true, "doc": "ask: the question can be asked; required: OMEMO is not possible there, and what is written waits for the choice; empty: nothing to ask any more."}
+          }
+        },
         "ModeConflict": {
-          "doc": "A MUX channel says of its encryption something else than it was known for on this device: known as encrypted it says it is clear, or known as clear it says it is encrypted; or a voice channel carries the clear mark. It is encrypted here from then on, for good, and its sends fail rather than go in the clear. To be told to the user. The first mode is kept per JID, outliving the channel's record, a restart, a leave and a rename by its service: a channel deleted and made again under the same JID without encryption stays encrypted here too (the safe side; another JID is another channel). Told once per change of what is claimed, in a run.",
+          "doc": "A MUX channel says of its encryption something else than it was known for on this device: known as encrypted it says it is clear, or known as clear it says it is encrypted; or a voice channel carries the clear mark. It is encrypted here from then on, for good, and its sends fail rather than go in the clear. To be told to the user. The first mode is kept per JID, outliving the channel's record, a restart, a leave and a rename by its service: a channel deleted and made again under the same JID without encryption stays encrypted here too (the safe side; another JID is another channel). Told once per change of what is claimed, in a run. Since 1.5.0-beta2 a room's lobby too (channel is the room), only when it was known as encrypted: one known as clear that turns encrypted is encrypted from then on without a word.",
           "since": "1.5.0-beta1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "channel": {"type": "jid", "required": true, "doc": "The channel's JID."},
+            "channel": {"type": "jid", "required": true, "doc": "The channel's JID; the room's own for its lobby."},
             "claimed": {"type": "string", "required": true, "doc": "What it says now: clear or encrypted."},
             "kept": {"type": "string", "required": true, "doc": "What it was known as: clear or encrypted. Encrypted is what it is taken as either way."},
             "room": {"type": "jid", "required": true, "doc": "The room it belongs to."}

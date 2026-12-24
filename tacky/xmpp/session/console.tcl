@@ -156,7 +156,7 @@ proc ::tacky::xmpp::session::console::Record {S dir node {bytes ""}} {
     if {![Tapping $S]} return
     if {[catch {Render $dir $node $bytes} line]} {
         # The error's text may quote the element: not shown either.
-        set tag [expr {[catch {dict get $node tag} t] ? "?" : $t}]
+        set tag [if {[catch {dict get $node tag} t]} {string cat "?"} else {string cat $t}]
         set line [list "<!-- an element not shown: a <$tag/> the console could not render -->" \
             [expr {$bytes eq "" ? 0 : $bytes}]]
     }
@@ -187,10 +187,10 @@ proc ::tacky::xmpp::session::console::Header {S dir what} {
     if {![Tapping $S]} return
     if {$dir eq "out"} {
         set attrs $what
-        set ns [expr {[dict exists $attrs xmlns] ? [dict get $attrs xmlns] : "jabber:client"}]
+        set ns [if {[dict exists $attrs xmlns]} {dict get $attrs xmlns} else {string cat "jabber:client"}]
     } else {
         set attrs [dict get $what attrs]
-        set ns [expr {[dict exists $attrs xmlns] ? [dict get $attrs xmlns] : "jabber:client"}]
+        set ns [if {[dict exists $attrs xmlns]} {dict get $attrs xmlns} else {string cat "jabber:client"}]
     }
     set a ""
     dict for {k v} $attrs {

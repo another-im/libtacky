@@ -349,12 +349,12 @@ test message-mucsub-a-row-read-before-the-room-vouched-takes-its-authors-correct
         $::_client message OnSubscribedRoomMessage $::room \
             [sub_msg bot "yes, it is (39s)" r2 -origin b-2 -id b-2 -occ occ-b -thread T -replace b-1]
         sub_answer_info {urn:xmpp:occupant-id:0 urn:xmpp:sid:0}
-        # Another occupant naming the same message changes nothing, and is
-        # no message of its own (issue #102).
+        # Another occupant naming the same message changes nothing in it:
+        # its words are a message of their own.
         $::_client message OnSubscribedRoomMessage $::room \
             [sub_msg eve "forged" r3 -origin e-1 -id e-1 -occ occ-e -thread T -replace b-1]
         list [list $occ] [sub_thread T]
-    } -result {{{}} {{yes, it is (39s)}}}
+    } -result {{{}} {{yes, it is (39s)} forged}}
 
 test message-mucsub-a-decline-is-no-stranger-when-subscribed \
     {the stranger rule lets a subscribed room through as it does a joined one} \

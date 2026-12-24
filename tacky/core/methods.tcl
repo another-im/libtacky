@@ -189,8 +189,8 @@ namespace eval ::tacky::core::wire {
         mux {
             catalogue channels create create_channel create_hat
             default_subscriptions delete_channel destroy hats invite invites
-            join leave overwrites participants permissions preview
-            revoke_invite room rooms service services
+            join leave lobby_choice overwrites participants permissions
+            preview revoke_invite room rooms service services
             set_default_subscriptions set_nick set_overwrites set_subscription
             subscriptions summary update_channel update_room
         }
@@ -692,6 +692,7 @@ namespace eval ::tacky::core::wire {
         mux/invites {acc room}
         mux/join {acc room}
         mux/leave {acc room}
+        mux/lobby_choice {acc choice room}
         mux/overwrites {acc channel}
         mux/participants {acc room}
         mux/permissions {acc jid}
@@ -1489,6 +1490,7 @@ namespace eval ::tacky::core::wire {
         mux/invites {acc jid room jid}
         mux/join {acc jid room jid}
         mux/leave {acc jid room jid}
+        mux/lobby_choice {acc jid room jid}
         mux/overwrites {acc jid channel jid}
         mux/participants {acc jid room jid}
         mux/permissions {acc jid jid jid}

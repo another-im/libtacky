@@ -42,7 +42,7 @@ import api as S
 PACKAGES = [
     ('tacky::xmpp', 'tacky/xmpp',
      ['tacky/xmpp/xmpp.tcl', 'tacky/xmpp/jid.tcl', 'tacky/xmpp/node.tcl',
-      'tacky/xmpp/xsearch.tcl', 'tacky/xmpp/forms.tcl'], None),
+      'tacky/xmpp/xsearch.tcl', 'tacky/xmpp/number.tcl', 'tacky/xmpp/forms.tcl'], None),
     ('tacky::xmpp::sce', 'tacky/xmpp', ['tacky/xmpp/sce.tcl'], None),
     ('tacky::xmpp::otr', 'tacky/xmpp', ['tacky/xmpp/otr.tcl'], None),
     ('tacky::xmpp::mtproto', 'tacky/xmpp', ['tacky/xmpp/mtproto.tcl'], None),
