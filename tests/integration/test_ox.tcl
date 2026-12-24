@@ -120,4 +120,24 @@ namespace eval ::test::ox_int {
         lappend out [dict get [row $B $PEER $three] is_outgoing] \
             [dict getdef [row $B $PEER $three] untrusted_sender 0]
     } -result {openpgp 0 1 openpgp 1 0}
+
+    test ox-int-a-contact-that-publishes-later {
+        a chat set to OpenPGP whose contact has no key: the message fails and says so; once the contact publishes one the server tells us, and the same message tried again goes, though the contact's keys were read a moment ago
+    } -constraints withServer -setup { ::test::ox_int::setup } -cleanup { ::test::ox_int::cleanup } -body {
+        variable ME
+        variable PEER
+        set a [tacky client $ME]
+        set p [tacky client $PEER]
+        ask $a ensure -new 1
+        $a ox set_enabled -jid $PEER -value 1
+        set one "too early [clock microseconds]"
+        $a message send -chat $PEER -body $one
+        waitUntil {[dict get [row $a $PEER $one] server_status] eq "failed"}
+        set out [list [dict get [row $a $PEER $one] fail_reason] [dict get [$a ox chat_state -jid $PEER] reason]]
+        ask $p ensure -new 1
+        settle 1000
+        $a message retry -chat $PEER -id [dict get [row $a $PEER $one] id]
+        waitUntil {[row $p $ME $one] ne ""}
+        lappend out [dict get [row $p $ME $one] encryption]
+    } -result {encrypt peer_no_key openpgp}
 }

@@ -429,6 +429,109 @@ test ox-a-first-message-waits-for-the-keys {
         [lindex [xsearch [lindex $d 1] openpgp -ns $::NS] 0]] payload] 0] body }]
 } -result {pending pending {one two}}
 
+test ox-a-message-written-as-the-chat-is-set-goes {
+    a message written right after `ox set_enabled`, while that is still reading the contact's keys, goes once they are there; so does one written while the host's trust_list or a list event reads them
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set out {}
+    foreach how {set_enabled trust_list event} {
+        switch -- $how {
+            set_enabled { c ox set_enabled -jid bob@example.org -value 1 }
+            trust_list { c ox trust_list -jid bob@example.org -command [list set ::t] }
+            event {
+                c conn feed [j message -type headline -from bob@example.org -to ann@example.net/phone {
+                    j event -ns http://jabber.org/protocol/pubsub#event { j items -node $::LIST {
+                        j #as-is [::tacky::xmpp::client::ox::ListItem [list [list [e ox fingerprint] 2030-01-01T00:00:00Z]]] } } }]
+            }
+        }
+        c message send -chat bob@example.org -body $how
+        lappend out [dict get [::oxf::last c bob@example.org] server_status]
+        ::oxf::pump
+        lappend out [llength $::oxf::Dropped]
+    }
+    set out
+} -result {pending 1 pending 2 pending 3}
+
+test ox-a-message-written-as-the-chat-is-set-hears-of-no-key {
+    a message written right after `ox set_enabled` on a device that has no key while the account's is on another: it fails with why once the server has said so, and does not wait for good
+} {*}$::oxf::common -body {
+    ::oxf::up {c e} {}
+    ::oxf::publish ann@example.net 2026-01-01T00:00:00Z [list $::oxf::BobPub] e
+    c setting set -key openpgp_enabled -value 1
+    c ox set_enabled -jid bob@example.org -value 1
+    c message send -chat bob@example.org -body words
+    set out [dict get [::oxf::last c bob@example.org] server_status]
+    ::oxf::pump
+    set r [::oxf::shown c bob@example.org]
+    lappend out [dict get $r server_status] [dict get $r fail_reason] \
+        [string match "*on another device: restore it with the backup code, or verify that device" [dict get $r error]]
+    # And the next one at once, with the same words.
+    ::oxf::say c again
+    lappend out [expr {[dict get [::oxf::shown c bob@example.org] error] eq [dict get $r error]}] [llength $::oxf::Dropped]
+} -result {pending failed encrypt 1 1 0}
+
+test ox-a-message-waits-for-no-key-for-ever {
+    a message written right after `ox set_enabled` to a contact whose server never answers fails with why once the request has run out; tried again when the server says there is no key it fails with that, and goes once there is one
+} {*}$::oxf::common -body {
+    ::oxf::up {c e} c
+    tacky::clock freeze
+    set ::oxf::Mute bob@example.org
+    c ox set_enabled -jid bob@example.org -value 1
+    c message send -chat bob@example.org -body words
+    ::oxf::pump
+    set look {{} { set r [::oxf::shown c bob@example.org]; list [dict get $r server_status] [dict getdef $r fail_reason ""] [dict getdef $r error ""] }}
+    set out [list [apply $look]]
+    tacky::clock advance 61000
+    ::oxf::pump
+    lappend out [apply $look]
+    set ::oxf::Mute {}
+    foreach key {0 1} {
+        if {$key} {
+            e setting set -key openpgp_enabled -value 1
+            e ox ensure [list set ::oxf::got(e)]
+            ::oxf::pump
+        }
+        c ox trust_list -jid bob@example.org -command [list set ::t]
+        c message retry -chat bob@example.org -id [dict get [::oxf::shown c bob@example.org] id]
+        ::oxf::pump
+        lappend out [apply $look]
+    }
+    lappend out [llength $::oxf::Dropped]
+} -result {{pending {} {}} {failed encrypt {their OpenPGP keys could not be read}} {failed encrypt {they have no OpenPGP key}} {pending {} {}} 1}
+
+test ox-a-send-waits-for-our-own-key-no-longer-than-a-bound {
+    a message written on a device with no key while the server never says whether the account has one, in its key list or in the sync store: no key is made beside one that may exist, the message fails with what to do, and once the server answers a retry makes the key and goes
+} {*}$::oxf::common -body {
+    ::oxf::up {c e} e
+    e ox ensure [list set ::oxf::got(e)]
+    ::oxf::pump
+    tacky::clock freeze
+    set out {}
+    foreach what {list sync} {
+        set ::oxf::MuteNodes [expr {$what eq "list" ? $::LIST : ""}]
+        c setting set -key openpgp_enabled -value 1
+        if {$what eq "sync"} {
+            set tier [c sync tier secret]
+            oo::objdefine $tier method ready {} { return 0 }
+        }
+        c ox set_enabled -jid bob@example.org -value 1
+        c message send -chat bob@example.org -body $what
+        ::oxf::pump
+        lappend out [dict get [::oxf::shown c bob@example.org] server_status]
+        tacky::clock advance [expr {$what eq "list" ? 61000 : 121000}]
+        ::oxf::pump
+        set r [::oxf::shown c bob@example.org]
+        lappend out [dict get $r server_status] [dict get $r fail_reason] [dict get $r error] [c ox fingerprint]
+        if {$what eq "list"} { c setting set -key openpgp_enabled -value 0; ::oxf::pump }
+    }
+    oo::objdefine $tier deletemethod ready
+    tacky::clock advance 61000
+    c message retry -chat bob@example.org -id [dict get $r id]
+    ::oxf::pump
+    lappend out [expr {[c ox fingerprint] ne ""}] [llength $::oxf::Dropped]
+} -result {pending failed encrypt {whether the account has an OpenPGP key could not be read from the server: try again later} {} pending failed encrypt {whether another device of the account has its OpenPGP key could not be read: try again later, or make a new key} {} 1 1}
+
 test ox-a-link-that-drops-loses-nothing {
     the link drops while a contact's keys are being read for a message of ours and for one of his: a new session reads them again, ours goes and his is signed
 } {*}$::oxf::common -body {
