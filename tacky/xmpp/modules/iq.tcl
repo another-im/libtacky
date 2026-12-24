@@ -190,7 +190,7 @@ tacky::type iq {
                     }
                 }
                 if {$handler ne ""} {
-                    {*}$handler $stanza
+                    ::tacky::xmpp::refusal::during $stanza {*}$handler $stanza
                 } else {
                     jlog debug "Unrequested response?" -stanza $stanza
                 }
@@ -416,12 +416,13 @@ tacky::type iq {
         if {$to ne ""} {
             set optionalFrom [list -from $to]
         }
-        {*}$handler [j iq {*}$optionalFrom -type error -id $id {
+        set answer [j iq {*}$optionalFrom -type error -id $id {
             j error -type $errType {
                 j $condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
                 j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body $text
             }
         }]
+        ::tacky::xmpp::refusal::during $answer {*}$handler $answer
     }
 
     # Use: $client iq defer NSLIST ... $client iq release
@@ -530,7 +531,7 @@ tacky::type iq {
                     j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Not sent: $err"
                 }
             }]
-            tacky::clock after idle [list {*}$command $answer]
+            tacky::clock after idle [list ::tacky::xmpp::refusal::during $answer {*}$command $answer]
             return
         }
     }

@@ -756,6 +756,9 @@ tacky::type tacky_vcard {
 
     variable client
     variable CachedVCard ""
+    # Whether the server's last word on our vcard-temp was that it offers
+    # none (OnFetchResult): the vCard4 item is then our whole profile.
+    variable TempOff 0
 
     # XEP-0292: our own <vcard/> as the server holds it ("" for none) and
     # whether it has been read (or written) this session.
@@ -780,6 +783,7 @@ tacky::type tacky_vcard {
     typevariable NS_OWNER http://jabber.org/protocol/pubsub#owner
     typevariable CONVERSION urn:xmpp:pep-vcard-conversion:0
     typevariable MaxHashes 512
+    typevariable NO_CARDS "The server keeps no profile: it offers neither vcard-temp nor PEP"
     # An error that says the card is not there, or not ours to read: what
     # the person shows us is nothing, which is an answer, not a failure.
     typevariable NONE_CONDITIONS {item-not-found service-unavailable
@@ -1185,22 +1189,36 @@ tacky::type tacky_vcard {
     # XEP-0084 metadata -- the picture gone for everyone (the tester on
     # 0.7.17: "You set an avatar, all fine, then you change the name -- the
     # avatar is gone"). $onerror (given the error text) runs instead of
-    # $command when that cannot be read.
-    method Fetch {{command ""} {onerror ""}} {
+    # $command when that cannot be read. $without runs instead of either when
+    # the server does not offer vcard-temp at all (issue #153): for `get` and
+    # `set`, which then have the vCard4 item alone (TempOff).
+    method Fetch {{command ""} {onerror ""} {without ""}} {
         $client iq request \
             -to [jid bare [$client cget -jid]] \
             -payload [j vCard -ns vcard-temp] \
-            -command [mymethod OnFetchResult $command $onerror]
+            -command [mymethod OnFetchResult $command $onerror $without]
     }
 
-    method OnFetchResult {command onerror stanza} {
+    method OnFetchResult {command onerror without stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
             # Only item-not-found says there is no vCard.  A timeout or any
             # other refusal says nothing about what the server holds, and
             # publishing over it from an empty one would erase FN, N, EMAIL
             # and PHOTO: the change fails and the cache stays unfetched.
+            # service-unavailable and feature-not-implemented say vcard-temp
+            # is not offered: it is then neither written nor mirrored to, so
+            # there is nothing to erase, and the vCard4 item is the profile.
             set err [stanza_error $stanza]
             if {[dict get $err condition] ne "item-not-found"} {
+                if {[dict get $err condition] in {service-unavailable feature-not-implemented}} {
+                    set TempOff 1
+                    set CachedVCard ""
+                    if {$without ne ""} {
+                        $client emit vcard <Update>
+                        {*}$without
+                        return
+                    }
+                }
                 $client emit vcard <Update>
                 if {$onerror ne ""} { {*}$onerror [ErrorText $err] }
                 return
@@ -1214,6 +1232,7 @@ tacky::type tacky_vcard {
                 set CachedVCard [j vCard -ns vcard-temp]
             }
         }
+        set TempOff 0
         $self KeepOwnTemp
         $client emit vcard <Update>
         $self AnnouncePhoto
@@ -1342,7 +1361,7 @@ tacky::type tacky_vcard {
         set own [$client bare]
         if {$jid eq ""} {
             # Our own as held: the old reply's fields, the profile's beside them.
-            set p [$self Profile $own [expr {$CachedVCard ne ""}]]
+            set p [$self Profile $own [expr {$CachedVCard ne "" || ($TempOff && $OwnV4Known)}]]
             if {$command ne ""} { {*}$command $p; return }
             return $p
         }
@@ -1354,7 +1373,8 @@ tacky::type tacky_vcard {
             return $p
         }
         if {$jid eq $own} {
-            $self Fetch [mymethod FetchOwnV4 [mymethod AnswerOwn $command] $onerror] $onerror
+            set next [mymethod FetchOwnV4 [mymethod AnswerOwn $command] $onerror]
+            $self Fetch $next $onerror $next
             return
         }
         $self Refresh $jid {v4 temp} $command $onerror
@@ -1422,9 +1442,17 @@ tacky::type tacky_vcard {
     # Our own vCard4 item, read into OwnV4; then $command (no arguments).
     # Only item-not-found (or a server with no PEP) says there is none: any
     # other refusal leaves it unknown and reaches $onerror, so a `set` never
-    # writes over an item it could not read.
+    # writes over an item it could not read. A server that refuses the item
+    # as a thing it does not offer may only be without PEP for now, so what
+    # is held stays unknown (asked again by the next `set`); where it offers
+    # no vcard-temp either (TempOff) there is no profile to read or write,
+    # which is $onerror's.
     method FetchOwnV4 {{command ""} {onerror ""}} {
         if {[$client pubsub pep] eq "unsupported"} {
+            if {$TempOff} {
+                if {$onerror ne ""} { {*}$onerror $NO_CARDS }
+                return
+            }
             set OwnV4 ""
             set OwnV4Known 1
             if {$command ne ""} { {*}$command }
@@ -1437,9 +1465,12 @@ tacky::type tacky_vcard {
 
     method OnOwnV4 {command onerror stanza} {
         set card ""
+        set known 1
         if {[xsearch $stanza -get @type] eq "error"} {
             set err [stanza_error $stanza]
-            if {[dict get $err condition] ni {item-not-found feature-not-implemented service-unavailable}} {
+            set known [expr {[dict get $err condition] eq "item-not-found"}]
+            if {!$known && ($TempOff
+                    || [dict get $err condition] ni {feature-not-implemented service-unavailable})} {
                 if {$onerror ne ""} { {*}$onerror [ErrorText $err] }
                 return
             }
@@ -1450,7 +1481,7 @@ tacky::type tacky_vcard {
         set own [$client bare]
         set before [$self Fields $own]
         set OwnV4 $card
-        set OwnV4Known 1
+        set OwnV4Known $known
         $self Keep $own v4 $card
         $self Announce $own $before
         if {$command ne ""} { {*}$command }
@@ -1665,7 +1696,7 @@ tacky::type tacky_vcard {
         }
         set next [mymethod SetOwnV4 $changes $access $command $onerror]
         if {$CachedVCard eq ""} {
-            $self Fetch $next $onerror
+            $self Fetch $next $onerror $next
         } else {
             {*}$next
         }
@@ -1688,6 +1719,10 @@ tacky::type tacky_vcard {
                 if {$onerror ne ""} {
                     {*}$onerror "The server offers no PEP service: only a public profile can be written"
                 }
+                return
+            }
+            if {$TempOff} {
+                if {$onerror ne ""} { {*}$onerror $NO_CARDS }
                 return
             }
             $self SetTemp $changes $access $command $onerror
@@ -1777,6 +1812,14 @@ tacky::type tacky_vcard {
     # cannot check (L11: documented, not
     # verified; Prosody's mod_vcard_legacy is the case in point).
     method SetTemp {changes access command onerror} {
+        if {$TempOff} { $self AnswerOwn $command; return }
+        if {$CachedVCard eq ""} {
+            # Dropped since (another write refused, the link lost): never
+            # written from nothing over a card not read.
+            set next [mymethod SetTemp $changes $access $command $onerror]
+            $self Fetch $next $onerror $next
+            return
+        }
         if {[$client pubsub ownFeature $CONVERSION] eq "supported"} {
             $self Fetch [mymethod SetTempConverted $changes $access $command $onerror] $onerror
             return

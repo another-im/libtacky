@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 715 methods, 265 events, 268 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 715 methods, 265 events, 269 types.
 
 ## Contents
 
@@ -347,6 +347,37 @@ With a token, the request gets one reply:
     ["result", 1, ["alice@example.com", "bob@example.com"]]
     ["error", 1, "no such account: nobody@example.com"]
 
+A host started with the option `-error-detail 1` (`--error-detail 1` for
+`tackyd-json`; since 1.5.0) gets a fourth element in an error reply when a
+stanza error is behind it, with the defined condition and the type (RFC
+6120, 8.3). Without the option an error reply always has three elements, as
+before 1.5.0, so turn it on only in a host whose reader takes four:
+
+    ["error", 1, "Not possible here", {"condition": "forbidden", "type": "auth"}]
+
+The message is the same with or without it. `condition` is `unknown` when the
+error named none, `type` is `""` when it had none. libtacky answers some
+requests itself in the same words: `remote-server-timeout` (`wait`) when no
+answer came, `policy-violation` (`modify`) for a request too large to send,
+`undefined-condition` (`cancel`) when the account was closed or disabled
+meanwhile. An error without `condition` is one of the call itself (a
+bad argument, no such account), or one libtacky cannot put down to a single
+refusal. A request made of several (a file's upload slot, a list out of many
+nodes) names the refusal it failed on.
+
+An error the library raises with a code of its own has it as `code`, the
+code's words joined by spaces, so a host need not match the message:
+
+    ["error", 2, "...", {"code": "CHATS ENCRYPT"}]
+    ["error", 3, "...", {"code": "TACKY MODULE_OFF ox"}]
+
+These are the codes the handbook writes in braces ({CHATS ENCRYPT}, {WEBXDC
+ENCRYPTED}, {OMEMO FINGERPRINT_MISMATCH}); one it writes without its last
+words (a limit in bytes, a name) is given without them too. The words never
+hold a path, an address or a peer's text. An error with no code has none.
+The object is `ErrorDetail` in the schema; read every field as optional, and
+leave alone what you do not know.
+
 Without a token, nothing comes back, and errors arrive as
 `error <MethodError>`.
 
@@ -622,15 +653,15 @@ The account list: add, change, enable and remove accounts, and link a second dev
 - `reset_sasl_pin`: Forget what the account signed in with before (its pin, account `sasl2`): the next sign-in records it afresh, on trust. For a host whose user knows the server changed; a server never lowers a pin.
 - `server_info`: What the account's server is and does, for a "server info" screen like Conversations': the connection as negotiated (transport, TLS, SASL, SM), the server's software (XEP-0092, asked with a 5 s bound and left out when it does not say), its disco#info with the XEP-0128 forms, a checklist of the XEPs a client cares about, each read from what the session already learned (stream features, the server's and the account's disco#info, the domain's services) and never guessed, HTTP upload, push, and the caps this client advertises. Answers within about 5 s whatever the server does; what is not known yet is false or empty.
 - `set`: Change stored fields of an existing account without enabling or creating anything.
-- `trust_certificate`: Pin the exact certificate a `<CertificateUntrusted>` named for its host, until removed, for the use it came from (since 1.3.8: the XMPP connection or the HTTPS transfers); an exception held there ends, and an enabled account reconnects. Only that certificate is accepted on the host, whatever the verification said of it (issuer, expiry, name); the TLS handshake's signature is still checked. The browser build cannot honour it: the page's TLS is the browser's. Since 1.3.8 a pin does not count as verified for signing in: an XMPP connection whose certificate only a pin lets through signs in with SCRAM (-PLUS when it can bind) or a channel-bound FAST token, never an OAuth token or HT-SHA-256-NONE, and PLAIN only when the account's `sasl2` is 0 (else conn \<AuthError\> `code` CERT_PINNED_ONLY).
+- `trust_certificate`: Pin the exact certificate a `<CertificateUntrusted>` named for its host, until removed, for the use it came from (since 1.3.8: the XMPP connection or the HTTPS transfers); a pin held for the other use stays (since 1.5.0; before, it was replaced), an exception held there ends unless it answered the other use's refusal alone, and an enabled account reconnects. Only that certificate is accepted on the host, whatever the verification said of it (issuer, expiry, name); the TLS handshake's signature is still checked. The browser build cannot honour it: the page's TLS is the browser's. Since 1.3.8 a pin does not count as verified for signing in: an XMPP connection whose certificate only a pin lets through signs in with SCRAM (-PLUS when it can bind) or a channel-bound FAST token, never an OAuth token or HT-SHA-256-NONE, and PLAIN only when the account's `sasl2` is 0 (else conn \<AuthError\> `code` CERT_PINNED_ONLY).
 - `unregister`: Remove the account at the server (XEP-0077 3.2, a \<remove/\> with no `to`). Answers "" on the server's result, from whichever of the server, the bare JID or this session's full JID sends it, or when the server ends the stream while the removal is out as 3.2 says it SHOULD: with \<conflict/\> (ejabberd, "User removed") or \<not-authorized/\> (Prosody), with its footer once it has acknowledged the \<remove/\> (XEP-0198, or the ping that stands in for it), or by refusing the next dial's sign-in as not-authorized. Any other stream error (a restart, a timeout, a redirect), a footer or WebSocket close the ack has not preceded, and a link that drops are no answer: the request waits. The account is disabled before the answer (`<Disabled>`) and dials no more until it is enabled again; its row and data stay until `remove`. A refusal is an error reply with the server's words, and so is a request made with the link down that its deadline answers; that request is then withdrawn, the server never gets it.
-- `untrust_certificate`: Forget the pin and the exception for the host: its next certificate is judged as any other. No reconnect.
+- `untrust_certificate`: Forget the pins, for both uses, and the exception for the host: its next certificate is judged as any other. No reconnect.
 - `user_agent_id`: This device's XEP-0388 user-agent id for the account, made once and kept.
 - `xml_console`: Turn the account's XML console on or off. While on, every top-level element written to or read from the account's stream (headers, SASL, stream management, every stanza) is an `account <XmlConsole>`, credentials redacted. Per account, in memory only, off at start and after a restart, never persisted and never written to the log. A host counts the traffic by summing the events' bytes. With the installation setting `xml_console_backlog` at N \> 0 the session also keeps the last N elements (and 2 MiB of their text at most) while the console is off, and turning it on answers them as `backlog`, so a console opened after something went wrong shows what led to it.
 
 Internal, the modules' own plumbing rather than an API: `clear_fast_token`, `fast_token_used`, `live_client`, `reroll_resource`, `resource`, `store_fast_token`.
 
-`CertificateTrust`: One host's entry in `account certificates` or `setting certificates`: the pin and/or the exception the user accepted. `expired`: The exception has ended. `ignore_sha256`: Since 1.2.0: the SHA-256 (AB:CD:...) of the one certificate the exception accepts, empty when there is none. An exception stored before 1.2.0-rc3 names none and reads as expired. `ignore_until`: The end of the exception, 0 when there is none. `ignored_at`: When the exception was taken, 0 when there is none. `pin_use`: Since 1.3.8: what the pin is for, `xmpp` (the account's XMPP connection) or `https` (its HTTPS transfers), the source of the `<CertificateUntrusted>` it answered; empty for both (a pin taken before 1.3.8, one whose refusal did not tell, and every one of the installation's list). `sha256`: The pinned leaf's SHA-256 (AB:CD:...), empty when none is pinned. `trusted_at`: When it was pinned, 0 when not.
+`CertificateTrust`: One host's entry in `account certificates` or `setting certificates`: the pin and/or the exception the user accepted. Since 1.5.0 a host has two entries when a certificate was pinned for each use (`pin_use` tells them apart), the exception then in both. `expired`: The exception has ended. `ignore_sha256`: Since 1.2.0: the SHA-256 (AB:CD:...) of the one certificate the exception accepts, empty when there is none. An exception stored before 1.2.0-rc3 names none and reads as expired. `ignore_until`: The end of the exception, 0 when there is none. `ignored_at`: When the exception was taken, 0 when there is none. `pin_use`: Since 1.3.8: what the pin is for, `xmpp` (the account's XMPP connection) or `https` (its HTTPS transfers), the source of the `<CertificateUntrusted>` it answered; empty for both (a pin taken before 1.3.8, one whose refusal did not tell, and every one of the installation's list). `sha256`: The pinned leaf's SHA-256 (AB:CD:...), empty when none is pinned. `trusted_at`: When it was pinned, 0 when not.
 
 `AccountPasswordCheck`: Whether the server takes a password (account check_password, since 1.5.0). `condition`: The refusal's RFC 6120 condition: not-authorized (a wrong password, or no such account), credentials-expired or account-disabled. Empty when valid. `reason`: The server's own words for the refusal, the condition when it sent none; not translated. Empty when valid. `valid`: 1: the server signed the account in with it. 0: it refused it.
 
@@ -681,8 +712,8 @@ Events:
                                     sha256: string, source: string, detail?: string,
                                     exception_ended?: bool, issuer?: string,
                                     not_after?: timestamp_s, not_before?: timestamp_s,
-                                    previous_sha256?: string, registration?: bool, subject?: string,
-                                    token?: string}
+                                    previous_sha256?: string, previous_use?: string,
+                                    registration?: bool, subject?: string, token?: string}
     account <Connected> {acc?: jid}
     account <ConversationsImportProgress> {acc: jid, done: int, path: string, phase: string,
                                            total: int}
@@ -757,7 +788,8 @@ Internal, the modules' own plumbing rather than an API: `session`.
 
 Events:
 
-    register <Error> {message: string, token: string}           dynamic
+    register <Error> {message: string, token: string, condition?: string, text?: string,
+                      type?: string}   dynamic
     register <Form> {challenge: string, challenges: string, token: string} dynamic
     register <MediaReady> {token: string, var: string}          dynamic
     register <Progress> {message: string, token: string}        dynamic
@@ -918,7 +950,7 @@ Events:
                                     source: string, detail?: string, exception_ended?: bool,
                                     issuer?: string, not_after?: timestamp_s,
                                     not_before?: timestamp_s, previous_sha256?: string,
-                                    subject?: string}
+                                    previous_use?: string, subject?: string}
     setting <Changed> {acc?: jid, dev?: int, key?: string, synced?: bool, value?: string}
 
 - `<CertificateUntrusted>`: A request of no account (`http request`: the SSO broker) refused the server's certificate; the request failed as before, and `setting trust_certificate` or `setting ignore_certificate_errors` is the user's answer. The account event's fields without `acc`. The same refusal is reported once a minute at most, so a lookup per keystroke does not ask per keystroke; an answer lets the next one through at once. Never from the browser build, whose TLS is the page's.
@@ -1209,7 +1241,8 @@ XEP-0191 blocking: the server-side block list. Support is read off the server's 
 Events:
 
     blocking <Changed> {acc: jid, list?: [string]}
-    blocking <GatewayError> {acc: jid, error: string, gateway: jid, jids: [string], op: string}
+    blocking <GatewayError> {acc: jid, error: string, gateway: jid, jids: [string], op: string,
+                             condition?: string, text?: string, type?: string}
 
 - `<Changed>`: The block list changed.
 - `<GatewayError>`: Since 1.1.9: a gateway refused the copy of a block, unblock or report sent to it (see blocking block). The account's server's answer is unaffected; the refusal is logged too.
@@ -1826,13 +1859,15 @@ Events:
 
     notify <MissedCall> {acc: jid, jid: jid, reason: string, sid: string, timestamp: timestamp_us,
                          video: bool, nick?: string}
-    notify <Notify> {acc: jid, body?: string, edited?: bool, id?: string, jid?: jid, mention?: bool,
+    notify <Notify> {acc: jid, body?: string, edited?: bool, file_duration?: int,
+                     file_kind?: string, id?: string, jid?: jid, mention?: bool,
                      message_id?: string, nick?: string, quiet?: bool, server_id?: string,
                      silent?: bool, spoiler?: bool, timestamp?: int, unread?: int,
                      unreadable?: string}
     notify <Sealed> {acc: jid, chat: jid, encrypted: bool, kind: string, silent: bool,
-                     timestamp: timestamp_us, id?: string, mention?: bool, name?: string,
-                     nick?: string, quiet?: bool, server_id?: string, unreadable?: string}
+                     timestamp: timestamp_us, file_duration?: int, file_kind?: string, id?: string,
+                     mention?: bool, name?: string, nick?: string, quiet?: bool, server_id?: string,
+                     unreadable?: string}
     notify <SealedRead> {acc: jid, chat: jid, timestamp: timestamp_us}
     notify <Settings> {acc: jid, jid?: jid, mentions?: bool, muted?: bool, quiet?: bool,
                        until?: string}
@@ -1872,7 +1907,7 @@ OMEMO encryption: per-chat switch, devices, trust and fingerprints.
     omemo set_device_label {acc: jid, label?: string}           -> string
     omemo set_enabled {acc: jid, jid: jid, value: bool}         -> bool
     omemo set_mode {acc: jid, jid: jid, mode: OmemoMode}        -> string
-    omemo trust {acc: jid, device: int, jid: jid, state: string, blind?: bool} -> string
+    omemo trust {acc: jid, device: int, jid: jid, state: string, blind?: bool, fingerprint?: string} -> string
     omemo trust_list {acc: jid, jid: jid}                       -> [OmemoTrust]
     omemo trust_uri {acc: jid, jid?: jid}                       -> string
     omemo wipe_own_device {acc: jid, device: int, profile?: string} -> OmemoWipe
@@ -2071,9 +2106,9 @@ Profiles: XEP-0292 vCard4 over PEP and XEP-0054 vcard-temp as one profile; our n
 - `clear_name`: Clear the name fields of our vCard.
 - `clear_photo`: Clear the photo of our vCard.
 - `fetch`: Fetch a JID's vCard from the server and answer its common fields. Before 1.0.0-beta2 the reply was an undescribed dict of the four name fields; it is now VcardCard (email and tel are lists). Since 1.1.7 `set` and `get` -jid speak both vCard4 and vcard-temp; this method stays vcard-temp's.
-- `get`: A profile: with no jid our own as held (no request); with a jid its vCard4 item (PEP) and its vcard-temp asked afresh, stored and merged. Since 1.1.7 it takes jid and cached and answers VcardProfile, a superset of the fields it answered before (VcardGetReply), so a call with acc alone reads as it did. A card the server will not give (item-not-found, forbidden, service-unavailable...) is no card; a failure such as a timeout keeps what was stored.
+- `get`: A profile: with no jid our own as held (no request); with a jid its vCard4 item (PEP) and its vcard-temp asked afresh, stored and merged. Since 1.1.7 it takes jid and cached and answers VcardProfile, a superset of the fields it answered before (VcardGetReply), so a call with acc alone reads as it did. A card the server will not give (item-not-found, forbidden, service-unavailable...) is no card; a failure such as a timeout keeps what was stored. For our own jid a vcard-temp that cannot be read is an error, except (since 1.5.0) when the server does not offer it (service-unavailable, feature-not-implemented): the vCard4 item is then the profile.
 - `nick`: The cached NICKNAME of our vCard.
-- `set`: Replace the given fields of our profile and publish it: the vCard4 item to PEP at the chosen access, then vcard-temp as its mirror (whole when public; FN, N and NICKNAME only when contacts), unless the server converts vcard-temp itself (XEP-0398). Every field not given, and every element not mapped, is kept. Reads both cards first when they are not held this session, so nothing on the server is lost. A server with no PEP takes only a public profile (vcard-temp alone); contacts there is an error. Text is at most 1024 characters (desc 8192), a list at most 20 entries.
+- `set`: Replace the given fields of our profile and publish it: the vCard4 item to PEP at the chosen access, then vcard-temp as its mirror (whole when public; FN, N and NICKNAME only when contacts), unless the server converts vcard-temp itself (XEP-0398). Every field not given, and every element not mapped, is kept. Reads both cards first when they are not held this session, so nothing on the server is lost; one that cannot be read is an error and nothing is written. Since 1.5.0 a server that does not offer vcard-temp (it refuses ours with service-unavailable or feature-not-implemented) gets the vCard4 item alone, whatever the access. A server with no PEP takes only a public profile (vcard-temp alone); contacts there is an error. Text is at most 1024 characters (desc 8192), a list at most 20 entries.
 - `set_fields`: Replace some of our vCard's common fields and publish it; every field not given, and every element not read here, is kept. Fetches the vCard first when it is not cached, so nothing on the server is lost; a refusal comes back as the error. Since 1.1.7 `set` and `get` -jid speak both vCard4 and vcard-temp; this method stays vcard-temp's, and carries its change into our vCard4 item when there is one.
 - `set_name`: Set the name fields of our vCard. Since 1.1.7 `set` and `get` -jid speak both vCard4 and vcard-temp; this method stays vcard-temp's, and carries its change into our vCard4 item when there is one.
 - `set_nick`: Set NICKNAME and republish our vCard. Since 1.1.7 `set` and `get` -jid speak both vCard4 and vcard-temp; this method stays vcard-temp's, and carries its change into our vCard4 item when there is one.
@@ -2165,7 +2200,13 @@ these shapes:
 The order:
 
 1. Both cards are read when they are not held this session. An unreadable
-   vCard4 item, anything but item-not-found, stops the write.
+   vCard4 item, anything but item-not-found, stops the write, and so does
+   an unreadable vcard-temp, with one exception (since 1.5.0): a server
+   that refuses our own vcard-temp with service-unavailable or
+   feature-not-implemented does not offer it. The vCard4 item is then
+   written and read alone, and nothing is mirrored. `vcard get` with our own
+   address answers the item. Where the server offers no PEP either, both
+   are an error. The older methods below keep failing there.
 2. The vCard4 item `current` is published with `pubsub#access_model`
    `presence` (access `contacts`, the default) or `open` (`public`). With
    no `access` given, the last choice is kept. That choice is read off

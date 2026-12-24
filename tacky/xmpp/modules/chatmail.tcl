@@ -3064,7 +3064,7 @@ tacky::type tacky_chatmail {
         set gw [$self Home]
         if {$gw eq ""} {
             set e "no Delta Chat gateway on this server"
-            if {$onerror ne ""} { tacky::clock after idle [list {*}$onerror $e]; return }
+            if {$onerror ne ""} { tacky::clock after idle [list ::tacky::xmpp::refusal::coded {CHATMAIL NO_GATEWAY} {*}$onerror $e]; return }
             return -code error -errorcode {CHATMAIL NO_GATEWAY} $e
         }
         set a {}

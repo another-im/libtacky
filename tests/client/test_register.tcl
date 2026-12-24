@@ -630,6 +630,22 @@ test reg-submit-error-text {IQ error after submit fires <Error> with message} \
         list [lindex $ev 0] [dict get [lrange $ev 1 end] -message]
     } -result {<Error> {Username taken}}
 
+test reg-error-says-the-condition-apart {<Error> on a refusal has the stanza error's condition, type and the server's text in fields of their own; on anything else none of them} \
+    {*}$common \
+    -body {
+        tacky register connect -host example.com
+        drive_to_form
+        tacky register submit -values {username alice password secret}
+        set ::_events {}
+        $::_mock_conn inject [make_reg_error "Username taken"]
+        set ev [lrange [lindex $::_events 0] 1 end]
+        set refused [lmap k {-condition -type -text} { dict get $ev $k }]
+        set ::_events {}
+        tacky register submit -values {username alice nosuchfield x}
+        set ev [lrange [lindex $::_events 0] 1 end]
+        list $refused [dict exists $ev -message] [dict exists $ev -condition]
+    } -result {{not-allowed cancel {Username taken}} 1 0}
+
 # -- Error paths -----------------------------------------------------------
 
 test reg-iq-error-bare {IQ error without text uses child tag name} \

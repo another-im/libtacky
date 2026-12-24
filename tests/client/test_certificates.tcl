@@ -13,6 +13,7 @@ package require tacky::mocksession
 
 set SHA1 [join [lrepeat 32 AB] :]
 set SHA2 [join [lrepeat 32 CD] :]
+set SHA3 [join [lrepeat 32 EF] :]
 
 set common {
     -modes direct
@@ -328,6 +329,27 @@ tacky_test cert-transfers-carry-the-accounts-overrides {a transfer naming the ac
 
 # -- a pin is for the use it answered (since 1.3.8, audit 2026-12-07 I1) ----
 
+# -changed, whether -previous_sha256 is SHA1, and -previous_use of the last
+# question.
+proc changedOf {} {
+    set e [lindex [untrusted] end]
+    list [dict get $e -changed] [expr {[dict get $e -previous_sha256] eq $::SHA1}] [dict get $e -previous_use]
+}
+proc refuseHttps {sha} {
+    tacky account CertificateRejected user@example.com https [dict create host example.com \
+        reason self_signed sha256 $sha subject CN=x issuer CN=x not_before 0 not_after 0 detail d]
+}
+proc trust {sha args} {
+    wait_call tacky account trust_certificate -acc user@example.com -host example.com -sha256 $sha {*}$args
+}
+# What each use is handed as the pin of example.com, SHA1 as 1 and so on.
+proc pinsNow {} {
+    set names [dict create $::SHA1 1 $::SHA2 2 $::SHA3 3]
+    lmap o [list [lindex [tacky account TlsOverrides user@example.com] 0] [lindex [tacky transfer TlsOverrides user@example.com] 0]] {
+        if {[dict exists $o sha256]} { dict get $names [dict get $o sha256] } else { string cat - }
+    }
+}
+
 tacky_test cert-pin-scoped-to-xmpp {a pin answering the XMPP connection's refusal is the connection's alone: the session's dial carries it, the account's HTTPS transfers to the same host do not; the answer and the listing say xmpp} \
     {*}$common \
     -body {
@@ -339,7 +361,7 @@ tacky_test cert-pin-scoped-to-xmpp {a pin answering the XMPP connection's refusa
             [tacky transfer TlsOverrides user@example.com]
     } -result {xmpp xmpp 1 {{host example.com}}}
 
-tacky_test cert-pin-scoped-to-https {a pin answering an HTTPS transfer's refusal is the transfers' alone: the XMPP connection to that host is not let through by it; a change seen by the connection under it is not flagged as one} \
+tacky_test cert-pin-scoped-to-https {a pin answering an HTTPS transfer's refusal is the transfers' alone: the XMPP connection to that host is not let through by it; another certificate seen by the connection is flagged with the use of the known one (since 1.5.0, issue #155)} \
     {*}$common \
     -body {
         tacky account CertificateRejected user@example.com https [dict create host example.com \
@@ -348,8 +370,86 @@ tacky_test cert-pin-scoped-to-https {a pin answering an HTTPS transfer's refusal
         set o [tacky transfer TlsOverrides user@example.com]
         refuse $::h $::SHA2
         list [dict get $r pin_use] [expr {$o eq [list [dict create host example.com sha256 $::SHA1]]}] \
-            [tacky account TlsOverrides user@example.com] [dict get [lindex [untrusted] end] -changed]
-    } -result {https 1 {{host example.com}} 0}
+            [tacky account TlsOverrides user@example.com] {*}[changedOf]
+    } -result {https 1 {{host example.com}} 1 1 https}
+
+tacky_test cert-pin-per-use {issue #155: accepting a certificate for the transfers leaves the connection's pin alone, and the other way round; each use has its own, the listing has both, and a third certificate on the connection is an alarm naming the first} \
+    {*}$common \
+    -body {
+        refuse $::h $::SHA1
+        trust $::SHA1
+        refuseHttps $::SHA2
+        set asked [changedOf]
+        trust $::SHA2
+        set out [list $asked [pinsNow]]
+        refuse [mocksession::last] $::SHA3
+        lappend out [changedOf] \
+            [lmap r [wait_call tacky account certificates -acc user@example.com] { dict get $r pin_use }]
+        wait_call tacky account untrust_certificate -acc user@example.com -host example.com
+        # The other order: files first, then the connection.
+        trust $::SHA1 -source https
+        trust $::SHA2 -source xmpp
+        lappend out [pinsNow]
+        trust $::SHA3 -source https
+        lappend out [pinsNow]
+        wait_call tacky account untrust_certificate -acc user@example.com -host example.com
+        lappend out [pinsNow]
+    } -result {{1 1 xmpp} {1 2} {1 1 xmpp} {xmpp https} {2 1} {2 3} {- -}}
+
+tacky_test cert-pin-same-certificate-for-each-use {one certificate serving both, accepted for one use and then for the other, holds for both (issue #155)} \
+    {*}$common \
+    -body {
+        refuse $::h $::SHA1
+        trust $::SHA1
+        refuseHttps $::SHA1
+        set asked [dict get [lindex [untrusted] end] -changed]
+        trust $::SHA1 -source https
+        list $asked [pinsNow]
+    } -result {0 {1 1}}
+
+tacky_test cert-pin-old-records {a record an older version stored is read as before: no pin_use or an empty one holds for both uses, xmpp or https for that one; another certificate accepted for one use then leaves the old one to the other} \
+    {*}$common \
+    -body {
+        set id [tacky account Id user@example.com]
+        set out {}
+        foreach use {none {} xmpp https} {
+            set rec [dict create sha256 $::SHA1 trusted_at 1000 ignore_until "" ignored_at "" ignore_sha256 ""]
+            if {$use ne "none"} { dict set rec pin_use $use }
+            tacky account PutCert user@example.com example.com $rec
+            lappend out [pinsNow]
+            trust $::SHA2 -source https
+            lappend out [pinsNow]
+            tacky account PutCert user@example.com example.com $rec
+            trust $::SHA2 -source xmpp
+            lappend out [pinsNow]
+        }
+        set out
+    } -result {{1 1} {1 2} {2 1} {1 1} {1 2} {2 1} {1 -} {1 2} {2 -} {- 1} {- 2} {2 1}}
+
+tacky_test cert-pin-both-replaces-both {a pin for both uses (no refusal to tell, no source) takes the place of both} \
+    {*}$common \
+    -body {
+        trust $::SHA1 -source xmpp
+        trust $::SHA2 -source https
+        trust $::SHA3
+        list [pinsNow] [lmap r [wait_call tacky account certificates -acc user@example.com] { dict get $r pin_use }]
+    } -result {{3 3} {{}}}
+
+tacky_test cert-pin-leaves-the-other-uses-exception {an exception that answered the connection's refusal outlives a pin for the transfers (issue #155), and ends with one for the connection} \
+    {*}$common \
+    -body {
+        refuse $::h $::SHA1
+        wait_call tacky account ignore_certificate_errors -acc user@example.com -host example.com
+        refuseHttps $::SHA2
+        set asked [changedOf]
+        trust $::SHA2
+        set kept [dict get [lindex [tacky account TlsOverrides user@example.com] 0] ignore_sha256]
+        refuse [mocksession::last] $::SHA3
+        set alarm [changedOf]
+        trust $::SHA3
+        list $asked [expr {$kept eq $::SHA1}] $alarm \
+            [dict exists [lindex [tacky account TlsOverrides user@example.com] 0] ignore_sha256] [pinsNow]
+    } -result {{1 1 xmpp} 1 {1 1 xmpp} 0 {3 2}}
 
 tacky_test cert-pin-use-given-or-both {-source names the use whatever was refused; refusals from both uses for that certificate, or none at all, pin for both, as every pin before 1.3.8 does; a source that is neither is refused} \
     {*}$common \

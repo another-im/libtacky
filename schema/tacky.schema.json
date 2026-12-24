@@ -358,7 +358,7 @@
       }
     },
     "CertificateTrust": {
-      "doc": "One host's entry in `account certificates` or `setting certificates`: the pin and/or the exception the user accepted.",
+      "doc": "One host's entry in `account certificates` or `setting certificates`: the pin and/or the exception the user accepted. Since 1.5.0 a host has two entries when a certificate was pinned for each use (`pin_use` tells them apart), the exception then in both.",
       "kind": "object",
       "open": false,
       "fields": {
@@ -746,6 +746,16 @@
       "open": true,
       "fields": {
         "ts": {"type": "int"}
+      }
+    },
+    "ErrorDetail": {
+      "doc": "The fourth element of an error reply, `[\"error\", token, message, ErrorDetail]`, since 1.5.0, only for a host started with the option `-error-detail 1` and only when it has something to say: without it an error reply has three elements, as before. The message is the same with or without it.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "code": {"type": "string", "required": false, "doc": "The library's own code for an error it raised itself, its words joined by spaces: `CHATS ENCRYPT`, `WEBXDC ENCRYPTED`, `TACKY GROUPCALL ENCRYPTED`, `TACKY MODULE_OFF ox`: what the methods' docs write in braces. Fixed words only, never a path, an address or a peer's text; a part that is not a fixed word (a limit, a name) is left out."},
+        "condition": {"type": "string", "required": false, "doc": "The defined condition of the stanza error the request failed on (RFC 6120, 8.3.3), `unknown` when it named none. libtacky's own answers to a request use the same words: `remote-server-timeout` (no answer), `policy-violation` (too large to send), `undefined-condition` (the account was closed or disabled)."},
+        "type": {"type": "string", "required": false, "doc": "With `condition`: the stanza error's type (`auth`, `cancel`, `continue`, `modify`, `wait`), `\"\"` when it had none."}
       }
     },
     "FileDescribeReply": {
@@ -3850,7 +3860,7 @@
         },
         "trust_certificate": {
           "kind": "request",
-          "doc": "Pin the exact certificate a `<CertificateUntrusted>` named for its host, until removed, for the use it came from (since 1.3.8: the XMPP connection or the HTTPS transfers); an exception held there ends, and an enabled account reconnects.",
+          "doc": "Pin the exact certificate a `<CertificateUntrusted>` named for its host, until removed, for the use it came from (since 1.3.8: the XMPP connection or the HTTPS transfers); a pin held for the other use stays (since 1.5.0; before, it was replaced), an exception held there ends unless it answered the other use's refusal alone, and an enabled account reconnects.",
           "since": "0.19.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID, or the domain an in-band registration is dialling while no account has it (what `<CertificateUntrusted>` gave with `registration`): the answer is then held for the registration, which dials again with it, and copied into the account `add` makes on that domain."},
@@ -3872,7 +3882,7 @@
         },
         "untrust_certificate": {
           "kind": "request",
-          "doc": "Forget the pin and the exception for the host: its next certificate is judged as any other. No reconnect.",
+          "doc": "Forget the pins, for both uses, and the exception for the host: its next certificate is judged as any other. No reconnect.",
           "since": "0.19.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID, or the domain an in-band registration is dialling while no account has it (what `<CertificateUntrusted>` gave with `registration`): the answer is then held for the registration, which dials again with it, and copied into the account `add` makes on that domain."},
@@ -3913,7 +3923,7 @@
           "since": "0.19.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about; with `registration`, the domain the registration is dialling (the certificate comes before the form that names the user)."},
-            "changed": {"type": "bool", "required": true, "doc": "A pin for this host existed, or (since 1.2.0) an exception there that has not ended, and this is another certificate: what an attacker in the middle looks like, so the UI warns strongly."},
+            "changed": {"type": "bool", "required": true, "doc": "A pin for this host existed, or (since 1.2.0) an exception there that has not ended, and this is another certificate: what an attacker in the middle looks like, so the UI warns strongly. Since 1.5.0 also when the pin is for the other use (`previous_use` then differs from `source`): a server may have a certificate of its own for each, so the question can say which one is known, but it is no first question."},
             "detail": {"type": "string", "doc": "The TLS library's own words for the failure."},
             "exception_ended": {"type": "bool", "doc": "An ignore_certificate_errors exception for this host existed and has ended."},
             "host": {"type": "string", "required": true, "doc": "The name the certificate was checked against: what trust_certificate and ignore_certificate_errors take."},
@@ -3921,6 +3931,7 @@
             "not_after": {"type": "timestamp_s", "doc": "notAfter, seconds since the epoch (0 when unknown)."},
             "not_before": {"type": "timestamp_s", "doc": "notBefore, seconds since the epoch (0 when unknown)."},
             "previous_sha256": {"type": "string", "doc": "With `changed`: the pinned fingerprint, or the one the exception accepts; else empty."},
+            "previous_use": {"type": "string", "doc": "Since 1.5.0, with `changed`: what the previous certificate was accepted for, `xmpp` or `https` as `source`; empty for both, or when not known (an exception taken before 1.5.0)."},
             "reason": {"type": "string", "required": true, "doc": "`self_signed`, `unknown_issuer`, `expired`, `not_yet_valid`, `hostname_mismatch`, `revoked` or `other`."},
             "registration": {"type": "bool", "doc": "The connection is an in-band registration's (register connect), not an account's: no account exists yet, `acc` is the domain, and the answer (the same methods, with that `acc`) retries the registration."},
             "sha256": {"type": "string", "required": true, "doc": "The leaf certificate's SHA-256, upper-case hex, colon-separated."},
@@ -4439,10 +4450,13 @@
           "since": "1.1.9",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "condition": {"type": "string", "doc": "Since 1.5.0, when the gateway refused with a stanza error: its defined condition (RFC 6120, 8.3.3), `unknown` when it named none."},
             "error": {"type": "string", "required": true, "doc": "The gateway's text, or the condition."},
             "gateway": {"type": "jid", "required": true, "doc": "The gateway's domain."},
             "jids": {"type": "list<string>", "required": true, "doc": "The JIDs the refused request named."},
-            "op": {"type": "string", "required": true, "doc": "`block`, `unblock` or `report`."}
+            "op": {"type": "string", "required": true, "doc": "`block`, `unblock` or `report`."},
+            "text": {"type": "string", "doc": "Since 1.5.0, with `condition`: the text the gateway sent, in whatever language it chose, `\"\"` when none. For showing, never for matching."},
+            "type": {"type": "string", "doc": "Since 1.5.0, with `condition`: the stanza error's type (`auth`, `cancel`, `continue`, `modify`, `wait`), `\"\"` when it had none."}
           }
         }
       }
@@ -11636,6 +11650,8 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "body": {"type": "string", "doc": "The preview text: the body, or a share's caption; since 1.0.0-beta2 a XEP-0245 /me action reads `* <nick> <rest>`. Since 1.1.0-beta1 a secret chat's (ChatEntry kind `secret`) is `Secret message`, never its text."},
             "edited": {"type": "bool", "doc": "Since 1.4.0. True when this is no new message: one read already that a peer's correction made unread again (Message.unread_again), or, since 1.5.0, one still unread that a room's correction names us in where it did not. `timestamp`, `id` and `server_id` are that message's, `body` what it says now, `quiet` is true, and `mention` is true when the correction names us where the message did not (since 1.5.0; before, always). At most one for a message every five minutes, by the chat's policy (as a mention only when it is one: a room on mentions only tells no other), and only for a correction that comes now, not one an archive brings later."},
+            "file_duration": {"type": "int", "doc": "Since 1.5.0, with `file_kind` `voice`, `audio` or `video`: its running time in milliseconds, as the sender stated it. Absent when not stated."},
+            "file_kind": {"type": "string", "doc": "Since 1.5.0. What the message's file is, the first of several: `picture`, `video` (a video note or a looping clip too), `voice` (a voice note), `audio` or `file`, so that a notice of a message without text can be said in the reader's language. Absent for a message with no file, for a secret chat's and for a spoiler's (`spoiler`)."},
             "id": {"type": "string", "doc": "Since 1.1.12. The message's origin-id, else its id attribute, \"\" for none: with `server_id`, what a host that also shows pushes matches mod_apush's summary (`id`, `archive_id`) against, so one message is told of once."},
             "jid": {"type": "jid"},
             "mention": {"type": "bool"},
@@ -11658,6 +11674,8 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "chat": {"type": "jid", "required": true, "doc": "The sender's bare JID for a 1:1; the room's bare JID for a room's message or private message; for `invite` (since 1.2.8) the room's chat, room?join, for a room's relayed invitation, and the inviter's bare JID for a XEP-0249 direct one: the chat a tap should open; for `secret` (since 1.2.0) the sender's full JID, which is the secret chat's own JID (otr), so a host that keys secret chats by it can withdraw the notice; it names no one from it."},
             "encrypted": {"type": "bool", "required": true, "doc": "Whether it came encrypted (OMEMO, OTR)."},
+            "file_duration": {"type": "int", "doc": "Since 1.5.0, with `file_kind` `voice`, `audio` or `video`: its running time in milliseconds, as the sender stated it. Absent when not stated."},
+            "file_kind": {"type": "string", "doc": "Since 1.5.0. What the message's file is, the first of several: `picture`, `video` (a video note or a looping clip too), `voice` (a voice note), `audio` or `file`, so that a notice of a message without text can be said in the reader's language. Only of a message that came in clear, the one thing told of its content; absent for an encrypted one, which the full client alone can open, for one with no file and for a spoiler's."},
             "id": {"type": "string", "doc": "Since 1.1.12. The message's origin-id, else its id attribute, \"\" for none, as `<Notify>`'s."},
             "kind": {"type": "string", "required": true, "doc": "`chat` (a 1:1), `pm` (a room's private message), `groupchat` (a room's message) or, since 1.2.0, `secret`: an OTR message or query (a `?OTR` body) of a secret chat, to be told as the open tier tells one (\"Secret chat\" / \"Secret message\", no sender, no picture, the contact's ordinary chat not opened); its `chat` is the sender's full JID and `encrypted` is 1; since 1.2.8 `invite`: a room's relayed invitation (XEP-0045 7.8.2, a normal message from the room's bare JID with a muc#user <invite/>, bodyless or not), its `chat` the room's chat (room?join), where the full client files it, never a 1:1 with the room (until 1.2.8 it came as `chat` from the room's bare JID, and a host that opened that chat showed a conversation with the room itself, where nothing joined it and a message went to the room as a 1:1 and was refused); also since 1.2.8 a XEP-0249 direct invitation (a <x jabber:x:conference/> from the inviter, bodied or bodyless as Conversations and Gajim send it, which until then was told as `chat` when it had a body and not at all without one), its `chat` the inviter's bare JID, where the full client files it with its Join."},
             "mention": {"type": "bool", "doc": "Since 1.5.0. For `groupchat`, 1 when the message names us as the full tier counts a mention of a person: a XEP-0372 reference or a XEP-0513 mention of our bare JID, our nick in the room or our occupant id (not one marked noping), a XEP-0461 reply to our nick, and, with `muc_legacy_mentions` 1, our nick written as a word; and always for a XEP-0452 mention notification. Group mentions (#channel, a role, an affiliation, a hat) are not counted, the sender's role being unknown to the call tier, nor is a mention inside an OMEMO 2 message, which the call tier cannot read: both come with 0. 0 for every other kind, and for a room the call tier has no hints of. A host that drops a room's sealed notices may let a mention through, by the room's own mention rule, and in an encrypted room (`encrypted` 1) has to choose between telling of every message and missing its mentions."},
@@ -11959,6 +11977,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "blind": {"type": "bool", "doc": "With state trusted only: trust the device without marking it verified. Any other state with blind 1 is refused (TRUST_TRANSITION)."},
             "device": {"type": "int", "required": true, "doc": "The device id."},
+            "fingerprint": {"type": "string", "required": false, "doc": "Since 1.5.0: the fingerprint the user was shown (trust_list's fingerprint, hex; case, spaces and colons ignored). When the device's key is another one by now (blind trust takes an undecided device's new key without asking), the call fails with OMEMO FINGERPRINT_MISMATCH and nothing changes, whatever the state asked for; without it the current key is decided on. Send it whenever a person looked at a fingerprint."},
             "jid": {"type": "jid", "required": true, "doc": "The peer's bare JID."},
             "state": {"type": "string", "required": true, "doc": "undecided, trusted or untrusted."}
           },
@@ -13113,8 +13132,11 @@
           "since": "0.18.0-alpha1",
           "dynamic": true,
           "args": {
+            "condition": {"type": "string", "doc": "Since 1.5.0, when the server refused with a stanza error: its defined condition (RFC 6120, 8.3.3), `unknown` when it named none."},
             "message": {"type": "string", "required": true, "doc": "What went wrong, in words: the server's error text where it sent one."},
-            "token": {"type": "string", "required": true, "doc": "The session's token, as `register connect` was given it; '' for the only session of a connect without one."}
+            "text": {"type": "string", "doc": "Since 1.5.0, with `condition`: the text the server sent, in whatever language it chose, `\"\"` when none. For showing, never for matching."},
+            "token": {"type": "string", "required": true, "doc": "The session's token, as `register connect` was given it; '' for the only session of a connect without one."},
+            "type": {"type": "string", "doc": "Since 1.5.0, with `condition`: the stanza error's type (`auth`, `cancel`, `continue`, `modify`, `wait`), `\"\"` when it had none."}
           }
         },
         "Form": {
@@ -13575,6 +13597,7 @@
             "not_after": {"type": "timestamp_s", "doc": "notAfter, seconds since the epoch (0 when unknown)."},
             "not_before": {"type": "timestamp_s", "doc": "notBefore, seconds since the epoch (0 when unknown)."},
             "previous_sha256": {"type": "string", "doc": "With `changed`: the pinned fingerprint, or the one the exception accepts; else empty."},
+            "previous_use": {"type": "string", "doc": "Since 1.5.0. As `account <CertificateUntrusted>` has it; empty here, where an answer is for every request of no account."},
             "reason": {"type": "string", "required": true, "doc": "`self_signed`, `unknown_issuer`, `expired`, `not_yet_valid`, `hostname_mismatch`, `revoked` or `other`."},
             "sha256": {"type": "string", "required": true, "doc": "The leaf certificate's SHA-256, upper-case hex, colon-separated."},
             "source": {"type": "string", "required": true, "doc": "`https`, the one kind of request of no account."},
@@ -14615,7 +14638,7 @@
             "jid": {"type": "jid", "required": false, "doc": "Whose profile (ours included); none for our own as held."}
           },
           "reply": "VcardProfile",
-          "notes": "Since 1.1.7 it takes jid and cached and answers VcardProfile, a superset of the fields it answered before (VcardGetReply), so a call with acc alone reads as it did. A card the server will not give (item-not-found, forbidden, service-unavailable...) is no card; a failure such as a timeout keeps what was stored."
+          "notes": "Since 1.1.7 it takes jid and cached and answers VcardProfile, a superset of the fields it answered before (VcardGetReply), so a call with acc alone reads as it did. A card the server will not give (item-not-found, forbidden, service-unavailable...) is no card; a failure such as a timeout keeps what was stored. For our own jid a vcard-temp that cannot be read is an error, except (since 1.5.0) when the server does not offer it (service-unavailable, feature-not-implemented): the vCard4 item is then the profile."
         },
         "nick": {
           "kind": "request",
@@ -14657,7 +14680,7 @@
             "urls": {"type": "list<string>", "required": false, "doc": "The web addresses, in order (url, URL). An empty list drops them."}
           },
           "reply": "VcardProfile",
-          "notes": "Reads both cards first when they are not held this session, so nothing on the server is lost. A server with no PEP takes only a public profile (vcard-temp alone); contacts there is an error. Text is at most 1024 characters (desc 8192), a list at most 20 entries."
+          "notes": "Reads both cards first when they are not held this session, so nothing on the server is lost; one that cannot be read is an error and nothing is written. Since 1.5.0 a server that does not offer vcard-temp (it refuses ours with service-unavailable or feature-not-implemented) gets the vCard4 item alone, whatever the access. A server with no PEP takes only a public profile (vcard-temp alone); contacts there is an error. Text is at most 1024 characters (desc 8192), a list at most 20 entries."
         },
         "set_fields": {
           "kind": "request",

@@ -446,7 +446,8 @@ tacky::type tacky_blocking {
         if {[xsearch $stanza -get @type] ne "error"} return
         set text [stanza_error_text $stanza -or "the gateway refused it"]
         jlog warn "blocking: $dom refused the $op of $jids: $text"
-        $client emit blocking <GatewayError> -gateway $dom -op $op -jids $jids -error $text
+        $client emit blocking <GatewayError> -gateway $dom -op $op -jids $jids -error $text \
+            {*}[::tacky::xmpp::refusal::flags $stanza]
     }
 
     method OnOperationResult {command onerror stanza} {

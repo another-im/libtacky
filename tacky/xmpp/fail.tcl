@@ -21,6 +21,40 @@
 #       {condition C type T text X} of an error stanza: C the defined
 #       condition (`unknown` when there is none), T the error's type, X its
 #       text ("" when none); what a shared module reads an answer with.
+#   ::tacky::xmpp::refusal::current
+#       {condition C type T} of the stanza error being handled right now, {}
+#       when none is: what a caller's -onerror may read beside the text it is
+#       called with, and what the wire puts beside the message of an error
+#       reply (issue #156). It is a dynamic scope, so no module has to pass
+#       it on: whatever hands an answer to the code that waits for it calls
+#       that code by `::tacky::xmpp::refusal::during STANZA CMD ?ARG ..?`
+#       (iq.tcl for every iq answer, the client for an error presence or
+#       message). A request that fails there failed on that refusal.
+#       With an error of the library's own it is {code W}, W its errorcode's
+#       words (`code` below); a refusal passed on with a code has all three.
+#   ::tacky::xmpp::refusal::thrown OPTS CMD ?ARG ..?
+#       CMD for an error a call itself threw (OPTS its return options), with
+#       that error's code and outside any refusal: thrown while the refusal
+#       of another request was handled, it has nothing to do with it.
+#   ::tacky::xmpp::refusal::coded ERRORCODE CMD ?ARG ..?
+#       CMD with that code beside the refusal of now: for an -onerror a
+#       module calls itself for what it would else throw with ERRORCODE.
+#   ::tacky::xmpp::refusal::code ERRORCODE
+#       the words of an errorcode a host may see, joined by spaces ("CHATS
+#       ENCRYPT", "TACKY MODULE_OFF ox"), "" for one that is not the
+#       library's. Only a family in Families counts, and of it the leading
+#       words in capitals; after those in WordAfter also plain lower-case
+#       words, which are the library's own there (a module's or protocol's
+#       name, a reason). The first word that is neither ends it, so no text,
+#       path, key or address of the tail gets out, nor Tcl's own codes
+#       (POSIX, TCL, ARITH ...). A new errorcode that ends in a word not
+#       from a fixed set must not be added to WordAfter.
+#   ::tacky::xmpp::refusal::flags STANZA
+#       -condition, -type and -text of an error stanza, for an event.
+#   ::tacky::xmpp::refusal::kept CMD
+#       CMD as a command prefix that runs under the refusal of now whenever
+#       it is called: for an -onerror called later than the answer it
+#       reports (from a timer).
 #
 # Arguments that are not a stanza error are a Tcl error with errorcode
 # {TACKY XMPP ARG}: the caller's bug.
@@ -138,4 +172,83 @@ proc ::tacky::xmpp::stanza_error {stanza} {
     }
     if {$condition eq ""} { set condition unknown }
     return [dict create condition $condition type $type text $text]
+}
+
+namespace eval ::tacky::xmpp::refusal {
+    variable Current {}
+    variable Families {TACKY TACKY_MESSAGE TACKY_OMEMO TACKY_OMEMO_TERMINAL
+        TACKY_OMEMO_NOT_READY TACKY_PTE TACKY_PTE_SEAL CHATMAIL CHATS MATRIX
+        MEETINGS MEGOLM MESSAGE MTPROTO OMEMO OTR OX VERIFY WEBXDC}
+    variable WordAfter {
+        "TACKY MODULE_OFF" "TACKY NOT_BUILT" "TACKY TIER"
+        "TACKY MESSAGE SEND_DIRECT" "MESSAGE CARRIER_OFF" "MESSAGE CARRIER_REFUSED"
+        "MATRIX REFUSED" "MTPROTO REFUSED" "OTR REFUSED" "OMEMO ROOM_NOT_ELIGIBLE"
+    }
+}
+
+proc ::tacky::xmpp::refusal::current {} {
+    variable Current
+    return $Current
+}
+
+proc ::tacky::xmpp::refusal::during {stanza args} {
+    set refusal {}
+    if {[dict getdef [dict getdef $stanza attrs {}] type ""] eq "error"} {
+        set refusal [dict remove [::tacky::xmpp::stanza_error $stanza] text]
+    }
+    Under $refusal {*}$args
+}
+
+proc ::tacky::xmpp::refusal::thrown {opts args} {
+    set code [code [dict getdef $opts -errorcode {}]]
+    Under [if {$code ne ""} { dict create code $code }] {*}$args
+}
+
+proc ::tacky::xmpp::refusal::coded {errorcode args} {
+    set refusal [current]
+    set code [code $errorcode]
+    if {$code ne ""} { dict set refusal code $code }
+    Under $refusal {*}$args
+}
+
+proc ::tacky::xmpp::refusal::code {errorcode} {
+    variable Families
+    variable WordAfter
+    if {![string is list -strict $errorcode] || [lindex $errorcode 0] ni $Families} { return "" }
+    set words {}
+    set lower 0
+    foreach w $errorcode {
+        if {!$lower && [regexp {^[A-Z][A-Z0-9_]{0,31}$} $w]} {
+            lappend words $w
+            continue
+        }
+        if {!$lower && [join $words] ni $WordAfter} break
+        set lower 1
+        if {![regexp {^[a-z][a-z0-9_-]{0,31}$} $w]} break
+        lappend words $w
+    }
+    # A family alone says nothing.
+    if {[llength $words] < 2} { return "" }
+    return [join $words]
+}
+
+proc ::tacky::xmpp::refusal::flags {stanza} {
+    set out {}
+    dict for {k v} [::tacky::xmpp::stanza_error $stanza] { lappend out -$k $v }
+    return $out
+}
+
+proc ::tacky::xmpp::refusal::kept {cmd} {
+    list ::tacky::xmpp::refusal::Under [current] {*}$cmd
+}
+
+proc ::tacky::xmpp::refusal::Under {refusal args} {
+    variable Current
+    set saved $Current
+    set Current $refusal
+    try {
+        uplevel #0 $args
+    } finally {
+        set Current $saved
+    }
 }

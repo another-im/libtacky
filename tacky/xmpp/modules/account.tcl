@@ -3008,9 +3008,9 @@ tacky::type tacky_account {
     }
 
     # Pin the certificate a <CertificateUntrusted> named: that one leaf is
-    # accepted on the host from now on (an exception held there ends with
-    # it: the pin is the narrower answer), for the use the refusal came
-    # from (-source, else the source of the refusals emitted for that host
+    # accepted on the host from now on (an exception held there for that
+    # use ends with it: the pin is the narrower answer), for the use the
+    # refusal came from, a pin held for the other use staying as it is (-source, else the source of the refusals emitted for that host
     # and leaf; both when they do not tell; a registration's is xmpp).
     # Reconnects an enabled account, or dials the registration again.
     tackymethod trust_certificate {args} {
@@ -3021,13 +3021,15 @@ tacky::type tacky_account {
         set fp [::tacky_cert::fingerprint {*}$args]
         set source [dict getdef $args -source ""]
         if {$reg} {
+            set held [$options(-owner) register HeldRecords $jid]
             set use [::tacky_cert::use {} $host $fp [expr {$source eq "" ? "xmpp" : $source}]]
         } else {
+            set held [$self CertRecords $jid]
             set keys {}
             if {[info exists LastCert($jid)]} { set keys $LastCert($jid) }
             set use [::tacky_cert::use $keys $host $fp $source]
         }
-        set rec [::tacky_cert::pinned $fp $use]
+        set rec [::tacky_cert::pinned $fp $use [dict getdef $held $host {}]]
         if {$reg} {
             $options(-owner) register Hold $jid $host $rec
         } else {
@@ -3050,13 +3052,16 @@ tacky::type tacky_account {
         set host [::tacky_cert::host {*}$args]
         if {$reg} {
             set fp [::tacky_cert::shown [$options(-owner) register ShownRecords $jid] $host {*}$args]
-            set rec [::tacky_cert::ignored [$options(-owner) register HeldRecords $jid] $host $fp]
+            set rec [::tacky_cert::ignored [$options(-owner) register HeldRecords $jid] $host $fp xmpp]
             $options(-owner) register Hold $jid $host $rec
         } else {
             set seen {}
             if {[info exists CertShown($jid)]} { set seen $CertShown($jid) }
             set fp [::tacky_cert::shown $seen $host {*}$args]
-            set rec [::tacky_cert::ignored [$self CertRecords $jid] $host $fp]
+            set keys {}
+            if {[info exists LastCert($jid)]} { set keys $LastCert($jid) }
+            set rec [::tacky_cert::ignored [$self CertRecords $jid] $host $fp \
+                [::tacky_cert::use $keys $host $fp]]
             $self PutCert $jid $host $rec
             jlog inform "certificate $fp accepted for $host until [clock format [dict get $rec ignore_until] -gmt 1]" -acc $jid
             $self CertAnswered $jid

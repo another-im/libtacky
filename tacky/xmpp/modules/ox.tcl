@@ -550,7 +550,7 @@ tacky::type tacky_ox {
     }
 
     method Refused {onerror text} {
-        if {$onerror ne ""} { tacky::clock after idle [list {*}$onerror $text] } else { jlog inform "ox: $text" }
+        if {$onerror ne ""} { tacky::clock after idle [list {*}[::tacky::xmpp::refusal::kept $onerror] $text] } else { jlog inform "ox: $text" }
     }
 
     # What another device of ours put in the sync store is in: `yes` (and
@@ -775,8 +775,9 @@ tacky::type tacky_ox {
         set onerror [tacky_onerror $client ox backup $cmd [dict getdef $args -onerror ""]]
         if {![$self Usable] || !$Live} {
             set e [expr {$Live ? "there is no OpenPGP key on this device" : "not connected"}]
-            if {$onerror ne ""} { tacky::clock after idle [list {*}$onerror $e]; return }
-            Fail [expr {$Live ? "NO_KEY" : "OFFLINE"}] $e
+            set code [expr {$Live ? "NO_KEY" : "OFFLINE"}]
+            if {$onerror ne ""} { tacky::clock after idle [list ::tacky::xmpp::refusal::coded [list OX $code] {*}$onerror $e]; return }
+            Fail $code $e
         }
         set code [Code]
         if {[catch {::tacky::openpgp secret_encrypt [$self secret] $code} blob]} {
