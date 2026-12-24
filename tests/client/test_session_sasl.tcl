@@ -1170,6 +1170,88 @@ test sasl-peer-scram-tries-the-raw-password-once-for-an-account-from-before {aga
     cut
 } -result {1 2 1 1 not-authorized 2}
 
+# -- -check-only: does the server take the password (issue #130) ----------------
+
+test check-only-says-authenticated-and-binds-nothing \
+    {-check-only over both paths, everything offered (Bind 2, SM, FAST, an XEP-0480 upgrade): the server's proof checked, `authenticated` alone is emitted and the stream closed; no user agent, bind, resume, token request or upgrade was sent, and no resource bound (issue #130)} -body {
+    set out {}
+    foreach sasl2 {0 1} {
+        arig::new -check-only 1 -device-name desk -software Tacky
+        set p [peer -offer-sasl2 $sasl2 -offer-fast 1 -offer-upgrades UPGR-SCRAM-SHA-512]
+        linked $p
+        set e [wait authenticated]
+        set types [lsort -unique [lmap ev [$p events] { lindex $ev 0 }]]
+        set req [lindex [lsearch -inline -index 0 [$p events] sasl2] 1]
+        lappend out [dict get $e type] [types] [st state] \
+            [lsearch -all -inline -regexp $types {^(ready|bind|token-issued|upgraded|stanza)$}] \
+            [expr {$req eq "" ? "" : [lmap k {user_agent_id software device bind request_token upgrades} {dict get $req $k}]}]
+        cut
+    }
+    set out
+} -cleanup {
+    cut
+} -result {authenticated {} disconnected {} {} authenticated {} disconnected {} {{} {} {} 0 {} {}}}
+
+test check-only-tries-the-password-as-a-sign-in-does \
+    {-check-only takes a password the server stored unprepared ("I\u00ADX" as it is) at the second try, as a sign-in does; one refused both ways is the auth error after two, and one SASLprep leaves alone after one (issue #130)} -body {
+    set out {}
+    foreach {mine theirs} [list "I\u00ADX" "I\u00ADX" "I\u00ADX" wrong plain wrong] {
+        arig::new -check-only 1 -password $mine
+        set p [peer -password $theirs]
+        linked $p
+        until {[st state] eq "disconnected"}
+        lappend out [types] [llength [lsearch -all -index 0 [$p events] auth]]
+        cut
+    }
+    set out
+} -cleanup {
+    cut
+} -result {authenticated 2 auth_error 2 auth_error 1}
+
+test auth-error-text-is-the-last-refusals \
+    {an auth_error carries no words of an earlier refusal: not of the one another mechanism followed, nor of a passing one an earlier dial ended with} -body {
+    set out {}
+    # The SCRAM refusal is followed by the raw password, which ends here.
+    arig::new -password "I\u00ADX"
+    arig::open
+    feats [mechs SCRAM-SHA-256]
+    el "<failure xmlns='$NS_SASL'><not-authorized/><text>First</text></failure>"
+    el "<success xmlns='$NS_SASL'>[binary encode base64 v=AAAA]</success>"
+    set e [lindex [of [notable] auth_error] 0]
+    lappend out [dict get $e reason] [dict getdef $e text none]
+    # A passing refusal, retried; the next dial offers nothing we take.
+    arig::new -autoreconnect 1
+    arig::open
+    feats [mechs PLAIN]
+    el "<failure xmlns='$NS_SASL'><temporary-auth-failure/><text>Busy</text></failure>"
+    set old [mockstream::last]
+    for {set i 0} {$i < 200 && [mockstream::last] eq $old} {incr i} { mockstream::advance 250; update }
+    mockstream::opened [arig::h] [arig::link]
+    mockstream::header [arig::h]
+    feats [mechs X-UNKNOWN]
+    set e [lindex [of [notable] auth_error] 0]
+    lappend out [expr {$e ne ""}] [dict getdef $e text none]
+} -cleanup {
+    cut
+} -result {{authentication failed: server signature rejected} none 1 none}
+
+test auth-error-carries-the-servers-words \
+    {an auth_error names the <failure/>'s <text/> beside its condition, on one line, on both paths; none without one} -body {
+    set out {}
+    foreach sasl2 {0 1} {
+        foreach text [list "" "<text>Locked\n  out</text>"] {
+            arig::new
+            arig::open
+            if {$sasl2} { feats [sasl2] } else { feats [mechs PLAIN] }
+            set ns [expr {$sasl2 ? $NS_SASL2 : $NS_SASL}]
+            el "<failure xmlns='$ns'><account-disabled xmlns='$NS_SASL'/>$text</failure>"
+            set e [lindex [notable] 0]
+            lappend out [dict get $e condition] [dict getdef $e text none]
+        }
+    }
+    set out
+} -result {account-disabled none account-disabled {Locked out} account-disabled none account-disabled {Locked out}}
+
 test sasl-peer-scram-a-refused-raw-retry-is-not-kept {a raw retry refused as well leaves nothing behind: the host's next dial, to a peer that stored the prepared password, signs in with it at the first try, where the raw bytes stuck for the life of the session (RV26 M1)} -body {
     arig::new -password "I\u00ADX"
     set p [peer -password "wrong"]

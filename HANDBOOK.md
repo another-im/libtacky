@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 690 methods, 256 events, 255 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 72 modules, 692 methods, 256 events, 256 types.
 
 ## Contents
 
@@ -238,6 +238,12 @@ Three directories, each overridable with `-config-dir`, `-data-dir` and
 - data: one encrypted database per account and the downloaded files.
 - cache: anything that can be rebuilt.
 
+To ask for the passphrase, the PIN or the device key again while the store
+is open, use `storage verify` (since 1.4.3): it fails as `storage unlock`
+does (`incorrect pin`) and changes nothing. The library keeps no count of
+wrong PINs, for `unlock` or `verify`. If your app limits them, count both
+together.
+
 ### Two tiers
 
 An encrypted store can be split in two with `storage split`:
@@ -398,6 +404,7 @@ The encrypted store: lock screen, unlock, encryption on and off, PIN and device 
     storage status {}                                           -> StorageStatus
     storage unlock {deviceKey?: base64, key?: base64, mainDeviceKey?: base64, mainKey?: base64,
                     passphrase?: string, pin?: string}   -> string
+    storage verify {deviceKey?: base64, key?: base64, passphrase?: string, pin?: string} -> string
 
     StorageCloseMainReply = {closed?: bool, pending?: string}
     BackupFormat = "sealed" | "plain"
@@ -430,6 +437,7 @@ The encrypted store: lock screen, unlock, encryption on and off, PIN and device 
 - `split`: Split an unlocked, unsplit store into the call tier (accounts.db, today's key) and the main tier (every per-account store under a new key, keyring data.keys): the main keyring is written with the slots the given secrets allow, every per-account store is re-encrypted through the staged migration, accounts.db is untouched.
 - `status`: The store's state word: locked, plaintext, call, unlocked, pending-encrypt or pending-decrypt. A bare string, not an object: there is no tacky::core::wire schema entry, so it crosses as a JSON string.
 - `unlock`: Unlock with one of a passphrase, a PIN or a device key. On a split store a request without a main-tier secret opens the call tier only (status `call`); from `call`, a request with one opens the main tier.
+- `verify`: Whether one secret -- exactly one of passphrase, pin or key -- opens the store, asked while it is open, before something serious. Answers when it does and fails as `unlock` does when it does not (`incorrect passphrase`, `incorrect pin`, `incorrect key`, `storage has no pin slot`). Changes nothing: the store stays as it is and no keyring is written. libtacky keeps no count of wrong PINs, for `unlock` or here: a host that limits or delays them counts an `incorrect pin` of this request in the same count, or this is a way around its limit. Refused while the store is not `unlocked`.
 
 `StorageCloseMainReply`: What `storage close_main` did. `closed`: Whether the main tier is closed now (status `call`). `pending`: What the close waits for when it is not closed yet: `call` (a call is up or ringing) or `transfer` (a file is being sent or received); "" otherwise. The close then happens by itself once nothing is in the way.
 
@@ -484,6 +492,7 @@ The account list: add, change, enable and remove accounts, and link a second dev
     account add_from_uri {uri: string}                          -> string
     account certificates {acc: jid}                             -> [CertificateTrust]
     account change_password {acc: jid, password: string, old_password?: string} -> string
+    account check_password {acc: jid, password: string}         -> AccountPasswordCheck
     account connect {acc: jid}                                  -> string
     account disable {acc: jid}
     account disconnect {acc: jid}                               -> string
@@ -520,6 +529,7 @@ The account list: add, change, enable and remove accounts, and link a second dev
     CertificateTrust = {expired: bool, host: string, ignore_sha256: string,
                         ignore_until: timestamp_s, ignored_at: timestamp_s, pin_use: string,
                         sha256: string, trusted_at: timestamp_s}
+    AccountPasswordCheck = {condition: string, reason: string, valid: bool}
     AccountInfo = {enabled: bool, acc?: string, anonymous?: bool, disconnected?: bool,
                    fast_token_count?: int, guest?: bool, host?: string, i2p?: bool, jid?: jid,
                    nick?: string, oauth_client_id?: string, oauth_client_secret?: string,
@@ -566,6 +576,7 @@ The account list: add, change, enable and remove accounts, and link a second dev
 - `add_from_uri`: Add the account a device-link `xmpp:...?login` URI names, and answer its bare JID. For an account already on this device it links the device again (what `conn <AuthError>` with `relink` 1 asks for): the link's token, mechanism and user-agent id replace the account's, the old token's expiry, count and any invalidation asked for it are forgotten, the link's websocket endpoint is taken only when the account holds no password and no OAuth token, and an enabled account reconnects. Given an XEP-0445 invitation (`xmpp:[user@]domain?register;preauth=TOKEN`, since 1.0.0-beta2) it makes no account: the token is held for the domain, presented by the next `register connect` to it (with the user name the link names filled into the form) until a registration there succeeds, and the answer is the JID the link names, or the domain. `account parse_uri` says which a link is. Since 1.0.0-beta7 a login link may also carry the showing device's OMEMO device id, fingerprint and a one-time secret (`omemo`, `ofp`, `osec`, all three or none; a link with only some, or malformed ones, is refused): the account's client verifies that device once our server serves exactly that key for it, and proves its own key back to it (omemolink; omemo \<LinkVerified\>, or \<LinkVerifyFailed\> when the key differs).
 - `certificates`: The certificates the user accepted for the account although they do not verify: one entry per host, its pin and/or its exception.
 - `change_password`: Change the account's password at the server (XEP-0077). A server that answers with its password-change form (3.3) is sent it filled, once, with the username, the current password and the new one; a form asking for anything else is an error naming it. Since 1.3.0-rc5 a change the server refuses with not-allowed on the account's stream (ejabberd's "Account must be authenticated with current password": a stream signed in with a FAST token, or resumed from one) goes once more over a short stream of its own signed in with the current password (no FAST, no stream management, closed at the answer); the account's own stream is not touched, and a current password the server turns down fails as "The current password is not correct".
+- `check_password`: Whether the server takes a password for the account, before it replaces the saved one (`account set`). Signs in with it on a short stream of its own, by the account's endpoint, proxy, accepted certificates and sign-in rules, closed at the server's answer with nothing bound; the account's own stream is not touched. A refusal is an answer (`valid` 0); an error means it could not be found out: no network, a certificate not trusted, the server busy (temporary-auth-failure) or an offer the account's rules turn down. One sign-in, never repeated by itself, since servers lock accounts out over wrong passwords; as in any sign-in, a refused password that SASLprep changes is tried once more unprepared, so a server may count two attempts. An error after 30 s, or when the account is removed meanwhile. Nothing is stored, no FAST token is asked for and no device is registered.
 - `connect`: Connect an enabled account now: one `disconnect` held off (`<Connected>` says it is held no more), or one offline for any other reason. Refused for a disabled account, which `enable` connects. Fails with -errorcode {TACKY ACCOUNT DISABLED} on a disabled account.
 - `disable`: Disconnect the account and keep it disabled, across restarts: the per-account offline mode. While the stream is up, every push target the account declared (`push set_target`) is first disabled on the server (XEP-0357 `disable`, waiting at most 2 s for the answers; the targets stay declared and the device token is untouched, and the first fresh session after `enable` enables them again); then what the account has going ends (calls hang up, transfers fail, requests still out are answered `account disabled`), its stream closes and the account dials nothing (`connect`, `conn resume`, `network_changed`, `set_online`, a resource conflict, the connect at unlock) and makes no link preview until `enable`; its outbox is kept for that connect. An `enable` before the push answers keeps the stream and enables the targets again at once. Its conn state is `disconnected`. Since 1.2.0 the push withdrawal is done here (it was the installation `offline` setting's, now removed).
 - `disconnect`: Take the account off the network for this process: what `disable` does to the stream (push targets disabled on the server first, at most 2 s; calls and transfers ended; the stream closed; no dial on the session's retries, `conn resume`, `network_changed`, `set_online` or the backend's connect) but nothing is written, so the next start connects it again, and `connect` (or `enable`) connects it at once. Its conn state is `disconnected`; `<Disconnected>` says so. A disabled account, or one disconnected already, is left as it is.
@@ -596,6 +607,8 @@ The account list: add, change, enable and remove accounts, and link a second dev
 Internal, the modules' own plumbing rather than an API: `clear_fast_token`, `fast_token_used`, `live_client`, `reroll_resource`, `resource`, `store_fast_token`.
 
 `CertificateTrust`: One host's entry in `account certificates` or `setting certificates`: the pin and/or the exception the user accepted. `expired`: The exception has ended. `ignore_sha256`: Since 1.2.0: the SHA-256 (AB:CD:...) of the one certificate the exception accepts, empty when there is none. An exception stored before 1.2.0-rc3 names none and reads as expired. `ignore_until`: The end of the exception, 0 when there is none. `ignored_at`: When the exception was taken, 0 when there is none. `pin_use`: Since 1.3.8: what the pin is for, `xmpp` (the account's XMPP connection) or `https` (its HTTPS transfers), the source of the `<CertificateUntrusted>` it answered; empty for both (a pin taken before 1.3.8, one whose refusal did not tell, and every one of the installation's list). `sha256`: The pinned leaf's SHA-256 (AB:CD:...), empty when none is pinned. `trusted_at`: When it was pinned, 0 when not.
+
+`AccountPasswordCheck`: Whether the server takes a password (account check_password, since 1.4.3). `condition`: The refusal's RFC 6120 condition: not-authorized (a wrong password, or no such account), credentials-expired or account-disabled. Empty when valid. `reason`: The server's own words for the refusal, the condition when it sent none; not translated. Empty when valid. `valid`: 1: the server signed the account in with it. 0: it refused it.
 
 `AccountInfo`: An account row. `anonymous`: Since 1.3.0-rc1. 1 for an anonymous account (account add -anonymous 1): `jid` is then its domain, and nothing but the endpoint fields and `nick` is set. `disconnected`: Since 1.3.0-rc1. Whether `disconnect` holds the account off the network in this process (`enabled` stays 1). `fast_token_count`: How many times the account's XEP-0484 FAST token has been presented (its last `count`); null when no token is held or it was never presented. `guest`: Since 1.3.0-rc1. 1 for an anonymous account: its joins of MUX rooms (native, voice, or a channel joined as a MUC room) carry MUX's `<guest/>`, and the room treats the session as a guest (fewer rights than everyone). `host`: A TCP endpoint named by hand (schema v8), for a server whose XMPP host is not its domain: the host dialled in place of the domain ("" for none), its port (a number; null or absent for the default, 5222 or 5223 under direct TLS) and `tls`, `starttls` or `direct`, "" meaning STARTTLS. The URL above outranks them; with all of them unset the backend looks the domain up (SRV) and falls back to the domain. `i2p`: Since 1.0.0-rc8. Whether the account's connections go through I2P (account add's `i2p`). `nick`: Since 1.3.0-rc1. An anonymous account's nick; "" for any other. `oauth_client_id`: The OAuth client id the account's tokens were issued to (XEP-0493; RFC 7591 registration or the host's); "" for none. `oauth_client_secret`: The secret registration issued with oauth_client_id, sent with every token request (client_secret_post); "" for a public client. `oauth_refresh_token`: The OAuth refresh token that renews oauth_token when the server refuses it (RFC 6749 §6); "" for none. `oauth_token`: The OAuth 2.0 access token the account signs in with by OAUTHBEARER (XEP-0493), after a FAST token and before the password; "" for none. Forgotten when refused and not renewed. `oauth_token_endpoint`: The RFC 6749 token endpoint that renews the OAuth token; "" for none. `proxy`: The account's SOCKS5 proxy, `socks5://[user:pass@]host:port`, or "" to dial directly (account add's `proxy`). `sasl2`: Since 1.3.7. The account's sign-in protocol (account add's `sasl2`): 1 (the default, and what an account stored before it reads as) signs in over XEP-0388 SASL2 (since 1.3.8 when offered, held to the account's pin, unless set to 1 explicitly, which requires it), 0 only over RFC 6120 SASL. `sasl2_used`: Since 1.3.8. The account's pin says it signed in over XEP-0388 SASL2: an offer without SASL2 is refused (conn \<AuthError\> `code` DOWNGRADE_REFUSED), and `set -sasl2 0` needs `confirm_downgrade` 1. `sasl_floor`: Since 1.3.8. The weakest mechanism class the account's pin lets a sign-in take: `plain`, `scram`, `plus` (channel-bound SCRAM), or "" before the first sign-in recorded one. An offer whose best mechanism for this stream is below it is refused (DOWNGRADE_REFUSED). `tor`: Whether the account's connections go through Tor (account add's `tor`). `websocket_url`: The RFC 7395 WebSocket endpoint the backend dials instead of any TCP one; "" means none.
 
@@ -1061,11 +1074,11 @@ Per-chat mute policy, synced to our other devices (NOTIFY.md §2-§3) through th
 - `hide`: The chat is off screen: its messages alert again and a view it held while the app was inactive is dropped.
 - `latest`: Chat JIDs, most recent message first.
 - `looking`: Whether the user is looking at the chat: it is shown (chats show) and the app is active (conn set_active, active until the host says otherwise).
-- `mute`: Mute a chat until -until (`never`, or seconds from now), synced to our other devices. A room muted this way is quiet, mentions included (notify get: muted 1, mentions 0; ChatEntry.notify `none`), unless -mentions 1 keeps its mentions alerting for the time (muted 1, mentions 1; ChatEntry.notify `mentions`); ChatEntry.muted_until says until when either way. Since 1.0.5 a room's mute with an end lapses back to the level the room had when it was muted -- every message, mentions only, or silenced -- and not to its default (an older device that ignores this lapses it to the default); a permanent one stays until `unmute`, which puts the room on its default, mentions only.
+- `mute`: Mute a chat until -until (`never`, or seconds from now), synced to our other devices. A room muted this way is quiet, mentions included (notify get: muted 1, mentions 0; ChatEntry.notify `none`), unless -mentions 1 keeps its mentions alerting for the time (muted 1, mentions 1; ChatEntry.notify `mentions`); ChatEntry.muted_until says until when either way. Since 1.0.5 a room's mute with an end lapses back to the level the room had when it was muted -- every message, mentions only, or silenced -- and not to its default (an older device that ignores this lapses it to the default); a permanent one stays until `unmute`. Since 1.4.3 any mute of a room, a permanent one too, also keeps the level from before it (a mute over a mute the first one's), for `unmute` on any of the account's devices.
 - `pin_shared`: Pin a message for everyone in the chat: a message to the chat carrying \<pin xmlns='https://ns.another.im/pin/0' action='pin'/\> and no body (since 1.3.0; 1.2.x sent the fallback body "pinned a message", which other clients showed), and answer the chat's shared pins, oldest first. `chats <SharedPins>` follows. Refused (error, nothing sent) where we may not pin for everyone: in a 1:1 chat without a mutual subscription (`both`), in a room without the role moderator or the affiliation admin or owner, in a room's private chat, an OTR, MTProto or encrypted Matrix chat; for a message the chat has no id for yet (our own room message before its echo); an error while the stream is down, and under OMEMO while the chat's keys are being fetched (try again). An error bounce of the marker puts the pin state back. In an OMEMO chat the marker goes inside the OMEMO 2 envelope, nothing beside the ciphertext; where the chat reaches a device on OMEMO 0.3 alone it goes in the clear (the message id and the action, which 1.2.x's 0.3 form showed beside its ciphertext too).
 - `shared_pins`: The chat's messages pinned for everyone, oldest pin first.
 - `show`: The chat is on screen. Membership, not a count: show a chat once however many windows show it. While shown and the app active (conn set_active) the chat is looked at: chats view reads it and notify never alerts for it. Memory-only, and only the host knows when the user cannot see the screen: hide every shown chat when the app goes to the background or the screen locks, else what arrives meanwhile is read by the next view and never alerts.
-- `unmute`: Unmute a chat: a 1:1 chat alerts on every message again, a room goes back to its default, muted with mentions through, whatever it was before the mute (a room that should alert on all of its traffic is set with `notify set -muted 0`; a timed mute that lapses by itself goes back to the room's level before it, since 1.0.5).
+- `unmute`: Unmute a chat: a 1:1 chat alerts on every message again; a room goes back, since 1.4.3, to the level it had before it was muted, for a time or for good -- every message, quiet, mentions only, or silenced if it was so before -- and to its default, muted with mentions through, only when no earlier level is known (muted before 1.4.3, or by a device older than that). A room that was silenced before the mute stays silent after it; a second `unmute` then puts it on the default. A room that is not muted stays as it is. Until 1.4.2 a room always went to its default.
 - `unpin_shared`: Unpin a message pinned for everyone (whoever pinned it), as pin_shared pins it (action='unpin'), and answer the shared pins left. The message itself is untouched. Refused as pin_shared is.
 - `view`: The newest message on screen in a shown chat. While the chat is looked at it reads up to there: message mark_own_read, and mark_displayed (a 1:1's XEP-0333 marker; in a room, since 1.2.20, a groupchat XEP-0333 marker beside its XEP-0490 read point), forward only, so a message at or behind the watermark changes nothing and the marker goes out once. Call it on every scroll and arrival. A view while the app is inactive is held and read when conn set_active says active again; a view of a chat not shown is dropped, and (since 1.3.2) so is one naming a message the chat has no more (deleted, folded or expired since the host drew it), with no error. Messages below the fold stay unread, so chatlist's unread counts them until the user scrolls to them. To read a chat that is not shown, call message mark_own_read and mark_displayed directly.
 
@@ -5288,7 +5301,9 @@ under the embed API's own (tacky_destroy's TACKY_REAP_MS, 2 s; tackyd's stop,
       {type refused node NODE op OP too_large 0|1 text T condition C}
       {type conn_error reason R condition C retry_in_ms N}
       {type disconnected reason R condition C}
-      {type auth_error reason R condition C relink 0|1 replaced 0|1}
+      {type auth_error reason R condition C relink 0|1 replaced 0|1 ?text T?}
+                                      text: the server's words in its <failure/>, when it sent any
+      {type authenticated}            -check-only: the password was taken; the stream closes
       {type resource_replaced reason R}   the first stream <conflict/> of a
                                       window: bind another resource next
       {type log level L text T}
@@ -5355,6 +5370,11 @@ credential goes out; `off` RFC 6120 SASL even when SASL2 is offered
 (`sasl2-only` when it alone is), never pipelined. An anonymous or
 OAuth-discovery dial is `auto` whatever it says, and `require` is `auto`
 on a WebSocket stream (ejabberd offers no SASL2 there; sasl.tcl's header).
+`-check-only 1` (since 1.4.3) is a dial that asks whether the server takes
+the password: under the same mechanism, pin and channel-binding rules, tried
+as a sign-in tries it (a password SASLprep changes once more as it is), with
+no `<user-agent/>`, FAST token request, XEP-0480 upgrade, resume
+or bind, and at the `<success/>` it emits `authenticated` and closes.
 
 Commands: `tacky::xmpp::session::active`, `tacky::xmpp::session::close`, `tacky::xmpp::session::configure`, `tacky::xmpp::session::connect`, `tacky::xmpp::session::console`, `tacky::xmpp::session::console_backlog`, `tacky::xmpp::session::console_ring`, `tacky::xmpp::session::destroy`, `tacky::xmpp::session::durable`, `tacky::xmpp::session::durable_all`, `tacky::xmpp::session::fast_token_stored`, `tacky::xmpp::session::finishing`, `tacky::xmpp::session::handled`, `tacky::xmpp::session::network_changed`, `tacky::xmpp::session::online`, `tacky::xmpp::session::open`, `tacky::xmpp::session::send`, `tacky::xmpp::session::status`, `tacky::xmpp::session::suspend`, `tacky::xmpp::session::withdraw`
 
@@ -6199,6 +6219,7 @@ keyring.tcl - the package `tacky::core::keyring`, the typed Tcl layer over the k
   ::tacky::core::keyring::new PATH SECRET                 -> dek (32 bytes); the file is written
   ::tacky::core::keyring::info PATH                       -> {slots {..} hardware {..} autolock N pending_rekey 0|1}
   ::tacky::core::keyring::unwrap PATH SECRET              -> {dek DEK autolock_verified 0|1}, or WRONG_SECRET
+  ::tacky::core::keyring::check PATH SECRET DEK           (whether SECRET opens it to DEK: "", or unwrap's errors; the file is only read)
   ::tacky::core::keyring::set_slot PATH SECRET DEK
   ::tacky::core::keyring::clear_slot PATH SLOT ?DEK?      (refuses the last slot)
   ::tacky::core::keyring::set_autolock PATH SECONDS ?DEK?
@@ -6226,7 +6247,7 @@ The argument checks done here raise ARG the same way.
 
 Package `tacky::core::keyring`: this file, its commands ::tacky::core::keyring::\*, indexed by tacky/core/pkgIndex.tcl. It requires `tacky::core`, the extension that registers the native commands (in a checkout \_build/ext/core/, inside the archive its static Init). Until 2026-10-07 this was the package `tacky::keyring` (tacky/keyring/) over its own extension `tacky::keyring::native` (ext/keyring, tackykeyring.so), and before that the layer's commands were ::tackykeyring::\* beside the extension's own, which was the package `tackykeyring` with the errorcode {ATCL tackykeyring ...}.
 
-Commands: `tacky::core::keyring::argon2id`, `tacky::core::keyring::clear_slot`, `tacky::core::keyring::delete`, `tacky::core::keyring::exists`, `tacky::core::keyring::info`, `tacky::core::keyring::new`, `tacky::core::keyring::open`, `tacky::core::keyring::random`, `tacky::core::keyring::seal`, `tacky::core::keyring::set_autolock`, `tacky::core::keyring::set_pending_rekey`, `tacky::core::keyring::set_slot`, `tacky::core::keyring::unwrap`
+Commands: `tacky::core::keyring::argon2id`, `tacky::core::keyring::check`, `tacky::core::keyring::clear_slot`, `tacky::core::keyring::delete`, `tacky::core::keyring::exists`, `tacky::core::keyring::info`, `tacky::core::keyring::new`, `tacky::core::keyring::open`, `tacky::core::keyring::random`, `tacky::core::keyring::seal`, `tacky::core::keyring::set_autolock`, `tacky::core::keyring::set_pending_rekey`, `tacky::core::keyring::set_slot`, `tacky::core::keyring::unwrap`
 
 ## tacky::core::build (tacky/core)
 
@@ -7330,6 +7351,7 @@ Its own extension until 2026-10-07: the package `tackykeyring` with its commands
   new PATH SECRET ?PENDING_REKEY?     -> DEK (32 bytes)
   info PATH                           -> {slots {..} hardware {..} autolock N pending_rekey 0|1}
   unwrap PATH SECRET                  -> {dek DEK autolock_verified 0|1}
+  check PATH SECRET DEK               (reads only; the errors of unwrap)
   set_slot PATH SECRET DEK
   clear_slot PATH SLOT ?DEK?
   set_autolock PATH SECONDS ?DEK?

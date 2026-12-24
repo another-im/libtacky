@@ -13,6 +13,7 @@
 #   ::tacky::core::keyring::new PATH SECRET                 -> dek (32 bytes); the file is written
 #   ::tacky::core::keyring::info PATH                       -> {slots {..} hardware {..} autolock N pending_rekey 0|1}
 #   ::tacky::core::keyring::unwrap PATH SECRET              -> {dek DEK autolock_verified 0|1}, or WRONG_SECRET
+#   ::tacky::core::keyring::check PATH SECRET DEK           (whether SECRET opens it to DEK: "", or unwrap's errors; the file is only read)
 #   ::tacky::core::keyring::set_slot PATH SECRET DEK
 #   ::tacky::core::keyring::clear_slot PATH SLOT ?DEK?      (refuses the last slot)
 #   ::tacky::core::keyring::set_autolock PATH SECONDS ?DEK?
@@ -129,6 +130,14 @@ proc ::tacky::core::keyring::info {path} {
 
 proc ::tacky::core::keyring::unwrap {path secret} {
     return [native::unwrap $path [Secret $secret]]
+}
+
+proc ::tacky::core::keyring::check {path secret dek} {
+    if {[string length $dek] != 32} {
+        Arg "check: the dek is 32 bytes, got [string length $dek]"
+    }
+    native::check $path [Secret $secret] $dek
+    return
 }
 
 proc ::tacky::core::keyring::set_slot {path secret dek} {

@@ -1415,6 +1415,71 @@ test storage-lock-refused-on-plaintext {a plaintext store has nothing to lock wi
             [tacky storage info]
     } -result {1 {storage is plaintext} plaintext 1 {storage is not unlocked} 1 {storage is plaintext} {status plaintext slots {} hardware {} autolock 0 lockedBy {} autolockVerified 1 split 0 tier none mainSlots {} mainHardware {}}}
 
+test storage-conn-words-said-while-locked-are-kept \
+    {conn set_active and set_online while the store is locked, at the start or by lock, are no error and reach the clients the unlock builds; -acc reaches that account alone; the other fan-outs answer 0, a value that is no boolean is still refused (issue #116)} \
+    -setup {
+        storagetest_stub_tacky
+        rename conn _real_conn
+        rename mock_conn conn
+        lassign [storagetest_newdirs] cfg data cache
+        set opts [list -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache]
+        tacky_type create ::t {*}$opts
+        t storage encrypt -passphrase pw
+        t account add -acc a@example.com
+        t account add -acc b@example.com
+        t destroy
+        tacky_type create ::t {*}$opts
+    } -cleanup {
+        t destroy
+        storagetest_unstub_tacky
+        rename conn mock_conn
+        rename _real_conn conn
+        file delete -force $cfg
+    } -body {
+        set out {}
+        lappend out [t storage status] [t conn set_active -active 0] [t conn set_online -online 0] \
+            [t conn network_changed] [t conn suspend] [t conn resume] \
+            [catch {t conn set_active -active perhaps}] [catch {t conn set_active -acc a@example.com -active perhaps}] \
+            [t active] [t online]
+        t storage unlock -passphrase pw
+        lappend out [[t client a@example.com] active] [[t client b@example.com] active]
+        t storage lock
+        t conn set_online -online 1
+        t conn set_active -active 1
+        t conn set_active -acc B@example.com -active 0
+        t storage unlock -passphrase pw
+        lappend out [t active] [[t client a@example.com] active] [[t client b@example.com] active]
+    } -result {locked 0 0 0 0 0 1 1 0 0 0 0 1 1 0}
+
+test storage-a-word-for-one-account-kept-while-locked-ends \
+    {a word for one account said while the store was locked does not outlive a later one for every account, said after the unlock and before that account's client is built, nor the account: one added again under the JID starts from the word for every account (issue #116)} \
+    -setup {
+        storagetest_stub_tacky
+        rename conn _real_conn
+        rename mock_conn conn
+        lassign [storagetest_newdirs] cfg data cache
+        tacky_type create ::t -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache
+        t storage encrypt -passphrase pw
+        t account add -acc a@example.com
+        t account add -acc b@example.com
+    } -cleanup {
+        t destroy
+        storagetest_unstub_tacky
+        rename conn mock_conn
+        rename _real_conn conn
+        file delete -force $cfg
+    } -body {
+        t storage lock
+        t conn set_active -acc a@example.com -active 0
+        t conn set_active -acc b@example.com -active 0
+        t storage unlock -passphrase pw
+        t account remove -acc b@example.com
+        t account add -acc b@example.com
+        set out [[t client b@example.com] active]
+        t conn set_active -active 1
+        lappend out [[t client a@example.com] active]
+    } -result {1 1}
+
 test storage-lock-destroys-live-clients {lock destroys every client: a session with nowhere to write is worse than none} \
     -setup {
         storagetest_stub_tacky
@@ -1589,6 +1654,52 @@ test storage-unlock-takes-exactly-one-secret {unlock refuses no secret and two s
             [catch {tacky storage unlock -pin 1234 -passphrase x} err] $err \
             [tacky storage status]
     } -result {1 {exactly one of -passphrase, -pin, -key is required} 1 {exactly one of -passphrase, -pin, -key is required} locked}
+
+test storage-verify-checks-a-secret-and-changes-nothing \
+    {storage verify answers for the open store's passphrase, PIN and device key, and refuses a wrong one, a slot that is not there and a bound PIN without its device key in unlock's own words; exactly one secret; the keyring, even one an unwrap would bring up to date, and autolockVerified stay as they were (issue #129)} \
+    -setup {
+        storagetest_stub_tacky
+        lassign [storagetest_newdirs] cfg data cache
+        tacky_type create ::t -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+    } -cleanup {
+        t destroy
+        storagetest_unstub_tacky
+        file delete -force $cfg
+    } -body {
+        set key [string repeat k 32]
+        set out {}
+        lappend out [catch {t storage verify -passphrase pw} err] $err
+        t storage encrypt -passphrase pw
+        lappend out [catch {t storage verify -pin 1234} err] $err
+        t storage set_pin -pin 1234 -deviceKey $key
+        t storage set_device_key -key $key
+        # A delay set without the key: an unwrap would find it unvouched.
+        set keys [file join $cfg accounts.db.keys]
+        ::tacky::core::keyring::set_autolock $keys 77
+        set before [list [::tcltest::viewFile $keys] [t storage info]]
+        foreach secret [list {-passphrase pw} {-passphrase nope} [list -pin 1234 -deviceKey $key] \
+                [list -pin 0000 -deviceKey $key] {-pin 1234} [list -key $key] [list -key [string repeat x 32]] \
+                {-passphrase pw -pin 1234} {}] {
+            lappend out [catch {t storage verify {*}$secret} err] $err
+        }
+        lappend out [expr {[list [::tcltest::viewFile $keys] [t storage info]] eq $before}] [t storage status]
+        # A format 1 keyring, which an unwrap brings up to date.
+        set nonce [::tacky::core::keyring::random 24]
+        ::tcltest::makeFile [format {{"version": 1, "autolock": null, "slots": {"device": {"kdf": {"kind": "none"}, "nonce": "%s", "wrapped": "%s"}}}} \
+            [binary encode base64 $nonce] \
+            [binary encode base64 [::tacky::core::keyring::seal $key $nonce device [t storage callkey]]]] accounts.db.keys $cfg
+        set old [::tcltest::viewFile $keys]
+        lappend out [catch {t storage verify -key $key} err] $err [expr {[::tcltest::viewFile $keys] eq $old}]
+        t storage lock
+        lappend out [catch {t storage verify -passphrase pw} err] $err
+        join $out \n
+    } -match glob -result [join {
+        1 {storage is not unlocked} 1 {storage has no pin slot}
+        0 {} 1 {incorrect passphrase} 0 {} 1 {incorrect pin} 1 {*bound to this device*} 0 {} 1 {incorrect key}
+        1 {exactly one of -passphrase, -pin, -key is required} 1 {exactly one of -passphrase, -pin, -key is required}
+        1 unlocked 0 {} 1 1 {storage is not unlocked}
+    } \n]
 
 test storage-slot-changes-need-the-store-unlocked {set_pin and friends need the DEK in hand} \
     -setup {

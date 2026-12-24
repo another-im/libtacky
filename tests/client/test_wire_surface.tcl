@@ -82,12 +82,16 @@ proc isSetup {} {
     # tune set after tune clear waits out the publish rate limit (ten
     # seconds, tune.tcl); shortened the same way.
     set ::isTuneInterval $::tacky_tune::MinIntervalMs
+    # check_password dials for up to half a minute; shortened the same way.
+    set ::isCheckTimeout $::tacky_account::CHECK_TIMEOUT
+    set ::tacky_account::CHECK_TIMEOUT 500
     set ::tacky_tune::MinIntervalMs 100
 }
 
 proc isCleanup {} {
     catch {set ::tacky_muc::JoinTimeoutMs $::isJoinTimeout}
     catch {set ::tacky_tune::MinIntervalMs $::isTuneInterval}
+    catch {set ::tacky_account::CHECK_TIMEOUT $::isCheckTimeout}
     catch {::tacky::backend destroy}
     catch {rename ::tacky {}}
     catch {namespace delete ::tacky::core::wire::out}
@@ -108,6 +112,7 @@ proc isArgs {module method} {
     switch -- $module/$method {
         account/add_from_uri        { return {uri xmpp:someone@example.com?register} }
         account/certificates        { return [list acc $A] }
+        account/check_password      { return [list acc $A password newsecret] }
         account/change_password     { return [list acc $A password newsecret] }
         account/ignore_certificate_errors { return [list acc $A host example.com] }
         account/trust_certificate   { return [list acc $A host example.com sha256 [string repeat AB 32]] }
@@ -322,6 +327,7 @@ proc isArgs {module method} {
         storage/set_pin             { return [list pin 123456 deviceKey [binary encode base64 [string repeat k 32]]] }
         storage/split               { return {} }
         storage/status              { return {} }
+        storage/verify              { return {passphrase hunter2} }
         storage/unlock              { return [list pin 123456 deviceKey [binary encode base64 [string repeat k 32]]] }
         vcard/clear_name            { return [list acc $A] }
         vcard/fetch                 { return [list acc $A jid $P] }
@@ -497,7 +503,7 @@ test wire-surface-requests-all-answered \
             return "unanswered: [join $silent {, }]"
         }
         return "all $answered answered"
-    } -result {all 586 answered}
+    } -result {all 589 answered}
 
 test wire-surface-no-internal-errors \
     {an error reply names a condition, not a Tcl internal} \

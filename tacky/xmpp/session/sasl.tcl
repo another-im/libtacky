@@ -428,6 +428,14 @@ proc ::tacky::xmpp::session::sasl::Refused {S cond {relink ""}} {
     Fail $S $reason $cond $relink
 }
 
+# The server's words in a <failure/>, for the auth error's `text`: one line
+# of at most 300 characters, the peer's text and nothing we vouch for.
+proc ::tacky::xmpp::session::sasl::FailureText {node} {
+    set t [Child $node text]
+    if {$t eq ""} { return "" }
+    return [string range [string trim [regsub -all {[[:space:][:cntrl:]]+} [dict get $t body] " "]] 0 299]
+}
+
 # The condition a <failure/> names: its first child that is not <text/>.
 proc ::tacky::xmpp::session::sasl::Condition {node} {
     foreach c [dict get $node children] {
@@ -1178,6 +1186,8 @@ proc ::tacky::xmpp::session::sasl::Response {bytes} {
 }
 
 proc ::tacky::xmpp::session::sasl::Begun {S pick} {
+    # The words of a refusal another mechanism follows are not this one's.
+    Set $S auth_text ""
     Put $S mech [dict get $pick mech]
     Put $S kind [dict get $pick kind]
     Put $S discover [dict exists $pick discover]
@@ -1311,6 +1321,14 @@ proc ::tacky::xmpp::session::sasl::Authenticate2 {S offer pick initial token fas
     set kids {}
     if {$initial ne "" || $anonymous} {
         lappend kids [E initial-response $NS_SASL2 {} {} [Response $initial]]
+    }
+    # A check of the password (-check-only) asks for the answer alone: no
+    # user agent, whose id a server keeps as a device of the account, no
+    # token, no upgrade of the hashes it keeps, nothing resumed or bound.
+    if {[Cfg $S -check-only]} {
+        Note $S $name [dict get $pick cbtype] 1
+        session::Send $S [E authenticate $NS_SASL2 [dict create mechanism $name] $kids]
+        return
     }
     set ua [list [E software $NS_SASL2 {} {} [bind::Software $S]]]
     if {[Cfg $S -device-name] ne "" && !$anonymous} {
@@ -1729,6 +1747,17 @@ proc ::tacky::xmpp::session::sasl::Proved {S data} {
     }
 }
 
+# 1 when this dial only checks the password (-check-only) and the server has
+# taken it and proved itself: said, and the stream closed with nothing bound.
+proc ::tacky::xmpp::session::sasl::Checked {S} {
+    if {![Cfg $S -check-only]} { return 0 }
+    Log $S "the server took the password; nothing is bound"
+    # Said after the close, which drops the events not delivered yet.
+    session::Close $S
+    session::Emit $S [dict create type authenticated]
+    return 1
+}
+
 # RFC 6120 <success/>: the server proved, the stream restarts.
 proc ::tacky::xmpp::session::sasl::Success {S node} {
     if {[Take $S mech] eq ""} {
@@ -1746,6 +1775,10 @@ proc ::tacky::xmpp::session::sasl::Success {S node} {
     Put $S mech ""
     Put $S done 1
     PinRecord $S
+    # This stream is over with the <success/> (RFC 6120 6.4.6) and the next
+    # one is never opened: no footer to send.
+    if {[Cfg $S -check-only]} { Set $S opened 0 }
+    if {[Checked $S]} return
     Log $S "authenticated with [Dget $S auth sasl_mechanism]; the stream restarts"
     stream::Restart $S
 }
@@ -1754,6 +1787,7 @@ proc ::tacky::xmpp::session::sasl::Success {S node} {
 # the same stream (§6.4.5) when there is one.
 proc ::tacky::xmpp::session::sasl::Failure {S node} {
     set cond [Condition $node]
+    Set $S auth_text [FailureText $node]
     set kind [Take $S kind]
     if {[PowFailure $S $node $cond $kind]} return
     if {[Take $S mech] eq ""} {
@@ -1841,6 +1875,7 @@ proc ::tacky::xmpp::session::sasl::Failure2 {S node} {
     }
     iap::Done $S
     set cond [Condition $node]
+    Set $S auth_text [FailureText $node]
     set kind [Take $S kind]
     if {[PowFailure $S $node $cond $kind]} return
     if {[Take $S mech] eq ""} {
@@ -1989,6 +2024,7 @@ proc ::tacky::xmpp::session::sasl::Success2 {S node} {
     Set $S authenticated 1
     iap::Done $S
     PinRecord $S
+    if {[Checked $S]} return
     Log $S "authenticated with [Dget $S auth sasl_mechanism] (SASL2)"
     set token [Child $node token $NS_FAST]
     if {[Child $node resumed $NS_SM] ne "" || [Child $node bound urn:xmpp:bind:0] ne ""} {

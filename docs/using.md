@@ -97,6 +97,12 @@ Three directories, each overridable with `-config-dir`, `-data-dir` and
 - data: one encrypted database per account and the downloaded files.
 - cache: anything that can be rebuilt.
 
+To ask for the passphrase, the PIN or the device key again while the store
+is open, use `storage verify` (since 1.4.3): it fails as `storage unlock`
+does (`incorrect pin`) and changes nothing. The library keeps no count of
+wrong PINs, for `unlock` or `verify`. If your app limits them, count both
+together.
+
 ### Two tiers
 
 An encrypted store can be split in two with `storage split`:

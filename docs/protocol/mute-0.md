@@ -144,7 +144,11 @@ Reader (`StatePayloadIn`, `ApplyMuteItem`):
 
 - A chat not listed has the default policy.
 - A room's mute silences mentions too unless `mentions='1'` (mentions only).
-- `unmute` lands on the default, not on "every message".
+- `unmute` lands on the default, not on "every message". (Devices since
+  1.4.3 put a room back to its level before the mute, which their entries in
+  the sync store carry as `before`, [sync-0.md §7.4](sync-0.md#74-libtackys-own-entries-space-tacky-since-140);
+  this node, written by none of them, never had it. A mute moved from it
+  for good has no earlier level and unmutes to the default.)
 - A quiet chat alerts with no sound unless the message mentions us; a
   mute ends it.
 - The list also feeds push registrations (`push.tcl`: `apushMuted`,

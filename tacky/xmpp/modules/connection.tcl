@@ -222,6 +222,17 @@
 #                          `sasl_pin`, which only grows.
 #   -onsaslpin cmd         Called with the pin when a sign-in grew it, for
 #                          the host to store and hand back as -sasl-pin.
+#   -check-only 0|1        Ask the server whether it takes -password and stop
+#                          there (the session's -check-only; since 1.4.3):
+#                          one sign-in, nothing bound, no FAST token, no
+#                          device. Ends in -onauthenticated, or -onautherror
+#                          (`auth_failure` has the server's words) or
+#                          -ondisconnect; never in -onready.
+#   -onauthenticated cmd   Called with no arguments when -check-only's
+#                          password was taken; the stream closes by itself
+#   auth_failure           The last refused sign-in: {condition C text T}, C
+#                          the <failure/>'s condition or the session's own
+#                          word, T the server's text ("" for none)
 #   -user-agent-id uuid    XEP-0388: this device's id for this account, made
 #                          once and kept (account.tcl user_agent_id). FAST
 #                          tokens are issued per id, so it is never shared.
@@ -629,6 +640,8 @@ tacky::type conn {
     option -sasl2 -default auto
     option -sasl-pin -default ""
     option -onsaslpin -default ""
+    option -check-only -default 0
+    option -onauthenticated -default ""
     # Handed to a configured session at once, for its own redial (-onreplaced).
     option -resource -default "" -configuremethod SetLive
     # XEP-0388 / XEP-0484; see the header. Read at each connect, as the
@@ -838,6 +851,10 @@ tacky::type conn {
         return $ConsoleBacklog
     }
 
+    # See the header.
+    variable AuthFailure {condition "" text ""}
+    method auth_failure {} { return $AuthFailure }
+
     method connected_since {} {
         if {$connState ne "connected"} { return 0 }
         return $ReadyAt
@@ -912,6 +929,7 @@ tacky::type conn {
         if {$options(-oauth-discover)} { lappend oauth -oauth-discover 1 }
         if {$options(-lang) ne ""} { lappend oauth -lang $options(-lang) }
         if {$options(-anonymous)} { lappend oauth -anonymous 1 }
+        if {$options(-check-only)} { lappend oauth -check-only 1 }
         lappend oauth -sasl2 $options(-sasl2) -sasl-pin $options(-sasl-pin)
         tacky::xmpp::session::configure [$self Handle] \
             -domain $options(-host) {*}$endpoint \
@@ -1453,9 +1471,14 @@ tacky::type conn {
                     {*}$options(-ondisconnect) $msg
                 }
             }
+            authenticated {
+                if {$options(-onauthenticated) ne ""} { {*}$options(-onauthenticated) }
+            }
             auth_error {
                 set msg [dict get $ev reason]
                 set lastError $msg
+                set AuthFailure [dict create condition [dict getdef $ev condition ""] \
+                    text [dict getdef $ev text ""]]
                 # A bind refused with <conflict/>: another resource is the
                 # answer. A stream ended with <conflict/> ("stream error:
                 # conflict ...") that the session gave up on after being

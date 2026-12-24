@@ -34,6 +34,15 @@
         "websocket_url": {"type": "string", "doc": "The RFC 7395 WebSocket endpoint the backend dials instead of any TCP one; \"\" means none."}
       }
     },
+    "AccountPasswordCheck": {
+      "doc": "Whether the server takes a password (account check_password, since 1.4.3).",
+      "kind": "object",
+      "fields": {
+        "condition": {"type": "string", "required": true, "doc": "The refusal's RFC 6120 condition: not-authorized (a wrong password, or no such account), credentials-expired or account-disabled. Empty when valid."},
+        "reason": {"type": "string", "required": true, "doc": "The server's own words for the refusal, the condition when it sent none; not translated. Empty when valid."},
+        "valid": {"type": "bool", "required": true, "doc": "1: the server signed the account in with it. 0: it refused it."}
+      }
+    },
     "Activity": {
       "doc": "Since 1.1.0-beta1. The last XEP-0108 activity a JID published, ours included (activity get, list, <Changed>); one past its expiry is none.",
       "kind": "object",
@@ -3412,6 +3421,16 @@
           },
           "reply": "string"
         },
+        "check_password": {
+          "kind": "request",
+          "doc": "Whether the server takes a password for the account, before it replaces the saved one (`account set`). Signs in with it on a short stream of its own, by the account's endpoint, proxy, accepted certificates and sign-in rules, closed at the server's answer with nothing bound; the account's own stream is not touched. A refusal is an answer (`valid` 0); an error means it could not be found out: no network, a certificate not trusted, the server busy (temporary-auth-failure) or an offer the account's rules turn down. One sign-in, never repeated by itself, since servers lock accounts out over wrong passwords; as in any sign-in, a refused password that SASLprep changes is tried once more unprepared, so a server may count two attempts. An error after 30 s, or when the account is removed meanwhile. Nothing is stored, no FAST token is asked for and no device is registered.",
+          "since": "1.4.3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "password": {"type": "string", "required": true, "doc": "The password to try. Not stored and not logged."}
+          },
+          "reply": "AccountPasswordCheck"
+        },
         "clear_fast_token": {
           "kind": "request",
           "doc": "Forget the account's FAST token, its mechanism, expiry and count (the token is dead: refused, expired or invalidated).",
@@ -5474,7 +5493,7 @@
         },
         "mute": {
           "kind": "request",
-          "doc": "Mute a chat until -until (`never`, or seconds from now), synced to our other devices. A room muted this way is quiet, mentions included (notify get: muted 1, mentions 0; ChatEntry.notify `none`), unless -mentions 1 keeps its mentions alerting for the time (muted 1, mentions 1; ChatEntry.notify `mentions`); ChatEntry.muted_until says until when either way. Since 1.0.5 a room's mute with an end lapses back to the level the room had when it was muted -- every message, mentions only, or silenced -- and not to its default (an older device that ignores this lapses it to the default); a permanent one stays until `unmute`, which puts the room on its default, mentions only.",
+          "doc": "Mute a chat until -until (`never`, or seconds from now), synced to our other devices. A room muted this way is quiet, mentions included (notify get: muted 1, mentions 0; ChatEntry.notify `none`), unless -mentions 1 keeps its mentions alerting for the time (muted 1, mentions 1; ChatEntry.notify `mentions`); ChatEntry.muted_until says until when either way. Since 1.0.5 a room's mute with an end lapses back to the level the room had when it was muted -- every message, mentions only, or silenced -- and not to its default (an older device that ignores this lapses it to the default); a permanent one stays until `unmute`. Since 1.4.3 any mute of a room, a permanent one too, also keeps the level from before it (a mute over a mute the first one's), for `unmute` on any of the account's devices.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5519,7 +5538,7 @@
         },
         "unmute": {
           "kind": "request",
-          "doc": "Unmute a chat: a 1:1 chat alerts on every message again, a room goes back to its default, muted with mentions through, whatever it was before the mute (a room that should alert on all of its traffic is set with `notify set -muted 0`; a timed mute that lapses by itself goes back to the room's level before it, since 1.0.5).",
+          "doc": "Unmute a chat: a 1:1 chat alerts on every message again; a room goes back, since 1.4.3, to the level it had before it was muted, for a time or for good -- every message, quiet, mentions only, or silenced if it was so before -- and to its default, muted with mentions through, only when no earlier level is known (muted before 1.4.3, or by a device older than that). A room that was silenced before the mute stays silent after it; a second `unmute` then puts it on the default. A room that is not muted stays as it is. Until 1.4.2 a room always went to its default.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -13746,6 +13765,18 @@
             "key": {"type": "base64", "required": false, "doc": "The 32-byte device key, where a device slot exists."},
             "mainDeviceKey": {"type": "base64", "required": false, "doc": "Since 1.0.4. K2 as bound into the main tier's PIN slot; goes with pin."},
             "mainKey": {"type": "base64", "required": false, "doc": "Since 1.0.4. The 32-byte presence key K2 that opens the main tier's device slot on a split store (ignored on an unsplit one)."},
+            "passphrase": {"type": "string", "required": false, "doc": "The passphrase."},
+            "pin": {"type": "string", "required": false, "doc": "The PIN, where a PIN slot exists."}
+          },
+          "reply": "string"
+        },
+        "verify": {
+          "kind": "request",
+          "doc": "Whether one secret -- exactly one of passphrase, pin or key -- opens the store, asked while it is open, before something serious. Answers when it does and fails as `unlock` does when it does not (`incorrect passphrase`, `incorrect pin`, `incorrect key`, `storage has no pin slot`). Changes nothing: the store stays as it is and no keyring is written. libtacky keeps no count of wrong PINs, for `unlock` or here: a host that limits or delays them counts an `incorrect pin` of this request in the same count, or this is a way around its limit. Refused while the store is not `unlocked`.",
+          "since": "1.4.3",
+          "args": {
+            "deviceKey": {"type": "base64", "required": false, "doc": "The device key that goes with a PIN on a host that keeps one, as for `unlock`."},
+            "key": {"type": "base64", "required": false, "doc": "The 32-byte device key, where a device slot exists; on a split store the main tier's (`unlock`'s mainKey), the call tier's being refused: it opens no messages and needs nobody present."},
             "passphrase": {"type": "string", "required": false, "doc": "The passphrase."},
             "pin": {"type": "string", "required": false, "doc": "The PIN, where a PIN slot exists."}
           },

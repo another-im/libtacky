@@ -596,7 +596,9 @@ puts $f {
     set n 0
     proc up {} {
         global s n limit
-        set d [read stdin]
+        # A bounded read: `read stdin` alone goes on while the writer
+        # refills the pipe, past any `limit`.
+        set d [read stdin 4096]
         if {[eof stdin]} { exit }
         puts -nonewline $s $d
         flush $s

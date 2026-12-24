@@ -159,6 +159,24 @@ namespace eval ::test::account_password_int {
             list $r [[tacky client $ACC] conn isReady]
         } -result {{ok {}} 1}
 
+    # Issue #130: once wrong only, so no server's lockout is near.
+    test account-password-int-check-password-says-yes-or-no \
+        {check_password beside the signed-in account: its password is valid, a wrong one not-authorized; the account's stream stays the same one, its password and FAST token as they were (issue #130)} \
+        {*}$common \
+        -body {
+            variable ACC
+            variable Current
+            set conn [tacky client $ACC]
+            set since [$conn conn connected_since]
+            set kept [list [tacky account get -acc $ACC -field password] [$conn conn bound_jid]]
+            set yes [call tacky account check_password -acc $ACC -password $Current]
+            set no [call tacky account check_password -acc $ACC -password "not-$Current"]
+            list [lindex $yes 0] [dict get [lindex $yes 1] valid] \
+                [lindex $no 0] [dict get [lindex $no 1] valid] [dict get [lindex $no 1] condition] \
+                [expr {[$conn conn connected_since] == $since}] \
+                [expr {[list [tacky account get -acc $ACC -field password] [$conn conn bound_jid]] eq $kept}]
+        } -result {ok 1 ok 0 not-authorized 1 1}
+
     # #59: ejabberd takes a change only on a stream signed in with the
     # password; on one signed in with the FAST token the change goes over a
     # stream of its own signed in with the current password.

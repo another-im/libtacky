@@ -16,8 +16,8 @@
 namespace eval ::tacky::core::wire {
     variable methods {
         account {
-            add add_from_uri certificates change_password connect disable
-            disconnect disconnected enable exists get
+            add add_from_uri certificates change_password check_password
+            connect disable disconnect disconnected enable exists get
             ignore_certificate_errors import_conversations_backup
             inspect_conversations_backup invalidate_fast_token link_device
             list oauth_begin oauth_finish outage_status parse_uri remove
@@ -260,7 +260,7 @@ namespace eval ::tacky::core::wire {
             cancel_pending clear_device_key clear_pin close_main decrypt
             destroy encrypt export import info inspect_backup lock
             request_decrypt request_encrypt set_autolock set_device_key
-            set_passphrase set_pin split status unlock
+            set_passphrase set_pin split status unlock verify
         }
         sync {
             delete get list set status
@@ -287,6 +287,7 @@ namespace eval ::tacky::core::wire {
         account/add_from_uri {uri}
         account/certificates {acc}
         account/change_password {acc password}
+        account/check_password {acc password}
         account/connect {acc}
         account/disable {acc}
         account/disconnect {acc}
@@ -1070,6 +1071,7 @@ namespace eval ::tacky::core::wire {
         account/add {acc jid}
         account/certificates {acc jid}
         account/change_password {acc jid}
+        account/check_password {acc jid}
         account/connect {acc jid}
         account/disable {acc jid}
         account/disconnect {acc jid}

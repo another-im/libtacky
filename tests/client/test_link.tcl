@@ -9,6 +9,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tacky::mocksession
+package require tacky::fakepeer
 
 set UA 0f3c2a4e-7b1d-4c6e-9a2f-1b2c3d4e5f60
 
@@ -591,6 +592,147 @@ tacky_test link-device-needs-sasl2 {an account set to sign in over RFC 6120 SASL
         list [wait_call_error tacky account link_device -acc user@example.com] [info commands *::link*]
     } -result {{Account signs in over RFC 6120 SASL (sasl2 0): linking a device needs SASL2} {}}
 
+
+# -- check_password (issue #130) ----------------------------------------------
+# The same rig: the real conn over the recording session.
+
+proc start_check {{password tried}} {
+    set ::_link_result ""
+    set ::_link_error ""
+    tacky account check_password -acc user@example.com -password $password \
+        -command {apply {{r} {set ::_link_result $r}}} \
+        -onerror {apply {{m} {set ::_link_error $m}}}
+    return [mocksession::last]
+}
+
+# The streams of checks still there: the conn commands named check<N>, in
+# any namespace (a glob does not reach across them).
+proc check_streams {{ns ::}} {
+    set out [lsearch -all -inline -regexp [info commands [string trimright $ns :]::check*] {::check\d+$}]
+    foreach child [namespace children $ns] { lappend out {*}[check_streams $child] }
+    return $out
+}
+
+# The row as stored, for "nothing was stored".
+proc check_row {} { tacky account get -acc user@example.com }
+
+tacky_test check-password-dials-by-the-accounts-rules {check_password opens a session of its own with the password given, the account's URL, proxy, accepted certificates, sign-in protocol and pin; one attempt, no FAST token presented, no reconnect, no stream management} \
+    {*}$link_common \
+    -body {
+        tacky account set -acc user@example.com -sasl2 1 -proxy socks5://127.0.0.1:9050
+        tacky account trust_certificate -acc user@example.com -host example.com -sha256 [string repeat ab 32]
+        tacky account StoreSaslPin user@example.com {sasl2 1 mechanism plus cb tls-exporter ssdp 1}
+        set before [check_row]
+        set h [start_check]
+        array set cfg [mocksession::config $h]
+        list [mocksession::calls $h] $cfg(-domain) $cfg(-url) $cfg(-username) $cfg(-password) $cfg(-check-only) \
+            $cfg(-sasl2) [dict get $cfg(-sasl-pin) mechanism] [dict get $cfg(-proxy) port] \
+            [llength $cfg(-tls-overrides)] $cfg(-fast-token) $cfg(-user-agent-id) $cfg(-autoreconnect) $cfg(-sm) $cfg(-iap) \
+            [expr {[check_row] eq $before}]
+    } -result {{configure connect} example.com wss://example.com/ws user tried 1 require plus 9050 1 {} {} 0 0 0 1}
+
+tacky_test check-password-answers-yes-or-no {the server's yes is valid 1; a refusal is valid 0 with its condition and its own words, else the condition; the stored password stays and the stream is gone} \
+    {*}$link_common \
+    -body {
+        set out {}
+        foreach ev {
+            {type authenticated}
+            {type auth_error reason {authentication failed: not-authorized} condition not-authorized}
+            {type auth_error reason {authentication failed: account-disabled} condition account-disabled text {Locked for an hour}}
+        } {
+            set h [start_check]
+            if {[llength [check_streams]] != 1} { error "check_streams does not see the stream" }
+            mocksession::event $h $ev
+            update
+            lappend out $::_link_result $::_link_error
+        }
+        lappend out [dict get [check_row] password] [check_streams]
+    } -result {{valid 1 condition {} reason {}} {} {valid 0 condition not-authorized reason not-authorized} {} {valid 0 condition account-disabled reason {Locked for an hour}} {} secret {}}
+
+tacky_test check-password-tells-not-known-from-no {no network, a certificate refused, a busy server, and an offer the account's rules refuse are errors, each once and never a no} \
+    {*}$link_common \
+    -body {
+        set out {}
+        foreach evs {
+            {{type disconnected reason {connection refused}}}
+            {{type certificate_untrusted host example.com reason expired sha256 AB subject s issuer i not_before 0 not_after 1 detail d}
+             {type disconnected reason {tls: bad certificate}}}
+            {{type auth_error reason {authentication failed: temporary-auth-failure} condition temporary-auth-failure text {Try later}}}
+            {{type auth_error reason {authentication failed: the server offers no SASL2} condition sasl2-required}}
+        } {
+            set h [start_check]
+            foreach ev $evs { catch {mocksession::event $h $ev} }
+            update
+            lappend out $::_link_result $::_link_error
+        }
+        join $out \n
+    } -result [join {
+        {} {The password could not be checked: connection refused}
+        {} {The password could not be checked: the server's certificate is not trusted}
+        {} {The password could not be checked: authentication failed: temporary-auth-failure (Try later)}
+        {} {The password could not be checked: authentication failed: the server offers no SASL2}
+    } \n]
+
+tacky_test check-password-ends-with-its-account {account remove answers that account's checks with an error, once, and closes their streams; another account's goes on} \
+    {*}$link_common \
+    -body {
+        tacky account add -acc other@example.com -password secret
+        set h [start_check]
+        set ::_other ""
+        tacky account check_password -acc other@example.com -password x \
+            -command {apply {{r} {set ::_other $r}}} -onerror {apply {{m} {set ::_other $m}}}
+        set o [mocksession::last]
+        tacky account remove -acc user@example.com
+        set told [list $::_link_result $::_link_error $::_other]
+        update
+        set left [llength [check_streams]]
+        mocksession::event $o {type authenticated}
+        update
+        list $told $left [dict get $::_other valid] [check_streams]
+    } -result {{{} {The password could not be checked: the account was removed} {}} 1 1 {}}
+
+tacky_test check-password-refuses-nothing-to-check {an unknown account and an empty password are errors, and nothing is dialled} \
+    {*}$link_common \
+    -body {
+        list [wait_call_error tacky account check_password -acc other@example.com -password x] \
+            [wait_call_error tacky account check_password -acc user@example.com -password ""] [check_streams]
+    } -result {{Account doesn't exist: other@example.com} {The password to check is empty} {}}
+
+test check-password-against-a-peer {end to end over a socket, SASL2 and RFC 6120 SASL: the right password is valid, a wrong one is not, each one sign-in with nothing bound; a port nobody listens on is an error; the account keeps its password and gets no client; no password in the log} \
+    -setup {
+        fakepeer create ::peer -username me -password R1ghtPassw0rd -domain 127.0.0.1 -offer-sasl2 1 -offer-fast 1
+        set ::_records {}
+        set ::_savedLevel [jlog cget -defaultlevel]
+        jlog configure -defaultlevel debug -logproc {apply {{opts} { lappend ::_records $opts }}}
+        tacky_driver create ::tacky -media-backend remote -allow-plain 1
+        tacky account add -acc me@127.0.0.1 -password 0ldPassw0rd -host 127.0.0.1 -port [peer port]
+    } -cleanup {
+        tacky destroy
+        catch {peer destroy}
+        jlog configure -defaultlevel $::_savedLevel -logproc ""
+    } -body {
+        set out {}
+        foreach {pw sasl2} {R1ghtPassw0rd {} Wr0ngPassw0rd {} R1ghtPassw0rd 0 Wr0ngPassw0rd 0} {
+            tacky account set -acc me@127.0.0.1 -sasl2 $sasl2
+            set ::_checked ""
+            tacky account check_password -acc me@127.0.0.1 -password $pw \
+                -command {apply {{r} {set ::_checked $r}}} -onerror {apply {{m} {set ::_checked $m}}}
+            wait_var ::_checked
+            lappend out [dict get $::_checked valid] [dict get $::_checked condition]
+            after 100 {set ::_t 1}; vwait ::_t
+        }
+        set types [lmap ev [peer events] { lindex $ev 0 }]
+        lappend out [llength [lsearch -all $types sasl2]] [llength [lsearch -all $types auth]] [peer footers] [lsearch -all -inline -regexp $types {^(ready|bind|stanza)$}]
+        peer destroy
+        set ::_checked ""
+        tacky account check_password -acc me@127.0.0.1 -password R1ghtPassw0rd \
+            -command {apply {{r} {set ::_checked $r}}} -onerror {apply {{m} {set ::_checked $m}}}
+        wait_var ::_checked
+        lappend out [string match "The password could not be checked: *" $::_checked] \
+            [dict get [tacky account get -acc me@127.0.0.1] password] \
+            [tacky account live_client -acc me@127.0.0.1] \
+            [regexp {R1ghtPassw0rd|Wr0ngPassw0rd} $::_records]
+    } -result {1 {} 0 not-authorized 1 {} 0 not-authorized 2 2 1 {} 1 0ldPassw0rd {} 0}
 
 tacky_test link-uri-parse-is-strict {a device link is read by the one RFC 5122 reader: its fragment dropped, an unescaped + and = kept, a malformed % refused} \
     -modes direct \

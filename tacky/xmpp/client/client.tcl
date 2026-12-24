@@ -1231,6 +1231,13 @@ tacky::type tacky_type {
                 # its first dial is the network's return, not a failure.
                 if {!$Online} { $client set_online 0 }
             }
+            # What the host said for this account alone while the store was
+            # locked (`conn`).
+            if {[dict exists $LockedWords $jid]} {
+                set words [dict get $LockedWords $jid]
+                dict unset LockedWords $jid
+                dict for {word on} $words { $client $word $on }
+            }
             # A full client is where the calls the call tier saw are written.
             if {$tier eq "full" && !$anonymous} { $self ReplayCallLedger $jid $client }
             # A call-tier client starts from what the full one knew of the
@@ -1483,11 +1490,33 @@ tacky::type tacky_type {
     #   conn set_online -online 0|1 ?-acc A?   whether the host has a network
     #                                   (session/liveness.tcl); remembered likewise
     #
-    # Each replies with the number of accounts it did something to.
+    # Each replies with the number of accounts it did something to. While the
+    # store is locked there is no account to do it to: 0, and what set_active
+    # and set_online said is kept for the clients the unlock builds, also
+    # what they said for one account.
     variable Active 1
     variable Online 1
+    # What set_active and set_online said with -acc while the store was
+    # locked: {bare JID {method 0|1 ...} ...}, until that client is built, a
+    # later word for every account outranks it or the account is removed.
+    variable LockedWords {}
+
+    method ForgetLockedWords {jid} {
+        catch {dict unset LockedWords [jid norm $jid]}
+    }
 
     method conn {method args} {
+        # Before CompleteUnlock there is no account module either.
+        set locked [expr {$account eq "" || [$storage state] eq "locked"}]
+        if {$locked && $method in {set_active set_online} && [dict exists $args -acc]} {
+            set flag [expr {$method eq "set_active" ? "-active" : "-online"}]
+            set on [dict getdef $args $flag ""]
+            if {![string is boolean -strict $on]} {
+                error "conn $method: $flag must be a boolean, got \"$on\""
+            }
+            dict set LockedWords [jid norm [dict get $args -acc]] $method [expr {!!$on}]
+            return 0
+        }
         # One account's set_active goes through its client, which keeps the
         # word for `chats looking` beside telling the session.
         if {$method eq "set_active" && [dict exists $args -acc]
@@ -1518,7 +1547,10 @@ tacky::type tacky_type {
             } else {
                 set Online [expr {!!$on}]
             }
+            # It outranks an earlier word for one account.
+            foreach jid [dict keys $LockedWords] { dict unset LockedWords $jid $method }
         }
+        if {$locked} { return 0 }
         set n 0
         foreach jid [$self account list -enabled 1] {
             set client [$account live_client -acc $jid]

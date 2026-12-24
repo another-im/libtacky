@@ -1564,6 +1564,7 @@ namespace eval ::tacky::core::storage {
         setting chatlist_closed list
         setting notify_until    dict
         setting notify_back     dict
+        setting notify_before   dict
         push    muted_at        dict
         roster  expect          dict
         otr     chats           list

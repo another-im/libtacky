@@ -18,6 +18,7 @@
  *   new PATH SECRET ?PENDING_REKEY?     -> DEK (32 bytes)
  *   info PATH                           -> {slots {..} hardware {..} autolock N pending_rekey 0|1}
  *   unwrap PATH SECRET                  -> {dek DEK autolock_verified 0|1}
+ *   check PATH SECRET DEK               (reads only; the errors of unwrap)
  *   set_slot PATH SECRET DEK
  *   clear_slot PATH SLOT ?DEK?
  *   set_autolock PATH SECONDS ?DEK?
@@ -446,7 +447,7 @@ UnwrapCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     return TCL_OK;
 }
 
-/* set_slot PATH SECRET DEK */
+/* set_slot PATH SECRET DEK, and check, of the same arguments (cd set) */
 static int
 SetSlotCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 {
@@ -455,7 +456,6 @@ SetSlotCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     const unsigned char *p;
     unsigned char dek[32];
     int rc;
-    (void) cd;
     if (objc != 4) return atcl_wrong_args(interp, 1, objv, "path secret dek");
     /* Copied out at once: secret_get makes objv[2] a dict, which frees the
      * byte array a pointer into objv[3] would point at when the script
@@ -471,7 +471,8 @@ SetSlotCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
         wipe(dek, sizeof dek);
         return TCL_ERROR;
     }
-    rc = tacky_keyring_set_slot(path.s, &secret, dek);
+    rc = cd != NULL ? tacky_keyring_check(path.s, &secret, dek)
+                    : tacky_keyring_set_slot(path.s, &secret, dek);
     text_free(&path);
     text_free(&text);
     wipe(dek, sizeof dek);
@@ -975,6 +976,7 @@ tackykeyring_init(Tcl_Interp *interp)
         {"info", InfoCmd, NULL},
         {"unwrap", UnwrapCmd, NULL},
         {"set_slot", SetSlotCmd, NULL},
+        {"check", SetSlotCmd, (void *) "check"},
         {"clear_slot", ClearSlotCmd, NULL},
         {"set_autolock", SetAutolockCmd, NULL},
         {"set_pending_rekey", SetPendingRekeyCmd, NULL},

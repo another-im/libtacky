@@ -60,6 +60,10 @@
 #                                    ;# set before the `notify set` of the
 #                                    ;# mute; a set that leaves no timed
 #                                    ;# mute clears it
+#   $client notify Before J          -> "" | all | quiet | mentions | none
+#   $client notify SetBefore J B     ;# where `chats unmute` puts a room, set
+#                                    ;# likewise; a set that leaves no mute
+#                                    ;# clears it
 #
 #   notify <Notify>     -jid J -timestamp T -nick N -body S -unread C -mention B
 #                       -silent B (1: the message asked to be quiet, hints-0.md)
@@ -197,6 +201,12 @@ tacky::type tacky_notify {
             # every message, or on mentions only, goes back to that.
             set until ""
             set default [BackPolicy $chat [$self Back $chat]]
+            # A mute for good under the timed one stays (Back `none` where
+            # the room was louder before), and with it what an unmute goes
+            # back to.
+            if {[$self Back $chat] ne "none" || [$self Before $chat] eq "none"} {
+                $self SetBefore $chat ""
+            }
             $self SetBack $chat ""
             if {[dict get $policy muted] != [dict get $default muted]
                     || [dict get $policy mentions] != [dict get $default mentions]} {
@@ -233,6 +243,8 @@ tacky::type tacky_notify {
         }
         # Where a timed mute goes back to belongs to that mute alone.
         if {![string is entier -strict [$self Until $chat]]} { $self SetBack $chat "" }
+        # And where an unmute goes back to belongs to a mute.
+        if {[$self Until $chat] eq ""} { $self SetBefore $chat "" }
         $self Store setNotifyPolicy $chat \
             [dict get $policy muted] [dict get $policy mentions]
         $client emit notify <Settings> -jid $chat \
@@ -289,27 +301,48 @@ tacky::type tacky_notify {
     # room muted outright for good, or by its XEP-0492 `never`, then muted
     # for a time comes back silenced, not louder); a 1:1 chat has none. In
     # the account's settings beside notify_until.
-    method Back {chat} {
-        set all [$client setting get -key notify_back]
+    method Back {chat} { $self LevelKept notify_back $chat }
+    method SetBack {chat back} { $self KeepLevel notify_back $chat $back }
+
+    # The level a room had before it was muted, for good or for a time, in
+    # Back's words: where `chats unmute` puts it (chatsync Unmute, since
+    # 1.4.3). It is not Back when a room muted for good is muted for a time:
+    # the lapse goes back to the mute for good, the unmute to what was before
+    # both. "" when no level is known (a mute from before 1.4.3, or an older
+    # device's). In the account's settings (notify_before).
+    method Before {chat} { $self LevelKept notify_before $chat }
+    method SetBefore {chat level} { $self KeepLevel notify_before $chat $level }
+
+    method LevelKept {key chat} {
+        set all [$client setting get -key $key]
         if {$all eq "" || [catch {dict size $all}]} { return "" }
         return [dict getdef $all $chat ""]
     }
 
-    method SetBack {chat back} {
-        if {$back ni {all quiet mentions none} || ![string match {*\?join} $chat]} { set back "" }
-        set all [$client setting get -key notify_back]
+    method KeepLevel {key chat level} {
+        if {$level ni {all quiet mentions none} || ![string match {*\?join} $chat]} { set level "" }
+        set all [$client setting get -key $key]
         if {$all eq "" || [catch {dict size $all}]} { set all {} }
-        if {$back eq ""} {
+        if {$level eq ""} {
             if {![dict exists $all $chat]} return
             dict unset all $chat
         } else {
-            dict set all $chat $back
+            if {[dict getdef $all $chat ""] eq $level} return
+            dict set all $chat $level
         }
-        $client setting set -key notify_back -value $all
+        $client setting set -key $key -value $all
     }
 
-    # The policy a lapsed mute leaves: the room's level before it ($back),
-    # else the chat's kind's default.
+    # A room's policy ({muted M mentions N ?quiet Q?}) in Back's words.
+    proc LevelOf {policy} {
+        if {![dict get $policy muted]} {
+            return [expr {[dict getdef $policy quiet 0] ? "quiet" : "all"}]
+        }
+        return [expr {[dict get $policy mentions] ? "mentions" : "none"}]
+    }
+
+    # The policy a lapsed mute leaves, or an unmute: the room's level before
+    # it ($back), else the chat's kind's default.
     proc BackPolicy {chat back} {
         switch -- $back {
             all      { return {muted 0 mentions 1} }
@@ -322,7 +355,8 @@ tacky::type tacky_notify {
 
     # The policy of a chat nobody set one for (messagestore notifyPolicy
     # says the same): a room muted with mentions through, a 1:1 chat
-    # unmuted. Where a mute lapses and where `chats unmute` lands.
+    # unmuted. Where a mute lapses and where `chats unmute` lands when no
+    # earlier level of the room is known.
     proc DefaultPolicy {chat} {
         set room [string match {*\?join} $chat]
         return [dict create muted [expr {$room ? 1 : 0}] mentions 1]

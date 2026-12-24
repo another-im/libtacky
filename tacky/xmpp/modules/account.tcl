@@ -44,6 +44,10 @@
 #   id and key answered as omemo_device and omemo_fingerprint (0 and "" when
 #   not). Errors: no password or OAuth token held, sign-in refused, the
 #   server offers no FAST (XEP-0484) token for HT-SHA-256-NONE, timeout.
+# tacky::backend account check_password -acc $jid -password P -command $cb ?-onerror $ecb?
+#   whether the server takes P, asked on a stream of its own; stores
+#   nothing: {valid 0|1 condition C reason T}, an error when it could not
+#   be found out (since 1.4.3; CheckDone)
 # tacky::backend account oauth_begin -acc $jid ?-client_name N? ?-client_uri U?
 #                            ?-redirect_uri R? ?-client_id C? ?-authorization_endpoint URL?
 #                            -command $cb ?-onerror $ecb?
@@ -443,6 +447,7 @@ tacky::type tacky_account {
         foreach link [array names Links] {
             foreach t [dict getdef $Links($link) timers {}] { catch {tacky::clock after cancel $t} }
         }
+        foreach check [array names Checks] { catch {$self CheckEnd $check} }
     }
 
     # Storage id for a JID, or "" when the account does not exist. Never
@@ -1586,6 +1591,96 @@ tacky::type tacky_account {
         tacky::clock after idle [list catch [list $link destroy]]
     }
 
+    # ---- a password tried before it is kept (since 1.4.3) ----------------
+
+    # Whether the server takes -password for the account, answered through
+    # -command: {valid 1 condition "" reason ""}, or {valid 0 condition C
+    # reason T} when the server refused it (REFUSALS), T its own words, else
+    # C. Anything that leaves the question open -- no network, a certificate
+    # refused, the server busy (temporary-auth-failure), an offer the
+    # account's rules turn down -- is an error, -onerror, never a no.
+    #
+    # Asked over a short stream of its own beside the account's, as
+    # link_device's and change_password's: the row's endpoint and proxy, the
+    # certificates the user accepted and the sign-in rules (`sasl2`, the
+    # pin). The session's -check-only makes it one sign-in that ends at the
+    # server's answer: nothing bound, no FAST token, no device id, no
+    # reconnect. A password SASLprep changes is tried unprepared too once
+    # refused, as any sign-in tries it (sasl.tcl RawRetry). Nothing is stored, a grown pin or a refused certificate
+    # included, and the password goes nowhere else.
+    variable Checks -array {}
+    variable CheckSeq 0
+    typevariable CHECK_TIMEOUT 30000
+    typevariable REFUSALS {not-authorized credentials-expired account-disabled}
+
+    method check_password {args} {
+        set jid [dict get $args -acc]
+        set row [$self Require $jid]
+        array set opts {-command "" -onerror ""}
+        array set opts $args
+        if {[$self IsAnonymous $jid]} { error "An anonymous account has no password" }
+        if {$opts(-password) eq ""} { error "The password to check is empty" }
+        set check ${selfns}::check[incr CheckSeq]
+        set jid [jid norm $jid]
+        conn $check \
+            -host [jid domain $jid] -username [jid username $jid] \
+            -password $opts(-password) -check-only 1 \
+            -tls-overrides [$self TlsOverrides $jid] \
+            {*}[$self ExtraConnOptions] \
+            {*}[$self endpointOptions $row] {*}[$self SignInOptions $row] \
+            -autoreconnect 0 -iap 0 -sm 0 \
+            -onauthenticated [mymethod CheckDone $check yes] \
+            -onautherror [mymethod CheckDone $check refused] \
+            -oncertificate [mymethod CheckDone $check certificate] \
+            -ondisconnect [mymethod CheckDone $check transport]
+        set Checks($check) [dict create jid $jid command $opts(-command) onerror $opts(-onerror) \
+            timer [tacky::clock after $CHECK_TIMEOUT [mymethod CheckDone $check transport \
+                "the server did not answer in time"]]]
+        if {[catch {$check connect} err]} { $self CheckDone $check transport $err }
+        return ""
+    }
+
+    method CheckDone {check how {msg ""}} {
+        if {![info exists Checks($check)]} return
+        set st $Checks($check)
+        set failure [$check auth_failure]
+        $self CheckEnd $check
+        set condition [dict get $failure condition]
+        set text [dict get $failure text]
+        set answer ""
+        switch -- $how {
+            yes { set answer [dict create valid 1 condition "" reason ""] }
+            certificate { set msg "the server's certificate is not trusted" }
+            refused {
+                if {$condition in $REFUSALS} {
+                    set answer [dict create valid 0 condition $condition \
+                        reason [expr {$text ne "" ? $text : $condition}]]
+                } elseif {$text ne ""} {
+                    append msg " ($text)"
+                }
+            }
+        }
+        if {$answer ne ""} {
+            if {[dict get $st command] ne ""} { {*}[dict get $st command] $answer }
+            return
+        }
+        set msg "The password could not be checked: $msg"
+        if {[dict get $st onerror] ne ""} {
+            {*}[dict get $st onerror] $msg
+        } elseif {[dict get $st command] ne ""} {
+            tacky emit error <MethodError> -module account -method check_password \
+                -message $msg -errorinfo $msg -acc [dict get $st jid]
+        }
+    }
+
+    # As LinkFinish: this runs inside one of the stream's callbacks.
+    method CheckEnd {check} {
+        tacky::clock after cancel [dict get $Checks($check) timer]
+        unset Checks($check)
+        catch {$check close}
+        tacky::clock after idle [list catch [list $check destroy]]
+    }
+
     # ---- OAuth sign-in (the header's OAuth, XEP-0493) --------------------
 
     # Where the sign-in under way for each account stands: {seq conn timer
@@ -2600,6 +2695,12 @@ tacky::type tacky_account {
         set id [$self Id $jid]
         # A sign-in under way would make the account again at oauth_finish.
         $self OAuthDrop $jid
+        foreach check [array names Checks] {
+            if {[info exists Checks($check)] && [dict get $Checks($check) jid] eq [jid norm $jid]} {
+                $self CheckDone $check transport "the account was removed"
+            }
+        }
+        $options(-owner) ForgetLockedWords $jid
         unset -nocomplain Renewed($jid) LastCert($jid) CertShown($jid) Disconnected($jid)
 
         $options(-owner) emit account <Removed> -acc $jid

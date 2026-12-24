@@ -54,12 +54,13 @@ proc mute_published_list {} {
 }
 
 # An entry's JSON: muted, mentions, until ("" none) and $extra members
-# (quiet as a boolean, back as a string).
+# (quiet as a boolean, back and before as strings).
 proc mute_json {muted mentions until {extra {}}} {
     set m [list muted [expr {$muted ? "true" : "false"}] mentions [expr {$mentions ? "true" : "false"}]]
     if {[dict exists $extra quiet]} { lappend m quiet [expr {[dict get $extra quiet] ? "true" : "false"}] }
     if {$until ne ""} { lappend m until [::tacky::core::json::string $until] }
     if {[dict exists $extra back]} { lappend m back [::tacky::core::json::string [dict get $extra back]] }
+    if {[dict exists $extra before]} { lappend m before [::tacky::core::json::string [dict get $extra before]] }
     ::tacky::core::json::object {*}$m
 }
 
@@ -519,6 +520,103 @@ test mute-an-older-devices-republish-keeps-our-back \
             [list alice@example.com 1 1 never]]
         list [$::_client notify Back $room] [$::_client notify Back $other]
     } -result {all {}}
+
+# -- unmute goes back to the level before the mute (issue #142) ----------------
+
+proc mute_level {jid} {
+    set p [$::_client notify get -chat $jid]
+    list [dict get {{0 0} all {0 1} quiet {1 1} mentions {1 0} none} [list [dict get $p muted] \
+        [expr {[dict get $p [expr {[dict get $p muted] ? "mentions" : "quiet"}]] ? 1 : 0}]]] [dict get $p until]
+}
+
+test mute-unmute-room-goes-back-to-its-level \
+    {chats unmute puts a room back to the level it had before the mute, one for good or with an end alike (issue #142): every message, quiet, mentions only or silenced; the entry of the running mute carries it as "before", the one after does not} \
+    {*}$mute_env -body {
+        set out {}
+        foreach {name set} {
+            all {-muted 0} quiet {-muted 0 -quiet 1} mentions {-muted 1 -mentions 1} none {-muted 1 -mentions 0}
+        } {
+            foreach until {never 600} {
+                set room $name$until@conf.example.com?join
+                $::_client notify set -chat $room {*}$set
+                tacky chats mute -acc $acc -jid $room -until $until
+                set during [lindex [mute_level $room] 0]
+                set told [string match *\"before\":\"$name\"* [mute_entry $room]]
+                tacky chats unmute -acc $acc -jid $room
+                lappend out [list $during $told {*}[mute_level $room] \
+                    [string match *before* [mute_entry $room]]]
+            }
+        }
+        join $out \n
+    } -result [join {
+        {none 1 all {} 0} {none 1 all {} 0} {none 1 quiet {} 0} {none 1 quiet {} 0}
+        {none 1 mentions {} 0} {none 1 mentions {} 0} {none 1 none {} 0} {none 1 none {} 0}
+    } \n]
+
+test mute-unmute-twice-keeps-the-level \
+    {a second unmute of a room, or one of a room never muted, leaves a room on every message there} \
+    {*}$mute_env -body {
+        set room room@conf.example.com?join
+        $::_client notify set -chat $room -muted 0
+        tacky chats unmute -acc $acc -jid $room
+        set never [mute_level $room]
+        tacky chats mute -acc $acc -jid $room
+        tacky chats unmute -acc $acc -jid $room
+        tacky chats unmute -acc $acc -jid $room
+        list $never [mute_level $room]
+    } -result {{all {}} {all {}}}
+
+test mute-unmute-after-a-mute-over-a-mute \
+    {a mute over a mute keeps the level from before the first: a room on every message muted for good and then for a time goes back to every message at the unmute, before the timed mute lapses (to the mute for good, as ever) and after} \
+    {*}$mute_env -body {
+        set out {}
+        foreach lapse {0 1} {
+            set room room$lapse@conf.example.com?join
+            $::_client notify set -chat $room -muted 0
+            tacky chats mute -acc $acc -jid $room
+            tacky chats mute -acc $acc -jid $room -until 600
+            if {$lapse} { mute_lapse $room }
+            lappend out [lindex [mute_level $room] 0]
+            tacky chats unmute -acc $acc -jid $room
+            lappend out [mute_level $room]
+        }
+        set out
+    } -result {none {all {}} none {all {}}}
+
+test mute-unmute-with-no-earlier-level-is-the-default \
+    {a room muted for good by an older device, whose entry carries no "before", goes to its default at the unmute; one it muted for a time to the "back" it wrote, unless that is none; a level that is none of ours is dropped} \
+    {*}$mute_env -body {
+        set until [clock format [expr {[clock seconds] + 3600}] -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1]
+        mute_remote_entry a@conf.example.com?join [mute_json 1 0 never]
+        mute_remote_entry b@conf.example.com?join [mute_json 1 0 $until {back all}]
+        mute_remote_entry c@conf.example.com?join [mute_json 1 0 $until {back none}]
+        mute_remote_entry d@conf.example.com?join [mute_json 1 0 never {before loud}]
+        lmap r {a b c d} {
+            tacky chats unmute -acc $acc -jid $r@conf.example.com?join
+            lindex [mute_level $r@conf.example.com?join] 0
+        }
+    } -result {mentions all mentions mentions}
+
+test mute-unmute-level-holds-on-another-device \
+    {the level before the mute goes with the synced entry: the entry one device puts, read by another that never knew the level, brings it back at that one's unmute, over a restart too} \
+    {*}$mute_env -body {
+        set room room@conf.example.com?join
+        $::_client notify set -chat $room -muted 0
+        tacky chats mute -acc $acc -jid $room
+        set value [mute_entry $room]
+        # The policy forgotten, as on another device, then the entry.
+        $::_client notify set -chat $room -muted 1 -mentions 1 -until ""
+        set forgotten [$::_client notify Before $room]
+        mute_remote_entry $room $value
+        set held [$::_client notify Before $room]
+        # A start: the mirror is what is loaded.
+        $::_client notify SetBefore $room ""
+        $::_client chatsync Load
+        # An older device's entry of the same mute has none: ours stays.
+        mute_remote_entry $room [mute_json 1 0 never]
+        tacky chats unmute -acc $acc -jid $room
+        list $forgotten $held [mute_level $room]
+    } -result {{} all {all {}}}
 
 # -- quiet (since 1.3.0, libtacky#57) ------------------------------------------
 
