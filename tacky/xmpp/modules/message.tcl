@@ -5707,7 +5707,9 @@ tacky::type tacky_message {
     # its placeholder row, unless the chat's newest row is the day's run or
     # a placeholder, from the same sender: then it joins the run, and the
     # placeholder with it (OnUnreadable). A run, or a placeholder, is never
-    # a chat's preview, unread or notified (messagestore, notify.tcl). A run
+    # a chat's preview, unread or notified, but for the ones that came live
+    # in a 1:1 chat (CountsUnreadable; messagestore liveUnreadable,
+    # notify.tcl Unreadable). A run
     # is told as <New> when made, <Edited> when it grows and <Removed> plus
     # <New> when it moves to a newer stamp, once per run for a batch
     # (FlushRuns); a placeholder folded into it as <Removed>.
@@ -5780,7 +5782,31 @@ tacky::type tacky_message {
     # unless the chat's newest row, of the same day and from the same
     # sender, is the run (it joins it) or a placeholder (both go into the
     # run, the placeholder's row leaving the chat as <Removed>).
+    # One that counts (CountsUnreadable) is marked so on its own record,
+    # wherever it goes, and alerted for.
     method OnUnreadable {chatJid verdict} {
+        set counts [$self CountsUnreadable $chatJid $verdict]
+        dict set verdict msg unreadable_live $counts
+        set msg [dict get $verdict msg]
+        $self PlaceUnreadable $chatJid $verdict
+        if {$counts} { $client notify Unreadable $chatJid $msg [dict get $verdict reason] }
+    }
+
+    # Whether an unreadable message counts as unread and alerts: a contact's,
+    # in a 1:1 chat (no room, no room's private message), that came live.
+    # Not from the archive, the server's offline queue or a resumed one
+    # (`delayed`), nor our own other device's. One the call tier kept while
+    # this tier was shut carries a stamp of our own writing, and came live
+    # all the same (client.tcl replayingLive).
+    method CountsUnreadable {chatJid verdict} {
+        expr {[dict get $verdict reason] in {not_for_us crypto}
+            && [dict get $verdict msg own_id] eq ""
+            && ![IsRoomChatJid $chatJid] && [jid resource $chatJid] eq ""
+            && (![dict getdef $verdict delayed 0]
+                || (![catch {$client replayingLive} live] && $live))}
+    }
+
+    method PlaceUnreadable {chatJid verdict} {
         set msg [dict get $verdict msg]
         if {![dict getdef $verdict delayed 0]} {
             set tail [$messagestore tailRow $chatJid]

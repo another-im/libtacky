@@ -1596,7 +1596,12 @@ its timestamp the newest counted message's), keeping its ids and stamp in
 Only a live one is still its placeholder row (`unreadable` its reason),
 folded into the run when the next live one from the same sender follows
 it the same day. Runs and placeholders are never a preview, unread or
-notified; a run is told as `<New>`, `<Edited>`, or `<Removed>` plus `<New>`
+notified, but since 1.4.3 (anotherim-js #271, the owner's ruling) for the
+`not_for_us` and `crypto` ones that came live in a 1:1 chat (message.tcl
+CountsUnreadable): each is marked, `chat_message.unreadable_live` or,
+counted by a run, `chat_unreadable_msg.live`, and counts, previews the chat
+(messagestore `liveUnreadable`) and alerts once a chat until it is read
+(notify.tcl Unreadable). A run is told as `<New>`, `<Edited>`, or `<Removed>` plus `<New>`
 when it moves (message.tcl FlushRuns). Since alpha12 a room's message (or
 a room private message) whose sender the room did not name
 (`unknown_sender`) folds the same way: the placeholder's `unreadable` is

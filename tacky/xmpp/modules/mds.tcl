@@ -544,14 +544,14 @@ tacky::type tacky_mds {
     # occupant's), so it could name another message than the one a
     # sibling read.
     method Ts {chatJid sid} {
-        $messagestore serverIdTs $chatJid $sid
+        $messagestore readPointTs $chatJid $sid
     }
 
     # The kept items once more, after rows have landed -- every chat's after
     # a catch-up page, one chat's ($only) after a live message stored there:
     # each that resolves now moves the read point and is forgotten; one
     # that still does not waits for the next. A statement per 50 of them
-    # (messagestore serverIdTsMany, Ts's lookup), not a query per kept item
+    # (messagestore readPointTsMany, Ts's lookup), not a query per kept item
     # after every page.
     method resolve {{only ""}} {
         if {$only ne ""} {
@@ -560,7 +560,7 @@ tacky::type tacky_mds {
         } else {
             set pending $Pending
         }
-        foreach {chatJid sid} $pending ts [$messagestore serverIdTsMany $pending] {
+        foreach {chatJid sid} $pending ts [$messagestore readPointTsMany $pending] {
             if {$ts eq ""} continue
             dict unset Pending $chatJid
             $message AdvanceOwnRead $chatJid $ts

@@ -434,6 +434,9 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- again here (messagestore clearUnreadAgain); '' on every other
         -- row. Local: no read point moves and nothing is sent.
         unread_again   TEXT   NOT NULL DEFAULT '',
+        -- 1 on an OMEMO placeholder that counts as unread
+        -- (UNREADABLE_LIVE_COLUMNS, since 1.4.3); 0 on every other row.
+        unreadable_live INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
     @UNREAD_AGAIN_INDEX@
@@ -498,6 +501,7 @@ set ::tacky::core::storage::HISTORY_SQL {
 
     -- And v4's (UNREADABLE_SQL).
     @UNREADABLE_SQL@
+    @UNREADABLE_LIVE_INDEX@
 
     -- And v5's (REVISION_SQL), and the cleared rows (ARCHIVE_SQL).
     @REVISION_SQL@
@@ -762,6 +766,19 @@ set ::tacky::core::storage::UNREAD_AGAIN_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_unread_again
         ON chat_message (account_id, chat_jid, timestamp) WHERE unread_again != '';
 }
+# chat_message's unreadable_live (HISTORY_SQL) and chat_unreadable_msg's
+# live, added in place (1.4.3): 1 on an OMEMO message this device cannot
+# read that came live in a 1:1 chat, which counts as unread, alerts and
+# previews its chat (messagestore, "live unreadable ones"). On the message,
+# not on the run that counts it, since a run counts an archive's too. The
+# index is of the few that are set, made once the column is there.
+set ::tacky::core::storage::UNREADABLE_LIVE_COLUMNS {
+    unreadable_live {INTEGER NOT NULL DEFAULT 0}
+}
+set ::tacky::core::storage::UNREADABLE_LIVE_INDEX {
+    CREATE INDEX IF NOT EXISTS chat_unreadable_msg_live
+        ON chat_unreadable_msg (account_id, chat_jid, timestamp) WHERE live = 1;
+}
 set ::tacky::core::storage::WIRE_ID_INDEX {
     CREATE INDEX IF NOT EXISTS chat_message_wire_id
         ON chat_message (account_id, chat_jid, wire_id) WHERE wire_id != '';
@@ -891,7 +908,8 @@ set ::tacky::core::storage::UNREADABLE_SQL {
         from_jid    TEXT    NOT NULL DEFAULT '',
         reason      TEXT    NOT NULL DEFAULT '',
         from_resource TEXT  NOT NULL DEFAULT '',
-        occupant_id TEXT    NOT NULL DEFAULT ''
+        occupant_id TEXT    NOT NULL DEFAULT '',
+        live        INTEGER NOT NULL DEFAULT 0
     ) STRICT;
     CREATE INDEX IF NOT EXISTS chat_unreadable_msg_server_id
         ON chat_unreadable_msg (account_id, chat_jid, server_id) WHERE server_id != '';
@@ -1127,6 +1145,7 @@ set ::tacky::core::storage::HISTORY_SQL [string map [list \
     @MESSAGE_ID_INDEX@ $::tacky::core::storage::MESSAGE_ID_INDEX \
     @WIRE_ID_INDEX@ $::tacky::core::storage::WIRE_ID_INDEX \
     @UNREAD_AGAIN_INDEX@ $::tacky::core::storage::UNREAD_AGAIN_INDEX \
+    @UNREADABLE_LIVE_INDEX@ $::tacky::core::storage::UNREADABLE_LIVE_INDEX \
     @FTS_TRIGGERS@ $::tacky::core::storage::FTS_TRIGGERS] $::tacky::core::storage::HISTORY_SQL]
 
 # The steps from each version since the reset to the next, each run in the
@@ -2018,6 +2037,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
         variable MODERATION_COLUMNS; variable TRANSFER_COLUMNS
         variable REPLY_FALLBACK_COLUMNS; variable SPOILER_COLUMNS
         variable UNREAD_AGAIN_COLUMNS; variable UNREAD_AGAIN_INDEX
+        variable UNREADABLE_LIVE_COLUMNS; variable UNREADABLE_LIVE_INDEX
         # chat_message is STRICT, so each column added makes SQLite read the
         # whole table (ADD COLUMN's quick_check): as long as an index build
         # on a big store. Told to PROGRESS as the step `columns`, a piece
@@ -2029,7 +2049,7 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
                                $LINKMETA_COLUMNS $QUICK_COLUMNS $EPHEMERAL_COLUMNS \
                                $MESSAGE_ID_COLUMNS $WIRE_ID_COLUMNS $MODERATION_COLUMNS \
                                $TRANSFER_COLUMNS $REPLY_FALLBACK_COLUMNS $SPOILER_COLUMNS \
-                               $UNREAD_AGAIN_COLUMNS] {
+                               $UNREAD_AGAIN_COLUMNS $UNREADABLE_LIVE_COLUMNS] {
             if {$col ni $have} { lappend addCols $col $def }
         }
         set colTotal [expr {[llength $addCols] / 2}]
@@ -2142,6 +2162,10 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
                     $db eval "ALTER TABLE chat_unreadable_msg ADD COLUMN $col TEXT NOT NULL DEFAULT ''"
                 }
             }
+            if {![HasColumn $db chat_unreadable_msg live]} {
+                $db eval {ALTER TABLE chat_unreadable_msg ADD COLUMN live INTEGER NOT NULL DEFAULT 0}
+            }
+            $db eval $UNREADABLE_LIVE_INDEX
             $db eval $READER_SQL
             # A table made by a build before read_at (1.2.22) gains it in place.
             if {![HasColumn $db chat_reader read_at]} {

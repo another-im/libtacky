@@ -280,6 +280,9 @@ tacky::type tacky_client {
     # 1 while CallInboxReplay hands the call tier's kept stanzas to
     # HandleStanza (replaying): none of them is live.
     variable Replaying 0
+    # 1 while the one being handled is a message the server did not mark as
+    # held (no <delay/> of its own): live when the call tier took it.
+    variable ReplayingLive 0
     typevariable DURABLE_EVERY 50
     typevariable DURABLE_MS 200
 
@@ -2799,6 +2802,7 @@ tacky::type tacky_client {
                     # The arrival is on our clock; the stamp written for
                     # it is on the server's, which the offline window
                     # reads back onto ours (message.tcl FromServerClock).
+                    set ReplayingLive [expr {![$message ServerHeld $stanza]}]
                     set stanza [::tacky::callinbox::stamped $stanza \
                         [$message ToServerClock $at] $domain [jid bare $options(-jid)]]
                     if {[catch {$self HandleStanza $stanza} err]} {
@@ -2806,6 +2810,7 @@ tacky::type tacky_client {
                     }
                 }
                 set Replaying 0
+                set ReplayingLive 0
                 # A commit inside the batch (a message of ours it made, an
                 # OMEMO heartbeat: write settles the burst) failed and rolled
                 # the rows filed so far back: the batch stops here, with no
@@ -2846,6 +2851,8 @@ tacky::type tacky_client {
     # (CallInboxReplay): it says nothing of whether the offline flush is
     # over, so it never closes the offline window (message LiveStamp).
     method replaying {} { return $Replaying }
+    # Whether it is one that came live there (message CountsUnreadable).
+    method replayingLive {} { return $ReplayingLive }
 
     method DurableSoon {} {
         if {[info exists ::tacky::durable_by_host] && $::tacky::durable_by_host} return

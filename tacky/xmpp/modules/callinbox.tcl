@@ -488,7 +488,9 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
 # A notice from `notice` alone is told of messages the full tier then drops
 # or never alerts for: a stranger's 1:1 where messages_from_strangers is
 # off, an OMEMO message not keyed for this device (filed as one of the
-# day's unreadable run, no alert), and it cannot tell a room's message that
+# day's unreadable run; since 1.4.3 a 1:1 chat's is counted and alerted
+# for once the full tier files it, message.tcl CountsUnreadable), and it
+# cannot tell a room's message that
 # names us from the rest, so a host dropped every room notice (the push
 # review of 2026-12-22, M7 and M13). A full client therefore leaves its
 # call tier a few hints as the main tier closes (`put_hints`, client.tcl

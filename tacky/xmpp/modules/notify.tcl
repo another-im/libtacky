@@ -76,6 +76,10 @@
 #                       then -timestamp is that message's, -quiet is 1
 #                       and -mention whether the correction names us
 #                       where the message did not)
+#                       -unreadable not_for_us|crypto (since 1.4.3: an OMEMO
+#                       message this device cannot read, message.tcl
+#                       CountsUnreadable; -body is tacky's own words. One
+#                       such alert a chat until it is read: Unreadable)
 #   notify <MissedCall> -jid J -timestamp T -nick N -sid S -reason R -video B
 #   notify <Settings>   -jid J -muted B -mentions B -quiet B -until U
 #
@@ -442,8 +446,7 @@ tacky::type tacky_notify {
         if {[dict exists $opts(-message) content]
                 && [dict get $opts(-message) content type] in {omemo_session service muc_membership}} return
         # An OMEMO message this device cannot read, alone or a day's run of
-        # them, is nothing the user can read either (message.tcl,
-        # "OMEMO messages this device cannot read").
+        # them, alerts by its own rule (Unreadable).
         if {[dict getdef $opts(-message) unreadable ""] ne ""} return
         set ts [dict get $opts(-message) timestamp]
         if {$ts < [$self Floor]} return
@@ -451,6 +454,33 @@ tacky::type tacky_notify {
         if {[$client chats looking -jid $opts(-jid)]} return
         set alert [$self LiveAlert $opts(-jid) $opts(-message)]
         if {$alert ne ""} { $self Schedule $alert }
+    }
+
+    # A live OMEMO message $msg of a 1:1 chat that this device cannot read
+    # for $reason, just stored (message.tcl OnUnreadable): one alert a chat
+    # until it is read, so a sender who does not encrypt for this device
+    # gives one notice, not one a message. By the message's own stamp: the
+    # row that shows it, a day's run, may stand past it and moves.
+    variable UnreadableTold {}
+    method Unreadable {chatJid msg reason} {
+        set live [$self Store liveUnreadable $chatJid]
+        if {$live eq "" || [lindex $live 0] < [$self Floor]} return
+        if {![$self UnreadableNews $chatJid]} return
+        if {[$client chats looking -jid $chatJid] || ![$self ShouldNotify $chatJid 0]} return
+        $self Schedule [dict create jid $chatJid ts [lindex $live 1] mention 0 \
+            from [dict get $msg from_jid] body [dict get $msg body] spoiler 0 \
+            silent [string is true -strict [dict getdef $msg silent 0]] \
+            quiet [$self QuietFor $chatJid 0] unreadable $reason \
+            id [dict getdef $msg origin_id ""] server_id [dict getdef $msg server_id ""]]
+    }
+
+    # Whether the chat has such a message unread and none was told since it
+    # was last read.
+    method UnreadableNews {chatJid} {
+        set live [$self Store liveUnreadable $chatJid]
+        set read [$self Watermark $chatJid]
+        expr {$live ne "" && [lindex $live 0] > $read
+            && [dict getdef $UnreadableTold $chatJid 0] <= $read}
     }
 
     # The alert of the chat's message $msg as it is now, or "" when the
@@ -513,6 +543,11 @@ tacky::type tacky_notify {
         dict unset Pending [PendingKey $alert]
         set chatJid [dict get $alert jid]
         if {[dict get $alert ts] <= [$self Watermark $chatJid]} return
+        if {[dict exists $alert unreadable]} {
+            # Read since, or readable by now, or told; the run may have moved.
+            if {![$self UnreadableNews $chatJid]} return
+            dict set alert ts [lindex [$self Store liveUnreadable $chatJid] 1]
+        }
         if {[$client chats looking -jid $chatJid]} return
         $self Notify $alert
     }
@@ -557,6 +592,10 @@ tacky::type tacky_notify {
         if {!$edited && $ts <= [dict getdef $LastAlerted $chatJid 0]} return
         if {[$self InGrace]} return
         if {!$edited} { dict set LastAlerted $chatJid $ts }
+        set unreadable [dict getdef $alert unreadable ""]
+        if {$unreadable ne ""} {
+            dict set UnreadableTold $chatJid [lindex [$self Store liveUnreadable $chatJid] 0]
+        }
         dict unset EditLeft [list $chatJid $ts]
         set nick [$self SenderName $chatJid [dict get $alert from]]
         # XEP-0245: a /me action reads "* <nick> <rest>", live or caught up.
@@ -571,6 +610,7 @@ tacky::type tacky_notify {
             -spoiler [dict getdef $alert spoiler 0] \
             -quiet [dict getdef $alert quiet 0] \
             {*}[if {$edited} {list -edited 1}] \
+            {*}[if {$unreadable ne ""} {list -unreadable $unreadable}] \
             -id [dict getdef $alert id ""] \
             -server_id [dict getdef $alert server_id ""]
     }

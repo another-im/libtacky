@@ -21,6 +21,8 @@ set unr_common [tacky_env -mock conn -account $acc -extra-setup {
     }
     set ::_alerts {}
     tacky listen notify <Notify> {apply {{ev} { lappend ::_alerts [dict get $ev -jid] }}}
+    set ::_notes {}
+    tacky listen notify <Notify> {apply {{ev} { lappend ::_notes [dict remove $ev -acc] }}}
     # decryptForwarded stands in for the ratchet: an <encrypted/> whose
     # payload names a reason comes back as omemo.tcl marks it, and each
     # call is counted (the side effects a real one has: heals, heartbeats).
@@ -305,7 +307,7 @@ test message-unreadable-no-run-without-a-chat \
     } -result {1 {TACKY MESSAGESTORE NO_CHAT} 1 {TACKY MESSAGESTORE NO_CHAT} 0 0}
 
 test message-unreadable-live-single-stays-a-placeholder \
-    {one unreadable message arriving live is its placeholder row, never the preview, unread or notified} \
+    {one unreadable message arriving live is its placeholder row, the chat's preview, unread and notified} \
     {*}$unr_common -body {
         unr_live_plain m1 "hello"
         set ::_alerts {}
@@ -315,9 +317,9 @@ test message-unreadable-live-single-stays-a-placeholder \
         list [llength $rows] [dict get $p unreadable] [dict get $p from_jid] \
             [string match {*not encrypted for this device*} [dict get $p content body]] \
             [lmap e $::_events {list [lindex $e 0] [lindex $e 3]}] \
-            [dict get [$::_client message messagestore lastMessage alice@example.com] content body] \
+            [dict get [$::_client message messagestore lastMessage alice@example.com] unreadable] \
             [$::_client message messagestore unreadCount alice@example.com] $::_alerts
-    } -result {2 not_for_us alice@example.com 1 {{<New> {}} {<New> not_for_us}} hello 1 {}}
+    } -result {2 not_for_us alice@example.com 1 {{<New> {}} {<New> not_for_us}} not_for_us 2 alice@example.com}
 
 test message-unreadable-live-run-collapses \
     {a second live unreadable message from the same sender folds the placeholder and itself into the day's run} \
@@ -333,8 +335,8 @@ test message-unreadable-live-run-collapses \
             [lmap e $::_events {lindex $e 0}] \
             [unr_runs alice@example.com] [llength [unr_rows alice@example.com]] \
             [$::_client message messagestore unreadCount alice@example.com] \
-            [$::_client message messagestore lastMessage alice@example.com] $::_alerts
-    } -result {{{<Removed> {} 1} {<New> run 0}} {<Removed> <New>} {{3 2 1}} 1 0 {} {}}
+            [dict get [$::_client message messagestore lastMessage alice@example.com] unreadable] $::_alerts
+    } -result {{{<Removed> {} 1} {<New> run 0}} {<Removed> <New>} {{3 2 1}} 1 3 run alice@example.com}
 
 test message-unreadable-live-after-readable-is-a-placeholder \
     {a readable message in between: the next live unreadable one is a placeholder again} \
@@ -547,10 +549,152 @@ test message-unreadable-only-chat-is-listed-after-opening \
     } -result {0 1 1}
 
 test message-unreadable-live-placeholder-only-chat-is-listed \
-    {a chat whose one message is a live unreadable placeholder is listed, stamped by it, with no preview} \
+    {a chat whose one message is a live unreadable placeholder is listed, stamped and previewed by it} \
     {*}$unr_common -body {
         unr_live m1 not_for_us
         update idletasks
         set row [unr_row alice@example.com]
-        list [expr {[dict get $row last_activity] > 0}] [dict exists $row last_message]
-    } -result {1 0}
+        list [expr {[dict get $row last_activity] > 0}] [dict get $row last_message unreadable]
+    } -result {1 not_for_us}
+
+# ---- the live ones count and alert, in 1:1 chats alone (anotherim-js #271) ----
+
+# What the chat list and own_read say of $jid: {unread preview}, the
+# preview `readable`, `-` for none, or the unreadable row's kind; the one
+# entry's and the whole list's must agree.
+proc unr_state {{jid alice@example.com}} {
+    update
+    set one [$::_client chatlist EntryFor $jid]
+    set out {}
+    foreach e [list $one [unr_row $jid]] {
+        if {$e eq ""} { lappend out {0 -}; continue }
+        lappend out [list [dict get $e unread] [expr {[dict exists $e last_message]
+            ? [dict getdef [dict get $e last_message] unreadable readable] : "-"}]]
+    }
+    if {[lindex $out 0] ne [lindex $out 1]} { return [list differ {*}$out] }
+    lindex $out 0
+}
+proc unr_read {{jid alice@example.com}} {
+    set id [dict get [lindex [unr_rows $jid] end] id]
+    tacky message mark_own_read -acc $::acc -chat $jid -id $id
+    update
+}
+proc unr_told {} { lmap n $::_notes { list [dict get $n -unread] [dict getdef $n -unreadable ""] } }
+
+test message-unreadable-live-ones-count-and-alert-once-a-chat \
+    {live unreadable messages of a contact are each unread, the newest the preview, with one alert until the chat is read; the next one after that alerts again} \
+    {*}$unr_common -body {
+        unr_live m1 not_for_us
+        set out [list [unr_state] [unr_told]]
+        unr_live m2 crypto
+        unr_live m3 not_for_us
+        lappend out [unr_state] [unr_told]
+        unr_read
+        lappend out [unr_state]
+        unr_live m4 crypto
+        lappend out [unr_state] [unr_told]
+        set n [lindex $::_notes end]
+        lappend out [dict get $n -server_id] [expr {[dict get $n -timestamp]
+            == [dict get [lindex [unr_rows alice@example.com] end] timestamp]}] \
+            [expr {[dict get [$::_client message messagestore activity] alice@example.com]
+                == [dict get $n -timestamp]}]
+    } -result {{1 not_for_us} {{1 not_for_us}} {3 run} {{1 not_for_us}} {0 run} {1 run} {{1 not_for_us} {1 crypto}} s-m4 1 1}
+
+test message-unreadable-many-at-once-alert-once \
+    {a burst of live unreadable messages within the alert's delay is one alert, counting them all, stamped as the run they fold into; read within the delay, none} \
+    {*}$unr_common -body {
+        [$::_client cget -owner] setting set -key notify_delay_ms -value 30
+        foreach i {1 2 3 4 5} { unr_live m$i not_for_us }
+        after 80 {set ::_tick 1}; vwait ::_tick
+        set out [list [unr_told] [expr {[dict get [lindex $::_notes 0] -timestamp]
+            == [dict get [lindex [unr_rows alice@example.com] end] timestamp]}]]
+        unr_read
+        unr_live m6 not_for_us
+        unr_read
+        after 80 {set ::_tick 1}; vwait ::_tick
+        lappend out [llength [unr_told]]
+    } -result {{{5 not_for_us}} 1 1}
+
+test message-unreadable-what-stays-silent \
+    {an archive's, the server's held ones, a room's, a room's private message, another device of ours and a sender the room did not name neither count, preview nor alert} \
+    {*}$unr_common -body {
+        $::_client conn configure -bound-jid $::acc/res
+        unr_catchup [list [unr_archived a1 [msg_iso 7200] not_for_us] [unr_archived a2 [msg_iso 7100] crypto]]
+        set out [list [unr_state]]
+        proc unr_mark {reason node} {
+            dict set node decrypted 1
+            dict set node omemo_unreadable $reason
+            return $node
+        }
+        $::_client conn feed [unr_mark not_for_us [j message -type chat -from bob@example.com/x -to $::acc -id q1 {
+            j body -body unreadable
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_iso 60]
+        }]]
+        lappend out [unr_state bob@example.com]
+        foreach {chat reason own} {
+            room@muc.example.com?join not_for_us 0
+            room@muc.example.com/nick crypto 0
+            carol@example.com unknown_sender 0
+            dave@example.com not_for_us 1
+        } {
+            set from [regsub {\?join$} $chat /nick]
+            if {$own} { set from $::acc/other }
+            $::_client message ingestLive $chat [unr_mark $reason [j message -from $from -to $chat -id x-$chat {
+                j body -body unreadable
+            }]] $own
+            lappend out [$::_client message messagestore unreadCount $chat] \
+                [$::_client message messagestore lastMessage $chat]
+        }
+        rename unr_mark {}
+        lappend out $::_notes
+    } -result {{0 -} {0 -} 0 {} 0 {} 0 {} 0 {} {}}
+
+test message-unreadable-a-run-counts-its-live-ones-alone \
+    {a live message that joins a catch-up's run of three is the one unread, and a readable message after it is the preview again} \
+    {*}$unr_common -body {
+        unr_catchup [list {*}[lmap {i ago} {1 40 2 30 3 20} {
+            unr_archived a$i [msg_iso $ago] not_for_us
+        }]]
+        set before [unr_state]
+        unr_live m1 not_for_us
+        unr_live m2 not_for_us
+        set out [list $before [unr_state]]
+        unr_live_plain m3 hello
+        lappend out [unr_state]
+    } -result {{0 -} {2 run} {3 readable}}
+
+test message-unreadable-handed-over-later-counts-and-alerts-no-more \
+    {messages another device of ours hands over (history/0) leave the count as they become readable and alert nobody, and one it did not have stays unread} \
+    {*}$unr_common -body {
+        foreach i {1 2 3} { unr_live m$i not_for_us }
+        set out [list [unr_state]]
+        set ::_notes {}
+        set stamps [[[$::_client store] db] eval {SELECT timestamp FROM chat_unreadable_msg ORDER BY timestamp}]
+        set handed [lmap i {1 3} {
+            dict merge [::tacky_backup::EmptyRow] [dict create chat_jid alice@example.com \
+                from_jid alice@example.com body "text $i" server_id s-m$i origin_id "" \
+                timestamp [lindex $stamps $i-1] encryption omemo]
+        }]
+        set kept [$::_client message messagestore adoptAllTransferred $handed 777]
+        $::_client message messagestore markTransferredRead alice@example.com [lindex $kept end]
+        $::_client bus publish message:<CatchupDone> -jid alice@example.com -count 2
+        lappend out [unr_state] $::_notes
+    } -result {{3 run} {1 readable} {}}
+
+test message-unreadable-read-on-another-device-is-read-here \
+    {a XEP-0490 item naming an unreadable message this device folded into a run reads the chat up to it} \
+    {*}$unr_common -body {
+        foreach i {1 2 3} { unr_live m$i not_for_us }
+        set at [$::_client message messagestore readPointTs alice@example.com s-m2]
+        list [unr_state] \
+            [expr {[$::_client message messagestore readPointTsMany {alice@example.com s-m2}] eq $at}] \
+            [$::_client message AdvanceOwnRead alice@example.com $at] [unr_state]
+    } -result {{3 run} 1 1 {1 run}}
+
+test message-unreadable-muted-counts-and-is-silent \
+    {in a muted chat it is unread and not alerted, and a chat being looked at is not alerted} \
+    {*}$unr_common -body {
+        tacky notify set -acc $::acc -chat alice@example.com -muted 1
+        unr_live m1 not_for_us
+        list [unr_state] $::_notes
+    } -result {{1 not_for_us} {}}

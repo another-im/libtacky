@@ -129,7 +129,7 @@ test messagestore-hinted-statements-run-once-with-their-index {unreadTallies, la
             # unreadTallies' own statement; the rows unread again are
             # counted by another (unreadAgainCounts).
             if {[string match *chat_own_read* $sql] && [string match *mentions_me* $sql]} { incr tallies }
-            if {[string match "*unreadable != ''*" $sql]} { incr unreadable }
+            if {[string match "*MAX(timestamp)*unreadable != ''*" $sql]} { incr unreadable }
         }
         list $tallies $unreadable $got
     } -result {1 2 {{room@muc.example.com?join {unread 1 mentions 1 again 0}} 300 {room@muc.example.com?join 300}}}

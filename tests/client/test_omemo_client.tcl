@@ -1846,6 +1846,51 @@ test omemo-client-a-sealed-message-decrypts-once-after-the-promotion \
             [::tacky::callinbox::count ::omemoclient_calls $::test::omemoclient::JBARE]
     } -result {{} 0 {} {{kept while closed}} {{kept while closed}} 0}
 
+# anotherim-js #271: what this device cannot read counts as unread when it
+# came live, to the call tier as to the full one. The call tier tells of one
+# keyed for this device (its session broken) as of any message, so once
+# unlocked the chat has it unread.
+test omemo-client-a-sealed-message-that-cannot-be-read-counts-if-it-came-live \
+    {of the messages the call tier kept, one keyed for this device that does not open and one not keyed for it are unread and alerted once after the replay, and one the server had held is neither} \
+    {*}$::test::omemoclient::inbox -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        proc keep {m} {
+            ::tacky::callinbox::seal ::omemoclient_calls $::test::omemoclient::JBARE $m [clock microseconds]
+        }
+        set dev [c omemo device_id]
+        # Broken for us, and for another device of ours alone.
+        set broken [::test::omemoclient::romeoSends one]
+        set broken [string map [list [xsearch $broken encrypted header key -get body] AAAA] $broken]
+        lassign [lmap text {two three} {
+            string map [list $dev 1] [::test::omemoclient::romeoSends $text]
+        }] other held
+        dict set held children [linsert [dict get $held children] 0 [j delay -ns urn:xmpp:delay \
+            -from capulet.lit -stamp [clock format [expr {[clock seconds] - 60}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]]]
+        set hints [::tacky::callinbox::make_hints 1 {} {} $dev {} 0]
+        set tells [lmap m [list $broken $other] {
+            expr {[::tacky::callinbox::tell $m $::test::omemoclient::JBARE "" $hints] ne ""}
+        }]
+        keep $held
+        c CallInboxReplay
+        ::test::omemoclient::settleClient
+        set out [list $tells [c message messagestore unreadCount $::test::omemoclient::ROMEO]]
+        keep $broken
+        keep $other
+        c CallInboxReplay
+        ::test::omemoclient::settleClient
+        after 700 {set ::_tick 1}; vwait ::_tick
+        lappend out [c message messagestore unreadCount $::test::omemoclient::ROMEO] \
+            [dict get [c message messagestore lastMessage $::test::omemoclient::ROMEO] unreadable]
+        rename keep {}
+        lappend out [lmap e $::_emitted {
+            if {[lindex $e 1] ne "<Notify>"} continue
+            set n [lrange $e 2 end]
+            list [dict get $n -unread] [dict get $n -unreadable]
+        }]
+    } -result {{1 0} 0 2 run {{2 crypto}}}
+
 # The row is gone from accounts.db once the chain had it, so what the chain
 # does not take at once has no other copy here (issue #141's first fix held it).
 test omemo-client-a-sealed-row-of-a-bare-domain-is-filed-at-the-replay \
