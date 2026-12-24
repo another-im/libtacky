@@ -783,6 +783,8 @@ tacky::type tacky_vcard {
     typevariable NS_OWNER http://jabber.org/protocol/pubsub#owner
     typevariable CONVERSION urn:xmpp:pep-vcard-conversion:0
     typevariable MaxHashes 512
+    # The refusals that say vcard-temp is not a thing the server offers.
+    typevariable NOT_OFFERED {service-unavailable feature-not-implemented}
     typevariable NO_CARDS "The server keeps no profile: it offers neither vcard-temp nor PEP"
     # An error that says the card is not there, or not ours to read: what
     # the person shows us is nothing, which is an answer, not a failure.
@@ -829,6 +831,7 @@ tacky::type tacky_vcard {
 
     # Return cached nickname.
     tackymethod nick {args} {
+        if {$CachedVCard eq "" && $TempOff} { return [dict get [$self Fields [$client bare]] nickname] }
         if {$CachedVCard eq ""} {return ""}
         xsearch $CachedVCard NICKNAME -get body
     }
@@ -840,7 +843,7 @@ tacky::type tacky_vcard {
         array set opts $args
         set opts(-onerror) [tacky_onerror $client vcard set_nick $opts(-command) $opts(-onerror)]
         $self Fetch [mymethod DoSetNick $opts(-nick) $opts(-command) $opts(-onerror)] \
-            $opts(-onerror)
+            $opts(-onerror) [mymethod NickWithoutTemp $opts(-nick) $opts(-command) $opts(-onerror)]
     }
 
     method DoSetNick {nick command onerror args} {
@@ -865,7 +868,46 @@ tacky::type tacky_vcard {
             -command [mymethod OnNickResult $nick $command $onerror]
     }
 
+    # The older writers where the server offers no vcard-temp (issue #153):
+    # the change goes into our vCard4 item, made when there is none, at the
+    # access last chosen, and the answer is the one they always gave. A
+    # vcard-temp refused so only as it is written (NotOffered) comes here too.
+    method NickWithoutTemp {nick command onerror} {
+        $self SetOwnV4 [::tacky::vcardmap::Changes [list nickname $nick]] "" [Answering $command ""] $onerror
+    }
+    method NameWithoutTemp {fields command onerror} {
+        $self SetOwnV4 [::tacky::vcardmap::Changes $fields] "" [Answering $command $fields] $onerror
+    }
+    method FieldsWithoutTemp {given command onerror} {
+        $self SetOwnV4 [::tacky::vcardmap::Changes $given] "" [mymethod AnswerCard $command] $onerror
+    }
+
+    # $command called with $value, whatever it is given.
+    proc Answering {command value} {
+        if {$command eq ""} { return "" }
+        list apply {{command value args} { {*}$command $value }} $command $value
+    }
+
+    # set_fields' answer out of our profile: a vcard-temp's fields.
+    method AnswerCard {command profile} {
+        if {$command eq ""} return
+        set card [CardFields ""]
+        foreach f [dict keys $card] { dict set card $f [dict get $profile $f] }
+        {*}$command $card
+    }
+
+    # Whether STANZA refuses our vcard-temp as a thing the server does not
+    # offer, which it then does not (TempOff).
+    method NotOffered {stanza} {
+        if {[xsearch $stanza -get @type] ne "error"
+                || [dict get [stanza_error $stanza] condition] ni $NOT_OFFERED} { return 0 }
+        set TempOff 1
+        set CachedVCard ""
+        return 1
+    }
+
     method OnNickResult {nick command onerror stanza} {
+        if {[$self NotOffered $stanza]} { $self NickWithoutTemp $nick $command $onerror; return }
         if {[xsearch $stanza -get @type] eq "result"} {
             $self MirrorV4 [list nickname $nick]
         }
@@ -934,7 +976,7 @@ tacky::type tacky_vcard {
             if {[dict exists $args -$field]} { dict set given $field [dict get $args -$field] }
         }
         $self Fetch [mymethod DoSetFields $given $opts(-command) $opts(-onerror)] \
-            $opts(-onerror)
+            $opts(-onerror) [mymethod FieldsWithoutTemp $given $opts(-command) $opts(-onerror)]
     }
 
     method DoSetFields {given command onerror args} {
@@ -1026,6 +1068,7 @@ tacky::type tacky_vcard {
     }
 
     method OnFieldsResult {given command onerror stanza} {
+        if {[$self NotOffered $stanza]} { $self FieldsWithoutTemp $given $command $onerror; return }
         if {[xsearch $stanza -get @type] eq "result"} {
             $self KeepOwnTemp
             $self MirrorV4 $given
@@ -1058,7 +1101,7 @@ tacky::type tacky_vcard {
         set fields [dict create fn $opts(-fn) given $opts(-given) \
             family $opts(-family) nickname $opts(-nickname)]
         $self Fetch [mymethod DoSetName $fields $opts(-command) $opts(-onerror)] \
-            $opts(-onerror)
+            $opts(-onerror) [mymethod NameWithoutTemp $fields $opts(-command) $opts(-onerror)]
     }
 
     method clear_name {args} {
@@ -1093,6 +1136,7 @@ tacky::type tacky_vcard {
     }
 
     method OnNameResult {fields command onerror stanza} {
+        if {[$self NotOffered $stanza]} { $self NameWithoutTemp $fields $command $onerror; return }
         if {[xsearch $stanza -get @type] eq "result"} {
             $self KeepOwnTemp
             $self MirrorV4 $fields
@@ -1137,13 +1181,15 @@ tacky::type tacky_vcard {
     # avatar publish when the server does not advertise
     # urn:xmpp:pep-vcard-conversion:0, so contacts on vcard-temp-only
     # clients still see the current photo. -data "" clears it (also used
-    # by clear_photo below).
+    # by clear_photo below). Where the server offers no vcard-temp there is
+    # nothing to mirror to and nobody who reads it: the picture is in PEP
+    # already, so that is no failure (since 1.5.0).
     method set_photo {args} {
         array set opts {-type image/png -data "" -command "" -onerror ""}
         array set opts $args
         set opts(-onerror) [tacky_onerror $client vcard set_photo $opts(-command) $opts(-onerror)]
         set do [list $opts(-type) $opts(-data) $opts(-command) $opts(-onerror)]
-        $self Fetch [mymethod DoSetPhoto {*}$do] $opts(-onerror)
+        $self Fetch [mymethod DoSetPhoto {*}$do] $opts(-onerror) [Answering $opts(-command) ""]
     }
 
     method reread {} {
@@ -1178,7 +1224,15 @@ tacky::type tacky_vcard {
 
         $client iq request -type set \
             -payload $CachedVCard \
-            -command [mymethod OnPublishResult $command $onerror]
+            -command [mymethod OnPhotoResult $command $onerror]
+    }
+
+    method OnPhotoResult {command onerror stanza} {
+        if {[$self NotOffered $stanza]} {
+            if {$command ne ""} { {*}$command "" }
+            return
+        }
+        $self OnPublishResult $command $onerror $stanza
     }
 
     # Every change republishes the whole vCard, so it starts from the one on
@@ -1190,8 +1244,8 @@ tacky::type tacky_vcard {
     # 0.7.17: "You set an avatar, all fine, then you change the name -- the
     # avatar is gone"). $onerror (given the error text) runs instead of
     # $command when that cannot be read. $without runs instead of either when
-    # the server does not offer vcard-temp at all (issue #153): for `get` and
-    # `set`, which then have the vCard4 item alone (TempOff).
+    # the server does not offer vcard-temp at all (issue #153): the callers
+    # then have the vCard4 item alone (TempOff).
     method Fetch {{command ""} {onerror ""} {without ""}} {
         $client iq request \
             -to [jid bare [$client cget -jid]] \
@@ -1210,14 +1264,10 @@ tacky::type tacky_vcard {
             # there is nothing to erase, and the vCard4 item is the profile.
             set err [stanza_error $stanza]
             if {[dict get $err condition] ne "item-not-found"} {
-                if {[dict get $err condition] in {service-unavailable feature-not-implemented}} {
-                    set TempOff 1
-                    set CachedVCard ""
-                    if {$without ne ""} {
-                        $client emit vcard <Update>
-                        {*}$without
-                        return
-                    }
+                if {[$self NotOffered $stanza] && $without ne ""} {
+                    $client emit vcard <Update>
+                    {*}$without
+                    return
                 }
                 $client emit vcard <Update>
                 if {$onerror ne ""} { {*}$onerror [ErrorText $err] }
@@ -1812,7 +1862,16 @@ tacky::type tacky_vcard {
     # cannot check (L11: documented, not
     # verified; Prosody's mod_vcard_legacy is the case in point).
     method SetTemp {changes access command onerror} {
-        if {$TempOff} { $self AnswerOwn $command; return }
+        if {$TempOff} {
+            # The item is the whole profile now: the copy kept of a
+            # vcard-temp the server had once fills in no name any more.
+            set own [$client bare]
+            set before [$self Fields $own]
+            $self Keep $own temp ""
+            $self Announce $own $before
+            $self AnswerOwn $command
+            return
+        }
         if {$CachedVCard eq ""} {
             # Dropped since (another write refused, the link lost): never
             # written from nothing over a card not read.
@@ -1869,6 +1928,9 @@ tacky::type tacky_vcard {
     }
 
     method OnSetTemp {card command onerror stanza} {
+        # The item is published: a mirror the server does not offer is no
+        # failure.
+        if {[$self NotOffered $stanza] && $OwnV4 ne ""} { $self AnswerOwn $command; return }
         if {[xsearch $stanza -get @type] ne "result"} {
             set CachedVCard ""
             if {$onerror ne ""} { {*}$onerror [ErrorText [stanza_error $stanza]] }
