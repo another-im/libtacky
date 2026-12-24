@@ -256,6 +256,100 @@ test_webrtc_verify_refuses_a_glibc_floor_above_its_maximum() {
         echo "a GLIBC_2.2.5 library was refused"; return 1; }
 }
 
+# The release's glibc floor (tools/release/glibc-floor.sh, issue #127): a
+# shared object or an archive asking for a newer glibc is refused by symbol,
+# the archive by all its objects.
+test_the_release_refuses_a_file_above_the_glibc_floor() {
+    glibc_probe_libs || { echo "the probe libraries did not build"; return 1; }
+    for k in old new; do
+        cc -fPIC -c -o "$tmp/$k.o" "$tmp/$k.c" && rm -f "$tmp/$k.a" && ar rcs "$tmp/$k.a" "$tmp/$k.o" || return 1
+    done
+    for f in "$tmp/new/webrtc/libtackymedia_webrtc.so" "$tmp/new.a"; do
+        if out=$(tools/release/glibc-floor.sh 2.34 "$tmp/old.a" "$f" 2>&1); then echo "$f passed: $out"; return 1; fi
+        case $out in *"_dl_find_object (GLIBC_2.35)"*) ;; *) echo "the refusal does not name the symbol: $out"; return 1 ;; esac
+    done
+    out=$(tools/release/glibc-floor.sh 2.34 "$tmp/old/webrtc/libtackymedia_webrtc.so" "$tmp/old.a" 2>&1) || {
+        echo "GLIBC_2.2.5 files were refused: $out"; return 1; }
+    database | grep -Eq '^release:.*\brelease-glibc\b' || { echo "make release does not check the floor"; return 1; }
+}
+
+# `make release` outside: whatever else was asked and the browser backend in
+# the linux image, then the packages in the EL9 one.
+test_make_release_builds_the_linux_files_in_the_el9_image() {
+    out=$($MAKE -n IN_CONTAINER= HOST= release vendor 2>&1) || { echo "$out"; return 1; }
+    runs=$(printf '%s\n' "$out" | sed -n 's/^docker\/run\.sh \(el9 \)\{0,1\}docker\/in-image\.sh \([a-z-]*\) .*/\1\2/p' | tr '\n' ',')
+    [ "$runs" = "vendor,release-wasm,el9 release," ] || { echo "the runs are '$runs': $out"; return 1; }
+    out=$($MAKE -n IN_CONTAINER= HOST= release WASM=0 2>&1)
+    case $out in *release-wasm*) echo "WASM=0 still builds the browser backend: $out"; return 1 ;; esac
+}
+
+# One Rust for the archive's crates and the browser's, which the manifest and
+# the notices name once.
+test_the_el9_image_has_the_linux_image_s_rust() {
+    for a in RUST_VERSION RUSTUP_VERSION RUSTUP_SHA256; do
+        l=$(sed -n "s/^ARG $a=//p" docker/linux.Dockerfile); e=$(sed -n "s/^ARG $a=//p" docker/el9.Dockerfile)
+        [ -n "$l" ] && [ "$l" = "$e" ] || { echo "$a: linux '$l', el9 '$e'"; return 1; }
+    done
+}
+
+# THIRD-PARTY (tools/release/notices.py, issue #128): a component without a
+# licence text stops it, and the tarballs read are the pinned ones.
+test_the_notices_refuse_a_component_without_a_licence_text() {
+    d=$tmp/notices; mkdir -p "$d/lib-1.0" "$d/none-1.0"
+    echo 'Copyright A. Author' > "$d/lib-1.0/COPYING"; echo x > "$d/none-1.0/README"
+    tar czf "$d/lib-1.0.tar.gz" -C "$d" lib-1.0 && tar czf "$d/none-1.0.tar.gz" -C "$d" none-1.0
+    n() { python3 tools/release/notices.py --out "$d/out" --title T "$@" 2>&1; }
+    out=$(n --part "lib|1.0|$d/lib-1.0.tar.gz:COPYING") && grep -q '^lib 1.0 \[1\]$' "$d/out" \
+        && grep -q 'Copyright A. Author' "$d/out" || { echo "a good component failed: $out"; return 1; }
+    for s in "$d/none-1.0.tar.gz:COPYING" "$d/gone.tar.gz:COPYING" "$d/gone/NOTICE"; do
+        rm -f "$d/out"
+        if out=$(n --part "lib|1.0|$d/lib-1.0.tar.gz:COPYING" --part "none|1.0|$s"); then echo "$s passed"; return 1; fi
+        case $out in *'none has no licence text'*) ;; *) echo "$s: the error does not say so: $out"; return 1 ;; esac
+        [ ! -e "$d/out" ] || { echo "$s: a file was written all the same"; return 1; }
+    done
+}
+
+test_the_notices_refuse_a_crate_without_a_licence_text() {
+    d=$tmp/crate; mkdir -p "$d/c" "$d/doc/licenses"; echo 'Apache text' > "$d/doc/licenses/Apache-2.0.txt"
+    python3 - "$d" <<'EOF'
+import sys
+sys.path.insert(0, "tools/release")
+sys.dont_write_bytecode = True
+import notices
+d = sys.argv[1]
+open(d + "/c/Cargo.toml", "w").close()
+def add(licence, ours=False):
+    n = notices.Notices()
+    notices.add_crate(n, ("c", "1.0", licence, d + "/c", ours), d + "/doc")
+    return n
+for licence in "MIT", "MIT OR Apache-2.0 AND ISC", "ISC AND (MIT OR Apache-2.0)":
+    try:
+        add(licence)
+    except SystemExit as e:
+        assert "c 1.0 has no licence text" in str(e), e
+    else:
+        sys.exit(f"a crate declaring {licence} with no text passed")
+for licence in "Apache-2.0", "MIT OR Apache-2.0", "MIT/Apache-2.0":
+    assert add(licence).texts == ["Apache text"], licence
+assert add("GPL-3.0-or-later", True).parts == []
+open(d + "/c/LICENSE-MIT", "w").write("Copyright C")
+assert add("MIT").texts == ["Copyright C"]
+EOF
+}
+
+test_the_notices_follow_the_pins() {
+    out=$($MAKE -n IN_CONTAINER=1 release MEDIA_BACKEND=webrtc WASM=0 LIBRESSL_VER=9.8.7 2>&1)
+    line=$(printf '%s\n' "$out" | grep -e 'notices.py.*/THIRD-PARTY')
+    for w in 'LibreSSL|9.8.7|' 'libressl-9.8.7.tar.gz:COPYING' "sqlcipher-$SQLCIPHER_VER.tar.gz" \
+             "$(sed -n 's/^WEBRTC_RELEASE *?= *//p' tacky-media/webrtc.mk)/linux-x86_64/NOTICE"; do
+        case $out in *"$w"*) ;; *) echo "make release's notices do not name $w: $line"; return 1 ;; esac
+    done
+    # Every crate the archive merges.
+    for c in core crypto omemo olm otr mtproto livekit; do
+        case $out in *"/tacky-$c/Cargo.toml|"*) ;; *) echo "no crates of tacky-$c"; return 1 ;; esac
+    done
+}
+
 test_the_header_check_refuses_a_cbindgen_of_another_version() {
     printf '#!/bin/sh\necho "cbindgen 0.26.0"\n' > "$tmp/cbindgen"; chmod +x "$tmp/cbindgen"
     if $MAKE -s check-cbindgen CBINDGEN="$tmp/cbindgen" >/dev/null 2>&1; then

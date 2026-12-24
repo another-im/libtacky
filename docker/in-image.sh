@@ -1,20 +1,24 @@
 #!/usr/bin/env bash
 # libtacky's build and gate, inside docker/linux.Dockerfile (docker/run.sh
-# docker/in-image.sh). Every build tree goes under _build/linux/, so a
-# container run never meets a host build's objects in the same checkout; the
-# arguments are extra make goals and variables (default: all, then test).
+# docker/in-image.sh), and the Linux release, inside docker/el9.Dockerfile
+# (docker/run.sh el9 docker/in-image.sh release: _build/el9 instead of
+# _build/linux, sharing only the crates' sources). Every build tree goes
+# under _build/linux/, so a container run never meets a host build's objects
+# in the same checkout; the arguments are extra make goals and variables (default: all, then test).
 #
 #   docker/run.sh docker/in-image.sh                  build, then `make test`
-#   docker/run.sh docker/in-image.sh all test release  and the release archives
 #   docker/run.sh docker/in-image.sh test-tacky        one corner of the gate
 #   docker/run.sh docker/in-image.sh all test MEDIA_BACKEND=datachannel
 #                     the datachannel backend instead of webrtc, from the libdatachannel
 #                     submodule once it is checked out (deps.mk, MEDIA_BACKEND)
 set -euo pipefail
 
-build=/src/_build/linux
+tree=${LIBTACKY_BUILD_TREE:-linux}
+build=/src/_build/$tree
 mkdir -p "$build"
-export CARGO_HOME=$build/.cargo
+export CARGO_HOME=/src/_build/linux/.cargo
+# Beside the tree, so dist/ keeps the gate's.
+[ "$tree" = linux ] || export WEBRTC_SO=$build/libtackymedia_webrtc.so
 export CCACHE_DIR=$build/.ccache
 # Emscripten's cache is the image's own (emsdk's, complete and writable,
 # docker/linux.Dockerfile); until 1.2.0 a copy of Debian's frozen one was
@@ -43,7 +47,7 @@ run() {
         CARGO_TARGET_DIR="$build/target" \
         TACKY_MEDIA_BUILD="$build/tacky-media" LIBRESSL_BUILD="$build/libressl" \
         BUILDDIR="$build/tacky" DEPSDIR="$build/deps" \
-        WASM_CARGO="$ANOTHER_IM_WASM_CARGO" WASM_RUSTC="$ANOTHER_IM_WASM_RUSTC" \
+        WASM_CARGO="${ANOTHER_IM_WASM_CARGO-}" WASM_RUSTC="${ANOTHER_IM_WASM_RUSTC-}" \
         WASM_TARGET_DIR="$build/target-wasm" \
         "${vars[@]}" "$@"
 }
