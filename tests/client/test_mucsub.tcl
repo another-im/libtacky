@@ -840,6 +840,44 @@ test mucsub-a-join-under-another-nick-resubscribes-with-it \
         list $sent [c mucsub nick -jid $ROOM]
     } -result [list [list 1 $ROOM crone {urn:xmpp:mucsub:nodes:messages urn:xmpp:mucsub:nodes:subject}] crone]
 
+# A MUX service of before 0.4.0-beta2 lists our subscriptions with no nick,
+# and takes any subscribe with the messages node for the level `all`.
+test mucsub-a-row-without-a-nick-keeps-its-level \
+    {the service's row names no nick, at `mentions` (the messages node alone) or at `none` (no node): the join subscribes to nothing again, the row takes our nick and keeps it when the service lists it once more} \
+    {*}$ms_common \
+    -body {
+        set rows [j subscriptions -ns $::NS {
+            j subscription -jid $::ROOM { j event -node urn:xmpp:mucsub:nodes:messages }
+            j subscription -jid quiet@$::SERVICE
+        }]
+        ms_walk
+        ms_result [ms_iq_to $SERVICE subscriptions $NS] { j #as-is $rows }
+        c.conn clear
+        foreach room [list $ROOM quiet@$SERVICE] {
+            c muc join -jid $room -nick me
+            c.conn feed [ms_self_presence $room me]
+        }
+        update idletasks
+        set r [list [llength [ms_subscribe_iqs]] [c mucsub nick -jid $ROOM] [c mucsub nick -jid quiet@$SERVICE]]
+        c.conn clear
+        c mucsub subscriptions
+        ms_result [ms_iq_to $SERVICE subscriptions $NS] { j #as-is $rows }
+        lappend r [c mucsub nick -jid $ROOM] [lmap row [c mucsub Rows] { dict get $row events }]
+    } -result {0 me me me {messages {}}}
+
+test mucsub-on-a-mux-service-the-nick-is-the-room-s \
+    {a room of a service known as MUX, joined under another nick than the row's: nothing is subscribed again, the row takes the nick} \
+    {*}$ms_common \
+    -body {
+        ms_subscribe $ROOM hag
+        c mux NoteService $ROOM
+        c muc join -jid $ROOM -nick crone
+        c.conn clear
+        c.conn feed [ms_self_presence $ROOM crone]
+        update idletasks
+        list [llength [ms_subscribe_iqs]] [c mucsub nick -jid $ROOM]
+    } -result {0 crone}
+
 test mucsub-a-join-under-the-same-nick-or-unsubscribed-sends-nothing \
     {a join under the subscription's nick, or to a room we are not subscribed to, subscribes nothing} \
     {*}$ms_common \

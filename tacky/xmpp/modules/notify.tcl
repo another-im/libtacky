@@ -273,8 +273,7 @@ tacky::type tacky_notify {
         set back [$self Back $chat]
         set before [$self Before $chat]
         set none [$self NoneBefore $chat]
-        set under [expr {$room && $back in {mentions none}
-            && ($none eq "before" || ($before ne "" && $before ne $back))}]
+        set under [UnderTimed $room $back $before $none]
         if {$none ne "" && !$under} {
             $self Clear $chat
             $client chatsync Gone $chat $now
@@ -287,6 +286,26 @@ tacky::type tacky_notify {
         $self SetQuiet $chat [dict getdef $policy quiet 0]
         $self SetUntil $chat ""
         return $none
+    }
+
+    # Whether a room's timed mute lies over a mute for good.
+    proc UnderTimed {room back before none} {
+        expr {$room && $back in {mentions none}
+            && ($none eq "before" || ($before ne "" && $before ne $back))}
+    }
+
+    # The room's level that decides its alerts, with a timed mute counted as
+    # what it goes back to (Settle): all, quiet, mentions or none. For mux
+    # (AlertLevel), the subscription of a converted room.
+    method Standing {chat} {
+        set policy [$self Policy $chat]
+        if {[dict get $policy until] in {"" never}} { return [LevelOf $policy] }
+        set back [$self Back $chat]
+        set none [$self NoneBefore $chat]
+        if {$none ne "" && ![UnderTimed 1 $back [$self Before $chat] $none]} {
+            return [LevelOf [$self Unset $chat [$self RoomSetting $chat]]]
+        }
+        return [LevelOf [BackPolicy $chat $back]]
     }
 
     # The next end of a mute: a timer at it, at most a day ahead (then

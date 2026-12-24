@@ -325,7 +325,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         xep_support {supported bool}
         node        {attrs {map string} children {list node}}
         mux_service {may_create bool policy mux_policy}
-        mux_policy {create list local_domains list max_rooms_per_user int slug_max_length int invite_max_lifetime int invite_max_uses int}
+        mux_policy {create list local_domains list max_rooms_per_user int slug_max_length int invite_max_lifetime int invite_max_uses int encrypted_lobby bool create_by_presence bool}
         mux_room_item {}
         mux_channel_info {position int requires list}
         mux_room   {is_room bool members int online int channels int public bool token_invite bool guests bool features list channel mux_channel_info member bool hats {list hat}}
