@@ -1483,7 +1483,7 @@ proc ::xmpp::client::pte_seal::keyMessage {acc dev pub} {
 # The envelope namespace of a sealed node, or an error for any other node.
 proc ::xmpp::client::pte_seal::kindOf {node} {
     variable NS_SEALED1
-    set ns [expr {[dict exists $node ns] ? [dict get $node ns] : ""}]
+    set ns [if {[dict exists $node ns]} {dict get $node ns}]
     if {$ns ne $NS_SEALED1} { error "not a sealed envelope" }
     return $ns
 }
