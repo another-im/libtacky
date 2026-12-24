@@ -3174,8 +3174,8 @@ Since 1.5.0. Delta Chat (chatmail) through the mail gateway of the account's dom
     chatmail set_group_avatar {acc: jid, room: jid, path?: string} -> string
     chatmail status {acc: jid}                                  -> ChatmailStatus
 
-    ChatmailContact = {addr: string, fpr: string, prefer: string, recommendation: string,
-                       source: string, verified: bool}
+    ChatmailContact = {addr: string, addrs: [string], fpr: string, prefer: string,
+                       recommendation: string, source: string, verified: bool}
     ChatmailInvite = {code: string, expires: int, fpr: string, link: string}
     ChatmailPrefs = {classic: string, mdn: bool, strangers: bool}
     ChatmailStatus = {fpr: string, gateway: string, key_state: OxKeyState}
@@ -3186,14 +3186,14 @@ Since 1.5.0. Delta Chat (chatmail) through the mail gateway of the account's dom
 - `contact`: What this device knows of a Delta Chat contact's key (Autocrypt).
 - `create_group`: A new Delta Chat group: a room of the gateway with a new group id, its name and members told to the gateway, the first mail adding every member. Answers the room's JID. Errorcode {CHATMAIL NO_MEMBER_KEY} as add_member, {CHATMAIL NO_GATEWAY}, {CHATMAIL NO_KEY}: nothing is made then.
 - `invite`: A SecureJoin invite (securejoin.delta.chat) for the account, or for a group's room: the OPENPGP4FPR: code and its https://i.delta.chat/ link, both for a QR code. The INVITENUMBER is announced to the gateway; the invite lives seven days. A Delta Chat app or another libtacky client that scans it gets verified with this account both ways (chatmail \<SecureJoin\>). Errorcode {CHATMAIL NO_KEY} before `ox ensure`, {CHATMAIL NO_GATEWAY}.
-- `join`: Join with a scanned or pasted SecureJoin code (either scheme): the handshake starts with the inviter (or the group's inviter) and goes on by itself; answers the contact's or room's JID. Errorcode {CHATMAIL SECUREJOIN BAD_CODE} for what is no invite, {CHATMAIL REFUSED v3} for a group's invite with no INVITENUMBER, {CHATMAIL KEY_DIFFERS \<fingerprint\>} for one naming another key than the one verified for its address (ask the user, then -replace_key 1), {CHATMAIL NO_GATEWAY}, {CHATMAIL NO_KEY}.
+- `join`: Join with a scanned or pasted SecureJoin code (either scheme): the handshake starts with the inviter (or the group's inviter) and goes on by itself; answers the contact's or room's JID. Errorcode {CHATMAIL SECUREJOIN BAD_CODE} for what is no invite, {CHATMAIL REFUSED v3} for a group's invite with no INVITENUMBER, {CHATMAIL KEY_DIFFERS \<fingerprint\>} for one naming another key than the one known for its address, verified or not (ask the user, then -replace_key 1), {CHATMAIL NO_GATEWAY}, {CHATMAIL NO_KEY}.
 - `prefs`: The gateway's settings for the account, set when given, then read back.
 - `remove_member`: A member removed from a group: the Chat-Group-Member-Removed mail to every member, the removed one included. With our own JID, we leave: the group stays readable and takes no message.
 - `rename_group`: A group's new name: the Chat-Group-Name-Changed mail to every member, the room's name told to the gateway.
 - `set_group_avatar`: A group's picture: the Chat-Group-Avatar mail with the image to every member, the room's avatar told to the gateway; without -path the picture is removed (Chat-Group-Avatar: 0).
 - `status`: The gateway found and the account's key.
 
-`ChatmailContact`: Since 1.5.0. A Delta Chat contact's key (`chatmail contact`). `addr`: The mail address. `fpr`: The key mail to them is encrypted to, "" for none. `prefer`: The contact's Autocrypt prefer-encrypt: mutual or nopreference. `recommendation`: Autocrypt Level 1's: disable, discourage, available or encrypt. `source`: Where the key came from: verified, autocrypt, gossip, or "". `verified`: Verified by SecureJoin.
+`ChatmailContact`: Since 1.5.0. A Delta Chat contact's key (`chatmail contact`). `addr`: The mail address. `addrs`: Every address a message to them goes to: the ones their key lists, once the key is proven theirs (a mail they signed, or an invite), else `addr`. `fpr`: The key mail to them is encrypted to, "" for none. `prefer`: The contact's Autocrypt prefer-encrypt: mutual or nopreference. `recommendation`: Autocrypt Level 1's: disable, discourage, available or encrypt. `source`: Where the key came from: verified, autocrypt, gossip, or "". `verified`: Verified by SecureJoin.
 
 `ChatmailInvite`: Since 1.5.0. A SecureJoin invite (`chatmail invite`). `code`: OPENPGP4FPR:\<fingerprint\>#a=…&i=…&s=… `expires`: Unix seconds. `fpr`: The account's fingerprint. `link`: The same as https://i.delta.chat/#…
 
@@ -3245,7 +3245,8 @@ A build can leave it out (`WITH_CHATMAIL=0`).
   Polls do not, and a file is at most about 34 MiB: both are refused.
 - A Delta Chat user may have several mail addresses. They are one contact and
   one chat all the same, known by their key: a message goes to every address,
-  and one from any of them is in that chat.
+  and one from any of them is in that chat. `chatmail contact` names the
+  addresses (`addrs`).
 - Invite and Join: `chatmail invite` gives a code and a link to show as a
   QR code; `chatmail join` takes one scanned or pasted. Both sides end up
   verified (`<Verified>`), which is the lock on their messages; before
@@ -3286,7 +3287,7 @@ these wait, 20 of one sender, for 14 days.
 a verified contact nothing changes until the user says so; show it like a
 changed safety number. When the contact asked to join by an invite of yours
 with the new key, `chatmail accept_key -jid J -fpr F` takes it. A code that
-names another key than the verified one is refused with
+names another key than the one known for its address, verified or not, is refused with
 `{CHATMAIL KEY_DIFFERS fpr}`; ask, then `chatmail join -replace_key 1`.
 
 A group you hear of from somebody you never wrote to is shown, but writing
@@ -3318,6 +3319,21 @@ mail itself. A new device knows them once the archive has been read.
   shown and nothing learnt from it, to see whether a contact wrote it from a new
   address.
 - Many addresses together can push older waiting messages out of the 200.
+- A contact's list of addresses is their word: it may name some that are not
+  theirs, and messages to them, a group's too, then go there as well. No event
+  tells of a list that came or changed.
+- A message that waited stands where its sender says it was written, by the
+  sender's clock; every other one where it came in. So does one from the archive
+  whose content is fetched from a link. One the user has passed as a notice
+  opens as read.
+- What waited in a group's name stays as an "encrypted message" notice in the
+  chat with the address it came from, also when that is a contact's new one.
+- A group message dated before the group's last change is shown in the group,
+  marked unverified, though its sender is not known to be a member.
+- A device whose clock is behind by more than a minute can miss that a member
+  just added was removed again.
+- An older version on another device of the account shows the encrypted steps of
+  an invite as messages it cannot read.
 
 #### Other OpenPGP clients
 
