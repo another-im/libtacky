@@ -118,9 +118,46 @@ apply {{} {
 }}
 
 # The router calls a handler with the handle first; a module's handler takes
-# the stanza alone.
+# the stanza alone. This is where the package answers a request by itself, so
+# it is here that the host's -answer-policy is asked first.
 proc ::tacky::xmpp::component::entity::Handler {cmd H node} {
+    set policy [::tacky::xmpp::component::Opt $H answer_policy]
+    if {$policy ne ""} {
+        Ask $policy $H $node
+        if {![::tacky::xmpp::component::Exists $H]} return
+    }
     tailcall {*}$cmd $node
+}
+
+# {*}POLICY H FROM TO NS TYPE -> serve | {CONDITION ?TEXT?}: returns to serve,
+# raises the refusal otherwise (the router's error rule answers it). FROM and
+# TO are prepared, FROM the server's domain when the request names nobody. A
+# policy that raises `fail` refuses as it says; one that throws, or answers
+# what is neither, refuses internal-server-error and is logged.
+proc ::tacky::xmpp::component::entity::Ask {policy H node} {
+    set from [dict getdef $node attrs from ""]
+    if {$from eq ""} { set from [::tacky::xmpp::component::Server $H] }
+    if {![jid valid $from] || [catch {jid compared $from} from]} {
+        ::tacky::xmpp::fail jid-malformed
+    }
+    set to [jid compared [dict get $node attrs to]]
+    set ns [dict get [lindex [dict get $node children] 0] ns]
+    set type [dict get $node attrs type]
+    if {[catch {{*}$policy $H $from $to $ns $type} answer opts]} {
+        if {[::tacky::xmpp::fail::is $opts]} { return -options $opts $answer }
+        set why "failed: $answer"
+    } elseif {$answer eq "serve"} {
+        return
+    } elseif {[catch {llength $answer} n] || $n < 1 || $n > 2
+            || ![dict exists $::tacky::xmpp::fail::Conditions [lindex $answer 0]]} {
+        set why "answered \"$answer\", neither serve nor a stanza error condition"
+    } else {
+        ::tacky::xmpp::fail [lindex $answer 0] -text [lindex $answer 1]
+    }
+    if {[::tacky::xmpp::component::Exists $H]} {
+        ::tacky::xmpp::component::Log $H error "-answer-policy for iq $type $ns $why: refused"
+    }
+    ::tacky::xmpp::fail internal-server-error
 }
 
 # A request's answer, from the router's result dict: the stanza when there is

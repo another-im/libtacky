@@ -82,12 +82,13 @@ through the entity, never through the client's `jlog` or `tacky emit`.
         ?-max-sessions 1000? ?-max-sessions-per-jid 10? ?-defer-timeout 30000?
         ?-standby 0? ?-warming 0? ?-warming-presence drop|refuse? ?-warming-hold 0?
         ?-warming-text "The service is starting; try again shortly."?
+        ?-answer-policy CMD?
             -> H (tackycomponentN)
     tacky::xmpp::component connect H      dial; nothing while connecting or connected
     tacky::xmpp::component close H        polite close, no reconnect; `disconnected` follows
     tacky::xmpp::component destroy H      polite close if up, cancel every timer, forget H
     tacky::xmpp::component status H       -> dict state connected ready domain server attempt
-                                       retry_in_ms last_error link pending requests sessions
+                                       retry_in_ms last_error link address pending requests sessions
                                        standby warming held
     tacky::xmpp::component send H NODE    a message, presence or iq
     tacky::xmpp::component request H NODE -command CB ?-timeout MS?    -> the id
@@ -110,6 +111,9 @@ through the entity, never through the client's `jlog` or `tacky emit`.
   with its leftmost label removed (component.example.local ->
   example.local); a `-domain` with no dot needs `-server` ("-server is
   required when -domain has no parent").
+- `-host` is a list of addresses, one of them as a rule (Several addresses,
+  below); `-answer-policy` is asked before the package answers a request by
+  itself (The answer policy, below).
 - `connect` reads the session's own state, not the last `state` event:
   a `close` and a `connect` in one call stack dial again. A connect also
   cancels a conflict's redial (Events) and starts its count over.
@@ -187,6 +191,70 @@ first wait for the first conflict, the next for the next), three times in
 a row: each is `error ... fatal 0` with `retry_in_ms`, then `state
 waiting`. A ready stream starts the count over; the fourth conflict in a
 row is fatal. Under `-reconnect 0` a conflict is fatal at once.
+
+## Several addresses (since 1.5.0)
+
+    tacky::xmpp::component new ... -host {xmpp1.lan xmpp2.lan:5348 [2001:db8::3]:5347} -port 5347
+
+`-host` is a list of addresses of one server, a cluster's nodes, each
+`HOST`, `HOST:PORT` or `[V6]:PORT`; one that names no port is dialled at
+`-port`. (Brackets are Tcl's too: write the list in braces or build it with
+`list`.) A single host is a list of one, and everything is as it was.
+
+- A dial that does not get to `ready` is followed at once by one to the next
+  address, until each has been tried: that is one attempt. Only then comes
+  the wait, `-backoff`'s next entry, and the round goes on from the address
+  after the last. Each such failure is `error ... retry_in_ms 0 fatal 0` with
+  the reason, and `state` stays `connecting`; the session's info log names
+  each address dialled.
+- A stream that was ready and ended is followed by the next address, after
+  the wait there always was (`-backoff`'s first entry). The first address is
+  not preferred: a component stays where it is as long as that works.
+- `-connect-timeout` (20 s) is per address, dial to ready: a node that is off
+  and answers nothing costs that much, so set it lower with several.
+- A server that answers and refuses (`not-authorized`, `host-unknown`,
+  `conflict`, `improper-addressing`) is not an address that is down: the next
+  one is not tried, and the refusal is fatal, or the conflict retried at the
+  same address, as Events says.
+- Under `-reconnect 0` a `connect` tries each address once, then says
+  `disconnected`; a stream that was ready and ended is `disconnected` at once.
+- `status`'s `address` is `{host H port P}`: the address in use, or, while
+  there is no connection, the one dialled next. `link` says what the open
+  connection is made of, as before.
+
+The stream is what it was at every address: XEP-0114 in the clear to a host
+the operator named, the header naming `-domain`, so there is no certificate
+to check. Under a lease the holder alone dials, whichever address it is at;
+two instances may sit at different nodes.
+
+## The answer policy (since 1.5.0)
+
+    tacky::xmpp::component new ... -answer-policy CMD
+    {*}CMD H FROM TO NS TYPE  ->  serve | CONDITION | {CONDITION TEXT}
+
+Asked before the package answers an iq by itself: ping, version and time
+(when served), disco#info and disco#items, bob, ad-hoc commands (each stage).
+FROM is the asker's JID and TO the address asked, both prepared and with
+their resource when they have one (FROM the server's domain when the request
+names nobody); NS the payload's namespace; TYPE `get` or `set`. `serve`
+answers as ever; anything else refuses with that stanza error condition (RFC
+6120 8.3.3, its default type) and TEXT.
+
+    proc policy {H from to ns type} {
+        if {[known [jid bare $from]]} { return serve }
+        return {forbidden "Register first."}
+    }
+
+- `tacky::xmpp::component fail ...` raised in CMD refuses as it says. Any
+  other error, or an answer that is neither `serve` nor a condition, refuses
+  with internal-server-error and is logged at error: never served.
+- CMD answers at once; it cannot wait for something. The asker waits for it
+  and so does every other stanza.
+- Not asked: for a request the host has its own `handle` for; for one nobody
+  handles (service-unavailable) or that fails the addressing check
+  (bad-request); while warming up, for one answered `wait`; for a request to
+  a room of `tacky::xmpp::mucservice`, or for the service's list of rooms.
+- With no CMD nothing is asked and nothing costs more.
 
 ## Standby and warming up
 
@@ -318,7 +386,7 @@ one key of a file's own dict). component.tcl's keys:
     server       the server's domain
     opts         {name reconnect request_timeout session_timeout max_sessions
                   max_sessions_per_jid defer_timeout backoff standby
-                  warming_presence warming_hold warming_text}
+                  warming_presence warming_hold warming_text answer_policy}
     warming      1 while warming up
     pass         the namespaces answered while warming (`warming -pass`)
     wflags       {TYPE NS} -> 1 : the handlers marked -while-warming

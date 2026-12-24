@@ -428,8 +428,11 @@ proc ::tacky::xmpp::session::liveness::Hedge {S now} {
 # that is given up as one (TEXT says why: replaced streams), `offline HEDGE`
 # with no network,
 # `redial DELAY ATONCE ATTEMPT` under -autoreconnect, `stop` otherwise.
-# `serr` is the server's stream error condition when one ended it.
-proc ::tacky::xmpp::session::liveness::Ended {S kind {serr ""}} {
+# `serr` is the server's stream error condition when one ended it; `more` 1
+# when another address of the list is to be tried first (session.tcl
+# NextAddress): dialled at once, as part of the same attempt, under
+# -autoreconnect 0 too.
+proc ::tacky::xmpp::session::liveness::Ended {S kind {serr ""} {more 0}} {
     variable FAST_FAILURE
     variable FAST_FAILURE_WAIT
     variable FAST_FAILURE_ATTEMPTS
@@ -443,6 +446,11 @@ proc ::tacky::xmpp::session::liveness::Ended {S kind {serr ""}} {
     set cfg [Get $S config]
     set auto [dict get $cfg -autoreconnect]
     if {$kind eq "auth"} { return auth }
+    if {$more && [G $S online]} {
+        P $S streak ""
+        P $S next_attempt $now
+        return [list redial 0 1 [Get $S attempt]]
+    }
     if {!$auto} { return stop }
     if {$serr eq "conflict"} {
         variable CONFLICT_MAX
@@ -519,6 +527,7 @@ proc ::tacky::xmpp::session::liveness::Ended {S kind {serr ""}} {
 proc ::tacky::xmpp::session::liveness::HostDial {S} {
     P $S conflicts {}
     P $S rerolled ""
+    Set $S round 0
 }
 
 # Whether the end Ended just judged asks for another resource (taken once).
@@ -544,6 +553,7 @@ proc ::tacky::xmpp::session::liveness::Stop {S} {
     P $S rerolled ""
     P $S reroll 0
     Set $S attempt 0
+    Set $S round 0
     P $S next_attempt ""
     P $S redial_now 0
     ClearConn $S
