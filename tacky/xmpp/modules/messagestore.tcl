@@ -4860,6 +4860,28 @@ tacky::type tacky_messagestore {
         expr {[$db changes] ? $ts : ""}
     }
 
+    # The rows of an encrypted event of namespace NS filed as one we cannot
+    # read (encryption `unreadable:NS`): {chat_jid timestamp raw_xml} each,
+    # flat, oldest first.
+    method matrixUnread {ns} {
+        set enc unreadable:$ns
+        $db eval {SELECT chat_jid, timestamp, raw_xml FROM chat_message
+            WHERE account_id=$account AND encryption=$enc AND kind='message' AND retracted=0
+            ORDER BY timestamp}
+    }
+
+    # One of them a Matrix placeholder after all, waiting for its key
+    # (matrix.tcl WaitAfterAll), its body TEXT. Answers its timestamp, "" for
+    # none.
+    method matrixWaits {chatJid ts ns text} {
+        set ts [Int $ts]
+        set enc unreadable:$ns
+        $db eval {UPDATE chat_message SET body=$text, encryption='matrix', unreadable='matrix_key'
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
+              AND kind='message' AND encryption=$enc}
+        expr {[$db changes] ? $ts : ""}
+    }
+
     # A Matrix placeholder's text: why it stays unread (a withheld key).
     method matrixPlaceholderText {chatJid ts text} {
         set ts [Int $ts]

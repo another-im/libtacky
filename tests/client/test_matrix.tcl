@@ -387,6 +387,34 @@ test matrix-a-member-of-our-own-server-has-its-keys-in-its-own-node \
             [llength [lsearch -all -glob $gw nurse*]] [expr {$::mxg::BOBJID in $gw}]
     } -result {nurse@capulet.lit bob%matrix.org@mx.example 1 0 1}
 
+test matrix-events-read-before-the-gateway-is-known-wait-for-their-key \
+    {a new device reads bob's encrypted message of the archive before any disco has named the gateway: filed as one it cannot read; once the server's gateway is known it is a placeholder waiting for its key in its own room, and opens when the key comes} \
+    {*}$::mxg::common -body {
+        set room [::mxg::dm]
+        set g [::mxg::peer::outbound BOBPHONEAA $room 0]
+        # (The stanza as it comes off a stream, its namespace named: its row
+        # is read again.)
+        rename ::mxg::bobStanza ::mxg::bobStanzaReal
+        proc ::mxg::bobStanza {args} { dict replace [::mxg::bobStanzaReal {*}$args] ns jabber:client }
+        try {
+            ::mxg::peer::say BOBPHONEAA $room "said before" {} 0
+        } finally {
+            rename ::mxg::bobStanza {}
+            rename ::mxg::bobStanzaReal ::mxg::bobStanza
+        }
+        ::mxg::pump
+        set r [lindex [::mxg::rows c $::mxg::BOBJID] end]
+        set out [list [list [dict get $r encryption] [dict get $r unreadable]]]
+        ::mxg::up c
+        set r [lindex [::mxg::rows c $::mxg::BOBJID] end]
+        lappend out [list [dict get $r encryption] [dict get $r unreadable]] \
+            [expr {[c matrix Keys pending/*] eq [list pending/$room/[::tacky::olm group id $g]]}]
+        ::mxg::peer::outbound BOBPHONEAA $room 1
+        ::mxg::pump
+        set r [lindex [::mxg::rows c $::mxg::BOBJID] end]
+        lappend out [list [dict get $r body] [dict get $r unreadable]] [llength [::mxg::rows c $::mxg::BOBJID]]
+    } -result {{unreadable:https://ns.another.im/megolm/0 {}} {matrix matrix_key} 1 {{said before} {}} 1}
+
 test matrix-our-relation-stands-in-the-clear-too \
     {an edit, a reply and a reaction in the encrypted DM carry their m.relates_to beside the ciphertext as well as inside it (Element reads it there), and a plain message none; what an edit says stays sealed} \
     {*}$::mxg::common -body {

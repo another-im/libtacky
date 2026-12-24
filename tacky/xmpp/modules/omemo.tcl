@@ -6405,7 +6405,9 @@ tacky::type tacky_omemo {
     # The message the chat gets for one it cannot read: its routing and
     # server-side children, and a notice naming the method in place of the
     # sender's fallback body. `unreadable` on the node (never serialised) is
-    # the row's `encryption`, `unreadable:<namespace>`.
+    # the row's `encryption`, `unreadable:<namespace>`. A Megolm event stays
+    # in it: one read before the account's Matrix gateway is known waits for
+    # its key after all once it is (matrix.tcl WaitAfterAll).
     method SynthesiseUnreadable {origStanza ns name} {
         set name [CleanName $name]
         if {$name eq ""} { set name [CleanName $ns] }
@@ -6414,7 +6416,9 @@ tacky::type tacky_omemo {
         foreach c [dict get $origStanza children] {
             if {[inTable $::xmpp::client::omemo::SERVER_SIDE $c]
                     || [inTable $::xmpp::client::omemo::PEER_SIGNALS $c]
-                    || [inTable $::xmpp::client::omemo::EITHER_SIDE $c]} {
+                    || [inTable $::xmpp::client::omemo::EITHER_SIDE $c]
+                    || ([dict get $c tag] eq "event" && $ns eq "https://ns.another.im/megolm/0"
+                        && [dict getdef $c ns ""] eq $ns)} {
                 lappend children $c
             }
         }

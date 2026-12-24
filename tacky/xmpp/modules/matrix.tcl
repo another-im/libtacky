@@ -330,6 +330,8 @@ tacky::type tacky_matrix {
     variable ClaimsAll {}
     # 1 once GatewayKnown ran this session.
     variable GwSettled 0
+    # 1 when the account's gateway was first pinned by this process.
+    variable GwNew 0
     variable PoolLeft 0
     variable PoolOk 1
     # 1 while the pool is being filled to OTK_TARGET (it fell under
@@ -1273,6 +1275,7 @@ tacky::type tacky_matrix {
             # it is known as a gateway's before any disco answers, at the
             # next start too.
             $self SetA gw $gw
+            set GwNew 1
         } elseif {!$PinWarned && $Walked && [llength $ServerGw] && [jid norm $gw] ni $ServerGw} {
             set PinWarned 1
             jlog warn "matrix: the account's Matrix gateway $gw is not the one its server lists ([join $ServerGw {, }]); kept"
@@ -1291,6 +1294,9 @@ tacky::type tacky_matrix {
     method GatewayKnown {} {
         if {$GwSettled} return
         set GwSettled 1
+        if {$GwNew && [catch {$self WaitAfterAll} err]} {
+            jlog warn "matrix: the messages read before the gateway was known were not all gone through: $err"
+        }
         set ops {}
         foreach k [$self Keys room/*] {
             set r [$self Get $k]
@@ -1307,6 +1313,56 @@ tacky::type tacky_matrix {
         # (Whether or not the seeds are here yet: asking what the gateway
         # has needs none, and a gateway with no backup is known so now.)
         catch {$Backup OnOwnKeysReady}
+    }
+
+    # What a new device read of the archive before the account's gateway was
+    # known (the archive is asked first): the events of its chats and rooms
+    # were filed as ones we cannot read, and our own copies as waiting in the
+    # room made for the chat. Each waits for its key in its real room now, so
+    # that our other devices and the key backup are asked for it.
+    method WaitAfterAll {} {
+        set ns $::tacky::xmpp::client::matrix::NS
+        set rooms [dict create]
+        foreach {chat ts raw} [$client message messagestore matrixUnread $ns] {
+            if {![$self IsMatrix $chat]} continue
+            if {[catch {
+                set stanza [::tacky::core::xml::parse $raw]
+                set f [$self EventFacts $stanza [EventNode $stanza]]
+                set b [::tacky::xmpp::matrix::megolm_body [dict get $f content]]
+            }]} continue
+            set evid [dict get $f id]
+            set room [dict get $f room]
+            if {$evid eq "" || $room eq "" || ![$self RoomIsChats $room $chat]} continue
+            if {[$client message messagestore matrixWaits $chat $ts $ns $::tacky::xmpp::client::matrix::PLACEHOLDER] eq ""} continue
+            dict set rooms [Bare $chat] $room
+            # The row was filed under its stanza's id: found by the event's too.
+            set id [xsearch $stanza origin-id -ns urn:xmpp:sid:0 -get @id]
+            if {$id eq ""} { set id [xsearch $stanza -get @id] }
+            if {$id ne $evid} { catch {$client message messagestore addAlias $chat $evid $id} }
+            $self WaitFor $room [dict get $b session_id] $chat $evid [dict get $b sender_key]
+            $client message EmitMessagePatch $chat $ts
+        }
+        foreach k [$self Keys room/*] {
+            set r [$self Get $k]
+            set jid [dict getdef $r jid ""]
+            if {![dict getdef $r native 0] || $jid eq "" || ![$self IsMatrix $jid]} continue
+            set was [string range $k 5 end]
+            foreach pk [$self Keys pending/$was/*] {
+                set p [$self Get $pk]
+                $self Del $pk
+                foreach e [dict getdef $p events {}] {
+                    $self WaitFor [dict getdef $rooms $jid ""] [string range $pk [string length pending/$was/] end] \
+                        {*}$e [dict getdef $p sender_key ""]
+                }
+            }
+        }
+    }
+
+    # The placeholder EVID in CHAT opened when its session is here, else
+    # waiting for it.
+    method WaitFor {room sid chat evid senderKey} {
+        $self AddPending $room $sid $chat $evid $senderKey
+        if {$room ne "" && [$self Has megolm_in/$room/$sid]} { $self Opened $room $sid }
     }
 
     method ScheduleTick {} {
