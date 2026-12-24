@@ -283,4 +283,28 @@ test join-a-code-for-a-chat-that-exists-without-a-key-asks {
     lappend out [catch {c chatmail join -code $other}]
 } -result {1 {CHATMAIL CHAT_EXISTS carol@example.org} {} 0 1 0}
 
+# ---- the code words a host reads beside an error's text ---------------------------------
+
+test codes-are-fixed-words-without-an-address-or-a-fingerprint {
+    what the error reply's fourth element says for this module's refusals: the family and the word, never the address or the fingerprint the errorcode carries for a Tcl caller; a carrier's refusal names the module
+} -body {
+    lmap code [list {CHATMAIL NO_KEY bob@example.org} {CHATMAIL GATEWAY_UNKNOWN delta.example.net} {CHATMAIL NO_GATEWAY} \
+            {CHATMAIL KEY_DIFFERS 0123456789ABCDEF0123456789ABCDEF01234567} {CHATMAIL KEY_DIFFERS ABCDEF0123456789ABCDEF0123456789ABCDEF01} \
+            {CHATMAIL CHAT_EXISTS carol@example.org} {MESSAGE CARRIER_OFF chatmail} {MESSAGE CARRIER_REFUSED chatmail} \
+            {TACKY MODULE_OFF chatmail} {OX NO_BACKUP} {OX BAD_CODE}] { ::tacky::xmpp::refusal::code $code }
+} -result {{CHATMAIL NO_KEY} {CHATMAIL GATEWAY_UNKNOWN} {CHATMAIL NO_GATEWAY} {CHATMAIL KEY_DIFFERS} {CHATMAIL KEY_DIFFERS} {CHATMAIL CHAT_EXISTS} {MESSAGE CARRIER_OFF chatmail} {MESSAGE CARRIER_REFUSED chatmail} {TACKY MODULE_OFF chatmail} {OX NO_BACKUP} {OX BAD_CODE}}
+
+test codes-a-refused-send-says-its-code {
+    a message to an address without a key is refused with an errorcode that names the address; handed to an error callback as the backend hands it (tacky_call), the callback runs under the code CHATMAIL NO_KEY alone
+} {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
+    set ::cs::seen ""
+    catch {c message send -chat [::cs::bob] -body "hello"} text opts
+    ::tacky::xmpp::refusal::thrown $opts apply {{text} {
+        set ::cs::seen [list [::tacky::xmpp::refusal::current] [string match "no Delta Chat key*" $text]]
+    }} $text
+    list [lrange [dict get $opts -errorcode] 0 2] $::cs::seen
+} -result {{CHATMAIL NO_KEY bob@example.org} {{code {CHATMAIL NO_KEY}} 1}}
+
 cleanupTests

@@ -549,8 +549,15 @@ tacky::type tacky_ox {
         }
     }
 
-    method Refused {onerror text} {
-        if {$onerror ne ""} { tacky::clock after idle [list {*}[::tacky::xmpp::refusal::kept $onerror] $text] } else { jlog inform "ox: $text" }
+    # CODE: the fixed word a host that asked for it reads beside the text
+    # ({OX CODE}, the error reply's fourth element), "" for none of ours.
+    method Refused {onerror text {code ""}} {
+        if {$onerror eq ""} { jlog inform "ox: $text"; return }
+        if {$code ne ""} {
+            tacky::clock after idle [list ::tacky::xmpp::refusal::coded [list OX $code] {*}$onerror $text]
+        } else {
+            tacky::clock after idle [list {*}[::tacky::xmpp::refusal::kept $onerror] $text]
+        }
     }
 
     # What another device of ours put in the sync store is in: `yes` (and
@@ -805,7 +812,7 @@ tacky::type tacky_ox {
     method restore {args} {
         set cmd [dict getdef $args -command ""]
         set onerror [tacky_onerror $client ox restore $cmd [dict getdef $args -onerror ""]]
-        if {!$Live} { $self Refused $onerror "not connected"; return }
+        if {!$Live} { $self Refused $onerror "not connected" OFFLINE; return }
         # The code as it was shown, groups of four.
         set code [string toupper [string map {" " "" - ""} [dict getdef $args -code ""]]]
         set grouped [join [regexp -all -inline {.{1,4}} $code] -]
@@ -818,21 +825,23 @@ tacky::type tacky_ox {
     method OnBackupRead {code cmd onerror stanza} {
         set blob [Decode [xsearch $stanza pubsub items item secretkey -get body]]
         if {[xsearch $stanza -get @type] ne "result" || $blob eq ""} {
-            $self Refused $onerror "no key backup on the server"
+            $self Refused $onerror "no key backup on the server" NO_BACKUP
             return
         }
         if {[catch {::tacky::openpgp secret_decrypt $blob $code} sec opts]} {
             # What decrypts with the code but is no key this library takes:
             # another client's RSA key.
-            $self Refused $onerror [expr {[lindex [dict get $opts -errorcode] 2] eq "KEY"
-                ? "the backup holds a kind of OpenPGP key this library does not use (RSA)"
-                : "the backup code does not open the key backup"}]
+            if {[lindex [dict get $opts -errorcode] 2] eq "KEY"} {
+                $self Refused $onerror "the backup holds a kind of OpenPGP key this library does not use (RSA)" KEY_KIND
+            } else {
+                $self Refused $onerror "the backup code does not open the key backup" BAD_CODE
+            }
             return
         }
         # A device that holds another key keeps it: a backup over it would
         # leave messages neither of the two opens.
         if {[catch {$self TakeSecret $sec "" "" [tacky::clock microseconds] 1} took] || !$took} {
-            $self Refused $onerror "this device holds another OpenPGP key ([dict getdef $Key fpr ""])"
+            $self Refused $onerror "this device holds another OpenPGP key ([dict getdef $Key fpr ""])" OTHER_KEY
             return
         }
         $self MirrorSecret

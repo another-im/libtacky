@@ -3485,9 +3485,13 @@ Other limits, said plainly:
   just added was removed again.
 - A Delta Chat app does not say how large a picture or a video is. A picture's
   `width` and `height` are read from the picture (PNG, JPEG, WebP, GIF); a
-  video's are 0, not known.
-- A file whose second mail never comes stays a waiting tile. One the user
-  deleted before its file came does not come back.
+  video's are 0, not known, also where the first of its two mails states them.
+- No event says that a file which was to come did not: its second mail never
+  came, could not be opened, or was signed with another key. The row's
+  `timestamp` is when the file was announced, so a host says "to come" while the
+  row is younger than 2 days and "the file did not come" after that. The tile
+  stays: a file that comes late still fills it, by an edit.
+- A message the user deleted before its file came does not come back.
 - An older version on another device of the account shows the encrypted steps of
   an invite as messages it cannot read.
 
@@ -4474,7 +4478,7 @@ One key per account, Ed25519 with a Cv25519 subkey, made when first needed (`ens
 - `chat_state`: Whether a chat goes under OpenPGP and whether a message could be sent now.
 - `ensure`: The account's key made and published when it has none: answers its fingerprint once PEP holds it. Refused when the server lists a key this device has no secret for, or the sync store may hold one (`restore` it with the backup code, or verify a device that has it), and when the publish fails.
 - `is_enabled`: Whether the user set the chat to OpenPGP.
-- `restore`: The secret key out of the server's backup with its code: answers the fingerprint. Refused when there is no backup, the code does not open it, it holds an RSA key (another client's; not used here), or this device has another key.
+- `restore`: The secret key out of the server's backup with its code: answers the fingerprint. Refused when there is no backup ({OX NO_BACKUP}), the code does not open it ({OX BAD_CODE}), it holds an RSA key (another client's; not used here: {OX KEY_KIND}), this device has another key ({OX OTHER_KEY}), or there is no stream ({OX OFFLINE}): the code words a host that asked for an error's detail reads beside the text.
 - `set_enabled`: Write to a one-to-one chat under OpenPGP (1), or as before (0: OMEMO, or as `omemo set_enabled` says). Kept on this device. Turning it on makes the account's key if there is none and reads the contact's. Answers the new value. errorcode {OX ROOM} for a room or its occupant, {OX SELF} for the chat with oneself. Messages still waiting to be encrypted when it is turned off are failed, not sent another way.
 - `status`: The account's key as this device sees it.
 - `trust`: The user's word on a contact's key, by its fingerprint. As with OMEMO, once one key of a contact is `trusted` the others are not used until they are too. Answers the fingerprint. errorcode {OX NO_KEY} for a fingerprint not known here.

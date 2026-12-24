@@ -204,13 +204,14 @@ test ox-backup-and-restore {
     ::oxf::pump
     e setting set -key openpgp_enabled -value 1
     ::oxf::pump
-    e ox restore -acc bob@example.org -code AAAA-BBBB-CCCC-DDDD-EEEE-FFFF -onerror [list set ::e2]
+    e ox restore -acc bob@example.org -code AAAA-BBBB-CCCC-DDDD-EEEE-FFFF \
+        -onerror {apply {{text} { set ::e2 $text; set ::e2code [::tacky::xmpp::refusal::current] }}}
     ::oxf::pump
     e ox restore -acc bob@example.org -code [string tolower [string map {- " "} $code]] -command [list set ::got]
     ::oxf::pump
     lappend out [string match "this device holds another*" $::e1] $::e2 \
-        [expr {$::got eq [c ox fingerprint]}] [expr {[e ox secret] eq [c ox secret]}] [dict get [e ox status] state]
-} -result {1 0 1 1 {the backup code does not open the key backup} 1 1 ready}
+        [expr {$::got eq [c ox fingerprint]}] [expr {[e ox secret] eq [c ox secret]}] [dict get [e ox status] state] $::e2code
+} -result {1 0 1 1 {the backup code does not open the key backup} 1 1 ready {code {OX BAD_CODE}}}
 
 test ox-an-account-backup-has-the-contacts-keys-not-ours {
     of the module's state a portable backup takes the contacts' keys with the user's trust, never the account's secret key

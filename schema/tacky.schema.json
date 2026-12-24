@@ -12444,7 +12444,7 @@
             "code": {"type": "string", "required": true, "doc": "The backup code; case, spaces and dashes are ignored."}
           },
           "reply": "string",
-          "notes": "Refused when there is no backup, the code does not open it, it holds an RSA key (another client's; not used here), or this device has another key."
+          "notes": "Refused when there is no backup ({OX NO_BACKUP}), the code does not open it ({OX BAD_CODE}), it holds an RSA key (another client's; not used here: {OX KEY_KIND}), this device has another key ({OX OTHER_KEY}), or there is no stream ({OX OFFLINE}): the code words a host that asked for an error's detail reads beside the text."
         },
         "set_enabled": {
           "kind": "request",
