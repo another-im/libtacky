@@ -226,6 +226,66 @@ test ox-backup-and-restore {
         [expr {$::got eq [c ox fingerprint]}] [expr {[e ox secret] eq [c ox secret]}] [dict get [e ox status] state] $::e2code
 } -result {1 0 1 1 {the backup code does not open the key backup} 1 1 ready {code {OX BAD_CODE}}}
 
+test ox-restore-says-none-only-where-the-server-does {
+    `ox restore` with no backup node, and with a node that has no item: {OX NO_BACKUP}; one the server refuses, does not answer, or that the stream was lost under: an error of its own with the server's words, never "none", OFFLINE for the last; an item that holds no backup is said to be none
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set out {}
+    rename ::oxf::iq ::oxf::iq__real
+    proc ::oxf::iq {cl s} {
+        if {$cl ne "c" || [xsearch $s pubsub items -get @node] ne "urn:xmpp:openpgp:0:secret-key"} { ::oxf::iq__real $cl $s; return }
+        switch -- $::oxf::How {
+            missing { ::oxf::refuse $cl $s item-not-found }
+            empty { ::oxf::answer $cl $s result [j pubsub -ns http://jabber.org/protocol/pubsub { j items -node urn:xmpp:openpgp:0:secret-key }] }
+            junk { ::oxf::answer $cl $s result [j pubsub -ns http://jabber.org/protocol/pubsub { j items -node urn:xmpp:openpgp:0:secret-key { j item -id current } }] }
+            refused { ::oxf::refuse $cl $s forbidden }
+        }
+    }
+    set tell [list apply {{args} { lappend ::oxf::r [dict getdef [::tacky::xmpp::refusal::current] code ""] [lindex $args end] }}]
+    tacky::clock freeze
+    try {
+        foreach ::oxf::How {missing empty junk refused silent lost} {
+            set ::oxf::r {}
+            c ox restore -code AAAA-AAAA-AAAA-AAAA-AAAA-AAAA -command $tell -onerror $tell
+            ::oxf::pump
+            if {$::oxf::How eq "lost"} { c conn fire_disconnect gone; ::oxf::pump }
+            tacky::clock advance 181000
+            ::oxf::pump
+            lappend out $::oxf::r
+        }
+    } finally {
+        rename ::oxf::iq {}
+        rename ::oxf::iq__real ::oxf::iq
+    }
+    set out
+} -result {{{OX NO_BACKUP} {no key backup on the server}} {{OX NO_BACKUP} {no key backup on the server}} {{} {what the server has as the key backup is none}} {{} {the key backup could not be read from the server: forbidden (forbidden)}} {{} {the key backup could not be read from the server: No response from the server (remote-server-timeout)}} {{OX OFFLINE} {not connected}}}
+
+test ox-turned-off-answers-what-is-under-way {
+    `ox backup`, `ox restore` and `ox ensure` under way when OpenPGP is turned off: each answered once, with an error that says so
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set out {}
+    foreach {who verb more} {c backup {} c restore {-code AAAA-AAAA} e ensure {-new 1}} {
+        if {$verb eq "ensure"} {
+            $who setting set -key openpgp_enabled -value 0
+            ::oxf::pump
+            [$who store] commit [list [::tacky::core::storage::op_module_delete [$who account_id] ox key]]
+            $who setting set -key openpgp_enabled -value 1
+        }
+        set ::oxf::r {}
+        $who ox $verb -command [list lappend ::oxf::r done] -onerror [list lappend ::oxf::r error] {*}$more
+        $who setting set -key openpgp_enabled -value 0
+        catch {::oxf::pump}
+        ::oxf::pump
+        lappend out $::oxf::r
+        $who setting set -key openpgp_enabled -value 1
+        ::oxf::pump
+    }
+    set out
+} -result {{error {OpenPGP was turned off for the account}} {error {OpenPGP was turned off for the account}} {error {OpenPGP was turned off for the account}}}
+
 test ox-an-account-backup-has-the-contacts-keys-not-ours {
     of the module's state a portable backup takes the contacts' keys with the user's trust, never the account's secret key
 } {*}$::oxf::common -body {

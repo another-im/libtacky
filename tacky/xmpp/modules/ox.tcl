@@ -109,7 +109,7 @@
 # SECONDS listed 0|1 ?revoked 1?}}} (key "" for one that was revoked before it
 # was ever read); `seen.<digest>` -> {TIME IDS} of each signed envelope, ours
 # and theirs, the newest SEEN_MAX; `wait.<n>` -> {bare us xml}, a live
-# message waiting for its signer's keys; `old` -> <FPR> ?more?, `oldpos` (OpenOld). The secret key leaves the store only sealed to our own
+# message waiting for its signer's keys; `old` -> <FPR> ?more?, `oldpos`, `oldmute` (OpenOld). The secret key leaves the store only sealed to our own
 # verified devices or under the backup code; it is never logged, never in an
 # event. A backup of the account holds the contacts' keys and the trust in them,
 # never our secret key (backup.tcl): that has its own code. Removing the account
@@ -166,6 +166,9 @@ namespace eval ::tacky::xmpp::client::ox {
     # How long a pass waits for one answer (a contact's keys are two requests
     # of a minute): an error in whoever reads it would hold it for good.
     variable OLD_WAIT_MS 180000
+    # How long the messages of a contact whose server does not answer wait
+    # for the keys they were signed with.
+    variable OLD_MUTE_S 86400
     variable OLD_ASKS_MAX 200
 }
 
@@ -362,6 +365,14 @@ tacky::type tacky_ox {
     }
 
     destructor {
+        # What a host or another module still waits for: `ensure`, `backup`,
+        # `restore`. A command of this module's own goes with it.
+        set mine [lindex [mymethod Refused] 0]
+        foreach onerror [concat [lmap w $Waiting { lindex $w 1 }] [lmap {n c} $Codes { lindex $c 1 }]] {
+            if {$onerror ne "" && [lindex $onerror 0] ne $mine} {
+                catch {$self Refused $onerror "OpenPGP was turned off for the account"}
+            }
+        }
         tacky::clock after cancel $OwnTimer
         tacky::clock after cancel $OldNextTurn
         tacky::clock after cancel $OldGuard
@@ -469,6 +480,7 @@ tacky::type tacky_ox {
         if {![catch {$client anonymous} anon] && $anon} return
         set Live 1
         foreach bare [dict keys $HeldFor] { $self Wake $bare }
+        if {$OldAgain} { $self OldStart }
     }
 
     # What waited for an answer of a session that is gone, but a live
@@ -875,8 +887,13 @@ tacky::type tacky_ox {
     variable OldSecret ""
     # A restored key whose pass is to come.
     variable OldQueued ""
-    # 1 when a pass was asked for while one ran.
+    # 1 when a pass was asked for while one ran, or one was cut off with the
+    # stream: it starts again when that is back.
     variable OldAgain 0
+    # Chats whose contact's server did not answer, since when (`oldmute`).
+    variable OldMute {}
+    # 1 while the chat's rows are opened with no answer of it.
+    variable OldBlind 0
     variable OldChats {}
     # The chat under way, its rows not yet gone through; what the archive's
     # last two pages brought of it, id -> stanza, up to when it was read (our
@@ -907,7 +924,8 @@ tacky::type tacky_ox {
         set OldQueued ""
         set OldAgain 0
         set OldPos {}
-        if {!$Live || ![$self Usable]} { set OldSecret ""; return }
+        if {![$self Usable]} { set OldSecret ""; return }
+        if {!$Live} { $self OldCut; return }
         set tried $::tacky::xmpp::client::ox::FALLBACK_BODY
         if {$OldSecret eq ""} {
             set old [$store module_get_text $accountId $::tacky::xmpp::client::ox::MODULE old]
@@ -918,6 +936,7 @@ tacky::type tacky_ox {
             set pos [$store module_get_text $accountId $::tacky::xmpp::client::ox::MODULE oldpos]
             if {[lindex $pos 0] eq [dict get $Key fpr]} { set OldPos [lindex $pos 1] }
         }
+        set OldMute [$store module_get_text $accountId $::tacky::xmpp::client::ox::MODULE oldmute]
         set by [dict create]
         foreach {chat ts} [$client message messagestore foreignRows $::tacky::xmpp::client::ox::NS \
                 $::tacky::xmpp::client::ox::FOREIGN_GLOB openpgp $tried] { dict lappend by $chat $ts }
@@ -957,12 +976,23 @@ tacky::type tacky_ox {
         $self OldLater OldNext
     }
 
-    # An error ends the pass, which the next session starts again.
+    # The stream is gone: a restored key waits for it, unless another came.
+    method OldCut {} {
+        set OldRuns 0
+        if {$OldQueued eq ""} { set OldQueued $OldSecret }
+        set OldSecret ""
+        set OldAgain 1
+    }
+
+    # An error ends the pass, which the next session starts again; one that
+    # was to come after it does.
     method OldTurn {step args} {
         if {[catch {$self $step {*}$args} err opts]} {
+            tacky::clock after cancel $OldGuard
+            incr OldWait
             set OldRuns 0
             set OldSecret ""
-            set OldQueued ""
+            if {$OldAgain} { $self OldStart }
             return -options $opts $err
         }
     }
@@ -974,14 +1004,18 @@ tacky::type tacky_ox {
         set OldUpTo 0
         set OldLast ""
         set OldHeld 0
-        if {!$Live || ![llength $OldChats]} {
+        set OldBlind 0
+        if {!$Live} { $self OldCut; return }
+        if {![llength $OldChats]} {
             set OldRuns 0
-            if {$OldSecret eq "" && $Live && !$OldLeft} {
+            if {$OldSecret eq "" && !$OldLeft} {
                 $self Put old [dict get $Key fpr]
-                $store commit [list [::tacky::core::storage::op_module_delete $accountId $::tacky::xmpp::client::ox::MODULE oldpos]]
+                $store commit [lmap k {oldpos oldmute} {
+                    ::tacky::core::storage::op_module_delete $accountId $::tacky::xmpp::client::ox::MODULE $k
+                }]
             }
             set OldSecret ""
-            if {!$Live} { set OldQueued "" } elseif {$OldAgain} { $self OldStart }
+            if {$OldAgain} { $self OldStart }
             return
         }
         set OldChats [lassign $OldChats OldChat OldRows]
@@ -991,8 +1025,21 @@ tacky::type tacky_ox {
             $self OldLater OldSlice
         }
     }
+    # HOW `error`: the contact's server did not answer. What needs no key of
+    # theirs opens; the rest would stay without a signer for good, an edit of
+    # theirs lost, so it has a day (OLD_MUTE_S) for the server to be back. A
+    # domain that is no more (`gone`) has none.
     method OldKeys {how} {
-        if {$how eq "error"} { $self OldOver } else { $self OldLater OldSlice }
+        if {$how eq "error"} {
+            if {!$Live} { $self OldOver; return }
+            set now [tacky::clock seconds]
+            if {![dict exists $OldMute $OldChat]} {
+                dict set OldMute $OldChat $now
+                $self Put oldmute $OldMute
+            }
+            set OldBlind [expr {$now - [dict get $OldMute $OldChat] < $::tacky::xmpp::client::ox::OLD_MUTE_S}]
+        }
+        $self OldLater OldSlice
     }
 
     method OldSlice {} {
@@ -1120,6 +1167,11 @@ tacky::type tacky_ox {
             dict set stanza archived 1
             set OpenWith $OldSecret
             try { set n [$self decryptForwarded $stanza $ts] } finally { set OpenWith "" }
+            if {$OldBlind && $n ne "" && [dict getdef $n unsigned 0]} {
+                set OldLeft 1
+                set OldHeld 1
+                return 0
+            }
             if {$n eq "" || ![dict exists $n unreadable]} {
                 {*}$store_ foreignWaits $chat $ts $ns
                 return [expr {[$client message OpenWaiting $chat $ts $n 0] == 2}]
@@ -1165,19 +1217,19 @@ tacky::type tacky_ox {
             j secretkey -ns $::tacky::xmpp::client::ox::NS -body [binary encode base64 $blob]
         }]
         $client pubsub publishPrivate $::tacky::xmpp::client::ox::NODE_SECRET $item \
-            {pubsub#access_model whitelist} [mymethod OnBackedUp [$self KeepCode $code] $cmd $onerror]
+            {pubsub#access_model whitelist} [mymethod OnBackedUp [$self KeepCode $code $onerror] $cmd $onerror]
         return
     }
 
     # The code of a `backup` or a `restore` under way, under a number its
     # callback takes it by.
     variable Codes {}
-    method KeepCode {code} {
-        dict set Codes [incr Serial] $code
+    method KeepCode {code onerror} {
+        dict set Codes [incr Serial] [list $code $onerror]
         return $Serial
     }
     method TakeCode {n} {
-        set code [dict get $Codes $n]
+        set code [lindex [dict get $Codes $n] 0]
         dict unset Codes $n
         return $code
     }
@@ -1202,15 +1254,27 @@ tacky::type tacky_ox {
         set grouped [join [regexp -all -inline {.{1,4}} $code] -]
         $client iq request -type get -to [$self Me] -payload [j pubsub -ns $::tacky::xmpp::client::ox::NS_PUBSUB {
             j items -node $::tacky::xmpp::client::ox::NODE_SECRET -max_items 1
-        }] -command [mymethod OnBackupRead [$self KeepCode $grouped] $cmd $onerror]
+        }] -command [mymethod OnBackupRead [$self KeepCode $grouped $onerror] $cmd $onerror]
         return
     }
 
     method OnBackupRead {n cmd onerror stanza} {
         set code [$self TakeCode $n]
-        set blob [Decode [xsearch $stanza pubsub items item secretkey -get body]]
-        if {[xsearch $stanza -get @type] ne "result" || $blob eq ""} {
+        # "There is none" only where the server says so.
+        set ok [expr {[xsearch $stanza -get @type] eq "result"}]
+        if {$ok ? ![llength [xsearch $stanza pubsub items item]] : [dict get [stanza_error $stanza] condition] eq "item-not-found"} {
             $self Refused $onerror "no key backup on the server" NO_BACKUP
+            return
+        }
+        if {!$ok} {
+            if {!$Live} { $self Refused $onerror "not connected" OFFLINE; return }
+            $self Refused $onerror "the key backup could not be read from the server:\
+                [stanza_error_text $stanza] ([dict get [stanza_error $stanza] condition])"
+            return
+        }
+        set blob [Decode [xsearch $stanza pubsub items item secretkey -get body]]
+        if {$blob eq ""} {
+            $self Refused $onerror "what the server has as the key backup is none"
             return
         }
         if {[catch {::tacky::openpgp secret_decrypt $blob $code} sec opts]} {
@@ -1328,7 +1392,8 @@ tacky::type tacky_ox {
     }
 
     # BARE's list and the keys on it that are new or changed read from PEP,
-    # then CMD ok, none (no list, or no key on it) or error. One read at a
+    # then CMD ok, none (no list, or no key on it), gone (no such domain) or
+    # error. One read at a
     # time per contact.
     method Fetch {bare cmd} {
         if {[dict exists $Reading $bare]} { dict lappend Reading $bare $cmd; return }
@@ -1350,7 +1415,12 @@ tacky::type tacky_ox {
         if {![dict exists $Reading $bare]} return
         set ok [expr {[xsearch $stanza -get @type] eq "result"}]
         # "They have none" only from an answer that says so: the node is
-        # not there, or closed to us. Anything else is no news.
+        # not there, or closed to us. Anything else is no news; a domain
+        # nobody finds is said (`gone`).
+        if {!$ok && [dict get [stanza_error $stanza] condition] eq "remote-server-not-found"} {
+            $self Fetched $bare gone
+            return
+        }
         if {!$ok && [dict get [stanza_error $stanza] condition] ni {item-not-found not-authorized
                 forbidden not-allowed feature-not-implemented service-unavailable}} {
             $self Fetched $bare error

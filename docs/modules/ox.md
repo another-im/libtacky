@@ -44,6 +44,11 @@ by itself (only while OpenPGP is on there too). For any other:
   user's verified devices carry the new key alone. Only a device that still
   has the earlier key reads what was sealed to it (the same for Delta Chat
   mail).
+- `ox ensure -new 1` is not for a key that was stolen: where this device has
+  the account's key, or gets it from another verified one, it answers that key
+  and makes none.
+- OpenPGP turned off with one of these still under way, it is answered with an
+  error.
 
 In the browser build a panic of the OpenPGP library would end the worker with
 every account in it; elsewhere it is an error of that one call. No message or

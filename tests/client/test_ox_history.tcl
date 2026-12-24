@@ -302,7 +302,7 @@ test oxh-a-siblings-key-and-a-switch-turned-on-open-them-too {
 } -result {1 {{} unreadable:urn:xmpp:openpgp:0} 1}
 
 test oxh-a-server-that-does-not-answer-leaves-them-for-the-next-session {
-    the archive, or bob's PEP, that does not answer: the rows stay notices, and open at the next session
+    the archive, or bob's PEP, that does not answer: the rows stay notices, but for our own messages where bob's keys alone are missing, and open at the next session
 } {*}$::oh::common -body {
     ::oh::talk
     ::oh::freeze
@@ -327,7 +327,7 @@ test oxh-a-server-that-does-not-answer-leaves-them-for-the-next-session {
         lappend out [expr {[::oh::state] eq $first}]
     }
     set out
-} -result {{{} unreadable:urn:xmpp:openpgp:0} 1 {{} unreadable:urn:xmpp:openpgp:0} 1}
+} -result {{{} unreadable:urn:xmpp:openpgp:0} 1 {{} openpgp unreadable:urn:xmpp:openpgp:0} 1}
 
 test oxh-what-was-told-of-as-a-notice-is-not-told-of-again {
     messages that come live while OpenPGP is off are alerted for as notices; opened later they alert for nothing more, and a message after them does as ever
@@ -483,12 +483,40 @@ proc ::oh::stepUntil {cond} {
     }
     uplevel 1 [list expr $cond]
 }
+# The earlier key's restore, its answer held (::oh::Held).
+proc ::oh::restoreHeld {} {
+    set ::oh::Held ""
+    d ox restore -code [dict get $::oh::b code] -command [list set ::oh::got] -onerror [list set ::oh::got]
+    stepUntil {$::oh::Held ne ""}
+}
+# d with a key of its own and a pass gone through with it.
+proc ::oh::ownKey {} {
+    newD
+    dUp
+    read
+    on
+    d ox ensure -new 1 -command [list set ::oh::made] -onerror [list set ::oh::made]
+    pump
+    d conn fire_ready 0
+    pump
+}
 proc ::oh::backup {} {
     set ::oh::b ""
     c ox backup -command [list set ::oh::b]
     ::oxf::pump
 }
 
+# The commands a step of a restore calls, each made to fail: CMD, the first
+# word after it, and a match on what follows ("" for any).
+proc ::oh::breakAt {cmd sub} {
+    set ::oh::Broken 0
+    rename $cmd ${cmd}__real
+    proc $cmd {args} [string map [list %SUB $sub %REAL ${cmd}__real] {
+        if {[lindex $args 0] eq "%SUB"} { incr ::oh::Broken; error "boom at %SUB" }
+        tailcall %REAL {*}$args
+    }]
+}
+proc ::oh::mend {cmd} { rename $cmd {}; rename ${cmd}__real $cmd }
 test oxh-a-key-that-comes-between-two-turns-stops-no-pass {
     a pass is under way with its next turn waiting: the earlier key restored then, on a device with a key of its own, has its pass after it, and none of its bytes stays in memory; the key list read again then, on a device that had none, changes nothing either; and neither leaves a pass that never ends
 } {*}$::oh::common -body {
@@ -527,17 +555,105 @@ test oxh-a-key-that-comes-between-two-turns-stops-no-pass {
     lappend out [expr {[::oh::state] eq $first}] [::oh::var OldRuns]
 } -result {1 1 1 0 0 1 1 0}
 
-# The commands a step of a restore calls, each made to fail: CMD, the first
-# word after it, and a match on what follows ("" for any).
-proc ::oh::breakAt {cmd sub} {
-    set ::oh::Broken 0
-    rename $cmd ${cmd}__real
-    proc $cmd {args} [string map [list %SUB $sub %REAL ${cmd}__real] {
-        if {[lindex $args 0] eq "%SUB"} { incr ::oh::Broken; error "boom at %SUB" }
-        tailcall %REAL {*}$args
+test oxh-a-restored-key-outlives-an-interruption-and-an-error {
+    the earlier key restored beside one of the device's own: the link lost while its pass is under way, and an error in the pass before it: it goes on at the resume, and after the error, with no second restore; the error leaves nothing of the pass that failed to go off later; and no key stays in memory once it is done
+} {*}$::oh::common -body {
+    ::oh::talk
+    ::oh::freeze
+    set first [::oh::keyFirst]
+    ::oh::backup
+    ::oh::ownKey
+    # A second chat, whose turn comes after bob's.
+    set el [::tacky::xmpp::ox signcrypt ann@example.net [list [j body -body "from carol"]] [list [c ox public]] [e ox secret]]
+    d conn feed [j message -type chat -id car1 -from carol@example.org/x -to ann@example.net {
+        j #as-is $el
+        j body -body fallback
+        j origin-id -ns urn:xmpp:sid:0 -id car1
     }]
-}
-proc ::oh::mend {cmd} { rename $cmd {}; rename ${cmd}__real $cmd }
+    ::oh::pump
+    [[d store] db] eval {UPDATE chat_message SET timestamp=timestamp-86400000000 WHERE chat_jid='carol@example.org'}
+    set carol {{} { lmap r [d message messagestore rows carol@example.org] { if {[dict get $r kind] ne "message"} continue; dict get $r body } }}
+    ::oh::restoreHeld
+    ::oxf::iq d $::oh::Held
+    update idletasks
+    set out [::oh::stepUntil {[::oh::waits]}]
+    d bus publish <Interrupted>
+    update
+    lappend out [expr {"from carol" in [apply $carol]}]
+    d bus publish <Resumed>
+    ::oh::pump
+    lappend out [expr {[::oh::state] eq $first && [apply $carol] eq {{from carol}}}] [string length [::oh::var OldQueued][::oh::var OldSecret]]
+    # An error in the pass with its own key.
+    ::oh::ownKey
+    [d store] commit [list [::tacky::core::storage::op_module_delete [d account_id] ox old]]
+    ::oh::restoreHeld
+    d ox OpenOld
+    lappend out [::oh::stepUntil {[::oh::waits]}]
+    ::oxf::iq d $::oh::Held
+    ::oh::breakAt ::d.message.messagestore rowAt
+    set before [::oh::var OldGuard]
+    catch {update idletasks}
+    ::oh::mend ::d.message.messagestore
+    lappend out [expr {$::oh::Broken > 0}] [expr {$before in [tacky::clock after info]}]
+    ::oh::pump
+    lappend out [expr {[::oh::state] eq $first}] [string length [::oh::var OldQueued][::oh::var OldSecret]]
+    # One in the reading of bob's keys, waited for with a time to give up.
+    ::oh::ownKey
+    [d store] commit [list [::tacky::core::storage::op_module_delete [d account_id] ox old]]
+    ::oh::breakAt ::d.iq request
+    set threw [catch {d ox OldTurn OpenOld}]
+    ::oh::mend ::d.iq
+    lappend out $threw [::oh::var OldRuns] [expr {[::oh::var OldGuard] in [tacky::clock after info]}]
+} -result {1 0 1 0 1 1 0 1 0 1 0 0}
+
+test oxh-a-contact-whose-server-is-not-there {
+    bob's server answers nothing: our own messages open and his wait, for a day; it answers again and his open signed; one that stays silent past the day, and one whose domain is no more, have his opened with no signer, and it ends
+} {*}$::oh::common -body {
+    ::oh::talk
+    ::oh::freeze
+    set first [::oh::keyFirst]
+    ::oh::backup
+    tacky::clock freeze
+    # {some left, a1 (ours) open, b1 (his) open, all gone through}
+    set look {{} { list [expr {[llength [lsearch -all [::oh::bodies] "*cannot read*"]] > 0}] [expr {"a1" in [::oh::bodies]}] [expr {"b1" in [::oh::bodies]}] \
+        [expr {[llength [[d store] module_get_text [d account_id] ox old]] == 1}] }}
+    set out {}
+    foreach how {back silent gone} {
+        ::oh::newD
+        ::oh::dUp
+        ::oh::read
+        ::oh::on
+        if {$how eq "gone"} {
+            rename ::oxf::iq ::oxf::iq__real
+            proc ::oxf::iq {cl s} {
+                if {$cl eq "d" && [string match bob@* [xsearch $s -get @to]]} { ::oxf::refuse $cl $s remote-server-not-found; return }
+                ::oxf::iq__real $cl $s
+            }
+        } else { set ::oxf::Mute bob@example.org }
+        try {
+            d ox restore -code [dict get $::oh::b code] -command [list set ::oh::got] -onerror [list set ::oh::got]
+            ::oh::pump
+            tacky::clock advance 61000
+            ::oh::pump
+            lappend out $how [apply $look]
+            if {$how eq "back"} { set ::oxf::Mute {} } elseif {$how eq "silent"} { tacky::clock advance 86400000 }
+            if {$how ne "gone"} {
+                d conn fire_ready 0
+                ::oh::pump
+                tacky::clock advance 61000
+                ::oh::pump
+                lappend out [apply $look]
+            }
+            if {$how eq "back"} { lappend out [expr {[::oh::state] eq $first}] }
+        } finally {
+            set ::oxf::Mute {}
+            if {$how eq "gone"} { rename ::oxf::iq {}; rename ::oxf::iq__real ::oxf::iq }
+        }
+        lappend out [[d store] module_get_text [d account_id] ox oldmute]
+    }
+    set out
+} -result {back {1 1 0 0} {0 1 1 1} 1 {} silent {1 1 0 0} {0 1 1 1} {} gone {0 1 1 1} {}}
+
 # Whether TEXT has some of the secret key SEC, as bytes, as a Tcl list prints
 # them or in base64, or the code. (The public half it starts with counts too:
 # where that is printed the rest is a length limit away.)
@@ -580,8 +696,12 @@ test oxh-no-error-tells-a-secret-key-or-a-code {
     interp bgerror {} ::oh::Background
     rename ::jlog ::jlog__real
     proc ::jlog {args} { lappend ::oh::Said $args; tailcall ::jlog__real {*}$args }
+    # The code a `backup` makes, whether it comes to be told or not.
+    rename ::tacky_ox::Code ::tacky_ox::Code__real
+    proc ::tacky_ox::Code {} { set ::oh::Made [::tacky_ox::Code__real] }
     set out {}
     set hit 0
+    set made 0
     tacky::clock freeze
     try {
         foreach road {none other entry backup} {
@@ -603,11 +723,12 @@ test oxh-no-error-tells-a-secret-key-or-a-code {
                 }
                 set needle [list $sec $code]
                 set tell [list set ::oh::got]
-                if {$cmd eq "host"} { set tell [list error] } elseif {[info commands $cmd] eq ""} {
+                if {$cmd eq "host"} { set tell [list apply {{args} { error boom }}] } elseif {[info commands $cmd] eq ""} {
                     lappend out "no $cmd"
                     continue
                 } else { ::oh::breakAt $cmd $sub }
                 set ::oh::Said {}
+                set ::oh::Made ""
                 catch {
                     switch -- $road {
                         entry { d ox OnSecretEntry openpgp-secret [[c sync tier secret] own_get openpgp-secret] 1 }
@@ -637,6 +758,7 @@ test oxh-no-error-tells-a-secret-key-or-a-code {
                 foreach t $::oh::Said {
                     if {[string first "a2 edited" $t] >= 0} { lappend out "$road $sub: words"; break }
                 }
+                if {$road eq "backup" && $::oh::Made ne ""} { lset needle 1 $::oh::Made; incr made }
                 foreach t $::oh::Said {
                     if {[set w [::oh::tells $t {*}$needle]] ne ""} { lappend out "$road $sub: $w"; break }
                 }
@@ -646,9 +768,11 @@ test oxh-no-error-tells-a-secret-key-or-a-code {
         rename ::jlog {}
         rename ::jlog__real ::jlog
         interp bgerror {} $handler
+        rename ::tacky_ox::Code {}
+        rename ::tacky_ox::Code__real ::tacky_ox::Code
     }
-    list $out [expr {$hit > 20}] [expr {$::oh::Backgrounds > 0}]
-} -result {{} 1 1}
+    list $out [expr {$hit > 20}] [expr {$::oh::Backgrounds > 0}] [expr {$made > 10}]
+} -result {{} 1 1 1}
 
 test oxh-the-archives-bound-is-remembered {
     more old messages than a session may ask the archive for, every other one no longer there: what keeps its envelope opens in the first session all the same, in the chat that met the bound and in another; each session goes on where the last stopped, asks no more than its bound, and it ends, after which nothing is asked
