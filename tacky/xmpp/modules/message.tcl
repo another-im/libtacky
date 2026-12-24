@@ -4003,7 +4003,7 @@ tacky::type tacky_message {
             # Where the person is now; not in the room, their chat stays.
             set now ""
             catch {set now [$client muc NickOfMention $room $occ $real]}
-            set target [expr {$now ne "" ? "$room/$now" : $other}]
+            set target [if {$now ne ""} {string cat "$room/$now"} else {string cat $other}]
             if {$other ne $target && ![$self MovePmChat $other $target]} {
                 set target $other
             }
@@ -12182,7 +12182,7 @@ tacky::type tacky_message {
     # network too. A thread read past older unread of another thread moves
     # the chat's read point nowhere: no marker would leave the other unread.
     method ThreadRead {chatJid scope ts} {
-        set thread [expr {$scope eq $GENERAL ? "" : $scope}]
+        set thread [if {$scope eq $GENERAL} {string cat ""} else {string cat $scope}]
         set moved [$messagestore markThreadRead $chatJid $thread $ts]
         set safe [$messagestore threadSafeRead $chatJid]
         if {$safe ne ""} {
@@ -15522,8 +15522,8 @@ tacky::type tacky_message {
             set peer [jid norm [jid bare $chatJid]]
             set from [xsearch $msgNode -get @from]
             set rawTo [xsearch [lindex [xsearch $fwdNode message] 0] -get @to]
-            set fromBare [expr {[jid valid $from] ? [jid norm [jid bare $from]] : ""}]
-            set toBare [expr {$rawTo ne "" && [jid valid $rawTo] ? [jid norm [jid bare $rawTo]] : ""}]
+            set fromBare [if {[jid valid $from]} {jid norm [jid bare $from]}]
+            set toBare [if {$rawTo ne "" && [jid valid $rawTo]} {jid norm [jid bare $rawTo]}]
             set ok [expr {$fromBare eq $me ? $toBare in [list $peer ""] : $fromBare eq $peer}]
             if {!$ok} {
                 jlog warn "MAM: a page of $peer holds a message from '$from' to '$rawTo'; not filed there"

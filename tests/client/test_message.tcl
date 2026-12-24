@@ -13071,6 +13071,18 @@ test message-threads-unread-per-thread {a thread read with mark_own_read -thread
         lappend out [apply $state] $::_thr
     } -result {{{{} 1 A 2 B 1} 0 4} {{{} 1 A 0 B 1} 0 2} 1 {{{} 0 A 0 B 1} 2000000 1} {{{} 0 A 0 B 0} 4000000 0} 3}
 
+test message-threads-a-thread-that-reads-as-a-number-is-read {a thread named 007 is marked read as 007, not as 7: its unread count goes to 0 as another's does} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp 1000000 body a server_id s1 thread 007] \
+                        [msg_msg timestamp 2000000 body b server_id s2 thread 0x10]]
+        foreach {t ts} {007 1000000 0x10 2000000} {
+            tacky message mark_own_read -acc $acc -chat alice@example.com -thread $t \
+                -id [row_id $acc alice@example.com $ts]
+        }
+        update
+        lsort [lmap t [tacky message threads -acc $acc -chat alice@example.com] { list [dict get $t thread] [dict get $t unread] }]
+    } -result {{007 0} {0x10 0}}
+
 test message-threads-told-when-a-threaded-row-lands {a row stored in a thread is told as <Threads> once for the burst; one on the timeline is not} \
     {*}$msg_common -body {
         set ::_thr 0
