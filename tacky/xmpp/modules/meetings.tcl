@@ -359,7 +359,7 @@ tacky::type tacky_meetings {
     # groupcall's do. A client without groupcall refuses every
     # one in an OMEMO chat.
     method RefuseEncrypted {what chat} {
-        if {![$client has omemo]} return
+        if {![$client has omemo] && !([$client has message] && [$client message CanSeal $chat])} return
         # An error is no "off".
         if {![catch {{*}[$client message Sealer $chat] IsEnabled $chat} on] && !$on} return
         if {[$client has groupcall]} {

@@ -8011,6 +8011,9 @@ tacky::type tacky_message {
     # IsEnabled, DefaultPlaintext, encrypt_bodiless, last_bodiless_legacy,
     # encrypt_envelope and envelope_check follow it. A chat set to OpenPGP
     # while that is off is encrypted and reaches nobody (OpenpgpOff).
+    # Whether something here seals the chat's messages, or would and is off:
+    # without OMEMO in this client, a chat set to OpenPGP is still sealed.
+    method CanSeal {chatJid} { expr {[$client has omemo] || [$self OpenpgpChosen $chatJid]} }
     method Sealer {chatJid} {
         if {![$self OpenpgpChosen $chatJid]} { return [list $client omemo] }
         if {[$client has ox]} { return [list $client ox] }

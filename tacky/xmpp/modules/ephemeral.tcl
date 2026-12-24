@@ -376,7 +376,7 @@ tacky::type tacky_ephemeral {
     method Form {chat seconds} {
         set clear [ephemeral::node $seconds]
         set type [expr {[string match {*\?join} $chat] ? "groupchat" : "chat"}]
-        if {![$client has omemo] || ![$client has message]
+        if {![$client has message] || ![$client message CanSeal $chat]
                 || [$client message OutgoingEncMode $chat $type] eq ""} { return [list $clear] }
         set sealer [$client message Sealer $chat]
         try {

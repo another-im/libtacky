@@ -481,6 +481,41 @@ test ox-a-pin-a-timer-an-app-and-a-call-invite-are-sealed-too {
     lappend out [expr {[llength $::oxf::Dropped] - $n}]
 } -result {{encryption openpgp origin-id store} 1 {encryption openpgp origin-id store} 3600 {encryption openpgp store} x seal {CHATS ENCRYPT} 1 1 1 0}
 
+test ox-a-meeting-and-an-app-are-never-clear-in-an-openpgp-chat {
+    an invitation to a meeting, a web app's update and a timer in a chat set to OpenPGP, in a client with OMEMO and one with no OMEMO at all: each is one <openpgp/> that names nothing of it; with OpenPGP turned off nothing goes
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    set seen {}
+    set look {{} {
+        set s [::oxf::lastSent c]
+        list [expr {"openpgp" in [::oxf::tags [dict get $s children]]}] \
+            [regexp {meet\.example|"a":1|call-invites|webxdc|ephemeral} $s]
+    }}
+    set var [info object namespace c]::_modules
+    set all [set $var]
+    foreach omemo {1 0} {
+        if {!$omemo} { set $var [lsearch -all -inline -exact -not [set $var] omemo] }
+        c meetings invite -jid bob@example.org -type jitsi -url https://meet.example/room
+        ::oxf::pump
+        lappend seen [apply $look]
+        c webxdc Deliver bob@example.org [c webxdc Seal send_update bob@example.org] bob@example.org chat u$omemo \
+            [list [j x -ns urn:xmpp:webxdc:0 { j json -ns urn:xmpp:json:0 -body {{"a":1}} }]] [list [j store -ns urn:xmpp:hints]]
+        ::oxf::pump
+        lappend seen [apply $look]
+        c ephemeral set_timer -jid bob@example.org -seconds [expr {3600 + $omemo}]
+        ::oxf::pump
+        lappend seen [apply $look]
+    }
+    set $var $all
+    c setting set -key openpgp_enabled -value 0
+    ::oxf::pump
+    set last [::oxf::lastSent c]
+    lappend seen [catch {c meetings invite -jid bob@example.org -type jitsi -url https://meet.example/room}] \
+        [catch {c webxdc Seal send_update bob@example.org}]
+    ::oxf::pump
+    lappend seen [expr {[::oxf::lastSent c] eq $last}]
+} -result {{1 0} {1 0} {1 0} {1 0} {1 0} {1 0} 1 1 1}
+
 test ox-an-opened-message-is-not-logged {
     log_redact_node of an opened message says nothing of its words
 } {*}$::oxf::common -body {

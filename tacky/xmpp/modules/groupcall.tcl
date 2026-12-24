@@ -2875,7 +2875,7 @@ tacky::type tacky_groupcall {
     # being fetched); or raise {TACKY GROUPCALL ENCRYPTED} when nothing of
     # the chat's can read it sealed.
     method Seal {key} {
-        if {![$client has omemo]} { return clear }
+        if {![$client has omemo] && !([$client has message] && [$client message CanSeal $key])} { return clear }
         # An error is no "off".
         set sealer [$client message Sealer $key]
         if {![catch {{*}$sealer IsEnabled $key} on] && !$on} { return clear }

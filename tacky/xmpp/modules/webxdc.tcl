@@ -471,7 +471,9 @@ tacky::type tacky_webxdc {
         if {[$client has message]} {
             $client message RefuseSecret $chat "a WebXDC [expr {$what eq "send_update" ? "update" : "realtime packet"}]"
         }
-        if {![$client has omemo]} { return [$self ClearInto $what $chat] }
+        if {![$client has omemo] && !([$client has message] && [$client message CanSeal $chat])} {
+            return [$self ClearInto $what $chat]
+        }
         # An error is no "off".
         set sealer [$client message Sealer $chat]
         if {![catch {{*}$sealer IsEnabled $chat} on] && !$on} { return [$self ClearInto $what $chat] }
