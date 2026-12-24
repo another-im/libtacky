@@ -252,7 +252,7 @@ proc ::tacky::mux::One {values var {default ""}} {
 
 proc ::tacky::mux::Int {v {default 0}} {
     set v [string trim $v]
-    if {[string is entier -strict $v]} { return [expr {$v}] }
+    if {[::tacky::xmpp::isint $v]} { return [expr {$v}] }
     return $default
 }
 
@@ -357,7 +357,7 @@ proc ::tacky::mux::Item {item domain} {
 
 # A rotation period V (a positive integer), else DEF.
 proc ::tacky::mux::Period {v def} {
-    if {[string is entier -strict $v] && $v > 0} { return [expr {$v}] }
+    if {[::tacky::xmpp::isint $v] && $v > 0} { return [expr {$v}] }
     return $def
 }
 

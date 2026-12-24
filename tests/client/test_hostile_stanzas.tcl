@@ -215,3 +215,9 @@ test hostile-number-call-offer {and in a call's offer: no offer} -body {
     set c [catch {::jinglesdp::to_sdp [::tacky::core::xml::parse "<jingle xmlns='urn:xmpp:jingle:1'><content name='a'><description xmlns='urn:xmpp:jingle:apps:rtp:1' media='audio'><payload-type id='$::LONG' name='x'/></description><transport xmlns='urn:xmpp:jingle:transports:ice-udp:1' ufrag='a' pwd='b'/></content></jingle>"]}]
     list $c [expr {[clock milliseconds] - $t < 300}]
 } -result {1 1}
+
+test hostile-number-matrix-json {a Matrix event's JSON with a very long number is no event's; ordinary numbers are read} -body {
+    package require tacky::xmpp::matrix
+    list [catch {::tacky::xmpp::matrix::jparse "{\"ts\":$::LONG}"}] \
+        [::tacky::xmpp::matrix::jparse {{"a":1766570000123,"b":-1.5e3}}]
+} -result {1 {o {a {n 1766570000123} b {n -1.5e3}}}}
