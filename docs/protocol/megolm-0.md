@@ -18,7 +18,10 @@ as a claimer it asks the 64 lowest JIDs of a domain's disco#items at most,
 eight at a time, remembers "none" for an hour, and lets a claim go on to
 §4.2 after ten seconds of looking. The private halves of keys handed out
 and never used are bounded by the Olm account, which keeps the newest five
-thousand one-time keys.
+thousand one-time keys. Not implemented: a device being removed (its
+account removed or disabled, `matrix_e2e_enabled` turned off) retracts
+neither its pool items nor its device item. (The pool items of an id the
+same device had before, §1.2, do go, when the pool is next read.)
 
 One protocol for every Megolm chat of an account: a 1:1 chat, a XEP-0045
 room, a MUX channel, a MUX voice call's frame keys, and — when the server
@@ -384,7 +387,8 @@ remembered per domain for a day at most) and, if there is one, sends it
 answered as above. Then §4.2, then §4.3. A claimer verifies the key's
 signature under the device's Ed25519 key whoever answered, so a claim
 service is trusted for availability only: it can waste keys or refuse
-them, it cannot substitute one.
+them, it cannot substitute one. It does learn who claims whose device, and
+when: the same metadata the account's server sees of a server-side claim.
 
 Any other server answers the bare-JID iq `service-unavailable` (RFC 6121
 §8.5.2.1.1), and the claimer goes on.
