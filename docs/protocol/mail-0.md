@@ -577,7 +577,8 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
   mail gossiped it or named it in `Chat-Group-Member-Fpr`. Such a key speaks
   in that group alone: it verifies nobody, replaces no key held, and counts
   nowhere else. What somebody not in the group writes to it waits as a
-  placeholder, and what a removed member writes after the removal is a notice.
+  placeholder, and what a removed member writes after the removal is a notice, by the
+  Date they signed; of somebody never known in the group no Date lets a mail in.
   At most 200 such mails, 64 MiB of ciphertext and 14 days wait per account, and
   20 and 8 MiB of one sender's address, whose own oldest go first;
   a Message-ID stands for one of them, and

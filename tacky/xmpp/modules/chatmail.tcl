@@ -346,19 +346,29 @@ tacky::type tacky_chatmail {
     # by nothing else: an address in a key's list is its holder's claim, good
     # for mailing them and no proof of who writes from it.
 
-    # Whose the mail from ADDR signed by FPR is: who a code we join by names
-    # with that key, or the contact who has it, else ADDR's own.
-    method Person {fpr addr} {
-        # A join of ours first, or its steps would be those of a contact with
-        # the same key at another address. Only from the addresses the code
-        # names: it is its author's text.
+    # The contact whose key FPR is, "" for none.
+    method Holder {fpr} {
+        set w [$self Get who/$fpr]
+        if {$w ne "" && [$self HasKey $w $fpr]} {string cat $w}
+    }
+    # Whom we join by a code with the key FPR, ADDR being one the code names:
+    # it is its author's text. "" for nobody.
+    method JoinOf {fpr addr} {
         foreach k [concat join/$addr [$self Keys join/*]] {
             set j [$self Get $k]
             if {$j ne "" && [dict get $j fpr] eq $fpr
                     && ($k eq "join/$addr" || $addr in [dict getdef $j addrs {}])} { return [string range $k 5 end] }
         }
-        set w [$self Get who/$fpr]
-        if {$w ne "" && [$self HasKey $w $fpr]} { return $w }
+        return ""
+    }
+
+    # Whose the mail from ADDR signed by FPR is: the contact with that key, or
+    # who a code we join by names with it, else ADDR's own.
+    method Person {fpr addr} {
+        set w [$self Holder $fpr]
+        if {$w ne ""} { return $w }
+        set w [$self JoinOf $fpr $addr]
+        if {$w ne ""} { return $w }
         return $addr
     }
     # Whether FPR is ADDR's key: the verified one, else the one they sign with.
@@ -803,10 +813,11 @@ tacky::type tacky_chatmail {
             if {[xsearch $stanza -get @type] eq "groupchat"} { append chat ?join }
         }
         set from [string tolower [xsearch [MailNode $stanza] -get @from]]
-        # Its own row read again, not another mail.
+        # The same mail read again, or come again (live and from the archive);
+        # of another sender or size, or in another chat, it is another one.
         if {[dict exists $St held/$id]} {
             set h [$self Get held/$id]
-            return [expr {[lindex $ctx 5] ne "" && [dict get $h chat] eq $chat && [dict getdef $h from ""] eq $from
+            return [expr {[dict get $h chat] eq $chat && [dict getdef $h from ""] eq $from
                 && [dict get $h size] == $size}]
         }
         $self Put held/$id [dict create chat $chat from $from size $size at [tacky::clock microseconds]]
@@ -1146,7 +1157,10 @@ tacky::type tacky_chatmail {
             return
         }
         $self WaitOver $stanza
-        if {$node eq ""} return
+        if {$node eq ""} {
+            set Turned ""
+            return
+        }
         if {$kind eq "room"} {
             catch {$client muc OnGroupchatMessage [Bare [xsearch $stanza -get @from]] \
                 [jid resource [xsearch $stanza -get @from]] $node}
@@ -1337,7 +1351,12 @@ tacky::type tacky_chatmail {
         set envelope $sender
         if {!$own && $sender ne [$client bare]} {
             set by [if {$signer ne ""} {string cat $signer} else {dict get $o step_signer}]
-            if {$by ne ""} { set sender [$self Person $by $sender] }
+            if {$by ne ""} {
+                # A step is of the join it answers, where the key's holder
+                # wrote from yet another address since we asked.
+                set of [if {[dict get $r securejoin step] ne ""} {$self JoinOf $by $sender}]
+                set sender [if {$of ne ""} {string cat $of} else {$self Person $by $sender}]
+            }
             set jid [JidOf $sender [jid domain [xsearch $stanza -get @from]]]
             if {$kind eq "steps" && $sender ne $envelope && ![$client message StrangerBlocked $jid $stanza]} {
                 set kind live
@@ -1416,10 +1435,8 @@ tacky::type tacky_chatmail {
             if {$gone ne "" && $date >= $gone} {
                 return [$self Unreadable $stanza "a message to a group its sender is no member of"]
             }
-            # One that waits is let in by the list alone, not by a change of it
-            # that is newer than the mail.
-            if {$gone eq "" && ($date >= [dict getdef $g changed_at 0]
-                    || [dict exists $St held/[xsearch $mail -get @id]])} {
+            # Whatever its Date says: a sender writes that as they like.
+            if {$gone eq ""} {
                 dict unset Read [dict get $r msgid]
                 return [$self Unreadable $stanza "a message to a group its sender is not known to be in" \
                     [$self Hold $stanza $ctx [string length $ct]]]
@@ -2010,7 +2027,11 @@ tacky::type tacky_chatmail {
             dict set times $a [list $add $rem]
             set in [expr {$add >= $rem}]
             if {$in && $a ni $members} { lappend members $a }
-            if {!$in} { set members [lsearch -all -inline -not -exact $members $a] }
+            if {!$in} {
+                set members [lsearch -all -inline -not -exact $members $a]
+                # What they wrote before is theirs to have said.
+                if {![dict exists $former $a]} { dict set former $a $rem }
+            }
         }
         set members [lsort -unique $members]
         if {[llength $members] > $::tacky::xmpp::client::chatmail::MEMBERS_MAX} {
@@ -2708,6 +2729,10 @@ tacky::type tacky_chatmail {
         if {[$client ox fingerprint] eq ""} {
             return -code error -errorcode {CHATMAIL NO_KEY} "no OpenPGP key yet: ox ensure first"
         }
+        # A person is a key: a code with a contact's is a join with them,
+        # whatever address it names.
+        set holder [$self Holder [dict get $c fpr]]
+        if {$holder ne ""} { set addr $holder }
         # A code naming another key than the one we have for its address,
         # verified or not: the user is asked, a code can say anything.
         foreach known [list [$self KnownKey $addr] \
@@ -2734,9 +2759,9 @@ tacky::type tacky_chatmail {
             [::tacky::xmpp::chatmail::mime entity -type text/plain -body "Secure-Join: $kind-request"]]]
         set to [JidOf $addr $domain]
         set msgid [::tacky::xmpp::chatmail::groups msgid [jid domain [$client bare]]]
-        $client write [j message -to $to -type chat -id $msgid {
+        $client write [j message -to [JidOf [dict get $c addr] $domain] -type chat -id $msgid {
             j mail -ns $::tacky::xmpp::client::chatmail::NS -id $msgid {
-                j to -body $addr
+                j to -body [dict get $c addr]
                 j header -name Secure-Join -body $kind-request
                 j header -name Secure-Join-Invitenumber -body [dict get $c inv]
                 j mime -body [binary encode base64 $body]
