@@ -167,7 +167,7 @@ proc ::tacky::xmpp::mucservice::MamAnswer {H k req to qid msgs page flip bounded
     }
     set complete [string is true -strict [Getd $page complete 0]]
     set count [Getd $page count]
-    if {$bounded || ![string is entier -strict $count]} { set count "" }
+    if {$bounded || ![::tacky::xmpp::isint $count]} { set count "" }
     set fattrs [expr {$complete ? {-complete true} : {}}]
     tacky::xmpp::component reply $H $req [j fin -ns $NS_MAM {*}$fattrs {
         j set -ns $NS_RSM {

@@ -102,7 +102,7 @@ proc ::tacky::xmpp::mucservice::RoomInfo {H k info} {
     set name [Getd $info name]
     if {$name eq ""} { set name [jid username [RoomOf $k]] }
     set count [Getd $info occupants_count]
-    if {![string is entier -strict $count]} { set count [dict size [RGet $k occ]] }
+    if {![::tacky::xmpp::isint $count]} { set count [dict size [RGet $k occ]] }
     set fields [list \
         [dict create var FORM_TYPE type hidden value [list http://jabber.org/protocol/muc#roominfo]] \
         [dict create var muc#roomconfig_roomname value [list $name]] \

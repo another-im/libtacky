@@ -72,3 +72,16 @@ test honest-pages {ordinary page sizes and history bounds are read as before} {*
         [llength [lmap s [enter b@example.test/x bb "<history maxstanzas='2'/>"] { if {![llength [xsearch $s body]]} continue; set s }]] \
         [llength [lmap s [enter c@example.test/x cc "<history maxstanzas='0'/>"] { if {![llength [xsearch $s body]]} continue; set s }]]
 } -result {2 2 0}
+
+test room-history-setting-too-long {a room's history bound that is a very long number is refused, and joins stay quick} {*}$common -body {
+    up
+    enter owner@example.test/x own
+    proc ::hs_form {n} {
+        iq set owner@example.test/x $::ROOM "<query xmlns='http://jabber.org/protocol/muc#owner'><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE'><value>http://jabber.org/protocol/muc#roomconfig</value></field><field var='muc#maxhistoryfetch'><value>$n</value></field></x></query>"
+    }
+    lassign [hs_reply { hs_form $::LONG }] q1 out1
+    lassign [hs_reply { hs_form 20 }] q2 out2
+    lassign [hs_reply { enter a@example.test/x aa }] q3 out3
+    list $q1 [lindex [condition [lindex [to $out1 owner@example.test/x] end]] 1] \
+        $q2 [attr [lindex [lmap s $out2 { if {[dict get $s tag] ne "iq"} continue; set s }] 0] type] $q3
+} -result {1 not-acceptable 1 result 1}

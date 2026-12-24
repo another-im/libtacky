@@ -459,6 +459,9 @@ proc ::tacky::xmpp::mucservice::mem::M_configure {m room actor values} {
                 if {![string is boolean -strict $v]} { Fail not-acceptable "$var is a boolean." }
                 set v [expr {$v ? 1 : 0}]
             }
+            if {$var eq "muc#maxhistoryfetch" && [tacky::xmpp::uint $v] eq ""} {
+                Fail not-acceptable "$var is a number."
+            }
             dict set M($m) rooms $room info [dict get $map $var] $v
         }
     }

@@ -443,7 +443,7 @@ tacky::type tacky_history {
             set endUs ""
             if {$end ne "" && [set endUs [::tacky_backup::ParseStamp $end]] eq ""} { return "" }
             if {$max eq ""} { set max $CHATS_MAX }
-            if {![string is entier -strict $max] || $max < 1} { return "" }
+            if {![::tacky::xmpp::isint $max] || $max < 1} { return "" }
             return [list chats [list $endUs $after [expr {min($max, $CHATS_MAX)}] \
                 [expr {$all in {true 1}}]]]
         }
@@ -470,7 +470,7 @@ tacky::type tacky_history {
         if {$rsm ne ""} {
             set m [xsearch $rsm max -get body]
             if {$m ne ""} {
-                if {![string is entier -strict $m] || $m < 1} { return "" }
+                if {![::tacky::xmpp::isint $m] || $m < 1} { return "" }
                 set max [expr {min($m, $PAGE_MAX)}]
             }
             set before [xsearch $rsm before]
@@ -1252,7 +1252,7 @@ tacky::type tacky_history {
         xsearch $doc chat -ns $NS -script c {
             lassign [xsearch $c -get {@jid @count @last}] chat count stamp
             set us [::tacky_backup::ParseStamp $stamp]
-            if {$chat eq "" || [string length $chat] > 3071 || ![string is entier -strict $count]
+            if {$chat eq "" || [string length $chat] > 3071 || ![::tacky::xmpp::isint $count]
                     || $us eq ""} continue
             if {[llength $known] < 2 * $CHATS_MAX} { lappend known $chat $us }
             incr listed
