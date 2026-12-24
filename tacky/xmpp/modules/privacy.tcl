@@ -251,7 +251,7 @@ tacky::type tacky_privacy {
     # or value that is none of ours is left out. 1 when the value moved.
     method Apply {key entry} {
         if {![tacky_privacy_key $key]} { return 0 }
-        set v [expr {[dict get $entry del] ? "" : [string trim [dict get $entry value]]}]
+        set v [if {[dict get $entry del]} {string cat ""} else {string trim [dict get $entry value]}]
         if {$v ni {"" 0 1}} { return 0 }
         if {$v eq [$self Own $key]} { return 0 }
         $self Write $key $v [dict get $entry dev]
@@ -380,7 +380,7 @@ tacky::type tacky_privacy {
         if {"messages_from_strangers" ni $dark} {
             set me [$T own_get ${::tacky_privacy::PREFIX}messages_from_strangers]
             if {$me ne ""} {
-                set msgsTheirs [expr {[dict get $me del] ? "0" : [string trim [dict get $me value]]}]
+                set msgsTheirs [if {[dict get $me del]} {string cat "0"} else {string trim [dict get $me value]}]
                 if {$msgsTheirs ni {0 1}} { set msgsTheirs "" }
             }
         }
