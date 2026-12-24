@@ -63,7 +63,9 @@ if 0 {
             Un-declares a target and sends its disable immediately if ready;
             it is forgotten once the server answers that disable, and one
             the stream lost, or removed offline, goes when the stream is
-            back (since 1.4.3).
+            back, and one not answered after a while as an enable does
+            (since 1.4.3). A set_public_target still waiting for its App
+            Server declares nothing then: its -onerror is called.
         tacky push target_states -acc $acc
             -> the declared targets with their state (since 1.4.3), a list
             of {serviceJid J node N public 0|1 state S ?step ... condition
@@ -71,7 +73,10 @@ if 0 {
             took its enable this session), refused (the last <Refused> of
             it, whose step, condition, reason and definitive follow) or
             pending (no answer yet). For a host that starts after the
-            events went by.
+            events went by, or whose account got a new client (the main
+            tier opened or closed, an account enabled again): a refusal is
+            not kept over that, the target is pending until its new enable
+            is answered.
         Events (since 1.4.3, the push review of 2026-12-22):
             push <Refused> -serviceJid J -public 0|1 -step register|enable
                 -condition C -reason R -definitive 0|1 -retry SECONDS
@@ -167,7 +172,8 @@ if 0 {
             resumed one included, declaring it again unchanged once it was
             registered answers with no command (since 1.4.3); an
             unchanged answer sends no second enable this session.
-            ?-replaces $oldNode? as set_target's, once registered. A refused
+            ?-replaces $oldNode? as set_target's, once registered (or
+            still registered, the command answered as a success). A refused
             or secretless command is push <Refused> -step register too.
             remove_target withdraws it. Callback: {*}$cb {} | {*}$ecb $message.
             ?-muteLists 0|1? (since 1.4.3, default 1): 0 keeps the account's
@@ -309,16 +315,25 @@ tacky::type tacky_push {
     variable Acked {}
     variable MuteTimer ""
     variable UntilTimer ""
-    # Target key -> {seq target}, its last enable not answered yet: only
+    # The callbacks below carry a sequence number, never a target's key: a
+    # failed one's errorInfo quotes its arguments, and the key holds the
+    # node. KeyOf finds the key again.
+    # Target key -> {seq target lists}, its last enable not answered yet: only
     # that one's answer counts (an earlier one's, or one of the stream
     # before a fresh session, may still time out), and declaring the same
     # again meanwhile sends nothing.
     variable Flying {}
     variable SendSeq 0
-    # Keys of Removed whose disable is not answered yet.
+    # Key of Removed -> {seq} of its disable, while that is not answered.
     variable Disabling {}
-    # The push review of 2026-12-22. Retry: target key -> {timer attempt}
-    # of an automatic enable to send again (M6). Told: target key -> the
+    # set_public_target's commands not answered yet: seq -> what
+    # OnPublicRegistered needs. Gone: key -> how often it was removed, so
+    # that an answer to a command from before a removal declares nothing.
+    variable Registering {}
+    variable Gone {}
+    # The push review of 2026-12-22. Retry: target key -> {timer attempt
+    # seq} of an automatic enable, or a removed target's disable, to send
+    # again (M6). Told: target key -> the
     # {step condition reason definitive} of the last <Refused> emitted for
     # it, until its enable is taken and told <Accepted> (H9). Registered: public target key -> {module tag}
     # whose register command was answered this session (a resume keeps
@@ -413,12 +428,20 @@ tacky::type tacky_push {
     # target held for the probe go when the stream resumes.
     method OnInterrupted {args} {
         set Ready 0
-        foreach key [concat [dict keys $Retry] $HeldForProbe] {
+        foreach key [dict keys $Retry] {
             if {![dict exists $Flying $key]} { dict set Dirty $key 1 }
         }
+        # A held one in flight too: what flies is what it was before.
+        foreach key $HeldForProbe { dict set Dirty $key 1 }
         set HeldForProbe {}
         $self CancelRetries
     }
+
+    # Whether what the iq module answers is the server's word: not with the
+    # stream down, nor while this client gives its stream up (the account
+    # closed, or handed to its next client with the stream still ready,
+    # HandOver: every request is answered by failAll then).
+    method Up {} { expr {$Ready && [$client iq cget -refuse] eq ""} }
 
     method CancelRetries {} {
         dict for {key r} $Retry { tacky::clock after cancel [lindex $r 0] }
@@ -498,7 +521,7 @@ tacky::type tacky_push {
             if {$condition in {feature-not-implemented service-unavailable item-not-found}} {
                 set Support unsupported
             }
-            if {!$Ready || $ApushSure} return
+            if {![$self Up] || $ApushSure} return
             # The apush fields stay on the device without a positive answer.
             # A refusal is one; a timeout or the server's own trouble is
             # not, so the account is asked once more.
@@ -738,6 +761,7 @@ tacky::type tacky_push {
     # drop then.
     method DisableNow {} {
         if {!$Ready || $Support eq "unsupported"} return
+        $self FlushRemoved
         dict for {key target} $Targets {
             $self SendDisable [dict get $target serviceJid] [dict get $target node] list
         }
@@ -905,8 +929,10 @@ tacky::type tacky_push {
                         || [dict getdef $lists $key ""] eq [$self MuteLists])} return
             }
         }
+        if {[dict exists $Removed $key]} { $self CancelRetry $key }
         dict set Targets $key $target
         dict unset Removed $key
+        dict unset Disabling $key
         $self PersistTargets
         if {$Ready && $Support ne "unsupported"} {
             $self SendTarget $key [dict get $Targets $key]
@@ -971,6 +997,10 @@ tacky::type tacky_push {
         }
         set values [list push-module $opts(-module) node $opts(-node)]
         if {$opts(-tag) ne ""} { lappend values tag $opts(-tag) }
+        set seq [incr SendSeq]
+        dict set Registering $seq [list [dict getdef $Gone $key 0] $opts(-serviceJid) $opts(-node) \
+            $opts(-module) $opts(-tag) $opts(-options) [expr {!!$opts(-muteLists)}] \
+            $opts(-replaces) $opts(-command) $opts(-onerror)]
         $client iq request -type set -to $opts(-serviceJid) \
             -payload [j command -ns $NS_COMMANDS -node $REGISTER_NODE -action execute {
                 j x -ns jabber:x:data -type submit {
@@ -980,13 +1010,20 @@ tacky::type tacky_push {
                     }
                 }
             }] \
-            -command [mymethod OnPublicRegistered $opts(-serviceJid) $opts(-node) \
-                $opts(-module) $opts(-tag) $opts(-options) [expr {!!$opts(-muteLists)}] \
-                $opts(-replaces) $opts(-command) $opts(-onerror)]
+            -command [mymethod OnPublicRegistered $seq]
     }
 
-    method OnPublicRegistered {serviceJid node module tag apushOptions muteLists replaces command onerror stanza} {
+    method OnPublicRegistered {seq stanza} {
+        lassign [dict get $Registering $seq] gone serviceJid node module tag apushOptions \
+            muteLists replaces command onerror
+        dict unset Registering $seq
         set key [$self TargetKey $serviceJid $node]
+        # Removed since it was asked: nothing to declare or to tell, and a
+        # secret that came is dropped with the answer.
+        if {[dict getdef $Gone $key 0] != $gone} {
+            if {$onerror ne ""} { {*}$onerror "The target was removed before the push service answered" }
+            return
+        }
         set secret ""
         if {[xsearch $stanza -get @type] eq "result"} {
             xsearch $stanza command x field -script f {
@@ -1009,7 +1046,7 @@ tacky::type tacky_push {
             # Told to the host whatever stands (H9): the registration it
             # asked for did not happen. The host asked; nothing here asks
             # again. With the stream down nobody refused anything.
-            if {$Ready} {
+            if {[$self Up]} {
                 $self Tell $key $serviceJid 1 register $condition $reason $definitive 0
             }
             # The same target declared before keeps its secret: a refusal
@@ -1031,6 +1068,7 @@ tacky::type tacky_push {
                     if {[dict getdef $Acked $key ""] eq [dict get $Targets $key]} {
                         $self TellAccepted $key
                     }
+                    $self Replaced $serviceJid $node $replaces
                     if {$command ne ""} { {*}$command {} }
                     return
                 }
@@ -1064,6 +1102,7 @@ tacky::type tacky_push {
         if {$err ne ""} { error "push remove_target: $err" }
 
         set key [$self TargetKey $opts(-serviceJid) $opts(-node)]
+        dict incr Gone $key
         if {![dict exists $Targets $key]} { return }
         dict unset Targets $key
         dict unset Sent $key
@@ -1075,10 +1114,7 @@ tacky::type tacky_push {
         dict unset Told $key
         dict unset Flying $key
         dict unset WentApush $key
-        if {[dict exists $Retry $key]} {
-            tacky::clock after cancel [lindex [dict get $Retry $key] 0]
-            dict unset Retry $key
-        }
+        $self CancelRetry $key
         # Pending removal until the server answers the disable (TL1): one
         # the stream lost goes again when it is back.
         dict set Removed $key [dict create \
@@ -1092,9 +1128,10 @@ tacky::type tacky_push {
     method FlushRemoved {} {
         dict for {key target} $Removed {
             if {[dict exists $Disabling $key]} continue
-            dict set Disabling $key 1
+            $self Resent $key
+            dict set Disabling $key [incr SendSeq]
             $self SendDisable [dict get $target serviceJid] [dict get $target node] \
-                [mymethod OnRemovalFlushResult $key]
+                [mymethod OnRemovalFlushResult $SendSeq]
         }
     }
 
@@ -1155,11 +1192,7 @@ tacky::type tacky_push {
         } else {
             dict unset WentApush $key
         }
-        # Sent now, whatever the backoff was waiting for.
-        if {[dict exists $Retry $key]} {
-            tacky::clock after cancel [lindex [dict get $Retry $key] 0]
-            dict set Retry $key [lreplace [dict get $Retry $key] 0 0 ""]
-        }
+        $self Resent $key
         dict unset Pending $key
         set filters ""
         set given $lists
@@ -1175,9 +1208,9 @@ tacky::type tacky_push {
             set filters [$self FilterLists $given]
             dict set FSent $key $filters
         }
-        dict set Flying $key [list [incr SendSeq] $target]
+        dict set Flying $key [list [incr SendSeq] $target $lists]
         $self SendEnable [dict get $target serviceJid] [dict get $target node] \
-            $optList [mymethod OnTargetFlushResult $key $SendSeq $lists] $lists $filters
+            $optList [mymethod OnTargetFlushResult $SendSeq] $lists $filters
     }
 
     # ---- the tigase push filters (Ph-lt) ------------------------------------
@@ -1428,10 +1461,11 @@ tacky::type tacky_push {
     # an enable the server took counts as sent with its mute lists; after a
     # refusal (or a timeout) the target has none, so the next look at the
     # lists sends it again.
-    method OnTargetFlushResult {key seq lists stanza} {
+    method OnTargetFlushResult {seq stanza} {
         # Not the target's last enable (Flying), or the target is gone.
-        lassign [dict getdef $Flying $key ""] last target
-        if {$last ne $seq || ![dict exists $Targets $key]} return
+        set key [KeyOf $Flying 0 $seq]
+        if {![dict exists $Targets $key]} return
+        lassign [dict get $Flying $key] _ target lists
         dict unset Flying $key
         dict unset Pending $key
         if {[xsearch $stanza -get @type] ne "result"} {
@@ -1440,7 +1474,7 @@ tacky::type tacky_push {
             dict unset FSent $key
             set serviceJid [dict get $target serviceJid]
             set reason [stanza_error_text $stanza]
-            if {!$Ready} {
+            if {![$self Up]} {
                 # The stream went with it: sent again when it resumes, and
                 # with every target on a fresh session.
                 dict set Dirty $key 1
@@ -1453,9 +1487,7 @@ tacky::type tacky_push {
             set definitive [Definitive $stanza]
             set delay 0
             if {!$definitive} {
-                set attempt [lindex [dict getdef $Retry $key {"" 0}] 1]
-                set delay [lindex $RetryDelaysMs [expr {min($attempt, [llength $RetryDelaysMs] - 1)}]]
-                dict set Retry $key [list [tacky::clock after $delay [mymethod RetryFire $key]] [incr attempt]]
+                set delay [$self Backoff $key]
             } else {
                 dict unset Retry $key
             }
@@ -1480,14 +1512,47 @@ tacky::type tacky_push {
             -public [dict getdef $target public 0]}
     }
 
-    # The backoff's time came (OnTargetFlushResult): the target's enable
-    # again, if it is still declared and a session is up. The attempt
-    # count stays until the server takes it.
-    method RetryFire {key} {
+    # The key of TABLE whose value's element I is SEQ, "" when none is.
+    proc KeyOf {table i seq} {
+        dict for {key v} $table { if {[lindex $v $i] eq $seq} { return $key } }
+        return ""
+    }
+
+    # Sent again after the next delay of the backoff, answered in ms.
+    method Backoff {key} {
+        set attempt [lindex [dict getdef $Retry $key {"" 0}] 1]
+        set delay [lindex $RetryDelaysMs [expr {min($attempt, [llength $RetryDelaysMs] - 1)}]]
+        set seq [incr SendSeq]
+        dict set Retry $key [list [tacky::clock after $delay [mymethod RetryFire $seq]] [incr attempt] $seq]
+        return $delay
+    }
+
+    # Sent now, whatever the backoff was waiting for; the attempts count on
+    # until it is answered.
+    method Resent {key} {
         if {![dict exists $Retry $key]} return
-        dict set Retry $key [lreplace [dict get $Retry $key] 0 0 ""]
-        if {!$Ready || $Support eq "unsupported" || ![dict exists $Targets $key]} return
-        $self SendTarget $key [dict get $Targets $key]
+        lassign [dict get $Retry $key] timer attempt
+        tacky::clock after cancel $timer
+        dict set Retry $key [list "" $attempt ""]
+    }
+
+    method CancelRetry {key} {
+        $self Resent $key
+        dict unset Retry $key
+    }
+
+    # The backoff's time came: the target's enable, or the removed one's
+    # disable, again if a session is up.
+    method RetryFire {seq} {
+        set key [KeyOf $Retry 2 $seq]
+        if {$key eq ""} return
+        $self Resent $key
+        if {!$Ready || $Support eq "unsupported"} return
+        if {[dict exists $Targets $key]} {
+            $self SendTarget $key [dict get $Targets $key]
+        } elseif {[dict exists $Removed $key]} {
+            $self FlushRemoved
+        }
     }
 
     # push <Refused> (H9): a registration or an enable that did not go
@@ -1512,18 +1577,25 @@ tacky::type tacky_push {
 
     # Any answer settles a pending disable: a result, or an error (the
     # server has no such registration, or refuses the request), which a
-    # retry on every later session would only repeat. No answer -- iq.tcl's
-    # own remote-server-timeout when the stream went first -- leaves it for
-    # the next resume or <Ready>.
-    method OnRemovalFlushResult {key stanza} {
+    # retry on every later session would only repeat. No answer leaves it:
+    # one the stream took with it goes at the next resume or <Ready>, one
+    # this client gave up as it closed (Up) at the next client's, and one
+    # that timed out on a live stream after the enables' backoff.
+    method OnRemovalFlushResult {seq stanza} {
+        set key [KeyOf $Disabling 0 $seq]
+        if {$key eq ""} return
         dict unset Disabling $key
         if {[xsearch $stanza -get @type] ne "result"} {
-            if {[dict get [stanza_error $stanza] condition] eq "remote-server-timeout"} return
+            if {![$self Up]} return
+            if {[dict get [stanza_error $stanza] condition] eq "remote-server-timeout"} {
+                $self Backoff $key
+                return
+            }
             jlog warn "push: disable of a removed target rejected" \
-                -service [dict get [dict getdef $Removed $key {serviceJid ?}] serviceJid] \
+                -service [dict get $Removed $key serviceJid] \
                 -reason [stanza_error_text $stanza -or "unknown error"]
         }
-        if {![dict exists $Removed $key]} return
+        $self CancelRetry $key
         dict unset Removed $key
         $self PersistTargets
     }

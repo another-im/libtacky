@@ -51,7 +51,12 @@ Fixed
   fresh session does, and a target declared or removed while the stream was
   down goes out when it resumes.
 - **A removed target is forgotten once the server answers its disable**;
-  one the stream lost is disabled again when it is back.
+  one the stream lost, or the account's client did not hear before it
+  closed, is disabled again when it is back, and one that times out after a
+  while.
+- **A public push target removed while its registration is on its way stays
+  removed.** The App Server's late answer declared and enabled it again; now
+  it is dropped, and that `set_public_target` answers an error.
 - **No log line names a push node** (the device's token or endpoint), and
   a trace's `-node` and `-replaces`, and the node in a stanza dump and the
   XML console, are blanked.

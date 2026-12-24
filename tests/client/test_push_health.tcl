@@ -557,6 +557,20 @@ test push-health-a-refused-renewal-that-stands-is-accepted \
         list [told] [state TOKEN]
     } -result {{<Refused> <Accepted>} registered}
 
+test push-health-replaces-despite-a-refused-renewal \
+    {a refused renewal answered as a success, since its target stands, replaces the old node all the same} \
+    {*}$health -body {
+        public
+        register_answer [last_command] 1.S
+        $::_client push set_public_target -serviceJid push.another.im -node OLD -module webpush
+        register_answer [last_command] 2.S
+        fresh
+        $::_client conn clear
+        public -replaces OLD
+        refuse [last_command] wait resource-constraint "" push.another.im
+        list $::got [nodes disable] [lmap t [$::_client push targets] { dict get $t node }]
+    } -result {ok OLD TOKEN}
+
 test push-health-new-options-despite-a-refused-renewal \
     {new -options with the register command rate-limited: the target that stands is enabled with them} \
     {*}$health -body {
@@ -735,6 +749,108 @@ test push-health-the-node-is-redacted-in-a-stanza-dump \
         }
         set out
     } -result {1 0 0 1 0 0 1 0 0}
+
+test push-health-a-held-target-in-flight-over-an-outage \
+    {a target declared again with -options while its plain enable is in flight, held for the account's disco#info, and then the link interrupted: the new form goes after the resume} \
+    {*}$health -body {
+        public
+        register_answer [last_command] 1.S
+        public -options $::KEY
+        down
+        resume
+        foreach e [iqs enable] { answer [lindex $e 1] }
+        disco_answer [list urn:xmpp:push:0 $::APUSH]
+        foreach e [iqs enable] { catch { answer [lindex $e 1] } }
+        list [fields TOKEN] [state TOKEN]
+    } -result {{{pushModule webpush secret 1.S} {pushModule webpush secret 1.S apushEncryptionPublicKey KEY=}} registered}
+
+test push-health-a-handover-is-not-a-refusal \
+    {the client gives its ready stream to the account's next one (the tier switch): neither an enable nor a register command in flight is <Refused>} \
+    {*}$health -body {
+        $::_client conn fire_state connected
+        $::_client push set_target -serviceJid push.example.org -node tok-1
+        public
+        set gave [expr {[$::_client HandOver] ne ""}]
+        list $gave $::events [state tok-1] $::err
+    } -result {1 {} pending {account handed over (undefined-condition)}}
+
+test push-health-a-removal-in-flight-survives-the-close \
+    {a disable not answered as the client closes is not taken as answered: it goes on the account's next session} \
+    {*}$health -body {
+        $::_client push set_target -serviceJid push.example.org -node tok-1
+        answer [lindex [iqs enable] end 1]
+        $::_client push remove_target -serviceJid push.example.org -node tok-1
+        $::_client shutdown "account closed"
+        $::_client configure -enabled 1
+        $::_client conn clear
+        fresh
+        nodes disable
+    } -result tok-1
+
+test push-health-a-removal-beats-a-late-registration \
+    {a public target removed while its register command is out, a first one or a renewal: the late answer declares and enables nothing and tells nothing, the host's call is answered; one asked after the removal counts} \
+    {*}$health -body {
+        set out {}
+        public
+        set first [last_command]
+        $::_client push remove_target -serviceJid push.another.im -node TOKEN
+        register_answer $first 1.S
+        lappend out $::got $::err [llength [$::_client push targets]] [nodes enable]
+        public
+        register_answer [last_command] 2.S
+        fresh
+        $::_client conn clear
+        public
+        set renewal [last_command]
+        $::_client push remove_target -serviceJid push.another.im -node TOKEN
+        refuse $renewal wait resource-constraint "" push.another.im
+        lappend out $::got $::err [llength [$::_client push targets]] [nodes enable] $::events
+        public
+        set old [last_command]
+        $::_client push remove_target -serviceJid push.another.im -node TOKEN
+        public
+        set new [last_command]
+        register_answer $new 4.S
+        register_answer $old 3.S
+        lappend out [lmap f [fields TOKEN] { dict get $f secret }]
+    } -result {NONE {The target was removed before the push service answered} 0 {} NONE {The target was removed before the push service answered} 0 {} {} 4.S}
+
+test push-health-an-unanswered-disable-is-sent-again \
+    {a removed target's disable that times out while the stream is up goes again with the enables' backoff, until it is answered; declaring the target again ends it} \
+    {*}$health -body {
+        $::_client push set_target -serviceJid push.example.org -node tok-1
+        answer [lindex [iqs enable] end 1]
+        $::_client push remove_target -serviceJid push.example.org -node tok-1
+        set out {}
+        foreach delay {100 160} {
+            refuse [lindex [iqs disable] end 1] wait remote-server-timeout
+            $::_client conn clear
+            wait_ms $delay
+            lappend out [nodes disable]
+        }
+        refuse [lindex [iqs disable] end 1] wait remote-server-timeout
+        $::_client push set_target -serviceJid push.example.org -node tok-1
+        answer [lindex [iqs enable] end 1]
+        $::_client conn clear
+        wait_ms 200
+        list $out [nodes disable] [nodes enable] $::events
+    } -result {{tok-1 tok-1} {} {} {}}
+
+test push-health-no-callback-carries-the-node \
+    {the module's callbacks and timers name no node: a failed one's errorInfo quotes its arguments} \
+    {*}$health -body {
+        $::_client push set_target -serviceJid push.example.org -node TOKEN
+        refuse [lindex [iqs enable] end 1] wait internal-server-error
+        $::_client push set_target -serviceJid push.example.org -node TOKEN-2
+        $::_client push set_target -serviceJid push.example.org -node TOKEN-3
+        $::_client push remove_target -serviceJid push.example.org -node TOKEN-3
+        public
+        set all [lmap id [after info] { after info $id }]
+        foreach {k v} [array get [info object namespace $::_client.iq]::ResponseHandlers] { lappend all $v }
+        list [regexp -all {RetryFire} $all] [regexp -all {OnTargetFlushResult} $all] \
+            [regexp -all {OnRemovalFlushResult} $all] [regexp -all {OnPublicRegistered} $all] \
+            [string match *TOKEN* $all]
+    } -result {1 2 1 1 0}
 
 test push-health-target-states \
     {push target_states (issue #117): each declared target registered, pending or refused with what the last <Refused> said, until the server takes it} \

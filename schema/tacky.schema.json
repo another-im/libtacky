@@ -12285,7 +12285,7 @@
             "node": {"type": "string", "required": true, "doc": "The node."},
             "serviceJid": {"type": "jid", "required": false, "doc": "The push service's JID."}
           },
-          "notes": "Since 1.4.3 the target is forgotten once the server answers its disable: one the stream lost, or a target removed offline, goes when the stream is back."
+          "notes": "Since 1.4.3 the target is forgotten once the server answers its disable: one the stream lost, or a target removed offline, goes when the stream is back, and one not answered after a while as an enable does. A `set_public_target` of it still waiting for the App Server then declares nothing and answers an error."
         },
         "set_public_target": {
           "kind": "request",
@@ -12297,7 +12297,7 @@
             "muteLists": {"type": "bool", "required": false, "doc": "Whether the account's server may be told the muted chats with this target's enables: the mute lists where it runs a mod_apush (with `options`), or the tigase push filters' muted chats where it names those; default true. False keeps both from it, for a host that filters mutes on the device. Kept with the target. Since 1.4.3."},
             "node": {"type": "string", "required": true, "doc": "The device's token or subscription, the enable's node."},
             "options": {"type": "dict", "required": false, "doc": "apushEncryptionPublicKey, apushCalls and apushRead (those alone), as set_target's options carry them: sent only while the account's disco#info names https://ns.another.im/push/apush/0 (a mod_apush there decides the pushes and seals the summary to the key; `push support` apush), else kept on the device. Since 1.4.3."},
-            "replaces": {"type": "string", "required": false, "doc": "The node of a target at the same service this one replaces (the token or endpoint before a rotation): removed as `remove_target` removes it once this one is registered, kept when the command is refused. Since 1.4.3."},
+            "replaces": {"type": "string", "required": false, "doc": "The node of a target at the same service this one replaces (the token or endpoint before a rotation): removed as `remove_target` removes it once this call answers \"\", kept when it answers an error. Since 1.4.3."},
             "serviceJid": {"type": "jid", "required": true, "doc": "The App Server's JID."},
             "tag": {"type": "string", "required": false, "doc": "The account's opaque tag the App Server hands back with every push (apushTag), at most 64 of A-Z a-z 0-9 - _; \"\" or absent sends none."}
           },
@@ -12346,7 +12346,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."}
           },
           "reply": "list<PushTargetState>",
-          "notes": "For a host that starts after `<Refused>` or `<Accepted>` went by, or that wants to know which target one was about (the events never name the node). A public target whose first registration was refused is not declared and so not listed: its call answered the error."
+          "notes": "For a host that starts after `<Refused>` or `<Accepted>` went by, or that wants to know which target one was about (the events never name the node). A refusal is not kept over a rebuild of the account's client (the main tier opened or closed, `account enable`): its target is `pending` until the new enable is answered, and no `<Accepted>` follows a `<Refused>` told before it, so read this again after one. A public target whose first registration was refused is not declared and so not listed: its call answered the error."
         },
         "targets": {
           "kind": "notify",

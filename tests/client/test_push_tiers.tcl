@@ -122,7 +122,7 @@ test push-tiers-full-then-call {what the full tier declared is enabled by the ca
         lindex [pt_enables] 0 0
     } -result tok-1
 
-test push-tiers-call-tier-declares-for-the-full-tier {a token declared in the call tier (the old one removed) is the next full client's, and its own store gets it} \
+test push-tiers-call-tier-declares-for-the-full-tier {a token declared in the call tier (the old one removed, its disable not answered) is the next full client's, which sends the disable again, and its own store gets it} \
     {*}$pt_env -body {
         pt_put_copy [pt_target tok-old]
         pt_client call
@@ -135,7 +135,7 @@ test push-tiers-call-tier-declares-for-the-full-tier {a token declared in the ca
         set own [dict keys [[c store] module_get_text [c account_id] push targets]]
         pt_ready
         list $sent $nodes $own [lmap e [pt_enables] { lindex $e 0 }] [pt_disables]
-    } -result [list {tok-new tok-old} tok-new [list "push.example.org\x1ftok-new"] tok-new {}]
+    } -result [list {tok-new tok-old} tok-new [list "push.example.org\x1ftok-new"] tok-new tok-old]
 
 test push-tiers-removed-offline-is-disabled-by-the-call-tier {a target removed with no session is disabled at the call tier's next fresh session and dropped from the copy once answered} \
     {*}$pt_env -body {
