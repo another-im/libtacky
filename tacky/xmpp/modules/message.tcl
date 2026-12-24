@@ -6791,15 +6791,29 @@ tacky::type tacky_message {
     }
 
     # The row at $storedTs moved to $ts (messagestore relocate), told as
-    # Relocate's header has it.
-    method MoveRow {chatJid storedTs ts} {
+    # Relocate's header has it; with $keep one still unread stays so
+    # (KeepUnread).
+    method MoveRow {chatJid storedTs ts {keep 0}} {
         set newTs [$messagestore relocate $chatJid $storedTs $ts]
         if {$newTs eq "" || $newTs == $storedTs} return
+        if {$keep} { $self KeepUnread $chatJid $storedTs $newTs }
         $client emit message <Removed> -jid $chatJid -timestamp $storedTs \
             -id [$messagestore idAt $chatJid $newTs]
         set row [lindex [$messagestore get ids $chatJid [list $newTs]] 0]
         if {$row ne ""} { $client emit message <New> -jid $chatJid -message $row }
         $self EmitTail $chatJid
+    }
+
+    # The row at $ts, which stood at $was until it could be read: unread
+    # there, it is not read for standing at or below the read point now, but
+    # unread again (messagestore's "Unread again") until the user reads it.
+    method KeepUnread {chatJid was ts} {
+        set readTs [dict get [$messagestore ownRead $chatJid] read_ts]
+        if {$was <= $readTs || $ts > $readTs} return
+        set reason [if {[dict getdef [$messagestore rowAt $chatJid $ts] mentions_me 0] == 1} {string cat mention} else {string cat waited}]
+        if {[$messagestore setUnreadAgain $chatJid $ts $reason]} {
+            $client emit message <OwnRead> -jid $chatJid -timestamp $readTs
+        }
     }
 
     # $ownSend 1: the row is a send of this device's (a forward, our own
@@ -18993,7 +19007,7 @@ tacky::type tacky_message {
         if {$said} {
             # Not one that opened to nothing shown (its timer had run out).
             if {[dict getdef [$messagestore rowAt $chatJid $ts] attached_ts 0] == 0} {
-                $self MoveRow $chatJid $ts [$self CarrierAt $node $ts]
+                $self MoveRow $chatJid $ts [$self CarrierAt $node $ts] 1
             }
             $self EmitTail $chatJid
             $client emit message <CatchupDone> -jid $chatJid -count 1

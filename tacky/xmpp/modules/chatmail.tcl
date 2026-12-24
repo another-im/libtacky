@@ -68,7 +68,7 @@
 #   gw/<domain>     1: a gateway, as its disco#info last said
 #   wait/<msgid>    {xml X kind live|room}: a live mail whose ciphertext is
 #                   still fetched, read again after a restart
-#   held/<msgid>    {chat C size BYTES at MICROSECONDS}: a group's mail that
+#   held/<msgid>    {chat C from ADDR size BYTES at MICROSECONDS}: a group's mail that
 #                   waits for the one that says its signer is in (Hold)
 #
 # Rules kept:
@@ -118,9 +118,12 @@ namespace eval ::tacky::xmpp::client::chatmail {
     variable MEMBERS_MAX 1000
     variable MDNS_MAX 1000
     # Mails that wait for their signer to be named a member: how many, the
-    # bytes of their ciphertext, the days. Past any the oldest is given up.
+    # bytes of their ciphertext, the days; and of one sender's address, that
+    # nobody takes the room of the others. Past any the oldest is given up.
     variable HELD_MAX 200
     variable HELD_BYTES [expr {64 * 1024 * 1024}]
+    variable HELD_MAX_SENDER 20
+    variable HELD_BYTES_SENDER [expr {8 * 1024 * 1024}]
     variable HELD_DAYS 14
     # Message-IDs remembered as read (Fresh).
     variable FRESH_MAX 4096
@@ -503,34 +506,49 @@ tacky::type tacky_chatmail {
             set chat [$self ChatOf $stanza]
             if {[xsearch $stanza -get @type] eq "groupchat"} { append chat ?join }
         }
-        $self Put held/$id [dict create chat $chat size $size at [tacky::clock microseconds]]
+        set from [string tolower [xsearch [MailNode $stanza] -get @from]]
+        $self Put held/$id [dict create chat $chat from $from size $size at [tacky::clock microseconds]]
         $self Later LetGo
     }
 
-    # The oldest given up until the bounds hold, the newest never for its
-    # size: the row stays the notice, the mail is still in the archive.
+    # The oldest given up until the bounds hold, each sender's own first, the
+    # newest never for its size: the row stays the notice, the mail is still
+    # in the archive.
     method LetGo {} {
         set held [lsort -integer -index 0 [lmap k [$self Keys held/*] { list [dict get [$self Get $k] at] $k }]]
-        set bytes 0
-        foreach h $held { incr bytes [dict get [$self Get [lindex $h 1]] size] }
-        set n [llength $held]
         set oldest [expr {[tacky::clock microseconds] - $::tacky::xmpp::client::chatmail::HELD_DAYS * 86400000000}]
+        set of {}
+        set all {}
         foreach h $held {
             lassign $h at k
-            if {$at >= $oldest && $n <= $::tacky::xmpp::client::chatmail::HELD_MAX
-                    && ($bytes <= $::tacky::xmpp::client::chatmail::HELD_BYTES || $n == 1)} break
-            set w [$self Get $k]
-            incr n -1
-            incr bytes -[dict get $w size]
-            $self Del $k
-            $self GiveUp [dict get $w chat] [string range $k 5 end]
+            if {$at < $oldest} { $self GiveUp $k } else { dict lappend of [dict getdef [$self Get $k] from ""] $k }
         }
+        dict for {from keys} $of {
+            lappend all {*}[$self LetGoOf $keys $::tacky::xmpp::client::chatmail::HELD_MAX_SENDER \
+                $::tacky::xmpp::client::chatmail::HELD_BYTES_SENDER]
+        }
+        $self LetGoOf [lmap h $held { if {[lindex $h 1] ni $all} continue; lindex $h 1 }] \
+            $::tacky::xmpp::client::chatmail::HELD_MAX $::tacky::xmpp::client::chatmail::HELD_BYTES
+    }
+    # Of the mails KEYS, oldest first, the ones left when at most MAX and BYTES
+    # are kept.
+    method LetGoOf {keys max bytes} {
+        set size 0
+        foreach k $keys { incr size [dict get [$self Get $k] size] }
+        while {[llength $keys] > $max || ($size > $bytes && [llength $keys] > 1)} {
+            set keys [lassign $keys k]
+            incr size -[dict get [$self Get $k] size]
+            $self GiveUp $k
+        }
+        return $keys
     }
 
-    # The placeholder of mail MSGID in CHAT waits no more: its notice alone
-    # is kept.
-    method GiveUp {chat msgid} {
-        set row [$client message messagestore rowByTarget $chat $msgid]
+    # The placeholder of the mail KEY (held/<msgid>) waits no more: its notice
+    # alone is kept.
+    method GiveUp {key} {
+        set chat [dict get [$self Get $key] chat]
+        $self Del $key
+        set row [$client message messagestore rowByTarget $chat [string range $key 5 end]]
         if {$row eq "" || [dict get $row unreadable] ne "waiting"} return
         set xml ""
         if {![catch {::tacky::core::xml::parse [dict get $row raw_xml]} st]} {
@@ -1120,9 +1138,9 @@ tacky::type tacky_chatmail {
         lassign $ctx _ ts from ids clock at
         if {$at eq "" && $from ne ""} { set at [$self RowOf $from $ids [xsearch $node origin-id -ns urn:xmpp:sid:0 -get @id]] }
         if {$at ne ""} { set ts [$client message CarrierAt $node $at] }
-        $self Later RefileArchived $chat $node $ts $clock
+        $self Later RefileArchived $chat $node $ts $clock $at
     }
-    method RefileArchived {chat node ts clock} {
+    method RefileArchived {chat node ts clock stood} {
         set origin [xsearch $node origin-id -ns urn:xmpp:sid:0 -get @id]
         if {[xsearch $node body -get body] ne "" && ![llength [xsearch $node retract]] && ![llength [xsearch $node replace]]
                 && $origin ne "" && [$client message messagestore rowByTarget $chat $origin] ne ""} return
@@ -1132,7 +1150,9 @@ tacky::type tacky_chatmail {
         set v [$client message Classify $chat $node $ts [list "" "" $origin] $clock 0]
         if {[$client message ApplyPatchVerdict $chat $v 1]} return
         if {[dict get $v verdict] ne "new"} return
-        if {[llength [dict getdef [$client message messagestore store [list [dict get $v msg]]] inserted {}]]} {
+        set in [lindex [dict getdef [$client message messagestore store [list [dict get $v msg]]] inserted {}] 0]
+        if {$in ne ""} {
+            if {$stood ne ""} { $client message KeepUnread $chat $stood $in }
             $client message EmitTail $chat
             $client emit message <CatchupDone> -jid $chat -count 1
         }
@@ -1918,10 +1938,13 @@ tacky::type tacky_chatmail {
     }
 
     # A sealed step to ADDRS under SECRET; SIGNED 1 with our key in it and our
-    # signature. As core has it: no name, no reader named, not compressed.
+    # signature. As core has it (src/mimefactory.rs symm_encrypted_securejoin_message,
+    # non_chat_headers): no Chat-Version, no name, no reader named, not
+    # compressed.
     method SendSealed {addrs hdrs secret signed} {
         set msgid [::tacky::xmpp::chatmail::groups msgid [jid domain [$client bare]]]
-        set opts [dict create from [dict create addr [$client bare]] msgid $msgid subject Secure-Join text Secure-Join securejoin $hdrs]
+        set opts [dict create from [dict create addr [$client bare]] msgid $msgid subject Secure-Join text Secure-Join \
+            chat_version 0 securejoin $hdrs]
         set sign {}
         if {$signed} {
             dict set opts autocrypt [::tacky::xmpp::chatmail::autocrypt header [$client bare] [$client ox public]]

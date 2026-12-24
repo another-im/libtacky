@@ -54,11 +54,13 @@ ciphertext could not be fetched, is a placeholder: `encryption`
 message, with an `<Edited>` and the chat's `<CatchupDone>`, when the key comes
 or the server answers. It may move up to when it was written: then a
 `<Removed>` and a `<New>` with the same id follow. It is no new message, so
-ring for it no second time.
+ring for it no second time. When that is above what the user has read already it
+stays unread all the same: `unread_again` `waited`, read like a corrected
+message (docs/corrections.md).
 
 A message to a group from somebody not known to be in it waits the same way
 in the chat with them, until a member's message says they are. At most 200 of
-these wait, for 14 days.
+these wait, 20 of one sender, for 14 days.
 
 `<KeyChanged>` says a contact's mail is signed by another key than before. For
 a verified contact nothing changes until the user says so; show it like a

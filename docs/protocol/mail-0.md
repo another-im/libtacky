@@ -515,7 +515,8 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
   in that group alone: it verifies nobody, replaces no key held, and counts
   nowhere else. What somebody not in the group writes to it waits as a
   placeholder, and what a removed member writes after the removal is a notice.
-  At most 200 such mails, 64 MiB of ciphertext and 14 days wait per account;
+  At most 200 such mails, 64 MiB of ciphertext and 14 days wait per account, and
+  20 and 8 MiB of one sender's address, whose own oldest go first;
   past that the oldest stays a notice for good (the archive still has it).
 - A mail that cannot be opened yet stands at `received`, once opened at the
   Date its sender signed; either only when it is earlier than where the

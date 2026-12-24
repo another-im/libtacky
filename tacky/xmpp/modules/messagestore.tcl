@@ -2276,8 +2276,8 @@ tacky::type tacky_messagestore {
             ORDER BY timestamp LIMIT 1}
     }
 
-    # Make the row at $ts unread again for $reason (`mention`, `late` or
-    # `changed`); 1 when it was not so already, or is a mention now where it
+    # Make the row at $ts unread again for $reason (`mention`, `late`,
+    # `changed`, or `waited`: message.tcl KeepUnread); 1 when it was not so already, or is a mention now where it
     # was unread again for another reason. Only a peer's message that is
     # stored, not retracted, and at or below the read point: one above it
     # is unread already.
