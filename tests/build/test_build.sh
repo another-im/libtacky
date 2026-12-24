@@ -30,7 +30,7 @@ SQLCIPHER_VER=$(sed -n 's/^SQLCIPHER_VER *:= *//p' deps.mk)
 # make's database, for a rule's prerequisites, without building anything.
 # Every protocol on unless a case says otherwise, whatever protocols.mk's
 # defaults (a later word of the command line wins).
-ALL="WITH_OLM=1 WITH_OTR=1 WITH_MTPROTO=1 WITH_OPENPGP=1"
+ALL="WITH_OLM=1 WITH_OTR=1 WITH_MTPROTO=1 WITH_LIVEKIT=1 WITH_OPENPGP=1"
 database() { $MAKE -f Makefile -pq __no_such_goal__ $ALL "$@" 2>/dev/null; }
 
 test_a_tcl_tarball_that_fails_its_checksum_is_not_kept() {
@@ -469,13 +469,17 @@ test_a_release_build_of_the_keyring_with_a_cheap_kdf_is_refused() {
 
 # The end-to-end encryption protocols' knobs (protocols.mk, since 1.3.0).
 # What a build carries when nobody says a word, and what follows one named.
-test_the_default_set_is_omemo_and_livekit() {
+test_the_default_set_is_omemo_alone() {
     out=$($MAKE -s -f deps.mk config 2>&1) || { echo "config failed: $out"; return 1; }
-    printf '%s\n' "$out" | grep -qx '  protocols       omemo livekit' || { echo "the default set: $out"; return 1; }
+    printf '%s\n' "$out" | grep -qx '  protocols       omemo' || { echo "the default set: $out"; return 1; }
     out=$($MAKE -s -f deps.mk WITH_OLM=1 config 2>&1) || { echo "WITH_OLM=1 failed: $out"; return 1; }
-    printf '%s\n' "$out" | grep -qx '  protocols       omemo olm livekit matrixrtc' || { echo "with Olm: $out"; return 1; }
+    printf '%s\n' "$out" | grep -qx '  protocols       omemo olm' || { echo "with Olm: $out"; return 1; }
+    out=$($MAKE -s -f deps.mk WITH_LIVEKIT=1 config 2>&1) || { echo "WITH_LIVEKIT=1 failed: $out"; return 1; }
+    printf '%s\n' "$out" | grep -qx '  protocols       omemo livekit' || { echo "with LiveKit: $out"; return 1; }
+    out=$($MAKE -s -f deps.mk WITH_OLM=1 WITH_LIVEKIT=1 config 2>&1) || { echo "Olm and LiveKit failed: $out"; return 1; }
+    printf '%s\n' "$out" | grep -qx '  protocols       omemo olm livekit matrixrtc' || { echo "with Olm and LiveKit: $out"; return 1; }
     out=$($MAKE -s -f deps.mk WITH_OPENPGP=1 config 2>&1) || { echo "WITH_OPENPGP=1 failed: $out"; return 1; }
-    printf '%s\n' "$out" | grep -qx '  protocols       omemo livekit openpgp chatmail' || { echo "with OpenPGP: $out"; return 1; }
+    printf '%s\n' "$out" | grep -qx '  protocols       omemo openpgp chatmail' || { echo "with OpenPGP: $out"; return 1; }
     out=$($MAKE -s -f deps.mk $ALL config 2>&1) || { echo "the whole set failed: $out"; return 1; }
     printf '%s\n' "$out" | grep -qx '  protocols       omemo olm otr mtproto livekit matrixrtc openpgp chatmail' || { echo "the whole set: $out"; return 1; }
 }

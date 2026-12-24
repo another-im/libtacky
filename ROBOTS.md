@@ -457,10 +457,10 @@ a primitive; a protocol gets a crate.
 protocols optional, incl. matrixrtc, mtproto, otr and olm -- during
 configuration/building, and it should report enabled protocols". Each is a
 knob in `protocols.mk` (included by deps.mk and every `platforms/*.mk`).
-OMEMO and LiveKit are `?= 1`, the others `?= 0` since 1.5.0 (the user,
+OMEMO is `?= 1`, the others `?= 0` since 1.5.0 (the user,
 2026-12-25; all were 1 before): a tree built without words prunes the
 others' bindings from `_build/ext/`, so for their suites build with
-`WITH_OLM=1 WITH_OTR=1 WITH_MTPROTO=1 WITH_OPENPGP=1`, as the gate's two
+`WITH_OLM=1 WITH_OTR=1 WITH_MTPROTO=1 WITH_LIVEKIT=1 WITH_OPENPGP=1`, as the gate's two
 full lanes do (its third is the default set). The knobs: `WITH_OMEMO`, `WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, `WITH_LIVEKIT`
 (since 1.3.0, the user 2026-11-22: the LiveKit client split out of
 tacky-matrixrtc, so a build without MatrixRTC keeps MUX voice channels),

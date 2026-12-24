@@ -10,10 +10,11 @@ TACKY_DIR ?= .
 # The end-to-end encryption protocols, each its own knob
 # (the user, 2026-11-11: "make all the e2ee protocols optional ... during
 # configuration/building, and it should report enabled protocols"). Since
-# 1.5.0 OMEMO and LiveKit are on by default and the others are off (the
-# user, 2026-12-25); all were on before. The gate builds the whole set too
+# 1.5.0 OMEMO alone is on by default and the others are off: a default build
+# is a plain XMPP client's, whose one-to-one calls are Jingle's (the user,
+# 2026-12-25); all were on before. The gate builds the whole set too
 # (docker/gate.sh):
-#   WITH_OLM=1 WITH_OTR=1 WITH_MTPROTO=1 WITH_OPENPGP=1
+#   WITH_OLM=1 WITH_OTR=1 WITH_MTPROTO=1 WITH_LIVEKIT=1 WITH_OPENPGP=1
 #
 #   WITH_OMEMO      OMEMO (XEP-0384), 0.3 and 2 (0.9) together: tacky-omemo, ext/omemo
 #   WITH_OLM        Matrix's Olm and Megolm (through a gateway): tacky-olm, ext/olm
@@ -60,7 +61,7 @@ WITH_OMEMO     ?= 1
 WITH_OLM       ?= 0
 WITH_OTR       ?= 0
 WITH_MTPROTO   ?= 0
-WITH_LIVEKIT   ?= 1
+WITH_LIVEKIT   ?= 0
 WITH_MATRIXRTC ?= $(if $(filter 11,$(WITH_OLM)$(WITH_LIVEKIT)),1,0)
 WITH_OPENPGP   ?= 0
 WITH_CHATMAIL  ?= $(if $(filter 1,$(WITH_OPENPGP)),1,0)
