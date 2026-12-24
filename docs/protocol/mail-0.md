@@ -324,8 +324,38 @@ The gateway's own documentation has the details.
 ## SecureJoin through the gateway
 
 The steps are Delta Chat's (securejoin.delta.chat; chatmail core
-src/securejoin.rs); the gateway relays them as any mail, with one rule: the
-first step is cleartext, so it gets in only for an announced INVITENUMBER.
+src/securejoin.rs); the gateway relays them as any mail. There are two ways
+in. Since 1.5.0 a contact's code (`v=3`) is answered by SecureJoin v3, whose
+every step is an `<encrypted>` mail like any other. A group's code, and any
+without `v=3`, goes the classic way, with one rule for the gateway: its first
+step is cleartext, so it gets in only for an announced INVITENUMBER.
+
+**SecureJoin v3** (a contact alone):
+
+1. The inviter's code is the classic one with `v=3`, which core writes as
+   `https://i.delta.chat/#<FPR>&v=3&i=<inv>&s=<auth>&a=<addr>&r=<more>&n=<name>`:
+   `r` further addresses of the inviter, five in all with `a`; `i` may be
+   missing.
+2. The joiner's device sends `Secure-Join: vc-request-pubkey` with
+   `Secure-Join-Auth`, to every address of the code (one `<to>` each, the
+   stanza to the first's contact), encrypted under the passphrase
+   `securejoin/<FPR>/<auth>` (the fingerprint in capitals; a salted S2K, SEIPD
+   version 2), unsigned and with no key of its own.
+3. The inviter's device finds the invite whose passphrase opens it, checks that
+   the AUTH inside is that invite's and the `From` inside the sender's, and
+   answers `vc-pubkey` under the same passphrase, signed, with its key in the
+   `Autocrypt` header inside.
+4. The joiner's device takes the answer from the address it asked, dated after
+   the join, signed by the key it brings, when that is the code's. From here on
+   it is steps 4 to 6 below. The request named no key: the first one that comes
+   back with the AUTH from that address is the one it stood for.
+
+A mail under a passphrase is never a row, and one no open join or invite
+of the device opens is dropped: another device of the user's may have the
+code. A device tries only a single salted passphrase, the form core writes,
+since each such mail is tried with every open invite.
+
+**The classic exchange:**
 
 1. The inviter's device makes INVITENUMBER and AUTH (random, 16 bytes,
    base64url without padding) and the code
@@ -333,8 +363,7 @@ first step is cleartext, so it gets in only for an announced INVITENUMBER.
    `&g=<group name>&x=<group id>`; values percent-encoded; shown also as
    `https://i.delta.chat/#<FPR>&a=…`), sends `<invite inv expires/>` to D and
    keeps the pending invite 7 days.
-2. The joiner's device parses the code (either scheme; `v=3` codes are read
-   and answered with the classic `vc-request`) and sends a cleartext mail:
+2. The joiner's device parses the code (either scheme) and sends a cleartext mail:
    `<mime>` a `multipart/mixed` with a `text/plain` part `Secure-Join:
    vc-request` (or `vg-request`), and `<header name='Secure-Join'>` +
    `<header name='Secure-Join-Invitenumber'>`; no name. The gateway adds the
@@ -355,7 +384,7 @@ An invite code, its INVITENUMBER and AUTH, stays good for any number of
 joiners until it expires (7 days), as Delta Chat's QR codes do; `chatmail
 invite` again makes a new one (a device keeps its 16 newest).
 
-Every encrypted step carries `Autocrypt-Gossip` for its recipient (Delta
+Every step encrypted to a key carries `Autocrypt-Gossip` for its recipient (Delta
 Chat ignores a step without the recipient's own key gossiped). A device
 answers each step only once per invite; every step is a `chatmail
 <SecureJoin>` event for the host, and no step is a row in the chat: the
@@ -364,10 +393,10 @@ cleartext `vc-request` reaches the device with its `Secure-Join` and
 stored. For a group the joiner's steps go to the inviter's contact JID (not
 the room), and the inviter's `vg-member-added` is the group's member-added
 mail itself (encrypted, to the room, every member gossiped), which also
-carries `Secure-Join: vg-member-added` for older chatmail cores. A code with
-`v=3` and an `i=` is answered with this classic exchange (Delta Chat still
-takes it); one without an INVITENUMBER needs SecureJoin v3's symmetric
-first step, which this version does not speak (`{CHATMAIL REFUSED v3}`).
+carries `Secure-Join: vg-member-added` for older chatmail cores. A group's code
+with `v=3` and an `i=` is answered with this classic exchange (Delta Chat
+still takes it); one without an INVITENUMBER needs v3 for a group, which this
+version does not speak (`{CHATMAIL REFUSED v3}`).
 
 ## Receipts
 
@@ -454,7 +483,7 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
   request-with-auth counts only from a joiner whose request was answered with
   that invite, one older than the last taken from the joiner is ignored, one
   that fails DKIM (`dkim='fail'`) is refused, and a joiner's cleartext request
-  is answered at most once in 20 seconds. Every encrypted step must be signed
+  (or its sealed one, v3) is answered at most once in 20 seconds. Every encrypted step must be signed
   by the expected key (the code's fingerprint, or the joiner's announced
   one); the key that ends up verified is the one whose fingerprint was
   checked, and a group join ends only on the inviter's signed
@@ -499,8 +528,8 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
 
 For encrypted mail: the envelope (sender, recipients, size, time) that SMTP
 shows any MX, the outer `Message-ID` (which names no group), the room the user
-writes to, the reduced `From`, the `Autocrypt` header, and, in SecureJoin's first step,
-the INVITENUMBER (never AUTH). It never sees a text, a name of the user's
+writes to, the reduced `From`, the `Autocrypt` header, and, in the classic
+SecureJoin's first step, the INVITENUMBER (never AUTH). It never sees a text, a name of the user's
 contacts unless the device gives it in a hint, a file, a reaction, a group
 member list unless hinted, or a key but public ones. Cleartext chat mail
 and classic mail it reads, as any mail server would. A gateway (or the

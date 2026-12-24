@@ -55,7 +55,8 @@
 #   peer/<addr>     the Autocrypt peer state (autocrypt.tcl's, keys base64),
 #                   with name (the last From name hinted) and fpr
 #   invite/<inv>    {auth A gid G group NAME expires T asked {{ADDR FPR} AT ...}}
-#                   ours, 7 days; asked: the requests it answered
+#                   ours, 7 days; asked: the requests it answered (FPR "" for
+#                   v3's, which names no key, until one comes back)
 #   offer/<addr>    {key K fpr F at T gid G}: a verified contact who answered
 #                   an invite of ours with another key, waiting for the user
 #   join/<addr>     {fpr F inv I auth A gid G group NAME step S at T} ours
@@ -933,6 +934,11 @@ tacky::type tacky_chatmail {
                 if {$kind ne "steps"} { $self Wait $stanza $ctx }
                 return ""
             }
+        }
+        # SecureJoin v3's first two steps: under a passphrase, never a row.
+        if {[::tacky::xmpp::chatmail::securejoin sealed $ct]} {
+            if {!$own && $sender ne [$client bare]} { $self SealedStep $sender $mail $ct }
+            return ""
         }
         # The rules of who signed (chatmail::decrypt): ours for our own mail,
         # else the sender's verified and Autocrypt keys, the mail's own
@@ -1813,27 +1819,116 @@ tacky::type tacky_chatmail {
             jlog inform "chatmail: a SecureJoin request with no key ignored"
             return
         }
-        # The same key's request once in a while, and few keys for one
-        # address: each is a mail of ours.
-        set fpr [Fpr [dict get $ac keydata]]
-        set was [lmap a [dict getdef $Answered $sender {}] { if {$now - [lindex $a 0] > 600} continue; set a }]
-        foreach a $was {
-            if {[lindex $a 1] eq $fpr && $now - [lindex $a 0] < $::tacky::xmpp::client::chatmail::ANSWER_AGAIN} return
-        }
-        if {[llength $was] >= 5} return
-        dict unset Answered $sender
-        dict set Answered $sender [list {*}$was [list $now $fpr]]
-        if {[dict size $Answered] > 1000} { dict unset Answered [lindex [dict keys $Answered] 0] }
-        # Whose request this invite has: only its key's next step goes on.
-        set asked [dict getdef $i asked {}]
-        dict unset asked [list $sender $fpr]
-        dict set asked [list $sender $fpr] $now
-        if {[dict size $asked] > 100} { dict unset asked [lindex [dict keys $asked] 0] }
-        $self Put invite/[dict get $step inv] [dict replace $i asked $asked]
+        if {![$self Asks invite/[dict get $step inv] $sender [Fpr [dict get $ac keydata]]]} return
         set kind [expr {[dict getdef $i gid ""] ne "" ? "vg" : "vc"}]
         $self SendStep $sender [list Secure-Join $kind-auth-required] [dict get $ac keydata]
         $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step auth-required -role inviter \
             -group [dict getdef $i gid ""]
+    }
+
+    # A request of ADDR's to our invite KEY, with the key FPR ("" where it
+    # names none): 1 when it is to be answered. The same key's once in a while,
+    # and few keys for one address: each is a mail of ours. The invite notes
+    # whose request it has: only its key's next step goes on.
+    method Asks {key addr fpr} {
+        set now [tacky::clock seconds]
+        set was [lmap a [dict getdef $Answered $addr {}] { if {$now - [lindex $a 0] > 600} continue; set a }]
+        foreach a $was {
+            if {[lindex $a 1] eq $fpr && $now - [lindex $a 0] < $::tacky::xmpp::client::chatmail::ANSWER_AGAIN} { return 0 }
+        }
+        if {[llength $was] >= 5} { return 0 }
+        dict unset Answered $addr
+        dict set Answered $addr [list {*}$was [list $now $fpr]]
+        if {[dict size $Answered] > 1000} { dict unset Answered [lindex [dict keys $Answered] 0] }
+        set i [$self Get $key]
+        set asked [dict getdef $i asked {}]
+        dict unset asked [list $addr $fpr]
+        dict set asked [list $addr $fpr] $now
+        if {[dict size $asked] > 100} { dict unset asked [lindex [dict keys $asked] 0] }
+        $self Put $key [dict replace $i asked $asked]
+        return 1
+    }
+
+    # SecureJoin v3's first two steps (chatmail core src/securejoin.rs), CT a
+    # mail from SENDER under a passphrase: the inviter's answer to our join of
+    # their address, or a request to a 1:1 invite of ours. Which it is the
+    # secret says that opens it; under none it is not for this device.
+    method SealedStep {sender mail ct} {
+        if {[string length $ct] > $::tacky::xmpp::client::chatmail::INLINE_MAX || [xsearch $mail auth -get @dkim] eq "fail"} return
+        set j [$self Get join/$sender]
+        if {$j ne "" && [dict get $j step] eq "requested" && [dict getdef $j gid ""] eq ""} {
+            set secret [::tacky::xmpp::chatmail::securejoin secret [dict get $j fpr] [dict get $j auth]]
+            set r [SealedRead $ct $secret]
+            if {$r ne ""} {
+                set StepTaken 1
+                $self PubkeyCame $sender $j $r $ct $secret
+                return
+            }
+        }
+        set now [tacky::clock seconds]
+        foreach k [$self Keys invite/*] {
+            set i [$self Get $k]
+            if {[dict getdef $i gid ""] ne "" || [dict getdef $i expires 0] < $now} continue
+            set secret [::tacky::xmpp::chatmail::securejoin secret [$client ox fingerprint] [dict get $i auth]]
+            set r [SealedRead $ct $secret]
+            if {$r eq ""} continue
+            set StepTaken 1
+            $self PubkeyAsked $sender $k $r $secret
+            return
+        }
+        jlog inform "chatmail: a mail from $sender under a passphrase of no invite here"
+    }
+    # The mail CT under SECRET read, nothing said of who signed it; "" when it
+    # does not open.
+    proc SealedRead {ct secret} {
+        if {[catch {::tacky::xmpp::chatmail read [dict get [::tacky::openpgp symmetric_decrypt $ct $secret -max 1048576] plain]} r]} { return "" }
+        return $r
+    }
+
+    # vc-request-pubkey to our invite KEY: whoever sends it has the code. It
+    # names no key of theirs; ours goes back, signed, under the same secret.
+    method PubkeyAsked {sender key r secret} {
+        set s [dict get $r securejoin]
+        set auth [dict get [$self Get $key] auth]
+        if {[dict get $s step] ne "request-pubkey" || [dict get $r from addr] ne $sender
+                || ![::tacky::crypto::equal [encoding convertto utf-8 $auth] [encoding convertto utf-8 [dict get $s auth]]]} {
+            jlog warn "chatmail: a SecureJoin request from $sender that does not fit refused"
+            return
+        }
+        if {![$self Fresh [dict get $r msgid]] || ![$self Asks $key $sender ""]} return
+        $self SendSealed [list $sender] [list Secure-Join vc-pubkey Secure-Join-Auth $auth] $secret 1
+        $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step auth-required -role inviter -group ""
+    }
+
+    # vc-pubkey, the answer to our join J: signed by the key it brings, which
+    # must be the code's.
+    method PubkeyCame {sender j r ct secret} {
+        set ac [::tacky::xmpp::chatmail::autocrypt parse [dict get $r autocrypt]]
+        if {[dict get $r securejoin step] ne "pubkey" || [dict get $r from addr] ne $sender
+                || $ac eq "" || [dict get $ac addr] ne $sender || ![$self JoinLive $j [dict get $r date]]} {
+            jlog warn "chatmail: a SecureJoin answer from $sender that does not fit ignored"
+            return
+        }
+        set key [dict get $ac keydata]
+        if {[catch {::tacky::openpgp symmetric_decrypt $ct $secret -max 1048576 -verify [list $key]} d] || ![dict get $d valid]} {
+            jlog warn "chatmail: an unsigned SecureJoin answer from $sender ignored"
+            return
+        }
+        $self InviterAnswered $sender $j [Fpr $key] $key
+    }
+
+    # A sealed step to ADDRS under SECRET; SIGNED 1 with our key in it and our
+    # signature. As core has it: no name, no reader named, not compressed.
+    method SendSealed {addrs hdrs secret signed} {
+        set msgid [::tacky::xmpp::chatmail::groups msgid [jid domain [$client bare]]]
+        set opts [dict create from [dict create addr [$client bare]] msgid $msgid subject Secure-Join text Secure-Join securejoin $hdrs]
+        set sign {}
+        if {$signed} {
+            dict set opts autocrypt [::tacky::xmpp::chatmail::autocrypt header [$client bare] [$client ox public]]
+            set sign [list -sign [$client ox secret]]
+        }
+        set ct [::tacky::openpgp symmetric_encrypt [dict get [::tacky::xmpp::chatmail compose $opts] message] $secret {*}$sign]
+        $self WriteMail [dict create kind step chat [$self ContactJid [lindex $addrs 0]] msgid $msgid] $addrs {} encrypted $ct
     }
 
     method ContactJid {addr} {
@@ -1865,27 +1960,7 @@ tacky::type tacky_chatmail {
                 set j [$self Get join/$sender]
                 if {$j eq "" || [dict get $j step] ne "requested"
                         || ![$self JoinLive $j [dict get $r date]]} { return 0 }
-                if {$signer ne [dict get $j fpr]} {
-                    jlog warn "chatmail: a SecureJoin answer from $sender whose key is not the code's"
-                    # Told once; anybody can send one, so the genuine one is
-                    # still waited for.
-                    if {![dict getdef $j failed 0]} {
-                        $self Put join/$sender [dict replace $j failed 1]
-                        $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step failed -role joiner \
-                            -group [dict getdef $j gid ""]
-                    }
-                    return 0
-                }
-                set kind [expr {[dict getdef $j gid ""] ne "" ? "vg" : "vc"}]
-                set hdrs [list Secure-Join $kind-request-with-auth Secure-Join-Auth [dict get $j auth] \
-                    Secure-Join-Fingerprint [$client ox fingerprint]]
-                if {[dict getdef $j gid ""] ne ""} { lappend hdrs Secure-Join-Group [dict get $j gid] }
-                $self SendStep $sender $hdrs $signerKey
-                dict set j step auth-sent
-                dict set j key [binary encode base64 $signerKey]
-                $self Put join/$sender $j
-                $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step request-with-auth -role joiner \
-                    -group [dict getdef $j gid ""]
+                $self InviterAnswered $sender $j $signer $signerKey
             }
             request-with-auth {
                 # Inviter: AUTH one of our live invites, the fingerprint the
@@ -1912,8 +1987,15 @@ tacky::type tacky_chatmail {
                     return 0
                 }
                 # Bound to a request of this address and key that this invite
-                # answered.
-                if {![dict exists [dict getdef $i asked {}] [list $sender $signer]]} {
+                # answered. A sealed one named no key: the first that comes
+                # back is the one it was for.
+                set asked [dict getdef $i asked {}]
+                if {![dict exists $asked [list $sender $signer]] && [dict exists $asked [list $sender ""]]} {
+                    dict unset asked [list $sender ""]
+                    dict set asked [list $sender $signer] $now
+                    $self Put $inv [dict replace $i asked $asked]
+                }
+                if {![dict exists $asked [list $sender $signer]]} {
                     jlog warn "chatmail: a SecureJoin request-with-auth from $sender that asked for nothing refused"
                     return 0
                 }
@@ -1959,6 +2041,32 @@ tacky::type tacky_chatmail {
             default {}
         }
         return 0
+    }
+
+    # The joiner has the inviter's key (vc-auth-required, or v3's vc-pubkey),
+    # SIGNERKEY, whose signature on it verified: the code's, or no answer.
+    method InviterAnswered {sender j signer signerKey} {
+        if {$signer ne [dict get $j fpr]} {
+            jlog warn "chatmail: a SecureJoin answer from $sender whose key is not the code's"
+            # Told once; anybody can send one, so the genuine one is still
+            # waited for.
+            if {![dict getdef $j failed 0]} {
+                $self Put join/$sender [dict replace $j failed 1]
+                $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step failed -role joiner \
+                    -group [dict getdef $j gid ""]
+            }
+            return
+        }
+        set kind [expr {[dict getdef $j gid ""] ne "" ? "vg" : "vc"}]
+        set hdrs [list Secure-Join $kind-request-with-auth Secure-Join-Auth [dict get $j auth] \
+            Secure-Join-Fingerprint [$client ox fingerprint]]
+        if {[dict getdef $j gid ""] ne ""} { lappend hdrs Secure-Join-Group [dict get $j gid] }
+        $self SendStep $sender $hdrs $signerKey
+        dict set j step auth-sent
+        dict set j key [binary encode base64 $signerKey]
+        $self Put join/$sender $j
+        $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step request-with-auth -role joiner \
+            -group [dict getdef $j gid ""]
     }
 
     # The inviter's end: OFFER's key verified, the joiner told (a group: added
@@ -2094,7 +2202,8 @@ tacky::type tacky_chatmail {
         set me [$client bare]
         set name [jid username $me]
         set ca [list -fpr $fpr -addr $me -name $name -inv $inv -auth $auth]
-        if {$gid ne ""} { lappend ca -group $gname -gid $gid }
+        # A group is joined the classic way as yet: its code does not say v=3.
+        if {$gid ne ""} { lappend ca -group $gname -gid $gid } else { lappend ca -v3 1 }
         foreach d [$self Gateways] {
             if {$gid ne ""} {
                 $self Hint $d [j invite -ns $::tacky::xmpp::client::chatmail::NS -inv $inv -expires $expires -group $gid]
@@ -2111,9 +2220,9 @@ tacky::type tacky_chatmail {
 
     tackymethod join {args} {
         set c [::tacky::xmpp::chatmail::securejoin parse [dict get $args -code]]
-        if {[dict get $c inv] eq ""} {
+        if {[dict get $c inv] eq "" && [dict get $c gid] ne ""} {
             return -code error -errorcode {CHATMAIL REFUSED v3} \
-                "this invite needs a newer SecureJoin than this version speaks"
+                "this group's invite needs a newer SecureJoin than this version speaks"
         }
         set addr [dict get $c addr]
         if {$addr eq [$client bare]} { error "chatmail join: that is our own invite" }
@@ -2130,6 +2239,16 @@ tacky::type tacky_chatmail {
         }
         $self Put join/$addr [dict create fpr [dict get $c fpr] inv [dict get $c inv] auth [dict get $c auth] \
             gid [dict get $c gid] group [dict get $c group] step requested at [tacky::clock seconds]]
+        # v3's first step is sealed with the code's secret, to every address the
+        # inviter names there; it answers from the first (its own, until a
+        # contact here may have several).
+        if {[dict get $c v3] && [dict get $c gid] eq ""} {
+            $self SendSealed [dict get $c addrs] [list Secure-Join vc-request-pubkey Secure-Join-Auth [dict get $c auth]] \
+                [::tacky::xmpp::chatmail::securejoin secret [dict get $c fpr] [dict get $c auth]] 0
+            set to [JidOf $addr $domain]
+            $client emit chatmail <SecureJoin> -jid $to -step request -role joiner -group ""
+            return $to
+        }
         # The first step in the clear: the gateway adds our Autocrypt header.
         set kind [expr {[dict get $c gid] ne "" ? "vg" : "vc"}]
         set body [::tacky::xmpp::chatmail::mime entity -type multipart/mixed -parts [list \

@@ -31,6 +31,8 @@ A build can leave it out (`WITH_CHATMAIL=0`).
   verified (`<Verified>`), which is the lock on their messages; before
   that a row says `untrusted_sender`. A code
   works for anyone who scans it for 7 days; `invite` again makes a new one.
+  A group's code from an app that leaves out the invite number is refused
+  (`{CHATMAIL REFUSED v3}`).
 - `chatmail prefs` sets what the gateway lets in: classic mail (none,
   contacts, all), strangers' first messages, read receipts.
 

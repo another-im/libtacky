@@ -2151,6 +2151,10 @@ It was in the 1.3 betas and parked (tag `park/mls-1.4`). What to know:
   they alone decide who is in.
 - A Message-ID of ours names no group; a receipt's group is the chat our row
   is in (`GroupOfOwn`).
+- SecureJoin v3 (1:1): the first two steps are mails under a passphrase
+  (`SealedStep`), tried with every open join and invite, so only the cheap form
+  (`securejoin sealed`); from the inviter's key on it is the classic exchange
+  (`InviterAnswered`). Its request names no key: the invite's `asked` has "".
 - A verified key changes by `accept_key` and `join -replace_key` alone.
 - `Admit` (a carrier's) sees every incoming node before message.tcl reads
   anything of it: clear markers, reactions and timers stop there.
