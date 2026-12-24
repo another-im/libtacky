@@ -109,7 +109,7 @@
 # SECONDS listed 0|1 ?revoked 1?}}} (key "" for one that was revoked before it
 # was ever read); `seen.<digest>` -> {TIME IDS} of each signed envelope, ours
 # and theirs, the newest SEEN_MAX; `wait.<n>` -> {bare us xml}, a live
-# message waiting for its signer's keys; `old` -> <FPR> ?more?, `oldpos`, `oldmute` (OpenOld). The secret key leaves the store only sealed to our own
+# message waiting for its signer's keys; `old` -> <FPR> ?more?, `oldpos`, `oldmute`, `oldbad` (OpenOld). The secret key leaves the store only sealed to our own
 # verified devices or under the backup code; it is never logged, never in an
 # event. A backup of the account holds the contacts' keys and the trust in them,
 # never our secret key (backup.tcl): that has its own code. Removing the account
@@ -169,6 +169,8 @@ namespace eval ::tacky::xmpp::client::ox {
     # How long the messages of a contact whose server does not answer wait
     # for the keys they were signed with.
     variable OLD_MUTE_S 86400
+    # The times a message that raises an error is tried.
+    variable OLD_TRIES 3
     variable OLD_ASKS_MAX 200
 }
 
@@ -1010,7 +1012,7 @@ tacky::type tacky_ox {
             set OldRuns 0
             if {$OldSecret eq "" && !$OldLeft} {
                 $self Put old [dict get $Key fpr]
-                $store commit [lmap k {oldpos oldmute} {
+                $store commit [lmap k {oldpos oldmute oldbad} {
                     ::tacky::core::storage::op_module_delete $accountId $::tacky::xmpp::client::ox::MODULE $k
                 }]
             }
@@ -1025,10 +1027,10 @@ tacky::type tacky_ox {
             $self OldLater OldSlice
         }
     }
-    # HOW `error`: the contact's server did not answer. What needs no key of
-    # theirs opens; the rest would stay without a signer for good, an edit of
-    # theirs lost, so it has a day (OLD_MUTE_S) for the server to be back. A
-    # domain that is no more (`gone`) has none.
+    # HOW `error`: the contact's server did not answer, or was not found. What
+    # needs no key of theirs opens; the rest would stay without a signer for
+    # good, an edit of theirs lost, so it has a day (OLD_MUTE_S) for the
+    # server to be back.
     method OldKeys {how} {
         if {$how eq "error"} {
             if {!$Live} { $self OldOver; return }
@@ -1066,8 +1068,10 @@ tacky::type tacky_ox {
             if {[catch {incr said [$self OpenRow $OldChat $ts $stanza]} err]} {
                 # The trace would quote the opened message.
                 jlog error "ox: a message read before the key was here was not opened: $err"
-                set OldLeft 1
-                set OldHeld 1
+                if {[$self OldBad $OldChat $ts]} {
+                    set OldLeft 1
+                    set OldHeld 1
+                }
             }
             if {!$OldHeld} { dict set OldPos $OldChat $ts }
         }
@@ -1083,6 +1087,16 @@ tacky::type tacky_ox {
         } else {
             $self OldAsk $ts
         }
+    }
+
+    # The row at TS of CHAT raised an error: 1 when a later session is to try
+    # it again, 0 from the OLD_TRIES'th time on, for it would hold its chat's
+    # place for good.
+    method OldBad {chat ts} {
+        set bad [$store module_get_text $accountId $::tacky::xmpp::client::ox::MODULE oldbad]
+        set n [expr {[dict getdef $bad [list $chat $ts] 0] + 1}]
+        $self Put oldbad [dict replace $bad [list $chat $ts] $n]
+        expr {$n < $::tacky::xmpp::client::ox::OLD_TRIES}
     }
 
     # The stanza ROW was filed for, its envelope in it: the row's own or the
@@ -1392,8 +1406,7 @@ tacky::type tacky_ox {
     }
 
     # BARE's list and the keys on it that are new or changed read from PEP,
-    # then CMD ok, none (no list, or no key on it), gone (no such domain) or
-    # error. One read at a
+    # then CMD ok, none (no list, or no key on it) or error. One read at a
     # time per contact.
     method Fetch {bare cmd} {
         if {[dict exists $Reading $bare]} { dict lappend Reading $bare $cmd; return }
@@ -1415,12 +1428,9 @@ tacky::type tacky_ox {
         if {![dict exists $Reading $bare]} return
         set ok [expr {[xsearch $stanza -get @type] eq "result"}]
         # "They have none" only from an answer that says so: the node is
-        # not there, or closed to us. Anything else is no news; a domain
-        # nobody finds is said (`gone`).
-        if {!$ok && [dict get [stanza_error $stanza] condition] eq "remote-server-not-found"} {
-            $self Fetched $bare gone
-            return
-        }
+        # not there, or closed to us. Anything else is no news, a domain not
+        # found with it: our own server says so of everybody while its
+        # resolver or its link is down.
         if {!$ok && [dict get [stanza_error $stanza] condition] ni {item-not-found not-authorized
                 forbidden not-allowed feature-not-implemented service-unavailable}} {
             $self Fetched $bare error

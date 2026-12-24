@@ -607,7 +607,7 @@ test oxh-a-restored-key-outlives-an-interruption-and-an-error {
 } -result {1 0 1 0 1 1 0 1 0 1 0 0}
 
 test oxh-a-contact-whose-server-is-not-there {
-    bob's server answers nothing: our own messages open and his wait, for a day; it answers again and his open signed; one that stays silent past the day, and one whose domain is no more, have his opened with no signer, and it ends
+    bob's server answers nothing, or his domain is not found, which our own server says of everybody while its resolver is down: our own messages open and his wait, for a day; it answers again and his open signed; past the day his open with no signer, and it ends
 } {*}$::oh::common -body {
     ::oh::talk
     ::oh::freeze
@@ -618,41 +618,76 @@ test oxh-a-contact-whose-server-is-not-there {
     set look {{} { list [expr {[llength [lsearch -all [::oh::bodies] "*cannot read*"]] > 0}] [expr {"a1" in [::oh::bodies]}] [expr {"b1" in [::oh::bodies]}] \
         [expr {[llength [[d store] module_get_text [d account_id] ox old]] == 1}] }}
     set out {}
-    foreach how {back silent gone} {
+    foreach how {back found silent gone} {
         ::oh::newD
         ::oh::dUp
         ::oh::read
         ::oh::on
-        if {$how eq "gone"} {
+        if {$how in {found gone}} {
             rename ::oxf::iq ::oxf::iq__real
             proc ::oxf::iq {cl s} {
-                if {$cl eq "d" && [string match bob@* [xsearch $s -get @to]]} { ::oxf::refuse $cl $s remote-server-not-found; return }
+                if {$cl eq "d" && $::oh::NotFound && [string match bob@* [xsearch $s -get @to]]} { ::oxf::refuse $cl $s remote-server-not-found; return }
                 ::oxf::iq__real $cl $s
             }
         } else { set ::oxf::Mute bob@example.org }
+        set ::oh::NotFound 1
         try {
             d ox restore -code [dict get $::oh::b code] -command [list set ::oh::got] -onerror [list set ::oh::got]
             ::oh::pump
             tacky::clock advance 61000
             ::oh::pump
             lappend out $how [apply $look]
-            if {$how eq "back"} { set ::oxf::Mute {} } elseif {$how eq "silent"} { tacky::clock advance 86400000 }
-            if {$how ne "gone"} {
-                d conn fire_ready 0
-                ::oh::pump
-                tacky::clock advance 61000
-                ::oh::pump
-                lappend out [apply $look]
-            }
-            if {$how eq "back"} { lappend out [expr {[::oh::state] eq $first}] }
+            if {$how in {back found}} { set ::oxf::Mute {}; set ::oh::NotFound 0 } else { tacky::clock advance 86400000 }
+            d conn fire_ready 0
+            ::oh::pump
+            tacky::clock advance 61000
+            ::oh::pump
+            lappend out [apply $look]
+            if {$how in {back found}} { lappend out [expr {[::oh::state] eq $first}] }
         } finally {
             set ::oxf::Mute {}
-            if {$how eq "gone"} { rename ::oxf::iq {}; rename ::oxf::iq__real ::oxf::iq }
+            if {$how in {found gone}} { rename ::oxf::iq {}; rename ::oxf::iq__real ::oxf::iq }
         }
         lappend out [[d store] module_get_text [d account_id] ox oldmute]
     }
     set out
-} -result {back {1 1 0 0} {0 1 1 1} 1 {} silent {1 1 0 0} {0 1 1 1} {} gone {0 1 1 1} {}}
+} -result {back {1 1 0 0} {0 1 1 1} 1 {} found {1 1 0 0} {0 1 1 1} 1 {} silent {1 1 0 0} {0 1 1 1} {} gone {1 1 0 0} {0 1 1 1} {}}
+
+test oxh-a-message-that-raises-an-error-each-time-is-passed {
+    one of the old messages raises an error whenever it is opened: the others open in the first session, it is tried in three, then all is done and it is tried no more; one that raises it once opens in the next
+} {*}$::oh::common -body {
+    ::oh::talk
+    ::oh::freeze
+    ::oh::keyFirst
+    set done {{} { expr {[llength [[d store] module_get_text [d account_id] ox old]] == 1} }}
+    set out {}
+    foreach times {always once} {
+        ::oh::newD
+        ::oh::dUp
+        ::oh::read
+        ::oh::on
+        set ts [lindex [lsort -integer [lmap r [d message messagestore rows $::oh::BOB] { if {[dict get $r kind] ne "message"} continue; dict get $r timestamp }]] 0]
+        rename ::d.message ::d.message__real
+        set ::oh::Tried 0
+        proc ::d.message {args} [string map [list %TS $ts %TIMES $times] {
+            if {[lindex $args 0] eq "OpenWaiting" && [lindex $args 2] == %TS && ("%TIMES" eq "always" || !$::oh::Tried)} { incr ::oh::Tried; error "boom" }
+            tailcall ::d.message__real {*}$args
+        }]
+        try {
+            ::oh::restore
+            lappend out $times [expr {"b6" in [::oh::bodies]}] [apply $done]
+            for {set s 1} {$s <= 6 && ![apply $done]} {incr s} { d conn fire_ready 0; ::oh::pump }
+            lappend out $s $::oh::Tried [expr {"a1" in [::oh::bodies]}]
+            d conn fire_ready 0
+            ::oh::pump
+            lappend out $::oh::Tried [[d store] module_get_text [d account_id] ox oldbad]
+        } finally {
+            rename ::d.message {}
+            rename ::d.message__real ::d.message
+        }
+    }
+    set out
+} -result {always 1 0 3 3 0 3 {} once 1 0 2 1 1 1 {}}
 
 # Whether TEXT has some of the secret key SEC, as bytes, as a Tcl list prints
 # them or in base64, or the code. (The public half it starts with counts too:
