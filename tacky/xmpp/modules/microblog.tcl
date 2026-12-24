@@ -1842,7 +1842,7 @@ tacky::type tacky_microblog {
     # retract.
     method OnFeedEvent {stanza} {
         set from [xsearch $stanza -get @from]
-        set bare [expr {[catch {jid norm [jid bare $from]} b] ? $from : $b}]
+        set bare [if {[catch {jid norm [jid bare $from]} b]} {string cat $from} else {string cat $b}]
         # A feed purged or deleted (XEP-0060 §7.1.2 / §8.4.3): its kept
         # posts go, each told retracted; a deleted one followed is
         # followed no more.
