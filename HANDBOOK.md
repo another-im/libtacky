@@ -3033,8 +3033,8 @@ XEP-0050 ad-hoc commands on any entity: list them and run one, stage by stage.
                   notes?: [dict], ...}
     AdhocStageMedia = {data?: string, type?: string, ...}
 
-- `execute`: Run one stage of an ad-hoc command and answer the next stage (form, notes, actions, and default: the action execute stands for, next when the service names none). With form, the filled form is checked first: a required field left empty, a bad boolean or several values for a single-valued field is an error and nothing is sent.
-- `list`: The ad-hoc commands an entity offers, each with the jid to run it at. A command the entity reports under another entity's JID is left out (XEP-0050 §5, since 1.2.1).
+- `execute`: Run one stage of an ad-hoc command and answer the next stage (form, notes, actions, and default: the action execute stands for, next when the service names none). With form, the filled form is checked first: a required field left empty, a bad boolean or several values for a single-valued field is an error and nothing is sent. A refusal is an error reply: the service's text, or ours when it sent none, then the stanza condition in parentheses, always (since 1.5.0; before, only without a text): `Node not found (item-not-found)`. A XEP-0050 condition (bad-sessionid, session-expired, ...) follows in parentheses of its own, last: `That session is gone (bad-request) (bad-sessionid)`.
+- `list`: The ad-hoc commands an entity offers, each with the jid to run it at. A command the entity reports under another entity's JID is left out (XEP-0050 §5, since 1.2.1). A refusal is an error reply: the service's text, or ours when it sent none, then the stanza condition in parentheses, always (since 1.5.0; before, only without a text): `Node not found (item-not-found)`. So item-not-found or service-unavailable (no commands there) is told from remote-server-timeout (could not ask) by the condition, not by the server's words.
 
 `AdhocStage`: One stage of an ad-hoc command.
 
