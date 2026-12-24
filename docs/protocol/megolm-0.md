@@ -853,7 +853,13 @@ that server's account: its keys are read, claimed and sent to at its own
 bare JID (§2.3, §3, §4), not at `G`, which serves remote users alone. An
 `m.room.encrypted` for `G` carries its content's `m.relates_to` beside the
 ciphertext too, as Matrix has it (an edit's, a reply's, a reaction's with
-its emoji); a relation that stands there alone is read as the content's.
+its emoji); a relation that stands there alone is read as the content's,
+the sealed one winning where both are. What stands in the clear is seen by
+the gateway and the homeservers and not protected from them: they learn
+which message an edit, a reply or a reaction belongs to and a reaction's
+emoji, and where the sealed content names none they can set or change them.
+An `m.replace` that stands in the clear alone is an edit only when the
+sealed content has `m.new_content`; else the message is one of its own.
 
 ### 10.1 Which gateway
 
