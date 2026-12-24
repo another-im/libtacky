@@ -417,7 +417,19 @@ fn a_session_key_packet_of_many_kilobytes_is_refused() {
     let mut body = vec![3u8; 9000];
     body[1..9].fill(0);
     body[9] = 18;
-    assert_eq!(openpgp::decrypt(&[packet(1, &body), good].concat(), &a.secret, b"", &[], 0).unwrap_err(), Error::Message);
+    assert_eq!(openpgp::decrypt(&[packet(1, &body), good.clone()].concat(), &a.secret, b"", &[], 0).unwrap_err(), Error::Message);
+    // Nor behind a packet that is passed over: private, unassigned, padding.
+    for tag in [10, 21, 40, 59, 60, 63] {
+        let skipped = packet(tag, b"PGP");
+        let d = openpgp::decrypt(&[skipped.clone(), good.clone()].concat(), &a.secret, b"", &[], 0).unwrap();
+        assert_eq!(&d.plain[..], b"hi", "{tag}");
+        let m = [skipped, packet(1, &body), good.clone()].concat();
+        assert_eq!(openpgp::decrypt(&m, &a.secret, b"", &[], 0).unwrap_err(), Error::Message, "{tag}");
+        // What rPGP would take for the next packets, a message among them.
+        let within = [&body[..8192], &good[..]].concat();
+        let m = [packet(tag, b"PGP"), packet(1, &within)].concat();
+        assert_eq!(openpgp::decrypt(&m, &a.secret, b"", &[], 0).unwrap_err(), Error::Message, "{tag}");
+    }
 }
 
 /// A key as GnuPG often makes one: a primary that certifies alone, a signing

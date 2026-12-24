@@ -549,10 +549,11 @@ fn message_bytes(bytes: &[u8]) -> Result<Cow<'_, [u8]>> {
 
 /// A message, its session key packets walked first: each at most 8 KiB, as
 /// far as rPGP 0.22 reads one before it takes the rest of it for packets of
-/// their own (fixed in 0.23), and no more of them than are tried.
+/// their own (fixed in 0.23), and no more of them than are tried. The other
+/// tags walked are the ones rPGP passes over on its way to them.
 fn read_message(bytes: &[u8]) -> Result<Message<'_>> {
     let (mut at, mut n) = (0, 0);
-    while let Some((1 | 3 | 10 | 21, start, end)) = packet_at(bytes, at) {
+    while let Some((1 | 3 | 10 | 21 | 40..=63, start, end)) = packet_at(bytes, at) {
         n += 1;
         if end - start > 8192 || n > 2 * MAX_ESKS {
             return Err(Error::Message);
