@@ -117,6 +117,7 @@ test anonymous-session-reads-and-publishes-nothing-of-the-account {a ready anony
             }
         }
         $c mux KeepChannel team.dev@mux.example.com [dict create room team@mux.example.com kind text]
+        $c mux KeepChannel team@mux.example.com [dict create room team@mux.example.com kind text] none
         list $bad $published [$c omemo IsEnabled friend@example.org] [$c omemo IsEnabled room@conference.example.com] \
             [$c omemo IsEnabled team.dev@mux.example.com] [$c omemo IsEnabled team@mux.example.com]
     } -result {{} {} 0 0 1 0}

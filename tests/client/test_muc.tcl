@@ -2191,7 +2191,7 @@ proc mux_invites {} {
 
 # The room proj@ and its channel proj.dev@, known here as MUX ones.
 proc mux_known {} {
-    c mux KeepChannel proj@mux.example.com {room proj@mux.example.com kind text}
+    c mux KeepChannel proj@mux.example.com {room proj@mux.example.com kind text} none
     c mux KeepChannel proj.dev@mux.example.com {room proj@mux.example.com kind text}
     c.conn clear
 }
@@ -6313,7 +6313,7 @@ test muc-line-to-a-mux-channel-is-mux's \
     {*}$muc_common \
     -body {
         set ch secure@mux.example.com
-        c mux KeepChannel $ch [dict create room $ch kind text requires {https://ns.another.im/mls/0}]
+        c mux KeepChannel $ch [dict create room $ch kind text requires {https://ns.another.im/mls/0}] none
         c bookmarks item -jid $ch -autojoin 1 -nick me
         tacky::clock freeze
         muc_stream_up 0

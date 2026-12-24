@@ -2333,10 +2333,10 @@ test mux-a-room-s-own-jid-and-its-channels-do-not-change-places \
         set ::csay [list {} text $DEV]
         call room -jid $DEV
         lappend r [c mux MustEncrypt $DEV] [c mux EncryptionOf $DEV] [c omemo IsEnabled $DEV?join] [conflicts]
-    } -result {{} {} none {} 1 omemo 1 {{proj.dev@mux.test.example.com encrypted clear}}}
+    } -result {{} {} none clear 1 omemo 1 {{proj.dev@mux.test.example.com encrypted clear}}}
 
 test mux-a-channel-s-address-not-learnt-yet-takes-nothing-in-the-clear \
-    {room.chan@service of a service known as a MUX one, joined by MUC before anything said what it is: encrypted until its own disco#info says clear; a dotted room elsewhere is as any room} \
+    {room.chan@service of a service known as a MUX one, joined by MUC before anything said what it is: encrypted until its own disco#info says clear; so is a room's own address there (since 1.5.0-beta2); a dotted room elsewhere is as any room} \
     {*}$m2_env -body {
         clear_learn item {}
         set new proj.new@$SVC
@@ -2345,7 +2345,7 @@ test mux-a-channel-s-address-not-learnt-yet-takes-nothing-in-the-clear \
         clear_service [list $CLEAR]
         call room -jid $new
         lappend r [clear_state $new]
-    } -result {1 {} 1 0 0 {none 0 1 0 0}}
+    } -result {1 {} 1 0 1 {none 0 1 0 0}}
 
 test mux-a-chat-encrypted-before-it-was-known-as-a-channel \
     {OMEMO switched on for the room, or a message that came encrypted, before mux knew the channel: its first word that it is clear is not taken; a line only waiting to go says nothing} \
@@ -2623,5 +2623,251 @@ test mux-a-clear-channel-whose-record-went-says-so \
         set e [lsearch -inline -glob [c chatlist get] "*$DEV*"]
         list [c mux ChannelOf $DEV] [c mux EncryptionOf $DEV] [dict getdef $e mux_encryption -] [c mux MustEncrypt $DEV]
     } -result {{} none none 0}
+
+# -- an encrypted lobby (mux-0 §6.4, since 1.5.0-beta2) -------------------------
+
+# The service with the room R (its lobby saying ENC: "" for no field), and
+# nothing else. MUX 0: R answers as a plain MUC room, and so does the domain.
+proc lobby_service {enc {room ""} {mux 1} {feats {muc_membersonly muc_nonanonymous}}} {
+    set ::lsay [list $enc [expr {$room eq "" ? $::ROOM : $room}] $mux $feats]
+    on info {apply {{iq p} {
+        lassign $::lsay enc room mux feats
+        set to [xsearch $iq -get @to]
+        if {$to ni [list $room $::SVC]} { return {error item-not-found} }
+        ok [j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text -name general
+            foreach f [list http://jabber.org/protocol/muc {*}$feats] { j feature -var $f }
+            if {$mux || ($to eq $::SVC && $::svc_mux)} { j feature -var $::NS }
+            if {$mux && $to eq $room} {
+                j #as-is [form ${::NS}#room {join-model invite}]
+                j #as-is [form ${::NS}#channel [list kind text room $room {*}[expr {$enc eq "" ? "" : [list encryption $enc]}]]]
+            }
+        }]
+    }}}
+    set ::svc_mux 1
+    on pubsub {apply {{iq p} {
+        lassign $::lsay enc room
+        ok [j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node urn:xmpp:spaces:0 { j #as-is [lobby_item $room $enc] }
+        }]
+    }}}
+    on create {apply {{iq p} {
+        lassign $::lsay enc room
+        ok [j created -ns $::NS -room $room {*}[expr {$enc eq "" ? "" : [list -encryption $enc]}] {
+            j channel -jid $room -kind text -name general
+        }]
+    }}}
+    on join {apply {{iq p} {
+        lassign $::lsay enc
+        ok [j joined -ns $::NS {*}[expr {$enc eq "" ? "" : [list -encryption $enc]}] {
+            j nick -ns http://jabber.org/protocol/nick -body me
+        }]
+    }}}
+}
+proc lobby_item {jid enc} {
+    j item -id $jid {
+        j conference -ns urn:xmpp:bookmarks:1 -name general {
+            j extensions { j channel -ns $::NS -kind text -position 10 {*}[expr {$enc eq "" ? "" : [list -encryption $enc]}] }
+        }
+    }
+}
+# The lobby's mode learnt from HOW: info, item, created or joined.
+proc lobby_learn {how {jid ""}} {
+    if {$jid eq ""} { set jid $::ROOM }
+    switch -- $how {
+        info { call room -jid $jid }
+        item { call channels -room $jid }
+        created { call create -service $::SVC -name x }
+        joined { dict unset ::handlers pubsub; call join -room $jid }
+    }
+}
+# {encryption must-encrypt pending unwritable OMEMO-channel kept}
+proc lobby_state {{jid ""}} {
+    if {$jid eq ""} { set jid $::ROOM }
+    list [c mux EncryptionOf $jid] [c mux MustEncrypt $jid] [c mux ModePending $jid] [c mux Unwritable $jid] \
+        [c mux IsOmemoChannel $jid] [mode_row $jid]
+}
+proc settled {} {
+    set ::settled {}
+    catch {c bus unsubscribe ::settled_test}
+    c bus subscribe ::settled_test mux:<ModeSettled> {apply {{args} {
+        lappend ::settled [list [dict get $args -jid] [dict get $args -encryption]]
+    }}}
+}
+set LSEALED {omemo 1 0 0 1 encrypted}
+set LCLEAR {none 0 0 0 0 clear}
+set LODD {unsupported 1 0 1 0 unsupported}
+set LPENDING {unknown 1 1 0 0 {}}
+
+foreach how {info item created joined} {
+    test mux-a-lobby-s-mode-is-learnt-from-its-$how \
+        {the room's own word: omemo encrypted, none or nothing clear, any other word encrypted and unwritable; kept for the next start, told to nobody} \
+        {*}$m2_env -body {
+            events ModeConflict
+            set r {}
+            foreach {n enc} {a omemo b none c "" d OMEMO e mls} {
+                set jid $n@$SVC
+                lobby_service $enc $jid
+                lobby_learn $how $jid
+                set m [tacky_mux create %AUTO% -client c]
+                lappend r [lobby_state $jid] [$m MustEncrypt $jid] [$m EncryptionOf $jid]
+                $m destroy
+            }
+            lappend r [conflicts]
+        } -result [list $LSEALED 1 omemo $LCLEAR 0 none $LCLEAR 0 none $LODD 1 unsupported $LODD 1 unsupported {}]
+
+    test mux-an-encrypted-lobby-is-so-for-good-whatever-its-$how-says \
+        {known as omemo, a later answer without the mark changes nothing and the host is told once, over the record's end and the next start; an unknown word neither; known as clear, omemo is taken without a word} \
+        {*}$m2_env -body {
+            events ModeConflict
+            lobby_service omemo; lobby_learn info
+            lobby_service ""; lobby_learn $how; lobby_learn $how
+            set r [list [lobby_state] [conflicts]]
+            lobby_service new; lobby_learn $how
+            lappend r [lobby_state]
+            c mux KeepChannel $ROOM ""
+            lappend r [c mux ChannelOf $ROOM] [c mux MustEncrypt $ROOM] [c omemo IsEnabled $ROOM?join]
+            set m [tacky_mux create %AUTO% -client c]
+            lappend r [$m MustEncrypt $ROOM]
+            $m destroy
+            # Another room: clear, then omemo; then clear is a contradiction.
+            set ::ev(ModeConflict) {}
+            set two two@$SVC
+            lobby_service none $two; lobby_learn info $two
+            lobby_service omemo $two; lobby_learn $how $two
+            lappend r [lobby_state $two] [conflicts]
+            lobby_service "" $two; lobby_learn $how $two
+            lappend r [lobby_state $two] [conflicts]
+        } -result [list $LSEALED [list [list $ROOM encrypted clear]] $LSEALED {} 1 1 1 \
+            $LSEALED {} $LSEALED [list [list two@$SVC encrypted clear]]]
+}
+
+test mux-a-lobby-of-an-unknown-mode-turns-omemo-alone \
+    {encrypted in a way not known here, a lobby is not clear again, and is OMEMO's once it says so} \
+    {*}$m2_env -body {
+        events ModeConflict
+        lobby_service v2; lobby_learn info
+        lobby_service none; lobby_learn info
+        set r [list [lobby_state] [conflicts]]
+        lobby_service omemo; lobby_learn info
+        lappend r [lobby_state]
+    } -result [list $LODD [list [list $ROOM encrypted clear]] $LSEALED]
+
+test mux-a-room-on-a-mux-service-is-pending-until-it-says \
+    {an address on a service known as MUX, with a dot or not, never learnt: nothing in the clear, its encryption unknown, at the next start too; its own answer settles it, told once on the bus with the mode; an address elsewhere is not pending} \
+    {*}$m2_env -body {
+        lobby_service none
+        call service -jid $SVC
+        settled
+        set r [list [lobby_state] [lobby_state a.b@$SVC] [c mux ModePending $ROOM?join] \
+            [c mux ModePending x@conference.example.org] [c mux ModePending $SVC]]
+        set m [tacky_mux create %AUTO% -client c]
+        lappend r [$m ModePending $ROOM] [c omemo IsEnabled $ROOM?join]
+        $m destroy
+        lobby_learn info; lobby_learn info
+        lappend r [lobby_state] $::settled
+        lobby_service omemo a.b@$SVC
+        lobby_learn info a.b@$SVC
+        lappend r [lobby_state a.b@$SVC] [c mux RoomOf a.b@$SVC] $::settled
+    } -result [list $LPENDING $LPENDING 1 0 0 1 1 $LCLEAR [list [list $ROOM none]] \
+        $LSEALED a.b@$SVC [list [list $ROOM none] [list a.b@$SVC omemo]]]
+
+test mux-a-lobby-from-before-its-mode-was-kept-is-pending \
+    {a store of 1.4.2 or beta1: the lobby's record with no mode; its disco#info, without the field on a service of before, settles it as clear} \
+    {*}$m2_env -body {
+        [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] mux_channel [list $ROOM] \
+            [list room $ROOM kind text]]]
+        settled
+        set r [list [lobby_state]]
+        lobby_service ""
+        lobby_learn info
+        lappend r [lobby_state] $::settled
+    } -result [list $LPENDING $LCLEAR [list [list $ROOM none]]]
+
+test mux-a-locked-room-has-no-mode-yet \
+    {a room its maker has not finished answers its disco#info without MUX's feature: no mode is learnt, the service still says it is one, asked once; unlocked, it says its mode} \
+    {*}$m2_env -body {
+        lobby_service omemo $ROOM 0
+        c mux NoteService $ROOM
+        lobby_learn info; lobby_learn info
+        set asked [llength [lsearch -all [lmap i [dict get $::seen info] { xsearch $i -get @to }] $SVC]]
+        set r [list [lobby_state] [c mux ChannelOf $ROOM] $asked]
+        lobby_service omemo
+        lobby_learn info
+        lappend r [lobby_state]
+    } -result [list $LPENDING {} 1 $LSEALED]
+
+test mux-a-service-that-is-mux-no-more-lets-its-rooms-go \
+    {a plain MUC service under the domain of a former MUX one: a room there never learnt is pending until the domain itself says it is none, then a plain room, at the next start too; one known as encrypted stays so} \
+    {*}$m2_env -body {
+        lobby_service omemo two@$SVC
+        lobby_learn info two@$SVC
+        settled
+        lobby_service "" $ROOM 0
+        set ::svc_mux 0
+        set r [list [c mux ModePending $ROOM]]
+        lobby_learn info
+        set m [tacky_mux create %AUTO% -client c]
+        lappend r [lobby_state] $::settled [$m ModePending $ROOM] [$m MustEncrypt two@$SVC]
+        $m destroy
+        lobby_service none; lobby_learn info
+        lappend r [lobby_state] [c mux ModePending other@$SVC]
+    } -result [list 1 {{} 0 0 0 0 {}} [list [list $ROOM {}]] 0 1 $LCLEAR 1]
+
+test mux-only-the-room-s-own-service-says-a-lobby-s-mode \
+    {another room's list, a groupchat or a presence carrying the mark, a headline of a stranger: nothing learnt of the lobby} \
+    {*}$m2_env -body {
+        c mux NoteService $ROOM
+        lobby_service omemo evil@$SVC
+        on pubsub {apply {{iq p} {
+            ok [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:spaces:0 { j #as-is [lobby_item $::ROOM none] }
+            }]
+        }}}
+        call channels -room evil@$SVC
+        # Listed by another room as if it were its channel: encrypted at most.
+        set r [list [c mux MustEncrypt $ROOM]]
+        foreach from [list stranger@elsewhere.example evil@$SVC] {
+            c.conn feed [j message -type headline -from $from {
+                j event -ns http://jabber.org/protocol/pubsub#event {
+                    j items -node urn:xmpp:spaces:0 { j #as-is [lobby_item $::ROOM none] }
+                }
+            }]
+        }
+        c.conn feed [j message -type groupchat -from $ROOM/mallory -id m1 { j body -body hi; j joined -ns $::NS -encryption none }]
+        c.conn feed [j presence -from $ROOM/mallory { j channel -ns $::NS -encryption none }]
+        lappend r [c mux MustEncrypt $ROOM]
+    } -result {1 1}
+
+test mux-a-converted-room-with-a-dot-is-a-room \
+    {a room a.b@service beside a room a (mux-0 §4.4): joined natively it is a room of ours; when a ends, a.b stays bookmarked whether it had said what it is or not, and what waited is joined; a's own channel goes} \
+    {*}$m2_env -body {
+        end_setup
+        set info [dict get $::handlers info]
+        on info [list apply {{info iq p} {
+            set to [xsearch $iq -get @to]
+            if {$to ni {proj.own@mux.test.example.com proj.apart@mux.test.example.com}} { return [{*}$info $iq $p] }
+            ok [j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text -name x
+                j feature -var $::NS
+                j #as-is [form ${::NS}#room {join-model invite}]
+                j #as-is [form ${::NS}#channel [list kind text room $to]]
+            }]
+        }} $info]
+        foreach b {proj.own proj.apart} {
+            c bookmarks Put [dict create jid $b@$SVC name "" autojoin 1 nick me password "" extensions ""]
+            lappend ::server $b@$SVC
+        }
+        call join -room proj.own@$SVC
+        set r [list [c mux MemberState proj.own@$SVC]]
+        on permissions {apply {{iq p} {
+            ok [j permissions -ns $::NS_PERM -version p-9 -allow view -affiliation \
+                [expr {[xsearch $iq -get @to] eq $::ROOM ? "none" : "member"}]]
+        }}}
+        c bus publish <Ready>
+        fake_run
+        lappend r [end_left] [end_marks] [expr {"proj.apart@$SVC" in [c muc Occupancies]}] \
+            [expr {"proj.notes@$SVC" in [c muc Occupancies]}]
+    } -result {member {{proj removed}} {proj.apart proj.own project} 1 0}
 
 cleanupTests
