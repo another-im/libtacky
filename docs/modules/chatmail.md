@@ -28,7 +28,8 @@ A build can leave it out (`WITH_CHATMAIL=0`).
   Polls do not, and a file is at most about 34 MiB: both are refused.
 - A Delta Chat user may have several mail addresses. They are one contact and
   one chat all the same, known by their key: a message goes to every address,
-  and one from any of them is in that chat.
+  and one from any of them is in that chat. `chatmail contact` names the
+  addresses (`addrs`).
 - Invite and Join: `chatmail invite` gives a code and a link to show as a
   QR code; `chatmail join` takes one scanned or pasted. Both sides end up
   verified (`<Verified>`), which is the lock on their messages; before
@@ -69,7 +70,7 @@ these wait, 20 of one sender, for 14 days.
 a verified contact nothing changes until the user says so; show it like a
 changed safety number. When the contact asked to join by an invite of yours
 with the new key, `chatmail accept_key -jid J -fpr F` takes it. A code that
-names another key than the verified one is refused with
+names another key than the one known for its address, verified or not, is refused with
 `{CHATMAIL KEY_DIFFERS fpr}`; ask, then `chatmail join -replace_key 1`.
 
 A group you hear of from somebody you never wrote to is shown, but writing
@@ -101,6 +102,21 @@ mail itself. A new device knows them once the archive has been read.
   shown and nothing learnt from it, to see whether a contact wrote it from a new
   address.
 - Many addresses together can push older waiting messages out of the 200.
+- A contact's list of addresses is their word: it may name some that are not
+  theirs, and messages to them, a group's too, then go there as well. No event
+  tells of a list that came or changed.
+- A message that waited stands where its sender says it was written, by the
+  sender's clock; every other one where it came in. So does one from the archive
+  whose content is fetched from a link. One the user has passed as a notice
+  opens as read.
+- What waited in a group's name stays as an "encrypted message" notice in the
+  chat with the address it came from, also when that is a contact's new one.
+- A group message dated before the group's last change is shown in the group,
+  marked unverified, though its sender is not known to be a member.
+- A device whose clock is behind by more than a minute can miss that a member
+  just added was removed again.
+- An older version on another device of the account shows the encrypted steps of
+  an invite as messages it cannot read.
 
 #### Other OpenPGP clients
 

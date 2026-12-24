@@ -2156,7 +2156,8 @@ It was in the 1.3 betas and parked (tag `park/mls-1.4`). What to know:
   list. After `Open` has the signer, `sender` is the contact and `envelope` the
   address the mail came from; only the SecureJoin `asked` goes by the latter.
   `relays/<FPR>` is the newest signed list; an unsigned keyupdate moves that and
-  never the key.
+  never the key. It says where mail goes only with `who` for that address
+  (`Reach`).
 - SecureJoin v3 (1:1): the first two steps are mails under a passphrase
   (`SealedStep`), tried with every open join and invite, so only the cheap form
   (`securejoin sealed`); from the inviter's key on it is the classic exchange
