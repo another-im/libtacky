@@ -145,15 +145,7 @@ tacky::type::macro livekit_engine {ns} {
     # transform drops the frames of a track it holds no binding for.
     # <Warning> -code e2ee-track -track camera|screen|screen_audio.
     method TrackRefused {jid pc cid what} {
-        catch {$self E2ee unbind $jid $pc $cid}
-        if {[catch {$self Media removeTrack $pc $cid}]
-                && ![catch {::tacky::media backend} b] && $b ne "remote"} {
-            if {$cid ne "screen_audio"} {
-                $self MediaCatch $jid setVideoEnabled $pc -on 0
-                if {$cid eq "screen"} { $self MediaCatch $jid setVideoDevice $pc -id [$self CameraId] }
-            }
-            dict set Sess $jid withheld $cid 1
-        }
+        $self TrackRelease $jid $pc $cid
         set w [dict get {
             camera "the camera was not shared: its encryption failed"
             screen "the screen was not shared: its encryption failed"
@@ -164,6 +156,26 @@ tacky::type::macro livekit_engine {ns} {
         $client emit groupcall <Warning> -jid $jid -reason $w -kind [$self Kind $jid] \
             -code e2ee-track -track $what
         $self Touch $jid
+    }
+
+    # A track of ours that is not to be sent after all (its encryption
+    # refused, TrackRefused; the camera not added, CameraFailed) let go of:
+    # off the pc with its capture where the backend takes it off (the
+    # page; webrtc's camera and screen track, tacky-media ABI 1.10), 1;
+    # else a native backend's sender is turned off and held back
+    # (`withheld`), 0. Never left capturing behind a state that says off.
+    method TrackRelease {jid pc cid} {
+        catch {$self E2ee unbind $jid $pc $cid}
+        if {$pc eq ""} { return 0 }
+        if {![catch {$self Media removeTrack $pc $cid}]} { return 1 }
+        if {![catch {::tacky::media backend} b] && $b ne "remote"} {
+            if {$cid ne "screen_audio"} {
+                $self MediaCatch $jid setVideoEnabled $pc -on 0
+                if {$cid eq "screen"} { $self MediaCatch $jid setVideoDevice $pc -id [$self CameraId] }
+            }
+            dict set Sess $jid withheld $cid 1
+        }
+        return 0
     }
 
     # A track refused its encryption still on our publisher (TrackRefused):
@@ -1135,7 +1147,12 @@ tacky::type::macro livekit_engine {ns} {
                         dict set Sess $jid pub_since [tacky::clock milliseconds]
                     }
                     dict set Sess $jid pub_busy 1
-                    $self CameraOffered $jid [dict get $ev sdp]
+                    # The first offer that carries our shared screen.
+                    set sh [dict get $Sess $jid screen]
+                    set first [expr {[dict getdef $sh on 0] && ![dict getdef $sh offered 0]
+                        && [SdpVideoSends [dict get $ev sdp] screen] > 0}]
+                    if {$first} { dict set Sess $jid screen offered 1 }
+                    $self CameraOffered $jid [dict get $ev sdp] $first
                     # A session whose socket just went takes no offer: it
                     # stays unanswered, and is made again once resumed.
                     if {[catch {$self Lk session offer $lk [dict get $ev sdp]} id]} {
@@ -2441,18 +2458,23 @@ tacky::type::macro livekit_engine {ns} {
     }
 
     # The publisher's offer SDP while a camera is being added: with a
-    # video line that sends (one more than a shared screen's), the camera
-    # is in (the track announced to the SFU ahead of this offer, muted
-    # when set_video turned it off meanwhile); without, the backend did
-    # not add it.
-    method CameraOffered {jid sdp} {
+    # video line that sends and is not the screen's, the camera is in
+    # (the track announced to the SFU ahead of this offer, muted when
+    # set_video turned it off meanwhile); without, the backend did not
+    # add it. The screen's lines are those THIS offer names (msid track
+    # `screen`), not what is shared by now: a screen shared after the
+    # camera's offer was asked is not in it, and counting it took the
+    # camera's own line for the screen's (the camera said failed while it
+    # went on capturing). SCREENFIRST: the offer is the first to carry
+    # our screen, so it may be the screen's own, made before the camera
+    # was there (the page makes its offers itself).
+    method CameraOffered {jid sdp {screenfirst 0}} {
         set want [dict get $Sess $jid adding]
         if {$want eq ""} return
-        # The offer asked before the camera was added: the camera's is
-        # queued behind it (PubOffer).
-        if {[dict getdef [dict get $Sess $jid] pub_stale 0] && [SdpVideoSends $sdp] <= [dict getdef [dict get $Sess $jid screen] on 0]} return
-        # A screen shared already sends one video line of its own.
-        if {[SdpVideoSends $sdp] <= [dict getdef [dict get $Sess $jid screen] on 0]} {
+        if {[SdpVideoSends $sdp] - [SdpVideoSends $sdp screen] <= 0} {
+            # The offer asked before the camera was added: the camera's is
+            # queued behind it (PubOffer).
+            if {$screenfirst || [dict getdef [dict get $Sess $jid] pub_stale 0]} return
             $self CameraFailed $jid ""
             return
         }
@@ -2464,9 +2486,17 @@ tacky::type::macro livekit_engine {ns} {
         $self Touch $jid
     }
 
+    # The camera not added: off in the state, and what the backend did
+    # add let go (TrackRelease), so no camera captures behind a state
+    # that says off and the next set_video adds it afresh; the line a
+    # backend in this process had made leaves with the next offer.
     method CameraFailed {jid reason} {
         dict set Sess $jid adding ""
         dict set Sess $jid camera 0
+        if {[$self TrackRelease $jid [$self Pc $jid pub] video] && [$self OffersOurs]
+                && [dict get $Sess $jid state] eq "joined"} {
+            $self PubOffer $jid
+        }
         set w "the camera could not be added to the call"
         if {$reason ne ""} { append w ": $reason" }
         dict set Sess $jid warning $w
@@ -2475,19 +2505,23 @@ tacky::type::macro livekit_engine {ns} {
     }
 
     # How many of an SDP's m=video lines send: a port, not inactive or
-    # recvonly.
-    proc SdpVideoSends {sdp} {
+    # recvonly; with TRACK only those whose a=msid names that track id.
+    proc SdpVideoSends {sdp {track ""}} {
         set n 0
         set in 0
+        set id ""
         foreach line [split [string map {"\r" ""} $sdp] \n] {
             if {[string match m=* $line]} {
-                if {$in} { incr n }
+                if {$in && ($track eq "" || $id eq $track)} { incr n }
                 set in [expr {[string match m=video* $line] && [lindex [split $line] 1] ne "0"}]
+                set id ""
             } elseif {$in && $line in {a=inactive a=recvonly}} {
                 set in 0
+            } elseif {$in && [string match a=msid:* $line]} {
+                set id [lindex [split [string range $line 7 end]] 1]
             }
         }
-        if {$in} { incr n }
+        if {$in && ($track eq "" || $id eq $track)} { incr n }
         return $n
     }
 
@@ -2708,7 +2742,15 @@ tacky::type::macro livekit_engine {ns} {
                     return
                 }
                 dict unset Sess $jid published screen
-                $self Lk session add_track $lk -cid screen -name screen -kind video -source screen_share -muted 0
+                if {[catch {$self Lk session add_track $lk -cid screen -name screen -kind video \
+                        -source screen_share -muted 0} err]} {
+                    # Not announced, so not shared: the track and its
+                    # capture go again, the call goes on.
+                    $self TrackRelease $jid $pc screen
+                    dict set Sess $jid screen {}
+                    dict set Sess $jid screen_preview {}
+                    error "set_screen_share: the screen could not be announced: $err"
+                }
                 if {$sound} {
                     if {![$self E2ee bind $jid $pc screen_audio -direction send]} {
                         # The picture is shared, its sound never announced.

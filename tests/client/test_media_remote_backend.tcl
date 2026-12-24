@@ -179,6 +179,18 @@ test media-remote-video-added-to-an-open-publisher-asks-the-page \
         set ::rb_page
     } -result {{<MediaOpen> -sid tk-pub -role offer -video 0 -ice_servers {} -sfu publisher} {<MediaAddVideo> -sid tk-pub} {<MediaOpen> -sid tk-1 -role offer -video 1 -ice_servers {}}}
 
+test media-remote-a-camera-not-added-is-asked-of-the-page-again \
+    {a camera asked of an open SFU publisher and not added (removeTrack of `video`, livekit.tcl's CameraFailed) is forgotten without a word to the page, so the next addTrack is <MediaAddVideo> again; it used to be asked once per pc. Another track than the screen and that camera still does not leave a pc} \
+    {*}$rb_env -body {
+        ::tacky::media createPeer pub -command rb_pc_sink -sid tk-pub -emit rb_page -sfu publisher
+        ::tacky::media addTrack pub audio -kind audio -direction sendonly
+        ::tacky::media setLocalDescription pub -type offer
+        ::tacky::media addTrack pub video -kind video -direction sendonly
+        ::tacky::media removeTrack pub video
+        ::tacky::media addTrack pub video -kind video -direction sendonly
+        list [lrange $::rb_page 1 end] [catch {::tacky::media removeTrack pub audio}]
+    } -result {{{<MediaAddVideo> -sid tk-pub} {<MediaAddVideo> -sid tk-pub}} 1}
+
 test media-remote-an-encrypted-calls-pc-says-so-on-open \
     {a pc created with -e2ee 1 (a call whose frames are encrypted) opens with <MediaOpen> -e2ee 1, for the page to fail one whose transform never came; -e2ee 0 says nothing} \
     {*}$rb_env -body {

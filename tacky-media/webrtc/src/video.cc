@@ -582,6 +582,9 @@ struct PeerVideo {
     // another pc or a preview would otherwise go out on a line the peer
     // offered before the caller asked for any video here.
     bool want_on = true;
+    // The sender is on a line of our own making (VideoAddTrack with no
+    // transceiver of the peer's): the one tacky_media_remove_track takes.
+    bool own_line = false;
     // The peer's video, one stream per track attached (ABI 1.6,
     // TACKY_MEDIA_CAP_MULTI_RECEIVE), keyed by the name it was attached
     // with. The sink is declared after the stream it publishes into, so it
@@ -660,6 +663,7 @@ bool VideoAddTrack(Peer* peer, const std::string& track,
     v->local_track = video_track;
     v->camera_track = video_track;
     v->on_screen = false;
+    v->own_line = transceiver == nullptr;
     v->local_handle = track;
     peer->local_tracks[track] = video_track;
     return true;
@@ -860,9 +864,49 @@ bool VideoAddScreenTrack(Peer* peer, const std::string& track) {
     return true;
 }
 
-bool VideoRemoveScreenTrack(Peer* peer, const std::string& track) {
+namespace {
+
+// The camera's sender forgotten: what it held let go, a later VideoAddTrack
+// starts afresh (a renegotiation that ended it, or its removal).
+void ForgetSender(Peer* peer) {
     PeerVideo* v = peer->video;
-    if (v == nullptr || v->screen.sender == nullptr || v->screen.handle != track) return false;
+    if (v->holds_camera) ReleaseCamera(peer->tag());
+    v->holds_camera = false;
+    if (v->holds_screen) ReleaseScreen(peer->tag());
+    v->holds_screen = false;
+    v->on_screen = false;
+    v->dark = false;
+    v->own_line = false;
+    peer->local_tracks.erase(v->local_handle);
+    v->local_track = nullptr;
+    v->camera_track = nullptr;
+    v->screen_track = nullptr;
+    v->screen_source = nullptr;
+    v->next_camera.reset();
+    v->sender = nullptr;
+    v->local_handle.clear();
+}
+
+}  // namespace
+
+bool VideoRemoveTrack(Peer* peer, const std::string& track) {
+    PeerVideo* v = peer->video;
+    if (v == nullptr) return false;
+    // The camera's sender on a line we added: its camera closed (unless a
+    // preview or another pc holds it), the sender off the pc.
+    if (v->sender != nullptr && v->own_line && v->local_handle == track) {
+        auto sender = v->sender;
+        ForgetSender(peer);
+        v->want_on = true;
+        auto gone = peer->pc()->RemoveTrackOrError(sender);
+        if (!gone.ok()) {
+            RTC_LOG(LS_WARNING) << "tacky: video track " << track << " not removed: "
+                                << gone.message();
+            sender->SetTrack(nullptr);
+        }
+        return true;
+    }
+    if (v->screen.sender == nullptr || v->screen.handle != track) return false;
     ScreenTrackRelease(peer);
     // The sender leaves the pc: its line is inactive in the next offer.
     auto gone = peer->pc()->RemoveTrackOrError(v->screen.sender);
@@ -1129,20 +1173,7 @@ void VideoReap(Peer* peer) {
     if (sender_gone) {
         RTC_LOG(LS_INFO) << "tacky: video sender " << v->local_handle
                          << " ended by a renegotiation";
-        if (v->holds_camera) ReleaseCamera(peer->tag());
-        v->holds_camera = false;
-        if (v->holds_screen) ReleaseScreen(peer->tag());
-        v->holds_screen = false;
-        v->on_screen = false;
-        v->dark = false;
-        peer->local_tracks.erase(v->local_handle);
-        v->local_track = nullptr;
-        v->camera_track = nullptr;
-        v->screen_track = nullptr;
-        v->screen_source = nullptr;
-        v->next_camera.reset();
-        v->sender = nullptr;
-        v->local_handle.clear();
+        ForgetSender(peer);
     }
     if (v->screen.sender != nullptr && !screen_live) {
         RTC_LOG(LS_INFO) << "tacky: screen track " << v->screen.handle

@@ -192,8 +192,10 @@ proc ::tacky::media::native::SetLocalDescription {pc args} {
 # ABI 1.6: the pair is another native library's (a frame cipher's binding
 # hands it to Tcl as two integers); the binding passes it on.
 # A pc's tracks stay for its life here, but the screen's own (ABI 1.10, the
-# `screenTrack` capability: addTrack -source screen): that one leaves the pc,
-# its capture let go, and the caller asks for the pc's next offer. Without
+# `screenTrack` capability: addTrack -source screen) and a video track on a
+# line the pc made itself (a camera added and not wanted after all): those
+# leave the pc, the capture let go, and the caller asks for the pc's next
+# offer. Without
 # the capability an SFU call's shared screen is muted and let go instead.
 proc ::tacky::media::native::RemoveTrack {pc track} {
     variable B

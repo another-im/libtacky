@@ -2510,6 +2510,126 @@ test matrixrtc-with-a-screen-track-the-camera-is-added-while-the-screen-is-share
         set out
     } -result {{audio screen video} 0 1 1 1 1 0 {-cid video -kind video} 1 0 {audio screen video screen} screen 2 0}
 
+# The publisher's SDP as the backends write it: audio, then one sendonly
+# video line per msid track id named.
+proc ::mxr::sdpOf {args} {
+    set sdp "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendonly\r\n"
+    foreach id $args { append sdp "m=video 9 UDP/TLS/RTP/SAVPF 96\r\na=msid:tacky $id\r\na=sendonly\r\n" }
+    return $sdp
+}
+proc ::mxr::camState {} {
+    set st [lindex [c groupcall get -jid $::mxg::BOBJID] 0]
+    list [dict get $st camera] [dict get $st video] [dict get $st screen]
+}
+
+test matrixrtc-a-screen-shared-after-the-cameras-offer-was-asked-does-not-fail-the-camera \
+    {set_video on, then set_screen_share on before the camera's offer came back (review M1): that offer has the camera's line alone, and the screen shared by now is not counted against it; the camera is on, announced, no warning, and the screen's offer follows the answer. On the page's kind of backend the same, and its offer of the screen alone, made before the camera was there, does not fail the camera either} \
+    {*}$::mxr::env -body {
+        set out {}
+        foreach kind {webrtc page} {
+            if {$kind eq "webrtc"} {
+                ::mxr::webrtcMock screenTrack 1
+            } else {
+                mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
+                ::tacky::media open mock
+            }
+            ::mxr::joined
+            ::mxr::answered
+            set jid $::mxg::BOBJID
+            set pub [lindex [mockmedia::calls CreatePeer] 1 0]
+            set w [llength [::mxr::ev <Warning>]]
+            set n [::mxr::offers]
+            c groupcall set_video -jid $jid -on 1
+            c groupcall set_screen_share -jid $jid -enabled 1
+            # The camera's offer, asked before the screen was there.
+            mockmedia::drive localDescription $pub [::mxr::sdpOf [expr {$kind eq "webrtc" ? "video" : "c4m3ra"}]] offer
+            ::mxg::pump
+            set r [list [::mxr::camState] [expr {[llength [::mxr::ev <Warning>]] - $w}] \
+                [lrange [lindex [::mxr::lk::calls session add_track] end] 1 4] [llength [mockmedia::calls RemoveTrack]]]
+            ::mxr::answered
+            lappend r [expr {[::mxr::offers] - $n}]
+            lappend out $r
+            c groupcall leave -jid $jid
+            ::mxg::pump
+            ::mxr::reset
+            mockmedia::reset
+        }
+        # The page, the other way round: its screen's own offer comes while
+        # the camera is being added, then the camera's.
+        mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
+        ::tacky::media open mock
+        ::mxr::joined
+        set pub [lindex [mockmedia::calls CreatePeer] 1 0]
+        c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1
+        c groupcall set_video -jid $::mxg::BOBJID -on 1
+        mockmedia::drive localDescription $pub [::mxr::sdpOf screen] offer
+        ::mxg::pump
+        lappend out [list [::mxr::camState] [llength [::mxr::ev <Warning>]]]
+        mockmedia::drive localDescription $pub [::mxr::sdpOf screen c4m3ra] offer
+        ::mxg::pump
+        lappend out [list [::mxr::camState] [llength [::mxr::ev <Warning>]]]
+        # A later offer with the screen alone is the camera not added.
+        c groupcall set_video -jid $::mxg::BOBJID -on 0
+        ::tacky::media open mock
+        set out
+    } -result {{{1 1 1} 0 {-cid video -kind video} 0 2} {{1 1 1} 0 {-cid video -kind video} 0 2} {{0 0 1} 0} {{1 1 1} 0}}
+
+test matrixrtc-a-camera-that-was-not-added-is-let-go-and-can-be-tried-again \
+    {a camera the backend could not add (it says so while adding, or its offer has no camera line) is off in the state with a <Warning> and what was added is released: the track taken off the pc, on a backend in this process with a new offer for the line it had made; the next set_video adds it afresh and it comes up; with a screen shared meanwhile an offer of the screen's line alone is still the camera not added. The same on the page's kind of backend, without an offer of ours} \
+    {*}$::mxr::env -body {
+        set out {}
+        foreach kind {webrtc page} {
+            if {$kind eq "webrtc"} {
+                ::mxr::webrtcMock screenTrack 1
+            } else {
+                mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1]
+                ::tacky::media open mock
+            }
+            ::mxr::joined
+            ::mxr::answered
+            set jid $::mxg::BOBJID
+            set pub [lindex [mockmedia::calls CreatePeer] 1 0]
+            set n [::mxr::offers]
+            c groupcall set_video -jid $jid -on 1
+            ::tacky::media::emit $pub error op attachVideoSender reason "no camera could be opened" fatal 0
+            ::mxg::pump
+            set r [list [::mxr::camState] [dict get [lindex [::mxr::ev <Warning>] end] -reason] \
+                [lmap x [mockmedia::calls RemoveTrack] { lindex $x 1 }]]
+            # The offer asked with the camera, then the one that takes its line off.
+            mockmedia::drive localDescription $pub [::mxr::sdpOf video] offer
+            ::mxr::answered
+            mockmedia::drive localDescription $pub [::mxr::sdpOf] offer
+            ::mxr::answered
+            lappend r [expr {[::mxr::offers] - $n}] [::mxr::camState]
+            # Tried again: added afresh, and on.
+            c groupcall set_video -jid $jid -on 1
+            mockmedia::drive localDescription $pub [::mxr::sdpOf video] offer
+            ::mxr::answered
+            lappend r [llength [lmap x [mockmedia::calls AddTrack] { if {[lindex $x 1] ne "video"} continue; set x }]] \
+                [::mxr::camState]
+            lappend out $r
+            c groupcall leave -jid $jid
+            ::mxg::pump
+            ::mxr::reset
+            mockmedia::reset
+        }
+        # A screen shared and offered, then the camera not in a later offer.
+        ::mxr::webrtcMock screenTrack 1
+        ::mxr::joined
+        ::mxr::answered
+        set pub [lindex [mockmedia::calls CreatePeer] 1 0]
+        c groupcall set_screen_share -jid $::mxg::BOBJID -enabled 1
+        mockmedia::drive localDescription $pub [::mxr::sdpOf screen] offer
+        ::mxr::answered
+        c groupcall set_video -jid $::mxg::BOBJID -on 1
+        mockmedia::drive localDescription $pub [::mxr::sdpOf screen] offer
+        ::mxg::pump
+        lappend out [list [::mxr::camState] [lmap x [mockmedia::calls RemoveTrack] { lindex $x 1 }] \
+            [c groupcall in_call -jid $::mxg::BOBJID]]
+        ::tacky::media open mock
+        set out
+    } -result {{{0 0 0} {the camera could not be added to the call: no camera could be opened} video 2 {0 0 0} 2 {1 1 0}} {{0 0 0} {the camera could not be added to the call: no camera could be opened} video 1 {0 0 0} 2 {1 1 0}} {{0 0 1} video 1}}
+
 proc ::mxr::lostOp {op args} {
     set r [::mockmedia::Op $op {*}$args]
     if {$op eq "AttachVideoSender" && [lindex $args 1] eq "screen" && $::mxr::LoseScreen} {

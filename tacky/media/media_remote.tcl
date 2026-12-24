@@ -367,6 +367,15 @@ proc ::tacky::media::remote::AddTrack {h track args} {
 proc ::tacky::media::remote::RemoveTrack {h track} {
     variable Peer
     if {![info exists Peer($h)]} { error "no such peer connection: $h" }
+    # The camera asked of an SFU publisher that is up (<MediaAddVideo>) and
+    # not added (the page said media_failed, or its offer has no camera):
+    # forgotten, so the next addTrack asks the page again (since 1.5.0;
+    # it asked once per pc, and a camera refused once could not be tried
+    # again in that call). Nothing is told to the page: it added nothing.
+    if {$track eq "video" && [dict get $Peer($h) opened] && [dict get $Peer($h) sfu] eq "publisher"} {
+        dict set Peer($h) video 0
+        return
+    }
     if {$track ne "screen" || ![dict get $Peer($h) opened] || [dict get $Peer($h) sfu] ne "publisher"} {
         error "removeTrack: only an SFU publisher's screen leaves a pc"
     }
