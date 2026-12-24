@@ -1,0 +1,403 @@
+# What becomes of OpenPGP messages (XEP-0374) a device read before it had the
+# account's key, on the fixture of ox_fixture.tcl: ann's second device, client
+# d (ann@example.net/tablet) with a store of its own, comes to the archive of
+# her chat with bob with OpenPGP off, or on and without the key, and gets the
+# key later. The archive is what the two wrote, served a page of <result/>s
+# through message IngestMamBatch, and to d's own queries as a server serves it.
+# protocols: openpgp
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::oxfixture
+
+namespace eval ::oh {
+    variable N 6
+    variable BOB bob@example.org
+}
+proc ::oh::newD {} {
+    catch {d destroy}
+    catch {removeDirectory ox-d}
+    set dir [makeDirectory ox-d]
+    file mkdir [file join $dir data] [file join $dir cache]
+    uplevel #0 [list tacky_client d -host example.net -port 5222 -username ann -password pass -resource tablet \
+        -owner ::oxf::owner -data-dir [file join $dir data] -cache-dir [file join $dir cache]]
+    dict set ::oxf::Dev d ann@example.net/tablet
+    set ::oxf::Asked(d) {}
+    d conn configure -bound-jid ann@example.net/tablet
+    d setting set -key messages_from_strangers -value 1
+}
+set ::oh::common [::oxf::makeEnv {
+    ::oh::newD
+    set ::oh::Queries {}
+    set ::oh::Cut 0
+    set ::oh::Handed 0
+}]
+
+# The fixture's pump, with d beside it.
+proc ::oh::pump {} {
+    for {set i 0} {$i < 400} {incr i} {
+        ::oxf::pump
+        set written [d conn get_written]
+        d conn clear
+        foreach s $written {
+            switch -- [dict get $s tag] {
+                iq { if {![::oh::mam $s]} { ::oxf::iq d $s } }
+                message { lappend ::oxf::Dropped [list d $s] }
+            }
+        }
+        update
+        if {![llength $written] && ![llength [d conn get_written]]} { if {[incr quiet] > 3} break } else { set quiet 0 }
+    }
+}
+
+# d's own query of the archive: the page a server gives (start, after, max).
+proc ::oh::mam {s} {
+    set q [lindex [xsearch $s query -ns urn:xmpp:mam:2] 0]
+    if {$q eq "" || [xsearch $s -get @type] ne "set"} { return 0 }
+    set opt {}
+    foreach f [xsearch $q x -ns jabber:x:data field -gather node] {
+        dict set opt [xsearch $f -get @var] [xsearch $f value -get body]
+    }
+    set set [lindex [xsearch $q set -ns http://jabber.org/protocol/rsm] 0]
+    set max [xsearch $set max -get body]
+    if {$max eq ""} { set max 50 }
+    set after [xsearch $set after -get body]
+    if {![dict exists $opt with]} {
+        d conn feed [j iq -type result -id [xsearch $s -get @id] -to [::oxf::full d] { j fin -ns urn:xmpp:mam:2 -complete true }]
+        return 1
+    }
+    lappend ::oh::Queries $opt
+    if {$::oh::Cut} { return 1 }
+    set all [archive]
+    set from 0
+    if {[dict exists $opt start]} {
+        set from [llength $all]
+        for {set i 0} {$i < [llength $all]} {incr i} {
+            set st [xsearch [lindex $all $i] forwarded -ns urn:xmpp:forward:0 delay -ns urn:xmpp:delay -get @stamp]
+            if {[ParseTimestamp $st] >= [ParseTimestamp [dict get $opt start]]} { set from $i; break }
+        }
+    }
+    if {$after ne ""} { set from [expr {[lsearch -exact [lmap r $all { xsearch $r -get @id }] $after] + 1}] }
+    set page [lrange $all $from [expr {$from + $max - 1}]]
+    foreach r $page {
+        dict set r attrs queryid [xsearch $q -get @queryid]
+        d conn feed [j message -to [::oxf::full d] { j #as-is $r }]
+    }
+    set ids [lmap r $page { xsearch $r -get @id }]
+    d conn feed [j iq -type result -id [xsearch $s -get @id] -to [::oxf::full d] {
+        j fin -ns urn:xmpp:mam:2 {*}[if {$from + $max >= [llength $all]} {string cat {-complete true}}] {
+            j set -ns http://jabber.org/protocol/rsm {
+                if {[llength $ids]} { j first -body [lindex $ids 0]; j last -body [lindex $ids end] }
+            }
+        }
+    }]
+    return 1
+}
+
+proc ::oh::rowOf {cl chat body} {
+    foreach r [dict get [$cl message messagestore get latest $chat 90] messages] {
+        if {[dict get $r content type] eq "text" && [dict get $r content body] eq $body} { return $r }
+    }
+}
+# ann (c) and bob (e) write to each other: N each, a reply, an edit, a
+# reaction and a retraction; receipts go with them. What each wrote reaches
+# the other.
+proc ::oh::talk {} {
+    variable N
+    variable BOB
+    set ann ann@example.net
+    ::oxf::up
+    ::oxf::keys
+    c ox set_enabled -jid $BOB -value 1
+    e ox set_enabled -jid $ann -value 1
+    ::oxf::pump
+    set ::oh::from [llength $::oxf::Dropped]
+    for {set i 1} {$i <= $N} {incr i} {
+        c message send -chat $BOB -body a$i
+        deliver
+        e message send -chat $ann -body b$i {*}[if {$i == 3} {list -reply_to_id [dict get [rowOf e $ann a3] id]}]
+        deliver
+    }
+    c message edit -chat $BOB -id [dict get [rowOf c $BOB a2] id] -body "a2 edited"
+    e message edit -chat $ann -id [dict get [rowOf e $ann b4] id] -body "b4 edited"
+    deliver
+    e message react -chat $ann -id [dict get [rowOf e $ann a1] id] -emoji 👍
+    e message retract -chat $ann -id [dict get [rowOf e $ann b5] id]
+    deliver
+}
+variable ::oh::Handed 0
+proc ::oh::deliver {} {
+    for {set k 0} {$k < 6} {incr k} {
+        ::oxf::pump
+        set at [expr {max($::oh::Handed, $::oh::from)}]
+        set new [lrange $::oxf::Dropped $at end]
+        set ::oh::Handed [llength $::oxf::Dropped]
+        if {![llength $new]} return
+        foreach d $new { lassign $d cl s; ::oxf::hand $cl [expr {$cl eq "c" ? "e" : "c"}] $s }
+    }
+}
+
+# The archive of ann's chat with bob, a second apart, an hour ago.
+proc ::oh::archive {} {
+    set out {}
+    set n 0
+    foreach d [lrange $::oxf::Dropped $::oh::from $::oh::to] {
+        lassign $d cl s
+        if {$cl eq "d"} continue
+        dict set s attrs from [::oxf::full $cl]
+        dict set s attrs to [::oxf::bare [expr {$cl eq "c" ? "e" : "c"}]]
+        lappend out [j result -ns urn:xmpp:mam:2 -id arch[format %05d [incr n]] {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp [clock format [expr {$::oh::t0 + $n}] -format "%Y-%m-%dT%H:%M:%SZ" -timezone :UTC]
+                j #as-is [dict replace $s ns jabber:client]
+            }
+        }]
+    }
+    return $out
+}
+proc ::oh::freeze {} {
+    set ::oh::to [expr {[llength $::oxf::Dropped] - 1}]
+    set ::oh::t0 [expr {[clock seconds] - 3600}]
+}
+proc ::oh::read {} {
+    lassign [d message IngestMamBatch $::oh::BOB [dict create messages [archive]]] parsed toStore
+    d message messagestore store $toStore
+    pump
+}
+proc ::oh::dUp {} {
+    d conn fire_ready 0
+    pump
+    d conn feed [j iq -type set -id [incr ::oxf::Push]push {
+        j query -ns jabber:iq:roster { j item -jid $::oh::BOB -subscription both }
+    }]
+    pump
+}
+proc ::oh::on {} { d setting set -key openpgp_enabled -value 1; pump }
+proc ::oh::restore {} {
+    set ::oh::b ""
+    c ox backup -command [list set ::oh::b]
+    ::oxf::pump
+    set ::oh::got ""
+    d ox restore -code [dict get $::oh::b code] -command [list set ::oh::got] -onerror [list set ::oh::got]
+    pump
+    expr {$::oh::got eq [c ox fingerprint]}
+}
+# What a host reads of d's chat with bob. A message taken back in the clear
+# beside its sealed retraction, before the key was here, is gone with nothing
+# to open: how it was encrypted is all that differs then.
+proc ::oh::state {} {
+    set page [dict get [d message messagestore get latest $::oh::BOB 200] messages]
+    set entry [d chatlist EntryFor $::oh::BOB]
+    list [lmap r $page {
+        list [if {[dict getdef $r retracted 0]} {string cat RETRACTED} else {dict getdef [dict get $r content] body ""}] \
+            [if {![dict getdef $r retracted 0]} {dict getdef $r encryption ""}] [dict getdef $r is_outgoing 0] [dict getdef $r untrusted_sender 0] \
+            [expr {[dict getdef $r edited_ts 0] ne "" && [dict getdef $r edited_ts 0] > 0}] [dict keys [dict getdef $r reactions {}]] \
+            [expr {[dict getdef $r reply_id ""] ne ""}]
+    }] [dict getdef $entry unread 0]
+}
+proc ::oh::bodies {} { lmap r [lindex [state] 0] { lindex $r 0 } }
+proc ::oh::events {module event} {
+    lmap e $::_emitted {
+        if {[lindex $e 0] ne $module || [lindex $e 1] ne $event || [dict getdef [lrange $e 2 end] -acc ""] ne "ann@example.net"} continue
+        lrange $e 2 end
+    }
+}
+# The alerts for d's rows: client c is the same account, and tells of bob's
+# live messages on its own time; the archive's are an hour old.
+proc ::oh::alerts {} {
+    lmap e [events notify <Notify>] {
+        if {[dict get $e -timestamp] / 1000000 > $::oh::t0 + 1800} continue
+        set e
+    }
+}
+# The state of a device that had the key before it read the archive.
+proc ::oh::keyFirst {} {
+    newD
+    dUp
+    on
+    restore
+    read
+    set s [state]
+    newD
+    return $s
+}
+# The rows as a version before this filed them: nothing of the envelope kept.
+proc ::oh::strip {{which ""}} {
+    [[d store] db] eval "UPDATE chat_message SET raw_xml=
+        substr(raw_xml, 1, instr(raw_xml, '<openpgp') - 1) || substr(raw_xml, instr(raw_xml, '</openpgp>') + 10)
+        WHERE instr(raw_xml, '<openpgp') > 0 $which"
+}
+
+test oxh-the-key-after-the-archive-opens-the-messages-in-place {
+    the archive read with OpenPGP off is one notice a stanza; turned on and the key restored, the rows become the messages where they stand: each once, in order, signed and trusted, the edits, the reaction, the retraction and the reply applied, the receipts gone, the unread count that of a device that had the key first; no notification for any, and one catch-up told for a batch, not one for each; no query of the archive
+} {*}$::oh::common -body {
+    ::oh::talk
+    ::oh::freeze
+    set first [::oh::keyFirst]
+    ::oh::dUp
+    ::oh::read
+    set out [list [expr {[llength [::oh::bodies]] > 15}] \
+        [lsort -unique [lmap r [lindex [::oh::state] 0] { lindex $r 1 }]]]
+    ::oh::on
+    set ::_emitted {}
+    lappend out [::oh::restore]
+    lappend out [::oh::bodies] [expr {[::oh::state] eq $first}] [llength [::oh::alerts]] \
+        [expr {[llength [::oh::events message <CatchupDone>]] < 6}] [llength $::oh::Queries]
+    ::oh::read
+    lappend out [expr {[::oh::state] eq $first}]
+} -result {1 {{} unreadable:urn:xmpp:openpgp:0} 1 {a1 b1 {a2 edited} b2 a3 b3 a4 {b4 edited} a5 RETRACTED a6 b6} 1 0 1 0 1}
+
+test oxh-what-an-earlier-version-filed-comes-from-the-archive {
+    the same with rows that keep nothing of their envelope, as versions before this filed them: their stanzas are asked for once more, by few queries, and open the same; what the archive has no more stays the notice and is not asked for again at the next session
+} {*}$::oh::common -body {
+    ::oh::talk
+    ::oh::freeze
+    set first [::oh::keyFirst]
+    ::oh::dUp
+    ::oh::read
+    ::oh::strip
+    ::oh::on
+    ::oh::restore
+    set out [list [expr {[::oh::state] eq $first}] [expr {[llength $::oh::Queries] in {1 2}}]]
+    ::oh::newD
+    ::oh::dUp
+    ::oh::read
+    ::oh::strip
+    set ::oh::to $::oh::from
+    ::oh::on
+    ::oh::restore
+    lappend out [lindex [::oh::bodies] 0] [llength [lsearch -all [::oh::bodies] "Encrypted message (OpenPGP)"]]
+    set ::oh::Queries {}
+    d conn fire_ready 0
+    ::oh::pump
+    lappend out [llength $::oh::Queries]
+} -match glob -result {1 1 a1 [1-9]* 0}
+
+test oxh-a-siblings-key-and-a-switch-turned-on-open-them-too {
+    the key from the sync store, and the module turned off while messages came and on again with the key there: opened in both cases
+} {*}$::oh::common -body {
+    ::oh::talk
+    ::oh::freeze
+    set first [::oh::keyFirst]
+    ::oh::dUp
+    ::oh::on
+    ::oh::read
+    d ox TakeEntry [[c sync tier secret] own_get openpgp-secret]
+    ::oh::pump
+    set out [expr {[::oh::state] eq $first}]
+    ::oh::newD
+    ::oh::dUp
+    ::oh::on
+    ::oh::restore
+    d setting set -key openpgp_enabled -value 0
+    ::oh::pump
+    ::oh::read
+    lappend out [lsort -unique [lmap r [lindex [::oh::state] 0] { lindex $r 1 }]]
+    ::oh::on
+    lappend out [expr {[::oh::state] eq $first}]
+} -result {1 {{} unreadable:urn:xmpp:openpgp:0} 1}
+
+test oxh-a-server-that-does-not-answer-leaves-them-for-the-next-session {
+    the archive, or bob's PEP, that does not answer: the rows stay notices, and open at the next session
+} {*}$::oh::common -body {
+    ::oh::talk
+    ::oh::freeze
+    set first [::oh::keyFirst]
+    set out {}
+    foreach what {archive pep} {
+        ::oh::newD
+        ::oh::dUp
+        ::oh::read
+        if {$what eq "archive"} { ::oh::strip; set ::oh::Cut 1 } else { set ::oxf::Mute bob@example.org }
+        tacky::clock freeze
+        ::oh::on
+        ::oh::restore
+        tacky::clock advance 130000
+        ::oh::pump
+        tacky::clock thaw
+        lappend out [lsort -unique [lmap r [lindex [::oh::state] 0] { lindex $r 1 }]]
+        set ::oh::Cut 0
+        set ::oxf::Mute {}
+        d conn fire_ready 0
+        ::oh::pump
+        lappend out [expr {[::oh::state] eq $first}]
+    }
+    set out
+} -result {{{} unreadable:urn:xmpp:openpgp:0} 1 {{} unreadable:urn:xmpp:openpgp:0} 1}
+
+test oxh-what-was-told-of-as-a-notice-is-not-told-of-again {
+    messages that come live while OpenPGP is off are alerted for as notices; opened later they alert for nothing more, and a message after them does as ever
+} {*}$::oh::common -body {
+    ::oh::talk
+    ::oh::freeze
+    ::oh::dUp
+    # Client c hears nothing from here on: once its own alerts are out
+    # (the wait below), every one is d's.
+    set feed {{body} {
+        set el [::tacky::xmpp::ox signcrypt ann@example.net [list [j body -body $body]] [list [c ox public]] [e ox secret]]
+        d conn feed [j message -type chat -id l$body -from bob@example.org/laptop -to ann@example.net { j #as-is $el; j body -body fallback; j origin-id -ns urn:xmpp:sid:0 -id l$body }]
+        ::oh::pump
+    }}
+    set wait {{} { set ::oh::w 0; after 1500 {set ::oh::w 1}; vwait ::oh::w; ::oh::pump }}
+    apply $wait
+    set ::_emitted {}
+    foreach b {one two} { apply $feed $b }
+    apply $wait
+    set out [list [expr {[llength [::oh::events notify <Notify>]] > 0}]]
+    set ::_emitted {}
+    ::oh::on
+    ::oh::restore
+    apply $wait
+    lappend out [::oh::bodies] [llength [::oh::events notify <Notify>]]
+    apply $feed three
+    apply $wait
+    lappend out [expr {[llength [::oh::events notify <Notify>]] > 0}]
+} -result {1 {one two} 0 1}
+
+test oxh-what-does-not-open-is-tried-once {
+    a message sealed to another key among the ones that open: it says it is an OpenPGP message that cannot be read, the rest open, and a later session does not try it again
+} {*}$::oh::common -body {
+    ::oh::talk
+    # One more, to a key nobody here has.
+    set k [::tacky::openpgp keygen "" xmpp:eve@example.com]
+    lappend ::oxf::Dropped [list e [j message -type chat -id alien -to ann@example.net {
+        j openpgp -ns urn:xmpp:openpgp:0 -body [binary encode base64 [::tacky::openpgp encrypt x -to [list [dict get $k public]]]]
+        j body -body fallback
+    }]]
+    ::oh::freeze
+    ::oh::dUp
+    ::oh::read
+    ::oh::on
+    ::oh::restore
+    set out [list [lindex [::oh::bodies] 0] [lindex [::oh::bodies] end]]
+    set ::_emitted {}
+    d conn fire_ready 0
+    ::oh::pump
+    lappend out [llength [::oh::events message <Edited>]]
+} -result {a1 {Encrypted message (OpenPGP)} 0}
+
+test oxh-a-long-history-opens-in-slices {
+    six hundred messages of bob's, read without the key, every other one with nothing kept of its envelope: all of them opened, signed and in order, a few at a time, told a batch at a time, the archive read once through
+} {*}$::oh::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set ::oh::from [llength $::oxf::Dropped]
+    for {set i 1} {$i <= 600} {incr i} {
+        set el [::tacky::xmpp::ox signcrypt ann@example.net [list [j body -body m$i]] [list [c ox public]] [e ox secret]]
+        lappend ::oxf::Dropped [list e [j message -type chat -id m$i -to ann@example.net { j #as-is $el; j origin-id -ns urn:xmpp:sid:0 -id m$i }]]
+    }
+    ::oh::freeze
+    ::oh::dUp
+    ::oh::read
+    ::oh::on
+    ::oh::strip "AND timestamp / 1000000 % 2 = 0"
+    set t [clock milliseconds]
+    ::oh::restore
+    puts "six hundred messages opened: [expr {[clock milliseconds] - $t}] ms"
+    set rows [lmap r [d message messagestore rows $::oh::BOB] { if {[dict get $r kind] ne "message"} continue; set r }]
+    list [llength $rows] [expr {[lmap r $rows { dict get $r body }] eq [lmap i [lseq 1 600] { string cat m$i }]}] \
+        [lsort -unique [lmap r $rows { list [dict get $r encryption] [expr {[dict get $r sender_fp] eq "pgp:[e ox fingerprint]"}] }]] \
+        [expr {[llength [::oh::events message <CatchupDone>]] <= 70}] [expr {[llength $::oh::Queries] <= 7}]
+} -result {600 1 {{openpgp 1}} 1 1}
+
+cleanupTests

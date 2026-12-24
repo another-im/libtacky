@@ -30,7 +30,9 @@ by itself (only while OpenPGP is on there too). For any other:
 
 - `ox backup` answers a 24-character code and stores the key on the server
   encrypted with it. Show the code once; the library keeps no copy.
-- `ox restore -code` brings the key to a new device.
+- `ox restore -code` brings the key to a new device. Messages it read before
+  that show as ones it cannot read, and open in place once the key is there;
+  nothing has to be fetched again.
 - An account backup (`backup export`) leaves the key out: that code is its
   backup.
 - `ox ensure -new 1` makes another key when the old one is lost. Say first

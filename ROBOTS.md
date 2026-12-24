@@ -2316,6 +2316,12 @@ Megolm"), reshaped:
   restamped when it is sent (`StampOpenpgp`), and `client write` is the last
   gate (`message OpenpgpRefuses`): a new message with content for a contact
   goes through `Sealer` or `groupcall Post`, or it is refused there.
+- What was filed as a notice before the key was here opens in place
+  (ox.tcl `OpenOld`, `message OpenWaiting`), chat by chat, oldest first, the
+  contact's keys read first, ten a turn; the envelope is the row's own
+  (omemo.tcl keeps it), or, for a row a version before 1.5.0 final filed, the
+  archive's. The store's entry `old` says that nothing is left. 4 ms a message
+  (2026-12-24). tests/client/test_ox_history.tcl.
 - Not done: rooms, syncing the chats' choice and the trust between devices,
   a real server and another client (the rigs), the browser build's figures.
 
