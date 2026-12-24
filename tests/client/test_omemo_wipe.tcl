@@ -750,3 +750,117 @@ test omemo-wipe-cut-by-a-disconnect-ends {a wipe whose connection goes while its
             tacky::clock thaw -drop
         }
     } -result {1 0 {1 1} 1 0 {1 1}}
+
+# One round trip: what is written now is answered in order, each answer to a
+# publish of a device list behind the +notify the server sends us of it.
+# $after, a script, runs once those have come: what another device does then;
+# with $ahead its +notify overtakes our answers.
+proc ::test::omwipe::trip {{after {}} {ahead 0}} {
+    variable JBARE; variable JULIET; variable NS_EVENT
+    set heard {}
+    foreach s [c written] {
+        set id [xsearch $s -get @id]
+        if {[dict get $s tag] ne "iq" || [info exists ::tripped($id)]
+                || [xsearch $s -get @type] ni {get set}} continue
+        set ::tripped($id) 1
+        set to [xsearch $s -get @to]
+        set reply [srv Reply $s [expr {$to eq "" ? $JBARE : [jid bare $to]}]]
+        set node [xsearch $s pubsub publish -get @node]
+        if {$node in [list [dnode legacy] [dnode v2]]} {
+            set list [srv item $JBARE $node current]
+            lappend heard [j message -from $JBARE -to $JULIET {
+                j event -ns $NS_EVENT { j items -node $node { j item -id current { j #as-is $list } } }
+            }]
+        }
+        if {$reply ne ""} { lappend heard $reply }
+    }
+    set n [llength $heard]
+    if {$ahead} { uplevel 1 $after }
+    foreach h $heard { c feed $h }
+    if {!$ahead} { uplevel 1 $after }
+    update
+    return $n
+}
+proc ::test::omwipe::tripAll {} {
+    for {set i 0} {$i < 80} {incr i} { update; if {![trip]} return }
+    error "never quiet"
+}
+# From here on `trip` alone answers.
+proc ::test::omwipe::byTrips {} {
+    array unset ::tripped
+    foreach s [c written] { set ::tripped([xsearch $s -get @id]) 1 }
+}
+
+test omemo-retire-soon-after-a-connect {however soon after a connect that has this device's bundle and lists still going out, a retire that answers ok has it off both lists with no bundle} \
+    {*}$common -body {
+        lmap trips {0 1 2 3 4 5} {
+            array unset ::tripped
+            foreach s [c written] { set ::tripped([xsearch $s -get @id]) 1 }
+            c ready
+            ::test::omwipe::tripAll
+            c omemo retire -command {set ::got}
+            ::test::omwipe::tripAll
+            c disconnect
+            c ready
+            for {set i 0} {$i < $trips} {incr i} { ::test::omwipe::trip }
+            unset -nocomplain ::got
+            c omemo retire -command {set ::got}
+            # What holds when it is answered, not some time after.
+            for {set i 0} {$i < 80 && ![info exists ::got]} {incr i} { ::test::omwipe::trip }
+            ::test::omwipe::tripAll
+            set r [list [dict get $::got ok] [::test::omwipe::here]]
+            c disconnect
+            set r
+        }
+    } -result [lrepeat 6 {1 {0 0 0 0}}]
+
+# Another device writes the list as it was, this device on it, whenever ours
+# went out without it: $times times.
+proc ::test::omwipe::writtenBack {times {ahead 0}} {
+    variable JBARE
+    set own [c omemo device_id]
+    for {set i 0} {$i < 120 && ![info exists ::got]} {incr i} {
+        ::test::omwipe::trip {
+            if {$times > 0 && ![info exists ::got] && $own ni [::test::omwipe::served legacy]} {
+                incr times -1
+                ::test::omwipe::notified legacy [list 111 $own 999]
+            }
+        } $ahead
+    }
+}
+
+test omemo-retire-written-back-before-the-answer {a list another device writes with this device on, after our publish was answered and before the bundles' removal is, is published without it again before the answer} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        ::test::omwipe::byTrips
+        c omemo retire -command {set ::got}
+        ::test::omwipe::writtenBack 2
+        set at [::test::omwipe::here]
+        list $at [::test::omwipe::served legacy] [dict get $::got ok]
+    } -result {{0 0 0 0} {111 999} 1}
+
+test omemo-retire-written-back-for-ever-is-said {a list that names this device again however often it is taken off, its +notify ahead of our answers, ends the retire with that list in conflict and ok false} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        ::test::omwipe::byTrips
+        set own [c omemo device_id]
+        c omemo retire -command {set ::got}
+        ::test::omwipe::writtenBack 1000 1
+        list [string map [list $own OWN] [::test::omwipe::rows $::got]] [dict get $::got ok] \
+            [expr {$own in [::test::omwipe::served legacy]}]
+    } -result {{{OWN legacy conflict removed} {OWN v2 removed removed}} 0 1}
+
+test omemo-retire-refused-the-second-time-is-said {a list written back that the server then refuses to take without this device answers with that error, and the device does not go back on by itself} \
+    {*}$common -body {
+        ::test::omwipe::upSeeded
+        ::test::omwipe::byTrips
+        set own [c omemo device_id]
+        c omemo retire -command {set ::got}
+        ::test::omwipe::trip
+        ::test::omwipe::trip {
+            ::test::omwipe::notified legacy [list 111 $own]
+            srv refuse [::test::omwipe::dnode legacy] forbidden
+        }
+        ::test::omwipe::tripAll
+        list [string map [list $own OWN] [::test::omwipe::rows $::got]] [dict get $::got ok] [c omemo listed_device_id]
+    } -match glob -result {{{OWN legacy forbidden removed} {OWN v2 removed removed}} 0 *}
