@@ -201,9 +201,9 @@ and the Rust core, statically linked); the browser build is
 (an xcframework). All run in the container image. Every end-to-end
 encryption protocol is a build option (`protocols.mk`: `WITH_OMEMO`,
 `WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, `WITH_LIVEKIT`, `WITH_MATRIXRTC`,
-`WITH_OPENPGP`,
-all on by default; "Optional protocols" below); `make config` says what a
-build carries.
+`WITH_OPENPGP`, `WITH_CHATMAIL`; since 1.5.0 only OMEMO and LiveKit on by
+default; "Optional protocols" below); `make config` says what a build
+carries.
 
 **Trust.** Peers' `from`, delay stamps, hashes and ids are checked before
 use; secrets are redacted from logs; a certificate that fails verification
@@ -456,8 +456,12 @@ a primitive; a protocol gets a crate.
 **Optional protocols (2026-11-11, 1.3).** The user: "make all the e2ee
 protocols optional, incl. matrixrtc, mtproto, otr and olm -- during
 configuration/building, and it should report enabled protocols". Each is a
-knob in `protocols.mk` (included by deps.mk and every `platforms/*.mk`),
-`?= 1`: `WITH_OMEMO`, `WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, `WITH_LIVEKIT`
+knob in `protocols.mk` (included by deps.mk and every `platforms/*.mk`).
+OMEMO and LiveKit are `?= 1`, the others `?= 0` since 1.5.0 (the user,
+2026-12-25; all were 1 before): a tree built without words prunes the
+others' bindings from `_build/ext/`, so for their suites build with
+`WITH_OLM=1 WITH_OTR=1 WITH_MTPROTO=1 WITH_OPENPGP=1`, as the gate's two
+full lanes do (its third is the default set). The knobs: `WITH_OMEMO`, `WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, `WITH_LIVEKIT`
 (since 1.3.0, the user 2026-11-22: the LiveKit client split out of
 tacky-matrixrtc, so a build without MatrixRTC keeps MUX voice channels),
 and `WITH_MATRIXRTC`, which follows `WITH_OLM` and `WITH_LIVEKIT` unless
@@ -2311,7 +2315,7 @@ owner's ruling of 2026-12-24 ("as nicely modular and optional as OTR and
 Megolm"), reshaped:
 - A protocol like the others: the crate `tacky-openpgp` (rPGP pinned; it was
   tacky-crypto's feature), the binding `ext/openpgp` (`tacky::openpgp`, was
-  `tacky::crypto::openpgp`), `WITH_OPENPGP` (default 1), the bit
+  `tacky::crypto::openpgp`), `WITH_OPENPGP` (default 0; 1 up to 1.5.0-rc1), the bit
   `TACKY_PROTOCOL_OPENPGP` (0x20) again. tacky-crypto's codes -7 to -11 stay
   reserved. The two forms of the XML are `tacky::xmpp::ox` (`tacky/xmpp/ox.tcl`,
   XEP-0374 and XEP-0027), no session and no store, for a gateway too.

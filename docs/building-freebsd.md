@@ -49,8 +49,8 @@ From the checkout:
 libtacky's Linux container. `floor` ends with a load check that prints
 `ok` for `tacky::xmpp`, `tacky::xmpp::client` and `tacky::core::wire`.
 
-Every end-to-end encryption protocol is built unless its `WITH_*` knob
-leaves it out (`WITH_OTR=0` and the others, `protocols.mk`); `gmake HOST=1
+Each end-to-end encryption protocol is built as its `WITH_*` knob says
+(`WITH_OTR=1`, `docs/building.md` has the defaults); `gmake HOST=1
 config` prints what a build carries. The tree tried was 1.2's: the crates
 1.3 adds, tacky-otr, tacky-mtproto and tacky-livekit, have not been built
 on FreeBSD yet.

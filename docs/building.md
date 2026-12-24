@@ -39,19 +39,24 @@ The media backend is chosen with `MEDIA_BACKEND`:
 | `datachannel` | libtackymedia, over libdatachannel |
 | `none` | no media |
 
-Each end-to-end encryption protocol can be left out (since 1.3.0); all
-are on by default:
+Each end-to-end encryption protocol is a switch, 1 or 0 (since 1.3.0).
+Since 1.5.0 only OMEMO and the LiveKit client are on by default; before,
+all were:
 
-| variable | protocol |
-|---|---|
-| `WITH_OMEMO=0` | OMEMO |
-| `WITH_OLM=0` | Matrix encryption (Olm, Megolm) |
-| `WITH_OTR=0` | OTR secret chats |
-| `WITH_MTPROTO=0` | Telegram-style secret chats (MTProto) |
-| `WITH_LIVEKIT=0` | the LiveKit client: calls on a LiveKit SFU (MatrixRTC, MUX voice channels); takes MatrixRTC with it |
-| `WITH_MATRIXRTC=0` | MatrixRTC calls (needs Olm and LiveKit); voice channels stay |
-| `WITH_OPENPGP=0` | OpenPGP (XEP-0373, XEP-0374), and Delta Chat with it; 4.3 MB of a Linux program, 3 MB of a browser's |
-| `WITH_CHATMAIL=0` | Delta Chat through a mail gateway (needs OpenPGP) |
+| variable | default | protocol |
+|---|---|---|
+| `WITH_OMEMO` | 1 | OMEMO, 0.3 and 2 (0.9) together |
+| `WITH_OLM` | 0 | Matrix encryption (Olm, Megolm) |
+| `WITH_OTR` | 0 | OTR secret chats |
+| `WITH_MTPROTO` | 0 | Telegram-style secret chats (MTProto) |
+| `WITH_LIVEKIT` | 1 | the LiveKit client: calls on a LiveKit SFU (MatrixRTC, MUX voice channels); 0 takes MatrixRTC with it |
+| `WITH_MATRIXRTC` | as `WITH_OLM` | MatrixRTC calls (needs Olm and LiveKit); without it voice channels stay |
+| `WITH_OPENPGP` | 0 | OpenPGP (XEP-0373, XEP-0374), and Delta Chat with it; 4.3 MB of a Linux program, 3 MB of a browser's |
+| `WITH_CHATMAIL` | as `WITH_OPENPGP` | Delta Chat through a mail gateway (needs OpenPGP) |
+
+The whole set, as every build had it before 1.5.0:
+
+    make all WITH_OLM=1 WITH_OTR=1 WITH_MTPROTO=1 WITH_OPENPGP=1
 
 MLS (RFC 9420) is not in 1.3.0 and later; it is parked for 2.0 (the tag
 `park/mls-1.4`). `WITH_MLS=0` is still accepted; `WITH_MLS=1` is an error.
