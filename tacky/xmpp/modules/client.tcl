@@ -1250,6 +1250,8 @@ tacky::type tacky_client {
         }
         if {$content} { $self Settle write }
         $conn write $stanza
+        # The id an OpenPGP message of ours goes under (ox.tcl Wrote).
+        if {[dict get $stanza tag] eq "message" && [$self has ox]} { $self ox Wrote $stanza }
         # A message of ours to a room comes back from it (muc.tcl
         # NoteOwnGroupchat: one that sends nothing back may not have us).
         if {$content && [dict get $stanza tag] eq "message"

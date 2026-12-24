@@ -449,7 +449,7 @@ tacky::type tacky_chats {
     method ApplySharedPin {chat r} {
         $self LoadShared $chat
         set target [dict get $r target_id]
-        set at [dict get $r timestamp]
+        set at [dict getdef $r order_ts [dict get $r timestamp]]
         set mid [dict get $r marker_id]
         set clock [dict getdef $r clock server]
         set sealed [dict getdef $r sealed 1]

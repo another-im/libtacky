@@ -7,20 +7,23 @@
 # Keys are binary transferable OpenPGP keys (tacky::openpgp's).
 #
 # XEP-0374:
-#   ox::signcrypt TOS PAYLOAD KEYS SECRET
+#   ox::signcrypt TOS PAYLOAD KEYS SECRET ?DIGESTVAR?
 #       -> the <openpgp xmlns='urn:xmpp:openpgp:0'/> node of a <signcrypt/>
 #          naming the bare JIDs TOS, with <time/> now and an <rpad/>, its
 #          <payload/> the nodes PAYLOAD (an element of no namespace is
 #          jabber:client's), encrypted to KEYS (the sender's own included
 #          by the caller) and signed with SECRET; SEIPDv1 (-format v1),
-#          since the other XEP-0374 clients are GnuPG's and read no SEIPDv2
+#          since the other XEP-0374 clients are GnuPG's and read no SEIPDv2;
+#          DIGESTVAR is set to what `digest` below will be
 #   ox::opencrypt EL SECRET VERIFY ?AT?
-#       -> {to {JID ...} time T payload {NODE ...} signer FPR}: EL (an
+#       -> {to {JID ...} time T payload {NODE ...} signer FPR digest D}: EL (an
 #          <openpgp/> node) opened with SECRET, the signature checked against
 #          the keys VERIFY (signer "" when none of them verified it), the
 #          <time/> within TIME_WINDOW of AT (unix seconds, "" for now), the
 #          payload's children but those of UNSAFE_NS, jabber:client's in
-#          the stanza's namespace (""). Errors {OX MALFORMED} (not base64,
+#          the stanza's namespace (""). D, 32 hex digits, is of the text that
+#          was signed: the same for one envelope however it is written or
+#          encrypted anew. Errors {OX MALFORMED} (not base64,
 #          no <signcrypt/>, no <to/>, no <time/>, no <payload/>), {OX
 #          DECRYPT}, {OX STALE} (the time out of the window)
 #   ox::payload BODY ?URL?         -> the payload of a chat message: <body/>,
@@ -123,8 +126,17 @@ proc ::tacky::xmpp::ox::SigncryptXml {tos payload} {
     }]
 }
 
-proc ::tacky::xmpp::ox::signcrypt {tos payload keys secret} {
-    set ct [::tacky::openpgp encrypt [encoding convertto utf-8 [SigncryptXml $tos $payload]] \
+proc ::tacky::xmpp::ox::Digest {bytes} {
+    string range [binary encode hex [::tacky::crypto::digest sha-256 $bytes]] 0 31
+}
+
+proc ::tacky::xmpp::ox::signcrypt {tos payload keys secret {digestVar ""}} {
+    set plain [encoding convertto utf-8 [SigncryptXml $tos $payload]]
+    if {$digestVar ne ""} {
+        upvar 1 $digestVar digest
+        set digest [Digest $plain]
+    }
+    set ct [::tacky::openpgp encrypt $plain \
         -to $keys -sign $secret -format v1]
     j openpgp -ns $::tacky::xmpp::ox::NS -body [binary encode base64 $ct]
 }
@@ -181,7 +193,7 @@ proc ::tacky::xmpp::ox::opencrypt {el secret verify {at ""}} {
         if {$ns eq "jabber:client"} { set n [Plain $n] }
         lappend payload $n
     }
-    dict create to $tos time $time payload $payload signer $signer
+    dict create to $tos time $time payload $payload signer $signer digest [Digest [dict get $d plain]]
 }
 
 # A node of the payload in the stanza's namespace ("" as a stanza's children

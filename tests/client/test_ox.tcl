@@ -745,4 +745,87 @@ test ox-an-expired-key-beside-a-good-one-stops-no-message {
     lappend out [dict get [c ox chat_state -jid bob@example.org] reason] [dict get [::oxf::last c bob@example.org] server_status]
 } -result {1 1 {0 1} peer_key_unusable failed}
 
+# STANZA as the archive holds it under SID, stamped now, taken in by CL.
+proc ::oxf::archived {cl chat stanza sid} {
+    dict set stanza ns jabber:client
+    set res [j result -ns urn:xmpp:mam:2 -id $sid { j forwarded -ns urn:xmpp:forward:0 {
+        j delay -ns urn:xmpp:delay -stamp [now]
+        j #as-is $stanza
+    } }]
+    lassign [$cl message IngestMamBatch $chat [dict create messages [list $res]]] parsed toStore
+    $cl message messagestore store $toStore
+    pump
+}
+proc ::oxf::words {cl chat} { lmap r [rowsOf $cl $chat] { dict get $r body } }
+
+test ox-an-envelope-seen-before-is-no-new-message {
+    bob's message handed over again under another id, live or from the archive, and once more under its own, is one row; its archive copy is that row too; ann's own message brought back as a carbon under another id is no second one of hers; the same words said twice are two
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    ::oxf::say e "pay him"
+    set s [::oxf::hand e c]
+    set again $s
+    dict set again attrs id other
+    dict set again children [lmap k [dict get $s children] { if {[dict get $k tag] eq "origin-id"} continue; set k }]
+    c conn feed $again
+    c conn feed $s
+    ::oxf::pump
+    ::oxf::archived c bob@example.org $again arch-1
+    ::oxf::archived c bob@example.org $s arch-2
+    set out [list [::oxf::words c bob@example.org]]
+    ::oxf::say e "pay him"
+    ::oxf::hand e c
+    lappend out [::oxf::words c bob@example.org]
+    ::oxf::say c "I agree"
+    set mine [::oxf::lastSent c]
+    dict set mine attrs id mine2
+    dict set mine attrs from ann@example.net/other
+    dict set mine attrs to bob@example.org
+    dict set mine ns jabber:client
+    dict set mine children [lmap k [dict get $mine children] { if {[dict get $k tag] eq "origin-id"} continue; set k }]
+    c conn feed [j message -from ann@example.net -to ann@example.net/phone {
+        j sent -ns urn:xmpp:carbons:2 { j forwarded -ns urn:xmpp:forward:0 { j #as-is $mine } } }]
+    ::oxf::pump
+    ::oxf::archived c bob@example.org $mine arch-3
+    lappend out [llength [::oxf::rowsOf c bob@example.org]]
+} -result {{{pay him}} {{pay him} {pay him}} 3}
+
+test ox-an-old-correction-undoes-no-newer-one {
+    a correction and a reaction the server held back and brings after newer ones, live or from the archive: the newer stand; in the order they were made, within one second too, the last one does
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    ::oxf::say e "zero"
+    ::oxf::hand e c
+    set id [dict get [::oxf::last c bob@example.org] origin_id]
+    set at {{ago} { clock format [expr {[clock seconds] - $ago}] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC }}
+    set n 0
+    set change {{ago body {how live} {emoji ""}} {
+        upvar 1 at at id id n n
+        set more [if {$emoji eq ""} { string cat "<replace xmlns='urn:xmpp:message-correct:0' id='$id'/>"
+            } else { string cat "<reactions xmlns='urn:xmpp:reactions:0' id='$id'><reaction>$emoji</reaction></reactions>" }]
+        set s [j message -type chat -from bob@example.org/laptop -to ann@example.net -id ed[incr n] {
+            j #as-is [::oxf::sealed c [::oxf::xml ann@example.net $body [apply $at $ago] $more] [e ox secret]]
+        }]
+        if {$how eq "live"} { c conn feed $s; ::oxf::pump } else { ::oxf::archived c bob@example.org $s arch-ed$n }
+        lindex [::oxf::words c bob@example.org] 0
+    }}
+    set out [list [apply $change 100 two] [apply $change 200 one] [apply $change 300 older archive] \
+        [apply $change 50 three] [apply $change 50 four] [apply $change 20 five archive]]
+    apply $change 10 x live 👍
+    apply $change 30 x live 👎
+    lappend out [dict keys [dict get [::oxf::shown c bob@example.org] reactions]] [llength [::oxf::rowsOf c bob@example.org]]
+} -result {two two two three four five 👍 1}
+
+test ox-the-envelopes-remembered-are-bounded {
+    of the envelopes noted the newest by their signed time stay
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    set max $::tacky::xmpp::client::ox::SEEN_MAX
+    set ::tacky::xmpp::client::ox::SEEN_MAX 5
+    foreach t {9 3 8 1 7 2 6} { c ox Note d$t $t x }
+    c ox PruneSeen
+    set ::tacky::xmpp::client::ox::SEEN_MAX $max
+    lmap {k v} [[c store] module_prefix [c account_id] ox seen.] { lindex $v 0 }
+} -result {3 6 7 8 9}
+
 cleanupTests
