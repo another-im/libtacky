@@ -555,6 +555,7 @@ tacky::type tacky_chatmail {
     # A contact whose key SecureJoin verified is no stranger (IsStranger),
     # though no roster names them yet.
     method Vouches {bare} {
+        if {$Turned ne "" && $bare eq $Turned} { return 1 }
         set addr [$self AddrOf $bare]
         expr {$addr ne "" && [dict getdef [$self Get peer/$addr] verified_key ""] ne ""}
     }
@@ -765,7 +766,7 @@ tacky::type tacky_chatmail {
                 set StepTaken 0
                 # Or it is a contact's, from an address we do not know: its
                 # key says so.
-                if {[$self Joining] || [$self Listed]} { $self Open $stanza steps }
+                if {[$self Joining] || [$self Listed]} { $self TurnedIn $stanza [$self Open $stanza steps] }
                 return $StepTaken
             }
             set node [$self Open $stanza live]
@@ -783,6 +784,16 @@ tacky::type tacky_chatmail {
 
     # Whether the stranger's mail just opened was a SecureJoin step.
     variable StepTaken 0
+    # The JID whose mail was opened as a stranger's and is a contact's (Open),
+    # else ""; let in while its row is made (Vouches).
+    variable Turned ""
+
+    # NODE, what such a mail opened to where it is filed under the address it
+    # came from (a placeholder): the contact's, so no stranger's to drop.
+    method TurnedIn {stanza node} {
+        if {$Turned ne "" && $node ne ""} { $client message OnMessage $node }
+        set Turned ""
+    }
     # Whether a SecureJoin of ours is open, either way.
     method Joining {} {
         expr {[llength [dict keys $St invite/*]] || [llength [dict keys $St join/*]]}
@@ -984,6 +995,8 @@ tacky::type tacky_chatmail {
                 [jid resource [xsearch $stanza -get @from]] $node}
         } elseif {$kind eq "live"} {
             $client message OnMessage $node
+        } elseif {$kind eq "steps"} {
+            $self TurnedIn $stanza $node
         }
     }
 
@@ -1071,6 +1084,7 @@ tacky::type tacky_chatmail {
     # archive followed by where the archive files it (decryptForwarded). CT
     # the ciphertext once it was fetched.
     method Open {stanza ctx {ct ""}} {
+        set Turned ""
         set kind [lindex $ctx 0]
         set mail [MailNode $stanza]
         set own [$self OwnStanza $stanza]
@@ -1172,6 +1186,7 @@ tacky::type tacky_chatmail {
                 set kind live
                 set ctx live
                 set StepTaken 1
+                set Turned [jid norm [jid bare [xsearch $stanza -get @from]]]
             }
             if {$kind ne "steps" && $sender ne $envelope} { $client message MarkCarried $jid chatmail }
         }
