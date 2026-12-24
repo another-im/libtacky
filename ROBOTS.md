@@ -3318,8 +3318,10 @@ only then (tacky_client CallRosterAsk), and the walk's end, ROSTER_WAIT_MS
 at most, and is then judged by what is known, whatever was not read
 (2026-12-24). Refused while the hints may lack
 the caller (`CallersSure` 0), the call is kept sealed (callinbox/c:<caller>:<sid>
-hashes, `keep_call`, one a caller, CALLS_MAX) for the unlock to log as
-missed (CallInboxCalls), and rings after all when a later answer admits its
+hashes, `keep_call`, one a caller, CALLS_MAX) for the unlock to judge by
+its own rule (CallInboxCalls: a missed call for whom CallStrangerBlocked
+admits, nothing for a stranger, and nothing said before this session's
+roster and archive are in, CallJudge), and rings after all when a later answer admits its
 caller within the ring (calls Rejudge). The refused propose itself is
 not sealed: like every JMI message it is the archive's to bring back.
 A full inbox still reads whom we write to and bookmark into the hints

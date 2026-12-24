@@ -77,7 +77,7 @@
 # - A call the stranger rule turned away while the call tier could not know
 #   everything the account knows (client.tcl CallersSure) is kept too, a
 #   `c:` row sealed as the messages are (`keep_call`), beside the inbox and
-#   not counted in its caps: the unlock shows it as a missed call.
+#   not counted in its caps: the unlock judges it by its own rule.
 #
 # Where nothing is sealed the message is acked and dropped (counted and
 # logged, client.tcl): an account with no public key in accounts.db (no

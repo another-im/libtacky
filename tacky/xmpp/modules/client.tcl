@@ -639,7 +639,7 @@ tacky::type tacky_client {
         }
         jlog inform "the kept stream is this client's: [llength $replay] presence(s) replayed" -obj $self
         $self CallInboxReplay
-        $self CallInboxCalls
+        $self CallInboxJudge
     }
 
     # Our caps elements on the stream (WireCaps): caps.tcl's resend says
@@ -1580,7 +1580,7 @@ tacky::type tacky_client {
         # store as it was, so a gap from before the call tier is still
         # walked; before anything the new stream brings, which is newer.
         $self CallInboxReplay
-        $self CallInboxCalls
+        $self CallInboxJudge
         if {!$resumed} { $self CallInboxWalk }
     }
 
@@ -3180,8 +3180,13 @@ tacky::type tacky_client {
     }
 
     # The calls the call tier turned away with a doubt (callinbox.tcl
-    # keep_call) into the history as missed, once what it kept is filed,
-    # and gone from accounts.db. One the history or the archive's pages
+    # keep_call), judged again by the full tier's own rule (message
+    # CallStrangerBlocked) once what it kept is filed, and gone from
+    # accounts.db: a missed call in the history for a caller it admits,
+    # nothing for a stranger, as on an unlocked device. A caller it knows
+    # is told as soon as it does; one it does not waits until this session's
+    # roster and archive are read (CallJudge), or the next session's: until
+    # then nothing is said. One the history or the archive's pages
     # answer for already gets no second row, and the archive's walk rings
     # or logs none of them again (calls NoteSettled). One that may still be
     # ringing is left until its ring is over (unless ALL): this client's own
@@ -3203,18 +3208,54 @@ tacky::type tacky_client {
             if {[catch {
                 set bare [xsearch $call -get @jid]
                 set sid [xsearch $call -get @sid]
-                if {![$message CallLogged $bare $sid] && ![$calls Observes $sid]} {
+                set done [expr {[$message CallLogged $bare $sid] || [$calls Observes $sid]}]
+                set stranger [expr {!$done && [$message CallStrangerBlocked $bare \
+                    [j message -type chat -from $bare]]}]
+                if {!$done && !$stranger} {
                     $message LogCall $bare [dict create state missed direction in duration_ms 0 \
                         video [xsearch $call -get @video] sid $sid reason stranger] $at
                 }
-                $calls NoteSettled $sid
+                set wait [expr {$stranger && !($CallJudgeRoster && $CallJudgeWalk)}]
+                if {!$wait} { $calls NoteSettled $sid }
             } err]} {
+                set wait 0
                 jlog warn "call inbox: a call the call tier turned away was not logged: $err" -obj $self
             }
-            lappend keys $key
+            if {!$wait} { lappend keys $key }
         }
         ::tacky::callinbox::remove $cs $options(-jid) $keys
-        if {$later} { $self after [expr {$later + 100}] [mymethod CallInboxCalls] }
+        if {$CallJudgeTimer ne ""} { $self cancel $CallJudgeTimer; set CallJudgeTimer "" }
+        if {$later} { set CallJudgeTimer [$self after [expr {$later + 100}] [mymethod CallInboxCalls]] }
+    }
+
+    # A session of this full client begins: its roster and its archive walk
+    # are still to come, and CallInboxCalls looks again as each is in. A
+    # server with no archive has said all it can.
+    variable CallJudgeRoster 0
+    variable CallJudgeWalk 0
+    variable CallJudgeHears 0
+    variable CallJudgeTimer ""
+    method CallInboxJudge {} {
+        set CallJudgeRoster 0
+        set CallJudgeWalk 0
+        if {$options(-tier) ne "full" || $options(-call-store) eq ""} return
+        if {!$CallJudgeHears} {
+            set CallJudgeHears 1
+            $bus subscribe $self roster:<Changed> [mymethod CallJudge roster]
+            $bus subscribe $self message:<CatchupDone> [mymethod CallJudge walk]
+        }
+        $self CallInboxCalls
+    }
+    method CallJudge {what args} {
+        if {$what eq "roster"} {
+            if {[dict getdef $args -action ""] ne "clear"} return
+            set CallJudgeRoster 1
+        } else {
+            if {[dict getdef $args -jid ""] ne ""
+                    || (![$message walkComplete] && [dict getdef $args -reason ""] ne "no-archive")} return
+            set CallJudgeWalk 1
+        }
+        $self CallInboxCalls
     }
 
     # Called at the top of OnStanza, before the stanza is handled: see

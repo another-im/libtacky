@@ -375,8 +375,9 @@
 #     propose is in the archive, where the unlock's full client judges it
 #     by its own rule. One refused while something was not read yet
 #     (client.tcl CallersSure) rings after all when a later answer names
-#     its caller within the ring (Rejudge), and is else a missed call at
-#     the unlock, whoever it was. A room's occupant is still turned away:
+#     its caller within the ring (Rejudge), and else waits for the unlock's
+#     rule too, which has a missed call for whom it knows and nothing for
+#     a stranger (client.tcl CallInboxCalls). A room's occupant is still turned away:
 #     the rooms we know are in the store too, so the muc#user <x/> a room
 #     puts on a private message (XEP-0045 §7.5), the sign message.tcl's
 #     PeerChat reads, is what tells one (HandleJmiPropose). A group call is
@@ -6388,7 +6389,7 @@ tacky::type tacky_calls {
 
     # The call tier turned $from's call away, its propose $msg, rung since
     # $at: where the hints may lack the caller it is kept for the unlock to
-    # show and for a later answer to name them (Rejudge).
+    # judge and for a later answer to name them (Rejudge).
     method Doubt {sid from msg at} {
         if {[$client CallersSure] || [dict exists $Doubted $sid]} return
         if {[dict size $Doubted] >= $REFUSED_MAX} {

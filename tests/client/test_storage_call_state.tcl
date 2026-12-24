@@ -3103,16 +3103,25 @@ foreach {name says do} {
         }] -result {s1 s1 {}}
 }
 
-# The calls the locked tier left for the unlock to show, as the unlocked
-# history has them: who, how it ended and how often.
-proc ringtest_history {{K2 ""}} {
-    if {$K2 ne ""} { t storage unlock -mainKey $K2 }
+# The calls the locked tier left for the unlock to judge, as the unlocked
+# history has them once the server's roster (ITEMS) and archive are read:
+# who, how it ended and which.
+proc ringtest_history {K2 {items {bob@example.com both}}} {
+    t storage unlock -mainKey $K2
     set f [callstate_ready alice@example.com]
+    callstate_roster $f $items
+    walktest_run_complete $f
     # As once the rings are over.
     $f CallInboxCalls 1
+    ringtest_calls $f
+}
+proc ringtest_calls {f} {
     lmap m [$f message call_history] {
         list [dict get $m chat_jid] [dict get $m content state] [dict get $m content sid]
     }
+}
+proc ringtest_kept {} {
+    [[t storage store] db] onecolumn {SELECT count(*) FROM module_state WHERE key LIKE 'c:%'}
 }
 
 proc ringtest_sleep {ms} {
@@ -3180,8 +3189,8 @@ foreach {name says do} {
         set ::tacky::callinbox::MAX_ROWS $max
     }
 } {
-    test ring-whom-the-call-tier-does-not-know-is-refused-and-missed-$name \
-        "the rule stays on where the locked tier could not read everything: who is in neither the hints nor the roster does not ring and is not answered, is told as <Blocked> once, and the unlock shows the missed call: $says" \
+    test ring-whom-the-call-tier-does-not-know-is-refused-$name \
+        "the rule stays on where the locked tier could not read everything: who is in neither the hints nor the roster does not ring and is not answered, is told as <Blocked> once, and as a stranger to the unlocked rule too leaves no call in the history: $says" \
         {*}$tiers_env -body [string map [list DO $do] {
             set c [ringtest_locked $K1 $K2 0]
             DO
@@ -3192,7 +3201,7 @@ foreach {name says do} {
             ringtest_retract $c b1 bob@example.com/phone
             lappend out [lindex [ringtest_seen $c] 0] [lsort [ringtest_history $K2]] \
                 [[[t storage store] db] onecolumn {SELECT count(*) FROM module_state WHERE key LIKE 'c:%'}]
-        }] -result {{{} {} eve@example.net} b1 {{bob@example.com missed b1} {eve@example.net missed s1}} 0}
+        }] -result {{{} {} eve@example.net} b1 {{bob@example.com missed b1}} 0}
 }
 
 # Whoever is no stranger rings in the same states.
@@ -3260,9 +3269,9 @@ test ring-a-call-turned-away-too-early-rings-once-its-caller-is-known \
                 e1 [told_stamp] [walktest_msg alice@example.com/laptop wrote@example.net o1 "call me"]]
             lappend out [lindex [ringtest_seen $c] 0]
             ringtest_retract $c w1 wrote@example.net/x
-            lappend out [lsort [ringtest_history $K2]]
+            lappend out [lsort [ringtest_history $K2 {bob@example.com both new@example.net to}]]
         } finally { set ::tacky_calls::ROSTER_WAIT_MS $wait }
-    } -result {{{} {} {new@example.net wrote@example.net eve@example.net} 1} n1 {n1 w1} {{eve@example.net missed s1} {new@example.net missed n1} {wrote@example.net missed w1}}}
+    } -result {{{} {} {new@example.net wrote@example.net eve@example.net} 1} n1 {n1 w1} {{new@example.net missed n1} {wrote@example.net missed w1}}}
 
 test ring-a-call-turned-away-and-given-up-does-not-ring-late \
     {the caller gave up, or our laptop took the call, before the roster's late answer names them: nothing rings; the first is a missed call at the unlock, the second none} \
@@ -3283,12 +3292,12 @@ test ring-a-call-turned-away-and-given-up-does-not-ring-late \
                 }
             }]
             callstate_roster $c {new@example.net to laptop@example.net to}
-            list [lrange [ringtest_seen $c] 0 1] [ringtest_history $K2]
+            list [lrange [ringtest_seen $c] 0 1] [ringtest_history $K2 {new@example.net to laptop@example.net to}]
         } finally { set ::tacky_calls::ROSTER_WAIT_MS $wait }
     } -result {{{} {}} {{new@example.net missed n1}}}
 
 test ring-an-unlock-while-a-turned-away-call-still-rings \
-    {the phone is unlocked while two calls the locked tier could not judge still ring: the unlocked client rings the contact's by its own walk; the other's is no missed call before its ring is over, and is one then} \
+    {the phone is unlocked while two calls the locked tier could not judge still ring: the unlocked client rings the contact's by its own walk; the stranger's rings nowhere and is no missed call, during its ring or after} \
     {*}$tiers_env -body {
         set ring $::tacky_calls::RING_TIMEOUT_MS
         set wait $::tacky_calls::ROSTER_WAIT_MS
@@ -3306,15 +3315,78 @@ test ring-an-unlock-while-a-turned-away-call-still-rings \
             walktest_answer $f [walktest_query $f] [list \
                 e1 [told_stamp] [walktest_jmi propose n1 new@example.net/x alice@example.com] \
                 e2 [told_stamp] [walktest_jmi propose s1 eve@example.net/x alice@example.com]]
+            walktest_run_complete $f
             set out [list [lmap e [closetest_events calls <Incoming>] { dict get $e -sid }] [llength [$f message call_history]]]
             $f conn feed [callstate_jmi alice@example.com retract n1 new@example.net/x]
             ringtest_sleep 3400
-            lappend out [lsort [lmap m [$f message call_history] { list [dict get $m chat_jid] [dict get $m content sid] }]]
+            lappend out [lsort [lmap m [$f message call_history] { list [dict get $m chat_jid] [dict get $m content sid] }]] \
+                [ringtest_kept]
         } finally {
             set ::tacky_calls::RING_TIMEOUT_MS $ring
             set ::tacky_calls::ROSTER_WAIT_MS $wait
         }
-    } -result {n1 0 {{eve@example.net s1} {new@example.net n1}}}
+    } -result {n1 0 {{new@example.net n1}} 0}
+
+# In each a contact's call (new@example.net's) and a stranger's (eve's) were
+# turned away while the locked tier could not be sure; $f is the unlocked
+# client, its session fresh and nothing answered yet.
+foreach {name says do result} {
+    waits {before the roster is here nothing is said of either; the roster names the one, a missed call at once, and the other waits for the archive too, which has no word to her: no call of hers} {
+        lappend out [ringtest_calls $f] [ringtest_kept]
+        callstate_roster $f {bob@example.com both new@example.net to}
+        lappend out [ringtest_calls $f] [ringtest_kept]
+        walktest_run_complete $f
+        lappend out [ringtest_calls $f] [ringtest_kept]
+    } {{} 2 {{new@example.net missed n1}} 1 {{new@example.net missed n1}} 0}
+    written-to {the archive shows that the laptop wrote to the other} {
+        callstate_roster $f {bob@example.com both new@example.net to}
+        walktest_answer $f [walktest_query $f] [list \
+            e1 [told_stamp] [walktest_msg alice@example.com/laptop eve@example.net o1 "call me"]]
+        walktest_run_complete $f
+        lappend out [lsort [ringtest_calls $f]] [ringtest_kept]
+    } {{{eve@example.net missed s1} {new@example.net missed n1}} 0}
+    no-archive {a server with no archive: the roster decides} {
+        callstate_roster $f {bob@example.com both new@example.net to}
+        walktest_refuse $f [walktest_query $f] service-unavailable
+        lappend out [ringtest_calls $f] [ringtest_kept]
+    } {{{new@example.net missed n1}} 0}
+    next-session {no answer on this session: the next one's decide} {
+        $f conn fire_disconnect "link lost"
+        set f [callstate_ready alice@example.com]
+        lappend out [ringtest_calls $f] [ringtest_kept]
+        callstate_roster $f {bob@example.com both new@example.net to}
+        walktest_run_complete $f
+        lappend out [ringtest_calls $f] [ringtest_kept]
+    } {{} 2 {{new@example.net missed n1}} 0}
+    allowed {strangers are allowed by then: both are missed calls at once} {
+        t setting set -key calls_from_strangers -value 1
+        $f CallInboxCalls
+        lappend out [lsort [ringtest_calls $f]] [ringtest_kept]
+    } {{{eve@example.net missed s1} {new@example.net missed n1}} 0}
+} {
+    test ring-the-unlock-judges-what-the-call-tier-could-not-$name \
+        "a call turned away in doubt is judged by the unlocked rule once that can tell, a missed call for whom it knows and nothing for a stranger: $says" \
+        {*}$tiers_env -body [string map [list DO $do] {
+            set ring $::tacky_calls::RING_TIMEOUT_MS
+            set wait $::tacky_calls::ROSTER_WAIT_MS
+            set ::tacky_calls::ROSTER_WAIT_MS 20
+            set ::tacky_calls::RING_TIMEOUT_MS 1000
+            set out {}
+            try {
+                set c [ringtest_locked $K1 $K2 0]
+                ringtest_propose $c n1 new@example.net/x
+                ringtest_propose $c s1 eve@example.net/x
+                ringtest_sleep 1100
+                t storage unlock -mainKey $K2
+                set f [callstate_ready alice@example.com]
+                DO
+            } finally {
+                set ::tacky_calls::RING_TIMEOUT_MS $ring
+                set ::tacky_calls::ROSTER_WAIT_MS $wait
+            }
+            set out
+        }] -result $result
+}
 
 test ring-the-unlock-shows-one-missed-call-a-caller-and-a-bounded-number \
     {the calls the locked tier could not judge outlive its process and are kept sealed, one a caller, the last, and no more than CALLS_MAX of them} \
@@ -3330,7 +3402,7 @@ test ring-the-unlock-shows-one-missed-call-a-caller-and-a-bounded-number \
             walktest_refuse $c [walktest_query $c] internal-server-error
             set raw [[[t storage store] db] eval {SELECT key, value FROM module_state WHERE key LIKE 'c:%'}]
             list [expr {[llength $raw] / 2}] [string match *example.net* $raw] \
-                [lsort [lmap r [ringtest_history $K2] { lrange $r 0 2 }]]
+                [lsort [ringtest_history $K2 [list j\u00fcrgen@example.net both b@example.net to c@example.net from d@example.net both]]]
         } finally { set ::tacky::callinbox::CALLS_MAX $max }
     } -result [list 3 0 [list {b@example.net missed b1} {c@example.net missed c1} [list j\u00fcrgen@example.net missed a2]]]
 
