@@ -163,6 +163,9 @@ namespace eval ::tacky::xmpp::client::ox {
     variable FOREIGN_GLOB {?* This message is encrypted in a way this client cannot read.}
     # Of those, opened a turn, and the archive's pages asked for in a session.
     variable OLD_SLICE 10
+    # How long a pass waits for one answer (a contact's keys are two requests
+    # of a minute): an error in whoever reads it would hold it for good.
+    variable OLD_WAIT_MS 180000
     variable OLD_ASKS_MAX 200
 }
 
@@ -357,6 +360,7 @@ tacky::type tacky_ox {
     destructor {
         tacky::clock after cancel $OwnTimer
         tacky::clock after cancel $OldNextTurn
+        tacky::clock after cancel $OldGuard
         if {$OldQuery ne ""} { catch {$client mam cancel $OldQuery} }
         catch {$client bus unsubscribe $self}
         catch {$client pubsub unhandler $::tacky::xmpp::client::ox::NODE_LIST}
@@ -548,7 +552,7 @@ tacky::type tacky_ox {
 
     method AfterList {} {
         if {[dict size $Key]} {
-            $self OldLater OpenOld
+            $self OldStart
             if {![$self Listed [dict get $Key fpr]] || ![dict getdef $Key published 0]} {
                 $self Publish
             } else {
@@ -791,8 +795,8 @@ tacky::type tacky_ox {
     # Another device's key: taken when this one has none, checked against
     # its fingerprint. A deletion is ignored, as the Matrix seeds' is.
     method TakeEntry {entry} {
-        if {$entry eq "" || [dict get $entry del]} return
         if {[catch {
+            if {$entry eq "" || [dict get $entry del]} return
             set v [::tacky::core::json::parse [dict get $entry value]]
             $self TakeSecret [Decode [dict get $v secret]] [dict get $v fpr] [dict getdef $v created ""] \
                 [dict get $entry ts]
@@ -820,7 +824,7 @@ tacky::type tacky_ox {
             published [$self Listed $f] stamp $stamp backup $backup]
         jlog inform "ox: took the account's OpenPGP key $f"
         $self Emit
-        $self OldLater OpenOld
+        $self OldStart
         if {[dict get $Key published]} {
             $client bus publish ox:<Published> -fpr $f
             $self Done
@@ -852,9 +856,15 @@ tacky::type tacky_ox {
     # A device that holds a key keeps it: a backup of another one restored
     # there (OnBackupRead) opens what was sealed to that one, in memory for the
     # pass alone, and is told as refused all the same.
+    #
+    # A secret key or a backup code goes from step to step in a variable, never
+    # as an argument of a script or a callback: the trace of an error prints
+    # those (the log, `error <Background>`).
     variable OldSecret ""
-    # A restored key whose turn is after the pass under way.
+    # A restored key whose pass is to come.
     variable OldQueued ""
+    # 1 when a pass was asked for while one ran.
+    variable OldAgain 0
     variable OldChats {}
     # The chat under way, its rows not yet gone through; what the archive's
     # last two pages brought of it, id -> stanza, up to when it was read (our
@@ -872,22 +882,27 @@ tacky::type tacky_ox {
     variable OldNextTurn ""
     variable OldQuery ""
 
-    # SECRET: a restored key that is not this device's.
-    method OpenOld {{secret ""}} {
-        if {!$Live || ![$self Usable]} return
-        if {$OldRuns} {
-            if {$secret ne ""} { set OldQueued $secret }
-            return
-        }
+    # A pass asked for, with this device's key or the one in OldQueued: now, or
+    # after the one that runs, whose own turn (OldNextTurn) is left alone.
+    method OldStart {} {
+        if {$OldRuns} { set OldAgain 1; return }
+        $self OldLater OpenOld
+    }
+
+    method OpenOld {} {
+        if {$OldRuns} return
+        set OldSecret $OldQueued
+        set OldQueued ""
+        set OldAgain 0
+        if {!$Live || ![$self Usable]} { set OldSecret ""; return }
         set tried $::tacky::xmpp::client::ox::FALLBACK_BODY
-        if {$secret eq ""} {
+        if {$OldSecret eq ""} {
             set old [$store module_get_text $accountId $::tacky::xmpp::client::ox::MODULE old]
             if {[lindex $old 0] eq [dict get $Key fpr]} {
                 if {[llength $old] < 2} return
                 set tried ""
             }
         }
-        set OldSecret $secret
         set by [dict create]
         foreach {chat ts} [$client message messagestore foreignRows $::tacky::xmpp::client::ox::NS \
                 $::tacky::xmpp::client::ox::FOREIGN_GLOB openpgp $tried] { dict lappend by $chat $ts }
@@ -900,9 +915,41 @@ tacky::type tacky_ox {
         $self OldNext
     }
 
-    method OldLater {args} {
+    # The pass's next step (a method's name), a turn later.
+    method OldLater {step} {
         tacky::clock after cancel $OldNextTurn
-        set OldNextTurn [tacky::clock after idle [mymethod {*}$args]]
+        set OldNextTurn [tacky::clock after idle [mymethod OldTurn $step]]
+    }
+
+    # The answer to a wait of the pass, a method's name, which gets what it
+    # brings; or OldOver, once.
+    variable OldWait 0
+    variable OldGuard ""
+    method OldAwait {step} {
+        tacky::clock after cancel $OldGuard
+        set n [incr OldWait]
+        set OldGuard [tacky::clock after $::tacky::xmpp::client::ox::OLD_WAIT_MS [mymethod OldAnswer $n OldOver]]
+        mymethod OldAnswer $n $step
+    }
+    method OldAnswer {n step args} {
+        if {$n != $OldWait} return
+        incr OldWait
+        tacky::clock after cancel $OldGuard
+        $self OldTurn $step {*}$args
+    }
+    method OldOver {} {
+        set OldLeft 1
+        $self OldLater OldNext
+    }
+
+    # An error ends the pass, which the next session starts again.
+    method OldTurn {step args} {
+        if {[catch {$self $step {*}$args} err opts]} {
+            set OldRuns 0
+            set OldSecret ""
+            set OldQueued ""
+            return -options $opts $err
+        }
     }
 
     # The next chat. A contact's keys first, as they are now.
@@ -914,26 +961,19 @@ tacky::type tacky_ox {
         if {!$Live || ![llength $OldChats]} {
             set OldRuns 0
             if {$OldSecret eq "" && $Live && !$OldLeft} { $self Put old [dict get $Key fpr] }
-            set next [if {$Live} {set OldQueued}]
             set OldSecret ""
-            set OldQueued ""
-            if {$next ne ""} { $self OldLater OpenOld $next }
+            if {!$Live} { set OldQueued "" } elseif {$OldAgain} { $self OldStart }
             return
         }
         set OldChats [lassign $OldChats OldChat OldRows]
         if {![catch {jid norm [jid bare $OldChat]} bare] && $bare ne [$self Me] && [$self IsContact $bare]} {
-            $self Fetch $bare [mymethod OldKeys]
+            $self Fetch $bare [$self OldAwait OldKeys]
         } else {
             $self OldLater OldSlice
         }
     }
     method OldKeys {how} {
-        if {$how eq "error"} {
-            set OldLeft 1
-            $self OldLater OldNext
-        } else {
-            $self OldLater OldSlice
-        }
+        if {$how eq "error"} { $self OldOver } else { $self OldLater OldSlice }
     }
 
     method OldSlice {} {
@@ -947,7 +987,8 @@ tacky::type tacky_ox {
             set OldRows [lrange $OldRows 1 end]
             if {$row eq ""} continue
             if {[catch {incr said [$self OpenRow $OldChat $ts $stanza]} err]} {
-                jlog error "ox: a message read before the key was here was not opened: $err\n$::errorInfo"
+                # The trace would quote the opened message.
+                jlog error "ox: a message read before the key was here was not opened: $err"
                 set OldLeft 1
             }
         }
@@ -994,7 +1035,7 @@ tacky::type tacky_ox {
             # A row filed live stands at our clock's time, a little off.
             set from [list -start [FormatTimestampISO [expr {[$client message ToServerClock $ts] - 60000000}]]]
         }
-        set OldQuery [$client mam query -with $OldChat {*}$from -max 100 -command [mymethod OldPage]]
+        set OldQuery [$client mam query -with $OldChat {*}$from -max 100 -command [$self OldAwait OldPage]]
     }
 
     method OldPage {page} {
@@ -1087,11 +1128,25 @@ tacky::type tacky_ox {
             j secretkey -ns $::tacky::xmpp::client::ox::NS -body [binary encode base64 $blob]
         }]
         $client pubsub publishPrivate $::tacky::xmpp::client::ox::NODE_SECRET $item \
-            {pubsub#access_model whitelist} [mymethod OnBackedUp $code $cmd $onerror]
+            {pubsub#access_model whitelist} [mymethod OnBackedUp [$self KeepCode $code] $cmd $onerror]
         return
     }
 
-    method OnBackedUp {code cmd onerror stanza} {
+    # The code of a `backup` or a `restore` under way, under a number its
+    # callback takes it by.
+    variable Codes {}
+    method KeepCode {code} {
+        dict set Codes [incr Serial] $code
+        return $Serial
+    }
+    method TakeCode {n} {
+        set code [dict get $Codes $n]
+        dict unset Codes $n
+        return $code
+    }
+
+    method OnBackedUp {n cmd onerror stanza} {
+        set code [$self TakeCode $n]
         if {[xsearch $stanza -get @type] ne "result"} {
             $self Refused $onerror "the key backup was not stored: [stanza_error_text $stanza]"
             return
@@ -1110,11 +1165,12 @@ tacky::type tacky_ox {
         set grouped [join [regexp -all -inline {.{1,4}} $code] -]
         $client iq request -type get -to [$self Me] -payload [j pubsub -ns $::tacky::xmpp::client::ox::NS_PUBSUB {
             j items -node $::tacky::xmpp::client::ox::NODE_SECRET -max_items 1
-        }] -command [mymethod OnBackupRead $grouped $cmd $onerror]
+        }] -command [mymethod OnBackupRead [$self KeepCode $grouped] $cmd $onerror]
         return
     }
 
-    method OnBackupRead {code cmd onerror stanza} {
+    method OnBackupRead {n cmd onerror stanza} {
+        set code [$self TakeCode $n]
         set blob [Decode [xsearch $stanza pubsub items item secretkey -get body]]
         if {[xsearch $stanza -get @type] ne "result" || $blob eq ""} {
             $self Refused $onerror "no key backup on the server" NO_BACKUP
@@ -1136,7 +1192,8 @@ tacky::type tacky_ox {
             # What was sealed to it opens all the same (OpenOld).
             if {![dict get $opts -code]} {
                 $self Former [string toupper [::tacky::openpgp fingerprint $sec]]
-                $self OldLater OpenOld $sec
+                set OldQueued $sec
+                $self OldStart
             }
             $self Refused $onerror "this device holds another OpenPGP key ([dict getdef $Key fpr ""])" OTHER_KEY
             return

@@ -4613,6 +4613,8 @@ by itself (only while OpenPGP is on there too). For any other:
   that show as ones it cannot read, and open in place once the key is there;
   nothing has to be fetched again. A device that made a key of its own keeps
   it (error `OTHER_KEY`), and still opens the old messages with the backup's.
+  The code is what makes a key the user's own: tell them never to type one
+  that somebody else gave them.
 - An account backup (`backup export`) leaves the key out: that code is its
   backup.
 - `ox ensure -new 1` makes another key when the old one is lost. Say first

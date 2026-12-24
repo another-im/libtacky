@@ -462,6 +462,190 @@ test oxh-only-what-would-open-has-the-messages-read-again {
     set out
 } -result {unreadable:urn:xmpp:openpgp:0 1 unreadable:urn:xmpp:openpgp:0 1 unreadable:urn:xmpp:openpgp:0 1 unreadable:urn:xmpp:openpgp:0 2}
 
+# d's stanzas answered with no turn of the event loop between, until COND:
+# what comes while the pass's own turn waits. The answer to the restore is
+# held in ::oh::Held.
+proc ::oh::var {name} { set ns [info object namespace [lindex [info commands ::d.ox] 0]]; set ${ns}::$name }
+proc ::oh::waits {} { expr {[var OldRuns] && [var OldNextTurn] in [after info]} }
+proc ::oh::stepUntil {cond} {
+    for {set i 0} {$i < 60 && ![uplevel 1 [list expr $cond]]} {incr i} {
+        set written [d conn get_written]
+        d conn clear
+        foreach s $written {
+            if {[dict get $s tag] ne "iq"} continue
+            if {[xsearch $s pubsub items -get @node] eq "urn:xmpp:openpgp:0:secret-key"} { set ::oh::Held $s; continue }
+            if {![mam $s]} { ::oxf::iq d $s }
+        }
+    }
+    uplevel 1 [list expr $cond]
+}
+proc ::oh::backup {} {
+    set ::oh::b ""
+    c ox backup -command [list set ::oh::b]
+    ::oxf::pump
+}
+
+test oxh-a-key-that-comes-between-two-turns-stops-no-pass {
+    a pass is under way with its next turn waiting: the earlier key restored then, on a device with a key of its own, has its pass after it, and none of its bytes stays in memory; the key list read again then, on a device that had none, changes nothing either; and neither leaves a pass that never ends
+} {*}$::oh::common -body {
+    ::oh::talk
+    ::oh::freeze
+    set first [::oh::keyFirst]
+    # The key of its own, a pass under way with it.
+    ::oh::dUp
+    ::oh::read
+    ::oh::on
+    d ox ensure -new 1 -command [list set ::oh::made] -onerror [list set ::oh::made]
+    ::oh::pump
+    ::oh::backup
+    set ::oh::Held ""
+    d ox restore -code [dict get $::oh::b code] -command [list set ::oh::got] -onerror [list set ::oh::got]
+    set out [::oh::stepUntil {$::oh::Held ne ""}]
+    d ox OpenOld
+    lappend out [::oh::stepUntil {[::oh::waits]}]
+    ::oxf::iq d $::oh::Held
+    ::oh::pump
+    lappend out [expr {[::oh::state] eq $first}] [::oh::var OldRuns] [string length [::oh::var OldQueued][::oh::var OldSecret]]
+    # No key of its own.
+    ::oh::newD
+    ::oh::dUp
+    ::oh::read
+    ::oh::on
+    set ::oh::Held ""
+    d ox restore -code [dict get $::oh::b code] -command [list set ::oh::got] -onerror [list set ::oh::got]
+    ::oh::stepUntil {$::oh::Held ne ""}
+    ::oxf::iq d $::oh::Held
+    # The pass starts (its first turn), and asks for bob's keys.
+    update idletasks
+    lappend out [::oh::stepUntil {[::oh::waits]}]
+    d ox AfterList
+    ::oh::pump
+    lappend out [expr {[::oh::state] eq $first}] [::oh::var OldRuns]
+} -result {1 1 1 0 0 1 1 0}
+
+# The commands a step of a restore calls, each made to fail: CMD, the first
+# word after it, and a match on what follows ("" for any).
+proc ::oh::breakAt {cmd sub} {
+    set ::oh::Broken 0
+    rename $cmd ${cmd}__real
+    proc $cmd {args} [string map [list %SUB $sub %REAL ${cmd}__real] {
+        if {[lindex $args 0] eq "%SUB"} { incr ::oh::Broken; error "boom at %SUB" }
+        tailcall %REAL {*}$args
+    }]
+}
+proc ::oh::mend {cmd} { rename $cmd {}; rename ${cmd}__real $cmd }
+# Whether TEXT has some of the secret key SEC, as bytes, as a Tcl list prints
+# them or in base64, or the code. (The public half it starts with counts too:
+# where that is printed the rest is a length limit away.)
+proc ::oh::tells {text sec code} {
+    foreach c [list $code [string map {- ""} $code]] { if {[string first $c $text] >= 0} { return code } }
+    set b64 [binary encode base64 $sec]
+    for {set i 0} {$i < [string length $b64] - 16} {incr i 4} {
+        if {[string first [string range $b64 $i $i+15] $text] >= 0} { return base64 }
+    }
+    foreach form [list $sec [list $sec]] {
+        for {set i 0} {$i < [string length $form] - 8} {incr i} {
+            set w [string range $form $i $i+7]
+            # The user id in it is the account's address, in many a line.
+            if {[string first $w xmpp:ann@example.net] >= 0} continue
+            if {[string first $w $text] >= 0} { return bytes }
+        }
+    }
+    return ""
+}
+
+proc ::oh::Background {message opts} {
+    set info [dict get $opts -errorinfo]
+    lappend ::oh::Said [::tacky_bg::redact $message $info] [::tacky_bg::redact $info $message]
+    incr ::oh::Backgrounds
+}
+
+test oxh-no-error-tells-a-secret-key-or-a-code {
+    an error forced at each step a secret key or a backup code goes through -- the store, the OpenPGP library, PEP, the sync store, the bus, the rows, the host's own callback -- by restore on a device with no key and on one that has another, by the sync store's entry and by backup: the log, the trace of the background error and its event carry nothing of either, and no key is left in the pass's hands
+} {*}$::oh::common -body {
+    ::oh::talk
+    ::oh::freeze
+    ::oh::backup
+    set code [dict get $::oh::b code]
+    set sec [c ox secret]
+    set ::oh::Said {}
+    set ::oh::Backgrounds 0
+    # The log, and a background error as it comes and as it is told
+    # (tacky_bg, `error <Background>`).
+    set handler [interp bgerror {}]
+    interp bgerror {} ::oh::Background
+    rename ::jlog ::jlog__real
+    proc ::jlog {args} { lappend ::oh::Said $args; tailcall ::jlog__real {*}$args }
+    set out {}
+    set hit 0
+    tacky::clock freeze
+    try {
+        foreach road {none other entry backup} {
+            foreach {cmd sub} {
+                ::tacky::openpgp fingerprint ::tacky::openpgp info ::tacky::openpgp minimal
+                ::tacky::openpgp secret_decrypt ::tacky::openpgp secret_encrypt ::tacky::openpgp decrypt
+                ::d.store commit ::d.message.messagestore foreignRows ::d.message.messagestore rowAt
+                ::d.message.messagestore foreignWaits ::d.message OpenWaiting ::d.message OpenedSome
+                ::d.pubsub publishItem ::d.pubsub publishPrivate ::d.bus publish ::d.mam query ::d.roster subscription
+                host callback
+            } {
+                ::oh::newD
+                ::oh::dUp
+                ::oh::read
+                ::oh::on
+                if {$road in {other backup}} {
+                    d ox ensure -new 1 -command [list set ::oh::made] -onerror [list set ::oh::made]
+                    ::oh::pump
+                }
+                set needle [list $sec $code]
+                set tell [list set ::oh::got]
+                if {$cmd eq "host"} { set tell [list error] } elseif {[info commands $cmd] eq ""} {
+                    lappend out "no $cmd"
+                    continue
+                } else { ::oh::breakAt $cmd $sub }
+                set ::oh::Said {}
+                catch {
+                    switch -- $road {
+                        entry { d ox OnSecretEntry openpgp-secret [[c sync tier secret] own_get openpgp-secret] 1 }
+                        backup {
+                            set needle [list [d ox secret] $code]
+                            d ox backup -command $tell -onerror [list set ::oh::got]
+                        }
+                        default { d ox restore -code $code -command $tell -onerror [list set ::oh::got] }
+                    }
+                } err opts
+                lappend ::oh::Said [::tacky_bg::redact [dict getdef $opts -errorinfo ""] $err]
+                for {set k 0} {$k < 4} {incr k} {
+                    if {[catch {::oh::pump} err opts]} {
+                        lappend ::oh::Said [::tacky_bg::redact [dict get $opts -errorinfo] $err]
+                    }
+                }
+                if {$cmd ne "host"} { incr hit [expr {$::oh::Broken > 0}]; ::oh::mend $cmd }
+                # What an error cut off, the pass gives up on.
+                if {[string length [::oh::var OldQueued][::oh::var OldSecret]]} {
+                    catch {tacky::clock advance 181000}
+                    catch {::oh::pump}
+                }
+                if {[catch {string length [::oh::var OldQueued][::oh::var OldSecret][::oh::var OpenWith]} n] || $n} {
+                    lappend out "$road $sub: left"
+                }
+                # Nor what an opened message says.
+                foreach t $::oh::Said {
+                    if {[string first "a2 edited" $t] >= 0} { lappend out "$road $sub: words"; break }
+                }
+                foreach t $::oh::Said {
+                    if {[set w [::oh::tells $t {*}$needle]] ne ""} { lappend out "$road $sub: $w"; break }
+                }
+            }
+        }
+    } finally {
+        rename ::jlog {}
+        rename ::jlog__real ::jlog
+        interp bgerror {} $handler
+    }
+    list $out [expr {$hit > 20}] [expr {$::oh::Backgrounds > 0}]
+} -result {{} 1 1}
+
 test oxh-a-long-history-opens-in-slices {
     six hundred messages of bob's, read without the key, every other one with nothing kept of its envelope: all of them opened, signed and in order, a few at a time, told a batch at a time, the archive read once through
 } {*}$::oh::common -body {
