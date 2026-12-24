@@ -7316,12 +7316,14 @@ crypto.c - the Tcl 9 binding of tacky-crypto (tacky-crypto, include/tacky_crypto
       authentication away), so a caller draws a fresh one with `random`
       for each seal, or a fresh key.
   tacky::crypto::aead_seal_file KEY IV IN OUT  -> ""
-  tacky::crypto::aead_open_file KEY IV IN ?OUT? -> ""
+  tacky::crypto::aead_open_file KEY IV IN ?OUT? ?ALGOS? -> "" or {ALGO digestBytes ...}
       The same AES-GCM over files, a piece at a time and never the file
       in memory (an attachment of hundreds of megabytes): seal writes
       IN's ciphertext and the tag after it to OUT; open reads IN as
-      ciphertext || tag, writes the plaintext to OUT (none with no OUT:
-      the tag only checked) and fails with "authentication failed" when
+      ciphertext || tag, writes the plaintext to OUT (none with no OUT or
+      "": the tag only checked) and, with ALGOS a list of `digest`'s hash
+      functions, answers the plaintext's digest under each, taken in the
+      same pass; it fails with "authentication failed" when
       the tag does not verify -- OUT then holds plaintext that is not to
       be trusted, which the caller removes (it writes to a .part). No AAD.
       The IV is the caller's to keep fresh, as for aead_seal.

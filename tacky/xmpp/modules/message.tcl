@@ -7395,21 +7395,27 @@ tacky::type tacky_message {
     # A share of $row about to be forwarded, with the hash the forward tells:
     # XEP-0448 wants one with an encrypted file, and the row of a file
     # received carries none (ExpectAttachmentHashes keeps them with the file
-    # module). Its own when it has one or its file is ours to read, else what
-    # the file module knows (ForwardHashes); kept on the forward's row, so a
+    # module). Its own when it has one, else what the file module knows or
+    # reads once of the file here (ForwardHashes); kept on the forward's row, so a
     # retry and a forward of it say the same.
     method WithShareHash {chatJid row share} {
         set url [dict get $share url]
         if {![is_remote_attachment_url $url]} { return $share }
-        set own [$self ShareHash $share]
-        if {$own ne ""} { return [dict replace $share sha256 $own] }
-        if {[llength [dict getdef $share hashes {}]]} { return $share }
+        if {[dict getdef $share sha256 ""] ne ""} { return $share }
+        set path [dict getdef $share path ""]
         set from [HashAuthorKey $chatJid [dict get $row from_jid] [dict getdef $row occupant_id ""]]
-        set pairs [$client file ForwardHashes $url $from]
+        set pairs [$client file ForwardHashes $url $from $path]
         if {[lindex $pairs 0 0] eq "sha-256"} {
             dict set share sha256 [lindex $pairs 0 1]
         } elseif {[llength $pairs]} {
             dict set share hashes $pairs
+        } elseif {[dict exists $share hashes]} {
+            # What the row was forwarded with, less what failed since.
+            set failed [$client file FailedHashes $url]
+            dict set share hashes [lmap p [dict get $share hashes] {
+                if {$p in $failed} continue
+                set p
+            }]
         }
         return $share
     }
@@ -12472,7 +12478,11 @@ tacky::type tacky_message {
             $self OnForwardCopyFailed $target $oid $ts $err
             return
         }
-        catch {set att [dict replace [dict remove $att hashes] sha256 [sha256_file_b64 $copy]]}
+        # The hash the download took, for a share whose own was not known.
+        if {[dict getdef $att sha256 ""] eq ""} {
+            set pairs [$client file ForwardHashes $url ""]
+            if {[llength $pairs]} { dict set att sha256 [lindex $pairs 0 1] }
+        }
         $client file upload -id $ts -path $copy -encrypt [$self UploadEncrypt "" $target] \
             -hide [$self UploadHideNow $target] \
             -peer [$self UploadPeer $target ""] \

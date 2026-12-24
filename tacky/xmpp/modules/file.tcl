@@ -1980,6 +1980,7 @@ tacky::type tacky_file {
                 return
             }
             if {[catch {
+                set sha [binary encode base64 [hash_digest sha-256 $plain]]
                 $self KeepMtproto $url $full $plain
                 file delete -- $full.part
             } why]} {
@@ -1989,34 +1990,51 @@ tacky::type tacky_file {
             }
             unset plain
             $self RecordVerified [$self UrlHash $url] 1
+            $self RecordSha256 $url $sha
             $self Finish $id $full
             return
         }
         set mediakey [dict get $Transfers($id) mediakey]
         set url [dict get $Transfers($id) url]
         set from [dict get $Transfers($id) from]
+        set judging [$self JudgingHashes [$self HashRecords $url] $from]
         set verdict unknown
+        # The plaintext's SHA-256, kept for a forward (RecordSha256).
+        set sha ""
+        set onTheFly [$self OnTheFly]
         if {$mediakey eq "" && [$self HashesToCheck $url $from]} {
             if {[catch {$self HashVerdictFile $url $from $full.part} verdict]} {
                 $self Terminal $id failed "read: $verdict"
                 return
             }
+            # The share's own, which the bytes have just matched.
+            if {$verdict eq "ok"} {
+                foreach pair $judging {
+                    if {[lindex $pair 0] eq "sha-256"} {
+                        set sha [binary encode base64 [binary decode base64 [lindex $pair 1]]]
+                    }
+                }
+            }
         } elseif {$mediakey ne ""} {
-            # Opened a piece at a time into a plaintext file beside the
-            # .part, never whole in memory (media_decrypt_file), and the hash
-            # checked over that file.
-            if {[catch {::tacky::omemo::media_decrypt_file $mediakey \
-                    [dict get $Transfers($id) mediaiv] $full.part $full.plain} why]} {
-                $self Terminal $id failed "decrypt: $why"
+            # Opened a piece at a time, never whole in memory: its tag
+            # checked and its digests taken in one pass, the plaintext
+            # written beside the .part only when that is what is kept.
+            set algos [lsort -unique [concat sha-256 [lmap pair $judging {
+                if {[lindex $pair 0] ni [hash_algos]} continue
+                lindex $pair 0
+            }]]]
+            if {[catch {::tacky::omemo::media_digest_file $mediakey \
+                    [dict get $Transfers($id) mediaiv] $full.part \
+                    [if {$onTheFly} {string cat ""} else {string cat $full.plain}] $algos} digests]} {
+                $self Terminal $id failed "decrypt: $digests"
                 return
             }
-            if {[catch {$self HashVerdictFile $url $from $full.plain} verdict]} {
-                catch {file delete -- $full.plain}
-                $self Terminal $id failed "read: $verdict"
-                return
-            }
+            set verdict [HashCheckWith $judging [list apply {{digests algo _} {
+                dict get $digests $algo
+            }} $digests] ""]
+            set sha [binary encode base64 [dict get $digests sha-256]]
         }
-        $self NoteHashVerdict $url [$self JudgingHashes [$self HashRecords $url] $from] $verdict
+        $self NoteHashVerdict $url $judging $verdict
         if {$verdict eq "mismatch"} {
             catch {file delete -- $full.plain}
             $self Terminal $id failed "hash mismatch"
@@ -2025,12 +2043,11 @@ tacky::type tacky_file {
         # Checked: a hash we compute matched, or the tag held (the decrypt).
         set verified [expr {$verdict eq "ok" || $mediakey ne ""}]
         if {[catch {
-            if {$mediakey ne "" && ![$self OnTheFly]} {
+            if {$mediakey ne "" && !$onTheFly} {
                 # Keeping decrypted: a plain file from here on.
                 file rename -force -- $full.plain $full
                 file delete -- $full.part
             } else {
-                catch {file delete -- $full.plain}
                 # Kept exactly as downloaded -- for an OMEMO share that is
                 # the ciphertext, with its transit key recorded for `read`
                 # to decrypt on demand; a plain share is plaintext either way.
@@ -2041,6 +2058,7 @@ tacky::type tacky_file {
                 }
             }
             $self RecordVerified [$self UrlHash [dict get $Transfers($id) url]] $verified
+            $self RecordSha256 $url $sha
         } err]} {
             $self Terminal $id failed "at rest: $err"
             return
@@ -2164,6 +2182,7 @@ tacky::type tacky_file {
             ok { set now [lmap p $failed { if {$p in $pairs} continue; set p }] }
             default return
         }
+        if {$verdict eq "mismatch"} { $self RecordSha256 $url "" }
         if {$now eq $failed} return
         set hash [$self UrlHash $url]
         set acc [$client account_id]
@@ -2180,17 +2199,24 @@ tacky::type tacky_file {
 
     # The hashes a forward of $from's share of $url tells of the file
     # (message.tcl WithShareHash), as {algo base64} pairs: the SHA-256 of
-    # the plaintext when the file is here, else those $from's share gave of
+    # the plaintext as the download that kept it took it (RecordSha256),
+    # else of the file when it is here -- our own at $path, or one kept
+    # before that record -- hashed once and recorded; else those $from's share gave of
     # it, unchecked as they are, but for one a download did not match, a
     # function given two values, and what is no digest of its function.
     # Both are of the plaintext: XEP-0446's <hash/>, in a XEP-0448 share
     # too, is the original file's.
-    method ForwardHashes {url from} {
-        if {![catch {$self PlainSha256 $url} sha]} {
-            if {$sha ne ""} { return [list [list sha-256 $sha]] }
-        } else {
-            jlog debug "file: the file here was not hashed for a forward: [log_redact $sha]"
+    method ForwardHashes {url from {path ""}} {
+        set sha [$self Sha256Of $url]
+        if {$sha eq ""} {
+            if {[catch {$self PlainSha256 $url $path} sha]} {
+                jlog debug "file: the file here was not hashed for a forward: [log_redact $sha]"
+                set sha ""
+            } elseif {$sha ne ""} {
+                $self RecordSha256 $url $sha
+            }
         }
+        if {$sha ne ""} { return [list [list sha-256 $sha]] }
         if {$from eq ""} { return {} }
         set failed [$self FailedHashes $url]
         set lengths {sha-1 20 sha-256 32 sha-512 64 sha3-256 32 sha3-512 64
@@ -2210,25 +2236,52 @@ tacky::type tacky_file {
         return $out
     }
 
-    # The SHA-256, base64, of the plaintext of the cached copy of $url; ""
-    # when none is here. A sealed copy is opened a piece at a time into the
-    # scratch root and that file deleted.
-    method PlainSha256 {url} {
+    # The SHA-256 (base64) of the plaintext $url names, module
+    # `attachment_sha256` under its hash; "" for none known.
+    method Sha256Of {url} {
+        if {[catch {[$client store] module_get_text [$client account_id] \
+                attachment_sha256 [$self UrlHash $url]} sha]} { return "" }
+        return $sha
+    }
+
+    method RecordSha256 {url sha} {
+        if {$sha eq [$self Sha256Of $url]} return
+        set hash [$self UrlHash $url]
+        set acc [$client account_id]
+        [$client store] commit [list [expr {$sha ne ""
+            ? [::tacky::core::storage::op_module_put_text $acc attachment_sha256 $hash $sha]
+            : [::tacky::core::storage::op_module_delete $acc attachment_sha256 $hash]}]]
+    }
+
+    # The SHA-256, base64, of our own file at $path or of the plaintext of
+    # the cached copy of $url; "" when neither is here. The copy is read as
+    # it lies, no scratch file made and nothing sealed or unsealed: under
+    # its key row; one without is a plaintext unless the url's own key or
+    # another account's row opens it, as Seal has it.
+    method PlainSha256 {url path} {
+        if {$path ne "" && [file isfile $path]} { return [sha256_file_b64 $path] }
         if {![is_cached_attachment_url $url]} { return "" }
         set hash [$self UrlHash $url]
         set full [$self AttachPath $url $hash]
         if {![file isfile $full]} { return "" }
-        $self Settle $full $url
         set row [$self AttachKeyRow $hash]
-        if {$row eq {}} { return [sha256_file_b64 $full] }
-        lassign $row iv key
-        set tmp [file join [$self ScratchRoot] hash-[file tail $full]]
-        try {
-            ::tacky::omemo::media_decrypt_file $key $iv $full $tmp
-            return [sha256_file_b64 $tmp]
-        } finally {
-            file delete -- $tmp
+        if {$row ne {}} { return [SealedSha256 $row $full] }
+        if {[is_media_key_url $url]} {
+            set rows [dict values [$self OtherAccountRows $hash]]
+            set parsed [aesgcm_parse $url]
+            if {$parsed ne ""} { set rows [linsert $rows 0 [lrange $parsed 1 2]] }
+            foreach row [lsort -unique $rows] {
+                if {[llength $row] == 2 && ![catch {SealedSha256 $row $full} sha]} { return $sha }
+            }
         }
+        return [sha256_file_b64 $full]
+    }
+
+    # The SHA-256, base64, of what $full, sealed under {iv key}, opens to.
+    proc SealedSha256 {row full} {
+        lassign $row iv key
+        return [binary encode base64 \
+            [dict get [::tacky::omemo::media_digest_file $key $iv $full "" sha-256] sha-256]]
     }
 
     # The pairs that judge a download from $from: that sender's (HashSender)
@@ -3904,6 +3957,7 @@ tacky::type tacky_file {
         [$client store] commit [list \
             [::tacky::core::storage::op_module_delete [$client account_id] attachment_hashes $hash] \
             [::tacky::core::storage::op_module_delete [$client account_id] attachment_hash_failed $hash] \
+            [::tacky::core::storage::op_module_delete [$client account_id] attachment_sha256 $hash] \
             [::tacky::core::storage::op_module_delete [$client account_id] attachment_hash $hash]]
     }
 

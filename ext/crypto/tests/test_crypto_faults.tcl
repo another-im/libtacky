@@ -51,6 +51,12 @@ puts "-- no digest, HMAC or PBKDF2"
 check "digest fails closed" {[faulted tacky_crypto_digest {tacky::crypto::digest sha-256 abc}] eq [list $CRYPTO "digest failed"]}
 check "digest_file fails closed without a context" {[faulted tacky_crypto_digest_new {tacky::crypto::digest_file sha-256 [info script]}] eq [list $CRYPTO "digest failed"]}
 check "digest_file fails closed at the finish" {[faulted tacky_crypto_digest_finish {tacky::crypto::digest_file sha-256 [info script]}] eq [list $CRYPTO "digest failed"]}
+set faultFile [file join [pwd] aead_digest_[pid].bin]
+set f [open $faultFile wb]; puts -nonewline $f [tacky::crypto::aead_seal $key $iv "" hello]; close $f
+foreach fn {tacky_crypto_digest_new tacky_crypto_digest_finish} {
+    check "aead_open_file fails closed on $fn" {[faulted $fn {tacky::crypto::aead_open_file $key $iv $faultFile "" sha-256}] eq [list $CRYPTO "digest failed"]}
+}
+file delete $faultFile
 check "hashcash_solve fails closed without a context, never as a miss" {[faulted tacky_crypto_digest_new {tacky::crypto::hashcash_solve example.com a}] eq [list $CRYPTO "digest failed"]}
 check "hashcash_solve fails closed at a try's finish, never as a miss" {[faulted tacky_crypto_digest_finish {tacky::crypto::hashcash_solve example.com a}] eq [list $CRYPTO "digest failed"]}
 check "hashcash_solve fails closed when a try's copy of the prefix fails, never as a miss" {[faulted tacky_crypto_digest_copy {tacky::crypto::hashcash_solve example.com a}] eq [list $CRYPTO "digest failed"]}
