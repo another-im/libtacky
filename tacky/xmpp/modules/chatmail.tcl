@@ -322,7 +322,8 @@ tacky::type tacky_chatmail {
         if {$key eq ""} { set key [dict get $st public_key] }
         expr {$key ne "" && [Fpr $key] eq $fpr}
     }
-    # ADDR proved to have the key FPR (a mail signed by it).
+    # ADDR proved to have the key FPR (a mail signed by it, which the domain
+    # does not deny).
     method ProvenOps {addr fpr} {
         set w [$self Get who/$fpr]
         if {$w eq $addr || ($w ne "" && [$self HasKey $w $fpr])} { return {} }
@@ -363,8 +364,13 @@ tacky::type tacky_chatmail {
         if {$addr in $addrs} { set addrs [list $addr {*}[lsearch -all -inline -not -exact $addrs $addr]] }
         return $addrs
     }
+    # Where mail to ADDR goes: their key's list only once the key spoke for
+    # them (`who`). One a header in the clear, somebody's gossip or a card
+    # brought is anybody's, and its list would lead the mail away from them.
     method Reach {addr} {
-        $self ReachKey [dict getdef [::tacky::xmpp::chatmail::autocrypt key [$self Peer $addr]] key ""] $addr
+        set key [dict getdef [::tacky::xmpp::chatmail::autocrypt key [$self Peer $addr]] key ""]
+        if {$key eq "" || [$self Get who/[Fpr $key]] ne $addr} { return [list $addr] }
+        $self ReachKey $key $addr
     }
     # The addresses of a mail to ADDRS: one of each first.
     method Envelope {addrs} {
@@ -1174,7 +1180,9 @@ tacky::type tacky_chatmail {
         # Taught once, live or archived (rule 6); a stranger's mail for its
         # step alone.
         set fresh [expr {($signer ne "" || [dict get $o step_signer] ne "") && [$self Fresh [dict get $r msgid]]}]
-        if {$fresh && $kind ne "steps"} { $self LearnInner $own $sender $r $signer $signerKey $known }
+        if {$fresh && $kind ne "steps"} {
+            $self LearnInner $own $sender $r $signer $signerKey $known [expr {[xsearch $mail auth -get @dkim] ne "fail"}]
+        }
         set joined 0
         if {$step ne ""} {
             set StepTaken 1
@@ -1418,7 +1426,9 @@ tacky::type tacky_chatmail {
     # gossip for the mail's other inner recipients and the keys of contact
     # cards (H3), the name and the picture. Of our own mail (another device
     # of ours sent it) the gossip alone.
-    method LearnInner {own sender r signer signerKey authorized} {
+    # PROVES 0: its domain did not sign it, so it says nothing of whose the
+    # key is.
+    method LearnInner {own sender r signer signerKey authorized proves} {
         if {$signer eq ""} return
         set now [tacky::clock seconds]
         set date [dict get $r date]
@@ -1454,7 +1464,7 @@ tacky::type tacky_chatmail {
             }
             if {$newer && ($name ne "" || $ua ne "")} { dict set st said_at $at }
             if {$st ne $was} { lappend ops {*}[$self PeerOps $sender $st] }
-            lappend ops {*}[$self ProvenOps $sender $signer]
+            if {$proves} { lappend ops {*}[$self ProvenOps $sender $signer] }
         }
         # Gossip and cards only from a signer known before this mail (N1),
         # and only a key that is one.
