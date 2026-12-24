@@ -2439,7 +2439,10 @@ tacky::type tacky_chatmail {
         # Never in the clear where it was encrypted before (rule 2): the key
         # another device of ours knows is not here, or was let go. A receipt
         # is for an encrypted mail alone.
+        # Somebody of our own domain is a contact of the gateway by their key
+        # alone: without one they are an XMPP user.
         if {[llength $missing] && ($gid ne "" || [dict get $job kind] in {mdn member}
+                || [lindex [split [lindex $missing 0] @] end] eq [jid domain $me]
                 || [$self WasSealed $chat])} {
             $self FailJob $job "no key yet for [join $missing {, }]"
             return
