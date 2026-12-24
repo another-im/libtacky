@@ -17,7 +17,7 @@
 # Each handle has an entity (entity.tcl): the object the shared XEP modules
 # of tacky/xmpp/modules/ take as `-client`, so a module file serves a client
 # and a component alike. The parts beside this file (disco.tcl, bob.tcl,
-# adhoc.tcl, whichever exist) load the modules they wire into the entity from
+# adhoc.tcl, upload.tcl, whichever exist) load the modules they wire into the entity from
 # their `New H` and give the ensemble its subcommand from their `Cmd H ..`
 # (README.md: Calls across files). An iq handler, the host's or a module's,
 # fails by the one rule of tacky/xmpp/fail.tcl.
@@ -1208,7 +1208,7 @@ namespace eval ::tacky::xmpp::component {
 }
 apply {{dir} {
     uplevel #0 [list source [file join $dir entity.tcl]]
-    foreach f {disco bob adhoc} {
+    foreach f {disco bob adhoc upload} {
         set path [file join $dir $f.tcl]
         if {[file exists $path]} {
             uplevel #0 [list source $path]

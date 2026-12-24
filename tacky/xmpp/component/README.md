@@ -23,6 +23,7 @@ tacky/core/keyring.tcl: the module files it loads are sourced one by one.
 | component.tcl | the public ensemble; a handle over one `tacky::xmpp::session`; lifecycle and events; `send` with the default `from`; the iq router (ids, pending answers with timeouts, handlers by type and namespace, service-unavailable for the rest); the addressing check; the timers of every file (After/Cancel); the parts' hooks |
 | entity.tcl | the entity: one tacky::type object per handle, the `-client` of the shared modules (below) |
 | disco.tcl | the XEP-0030 responder: identities, features, XEP-0128 forms and items per node for the component's own JID; the entity callback for sub-JIDs |
+| upload.tcl | XEP-0363 slots: the service found, slots asked for, a queue while there is no stream |
 | adhoc.tcl | the XEP-0050 responder: commands by node, sessions, stages, actions, cancel, timeouts, the commands list under disco#items |
 | lease.tcl | `tacky::xmpp::component::lease`, its own package: which instance of a component holds the connection (The lease, below); its file header is its contract |
 | ../pkgIndex.tcl | `package ifneeded tacky::xmpp::component 0.1`, pointing in here (pkgUnknown looks only one level below tacky/) |
@@ -103,6 +104,7 @@ through the entity, never through the client's `jlog` or `tacky emit`.
     tacky::xmpp::component fail CONDITION ?-type T? ?-text TEXT? ?-app NODE? ?-uri U?
     tacky::xmpp::component disco H ...    (disco.tcl, when loaded)
     tacky::xmpp::component adhoc H ...    (adhoc.tcl, when loaded)
+    tacky::xmpp::component upload H ...   (upload.tcl, when loaded)
 
 A process may have any number of these handles, each with its own name, secret
 and server: they share no state, one's end leaves the others as they are, and
@@ -521,7 +523,7 @@ Every timer of every file goes through After/Cancel, so `destroy` cancels
 them all: after `destroy`, `after info` holds nothing of this handle, and
 nothing of this package once a retired session's grace is over (above).
 
-What component.tcl calls on the parts (PART one of disco, bob, adhoc, in
+What component.tcl calls on the parts (PART one of disco, bob, adhoc, upload, in
 that order), each only when the proc exists:
 
     PART::New H                        at `new`, once the entity exists: the
@@ -761,6 +763,37 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
   any) is registered, through the disco module (above), and removed the
   same way once `forget` leaves none.
   Registering a command again under its node replaces its `-features`.
+
+## Upload slots (XEP-0363, since 1.5.0)
+
+    tacky::xmpp::component upload H service {JID ..} ?-allow-http 1?
+    tacky::xmpp::component upload H service      -> {state idle|asking|found|none jid J max N}
+    tacky::xmpp::component upload H slot NAME SIZE TYPE CMD ?-from JID? ?-wait 600000?
+    tacky::xmpp::component upload H limit        -> bytes, "" while unknown or not said
+
+It finds the service and gets slots; it neither fetches nor puts a file.
+
+- `service` names the addresses to ask, in turn, for XEP-0363; the first that
+  advertises it is used, with the largest file its disco#info names. It is
+  looked for at every `ready`, and again for the next slot once five minutes
+  have passed since none was found. Several addresses because of ejabberd's
+  mod_privilege, which drops an iq a component sends to a bare domain it has
+  no privileges at: `{upload.example.org/gw upload.example.org}` asks at a full
+  JID first, which ejabberd's service answers, then at the bare one, which
+  Prosody's does.
+- `slot` calls `{*}CMD RESULT` once, from the event loop:
+  `{ok 1 put URL get URL headers {NAME VALUE ..}}`, or
+  `{ok 0 condition C text T max N}` with `max` the service's bound when that is
+  the reason (`""` otherwise). A file over the bound is refused
+  (`not-acceptable`) without asking. `-from` is who asks, D by default.
+- A slot waits while the stream is down or the service is not found yet, and
+  one lost with its stream is asked for again at the next `ready`, three times
+  in all; after `-wait` ms altogether it is `timeout`. With no service it is
+  `service-unavailable`, and with 1024 waiting `resource-constraint`.
+- Both addresses must be https (`-allow-http 1` lets http pass, for a server of
+  one's own on a closed network), and of the headers only Authorization, Cookie
+  and Expires are handed on, without line ends. Whether to trust the hosts is
+  the caller's to say.
 
 ## Decisions (2026-10-07)
 
