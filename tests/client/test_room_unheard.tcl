@@ -19,6 +19,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tacky::omemoharness
+package require tacky::core::wire
 
 namespace eval ::t {
     variable JBARE  juliet@capulet.lit
@@ -939,6 +940,77 @@ test room-unheard-room-status-says-unknown-and-is-always-told-when-it-ends {room
         }
         set out
     } -result {{1 unknown 1 0} {0 {not_members_only anonymous}} {1 unknown 1 0} {1 unknown} {1 unknown 1 0} {0 unknown} {1 unknown 1 0} {1 {}}}
+
+# The row that says $body as a host is given it, and what the wire makes
+# of its `encryption`.
+proc ::t::shown {body} {
+    variable ROOM
+    set r [row $body]
+    set m [lindex [c message messagestore get ids $ROOM?join [list [dict get $r timestamp]]] 0]
+    set json [::tacky::core::wire::ToJson {} $m {dict {}}]
+    list [dict get $m encryption] [dict getdef $m encryption_shown -] \
+        [regexp -inline {"encryption":"[a-z]*"} $json] [string match *encryption_shown* $json]
+}
+proc ::t::encTold {} {
+    lmap e $::_emitted {
+        if {[lindex $e 1] ne "<Status>" || ![dict exists [lrange $e 2 end] -encryption]} continue
+        list [dict get [lrange $e 2 end] -server_status] [dict get [lrange $e 2 end] -encryption]
+    }
+}
+
+test room-unheard-a-waiting-row-names-no-encryption-to-the-host {a row written while the room has not said what it is: the library keeps it stamped omemo, so that nothing of it leaves in the clear, and a host is given `encryption` `unknown` for it (no lock drawn that may never be true); when the room has said, <Status> names what it goes under, omemo in a private room and none in an open one, and the row says the same} \
+    {*}$::t::common -body {
+        set out {}
+        foreach how {public private} {
+            ::t::people; ::t::bookmarked; ::t::up
+            ::t::joinOut
+            ::t::joinIn
+            c message send -chat $::t::ROOM?join -body "words $how"
+            ::t::settle
+            lappend out [::t::shown "words $how"]
+            set ::_emitted {}
+            ::t::plainSays [expr {$how eq "public" ? $::t::PUBLIC : $::t::PRIVATE}]
+            lappend out [lindex [::t::encTold] 0] [::t::shown "words $how"]
+            c conn fire_disconnect "link lost"
+            ::t::settle
+            c muc leave -jid $::t::ROOM
+            c muc ForgetFeatures $::t::ROOM
+            c conn clear
+        }
+        set out
+    } -result {{omemo unknown {{"encryption":"unknown"}} 0} {pending {}} {{} - {{"encryption":""}} 0} {omemo unknown {{"encryption":"unknown"}} 0} {pending omemo} {omemo - {{"encryption":"omemo"}} 0}}
+
+test room-unheard-a-row-failed-at-the-bound-is-sent-again-by-what-the-room-is {a line failed room_unknown, the room says later that it is open: the user's retry sends it in the clear as the room's lines go, not failed for good as a line written under OMEMO; in a private room the retry goes under OMEMO} \
+    {*}$::t::common -body {
+        set out {}
+        foreach how {public private} {
+            ::t::people; ::t::bookmarked; ::t::up
+            tacky::clock freeze
+            try {
+                ::t::joinOut
+                ::t::joinIn
+                c message send -chat $::t::ROOM?join -body "late $how"
+                ::t::settle
+                tacky::clock advance [expr {$::xmpp::client::omemo::CHANNEL_WAIT_MS + 1000}]
+                ::t::settle
+                set failed [::t::state "late $how"]
+                array unset ::t::answered *
+                ::t::plainSays [expr {$how eq "public" ? $::t::PUBLIC : $::t::PRIVATE}]
+                set row [::t::row "late $how"]
+                c message retry -chat $::t::ROOM?join -id [row_id_of c $::t::ROOM?join [dict get $row timestamp]]
+                ::t::settle
+            } finally {
+                tacky::clock thaw -drop
+            }
+            lappend out $failed [::t::clearBodies] [::t::sealed] [::t::state "late $how"]
+            c conn fire_disconnect "link lost"
+            ::t::settle
+            c muc leave -jid $::t::ROOM
+            c muc ForgetFeatures $::t::ROOM
+            c conn clear
+        }
+        set out
+    } -result {{failed omemo room_unknown} {{late public}} 0 {pending {} {}} {failed omemo room_unknown} {} 1 {pending omemo {}}}
 
 # -- no slower than before ----------------------------------------------------------------
 

@@ -1150,6 +1150,14 @@ under OMEMO; one whose own file went up unencrypted fails `encrypt` with
 a word. `resend -plaintext 1` stays the user's way to the clear. The other
 direction is not opened: a row written as encrypted falls to the clear by
 LobbyRejudge's mark alone.
+While something waits the room is asked again inside the wait (omemo
+ReAsk: 5, 10, 20 s, and at the join; muc AskInfoAgain), since muc's own
+retries follow an error or the iq's 60 s. A marked row's stamp stays
+`omemo` for the library, which reads it back in many places, and a host
+is shown `unknown` (messagestore RowToDict `encryption_shown`, written as
+`encryption` by tacky::core::wire alone; `<Status>` names what it goes
+under when judged). A row failed `room_unknown` is judged by the room at
+the user's retry (message UnknownRetry).
 
 **A room-relayed invite naming its own occupant (2026-11-10, since 1.2.6,
 interop vm/batch-2 C).** A semi-anonymous room relays a member's mediated
