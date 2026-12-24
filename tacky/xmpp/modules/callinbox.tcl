@@ -810,6 +810,16 @@ proc ::tacky::callinbox::stranger {hints bare ownJid} {
     expr {![llength [room_hint $hints $bare]]}
 }
 
+# Whether DOMAIN is a service HINTS do not know: not our own server's, no
+# gateway of ours, and not among the domains; where they name none, no
+# domain is.
+proc ::tacky::callinbox::unknown_service {hints domain ownJid} {
+    if {[hint_key [dict getdef $hints salt ""] [jid norm $domain]] in [dict getdef $hints gateways {}]} {
+        return 0
+    }
+    stranger $hints $domain $ownJid
+}
+
 # Whether HINTS would have a call from FROM (its full JID) turned away as a
 # stranger's: message.tcl CallStrangerBlocked's rule. With no hints, or
 # none of the calls setting, nobody's. A room admits its messages and not
@@ -1052,7 +1062,8 @@ proc ::tacky::callinbox::mentions_us {stanza ownJid room salt me legacy} {
 # nothing of a stranger's message where the full tier drops strangers' (a
 # 1:1, a direct invitation, a secret chat; a private or a groupchat message
 # of a room not ours; a relayed invitation of such a room whose inviter is
-# a stranger too, muc.tcl OnMessage), of an OMEMO message with no key for
+# a stranger too, muc.tcl OnMessage, or an occupant of a room on a service
+# we do not know), of an OMEMO message with no key for
 # this device only what the full tier alerts for (message.tcl
 # CountsUnreadable): a 1:1 one with a <body/> beside it, empty or not (with
 # none it is a sealed signal, omemo.tcl Unshown), that came live, with
@@ -1087,13 +1098,15 @@ proc ::tacky::callinbox::tell {stanza ownJid carbon hints} {
             && !($kind in {pm groupchat invite} && [dict getdef $hints anyroom 0])} {
         if {$kind ne "invite" || ![string match {*\?join} [dict get $n chat]]} { return "" }
         # The full tier asks an unknown room what it is where the inviter
-        # is a contact or named by the room's own occupant JID.
+        # is a contact or named by the room's own occupant JID. Nothing can
+        # be asked here, and an occupant is anyone's to name whose address
+        # says it is a room: one is told only from a service we know, any
+        # other's left to the unlock.
         set by [xsearch $stanza x -ns http://jabber.org/protocol/muc#user invite -get @from]
         if {$by eq "" || ![jid valid $by]} { return "" }
         set byBare [jid norm [jid bare $by]]
-        if {!($byBare eq $from && [jid resource $by] ne "") && [stranger $hints $byBare $ownJid]} {
-            return ""
-        }
+        if {[stranger $hints $byBare $ownJid] && ($byBare ne $from || [jid resource $by] eq ""
+                || [unknown_service $hints [jid domain $from] $ownJid])} { return "" }
     }
     if {$kind eq "groupchat"} {
         set me [room_hint $hints $from]

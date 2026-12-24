@@ -2175,7 +2175,8 @@ proc callstate_listed {c jids {whole 1}} {
 proc hinttest_hints {args} {
     set o [dict merge {strangers 0 known {} gateways {} device 0 rooms {} legacy 0} $args]
     ::tacky::callinbox::make_hints [dict get $o strangers] [dict get $o known] \
-        [dict get $o gateways] [dict get $o device] [dict get $o rooms] [dict get $o legacy]
+        [dict get $o gateways] [dict get $o device] [dict get $o rooms] [dict get $o legacy] \
+        "" 0 [dict getdef $o domains -]
 }
 
 proc hinttest_kinds {hints msgs {wrote {}}} {
@@ -2562,6 +2563,19 @@ test hints-an-unknown-rooms-traffic-is-a-strangers \
         list [hinttest_kinds [hinttest_hints {*}$base] $msgs] \
             [hinttest_kinds [hinttest_hints {*}$base strangers 1] $msgs]
     } -result {{groupchat - - - - invite - invite invite} {groupchat - - pm groupchat invite invite invite invite}}
+
+test hints-an-unknown-services-invitation-is-left-to-the-unlock \
+    {with strangers off a relayed invitation of a room we do not know, naming the "room" itself as its inviter, is told only from a service we know: one of the hints' domains, a gateway's, one under our own server; from any other address nothing is told, but one naming a contact is; with the domains not known, or strangers on, it is told as before} \
+    -body {
+        set msgs {}
+        foreach room {fake@evil.example a@muc.example.org b@telegram.example.com c@conference.example.com room@muc.example.net} {
+            lappend msgs [told_relayed $room $room/Boss] [told_relayed $room bob@example.com/phone]
+        }
+        set base [list known {bob@example.com} gateways {telegram.example.com} rooms {room@muc.example.net {nick Alice}}]
+        list [hinttest_kinds [hinttest_hints {*}$base domains {muc.example.org muc.example.net}] $msgs] \
+            [hinttest_kinds [hinttest_hints {*}$base] [lrange $msgs 0 1]] \
+            [hinttest_kinds [hinttest_hints {*}$base domains {} strangers 1] [lrange $msgs 0 1]]
+    } -result {{- invite invite invite invite invite invite invite invite invite} {invite invite} {invite invite}}
 
 test hints-our-own-echo-is-known-by-the-occupant-id \
     {our other device under another nick is our own echo by its occupant id, and whoever took our nick with an id of their own is not; with no id on either side the nick decides, as it is written} \
