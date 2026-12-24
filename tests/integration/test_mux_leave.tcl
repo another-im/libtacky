@@ -5,7 +5,9 @@
 # the next connection when it was in no channel.
 #
 # Needs a MUX component on the rig's component port, as test_mux_create.tcl
-# (tests/servers/with_mux.sh). Skipped otherwise.
+# (tests/servers/with_mux.sh). Skipped otherwise. The suite makes ten rooms,
+# all the service allows one account in 30 days by default (destroyed ones
+# count).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -74,15 +76,13 @@ namespace eval ::test::mux_leave_int {
         wait_events [lmap acc [list $ME $B] { list message <CatchupDone> -acc $acc -jid "" }] $TIMEOUT
     }
 
-    # Public, so that the service says of who is out that it is out: a
-    # private room answers <no-such-room/>, on which the bookmarks stay.
     # An open room of ME's with a text channel, B a member of it with both
     # bookmarked and joined.
-    proc openRoom {name} {
+    proc openRoom {name {public 1}} {
         variable ME
         variable B
         variable Lefts {}
-        set made [mux $ME create -service $::env(XMPP_COMPONENT_DOMAIN) -name $name -template community -join_model open -public 1]
+        set made [mux $ME create -service $::env(XMPP_COMPONENT_DOMAIN) -name $name -template community -join_model open -public $public]
         set room [dict get $made room]
         tacky bookmarks item -acc $ME -jid $room -autojoin 1
         set ch [dict get [lindex [dict get [mux $ME create_channel -room $room -slug notes -name Notes -kind text] channels] 0] jid]
@@ -104,11 +104,13 @@ namespace eval ::test::mux_leave_int {
         settle 3000
     }
 
-    proc marksOf {acc domain} {
-        lmap b [tacky bookmarks get -acc $acc] {
-            if {[jid domain [dict get $b jid]] ne $domain} continue
-            dict get $b jid
-        }
+    # ACC's bookmarks of ROOM and its channel, {slug autojoin} each.
+    proc marksOf {acc room} {
+        lsort [lmap b [tacky bookmarks get -acc $acc] {
+            set j [dict get $b jid]
+            if {$j ne $room && ![string match [jid username $room].*@[jid domain $room] $j]} continue
+            list [lindex [split [jid username $j] .] 1] [dict get $b autojoin]
+        }]
     }
 
     proc affOf {room acc} {
@@ -124,23 +126,23 @@ namespace eval ::test::mux_leave_int {
         lassign [openRoom "Left for good"] room ch
         mux $B leave -room $room
         waitUntil {![[c $B] muc is_joined -jid $room] && ![[c $B] muc is_joined -jid $ch]}
-        set out [list [marksOf $B [jid domain $room]] [affOf $room $B]]
+        set out [list [marksOf $B $room] [affOf $room $B]]
         again $B
-        lappend out [marksOf $B [jid domain $room]] [affOf $room $B] [[c $B] muc is_joined -jid $room] \
+        lappend out [marksOf $B $room] [affOf $room $B] [[c $B] muc is_joined -jid $room] \
             [lmap l $Lefts { lindex $l 2 }]
     } -cleanup {
         server_tacky_destroy
     } -result {{} {} {} {} 0 left}
 
-    test mux-leave-2 {removed, banned and the room destroyed by its owner, in the lobby: <Left> once with the reason, the bookmarks gone, and a mux leave after it ends without an error} -constraints muxRig -setup {
+    test mux-leave-2 {removed, banned and the room destroyed by its owner, in the lobby: <Left> once with the reason, the bookmarks gone, and a mux leave after it ends without an error; a public room and a private one, which answers <no-such-room/> then} -constraints muxRig -setup {
         bringUp
     } -body {
         variable ME
         variable B
         variable Lefts
         set out {}
-        foreach {how} {none outcast destroy} {
-            lassign [openRoom "Ended $how"] room ch
+        foreach {how public} {none 1 outcast 1 destroy 1 none 0 outcast 0} {
+            lassign [openRoom "Ended $how $public" $public] room ch
             if {$how eq "destroy"} {
                 mux $ME destroy -room $room
             } else {
@@ -149,22 +151,22 @@ namespace eval ::test::mux_leave_int {
             waitUntil {[lsearch -exact -index 0 $Lefts $B] >= 0}
             settle 1000
             lappend out [lmap l $Lefts { if {[lindex $l 0] ne $B} continue; lindex $l 2 }] \
-                [marksOf $B [jid domain $room]] [catch {mux $B leave -room $room}]
+                [marksOf $B $room] [catch {mux $B leave -room $room}]
         }
         set out
     } -cleanup {
         server_tacky_destroy
-    } -result {removed {} 0 banned {} 0 destroyed {} 0}
+    } -result {removed {} 0 banned {} 0 destroyed {} 0 removed {} 0 banned {} 0}
 
-    test mux-leave-3 {removed, banned or the room destroyed while signed out: found at the next sign-in, before the bookmarks' autojoin makes us a member of the open room again} -constraints muxRig -setup {
+    test mux-leave-3 {removed, banned or the room destroyed while signed out: found at the next sign-in, before the bookmarks' autojoin makes us a member of the open room again; of a private one the service says <no-such-room/> alone, and its bookmarks stay with autojoin off} -constraints muxRig -setup {
         bringUp
     } -body {
         variable ME
         variable B
         variable Lefts
         set out {}
-        foreach {how} {none outcast destroy} {
-            lassign [openRoom "Away $how"] room ch
+        foreach {how public} {none 1 outcast 1 destroy 1 none 0} {
+            lassign [openRoom "Away $how $public" $public] room ch
             again $B {
                 if {$how eq "destroy"} {
                     mux $ME destroy -room $room
@@ -174,12 +176,12 @@ namespace eval ::test::mux_leave_int {
                 settle 1000
             }
             lappend out [lmap l $Lefts { if {[lindex $l 0] ne $B} continue; lindex $l 2 }] \
-                [marksOf $B [jid domain $room]] [[c $B] muc is_joined -jid $room]
+                [marksOf $B $room] [[c $B] muc is_joined -jid $room]
         }
         set out
     } -cleanup {
         server_tacky_destroy
-    } -match glob -result {removed {} 0 * {} 0 destroyed {} 0}
+    } -result {removed {} 0 removed {} 0 destroyed {} 0 removed {{notes 0} {{} 0}} 0}
 }
 
 namespace delete ::test::mux_leave_int

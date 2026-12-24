@@ -2951,7 +2951,7 @@ Events:
 
 ## bookmarks
 
-XEP-0402 bookmarks (XEP-0048 in private XML storage where the server has no PEP bookmarks): the rooms we keep, autojoin, nicknames and notification settings. Since 1.4.3 the bookmarks of a MUX room and its channels go when our membership of it ends (mux \<Left\>); where the service only says it has no such room they stay, autojoin off.
+XEP-0402 bookmarks (XEP-0048 in private XML storage where the server has no PEP bookmarks): the rooms we keep, autojoin, nicknames and notification settings. Since 1.4.3 the bookmarks of a MUX room and its channels go when our membership of it ends (mux \<Left\>); where all we have is the service saying it has no such room they stay, autojoin off.
 
     bookmarks autojoin {acc: jid, jid: jid}                     -> bool
     bookmarks compat {acc: jid}                                 -> string
@@ -3858,7 +3858,7 @@ Events:
 - `<ChannelsChanged>`: A MUX room's channel list moved: its space node told of a channel made, changed, renamed, removed or hidden from us, or we made or removed one; mux channels has the new list.
 - `<JoinRefused>`: A mux join was refused: beside the words -onerror gets, the stanza error's conditions, so a host tells a knock filed (registration-required with approval-required) from a refusal without reading the words.
 - `<Joined>`: We became (or were again) a member of a MUX room: mux join's answer.
-- `<Left>`: Our membership of a MUX room ended: through mux leave or mux destroy, or (since 1.4.3) by somebody else, heard live in the room's lobby or found at the next connection, where every room we were a member of is asked once; the service has confirmed it either way. The room's channels are left and their bookmarks removed by then. Where the service only says it has no such room (a private room's answer to who is no member, but also a service's that lost its store), the bookmarks are kept with autojoin off instead, so the room can be joined again if it comes back; after our own mux leave they are removed on that answer too. A room whose service gives no definite answer is not told.
+- `<Left>`: Our membership of a MUX room ended: through mux leave or mux destroy, or (since 1.4.3) by somebody else, heard live in the room's lobby or found at the next connection, where every room we were a member of is asked once; the service has confirmed it either way. The room's channels are left and their bookmarks removed by then. Where nothing was heard from the lobby and the service only says it has no such room (a private room's answer to who is no member, but also a service's that lost its store), the bookmarks are kept with autojoin off instead, so the room can be joined again if it comes back; after our own mux leave they are removed on that answer too. A room whose service gives no definite answer is not told.
 - `<PermissionsChanged>`: Our permissions in a MUX room or channel are known anew: from a join's answer, a permissions answer, or our own presence in a channel carrying \<permissions/\>.
 - `<RoomChanged>`: A MUX room changed: created, its settings changed or destroyed through our methods, or its disco#info answered otherwise than before (name, description, join model, invite rule, channel count).
 - `<SubscriptionsChanged>`: The room's default rules moved some of our subscriptions in a MUX room (a rule changed, a channel made or moved, a hat given or taken): the rows that moved, a row that went at level none.

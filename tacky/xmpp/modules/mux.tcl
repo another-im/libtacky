@@ -107,9 +107,9 @@ if 0 {
                                           the next connection, and confirmed
                                           by the service either way; the
                                           room's bookmarks are removed by
-                                          then, or, where the service only
-                                          says it has no such room, kept with
-                                          autojoin off
+                                          then, or, where all we have is the
+                                          service saying it has no such room,
+                                          kept with autojoin off
         <JoinRefused> -room R -condition C -app A -text T
                                           a mux join refused: the stanza
                                           error's condition, its application
@@ -1634,9 +1634,11 @@ tacky::type tacky_mux {
     #     device has rejoined after. It is kept as <Left>'s reason (Heard).
     # Affiliation none or outcast, <gone/>, and a hidden lobby whose
     # <subscriptions/> are forbidden to us prove the service knows the room,
-    # and end it as above. The service's <no-such-room/> does not: it is a
-    # private room's answer to who is no member, and also what a service
-    # with an empty, replaced or restored store says of every room. So the
+    # and end it as above; so does the service's <no-such-room/> once the
+    # lobby itself said we are out (Heard): two words of their own. Alone,
+    # <no-such-room/> does not: it is a private room's answer to who is no
+    # member, and also what a service with an empty, replaced or restored
+    # store says of every room. So the
     # channels are left and <Left> told, but the bookmarks stay, autojoin
     # off (DropRoom's KEEP), for the room to be joined again if it comes
     # back; our own leave removes them on that answer too. An error of any
@@ -1818,7 +1820,8 @@ tacky::type tacky_mux {
         } elseif {$said ne "" && $state ne ""} {
             # A leave of ours the last stream never answered is done by this.
             dict unset Ending $room
-            set keep [expr {$said eq "unknown" && $state ne "leaving"}]
+            set keep [expr {$said eq "unknown" && $state ne "leaving"
+                && ![dict exists $Heard $room]}]
             if {$said in {removed unknown}} {
                 set said [expr {$state eq "leaving" ? "left" : [dict getdef $Heard $room removed]}]
             }

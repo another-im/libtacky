@@ -1728,27 +1728,18 @@ test mux-a-removal-the-service-does-not-confirm-is-asked-again \
         lappend out [end_left] [end_marks]
     } -result {{} {proj proj.dev proj.notes project} member {{proj banned}} project}
 
-foreach {how reason} {first removed second removed live banned} {
+foreach how {first second} {
 test mux-no-such-room-keeps-the-bookmarks-$how \
-    {<no-such-room/>, which a service that lost its store says of every room, found at a new stream (to the first question or, behind a bare item-not-found, the second) or after the lobby's word: the channels are left and <Left> told, but the bookmarks stay here and on the server with autojoin off; when the room is back, its bookmark's autojoin joins it, nothing holding it, and we are its member again} \
+    {<no-such-room/>, which a service that lost its store says of every room, found at a new stream (to the first question or, behind a bare item-not-found, the second), with no word from the lobby: the channels are left and <Left> told, but the bookmarks stay here and on the server with autojoin off; when the room is back, its bookmark's autojoin joins it, nothing holding it, and we are its member again} \
     {*}$m2_env -body [string map [list %HOW% $how] {
         set none {apply {{iq p} { list error item-not-found "No such room" [no_such_room] }}}
         set flags {{} { lsort [lmap r [c bookmarks Rows] { list [jid username [dict get $r jid]] [dict get $r autojoin] }] }}
         set out {}
         set how %HOW%
         end_setup
-        if {$how eq "live"} {
-            end_perms member
-            c bus publish <Ready>
-            fake_run
-            end_joined $ROOM
-            on permissions $none
-            standing $ROOM/me outcast codes {110 301} type unavailable
-        } else {
-            on permissions [expr {$how eq "first" ? $none : {apply {{iq p} { list error item-not-found }}}}]
-            on subscriptions $none
-            c bus publish <Ready>
-        }
+        on permissions [expr {$how eq "first" ? $none : {apply {{iq p} { list error item-not-found }}}}]
+        on subscriptions $none
+        c bus publish <Ready>
         fake_run
         lappend out [end_left] [apply $flags] [llength $::server]
         end_perms member
@@ -1758,8 +1749,27 @@ test mux-no-such-room-keeps-the-bookmarks-$how \
         standing $ROOM/[c muc my_nick -jid $ROOM] member
         lappend out [c mux MemberState $ROOM] [llength [end_left]]
         set out
-    }] -result "{{proj $reason}} {{proj 0} {proj.dev 0} {proj.notes 0} {project 1}} 4 1 member 1"
+    }] -result "{{proj removed}} {{proj 0} {proj.dev 0} {proj.notes 0} {project 1}} 4 1 member 1"
 }
+
+test mux-the-lobby-s-word-and-no-such-room-remove-the-bookmarks \
+    {a private room we are removed from or banned from: the lobby says so live and the service answers <no-such-room/>, two words of their own, so the bookmarks are removed here and on the server, and <Left> has the lobby's reason} \
+    {*}$m2_env -body {
+        set out {}
+        foreach {aff code} {none 321 outcast 301} {
+            end_setup
+            end_perms member
+            c bus publish <Ready>
+            fake_run
+            end_joined $ROOM
+            on permissions {apply {{iq p} { list error item-not-found "No such room" [no_such_room] }}}
+            standing $ROOM/me $aff codes [list 110 $code] type unavailable
+            lappend out [end_left]
+            fake_run
+            lappend out [end_left] [end_marks] $::server
+        }
+        set out
+    } -result {{} {{proj removed}} project project@mux.test.example.com {} {{proj banned}} project project@mux.test.example.com}
 
 test mux-our-own-leave-removes-the-bookmarks-whatever-is-left-of-the-room \
     {our <leave/> answered <no-such-room/>, or cut short and the room gone from the service at the next start: the user asked, so the bookmarks are removed} \

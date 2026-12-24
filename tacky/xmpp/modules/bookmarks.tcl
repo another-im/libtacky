@@ -46,7 +46,8 @@
 #   a plain unstar, as opposed to leaving-and-forgetting.
 #   A MUX room's bookmarks, its channels' too, are removed by the mux module
 #   when our membership of the room ends (mux <Left>), or only have their
-#   autojoin turned off where the service merely says it has no such room
+#   autojoin turned off where all we have is the service saying it has no
+#   such room, with no word from the lobby
 #   (mux.tcl, "The end of a membership"): a service that lost its store
 #   says so of every room.
 # tacky bookmarks nick -acc $jid -jid $roomJid -nick $nick
