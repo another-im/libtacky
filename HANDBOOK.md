@@ -6627,9 +6627,13 @@ Commands:
     ;# for the track `screen` of an SFU publisher (<MediaRemoveScreen>)
     ;# and reports its new offer; a native backend declaring
     ;# `screenTrack` (since 1.5.0) takes it for the track addTrack
-    ;# -source screen made, and the caller asks for the new offer
-    ;# (setLocalDescription -type offer). The other native tracks stay
-    ;# for the pc's life, and the host app (no renegotiation) throws
+    ;# -source screen made and for a video track it added on a line of
+    ;# its own (a camera added to an SFU publisher and not sent after
+    ;# all: its camera is let go), and the caller asks for the new offer
+    ;# (setLocalDescription -type offer); the page also forgets a camera
+    ;# it was asked for and did not add (`video`), so it can be asked
+    ;# again. The other native tracks stay for the pc's life, and the
+    ;# host app (no renegotiation) throws
   tacky::media republishTrack <pc> <track>
     ;# since 1.5.0: a track of ours on a line of its own under new SSRCs
     ;# in the pc's next offer, the line it had inactive, for an SFU

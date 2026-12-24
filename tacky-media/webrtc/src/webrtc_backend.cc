@@ -1726,7 +1726,7 @@ int tacky_media_add_screen_track(tacky_media_pc* pc, const char* track) {
         std::string err;
         if (!VideoAddScreenTrack(peer, track)) return TACKY_MEDIA_E_FAILURE;
         if (!SetDirection(peer, track, TACKY_MEDIA_SENDONLY, &err)) {
-            VideoRemoveScreenTrack(peer, track);
+            VideoRemoveTrack(peer, track);
             return TACKY_MEDIA_E_FAILURE;
         }
         ApplyCodecPrefs(peer);
@@ -1738,7 +1738,7 @@ int tacky_media_add_screen_track(tacky_media_pc* pc, const char* track) {
 int tacky_media_remove_track(tacky_media_pc* pc, const char* track) {
     if (Empty(track)) return TACKY_MEDIA_E_INVALID;
     return OnPc(pc, [&](Peer* peer) {
-        return VideoRemoveScreenTrack(peer, track) ? TACKY_MEDIA_OK : TACKY_MEDIA_E_INVALID;
+        return VideoRemoveTrack(peer, track) ? TACKY_MEDIA_OK : TACKY_MEDIA_E_INVALID;
     });
 }
 

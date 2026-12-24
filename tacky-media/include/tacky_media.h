@@ -776,9 +776,14 @@ TACKY_MEDIA_API int tacky_media_add_screen_track(tacky_media_pc *pc, const char 
  * another pc shares the same screen), its sender leaves the pc and its line
  * is inactive in the pc's next offer, which the caller asks for; a later
  * tacky_media_add_screen_track is a new line. The camera's sender goes on
- * as it was. TACKY_MEDIA_E_INVALID for a track that is not the pc's screen
- * track: the other tracks stay for the pc's life. An optional symbol, as
- * tacky_media_add_screen_track. */
+ * as it was. Also the video track tacky_media_add_track made on a line of
+ * the pc's own (not one answering the peer's offer), for a camera added to
+ * a pc that is up and not wanted after all: its camera is let go (closed
+ * unless a preview or another pc holds it), its sender leaves the same way,
+ * and a later tacky_media_add_track of that name is a new track and a new
+ * line. TACKY_MEDIA_E_INVALID for any other track: audio tracks, and a
+ * video track on the peer's line, stay for the pc's life. An optional
+ * symbol, as tacky_media_add_screen_track. */
 TACKY_MEDIA_API int tacky_media_remove_track(tacky_media_pc *pc, const char *track);
 
 /* The window the screen picker comes up over (libtacky 1.3.0): the handle

@@ -2230,7 +2230,7 @@ static void t_screen_track(void)
 
     /* The screen beside it, the call up. */
     int r0 = g_nrec;
-    EQ(tacky_media_remove_track(a, "cam"), TACKY_MEDIA_E_INVALID);
+    EQ(tacky_media_remove_track(a, "mic"), TACKY_MEDIA_E_INVALID);
     EQ(tacky_media_remove_track(a, "screen"), TACKY_MEDIA_E_INVALID);
     EQ(tacky_media_add_screen_track(a, "cam"), TACKY_MEDIA_E_EXISTS);
     EQ(tacky_media_add_screen_track(a, "screen"), TACKY_MEDIA_OK);
@@ -2342,6 +2342,30 @@ static void t_screen_track(void)
     CHECK(frames_wide(cam_in->text, 640, 5.0));
     tacky_media_test_camera(&cam);
     CHECK(cam.open == 1 && cam.users == 1);
+
+    /* A camera not wanted after all (added to a pc that is up, its offer
+     * not taken): removed, the device closed, its line inactive, and the
+     * same name added again is a new line that sends. */
+    int r5 = g_nrec;
+    EQ(tacky_media_remove_track(a, "cam"), TACKY_MEDIA_OK);
+    tacky_media_test_camera(&cam);
+    CHECK(cam.open == 0 && cam.users == 0);
+    EQ(tacky_media_remove_track(a, "cam"), TACKY_MEDIA_E_INVALID);
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(10.0, both_answered, r5));
+    reoffer = find(&A, "both", TACKY_MEDIA_EV_LOCAL_DESCRIPTION, r5);
+    CHECK(reoffer && sdp_count(reoffer->text, "a=sendonly") == 1);
+    int r6 = g_nrec;
+    EQ(tacky_media_add_track(a, "cam", TACKY_MEDIA_VIDEO, TACKY_MEDIA_SENDONLY), TACKY_MEDIA_OK);
+    EQ(tacky_media_attach_video_sender(a, "cam", "test"), TACKY_MEDIA_OK);
+    tacky_media_test_camera(&cam);
+    CHECK(cam.open == 1 && cam.users == 1);
+    EQ(tacky_media_set_local_description(a, NULL, NULL), TACKY_MEDIA_OK);
+    CHECK(pump(10.0, both_answered, r6));
+    g_both_video = 1;
+    CHECK(pump(10.0, both_streams, r6));
+    cam_in = both_stream(r6);
+    CHECK(cam_in && frames_wide(cam_in->text, 640, 15.0));
 
     /* The camera's sender on the screen (the one-sender way): no second. */
     setenv("TACKY_MEDIA_WEBRTC_FAKE_SCREEN", "1", 1);

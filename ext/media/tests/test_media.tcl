@@ -866,7 +866,7 @@ test tackymedia-screen-track-webrtc {the screen on a track of its own beside the
     rtc add-track $h st screen -kind video -direction sendonly -source screen
     lappend out [dict get [rtc test-screen $h] open]
     rtc attach-video-sender $h st screen -device-id screen
-    lappend out [dict get [rtc test-screen $h] open] [catch {rtc remove-track $h st cam}] [lrange $::errorCode 0 2]
+    lappend out [dict get [rtc test-screen $h] open] [catch {rtc remove-track $h st nosuch}] [lrange $::errorCode 0 2]
     rtc set-local-description $h st
     waitFor {[llength [events st localDescription]] >= 1}
     set sdp [dict get [lindex [events st localDescription] 0] sdp]
