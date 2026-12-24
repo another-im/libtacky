@@ -40,10 +40,13 @@ proc ::cs::fail {script} {
 # The stanza of a mail to client CL from MAILFROM at FROMJID: the message
 # composed of OPTS, encrypted to CL, signed with SIGN ("" for none).
 proc ::cs::mail {cl fromJid mailFrom opts sign args} {
-    set o [dict merge [dict create -type chat -url ""] $args]
+    set o [dict merge [dict create -type chat -url "" -headers {}] $args]
     set opts [dict merge [dict create from [dict create addr $mailFrom] to [list [::mf::bare $cl]] \
         msgid Mr.[string range [binary encode hex [::tacky::crypto::random 12]] 0 22]@[lindex [split $mailFrom @] 1]] $opts]
     set c [::tacky::xmpp::chatmail compose $opts]
+    if {[llength [dict get $o -headers]]} {
+        dict set c message [join [lmap h [dict get $o -headers] { string cat [lindex $h 0] ": " [lindex $h 1] }] \r\n]\r\n[dict get $c message]
+    }
     set ea [list -to [list [$cl ox public]]]
     if {$sign ne ""} { lappend ea -sign $sign }
     set ct [::tacky::openpgp encrypt [dict get $c message] {*}$ea]
@@ -430,18 +433,170 @@ test chatmail-securejoin-while-we-were-away {
         [llength [::cs::rows c [::cs::bob]]]
 } -result {1 1 0}
 
-test chatmail-a-mail-of-another-chat-in-a-room {
-    bob's genuine private mail, and one of another group, handed on by the gateway into a room: the notice there, not bob's words
+# ---- groups: who says so, and where it is shown --------------------------------
+
+# A group mail as today's core sends it: from outside a mail like any other
+# (type chat, no group anywhere), the group inside. MORE are compose's OPTS,
+# HEADERS a list of further inner {Name value}.
+proc ::cs::groupMail {cl fromJid from sign gid name to more {headers {}}} {
+    set msgid [string map {- ""} [binary encode hex [::tacky::crypto::random 16]]]@localhost
+    mail $cl $fromJid $from [dict merge [dict create msgid $msgid to $to group [dict create id $gid name $name]] $more] $sign -headers $headers
+}
+proc ::cs::members {cl gid} { dict getdef [$cl chatmail Group $gid] members {} }
+
+test chatmail-a-group-mail-looks-like-any-other-from-outside {
+    a mail in bob's own envelope, naming a group only in its protected headers: it is in the group's chat, under his name, not in the one with him; his correction, reaction and retraction act on it there, another member's do not; a private mail handed into the room by the gateway is in the chat with him
 } {*}$::mf::common -body {
     ::cs::hello
-    set room abcdefghijk@delta.example.net
-    set out {}
-    foreach opts [list {text private} {text elsewhere group {id zzzzzzzzzzz name Z} msgid Gr.zzzzzzzzzzz.a1@example.org}] {
-        ::cs::archive c $room?join [::cs::mail c $room/Bob bob@example.org $opts [e ox secret] -type groupchat] r[incr n] 2026-12-24T00:00:0${n}Z
-        lappend out [dict get [::cs::last c $room?join] encryption]
+    set gid abcdefghijk
+    set room $gid@delta.example.net?join
+    set to {ann@example.net carol@example.com}
+    set carol [::tacky::openpgp keygen Carol carol@example.com]
+    set gossip [list [::tacky::xmpp::chatmail::autocrypt header carol@example.com [dict get $carol public] nopreference]]
+    set say [list apply {{more args} { ::cs::feed c [::cs::groupMail c [::cs::bob] bob@example.org [e ox secret] abcdefghijk Team {ann@example.net carol@example.com} $more] }}]
+    {*}$say [dict create text "hello team" from {name Bob addr bob@example.org} gossip $gossip]
+    set r [::cs::last c $room]
+    set id [dict get $r origin_id]
+    set out [list [dict get $r body] [dict get $r from_jid] [::cs::bodies c [::cs::bob]] [::cs::members c $gid]]
+    set carols [list apply {{key more} { ::cs::feed c [::cs::groupMail c [::mf::contact c carol@example.com] carol@example.com $key abcdefghijk Team {ann@example.net bob@example.org} $more] }} [dict get $carol secret]]
+    {*}$carols [dict create text "not hers" edit_of $id in_reply_to $id]
+    {*}$carols [dict create delete_of [list $id]]
+    {*}$say [dict create text "hello, team" edit_of $id in_reply_to $id]
+    {*}$say [dict create reaction 👍 in_reply_to $id]
+    set r [c message messagestore rowByTarget $room $id]
+    lappend out [dict get $r body] [dict get $r retracted] [dict size [c message messagestore reactionsForMessage $room [dict get $r timestamp]]]
+    {*}$say [dict create delete_of [list $id]]
+    lappend out [dict get [c message messagestore rowByTarget $room $id] retracted]
+    ::cs::archive c $room [::cs::mail c $gid@delta.example.net/Bob bob@example.org {text private} [e ox secret] -type groupchat] ra1 2026-12-24T00:00:01Z
+    lappend out [::cs::bodies c [::cs::bob]] [expr {"private" in [::cs::bodies c $room]}]
+} -result {{hello team} abcdefghijk@delta.example.net/Bob {{hello ann} {hi bob}} {ann@example.net bob@example.org carol@example.com} {hello, team} 0 1 1 {private {hello ann} {hi bob}} 0}
+
+test chatmail-a-group-somebody-unknown-states {
+    a group stated by somebody we never wrote to, twice: shown, but told to no gateway and written to by nobody; once we write to them it is a group of ours
+} {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
+    set eve [::tacky::openpgp keygen Eve eve@evil.example]
+    set hdr [::tacky::xmpp::chatmail::autocrypt header eve@evil.example [dict get $eve public]]
+    set jid [::mf::contact c eve@evil.example]
+    set room abcdefghijk@delta.example.net?join
+    foreach t {one two} {
+        ::cs::feed c [::cs::groupMail c $jid eve@evil.example [dict get $eve secret] abcdefghijk Team {ann@example.net ghost@evil.example} [dict create text $t autocrypt $hdr]]
     }
-    list $out [c chatmail Keys group/*]
-} -result {{unreadable:urn:xmpp:openpgp:0 unreadable:urn:xmpp:openpgp:0} {}}
+    set out [list [::cs::bodies c $room] [llength [::mf::hints c members]] [::cs::fail { c message send -chat $room -body x }]]
+    c message send -chat $jid -body "who is this?"
+    ::mf::pump
+    c message send -chat $room -body "hello"
+    list {*}$out [llength [::mf::hints c members]] [dict get [c chatmail Group abcdefghijk] by]
+} -result {{one two} 0 {CHATMAIL GROUP_UNKNOWN} 1 {}}
+
+test chatmail-a-key-taken-from-a-forged-mail-speaks-for-nobody {
+    bob is known; a mail in his name signed by another key replaces it for mail (<KeyChanged>), and that key's next mail changes no group of his and states none; accepted by the user it does
+} {*}$::mf::common -body {
+    ::cs::hello
+    ::cs::feed c [::cs::groupMail c [::cs::bob] bob@example.org [e ox secret] abcdefghijk Team {ann@example.net} {text hi}]
+    set eve [::tacky::openpgp keygen Bob bob@example.org]
+    set hdr [::tacky::xmpp::chatmail::autocrypt header bob@example.org [dict get $eve public]]
+    foreach t {1 2} {
+        ::cs::feed c [::cs::groupMail c [::cs::bob] bob@example.org [dict get $eve secret] abcdefghijk Team {ann@example.net ghost@evil.example} \
+            [dict create text $t autocrypt $hdr member_added ghost@evil.example]]
+    }
+    set out [list [::cs::members c abcdefghijk] [expr {[dict get [c chatmail contact -jid [::cs::bob]] fpr] eq [dict get $eve fpr]}]]
+    c chatmail accept_key -jid [::cs::bob] -fpr [dict get $eve fpr]
+    ::cs::feed c [::cs::groupMail c [::cs::bob] bob@example.org [dict get $eve secret] abcdefghijk Team {ann@example.net dave@example.com} \
+        [dict create text 3 autocrypt $hdr member_added dave@example.com]]
+    lappend out [::cs::members c abcdefghijk]
+} -result {{ann@example.net bob@example.org} 1 {ann@example.net bob@example.org dave@example.com}}
+
+test chatmail-the-inviters-list-is-the-list {
+    a group seeded before our join, with a ghost in it, by a mail in the inviter's name: when the join by the invite ends, the list is what the inviter signed
+} {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
+    set eve [::tacky::openpgp keygen Ann ann@example.net]
+    set room [c chatmail create_group -name Team]
+    ::mf::pump
+    set gid [lindex [split $room @] 0]
+    set code [dict get [c chatmail invite -room $room] code]
+    e message send -chat [::cs::ann] -body "hello"
+    ::mf::pump
+    ::cs::feed e [::cs::groupMail e [::cs::ann] ann@example.net [dict get $eve secret] $gid Team {bob@example.org ghost@evil.example} \
+        [dict create text seeded autocrypt [::tacky::xmpp::chatmail::autocrypt header ann@example.net [dict get $eve public]]]]
+    set before [::cs::members e $gid]
+    e chatmail join -code $code
+    ::mf::pump
+    set g [e chatmail Group $gid]
+    list $before [dict get $g members] [dict get $g by] [expr {[dict get [e chatmail contact -jid [::cs::ann]] fpr] eq [c ox fingerprint]}]
+} -result {{ann@example.net bob@example.org ghost@evil.example} {ann@example.net bob@example.org} {} 1}
+
+test chatmail-a-new-members-first-words {
+    carol is added by bob, whose signed mail gossips her key: her first mail ever, in that group, is hers and may add a member there; she is not trusted, her key speaks in no other group, and gossip never takes the place of a key we have
+} {*}$::mf::common -body {
+    ::cs::hello
+    set carol [::tacky::openpgp keygen Carol carol@example.com]
+    set eve [::tacky::openpgp keygen Eve eve@evil.example]
+    set cj [::mf::contact c carol@example.com]
+    set hdr [::tacky::xmpp::chatmail::autocrypt header carol@example.com [dict get $carol public]]
+    set say [list apply {{gid more} { ::cs::feed c [::cs::groupMail c [::cs::bob] bob@example.org [e ox secret] $gid T {ann@example.net carol@example.com} $more] }}]
+    {*}$say abcdefghijk [dict create text add member_added carol@example.com gossip [list $hdr]]
+    {*}$say zzzzzzzzzzz [dict create text "no key said"]
+    set out {}
+    foreach gid {abcdefghijk zzzzzzzzzzz} {
+        ::cs::feed c [::cs::groupMail c $cj carol@example.com [dict get $carol secret] $gid T {ann@example.net bob@example.org dave@example.com} \
+            [dict create text "first words" autocrypt $hdr member_added dave@example.com]]
+        lappend out [::cs::members c $gid]
+    }
+    set r [::cs::last c abcdefghijk@delta.example.net?join]
+    lappend out [dict get $r body] [dict getdef [c message messagestore RowToDict $r] untrusted_sender 0] \
+        [dict get [c chatmail contact -jid $cj] verified]
+    # Another key for her, gossiped by bob: hers stays.
+    {*}$say abcdefghijk [dict create text again gossip [list [::tacky::xmpp::chatmail::autocrypt header carol@example.com [dict get $eve public]]]]
+    lappend out [expr {[dict get [c chatmail contact -jid $cj] fpr] eq [dict get $carol fpr]}]
+} -result {{ann@example.net bob@example.org carol@example.com dave@example.com} {ann@example.net bob@example.org carol@example.com} {first words} 1 0 1}
+
+test chatmail-who-is-no-member-is-not-heard {
+    dave writes to the group before the mail that adds him is here: his words wait, and are read once it is; after he was removed, what he writes is a notice in the chat with him, while what he wrote before stays
+} {*}$::mf::common -body {
+    ::cs::hello
+    set room abcdefghijk@delta.example.net?join
+    set dave [::tacky::openpgp keygen Dave dave@example.com]
+    set hdr [::tacky::xmpp::chatmail::autocrypt header dave@example.com [dict get $dave public]]
+    set dj [::mf::contact c dave@example.com]
+    set now [clock seconds]
+    set bobs [list apply {{more} { ::cs::feed c [::cs::groupMail c [::cs::bob] bob@example.org [e ox secret] abcdefghijk T {ann@example.net} $more] }}]
+    set daves [list apply {{key hdr dj text at} { ::cs::feed c [::cs::groupMail c $dj dave@example.com $key abcdefghijk T {ann@example.net bob@example.org} [dict create text $text autocrypt $hdr date $at]] }} [dict get $dave secret] $hdr $dj]
+    {*}$bobs [dict create text start date [expr {$now - 100}]]
+    {*}$daves early [expr {$now - 50}]
+    set out [list [::cs::bodies c $room] [dict get [::cs::last c $dj] unreadable]]
+    {*}$bobs [dict create text add member_added dave@example.com date [expr {$now - 60}]]
+    lappend out [lsort [::cs::bodies c $room]] [llength [::cs::rows c $dj]]
+    {*}$bobs [dict create text removed member_removed dave@example.com date [expr {$now - 20}]]
+    {*}$daves late [expr {$now - 10}]
+    lappend out [lsort [::cs::bodies c $room]] [dict get [::cs::last c $dj] encryption]
+} -result {start waiting {add early start} 0 {add early removed start} unreadable:urn:xmpp:openpgp:0}
+
+test chatmail-the-list-as-todays-core-states-it {
+    Chat-Group-Member-Timestamps and Chat-Group-Member-Fpr with To and Chat-Group-Past-Members: who was added and removed when is merged by the times, not by which mail came last, and the keys named are the members' in that group
+} {*}$::mf::common -body {
+    ::cs::hello
+    set carol [::tacky::openpgp keygen Carol carol@example.com]
+    set now [clock seconds]
+    set f [string repeat 0 40]
+    set state [list apply {{text at to past stamps fprs} {
+        ::cs::feed c [::cs::groupMail c [::cs::bob] bob@example.org [e ox secret] abcdefghijk T $to [dict create text $text date $at] \
+            [list {*}[if {[llength $past]} {list [list Chat-Group-Past-Members [join $past ,]]}] \
+                [list Chat-Group-Member-Timestamps $stamps] [list Chat-Group-Member-Fpr $fprs]]]
+        ::cs::members c abcdefghijk
+    }}]
+    set a [expr {$now - 1000}]
+    set out {}
+    lappend out [{*}$state one [expr {$now - 100}] {ann@example.net carol@example.com} {} "$a $a" "$f [dict get $carol fpr]"]
+    lappend out [{*}$state two [expr {$now - 50}] {ann@example.net} {carol@example.com} "$a [expr {$now - 60}]" "$f [dict get $carol fpr]"]
+    # Written before it knew of the removal, and later on the way.
+    lappend out [{*}$state three [expr {$now - 40}] {ann@example.net carol@example.com dave@example.com} {} "$a $a [expr {$now - 45}]" "$f $f $f"]
+    lappend out [{*}$state four [expr {$now - 30}] {ann@example.net carol@example.com} {} "$a [expr {$now - 35}]" "$f [dict get $carol fpr]"]
+    lappend out [expr {[dict get [c chatmail Group abcdefghijk] keys carol@example.com] eq [dict get $carol fpr]}]
+} -result {{ann@example.net bob@example.org carol@example.com} {ann@example.net bob@example.org} {ann@example.net bob@example.org dave@example.com} {ann@example.net bob@example.org carol@example.com dave@example.com} 1}
 
 # ---- strangers ----------------------------------------------------------------------
 

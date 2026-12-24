@@ -2651,10 +2651,10 @@ tacky::type tacky_messagestore {
         set ids [list $given]
         if {$targetTs ne ""} {
             set room [IsRoomChatJid $chatJid]
-            foreach {sid oid own wid} [$db eval {SELECT server_id, origin_id, own_id, wire_id
+            foreach {sid oid own wid enc} [$db eval {SELECT server_id, origin_id, own_id, wire_id, encryption
                     FROM chat_message
                     WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs}] {
-                foreach id [if {$room} {list $sid} else {list $sid $oid $own $wid}] {
+                foreach id [if {!$room} {list $sid $oid $own $wid} elseif {$enc eq "openpgp"} {list $sid $oid} else {list $sid}] {
                     if {$id ne ""} { lappend ids $id }
                 }
             }
@@ -2720,6 +2720,13 @@ tacky::type tacky_messagestore {
         if {$targetId eq ""} { return "" }
         set ts [One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
             AND chat_jid=$chatJid AND kind='message' AND server_id != '' AND server_id=$targetId LIMIT 1}]
+        if {$ts ne ""} { return $ts }
+        # A message a carrier brought (message.tcl "Carriers") and filed in
+        # the room's chat has no stanza-id of the room's: its id is the one
+        # its author signed.
+        set ts [One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND server_id='' AND encryption='openpgp'
+            AND origin_id != '' AND origin_id=$targetId ORDER BY +timestamp LIMIT 1}]
         if {$ts ne ""} { return $ts }
         set orig [One $db {SELECT target_id FROM message_alias
             WHERE account_id=$account AND chat_jid=$chatJid AND alias_id=$targetId}]

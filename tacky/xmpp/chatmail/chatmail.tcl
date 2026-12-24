@@ -63,7 +63,8 @@
 # text quote in_reply_to references files {{name mime data part} ...}
 # sticker voice duration reaction (a list of emoji, or "" for none)
 # is_reaction edit_of delete_of mdn_for request_mdn ephemeral group {id name
-# member_added member_removed name_changed avatar} user_avatar securejoin
+# member_added member_removed name_changed avatar stamps {ADDR UNIX GONE ...}
+# fprs {ADDR FPR ...}} user_avatar securejoin
 # (securejoin::step's dict) autocrypt (the inner header's value) gossip
 # {VALUE ...} location vcards {{email fn key} ...} forwarded protected
 # headers (the merged header dict, lower-cased names).
@@ -461,7 +462,29 @@ proc ::tacky::xmpp::chatmail::read {bytes {outer {}}} {
             member_added [string tolower [$M msgid [dict getdef $h chat-group-member-added ""]]] \
             member_removed [string tolower [$M msgid [dict getdef $h chat-group-member-removed ""]]] \
             name_changed [expr {[dict exists $h chat-group-name-changed]}] \
-            avatar $gav]
+            avatar $gav stamps {} fprs {}]
+        # Today's core says of every member when they were added, of the past
+        # ones when they were removed, and which key is whose; the lists go
+        # with To and Chat-Group-Past-Members, or say nothing.
+        set to [dict get $out to]
+        set past [lmap a [$M addresses [dict getdef $h chat-group-past-members ""]] { lindex $a 1 }]
+        set who [list {*}$to {*}$past]
+        set stamps [split [regsub -all {\s+} [string trim [dict getdef $h chat-group-member-timestamps ""]] " "] " "]
+        if {[llength $who] && [llength $stamps] == [llength $who]
+                && ![llength [lsearch -all -inline -not -regexp $stamps {^[0-9]{1,12}$}]]} {
+            set n 0
+            foreach a $who s $stamps {
+                dict set out group stamps [list {*}[dict get $out group stamps] $a [scan $s %lld] [expr {$n >= [llength $to]}]]
+                incr n
+            }
+        }
+        set fprs [split [regsub -all {\s+} [string trim [dict getdef $h chat-group-member-fpr ""]] " "] " "]
+        if {[llength $who] && [llength $fprs] == [llength $who]
+                && ![llength [lsearch -all -inline -not -regexp $fprs {^[0-9A-Fa-f]{40}([0-9A-Fa-f]{24})?$}]]} {
+            foreach a $to f [lrange $fprs 0 [llength $to]-1] {
+                dict set out group fprs [list {*}[dict get $out group fprs] $a [string toupper $f]]
+            }
+        }
     }
 
     # The parts: an MDN, a reaction, the text and the files.

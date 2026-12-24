@@ -6780,6 +6780,11 @@ tacky::type tacky_muc {
             set isOwn [expr {$nick eq [dict get $Rooms($roomJid) nick]
                 && [$client message NickIsOurs ${roomJid}?join $stanza]}]
         }
+        # A carrier's says itself that it is another's (message.tcl).
+        if {[dict getdef $stanza carrier_author ""] ne ""} {
+            $client message ingestLive ${roomJid}?join $stanza 0
+            return
+        }
         $client message ingestLive ${roomJid}?join $stanza $isOwn
         # One with an occupant id that could not be told ours yet (the
         # room's answer, or our id, not in): held until they are.

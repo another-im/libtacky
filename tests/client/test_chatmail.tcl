@@ -664,7 +664,7 @@ test chatmail-group-send-with-a-keyless-local-member {
     set r1 [list [expr {[llength [::mf::mails c]] - $n}] [lsort [xsearch $m mail to -gather body]] \
         [expr {$plain ne ""}] [expr {[::mf::opens $m [e ox secret]] ne ""}] \
         [string match "*Autocrypt-Gossip: addr=bob@example.org*" $plain] [string match "*addr=carol@example.net*" $plain] \
-        [dict get [::mf::last e [::mf::annJid]] body]]
+        [dict get [::mf::last e abcdefghijk@delta.example.org?join] body]]
     set carol [::tacky::openpgp keygen Carol carol@example.net]
     set cs [c chatmail Peer carol@example.net]
     dict set cs public_key [dict get $carol public]

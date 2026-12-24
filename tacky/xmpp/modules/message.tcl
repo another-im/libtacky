@@ -14082,7 +14082,10 @@ tacky::type tacky_message {
     method ReferenceId {chatJid targetTs} {
         set row [$self MessageRowAt $chatJid $targetTs]
         if {$row eq ""} { return "" }
-        return [reply::pick_id [IsRoomChatJid $chatJid] \
+        # One a carrier filed in a room's chat (messagestore RefTargetTs).
+        set room [expr {[IsRoomChatJid $chatJid]
+            && ([dict get $row server_id] ne "" || [dict get $row encryption] ne "openpgp")}]
+        return [reply::pick_id $room \
             [dict get $row server_id] [dict get $row origin_id] [dict get $row own_id]]
     }
 
@@ -14134,6 +14137,7 @@ tacky::type tacky_message {
     # that vouches for it (muc.tcl TrustsOccupantId): elsewhere it is the
     # sender's own word.
     method OccupantIdOf {msgNode} {
+        if {[dict getdef $msgNode carrier_author ""] ne ""} { return [dict get $msgNode carrier_author] }
         set occ [stanza_occupant_id $msgNode]
         if {$occ eq ""} { return "" }
         set from [xsearch $msgNode -get @from]
@@ -16723,6 +16727,11 @@ tacky::type tacky_message {
         }
         regsub {\?join$} $chatJid {} roomJid
         set roomJid [jid bare $roomJid]
+        # A carrier's message ("Carriers") says who wrote it by its own
+        # signature, whatever the room says of the nick.
+        if {[dict getdef $msgNode carrier_author ""] ne ""} {
+            return [dict create sender_id [dict get $msgNode carrier_author] is_own 0]
+        }
         set occ [$self OccupantIdOf $msgNode]
         set myOcc [$self MyOccupantIdFor $roomJid]
         set nick [jid resource $rawFrom]
@@ -18110,7 +18119,9 @@ tacky::type tacky_message {
     #   decryptRoom ROOM STANZA / decryptForwarded NODE TS {CHAT IDS CLOCK}
     #                            opened, unchanged, or "" for no row; a node
     #                            with carrier_waits 1 is a placeholder to be
-    #                            opened later (OpenWaiting)
+    #                            opened later (OpenWaiting), one with
+    #                            carrier_author the stable id of who wrote a
+    #                            room's message, never ourselves
     #   Sealed NODE              1 for a stanza decryptForwarded would open
     #   Passes STANZA            1 for a <message/> of ours that may be
     #                            written to a chat of its own (client.tcl write)
