@@ -44,7 +44,7 @@ if 0 {
             One-shot, imperative: fires now, once. For anything that must
             stay correlated with a sibling target, use set_target instead.
         tacky push set_target -acc $acc -serviceJid $jid -node $n
-            ?-options {var1 val1 ...}? ?-muteLists 0|1?
+            ?-options {var1 val1 ...}? ?-muteLists 0|1? ?-sealedMentions 0|1?
             Declares a target this device wants registered, persistently.
             Sends its enable immediately if the session is ready; otherwise
             (and on every future fresh session) it goes out together with
@@ -104,6 +104,17 @@ if 0 {
         (the device leaves such a push out itself); not the module's groupchat rule
         `mentioned`, which reads XEP-0372 references only and would drop a
         mention by occupant id, by nick or under OMEMO.
+        Sealed mentions (since 1.5.0, off unless the host asks): the server
+        cannot read a mention sealed in an OMEMO 2 envelope or a Megolm
+        event, so a mentions-only room that is encrypted gets no push for
+        one. set_target / set_public_target -sealedMentions 1 puts such a
+        room on apushQuiet instead of apushMentionsOnly: every message of
+        it is pushed, marked quiet, and decrypt_envelope answers `fetch`
+        true for it. The host then shows nothing for the push, connects,
+        and lets notify <Notify> tell a mention. Nothing is put in the clear for the
+        server. A mention it can read is pushed as one as before. The cost
+        is a wake for the room's messages, and on a locked phone, which
+        cannot open them, nothing is told before the unlock.
         Mute lists (apush only): an enable for a target whose -options
         carry pushModule or apushEncryptionPublicKey (an apush registration;
         the hosts set them) also carries list-multi fields this module
@@ -179,6 +190,8 @@ if 0 {
             ?-muteLists 0|1? (since 1.5.0, default 1): 0 keeps the account's
             muted chats from its server for this target, the lists below
             and the tigase filters alike; kept with the target.
+            ?-sealedMentions 0|1? (since 1.5.0, default 0) as set_target's
+            (Sealed mentions, above), where the lists go at all.
             ?-options {apushEncryptionPublicKey K apushCalls C apushRead R}?
             (since 1.5.0): for an account server that
             decides pushes as our own do (a mod_apush, anotherim-server's
@@ -206,7 +219,9 @@ if 0 {
             and as the kind has them chat, name, nick, count, id,
             archive_id, media, and a room's message's mention (it mentions
             or replies to us: a mentions-only room is pushed for these
-            alone), silent and quiet, each true or absent. An envelope that
+            alone), silent and quiet, each true or absent. `fetch` (since
+            1.5.0) is this module's own word, true or absent: show nothing,
+            connect (Sealed mentions, above). An envelope that
             does not open is an error.
         $client push decryptEnvelope $envelope
             -> the same dict. Raises a Tcl error (-errorcode {TACKY
@@ -314,6 +329,9 @@ tacky::type tacky_push {
     # 2026-11-03: at the <Ready> flush and 2.6 s later).
     variable Acked {}
     variable MuteTimer ""
+    # Mentions-only room -> whether it was encrypted when the lists were last
+    # worked out (OnRoomMode).
+    variable RoomModes {}
     variable UntilTimer ""
     # The callbacks below carry a sequence number, never a target's key: a
     # failed one's errorInfo quotes its arguments, and the key holds the
@@ -398,6 +416,9 @@ tacky::type tacky_push {
         $client bus subscribe $self notify:<Settings> [mymethod OnMuteSettings]
         foreach ev {bookmarks:<Changed> muc:<Joined> muc:<NickChanged> muc:<Left> muc:<Destroyed>} {
             $client bus subscribe $self $ev [mymethod MuteChanged]
+        }
+        foreach ev {omemo:<Enabled> omemo:<RoomStatus> mux:<ModeSettled>} {
+            $client bus subscribe $self $ev [mymethod OnRoomMode]
         }
         $client bus subscribe $self <Resumed> [mymethod OnResumed]
         $client bus subscribe $self <Interrupted> [mymethod OnInterrupted]
@@ -621,7 +642,24 @@ tacky::type tacky_push {
             return -code error -errorcode {TACKY push SUMMARY} \
                 "push: the envelope's summary is not a JSON object with a kind"
         }
+        # A mentions-only room whose messages the server cannot read
+        # (-sealedMentions): this may be a mention, and only the message says.
+        if {[dict getdef $summary kind ""] eq "message" && [string is true -strict [dict getdef $summary quiet 0]]
+                && [$self KeptSealed [dict getdef $summary chat ""]]} {
+            dict set summary fetch true
+        }
         return $summary
+    }
+
+    # Whether ROOM (a bare JID) was sent to the server as a sealed
+    # mentions-only one, by the lists kept for the call tier: a push comes
+    # to a phone whose main tier is closed, or that has just started.
+    method KeptSealed {room} {
+        if {$room eq "" || [catch {jid norm $room} room]} { return 0 }
+        foreach entry [dict get [$self CallTierLists] sealed] {
+            if {[lindex [split $entry " "] 0] eq $room} { return 1 }
+        }
+        return 0
     }
 
     # The wire's decryptEnvelope: -envelope is the raw envelope (base64 on
@@ -683,6 +721,7 @@ tacky::type tacky_push {
         set multi {}
         if {[IsApush $optList]} {
             if {$lists eq ""} { set lists [$self MuteLists] }
+            dict unset lists sealed
             foreach var_ $MUTE_FIELDS key {muted mentions quiet} {
                 set vals [dict getdef $lists $key {}]
                 if {[llength $vals]} { lappend multi $var_ $vals }
@@ -875,10 +914,11 @@ tacky::type tacky_push {
             catch {set lists [$cs module_get_text $acc $STORE_MODULE $CALL_KEY_LISTS]}
         }
         if {[catch {dict get $lists muted}] || [catch {dict get $lists mentions}]} {
-            return [dict create muted {} mentions {} quiet {}]
+            return [dict create muted {} mentions {} quiet {} sealed {}]
         }
         return [dict create muted [dict get $lists muted] mentions [dict get $lists mentions] \
-            quiet [dict getdef $lists quiet {}] nick [dict getdef $lists nick 0]]
+            quiet [dict getdef $lists quiet {}] nick [dict getdef $lists nick 0] \
+            sealed [dict getdef $lists sealed {}]]
     }
 
     # Declares a target this device wants registered, persistently. Sends its
@@ -895,13 +935,14 @@ tacky::type tacky_push {
     # answered once the target is persisted, with "".
     tackymethod set_target {args} {
         $client RefuseAnonymous "register for push"
-        array set opts [list -serviceJid "" -node $UNSET -options {} -muteLists 1 -replaces ""]
+        array set opts [list -serviceJid "" -node $UNSET -options {} -muteLists 1 -replaces "" \
+            -sealedMentions 0]
         array set opts $args
         if {$opts(-node) eq $UNSET || $opts(-node) eq ""} {
             error "push set_target: -node is required"
         }
-        if {![string is boolean -strict $opts(-muteLists)]} {
-            error "push set_target: -muteLists must be a boolean"
+        foreach o {-muteLists -sealedMentions} {
+            if {![string is boolean -strict $opts($o)]} { error "push set_target: $o must be a boolean" }
         }
         set err [$self ValidateJidNode $opts(-serviceJid) $opts(-node)]
         if {$err eq ""} {
@@ -909,11 +950,35 @@ tacky::type tacky_push {
         }
         if {$err ne ""} { error "push set_target: $err" }
 
-        $self Declare [dict create \
+        $self Declare [WithSealed [dict create \
             serviceJid $opts(-serviceJid) node $opts(-node) options $opts(-options) \
-            muteLists [expr {$opts(-muteLists) ? 1 : 0}]]
+            muteLists [expr {$opts(-muteLists) ? 1 : 0}]] $opts(-sealedMentions)]
         $self Replaced $opts(-serviceJid) $opts(-node) $opts(-replaces)
         return
+    }
+
+    # TARGET with the host's -sealedMentions: named only when it is on, so
+    # that a target stored before the option existed is still the same one.
+    proc WithSealed {target on} {
+        if {[string is true -strict $on]} { dict set target sealedMentions 1 }
+        return $target
+    }
+
+    # LISTS (MuteLists) as TARGET's enable carries them: the encrypted
+    # mentions-only rooms (`sealed`) on the quiet list for one that asked,
+    # as far as that list has room, else mentions-only as they are.
+    proc ListsFor {target lists} {
+        if {![dict exists $lists sealed]} { return $lists }
+        set sealed [dict get $lists sealed]
+        dict unset lists sealed
+        if {![dict getdef $target sealedMentions 0] || ![llength $sealed]} { return $lists }
+        set moved [lrange $sealed 0 [expr {$MUTE_CAP - [llength [dict get $lists quiet]] - 1}]]
+        dict set lists quiet [concat [dict get $lists quiet] $moved]
+        dict set lists mentions [lmap m [dict get $lists mentions] {
+            if {$m in $moved} continue
+            set m
+        }]
+        return $lists
     }
 
     # The target declared (set_target, set_public_target): stored, and its
@@ -926,7 +991,7 @@ tacky::type tacky_push {
             foreach {had lists} [list [dict getdef $Acked $key ""] $Sent \
                     [lindex [dict getdef $Flying $key ""] 1] $Pending] {
                 if {$had eq $target && (![$self WantsLists $target]
-                        || [dict getdef $lists $key ""] eq [$self MuteLists])} return
+                        || [dict getdef $lists $key ""] eq [ListsFor $target [$self MuteLists]])} return
             }
         }
         if {[dict exists $Removed $key]} { $self CancelRetry $key }
@@ -954,7 +1019,7 @@ tacky::type tacky_push {
     method set_public_target {args} {
         $client RefuseAnonymous "register for push"
         array set opts [list -serviceJid "" -node $UNSET -module "" -tag "" -options {} \
-            -muteLists 1 -replaces "" -command "" -onerror ""]
+            -muteLists 1 -sealedMentions 0 -replaces "" -command "" -onerror ""]
         array set opts $args
         set opts(-onerror) [tacky_onerror $client push set_public_target $opts(-command) $opts(-onerror)]
         if {$opts(-node) eq $UNSET || $opts(-node) eq ""} {
@@ -974,6 +1039,9 @@ tacky::type tacky_push {
         if {$err eq "" && ![string is boolean -strict $opts(-muteLists)]} {
             set err "-muteLists must be a boolean"
         }
+        if {$err eq "" && ![string is boolean -strict $opts(-sealedMentions)]} {
+            set err "-sealedMentions must be a boolean"
+        }
         if {$err ne ""} { error "push set_public_target: $err" }
         if {$Support eq "unsupported"} {
             if {$opts(-onerror) ne ""} {
@@ -983,14 +1051,15 @@ tacky::type tacky_push {
         }
         # Registered this session (a resume included) with the same module
         # and tag, and still declared: nothing to ask again (TL5; apushd
-        # takes ten registrations an hour), other -options or -muteLists go
+        # takes ten registrations an hour), other -options, -muteLists or
+        # -sealedMentions go
         # with the secret it has. A fresh session asks again, so a rotated
         # key heals there.
         set key [$self TargetKey $opts(-serviceJid) $opts(-node)]
         if {[dict exists $Registered $key] && [dict get $Registered $key] eq [list $opts(-module) $opts(-tag)]
                 && [dict exists $Targets $key] && [dict getdef [dict get $Targets $key] public 0]} {
             $self DeclarePublic $opts(-serviceJid) $opts(-node) [dict get $Targets $key options] \
-                $opts(-options) [expr {!!$opts(-muteLists)}]
+                $opts(-options) [expr {!!$opts(-muteLists)}] [expr {!!$opts(-sealedMentions)}]
             $self Replaced $opts(-serviceJid) $opts(-node) $opts(-replaces)
             if {$opts(-command) ne ""} { {*}$opts(-command) {} }
             return
@@ -1000,7 +1069,7 @@ tacky::type tacky_push {
         set seq [incr SendSeq]
         dict set Registering $seq [list [dict getdef $Gone $key 0] $opts(-serviceJid) $opts(-node) \
             $opts(-module) $opts(-tag) $opts(-options) [expr {!!$opts(-muteLists)}] \
-            $opts(-replaces) $opts(-command) $opts(-onerror)]
+            $opts(-replaces) $opts(-command) $opts(-onerror) [expr {!!$opts(-sealedMentions)}]]
         $client iq request -type set -to $opts(-serviceJid) \
             -payload [j command -ns $NS_COMMANDS -node $REGISTER_NODE -action execute {
                 j x -ns jabber:x:data -type submit {
@@ -1015,7 +1084,7 @@ tacky::type tacky_push {
 
     method OnPublicRegistered {seq stanza} {
         lassign [dict get $Registering $seq] gone serviceJid node module tag apushOptions \
-            muteLists replaces command onerror
+            muteLists replaces command onerror sealed
         dict unset Registering $seq
         set key [$self TargetKey $serviceJid $node]
         # Removed since it was asked: nothing to declare or to tell, and a
@@ -1064,7 +1133,7 @@ tacky::type tacky_push {
                     # ones, and the refusal is over once the server has
                     # the enable
                     if {$Ready} { dict set Registered $key [list $module $tag] }
-                    $self DeclarePublic $serviceJid $node $hadOpts $apushOptions $muteLists
+                    $self DeclarePublic $serviceJid $node $hadOpts $apushOptions $muteLists $sealed
                     if {[dict getdef $Acked $key ""] eq [dict get $Targets $key]} {
                         $self TellAccepted $key
                     }
@@ -1079,7 +1148,7 @@ tacky::type tacky_push {
         set form [list pushModule $module secret $secret]
         if {$tag ne ""} { lappend form apushTag $tag }
         if {$Ready} { dict set Registered $key [list $module $tag] }
-        $self DeclarePublic $serviceJid $node $form $apushOptions $muteLists
+        $self DeclarePublic $serviceJid $node $form $apushOptions $muteLists $sealed
         $self Replaced $serviceJid $node $replaces
         if {$command ne ""} { {*}$command {} }
     }
@@ -1088,11 +1157,11 @@ tacky::type tacky_push {
     # fields, for an account server with a mod_apush only (SendTarget), are
     # kept apart from them; muteLists is the host's word on both the lists
     # and the tigase filters.
-    method DeclarePublic {serviceJid node form apushOptions muteLists} {
+    method DeclarePublic {serviceJid node form apushOptions muteLists {sealed 0}} {
         set target [dict create serviceJid $serviceJid node $node options $form \
             muteLists $muteLists public 1]
         if {[dict size $apushOptions]} { dict set target apushOptions $apushOptions }
-        $self Declare $target
+        $self Declare [WithSealed $target $sealed]
     }
 
     method remove_target {args} {
@@ -1198,6 +1267,7 @@ tacky::type tacky_push {
         set given $lists
         if {[$self WantsLists $target]} {
             if {$lists eq ""} { set lists [$self MuteLists] }
+            set lists [ListsFor $target $lists]
             dict set Pending $key $lists
         } elseif {[IsApush $optList]} {
             # Declined (-muteLists 0) or a public target: empty lists, so
@@ -1330,8 +1400,8 @@ tacky::type tacky_push {
         set sent 0
         dict for {key target} $Targets {
             if {![$self WantsLists $target]} continue
-            if {[dict getdef $Sent $key ""] eq $lists
-                || [dict getdef $Pending $key ""] eq $lists} continue
+            set its [ListsFor $target $lists]
+            if {[dict getdef $Sent $key ""] eq $its || [dict getdef $Pending $key ""] eq $its} continue
             $self SendTarget $key $target $lists
             incr sent
         }
@@ -1342,6 +1412,22 @@ tacky::type tacky_push {
             muted, [llength [dict get $lists mentions]] mentions-only,\
             [llength [dict get $lists quiet]] quiet),\
             $sent apush targets enabled again"
+    }
+
+    # Whether what is said in the room of CHAT is sealed, so that its
+    # server cannot tell a mention: OMEMO is on there, or it is Megolm's.
+    method Sealed {chat} {
+        if {![catch {$client omemo IsEnabled $chat} on] && [string is true -strict $on]} { return 1 }
+        expr {![catch {$client message MatrixRoutes $chat} m] && [string is true -strict $m]}
+    }
+
+    # A room's encryption may have changed (omemo, mux): the lists again if
+    # it did for one that is on mentions only. omemo tells of a room at
+    # every change of its people, so nothing else is looked at here.
+    method OnRoomMode {args} {
+        if {[catch {jid norm [regsub {\?join$} [dict getdef $args -jid ""] {}]} room]
+                || ![dict exists $RoomModes $room]} return
+        if {[dict get $RoomModes $room] ne [$self Sealed $room?join]} { $self MuteChanged }
     }
 
     # {muted {...} mentions {...}}, the two fields' values, from every chat
@@ -1373,6 +1459,8 @@ tacky::type tacky_push {
         set muted {}
         set mentions {}
         set quiet {}
+        set sealed {}
+        set RoomModes [dict create]
         foreach chat $chats {
             set room [string match {*\?join} $chat]
             set bare [regsub {\?join$} $chat {}]
@@ -1421,6 +1509,8 @@ tacky::type tacky_push {
                     # server pushes the room as it always did.
                     if {$nick eq ""} continue
                     lappend mentions [list $at "$bare $nick"]
+                    dict set RoomModes $bare [$self Sealed $chat]
+                    if {[dict get $RoomModes $bare]} { lappend sealed [list $at "$bare $nick"] }
                 }
             }
         }
@@ -1428,7 +1518,7 @@ tacky::type tacky_push {
         set nick 0
         catch {set nick [expr {[tacky_setting_get $client muc_legacy_mentions 0] eq "1"}]}
         set lists [dict create muted [Latest $muted] mentions [Latest $mentions] quiet [Latest $quiet] \
-            nick $nick]
+            nick $nick sealed [Latest $sealed]]
         $self KeepLists $lists
         return $lists
     }

@@ -2678,10 +2678,11 @@
         "archive_id": {"type": "string", "doc": "A message: its archive id (XEP-0359 stanza-id), when it has one."},
         "chat": {"type": "string", "doc": "A message or a call: the chat, a bare JID, or room@service/nick for a room's private message."},
         "count": {"type": "int", "doc": "A message: how many from this chat the user was told of since they last wrote or read there."},
+        "fetch": {"type": "bool", "doc": "Since 1.5.0-rc2; libtacky's own word, not the server's. True for a message of an encrypted room on mentions only, from a target declared with `sealedMentions`: show nothing for the push, connect, and notify `<Notify>` tells if it names us; absent otherwise. `quiet` and `silent` are set with it."},
         "id": {"type": "string", "doc": "A message: its id; a call: the XEP-0353 session id."},
         "kind": {"type": "string", "required": true, "doc": "`message`, `call` or `wake` (the server's keepalive, nothing to show)."},
         "media": {"type": "list<string>", "doc": "A call: `audio`, `video`."},
-        "mention": {"type": "bool", "doc": "Since 1.3.0-rc7. A room's message that mentions us or replies to us (the server's reading: a XEP-0372 or XEP-0513 mention or a XEP-0461 reply in the clear, and our nick in a body it can read only while `muc_legacy_mentions` is on, which the enable tells it as apushNickMentions); absent otherwise. A room on mentions only (apushMentionsOnly) is pushed for these alone, so its push is an alert. A mention or a reply sealed inside an OMEMO 2 envelope (or an MLS message) is invisible to the server, and libtacky puts no marker of one in the clear, since it would show the server whom the message names: such a room gets no push for it, and the mention is told once the app is on the stream."},
+        "mention": {"type": "bool", "doc": "Since 1.3.0-rc7. A room's message that mentions us or replies to us (the server's reading: a XEP-0372 or XEP-0513 mention or a XEP-0461 reply in the clear, and our nick in a body it can read only while `muc_legacy_mentions` is on, which the enable tells it as apushNickMentions); absent otherwise. A room on mentions only (apushMentionsOnly) is pushed for these alone, so its push is an alert. A mention or a reply sealed inside an OMEMO 2 envelope (or an MLS message) is invisible to the server, and libtacky puts no marker of one in the clear, since it would show the server whom the message names: such a room gets no push for it, and the mention is told once the app is on the stream, unless the target was declared with `sealedMentions` (`fetch`)."},
         "name": {"type": "string", "doc": "The user's roster name for the contact, else the sender's nick (XEP-0172); a room's name in the user's bookmarks."},
         "nick": {"type": "string", "doc": "A room's message: the occupant's nick."},
         "quiet": {"type": "bool", "doc": "Since 1.3.0-rc7. A message from a chat on apushQuiet that does not mention us (silent is set with it); absent otherwise."},
@@ -12989,6 +12990,7 @@
             "node": {"type": "string", "required": true, "doc": "The device's token or subscription, the enable's node."},
             "options": {"type": "dict", "required": false, "doc": "apushEncryptionPublicKey, apushCalls and apushRead (those alone), as set_target's options carry them: sent only while the account's disco#info names https://ns.another.im/push/apush/0 (a mod_apush there decides the pushes and seals the summary to the key; `push support` apush), else kept on the device. Since 1.5.0."},
             "replaces": {"type": "string", "required": false, "doc": "The node of a target at the same service this one replaces (the token or endpoint before a rotation): removed as `remove_target` removes it once this call answers \"\", kept when it answers an error. Since 1.5.0."},
+            "sealedMentions": {"type": "bool", "required": false, "doc": "Since 1.5.0-rc2; default false. As set_target's; it acts where the mute lists go (a mod_apush at the account's server, with `options`)."},
             "serviceJid": {"type": "jid", "required": true, "doc": "The App Server's JID."},
             "tag": {"type": "string", "required": false, "doc": "The account's opaque tag the App Server hands back with every push (apushTag), at most 64 of A-Z a-z 0-9 - _; \"\" or absent sends none."}
           },
@@ -13005,6 +13007,7 @@
             "node": {"type": "string", "required": true, "doc": "The node the service handed out."},
             "options": {"type": "dict", "required": false, "doc": "The publish-options fields, as a key/value object."},
             "replaces": {"type": "string", "required": false, "doc": "The node of a target at the same service this one replaces (the token or endpoint before a rotation): removed as `remove_target` removes it once this one is declared. Since 1.5.0."},
+            "sealedMentions": {"type": "bool", "required": false, "doc": "Since 1.5.0-rc2; default false. True: a room on mentions only that is end-to-end encrypted, whose mentions the server cannot read, goes on apushQuiet instead of apushMentionsOnly, so that each of its messages is pushed marked quiet; `decrypt_envelope` answers `fetch` true for those. Ask for it only in a host that then shows nothing for the push, connects, and leaves the alert to notify `<Notify>`: any other would show a silent notice for every message of such a room. Costs a wake for the room's messages. A locked phone cannot open them, so there a sealed mention is told after the unlock. Kept with the target, never sent to the server; needs `muteLists`."},
             "serviceJid": {"type": "jid", "required": false, "doc": "The push service's JID."}
           },
           "reply": "string",
