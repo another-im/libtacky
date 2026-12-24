@@ -47,6 +47,14 @@ proc tiers_settle {} {
     }
 }
 proc tier {name} { $::_client sync tier $name }
+# A key $stem<n> of the verified tier whose bucket holds nothing of this
+# device's own (privacy-device/<its random id>, say) and is none of $avoid's.
+proc tiers_free {stem args} {
+    set held [lmap k $args { tiers_bid $k }]
+    lappend held {*}[lmap k [dict keys [[tier verified] own_list ""]] { tiers_bid $k }]
+    for {set i 0} {[tiers_bid $stem$i] in $held} {incr i} {}
+    return $stem$i
+}
 proc tiers_bid {key {ns tacky}} { ::tacky_sync::BidOf $ns $key }
 
 # Keys $stem0 $stem1 ... of space $ns that fall in bucket $bid, $n of them.
@@ -402,9 +410,10 @@ test sync-tiers-a-bucket-named-with-no-digest-is-read {a head this device put up
     {*}$tiers_env -body {
         set o [tiers_other]
         tiers_up
-        set bid [tiers_bid ex/late]
+        set k [tiers_free ex/late]
+        set bid [tiers_bid $k]
         set ts [expr {[tacky::clock microseconds] + 10}]
-        set xml [tiers_bucket_xml $bid [list [list tacky ex/late theirs $ts 777 0]]]
+        set xml [tiers_bucket_xml $bid [list [list tacky $k theirs $ts 777 0]]]
         ::drafts_srv put $acc $NODE_V $bid [tiers_from $o $NODE_V $bid [expr {$ts + 1}] $xml]
         ::drafts_srv put $acc $NODE_V head [tiers_from $o $NODE_V head [expr {$ts + 2}] \
             [tiers_head_xml [list [list $bid [expr {$ts + 1}] 777 [::tacky_sync::Sha $xml] 10]]]]
@@ -412,11 +421,11 @@ test sync-tiers-a-bucket-named-with-no-digest-is-read {a head this device put up
         tiers_settle
         set head [::tacky::core::xml::parse [tiers_open $NODE_V head $o]]
         set line [lindex [lmap b [xsearch $head b] { if {[xsearch $b -get @id] ne $bid} continue; set b }] 0]
-        set out [list [xsearch $line -get @id] [xsearch $line -get @sha] [[tier verified] own_get ex/late]]
+        set out [list [expr {[xsearch $line -get @id] eq $bid}] [xsearch $line -get @sha] [[tier verified] own_get $k]]
         ::drafts_h::verify $::_client $acc $o
         tiers_settle
-        lappend out [dict get [[tier verified] own_get ex/late] value]
-    } -result [list [tiers_bid ex/late] {} {} theirs]
+        lappend out [dict get [[tier verified] own_get $k] value]
+    } -result {1 {} {} theirs}
 
 # -- a copy put up over a bucket this device could not read (no gc) ----------
 
@@ -777,3 +786,107 @@ test sync-tiers-own-lower-leaves-a-write-made-after-the-heal {an own entry kept 
     } -result {0 second 1}
 
 cleanupTests
+
+# -- an item pte_seal refuses ------------------------------------------------
+#
+# Once the user verified one of our devices (778 here) OMEMO trusts no other
+# blindly, and what 777 signs is refused, not merely unverified.
+
+proc tiers_refused {} {
+    set o [tiers_other]
+    set v [::drafts_h::other $::acc 778]
+    ::drafts_h::publishKey $::acc $v
+    tiers_up
+    ::drafts_h::verify $::_client $::acc $v
+    tiers_settle
+    list $o $v
+}
+proc tiers_node {tier} { dict get [list open $::NS_SYNC verified $::NODE_V secret $::NODE_S] $tier }
+# 777's bucket with $key and its head on $tier's node; told as events with
+# $event 1.
+proc tiers_put_refused {tier o key {event 0}} {
+    set node [tiers_node $tier]
+    set bid [tiers_bid $key]
+    set ts [expr {[tacky::clock microseconds] + 10}]
+    set xml [tiers_bucket_xml $bid [list [list tacky $key theirs $ts 777 0]]]
+    set item [tiers_from $o $node $bid [expr {$ts + 1}] $xml]
+    set head [tiers_from $o $node head [expr {$ts + 2}] \
+        [tiers_head_xml [list [list $bid [expr {$ts + 1}] 777 [::tacky_sync::Sha $xml] 10]]]]
+    ::drafts_srv put $::acc $node $bid $item
+    ::drafts_srv put $::acc $node head $head
+    if {$event} {
+        tiers_event $node $bid $item
+        tiers_event $node head $head
+    }
+    tiers_settle
+}
+
+foreach tier {open verified secret} {
+    test sync-tiers-a-refused-item-counts-as-an-unverified-one-$tier {a bucket and a head signed by an own device that is not trusted once the user verified another: at a session's read the key is blocked, the head is read past (another device's bucket it does not name comes in), and this device's entries go up over the bucket; when the user verifies its writer what is still there is merged and the key is blocked no more} \
+        {*}$tiers_env -body {
+            lassign [tiers_refused] o v
+            set node [tiers_node $tier]
+            lassign [tiers_keys_in [tiers_bid [tiers_free ex/]] 2 ex/] mine theirs
+            set far [tiers_free far/ $mine]
+            set alone [tiers_free alone/ $mine $far]
+            [tier $tier] own_set $mine here
+            tiers_settle
+            # 778's bucket, which 777's head does not name.
+            set ts [tacky::clock microseconds]
+            ::drafts_srv put $::acc $node [tiers_bid $far] [tiers_from $v $node [tiers_bid $far] [expr {$ts + 1}] \
+                [tiers_bucket_xml [tiers_bid $far] [list [list tacky $far ofv $ts 778 0]]]]
+            tiers_put_refused $tier $o $alone
+            tiers_put_refused $tier $o $theirs
+            $::_client conn fire_ready 0
+            tiers_settle
+            set T [tier $tier]
+            set out [list [$T ready] [$T failed] [$T blocked $mine] [$T blocked $alone] [$T blocked $far] [$T own_get $theirs] \
+                [dict getdef [$T own_get $far] value -] \
+                [expr {[lmap e [tiers_entries [tiers_open $node [tiers_bid $mine] $v]] { lindex $e 1 }] eq [list $mine]}]]
+            ::drafts_h::verify $::_client $::acc $o
+            tiers_settle
+            lappend out [$T blocked $alone] [dict getdef [$T own_get $alone] value -]
+        } -result {1 0 1 1 0 {} ofv 1 0 theirs}
+}
+
+test sync-tiers-a-write-over-a-refused-bucket-carries-no-gc {on the open tier a bucket signed by an own device that is not trusted came as an event; a change of this device's own that goes up over it, in no session's read, carries no gc though this device holds one} \
+    {*}$tiers_env -body {
+        lassign [tiers_refused] o v
+        set day [expr {86400 * 1000000}]
+        set now [tacky::clock microseconds]
+        lassign [tiers_keys_in [tiers_bid ex/0] 3 ex/] x new theirs
+        set bid [tiers_bid ex/0]
+        tiers_keep open sync $bid [list [list $x xval [expr {$now - $day}] 0]] [expr {$now - 100 * $day}]
+        [tier open] own_set $x again
+        tiers_settle
+        set out [list [expr {[lindex [tiers_shape [tiers_open $NS_SYNC $bid $v]] 1] ne ""}]]
+        tiers_put_refused open $o $theirs 1
+        [tier open] own_set $new mine
+        tiers_settle
+        lassign [tiers_shape [tiers_open $NS_SYNC $bid $v]] keys gc
+        lappend out [expr {[lsort $keys] eq [lsort [list $x $new]]}] $gc
+    } -result {1 1 {}}
+
+test sync-tiers-a-refused-bucket-of-a-device-gone-blocks-nothing {a key whose bucket is refused is blocked while the device that signed it is on our device list, a bad signature under it too; one gone from the list blocks nothing, since nobody would ever put the bucket right} \
+    {*}$tiers_env -body {
+        lassign [tiers_refused] o v
+        set out {}
+        tiers_put_refused secret $o ex/k 1
+        lappend out [[tier secret] blocked ex/k]
+        # 777's name under a signature of another key.
+        set bid [tiers_bid ex/k]
+        set ts [tacky::clock microseconds]
+        set forged [dict replace $o h [omemo_peer $acc 777]]
+        tiers_event $NODE_S $bid [tiers_from $forged $NODE_S $bid $ts [tiers_bucket_xml $bid {}]]
+        tiers_settle
+        lappend out [[tier secret] blocked ex/k]
+        set node [::xmpp::client::omemo::devicesNode legacy]
+        set list [::xmpp::client::omemo::deviceListToNode legacy [list [$::_client omemo device_id] 778]]
+        ::drafts_srv put $::acc $node current $list
+        tiers_event $node current $list
+        tiers_settle
+        lappend out [[tier secret] blocked ex/k]
+        $::_client conn fire_ready 0
+        tiers_settle
+        lappend out [[tier secret] blocked ex/k]
+    } -result {1 1 0 0}

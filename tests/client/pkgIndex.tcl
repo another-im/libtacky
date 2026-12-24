@@ -23,3 +23,4 @@ package ifneeded tacky::matrixolmstandin 0.1 [list source [file join $dir matrix
 # The Matrix suites' fixture: the fake gateway and the scripted peer.
 package ifneeded tacky::matrixfixture 0.1 [list source [file join $dir matrix_fixture.tcl]]
 package ifneeded tacky::megolmfixture 0.1 [list source [file join $dir megolm_fixture.tcl]]
+package ifneeded tacky::threeharness 0.1 [list source [file join $dir three_harness.tcl]]
