@@ -6,9 +6,10 @@
  *   1  the connect is refused at once (a dead context)
  *   2  the stream is created and fails (no such source or sink, the server
  *      gone), told through its state callback as libpulse tells it
- *   3  the server is gone: every stream fails, and the context, dead, gives
- *      no operation and no stream (NULL)
- *   4  as 2, and no source or sink to ask about
+ *   3  the server is gone: every stream and context fails, and a dead context
+ *      gives no operation and no stream (NULL), then and whenever a server is
+ *      there again: only a new one connects
+ *   4  as 2, and no source or sink to ask about, nor a default one (NULL)
  * As libpulse, it aborts on an operation that is NULL and on a volume of no
  * channels.
  * The structs are libpulse's own up to the last field the module reads. */
@@ -53,7 +54,13 @@ typedef struct {
 } sink_input_info;
 
 typedef struct { int state, refs; } pa_operation;      /* RUNNING 0, DONE 1 */
-typedef struct pa_context { int state; void (*cb)(struct pa_context *, void *); void *ud; } pa_context;
+typedef struct loop loop;
+typedef struct pa_context {
+    int state;                                         /* READY 4 FAILED 5 TERMINATED 6 */
+    void (*cb)(struct pa_context *, void *); void *ud;
+    loop *l;
+    struct pa_context *next;
+} pa_context;
 typedef struct pa_stream {
     int state, record;                                 /* UNCONNECTED 0 CREATING 1 READY 2 FAILED 3 */
     pa_sample_spec spec;
@@ -61,24 +68,30 @@ typedef struct pa_stream {
     void (*read_cb)(struct pa_stream *, size_t, void *); void *read_ud;
     void (*write_cb)(struct pa_stream *, size_t, void *); void *write_ud;
     size_t avail;
+    pa_context *c;
     struct pa_stream *next;
 } pa_stream;
 
 typedef struct job { void (*fn)(struct job *); void *a, *b, *ud; int n; pa_operation *op; struct job *next; } job;
 
-static pthread_mutex_t lock;
-static pthread_cond_t cond;
-static pthread_t loop;
-static int running, mode;
-static job *jobs;
-static pa_stream *streams;
+/* A main loop, a threaded one or the plain one its caller runs. */
+struct loop {
+    pthread_mutex_t lock;
+    pthread_cond_t cond;
+    pthread_t thread;
+    int running;
+    job *jobs;
+    pa_context *contexts;
+    pa_stream *streams;
+};
+static int mode;
 static int16_t tone[4800];
 
 void fake_pulse_mode(int m) { __atomic_store_n(&mode, m, __ATOMIC_SEQ_CST); }
 
-static void push(job j)
+static void push(loop *l, job j)
 {
-    job *n = malloc(sizeof *n), **at = &jobs;
+    job *n = malloc(sizeof *n), **at = &l->jobs;
     *n = j;
     n->next = NULL;
     while (*at) at = &(*at)->next;
@@ -87,89 +100,129 @@ static void push(job j)
 
 static int gone(void) { return __atomic_load_n(&mode, __ATOMIC_SEQ_CST) == 3; }
 
+static void turn(loop *l)
+{
+    while (l->jobs) {
+        job *j = l->jobs;
+        l->jobs = j->next;
+        j->fn(j);
+        if (j->op) { j->op->state = 1; if (--j->op->refs == 0) free(j->op); }
+        free(j);
+    }
+    for (pa_stream *s = l->streams, *next; s; s = next) {
+        next = s->next;
+        if (s->state == 2 && gone()) {
+            s->state = 3;
+            if (s->state_cb) s->state_cb(s, s->state_ud);
+        }
+        if (s->state != 2) continue;
+        size_t chunk = s->spec.rate / 100 * 2 * s->spec.channels;
+        if (s->avail < 4 * chunk) s->avail += chunk;
+        if (s->record && s->read_cb) s->read_cb(s, s->avail, s->read_ud);
+        else if (!s->record && s->write_cb) s->write_cb(s, s->avail, s->write_ud);
+    }
+    for (pa_context *c = l->contexts, *next; c; c = next) {
+        next = c->next;
+        if (c->state != 4 || !gone()) continue;
+        c->state = 5;
+        if (c->cb) c->cb(c, c->ud);
+    }
+}
+
 static void *run(void *arg)
 {
-    (void)arg;
-    pthread_mutex_lock(&lock);
-    while (running) {
-        while (jobs) {
-            job *j = jobs;
-            jobs = j->next;
-            j->fn(j);
-            if (j->op) { j->op->state = 1; if (--j->op->refs == 0) free(j->op); }
-            free(j);
-        }
-        for (pa_stream *s = streams, *next; s; s = next) {
-            next = s->next;
-            if (s->state == 2 && gone()) {
-                s->state = 3;
-                if (s->state_cb) s->state_cb(s, s->state_ud);
-            }
-            if (s->state != 2) continue;
-            size_t chunk = s->spec.rate / 100 * 2 * s->spec.channels;
-            if (s->avail < 4 * chunk) s->avail += chunk;
-            if (s->record && s->read_cb) s->read_cb(s, s->avail, s->read_ud);
-            else if (!s->record && s->write_cb) s->write_cb(s, s->avail, s->write_ud);
-        }
-        pthread_mutex_unlock(&lock);
+    loop *l = arg;
+    pthread_mutex_lock(&l->lock);
+    while (l->running) {
+        turn(l);
+        pthread_mutex_unlock(&l->lock);
         nanosleep(&(struct timespec){0, 10000000}, NULL);
-        pthread_mutex_lock(&lock);
+        pthread_mutex_lock(&l->lock);
     }
-    pthread_mutex_unlock(&lock);
+    pthread_mutex_unlock(&l->lock);
     return NULL;
 }
 
 /* -- the main loop -- */
-void *pa_threaded_mainloop_new(void)
+loop *pa_threaded_mainloop_new(void)
 {
+    loop *l = calloc(1, sizeof *l);
     pthread_mutexattr_t a;
     pthread_mutexattr_init(&a);
     pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
-    pthread_mutex_init(&lock, &a);
-    pthread_cond_init(&cond, NULL);
-    return &lock;
+    pthread_mutex_init(&l->lock, &a);
+    pthread_cond_init(&l->cond, NULL);
+    return l;
 }
-void pa_threaded_mainloop_free(void *m) { (void)m; }
-int pa_threaded_mainloop_start(void *m) { (void)m; running = 1; return -pthread_create(&loop, NULL, run, NULL); }
-void pa_threaded_mainloop_stop(void *m)
+void pa_threaded_mainloop_free(loop *l) { free(l); }
+int pa_threaded_mainloop_start(loop *l) { l->running = 1; return -pthread_create(&l->thread, NULL, run, l); }
+void pa_threaded_mainloop_stop(loop *l)
 {
-    (void)m;
-    pthread_mutex_lock(&lock);
-    running = 0;
-    pthread_mutex_unlock(&lock);
-    pthread_join(loop, NULL);
+    pthread_mutex_lock(&l->lock);
+    l->running = 0;
+    pthread_mutex_unlock(&l->lock);
+    pthread_join(l->thread, NULL);
 }
-void pa_threaded_mainloop_lock(void *m) { (void)m; pthread_mutex_lock(&lock); }
-void pa_threaded_mainloop_unlock(void *m) { (void)m; pthread_mutex_unlock(&lock); }
-void pa_threaded_mainloop_wait(void *m) { (void)m; pthread_cond_wait(&cond, &lock); }
-void pa_threaded_mainloop_signal(void *m, int accept) { (void)m; (void)accept; pthread_cond_broadcast(&cond); }
-void *pa_threaded_mainloop_get_api(void *m) { return m; }
+void pa_threaded_mainloop_lock(loop *l) { pthread_mutex_lock(&l->lock); }
+void pa_threaded_mainloop_unlock(loop *l) { pthread_mutex_unlock(&l->lock); }
+void pa_threaded_mainloop_wait(loop *l) { pthread_cond_wait(&l->cond, &l->lock); }
+void pa_threaded_mainloop_signal(loop *l, int accept) { (void)accept; pthread_cond_broadcast(&l->cond); }
+void *pa_threaded_mainloop_get_api(loop *l) { return l; }
+loop *pa_mainloop_new(void) { return pa_threaded_mainloop_new(); }
+void pa_mainloop_free(loop *l) { free(l); }
+void *pa_mainloop_get_api(loop *l) { return l; }
+int pa_mainloop_prepare(loop *l, int timeout) { (void)l; (void)timeout; return 0; }
+int pa_mainloop_poll(loop *l) { (void)l; nanosleep(&(struct timespec){0, 10000000}, NULL); return 0; }
+int pa_mainloop_dispatch(loop *l) { turn(l); return 0; }
 
 /* -- the context -- */
 static pa_operation *op_new(void) { pa_operation *o = calloc(1, sizeof *o); o->refs = 2; return o; }
 int pa_operation_get_state(pa_operation *o) { if (!o) abort(); return o->state; }
 void pa_operation_unref(pa_operation *o) { if (!o) abort(); if (--o->refs == 0) free(o); }
-pa_context *pa_context_new(void *api, const char *name) { (void)api; (void)name; return calloc(1, sizeof(pa_context)); }
-void pa_context_unref(pa_context *c) { free(c); }
-void pa_context_disconnect(pa_context *c) { c->state = 6; }
+pa_context *pa_context_new(void *api, const char *name)
+{
+    (void)name;
+    pa_context *c = calloc(1, sizeof *c);
+    c->l = api;
+    c->next = c->l->contexts;
+    c->l->contexts = c;
+    return c;
+}
+static void nothing(job *j) { (void)j; }
+void pa_context_unref(pa_context *c)
+{
+    for (pa_context **at = &c->l->contexts; *at; at = &(*at)->next)
+        if (*at == c) { *at = c->next; break; }
+    for (job *j = c->l->jobs; j; j = j->next)
+        if (j->a == c) j->fn = nothing;
+    free(c);
+}
+void pa_context_disconnect(pa_context *c)
+{
+    if (c->state >= 5) return;
+    c->state = 6;
+    if (c->cb) c->cb(c, c->ud);
+}
 int pa_context_errno(pa_context *c) { (void)c; return 15; }
 const char *pa_strerror(int e) { (void)e; return "fake"; }
 int pa_context_get_state(pa_context *c) { return c->state; }
 uint32_t pa_context_get_protocol_version(pa_context *c) { (void)c; return 35; }
 void pa_context_set_state_callback(pa_context *c, void (*cb)(pa_context *, void *), void *ud) { c->cb = cb; c->ud = ud; }
-static void ready(job *j) { pa_context *c = j->a; c->state = 4; if (c->cb) c->cb(c, c->ud); }
+static void ready(job *j) { pa_context *c = j->a; c->state = gone() ? 5 : 4; if (c->cb) c->cb(c, c->ud); }
 int pa_context_connect(pa_context *c, const char *server, int flags, void *api)
 {
     (void)server; (void)flags; (void)api;
     c->state = 1;
-    push((job){ .fn = ready, .a = c });
+    push(c->l, (job){ .fn = ready, .a = c });
     return 0;
 }
 
 typedef void (*info_cb)(pa_context *, const void *, int, void *);
+static int none(void) { return __atomic_load_n(&mode, __ATOMIC_SEQ_CST) == 4; }
 static void server_info(job *j)
 {
     pa_server_info i = { "u", "h", "15.0", "fake", { 3, 48000, 2 }, "sink", "source", 1, { 2, { 1, 2 } } };
+    if (none()) i.default_sink_name = i.default_source_name = NULL;
     ((void (*)(pa_context *, const pa_server_info *, void *))j->b)(j->a, &i, j->ud);
 }
 static void device(job *j)
@@ -181,7 +234,7 @@ static void device(job *j)
     i.channel_map.channels = i.volume.channels = 2;
     i.volume.values[0] = i.volume.values[1] = 0x10000;
     i.monitor = UINT32_MAX;
-    if (__atomic_load_n(&mode, __ATOMIC_SEQ_CST) != 4) ((info_cb)j->b)(j->a, &i, 0, j->ud);
+    if (!none()) ((info_cb)j->b)(j->a, &i, 0, j->ud);
     ((info_cb)j->b)(j->a, NULL, 1, j->ud);
 }
 static void input(job *j)
@@ -195,9 +248,9 @@ static void input(job *j)
 }
 static pa_operation *ask(void (*fn)(job *), pa_context *c, void *cb, void *ud, int n)
 {
-    if (gone()) return NULL;
+    if (gone() || c->state != 4) return NULL;
     pa_operation *o = op_new();
-    push((job){ .fn = fn, .a = c, .b = cb, .ud = ud, .n = n, .op = o });
+    push(c->l, (job){ .fn = fn, .a = c, .b = cb, .ud = ud, .n = n, .op = o });
     return o;
 }
 pa_operation *pa_context_get_server_info(pa_context *c, void *cb, void *ud) { return ask(server_info, c, cb, ud, 0); }
@@ -208,7 +261,6 @@ pa_operation *pa_context_get_source_info_by_index(pa_context *c, uint32_t i, voi
 pa_operation *pa_context_get_sink_info_by_name(pa_context *c, const char *n, void *cb, void *ud) { (void)n; return ask(device, c, cb, ud, 0); }
 pa_operation *pa_context_get_source_info_by_name(pa_context *c, const char *n, void *cb, void *ud) { (void)n; return ask(device, c, cb, ud, 1); }
 pa_operation *pa_context_get_sink_input_info(pa_context *c, uint32_t i, void *cb, void *ud) { (void)i; return ask(input, c, cb, ud, 0); }
-static void nothing(job *j) { (void)j; }
 pa_operation *pa_context_set_sink_input_volume(pa_context *c, uint32_t i, const void *v, void *cb, void *ud) { (void)i; (void)v; return ask(nothing, c, cb, ud, 0); }
 pa_operation *pa_context_set_sink_input_mute(pa_context *c, uint32_t i, int m, void *cb, void *ud) { (void)i; (void)m; return ask(nothing, c, cb, ud, 0); }
 pa_operation *pa_context_set_source_volume_by_index(pa_context *c, uint32_t i, const void *v, void *cb, void *ud) { (void)i; (void)v; return ask(nothing, c, cb, ud, 0); }
@@ -219,21 +271,22 @@ size_t pa_bytes_per_second(const pa_sample_spec *s) { return s->rate * 2u * s->c
 /* -- streams -- */
 pa_stream *pa_stream_new(pa_context *c, const char *name, const pa_sample_spec *spec, const void *map)
 {
-    (void)c; (void)name; (void)map;
-    if (gone()) return NULL;
+    (void)name; (void)map;
+    if (gone() || c->state != 4) return NULL;
     pa_stream *s = calloc(1, sizeof *s);
     s->spec = *spec;
-    pthread_mutex_lock(&lock);
-    s->next = streams;
-    streams = s;
-    pthread_mutex_unlock(&lock);
+    s->c = c;
+    pthread_mutex_lock(&c->l->lock);
+    s->next = c->l->streams;
+    c->l->streams = s;
+    pthread_mutex_unlock(&c->l->lock);
     return s;
 }
 void pa_stream_unref(pa_stream *s)
 {
-    for (pa_stream **at = &streams; *at; at = &(*at)->next)
+    for (pa_stream **at = &s->c->l->streams; *at; at = &(*at)->next)
         if (*at == s) { *at = s->next; break; }
-    for (job *j = jobs; j; j = j->next)
+    for (job *j = s->c->l->jobs; j; j = j->next)
         if (j->a == s) j->fn = nothing;
     free(s);
 }
@@ -243,9 +296,9 @@ static int start(pa_stream *s, int record)
 {
     int m = __atomic_load_n(&mode, __ATOMIC_SEQ_CST);
     s->record = record;
-    if (m == 1 || m == 3) return -15;
+    if (m == 1 || m == 3 || s->c->state != 4) return -15;
     s->state = 1;
-    push((job){ .fn = settled, .a = s, .n = m == 2 || m == 4 ? 3 : 2 });
+    push(s->c->l, (job){ .fn = settled, .a = s, .n = m == 2 || m == 4 ? 3 : 2 });
     return 0;
 }
 int pa_stream_connect_record(pa_stream *s, const char *dev, const void *attr, int flags) { (void)dev; (void)attr; (void)flags; return start(s, 1); }

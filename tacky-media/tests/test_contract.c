@@ -1786,7 +1786,8 @@ static void t_transform_close(void)
  * holding its lock, and with it libwebrtc's worker thread and the next call
  * into this library: the backend never answered again after Leave (issue
  * #106). Now the call goes on without the device, says it is lost, closes at
- * once, and has audio again when the server lets the stream in. */
+ * once, and has audio again when the server lets the stream in, or, gone, is
+ * there again. */
 static int pulse_lost(int from)
 {
     int kinds = 0;
@@ -1813,10 +1814,12 @@ static tacky_media_pc *pulse_call(const char *id, int from)
 
 static void pulse_heard(tacky_media_test_audio_side *mic, tacky_media_test_audio_side *spk)
 {
+    uint64_t m = 0, s = 0;
     for (int i = 0; i < 200; i++) {
         EQ(tacky_media_test_audio(1, mic), TACKY_MEDIA_OK);
         EQ(tacky_media_test_audio(0, spk), TACKY_MEDIA_OK);
-        if (mic->beats >= 50 && spk->beats >= 50) return;
+        if (i == 0) { m = mic->beats; s = spk->beats; }
+        if (mic->beats >= m + 50 && spk->beats >= s + 50) return;
         settle(0.1);
     }
     CHECK(!"audio runs both ways");
@@ -1861,6 +1864,16 @@ static void t_pulse(void)
         /* In the same call once the server lets the stream in. */
         if (mode == 2) set_mode(0);
         if (mode == 2 || mode == 5) pulse_heard(&mic, &spk);
+        /* And in the same call when the server that went is there again, on
+         * a new connection to it, however often. The real thing is
+         * test_sound_server's, which the build image has no server for. */
+        for (int i = 0; mode == 3 && i < 3; i++) {
+            set_mode(0);
+            pulse_heard(&mic, &spk);
+            CHECK(mic.running && spk.running);
+            set_mode(3);
+            settle(0.4 * i);
+        }
         double t0 = now_s();
         EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);
         EQ(tacky_media_close_peer(tacky_media_peer(B.b, ids[mode])), TACKY_MEDIA_OK);

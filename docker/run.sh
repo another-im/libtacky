@@ -14,7 +14,7 @@
 # build, the gate and the wasm floor), `el9` (docker/el9.Dockerfile: Rocky
 # Linux 9, the released Linux binaries' old glibc), `windows`
 # (docker/windows.Dockerfile: MinGW-w64, Rust's windows-gnu std and xwin, for
-# dist/libtacky-win.a and the webrtc DLL) and `otr`. Each is built as
+# dist/libtacky-win.a and the webrtc DLL), `otr` and `sound` (test-only). Each is built as
 # libtacky-build:<profile> when the one already here is not the one its
 # Dockerfile describes (its hash rides along as a label, so an unchanged file
 # never rebuilds). The tags are this repository's own: a workspace that also
@@ -30,10 +30,10 @@ set -euo pipefail
 
 profile=linux
 case ${1-} in
-    linux|el9|windows|otr) profile=$1; shift ;;
+    linux|el9|windows|otr|sound) profile=$1; shift ;;
 esac
 if [ "$#" -lt 1 ]; then
-    echo "usage: docker/run.sh [linux|el9|windows|otr] <command...>" >&2
+    echo "usage: docker/run.sh [linux|el9|windows|otr|sound] <command...>" >&2
     exit 2
 fi
 

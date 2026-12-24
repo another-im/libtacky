@@ -1787,6 +1787,16 @@ version 2 only and is the refusal check. python3-otr 2.1.0 cannot reassemble
 fragments under Python 3 (it matches a str pattern against bytes); its peer
 converts at that seam.
 
+**Sound servers that restart (2026-12-24, since 1.5.0-beta2).** libwebrtc's
+PulseAudio module connects once in its life, so `tacky-media/webrtc/src/
+audio_watch.cc` replaces the module, for the same call, when
+`pulse_guard.cc` sees its connection end; the webrtc README says how.
+`test_contract_webrtc_pulse` holds it over a libpulse of the test's own in the
+gate; `docker/run.sh sound make test-sound-server` (docker/sound.Dockerfile, a
+test-only image) kills and starts a real PulseAudio and a real PipeWire under
+calls of both media libraries, never the machine's own. Run it after a change
+of the audio device code or a new libwebrtc pin.
+
 **Telegram secret chats (2026-10-25, since 1.1.3).** The user: "Let's
 implement telegram secret chats"; then "typing notifications do at first
 phase also", stickers and GIFs in the first phase, incoming files fetched

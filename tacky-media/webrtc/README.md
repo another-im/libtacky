@@ -98,7 +98,24 @@ Both keep the header; where the header leaves room, this one does:
   initialised and started. A first restart that heals it says nothing; one
   that did not is `deviceLost` on every pc with audio, once, and the
   restarts go on (1 s doubling to 10 s) until the sound is back. Not on
-  Android, which routes its own audio. When no platform module
+  Android, which routes its own audio.
+- A sound server that restarts (Linux; since 1.5.0-beta2) takes libwebrtc's
+  PulseAudio module with it, which connects once in its life. The watch puts
+  a new module in its place, for the same call: a thread of its own asks for
+  a server (at once, then 500 ms doubling to 3 s, for as long as a pc is
+  open), connects a new module to the one that answers, gives it up to 3 s
+  to list its devices, and hands it to the worker thread, which opens the
+  devices picked, or the default with a `deviceFallback` for one no longer
+  there, and starts the sides that ran. Nothing of the call's waits
+  meanwhile: a side started or stopped, a device picked and a microphone
+  level set without a server are noted and done on the next. The level set
+  last is written again when the server comes back with the microphone at
+  full; one that remembers it is left alone. libwebrtc's PulseAudio module
+  has no device ids, so an id is a place in the list
+  `tacky_media_enumerate_audio_devices` gave last, and the device is found
+  again by its name. A call that began without its server gets it the same
+  way.
+- When no platform module
   opens at all (no sound server), libwebrtc's dummy stands in so calls still
   connect; it moves no audio, so every `tacky_media_attach_audio` says
   `error op attachAudio kind capture` and `kind playback fatal 0`, and the
@@ -175,9 +192,14 @@ On Linux libwebrtc's PulseAudio module gets libpulse through
 waits without end, under its lock, for a stream to become ready, so one the
 sound server refused or failed hung libwebrtc's worker thread and every later
 call (issue #106). Such a stream now counts as started and moves nothing, and
-the device watch restarts it and says the device is lost.
+the device watch restarts it and says the device is lost. The guard also
+notes when a module's connection ends, for the watch to replace the module,
+and gives it empty names where a server just up has no default device yet,
+which crashed it.
 `test_contract_webrtc_pulse` plays it over a libpulse of its own
-(`tests/fakepulse.c`). Look at the guard again with every libwebrtc pin.
+(`tests/fakepulse.c`), and `make test-sound-server`
+(`../tests/test_sound_server.c`, in the `sound` image, by hand) kills and
+starts a real PulseAudio and a real PipeWire under a call. Look at the guard again with every libwebrtc pin.
 
 A video sender with a frame transform sends from a task queue of its own in
 libwebrtc, and a call closed while a transformed frame waited there let that

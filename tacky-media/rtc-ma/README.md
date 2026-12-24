@@ -162,6 +162,14 @@ rtc-ma uses the per-track user pointer (`rtcSet/GetUserPointer`); `rtcma_player_
   Decoupling decode from the audio clock produced audible cracking.
 - Public functions on a given handle are single-threaded.
 
+## miniaudio
+
+`src/miniaudio.h` is 0.11.25 with one change of ours: its PulseAudio
+callbacks that look a device up by name return on an error
+(`ma_context_get_device_info_{sink,source}_callback__pulse`), where they read
+the information that is not there. A pinned device gone when the sound
+server came back crashed the process. Make it again with every update.
+
 ## Building
 
 System deps:

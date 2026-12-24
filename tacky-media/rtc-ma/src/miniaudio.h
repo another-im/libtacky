@@ -31551,7 +31551,8 @@ static void ma_context_get_device_info_sink_callback__pulse(ma_pa_context* pPuls
 {
     ma_context_get_device_info_callback_data__pulse* pData = (ma_context_get_device_info_callback_data__pulse*)pUserData;
 
-    if (endOfList > 0) {
+    /* rtc-ma: below 0, with no pInfo, for a device the server does not have. */
+    if (endOfList != 0 || pInfo == NULL) {
         return;
     }
 
@@ -31588,7 +31589,8 @@ static void ma_context_get_device_info_source_callback__pulse(ma_pa_context* pPu
 {
     ma_context_get_device_info_callback_data__pulse* pData = (ma_context_get_device_info_callback_data__pulse*)pUserData;
 
-    if (endOfList > 0) {
+    /* rtc-ma: below 0, with no pInfo, for a device the server does not have. */
+    if (endOfList != 0 || pInfo == NULL) {
         return;
     }
 
