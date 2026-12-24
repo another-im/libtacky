@@ -1906,6 +1906,32 @@ static uint64_t frames_during(tacky_media_pc *pc, double secs)
     return frames_in(pc) - before;
 }
 
+/* The brightest luma of the pictures on a stream over `secs`, -1 for none. */
+static int brightest(const char *name, double secs)
+{
+    static uint8_t buf[1 << 20];
+    intptr_t fd = rtcmv_stream_connect(name);
+    CHECK(fd >= 0);
+    RtcmvFrameReader *r = rtcmv_frame_reader_new();
+    CHECK(r);
+    int most = -1;
+    double end = now_s() + secs;
+    while (now_s() < end) {
+        struct pollfd p = { (int)fd, POLLIN, 0 };
+        if (poll(&p, 1, 20) <= 0) continue;
+        ssize_t n = read((int)fd, buf, sizeof(buf));
+        CHECK(n > 0);
+        CHECK(rtcmv_frame_reader_feed(r, buf, (size_t)n) >= 0);
+        RtcmvFrameMeta m;
+        for (const uint8_t *y; (y = rtcmv_frame_reader_take(r, &m)) != NULL;)
+            for (size_t i = 0; i < (size_t)m.width * m.height; i++)
+                if (y[i] > most) most = y[i];
+    }
+    rtcmv_frame_reader_free(r);
+    close((int)fd);
+    return most;
+}
+
 static void t_screen_camera_gone(void)
 {
     const char *was = getenv("TACKY_MEDIA_WEBRTC_FAKE_CAMERA");
@@ -2016,6 +2042,25 @@ static void t_screen_camera_gone(void)
     tacky_media_test_camera(&cam);
     CHECK(cam.open == 1 && cam.users == 1);
     CHECK(frames_during(b, 1.5) > 0);
+    /* The video turned off during a share while a preview keeps the one
+     * camera open: frames may come, as a muted WebRTC track sends them, but
+     * black ones, neither the screen's nor the camera's. */
+    rec *in = NULL;
+    for (int i = from; i < g_nrec && !in; i++)
+        if (g_rec[i].s == &B && g_rec[i].type == TACKY_MEDIA_EV_VIDEO_CHANNEL && strcmp(g_rec[i].pc, "gone") == 0)
+            in = &g_rec[i];
+    CHECK(in);
+    EQ(tacky_media_open_preview(A.b, "gone-view", "test", NULL), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_video_device(a, TACKY_MEDIA_SCREEN_DEVICE), TACKY_MEDIA_OK);
+    settle(1.0);
+    int shared = brightest(in->text, 2.0);
+    EQ(tacky_media_set_video_enabled(a, 0), TACKY_MEDIA_OK);
+    EQ(tacky_media_set_video_device(a, ""), TACKY_MEDIA_OK);
+    settle(1.0);
+    int off = brightest(in->text, 2.0);
+    printf("  gone: brightest luma %d shared, %d with the video off and the camera open elsewhere\n", shared, off);
+    CHECK(shared > 100 && off < 32);
+    EQ(tacky_media_close_preview(A.b, "gone-view"), TACKY_MEDIA_OK);
 
     EQ(tacky_media_close_peer(b), TACKY_MEDIA_OK);
     EQ(tacky_media_close_peer(a), TACKY_MEDIA_OK);

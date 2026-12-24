@@ -39,6 +39,7 @@ namespace eval ::test::groupcall_video {
     variable LIB [expr {[info exists ::env(TACKY_WEBRTC_LIB)] ? $::env(TACKY_WEBRTC_LIB)
         : [file join [file dirname [file dirname [file dirname [file normalize [info script]]]]] \
             dist libtackymedia_webrtc.so]}]
+    variable LUMA [file join [file dirname [file normalize [info script]]] frame_luma.py]
     ::tcltest::testConstraint webrtcLib [file exists $LIB]
 
     proc waitUntil {body {timeout 0}} {
@@ -118,6 +119,20 @@ namespace eval ::test::groupcall_video {
         set h [lindex [array names ::tacky::media::PcCb */$sid] 0]
         if {$h eq ""} { return -1 }
         dict get [::tacky::media::native::WebrtcOp TestStreams $h] incoming
+    }
+
+    # What $acc sees of $peer over two seconds: `picture`, `black` (what a
+    # muted camera sends, as WebRTC mutes one) or `none`. The synthetic
+    # camera and screen both reach 200 and more within that.
+    proc shows {acc call peer} {
+        variable LUMA
+        set stream ""
+        foreach p [dict get [lindex [tacky groupcall get -acc $acc -jid $call] 0] participants] {
+            if {[dict get $p jid] eq $peer} { set stream [dict get $p stream] }
+        }
+        lassign [exec python3 $LUMA $stream 2] n luma
+        puts "    $acc sees $peer: $n frames, brightest $luma"
+        expr {$n == 0 ? "none" : $luma < 32 ? "black" : "picture"}
     }
 
     proc camera {} { ::tacky::media::native::WebrtcOp TestCamera }
@@ -435,7 +450,7 @@ namespace eval ::test::groupcall_video {
                 [grows [list incoming $JULIET romeo@example.local]] [screens $ROMEO]
         } -result {1 1 1 {{1 1}} {{0 1}} 0 1 {{1 1} {1 0}}}
 
-    test groupcall-video-off-ends-the-share {our video turned off while we share: the capture ends, nobody gets another frame from us, the state shares nothing} \
+    test groupcall-video-off-ends-the-share {our video turned off while we share: the capture ends, nobody sees the screen or our camera any more (black at most, the others' accounts keeping the one camera open), the state shares nothing} \
         {*}$common -body {
             variable ROMEO
             variable JULIET
@@ -444,15 +459,16 @@ namespace eval ::test::groupcall_video {
             tacky groupcall set_screen_share -acc $ROMEO -jid $call -enabled 1
             waitUntil {[categoryOf $JULIET romeo@example.local] eq "screen"
                        && [categoryOf $TEST romeo@example.local] eq "screen"}
+            set sharing [shows $JULIET $call romeo@example.local]
             tacky groupcall set_video -acc $ROMEO -jid $call -on 0
             waitUntil {[categoryOf $JULIET romeo@example.local] eq "camera"
                        && [categoryOf $TEST romeo@example.local] eq "camera"}
             settle 1000
             set st [lindex [tacky groupcall get -acc $ROMEO -jid $call] 0]
-            list [dict get $st screen] [dict get $st camera] [::tacky::media::native::TestScreen] \
-                [grows [list incoming $JULIET romeo@example.local]] \
-                [grows [list incoming $TEST romeo@example.local]] [screens $ROMEO]
-        } -result {0 0 {open 0 users 0} 0 0 {{1 1} {1 0}}}
+            list $sharing [dict get $st screen] [dict get $st camera] [::tacky::media::native::TestScreen] \
+                [expr {[shows $JULIET $call romeo@example.local] in {black none}}] \
+                [expr {[shows $TEST $call romeo@example.local] in {black none}}] [screens $ROMEO]
+        } -result {picture 0 0 {open 0 users 0} 1 1 {{1 1} {1 0}}}
 
     test groupcall-video-screen-share-late-joiner {a participant joining while we share gets the screen on their new leg} \
         {*}$common -body {
