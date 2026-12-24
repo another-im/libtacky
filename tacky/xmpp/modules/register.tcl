@@ -1108,7 +1108,7 @@ tacky::type tacky_register_session {
             if {[dict get $f var] in $drop} continue
             set f
         }]
-        set PowLabel [expr {$Answering eq "pow" ? $FullPowLabel : ""}]
+        set PowLabel [if {$Answering eq "pow"} {string cat $FullPowLabel}]
         set currentForm $form
     }
 
