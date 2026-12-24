@@ -882,11 +882,12 @@ tacky::type tacky_muc {
     # known: held, which is safe either way.
 
     # Whether we mean to be in $roomJid without being asked: its bookmark's
-    # autojoin, which bookmarks tries again by itself. Not a MUX channel with
+    # autojoin, which bookmarks tries again by itself (Wants: not once we were
+    # kicked, banned or refused for good, or the user left). Not a MUX channel with
     # no XEP-0045 face, which no join of ours enters.
     method Meant {roomJid} {
         if {[$client has mux] && ![catch {$client mux NoMucFace $roomJid} nf] && $nf} { return 0 }
-        expr {![catch {$client bookmarks autojoin -jid $roomJid} auto] && $auto in {1 true}}
+        expr {![catch {$client bookmarks Wants $roomJid} wants] && $wants}
     }
 
     # Whether a room's not-acceptable says beyond doubt that the line itself
@@ -2866,7 +2867,11 @@ tacky::type tacky_muc {
         array set opts $args
         set opts(-jid) [jid norm $opts(-jid)]
 
-        if {![info exists Rooms($opts(-jid))]} return
+        if {![info exists Rooms($opts(-jid))]} {
+            # Out of it already, and not to go back by itself (bookmarks).
+            catch {$client bookmarks NotWanted $opts(-jid)}
+            return
+        }
         set nick [dict get $Rooms($opts(-jid)) nick]
         # The room's unavailable echo is identical whether we left or were
         # put out, so record that we asked.
@@ -8234,7 +8239,7 @@ tacky::type tacky_muc {
             # the line waits for that as one refused from outside (message
             # RoomRefused).
             if {$condition in {remote-server-not-found remote-server-timeout}
-                    && ![$client message WasHeld $id]} {
+                    && [$client message MayHold $id]} {
                 jlog inform "$roomJid: its service is not there ($condition); we are out"
                 $self SelfLeft $roomJid 1 {}
                 $client message RoomRefused $roomJid $stanza
@@ -8255,9 +8260,9 @@ tacky::type tacky_muc {
                 }
                 return
             }
-            # Refused again after a join: the line fails. Whether the room has
+            # Refused after the last join it had: the line fails. Whether the room has
             # us after all is asked as on any hint, once in PingRetryMs.
-            if {[$client message WasHeld $id]} { $self PingOnHint $roomJid "a line of ours was refused again" }
+            if {![$client message MayHold $id]} { $self PingOnHint $roomJid "a line of ours was refused again" }
         }
         if {[catch {$client message MarkOutgoingFailed $chat $id \
                 $condition 1 [dict get $serr text]} err]} {
