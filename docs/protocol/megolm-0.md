@@ -848,6 +848,11 @@ iq, `<resume/>` and the gateway's per-device queue with `<devices-changed/>`,
 the gateway has no per-device state left, but for the ids of the pool keys
 it handed out when it is an account's listed claim service (§4.1).
 
+An
+`m.room.encrypted` for `G` carries its content's `m.relates_to` beside the
+ciphertext too, as Matrix has it (an edit's, a reply's, a reaction's with
+its emoji); a relation that stands there alone is read as the content's.
+
 ### 10.1 Which gateway
 
 As before: the first Matrix gateway the account's server lists in its

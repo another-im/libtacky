@@ -3939,6 +3939,15 @@ tacky::type tacky_matrix {
         # Through a gateway the event is the gateway protocol's; between
         # XMPP accounts megolm/0's (megolm-0 §6).
         set gw [$self IsMatrix $chat]
+        if {$gw} {
+            # The relation stands in the clear too, as the spec has it
+            # ("m.relates_to" of an encrypted event): Element reads an edit,
+            # a reply or a reaction off the event as it was sent, and a
+            # homeserver aggregates by it. A reaction's emoji is so seen by
+            # the servers, as with Element, which sends reactions in the clear.
+            set rel [::tacky::xmpp::matrix::jget $c m.relates_to]
+            if {$rel ne ""} { set ev [::tacky::xmpp::matrix::jput $ev m.relates_to $rel] }
+        }
         set evNs $::tacky::xmpp::client::matrix::NS
         set stanza [j message -to $to -type $mtype -id $oid {
             j body -body $::tacky::xmpp::client::matrix::FALLBACK_BODY
@@ -4676,6 +4685,12 @@ tacky::type tacky_matrix {
     method Plaintext {stanza f chat room p senderEd ctx} {
         set etype [::tacky::xmpp::matrix::jval $p type]
         set c [::tacky::xmpp::matrix::jget $p content]
+        # Some clients put an event's relation in the clear alone, where the
+        # spec has it; the sealed one counts when both are there.
+        set rel [::tacky::xmpp::matrix::jget [dict get $f content] m.relates_to]
+        if {$rel ne "" && $c ne "" && ![dict getdef $f native 0] && [::tacky::xmpp::matrix::jget $c m.relates_to] eq ""} {
+            set c [::tacky::xmpp::matrix::jput $c m.relates_to $rel]
+        }
         switch -glob -- $etype {
             m.room.message {}
             m.room.redaction {

@@ -371,6 +371,54 @@ test matrix-an-edit-by-event-id-is-applied \
             [lmap r [c message revisions -chat $::mxg::BOBJID -id [row_id_of c $::mxg::BOBJID [dict get $row timestamp]]] { dict get $r body }]
     } -result {1 {typo fixed} 1 {typo {typo fixed}}}
 
+test matrix-our-relation-stands-in-the-clear-too \
+    {an edit, a reply and a reaction in the encrypted DM carry their m.relates_to beside the ciphertext as well as inside it (Element reads it there), and a plain message none; what an edit says stays sealed} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set ts [c message send -chat $::mxg::BOBJID -body "frist"]
+        ::mxg::pump
+        set id [row_id_of c $::mxg::BOBJID $ts]
+        set evid [lindex [lsearch -inline -index 0 -all $::mxg::Events message] end 4]
+        c message edit -chat $::mxg::BOBJID -id $id -body "first"
+        ::mxg::pump
+        c message send -chat $::mxg::BOBJID -body "answer" -reply_to_id $id
+        ::mxg::pump
+        c message react -chat $::mxg::BOBJID -id $id -emoji 👍
+        ::mxg::pump
+        lmap e [lsearch -inline -index 0 -all $::mxg::Events message] r [::mxg::peer::read BOBPHONEAA] {
+            set w [lindex $e 5]
+            set rel [::mxg::M jget $w m.relates_to]
+            list [lindex $e 3] [expr {$rel eq [::mxg::M jget [lindex $r 1] m.relates_to]}] \
+                [::mxg::M jval $rel rel_type] [::mxg::M jval $rel key] \
+                [expr {$evid in [list [::mxg::M jval $rel event_id] [::mxg::M jval $rel m.in_reply_to event_id]]}] \
+                [::mxg::M jget $w m.new_content]
+        }
+    } -result {{m.room.encrypted 1 {} {} 0 {}} {m.room.encrypted 1 m.replace {} 1 {}} {m.room.encrypted 1 {} {} 1 {}} {m.room.encrypted 1 m.annotation 👍 1 {}}}
+
+test matrix-a-relation-in-the-clear-alone-is-read \
+    {bob's client puts an edit's m.relates_to beside the ciphertext alone: his message is corrected} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set ev [::mxg::peer::say BOBPHONEAA $room "typo"]
+        ::mxg::pump
+        rename ::mxg::fromBob ::mxg::fromBobReal
+        proc ::mxg::fromBob {room type content args} {
+            set content [::mxg::M jput $content m.relates_to [::mxg::M jobj rel_type [::mxg::M jstr m.replace] event_id [::mxg::M jstr $::mxg::Rel]]]
+            ::mxg::fromBobReal $room $type $content {*}$args
+        }
+        set ::mxg::Rel $ev
+        try {
+            ::mxg::peer::say BOBPHONEAA $room "* typo fixed" [list {m.new_content} \
+                [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr "typo fixed"]]]
+        } finally {
+            rename ::mxg::fromBob {}
+            rename ::mxg::fromBobReal ::mxg::fromBob
+        }
+        ::mxg::pump
+        lmap r [::mxg::rows c $::mxg::BOBJID] { dict get $r body }
+    } -result {{typo fixed}}
+
 test matrix-our-edit-goes-as-an-m-replace \
     {message edit of our message: an m.replace with m.new_content naming its event id, read by bob; the row corrected here} \
     {*}$::mxg::common -body {
