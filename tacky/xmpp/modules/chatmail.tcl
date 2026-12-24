@@ -1009,7 +1009,10 @@ tacky::type tacky_chatmail {
             return
         }
         $self WaitOver $stanza
-        if {$node eq ""} return
+        if {$node eq ""} {
+            set Turned ""
+            return
+        }
         if {$kind eq "room"} {
             catch {$client muc OnGroupchatMessage [Bare [xsearch $stanza -get @from]] \
                 [jid resource [xsearch $stanza -get @from]] $node}
