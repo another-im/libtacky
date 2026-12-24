@@ -2031,6 +2031,18 @@ a decryption in place); the message chain opens a Matrix event before
 `calls OnMessage`. Discovery adds one feature to the wire,
 `https://ns.another.im/megolm/0#calls` (`matrix Callable`, chatlist's `callable`);
 the peer's MXID is read off the chat's JID when the room is not known yet.
+Since 1.5.0 that is an encrypted DM's call. In a DM that is not
+encrypted a call is ordinary XEP-0353 and Jingle, the gateway translating:
+`matrix CallWay` decides per call, as `start` places it, after the chat's
+`<room-info/>` where the encryption is not known or not fresh (a chat not
+begun counts as encrypted, as its first message would make it). The plain
+events are left for a gateway that announces `#calls` while the contact's
+disco#info has no XEP-0353. The call's `matrix` field is the one truth: a
+call takes only its own kind of signalling (`OtherWay`: an iq on the stream
+never moves a call of the events), a `<propose/>` on the stream in a chat
+known encrypted is dropped, and `ShipDescription` opens no Jingle session in
+a chat encrypted since the propose. `matrix Callable` asks one user of a
+gateway, in an unencrypted DM, for the rows of all.
 What is not mapped: Element Call / MatrixRTC, calls in rooms, DTMF,
 transfer, screen share, a direction-only `m.call.negotiate` (read as hold,
 not answered); the call tier cannot open a Matrix event (no matrix module,

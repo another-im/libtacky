@@ -586,10 +586,11 @@ tacky::type tacky_calls {
         calls_require_media start
 
         set bare [jid bare $opts(-to)]
-        # A Matrix chat is rung only through a gateway that carries calls
-        # (matrix.tcl callable): an invite to one that does not would ring
-        # into silence.
-        if {[$self IsMatrixPeer $bare] && ![$client matrix Callable $bare]} {
+        # An encrypted Matrix chat is rung only through a gateway that
+        # carries the events of a call (matrix.tcl CallRefused): an invite to
+        # one that does not would ring into silence.
+        set matrix [$self IsMatrixPeer $bare]
+        if {$matrix && [$client matrix CallRefused $bare]} {
             error "start: $bare is a Matrix chat whose gateway takes no calls"
         }
         # One call on one microphone: a group or voice call we are in goes
@@ -603,8 +604,7 @@ tacky::type tacky_calls {
         foreach theirs [$self RingsFrom $bare] {
             if {[string compare $sid $theirs] < 0} { $self DropCrossed $theirs } else { set lost 1 }
         }
-        dict set Calls $sid [$self NewCallDict $bare 1 proposed $wantVideo]
-        $self LearnGateway $sid
+        dict set Calls $sid [$self NewCallDict $bare 1 proposed $wantVideo "" $matrix]
         $self ArmRingTimer $sid
         $client emit calls <Outgoing> -sid $sid -to $bare -video $wantVideo
         if {$lost && [dict get $Calls $sid matrix]} {
@@ -612,9 +612,30 @@ tacky::type tacky_calls {
             tacky::clock after 0 [mymethod LoseCrossed $sid]
             return $sid
         }
-        $self SendJmi $bare $sid [$self BuildJmiMessage $bare propose $sid 1 $wantVideo]
-        $self ArmDirectStart $sid
+        if {$matrix} {
+            $client matrix CallWay $bare [mymethod Propose $sid]
+        } else {
+            $self Propose $sid jingle
+        }
         return $sid
+    }
+
+    # Our propose, WAY the call's signalling: `jingle`, or `event` for a
+    # Matrix chat's m.call.* events (matrix.tcl CallWay). Until it is known
+    # the call is a Matrix call its driver has not heard of, and ends
+    # without a word to anyone. "": there is none, WHY.
+    method Propose {sid way {why ""}} {
+        if {![dict exists $Calls $sid] || [dict get $Calls $sid state] ne "proposed"} return
+        if {$way eq ""} {
+            $self Finish $sid failed $why Failed
+            return
+        }
+        dict set Calls $sid matrix [expr {$way eq "event"}]
+        $self LearnGateway $sid
+        set peer [dict get $Calls $sid peer]
+        $self SendJmi $peer $sid \
+            [$self BuildJmiMessage $peer propose $sid 1 [dict get $Calls $sid video_local]]
+        $self ArmDirectStart $sid
     }
 
     # -- Calls that cross (XEP-0353 §4.1; anotherim-js #279) ---------------
@@ -689,11 +710,16 @@ tacky::type tacky_calls {
     # The signalling seam (the Matrix call driver, matrixcall.tcl)
     # =========================================================================
     #
-    # A call with a Matrix user through a gateway (matrix.tcl IsMatrix) is
-    # this module's call in every respect -- the same record, states,
-    # methods and events -- except that its signalling is the Matrix VoIP
-    # module's room events (m.call.invite, candidates, answer, hangup ...)
-    # and not JMI and Jingle on the stream. Every JMI message and every
+    # A call with a Matrix user through a gateway (matrix.tcl IsMatrix) in an
+    # encrypted chat is this module's call in every respect -- the same
+    # record, states, methods and events -- except that its signalling is
+    # the Matrix VoIP module's room events (m.call.invite, candidates,
+    # answer, hangup ...) and not JMI and Jingle on the stream. In a chat
+    # that is not encrypted it is an ordinary call (since 1.5.0), unless the
+    # gateway knows the events alone (matrix.tcl CallWay). The call's
+    # `matrix` says which it is, and a call takes only its own kind of
+    # signalling: what comes on the stream can be the gateway's own words,
+    # and never moves a call of the events (OtherWay). Every JMI message and every
     # Jingle iq of a call leaves through SendJmi / SendJingle, which hand a
     # Matrix call's to the driver (`matrix Calls`), and the driver feeds
     # synthesized JMI messages and Jingle iqs back through OnMessage and
@@ -712,9 +738,29 @@ tacky::type tacky_calls {
         expr {![catch {$client matrix IsMatrix [jid bare $peer]} m] && $m == 1}
     }
 
+    # Whether call SID is the driver's; one turned away before it was a call
+    # here, when the driver holds it.
+    method IsMatrixCall {sid} {
+        if {[dict exists $Calls $sid]} { return [dict get $Calls $sid matrix] }
+        if {![$client has matrix]} { return 0 }
+        expr {![catch {$client matrix Calls Holds $sid} held] && $held}
+    }
+
+    # Whether STANZA is of the other kind than call SID, which we hold.
+    method OtherWay {sid stanza} {
+        expr {[dict exists $Calls $sid]
+            && [dict get $Calls $sid matrix] != [dict exists $stanza matrix_call]}
+    }
+
+    # Whether Jingle must not be spoken with $peer: a Matrix chat this
+    # account knows encrypted.
+    method EncryptedPeer {peer} {
+        expr {[$self IsMatrixPeer $peer] && [$client matrix ChatWasEncrypted [jid bare $peer]]}
+    }
+
     # A JMI message of call SID to PEER: the stream's, or the driver's.
     method SendJmi {peer sid stanza} {
-        if {[$self IsMatrixPeer $peer]} {
+        if {[$self IsMatrixCall $sid]} {
             $client matrix Calls Jmi $sid $stanza
             return
         }
@@ -789,10 +835,10 @@ tacky::type tacky_calls {
     #                once the session-initiate was acknowledged, direct_rang
     #                the full JIDs that rang for the <propose/> since, and
     #                direct_proceed a <proceed/> waiting for that ack
-    method NewCallDict {peer initiator state wantVideo {group ""}} {
+    method NewCallDict {peer initiator state wantVideo {group ""} {matrix 0}} {
         return [dict create \
             peer $peer initiator $initiator state $state peer_ringing 0 \
-            group $group matrix [$self IsMatrixPeer $peer] local_sdp "" \
+            group $group matrix $matrix local_sdp "" \
             pc -1 track -1 jingle 0 accepted 0 contents {} \
             local_ice {} remote_ice {} remote_jingle "" restarting 0 restart_answer "" \
             ice_restarts 0 media_up 0 \
@@ -2152,6 +2198,12 @@ tacky::type tacky_calls {
     method ShipDescription {sid jingle sdpType tries {cb ""}} {
         if {![dict exists $Calls $sid]} return
         set call [dict get $Calls $sid]
+        # The chat was encrypted since the call began: no session is opened
+        # in the clear in it. One that stands already goes on.
+        if {$cb eq "" && ![dict get $call matrix] && [$self EncryptedPeer [dict get $call peer]]} {
+            $self FailCall $sid "the chat is encrypted now" security-error
+            return
+        }
         if {[$self WantsOmemo $sid]} {
             set peer [jid bare [dict get $call peer]]
             # A group-call leg is sealed whatever the 1:1 chat's OMEMO mode:
@@ -3375,6 +3427,10 @@ tacky::type tacky_calls {
                 $self ObserveSibling $action $child $from $to [tacky::clock microseconds]
                 return 1
             }
+            if {[$self OtherWay $sid $stanza]} {
+                jlog inform "call $sid: a $action from $from that is not of the call's signalling ignored"
+                return 1
+            }
             # A sibling's own word on a call this device does not hold: its
             # outgoing propose, retract or finish, its proceed or reject of
             # a call that never rang here (ObserveSibling).
@@ -3404,6 +3460,14 @@ tacky::type tacky_calls {
         # resent from a stream's queue or read from the archive, is over.
         if {[dict exists $Settled $sid] && ![dict exists $Calls $sid]} {
             jlog debug "call propose $sid from [jid bare $from] dropped: the call is over here"
+            return
+        }
+        # In an encrypted Matrix chat a call is inside the encryption, and
+        # one in the clear is no peer's, as an m.call.* in the clear is not
+        # (matrix.tcl): the gateway could write it, and be its other end.
+        set matrix [dict exists $stanza matrix_call]
+        if {!$matrix && [$self EncryptedPeer $from]} {
+            jlog inform "call propose $sid in the clear in the encrypted chat with [jid bare $from] ignored"
             return
         }
         # Duplicate or sid collision: ignore -- unless it is our own
@@ -3477,7 +3541,7 @@ tacky::type tacky_calls {
         }
         if {$age ne "" && $age > [$self StaleLimitUs]} {
             jlog inform "call propose $sid from [jid bare $from] is [expr {$age / 1000000}] s old; not ringing"
-            dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
+            dict set Calls $sid [$self NewCallDict $from 0 ringing 0 "" $matrix]
             dict set Calls $sid video_remote $hasVideo
             dict set Calls $sid started_ts [expr {[tacky::clock microseconds] - $age}]
             $self Finish $sid missed stale
@@ -3490,7 +3554,7 @@ tacky::type tacky_calls {
         if {[$self Blocked] ne ""} {
             jlog inform "call propose $sid from [jid bare $from] refused: the account's connections go through a proxy"
             $self SendJmi $from $sid [$self BuildJmiMessage $from reject $sid 0 0 unsupported-transports]
-            dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
+            dict set Calls $sid [$self NewCallDict $from 0 ringing 0 "" $matrix]
             dict set Calls $sid video_remote $hasVideo
             $self NoteMissed $sid $from $hasVideo proxy
             $self Finish $sid missed proxy
@@ -3523,14 +3587,14 @@ tacky::type tacky_calls {
         # and the caller knows why at once.
         if {[dict size $Calls] > 0} {
             $self SendJmi $from $sid [$self BuildJmiMessage $from reject $sid 0 0 busy]
-            dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
+            dict set Calls $sid [$self NewCallDict $from 0 ringing 0 "" $matrix]
             dict set Calls $sid video_remote $hasVideo
             $self NoteMissed $sid $from $hasVideo busy
             $self Finish $sid missed busy
             return
         }
 
-        dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
+        dict set Calls $sid [$self NewCallDict $from 0 ringing 0 "" $matrix]
         dict set Calls $sid video_remote $hasVideo
         $self LearnGateway $sid
         $self NoteAnnouncedDevice $sid $child
@@ -4969,6 +5033,11 @@ tacky::type tacky_calls {
                 return
             }
             dict with HeldInitiates $sid { lappend rest $stanza }
+            return
+        }
+        if {[$self OtherWay $sid $stanza]} {
+            jlog inform "call $sid: a $action from $from that is not of the call's signalling refused"
+            $self IqError $stanza unknown-session
             return
         }
         if {$action eq "session-initiate"} {
@@ -7739,7 +7808,7 @@ proc calls_lsubtract {a b} {
 proc calls_offer_changes {contents sdp} {
     set live {}
     foreach s [dict get [calls_sdp_split $sdp] sections] {
-        if {[dict get $s port] ne "0"} { lappend live [dict get $s mid] }
+        if {![dict get $s rejected]} { lappend live [dict get $s mid] }
     }
     set added {}
     foreach mid $live {
@@ -7865,8 +7934,9 @@ proc calls_on_session_transport {contents session} {
 }
 
 # An SDP split at its m-lines: {head LINES sections {{media M port P mid
-# MID lines LINES} ...}}, a section's mid its a=mid or, as jinglesdp reads
-# it, its media kind.
+# MID lines LINES rejected R} ...}}, a section's mid its a=mid or, as jinglesdp reads
+# it, its media kind, and rejected as jinglesdp reads that too (port zero,
+# but not a=bundle-only's).
 proc calls_sdp_split {sdp} {
     set head {}
     set sections {}
@@ -7890,8 +7960,9 @@ proc calls_sdp_split {sdp} {
     }
     if {$cur ne ""} { lappend sections $cur }
     set out {}
-    foreach s $sections {
+    foreach s $sections rejected [::jinglesdp::Rejected [::jinglesdp::ParseSdp $sdp]] {
         if {[dict get $s mid] eq ""} { dict set s mid [dict get $s media] }
+        dict set s rejected $rejected
         lappend out $s
     }
     dict create head $head sections $out
@@ -7903,6 +7974,7 @@ proc calls_sdp_rejected {section} {
     set formats [lrange $parts 3 end]
     if {![llength $formats]} { set formats 0 }
     dict set section port 0
+    dict set section rejected 1
     dict set section lines [list \
         "m=[lindex $parts 0] 0 [lindex $parts 2] [join $formats { }]" \
         "c=IN IP4 0.0.0.0" "a=mid:[dict get $section mid]" "a=inactive"]
@@ -7938,7 +8010,7 @@ proc calls_sdp_align {sdp template {reject {}} {version ""}} {
     }
     set live {}
     foreach s $sections {
-        if {[dict get $s port] ne "0"} { lappend live [dict get $s mid] }
+        if {![dict get $s rejected]} { lappend live [dict get $s mid] }
     }
     set lines {}
     foreach line [dict get $ours head] {

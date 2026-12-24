@@ -128,6 +128,15 @@ Changed
   same way.
 
 Fixed
+- **A component that is told much and says nothing stays connected on
+  Openfire.** Its keepalive counted from the last read alone, so one that
+  kept reading never pinged, and Openfire closes a component it has read
+  nothing from for six minutes. On a component's stream the interval now
+  counts from the last read or the last write, whichever is longer ago.
+- **An ad-hoc command's form shows in Cheogram and Monocles**, also where the
+  stage has a note: both draw the first of the two alone, and a component
+  wrote the note first. A step of a command that has ended or is not running
+  is refused with words for the user beside the condition.
 - **A Matrix one-time key's id is never published twice with different
   keys.** The Olm account was stored only once the server had answered a
   round of pool keys: a crash or a kill before that made the next start

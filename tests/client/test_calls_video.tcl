@@ -229,6 +229,19 @@ test video-add-sends-content-add {a mid-call offer with a new m-section is a con
             [v_events $sid]
     } -result {{{content-add 1}} initiator video VP8 {0 1} abcd AA:BB:CC:DD {}}
 
+test video-add-bundle-only {a page whose browser offers the camera it adds as port 0 with a=bundle-only and no transport of its own (RFC 8843): a content-add as any, on the session's transport, and the answer has the section live} \
+    {*}$video_env -body {
+        set sid [v_call]
+        set section [lsearch -all -inline -not -regexp [video_section 1 0] {^a=(ice-|fingerprint|setup|rtcp)}]
+        set offer [vsdp [concat [vhead "0 1" 3] $::AUDIO_SECTION $section [list a=bundle-only]]]
+        c.calls local_description -sid $sid -sdp $offer -type offer
+        set c [xsearch [v_last_jingle content-add] content -get node]
+        set out [list [v_sent] [xsearch $c transport -ns $::NS_ICE -get @ufrag] \
+            [xsearch $c transport fingerprint -ns $::NS_DTLS -get body]]
+        c.conn feed [v_action $sid content-accept [list [v_content initiator 1]]]
+        lappend out [v_mlines [v_remote_sdp $sid answer]]
+    } -result {{{content-add 1}} abcd AA:BB:CC:DD {{audio 9 0} {video 9 1}}}
+
 test video-add-accepted-answers-the-host {content-accept: the host's answer, on the session's DTLS} \
     {*}$video_env -body {
         set sid [v_call]

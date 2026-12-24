@@ -496,7 +496,8 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
   that has ended (completed, canceled or timed out; remembered for
   `-session-timeout` ms, at most `-max-sessions` of them) is `not-allowed`
   with `<session-expired/>`; anything else is `bad-request` with
-  `<bad-sessionid/>` (XEP-0050 4.6). An unknown node is `item-not-found`.
+  `<bad-sessionid/>` (XEP-0050 4.6), both with a `<text/>` that says to run
+  the command again. An unknown node is `item-not-found`.
   `action` (default `execute`) outside the five XEP-0050 actions is
   `bad-request` with `<malformed-action/>` (not understood); a first
   request with anything but `execute` or `cancel`, or a continuation with
@@ -604,7 +605,10 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
    `-domain`); a component's ping carries `from` = `-domain` and `to` =
    `-ping-to`, and only an answer from `-ping-to` counts (a missing `from`
    is not the server's on a component stream). A component session with no
-   `-ping-to` is not probed. This module always passes `-ping-to` =
+   `-ping-to` is not probed. The interval counts from the last read or the
+   last write, whichever is longer ago: a server may close a component it
+   reads nothing from (Openfire, six minutes, with no ping of its own),
+   however much it told it meanwhile. This module always passes `-ping-to` =
    `-server`.
 2. **The server domain** is `-server`, by default `-domain` minus its
    leftmost label. It is the ping's target and "the server" of the answer

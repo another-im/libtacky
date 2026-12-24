@@ -2502,24 +2502,21 @@ tacky::type::macro livekit_engine {ns} {
         $self Touch $jid
     }
 
-    # How many of an SDP's m=video lines send: a port, not inactive or
+    # How many of an SDP's m=video lines send: not rejected (jinglesdp
+    # live_media: Firefox's bundled ones have port zero), not inactive or
     # recvonly; with TRACK only those whose a=msid names that track id.
     proc SdpVideoSends {sdp {track ""}} {
         set n 0
-        set in 0
-        set id ""
-        foreach line [split [string map {"\r" ""} $sdp] \n] {
-            if {[string match m=* $line]} {
-                if {$in && ($track eq "" || $id eq $track)} { incr n }
-                set in [expr {[string match m=video* $line] && [lindex [split $line] 1] ne "0"}]
-                set id ""
-            } elseif {$in && $line in {a=inactive a=recvonly}} {
-                set in 0
-            } elseif {$in && [string match a=msid:* $line]} {
-                set id [lindex [split [string range $line 7 end]] 1]
+        foreach m [::jinglesdp::live_media $sdp] {
+            set attrs [dict get $m attrs]
+            if {[dict get $m media] ne "video" || [::jinglesdp::mm_has $attrs inactive]
+                    || [::jinglesdp::mm_has $attrs recvonly]} continue
+            if {$track ne ""} {
+                set ids [lmap msid [::jinglesdp::mm_get_all $attrs msid] { lindex [split $msid] 1 }]
+                if {$track ni $ids} continue
             }
+            incr n
         }
-        if {$in && ($track eq "" || $id eq $track)} { incr n }
         return $n
     }
 

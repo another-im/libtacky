@@ -155,6 +155,55 @@ test bookmarks-gone-autojoin-joins-on-any-other-error \
         g_presences $ROOM
     } -result [list $ROOM/me]
 
+# mux-0 §4.3 (since 1.5.0-beta2): a service may make a room of any join.
+proc g_self {room args} {
+    c.conn feed [j presence -from $room/me {*}$args {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -affiliation owner -role moderator
+            foreach code {110 201} { j status -code $code }
+        }
+    }]
+}
+
+test bookmarks-gone-autojoin-never-makes-a-room \
+    {an autojoin whose disco#info said nothing of the room (a service still starting) joins, and the room it made (201) is given up at once: its configuration cancelled, we out of it, <Gone> told and no <Joined> or <RoomCreated>, the bookmark as it was} \
+    {*}$gone_common \
+    -body {
+        set ::got {}
+        foreach e {<Joined> <RoomCreated> <Gone> <Left>} {
+            tacky listen muc $e [list apply {{e ev} { lappend ::got $e }} $e]
+        }
+        g_fetch $ROOM
+        g_info_error $ROOM resource-constraint
+        c.conn clear
+        g_self $ROOM
+        update
+        set out {}
+        foreach st [c.conn get_written] {
+            if {[jid bare [xsearch $st -get @to]] ne $ROOM} continue
+            lappend out [xsearch $st -get {@to @type}] [xsearch $st query x -get @type]
+        }
+        g_self $ROOM -type unavailable
+        update
+        list $out $::got [c muc IsKnown $ROOM] [g_autojoin $ROOM] [g_presences $ROOM]
+    } -result [list [list [list $ROOM set] cancel [list $ROOM/me unavailable] {}] <Gone> 0 1 [list $ROOM/me]]
+
+test bookmarks-gone-a-locked-room-left-is-not-made-again \
+    {a room our join made and we left before configuring it, gone with that, is not made again by its autojoin bookmark at the next sign-in} \
+    {*}$gone_common \
+    -body {
+        g_insert $ROOM autojoin 1
+        c muc join -jid $ROOM -nick me
+        g_info_error $ROOM item-not-found
+        g_self $ROOM
+        set made [c muc is_joined -jid $ROOM]
+        c muc leave -jid $ROOM
+        g_self $ROOM -type unavailable
+        g_fetch $ROOM
+        g_info_error $ROOM item-not-found
+        list $made [c muc IsKnown $ROOM] [g_presences $ROOM]
+    } -result {1 0 {}}
+
 test bookmarks-gone-rejoin-after-removal-is-gated \
     {an involuntary <Left> of an autojoin room rejoins through the same check} \
     {*}$gone_common \

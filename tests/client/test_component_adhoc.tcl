@@ -620,6 +620,36 @@ test adhoc-the-reply-carries-actions-notes-and-a-form {an executing stage's acti
     readReply
 } -result {form1 * executing {next complete} next {{info {fill it in}} {warn careful}} {name ok}} -match glob
 
+test adhoc-the-form-comes-before-the-notes {a stage's form is written before its notes and its data after both: clients that draw the first of the two alone (Cheogram, Monocles) show the form} {*}$common -body {
+    up
+    reset
+    tacky::xmpp::component adhoc $::H command ord -name Ord -command scriptedCmd
+    pushStage {status executing actions next default next notes {{type error text "wrong code"} {type info text two}} \
+        form {type form fields {{var code type text-single label Code required 1 value {}}}}}
+    peer send-xml [commandXml or1 ord -action execute]
+    set r [got]
+    lmap c [dict get [xsearch $r command -ns $::NS_COMMANDS -get node] children] { dict get $c tag }
+} -result {actions x note note}
+
+test adhoc-a-session-that-is-over-says-to-run-the-command-again {the errors of a session that ended and of one never there carry a text for the user, beside their conditions} {*}$common -body {
+    up
+    reset
+    tacky::xmpp::component adhoc $::H command over -name Over -command scriptedCmd
+    pushStage {status executing actions {complete} default complete}
+    peer send-xml [commandXml ov1 over -action execute]
+    set sid [lindex [readReply] 1]
+    pushStage {status completed}
+    peer send-xml [commandXml ov2 over -sessionid $sid -action complete]
+    readReply
+    set out {}
+    foreach {id s} [list ov3 $sid ov4 feedface] {
+        peer send-xml [commandXml $id over -sessionid $s -action complete]
+        set r [got]
+        lappend out [appcond $r] [xsearch $r error text -get body]
+    }
+    set out
+} -result {session-expired {This command has ended. Run it again.} bad-sessionid {This command is not running. Run it again.}}
+
 test adhoc-a-result-form-built-with-reported-and-items-is-offered {a STAGE whose form is a result built by hand with only reported and items (no fields key) goes on the wire with its columns and rows} {*}$common -body {
     up
     reset
