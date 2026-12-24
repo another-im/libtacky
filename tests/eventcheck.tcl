@@ -103,5 +103,86 @@ namespace eval ::tacky_eventcheck {
     }
 }
 
+# -- replies ------------------------------------------------------------------
+#
+# A method whose reply the schema types as a scalar and whose value is a dict
+# crosses the wire as one string (`file slot`, until 1.5.0). Every method of a
+# module's class with such a reply is wrapped, and a value whose keys are all
+# names the schema gives fields is recorded: what -command is called with, and
+# what a tackymethod returns, which is its reply. A number or a boolean that is
+# none is recorded too.
+
+namespace eval ::tacky_replycheck {
+    variable SCALAR {string int bool}
+    # Every name of a field in the schema's types.
+    variable known {}
+    # A setting's value is the host's or a module's own text, dicts among them.
+    variable NOT_SAID {{setting get}}
+
+    # Two pairs at least: a text of two words that begins with a field's name is
+    # a text.
+    proc Record {v} {
+        variable known
+        if {[catch {dict size $v} n] || $n < 2} { return 0 }
+        foreach k [dict keys $v] { if {![dict exists $known $k]} { return 0 } }
+        return 1
+    }
+
+    proc Check {name type v} {
+        variable NOT_SAID
+        if {$v eq "" || $name in $NOT_SAID} return
+        switch -- $type {
+            int  { set bad [expr {![string is entier -strict $v]}] }
+            bool { set bad [expr {![string is boolean -strict $v]}] }
+            string {
+                set bad [Record $v]
+                if {!$bad && [string is list $v] && [llength $v]} {
+                    set bad [expr {0 ni [lmap e $v { Record $e }]}]
+                }
+            }
+        }
+        if {$bad} { ::tacky_eventcheck::gap "reply $name: no $type as the schema says" }
+    }
+
+    # -command's stand-in.
+    proc Reply {name type cmd args} {
+        if {[llength $args]} { Check $name $type [lindex $args end] }
+        uplevel #0 [list {*}$cmd {*}$args]
+    }
+
+    proc Wrap {} {
+        variable SCALAR
+        variable known
+        set f [open $::tacky_eventcheck::file]
+        fconfigure $f -encoding utf-8
+        set schema [::tacky::core::json::parse [read $f]]
+        close $f
+        dict for {name t} [dict get $schema types] {
+            foreach k [dict keys [dict getdef $t fields {}]] { dict set known $k 1 }
+        }
+        dict for {module m} [dict get $schema modules] {
+            set class ::tacky_$module
+            if {![info object isa class $class]} continue
+            dict for {method spec} [dict getdef $m methods {}] {
+                if {[dict getdef $spec internal false]} continue
+                set type [dict getdef $spec reply ""]
+                if {$type ni $SCALAR || $method ni [info class methods $class]} continue
+                lassign [info class definition $class $method] params body
+                if {$params ne "args"} continue
+                oo::define $class renamemethod $method Checked_$method
+                oo::define $class method $method args [string map [list %N "$module $method" %T $type %M Checked_$method \
+                    %S [string match {*set _code \[catch *} $body]] {
+                    set _cmd [if {![catch {dict getdef $args -command ""} _c]} {string cat $_c}]
+                    if {$_cmd ne ""} { dict set args -command [list ::tacky_replycheck::Reply {%N} %T $_cmd] }
+                    set _r [my %M {*}$args]
+                    if {%S && $_cmd eq ""} { ::tacky_replycheck::Check {%N} %T $_r }
+                    return $_r
+                }]
+            }
+        }
+    }
+}
+
 package require tacky::testhelpers
 trace add execution ::tacky_fixture_create leave ::tacky_eventcheck::OnFixture
+::tacky_replycheck::Wrap

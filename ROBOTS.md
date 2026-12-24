@@ -2993,7 +2993,8 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
 - Tcl suites: `docker/run.sh bash -c 'cd /src && tclsh9.0 tests/run.tcl -v
   -j 8 test_x.tcl'`. A client suite's run also compares
   every event it hears with the schema, nested types too, and fails for an
-  event or a field the schema lacks (`tests/eventcheck.tcl`, since 1.5.0;
+  event or a field the schema lacks, or for a dict replied where the schema
+  says `string`, `int` or `bool` (`tests/eventcheck.tcl`, since 1.5.0;
   `TACKY_EVENT_CHECK=0` leaves it out): document it, typed as the wire
   sends it. Rust: `cargo test --offline` with
   `CARGO_HOME=/src/_build/linux/.cargo CARGO_TARGET_DIR=/src/_build/linux/target`;

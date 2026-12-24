@@ -371,6 +371,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         file/read               base64
         file/request_direct     int
         file/export             string
+        file/slot               {dict {headers list max_file_size int}}
         file/plain_copy         string
         file/get_thumbnail      {dict {data base64 mime string width int height int}}
         file/trusted_senders    {list {dict {}}}
@@ -686,6 +687,8 @@ tacky::type ::tacky::core::wire::jsonify_type {
         omemo/set_enabled       bool
         chatlist/get            {list chat_entry}
         notify/get              {dict {muted bool mentions bool quiet bool bookmark_newer bool}}
+        chats/mute              {dict {muted bool mentions bool quiet bool bookmark_newer bool}}
+        chats/unmute            {dict {muted bool mentions bool quiet bool bookmark_newer bool}}
         notify/forget           {dict {muted bool mentions bool quiet bool bookmark_newer bool}}
         push/support            {dict {apush bool tacky {list {dict {features list}}}}}
         push/target_states      {list {dict {public bool definitive bool}}}

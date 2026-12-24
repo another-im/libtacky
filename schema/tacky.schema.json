@@ -780,6 +780,18 @@
         "verified": {"type": "bool", "doc": "Whether the bytes on disk were checked when they were kept, as `Attachment.verified` defines it; false when nothing is on disk."}
       }
     },
+    "FileSlot": {
+      "doc": "What `file slot` answers: an XEP-0363 upload slot of the account's service.",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "content_type": {"type": "string", "required": true, "doc": "The type the slot was asked for, the Content-Type the PUT states."},
+        "get_url": {"type": "string", "required": true},
+        "headers": {"type": "list<string>", "required": true, "doc": "The headers the PUT carries, flat: `name, value, name, value`."},
+        "max_file_size": {"type": "int", "required": true, "doc": "The server's advertised cap, or 0 when it advertised none."},
+        "put_url": {"type": "string", "required": true}
+      }
+    },
     "FileThumbnail": {
       "doc": "A thumbnail kept with `file set_thumbnail`.",
       "kind": "object",
@@ -5863,7 +5875,7 @@
         },
         "mute": {
           "kind": "request",
-          "doc": "Mute a chat until -until (`never`, or seconds from now), synced to our other devices. A room muted this way is quiet, mentions included (notify get: muted 1, mentions 0; ChatEntry.notify `none`), unless -mentions 1 keeps its mentions alerting for the time (muted 1, mentions 1; ChatEntry.notify `mentions`); ChatEntry.muted_until says until when either way. Since 1.0.5 a room's mute with an end lapses back to the level the room had when it was muted -- every message, mentions only, or silenced -- and not to its default (an older device that ignores this lapses it to the default); a permanent one stays until `unmute`. Since 1.5.0 any mute of a room, a permanent one too, also keeps the level from before it (a mute over a mute the first one's), for `unmute` on any of the account's devices. Since 1.5.0 a mute of a chat with no level of its own (`notify get` source `bookmark` or `default`) leaves none behind, whether it ends by itself, by until 0 or by `unmute`: the room follows its bookmark again, on every device of 1.5.0 and later (a mute set by an older device still leaves one), and a quiet 1:1 chat is quiet again.",
+          "doc": "Mute a chat until -until (`never`, or seconds from now), synced to our other devices. A room muted this way is quiet, mentions included (notify get: muted 1, mentions 0; ChatEntry.notify `none`), unless -mentions 1 keeps its mentions alerting for the time (muted 1, mentions 1; ChatEntry.notify `mentions`); ChatEntry.muted_until says until when either way. Since 1.0.5 a room's mute with an end lapses back to the level the room had when it was muted -- every message, mentions only, or silenced -- and not to its default (an older device that ignores this lapses it to the default); a permanent one stays until `unmute`. Since 1.5.0 any mute of a room, a permanent one too, also keeps the level from before it (a mute over a mute the first one's), for `unmute` on any of the account's devices. Since 1.5.0 a mute of a chat with no level of its own (`notify get` source `bookmark` or `default`) leaves none behind, whether it ends by itself, by until 0 or by `unmute`: the room follows its bookmark again, on every device of 1.5.0 and later (a mute set by an older device still leaves one), and a quiet 1:1 chat is quiet again. Since 1.5.0-rc2 the reply is an object, the policy that holds now, as `notify get` says it; before, one string holding a Tcl dict of the same fields.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -5871,7 +5883,7 @@
             "mentions": {"type": "bool", "required": false, "doc": "Since 1.0.5. On a room, 1 mutes it with mentions through (\"mentions only\") for the time, 0 (the default) silences it, mentions included. Ignored on a 1:1 chat, which has no mentions to let through."},
             "until": {"type": "int|string", "required": false, "doc": "`never`, seconds from now, or an RFC 3339 UTC time. 0, or a time that has passed, ends a timed mute now: the chat goes back to where the mute would have left it, and `notify <Settings>` says that."}
           },
-          "reply": "string"
+          "reply": "NotifyGetReply"
         },
         "pin_shared": {
           "kind": "request",
@@ -5908,13 +5920,13 @@
         },
         "unmute": {
           "kind": "request",
-          "doc": "Unmute a chat: a 1:1 chat alerts on every message again (since 1.5.0 quietly, if it was quiet before the mute); a chat that had no level of its own before it was muted has none again (since 1.5.0, `notify get` source); a room goes back, since 1.5.0, to the level it had before it was muted, for a time or for good -- every message, quiet, mentions only, or silenced if it was so before -- and to its default, muted with mentions through, only when no earlier level is known (muted before 1.5.0, or by a device older than that). A room that was silenced before the mute stays silent after it; a second `unmute` then puts it on the default. A chat that is not muted stays as it is. Until 1.4.2 a room always went to its default.",
+          "doc": "Unmute a chat: a 1:1 chat alerts on every message again (since 1.5.0 quietly, if it was quiet before the mute); a chat that had no level of its own before it was muted has none again (since 1.5.0, `notify get` source); a room goes back, since 1.5.0, to the level it had before it was muted, for a time or for good -- every message, quiet, mentions only, or silenced if it was so before -- and to its default, muted with mentions through, only when no earlier level is known (muted before 1.5.0, or by a device older than that). A room that was silenced before the mute stays silent after it; a second `unmute` then puts it on the default. A chat that is not muted stays as it is. Until 1.4.2 a room always went to its default. Since 1.5.0-rc2 the reply is an object, the policy that holds now, as `notify get` says it; before, one string holding a Tcl dict of the same fields.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The chat's JID."}
           },
-          "reply": "string"
+          "reply": "NotifyGetReply"
         },
         "unpin_shared": {
           "kind": "request",
@@ -6612,7 +6624,7 @@
         },
         "slot": {
           "kind": "request",
-          "doc": "An upload slot for a caller that does the PUT itself, from the account's XEP-0363 service. A size over the service's max-file-size fails `file exceeds server limit (SIZE > MAX)` before any slot is asked. Since 1.3.0 `personal` is gone with the personal storage (https://ns.another.im/storage/0): still passed, it is ignored with a log line, for this release only.",
+          "doc": "An upload slot for a caller that does the PUT itself, from the account's XEP-0363 service. Since 1.5.0-rc2 the reply is an object; before, one string holding a Tcl dict of the same fields. A size over the service's max-file-size fails `file exceeds server limit (SIZE > MAX)` before any slot is asked. Since 1.3.0 `personal` is gone with the personal storage (https://ns.another.im/storage/0): still passed, it is ignored with a log line, for this release only.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -6620,7 +6632,7 @@
             "name": {"type": "string", "required": true, "doc": "A display name."},
             "size": {"type": "int", "required": true, "doc": "A size in bytes."}
           },
-          "reply": "string",
+          "reply": "FileSlot",
           "notes": "A refused slot is an error whose text says why: `slot refused: CONDITION` with the service's stanza error condition (`unknown` when it names none), and for XEP-0363's <file-too-large/> `slot refused: file-too-large max-file-size=N` when the service states its limit; `slot refused: not an https URL` for a slot that is not https; `file is empty` for a size of 0, before anything is asked. `message upload_slot` answers the same texts."
         },
         "transfer_done": {
