@@ -1149,6 +1149,8 @@ tacky::type tacky_client {
     # Set once shutdown has run: the client is on its way out, or off until
     # the account is enabled again (SetEnabled clears it).
     variable Closed 0
+    # 1 while shutdown runs: what is written then is the teardown's.
+    variable ShuttingDown 0
 
     # End everything the account has going, for good: the client is about
     # to be destroyed (account disable, remove; the destructor runs it too).
@@ -1165,6 +1167,7 @@ tacky::type tacky_client {
     method shutdown {reason} {
         if {$Closed} return
         set Closed 1
+        set ShuttingDown 1
         $self CallsLeftUndecided
         $self PublishStanza <Closing> -reason $reason
         $self disconnect
@@ -1172,6 +1175,7 @@ tacky::type tacky_client {
         # answered below would write is not held for a next session.
         $self configure -enabled 0
         $iq failAll $reason
+        set ShuttingDown 0
     }
 
     # The phone's lifecycle, forwarded to the connection (see connection.tcl's
@@ -1225,9 +1229,13 @@ tacky::type tacky_client {
     # A stanza written while the account is disabled goes nowhere: the
     # session's outbox would hold it for the next connect, stale by then
     # (a presence from a disabled account's teardown, a request's handler
-    # answering failAll).
+    # answering failAll). A message is the user's own (since 1.5.0): written
+    # while the account is off by their word it waits in the outbox as one
+    # written while the link is down does, and message.tcl counts on that
+    # (MarkWired). Dropped, its row stayed pending until the process ended,
+    # and a correction or a reaction, which have no row, never went.
     method write {stanza} {
-        if {!$options(-enabled)} return
+        if {!$options(-enabled) && ($Removed || $ShuttingDown || ![HeldWhileOff $stanza])} return
         # What we say ourselves is on disk before it leaves, a burst's
         # writes with it: the pending row a retry is judged by, and an
         # OMEMO send's ratchet step, which a crash must not roll back under
@@ -1368,6 +1376,17 @@ tacky::type tacky_client {
         if {[catch {$conn withdraw $id $to} err]} {
             jlog debug "a request given up on was not withdrawn: $err" -obj $self
         }
+    }
+
+    # Whether STANZA, written while the account is off, waits for the next
+    # connect (write).
+    proc HeldWhileOff {stanza} {
+        if {[dict get $stanza tag] ne "message"} { return 0 }
+        # A chat state alone says what was so then.
+        foreach child [dict get $stanza children] {
+            if {[dict get $child ns] ni {http://jabber.org/protocol/chatstates urn:xmpp:hints urn:xmpp:sid:0}} { return 1 }
+        }
+        return 0
     }
 
     # A message with a body or a payload of an encryption (OMEMO's, JET's

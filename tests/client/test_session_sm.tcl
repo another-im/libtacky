@@ -968,6 +968,18 @@ test sm-r14-a-queued-leave-takes-the-join-back {a join and then a leave of the s
         [string match *<history* $w] [rejoins_of [rig::notable]]
 } -result {1 0 b@muc.example.test/me}
 
+test sm-r14-a-send-after-a-close-goes-at-the-next-connect {a message sent after close (the account off by the user's word, client.tcl write) waits in the queue: the next connect, a fresh session, writes it once} -body {
+    set S [ready]
+    tacky::xmpp::session::close $S
+    rig::wire
+    rig::events
+    tacky::xmpp::session::send $S [rig::msg off1]
+    set before [rig::wire]
+    rig::connect
+    set w [rig::wire]
+    list $before [rig::count $w {id='off1'}]
+} -result {{} 1}
+
 test sm-r14-a-close-holds-the-joins-and-replays-the-messages {close (a host's sign-out, account disable) keeps the queue: the next connect replays the message and hands the room join up instead of writing it} -body {
     set S [ready]
     tacky::xmpp::session::send $S [join_to a@muc.example.test/me]
