@@ -867,7 +867,7 @@ tacky::type tacky_bookmarks {
                 if {$condition ni {item-not-found gone}} { {*}$over }
                 if {[catch {$client roster IfGateway [jid domain $jid] \
                         [mymethod GatewayJoinFailed $jid $condition $stanza] \
-                        [expr {$condition in {item-not-found gone} ? $over : [list apply {{} {}}]}]}]
+                        [if {$condition in {item-not-found gone}} {string cat $over} else {list apply {{} {}}}]}]
                         && $condition in {item-not-found gone}} { {*}$over }
                 return
             }
@@ -880,8 +880,8 @@ tacky::type tacky_bookmarks {
         # A join out of turn (JoinSoon) failed too: the wait that runs stands.
         if {[dict getdef $JoinRetry $jid timer ""] ne ""} return
         set n [dict getdef $JoinRetry $jid n 0]
-        set steps [expr {$condition in $JoinSoonFor
-            ? [concat $JoinSoonMs $JoinRetryMs] : $JoinRetryMs}]
+        set steps $JoinRetryMs
+        if {$condition in $JoinSoonFor} { set steps [concat $JoinSoonMs $steps] }
         set wait [Spread [lindex $steps [expr {min($n, [llength $steps] - 1)}]]]
         jlog inform "$jid: the join failed ($condition); joining again in [expr {$wait / 1000}] s"
         dict set JoinRetry $jid [dict create n [expr {$n + 1}] \

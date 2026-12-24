@@ -11440,8 +11440,8 @@ tacky::type tacky_message {
     method OnJoinOver {args} {
         set room [dict get $args -jid]
         set text [dict getdef $RoomWaits $room text ""]
-        $self RoomWaitsOver $room [expr {$text ne "" ? $text : [dict get $args -text]}] \
-            [dict get $args -condition]
+        if {$text eq ""} { set text [dict get $args -text] }
+        $self RoomWaitsOver $room $text [dict get $args -condition]
     }
 
     # RoomWaitMs passed for the first that waits.

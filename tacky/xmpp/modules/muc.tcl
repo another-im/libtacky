@@ -8274,7 +8274,7 @@ tacky::type tacky_muc {
         if {[array size PastStay] >= 1024} { array unset PastStay * }
         set PastStay($roomJid) [list [dict get $Rooms($roomJid) nick] \
             [lindex [dict getdef $Rooms($roomJid) enter {}] 0] \
-            [expr {[$self TrustsOccupantId $roomJid] ? [dict get $Rooms($roomJid) myOccupantId] : ""}]]
+            [if {[$self TrustsOccupantId $roomJid]} {dict get $Rooms($roomJid) myOccupantId}]]
     }
 
     # {nick occupant-id} we had in a room we are not in now, or, never in it in

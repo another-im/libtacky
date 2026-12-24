@@ -6535,7 +6535,7 @@ test muc-first-line-is-bounded-by-the-iq \
     } -result {{} {} {failed room_unknown}}
 
 test muc-first-line-waiting-in-a-room-we-leave-or-lose \
-    {a line waiting in a room never heard here for its disco#info: since 1.5.0-beta2 it waits to hear what the room is, not at the room's gate, so when we leave it stays pending until the wait for the room runs out (then it fails room_unknown, test_room_unheard.tcl); it stays pending through a disconnect, and on a fresh stream the room is asked again for it and it goes once the room has us} \
+    {a line waiting in a room never heard here for its disco#info: since 1.5.0-beta2 it waits to hear what the room is, not at the room's gate, and when we leave it fails as anything that waited for the room does; it stays pending through a disconnect, and on a fresh stream the room is asked again for it and it goes once the room has us} \
     {*}$muc_common \
     -body {
         set out {}
@@ -6567,7 +6567,7 @@ test muc-first-line-waiting-in-a-room-we-leave-or-lose \
             lappend out [muc_line_bodies $room] [lindex [muc_pm_row $room?join] 0]
         }
         set out
-    } -result {{} pending {} pending {} {} hello pending}
+    } -result {{} failed {} pending {} {} hello pending}
 
 # mux-0 §4.3: a room made by presence. Locked until the owner's first
 # submit, which decides its mode; its disco#info says that only after.
