@@ -45,12 +45,12 @@ puts "-- package and command surface"
 check "package version" {[package present tacky::livekit] eq "0.1"}
 check "an ensemble of three" {[lsort [namespace eval ::tacky::livekit {namespace export}]] eq {cryptor policy session}}
 proc cmds {ns} { lsort [lmap c [info commands ::tacky::livekit::${ns}::*] {namespace tail $c}] }
-check "session has seventeen" {[cmds session] eq {add_track answer connect_url events feed free leave mute new offer out state subscribe sync_state tick track_settings trickle}}
+check "session has eighteen" {[cmds session] eq {add_track answer connect_url drop_track events feed free leave mute new offer out state subscribe sync_state tick track_settings trickle}}
 check "cryptor has fourteen" {[cmds cryptor] eq {bind_track decrypt drop encrypt events free new ratchet release set_key sif_trailer transform unbind_track use}}
 check "policy has six" {[cmds policy] eq {actions current_index free membership new tick}}
 foreach a {
     {session connect_url x} {session feed} {session events} {session out} {session add_track}
-    {session offer x} {session answer x} {session trickle x y} {session mute x y} {session subscribe x y}
+    {session offer x} {session answer x} {session trickle x y} {session drop_track x} {session mute x y} {session subscribe x y}
     {session track_settings x} {session leave} {session sync_state} {session tick x} {session state} {session free}
     {cryptor set_key a b c} {cryptor use} {cryptor ratchet a b} {cryptor drop} {cryptor bind_track a b}
     {cryptor unbind_track a} {cryptor sif_trailer a} {cryptor encrypt a b c d e} {cryptor decrypt a b c d}
@@ -127,6 +127,7 @@ check "an option with no value is ARG" {[ecode {tacky::livekit session add_track
 check "layers out of range is ARG" {[ecode {tacky::livekit session add_track $s -cid x -kind video -layers 4}] eq $ARG}
 check "layers of an audio track is ARGUMENT" {[ecode {tacky::livekit session add_track $s -cid x -kind audio -layers 2}] eq $ARGUMENT}
 check "the held offer's id" {[tacky::livekit session offer $s "v=0 pub"] == 1}
+tacky::livekit session drop_track $s nothing
 tacky::livekit session mute $s TR_x 1
 tacky::livekit session subscribe $s {TR_b TR_c} 0
 tacky::livekit session track_settings $s TR_b -disabled 1 -quality 0 -width 320 -height 180

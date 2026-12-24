@@ -699,11 +699,18 @@ tacky::type::macro livekit_engine {ns} {
     # one before would be taken for this one's. A backend that cannot (the
     # page's, the host app's) joins the SFU again instead when the
     # permission is back, as when the SFU asks for it. The microphone and
-    # the camera alone: a shared screen is not started again by a
-    # permission.
+    # the camera alone: a share taken down is over, and no permission
+    # starts it again; the next one is announced and, on a native backend,
+    # whose sender has its line already, published anew the same way.
     method OurTrackGone {jid cid sid} {
-        if {$cid ni {audio video} || [dict getdef [dict get $Sess $jid published] $cid ""] ne $sid} return
+        if {$cid eq "" || [dict getdef [dict get $Sess $jid published] $cid ""] ne $sid} return
         dict unset Sess $jid published $cid
+        if {$cid ni {audio video}} {
+            if {$cid ne "screen"} return
+            if {[dict getdef [dict get $Sess $jid screen] native 0]} { dict set Sess $jid lost screen 0 }
+            $self ScreenEnded $jid "the call's server took it down"
+            return
+        }
         dict set Sess $jid lost $cid 0
         jlog inform "[$self LogTag]: $jid: the SFU took our $cid down"
         if {[catch {$self Announce $jid $cid} err]} {
@@ -714,7 +721,7 @@ tacky::type::macro livekit_engine {ns} {
     # The SFU publishes a track of ours not, whatever we may: said, since
     # the others neither hear nor see it, and a share ended.
     method OurTrackRefused {jid cid reason} {
-        if {[dict exists $Sess $jid lost $cid]} { dict unset Sess $jid lost $cid }
+        if {$cid ne "screen" && [dict exists $Sess $jid lost $cid]} { dict unset Sess $jid lost $cid }
         set what [dict getdef {audio microphone video camera screen screen screen_audio "screen's sound"} $cid $cid]
         set w "the call's server did not take our $what ($reason)"
         jlog warn "[$self LogTag]: $jid: $w"
@@ -753,13 +760,17 @@ tacky::type::macro livekit_engine {ns} {
     }
 
     method WantMuted {jid cid} {
-        expr {$cid eq "audio" ? [dict get $Sess $jid muted] : ![dict get $Sess $jid camera]}
+        switch -- $cid {
+            audio { return [dict get $Sess $jid muted] }
+            video { return [expr {![dict get $Sess $jid camera]}] }
+        }
+        expr {![dict getdef [dict get $Sess $jid screen] on 0]}
     }
 
     # The SFU published CID: muted there as here, whatever was said while
     # it waited; one of the lost ones sends again.
     method OurTrackUp {jid cid track} {
-        if {$cid in {audio video}} {
+        if {$cid in {audio video screen screen_audio}} {
             set want [$self WantMuted $jid $cid]
             set sid [dict getdef $track sid ""]
             if {$sid ne "" && [dict exists $track muted] && [dict get $track muted] != $want} {
@@ -2544,7 +2555,14 @@ tacky::type::macro livekit_engine {ns} {
                 $self MediaCatch $jid setVideoDevice $pc -id screen
                 $self MediaCatch $jid setVideoEnabled $pc -on 1
                 set tsid [dict getdef [dict get $Sess $jid published] screen ""]
-                if {$tsid ne ""} { catch {$self Lk session mute $lk $tsid 0} }
+                if {$tsid ne ""} {
+                    catch {$self Lk session mute $lk $tsid 0}
+                } else {
+                    # Taken down, refused or never published: announced (an
+                    # announcement still unanswered stands).
+                    catch {$self Lk session add_track $lk -cid screen -name screen -kind video \
+                        -source screen_share -muted 0}
+                }
             } else {
                 set sound [expr {!$native && $opts(-audio) ? 1 : 0}]
                 set more [expr {$sound ? {-audio 1} : {}}]
@@ -2582,6 +2600,8 @@ tacky::type::macro livekit_engine {ns} {
             foreach cid {screen screen_audio} {
                 set tsid [dict getdef [dict get $Sess $jid published] $cid ""]
                 if {$tsid ne ""} { catch {$self Lk session mute $lk $tsid 1} }
+                # One that waits for our permission is not published by it.
+                catch {$self Lk session drop_track $lk $cid}
             }
             if {$native} {
                 # The sender stays (the pc keeps its tracks): muted, and the

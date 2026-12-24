@@ -900,6 +900,15 @@ impl Session {
         Ok(())
     }
 
+    /// We publish `cid` no more: one parked for our permission is not
+    /// announced when that comes. Nothing for a track announced already.
+    pub fn drop_track(&mut self, cid: &str) -> Result<(), Error> {
+        self.live()?;
+        self.parked.retain(|t| t.cid != cid);
+        self.release_offer();
+        Ok(())
+    }
+
     /// Mutes or unmutes one of our published tracks.
     pub fn mute(&mut self, sid: &str, muted: bool) -> Result<(), Error> {
         self.live()?;

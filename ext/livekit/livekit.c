@@ -25,6 +25,7 @@
  *   tacky::livekit session offer SESSION SDP                           -> ID
  *   tacky::livekit session answer SESSION SDP
  *   tacky::livekit session trickle SESSION publisher|subscriber|0|1 CANDIDATE ?-final?
+ *   tacky::livekit session drop_track SESSION CID
  *   tacky::livekit session mute SESSION SID B
  *   tacky::livekit session subscribe SESSION SIDS B
  *   tacky::livekit session track_settings SESSION SID ?-disabled B? ?-quality N?
@@ -587,6 +588,18 @@ SessionTrickleCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const ob
     }
     if (options(interp, objc, objv, 4, names, 1u, v) != TCL_OK) return TCL_ERROR;
     rc = tacky_livekit_session_trickle(s, target, Tcl_GetString(objv[3]), v[0] != NULL);
+    return rc == 0 ? TCL_OK : fail(interp, objv, rc);
+}
+
+static int
+SessionDropTrackCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
+{
+    tacky_livekit_session_t *s;
+    int rc;
+    (void) cd;
+    if (objc != 3) return atcl_wrong_args(interp, 1, objv, "session cid");
+    if ((s = handle_arg(interp, &SESSION, objv[1])) == NULL) return TCL_ERROR;
+    rc = tacky_livekit_session_drop_track(s, Tcl_GetString(objv[2]));
     return rc == 0 ? TCL_OK : fail(interp, objv, rc);
 }
 
@@ -1234,6 +1247,7 @@ Tackylivekit_Init(Tcl_Interp *interp)
         {"::tacky::livekit::session::offer",          SessionOfferCmd},
         {"::tacky::livekit::session::answer",         SessionAnswerCmd},
         {"::tacky::livekit::session::trickle",        SessionTrickleCmd},
+        {"::tacky::livekit::session::drop_track",     SessionDropTrackCmd},
         {"::tacky::livekit::session::mute",           SessionMuteCmd},
         {"::tacky::livekit::session::subscribe",      SessionSubscribeCmd},
         {"::tacky::livekit::session::track_settings", SessionTrackSettingsCmd},

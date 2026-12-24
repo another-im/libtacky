@@ -443,6 +443,19 @@ pub unsafe extern "C" fn tacky_livekit_session_trickle(
     })
 }
 
+/// Forgets a track that waits for our permission.
+///
+/// # Safety
+/// As the header states for `tacky_livekit_session_drop_track`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tacky_livekit_session_drop_track(s: *mut SessionHandle, cid: *const c_char) -> c_int {
+    run(|| {
+        // SAFETY: the header asks for a live handle and a string.
+        let (h, cid) = unsafe { (get_mut(s)?, text(cid)?) };
+        ok(h.session.drop_track(cid))
+    })
+}
+
 /// Mutes or unmutes one of our tracks.
 ///
 /// # Safety

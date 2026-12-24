@@ -48,6 +48,7 @@ with `TACKY_WITH_MATRIXRTC`), so that
     tacky::livekit session offer SESSION SDP               -> ID
     tacky::livekit session answer SESSION SDP
     tacky::livekit session trickle SESSION publisher|subscriber|0|1 CANDIDATE ?-final?
+    tacky::livekit session drop_track SESSION CID
     tacky::livekit session mute SESSION SID B
     tacky::livekit session subscribe SESSION SIDS B
     tacky::livekit session track_settings SESSION SID ?-disabled B? ?-quality 0-3? ?-width N? ?-height N?

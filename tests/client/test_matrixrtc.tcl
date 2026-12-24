@@ -2260,6 +2260,53 @@ test matrixrtc-on-webrtc-a-screen-that-ends-ends-the-share \
         set out
     } -result {{1 {{-id {}}} {-on 0} 0 {screen sharing ended: stopped} 0} {1 {{-id {}}} {-on 0} 0 {screen sharing ended: no portal} 0} 0}
 
+test matrixrtc-a-share-the-sfu-takes-down-is-over-and-can-be-made-again \
+    {the SFU taking our shared screen down (on webrtc, and on the page's kind) ends the share: the sender off the screen, <Warning>, <ScreenShare> 0, what waits for a permission dropped; sharing again announces it anew, on webrtc's one sender with a new line once published; one refused (TrackRefused) is announced again too, and one published after its share ended is muted} \
+    {*}$::mxr::env -body {
+        set out {}
+        foreach backend {webrtc mock} {
+            ::tacky::media register webrtc ::mockmedia::Op
+            mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1 screenCapture 1]
+            ::tacky::media open $backend
+            ::mxr::joined
+            set jid $::mxg::BOBJID
+            set adds {{} { llength [lsearch -all -index 2 [::mxr::lk::calls session add_track] screen] }}
+            c groupcall set_screen_share -jid $jid -enabled 1
+            ::mxr::sfu [dict create type TrackPublished cid screen track [dict create sid TR_s1 muted 0]]
+            ::mxr::sfu [dict create type PublisherAnswer sdp v=0 id 1 mids {}]
+            set n [apply $adds]
+            ::mxr::sfu [dict create type TrackUnpublished cid screen sid TR_s1]
+            set r [list [dict get [lindex [::mxr::ev <ScreenShare>] end] -enabled] \
+                [dict get [lindex [::mxr::ev <Warning>] end] -reason] \
+                [dict get [lindex [c groupcall get -jid $jid] 0] screen] \
+                [lrange [lindex [mockmedia::calls SetVideoDevice] end] 1 end] \
+                [lindex [::mxr::lk::calls session drop_track] end-1 end] [expr {[apply $adds] - $n}]]
+            c groupcall set_screen_share -jid $jid -enabled 1
+            lappend r [expr {[apply $adds] - $n}] [llength [mockmedia::calls RepublishTrack]]
+            ::mxr::sfu [dict create type TrackPublished cid screen track [dict create sid TR_s2 muted 0]]
+            lappend r [lmap x [mockmedia::calls RepublishTrack] { lindex $x 1 }] [llength [::mxr::ev <Left>]]
+            # Refused, then shared again.
+            set n [apply $adds]
+            c groupcall set_screen_share -jid $jid -enabled 0
+            ::mxr::sfu [dict create type TrackUnpublished cid screen sid TR_s2]
+            c groupcall set_screen_share -jid $jid -enabled 1
+            ::mxr::sfu [dict create type TrackRefused cid screen reason LIMIT_EXCEEDED]
+            lappend r [dict get [lindex [c groupcall get -jid $jid] 0] screen]
+            c groupcall set_screen_share -jid $jid -enabled 1
+            lappend r [expr {[apply $adds] - $n}]
+            c groupcall set_screen_share -jid $jid -enabled 0
+            ::mxr::sfu [dict create type TrackPublished cid screen track [dict create sid TR_s3 muted 0]]
+            lappend r [lrange [lindex [::mxr::lk::calls session mute] end] 1 end]
+            lappend out $r
+            c groupcall leave -jid $jid
+            ::mxg::pump
+            ::mxr::reset
+            mockmedia::reset
+        }
+        ::tacky::media open mock
+        set out
+    } -result {{0 {screen sharing ended: the call's server took it down} 0 {-id {}} screen 0 1 0 screen 0 0 2 {TR_s3 1}} {0 {screen sharing ended: the call's server took it down} 0 {} screen 0 1 0 {} 1 0 2 {TR_s3 1}}}
+
 test matrixrtc-a-participants-shared-screen-is-their-screen-in-the-state-once-watched \
     {bob's screen-share track (TrackSource SCREEN_SHARE in the SFU's ParticipantUpdate) is groupcall <ScreenShare> for bob and unsubscribed at the SFU (watched by choice since 1.3.0-rc11); its video, come before the SFU had the unsubscription, is not played; watch_stream subscribes it and plays it as his participant's screen in the state (not his stream), <StreamWatch> 1 with it; the track gone from his next update is <ScreenShare> off, <StreamWatch> 0 and the screen empty} \
     {*}$::mxr::env -body {
