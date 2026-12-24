@@ -1018,6 +1018,17 @@ test sm-r14-a-withdrawn-request-is-not-written {a request queued while no stream
     list $n [string match *id='q1'* $w] [string match *id='q2'* $w]
 } -result {{1 0 1} 0 1}
 
+test sm-r15-a-withdrawn-message-is-not-written {a message queued in the clear while no stream was ready and withdrawn since (its chat was set to an encryption) is not written at the ready; one with the same id to somebody else is} -body {
+    set S [rig::new]
+    foreach {to words} {bob@example.org first eve@example.org second} {
+        tacky::xmpp::session::send $S [j message -to $to -type chat -id m1 { j body -body $words }]
+    }
+    set n [tacky::xmpp::session::withdraw $S m1 bob@example.org]
+    rig::connect
+    set w [rig::wire]
+    list $n [string match *first* $w] [string match *second* $w]
+} -result {1 0 1}
+
 test sm-r14-a-withdrawn-request-is-not-replayed {a request out unacknowledged and then withdrawn is replayed neither by a resume nor by a fresh session, and the rest of the queue is} -body {
     set out {}
     foreach mode {resumed failed} {

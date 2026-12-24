@@ -3606,7 +3606,29 @@ tacky::type tacky_muc {
             if {$now - [lindex $v 2] > 600000} { unset SentInvites($k) }
         }
         set SentInvites($id) [list $room $opts(-to) $now direct]
-        $client write [$self DirectInviteStanza $id $args]
+        set stanza [$self DirectInviteStanza $id $args]
+        # To a contact whose chat is set to OpenPGP it goes sealed with its
+        # words and password, or not at all (<InviteFailed>).
+        if {[$client has message] && [$client message OpenpgpChosen $opts(-to)]} {
+            set withheld [mymethod InviteWithheld $id]
+            if {![$client has groupcall]} {
+                {*}$withheld "the chat is set to OpenPGP, and the invitation would go in the clear"
+                return
+            }
+            set origin [lindex [dict get $stanza children] 0]
+            $client groupcall Post $opts(-to) [lrange [dict get $stanza children] 1 end] chat \
+                [dict create id $id clear 0 ring 1 outer [list $origin] store 0 withheld $withheld]
+            return
+        }
+        $client write $stanza
+    }
+
+    # A direct invitation that could not be sealed: not sent.
+    method InviteWithheld {id why} {
+        if {![info exists SentInvites($id)]} return
+        lassign $SentInvites($id) room to
+        unset SentInvites($id)
+        $self emit muc <InviteFailed> -jid $room -to $to -error not-acceptable -text $why
     }
 
     method DirectInviteStanza {id invite} {

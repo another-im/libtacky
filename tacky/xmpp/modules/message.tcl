@@ -799,7 +799,8 @@ tacky::type tacky_message {
             [mymethod OnOmemoSwitchedOff]
         # The same two for a chat under OpenPGP (ox.tcl).
         $client bus subscribe $self ox:<SessionReady> [mymethod OnOmemoSessionReady -encryption openpgp]
-        $client bus subscribe $self ox:<SwitchedOff> [mymethod OnOmemoSwitchedOff]
+        $client bus subscribe $self ox:<SwitchedOff> [mymethod OnOmemoSwitchedOff -encryption openpgp]
+        $client bus subscribe $self ox:<SwitchedOn> [mymethod OnOpenpgpSwitchedOn]
         # A MUX room said whether its lobby is encrypted: what waited to
         # hear goes on (LobbyWake).
         $client bus subscribe $self mux:<ModeSettled> [mymethod OnModeSettled]
@@ -8055,11 +8056,65 @@ tacky::type tacky_message {
     # setting openpgp.chat.<bare JID>). Read here, not asked of the ox module:
     # while OpenPGP is off for the account, or left out of the build, what is
     # written there fails `encrypt` rather than go under anything else, until
-    # the user chooses again.
+    # the user chooses again. A contact's full JID follows the contact's
+    # choice; a room's occupant, or a secret chat keyed by a full JID, has
+    # none.
     method OpenpgpChosen {chatJid} {
-        if {[string first / $chatJid] >= 0 || [IsRoomChatJid $chatJid]
-                || [catch {jid norm $chatJid} bare]} { return 0 }
-        expr {![catch {$client setting get -key openpgp.chat.$bare} v] && $v eq "1"}
+        if {[IsRoomChatJid $chatJid] || [catch {jid norm [jid bare $chatJid]} bare]} { return 0 }
+        if {[catch {$client setting get -key openpgp.chat.$bare} v] || $v ne "1"} { return 0 }
+        if {[string first / $chatJid] < 0} { return 1 }
+        expr {![$self IsKnownRoom $bare] && [$self PrivateChat $chatJid] eq ""}
+    }
+
+    # Whether something under $enc may not go to $chatJid because the chat
+    # is set to OpenPGP: whatever is not OpenPGP's.
+    method NotOpenpgp {chatJid enc} {
+        expr {$enc ne "openpgp" && [$self OpenpgpChosen $chatJid]}
+    }
+
+    # A row of ours not sent yet, written before the user set its chat to
+    # OpenPGP: under OpenPGP from here on, and told so.
+    method StampOpenpgp {chatJid ts status} {
+        $messagestore setEncryption $chatJid $ts openpgp
+        $client emit message <Status> -jid $chatJid -timestamp $ts \
+            -server_status $status -fail_reason "" -encryption openpgp
+    }
+
+    # ox:<SwitchedOn> -jid J: what was written to J before and has not left
+    # goes under OpenPGP with the rest (RetrySend). One the session has
+    # queued while there is no stream comes off its queue first. One the
+    # live stream has written is gone as it was.
+    method OnOpenpgpSwitchedOn {args} {
+        set jid [dict get $args -jid]
+        foreach msg [$self PendingSends all] {
+            set chatJid [dict get $msg chat_jid]
+            set oid [dict get $msg own_id]
+            if {[SignalPeer $chatJid] ne $jid || ![$self NotOpenpgp $chatJid [dict get $msg encryption]]} continue
+            if {[$self IsWired $oid]} {
+                if {$Live || [catch {$client conn withdraw $oid $chatJid} n] || !$n} continue
+                $self ClearWired $oid
+            } elseif {![NeverLeft $msg] && ![dict exists $Held $oid]} {
+                continue
+            }
+            $self RetrySend $msg
+        }
+    }
+
+    # Whether STANZA, a <message/> of ours, may not be written: it says
+    # something (ClearContent) to a contact whose chat is set to OpenPGP and
+    # is under no encryption. The last gate (client.tcl write), whatever
+    # path built it. A secret chat's own form (OTR) is no chat's, and an
+    # encrypted Matrix chat's or a carrier's messages are theirs.
+    method OpenpgpRefuses {stanza} {
+        if {[xsearch $stanza -get @type] in {error groupchat}} { return 0 }
+        set to [dict getdef [dict get $stanza attrs] to ""]
+        if {$to eq "" || ![$self OpenpgpChosen $to]
+                || [$self MatrixRoutes [jid bare $to]] || [$self IsCarried [jid bare $to]]} { return 0 }
+        foreach n [dict get $stanza children] {
+            if {[dict get $n tag] eq "openpgp"} { return 0 }
+            if {[dict get $n tag] eq "body" && [string match {\?OTR*} [dict getdef $n body ""]]} { return 0 }
+        }
+        ClearContent $stanza
     }
 
     # The encryptions that seal a whole message in one envelope or more.
@@ -9040,6 +9095,19 @@ tacky::type tacky_message {
             return
         }
         set atts [dict getdef $row attachments {}]
+        # A chat set to OpenPGP since: under that, unless a file is up in the
+        # clear already.
+        if {[$self NotOpenpgp $chatJid [dict getdef $row encryption ""]]} {
+            foreach att $atts {
+                set url [dict getdef $att url ""]
+                if {$url ne "" && ![is_media_key_url $url]} {
+                    $self FailUpload $chatJid $oid $ts "this chat is set to OpenPGP now; send the files again"
+                    return
+                }
+            }
+            $self StampOpenpgp $chatJid $ts uploading
+            dict set row encryption openpgp
+        }
         set i 0
         foreach att $atts {
             if {[dict getdef $att url ""] eq ""} {
@@ -9431,6 +9499,9 @@ tacky::type tacky_message {
         set id [dict get $src id]
         set url [dict get $src url]
         set row [$messagestore rowAt $chatJid $ts]
+        if {$row ne "" && [$self NotOpenpgp $chatJid [dict get $row encryption]]} {
+            dict set row encryption openpgp
+        }
         if {$row ne "" && [Encrypts [dict get $row encryption]]} {
             if {[catch {
                 if {[dict exists $src idx]} {
@@ -9989,6 +10060,7 @@ tacky::type tacky_message {
         set share [dict replace $att url $url p2p 1 p2p_sid $sid p2p_to $peer \
             p2p_from [$client cget -jid]]
         set body [p2p_fallback_body [dict get $share name]]
+        if {[$self NotOpenpgp $chatJid $encMode]} { set encMode openpgp }
         if {[Encrypts $encMode]} {
             $messagestore markUploaded $chatJid $oid $url \
                 [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid $body $oid \
@@ -10461,6 +10533,10 @@ tacky::type tacky_message {
             $self FailUpload $chatJid $oid $ts "the channel is encrypted; send the file again"
             return
         }
+        if {[$self NotOpenpgp $chatJid $encMode]} {
+            set encMode openpgp
+            $self StampOpenpgp $chatJid $ts uploading
+        }
         $client file upload -id $ts -path $path -name [dict getdef $att name ""] \
             -encrypt [$self UploadEncrypt $encMode $chatJid] \
             -hide [$self UploadHide $encMode $chatJid] \
@@ -10544,6 +10620,15 @@ tacky::type tacky_message {
         if {![Encrypts $encMode] && [$self MustEncrypt $chatJid]} {
             $self FailUpload $chatJid $oid $ts "the channel is encrypted; send the file again"
             return
+        }
+        # The same for a chat set to OpenPGP meanwhile; one that went up
+        # encrypted goes on under it.
+        if {[$self NotOpenpgp $chatJid $encMode]} {
+            if {![is_media_key_url $url]} {
+                $self FailUpload $chatJid $oid $ts "this chat is set to OpenPGP now; send the file again"
+                return
+            }
+            set encMode openpgp
         }
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         lassign [RowThread $ownRow] thread threadParent
@@ -10820,7 +10905,13 @@ tacky::type tacky_message {
             all          { set rows [$messagestore pendingSends] }
             parked-omemo { set rows [$messagestore pendingSends omemo] }
             peer-omemo   { set rows [$messagestore pendingSends omemo $peerJid] }
-            peer-openpgp { set rows [$messagestore pendingSends openpgp $peerJid] }
+            peer-openpgp {
+                # Those written to one of its full JIDs too.
+                set rows [lmap row [$messagestore pendingSends openpgp] {
+                    if {[SignalPeer [dict get $row chat_jid]] ne $peerJid} continue
+                    set row
+                }]
+            }
         }
         set pending {}
         foreach row $rows {
@@ -10941,8 +11032,11 @@ tacky::type tacky_message {
     # wait for keys the chat no longer asks for: they fail as `encrypt`, to
     # be sent again (in the clear, or encrypted once it is back on) by the
     # user. One already written stays SM's.
+    # -encryption openpgp: ox:<SwitchedOff>, for the sends under OpenPGP,
+    # those to a full JID of the contact with them.
     method OnOmemoSwitchedOff {args} {
         set jid [dict get $args -jid]
+        set ox [expr {[dict getdef $args -encryption ""] eq "openpgp"}]
         # A room whose rows waited for its mode or the user's choice of it
         # (LobbyMarks): this is the choice, and they go by it.
         if {[dict exists [$self LobbyMarks] ${jid}?join] && ![$self LobbyPending ${jid}?join]} {
@@ -10950,7 +11044,9 @@ tacky::type tacky_message {
         }
         foreach msg [$self PendingSends all] {
             set chatJid [dict get $msg chat_jid]
-            if {$chatJid ne $jid && $chatJid ne "${jid}?join"} continue
+            if {$ox} {
+                if {[dict get $msg encryption] ne "openpgp" || [SignalPeer $chatJid] ne $jid} continue
+            } elseif {$chatJid ne $jid && $chatJid ne "${jid}?join"} continue
             if {[$self IsWired [dict get $msg own_id]] || ![NeverLeft $msg]} continue
             jlog debug "OMEMO switched off for $jid: oid=[dict get $msg own_id] marked not sent"
             dict unset ParkedPasses [dict get $msg own_id]
@@ -11409,6 +11505,14 @@ tacky::type tacky_message {
             $self MarkOutgoingFailed $chatJid $oid encrypt
             return
         }
+        # Written before the user set the chat to OpenPGP: under that now.
+        if {[$self NotOpenpgp $chatJid $encMode]} {
+            set encMode openpgp
+            if {$dbRow ne ""} {
+                dict set dbRow encryption openpgp
+                $self StampOpenpgp $chatJid $rowTs pending
+            }
+        }
         # The one exception to "never downgrade": a row stamped `omemo` by
         # the default alone, held while the peer's device lists were still
         # to come, whose peer has since shown it has no OMEMO at all
@@ -11553,6 +11657,24 @@ tacky::type tacky_message {
         # "" (a store written before the refusal) carries the same keys.
         if {$opts(-plaintext)} {
             set raw [$messagestore rowByOwnId $chatJid $oid]
+            # Nothing written under OpenPGP, nor in a chat set to it, goes
+            # without it: the user's way is to turn it off and write again.
+            # (A carried chat's row goes by its carrier, sealed all the same.)
+            if {$raw ne "" && ![$self IsCarried $chatJid] && ([dict get $raw encryption] eq "openpgp" || [$self OpenpgpChosen $chatJid])} {
+                set why [if {[$self OpenpgpChosen $chatJid]} {
+                    string cat "this chat is set to OpenPGP: nothing goes in it without encryption"
+                } else {
+                    string cat "a message written under OpenPGP is not sent without encryption"
+                }]
+                jlog warn "resend $chatJid oid=$oid: $why"
+                $messagestore setFailText $chatJid [dict get $raw timestamp] $why
+                $client emit message <Status> -jid $chatJid \
+                    -timestamp [dict get $raw timestamp] \
+                    -server_status [dict get $raw server_status] \
+                    -fail_reason [dict getdef $raw fail_reason ""] \
+                    -error $why
+                return
+            }
             # Nor anything into a MUX channel: its service refuses a body
             # without OMEMO (megolm-0 §5.2), and would have read it first
             # (FR13 A1).
@@ -12756,6 +12878,9 @@ tacky::type tacky_message {
         if {[dict getdef $row encryption ""] ne ""} {
             error "select_action: the message came encrypted; its action would go in the clear"
         }
+        if {[$self OpenpgpChosen $chatJid]} {
+            error "select_action: this chat is set to OpenPGP; the action would go in the clear"
+        }
         set quick [dict get $row quick]
         if {[catch {dict size $quick}]} { set quick {} }
         set found 0
@@ -13372,6 +13497,10 @@ tacky::type tacky_message {
             $self FailUpload $target $oid $ts
             return
         }
+        if {[$self NotOpenpgp $target ""]} {
+            $self FailUpload $target $oid $ts "this chat is set to OpenPGP now; forward it again"
+            return
+        }
         set share [dict replace $att url $url]
         lassign [$self DeriveAddressing $target] msgType toJid
         lassign [$self ForwardWire $header $origBody $share ""] wireBody extra
@@ -13614,6 +13743,17 @@ tacky::type tacky_message {
             return -code error -errorcode {TACKY_MESSAGE RETRACT NO_ID} \
                 "The message has no id to retract it by"
         }
+        # Under OpenPGP it is sealed or nothing: one that nobody could read
+        # is an error, and the message stays (a failed one never went).
+        if {[$self PatchEncMode $chatJid [lindex [$self DeriveAddressing $chatJid] 0] $targetId] eq "openpgp"
+                && [dict get $row server_status] ne "failed"} {
+            set why [if {[$client has ox]} {$client ox envelope_check $chatJid} else {
+                $self OpenpgpOff envelope_check}]
+            if {$why ne "" && [lindex $why 0 0] ne "TACKY_OMEMO_NOT_READY"} {
+                return -code error -errorcode {TACKY_MESSAGE RETRACT ENCRYPTION} \
+                    "The retraction could not be encrypted: [lindex $why 1]"
+            }
+        }
         $self SendRetraction $chatJid $targetId
         # An album or a captioned file of ours (XEP-0367): its caption's
         # message and each of its source
@@ -13689,12 +13829,13 @@ tacky::type tacky_message {
     # The encryption of a correction or a retraction of the message $targetId
     # names: the chat's now, but the message's own when both are encrypted
     # and the user went from one to the other since, for a reader takes a
-    # change of an encrypted message only as the message came.
+    # change of an encrypted message only as the message came. One of a
+    # message that went under OpenPGP goes so whatever the chat is set to.
     method PatchEncMode {chatJid msgType targetId} {
         set mode [$self OutgoingEncMode $chatJid $msgType]
-        if {![Encrypts $mode]} { return $mode }
         foreach row [$messagestore rowsByTarget $chatJid $targetId] {
-            if {[Encrypts [dict get $row encryption]]} { return [dict get $row encryption] }
+            set enc [dict get $row encryption]
+            if {$enc eq "openpgp" || ([Encrypts $mode] && [Encrypts $enc])} { return $enc }
         }
         return $mode
     }
@@ -13711,6 +13852,11 @@ tacky::type tacky_message {
                 jlog debug "message: retraction of $targetId in $chatJid held for keys: $enc"
                 lappend HeldRetractions [list $chatJid $targetId $deadline]
                 $self ArmRetractionTimer
+                return
+            }
+            if {$mode eq "openpgp"} {
+                # The contact's client takes none but a sealed one.
+                jlog warn "message: retraction of $targetId in $chatJid not sent: it could not be encrypted: $enc"
                 return
             }
             jlog debug "message: retraction of $targetId in $chatJid not sealed ($enc): the bare <retract/> alone"
@@ -13816,7 +13962,19 @@ tacky::type tacky_message {
     # fetched again after every sign-in) wait for them: the first receipt
     # after a sign-in would go in the clear. Any other chat goes on clear
     # while either is so.
+    #
+    # In a chat set to OpenPGP: sealed whatever the servers name (a server
+    # pushes for a body, or for OMEMO's <encrypted/>, and here is neither),
+    # {wait keys}, or `drop` when it cannot be sealed. Never clear.
     method SealedSignal {chatJid content} {
+        if {[$self OpenpgpChosen $chatJid]} {
+            if {![catch {$self SealAs openpgp encrypt_bodiless $chatJid $content} enc opts]} {
+                return [list sealed $enc]
+            }
+            if {[lindex [dict getdef $opts -errorcode {}] 0] eq "TACKY_OMEMO_NOT_READY"} { return {wait keys} }
+            jlog debug "message: a signal to $chatJid not sent: $enc"
+            return drop
+        }
         if {[IsMucChatJid $chatJid]} { return clear }
         set mode [$self OutgoingEncMode $chatJid chat]
         if {![Encrypts $mode]} { return clear }
@@ -13853,6 +14011,7 @@ tacky::type tacky_message {
         switch -- [lindex $v 0] {
             sealed { $self {*}$write [lindex $v 1]; return }
             clear  { $self {*}$write ""; return }
+            drop   return
         }
         set why [lindex $v 1]
         if {[tacky::clock milliseconds] >= $deadline} {
@@ -13878,7 +14037,7 @@ tacky::type tacky_message {
         }
         # A warning, so a host at its default level sees why the peer got no
         # tick: no event says it, the hold is the library's.
-        jlog warn "message: a receipt or marker to $chatJid not sent: the chat's OMEMO keys did not come within ${SignalHoldMs}ms, and it is never sent in the clear"
+        jlog warn "message: a receipt or marker to $chatJid not sent: the chat's keys did not come within ${SignalHoldMs}ms, and it is never sent in the clear"
     }
 
     # Try the held signals again: each written, still held, or given up on

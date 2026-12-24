@@ -83,7 +83,8 @@
 #   OnMessage STANZA                1 when claimed (client.tcl's chain)
 #   decryptForwarded NODE ?TS?      an archived one opened (message.tcl)
 # It is opened with our key, must name us (for our own copy, the peer) in
-# <to/>, and hold a <time/> within a day of its stanza's; what does not is the
+# <to/>, and hold a <time/> within a day of the archive's stamp, of our own
+# server's on one it held for us, or of now; what does not is the
 # notice `unreadable:urn:xmpp:openpgp:0`. A signed envelope is one message, the
 # one it first came as (Seen): under another id, or again on a live stream, it
 # is a replay and nothing. A correction, reaction or pin counts by its signed
@@ -92,8 +93,8 @@
 # gets it from a signature by a key we use alone (`openpgp_sealed`): encrypting
 # to us is open to everybody. The signature is checked against the
 # sender's keys as known here; of a contact whose key is not known yet they
-# are read from PEP first (a live message waits for that, an archived row is
-# told its signer after), at most once per FETCH_GAP and never of someone who
+# are read from PEP first (a live message waits for that, over a restart too;
+# an archived row is told its signer after), at most once per FETCH_GAP and never of someone who
 # is no contact, whom the reading would tell that we are here. A message
 # nobody known signed is shown, untrusted_sender.
 #
@@ -107,7 +108,8 @@
 # `peer.<bare JID>` -> {at SECONDS keys {FPR {key B64 date D trust T first
 # SECONDS listed 0|1 ?revoked 1?}}} (key "" for one that was revoked before it
 # was ever read); `seen.<digest>` -> {TIME IDS} of each signed envelope, ours
-# and theirs, the newest SEEN_MAX. The secret key leaves the store only sealed to our own
+# and theirs, the newest SEEN_MAX; `wait.<n>` -> {bare us xml}, a live
+# message waiting for its signer's keys. The secret key leaves the store only sealed to our own
 # verified devices or under the backup code; it is never logged, never in an
 # event. A backup of the account holds the contacts' keys and the trust in them,
 # never our secret key (backup.tcl): that has its own code. Removing the account
@@ -142,6 +144,10 @@ namespace eval ::tacky::xmpp::client::ox {
     # Messages of one contact waiting for their keys, and archived rows
     # waiting to be told their signer, at most.
     variable WAIT_MAX 100
+    # Of the first kept in the store, all contacts' together, and the
+    # characters of one: past either it waits in memory alone.
+    variable WAIT_KEPT 500
+    variable WAIT_BYTES 262144
     # Signed envelopes remembered (`seen.<digest>`, some 100 bytes each). A
     # forgotten one is older than a live message may be (TIME_WINDOW); in the
     # archive its replay would be a second row among those of its day.
@@ -264,9 +270,11 @@ tacky::type tacky_ox {
     # token -> {bare listed left got}: key nodes being read.
     variable KeyReads {}
     variable Serial 0
-    # bare JID -> {STANZA ...}: live messages waiting for the sender's keys;
+    # bare JID -> {{STANZA AT KEY} ...}: live messages waiting for the
+    # sender's keys, KEY where the store has it (WaitKeys, "" for nowhere);
     # bare JID -> {{CHAT ID NODE AT} ...}: archived rows with no signer yet.
     variable PeerWait {}
+    variable WaitKeys {}
     variable Unsigned {}
     # bare JID -> 1: a send is held for this contact's keys, or ours.
     variable HeldFor {}
@@ -285,6 +293,7 @@ tacky::type tacky_ox {
         set accountId [$client account_id]
         package require tacky::xmpp::ox
         $self Load
+        $self ReadWaits
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Interrupted> [mymethod OnInterrupted]
         $client bus subscribe $self <Resumed> [mymethod OnResumed]
@@ -468,10 +477,11 @@ tacky::type tacky_ox {
         set from [xsearch $stanza -get @from]
         if {$from ne "" && ![catch {jid norm [jid bare $from]} bare] && $bare ne [$self Me]} {
             # Read again at the next send, or now for one that waits, and
-            # now too when a key we know of theirs has another date than we
-            # read it with: it may be revoked, which the host is to hear.
+            # now too when a key we know of a contact's has another date than
+            # we read it with: it may be revoked, which the host is to hear.
+            # Not of anybody else: the reading would tell them we are here.
             dict unset Asked $bare
-            set known [$self PeerKeys $bare]
+            set known [if {[$self IsContact $bare]} { $self PeerKeys $bare }]
             foreach e [::tacky::xmpp::client::ox::ListEntries \
                     [xsearch $stanza event items item public-keys-list -get node]] {
                 lassign $e f d
@@ -1136,6 +1146,8 @@ tacky::type tacky_ox {
                 if {![dict size $Key]} { $self ensure [list apply {{f} {}}] }
                 $self Fetch $bare [list apply {{how} {}}]
             }
+            # What was written before and has not left goes under it too.
+            $client bus publish ox:<SwitchedOn> -jid $bare
         } else {
             # What still waited to be sealed is not sent by another way.
             $client bus publish ox:<SwitchedOff> -jid $bare
@@ -1276,6 +1288,11 @@ tacky::type tacky_ox {
         if {!$Live || $bare in [list "" [$self Me]]} { return 0 }
         if {[dict exists $Reading $bare]} { return 1 }
         if {[dict getdef $Asked $bare 0] + $::tacky::xmpp::client::ox::FETCH_GAP > [tacky::clock seconds]} { return 0 }
+        $self IsContact $bare
+    }
+
+    # Whether BARE is on our roster, subscribed either way.
+    method IsContact {bare} {
         expr {![catch {$client roster subscription -jid $bare} sub] && $sub in {to from both}}
     }
 
@@ -1352,19 +1369,21 @@ tacky::type tacky_ox {
         # With no key here it is the foreign-encryption notice (omemo.tcl).
         if {![$self Usable]} { return 0 }
         set bare [$self SignerOf $stanza]
+        set us [$self LiveUs $bare $stanza]
+        set at [expr {$us / 1000000}]
         # In the order they came: behind one that waits.
         if {[dict exists $PeerWait $bare]} {
             if {[llength [dict get $PeerWait $bare]] < $::tacky::xmpp::client::ox::WAIT_MAX} {
-                dict lappend PeerWait $bare $stanza
+                $self Wait $bare $stanza $us
             } else {
-                $self Deliver $stanza
+                $self Deliver $stanza $at
             }
             return 1
         }
-        set n [$self Open $stanza "" 1]
+        set n [$self Open $stanza $at 1]
         if {$n eq ""} { return 1 }
         if {[dict getdef $n unsigned 0] && [$self MayFetch $bare]} {
-            dict set PeerWait $bare [list $stanza]
+            $self Wait $bare $stanza $us
             $self Fetch $bare [mymethod OnSignerKeys $bare]
             return 1
         }
@@ -1372,14 +1391,70 @@ tacky::type tacky_ox {
         return 1
     }
 
+    # When a live STANZA of BARE was sent as far as its <time/> is held to
+    # it (Open), microseconds: our server's word on one it held for us
+    # (message TrustedStamp), else now. A <delay/> anybody else wrote is not
+    # asked: the sender could bring an old envelope back with it.
+    method LiveUs {bare stanza} {
+        if {![catch {$client message TrustedStamp $bare $stanza} us] && [string is entier -strict $us]} { return $us }
+        tacky::clock microseconds
+    }
+
+    # STANZA waits for BARE's keys, in the store too (`wait.<n>`): a process
+    # that ends meanwhile has acked it, and reads it again (ReadWaits).
+    method Wait {bare stanza us} {
+        set key ""
+        set xml [::tacky::core::xml::write $stanza]
+        if {[string length $xml] <= $::tacky::xmpp::client::ox::WAIT_BYTES
+                && [dict size $WaitKeys] < $::tacky::xmpp::client::ox::WAIT_KEPT} {
+            set key wait.[format %020ld-%06d [tacky::clock microseconds] [incr Serial]]
+            $self Put $key [dict create bare $bare us $us xml $xml]
+            dict set WaitKeys $key 1
+        }
+        dict lappend PeerWait $bare [list $stanza [expr {$us / 1000000}] $key]
+    }
+
+    # What an earlier run left waiting, in the order it came: asked for at
+    # the next session (OnReady), with the time it came as our server's
+    # <delay/>.
+    method ReadWaits {} {
+        set me [$client cget -jid]
+        foreach key [lsort [dict keys [$store module_prefix $accountId $::tacky::xmpp::client::ox::MODULE wait.]]] {
+            dict set WaitKeys $key 1
+            if {[catch {
+                set w [$store module_get_text $accountId $::tacky::xmpp::client::ox::MODULE $key]
+                set stanza [lindex [dict get [::tacky::core::xml::parse \
+                    "<w xmlns='jabber:client'>[dict get $w xml]</w>"] children] 0]
+                if {[dict get $stanza tag] ne "message"} { error "no message" }
+                set us [dict get $w us]
+                set stanza [::tacky::callinbox::stamped $stanza $us [jid domain $me] $me]
+                dict lappend PeerWait [dict get $w bare] [list $stanza [expr {$us / 1000000}] $key]
+            } err]} {
+                jlog warn "ox: a message that waited for its sender's keys does not read: $err"
+                $self WaitOver $key
+            }
+        }
+    }
+
+    method WaitOver {key} {
+        if {$key eq ""} return
+        dict unset WaitKeys $key
+        $store commit [list [::tacky::core::storage::op_module_delete $accountId \
+            $::tacky::xmpp::client::ox::MODULE $key]]
+    }
+
     method OnSignerKeys {bare how} {
         set waiting [dict getdef $PeerWait $bare {}]
         dict unset PeerWait $bare
-        foreach s $waiting { $self Deliver $s }
+        foreach w $waiting {
+            lassign $w stanza at key
+            $self Deliver $stanza $at
+            $self WaitOver $key
+        }
     }
 
-    method Deliver {stanza} {
-        set n [$self Open $stanza "" 1]
+    method Deliver {stanza at} {
+        set n [$self Open $stanza $at 1]
         if {$n ne ""} { $client message OnMessage $n }
     }
 
@@ -1432,13 +1507,10 @@ tacky::type tacky_ox {
     # sender_fp pgp:<signer> with openpgp_time, when it was signed, and
     # openpgp_sealed for a key we use; `unsigned` 1 when no key known here
     # signed it), its notice row when it does not open, or "" for a replay,
-    # LIVE 1 for one that is not the archive's.
+    # LIVE 1 for one that is not the archive's. AT: when it was sent by its
+    # carrier's word (LiveUs, the archive's stamp), "" for now.
     method Open {stanza at {live 0}} {
         set bare [$self SignerOf $stanza]
-        if {$at eq ""} {
-            set d [xsearch $stanza delay -ns urn:xmpp:delay -get @stamp]
-            if {$d ne ""} { set at [::tacky::xmpp::ox scantime $d] }
-        }
         if {[catch {::tacky::xmpp::ox opencrypt [OxNode $stanza] [$self secret] [$self SignerKeys $bare] $at} r]} {
             jlog inform "ox: an OpenPGP message does not open: [lindex $::errorCode 1]"
             return [$self Unreadable $stanza]

@@ -10,9 +10,20 @@ account:
 - `ox set_enabled -jid J -value 1` writes one chat under OpenPGP. The first
   time it makes the account's key. `ox chat_state` says whether a message
   would go and, if not, why. A chat set to OpenPGP never goes in the clear or
-  under OMEMO: a message that cannot be encrypted fails.
+  under OMEMO: a message that cannot be encrypted fails. `message resend`
+  with `plaintext` 1 is refused there, so offer no "send unencrypted" for a
+  row whose `encryption` is `openpgp`; the way out is `ox set_enabled` 0.
+  Only a change to an earlier OMEMO message goes as that message did.
 - `ox trust_list` and `ox trust` show and decide a contact's keys. As with
   OMEMO, all are used until you trust one.
+
+Edits, reactions, retractions, receipts and read markers go inside the
+encryption too, or not at all. The server still sees that something was
+sent, to whom and when, and:
+
+- beside an encrypted retraction, the id of the message it takes back, so that
+  the server's archive drops it (setting `retract_hint` 0 leaves it out);
+- that the user is typing, and the signals that set up a call.
 
 One key serves all of the user's devices. A device the user verified gets it
 by itself (only while OpenPGP is on there too). For any other:
@@ -24,6 +35,10 @@ by itself (only while OpenPGP is on there too). For any other:
   backup.
 - `ox ensure -new 1` makes another key when the old one is lost. Say first
   that older messages stay unreadable.
+
+In the browser build a panic of the OpenPGP library would end the worker with
+every account in it; elsewhere it is an error of that one call. No message or
+key is known to cause one. A host that restarts its worker is safe either way.
 
 Tell the user what OpenPGP lacks beside OMEMO: whoever gets the secret key
 reads every earlier message. Rooms are not covered.

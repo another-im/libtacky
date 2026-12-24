@@ -1256,6 +1256,11 @@ tacky::type tacky_client {
             return -code error -errorcode [list MESSAGE CARRIER_REFUSED $mod] \
                 "nothing is sent in the clear to a chat of $mod"
         }
+        # Nor to a contact whose chat is set to OpenPGP (ox.tcl).
+        if {$message ne "" && [dict get $stanza tag] eq "message" && [$message OpenpgpRefuses $stanza]} {
+            return -code error -errorcode {MESSAGE OPENPGP_REFUSED} \
+                "nothing is sent in the clear in a chat set to OpenPGP"
+        }
         # Our available broadcast presence: one the stream carries already
         # (the server keeps it and its contacts have it) is not said again
         # -- a client that adopted its stream learning our vCard photo's
