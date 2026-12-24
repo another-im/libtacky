@@ -29,7 +29,7 @@
 #
 # Public API (wire methods; schema module `chatmail`):
 #   status                 -> ChatmailStatus {enabled fpr gateway key_state}
-#   contact -jid           -> ChatmailContact {addr fpr verified prefer source}
+#   contact -jid           -> ChatmailContact {addr addrs fpr verified prefer source}
 #   invite ?-room?         -> ChatmailInvite {code link fpr expires}: a SecureJoin
 #                             code for the account (or for a group's room);
 #                             announced to the gateway (<invite/>)
@@ -3440,7 +3440,7 @@ tacky::type tacky_chatmail {
         if {$k ne "" && $Crypto} { catch {set fpr [string toupper [::tacky::openpgp fingerprint [dict get $k key]]]} }
         dict create addr $addr fpr $fpr verified [expr {[dict get $st verified_key] ne ""}] \
             prefer [dict get $st prefer_encrypt] source [if {$k ne ""} {dict get $k source}] \
-            recommendation [::tacky::xmpp::chatmail::autocrypt recommend $st]
+            recommendation [::tacky::xmpp::chatmail::autocrypt recommend $st] addrs [$self Reach $addr]
     }
 
     method prefs {args} {
