@@ -2234,6 +2234,34 @@ test muxvoice-a-join-tried-again-keeps-its-place \
         set out
     } -result [list taken {{} 0 0} {{} 1 1} refused {{} 0 0} [list $VC 0 0] dropped {{} 0 0} [list $VC 0 0]]
 
+test muxvoice-a-join-tried-again-and-never-sent-gives-the-first-back \
+    {given up, tried again, the first answered meanwhile; the second never gets to its <join/>: the channel's disco#info is refused, or the user gives up while it is asked. One <leave/> for the first} \
+    {*}$vc_env -body {
+        set out {}
+        foreach how {refused dropped} {
+            set ::seen {}
+            hold_joins
+            set info [dict get $::handlers info]
+            c groupcall join -jid $VC
+            pump
+            c groupcall leave -jid $VC
+            # (a channel last known as unencrypted is asked again)
+            set ::E2EE none
+            vc_relearn
+            set ::E2EE pairwise
+            on info {apply {{iq p} { set ::infoIq $iq; return hold }}}
+            c groupcall join -jid $VC
+            pump
+            answer_held
+            lappend out $how [nasked join] [lindex [given_up] 0]
+            if {$how eq "refused"} { Reply $::infoIq {error service-unavailable} } else { c groupcall leave -jid $VC }
+            pump
+            lappend out [lindex [given_up] 0]
+            on info $info
+        }
+        set out
+    } -result [list refused 1 {} $VC dropped 1 {} $VC]
+
 test muxvoice-a-given-up-join-leaves-another-devices-place \
     {our member is in the call by another device (its item has another call key, or none): the given-up join's answer sends no <leave/>; with an item of our own key it does} \
     {*}$vc_env -body {

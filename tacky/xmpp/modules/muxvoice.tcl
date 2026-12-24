@@ -1425,6 +1425,7 @@ tacky::type tacky_muxvoice {
         }
         dict unset Calls $jid
         $client emit groupcall <Left> -jid $jid -chat $jid -reason left -kind $KIND
+        if {![dict exists $c sent]} { $self GiveBack $jid }
         tacky::clock after 0 [list catch [mymethod DropUnwatched $jid]]
     }
 
@@ -1980,7 +1981,6 @@ tacky::type tacky_muxvoice {
         if {[lindex $a 0] ne "ok"} {
             lassign $a - why code
             $self Failed $jid $code $why
-            $self GiveBack $jid
             return
         }
         dict unset Given $jid
@@ -2094,6 +2094,7 @@ tacky::type tacky_muxvoice {
             $client emit groupcall <StartFailed> -chat $jid -reason $why -kind $KIND
         }
         $client emit groupcall <Left> -jid $jid -chat $jid -reason $why -kind $KIND
+        $self GiveBack $jid
     }
 
     # <state/>: what we say of ourselves, whole (not the engine's
