@@ -304,15 +304,19 @@ tacky::type tacky_chatmail {
     # by nothing else: an address in a key's list is its holder's claim, good
     # for mailing them and no proof of who writes from it.
 
-    # Whose the mail from ADDR signed by FPR is: the contact with that key, or
-    # who a code we join by names with it, else ADDR's own.
+    # Whose the mail from ADDR signed by FPR is: who a code we join by names
+    # with that key, or the contact who has it, else ADDR's own.
     method Person {fpr addr} {
+        # A join of ours first, or its steps would be those of a contact with
+        # the same key at another address. Only from the addresses the code
+        # names: it is its author's text.
+        foreach k [concat join/$addr [$self Keys join/*]] {
+            set j [$self Get $k]
+            if {$j ne "" && [dict get $j fpr] eq $fpr
+                    && ($k eq "join/$addr" || $addr in [dict getdef $j addrs {}])} { return [string range $k 5 end] }
+        }
         set w [$self Get who/$fpr]
         if {$w ne "" && [$self HasKey $w $fpr]} { return $w }
-        if {[dict getdef [$self Get join/$addr] fpr ""] eq $fpr} { return $addr }
-        foreach k [$self Keys join/*] {
-            if {[dict get [$self Get $k] fpr] eq $fpr} { return [string range $k 5 end] }
-        }
         return $addr
     }
     # Whether FPR is ADDR's key: the verified one, else the one they sign with.
@@ -2494,12 +2498,14 @@ tacky::type tacky_chatmail {
         if {[$client ox fingerprint] eq ""} {
             return -code error -errorcode {CHATMAIL NO_KEY} "no OpenPGP key yet: ox ensure first"
         }
-        # A code naming another key than the one verified for its address: the
-        # user is asked, a code can say anything.
-        set known [$self VerifiedFpr $addr]
-        if {$known ne "" && $known ne [dict get $c fpr] && ![string is true -strict [dict getdef $args -replace_key 0]]} {
-            return -code error -errorcode [list CHATMAIL KEY_DIFFERS [dict get $c fpr]] \
-                "this invite names another key for $addr than the one verified before"
+        # A code naming another key than the one we have for its address,
+        # verified or not: the user is asked, a code can say anything.
+        foreach known [list [$self KnownKey $addr] \
+                [Fpr [dict getdef [::tacky::xmpp::chatmail::autocrypt key [$self Peer $addr]] key ""]]] {
+            if {$known ne "" && $known ne [dict get $c fpr] && ![string is true -strict [dict getdef $args -replace_key 0]]} {
+                return -code error -errorcode [list CHATMAIL KEY_DIFFERS [dict get $c fpr]] \
+                    "this invite names another key for $addr than the one known"
+            }
         }
         $self Put join/$addr [dict create fpr [dict get $c fpr] inv [dict get $c inv] auth [dict get $c auth] \
             gid [dict get $c gid] group [dict get $c group] addrs [dict get $c addrs] step requested at [tacky::clock seconds]]

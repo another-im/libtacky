@@ -5649,7 +5649,7 @@
             "replace_key": {"type": "bool", "required": false, "doc": "The user agreed that the code's key takes the place of the one verified for its address before."}
           },
           "reply": "jid",
-          "notes": "Errorcode {CHATMAIL SECUREJOIN BAD_CODE} for what is no invite, {CHATMAIL REFUSED v3} for a group's invite with no INVITENUMBER, {CHATMAIL KEY_DIFFERS <fingerprint>} for one naming another key than the one verified for its address (ask the user, then -replace_key 1), {CHATMAIL NO_GATEWAY}, {CHATMAIL NO_KEY}."
+          "notes": "Errorcode {CHATMAIL SECUREJOIN BAD_CODE} for what is no invite, {CHATMAIL REFUSED v3} for a group's invite with no INVITENUMBER, {CHATMAIL KEY_DIFFERS <fingerprint>} for one naming another key than the one known for its address, verified or not (ask the user, then -replace_key 1), {CHATMAIL NO_GATEWAY}, {CHATMAIL NO_KEY}."
         },
         "prefs": {
           "kind": "request",
