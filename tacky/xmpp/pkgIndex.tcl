@@ -40,6 +40,10 @@ package ifneeded tacky::xmpp::matrix 0.1 [list source [file join $dir matrix.tcl
 # ids a JID fixes, what a PEP item must say to be a device, the bytes the
 # OMEMO binding signs; over tacky::xmpp::matrix.
 package ifneeded tacky::xmpp::megolm 0.1 [list source [file join $dir megolm.tcl]]
+# Delta Chat's chatmail messages (chatmail/chatmail.tcl): the MIME both ways,
+# Autocrypt, SecureJoin's codes and steps, groups; no XMPP in it, the OpenPGP
+# layer the caller's key (modules/chatmail.tcl, docs/protocol/mail-0.md).
+package ifneeded tacky::xmpp::chatmail 0.1 [list source [file join $dir chatmail chatmail.tcl]]
 # The MUC service layer (mucservice/README.md): a component's XEP-0045 rooms
 # over a backend, and the in-memory backend for tests and small hosts.
 package ifneeded tacky::xmpp::mucservice 0.1 \
