@@ -539,14 +539,14 @@ tacky::type ::tacky::core::wire::jsonify_type {
         media/status            {dict {backend string requested string fallback bool reason string}}
         calls/start             string
         calls/list              {list call_row}
-        calls/status            {dict {media {dict {backend string requested string fallback bool reason string}} backends {map string} screen bool}}
+        calls/status            {dict {media {dict {backend string requested string fallback bool reason string}} backends {map string} screen bool screen_with_camera bool}}
         calls/history           {list message}
         calls/stats             {dict {audio_level_received double audio_level_sent double bytes_received int bytes_sent int jitter_ms double packets_lost int packets_received int packets_sent int remote_packets_lost int rtt_ms double video_fps double video_frames_received int video_frames_sent int video_height int video_width int}}
         groupcall/status        {dict {active bool joined bool count int}}
         groupcall/participants  {list {dict {audio bool video bool preparing bool}}}
         groupcall/list          {list {dict {hosted bool count int video bool preview {dict {}} focus {dict {}}}}}
         groupcall/in_call       bool
-        groupcall/get           {list {dict {hosted bool since int video bool camera bool muted bool deafened bool preview {dict {}} focus {dict {}} declined list listen_off list screen bool unencrypted bool count int voice groupcall_voice keys {dict {index int missing list sas {list int} sas_emoji list sas_names list unknown list omemo {list {dict {device int verified bool}}} megolm {list {dict {}}} authenticated bool}} participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list encrypted bool audio_muted bool video_muted bool watching bool voice groupcall_voice}}}}}}
+        groupcall/get           {list {dict {hosted bool since int video bool camera bool muted bool deafened bool preview {dict {}} screen_preview {dict {}} focus {dict {}} declined list listen_off list screen bool unencrypted bool count int voice groupcall_voice keys {dict {index int missing list sas {list int} sas_emoji list sas_names list unknown list omemo {list {dict {device int verified bool}}} megolm {list {dict {}}} authenticated bool}} participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list encrypted bool audio_muted bool video_muted bool watching bool voice groupcall_voice}}}}}}
         caps/server_features    list
         caps/server_identities  {list {dict {}}}
         author/get              {dict {}}
@@ -814,7 +814,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         groupcall/<Changed>     {dict {active bool count int joined bool}}
         groupcall/<PeerJoined>  {dict {video bool}}
         groupcall/<Invited>     {dict {timestamp int video bool}}
-        groupcall/<State>       {dict {hosted bool since int video bool camera bool muted bool deafened bool preview {dict {}} focus {dict {}} declined list listen_off list screen bool unencrypted bool count int voice groupcall_voice keys {dict {index int missing list sas {list int} sas_emoji list sas_names list unknown list omemo {list {dict {device int verified bool}}} megolm {list {dict {}}} authenticated bool}} participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list encrypted bool audio_muted bool video_muted bool watching bool voice groupcall_voice}}}}}
+        groupcall/<State>       {dict {hosted bool since int video bool camera bool muted bool deafened bool preview {dict {}} screen_preview {dict {}} focus {dict {}} declined list listen_off list screen bool unencrypted bool count int voice groupcall_voice keys {dict {index int missing list sas {list int} sas_emoji list sas_names list unknown list omemo {list {dict {device int verified bool}}} megolm {list {dict {}}} authenticated bool}} participants {list {dict {joined bool video bool device int sas {list int} sas_emoji list sas_names list encrypted bool audio_muted bool video_muted bool watching bool voice groupcall_voice}}}}}
         groupcall/<Started>     {dict {focus {dict {}}}}
         groupcall/<Joined>      {dict {focus {dict {}}}}
         groupcall/<AudioLevels> {dict {self double levels {list {dict {level double}}}}}

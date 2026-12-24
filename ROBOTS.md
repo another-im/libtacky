@@ -2179,6 +2179,22 @@ the host app is refused, as for the camera (livekit AddsTracks).
 A participant's screen is the ParticipantUpdate track with source 3,
 unmuted (`TheirScreen`); its video goes to the state's `screen`, found
 through the subscriber offer's msid track sid (`MsidTrack`).
+Camera and screen together (issue #101, 2026-12-24, 1.5.0-beta2):
+tacky-media ABI 1.10 gives webrtc a screen track of its own beside the
+camera's (`tacky_media_add_screen_track`, `tacky_media_remove_track`,
+capability `screenTrack`, declared with `screenCapture`: desktop Linux).
+Where it is declared livekit.tcl's SetScreenShare takes the page's path
+on webrtc too (addTrack `-source screen`, removeTrack, the state's
+`own 1`; `native 1` is the old one-sender way, kept for a library without
+the track), the screen's self-view is the state's `screen_preview`, and
+`calls status` says `screen_with_camera` for a host to read. The
+publisher's offers go one at a time (`PubOffer`, `pub_next`,
+PUB_WAIT_MS): a second sender made the overlap of two unanswered offers
+a real fault. NOT done: a second video content in a one-to-one Jingle
+call or a Muji leg (calls.tcl carries one video: `vtrack`, `vsend`,
+`vsource` are single, OnTrack takes the first video track, and nothing
+on the wire says a peer takes two; set_video -source screen replaces the
+camera there as before).
 
 **The LiveKit engine (2026-11-22).** The SFU half of a call
 (WebSocket, session, pcs, tracks, mute, camera, screen share, deafening,

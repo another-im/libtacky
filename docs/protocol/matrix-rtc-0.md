@@ -376,9 +376,15 @@ What `tacky/xmpp/modules/matrixrtc.tcl` does with the above (`proc` and
   nothing on this extension's wire. Ours is one more send-only video track
   `screen` on the publisher, announced in an AddTrackRequest with
   `source SCREEN_SHARE` and encrypted as the camera's; stopping mutes it at
-  the SFU and takes it off the pc (on the webrtc backend, whose pc has one
-  video sender, the screen is shared only in a call joined without the
-  camera, and stopping leaves the track muted and lets the screen go). A
+  the SFU and takes it off the pc, the line inactive in the publisher's
+  next offer. Since 1.5.0 the webrtc backend does the same where it
+  captures a screen (a video track of its own beside the camera's, so the
+  screen is shared with the camera on or off and either is turned without
+  the other; `calls status` screen_with_camera); a backend in this
+  process without that track has one video sender, shares only in a call
+  joined without the camera, and stopping leaves the track muted and lets
+  the screen go. The publisher makes one offer at a time: one wanted while
+  another is unanswered goes when the answer is in. A
   participant's track whose ParticipantUpdate `source` is SCREEN_SHARE,
   unmuted, is their shared screen (`groupcall <ScreenShare>`). Since
   1.3.0-rc11 it is watched by choice, as in a MUX voice channel: its

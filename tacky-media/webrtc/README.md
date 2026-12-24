@@ -42,6 +42,20 @@ Both keep the header; where the header leaves room, this one does:
   down and is let in again. libwebrtc keeps a line's SSRCs for good once it
   sent, inactive or not, and an SFU knows a track by them; LiveKit's own
   client publishes on a new line each time too.
+- ABI 1.10: `screenTrack`, where `screenCapture` is
+  (`tacky_media_add_screen_track`, `tacky_media_remove_track`, optional
+  symbols): the shared screen on a send-only video track of its own beside
+  the camera's, added and removed while the pc is up. The track sits on a
+  relay source of its own (`ScreenRelay`, `src/video.cc`), so it exists
+  under the caller's name before a screen is picked;
+  `tacky_media_attach_video_sender` with `screen` makes the relay one more
+  sink of the process's one capture, and removal takes the sink off, lets
+  the capture go and removes the sender (its line inactive in the next
+  offer; a later share is a new line, as LiveKit's clients publish). The
+  camera's sender, `tacky_media_set_video_enabled` and
+  `tacky_media_set_video_device` are untouched; a pc has one screen, on that
+  track or on the camera's sender, never both. A capture that will not start
+  or that ends is `deviceLost` kind camera id `screen`.
 - ABI 1.8: `simulcast` (`tacky_media_set_video_layers` 2 or 3, an
   optional symbol): the next video track added goes as that many layers, rids `q`, `h`, `f`
   lowest first, each half the size of the next
@@ -62,8 +76,9 @@ Both keep the header; where the header leaves room, this one does:
   of ours, nor does a second video line once one sends our camera; audio
   lines a description stops leave the pc's tracks) and `sendonly`;
   `tacky_media_set_codec_preference` through `SetCodecPreferences`. A second
-  video sender per pc is not there (one camera per pc); the contract suite
-  plays an SFU's several video lines through a test hook.
+  camera sender per pc is not there (one camera per pc; the screen's own
+  track is ABI 1.10's, above); the contract suite plays an SFU's several
+  video lines through a test hook.
 - Codecs: audio `opus`, video `vp8 vp9 av1` (H.264 is off in the prebuilt);
   payload types are libwebrtc's defaults, 111 opus 48000/2, 96 VP8, 98 VP9,
   35 AV1. The SDP is libwebrtc's own: every codec it has, with header
