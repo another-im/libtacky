@@ -106,7 +106,8 @@ if 0 {
                                           our membership ended (reason since
                                           1.5.0): through mux leave or mux
                                           destroy, or by somebody else's hand,
-                                          heard live in the lobby or found at
+                                          heard live in the lobby or from the
+                                          room (since 1.5.0-beta2) or found at
                                           the next connection, and confirmed
                                           by the service either way; the
                                           room's bookmarks are removed by
@@ -661,8 +662,9 @@ tacky::type tacky_mux {
     # question's number; Held: the channels whose autojoin waits for it.
     variable Checking {}
     variable Held {}
-    # What the lobby said of an end of our membership the service has not
-    # confirmed: room -> removed, banned or destroyed (<Left>'s reason).
+    # What the lobby, or the room's headline (ToldEnd), said of an end of our
+    # membership the service has not confirmed: room -> removed, banned,
+    # destroyed or left (<Left>'s reason).
     variable Heard {}
     # Services that answered as MUX ones this process: domain -> 1
     # (IsMuxService).
@@ -1532,6 +1534,7 @@ tacky::type tacky_mux {
     method ServiceTraffic {from stanza} {
         if {[xsearch $stanza -get @type] ne "headline"} { return 0 }
         if {[catch {jid norm [jid bare $from]} from] || [jid username $from] eq ""} { return 0 }
+        if {[$self MemberState $from] ne ""} { return 1 }
         set domain [jid domain $from]
         if {[dict exists $Creating $domain]} { return 1 }
         if {[dict exists $Joined $from] || [$self ChannelOf $from] ne ""} { return 1 }
@@ -2185,6 +2188,34 @@ tacky::type tacky_mux {
         }
     }
 
+    # The room's own headline that we are no member any more (mux-0 5.1,
+    # since 1.5.0-beta2), for a device in none of its channels: heard as the
+    # lobby's word is, so the room is asked first. Our own JID as the
+    # <actor/>: another device of ours left. 1 when $stanza is one.
+    method ToldEnd {stanza} {
+        set x [lindex [xsearch $stanza x -ns http://jabber.org/protocol/muc#user] 0]
+        if {$x eq "" || [$client IsCarbon] ne ""} { return 0 }
+        set room [jid norm [xsearch $stanza -get @from]]
+        if {[jid resource $room] ne "" || [$self MemberState $room] eq ""} { return 0 }
+        set aff [xsearch $x item -get @affiliation]
+        if {[xsearch $x destroy] ne ""} {
+            set reason destroyed
+        } elseif {$aff in {none outcast}} {
+            set reason [expr {$aff eq "outcast" ? "banned" : "removed"}]
+            set actor [xsearch $x item actor -get @jid]
+            if {$aff eq "none" && [jid valid $actor]
+                    && [jid norm [jid bare $actor]] eq [jid norm [$client bare]]} { set reason left }
+        } else {
+            return 0
+        }
+        if {[dict exists $Ending $room]} {
+            dict set Ending $room $reason
+        } else {
+            $self HeardEnd $room $reason
+        }
+        return 1
+    }
+
     # The lobby said our membership ended: the service is asked whether
     # that is so now.
     method HeardEnd {room reason} {
@@ -2433,6 +2464,7 @@ tacky::type tacky_mux {
     # room's default rules moved some of ours (mux-0 8.2).
     method OnMessage {stanza} {
         if {[xsearch $stanza -get @type] ne "headline"} return
+        if {[$self ToldEnd $stanza]} return
         set node [lindex [xsearch $stanza subscriptions -ns $NS] 0]
         if {$node eq ""} return
         set from [xsearch $stanza -get @from]
