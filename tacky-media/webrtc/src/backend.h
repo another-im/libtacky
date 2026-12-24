@@ -55,6 +55,7 @@ struct tacky_media_pc {
     bool data = false;
     bool no_video = false;
     int video_layers = 1;                 // tacky_media_set_video_layers: the next video track's
+    bool own_line = false;                // tacky_media_set_own_line: the next video tracks'
     bool audio = false;                   // tacky_media_attach_audio done
     bool offered = false;                 // a data pc whose channel made our offer
     std::atomic<bool> low_queued{false};  // a dataLow waits for delivery
@@ -365,9 +366,10 @@ std::string Redact(const std::string& text);
 
 // video.cc. `dir` is the frame directory the streams listen in.
 // `layers` 2 or 3: simulcast (a track of our own offer only, no transceiver).
+// `own_line`: never a line the pc has (tacky_media_set_own_line).
 bool VideoAddTrack(Peer* peer, const std::string& track,
                    webrtc::scoped_refptr<webrtc::RtpTransceiverInterface> transceiver = nullptr,
-                   int layers = 1);
+                   int layers = 1, bool own_line = false);
 void VideoAttachSender(Peer* peer, const std::string& track, const std::string& device,
                        const std::string& dir);
 void VideoAttachReceiver(Peer* peer, const std::string& track, const std::string& dir);

@@ -1636,7 +1636,10 @@ tacky::type tacky_calls {
         set track $VIDEO_MID-[incr VideoSeq]
         dict set Calls $sid video_muted 0
         dict set Calls $sid vsource [if {$source eq ""} {string cat camera} else {string cat $source}]
-        ::tacky::media addTrack $pc $track -kind video -direction sendrecv
+        # Never on the line of the peer's screen; said only for a host of two
+        # videos, any other has libwebrtc's way as before.
+        ::tacky::media addTrack $pc $track -kind video -direction sendrecv \
+            {*}[if {[::tacky::media capability twoVideos]} { list -own-line 1 }]
         if {![dict exists $Calls $sid]} { return 1 }
         $self AttachVideoSender $sid $track
         if {![dict exists $Calls $sid]} { return 1 }

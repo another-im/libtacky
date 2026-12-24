@@ -2411,8 +2411,9 @@ VideoSenders, CategoryField). It is off until the host says `twoVideos` in
 the second picture must not announce it. `two` is the peer's word (its caps,
 or a disco#info per call), never a guess. ScreenStop is the only way out and takes the track
 off first. What finds the pc busy waits in RenegNext. libwebrtc's AddTrack
-reuses a line that never sent, so a screen, or a camera on a pc that has
-such a line, is added with AddTransceiver (video.cc AddOwnLine).
+reuses a line that never sent, so a screen is added with AddTransceiver
+(video.cc AddOwnLine), and with two videos on a camera too, on a pc that has
+such a line (addTrack -own-line 1).
 
 **The LiveKit engine (2026-11-22).** The SFU half of a call
 (WebSocket, session, pcs, tracks, mute, camera, screen share, deafening,

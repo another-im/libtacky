@@ -235,7 +235,10 @@
 #     ;# a DTLS certificate made before its pc, F its SHA-256 fingerprint
 #   tacky::media closePeer  <pc>
 #   tacky::media addTrack   <pc> <track> -kind audio|video ?-direction <d>?
-#                           ?-source screen?
+#                           ?-source screen? ?-own-line 1?
+#     ;# -own-line 1 (since 1.5.0, a backend that declares twoVideos): the
+#     ;# video track on a line of its own, never on one that only brings the
+#     ;# peer's, where libwebrtc would put it (calls.tcl, "Two videos")
 #     ;# -source screen (since 1.5.0, the `screenTrack` capability): the
 #     ;# shared screen's own send-only video track beside the camera's
 #   tacky::media removeTrack <pc> <track>

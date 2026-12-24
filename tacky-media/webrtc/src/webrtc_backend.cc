@@ -1425,7 +1425,7 @@ int tacky_media_add_track(tacky_media_pc* pc, const char* track, tacky_media_med
         if (peer->local_tracks.count(track) != 0) return TACKY_MEDIA_E_EXISTS;
         if (kind == TACKY_MEDIA_VIDEO && pc->no_video) return TACKY_MEDIA_E_STATE;
         std::string err;
-        bool ok = kind == TACKY_MEDIA_VIDEO ? VideoAddTrack(peer, track, nullptr, pc->video_layers)
+        bool ok = kind == TACKY_MEDIA_VIDEO ? VideoAddTrack(peer, track, nullptr, pc->video_layers, pc->own_line)
                                             : AudioAddTrack(peer, track, nullptr, &err);
         if (!ok && err.empty()) err = "video track could not be created";
         if (ok) ok = SetDirection(peer, track, direction, &err);
@@ -1731,6 +1731,13 @@ int tacky_media_add_screen_track(tacky_media_pc* pc, const char* track) {
         }
         ApplyCodecPrefs(peer);
         TransformInstall(peer);
+        return TACKY_MEDIA_OK;
+    });
+}
+
+int tacky_media_set_own_line(tacky_media_pc* pc, int on) {
+    return OnPc(pc, [&](Peer*) {
+        pc->own_line = on != 0;
         return TACKY_MEDIA_OK;
     });
 }

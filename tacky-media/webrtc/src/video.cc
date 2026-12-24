@@ -635,9 +635,9 @@ scoped_refptr<RtpSenderInterface> AddOwnLine(Peer* peer, scoped_refptr<VideoTrac
     return made.ok() ? made.value()->sender() : nullptr;
 }
 
-// Whether AddTrack would put a new video track on a line the pc has. If not
-// it stays AddTrack: such a track goes onto the peer's camera line when the
-// two sides turn their cameras on at once and ours is rolled back.
+// Whether AddTrack would put a new video track on a line the pc has. Where it
+// would not, a camera stays with AddTrack also under tacky_media_set_own_line:
+// such a track joins the peer's camera line if the two add theirs at once.
 bool AddTrackWouldReuse(Peer* peer) {
     for (auto& t : peer->pc()->GetTransceivers()) {
         if (t->media_type() == MediaType::VIDEO && !t->stopped() && !t->stopping() &&
@@ -653,7 +653,7 @@ bool AddTrackWouldReuse(Peer* peer) {
 // The track is made on the shared camera, which opens at attachVideoSender.
 // A transceiver from the peer's offer is sent on instead of adding one.
 bool VideoAddTrack(Peer* peer, const std::string& track,
-                   scoped_refptr<RtpTransceiverInterface> transceiver, int layers) {
+                   scoped_refptr<RtpTransceiverInterface> transceiver, int layers, bool own_line) {
     Engine* b = E();
     PeerVideo* v = VideoOf(peer);
     if (v->sender != nullptr) return false;
@@ -686,7 +686,7 @@ bool VideoAddTrack(Peer* peer, const std::string& track,
                 encodings.push_back(e);
             }
         }
-        if (AddTrackWouldReuse(peer)) {
+        if (own_line && AddTrackWouldReuse(peer)) {
             v->sender = AddOwnLine(peer, video_track, encodings);
         } else {
             auto sender = encodings.empty() ? peer->pc()->AddTrack(video_track, {"tacky"})

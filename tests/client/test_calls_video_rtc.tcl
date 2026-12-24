@@ -112,6 +112,7 @@ proc vc_relay {src srcFull dst dstBare} {
         dict set st attrs from $srcFull
         if {$::vc_nomux} { set st [vc_strip_mux $st] }
         if {$::vc_audio_only} { set st [vc_accept_audio_only $st] }
+        if {$::vc_one_way && $src eq "c2"} { set st [vc_send_only $st] }
         set child ""
         if {[llength [dict get $st children]]} {
             set child [dict get [lindex [dict get $st children] 0] tag]
@@ -128,6 +129,18 @@ proc vc_relay {src srcFull dst dstBare} {
 # neither, as such a peer would.
 set ::vc_nomux 0
 set ::vc_audio_only 0
+# Romeo's content-add as of a peer that sends its video and takes none.
+set ::vc_one_way 0
+proc vc_send_only {st} {
+    if {[xsearch $st jingle -ns urn:xmpp:jingle:1 -get @action] ne "content-add"} { return $st }
+    set jn [lindex [dict get $st children] 0]
+    dict set jn children [lmap c [dict get $jn children] {
+        if {[dict get $c tag] eq "content"} { dict set c attrs senders responder }
+        set c
+    }]
+    dict set st children [list $jn]
+    return $st
+}
 set ::vc_rtcp 0
 proc vc_strip_mux {node} {
     if {[dict get $node tag] eq "candidate"
@@ -1146,6 +1159,12 @@ proc vc_width_is {name width} {
 }
 # The host of both said that it shows two videos (-media-sfu-caps twoVideos).
 set vc_two_env [vc_env_of -backend-args {-media-sfu-caps twoVideos}]
+# $client's record of call $sid.
+proc vc_call {client sid} {
+    foreach v [$client.calls info vars] {
+        if {[string match *::Calls $v] && [dict exists [set $v] $sid]} { return [dict get [set $v] $sid] }
+    }
+}
 proc vc_row {client} { lindex [$client.calls list] 0 }
 
 # A video call up, both sides having said that they take two videos.
@@ -1351,6 +1370,71 @@ test video-rtc-two-videos-unsaid {the same two clients under a host that did not
         lappend r [::tacky::media::native::TestScreen]
         set r
     } -result {0 0 1280 screen 0 0 description-info 0 {open 0 users 0}}
+
+# What juliet offers and answers in a call, her SDPs' lines as {kind live
+# direction our-track} each, and the Jingle she writes, {action {names}}.
+proc vc_lines {sdp} {
+    lmap s [dict get [calls_sdp_split $sdp] sections] {
+        list [dict get $s media] [expr {![dict get $s rejected]}] \
+            [lsearch -inline -regexp [dict get $s lines] {^a=(sendrecv|sendonly|recvonly|inactive)$}] \
+            [expr {[lsearch -glob [dict get $s lines] "a=msid:*"] >= 0}]
+    }
+}
+proc vc_wrote_by {client} {
+    set out {}
+    foreach x $::vc_capture {
+        if {[lindex $x 0] ne $client} continue
+        set jn [xsearch [lindex $x 1] jingle -ns urn:xmpp:jingle:1 -get node]
+        if {$jn eq "" || [xsearch $jn -get @action] eq "transport-info"} continue
+        lappend out [list [xsearch $jn -get @action] [xsearch $jn content -gather @name] [xsearch $jn content -gather @senders]]
+    }
+    return $out
+}
+
+foreach {vc_way vc_result} {
+    both-ways {640 {{audio 1 a=sendrecv 0} {video 1 a=sendrecv 0}} {{audio 1 a=sendrecv 0} {video 0 a=inactive 0}} {{audio 1 a=sendrecv 1} {video 1 a=sendrecv 1}} 640 {{content-accept 1 {{}}} {session-info {} {}} {content-add 2 {{}}}} 0 0}
+    one-way {640 {{audio 1 a=sendrecv 0} {video 1 a=recvonly 0}} {{audio 1 a=sendrecv 0} {video 0 a=inactive 0}} {{audio 1 a=sendrecv 1} {video 1 a=sendrecv 1}} 640 {{content-accept 1 responder} {content-add 2 {{}}}} 0 0}
+} {
+    test video-rtc-camera-after-the-peers-video-came-and-went-$vc_way "two videos not said: in a voice call romeo adds his video ($vc_way) and takes it off, then juliet turns her camera on: a content and a line of her own beside the one that went, as before libtacky added a line of its own there (tacky-media's AddTrackWouldReuse), and romeo gets her picture" \
+        -constraints {nativeMedia renegotiates} {*}$vc_env -body {
+            set r {}
+            set sid [vc_audio_call]
+            set ::vc_capture {}
+            set ::vc_one_way [expr {$vc_way eq "one-way"}]
+            try {
+                c2.calls set_video -sid $sid -on 1
+                vc_wait {[vc_has $::test::vc::JBARE <Renegotiated>] && [vc_has $::test::vc::RBARE <Renegotiated>]}
+                vc_settle
+            } finally { set ::vc_one_way 0 }
+            lappend r [vc_width_is [dict getdef [vc_row c] video_track ""] 640] \
+                [vc_lines [dict get [vc_call c $sid] local_sdp]]
+            # Taken off again, his pc and juliet's told.
+            set names [lmap {n -} [c.calls ContentsOf $sid video] {set n}]
+            set ::_emitted {}
+            foreach {client from} [list c $::test::vc::RFULL c2 $::test::vc::JFULL] {
+                $client.conn feed [j iq -type set -from $from -id gone1 {
+                    j jingle -ns urn:xmpp:jingle:1 -action content-remove -sid $sid {
+                        foreach n $names { j content -creator responder -name $n }
+                    }
+                }]
+            }
+            vc_wait {[vc_has $::test::vc::JBARE <Renegotiated>] && [vc_has $::test::vc::RBARE <Renegotiated>]}
+            vc_settle
+            lappend r [vc_lines [dict get [vc_call c $sid] local_sdp]]
+            set ::_emitted {}
+            c.calls set_video -sid $sid -on 1
+            vc_wait {[vc_has $::test::vc::JBARE <Renegotiated>] && [vc_has $::test::vc::RBARE <Renegotiated>]}
+            vc_settle
+            lappend r [vc_lines [dict get [vc_call c $sid] local_sdp]] \
+                [vc_width_is [dict getdef [vc_row c2] video_track ""] 640] [vc_wrote_by c]
+            unset ::vc_capture
+            c.calls hangup -sid $sid
+            vc_settle
+            lappend r [vc_has $::test::vc::JBARE <Failed>] [vc_has $::test::vc::JBARE <Warning>]
+            set r
+        } -result $vc_result
+}
+unset vc_way vc_result
 
 test video-rtc-ice-restart-with-a-rejected-line {an ICE restart on a call whose descriptions keep a rejected video line -- an accept without video, a content-add rejected, a video removed again -- keeps the line in its place on both sides} \
     -constraints webrtcMedia {*}$vc_env -body {
