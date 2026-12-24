@@ -51,6 +51,22 @@
 #               stricter: tacky::xmpp::megolm::gateway_jid.
 #   unescape    the text a localpart so written stands for; any other
 #               backslash stays as it is.
+#   escape_exact  a text as a localpart that stands for exactly that text,
+#               its case too (since 1.5.0): a server folds the case of a
+#               localpart, and where @Bob is not @bob, or a group's id AbC
+#               not abc, the address must not lose it. The ASCII a
+#               localpart may hold and no server changes stands for
+#               itself (a-z 0-9 and . _ = + ~ ! $ * ( ) , ; [ ] ^ { } | `
+#               # ? -); every other byte of the text's UTF-8, a capital's,
+#               % and the backslash among them, is \xx in lower-case hex.
+#               megolm-0 1.1's rule, for any gateway.
+#   unescape_exact  the text such a localpart stands for: every \xx
+#               undone, the bytes read as UTF-8; an error for a backslash
+#               that begins no escape and for bytes that are no UTF-8.
+#               unescape_exact [escape_exact T] is T for every T. It reads
+#               other spellings of one text too (\62ob beside bob), so
+#               where an address must have one spelling the caller writes
+#               the result back and compares.
 #   norm        the PRECIS-like preparation JIDs are compared by:
 #                 localpart  UsernameCaseMapped: fullwidth forms to their
 #                            ASCII (width mapping), Unicode lower case,
@@ -450,6 +466,34 @@ proc jid {cmd args} {
 
         unescape {lassign $args node
             string map [list {*}[lreverse $::jid::ESCAPES] {\5c} \\] $node
+        }
+
+        escape_exact {lassign $args text
+            if {[regexp {^[a-z0-9._-]*$} $text]} { return $text }
+            set out ""
+            foreach byte [split [encoding convertto -profile strict utf-8 $text] ""] {
+                if {[regexp {^[a-z0-9._=+~!$*(),;\[\]^{}|`#?-]$} $byte]} {
+                    append out $byte
+                } else {
+                    append out \\[binary encode hex $byte]
+                }
+            }
+            return $out
+        }
+
+        unescape_exact {lassign $args text
+            if {[string is ascii $text] && [string first \\ $text] < 0} { return $text }
+            set bytes [encoding convertto -profile strict utf-8 $text]
+            if {[regexp {\\(?![0-9A-Fa-f]{2})} $bytes]} { error "a broken escape" }
+            set out ""
+            set at 0
+            foreach m [regexp -all -inline -indices {\\..} $bytes] {
+                append out [string range $bytes $at [lindex $m 0]-1] \
+                    [binary decode hex [string range $bytes [lindex $m 0]+1 [lindex $m 1]]]
+                set at [expr {[lindex $m 1] + 1}]
+            }
+            append out [string range $bytes $at end]
+            encoding convertfrom -profile strict utf-8 $out
         }
 
         assemble {lassign $args varName
