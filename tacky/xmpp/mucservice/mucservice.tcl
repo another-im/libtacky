@@ -175,6 +175,9 @@ namespace eval ::tacky::xmpp::mucservice {
     variable INVITE_TTL 604800
     # The invites one message may carry.
     variable INVITES_MAX 5
+    # The items one muc#admin set may change: each is asked of the backend and
+    # told to the room, in one go.
+    variable ADMIN_ITEMS_MAX 200
 
     # H -> {backend B opts O saved {..} holds {viewer text ..}}
     variable Svc

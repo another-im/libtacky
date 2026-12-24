@@ -113,6 +113,10 @@ proc ::tacky::xmpp::mucservice::AdminSetting {H req room viewer} {
         set acts {}
         set items [xsearch $req query -ns $NS_ADMIN item]
         if {![llength $items]} { Fail bad-request -text "No item." }
+        variable ADMIN_ITEMS_MAX
+        if {[llength $items] > $ADMIN_ITEMS_MAX} {
+            Fail policy-violation -text "At most $ADMIN_ITEMS_MAX changes at once."
+        }
         foreach item $items {
             set nick [Attr $item nick]
             set jid [Attr $item jid]
