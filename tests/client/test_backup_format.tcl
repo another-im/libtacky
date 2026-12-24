@@ -1713,7 +1713,7 @@ test backup-format-certificate-exception-is-clamped-on-import \
         set cd [join [lrepeat 32 CD] :]
         set far [dict create sha256 "" trusted_at "" ignore_until [expr {[clock seconds] + 10 * 365 * 86400}] ignored_at 1 ignore_sha256 $cd]
         set unbound [dict create sha256 "" trusted_at "" ignore_until [expr {[clock seconds] + 3600}] ignored_at 7]
-        set pin [dict create sha256 $fp trusted_at 5 ignore_until "" ignored_at ""]
+        set pin [dict create sha256 $fp trusted_at 5 ignore_until "" ignored_at "" pin_use xmpp other_sha256 $cd other_trusted_at 6]
         set states ""
         foreach {host rec} [list far.example $far old.example $unbound pin.example $pin junk.example "not a \{dict"] {
             append states "<app-state module='certificate' key='$host'>[binary encode base64 [bf_utf8 $rec]]</app-state>"
@@ -1734,8 +1734,9 @@ test backup-format-certificate-exception-is-clamped-on-import \
         list [lsort [dict keys $rows]] \
             [expr {$until <= $before + [::tacky_cert::ignore_seconds] && $until > $before}] \
             [dict get $rows far.example ignore_sha256] [dict get $rows old.example ignore_until] \
-            [dict get $rows pin.example sha256] [dict get $rows pin.example trusted_at]
-    } -result [list {far.example old.example pin.example} 1 [join [lrepeat 32 CD] :] 7 [join [lrepeat 32 AB] :] 5]
+            [dict get $rows pin.example sha256] [dict get $rows pin.example trusted_at] \
+            [lmap p [::tacky_cert::pins [dict get $rows pin.example]] { list [lindex $p 0] [lindex $p 2] }]
+    } -result [list {far.example old.example pin.example} 1 [join [lrepeat 32 CD] :] 7 [join [lrepeat 32 AB] :] 5 {{xmpp 5} {https 6}}]
 
 # anotherim-js #162: the store's line mark (app_state storage/store_line)
 # says which line wrote that file. A document neither carries it nor sets it:
