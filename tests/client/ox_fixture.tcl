@@ -34,6 +34,7 @@ proc ::oxf::reset {} {
     array set ::oxf::Asked {c {} e {}}
     set ::oxf::Deleted {}
     set ::oxf::Mute {}
+    set ::oxf::MuteNodes {}
 }
 
 proc ::oxf::answer {cl iq type {payload ""}} {
@@ -145,6 +146,8 @@ proc ::oxf::iq {cl s} {
 }
 
 proc ::oxf::server {cl s q ns} {
+    # A node of the account's own that never answers (MuteNodes, globs).
+    foreach g $::oxf::MuteNodes { if {[string match $g [xsearch $q items -get @node]]} return }
     switch -- $ns {
         http://jabber.org/protocol/disco#items {
             answer $cl $s result [j query -ns http://jabber.org/protocol/disco#items {

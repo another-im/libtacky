@@ -144,6 +144,11 @@ namespace eval ::tacky::xmpp::client::ox {
     # Messages of one contact waiting for their keys, and archived rows
     # waiting to be told their signer, at most.
     variable WAIT_MAX 100
+    # How long an `ensure` waits for the sync store to say whether another
+    # device has the account's key, and how long a send's refusal for want of
+    # our own key stands before the next send asks again.
+    variable OWN_WAIT_MS 120000
+    variable NO_KEY_S 60
     # Of the first kept in the store, all contacts' together, and the
     # characters of one: past either it waits in memory alone.
     variable WAIT_KEPT 500
@@ -283,8 +288,12 @@ tacky::type tacky_ox {
     variable Sealing {}
     # Envelopes noted since the last count of them.
     variable Noted 0
-    # Why this session makes no key for a send (a refusal of ensure), "".
+    # Why this session makes no key for a send (a refusal of ensure), "",
+    # and when it said so: past NO_KEY_S a send asks again.
     variable NoKey ""
+    variable NoKeyAt 0
+    # The bound of a wait for the account's other devices (OWN_WAIT_MS).
+    variable OwnTimer ""
 
     constructor args {
         $self configurelist $args
@@ -323,6 +332,7 @@ tacky::type tacky_ox {
     }
 
     destructor {
+        tacky::clock after cancel $OwnTimer
         catch {$client bus unsubscribe $self}
         catch {$client pubsub unhandler $::tacky::xmpp::client::ox::NODE_LIST}
         catch {$client caps removeFeature $::tacky::xmpp::client::ox::NODE_LIST+notify}
@@ -597,13 +607,22 @@ tacky::type tacky_ox {
         set new [expr {1 in [lmap w $Waiting { lindex $w 2 }]}]
         if {!$new} {
             if {[llength $PepList]} {
-                $self FailWaiting "the account's OpenPGP key [lindex $PepList 0 0] is on another device:\
-                    restore it with the backup code, or verify that device"
+                $self FailWaiting [$self Elsewhere]
                 $self Emit
                 return
             }
+            # With no answer a key may exist: none is made beside it.
+            if {!$PepRead} {
+                $self FailWaiting "whether the account has an OpenPGP key could not be read from the server: try again later"
+                return
+            }
             switch -- [$self SyncRead] {
-                wait return
+                wait {
+                    if {$OwnTimer eq ""} {
+                        set OwnTimer [tacky::clock after $::tacky::xmpp::client::ox::OWN_WAIT_MS [mymethod OwnWaitOver]]
+                    }
+                    return
+                }
                 no {
                     $self FailWaiting "another device of the account may have an OpenPGP key:\
                         verify that device, or make a new key"
@@ -612,6 +631,19 @@ tacky::type tacky_ox {
             }
         }
         $self Make
+    }
+
+    method Elsewhere {} {
+        return "the account's OpenPGP key [lindex $PepList 0 0] is on another device:\
+            restore it with the backup code, or verify that device"
+    }
+
+    # The sync store never said whether another device has the key.
+    method OwnWaitOver {} {
+        set OwnTimer ""
+        if {[dict size $Key] || ![llength $Waiting]} return
+        $self FailWaiting "whether another device of the account has its OpenPGP key could not be read:\
+            try again later, or make a new key"
     }
 
     method Make {} {
@@ -1200,20 +1232,26 @@ tacky::type tacky_ox {
     method Seal {chat nodes {check 0}} {
         set bare [$self ChatOf $chat]
         if {![dict size $Key]} {
+            if {$NoKeyAt + $::tacky::xmpp::client::ox::NO_KEY_S < [tacky::clock seconds]} { set NoKey "" }
             if {!$Live || (![llength $PepList] && $NoKey eq "")} {
                 # Made at the first send, once the session says none exists.
+                # Heard by this send too when somebody else asked for it
+                # first (set_enabled, the host's `ensure`), once a contact.
+                set held [dict exists $HeldFor $bare]
                 dict set HeldFor $bare 1
-                if {![llength $Waiting]} { $self ensure [mymethod KeyMade $bare] [mymethod KeyNotMade $bare] }
+                if {!$held || ![llength $Waiting]} { $self ensure [mymethod KeyMade $bare] [mymethod KeyNotMade $bare] }
                 NotReady "the account's OpenPGP key is not ready"
             }
-            Terminal NO_KEY [if {$NoKey ne ""} {set NoKey} else {string cat "the account's OpenPGP key is on another device"}]
+            Terminal NO_KEY [if {$NoKey ne ""} {set NoKey} else {$self Elsewhere}]
         }
         set keys [$self SendKeys $bare]
         # The list as this session read it, within the hour.
         set asked [dict getdef $Asked $bare 0]
         if {[dict exists $Reading $bare] || $asked + $::tacky::xmpp::client::ox::PEER_TTL < [tacky::clock seconds]} {
             dict set HeldFor $bare 1
-            if {$Live && ![dict exists $Reading $bare]} { $self Fetch $bare [mymethod WakeAfter $bare] }
+            # Under way already (set_enabled, trust_list and a list event
+            # start one that wakes nobody), its answer wakes this send too.
+            if {$Live} { $self Fetch $bare [mymethod WakeAfter $bare] }
             NotReady "reading the OpenPGP keys of $bare"
         }
         if {![llength $keys]} {
@@ -1251,6 +1289,7 @@ tacky::type tacky_ox {
         if {!$Live} return
         jlog inform "ox: no OpenPGP key to send with: $why"
         set NoKey $why
+        set NoKeyAt [tacky::clock seconds]
         $self Wake $bare
     }
 
