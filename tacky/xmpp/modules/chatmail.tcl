@@ -2032,9 +2032,12 @@ tacky::type tacky_chatmail {
     }
 
     method Send {args} {
-        array set opts {-body "" -reply_to_ts "" -chat "" -location "" -sticker ""}
+        array set opts {-body "" -reply_to_ts "" -chat "" -location "" -sticker "" -content ""}
         array set opts $args
         set chat $opts(-chat)
+        # What only XMPP has (a poll): its fallback words alone would pass for
+        # the thing.
+        if {$opts(-content) ne ""} { $self RefuseWrite "a poll or a contact card" }
         $self Writable $chat
         # stickers send's sticker: a picture with Chat-Content: sticker.
         if {$opts(-sticker) ne ""} {

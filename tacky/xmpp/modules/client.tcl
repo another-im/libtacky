@@ -1243,9 +1243,9 @@ tacky::type tacky_client {
             jlog debug "write: a <message> to an MTProto secret chat dropped"
             return
         }
-        # Nor in the clear to a chat a module carries (message.tcl
-        # "Carriers"), whatever path built it.
-        if {$content && $message ne "" && [set mod [$self CarrierRefuses $stanza]] ne ""} {
+        # Nor in the clear to a chat a module carries, or carried and is off
+        # (message.tcl "Carriers"), whatever path built it.
+        if {$message ne "" && [set mod [$self CarrierRefuses $stanza]] ne ""} {
             return -code error -errorcode [list MESSAGE CARRIER_REFUSED $mod] \
                 "nothing is sent in the clear to a chat of $mod"
         }
@@ -1287,14 +1287,30 @@ tacky::type tacky_client {
         expr {[$self privateChat $to] eq "mtproto"}
     }
 
-    # The module whose chat the <message/> STANZA with content goes to and
-    # that did not make it, "" for none.
+    # What a <message/> of ours may carry to a carried chat without its
+    # carrier: signals that say nothing of what is written there.
+    typevariable BARE_SIGNALS {
+        http://jabber.org/protocol/chatstates urn:xmpp:receipts urn:xmpp:chat-markers:0
+        urn:xmpp:hints urn:xmpp:sid:0
+    }
+
+    # The module whose chat the <message/> STANZA goes to, saying more than
+    # that, and that did not make it; "" for none. A chat sealed once is its
+    # module's while that is off too.
     method CarrierRefuses {stanza} {
-        if {[dict get $stanza tag] ne "message"} { return "" }
+        if {[dict get $stanza tag] ne "message" || [xsearch $stanza -get @type] eq "error"} { return "" }
         set to [dict getdef [dict get $stanza attrs] to ""]
         if {$to eq ""} { return "" }
-        foreach mod [$message carriers] {
-            if {[$self $mod Routes $to] && ![$self $mod Passes $stanza]} { return $mod }
+        set mod ""
+        foreach m [$message carriers] { if {[$self $m Routes $to]} { set mod $m; break } }
+        if {$mod ne ""} {
+            if {[$self $mod Passes $stanza]} { return "" }
+        } else {
+            set mod [$message CarriedBy [jid bare $to]]
+            if {$mod eq ""} { return "" }
+        }
+        foreach child [dict get $stanza children] {
+            if {[dict getdef $child ns ""] ni $BARE_SIGNALS} { return $mod }
         }
         return ""
     }

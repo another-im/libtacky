@@ -624,6 +624,7 @@ tacky::type tacky_meetings {
         set chat [$self Chat [dict get $args -jid]]
         set url [string trim [dict get $opts -url]]
         if {![ValidUrl $url]} { error "meetings invite: -url is an https or web+ URL" }
+        $client message RefuseSecret $chat "an invitation to a meeting"
         set meeting [dict create type [dict get $opts -type] url $url initiate_url "" \
             desc [dict get $opts -desc]]
         set id [NewId]

@@ -448,6 +448,8 @@ tacky::type tacky_groupcall {
         if {[set why [$client calls Blocked]] ne ""} { error "start: $why" }
         calls_require_media start
         set chat [ChatBare $opts(-chat)]
+        # A secret or a carried chat takes no invite of ours.
+        $client message RefuseSecret $opts(-chat) "a group call"
         # The invite would go in the clear beside an OMEMO chat, or to no
         # device that can read it: refused before a room is made, unless
         # the user allowed it (Unencrypted calls).
@@ -966,6 +968,7 @@ tacky::type tacky_groupcall {
         }
         set room [jid norm [jid bare $opts(-jid)]]
         set to [jid norm [jid bare $opts(-to)]]
+        $client message RefuseSecret $to "a group call"
         if {!$allow} {
             $self Seal $to
             $self RefuseClearLeg $to

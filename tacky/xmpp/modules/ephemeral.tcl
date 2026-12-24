@@ -315,6 +315,10 @@ tacky::type tacky_ephemeral {
             error "ephemeral set_timer: -seconds must be 0 to $::ephemeral::MAX_TIMER"
         }
         set seconds [expr {$seconds}]
+        # A carried chat's timer is told its carrier's way, or not at all.
+        if {[$client has message] && [$client message IsCarried $chat]} {
+            $client message RefuseSecret $chat "a timer for the chat"
+        }
         # Raises where the chat's encryption reaches nobody: nothing is set.
         set form [$self Form $chat $seconds]
         if {[catch {binary encode hex [::tacky::omemo::random 8]} id]} {

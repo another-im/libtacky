@@ -145,6 +145,34 @@ test chatmail-off-writes-nothing-into-a-chat-that-was-encrypted {
         [dict get [::cs::last e [::cs::ann]] body]
 } -result {{{MESSAGE CARRIER_OFF chatmail}} 0 0 1 again}
 
+test chatmail-no-other-module-writes-in-the-clear {
+    a chat that was encrypted, the module on and off: an invitation to a meeting, a group call, a WebXDC update, a poll, a timer and a bare stanza of any of them are refused, and nothing of them goes; typing and the read marker still go
+} {*}$::mf::common -body {
+    ::cs::hello
+    set chat [::cs::bob]
+    set update [j message -to $chat -type chat { j x -ns urn:xmpp:webxdc:0 { j json -ns urn:xmpp:json:0 -body "{}" } }]
+    set ring [j message -to $chat -type chat { j invite -ns urn:xmpp:call-invites:0 { j external -uri https://meet.example/x } }]
+    set out {}
+    foreach on {1 0} {
+        c setting set -key chatmail_enabled -value $on
+        ::mf::pump
+        set ::mf::Dropped {}
+        lappend out {*}[lsort -unique [lmap script {
+            {c meetings invite -jid $chat -type jitsi -url https://meet.example/room}
+            {c ephemeral set_timer -jid $chat -seconds 60}
+            {c polls send -jid $chat -question q -options {a b}}
+            {c groupcall invite -jid call@conference.example.net -to $chat}
+            {c message RefuseSecret $chat "a WebXDC update"}
+            {c write $update}
+            {c write $ring}
+        } { lrange [::cs::fail $script] 0 1 }]]
+        c write [j message -to $chat -type chat { j composing -ns http://jabber.org/protocol/chatstates }]
+        ::mf::pump
+        lappend out [lsort -unique [lmap d $::mf::Dropped { lmap k [dict get [lindex $d 1] children] { dict get $k tag } }]]
+    }
+    set out
+} -result {{CHATMAIL REFUSED} {MESSAGE CARRIER_REFUSED} composing {MESSAGE CARRIER_OFF} {MESSAGE CARRIER_REFUSED} composing}
+
 test chatmail-a-gateway-is-known-before-it-answers {
     a chat with a contact of a gateway found in an earlier session is a mail chat before this session's disco: a message written offline goes as a mail; one to a gateway that no longer says it is one is refused where the chat was encrypted
 } {*}$::mf::common -body {
