@@ -20661,7 +20661,7 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
             [xsearch $fs -get @disposition]]
         # The thumbnail sits on <file/> as it does in SIMS, and $fs has that
         # child where MergeThumbnail looks for it.
-        lappend atts [MergeThumbnail $msgNode $fs $att]
+        lappend atts [MergeThumbnail $msgNode $fs $att bobs]
     }
     return $atts
 }
@@ -20759,7 +20759,7 @@ proc ExtractSimsAttachments {msgNode {body ""}} {
         set disposition [expr {$sourceless && [string is entier -strict $length]
             && $length > 0 ? "inline" : ""}]
         set att [MergeMediaKind $att $length $disposition]
-        lappend atts [MergeThumbnail $msgNode $ms $att]
+        lappend atts [MergeThumbnail $msgNode $ms $att bobs]
     }
     return $atts
 }
@@ -20824,8 +20824,11 @@ proc MergeMediaKind {att length disposition} {
 # Put the stanza's XEP-0264 thumbnail on an attachment, if it has one we can
 # use. Left alone otherwise: a missing thumbnail is the normal case, and the
 # host derives one after downloading, from the bytes `file read` hands it.
-proc MergeThumbnail {msgNode ms att} {
-    set thumbs [xsearch $ms file thumbnail -ns urn:xmpp:thumbs:1]
+# The first 8 thumbnails of a file are looked at; $bobsVar is an array the
+# message's files share, in which BobData keeps what it has read.
+proc MergeThumbnail {msgNode ms att bobsVar} {
+    upvar 1 $bobsVar bobs
+    set thumbs [lrange [xsearch $ms file thumbnail -ns urn:xmpp:thumbs:1] 0 7]
     if {![llength $thumbs]} { return $att }
     # A received Matrix event's thumbnail (matrix.tcl MediaShare: its
     # mxc:// or megolm+https:// url, the key in the fragment), taken only
@@ -20855,7 +20858,7 @@ proc MergeThumbnail {msgNode ms att} {
         set u [xsearch $t -get @uri]
         if {[string match "cid:*" $u]} {
             if {$pick eq ""} { set pick $t }
-            if {[lindex [BobData $msgNode [string range $u 4 end]] 1] ne ""} {
+            if {[lindex [BobData $msgNode [string range $u 4 end] bobs] 1] ne ""} {
                 set pick $t
                 set inline ""
                 break
@@ -20869,7 +20872,7 @@ proc MergeThumbnail {msgNode ms att} {
         }
     }
     if {$inline ne "" && ($pick eq "" || [lindex [BobData $msgNode \
-            [string range [xsearch $pick -get @uri] 4 end]] 1] eq "")} {
+            [string range [xsearch $pick -get @uri] 4 end] bobs] 1] eq "")} {
         dict set att thumb $inline
         foreach {attr key} {@width thumb_width @height thumb_height} {
             set v [xsearch $inlineNode -get $attr]
@@ -20886,7 +20889,7 @@ proc MergeThumbnail {msgNode ms att} {
     # avoid.
     if {![string match "cid:*" $uri]} { return $att }
     set cid [string range $uri 4 end]
-    lassign [BobData $msgNode $cid] bobMime b64
+    lassign [BobData $msgNode $cid bobs] bobMime b64
     if {$b64 eq ""} {
         # Not inlined (or not what its cid says): the cid is kept for
         # ParseMessage to fetch from the sender when it may (FetchThumbnails).
@@ -20914,14 +20917,28 @@ proc MergeThumbnail {msgNode ms att} {
 # XEP-0231: the <data/> in this stanza with that content id, as {mime base64}.
 # Only a <data/> whose bytes hash to its cid (::tacky::bob::check) counts:
 # a stanza could otherwise carry any picture under a name that promises
-# another.
-proc BobData {msgNode cid} {
-    foreach node [xsearch $msgNode data -ns urn:xmpp:bob] {
-        if {[xsearch $node -get @cid] ne $cid} continue
-        if {[catch {::tacky::bob::check $cid [xsearch $node -get body] [thumb_max_bytes]} bytes]} continue
-        return [list [xsearch $node -get @type] [binary encode base64 $bytes]]
+# another. One <data/> of a cid, the first, is read, and once for all the
+# message's files: $bobsVar is an array this fills, `index` the <data/>s by
+# cid and `at,CID` a cid's answer.
+proc BobData {msgNode cid bobsVar} {
+    upvar 1 $bobsVar bobs
+    if {![info exists bobs(index)]} {
+        set index [dict create]
+        foreach node [xsearch $msgNode data -ns urn:xmpp:bob] {
+            set c [xsearch $node -get @cid]
+            if {![dict exists $index $c]} { dict set index $c $node }
+        }
+        set bobs(index) $index
     }
-    return {}
+    if {[info exists bobs(at,$cid)]} { return $bobs(at,$cid) }
+    set bobs(at,$cid) {}
+    if {[dict exists $bobs(index) $cid]} {
+        set node [dict get $bobs(index) $cid]
+        if {![catch {::tacky::bob::check $cid [xsearch $node -get body] [thumb_max_bytes]} bytes]} {
+            set bobs(at,$cid) [list [xsearch $node -get @type] [binary encode base64 $bytes]]
+        }
+    }
+    return $bobs(at,$cid)
 }
 
 # A received attachment has no `path`: only our own send sets one.
