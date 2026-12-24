@@ -863,9 +863,14 @@ that takes a line from outside (muc TakesFromOutside): MUC/Sub, and a MUX
 room whose member we are, whose service sends the sender nothing back, so
 the server's ack and the archive are all there is. A refusal for what the
 line is, not where it came from (muc RefusedAsItIs: an encrypted MUX
-channel's to a clear body, not-acceptable of type modify until its 0.4), is
-no reason to wait; ejabberd's "Only occupants are allowed" is of type modify
-too, so the type counts on a MUX service alone. A line written or refused so
+channel's to a clear body), is no reason to wait. It is known by its words:
+ejabberd's "Only occupants are allowed" and mucservice's "You are not in this
+room" are not-acceptable of type modify as it is. In a room we take ourselves
+to be in, a line refused not-acceptable is held and the room asked with a
+self-ping at once (RefusedInRoom): out, it waits for the join and goes once;
+in, it fails with the room's words (RefusedStands). The server's word that
+the service is not there (remote-server-not-found, -timeout) puts us out by
+itself. A line written or refused so
 asks for the join at once (bookmarks JoinSoon, JoinAgainMs after the last
 failure at the soonest); a service that is not there is tried after 5 and
 15 s before JoinRetryMs, each wait spread by chance (JoinSpread). Waits for

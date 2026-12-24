@@ -11030,8 +11030,10 @@ tacky::type tacky_message {
         foreach msg [$self PendingSends all] {
             set chatJid [dict get $msg chat_jid]
             # Written to the current stream: SM owns it for ack or replay,
-            # so it isn't ours to re-send or judge.
+            # so it isn't ours to re-send or judge. Nor one whose room is
+            # asked whether it refused it for itself (RefusedInRoom).
             if {[$self IsWired [dict get $msg own_id]]} continue
+            if {[IsRoomChatJid $chatJid] && [$self AsksRefused [RoomOfChat $chatJid] [dict get $msg own_id]]} continue
             set neverLeft [NeverLeft $msg]
             if {$neverLeft && [$self ParkedTooLong $msg]} continue
             # MUC messages must wait for room join. The account archive
@@ -11223,7 +11225,7 @@ tacky::type tacky_message {
         foreach msg [$self PendingSends all] {
             set oid [dict get $msg own_id]
             if {[dict get $msg chat_jid] ne $roomChatJid && ![dict exists $waited $oid]} continue
-            if {[$self IsWired $oid]} continue
+            if {[$self IsWired $oid] || [$self AsksRefused $roomJid $oid]} continue
             if {[dict get $msg chat_jid] eq $roomChatJid && ![$self RoomProven $roomChatJid $msg]} {
                 $self MarkOutgoingFailed $roomChatJid $oid delivery 0 \
                     "The room keeps no archive, and did not say whether it has this message"
@@ -11285,10 +11287,9 @@ tacky::type tacky_message {
     variable RefusedUnacked {}
     # own id -> 1: written while no stream was up, so in the session's queue.
     variable RoomQueued {}
-    # room -> {own id -> when, ms}: lines a room we took ourselves to be in
-    # refused, until it has said whether it has us (RefusedInRoom).
+    # room -> {own id -> the refusal's words}: lines a room we take ourselves
+    # to be in refused, until it has said whether it has us (RefusedInRoom).
     variable RefusedHere {}
-    typevariable RefusedHereMs 60000
     # room -> the list of {id stanza at} of corrections and retractions, which
     # have no row of their own, waiting for it; kept in the store.
     variable RoomOps {}
@@ -11582,14 +11583,35 @@ tacky::type tacky_message {
             -server_status pending -fail_reason ""
     }
 
-    # muc: a line refused not-acceptable in a room we take ourselves to be in,
-    # and failed; the room is asked whether it has us. If not (OnRoomLeft, a
-    # room put us out unheard), the line was refused as from outside.
-    method RefusedInRoom {roomJid oid} {
+    # muc: our line $oid refused not-acceptable ($text) in a room we take
+    # ourselves to be in, which is asked now whether it has us: held until it
+    # has said (RefusedStands, OnRoomLeft), and 1. A stream that ends first
+    # leaves the row pending for the next one (RetryPending). 0 for one that is
+    # none of ours to hold: no row, or the room has shown it.
+    method RefusedInRoom {roomJid oid text} {
+        set row [$messagestore rowByOwnId $roomJid?join $oid]
+        if {$row eq "" || [dict get $row server_status] ni {pending ""} || [dict get $row server_id] ne ""
+                || [dict get $row timestamp] < [tacky::clock microseconds] - $BounceWindowUs} { return 0 }
         dict set RoomCopies $oid [expr {max([dict getdef $RoomCopies $oid 1] - 1, 0)}]
-        if {[dict exists $RoomHas $oid] || [dict get $RoomCopies $oid] > 0} return
+        if {[dict exists $RoomHas $oid] || [dict get $RoomCopies $oid] > 0} { return 0 }
         if {[dict getdef $WiredNow $oid 0]} { dict set RefusedUnacked $oid 1 }
-        dict set RefusedHere $roomJid $oid [tacky::clock milliseconds]
+        $self RowWaits $roomJid?join $row
+        $self ClearWired $oid
+        dict set RefusedHere $roomJid $oid $text
+        return 1
+    }
+
+    # Whether a line refused so waits for the room's answer; $oid: that one.
+    method AsksRefused {roomJid {oid ""}} {
+        if {$oid ne ""} { return [dict exists $RefusedHere $roomJid $oid] }
+        dict exists $RefusedHere $roomJid
+    }
+
+    # The room has us: what it refused it refused for itself.
+    method RefusedStands {roomJid} {
+        set refused [dict getdef $RefusedHere $roomJid {}]
+        dict unset RefusedHere $roomJid
+        dict for {oid text} $refused { $self MarkOutgoingFailed $roomJid?join $oid not-acceptable 1 $text }
     }
 
     # Out of a room (muc <Left>, <Destroyed>).
@@ -11603,15 +11625,14 @@ tacky::type tacky_message {
         } elseif {![string is true -strict [dict getdef $args -involuntary 0]]} {
             $self RoomWaitsOver $room "You left this room"
         } elseif {![dict getdef $args -failed 0]} {
-            dict for {oid at} $refused {
-                if {$at < [tacky::clock milliseconds] - $RefusedHereMs} continue
-                set row [$messagestore rowByOwnId $room?join $oid]
-                if {$row eq "" || [dict get $row server_status] ne "failed"
-                        || [dict get $row fail_reason] ne "not-acceptable"} continue
+            dict for {oid text} $refused {
+                if {![llength [$messagestore pendingChatsOf $oid]]} continue
                 jlog inform "$room: did not have us when it refused our message $oid; it waits for the join"
-                $self RowWaits $room?join $row
-                $self AwaitRoom $room?join $oid
+                $self AwaitRoom $room?join $oid $text
             }
+            # The user is writing there: joined now, not after the wait between
+            # two rejoins (bookmarks RejoinSpacingMs), once <Left> is through.
+            if {[dict size $refused]} { tacky::clock after idle [list $client bookmarks JoinSoon $room] }
         }
     }
 
