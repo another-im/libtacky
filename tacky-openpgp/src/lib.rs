@@ -835,9 +835,26 @@ fn may_be_by(sig: &Signature, key: &SignedPublicKey) -> bool {
     own(sig, &key.primary_key) || key.public_subkeys.iter().any(|s| own(sig, &s.key))
 }
 
+/// Whether `sig` was made for a message to `own`: RFC 9580 5.2.3.36's
+/// intended recipients, where the signer named any. One that names others
+/// alone was taken out of a message to them and encrypted anew.
+fn meant_for(sig: &Signature, own: &Fingerprint) -> bool {
+    let mut named = false;
+    for sub in sig.config().into_iter().flat_map(|c| c.hashed_subpackets()) {
+        if let SubpacketData::IntendedRecipientFingerprint(fp) = &sub.data {
+            if fp == own {
+                return true;
+            }
+            named = true;
+        }
+    }
+    !named
+}
+
 /// Reads a decrypted message to its end (at most `max` bytes) and checks
-/// its signatures against the keys of `verify` that read as keys.
-fn finish_read(msg: Message<'_>, verify: &[&[u8]], max: usize) -> Result<Decrypted> {
+/// its signatures against the keys of `verify` that read as keys; `own` is
+/// the key it was opened with, which a signature must be meant for.
+fn finish_read(msg: Message<'_>, verify: &[&[u8]], max: usize, own: Option<&Fingerprint>) -> Result<Decrypted> {
     // Compressed, then signed, then the text, the order every writer uses;
     // a compressed packet inside another is allowed once.
     let mut msg = msg;
@@ -870,6 +887,7 @@ fn finish_read(msg: Message<'_>, verify: &[&[u8]], max: usize) -> Result<Decrypt
         for i in 0..reader.num_signatures().unwrap_or(0) {
             if let Ok(Some(sig)) = reader.signature(i)
                 && sig.hash_alg().is_some_and(|h| !weak_hash(h))
+                && own.is_none_or(|o| meant_for(sig, o))
             {
                 signatures.push((i, sig));
             }
@@ -912,7 +930,7 @@ pub fn decrypt(message: &[u8], secret: &[u8], passphrase: &[u8], verify: &[&[u8]
     let msg = read_message(message)?;
     check_esks(&msg, false)?;
     let msg = msg.decrypt(&pw, &key).map_err(|_| Error::Decrypt)?;
-    finish_read(msg, verify, max)
+    finish_read(msg, verify, max, Some(&key.fingerprint()))
 }
 
 /// A detached signature (binary, type 0x00: binary data) over `data` by the
@@ -983,7 +1001,7 @@ pub fn symmetric_decrypt(message: &[u8], passphrase: &[u8], verify: &[&[u8]], ma
     let msg = read_message(message)?;
     check_esks(&msg, true)?;
     let msg = msg.decrypt_with_password(&Password::from(passphrase)).map_err(|_| Error::Decrypt)?;
-    finish_read(msg, verify, max)
+    finish_read(msg, verify, max, None)
 }
 
 /// XEP-0373 §5.4's secret key backup: `secret` (a transferable secret key)

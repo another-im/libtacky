@@ -393,3 +393,41 @@ fn the_default_limit_is_64_mib() {
     assert!(bomb.len() < 1 << 20, "{} bytes of ciphertext", bomb.len());
     assert_eq!(openpgp::decrypt(&bomb, &b.secret, b"", &[], 0).unwrap_err(), Error::Message);
 }
+
+/// Bob's signed words to Ann, taken out by her and encrypted anew to Carol:
+/// the signature is genuine, and names Ann as its recipient (RFC 9580
+/// 5.2.3.36). For Carol it is no signature; one that names nobody is.
+#[test]
+fn a_signature_made_for_somebody_else_does_not_count() {
+    use pgp::composed::{MessageBuilder, SignedPublicKey, SignedSecretKey, SubpacketConfig};
+    use pgp::crypto::{hash::HashAlgorithm, sym::SymmetricKeyAlgorithm};
+    use pgp::packet::{Subpacket, SubpacketData};
+    use pgp::types::{KeyDetails, Password, Timestamp};
+    let (ann, bob) = keys();
+    let carol = openpgp::keygen("Carol", "carol@example.org").unwrap();
+    let bob_key = SignedSecretKey::from_bytes(&bob.secret[..]).unwrap();
+    let ann_pub = SignedPublicKey::from_bytes(&ann.public[..]).unwrap();
+    let carol_pub = SignedPublicKey::from_bytes(&carol.public[..]).unwrap();
+    let made = |named: Vec<pgp::types::Fingerprint>| {
+        let mut hashed = vec![Subpacket::regular(SubpacketData::SignatureCreationTime(Timestamp::now())).unwrap()];
+        for f in named {
+            hashed.push(Subpacket::regular(SubpacketData::IntendedRecipientFingerprint(f)).unwrap());
+        }
+        hashed.push(Subpacket::regular(SubpacketData::IssuerFingerprint(bob_key.fingerprint())).unwrap());
+        let mut rng = rand::rand_core::UnwrapErr(rand::rngs::SysRng);
+        let mut m = MessageBuilder::from_bytes("", b"hello ann".to_vec())
+            .seipd_v1(&mut rng, SymmetricKeyAlgorithm::AES256);
+        m.encrypt_to_key(&mut rng, &carol_pub.public_subkeys[0]).unwrap();
+        m.sign_with_subpackets(
+            &bob_key.primary_key,
+            Password::empty(),
+            HashAlgorithm::Sha512,
+            SubpacketConfig::UserDefined { hashed, unhashed: vec![] },
+        );
+        openpgp::decrypt(&m.to_vec(&mut rng).unwrap(), &carol.secret, b"", &[&bob.public], 0).unwrap()
+    };
+    let d = made(vec![ann_pub.fingerprint()]);
+    assert_eq!((&d.plain[..], d.valid, d.signed_by.as_str()), (&b"hello ann"[..], false, ""));
+    assert!(made(vec![ann_pub.fingerprint(), carol_pub.fingerprint()]).valid);
+    assert!(made(vec![]).valid);
+}
