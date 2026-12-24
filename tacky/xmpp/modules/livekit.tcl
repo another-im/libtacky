@@ -587,6 +587,7 @@ tacky::type::macro livekit_engine {ns} {
         if {![dict exists $Sess $jid]} return
         $self CryptorEvents $jid $now
         $self RetryHeld $jid
+        $self PubTick $jid $now
         $self Flush $jid
         $self SubsTick $jid $now
         if {![dict exists $Sess $jid]} return
@@ -647,14 +648,31 @@ tacky::type::macro livekit_engine {ns} {
                 dict set Sess $jid state joined
                 dict set Sess $jid tries 0
                 dict set Sess $jid lost_at ""
-                # An offer unanswered when the socket went may stay so.
-                $self PubSettled $jid
+                # An offer unanswered when the socket went may stay so, and
+                # what it carried (a camera, a screen) would never go out:
+                # the publisher offers again, the queued one in it.
+                if {[dict get $Sess $jid pub_busy] && [$self OffersOurs]} {
+                    dict set Sess $jid pub_busy 0
+                    $self PubOffer $jid
+                } else {
+                    $self PubSettled $jid
+                }
                 $self Touch $jid
             }
             SubscriberOffer  { $self OnSubscriberOffer $jid [dict get $e sdp] }
             PublisherAnswer  {
-                $self MediaCatch $jid setRemoteDescription [$self Pc $jid pub] -sdp [dict get $e sdp] -type answer
-                $self PubSettled $jid
+                # An answer to an offer that another has replaced since
+                # (the ids LiveKit's protocol gives both, where the SFU
+                # repeats ours) is not this offer's.
+                set id [dict getdef $e id 0]
+                set ours [dict getdef [dict get $Sess $jid] pub_offer_id 0]
+                if {[string is integer -strict $id] && [string is integer -strict $ours]
+                        && $id > 0 && $ours > 0 && $id != $ours} {
+                    jlog debug "[$self LogTag]: $jid: the SFU's answer to offer $id ignored: $ours is out"
+                } else {
+                    $self MediaCatch $jid setRemoteDescription [$self Pc $jid pub] -sdp [dict get $e sdp] -type answer
+                    $self PubSettled $jid
+                }
             }
             Trickle          { $self OnTrickle $jid $e }
             ParticipantUpdate { $self OnParticipants $jid [dict getdef $e participants [list $e]] }
@@ -695,7 +713,7 @@ tacky::type::macro livekit_engine {ns} {
     # published it (TrackPublished) its media goes out on a line of its own
     # in a new offer (tacky::media republishTrack), as the SFU knows a track
     # by its SSRCs. Sess `lost`: CID -> 1 once it is published again and
-    # its offer is due. One offer at a time (`pub_busy`): the answer to the
+    # its offer is due. One offer at a time (PubOffer): the answer to the
     # one before would be taken for this one's. A backend that cannot (the
     # page's, the host app's) joins the SFU again instead when the
     # permission is back, as when the SFU asks for it. The microphone and
@@ -782,11 +800,68 @@ tacky::type::macro livekit_engine {ns} {
         $self Republish $jid
     }
 
-    # The publisher's offer answered, or its answer not to come.
+    # The publisher's offers, one at a time (since 1.5.0 every one: the
+    # camera's and the screen's used to go out over an unanswered one, and
+    # the answer to the first was then taken for the second's). `pub_busy`
+    # from the moment one is asked of the backend until the SFU's answer is
+    # applied (PubSettled); one wanted meanwhile is `pub_next`, a single
+    # offer made once the answer is in, carrying whatever was added or
+    # taken off since. An answer that does not come in PUB_WAIT_MS holds
+    # the next no longer (Tick): a call never waits for good on an SFU
+    # that lost an offer. Only where the offers are made when we ask (the
+    # backends in this process): the page and the host app make theirs
+    # themselves, and those go out as they come, as before.
+    method OffersOurs {} {
+        expr {![catch {::tacky::media backend} b] && $b in {webrtc datachannel}}
+    }
+
+    proc PubWaitMs {} "
+        if {\[info exists ${ns}::PUB_WAIT_MS\]} { return \[set ${ns}::PUB_WAIT_MS\] }
+        return 10000
+    "
+
+    method PubOffer {jid} {
+        if {![dict exists $Sess $jid]} return
+        set pc [$self Pc $jid pub]
+        if {$pc eq ""} return
+        if {![$self OffersOurs]} {
+            $self MediaCatch $jid setLocalDescription $pc -type offer
+            return
+        }
+        set now [tacky::clock milliseconds]
+        if {[dict get $Sess $jid pub_busy]} {
+            if {$now - [dict getdef [dict get $Sess $jid] pub_since $now] < [PubWaitMs]} {
+                dict set Sess $jid pub_next 1
+                return
+            }
+            jlog inform "[$self LogTag]: $jid: the SFU left our publisher's offer unanswered; the next one goes"
+        }
+        dict set Sess $jid pub_next 0
+        dict set Sess $jid pub_busy 1
+        dict set Sess $jid pub_since $now
+        # The offer about to come is of the pc as it is now: a camera
+        # being added is in it (CameraOffered).
+        dict set Sess $jid pub_stale 0
+        if {![$self MediaCatch $jid setLocalDescription $pc -type offer]} {
+            dict set Sess $jid pub_busy 0
+        }
+    }
+
+    # The publisher's offer answered, or its answer not to come: the one
+    # that waited goes, with the lost tracks published again in it.
     method PubSettled {jid} {
         if {![dict exists $Sess $jid]} return
         dict set Sess $jid pub_busy 0
         $self Republish $jid
+        if {![dict exists $Sess $jid] || [dict get $Sess $jid pub_busy]} return
+        if {[dict getdef [dict get $Sess $jid] pub_next 0]} { $self PubOffer $jid }
+    }
+
+    # An offer the SFU never answered holds the queued one no longer.
+    method PubTick {jid now} {
+        set s [dict get $Sess $jid]
+        if {![dict get $s pub_busy] || ![dict getdef $s pub_next 0]} return
+        if {$now - [dict getdef $s pub_since $now] >= [PubWaitMs]} { $self PubOffer $jid }
     }
 
     # The lost tracks the SFU published again, sent again.
@@ -805,8 +880,7 @@ tacky::type::macro livekit_engine {ns} {
             set offer 1
         }
         if {!$offer} return
-        dict set Sess $jid pub_busy 1
-        $self MediaCatch $jid setLocalDescription [$self Pc $jid pub] -type offer
+        $self PubOffer $jid
     }
 
     # A full rejoin of the SFU: a new token, a new session.
@@ -952,7 +1026,7 @@ tacky::type::macro livekit_engine {ns} {
             if {![$self E2eeOrFail bind $jid $pub video -direction send]} return
             $self Announce $jid video
         }
-        $self MediaCatch $jid setLocalDescription $pub -type offer
+        $self PubOffer $jid
         dict set Sess $jid state joined
         dict set Sess $jid tries 0
         dict set Sess $jid lost_at ""
@@ -1056,9 +1130,13 @@ tacky::type::macro livekit_engine {ns} {
         switch -- [dict get $ev type] {
             localDescription {
                 if {$which eq "pub"} {
+                    if {![dict get $Sess $jid pub_busy]} {
+                        # The page's own offer: nobody asked for it.
+                        dict set Sess $jid pub_since [tacky::clock milliseconds]
+                    }
                     dict set Sess $jid pub_busy 1
                     $self CameraOffered $jid [dict get $ev sdp]
-                    $self Lk session offer $lk [dict get $ev sdp]
+                    dict set Sess $jid pub_offer_id [$self Lk session offer $lk [dict get $ev sdp]]
                 } else {
                     $self Lk session answer $lk [dict get $ev sdp]
                 }
@@ -1860,6 +1938,9 @@ tacky::type::macro livekit_engine {ns} {
         # told each watch's end already).
         foreach identity [dict keys [$self SG $jid watch]] { $self WatchOff $jid $identity "" 0 }
         dict set Sess $jid pub_busy 0
+        dict set Sess $jid pub_next 0
+        dict set Sess $jid pub_stale 0
+        dict set Sess $jid pub_offer_id 0
         foreach k {held unsubscribed key_wait resent streams track_ids preview published lost speakers mutes
                 screen sharing screens lktracks track_src watch watch_told screen_sids gated screen_last ptracks
                 track_chan watch_key} {
@@ -2332,7 +2413,10 @@ tacky::type::macro livekit_engine {ns} {
             $self TrackRefused $jid $pc video camera
             return
         }
-        $self MediaCatch $jid setLocalDescription $pc -type offer
+        # An offer asked before the camera was there may be still to come:
+        # it says nothing of the camera (CameraOffered).
+        if {[dict get $Sess $jid pub_busy] && [$self OffersOurs]} { dict set Sess $jid pub_stale 1 }
+        $self PubOffer $jid
     }
 
     # The publisher's offer SDP while a camera is being added: with a
@@ -2343,6 +2427,9 @@ tacky::type::macro livekit_engine {ns} {
     method CameraOffered {jid sdp} {
         set want [dict get $Sess $jid adding]
         if {$want eq ""} return
+        # The offer asked before the camera was added: the camera's is
+        # queued behind it (PubOffer).
+        if {[dict getdef [dict get $Sess $jid] pub_stale 0] && [SdpVideoSends $sdp] <= [dict getdef [dict get $Sess $jid screen] on 0]} return
         # A screen shared already sends one video line of its own.
         if {[SdpVideoSends $sdp] <= [dict getdef [dict get $Sess $jid screen] on 0]} {
             $self CameraFailed $jid ""
@@ -2593,7 +2680,7 @@ tacky::type::macro livekit_engine {ns} {
                             -source screen_share_audio -muted 0
                     }
                 }
-                $self MediaCatch $jid setLocalDescription $pc -type offer
+                $self PubOffer $jid
             }
             dict set Sess $jid screen [dict create on 1 track 1 native $native audio $sound]
         } else {

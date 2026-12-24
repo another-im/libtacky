@@ -70,6 +70,12 @@ proc ::tacky::matrixrtc::session {sub args} {
         feed { set e $::mxr::lk::Feed; set ::mxr::lk::Feed {}; return $e }
         out { set o $::mxr::lk::Out; set ::mxr::lk::Out {}; return $o }
         tick { return {} }
+        offer {
+            # The offer's id, as the native session answers it, where a
+            # test counts them (OfferId).
+            if {[info exists ::mxr::lk::OfferId]} { return [incr ::mxr::lk::OfferId] }
+            return ""
+        }
         default { return "" }
     }
 }
@@ -215,6 +221,7 @@ proc ::mxr::reset {} {
     set ::tacky::xmpp::client::matrixrtc::EXPIRES_MS 14400000
     set ::tacky::xmpp::client::matrixrtc::REFRESH_HEADROOM_MS 5000
     set ::tacky::xmpp::client::matrixrtc::RESUME_DELAYS_MS {500 1000 2000 4000 7000}
+    unset -nocomplain ::tacky::xmpp::client::matrixrtc::PUB_WAIT_MS ::mxr::lk::OfferId
     set ::tacky::xmpp::client::matrixrtc::RESUME_BUDGET_MS 30000
     set ::tacky::xmpp::client::matrixrtc::HOLD_MS 10000
     set ::tacky::xmpp::client::matrixrtc::KEY_WAIT_MS 10000
@@ -2269,6 +2276,8 @@ test matrixrtc-a-share-the-sfu-takes-down-is-over-and-can-be-made-again \
             mockmedia::capabilities [dict replace $mockmedia::DEFAULT_CAPS renegotiate 1 screenCapture 1]
             ::tacky::media open $backend
             ::mxr::joined
+            # The join's offer answered, as an SFU does.
+            ::mxr::sfu [dict create type PublisherAnswer sdp v=0 id 0 mids {}]
             set jid $::mxg::BOBJID
             set adds {{} { llength [lsearch -all -index 2 [::mxr::lk::calls session add_track] screen] }}
             c groupcall set_screen_share -jid $jid -enabled 1
@@ -2306,6 +2315,111 @@ test matrixrtc-a-share-the-sfu-takes-down-is-over-and-can-be-made-again \
         ::tacky::media open mock
         set out
     } -result {{0 {screen sharing ended: the call's server took it down} 0 {-id {}} screen 0 1 0 screen 0 0 2 {TR_s3 1}} {0 {screen sharing ended: the call's server took it down} 0 {} screen 0 1 0 {} 1 0 2 {TR_s3 1}}}
+
+# The publisher's offers, one at a time (PubOffer): on a backend in this
+# process, whose offers are made when asked.
+proc ::mxr::webrtcMock {args} {
+    ::tacky::media register webrtc ::mockmedia::Op
+    ::mockmedia::capabilities [dict replace $::mockmedia::DEFAULT_CAPS renegotiate 1 screenCapture 1 {*}$args]
+    ::tacky::media open webrtc
+}
+proc ::mxr::offers {} { llength [::mockmedia::calls SetLocalDescription] }
+set ::mxr::SDP_AV "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendonly\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=sendonly\r\n"
+set ::mxr::SDP_A "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendonly\r\n"
+
+test matrixrtc-a-second-publisher-offer-waits-for-the-first-ones-answer \
+    {on a backend in this process the publisher makes one offer at a time: the camera added while the join's offer is unanswered is offered only once the SFU answered, a second change meanwhile rides the same queued offer, and nothing more goes after its answer; an offer that came before the camera was added does not fail the camera} \
+    {*}$::mxr::env -body {
+        ::mxr::webrtcMock
+        ::mxr::up
+        ::mxr::bobJoins $::mxg::BOBJID
+        c groupcall join -jid $::mxg::BOBJID -video 0
+        ::mxg::pump
+        ::mxr::sfu [dict create type Joined sid PA_me identity "$::mxg::ME:[::mxg::devOf c]" \
+            ice_servers {} participants [list [dict create sid PA_bob identity "$::mxg::BOB:BOBPHONEAA"]]]
+        ::mxg::pump
+        set pub [lindex [mockmedia::calls CreatePeer] 1 0]
+        set out [::mxr::offers]
+        c groupcall set_video -jid $::mxg::BOBJID -on 1
+        ::mxg::pump
+        lappend out [::mxr::offers]
+        # The join's offer, made before the camera: no video in it.
+        mockmedia::drive localDescription $pub $::mxr::SDP_A offer
+        ::mxg::pump
+        lappend out [llength [::mxr::ev <Warning>]] [::mxr::offers]
+        ::mxr::sfu [dict create type PublisherAnswer sdp v=0 id 0 mids {}]
+        ::mxg::pump
+        lappend out [::mxr::offers]
+        # Two more changes while the camera's offer is out: one offer for both.
+        mockmedia::drive localDescription $pub $::mxr::SDP_AV offer
+        c matrixrtc PubOffer $::mxg::BOBJID
+        c matrixrtc PubOffer $::mxg::BOBJID
+        lappend out [::mxr::offers]
+        ::mxr::sfu [dict create type PublisherAnswer sdp v=0 id 0 mids {}]
+        ::mxg::pump
+        lappend out [::mxr::offers]
+        ::mxr::sfu [dict create type PublisherAnswer sdp v=0 id 0 mids {}]
+        ::mxg::pump
+        set st [lindex [c groupcall get -jid $::mxg::BOBJID] 0]
+        lappend out [::mxr::offers] [dict get $st camera] [llength [mockmedia::calls SetRemoteDescription]]
+        ::tacky::media open mock
+        set out
+    } -result {1 1 0 1 2 2 3 3 1 3}
+
+test matrixrtc-an-offer-unanswered-when-the-sfu-socket-went-is-made-again \
+    {an offer of the publisher still unanswered when the SFU's socket dropped is made again once the session is resumed, so the camera it carried goes out; with nothing unanswered the resume makes no offer} \
+    {*}$::mxr::env -body {
+        set ::tacky::xmpp::client::matrixrtc::RESUME_DELAYS_MS {30 60 120}
+        ::mxr::webrtcMock
+        ::mxr::joined
+        ::mxr::sfu [dict create type PublisherAnswer sdp v=0 id 0 mids {}]
+        set pub [lindex [mockmedia::calls CreatePeer] 1 0]
+        set out {}
+        ::mxr::ws::event [dict create type close code 1006 reason gone]
+        ::mxr::wait 150
+        ::mxr::sfu [dict create type Reconnected]
+        ::mxg::pump
+        lappend out [::mxr::offers]
+        c groupcall set_video -jid $::mxg::BOBJID -on 1
+        ::mxg::pump
+        mockmedia::drive localDescription $pub $::mxr::SDP_AV offer
+        lappend out [::mxr::offers]
+        ::mxr::ws::event [dict create type close code 1006 reason gone]
+        ::mxr::wait 150
+        ::mxr::sfu [dict create type Reconnected]
+        ::mxg::pump
+        lappend out [::mxr::offers] [dict get [lindex [c groupcall get -jid $::mxg::BOBJID] 0] phase]
+        ::tacky::media open mock
+        set out
+    } -result {1 2 3 live}
+
+test matrixrtc-an-answer-that-never-comes-does-not-hold-the-next-offer-for-good \
+    {an SFU that leaves the publisher's offer unanswered holds the queued one for PUB_WAIT_MS, then it goes (the tick); and the answer to an offer another has replaced, named by the id the SFU repeats, is not applied} \
+    {*}$::mxr::env -body {
+        set ::tacky::xmpp::client::matrixrtc::PUB_WAIT_MS 200
+        set ::mxr::lk::OfferId 0
+        ::mxr::webrtcMock
+        ::mxr::joined
+        ::mxr::sfu [dict create type PublisherAnswer sdp v=0 id 0 mids {}]
+        set pub [lindex [mockmedia::calls CreatePeer] 1 0]
+        c matrixrtc PubOffer $::mxg::BOBJID
+        mockmedia::drive localDescription $pub $::mxr::SDP_A offer
+        c matrixrtc PubOffer $::mxg::BOBJID
+        set out [::mxr::offers]
+        ::mxr::tick
+        lappend out [::mxr::offers]
+        mockmedia::drive localDescription $pub $::mxr::SDP_A offer
+        set n [llength [mockmedia::calls SetRemoteDescription]]
+        # The late answer to the first, then the second's.
+        ::mxr::sfu [dict create type PublisherAnswer sdp v=0 id 1 mids {}]
+        ::mxg::pump
+        lappend out [expr {[llength [mockmedia::calls SetRemoteDescription]] - $n}]
+        ::mxr::sfu [dict create type PublisherAnswer sdp v=0 id 2 mids {}]
+        ::mxg::pump
+        lappend out [expr {[llength [mockmedia::calls SetRemoteDescription]] - $n}]
+        ::tacky::media open mock
+        set out
+    } -result {2 3 0 1}
 
 test matrixrtc-a-participants-shared-screen-is-their-screen-in-the-state-once-watched \
     {bob's screen-share track (TrackSource SCREEN_SHARE in the SFU's ParticipantUpdate) is groupcall <ScreenShare> for bob and unsubscribed at the SFU (watched by choice since 1.3.0-rc11); its video, come before the SFU had the unsubscription, is not played; watch_stream subscribes it and plays it as his participant's screen in the state (not his stream), <StreamWatch> 1 with it; the track gone from his next update is <ScreenShare> off, <StreamWatch> 0 and the screen empty} \
