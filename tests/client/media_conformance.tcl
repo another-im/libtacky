@@ -39,7 +39,7 @@ namespace eval mediaconform {
         audioDevices audioVolume cameras videoDevice videoChannel
         autoAnswer sdpSanitize trickleIce sharedCapture dataChannel
         audioCalls videoCalls iceRestart restartIce preview dataBackpressure
-        renegotiate screenCapture multiReceive recvonlyOffer sendonly frameTransform frameCryptor
+        renegotiate screenCapture screenTrack multiReceive recvonlyOffer sendonly frameTransform frameCryptor
         simulcast certificate
     }
     variable PC_STATES {new connecting connected disconnected failed closed}

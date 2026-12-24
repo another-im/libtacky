@@ -1180,10 +1180,26 @@ tacky::type tacky_calls {
     # (`media backends`). A frontend that shows "calls on the fallback"
     # reads it here.
     # screen: set_video -source screen works here (since 1.2.0).
+    # screen_with_camera (since 1.5.0, issue #101): in a call on an SFU
+    # (MatrixRTC, a MUX voice channel) the screen is shared while the
+    # camera is on and either is turned without the other. The page does
+    # (it captures both itself, and adds and removes its screen's track);
+    # a backend in this process does when the screen has a track of its
+    # own beside the camera's (`screenTrack`); the host app's media, which
+    # takes no track of ours mid-call, and a backend with one video sender
+    # do not. A one-to-one call and a Muji call carry one video either way.
     tackymethod status {args} {
         return [dict create media [::tacky::media status] \
             backends [::tacky::media backends] \
-            screen [expr {[$self NativeBackend] && [::tacky::media capability screenCapture]}]]
+            screen [expr {[$self NativeBackend] && [::tacky::media capability screenCapture]}] \
+            screen_with_camera [$self ScreenWithCamera]]
+    }
+
+    method ScreenWithCamera {} {
+        set b [::tacky::media backend]
+        if {$b in {"" host} || ![::tacky::media capability renegotiate]} { return 0 }
+        if {![$self NativeBackend]} { return 1 }
+        expr {[::tacky::media capability screenCapture] && [::tacky::media capability screenTrack]}
     }
 
     # Every call in flight, one dict each, unordered. The only way to

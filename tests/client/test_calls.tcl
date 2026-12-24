@@ -99,7 +99,7 @@ test calls-status-is-the-media-layers {calls status reports what calls run on: t
             [expr {[dict get $st media] eq [::tacky::media status]}] \
             [expr {[dict get $st backends] eq [::tacky::media backends]}] \
             [expr {$open in {datachannel webrtc remote}}] [dict get $st backends $open]
-    } -result {{backends media screen} 1 1 1 open}
+    } -result {{backends media screen screen_with_camera} 1 1 1 open}
 
 # -- Outbound JMI --
 

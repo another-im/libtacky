@@ -1276,6 +1276,24 @@ test video-native-screen-not-captured {a backend that captures no screen: set_vi
             [catch {c.calls set_video -sid $sid -on 1 -source window} err] $err
     } -result {1 {set_video: this media backend captures no screen} 0 {} 1 {set_video: -source must be camera or screen}}
 
+test video-native-screen-with-camera-is-said {calls status' screen_with_camera (issue #101), what a host reads before it offers camera and screen at once in a call on an SFU: 0 on a backend in this process with one video sender, though it captures a screen and renegotiates; 1 once its screen has a track of its own (screenTrack); 0 again where no screen is captured} \
+    {*}$native_env -body {
+        set out [dict get [c.calls status] screen_with_camera]
+        foreach caps {{screenCapture 1 renegotiate 1} {screenCapture 1 renegotiate 1 screenTrack 1}
+                {screenCapture 0 renegotiate 1 screenTrack 1} {screenCapture 1 renegotiate 0 screenTrack 1}} {
+            mockrtc::caps $caps
+            tacky_media_reopen
+            lappend out [dict get [c.calls status] screen_with_camera]
+        }
+        set out
+    } -result {0 0 1 0 0}
+
+test video-remote-screen-with-camera-is-said {the page's backend captures both itself and adds its screen's track to a call on an SFU: calls status' screen_with_camera is 1, its screen (set_video source screen) 0} \
+    {*}$video_env -body {
+        set st [c.calls status]
+        list [::tacky::media backend] [::tacky::media capability renegotiate] [dict get $st screen] [dict get $st screen_with_camera]
+    } -result {remote 1 0 1}
+
 test video-remote-screen-source-refused {the page's backend: -source screen is an error, the page shares its own} \
     {*}$video_env -body {
         set sid [v_call]
