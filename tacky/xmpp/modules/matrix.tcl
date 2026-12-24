@@ -6514,6 +6514,9 @@ tacky::type tacky_matrix {
         catch {set p [$client muc PrivacyOf $b]}
         if {$id eq ""} {
             set reason no_user
+        } elseif {[$client has mux] && ![catch {$client mux IsClearChannel $b} is] && $is} {
+            # A MUX channel in the clear: one channel, one mode.
+            set reason clear_channel
         } elseif {![dict get $p known]} {
             set reason unknown_room
         } elseif {![dict get $p non_anonymous]} {

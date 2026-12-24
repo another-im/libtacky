@@ -680,6 +680,26 @@ test cebimport-a-second-import-adds-nothing-twice \
             [dict get $b omemo] [dict get $b created] [llength [::ceb::stored]]
     } -result {6 imported 0 6 kept 0 36}
 
+test cebimport-a-mux-channel-s-mode-is-not-moved \
+    {since 1.5.0-beta1: a backup read into an account here leaves a MUX channel's kept mode: one known as encrypted takes no claim that it is clear, its history in the clear or not; a fresh account learns it anew} \
+    -setup { set cfg [::ceb::install]; ::ceb::devices } -cleanup { ::ceb::uninstall $cfg } -body {
+        t account add -acc alice@example.com -password $::ceb::PASSWORD
+        set lobby hall@[jid domain $::ceb::ROOM]
+        set cl [t client alice@example.com]
+        $cl mux KeepChannel $::ceb::ROOM [dict create room $lobby kind text]
+        set path [::ceb::write [::ceb::seal 2 [::ceb::json [::ceb::rows]]]]
+        t account import_conversations_backup -path $path -password $::ceb::PASSWORD -enable 0 -replace_omemo 1
+        set cl [t client alice@example.com]
+        set r [list [expr {"in the room" in [::ceb::stored]}] \
+            [[$cl store] module_get_text [$cl account_id] mux_mode [list $::ceb::ROOM]]]
+        # As at the next start: read from the store.
+        set m [tacky_mux create %AUTO% -client $cl]
+        $m KeepChannel $::ceb::ROOM [dict create room $lobby kind text requires https://ns.another.im/mux/clear/0]
+        lappend r [$m MustEncrypt $::ceb::ROOM] [$m IsClearChannel $::ceb::ROOM]
+        $m destroy
+        set r
+    } -result {1 encrypted 1 0}
+
 test cebimport-an-other-identity-here-is-not-replaced-unasked \
     {an account here with an OMEMO identity of another device: the import is refused OMEMO_CONFLICT and changes nothing; with -replace_omemo 1 the backup's device replaces it} \
     -setup { set cfg [::ceb::install]; ::ceb::devices } -cleanup { ::ceb::uninstall $cfg } -body {

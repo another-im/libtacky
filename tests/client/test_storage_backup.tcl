@@ -129,6 +129,46 @@ test storage-backup-plain-then-sealed-beside-a-live-writer \
         list $plain [expr {$plain ? $e1 : "ok"}] $sealed [expr {$sealed ? $e2 : "ok"}] $::_liveSaid
     } -result {0 ok 0 ok {waited waited}}
 
+test storage-backup-carries-the-encrypted-mux-channels-alone \
+    {since 1.5.0-beta1: a MUX channel kept as encrypted is so after a restore; one kept as clear is not written, and a document that says one is clear is not taken: it is learnt again from its service} \
+    -setup {
+        backuptest_stub_tacky
+        lassign [backuptest_newdirs] cfg data cache
+        lassign [backuptest_newdirs] cfg2 data2 cache2
+        tacky_type create ::t -media-backend remote -transient 0 -config-dir $cfg -data-dir $data -cache-dir $cache
+        backuptest_populate ::t $data
+    } -cleanup {
+        catch {t destroy}
+        catch {t2 destroy}
+        backuptest_unstub_tacky
+        file delete -force $cfg $cfg2
+    } -body {
+        set s [tacky_store ::backuptest_src -path [file join $data foo@example.com.aps]]
+        set acc [$s account_id foo@example.com]
+        foreach {jid mode} {r.sealed@m.example encrypted r.voice@m.example sealed r.open@m.example clear} {
+            $s commit [list [::tacky::core::storage::op_module_put_text $acc mux_mode [list $jid] $mode]]
+        }
+        $s destroy
+        set f [file join $cfg me.xml]
+        t storage export -path $f -format plain
+        set ch [open $f]; fconfigure $ch -encoding utf-8; set text [read $ch]; close $ch
+        set out [list [regexp -all {module='mux_mode'} $text]]
+        # A document of someone's making: an encrypted one said to be clear.
+        set forged >[binary encode base64 sealed]<
+        set n [regexp -all $forged $text]
+        set text [string map [list $forged >[binary encode base64 clear]<] $text]
+        set ch [open $f w]; fconfigure $ch -encoding utf-8; puts -nonewline $ch $text; close $ch
+        tacky_type create ::t2 -media-backend remote -transient 0 -config-dir $cfg2 -data-dir $data2 -cache-dir $cache2
+        t2 storage import -path $f -passphrase new
+        set s [tacky_store ::backuptest_dst -path [file join $data2 foo@example.com.aps] -rawkey [t2 storage rawkey]]
+        set acc [$s account_id foo@example.com]
+        foreach jid {r.sealed@m.example r.voice@m.example r.open@m.example} {
+            lappend out [$s module_get_text $acc mux_mode [list $jid]]
+        }
+        $s destroy
+        list $n {*}$out
+    } -result {1 2 encrypted {} {}}
+
 test storage-backup-round-trip \
     {a plaintext install exports, the file inspects without its passphrase, and a fresh install imports it encrypted with the same accounts and a new device's OMEMO state} \
     -setup {

@@ -356,7 +356,7 @@ proc ::t::leave {} {
 # Join ROOM as a MUX channel of the room LOBBY (its disco#info naming the
 # MUX feature and its #channel form), with FEATURES beside; LOBBY ROOM
 # itself makes it the room's lobby.
-proc ::t::joinChannel {features occupants {lobby lab-r@chat.capulet.lit}} {
+proc ::t::joinChannel {features occupants {lobby lab-r@chat.capulet.lit} {requires {}}} {
     variable ROOM; variable JFULL
     c muc join -jid $ROOM -nick juliet
     set q ""
@@ -374,6 +374,7 @@ proc ::t::joinChannel {features occupants {lobby lab-r@chat.capulet.lit}} {
                 j field -var FORM_TYPE -type hidden { j value -body https://ns.another.im/mux/0#channel }
                 j field -var room { j value -body $lobby }
                 j field -var kind { j value -body text }
+                if {[llength $requires]} { j field -var requires { foreach r $requires { j value -body $r } } }
             }
         }
     }]
@@ -448,6 +449,144 @@ test omemo-muc-mux-channel-not-yet-known-waits {a send to a channel known from i
             [expr {[dict get $row server_status] ne "failed"}] \
             [dict get [c omemo room_status -jid $::t::ROOM] reasons]
     } -result {1 0 omemo 1 unknown}
+
+# The room as a clear channel (https://ns.another.im/mux/clear/0), members
+# only and with everyone's JID shown: what OMEMO would be on in by default.
+proc ::t::clearRoom {} {
+    variable ROMEO; variable MERC; variable PRIVATE; variable JBARE
+    up
+    device $ROMEO 11; device $MERC 21
+    publish $ROMEO v2 {11}
+    publish $MERC v2 {21}
+    set ::t::MEMBERS [list $JBARE owner $ROMEO member $MERC member]
+    joinChannel [list {*}$PRIVATE https://ns.another.im/mux/clear/0] \
+        [list [list romeo $ROMEO/garden member occ-romeo]] lab-r@chat.capulet.lit https://ns.another.im/mux/clear/0
+}
+
+test omemo-muc-clear-channel-is-never-encrypted-into {since 1.5.0-beta1: a MUX channel made without encryption, members-only and with everyone's JID shown: OMEMO is off and refused, no switch offered, also with a switch stored on after; a line, a correction, a forward and a -plaintext resend go in the clear} \
+    {*}$::t::common -body {
+        ::t::clearRoom
+        set st [c omemo room_status -jid $::t::ROOM]
+        set out [list [dict get $st enabled] [dict get $st offered] [dict get $st channel] [dict get $st reasons] \
+            [catch {c omemo set_enabled -jid $::t::ROOM -value 1} err opts] [dict get $opts -errorcode]]
+        c setting set -key omemo.enabled.$::t::ROOM -value 1
+        lappend out [c omemo is_enabled -jid $::t::ROOM] [dict get [c omemo chat_state -jid $::t::ROOM] reason]
+        set s [::t::say "in the open"]
+        lappend out [llength [xsearch $s encrypted]] [xsearch $s body -get body]
+        set ts [dict get [lindex [::t::rows] end] timestamp]
+        set id [row_id_of c $::t::ROOM?join $ts]
+        c conn clear
+        c message edit -chat $::t::ROOM?join -id $id -body "in the open air"
+        c message forward -chat $::t::ROOM?join -id $id -to $::t::ROOM?join
+        ::t::settle
+        lappend out [lmap m [::t::sent] { list [llength [xsearch $m encrypted]] [expr {[xsearch $m body] ne ""}] }]
+        c message messagestore markFailed $::t::ROOM?join [dict get [lindex [::t::rows] 0] own_id] delivery
+        c conn clear
+        c message resend -chat $::t::ROOM?join -id $id -plaintext 1
+        ::t::settle
+        lappend out [lmap m [::t::sent] { llength [xsearch $m encrypted] }]
+    } -result {0 0 0 clear_channel 1 {OMEMO ROOM_NOT_ELIGIBLE clear_channel} 0 room_not_eligible 0 {in the open} {{0 1} {0 1}} 0}
+
+test omemo-muc-a-line-goes-by-the-mode-at-its-sending {since 1.5.0-beta1: a line written in the clear while nothing was known of the room, the room then an encrypted channel, goes encrypted and never in the clear; one written for a channel thought encrypted that is clear fails, and goes only when sent again without encryption} \
+    {*}$::t::common -body {
+        # Stored as a line in the clear, waiting; then the channel says what it is.
+        set store [list c message messagestore store]
+        set row [list timestamp 1700000000000000 chat_jid $::t::ROOM?join from_jid $::t::ROOM from_resource juliet \
+            server_id "" raw_xml "" server_status pending]
+        {*}$store [list [dict create {*}$row body "written before" own_id w1 encryption ""]]
+        ::t::channelRoom
+        c conn clear
+        c message RetrySend [dict create chat_jid $::t::ROOM?join body "written before" own_id w1 encryption "" reply_id "" reply_to ""]
+        ::t::settle
+        set s [lindex [::t::sent] end]
+        set out [list [llength [::t::sent]] [llength [xsearch $s encrypted]] \
+            [string first "written before" [::tacky::core::xml::write $s]] \
+            [dict get [c message messagestore rowByOwnId $::t::ROOM?join w1] encryption]]
+        # A stanza already built in the clear is not written either.
+        c conn clear
+        {*}$store [list [dict create {*}$row timestamp 1700000000000001 body "built before" own_id w2 encryption ""]]
+        c message WriteOrFail $::t::ROOM?join w2 [j message -to $::t::ROOM -type groupchat -id w2 { j body -body "built before" }]
+        ::t::settle
+        lappend out [llength [::t::sent]] [lmap m [::t::sent] { llength [xsearch $m encrypted] }]
+        set out
+    } -result {1 1 -1 omemo 1 1}
+
+test omemo-muc-a-line-written-as-encrypted-fails-in-a-clear-channel {since 1.5.0-beta1: a line that waited as encrypted, the channel then in the clear, is neither encrypted into it nor sent in the clear by itself: it fails, and goes when the user sends it again without encryption} \
+    {*}$::t::common -body {
+        c message messagestore store [list [dict create timestamp 1700000000000000 chat_jid $::t::ROOM?join \
+            from_jid $::t::ROOM from_resource juliet server_id "" raw_xml "" server_status pending \
+            body "sealed words" own_id w1 encryption omemo]]
+        ::t::clearRoom
+        c conn clear
+        c message RetrySend [dict create chat_jid $::t::ROOM?join body "sealed words" own_id w1 encryption omemo reply_id "" reply_to ""]
+        ::t::settle
+        set row [c message messagestore rowByOwnId $::t::ROOM?join w1]
+        set out [list [llength [::t::sent]] [dict get $row server_status] [dict get $row fail_reason]]
+        c message resend -chat $::t::ROOM?join -id [row_id_of c $::t::ROOM?join [dict get $row timestamp]] -plaintext 1
+        ::t::settle
+        lappend out [lmap m [::t::sent] { list [llength [xsearch $m encrypted]] [xsearch $m body -get body] }]
+    } -result {0 failed encrypt {{0 {sealed words}}}}
+
+test omemo-muc-no-answer-is-no-permission-to-send-in-the-clear {since 1.5.0-beta1: when whether a chat takes lines in the clear cannot be told (the mux module fails), a clear channel's line does not go in the clear; a contact's chat is not touched by it} \
+    {*}$::t::common -body {
+        ::t::clearRoom
+        mock_rename ::tacky_mux MustEncrypt MustEncrypt.real
+        mock_proc ::tacky_mux MustEncrypt {jid} { error "the store is gone" }
+        c conn clear
+        catch {c message send -chat $::t::ROOM?join -body "not now"}
+        ::t::settle
+        set out [list [llength [lmap m [::t::sent] { if {[llength [xsearch $m encrypted]]} continue; set m }]] \
+            [c message MustEncrypt $::t::ROOM?join] [c message MustEncrypt tybalt@capulet.lit]]
+        mock_rename ::tacky_mux MustEncrypt {}
+        mock_rename ::tacky_mux MustEncrypt.real MustEncrypt
+        set s [::t::say "now it goes"]
+        lappend out [llength [xsearch $s encrypted]] [xsearch $s body -get body]
+    } -result {0 1 0 0 {now it goes}}
+
+test omemo-muc-an-error-of-mux-is-no-leave-to-send-in-the-clear {since 1.5.0-beta1: when mux cannot say whether a room is an encrypted channel, OMEMO is on there and nothing beside the messages (a WebXDC update, a call's invitation, a meeting, a room's timer or pin) takes it for a chat in the clear; an error of the omemo module the same; a contact is made no room by it} \
+    {*}$::t::common -body {
+        ::t::clearRoom
+        set chat $::t::ROOM?join
+        set ask {{chat} {
+            list [c omemo is_enabled -jid $chat] [c message OutgoingEncMode $chat groupchat] \
+                [expr {[catch {c webxdc Seal send_update $chat} r] ? "refused" : $r}] [c webxdc ClearAccepted $chat] \
+                [expr {[catch {c groupcall Seal $chat} r] ? "refused" : $r}]
+        }}
+        set out [list [apply $ask $chat]]
+        mock_rename ::tacky_mux SealedByOmemo SealedByOmemo.real
+        mock_proc ::tacky_mux SealedByOmemo {jid} { error "the store is gone" }
+        lappend out [lrange [apply $ask $chat] 0 1] [expr {"clear" in [apply $ask $chat]}] \
+            [c webxdc ClearAccepted $chat] [c omemo IsRoom tybalt@capulet.lit]
+        mock_rename ::tacky_mux SealedByOmemo {}
+        mock_rename ::tacky_mux SealedByOmemo.real SealedByOmemo
+        mock_rename ::tacky_omemo IsEnabled IsEnabled.real
+        mock_proc ::tacky_omemo IsEnabled {jid} { error "the store is gone" }
+        lappend out [expr {"clear" in [list [expr {[catch {c webxdc Seal send_update $chat} r] ? "refused" : $r}] \
+            [expr {[catch {c groupcall Seal $chat} r] ? "refused" : $r}]]}] [c webxdc ClearAccepted $chat] \
+            [catch {c message OutgoingEncMode $chat groupchat}] [catch {c meetings RefuseEncrypted invite $chat}]
+        mock_rename ::tacky_omemo IsEnabled {}
+        mock_rename ::tacky_omemo IsEnabled.real IsEnabled
+        set out
+    } -result {{0 {} clear 1 clear} {1 omemo} 0 0 0 0 0 1 1}
+
+test omemo-muc-an-encrypted-channel-that-says-clear-is-sealed-still {since 1.5.0-beta1: an encrypted channel whose disco#info says it is clear now: lines, corrections and a plaintext resend never leave in the clear} \
+    {*}$::t::common -body {
+        c mux KeepChannel $::t::ROOM [dict create room lab-r@chat.capulet.lit kind text]
+        ::t::clearRoom
+        set s [::t::say "sealed all the same"]
+        set out [list [c omemo is_enabled -jid $::t::ROOM] [llength [xsearch $s encrypted]] \
+            [string first "sealed all" [::tacky::core::xml::write $s]]]
+        # Its record gone, and no encryption in this build: nothing goes.
+        c mux KeepChannel $::t::ROOM ""
+        mock_rename ::tacky_omemo IsEnabled IsEnabled.real
+        mock_proc ::tacky_omemo IsEnabled {jid} { return 0 }
+        c conn clear
+        catch {c message send -chat $::t::ROOM?join -body "never plain"}
+        ::t::settle
+        mock_rename ::tacky_omemo IsEnabled {}
+        mock_rename ::tacky_omemo IsEnabled.real IsEnabled
+        lappend out [llength [lmap m [::t::sent] { if {[llength [xsearch $m encrypted]]} continue; set m }]]
+    } -result {1 1 -1 0}
 
 test omemo-muc-mux-lobby-stays-in-the-clear {a MUX room's lobby (its own JID) is no channel: semi-anonymous, in the clear, switch refused as for any open room} \
     {*}$::t::common -body {

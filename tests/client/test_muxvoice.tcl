@@ -1885,6 +1885,62 @@ test muxvoice-a-channel-seen-encrypted-is-pinned-and-a-clear-join-is-refused \
             [c groupcall in_call -jid $VC] [c muxvoice PinOf $VC] [llength [emitted <Left>]]
     } -result [list pairwise pairwise $ROOM {{e2ee-downgrade pairwise}} 0 0 0 pairwise 1]
 
+foreach {how vars} {info {} info {feature} item {}} {
+    test muxvoice-a-voice-channel-marked-clear-never-publishes-unencrypted-$how-[llength $vars] \
+        {since 1.5.0-beta1: a voice channel whose item or disco#info carries the clear mark (https://ns.another.im/mux/clear/0) and whose voice#e2ee is none: refused no-e2ee, with -allow_downgrade too, no <join/> sent and no SFU dialled; also once the mark is gone; its chat is an encrypted channel; a call with frame encryption is joined} \
+        {*}$vc_env -body {
+            set mark https://ns.another.im/mux/clear/0
+            if {$how eq "item"} {
+                c mux LearnItem $ROOM [dict create jid $VC name x kind voice position 1 category "" requires [list $mark] \
+                    encryption omemo autojoin 0 node ""]
+            } else {
+                set plain [dict get $::handlers info]
+                on info [list apply {{plain mark vars iq p} {
+                    lassign [{*}$plain $iq $p] kind q
+                    if {$kind ne "result"} { return [list $kind $q] }
+                    set kids [lmap n [dict get $q children] {
+                        if {[llength $vars] || [dict get $n tag] ne "x"
+                                || [lindex [xsearch $n field value -gather body] 0] ne "https://ns.another.im/mux/0#channel"} {
+                            set n
+                        } else {
+                            form https://ns.another.im/mux/0#channel [list kind voice room $::ROOM requires $mark]
+                        }
+                    }]
+                    if {[llength $vars]} { lappend kids [j feature -var $mark] }
+                    ok [dict replace $q children $kids]
+                }} $plain $mark $vars]
+            }
+            set r {}
+            foreach extra {{} {-allow_downgrade 1}} {
+                set ::_emitted {}
+                c groupcall join -jid $VC {*}$extra
+                pump
+                lappend r [warn_codes] [nasked join] [llength $::vc::ws::Conns] [c groupcall in_call -jid $VC]
+            }
+            if {$how ne "item"} { on info $plain }
+            vc_relearn
+            c groupcall join -jid $VC -allow_downgrade 1
+            pump
+            lappend r [nasked join] [c mux EncryptionOf $VC] [c mux IsClearChannel $VC] [c mux VoiceSealed $VC]
+            pk_setup
+            vc_relearn
+            c groupcall join -jid $VC
+            pump
+            lappend r [nasked join]
+        } -result {{{no-e2ee {}}} 0 0 0 {{no-e2ee {}}} 0 0 0 0 omemo 0 1 1}
+}
+
+test muxvoice-the-clear-mark-in-a-call-ends-it \
+    {since 1.5.0-beta1: a call without frame encryption whose channel comes to carry the clear mark is left} \
+    {*}$vc_env -body {
+        joined
+        set in [c groupcall in_call -jid $VC]
+        c mux LearnItem $ROOM [dict create jid $VC name x kind voice position 1 category "" \
+            requires https://ns.another.im/mux/clear/0 encryption omemo autojoin 0 node ""]
+        pump
+        list $in [c groupcall in_call -jid $VC] [nasked leave]
+    } -result {1 0 1}
+
 test muxvoice-a-downgrade-the-user-confirms-joins-and-pins-the-weaker-mode \
     {groupcall join -allow_downgrade 1 on a channel pinned pairwise that now says none: joined in the clear as the user chose, and the pin dropped (store row gone); a later plain join is not refused} \
     {*}$vc_env -body {

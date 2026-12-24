@@ -179,7 +179,9 @@ namespace eval ::tacky_backup {
     # Which per-account state, beyond the tables the specification covers,
     # travels in <module-state/>: the user's own decisions, never a cache and
     # never this device's keys. OMEMO is listed by key prefix.
-    variable ModulesKept   {setting roster bookmarks}
+    # A MUX channel's mode (mux.tcl ModeOf) only where it is encrypted: a
+    # clear one is learnt again from its service.
+    variable ModulesKept   {setting roster bookmarks mux_mode}
     # The sync store (sync.tcl): its buckets' entries (b:<bid>), what the
     # hosts keep there since 1.3 (drafts, pins, workspaces, chat styles:
     # docs/protocol/sync-0.md 7.1), the account settings of 1.2's place.
@@ -869,6 +871,7 @@ proc ::tacky_backup::WriteUser {store settings passwords {emit ""}} {
     }
     $db eval {SELECT module, key, value FROM module_state WHERE account_id = $acc ORDER BY module, key} r {
         if {![ModuleStateKept $r(module) $r(key)]} continue
+        if {$r(module) eq "mux_mode" && $r(value) ni {encrypted sealed}} continue
         set value [WithoutSecret $r(module) $r(key) $r(value) $secret]
         if {$r(module) eq "sync"} { set value [SyncBucketOut $value $secret] }
         if {$value eq "-"} continue
@@ -2244,6 +2247,7 @@ proc ::tacky_backup::ImportClientChild {el} {
             set key [Attr $el key]
             if {$key eq "" || ![ModuleStateKept $module $key]} return
             set value [UnB64 [Text $el]]
+            if {$module eq "mux_mode" && $value ni {encrypted sealed}} return
             if {$module eq "sync"} {
                 set value [SyncBucketIn $value]
                 if {$value eq ""} return
