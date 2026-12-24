@@ -972,7 +972,7 @@ tacky::type::macro livekit_engine {ns} {
         if {$said ne "" && $said ne $me} {
             jlog inform "[$self LogTag]: $jid: the SFU names us \"$said\", not \"$me\"; our keys stay under \"$me\""
         }
-        dict set Sess $jid self_identity [expr {$said ne "" ? $said : $me}]
+        dict set Sess $jid self_identity [if {$said ne ""} {string cat $said} else {string cat $me}]
         dict set Sess $jid key_identity $me
         # LiveKit's RTCIceServer dicts as the backends take ICE servers:
         # stun:/turn: URLs, a TURN server's credentials in the URL; under
