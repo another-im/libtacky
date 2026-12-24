@@ -1913,12 +1913,13 @@ test matrixrtc-a-camera-the-backend-could-not-add-stays-off \
             [llength [lmap c [mockmedia::calls AddTrack] { if {[lindex $c 1] ne "video"} continue; set c }]]
     } -result {0 0 0 {{the camera could not be added to the call: Permission denied}} 0 0 2 2}
 
-test matrixrtc-the-sdp-video-lines-that-send {SdpVideoSends counts the m=video lines with a port that are not inactive or recvonly} -body {
+test matrixrtc-the-sdp-video-lines-that-send {SdpVideoSends counts the m=video lines that are not rejected, inactive or recvonly; Firefox's bundled one, port 0 with a=bundle-only, sends} -body {
     list [::mxr::P SdpVideoSends "v=0\r\nm=audio 9 X 111\r\nm=video 9 X 96\r\na=sendonly\r\n"] \
         [::mxr::P SdpVideoSends "m=video 0 X 96\r\nm=video 9 X 96\r\na=inactive\r\nm=video 9 X 96\r\na=recvonly\r\n"] \
         [::mxr::P SdpVideoSends "m=video 9 X 96\nm=audio 9 X 111\nm=video 9 X 97\n"] \
-        [::mxr::P SdpVideoSends ""]
-} -result {1 0 2 0}
+        [::mxr::P SdpVideoSends ""] \
+        [::mxr::P SdpVideoSends "v=0\r\na=group:BUNDLE 0 1\r\nm=audio 9 X 111\r\na=mid:0\r\nm=video 0 X 96\r\na=bundle-only\r\na=mid:1\r\na=msid:- camera\r\na=sendonly\r\n" camera]
+} -result {1 0 2 0 1}
 
 test matrixrtc-set-mute-silences-the-mic-and-tells-the-sfu \
     {set_mute takes the publisher's capture gain to zero (and back) and, once the SFU published our audio track, mutes and unmutes that track at the SFU; the state's muted follows; the same value again does nothing; nothing outside a call} \
