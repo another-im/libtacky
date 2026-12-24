@@ -50,12 +50,14 @@
  *       authentication away), so a caller draws a fresh one with `random`
  *       for each seal, or a fresh key.
  *   tacky::crypto::aead_seal_file KEY IV IN OUT  -> ""
- *   tacky::crypto::aead_open_file KEY IV IN ?OUT? -> ""
+ *   tacky::crypto::aead_open_file KEY IV IN ?OUT? ?ALGOS? -> "" or {ALGO digestBytes ...}
  *       The same AES-GCM over files, a piece at a time and never the file
  *       in memory (an attachment of hundreds of megabytes): seal writes
  *       IN's ciphertext and the tag after it to OUT; open reads IN as
- *       ciphertext || tag, writes the plaintext to OUT (none with no OUT:
- *       the tag only checked) and fails with "authentication failed" when
+ *       ciphertext || tag, writes the plaintext to OUT (none with no OUT or
+ *       "": the tag only checked) and, with ALGOS a list of `digest`'s hash
+ *       functions, answers the plaintext's digest under each, taken in the
+ *       same pass; it fails with "authentication failed" when
  *       the tag does not verify -- OUT then holds plaintext that is not to
  *       be trusted, which the caller removes (it writes to a .part). No AAD.
  *       The IV is the caller's to keep fresh, as for aead_seal.
@@ -406,6 +408,9 @@ AeadCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
 /* ---- aead_seal_file, aead_open_file ------------------------------------------ */
 
 #define AEAD_FILE_CHUNK (1024 * 1024)
+#define DIGESTS_MAX 8
+
+static int hash_named(Tcl_Obj *obj);
 
 /* Write `len` bytes of `buf` to `out` (when there is one); 0, or -1 with the
  * error in the interpreter. */
@@ -430,16 +435,34 @@ AeadFileCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
     tacky_crypto_gcm_stream_t *gcm = NULL;
     unsigned char *buf = NULL, tag[TAG_LEN];
     int rc = TCL_ERROR, i;
+    tacky_crypto_digest_t *digest[DIGESTS_MAX] = {NULL};
+    int hash[DIGESTS_MAX];
+    Tcl_Obj **algos = NULL, *result = NULL;
+    Tcl_Size nAlgos = 0, d;
 
-    if (seal ? objc != 5 : (objc != 4 && objc != 5)) {
-        return atcl_wrong_args(interp, 1, objv, seal ? "key iv in out" : "key iv in ?out?");
+    if (seal ? objc != 5 : (objc < 4 || objc > 6)) {
+        return atcl_wrong_args(interp, 1, objv, seal ? "key iv in out" : "key iv in ?out? ?algos?");
+    }
+    if (objc == 6 && Tcl_ListObjGetElements(interp, objv[5], &nAlgos, &algos) != TCL_OK) return TCL_ERROR;
+    if (nAlgos > DIGESTS_MAX) return fail(interp, TACKYCRYPTO_E_ARG, "too many hash functions");
+    for (d = 0; d < nAlgos; d++) {
+        if ((hash[d] = hash_named(algos[d])) == 0) {
+            return fail(interp, TACKYCRYPTO_E_ARG, "unknown hash function");
+        }
     }
     if ((key = atcl_bytes(interp, objv[1], &keyLen)) == NULL) return TCL_ERROR;
     if ((iv = atcl_bytes(interp, objv[2], &ivLen)) == NULL) return TCL_ERROR;
     if (keyLen != 16 && keyLen != 32) return fail(interp, TACKYCRYPTO_E_ARG, "the key is 16 or 32 bytes");
     if (ivLen != 12 && ivLen != 16) return fail(interp, TACKYCRYPTO_E_ARG, "the iv is 12 or 16 bytes");
     if ((in = Tcl_FSOpenFileChannel(interp, objv[3], "rb", 0)) == NULL) return TCL_ERROR;
-    if (objc == 5 && (out = Tcl_FSOpenFileChannel(interp, objv[4], "wb", 0666)) == NULL) goto done;
+    if (objc >= 5 && (seal || Tcl_GetString(objv[4])[0] != '\0')
+        && (out = Tcl_FSOpenFileChannel(interp, objv[4], "wb", 0666)) == NULL) goto done;
+    for (d = 0; d < nAlgos; d++) {
+        if ((digest[d] = tacky_crypto_digest_new(hash[d])) == NULL) {
+            fail(interp, TACKYCRYPTO_E_CRYPTO, "digest failed");
+            goto done;
+        }
+    }
     if ((gcm = tacky_crypto_gcm_stream_new(key, (size_t) keyLen, iv, (size_t) ivLen, seal)) == NULL) {
         fail(interp, TACKYCRYPTO_E_CRYPTO, "cipher setup failed");
         goto done;
@@ -463,6 +486,7 @@ AeadFileCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
                 goto done;
             }
             if (aead_file_write(interp, out, buf, work) != 0) goto done;
+            for (d = 0; d < nAlgos; d++) tacky_crypto_digest_update(digest[d], buf, (size_t) work);
             memmove(buf, buf + work, (size_t) (total - work));
         }
         held = total - work;
@@ -485,14 +509,37 @@ AeadFileCmd(void *cd, Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const objv[])
             goto done;
         }
     }
+    /* Only now, the tag verified, are the digests anyone's to have. */
+    if (nAlgos > 0) {
+        result = Tcl_NewListObj(0, NULL);
+        for (d = 0; d < nAlgos; d++) {
+            unsigned char sum[64];
+            tacky_crypto_digest_t *ctx = digest[d];
+            digest[d] = NULL;
+            if (tacky_crypto_digest_finish(ctx, sum, tacky_crypto_hash_len(hash[d])) != 0) {
+                fail(interp, TACKYCRYPTO_E_CRYPTO, "digest failed");
+                goto done;
+            }
+            Tcl_ListObjAppendElement(NULL, result, algos[d]);
+            Tcl_ListObjAppendElement(NULL, result, atcl_new_bytes(sum, tacky_crypto_hash_len(hash[d])));
+        }
+    }
     if (out != NULL) {
         Tcl_Channel c = out;
         out = NULL;
         if (Tcl_Close(interp, c) != TCL_OK) goto done;
     }
     Tcl_ResetResult(interp);
+    if (result != NULL) {
+        Tcl_SetObjResult(interp, result);
+        result = NULL;
+    }
     rc = TCL_OK;
 done:
+    if (result != NULL) Tcl_BounceRefCount(result);
+    for (d = 0; d < nAlgos; d++) {
+        if (digest[d] != NULL) tacky_crypto_digest_free(digest[d]);
+    }
     if (gcm != NULL) tacky_crypto_gcm_stream_free(gcm);
     if (buf != NULL) {
         tacky_crypto_memzero(buf, AEAD_FILE_CHUNK + TAG_LEN);

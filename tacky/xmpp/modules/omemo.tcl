@@ -241,6 +241,20 @@ namespace eval ::tacky::omemo {
         }
         StreamTo $out [list WholeTo [list media_decrypt $key $iv]] $in
     }
+    # media_decrypt_file with the plaintext's digest under each of $algos
+    # (file.tcl hash_algos), {ALGO digestBytes ...}, taken in the same pass;
+    # $out "" writes the plaintext nowhere.
+    proc media_digest_file {key iv in out algos} {
+        if {$out eq ""} { return [tacky::crypto::aead_open_file $key $iv $in "" $algos] }
+        file mkdir [file dirname $out]
+        set part [PartFor $out]
+        if {[catch {tacky::crypto::aead_open_file $key $iv $in $part $algos} digests opts]} {
+            catch {file delete -force -- $part}
+            return -options $opts $digests
+        }
+        file rename -force -- $part $out
+        return $digests
+    }
     # A scratch file beside $out for its bytes until they are whole:
     # created here, empty and new (O_EXCL), readable by this user alone
     # (0600: an opened file's plaintext sits in it before its tag is

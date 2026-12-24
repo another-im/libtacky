@@ -7211,7 +7211,7 @@ tacky::type tacky_message {
         set desc [dict get $share desc]
         # XEP-0385 4.1: the file's hash, the one SfsNode carries (interop
         # C13), and its description.
-        set hash [$self ShareHash $share]
+        set hashNodes [$self HashNodes $share]
         set nodes [list [j reference -ns urn:xmpp:reference:0 -type data {
             j media-sharing -ns urn:xmpp:sims:1 {
                 j file -ns urn:xmpp:jingle:apps:file-transfer:5 {
@@ -7219,7 +7219,7 @@ tacky::type tacky_message {
                     if {$name ne ""} { j name -body $name }
                     if {[string is entier -strict $size]} { j size -body $size }
                     if {$desc ne ""} { j desc -body $desc }
-                    if {$hash ne ""} { j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body $hash }
+                    foreach n $hashNodes { j #as-is $n }
                     if {$cid ne ""} {
                         # width/height are optional in XEP-0264, so a sender
                         # that did not measure says nothing rather than 0.
@@ -7391,7 +7391,7 @@ tacky::type tacky_message {
         set name [dict get $share name]
         set mime [dict get $share mime]
         set size [dict get $share size]
-        set hash [$self ShareHash $share]
+        set hashNodes [$self HashNodes $share]
         # The thumbnail inline as well, when it is small: at most 16 KiB
         # (21848 base64 characters), the cap MergeThumbnail reads with. An
         # album announcement's (anotherim-desktop reads data: URIs only) and,
@@ -7450,7 +7450,7 @@ tacky::type tacky_message {
                 if {[string is entier -strict $duration] && $duration > 0} {
                     j length -body $duration
                 }
-                if {$hash ne ""} { j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body $hash }
+                foreach n $hashNodes { j #as-is $n }
                 if {[llength $png]} {
                     lassign $png pngB64 pngW pngH
                     j thumbnail -ns urn:xmpp:thumbs:1 -uri "data:image/png;base64,$pngB64" \
@@ -7480,6 +7480,45 @@ tacky::type tacky_message {
                 }
             }
         }]
+    }
+
+    # The <hash/>es (XEP-0300) of a share's <file/>: its sha-256, else those
+    # a forward passes on from the original share (`hashes`, {algo base64}
+    # pairs: WithShareHash).
+    method HashNodes {share} {
+        set hash [$self ShareHash $share]
+        set pairs [if {$hash ne ""} {list [list sha-256 $hash]} else {dict getdef $share hashes {}}]
+        return [lmap p $pairs {
+            j hash -ns urn:xmpp:hashes:2 -algo [lindex $p 0] -body [lindex $p 1]
+        }]
+    }
+
+    # A share of $row about to be forwarded, with the hash the forward tells:
+    # XEP-0448 wants one with an encrypted file, and the row of a file
+    # received carries none (ExpectAttachmentHashes keeps them with the file
+    # module). Its own when it has one, else what the file module knows or
+    # reads once of the file here (ForwardHashes); kept on the forward's row, so a
+    # retry and a forward of it say the same.
+    method WithShareHash {chatJid row share} {
+        set url [dict get $share url]
+        if {![is_remote_attachment_url $url]} { return $share }
+        if {[dict getdef $share sha256 ""] ne ""} { return $share }
+        set path [dict getdef $share path ""]
+        set from [HashAuthorKey $chatJid [dict get $row from_jid] [dict getdef $row occupant_id ""]]
+        set pairs [$client file ForwardHashes $url $from $path]
+        if {[lindex $pairs 0 0] eq "sha-256"} {
+            dict set share sha256 [lindex $pairs 0 1]
+        } elseif {[llength $pairs]} {
+            dict set share hashes $pairs
+        } elseif {[dict exists $share hashes]} {
+            # What the row was forwarded with, less what failed since.
+            set failed [$client file FailedHashes $url]
+            dict set share hashes [lmap p [dict get $share hashes] {
+                if {$p in $failed} continue
+                set p
+            }]
+        }
+        return $share
     }
 
     # A share's sha-256 (base64): the hash the send took (an album's, a
@@ -9190,9 +9229,8 @@ tacky::type tacky_message {
     # oneself, a stranger, a user of a gateway (XEP-0100: Telegram's,
     # Matrix's), whose files a device of theirs never takes --, "1" when
     # a device of the contact can take a file of $size now
-    # (DirectTarget), "0" when none can (none online, or none taking
-    # XEP-0234; in an OMEMO chat none taking JET). Nothing waits for a
-    # device to come online: a direct send needs one there.
+    # (DirectTarget), "0" when none can (DirectRefusal says why). Nothing
+    # waits for a device to come online: a direct send needs one there.
     method DirectOffer {chatJid size} {
         if {[IsMucChatJid $chatJid] || [$self IsSelfChat $chatJid]} { return "" }
         if {[string first @ $chatJid] < 0 || [string first / $chatJid] >= 0} { return "" }
@@ -9202,6 +9240,26 @@ tacky::type tacky_message {
             return ""
         }
         expr {[$self DirectTarget $chatJid $size 1] ne "" ? 1 : 0}
+    }
+
+    # Why DirectOffer answers 0, as jinglefile `refusal` has it: offline,
+    # unknown, unsupported or {too-large LIMIT}.
+    method DirectRefusal {chatJid size} {
+        lassign [$self DeriveAddressing $chatJid] msgType
+        set encrypt [expr {[$self OutgoingEncMode $chatJid $msgType] eq "omemo"}]
+        return [$client jinglefile refusal [jid bare $chatJid] $size $encrypt]
+    }
+
+    # DirectOffer as a failed upload's <Status> says it: {} or -direct,
+    # with 0 the reason and, when the size is it, the limit in bytes.
+    method DirectStatus {chatJid size} {
+        set offer [$self DirectOffer $chatJid $size]
+        if {$offer eq ""} { return {} }
+        if {$offer} { return {-direct 1} }
+        lassign [$self DirectRefusal $chatJid $size] word limit
+        set out [list -direct 0 -direct_reason $word]
+        if {$limit ne ""} { lappend out -direct_limit $limit }
+        return $out
     }
 
     # Whether this build can PUT a file itself: the backend's transfer backend
@@ -9299,8 +9357,10 @@ tacky::type tacky_message {
     # send that fails too leaves the row failed with the upload's words.
     # Refused (an error) for a row that is no failed file of ours with
     # its file on this device, an album, and a chat no device of which
-    # can take it now (DirectOffer: a room, a gateway's user, a stranger,
-    # a contact with no capable device online).
+    # can take it now: errorcode {TACKY MESSAGE SEND_DIRECT WORD ?LIMIT?}
+    # with DirectRefusal's word (unsupported where DirectOffer is "": a
+    # room, a gateway's user, a stranger), which the error's own words
+    # begin with after `send_direct: `, as a host gets those alone.
     tackymethod send_direct {args} {
         set args [$self RowArgs $args]
         array set opts {-chat "" -timestamp ""}
@@ -9321,15 +9381,28 @@ tacky::type tacky_message {
             error "send_direct: the file is not on this device"
         }
         set size [file size $path]
-        if {[$self DirectOffer $chatJid $size] ne "1"} {
-            error "send_direct: no device of [jid bare $chatJid] can take the file directly now"
+        set offer [$self DirectOffer $chatJid $size]
+        if {$offer ne "1"} {
+            set why unsupported
+            if {$offer ne ""} { set why [$self DirectRefusal $chatJid $size] }
+            lassign $why word limit
+            set bare [jid bare $chatJid]
+            return -code error -errorcode [list TACKY MESSAGE SEND_DIRECT {*}$why] \
+                "send_direct: $word, [switch -- $word {
+                    offline { string cat "no device of $bare is online" }
+                    unknown { string cat "what the devices of $bare can take is not known yet" }
+                    too-large { string cat "$bare can take at most $limit bytes directly" }
+                    default { string cat "no device of $bare can take a file directly" }
+                }]"
         }
         set target [$self DirectTarget $chatJid $size 1]
         set oid [dict get $row own_id]
         set ts [dict get $row timestamp]
         set encMode [dict getdef $row encryption ""]
         set why [dict getdef $row error ""]
-        if {$why eq ""} { set why "the upload failed" }
+        # A stopped upload sent direct now: should that fail, it is no
+        # cancel of the user's any more (FailUpload).
+        if {$why in {"" cancelled}} { set why "the upload failed" }
         $messagestore markUploading $chatJid $oid
         $client emit message <Status> -jid $chatJid \
             -timestamp $ts -server_status uploading -fail_reason ""
@@ -9806,16 +9879,20 @@ tacky::type tacky_message {
 
     # A row whose upload failed: failed, fail_reason `upload`, and the
     # words it failed with kept as its `error` (Message) and told in the
-    # <Status>, so a host can say why rather than only that.
-    method FailUpload {chatJid oid ts {text ""} {direct ""}} {
+    # <Status>, so a host can say why rather than only that. One the user
+    # stopped (`file cancel`: the file module's word is `cancelled`) has
+    # fail_reason `cancelled`: no failure to show them. retry_upload takes
+    # either.
+    # $direct: what the <Status> says of a direct send (DirectStatus).
+    method FailUpload {chatJid oid ts {text ""} {direct {}}} {
         # Told only when a row changed: one retracted or moved on meanwhile
         # is not failed now.
-        if {![$messagestore markUploadFailed $chatJid $oid $text]} return
+        set reason [expr {$text eq "cancelled" ? "cancelled" : "upload"}]
+        if {![$messagestore markUploadFailed $chatJid $oid $text $reason]} return
         set extra [expr {$text ne "" ? [list -error $text] : {}}]
-        # Whether `send_direct` can send it (DirectOffer), when asked.
-        if {$direct ne ""} { lappend extra -direct $direct }
+        lappend extra {*}$direct
         $client emit message <Status> -jid $chatJid \
-            -timestamp $ts -server_status failed -fail_reason upload {*}$extra
+            -timestamp $ts -server_status failed -fail_reason $reason {*}$extra
         # A forward's file that was holding later sends (Held) failed.
         if {[dict exists $Held $oid]} {
             dict unset Held $oid
@@ -9828,8 +9905,8 @@ tacky::type tacky_message {
     # once -- never again after a direct send that fell back to it
     # ($direct 0) -- when file_direct_fallback is on (DirectFallback, the
     # default); else, and where no device can take it, the row fails with
-    # its <Status> saying whether `send_direct` can still send it
-    # (DirectOffer).
+    # its <Status> saying whether `send_direct` can still send it, and
+    # why not (DirectStatus).
     method OnUploadDone {chatJid oid ts path att encMode direct url {text ""}} {
         if {$url eq "" && $direct && $text ne "cancelled" && $path ne "" && [file isfile $path]} {
             set size [file size $path]
@@ -9843,7 +9920,7 @@ tacky::type tacky_message {
                     return
                 }
             }
-            $self FailUpload $chatJid $oid $ts $text [$self DirectOffer $chatJid $size]
+            $self FailUpload $chatJid $oid $ts $text [$self DirectStatus $chatJid $size]
             return
         }
         $self OnUploaded $chatJid $oid $ts $att $encMode $url $text
@@ -9860,6 +9937,10 @@ tacky::type tacky_message {
         $self RefuseSecret $chatJid "a file"
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         lassign [RowThread $ownRow] thread threadParent
+        # Kept on the row: a forward tells it once the host has let its copy
+        # of the file go (WithShareHash).
+        set hash [$self ShareHash $att]
+        if {$hash ne ""} { dict set att sha256 $hash }
         # A file sent as a reply (send_file -reply_to_id with no caption).
         set replyId [if {$ownRow ne ""} {dict get $ownRow reply_id}]
         set replyTo [if {$ownRow ne ""} {dict get $ownRow reply_to}]
@@ -12325,7 +12406,9 @@ tacky::type tacky_message {
         # their order,
         # the caption with the last, as send_album sends one file by one.
         # The original's ids go with the first only, so a gateway forwarding
-        # natively forwards the original once.
+        # natively forwards the original once; and they name the album's
+        # first file, so when that one does not go (not chosen, or no url
+        # yet) they go with none.
         # -files: only the files at those 0-based
         # places of the row's attachments (Message.content.attachments) go,
         # in the row's order, each once; an empty list, a place out of
@@ -12337,12 +12420,19 @@ tacky::type tacky_message {
         if {[info exists opts(-files)]} {
             set shares [ForwardShares [dict replace $row attachments \
                 [ChosenAttachments $row $opts(-files) forward]]]
+            set first [expr {0 in [lmap i $opts(-files) { expr {$i + 0} }]}]
             if {$caption eq ""} {
                 set origBody [WithoutAttachmentUrls $origBody [dict get $row attachments]]
             }
         } else {
             set shares [ForwardShares $row]
+            set first [expr {![llength $shares]
+                || [dict getdef [lindex [dict get $row attachments] 0] url ""] ne ""}]
         }
+        if {!$intoMatrix} {
+            set shares [lmap share $shares { $self WithShareHash $opts(-chat) $row $share }]
+        }
+        if {!$first} { set header [dict replace $header orig_id "" orig_sid "" orig_by ""] }
         if {[llength $shares] < 2} {
             return [$self ForwardOne $target $header $origBody \
                 [lindex $shares 0] $intoMatrix]
@@ -12354,9 +12444,7 @@ tacky::type tacky_message {
             incr i
             set ts [$self ForwardOne $target $header \
                 [if {$i == $n} {string cat $origBody}] $share $intoMatrix]
-            dict set header orig_id ""
-            dict set header orig_sid ""
-            dict set header orig_by ""
+            set header [dict replace $header orig_id "" orig_sid "" orig_by ""]
         }
         return $ts
     }
@@ -12506,6 +12594,11 @@ tacky::type tacky_message {
             catch {file delete -force -- $dir}
             $self OnForwardCopyFailed $target $oid $ts $err
             return
+        }
+        # The hash the download took, for a share whose own was not known.
+        if {[dict getdef $att sha256 ""] eq ""} {
+            set pairs [$client file ForwardHashes $url ""]
+            if {[llength $pairs]} { dict set att sha256 [lindex $pairs 0 1] }
         }
         $client file upload -id $ts -path $copy -encrypt [$self UploadEncrypt "" $target] \
             -hide [$self UploadHideNow $target] \

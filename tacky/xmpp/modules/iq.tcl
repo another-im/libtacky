@@ -95,6 +95,14 @@ tacky::type iq {
     variable Timers
     variable Pending
 
+    # The requests made with -late whose handler has had its timeout, keyed
+    # like ResponseHandlers: {command timer}, the handler of an answer that
+    # comes after all, dropped by the timer LATE_MS after the timeout.
+    variable Late
+    # The -late command of a request still pending.
+    variable LateCommands
+    typevariable LATE_MS 300000
+
     # Whether there is a session to send on. It picks which of the two clocks
     # above a pending request is on, and switching it moves every one of them
     # (`live`): a stream that drops must not time out a request that stream
@@ -125,6 +133,7 @@ tacky::type iq {
         foreach key [array names Timers] {
             tacky::clock after cancel $Timers($key)
         }
+        foreach key [array names Late] { $self ForgetLate $key }
         foreach id $Refusals { tacky::clock after cancel $id }
     }
 
@@ -172,6 +181,11 @@ tacky::type iq {
                     if {[info exists ResponseHandlers($key)]} {
                         set handler $ResponseHandlers($key)
                         $self Forget $key
+                        break
+                    }
+                    if {[info exists Late($key)]} {
+                        set handler [lindex $Late($key) 0]
+                        $self ForgetLate $key
                         break
                     }
                 }
@@ -334,11 +348,22 @@ tacky::type iq {
         $self CancelTimer $key
         unset -nocomplain Pending($key)
         unset -nocomplain ResponseHandlers($key)
+        unset -nocomplain LateCommands($key)
+    }
+
+    method ForgetLate {key} {
+        if {![info exists Late($key)]} return
+        tacky::clock after cancel [lindex $Late($key) 1]
+        unset Late($key)
     }
 
     # Answer with the error stanza a refusing server would have sent, so
     # existing error branches handle it unchanged.
     method OnTimeout {key} {
+        if {[info exists LateCommands($key)]} {
+            set Late($key) [list $LateCommands($key) \
+                [tacky::clock after $LATE_MS [mymethod ForgetLate $key]]]
+        }
         $self AnswerError $key wait remote-server-timeout "No response from the server"
     }
 
@@ -354,6 +379,7 @@ tacky::type iq {
     method failAll {text} {
         foreach id $Refusals { tacky::clock after cancel $id }
         set Refusals {}
+        foreach key [array names Late] { $self ForgetLate $key }
         for {set round 0} {$round < 32} {incr round} {
             set keys [lmap key [array names ResponseHandlers] {
                 if {![info exists Pending($key)]} continue
@@ -423,6 +449,8 @@ tacky::type iq {
     # Use: iq request get|set -payload $payload -command $command -to $jid
     # Sends request of $type (=get|set) to $jid with $payload. If $command is specified, it will be called when we get a response
     # -timeout overrides -default-timeout for this request; 0 waits forever.
+    # -late is a second command, called with an answer that comes after
+    # $command had the timeout's error, up to LATE_MS after it.
     # Returns the request's id (the one given, or the one made here), so the
     # caller can know the request again on the wire (client.tcl unregister
     # watches the server's ack for it).
@@ -454,6 +482,7 @@ tacky::type iq {
             set deadline [expr {$made + $opts(-timeout) + $options(-offline-timeout)}]
         }
         set Pending($key) [list $opts(-timeout) $opts(-to) $opts(-id) $deadline]
+        if {[info exists opts(-late)]} { set LateCommands($key) $opts(-late) }
         if {$options(-refuse) ne ""} {
             lappend Refusals [tacky::clock after idle [mymethod Refuse $key $options(-refuse)]]
             return $opts(-id)

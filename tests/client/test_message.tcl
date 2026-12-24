@@ -11871,6 +11871,105 @@ test message-forward-omemo-media-describes-the-share-inside \
 # up again in the clear, as a fresh send_file of them would.
 set fwd_aesgcm "aesgcm://dl.example/GET/pic.png#[string repeat 0a 12][string repeat 1b 32]"
 
+# Issue #131: XEP-0448 wants a hash with an encrypted file, and one received
+# with sha-1 alone was forwarded with none. $hashes are {algo base64} pairs
+# of alice's share; the result is each forward's <hash/>es, in the envelope.
+proc fwd_hash_share {url hashes} {
+    lassign [aesgcm_parse $url] https iv key
+    $::_client conn feed [j message -from alice@example.com/phone -type chat -id h[incr ::msg_share_n] {
+        j body -body $url
+        j file-sharing -ns urn:xmpp:sfs:0 -disposition inline {
+            j file -ns urn:xmpp:file:metadata:0 {
+                j media-type -body image/png
+                j name -body pic.png
+                j size -body 13
+                foreach h $hashes { j hash -ns urn:xmpp:hashes:2 -algo [lindex $h 0] -body [lindex $h 1] }
+            }
+            j sources {
+                j encrypted -ns urn:xmpp:esfs:0 -cipher urn:xmpp:ciphers:aes-256-gcm-nopadding:0 {
+                    j key -body [binary encode base64 $key]
+                    j iv -body [binary encode base64 $iv]
+                    j sources -ns urn:xmpp:sfs:0 {
+                        j url-data -ns http://jabber.org/protocol/url-data -target $https
+                    }
+                }
+            }
+        }
+    }]
+    dict get [lindex [msg_store_latest alice@example.com] 0] id
+}
+proc fwd_hashes_told {} {
+    set f [xsearch [lindex [lsearch -all -inline -index 1 $::_enc_seen file-sharing] 0 0] file -get node]
+    lmap h [xsearch $f hash -ns urn:xmpp:hashes:2] { list [xsearch $h -get @algo] [xsearch $h -get body] }
+}
+
+test message-forward-encrypted-file-carries-a-hash \
+    {an encrypted file received with sha-1 alone is forwarded into an OMEMO chat with that hash inside the envelope, with the SHA-256 of its plaintext once it is here, and with none that a download did not match; the row keeps it for a retry and the host is not shown it} -constraints omemoBuilt \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 1
+        $::_client roster StoreItem [j item -jid alice@example.com -subscription both]
+        mock_rename ::tacky_omemo encrypt_message encrypt_message.real
+        mock_proc ::tacky_omemo encrypt_message {chatJid plaintext {extra {}}} {
+            set ::_enc_seen [lmap n $extra { list $n [dict get $n tag] }]
+            return [list [j encrypted -ns [::xmpp::client::omemo::ns v2] { j payload -body ZmFrZQ== }]]
+        }
+        try {
+            set key [string repeat \x1b 32]
+            set iv [string repeat \x0a 12]
+            set plain "plain picture"
+            set sha1 [list sha-1 [binary encode base64 [string repeat x 20]]]
+            set out {}
+            set forward {{id} {
+                $::_client conn clear
+                tacky message forward -acc user@test.example.com -chat alice@example.com -id $id -to bob@example.com
+                fwd_hashes_told
+            }}
+            set id [fwd_hash_share $fwd_aesgcm [list $sha1]]
+            set told [apply $forward $id]
+            set stanza [lindex [$::_client conn get_written] end]
+            set row [fwd_row bob@example.com]
+            lappend out [expr {$told eq [list $sha1]}] [llength [xsearch $stanza hash]] \
+                [string first [lindex $sha1 1] [::tacky::core::xml::write $stanza]] \
+                [dict exists [lindex [dict get $row content attachments] 0] hashes]
+            set raw [lindex [dict get [$::_client message messagestore rowAt bob@example.com [dict get $row timestamp]] attachments] 0]
+            lappend out [expr {[dict get $raw hashes] eq [list $sha1]}]
+            $::_client file NoteHashVerdict $fwd_aesgcm [list $sha1] mismatch
+            lappend out [apply $forward $id]
+            set full [$::_client file AttachPath $fwd_aesgcm]
+            file mkdir [file dirname $full]
+            set f [open $full wb]
+            puts -nonewline $f [::tacky::omemo::media_encrypt_with $key $iv $plain]
+            close $f
+            $::_client file StoreAttachKey [$::_client file UrlHash $fwd_aesgcm] $iv $key
+            lappend out [expr {[apply $forward $id]
+                eq [list [list sha-256 [binary encode base64 [hash_digest sha-256 $plain]]]]}]
+        } finally {
+            mock_rename ::tacky_omemo encrypt_message {}
+            mock_rename ::tacky_omemo encrypt_message.real encrypt_message
+        }
+    } -result {1 0 -1 0 1 {} 1}
+
+test message-own-upload-keeps-its-hash-for-a-forward \
+    {a file of ours sent into an OMEMO chat keeps its SHA-256 on the row, so a forward after the host dropped its copy still tells it} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 1
+        set path /tmp/fwdown_[pid].bin
+        set f [open $path wb]; puts -nonewline $f "own bytes"; close $f
+        mock_rename ::tacky_file upload upload.real
+        mock_proc ::tacky_file upload {args} { {*}[dict get $args -command] $::_own_url }
+        set ::_own_url $fwd_aesgcm
+        try {
+            set ts [tacky message send_file -acc $acc -chat bob@example.com -path $path]
+        } finally {
+            mock_rename ::tacky_file upload {}
+            mock_rename ::tacky_file upload.real upload
+        }
+        file delete $path
+        set row [$::_client message messagestore rowAt bob@example.com $ts]
+        set share [$::_client message WithShareHash bob@example.com $row [lindex [dict get $row attachments] 0]]
+        expr {[dict getdef $share sha256 ""] eq [binary encode base64 [hash_digest sha-256 "own bytes"]]}
+    } -result 1
+
 test message-forward-aesgcm-into-plaintext-reuploads \
     {encrypted media forwarded into a plaintext chat leaves an uploading row and no key on the wire} \
     {*}$msg_common -body {
@@ -11973,6 +12072,31 @@ test message-forward-files-one-file-not-named-by-the-first \
             [dict get $r content caption] \
             [lmap a [dict get $r content attachments] { dict get $a url }]
     } -result {1 https://dl.example/two.jpg https://dl.example/two.jpg -1 {} https://dl.example/two.jpg}
+
+test message-forward-files-without-the-first-names-no-original \
+    {files of a room's album forwarded without its first (-files, or a first with no url yet) name neither the album's id nor its stanza-id, which are the first file's, on the wire and on the row; with the first they do} \
+    {*}$msg_common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set room room@muc.example.com?join
+        foreach {ts first} {2000000 https://dl.example/one.jpg 3000000 {}} {
+            msg_store [list [msg_msg timestamp $ts chat_jid $room \
+                from_jid room@muc.example.com/alice origin_id A$ts server_id S$ts body "" \
+                attachments [list [fwd_files_att $first] \
+                    [fwd_files_att https://dl.example/two.jpg] [fwd_files_att https://dl.example/three.jpg]]]]
+        }
+        lmap {ts files} {2000000 {1} 2000000 {1 2} 2000000 {0 2} 3000000 all} {
+            $::_client conn clear
+            tacky message forward -acc $acc -chat $room -id [row_id $acc $room $ts] \
+                -to bob@example.com {*}[if {$files ne "all"} { list -files $files }]
+            set wire [lmap s [$::_client conn get_written] {
+                if {[dict get $s tag] ne "message"} continue
+                set m [xsearch $s forwarded -ns urn:xmpp:forward:0 message -get node]
+                list [xsearch $m -get @id] [xsearch $m stanza-id -get @id]
+            }]
+            set row [lindex [$::_client message messagestore rows bob@example.com] end-[expr {[llength $wire] - 1}]]
+            list $wire [dict get $row forward orig_id]
+        }
+    } -result {{{{{} {}}} {}} {{{{} {}} {{} {}}} {}} {{{A2000000 S2000000} {{} {}}} A2000000} {{{{} {}} {{} {}}} {}}}
 
 test message-forward-files-caption-with-the-last-chosen \
     {a folded caption goes with the last chosen file, the first chosen without words} \

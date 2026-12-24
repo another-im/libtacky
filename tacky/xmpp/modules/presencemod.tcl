@@ -656,6 +656,15 @@ tacky::type tacky_presence {
         return $result
     }
 
+    # The caps a resource online now names in its presence (caps peerKey's
+    # key), resolved or not; "" for one that names none or is not online.
+    method capsVer {full} {
+        set bare [jid norm [jid bare $full]]
+        set res [jid resource $full]
+        if {![info exists Presence($bare)] || ![dict exists $Presence($bare) $res]} { return "" }
+        return [dict get $Presence($bare) $res caps_ver]
+    }
+
     proc Offline {} {
         return {show offline status "" priority 0 idle_since 0 client_form "" client {}}
     }

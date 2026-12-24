@@ -312,7 +312,20 @@ foreach len {0 1 15 16 17 1048575 1048576 1048577 1048591 1048592 3145750} {
         check "aead_open_file with no out checks the tag alone" {[catch {tacky::crypto::aead_open_file $gKey $iv $fdir/c}] == 0}
     }
 }
+# The digests of the plaintext, taken as it is opened.
+set algos {sha-256 sha3-512 sha-1}
+set wanted [concat {*}[lmap a $algos { list $a [tacky::crypto::digest $a $plain] }]]
+check "aead_open_file with no out answers the plaintext's digests" {[tacky::crypto::aead_open_file $gKey $iv $fdir/c "" $algos] eq $wanted}
+file delete $fdir/back
+check "aead_open_file with an out answers them too" {[tacky::crypto::aead_open_file $gKey $iv $fdir/c $fdir/back $algos] eq $wanted && [fget $fdir/back] eq $plain}
+check "aead_open_file with no hash function answers nothing" {[tacky::crypto::aead_open_file $gKey $iv $fdir/c "" {}] eq ""}
+foreach bad {md5 {sha-256 md5} {sha-1 sha-1 sha-1 sha-1 sha-1 sha-1 sha-1 sha-1 sha-1}} {
+    set rc [catch {tacky::crypto::aead_open_file $gKey $iv $fdir/c "" $bad} msg]
+    check "aead_open_file refuses the hash functions $bad" {$rc == 1 && [lindex $::errorCode 3] eq "ARG"}
+}
 fput $fdir/c [flip_last_byte [fget $fdir/c]]
+set rc [catch {tacky::crypto::aead_open_file $gKey $gIv $fdir/c "" sha-256} msg]
+check "aead_open_file tells no digest of a tampered file" {$rc == 1 && $msg eq "authentication failed"}
 set rc [catch {tacky::crypto::aead_open_file $gKey $gIv $fdir/c $fdir/back} msg]
 check "aead_open_file refuses a tampered file" {$rc == 1 && [lindex $::errorCode 3] eq "CRYPTO" && $msg eq "authentication failed"}
 fput $fdir/c [string range $want 0 9]

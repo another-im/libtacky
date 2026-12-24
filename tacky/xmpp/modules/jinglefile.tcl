@@ -192,6 +192,10 @@ tacky::type tacky_jinglefile {
     # as a call's description does (calls.tcl ShipDescription).
     typevariable SEAL_WAIT_STEP_MS 250
     typevariable SEAL_WAIT_STEPS   20
+    # How long a send in an OMEMO chat whose keys are still being fetched
+    # waits for them (state `keys`) before the file goes by upload; as long
+    # as a retraction is held for them (message.tcl RetractionHoldMs).
+    typevariable KEYS_WAIT_MS      30000
     typevariable GCM_TAG_LEN 16
 
     typevariable IBB_MAX    1048576   ;# a bigger file over IBB would take minutes
@@ -306,6 +310,10 @@ tacky::type tacky_jinglefile {
             $client caps addFeature $NS_DTLS_SEAL
         }
         $client bus subscribe $self <Ready> [mymethod OnFreshStream]
+        # What a message parked for keys is retried on (message.tcl).
+        foreach ev {omemo:<SessionReady> omemo:<DevicelistResolved> omemo:<SelfReady>} {
+            $client bus subscribe $self $ev [mymethod OnOmemoKeys]
+        }
     }
 
     destructor {
@@ -507,6 +515,40 @@ tacky::type tacky_jinglefile {
         return $best
     }
 
+    # Why `target` names no device for the same arguments, as {WORD ?LIMIT?}:
+    #   offline      no device of theirs is online
+    #   unknown      one is whose features are not known yet (its caps are
+    #                still asked): it may be able to
+    #   unsupported  none online takes a file directly (in an OMEMO chat,
+    #                encrypted)
+    #   too-large    one would take a file of at most LIMIT bytes: IBB_MAX
+    #                where only IBB is left, JET_MAX in an OMEMO chat, which
+    #                holds for every device and so is said of one offline or
+    #                unknown too (waiting for it would not help)
+    method refusal {bare size {encrypt 0}} {
+        set entries [$client presence resources -jid $bare]
+        set unknown 0
+        set limit 0
+        dict for {res entry} $entries {
+            set full $bare/$res
+            if {[dict get $entry client] eq ""} {
+                if {[$client presence capsVer $full] ne ""} { set unknown 1 }
+                continue
+            }
+            if {![llength [$self Transports $full 0]] || ($encrypt && ![$self CanJet $full])} continue
+            set max [expr {[llength [$self Transports $full [expr {$IBB_MAX + 1}]]] ? $JET_MAX : $IBB_MAX}]
+            if {$encrypt} { set max [expr {min($max, $JET_MAX)}] }
+            set limit [expr {max($limit, $max)}]
+        }
+        if {$limit && !$unknown} { return [list too-large $limit] }
+        if {$encrypt && $size > $JET_MAX && [$self HaveJet]
+                && ($limit || $unknown || ![dict size $entries])} {
+            return [list too-large $JET_MAX]
+        }
+        if {$unknown} { return unknown }
+        return [expr {[dict size $entries] ? "unsupported" : "offline"}]
+    }
+
     # {priority show idle} of a resource's presence entry, each larger for a
     # device likelier to see an offer: the priority as given (0 if none),
     # the show (available and chat 3, away 2, dnd 1, xa 0), and not idle
@@ -545,6 +587,11 @@ tacky::type tacky_jinglefile {
     # session was started (the -command will be called exactly once with
     # `ok URL`, `failed REASON FALLBACK` or `cancelled`), 0 when nothing
     # direct is possible right now and the caller should upload instead.
+    # An OMEMO chat whose keys are still being fetched (the first file after
+    # a sign-in) starts a session in state `keys`: the transfer is there
+    # for the host to show and cancel, the peer hears nothing yet, and the
+    # offer goes once OMEMO has the keys (OnOmemoKeys), else the file goes
+    # by upload after KEYS_WAIT_MS.
     method send {args} {
         array set opts {-id "" -chat "" -oid "" -to "" -path "" -att {} \
             -encrypt 0 -command ""}
@@ -554,43 +601,15 @@ tacky::type tacky_jinglefile {
         if {$full eq "" || ![jid valid $full] || [jid resource $full] eq ""} { return 0 }
         if {![file isfile $path] || ![file readable $path]} { return 0 }
         set size [file size $path]
-        set transports [$self Transports $full $size]
-        if {[llength $transports] == 0} { return 0 }
-        set jet 0
-        set key ""
-        set iv ""
-        set enc ""
-        set jetProfile ""
-        set cipher ""
-        if {$opts(-encrypt)} {
-            # XEP-0391 §3: JET only to a peer that says it speaks it, with
-            # the OMEMO envelope we wrap the key in. A peer without it would
-            # take the ciphertext for the file.
-            lassign [$self JetProfile $full] jetProfile cipher
-            if {$jetProfile eq ""} { return 0 }
-            if {$size > $JET_MAX} {
-                jlog inform "direct transfer to $full: $size bytes is past JET's $JET_MAX; uploading instead"
+        if {[llength [$self Transports $full $size]] == 0} { return 0 }
+        set jet [expr {$opts(-encrypt) ? 1 : 0}]
+        set keys {}
+        if {$jet} {
+            lassign [$self JetKeys $full $size] got keys
+            if {$got eq "no"} {
+                jlog inform "direct transfer to $full: $keys; uploading instead"
                 return 0
             }
-            if {$jetProfile eq "v2"} {
-                # The secret is drawn here and sealed into the initiate
-                # (ShipInitiate, Jet2Security), which names the content it
-                # is bound to; whether OMEMO 2 reaches the peer is asked now.
-                if {[catch {$client omemo PlanWith [jid bare $full] v2} err]} {
-                    jlog inform "direct transfer to $full: no OMEMO 2 key ($err); uploading instead"
-                    return 0
-                }
-                set key [tacky::omemo::random [CipherKeyLen $cipher]]
-                set iv [tacky::omemo::random $JET_IV_LEN]
-            } elseif {[catch {$client omemo keyTransport [jid bare $full] $JET_KEY_LEN} kt]} {
-                jlog inform "direct transfer to $full: no JET key ($kt); uploading instead"
-                return 0
-            } else {
-                set key [dict get $kt key]
-                set iv [dict get $kt iv]
-                set enc [dict get $kt enc]
-            }
-            set jet 1
         }
         set sid [$self NewSid]
         set att $opts(-att)
@@ -607,12 +626,6 @@ tacky::type tacky_jinglefile {
         dict set s mime $mime
         dict set s path $path
         dict set s jet $jet
-        dict set s jet_profile $jetProfile
-        dict set s cipher $cipher
-        dict set s key $key
-        dict set s iv $iv
-        dict set s security $enc
-        dict set s seal [$self SealWanted $full]
         dict set s cmd $opts(-command)
         # XEP-0264 in the offer's <file/>: the host's thumbnail, served by
         # cid (XEP-0231: an IQ has room for one payload, so the bytes are
@@ -626,15 +639,116 @@ tacky::type tacky_jinglefile {
                     width [dict getdef $att thumb_width 0] height [dict getdef $att thumb_height 0]]
             }
         }
+        dict set Sessions $sid $s
+        if {$jet && $got eq "wait"} {
+            jlog inform "direct transfer $sid to $full: waiting for keys ($keys)"
+            dict set Sessions $sid state keys
+            $self OpenTransfer $sid [lindex [$self Transports $full $size] 0]
+            # The host's reaction to the transfer may have cancelled it.
+            if {[dict exists $Sessions $sid]} {
+                dict set Sessions $sid timer \
+                    [tacky::clock after $KEYS_WAIT_MS [mymethod TryKeys $sid 1]]
+            }
+            return 1
+        }
+        if {[catch {$self PrepareWire $sid $keys} err]} {
+            dict unset Sessions $sid
+            jlog inform "direct transfer to $full: $err; uploading instead"
+            return 0
+        }
+        $self OpenTransfer $sid [dict get $Sessions $sid transport]
+        $self Offer $sid
+        return 1
+    }
+
+    # The key material a file of $size bytes to $full goes under: {ok
+    # KEYS}, KEYS {jet_profile cipher key iv security} of the session;
+    # {wait WHY} while OMEMO still fetches what it needs; {no WHY}.
+    method JetKeys {full size} {
+        # XEP-0391 §3: JET only to a peer that says it speaks it, with
+        # the OMEMO envelope we wrap the key in. A peer without it would
+        # take the ciphertext for the file.
+        lassign [$self JetProfile $full] profile cipher
+        if {$profile eq ""} { return {no "the device takes no JET we speak"} }
+        if {$size > $JET_MAX} { return [list no "$size bytes is past JET's $JET_MAX"] }
+        set bare [jid bare $full]
+        set security ""
+        if {[catch {
+            if {$profile eq "v2"} {
+                # The secret is drawn here and sealed into the initiate
+                # (ShipInitiate, Jet2Security), which names the content it
+                # is bound to; whether OMEMO 2 reaches the peer is asked now.
+                $client omemo PlanWith $bare v2
+                set key [tacky::omemo::random [CipherKeyLen $cipher]]
+                set iv [tacky::omemo::random $JET_IV_LEN]
+            } else {
+                set kt [$client omemo keyTransport $bare $JET_KEY_LEN]
+                set key [dict get $kt key]
+                set iv [dict get $kt iv]
+                set security [dict get $kt enc]
+            }
+        } err opts]} {
+            set wait [expr {[lindex [dict getdef $opts -errorcode {}] 0] eq "TACKY_OMEMO_NOT_READY"}]
+            return [list [expr {$wait ? "wait" : "no"}] "no JET key ($err)"]
+        }
+        return [list ok [dict create jet_profile $profile cipher $cipher \
+            key $key iv $iv security $security]]
+    }
+
+    # OMEMO has something new, of a peer or (<SelfReady>, no -jid) of our
+    # own account: the sends waiting for keys look again.
+    method OnOmemoKeys {args} {
+        set jid [dict getdef $args -jid ""]
+        foreach sid [dict keys $Sessions] {
+            if {![dict exists $Sessions $sid] || [dict get $Sessions $sid state] ne "keys"} continue
+            if {$jid ne "" && ![jid matches-bare $jid [dict get $Sessions $sid peer]]} continue
+            $self TryKeys $sid
+        }
+    }
+
+    # A send in state `keys` offered now that its keys are there, sent by
+    # upload when none will come or ($last) none came in time, else still
+    # waiting. What the device takes is read again: it, or the OMEMO
+    # profile its lists decide, may have changed meanwhile.
+    method TryKeys {sid {last 0}} {
+        if {![dict exists $Sessions $sid]} return
+        set s [dict get $Sessions $sid]
+        if {[dict get $s state] ne "keys"} return
+        lassign [$self JetKeys [dict get $s peer] [dict get $s size]] got keys
+        # Settled meanwhile, by an event OMEMO raised as it was asked.
+        if {![dict exists $Sessions $sid] || [dict get $Sessions $sid state] ne "keys"} return
+        if {$got eq "wait" && !$last} return
+        if {$got ne "ok"} {
+            $self Fail $sid $keys "" 1
+            return
+        }
+        $self CancelConnectTimer $sid
+        if {[catch {$self PrepareWire $sid $keys} err]} {
+            $self Fail $sid $err "" 1
+            return
+        }
+        dict set Sessions $sid state new
+        $client file p2pTransport [dict get $s transfer_id] \
+            [$self TransportName [dict get $Sessions $sid transport]]
+        if {[dict exists $Sessions $sid]} { $self Offer $sid }
+    }
+
+    # What a send's offer names: the transports, the JET key ($keys, {} for
+    # a plain file) and the bytes that cross -- the file, or its ciphertext
+    # under that key -- with their hash. Raises when there is none.
+    method PrepareWire {sid keys} {
+        set s [dict merge [dict get $Sessions $sid] $keys]
+        set full [dict get $s peer]
+        set path [dict get $s path]
+        set transports [$self Transports $full [dict get $s size]]
+        if {![llength $transports]} { error "the device takes no direct transfer any more" }
+        dict set s seal [$self SealWanted $full]
         dict set s transports $transports
         dict set s transport [lindex $transports 0]
         dict set Sessions $sid $s
-        # The bytes that cross: the file, or its ciphertext under the JET key.
-        if {$jet} {
-            if {[catch {$self EncryptToCache $sid $path $key $iv} wire]} {
-                dict unset Sessions $sid
-                jlog inform "direct transfer to $full: encrypt failed ($wire); uploading instead"
-                return 0
+        if {[dict get $s jet]} {
+            if {[catch {$self EncryptToCache $sid $path [dict get $s key] [dict get $s iv]} wire]} {
+                error "encrypt failed ($wire)"
             }
             dict set Sessions $sid wirepath $wire
         } else {
@@ -647,11 +761,20 @@ tacky::type tacky_jinglefile {
         # knows).
         dict set Sessions $sid wire_hash [$self WireHash $sid [dict get $Sessions $sid wirepath]]
         # A plain file sent is one its receiver may ask for again (Request).
-        if {!$jet} { $self KeepSent $sid }
-        $client file p2p_open -id $opts(-id) -direction upload \
-            -transport [$self TransportName [dict get $Sessions $sid transport]] \
-            -peer $full -total $size -path $path -sid $sid -message $opts(-id) \
-            -chat $opts(-chat)
+        if {![dict get $s jet]} { $self KeepSent $sid }
+    }
+
+    # The file module's transfer of a send, the host's view of it.
+    method OpenTransfer {sid transport} {
+        set s [dict get $Sessions $sid]
+        $client file p2p_open -id [dict get $s transfer_id] -direction upload \
+            -transport [$self TransportName $transport] \
+            -peer [dict get $s peer] -total [dict get $s size] -path [dict get $s path] \
+            -sid $sid -message [dict get $s transfer_id] -chat [dict get $s chat]
+    }
+
+    # The offer on the session's first transport.
+    method Offer {sid} {
         # The offer waits for the user's tap at the other end for the
         # offer timeout (OfferWaitMs); the transport's own minute starts at
         # the accept (HandleSessionAccept).
@@ -673,7 +796,6 @@ tacky::type tacky_jinglefile {
                 $self ShipInitiate $sid [$self IbbTransportNode $sid]
             }
         }
-        return 1
     }
 
     # The initiator's pc: the channel is opened before the offer, and the
@@ -3758,7 +3880,8 @@ tacky::type tacky_jinglefile {
             return
         }
         jlog inform "direct transfer $sid cancelled"
-        $self SendTerminate $sid [dict get $s peer] cancel
+        # One still waiting for keys was never offered.
+        if {[dict get $s state] ne "keys"} { $self SendTerminate $sid [dict get $s peer] cancel }
         if {[dict get $s direction] eq "recv"} { $self EndRow $sid cancelled }
         set cmd [dict get $s cmd]
         $self Teardown $sid
@@ -3777,7 +3900,8 @@ tacky::type tacky_jinglefile {
 
     # A fresh stream invalidates every sid: nothing routes back to a
     # session that died with the old stream. The sender's rows fail (a
-    # retry is an upload); the receiver's say so.
+    # retry is an upload); the receiver's say so. A send still waiting for
+    # keys was never offered, so its file goes by upload.
     method OnFreshStream {args} {
         foreach sid [dict keys $Sessions] {
             # A sent file the receiver confirmed is done; only its
@@ -3786,8 +3910,9 @@ tacky::type tacky_jinglefile {
                 $self Teardown $sid
                 continue
             }
+            set waiting [expr {[dict get $Sessions $sid state] eq "keys"}]
             dict set Sessions $sid peer_ended 1
-            $self Fail $sid "stream lost" "" 0
+            $self Fail $sid "stream lost" "" $waiting
         }
         if {!$Swept} {
             set Swept 1

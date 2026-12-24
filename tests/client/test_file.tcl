@@ -4335,6 +4335,101 @@ test file-download-checks-the-advertised-hash {a download whose bytes do not has
     list [dict get $bad -state]/[dict get $bad -error] $badKept [dict get $good -state]
 } -result {{failed/hash mismatch} 0 done}
 
+# What a forward tells of a file (issue #131, message.tcl WithShareHash).
+test file-forward-hashes {the hashes told of a file forwarded: before a download the share's own sender's, sha-1 too, less a function named twice, an unknown one and one of the wrong length; none that a download did not match, until one does; once here the SHA-256 of the plaintext, sealed at rest or not, leaving no plaintext behind} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+    lassign [image_share] png ct url
+    set alice alice@example.com
+    set sha1 [list sha-1 [binary encode base64 [string repeat x 20]]]
+    set out {}
+    $::_client file ExpectHashes -url $url -from mallory@example.com -hashes [list [sha_pair sha-512 bogus]]
+    lappend out [$::_client file ForwardHashes $url $alice]
+    $::_client file ExpectHashes -url $url -from $alice -hashes [list $sha1 {md5 AAAA} {sha3-512 AAAA} {sha-256 ???} \
+        [sha_pair sha-512 a]]
+    $::_client file ExpectHashes -url $url -from $alice -hashes [list [sha_pair sha-512 b]]
+    lappend out [expr {[$::_client file ForwardHashes $url $alice/phone] eq [list $sha1]}] \
+        [$::_client file ForwardHashes $url ""]
+    # The two sha-512 fail it; the sha-1 judged nothing but went with them.
+    lappend out [dict get [land $url $ct "" $alice] -state] [$::_client file ForwardHashes $url $alice]
+    lassign [image_share other.png] png2 ct2 url2
+    set real [sha_pair sha-256 $png2]
+    $::_client file ExpectHashes -url $url2 -from $alice -hashes [list $real]
+    lappend out [expr {[$::_client file ForwardHashes $url2 $alice] eq [list $real]}]
+    $::_client file NoteHashVerdict $url2 [list $real] mismatch
+    lappend out [$::_client file ForwardHashes $url2 $alice]
+    lappend out [dict get [land $url2 $ct2 "" $alice] -state] [$::_client file FailedHashes $url2]
+    set sealed [expr {[$::_client file AttachKeyRow [$::_client file UrlHash $url2]] ne {}}]
+    lappend out $sealed [expr {[$::_client file ForwardHashes $url2 ""] eq [list $real]}]
+    set full [$::_client file AttachPath $url2]
+    lappend out [glob -nocomplain -directory [$::_client file ScratchRoot] *]
+    keep_decrypted 1
+    lappend out [expr {[$::_client file ForwardHashes $url2 ""] eq [list $real]}] [expr {[up_readb $full] eq $ct2}]
+    keep_decrypted ""
+    set out
+} -result {{} 1 {} failed {} 1 {} done {} 1 1 {} 1 1}
+
+# The review of issue #131: a forward read the file whole each time.
+proc fh_counted {script} {
+    set ::fh_reads 0
+    foreach p {::tacky::omemo::media_digest_file ::sha256_file_b64 ::read_file} {
+        rename $p ${p}_real
+        proc $p args "incr ::fh_reads; uplevel 1 \[list ${p}_real {*}\$args\]"
+    }
+    try { uplevel 1 $script } finally {
+        foreach p {::tacky::omemo::media_digest_file ::sha256_file_b64 ::read_file} {
+            rename $p {}
+            rename ${p}_real $p
+        }
+    }
+    return $::fh_reads
+}
+proc fh_hash {url} { lindex [$::_client file ForwardHashes $url alice@example.com] 0 }
+
+test file-forward-hash-is-the-downloads {the SHA-256 a forward tells is taken as the download is checked: in the one pass that opens a sealed share, sha-1 alone advertised, with no plaintext written; the sender's own for a plain file that matched it; a forward then reads nothing} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+    lassign [image_share] png ct url
+    $::_client file ExpectHashes -url $url -from alice@example.com \
+        -hashes [list [list sha-1 [binary encode base64 [string repeat x 20]]]]
+    set out [fh_counted { set ev [land $url $ct "" alice@example.com] }]
+    lappend out [dict get $ev -state] \
+        [fh_counted { set told [list [fh_hash $url] [fh_hash $url]] }] \
+        [expr {$told eq [lrepeat 2 [sha_pair sha-256 $png]]}]
+    set url2 https://up.test.example.com/h/doc.pdf
+    $::_client file ExpectHashes -url $url2 -from alice@example.com \
+        -hashes [list [sha_pair sha-512 "the bytes"] [sha_pair sha-256 "the bytes"]]
+    land $url2 "the bytes" "" alice@example.com
+    lappend out [fh_counted { set told [fh_hash $url2] }] [expr {$told eq [sha_pair sha-256 "the bytes"]}]
+    # A copy that fails later is not vouched for by the old record.
+    $::_client file ExpectHashes -url $url2 -from alice@example.com -hashes [list [sha_pair sha-512 "x"]]
+    land $url2 "other bytes" "" alice@example.com
+    lappend out [$::_client file Sha256Of $url2]
+    $::_client file uncache -url $url
+    lappend out [$::_client file Sha256Of $url]
+} -result {1 done 0 1 0 1 {} {}}
+
+test file-forward-hash-of-an-older-file-is-read-once {a file kept before its hash was is read once however often it is forwarded, as it lies on disk: sealed under its row, a plaintext still to be sealed (left so), one another account sealed, and our own file; no scratch copy is made} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+    set out {}
+    foreach kind {sealed plaintext rowless own} {
+        lassign [image_share $kind.png] png ct url
+        land $url $ct
+        $::_client file RecordSha256 $url ""
+        set full [$::_client file AttachPath $url]
+        set hash [$::_client file UrlHash $url]
+        if {$kind in {plaintext rowless}} { $::_client file DropAttachKey $hash }
+        if {$kind eq "plaintext"} { set f [open $full wb]; puts -nonewline $f $png; close $f }
+        set path ""
+        if {$kind eq "own"} { file delete $full; set path $full.own; set f [open $path wb]; puts -nonewline $f $png; close $f }
+        set before [if {$path eq ""} {up_readb $full}]
+        set row [$::_client file AttachKeyRow $hash]
+        set told [$::_client file ForwardHashes $url "" $path]
+        lappend out [expr {$told eq [list [sha_pair sha-256 $png]]}] \
+            [fh_counted { $::_client file ForwardHashes $url "" $path }] \
+            [expr {$row eq [$::_client file AttachKeyRow $hash] && ($path ne "" || [up_readb $full] eq $before)}]
+    }
+    lappend out [set [$::_client file info vars ScratchDir]]
+} -result {1 0 1 1 0 1 1 0 1 1 0 1 {}}
+
 # Attachment.verified: the <Update>, `file describe` and `message media`
 # say alike whether a kept download's bytes were checked.
 proc verified_facts {url ev} {

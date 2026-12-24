@@ -478,6 +478,56 @@ test jinglefile-upload-failure-keeps-its-words {an upload that fails keeps the f
         [dict get $status -fail_reason] [dict getdef $status -error -]
 } -result {failed upload {file exceeds server limit (11534336 > 10485760)} upload {file exceeds server limit (11534336 > 10485760)}}
 
+# Issue #118: the user's Stop is no failure of the upload.
+test jinglefile-cancelled-upload-says-cancelled {an upload the user stopped fails its row with fail_reason cancelled, told and stored, without a -direct; a fresh stream starts nothing, and retry_upload uploads it again} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    tacky setting set -key file_transfer_p2p -value 0
+    set path [::ftt::write_file stop.bin 1000]
+    set ts [c message send_file -chat $::ftt::RBARE -path $path]
+    c file cancel -id $ts
+    update
+    set st [lindex [::ftt::events c message <Status>] end]
+    set row [lindex [c message messagestore get ids $::ftt::RBARE [list $ts]] 0]
+    set out [list [dict get $st -server_status] [dict get $st -fail_reason] [dict exists $st -direct] \
+        [dict get $row server_status] [dict get $row fail_reason]]
+    c conn fire_ready 0
+    update
+    lappend out [dict get [lindex [::ftt::rows c $::ftt::RBARE] 0] server_status]
+    c message retry_upload -chat $::ftt::RBARE -id [row_id_of c $::ftt::RBARE $ts]
+    set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    lappend out [dict get $row server_status] [dict get $row fail_reason]
+} -result {failed cancelled 0 failed cancelled failed uploading {}}
+
+test jinglefile-cancelled-album-says-cancelled {an album whose upload the user stopped fails with fail_reason cancelled too} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    tacky setting set -key file_transfer_p2p -value 0
+    set ts [c message send_album -chat $::ftt::RBARE -files [list \
+        [dict create path [::ftt::write_file al1.bin 1000]] \
+        [dict create path [::ftt::write_file al2.bin 1000]]]]
+    c file cancel -id $ts
+    update
+    dict get [lindex [::ftt::events c message <Status>] end] -fail_reason
+} -result cancelled
+
+test jinglefile-stopped-upload-sent-direct-that-fails-is-a-failure {an upload the user stopped, then sent with send_direct, whose transfer fails is fail_reason upload, not the old cancel} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    tacky setting set -key file_transfer_p2p -value 0
+    set ts [c message send_file -chat $::ftt::RBARE -path [::ftt::write_file sd.bin 1000]]
+    c file cancel -id $ts
+    update
+    c message send_direct -chat $::ftt::RBARE -id [row_id_of c $::ftt::RBARE $ts]
+    update
+    c jinglefile Fail [lindex [::ftt::sids c] 0] "no route" failed-transport 1
+    update
+    set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    list [dict get $row server_status] [dict get $row fail_reason]
+} -result {failed upload}
+
 # ---- a failed upload and the direct path (since 1.2.9) -------------------
 
 proc ::ftt::slot_asked {who} {
@@ -541,7 +591,69 @@ test jinglefile-upload-failure-no-device-says-so {a failed upload to a contact w
     }
     tacky setting set -key file_direct_fallback -value ""
     set out
-} -result {0 1 {send_direct: no device of romeo@montague.lit can take the file directly now} 0 1 {send_direct: no device of romeo@montague.lit can take the file directly now}}
+} -result {0 1 {send_direct: offline, no device of romeo@montague.lit is online} 0 1 {send_direct: offline, no device of romeo@montague.lit is online}}
+
+# Issue #122. Each case: what the <Status> of an upload that failed says of
+# the direct way, and send_direct's errorcode and first word.
+proc ::ftt::direct_refusal {n} {
+    set ts [c message send_file -chat $::ftt::RBARE -path [::ftt::write_file why.bin $n]]
+    c file Abort $ts failed "HTTP 500"
+    update
+    set st [lindex [::ftt::events c message <Status>] end]
+    set code [catch {c message send_direct -chat $::ftt::RBARE -id [row_id_of c $::ftt::RBARE $ts]} err opts]
+    list [dict get $st -direct] [dict getdef $st -direct_reason -] [dict getdef $st -direct_limit -] \
+        $code [dict getdef $opts -errorcode ""] [lindex [split [string map {{send_direct: } {}} $err] ,] 0]
+}
+
+test jinglefile-direct-refusal-names-its-reason {a failed upload's <Status> and send_direct say why no device can take the file directly: offline, unknown (its caps not resolved), unsupported (resolved without XEP-0234, or no caps at all) or too-large with the limit} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    tacky setting set -key file_transfer_p2p -value 0
+    tacky setting set -key file_direct_fallback -value 0
+    set max $::tacky_jinglefile::IBB_MAX
+    set ::tacky_jinglefile::IBB_MAX 500
+    try {
+        set out [list [::ftt::direct_refusal 1000]]
+        c conn feed [j presence -from $::ftt::RBARE/nocaps]
+        lappend out [::ftt::direct_refusal 1000]
+        ::ftt::give_caps c $::ftt::RBARE/plain {urn:xmpp:ping}
+        lappend out [::ftt::direct_refusal 1000]
+        ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_IBB
+        lappend out [::ftt::direct_refusal 1000]
+        c conn feed [j presence -from $::ftt::RBARE/new {
+            j c -ns http://jabber.org/protocol/caps -hash sha-1 -node http://new.example -ver AAAAAAAAAAAAAAAAAAAAAAAAAAA=
+        }]
+        lappend out [::ftt::direct_refusal 1000]
+        join $out \n
+    } finally {
+        set ::tacky_jinglefile::IBB_MAX $max
+        tacky setting set -key file_direct_fallback -value ""
+    }
+} -result [join {
+    {0 offline - 1 {TACKY MESSAGE SEND_DIRECT offline} offline}
+    {0 unsupported - 1 {TACKY MESSAGE SEND_DIRECT unsupported} unsupported}
+    {0 unsupported - 1 {TACKY MESSAGE SEND_DIRECT unsupported} unsupported}
+    {0 too-large 500 1 {TACKY MESSAGE SEND_DIRECT too-large 500} too-large}
+    {0 unknown - 1 {TACKY MESSAGE SEND_DIRECT unknown} unknown}
+} \n]
+
+test jinglefile-direct-refusal-under-omemo {in an OMEMO chat a file over JET_MAX is too-large whichever device, one offline or unknown too, and a device without JET is unsupported} -constraints omemoBuilt \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    c omemo set_enabled -jid $::ftt::RBARE -value 1
+    set max $::tacky_jinglefile::JET_MAX
+    set ::tacky_jinglefile::JET_MAX 2000
+    try {
+        set out [list [c message DirectRefusal $::ftt::RBARE 3000] [c message DirectRefusal $::ftt::RBARE 1000]]
+        ::ftt::give_caps c $::ftt::RBARE/nojet $::ftt::FEATS_DC
+        lappend out [c message DirectRefusal $::ftt::RBARE 3000]
+        ::ftt::give_caps c $::ftt::RFULL [list {*}$::ftt::FEATS_DC \
+            urn:xmpp:jingle:jet:0 urn:xmpp:jingle:jet-omemo:0]
+        lappend out [c message DirectRefusal $::ftt::RBARE 3000]
+    } finally {
+        set ::tacky_jinglefile::JET_MAX $max
+    }
+} -result {{too-large 2000} offline unsupported {too-large 2000}}
 
 test jinglefile-upload-failure-no-offer-in-a-room-or-to-a-gateway {a room's failed upload and a gateway user's carry no -direct: no direct path there is offered} \
     {*}$::ftt::common -body {
@@ -2328,6 +2440,124 @@ test jinglefile-jet-needs-the-peers-feature {an encrypted chat's file goes direc
     set sid [lindex [::ftt::sids c] 0]
     list $without $halfway $with [llength [::ftt::sids c]] [dict get [::ftt::session c $sid] jet]
 } -result {0 0 1 1 1}
+
+# Issue #132. $body with juliet's OMEMO keys for romeo as ::ftt::keys says:
+# `wait` (being fetched), `none` (no fetch would help), else there.
+proc ::ftt::with_keys {body} {
+    ::ftt::contacts
+    c omemo set_enabled -jid $::ftt::RBARE -value 1
+    ::ftt::give_caps c $::ftt::RFULL [concat $::ftt::FEATS_DC $::ftt::NS_JET $::ftt::NS_JET_OMEMO]
+    set ::ftt::keys wait
+    ::ftt::with_kt $::ftt::KT_OK {
+        mock_rename ::tacky_omemo keyTransport keyTransport.there
+        mock_proc ::tacky_omemo keyTransport {peer {len 16}} {
+            switch -- $::ftt::keys {
+                wait { return -code error -errorcode TACKY_OMEMO_NOT_READY "fetching keys for $peer" }
+                none { return -code error -errorcode TACKY_OMEMO_TERMINAL "no usable recipients for $peer" }
+            }
+            $self keyTransport.there $peer $len
+        }
+        try { uplevel 1 $body } finally {
+            mock_rename ::tacky_omemo keyTransport {}
+            mock_rename ::tacky_omemo keyTransport.there keyTransport
+        }
+    }
+}
+# {sessions, their state, jingle stanzas written, whether a slot was asked,
+# the row's status and fail_reason}.
+proc ::ftt::keys_state {} {
+    ::ftt::pump 3
+    set row [lindex [::ftt::rows c $::ftt::RBARE] 0]
+    set sid [lindex [::ftt::sids c] 0]
+    list [llength [::ftt::sids c]] [if {$sid ne ""} {dict get [::ftt::session c $sid] state}] \
+        [llength [::ftt::wrote c jingle $::ftt::NS_JINGLE]] \
+        [dict get $row server_status] [dict get $row fail_reason]
+}
+
+test jinglefile-jet-send-waits-for-the-keys {a file for an OMEMO chat whose keys are being fetched waits, shown as a transfer, and is offered directly once they are there, whatever another contact's keys do; a contact's file with no key to come goes by upload} \
+    -constraints omemoBuilt {*}$::ftt::common -body {
+    ::ftt::with_keys {
+        set ts [c message send_file -chat $::ftt::RBARE -path [::ftt::write_file k1.bin 1000]]
+        set out [list [::ftt::keys_state] [dict get [::ftt::last_update c] -state] [dict get [::ftt::last_update c] -id]]
+        c bus publish omemo:<DevicelistResolved> -jid $::ftt::RBARE
+        lappend out [::ftt::keys_state]
+        set ::ftt::keys there
+        c bus publish omemo:<SessionReady> -jid mercutio@montague.lit
+        lappend out [::ftt::keys_state]
+        c bus publish omemo:<SessionReady> -jid $::ftt::RBARE
+        set sid [lindex [::ftt::sids c] 0]
+        ::ftt::pump 3
+        mockrtc::fire [::ftt::pc c $sid] localDescription sdp [::ftt::sdp offer] sdpType offer
+        lappend out [::ftt::keys_state] [llength [::ftt::jingles c session-initiate]] \
+            [expr {[lindex $out 2] == $ts}]
+        lreplace $out 2 2
+    }
+} -result {{1 keys 0 uploading {}} active {1 keys 0 uploading {}} {1 keys 0 uploading {}} {1 offering 1 uploading {}} 1 1}
+
+test jinglefile-jet-send-keys-that-never-come-upload {a file waiting for keys goes by upload when none come within KEYS_WAIT_MS, when OMEMO says none will, and when a fresh stream ends the wait; the contact's device hears nothing} \
+    -constraints omemoBuilt {*}$::ftt::common -body {
+    set wait $::tacky_jinglefile::KEYS_WAIT_MS
+    try {
+        ::ftt::with_keys {
+            set out {}
+            foreach end {time none stream} {
+                set ::ftt::keys wait
+                set ::tacky_jinglefile::KEYS_WAIT_MS [expr {$end eq "time" ? 50 : 60000}]
+                set before [llength [::ftt::events c file <Update>]]
+                set ts [c message send_file -chat $::ftt::RBARE -path [::ftt::write_file $end.bin 1000]]
+                lappend out [llength [::ftt::sids c]]
+                switch -- $end {
+                    time   { after 80; update }
+                    none   { set ::ftt::keys none; c bus publish omemo:<SelfReady> }
+                    stream { c conn fire_ready 0 }
+                }
+                set last [lindex [lsearch -all -inline -index [expr {1 + [lsearch [::ftt::last_update c] -id]}] \
+                    [::ftt::updates c] $ts] end]
+                lappend out [llength [::ftt::sids c]] [dict getdef $last -transport ""] [dict get $last -state] \
+                    [dict get [lindex [c message messagestore get ids $::ftt::RBARE [list $ts]] 0] server_status]
+            }
+            ::ftt::pump 3
+            lappend out [llength [::ftt::wrote c jingle $::ftt::NS_JINGLE]]
+        }
+    } finally {
+        set ::tacky_jinglefile::KEYS_WAIT_MS $wait
+    }
+    set out
+} -result {1 0 http active uploading 1 0 http active uploading 1 0 http active uploading 0}
+
+test jinglefile-jet-send-cancelled-while-waiting-for-keys {the user's cancel, the message's deletion and the account's end stop a file that waits for keys: no terminate for a session never offered, no upload, and keys that come later or the wait's end do nothing} \
+    -constraints omemoBuilt {*}$::ftt::common -body {
+    set wait $::tacky_jinglefile::KEYS_WAIT_MS
+    set ::tacky_jinglefile::KEYS_WAIT_MS 60
+    try {
+        ::ftt::with_keys {
+            set ts [c message send_file -chat $::ftt::RBARE -path [::ftt::write_file w1.bin 1000]]
+            c file cancel -id $ts
+            set ::ftt::keys there
+            c bus publish omemo:<SessionReady> -jid $::ftt::RBARE
+            after 80
+            set out [list [::ftt::keys_state]]
+            set ::ftt::keys wait
+            set ts [c message send_file -chat $::ftt::RBARE -path [::ftt::write_file w2.bin 1000]]
+            c message delete -chat $::ftt::RBARE -ids [list [row_id_of c $::ftt::RBARE $ts]]
+            after 80
+            lappend out [::ftt::keys_state] [llength [::ftt::rows c $::ftt::RBARE]]
+            c message send_file -chat $::ftt::RBARE -path [::ftt::write_file w3.bin 1000]
+            set errors {}
+            set saved [interp bgerror {}]
+            interp bgerror {} {apply {{msg opts} { lappend ::ftt::bg $msg }}}
+            set ::ftt::bg {}
+            c jinglefile destroy
+            after 80
+            update
+            interp bgerror {} $saved
+            lappend out $::ftt::bg
+        }
+    } finally {
+        set ::tacky_jinglefile::KEYS_WAIT_MS $wait
+    }
+    set out
+} -result {{0 {} 0 failed cancelled} {0 {} 0 failed cancelled} 1 {}}
 
 test jinglefile-jet-offer-naming-another-content-is-refused {a <security/> whose name is not the content's is refused security-error before any row} \
     {*}$::ftt::common -body {

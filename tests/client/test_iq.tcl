@@ -666,6 +666,29 @@ test iq-timeout-withdraws-the-request "a request its timeout answers is withdraw
     list $::got $::iq_test_withdrawn
 } -result {{result remote-server-timeout} {{1 server.example.org}}}
 
+test iq-late-answer-goes-to-the-late-command "an answer after the timeout goes to -late once, from the JID asked alone; an answer in time never does, and failAll forgets it" {*}$common -body {
+    set ::got {}
+    .iq live 1
+    set ids {}
+    foreach to {a@example.org/x b@example.org/x c@example.org/x} {
+        .iq request -type get -timeout 20 -to $to -payload [j query -ns urn:test] \
+            -command [list apply {{to st} { lappend ::got [list $to [xsearch $st -get @type]] }} $to] \
+            -late [list apply {{to st} { lappend ::got [list late $to [xsearch $st -get @type]] }} $to]
+        lappend ids [xsearch [lindex $iq_test_sent end] -get @id]
+    }
+    lassign $ids a b c
+    .iq feed [j iq -type result -id $a -from a@example.org/x]
+    after 60 {set ::iq_test_wait 1}
+    vwait ::iq_test_wait
+    .iq feed [j iq -type result -id $a -from a@example.org/x]
+    .iq feed [j iq -type result -id $b -from mallory@example.org/x]
+    .iq feed [j iq -type result -id $b -from b@example.org/x]
+    .iq feed [j iq -type result -id $b -from b@example.org/x]
+    .iq failAll gone
+    .iq feed [j iq -type result -id $c -from c@example.org/x]
+    set ::got
+} -result {{a@example.org/x result} {b@example.org/x error} {c@example.org/x error} {late b@example.org/x result}}
+
 test iq-offline-timeout-withdraws-the-request "a request made with no session, answered by the offline deadline, is withdrawn: the one waiting for the link" {*}$common -body {
     set ::iq_test_withdrawn {}
     .iq configure -withdraw-command iqTestWithdraw -offline-timeout 20
