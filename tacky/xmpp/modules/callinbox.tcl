@@ -862,8 +862,9 @@ proc ::tacky::callinbox::server_held {stanza ownJid} {
 }
 
 # TOLD with CHAT's notice of a message this device cannot read (`tell`'s
-# `unreadable`) told, or with $on 0 read since: one is told a chat until it
-# is read, as notify.tcl Unreadable has it. `unreadable` in TOLD, keyed
+# `unreadable`) told, or with $on 0 read since: one alerts a chat until it
+# is read, as notify.tcl Unreadable has it, and the rest are told `quiet`,
+# to be counted. `unreadable` in TOLD, keyed
 # hashes, TOLD_MAX at most.
 proc ::tacky::callinbox::unreadable_told {told salt chat} {
     expr {[KeyedHash $salt unreadable $chat 16] in [dict getdef $told unreadable {}]}
@@ -966,8 +967,7 @@ proc ::tacky::callinbox::mentions_us {stanza ownJid room salt me legacy} {
 # CountsUnreadable): a 1:1 one with a <body/> beside it, empty or not (with
 # none it is a sealed signal, omemo.tcl Unshown), that came live, with
 # `unreadable` not_for_us, so not one the server held (`server_held`), nor,
-# by client.tcl CallNotice, one of the archive or a second of a chat not
-# read since; nothing of our own echo in a room; `mention` 1 for a
+# by client.tcl CallNotice, one of the archive; nothing of our own echo in a room; `mention` 1 for a
 # room's message that names us (`mentions_us`). With hints, a room's
 # message that comes wrapped (`room_inner`) is told as the room's message
 # it carries.

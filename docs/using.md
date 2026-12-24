@@ -150,7 +150,12 @@ keep the call tier's device key ungated. Then:
   mention notification, a MUC/Sub room's event; never one inside an OMEMO
   message, nor a mention of a whole group), and the archive walk tells
   each message it seals with its ids and archive stamp, but for what was
-  told before or read on another device. Since 1.1.20
+  told before or read on another device. To show how many messages are
+  new, count a chat's `<Sealed>` events: each message is one, also when
+  this device has no key for it (`unreadable`), the second of those and
+  later with `quiet` 1, to be counted with no new alert. Start again at 0
+  on `<SealedRead>`, and take the chat list's `unread` once the main tier
+  opens. Since 1.1.20
   `notify <SealedRead>` says a chat was read or written on another device
   (our own send's carbon, a `<displayed/>` marker's, a XEP-0490 read
   position), so you can withdraw what you told of it. An account

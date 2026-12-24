@@ -3074,7 +3074,14 @@ the commit that seals the row (the host is told before it: twice, never
 not at all); the walk tells
 its pages (CallPageNotices) once the XEP-0490 node has answered, nothing
 read elsewhere and nothing in callinbox/told, the keyed record of what was
-told or filed before the lock.
+told or filed before the lock. A 1:1 message with no key for this device is
+told each time, `quiet` from the second on until the chat is read, for a
+host's count. A stranger's propose is refused there by the same hints
+(`calls`, `callinbox::stranger_caller`; hints without it, beta1's, ring):
+a caller they do not name waits in calls' Deferred for a roster get, sent
+only then (tacky_client CallRosterAsk), and the walk's end; what cannot be
+told (`callersKnown`) rings after ROSTER_WAIT_MS. The refused propose is
+not sealed: like every JMI message it is the archive's to bring back.
 It still acks and drops, logged and counted at info when the client goes,
 where it cannot seal: no inbox key yet (no full client since 1.1.3), the
 inbox past 50,000 rows or 64 MiB, no accounts.db handed in (-call-store).

@@ -3041,6 +3041,17 @@ tacky::type tacky_messagestore {
               AND server_id != '' AND server_id=$serverId LIMIT 1}
     }
 
+    # The stamp of the 1:1 message TARGETID (its own id) that a <displayed/>
+    # of another device of ours names, one a run counts included: this
+    # device cannot read it, that one did.
+    method ownMarkerTs {chatJid targetId} {
+        set ts [$self resolveTargetTs $chatJid $targetId]
+        if {$ts ne "" || $targetId eq ""} { return $ts }
+        One $db {SELECT timestamp FROM chat_unreadable_msg
+            WHERE account_id=$account AND chat_jid=$chatJid
+              AND origin_id != '' AND origin_id=$targetId LIMIT 1}
+    }
+
     # readPointTs of each {chat serverId} pair of the flat list $pairs, in
     # their order, a statement per 50 pairs: each pair looked up by the
     # server_id index as serverIdTs is (mds.tcl resolve, after

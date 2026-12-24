@@ -2197,7 +2197,7 @@ tacky::type tacky_client {
     }
 
     # The CHATS were read elsewhere: the next message of each that this
-    # device cannot read is told again (CallNotice).
+    # device cannot read alerts again (CallNotice).
     method CallChatsRead {chats} {
         foreach chat $chats {
             set CallTold [::tacky::callinbox::unreadable_mark $CallTold \
@@ -2235,8 +2235,7 @@ tacky::type tacky_client {
         set n [::tacky::callinbox::tell $stanza $options(-jid) $carbon $CallHints]
         if {$n eq ""} { return "" }
         set unreadable [dict getdef $n unreadable ""]
-        if {$unreadable ne "" && ($walkId ne "" || [::tacky::callinbox::unreadable_told \
-                $CallTold [dict getdef $CallHints salt ""] [dict get $n chat]])} { return "" }
+        if {$unreadable ne "" && $walkId ne ""} { return "" }
         if {[dict get $n server_id] eq "" && $walkId ne "" && [dict get $n kind] ne "groupchat"} {
             dict set n server_id $walkId
         }
@@ -2254,18 +2253,24 @@ tacky::type tacky_client {
             }
         }
         # Live, only an archive id says it is the same message: the sender
-        # chose the other, and may use it twice.
-        if {[dict get $n server_id] ne "" && [dict exists $CallTold keys $key]
+        # chose the other, and may use it twice. Not so an encrypted one's:
+        # it is random in every client that encrypts, and one with no
+        # archive id comes again on a resumed stream that never heard our
+        # ack (a server with no archive, a process killed before it).
+        if {([dict get $n server_id] ne "" || ([dict get $n encrypted] && $key ne ""))
+                && [dict exists $CallTold keys $key]
                 && ([dict get $CallTold keys $key] || ![dict get $n mention])} { return "" }
         set CallTold [::tacky::callinbox::told_add $CallTold $key [dict get $n mention]]
+        # One alert a chat until it is read; the rest are for the count.
         if {$unreadable ne ""} {
+            set quiet [::tacky::callinbox::unreadable_told $CallTold $salt $chat]
             set CallTold [::tacky::callinbox::unreadable_mark $CallTold $salt $chat 1]
         }
         list -chat [dict get $n chat] -nick [dict get $n nick] \
             -name [dict get $n name] -kind [dict get $n kind] -encrypted [dict get $n encrypted] -timestamp $at \
             -silent [dict get $n silent] -id [dict get $n id] -server_id [dict get $n server_id] \
             -mention [dict get $n mention] \
-            {*}[if {$unreadable ne ""} {list -unreadable $unreadable}]
+            {*}[if {$unreadable ne ""} {list -unreadable $unreadable -quiet $quiet}]
     }
 
     # What an archive page the walk seals tells (CallInboxWalk), in its
