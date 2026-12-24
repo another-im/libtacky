@@ -607,6 +607,8 @@ tacky::type tacky_mux {
     variable client
 
     typevariable NS https://ns.another.im/mux/0
+    # Channels kept of one room, at most (LearnItem).
+    typevariable LISTED_MAX 500
     typevariable NS_PERM https://ns.another.im/mux/perm/0
     typevariable NS_POLICY https://ns.another.im/mux/policy/0
     typevariable NS_TOKEN urn:xmpp:muc-token-invite:0
@@ -1118,7 +1120,14 @@ tacky::type tacky_mux {
         $self KeepChannel $jid $ch $said
     }
 
+    # room -> channel JID -> 1, the channels kept of each, read from the
+    # store once it is asked for (ChannelsKept).
+    variable Kept {}
+    variable KeptRead 0
+
     method StoreRecord {jid ch} {
+        $self NoteKept $jid ""
+        if {$ch ne ""} { $self NoteKept $jid [dict get $ch room] }
         set Channels($jid) $ch
         catch {
             set acct [$client account_id]
@@ -1735,6 +1744,12 @@ tacky::type tacky_mux {
             jlog inform "mux: $room lists $jid as a clear channel, and it is not $room's by its address: not taken"
             return 0
         }
+        # So many of one room and no more: each is a record and a mode in
+        # the store, and the room's service can name as many as it likes.
+        if {$keep eq "" && $jid ne $room && [llength [$self ChannelsKept $room]] >= $LISTED_MAX} {
+            jlog inform "mux: $room lists more than $LISTED_MAX channels: $jid not taken"
+            return 0
+        }
         # Every channel is kept (since the OM round, 2026-11-28): a text
         # channel known from the node is an OMEMO channel before its first
         # join (IsOmemoChannel), so nothing written to it before goes in the
@@ -1761,6 +1776,58 @@ tacky::type tacky_mux {
         }
         $self KeepChannel $jid $keep [expr {$jid eq $room ? [dict get $c encryption] : ""}]
         return 1
+    }
+
+    # The channels kept of ROOM, its own address not among them. Counted from
+    # the store once, then by StoreRecord.
+    method ChannelsKept {room} {
+        if {!$KeptRead && ![catch {[$client store] module_prefix [$client account_id] mux_channel} rows]} {
+            set KeptRead 1
+            foreach {k v} $rows {
+                set v [encoding convertfrom utf-8 $v]
+                if {![catch {list [lindex $k 0] [dict get $v room]} c]} { $self NoteKept {*}$c }
+            }
+        }
+        dict keys [dict getdef $Kept $room {}]
+    }
+
+    # JID is a channel kept of ROOM, "" for of none any more.
+    method NoteKept {jid room} {
+        if {$room eq $jid} return
+        if {$room ne ""} { dict set Kept $room $jid 1; return }
+        dict for {was jids} $Kept {
+            if {[dict exists $jids $jid]} { dict unset Kept $was $jid }
+        }
+    }
+
+    # The channel JID is gone (its room took it off its list, or we are out
+    # of the room): its record and its mode go with it where it was never
+    # more than a line of that list. One we joined, wrote in or have a
+    # message or a word of the user's for keeps its mode, so that nobody
+    # brings it back in the clear.
+    method DropListed {jid} {
+        if {[$self Used $jid]} return
+        $self StoreRecord $jid ""
+        unset -nocomplain Mode($jid) Unstored($jid)
+        catch {
+            [$client store] commit [list [::tacky::core::storage::op_module_delete \
+                [$client account_id] mux_mode [list $jid]]]
+        }
+        $client bus publish mux:<Channel> -jid $jid
+    }
+
+    # Whether the channel JID is or was more to this account than a line in
+    # its room's list. What cannot be asked says yes.
+    method Used {jid} {
+        if {[catch {
+            expr {[$client bookmarks Row $jid] ne "" || [$client muc is_joined -jid $jid]
+                || [dict exists [$client muc Occupancies] $jid]
+                || [$client message messagestore hasChat $jid?join]
+                || [$client message messagestore cleared $jid?join]
+                || [[$client store] module_get [$client account_id] muxvoice pin:$jid] ne ""
+                || [$client omemo ExplicitChoice $jid] ne "" || [$self EncryptedBefore $jid]}
+        } used]} { return 1 }
+        return $used
     }
 
     # 1 when JID is known as another room's than ROOM (a channel of it, or
@@ -1796,6 +1863,7 @@ tacky::type tacky_mux {
                         }
                         retract {
                             lappend removed $id
+                            if {[$self ChannelOf $id] ne "" && $id ne $room} { $self DropListed $id }
                         }
                     }
                 }
@@ -2763,6 +2831,7 @@ tacky::type tacky_mux {
     # the server has it (bookmarks.tcl PendingAll).
     method Ended {room reason {keep 0}} {
         $self DropRoom $room $keep
+        if {!$keep} { foreach jid [$self ChannelsKept $room] { $self DropListed $jid } }
         if {!$BookmarksIn} { dict set EndedEarly $room $keep }
         dict unset Heard $room
         $self Forget $room
