@@ -182,7 +182,8 @@ keep the call tier's device key ungated. Then:
   for a push alone) is in by the time the main tier opens.
   `message <CatchupStarted>` and `<CatchupDone>` with an empty `jid` say
   when it runs, so a host that connects in `call` for a push can stop once
-  it is done. Where it starts is one archive id and its time, kept in the
+  it is done. A call that waits to be judged as a stranger's or not (above)
+  is told first: `<CatchupDone>` comes after its ring or its `<Blocked>`. Where it starts is one archive id and its time, kept in the
   account list's database, readable with the call tier's key; nothing
   else of the messages is.
 
