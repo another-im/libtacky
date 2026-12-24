@@ -169,3 +169,28 @@ test log-cut-node {the first elements and texts stay; what is past the bounds is
     list [expr {[log_cut_node $n] eq $n}] \
         [::tacky::core::xml::write [log_cut_node $n 4 8]]
 } -result {1 {<a xmlns='urn:x' x='12345'><b>[5 characters cut]</b><c><d/><cut elements='2'/></c><cut elements='1'/></a>}}
+
+# A very long number wherever a stanza from a contact has one: each message
+# is shown as though the number were not there.
+set ::LONG [string repeat 7 150000]
+foreach {name inner result} [list \
+    fallback    "<reply xmlns='urn:xmpp:reply:0' to='bob@example.com' id='q'/><fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:reply:0'><body start='0' end='$::LONG'/></fallback>" {{hi there} {} {}} \
+    mention     "<reference xmlns='urn:xmpp:reference:0' type='mention' begin='0' end='$::LONG' uri='xmpp:bob@example.com'/>" {{hi there} {} {}} \
+    markup      "<markup xmlns='urn:xmpp:markup:0'><span start='0' end='$::LONG'><strong/></span></markup>" {{hi there} {} {}} \
+    link        "<spans xmlns='https://ns.another.im/spans/0'><link start='0' end='$::LONG' href='https://a.example/'/></spans>" {{hi there} {} {}} \
+    file-length "<file-sharing xmlns='urn:xmpp:sfs:0' id='f'><file xmlns='urn:xmpp:file:metadata:0'><name>x.ogg</name><size>5</size><length>$::LONG</length><width>$::LONG</width></file><sources><url-data xmlns='http://jabber.org/protocol/url-data' target='https://up.example.com/x.ogg'/></sources></file-sharing>" {{hi there} {{0 0}} {}} \
+] {
+    hs_test hostile-number-$name "a very long number as a message's $name" [string map [list INNER [list $inner]] {
+        hs_contact
+        set q [hs_quick [hs_msg INNER "hi there"] 600]
+        set row [lindex [hs_rows] 0]
+        list $q [dict get $row body] \
+            [lmap a [dict get $row attachments] { list [dict get $a duration] [dict get $a width] }] \
+            [concat [dict get $row mentions] [dict get $row spans]]
+    }] -result [list 1 {*}$result]
+}
+
+hs_test hostile-number-geo-uri {and as a geo: URI of the text} {
+    hs_contact
+    list [hs_quick [hs_msg "" "geo:$::LONG,1"] 600] [dict get [lindex [hs_rows] 0] location]
+} -result {1 {}}

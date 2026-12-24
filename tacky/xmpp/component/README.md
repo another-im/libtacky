@@ -316,6 +316,8 @@ asks the package `tacky::xmpp` first, which this one loads:
 
 - `tacky::xmpp::isint V`: 1 when V is an integer of at most 19 digits, within
   64 bits, a sign and white space around it allowed; else 0.
+- `tacky::xmpp::isdecimal V`: 1 when V is a decimal number of at most 64
+  characters.
 - `tacky::xmpp::uint V ?MAX?`: V as a number when it is an integer from 0 to MAX
   (2^63-1 by default), else `""`.
 
