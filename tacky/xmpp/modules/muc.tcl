@@ -4738,7 +4738,8 @@ tacky::type tacky_muc {
         set real [jid norm [jid bare $real]]
         if {$real eq [jid norm [jid bare [$client cget -jid]]]} { return "" }
         set known [$self OccupantJid [jid norm $roomJid] $occId]
-        expr {$known ne "" && $known ne $real ? $real : ""}
+        if {$known ne "" && $known ne $real} { return $real }
+        return ""
     }
 
     # The real bare JID behind a room message's sender (room/$nick, the

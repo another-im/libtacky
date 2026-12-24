@@ -360,7 +360,7 @@ proc ::tacky::xmpp::mucservice::ConfigForm {info {vars *}} {
         [dict create var muc#maxhistoryfetch type text-single label "History on join" \
             value [list [Getd $info maxhistory 50]]]]
     if {$vars ne "*"} {
-        set fields [lmap f $fields { expr {[dict get $f var] in [list FORM_TYPE {*}$vars] ? $f : [continue]} }]
+        set fields [lmap f $fields { if {[dict get $f var] ni [list FORM_TYPE {*}$vars]} continue; set f }]
     }
     dict create type form title "Room configuration" fields $fields
 }
