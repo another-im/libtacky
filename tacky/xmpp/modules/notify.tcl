@@ -144,14 +144,41 @@ tacky::type tacky_notify {
         set chat $opts(-chat)
         set policy [$self OwnPolicy $chat]
         if {![$self HasPolicy $chat]} {
-            switch -- [$self RoomSetting $chat] {
-                always     { set policy {muted 0 mentions 1 quiet 0 until ""} }
-                on-mention { set policy {muted 1 mentions 1 quiet 0 until ""} }
-                never      { set policy {muted 1 mentions 0 quiet 0 until ""} }
-            }
+            set policy [SettingPolicy $policy [$self RoomSetting $chat]]
         }
         dict set policy until [UntilWire [dict get $policy until]]
         return $policy
+    }
+
+    # $policy, or what a room's XEP-0492 level $setting says over it.
+    proc SettingPolicy {policy setting} {
+        switch -- $setting {
+            always     { return {muted 0 mentions 1 quiet 0 until ""} }
+            on-mention { return {muted 1 mentions 1 quiet 0 until ""} }
+            never      { return {muted 1 mentions 0 quiet 0 until ""} }
+        }
+        return $policy
+    }
+
+    # The chats something was ever set for here (chat JID -> 1): `get` of
+    # any other is `Unset`'s answer. For the chat list, which asks for
+    # every chat at once (chatlist.tcl Facts).
+    method SetChats {} {
+        set out {}
+        foreach chat [$self Store notifyChats] { dict set out $chat 1 }
+        catch { foreach chat [$client chatsync policyChats] { dict set out $chat 1 } }
+        foreach key {notify_until notify_quiet} {
+            set all [$client setting get -key $key]
+            if {$all eq "" || [catch {dict keys $all} chats]} continue
+            foreach chat $chats { dict set out $chat 1 }
+        }
+        return $out
+    }
+
+    # What `get` says of a chat nothing was set for, $setting a room's
+    # XEP-0492 level.
+    method Unset {chat setting} {
+        SettingPolicy [dict merge [DefaultPolicy $chat] {quiet 0 until ""}] $setting
     }
 
     # Our own policy for the chat, or its kind's default when none was set:

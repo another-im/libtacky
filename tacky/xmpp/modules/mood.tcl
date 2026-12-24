@@ -273,6 +273,9 @@ tacky::type tacky_mood {
         $pep get [jid norm [jid bare [dict get $args -jid]]]
     }
 
+    # The JIDs one is kept of (status.tcl Holders).
+    method Holders {} { $pep Holders }
+
     tackymethod list {args} {
         $pep list
     }

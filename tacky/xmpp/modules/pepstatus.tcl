@@ -196,14 +196,18 @@ tacky::type tacky_pep_status {
         [$client store] pep_node_items [$client account_id] $ns current
     }
 
+    # The JIDs a status is kept of, one that has expired among them.
+    method Holders {} {
+        lmap {pub payload at} [$self Rows] { string cat $pub }
+    }
+
     method stored {jid} {
-        foreach {pub payload at} [$self Rows] {
-            if {$pub ne $jid} continue
-            set st [{*}$options(-decode) $payload]
-            if {$st eq ""} { return "" }
-            return [dict create st $st at $at]
-        }
-        return ""
+        set row [[$client store] pep_item_row [$client account_id] $jid $ns current]
+        if {![llength $row]} { return "" }
+        lassign $row payload at
+        set st [{*}$options(-decode) $payload]
+        if {$st eq ""} { return "" }
+        return [dict create st $st at $at]
     }
 
     method get {jid} {

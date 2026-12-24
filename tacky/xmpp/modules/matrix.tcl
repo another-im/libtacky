@@ -643,6 +643,18 @@ tacky::type tacky_matrix {
         expr {$v ne "0"}
     }
 
+    # What makes a 1:1 chat a Matrix one, for a list asking of every chat
+    # (chatlist.tcl Facts): the gateways' domains and the bare JIDs of the
+    # rooms known, each -> 1. A chat whose domain and JID are neither has no
+    # `entryOf` and is not `Callable`.
+    method Holds {} {
+        if {![$self Enabled]} { return {} }
+        set out [dict map {j r} $JidRoom { string cat 1 }]
+        dict for {d v} $Gw { if {$v eq "1"} { dict set out $d 1 } }
+        if {[$self A gw] ne "" && ![catch {jid norm [$self A gw]} g]} { dict set out $g 1 }
+        return $out
+    }
+
     # Whether the account has a Matrix gateway: the one pinned to it, or
     # one found this run whose disco#info says so.
     method HasGateway {} {

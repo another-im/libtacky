@@ -217,6 +217,19 @@ tacky::type tacky_nick {
         return [$self Carried $jid]
     }
 
+    # bare JID -> {name source}, for everyone Name names: source `pep`
+    # (published) or `carried`.
+    method Names {} {
+        set out {}
+        foreach {item source} [list $CARRIED carried current pep] {
+            foreach {jid payload at} [[$client store] pep_node_items [$client account_id] $NS $item] {
+                if {$payload eq ""} continue
+                dict set out $jid [list [encoding convertfrom utf-8 $payload] $source]
+            }
+        }
+        return $out
+    }
+
     # A 1:1 stanza from $jid's bare JID carried <nick/> $nick at $ts
     # (microseconds; now when ""). The caller has judged the stanza (see the
     # header); here a JID with a roster name, our own, an empty nick and an

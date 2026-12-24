@@ -2951,6 +2951,16 @@ tacky::type tacky_store {
         }
     }
 
+    # {payload at} of one item, {} when absent.
+    method pep_item_row {account publisher node itemId} {
+        $self db
+        $db eval {
+            SELECT payload, at FROM pep_items
+            WHERE account_id = $account AND publisher = $publisher
+              AND node = $node AND item_id = $itemId
+        }
+    }
+
     # The `at` (milliseconds) of one item, or "" when absent.
     method pep_item_at {account publisher node itemId} {
         $self db

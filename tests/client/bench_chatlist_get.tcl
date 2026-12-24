@@ -8,7 +8,8 @@
 # holding BENCH_HISTORY (20000) rows over the chats: two thirds of them
 # roster contacts, a sixth bookmarked rooms, the rest strangers, each with
 # some unread rows. The first `get` is timed apart (cold), then BENCH_REPS
-# (20) more (warm). BENCH_PROF=1 prints the CPU by method (exclusive of
+# (20) more (warm). BENCH_STRANGERS=1 makes every chat a stranger's 1:1 one,
+# as issue #126 measured (BENCH_CHATS=200 BENCH_HISTORY=600). BENCH_PROF=1 prints the CPU by method (exclusive of
 # the wrapped methods it called) and the store's statements by text over
 # the warm calls. Figures go to stderr as `bench: ...` lines; nothing is
 # asserted about time (ROBOTS.md).
@@ -111,6 +112,7 @@ test bench-chatlist-get-run {chatlist get over a start-up's chat list, timed} \
             set chats {}
             set nRoster [expr {$NC * 2 / 3}]
             set nRooms [expr {$NC / 6}]
+            if {[env BENCH_STRANGERS 0]} { set nRoster 0; set nRooms 0 }
             for {set i 0} {$i < $NC} {incr i} {
                 if {$i < $nRoster} {
                     set jid contact$i@test.example.com

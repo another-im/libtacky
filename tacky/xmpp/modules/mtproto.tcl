@@ -493,6 +493,10 @@ tacky::type tacky_mtproto {
             verified [dict get $c verified]
     }
 
+    # The gateway domains known to carry the chats, each -> 1: a chat with
+    # nobody online is not Capable but at one (chatlist.tcl Facts).
+    method Domains {} { dict filter $DomainFeat value 1 }
+
     # The contact (a transport's user) may have a secret chat: its caps, or
     # its gateway's disco#info, carry the feature (§2.3). What the gateway
     # carries alone, not the installation setting mtproto_enabled: that
@@ -501,11 +505,11 @@ tacky::type tacky_mtproto {
     method Capable {bare} {
         set bare [jid norm [jid bare $bare]]
         if {[string first @ $bare] < 0} { return 0 }
-        if {[catch {$client roster transportUser $bare} t] || !$t} { return 0 }
-        if {![catch {$client caps peerHas $bare [list $::tacky::xmpp::client::mtproto::NS]} h] && $h} {
-            return 1
-        }
-        expr {[dict getdef $DomainFeat [jid domain $bare] 0] == 1}
+        # The feature first, both in memory: the roster is the store's.
+        if {[dict getdef $DomainFeat [jid domain $bare] 0] != 1
+                && ([catch {$client caps peerHas $bare [list $::tacky::xmpp::client::mtproto::NS]} h]
+                    || !$h)} { return 0 }
+        expr {![catch {$client roster transportUser $bare} t] && $t}
     }
 
     # The chat JID of <peer>@D and Telegram's chat id: a bare JID of its
