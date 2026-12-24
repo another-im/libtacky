@@ -14,12 +14,14 @@ Security
   one, where OMEMO is on by default. Now a message, a file, an album and
   everything else with content waits until the room has said: a members-only
   room that shows every address gets it encrypted, any other in the clear as
-  before, in the order written. Files are not uploaded before, and
+  before, in the order written. So does a MUX room
+  entered by an invitation or a link. Files are not uploaded before, and
   `message upload_slot` and `upload_file` answer when the room has.
   `omemo chat_state` says `mode_pending` (`enabled` true, `peer_supports`
   `unknown`) and `omemo room_status` `enabled` with reasons `unknown`: draw
   neither a padlock nor an open one; `<ChatState>` and `<RoomStatus>` come
-  when it ends. A room that says nothing for 30 s of a live connection fails
+  when it ends. The room is asked again while something waits; one
+  that says nothing for 30 s of a live connection fails
   what waited with the new `fail_reason` `room_unknown`, an upload with words
   ending in `{MESSAGE ROOM_UNKNOWN}`. The user's switch goes before the rule.
 - **A waiting message is judged when it leaves, not when it was written.** One
