@@ -111,6 +111,9 @@ Added
   once, for a host that missed the event.
 
 Changed
+- **One `muc#admin` set changes at most 200 affiliations or roles**
+  (`tacky::xmpp::mucservice`); a longer one changes nothing and is refused
+  as policy-violation, an owner's too.
 - **A mute of a chat that had no level of its own leaves none behind**
   (issue #149), whether it ends by itself, by `chats mute` with until 0 or
   by `chats unmute`. Before, the room never followed its bookmark again.
