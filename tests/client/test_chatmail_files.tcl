@@ -161,4 +161,233 @@ test chatmail-how-long-a-recording-is {
     lmap r [::cf::rows] { lrange [::cf::file $r] 5 6 }
 } -result {{4200 voice} {61000 {}} {0 {}} {0 voice} {0 voice} {0 {}} {0 {}} {0 {}}}
 
+# ---- a file over 140 kB: two mails --------------------------------------------------
+
+namespace eval ::cf { variable Url https://upload.example.org/get/9/encrypted.asc }
+# The first mail as core writes it: the text, and which mail brings the file.
+proc ::cf::first {id post text args} {
+    set o [dict merge [dict create -about {{"size":307200,"viewtype":"File","filename":"dora-300k.bin"}} -sign bob -more {}] $args]
+    set h [list Chat-Post-Message-ID <$post>]
+    if {[dict get $o -about] ne ""} { lappend h chat-post-message-metadata [dict get $o -about] }
+    stanza $id [mime $id $text "" [list {*}$h {*}[dict get $o -more]]] [dict get $o -sign]
+}
+# The second: an empty text part and the file; by url, as its size has it.
+proc ::cf::second {id args} {
+    variable Url
+    set o [dict merge [dict create -sign bob -url $Url -bytes [string repeat z 307200] -more {}] $args]
+    stanza $id [mime $id "" [list application/octet-stream dora-300k.bin [dict get $o -bytes]] \
+        [list Chat-Is-Post-Message 1 {*}[dict get $o -more]]] [dict get $o -sign] [dict get $o -url]
+}
+# Everything a host sees of the chat's rows: the words, the file's name and
+# size, whether it is here.
+proc ::cf::seen {{chat ""}} {
+    lmap r [rows $chat] { list [dict get $r body] [lindex [file $r] 0] [lindex [file $r] 2] [here $r] }
+}
+# How many arrivals, edits and alerts the host was told of in the chat.
+proc ::cf::told {{chat ""}} {
+    if {$chat eq ""} { set chat [bob] }
+    lmap e {<New> <Edited> <Removed>} {
+        llength [lmap d [::mf::events message $e] { if {[dict get $d -jid] ne $chat} continue; set d }]
+    }
+}
+proc ::cf::loud {} {
+    [c cget -owner] setting set -key notify_delay_ms -value 0
+    [c cget -owner] setting set -key notify_grace_ms -value 0
+    set ::_emitted {}
+}
+# A page of bob's chat from the archive: {id stanza} each, oldest first.
+proc ::cf::page {args} {
+    set n 0
+    set res [lmap {id st} $args {
+        set t [clock format [expr {1767322000 + [string range $id end-1 end]}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        j result -ns urn:xmpp:mam:2 -id $id {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp $t
+                j #as-is [dict replace $st ns jabber:client]
+            }
+        }
+    }]
+    lassign [c message IngestMamBatch [bob] [dict create messages $res]] parsed toStore
+    if {[llength $toStore]} { c message messagestore store $toStore }
+    ::mf::pump
+}
+# The module made anew, as a start makes it: what it remembers is gone.
+proc ::cf::again {} {
+    c setting set -key chatmail_enabled -value 0
+    c setting set -key chatmail_enabled -value 1
+    c chatmail OnReady
+    ::mf::pump
+}
+
+test chatmail-read-says-which-mail-brings-the-file {
+    what core puts in the first of two mails, read from the protected headers alone; its description is the sender's word: a name as any file's, a size that is one, nothing else, nothing from a text that is no JSON or is too long
+} -body {
+    set C ::tacky::xmpp::chatmail
+    set ask {{about {protect 1}} {
+        set m [::cf::mime a@localhost hi "" [list Chat-Post-Message-ID <b@localhost> {*}[if {$about ne ""} {list Chat-Post-Message-Metadata $about}]]]
+        if {!$protect} { set m [string map {{ protected-headers="v1"; hp="cipher"} {}} $m] }
+        set r [::tacky::xmpp::chatmail read $m]
+        list [dict get $r post_id] [dict get $r post_file]
+    }}
+    list [apply $ask {{"size":307200,"viewtype":"File","filename":"dora-300k.bin"}}] \
+        [apply $ask {{"size":-1,"filename":"../../etc/x\u0000\u0007y","wh":[1,2],"path":"/etc/passwd"}}] \
+        [apply $ask {{"size":"99999999999999999999999","filename":["a"]}}] \
+        [apply $ask "\{\"size\":1,\"filename\":\"[string repeat a 9000]\"\}"] \
+        [apply $ask "no json"] [apply $ask {}] [apply $ask {{"size":1,"filename":"a"}} 0] \
+        [dict get [$C read [::cf::mime a@localhost "" {a/b c.bin x} {Chat-Is-Post-Message 1}]] is_post] \
+        [dict get [$C read [::cf::mime a@localhost "" {a/b c.bin x}]] is_post]
+} -result {{b@localhost {name dora-300k.bin size 307200}} {b@localhost {name xy size {}}} {b@localhost {name {} size {}}} {b@localhost {name {} size {}}} {b@localhost {name {} size {}}} {b@localhost {name {} size {}}} {{} {name {} size {}}} 1 0}
+
+test chatmail-two-mails-are-one-message {
+    the captured pair: the text comes first and says a file of that name and size is to come (no url yet); the file takes its place there: one row at the first's time with the words as its caption, one arrival, one edit, one alert, one unread
+} {*}$::mf::common -body {
+    ::cf::hello
+    ::cf::loud
+    set a [::cf::id]; set b [::cf::id]
+    ::cf::feed [::cf::first $a $b "300k from dora"]
+    set out [list [::cf::seen] [::cf::told]]
+    set r [lindex [::cf::rows] 0]
+    lappend out [dict getdef [lindex [dict get $r attachments] 0] url -]
+    set unread [c message messagestore unreadCount [::cf::bob]]
+    ::cf::feed [::cf::second $b]
+    lappend out [::cf::seen] [::cf::told] [expr {[dict get [lindex [::cf::rows] 0] timestamp] == [dict get $r timestamp]}] \
+        [llength [::mf::events notify <Notify>]] [expr {[c message messagestore unreadCount [::cf::bob]] - $unread}]
+    # come again, both of them
+    ::cf::feed [::cf::second $b]
+    ::cf::feed [::cf::first $a $b "300k from dora"]
+    lappend out [::cf::seen] [::cf::told]
+} -result {{{{300k from dora} dora-300k.bin 307200 0}} {1 0 0} {} {{{300k from dora} dora-300k.bin 307200 1}} {1 1 0} 1 1 0 {{{300k from dora} dora-300k.bin 307200 1}} {1 1 0}}
+
+test chatmail-the-file-before-its-words {
+    the second mail first: a row with the file, and the words become its caption when they come: one arrival, one edit
+} {*}$::mf::common -body {
+    ::cf::hello
+    ::cf::loud
+    set a [::cf::id]; set b [::cf::id]
+    ::cf::feed [::cf::second $b]
+    set out [list [::cf::seen] [::cf::told]]
+    ::cf::feed [::cf::first $a $b "300k from dora"]
+    lappend out [::cf::seen] [::cf::told] [llength [::mf::events notify <Notify>]]
+    ::cf::feed [::cf::first $a $b "300k from dora"]
+    ::cf::feed [::cf::second $b]
+    lappend out [::cf::seen] [::cf::told]
+} -result {{{{} dora-300k.bin 307200 1}} {1 0 0} {{{300k from dora} dora-300k.bin 307200 1}} {1 1 0} 1 {{{300k from dora} dora-300k.bin 307200 1}} {1 1 0}}
+
+test chatmail-a-file-that-never-comes {
+    the first mail alone: its words stay, with the file's name and size and no address; words that are an address are no address of the file; one that says nothing of the file still says that one is to come
+} {*}$::mf::common -body {
+    ::cf::hello
+    ::cf::feed [::cf::first [::cf::id] [::cf::id] "https://example.org/x.bin"]
+    ::cf::feed [::cf::first [::cf::id] [::cf::id] "words" -about ""]
+    ::cf::feed [::cf::first [::cf::id] [::cf::id] ""]
+    list [::cf::seen] [lmap r [::cf::rows] { dict getdef [lindex [dict get $r attachments] 0] url - }]
+} -result {{{https://example.org/x.bin dora-300k.bin 307200 0} {words {} {} 0} {{} dora-300k.bin 307200 0}} {{} {} {}}}
+
+test chatmail-only-the-same-signer-brings-the-file {
+    the file's mail under the promised Message-ID, unsigned, signed with a key nobody knows, or of another contact in their own chat: a message of its own, or none, and the first goes on waiting until the one who wrote it sends it; an unsigned first mail promises nothing
+} {*}$::mf::common -body {
+    ::cf::hello
+    set a [::cf::id]; set b [::cf::id]
+    ::cf::feed [::cf::first $a $b "300k from dora"]
+    set mallory [::tacky::openpgp keygen X mallory@example.org]
+    set out {}
+    foreach sign [list "" [dict get $mallory secret]] {
+        ::cf::feed [::cf::second $b -sign $sign -bytes evil]
+        lappend out [lindex [::cf::seen] 0]
+    }
+    ::cf::feed [::cf::second $b]
+    lappend out [lindex [::cf::seen] 0]
+    set x [::cf::id]; set y [::cf::id]
+    ::cf::feed [::cf::first $x $y "unsigned" -sign ""]
+    ::cf::feed [::cf::second $y]
+    lappend out [lmap s [::cf::seen] { if {[lindex $s 0] in {"300k from dora"} || [lindex $s 2] eq "4"} continue; set s }]
+} -result {{{300k from dora} dora-300k.bin 307200 0} {{300k from dora} dora-300k.bin 307200 0} {{300k from dora} dora-300k.bin 307200 1} {{unsigned - - 0} {{} dora-300k.bin 307200 1}}}
+
+test chatmail-the-file-over-a-restart {
+    the client started anew between the two mails, in either order: one row each time
+} {*}$::mf::common -body {
+    ::cf::hello
+    set a [::cf::id]; set b [::cf::id]
+    ::cf::feed [::cf::first $a $b "text first"]
+    ::cf::again
+    ::cf::feed [::cf::second $b]
+    set x [::cf::id]; set y [::cf::id]
+    ::cf::feed [::cf::second $y]
+    ::cf::again
+    ::cf::feed [::cf::first $x $y "file first"]
+    ::cf::again
+    ::cf::feed [::cf::second $b]
+    ::cf::feed [::cf::first $x $y "file first"]
+    ::cf::seen
+} -result {{{text first} dora-300k.bin 307200 1} {{file first} dora-300k.bin 307200 1}}
+
+test chatmail-two-mails-from-the-archive {
+    the pair on one page (the file by url, fetched after the page is filed), then the page again; the words on an older page than the file, as a walk back has them, with a start between: one row, no arrival told
+} {*}$::mf::common -body {
+    ::cf::hello
+    set a [::cf::id]; set b [::cf::id]
+    set p [list arch-11 [::cf::first $a $b "one page"] arch-12 [::cf::second $b]]
+    set ::_emitted {}
+    ::cf::page {*}$p
+    set out [list [::cf::seen]]
+    ::cf::page {*}$p
+    lappend out [::cf::seen]
+    set x [::cf::id]; set y [::cf::id]
+    ::cf::page arch-08 [::cf::second $y -url https://upload.example.org/get/8/encrypted.asc]
+    ::cf::again
+    ::cf::page arch-07 [::cf::first $x $y "two pages"]
+    lappend out [::cf::seen] [lindex [::cf::told] 0]
+} -result {{{{one page} dora-300k.bin 307200 1}} {{{one page} dora-300k.bin 307200 1}} {{{two pages} dora-300k.bin 307200 1} {{one page} dora-300k.bin 307200 1}} 0}
+
+test chatmail-the-file-waits-for-the-network {
+    the archive's pair whose file cannot be fetched now: the words stand and say a file is to come; the fetch that succeeds at a later sign-in puts it there
+} {*}$::mf::common -body {
+    ::cf::hello
+    set a [::cf::id]; set b [::cf::id]
+    set second [::cf::second $b]
+    set ::mf::Status($::cf::Url) 503
+    ::cf::page arch-11 [::cf::first $a $b "one page"] arch-12 $second
+    set out [list [lindex [::cf::seen] 0]]
+    ::cf::again
+    unset ::mf::Status($::cf::Url)
+    ::cf::again
+    lappend out [::cf::seen]
+} -result {{{one page} dora-300k.bin 307200 0} {{{one page} dora-300k.bin 307200 1}}}
+
+test chatmail-the-message-is-known-by-the-files-id {
+    core knows the message by the second mail's Message-ID (its replies, reactions and deletions name that one): a reaction and a deletion under it reach the one row, one opened from the archive too
+} {*}$::mf::common -body {
+    ::cf::hello
+    set a [::cf::id]; set b [::cf::id]
+    ::cf::page arch-11 [::cf::first $a $b "one page"] arch-12 [::cf::second $b]
+    set x [::cf::id]; set y [::cf::id]
+    ::cf::feed [::cf::first $x $y "live"]
+    ::cf::feed [::cf::second $y -url https://upload.example.org/get/8/encrypted.asc]
+    set out [lmap id [list $b $y] {
+        dict get [c message messagestore rowByTarget [::cf::bob] $id] body
+    }]
+    set d [::cf::id]
+    ::cf::feed [::cf::stanza $d [::cf::mime $d "deleted" "" [list Chat-Delete <$y>]]]
+    lappend out [lmap r [::cf::rows] { dict get $r retracted }]
+} -result {{one page} live {0 1}}
+
+test chatmail-two-mails-in-a-group {
+    the pair of a group's member: one row in the room; the same Message-ID promised by one member and sent by another is that other's own message
+} {*}$::mf::common -body {
+    ::cf::hello
+    set room abcdefghijk@delta.example.net?join
+    set carol [::tacky::openpgp keygen X carol@example.com]
+    c chatmail SavePeer carol@example.com [dict replace [c chatmail Peer carol@example.com] public_key [dict get $carol public]]
+    c chatmail PutGroup abcdefghijk [dict create id abcdefghijk name Team members {ann@example.net bob@example.org carol@example.com} \
+        listed_at [clock seconds]]
+    set g {Chat-Group-ID abcdefghijk Chat-Group-Name Team}
+    set a [::cf::id]; set b [::cf::id]; set x [::cf::id]
+    ::cf::feed [::cf::first $a $b "for all" -more $g]
+    ::cf::feed [::cf::stanza $b [::cf::mime $b "" {application/octet-stream evil.bin evil} [list Chat-Is-Post-Message 1 {*}$g] carol@example.com] \
+        [dict get $carol secret] "" carol@example.com]
+    set out [list [lindex [::cf::seen $room] 0]]
+    ::cf::feed [::cf::second $b -more $g]
+    lappend out [lindex [::cf::seen $room] 0] [llength [::cf::rows $room]] [llength [::cf::rows]]
+} -result {{{for all} dora-300k.bin 307200 0} {{for all} dora-300k.bin 307200 1} 2 0}
+
 cleanupTests
