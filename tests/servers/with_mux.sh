@@ -108,6 +108,11 @@ if [ -n "${MUX_SRC:-}" ] || [ "${MUX_SELF_PERMS:-}" = 1 ]; then suite_env="$suit
 # cases): the service from source has it, as images since 0.2.0-rc3 do;
 # MUX_VOICE_CHAT=1 by hand for such an image.
 if [ -n "${MUX_SRC:-}" ] || [ "${MUX_VOICE_CHAT:-}" = 1 ]; then suite_env="$suite_env -e MUX_VOICE_CHAT=1"; fi
+# The headline of an ended membership (MUX 0.4.0-beta1, mux-0 §5.1) and
+# <permissions affiliation='outcast'/> (0.4.0-beta3): test_mux_leave.tcl's
+# last cases. MUX_TELLS_END=1 and MUX_SAYS_BANNED=1 by hand for an image.
+if [ -n "${MUX_SRC:-}" ] || [ "${MUX_TELLS_END:-}" = 1 ]; then suite_env="$suite_env -e MUX_TELLS_END=1"; fi
+if [ -n "${MUX_SRC:-}" ] || [ "${MUX_SAYS_BANNED:-}" = 1 ]; then suite_env="$suite_env -e MUX_SAYS_BANNED=1"; fi
 if [ "$voice" = builtin ]; then
   lines=$(secrets || true)
   secret() { printf '%s\n' "$lines" | sed -n "s/.*\"name\":\"$1\",\"value\":\"\([^\"]*\)\".*/\1/p"; }

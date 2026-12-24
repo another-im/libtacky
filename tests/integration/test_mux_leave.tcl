@@ -1,13 +1,14 @@
 # How a membership of a MUX room ends, against the service itself (issues
 # #136 and #143): `mux leave` leaves an open room for good, its bookmarks
 # with it, across a sign-in; a member somebody removes, bans or whose room
-# is destroyed hears mux <Left> with the reason, live in the lobby, or at
-# the next connection when it was in no channel.
+# is destroyed hears mux <Left> with the reason, live, in the lobby or in no
+# channel, or at the next connection when it was away.
 #
 # Needs a MUX component on the rig's component port, as test_mux_create.tcl
-# (tests/servers/with_mux.sh). Skipped otherwise. The suite makes ten rooms,
-# all the service allows one account in 30 days by default (destroyed ones
-# count).
+# (tests/servers/with_mux.sh). Skipped otherwise. The service from source
+# (MUX_SRC) also tells a member in no channel that its membership ended (MUX
+# 0.4.0-beta1) and one that asks that it is banned (0.4.0-beta3); an image
+# that does is said by hand (MUX_TELLS_END=1, MUX_SAYS_BANNED=1).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -25,6 +26,9 @@ namespace eval ::test::mux_leave_int {
 
     testConstraint muxRig [expr {[info exists ::env(MUX_E2E)] && $::env(MUX_E2E) eq "1"
         && [info exists ::env(XMPP_COMPONENT_DOMAIN)]}]
+    foreach {name var} {muxTells MUX_TELLS_END muxSaysBanned MUX_SAYS_BANNED} {
+        testConstraint $name [expr {[info exists ::env($var)] && $::env($var) eq "1"}]
+    }
 
     proc settle {ms} {
         set v [namespace current]::_settled[incr [namespace current]::Seq]
@@ -158,7 +162,7 @@ namespace eval ::test::mux_leave_int {
         server_tacky_destroy
     } -result {removed {} 0 banned {} 0 destroyed {} 0 removed {} 0 banned {} 0}
 
-    test mux-leave-3 {removed, banned or the room destroyed while signed out: found at the next sign-in, before the bookmarks' autojoin makes us a member of the open room again; of a private one the service says <no-such-room/> alone, and its bookmarks stay with autojoin off} -constraints muxRig -setup {
+    test mux-leave-3 {removed, banned or the room destroyed while signed out: found at the next sign-in, before the bookmarks' autojoin makes us a member of the open room again; of a private one the service says <no-such-room/> alone, and its bookmarks stay with autojoin off (a ban from the public one says banned from MUX 0.4.0-beta3 on, whose <permissions/> answers affiliation outcast)} -constraints muxRig -setup {
         bringUp
     } -body {
         variable ME
@@ -181,7 +185,47 @@ namespace eval ::test::mux_leave_int {
         set out
     } -cleanup {
         server_tacky_destroy
-    } -result {removed {} 0 removed {} 0 destroyed {} 0 removed {{notes 0} {{} 0}} 0}
+    } -result [list removed {} 0 [expr {[testConstraint muxSaysBanned] ? "banned" : "removed"}] {} 0 \
+        destroyed {} 0 removed {{notes 0} {{} 0}} 0]
+
+    # ACC out of the room's lobby and channel, a member still.
+    proc stepOut {acc room ch} {
+        foreach j [list $room $ch] {
+            tacky bookmarks item -acc $acc -jid $j -autojoin 0
+            tacky muc leave -acc $acc -jid $j
+            waitUntil {![[c $acc] muc is_joined -jid $j]}
+        }
+        settle 1000
+    }
+
+    test mux-leave-4 {removed, banned or the room destroyed while signed in and in no channel: <Left> at once and once, with the reason, the bookmarks gone, no message shown, and a mux leave after it ends without an error; a public room and a private one (issue #143; the service's headline, MUX 0.4)} -constraints {muxRig muxTells} -setup {
+        bringUp
+    } -body {
+        variable ME
+        variable B
+        variable Lefts
+        variable Shown {}
+        set tag [tacky listen message <New> -acc $B [list lappend [namespace current]::Shown]]
+        set out {}
+        foreach {how public} {none 1 outcast 1 destroy 1 none 0 outcast 0} {
+            lassign [openRoom "Out $how $public" $public] room ch
+            stepOut $B $room $ch
+            set Shown {}
+            if {$how eq "destroy"} {
+                mux $ME destroy -room $room
+            } else {
+                tacky muc affiliation -acc $ME -jid $room -target $B -affiliation $how
+            }
+            waitUntil {[lsearch -exact -index 0 $Lefts $B] >= 0} 5000
+            settle 1000
+            lappend out [lmap l $Lefts { if {[lindex $l 0] ne $B} continue; lindex $l 2 }] \
+                [marksOf $B $room] [llength $Shown] [catch {mux $B leave -room $room}]
+        }
+        tacky unlisten $tag
+        set out
+    } -cleanup {
+        server_tacky_destroy
+    } -result {removed {} 0 0 banned {} 0 0 destroyed {} 0 0 removed {} 0 0 banned {} 0 0}
 }
 
 namespace delete ::test::mux_leave_int
