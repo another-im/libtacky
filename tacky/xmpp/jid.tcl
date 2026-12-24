@@ -336,9 +336,12 @@ proc ::jid::NickPass {s max} {
         regsub -all $DROP $s "" s
         regsub -all {[\U00010000-\U0010FFFF]} $s "" s
         # What PRECIS refuses besides, a code point at a time: they are few
-        # once the above is gone.
+        # once the above is gone. Each turn reads the whole of a stranger's
+        # name, so a name of more than 32 kinds of them is no nick.
         set s [PrepResource $s]
+        set turns 0
         while {[regexp {U\+([0-9A-F]{4,6}) } [Precis resource $s] -> hex]} {
+            if {[incr turns] > 32} { return "" }
             set s [PrepResource [string map [list [format %c 0x$hex] ""] $s]]
         }
         if {[regexp $RANDAL $s]} {

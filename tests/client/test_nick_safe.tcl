@@ -76,6 +76,17 @@ test nick-bounds {at most MAX characters, 200 by default, and never more than 10
         [catch {safe x 0} e] $e [catch {safe x [string repeat 9 100]}]
 } -result {200 Ann 341 1 1 1 {nick-safe: MAX must be a positive integer, not "0"} 1}
 
+test nick-many-refused {code points PRECIS alone refuses go one kind a turn: a few are taken out, a name of more than 32 kinds is no nick, soon} -body {
+    set few Ann; set many Ann
+    for {set i 0} {$i < 40} {incr i} {
+        set c [format %c [expr {0x1100 + $i}]]
+        if {$i < 5} { append few $c }
+        append many $c
+    }
+    set start [clock milliseconds]
+    list [safe $few] [safe [string repeat $many 90]] [expr {[clock milliseconds] - $start < 2000}]
+} -result {Ann {} 1}
+
 test nick-fold {two nicks a reader takes for one have one form: case, width, composition, ligature, joiners, spaces, ß and a final sigma} -body {
     set same {}
     foreach {a b} [list ANN ann "Jose\u0301" JOSÉ \uFF21nn ann \uFB01n FIN "a\u200Db" AB "a\u00A0b" "A b" \

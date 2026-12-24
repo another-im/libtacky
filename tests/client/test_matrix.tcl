@@ -2548,6 +2548,10 @@ test matrix-sync-an-unverified-own-device-s-entries-are-not-taken \
         set out [list [::mxs::m Get xsign_verified/@bob:m] [::mxs::m Get xsign] \
             [[::mxs::T secret] blocked matrix-secrets] [::mxs::m SecretsSettled] [::mxs::m SecretsWereRead]]
         ::drafts_h::verify $::_client $::mxs::ACC $o
+        # (a loaded machine takes more turns than one settle has)
+        for {set i 0} {$i < 50 && !([dict exists [::mxs::m Get xsign_verified/@bob:m] master] && [::mxs::m SecretsWereRead])} {incr i} {
+            ::mxs::settle
+        }
         ::mxs::settle
         lappend out [dict get [::mxs::m Get xsign_verified/@bob:m] master] \
             [expr {[dict get [::mxs::m Get xsign] master] eq $m}] [::mxs::m SecretsWereRead]
