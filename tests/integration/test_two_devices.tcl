@@ -71,6 +71,12 @@ namespace eval ::test::two_devices_int {
                        && [tacky roster subscription -acc $PEER -jid $ME] eq "both"}
         }
         set B [twin devb devb-[clock microseconds]]
+        # Plain messages, as the header says: a chat is OMEMO's by default,
+        # and a message sent before the others know B's fresh device is one B
+        # cannot read, never the row a test waits for.
+        foreach {c chat} [list [tacky client $ME] $PEER [tacky client $PEER] $ME $B $PEER] {
+            $c omemo set_enabled -jid $chat -value 0
+        }
         # B's own catch-up walk, so what comes next is live.
         settle 1500
     }
