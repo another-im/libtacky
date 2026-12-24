@@ -381,6 +381,63 @@ test mailcall-our-call-rings-two-minutes-and-ends-with-a-mail \
             [::mc::callRows e [::mc::annJid]]
     } -result {1 declined {{declined out 0}} {{declined in 0}}}
 
+# The gateway's refusal of the mail ID, in the contact JID's name.
+proc ::mc::refuse {jid id} {
+    c conn feed [j message -type error -from $jid -to ann@example.net/x -id $id {
+        j error -type wait {
+            j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas
+            j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Not delivered: Connection refused"
+        }
+    }]
+    ::mf::pump
+}
+proc ::mc::ended {} { set e [::mc::last <Ended>]; if {$e eq ""} { return - }; dict get [lrange $e 1 end] -outcome }
+
+test mailcall-a-refused-start-mail-ends-our-call \
+    {the start mail comes back as an error: our call fails at once and no end mail follows it; an error for another mail, or for this one in another contact's name or a stranger's, ends nothing} \
+    {*}$::mc::common -body {
+        ::mc::hello
+        set sid [c calls start -to [::mc::bobJid]]
+        ::mf::pump
+        ::mc::gathered [::mc::pc] $::mc::OFFER offer
+        set id [dict get [lindex [::mc::sent c] 0] msgid]
+        ::mc::refuse [::mc::bobJid] other@localhost
+        ::mc::refuse [::mf::contact c carol@example.org] $id
+        ::mc::refuse mallory@evil.example $id
+        set out [list [::mc::ended] [dict exists [::mc::state c] $sid]]
+        ::mc::refuse [::mc::bobJid] $id
+        lappend out [::mc::ended] [dict exists [::mc::state c] $sid] [llength [::mc::sent c]] \
+            [::mc::callRows c [::mc::bobJid]]
+    } -result {- 1 failed 0 1 {{failed out 0}}}
+
+test mailcall-a-refusal-after-the-answer-ends-nothing \
+    {an error for the start mail of a call that was answered, and one for the accept of a call that stands: both go on; the accept's refusal before it connects ends the call} \
+    {*}$::mc::common -body {
+        ::mc::hello
+        set sid [c calls start -to [::mc::bobJid]]
+        ::mf::pump
+        ::mc::gathered [::mc::pc] $::mc::OFFER offer
+        set id [dict get [lindex [::mc::sent c] 0] msgid]
+        ::mc::mail call-accepted -sdp $::mc::ANSWER -reply $id
+        ::mc::refuse [::mc::bobJid] $id
+        set out [list [dict exists [::mc::state c] $sid]]
+        c calls hangup -sid $sid
+        ::mf::pump
+        foreach connected {1 0} {
+            set in [::mc::ring]
+            c calls accept -sid $in
+            ::mf::pump
+            set pc [::mc::pc]
+            ::mc::gathered $pc $::mc::ANSWER answer
+            set accept [lindex [::mc::sent c] end]
+            if {$connected} { mockmedia::drive connectionState $pc connected; ::mf::pump }
+            ::mc::refuse [::mc::bobJid] [dict get $accept msgid]
+            lappend out [dict get $accept what] [dict exists [::mc::state c] $in]
+            if {$connected} { c calls hangup -sid $in; ::mf::pump }
+        }
+        lappend out [::mc::ended]
+    } -result {1 call-accepted 1 call-accepted 0 failed}
+
 test mailcall-busy-is-an-end-mail-and-a-missed-call \
     {while a call rings a second start mail never rings: it is answered with an end mail naming it and is a missed call; the first rings on} \
     {*}$::mc::common -body {

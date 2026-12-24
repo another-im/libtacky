@@ -1241,7 +1241,11 @@ tacky::type tacky_chatmail {
 
     # The live chain (client.tcl MessageChain).
     method OnMessage {stanza} {
-        if {[xsearch $stanza -get @type] in {error groupchat}} { return 0 }
+        set type [xsearch $stanza -get @type]
+        # A mail of a call that was refused (chatmailcall.tcl): the call is
+        # told, and the message module goes on as with any refusal.
+        if {$type eq "error" && $Call ne "" && [$self FromGateway $stanza]} { $Call Bounced $stanza }
+        if {$type in {error groupchat}} { return 0 }
         set mail [MailNode $stanza]
         if {$mail eq "" || ![$self FromGateway $stanza]} { return 0 }
         set own [$self OwnStanza $stanza]

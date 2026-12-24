@@ -197,6 +197,7 @@ tacky::type tacky_chatmailcall {
     # sid -> {chat addr dir msgid offer answered sent pending cands relay
     #         done quiet max hold began}
     variable Calls
+    # (and `acceptid`, our accept's Message-ID, once it went)
     # start mail's Message-ID -> sid
     variable ById
     variable Afters {}
@@ -501,7 +502,9 @@ tacky::type tacky_chatmailcall {
             catch {$client calls DriverRing $sid [expr {[V RING_S] * 1000}]}
         } else {
             dict set Calls $sid answered 1
-            $self SendMail $sid [$mail NewMsgid [dict get $rec chat]] [dict get $rec msgid] \
+            set msgid [$mail NewMsgid [dict get $rec chat]]
+            dict set Calls $sid acceptid $msgid
+            $self SendMail $sid $msgid [dict get $rec msgid] \
                 [dict get $texts accepted] [list \
                 [list Chat-Content call-accepted] \
                 [list Chat-Webrtc-Accepted [::tacky::xmpp::client::chatmailcall::Word $sdp]]]
@@ -532,6 +535,27 @@ tacky::type tacky_chatmailcall {
         if {![dict exists $Calls $sid]} return
         jlog inform "mail call $sid: its mail was not sent: $why"
         $self ForeignEnd $sid failed "the mail could not be sent"
+    }
+
+    # An error from the gateway (or our own server, in its name): when it
+    # answers the start mail of a call nobody has taken yet, or the accept of
+    # one that has not connected, that call is over. It rang on here for a
+    # mail that had been refused (deltagram, 2026-12-25). The refusal of an
+    # end, or one that comes when the call stands, ends nothing.
+    method Bounced {stanza} {
+        set id [xsearch $stanza -get @id]
+        if {$id eq "" || [catch {jid norm [jid bare [xsearch $stanza -get @from]]} chat]} return
+        dict for {sid rec} $Calls {
+            if {[dict get $rec chat] ne $chat} continue
+            if {[dict get $rec dir] eq "out"} {
+                if {[dict get $rec msgid] ne $id || [dict get $rec answered]} continue
+            } elseif {[dict getdef $rec acceptid ""] ne $id
+                    || [dict getdef [$self State $sid] state ""] eq "active"} continue
+            set why [xsearch $stanza error text -get body]
+            jlog inform "mail call $sid: its mail was refused[if {$why ne ""} {string cat ": " $why}]"
+            $self ForeignEnd $sid failed "the mail could not be delivered"
+            return
+        }
     }
 
     # The call module refused a stanza of ours: for a session it no longer
