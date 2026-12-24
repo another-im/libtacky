@@ -433,4 +433,41 @@ test chatmail-another-key-of-the-same-address-brings-no-file {
     list [::cf::seen] [lmap r [::cf::rows] { expr {[dict get $r sender_fp] ne ""} }]
 } -result {{{{300k from dora} dora-300k.bin 307200 0} {{} dora-300k.bin 4 1}} {1 1}}
 
+# ---- a text over the bound ------------------------------------------------------------
+
+test chatmail-a-text-that-is-cut-says-so {
+    a text over chatmail::MAX_TEXT: what fits is shown and a last line says that the rest is missing and how long the whole is, in a correction too; one of just that length is whole and says nothing
+} {*}$::mf::common -body {
+    ::cf::hello
+    set max $::tacky::xmpp::chatmail::MAX_TEXT
+    set a [::cf::id]; set b [::cf::id]; set d [::cf::id]
+    ::cf::feed [::cf::stanza $a [::cf::mime $a [string repeat a $max]]]
+    ::cf::feed [::cf::stanza $b [::cf::mime $b [string repeat b [expr {$max + 1}]]]]
+    ::cf::feed [::cf::stanza $d [::cf::mime $d "\u270f\ufe0f[string repeat d [expr {2 * $max}]]" "" [list Chat-Edit <$a>]] bob $::cf::Url]
+    lmap r [::cf::rows] {
+        set lines [split [dict get $r body] \n]
+        list [llength $lines] [expr {[string length [lindex $lines 0]] in [list $max [expr {$max - 2}]]}] [lindex $lines 1]
+    }
+} -result {{2 1 {[The end of this message is missing here: its text has 257 KiB.]}} {2 1 {[The end of this message is missing here: its text has 129 KiB.]}}}
+
+test chatmail-read-says-how-long-a-cut-text-was {
+    chatmail::read cuts at the bound its host sets and gives the text part's bytes as `cut`, 0 for a whole one, a signature after it not counted as missing, lines ending in CR LF or not; a long line after a short one, of letters of two bytes, is shown up to the bound
+} -body {
+    set max $::tacky::xmpp::chatmail::MAX_TEXT
+    set ask {{text} {
+        set r [::tacky::xmpp::chatmail read [::cf::mime a@localhost $text]]
+        list [string length [dict get $r text]] [dict get $r cut] [regexp {^[a-z\n\u00e9]*$} [dict get $r text]]
+    }}
+    set long "hi\n[string repeat \u00e9 [expr {4 * $max}]]"
+    set out [list [apply $ask "hi"] [apply $ask [string repeat a $max]] [apply $ask [string repeat a [expr {$max + 1}]]] \
+        [apply $ask $long] [apply $ask "hi\n-- \n[string repeat s [expr {5 * $max}]]"]]
+    # 32 lines of letters of four bytes are fewer characters than the bound.
+    set r [::tacky::xmpp::chatmail read [::cf::mime a@localhost [string repeat "[string repeat \U1F600 4000]\r\n" 33]]]
+    lappend out [list [string length [dict get $r text]] [dict get $r cut]] [apply $ask "[string repeat a $max]\n\n"]
+    set ::tacky::xmpp::chatmail::MAX_TEXT [expr {1024 * 1024}]
+    lappend out [apply $ask $long]
+} -cleanup {
+    set ::tacky::xmpp::chatmail::MAX_TEXT $max
+} -result {{2 0 1} {131072 0 1} {131072 131073 1} {131072 1048579 1} {2 0 1} {128031 528066} {131072 0 1} {524291 0 1}}
+
 cleanupTests

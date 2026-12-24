@@ -3421,6 +3421,8 @@ A build can leave it out (`WITH_CHATMAIL=0`).
   draw it as a waiting tile. When the file is here the row changes, once
   (`message <Edited>`); the same row changes when the words come after the file.
 - A file without a caption is a row with an empty body.
+- A text over 128 Ki characters is cut there, and its last line then says so, in
+  English and in brackets, with the length of the whole.
 - A Delta Chat user may have several mail addresses. They are one contact and
   one chat all the same, known by their key: a message goes to every address,
   and one from any of them is in that chat. `chatmail contact` names the
@@ -6112,7 +6114,7 @@ tacky::xmpp::chatmail -- the chatmail messages of Delta Chat (chatmail spec 0.37
   chatmail::kml TEXT            -> {lat L lon L} of a message.kml, or ""
 ```
 
-chatmail::read's dict: msgid from {name N addr A} to {A ...} cc {A ...} date subject text quote in_reply_to references files {{name mime data part} ...} sticker voice duration reaction (a list of emoji, or "" for none) is_reaction edit_of delete_of mdn_for report (1 for an RFC 8098 report: with no mdn_for it is about no mail, core's keyupdate) request_mdn ephemeral group {id name name_stamp member_added member_removed member_removed_fpr name_changed avatar past {ADDR ...} stamps {ADDR UNIX GONE ...} fprs {ADDR FPR ...} past_fprs {ADDR FPR ...}} user_avatar securejoin (securejoin::step's dict) autocrypt (the inner header's value) gossip {VALUE ...} location vcards {{email fn key} ...} forwarded protected headers (the merged header dict, lower-cased names).
+chatmail::read's dict: msgid from {name N addr A} to {A ...} cc {A ...} date subject text quote in_reply_to references files {{name mime data part} ...} sticker voice duration reaction (a list of emoji, or "" for none) is_reaction edit_of delete_of mdn_for report (1 for an RFC 8098 report: with no mdn_for it is about no mail, core's keyupdate) request_mdn ephemeral group {id name name_stamp member_added member_removed member_removed_fpr name_changed avatar past {ADDR ...} stamps {ADDR UNIX GONE ...} fprs {ADDR FPR ...} past_fprs {ADDR FPR ...}} user_avatar securejoin (securejoin::step's dict) autocrypt (the inner header's value) gossip {VALUE ...} location vcards {{email fn key} ...} forwarded protected headers (the merged header dict, lower-cased names) cut (0, or the bytes of a text of which TEXT is the beginning alone, MAX_TEXT).
 
 ### mime.tcl
 
