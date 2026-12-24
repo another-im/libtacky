@@ -12,7 +12,7 @@ package require tacky::xmpp::client
 namespace eval ::test::muc_membership_int {
 
     variable HOST "example.local"
-    variable TIMEOUT 10000
+    variable TIMEOUT 30000
 
     variable ROMEO "romeo@example.local"
     variable JULIET "juliet@example.local"

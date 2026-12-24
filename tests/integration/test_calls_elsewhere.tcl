@@ -59,7 +59,7 @@ namespace eval ::test::calls_elsewhere_int {
 
     proc phoneGone {} {
         variable PHONE
-        if {$PHONE ne ""} { catch {$PHONE destroy} }
+        if {$PHONE ne ""} { catch {$PHONE omemo retireDevice}; catch {$PHONE destroy} }
         set PHONE ""
     }
 
@@ -144,8 +144,8 @@ namespace eval ::test::calls_elsewhere_int {
             set sid [call]
             waitUntil {[holds $p $sid]}
             tacky calls reject -acc $JULIET -sid $sid
-            waitUntil {![holds $p $sid]} 5000
-            waitUntil {[llength [rows $p $ROMEO $sid]]} 5000
+            waitUntil {![holds $p $sid]}
+            waitUntil {[llength [rows $p $ROMEO $sid]]}
             list [rows $p $ROMEO $sid] [rows [tacky client $JULIET] $ROMEO $sid]
         } -result {{{declined in other_device}} {{declined in}}}
 
@@ -159,7 +159,7 @@ namespace eval ::test::calls_elsewhere_int {
             set sid [call]
             waitUntil {[holds $p $sid]}
             tacky calls accept -acc $JULIET -sid $sid
-            waitUntil {![holds $p $sid]} 5000
+            waitUntil {![holds $p $sid]}
             set phoneRows [rows $p $ROMEO $sid]
             catch {tacky calls hangup -acc $ROMEO -sid $sid}
             set phoneRows

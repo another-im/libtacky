@@ -98,7 +98,10 @@ namespace eval ::test::mds_int {
         variable B
         variable F
         foreach c [list $B $F] {
-            if {$c ne ""} { catch {$c destroy} }
+            # Off the account's device lists first, as server_tacky_destroy
+            # takes the others: eleven stayed at each run, and every later
+            # sign-in of romeo's fetched their bundles.
+            if {$c ne ""} { catch {$c omemo retireDevice}; catch {$c destroy} }
         }
         set B ""
         set F ""
