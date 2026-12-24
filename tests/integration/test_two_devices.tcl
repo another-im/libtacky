@@ -180,11 +180,11 @@ namespace eval ::test::two_devices_int {
     }
 
     # Issue #125's check rests on these two answers; a server that names
-    # neither (MongooseIM lists no PEP node of an account) has each bundle
+    # neither (MongooseIM, Openfire: no PEP node is listed) has each bundle
     # fetched once a day instead (CheckOwnBundles).
     test two-devices-int-the-server-names-our-bundles \
         {disco#items on the account names the other device's 0.3 bundle node, and on the OMEMO 2 bundles node its item} \
-        {*}$common -constraints {withServer notMongoose} \
+        {*}$common -constraints {withServer notMongoose notOpenfire} \
         -body {
             variable ME
             variable B
