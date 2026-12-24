@@ -21,7 +21,8 @@
 #                                   its own),
 #                                   omemo, crypto (ext/crypto), otr
 #                                   (ext/otr), mtproto (ext/mtproto),
-#                                   olm (ext/olm), livekit
+#                                   olm (ext/olm), openpgp
+#                                   (ext/openpgp), livekit
 #                                   (ext/livekit: tacky::livekit, and
 #                                   tacky::matrixrtc over it, with the
 #                                   frame transform's wasm entry
@@ -46,6 +47,10 @@
 #                                   and links these two archives)
 #   WASM_OUT/lib/libtacky_olm.a     tacky-olm (vodozemac), what olm calls,
 #                                   -C panic=abort, WASM_PROFILE
+#   WASM_OUT/lib/libtacky_openpgp.a tacky-openpgp (rPGP), what openpgp calls,
+#                                   -C panic=abort: 3 MB of a page's module
+#                                   (0.9 compressed), and only of a host that
+#                                   registers Tackyopenpgp_Init
 #   WASM_OUT/lib/libtacky_livekit.a tacky-livekit (with tacky-crypto's
 #                                   primitives), what livekit calls,
 #                                   -C panic=abort, WASM_PROFILE
@@ -56,7 +61,7 @@
 #   WASM_OUT/include/               tcl.h and the headers it includes,
 #                                   tclemnotify.h, tacky_build.h (the
 #                                   protocols built: OMEMO, Olm, OTR,
-#                                   MTProto, LiveKit and MatrixRTC are build
+#                                   MTProto, LiveKit, MatrixRTC and OpenPGP are build
 #                                   options, protocols.mk, and
 #                                   their objects and archives above are
 #                                   only there when built; VERSION's
@@ -263,7 +268,7 @@ help:
 	@echo "platforms/wasm.mk - the backend for wasm32-unknown-emscripten, into $(WASM_OUT)"
 	@echo
 	@echo "  wasm            lib/ (Tcl, our packages, the ratchet, the Rust core, tacky-crypto,"
-	@echo "                  tacky-olm, tacky-otr, tacky-mtproto, tacky-livekit),"
+	@echo "                  tacky-olm, tacky-otr, tacky-mtproto, tacky-livekit, tacky-openpgp),"
 	@echo "                  include/, fs/ (the preloaded tree) and VERSION"
 	@echo "  wasm-sources    only fetch the source tarballs (through the backend's make)"
 	@echo "  wasm-toolchain  say what is missing: emcc, a Rust with the $(RUST_TGT) std"

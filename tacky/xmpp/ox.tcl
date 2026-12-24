@@ -134,6 +134,8 @@ proc ::tacky::xmpp::ox::opencrypt {el secret verify {at ""}} {
     variable SIGNCRYPT_MAX
     variable TIME_WINDOW
     variable UNSAFE_NS
+    # What is sealed is at most SIGNCRYPT_MAX: the rest is not looked at.
+    if {[string length [dict get $el body]] > 2 * $SIGNCRYPT_MAX} { Fail MALFORMED "the message is too large" }
     if {[catch {binary decode base64 -strict [regsub -all {\s} [dict get $el body] ""]} ct] || $ct eq ""} {
         Fail MALFORMED "the <openpgp/> is not base64"
     }

@@ -968,7 +968,14 @@ tacky::type tacky_client {
             }
         }
         foreach mod $_modules {
-            install $mod using tacky_$mod $self.$mod -client $self
+            if {![dict exists $OPTIONAL $mod]} {
+                install $mod using tacky_$mod $self.$mod -client $self
+            } elseif {[catch {install $mod using tacky_$mod $self.$mod -client $self} err]} {
+                # An option of the account's never keeps it from signing in.
+                jlog error "$mod: not turned on: $err"
+                set _modules [lsearch -all -inline -not -exact $_modules $mod]
+                set $mod ""
+            }
         }
         # The call tier asks for XEP-0490 events as the full tier's message
         # module does (message.tcl): a read position our other device

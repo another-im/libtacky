@@ -102,6 +102,27 @@ test ox-on-and-off-again {
         [dict get [c ox status] state]
 } -result {1 none 0 40 ready 1 xmpp:ann@example.net 1 0 0 0 0 1 1 ready}
 
+test ox-a-module-that-cannot-be-made-keeps-no-account-from-signing-in {
+    OpenPGP on for an account whose program does not register the binding: the client is made without the module, and works
+} {*}$::oxf::common -body {
+    ::oxf::up {c e} {}
+    rename ::tacky_ox ::tacky_ox_kept
+    proc ::tacky_ox {args} { error "no binding" }
+    set r [catch {c setting set -key openpgp_enabled -value 1}]
+    set opts [list -host example.net -port 5222 -username zoe -password pass -resource phone -owner ::oxf::owner \
+        -store-path [file join $::oxf::dir z.db] \
+        -data-dir [file join $::oxf::dir e data] -cache-dir [file join $::oxf::dir e cache]]
+    tacky_client z {*}$opts
+    catch {z setting set -key openpgp_enabled -value 1}
+    z destroy
+    tacky_client z {*}$opts
+    set out [list $r [c has ox] [z setting get -key openpgp_enabled] [z has ox] [z has message]]
+    z destroy
+    rename ::tacky_ox {}
+    rename ::tacky_ox_kept ::tacky_ox
+    set out
+} -result {1 0 1 0 1}
+
 test ox-a-beta-key-left-on-pep-goes {
     a 1.3 beta left its key in the store and on PEP, beside another client's, and this account has OpenPGP off: the first connect takes ours off the list and deletes its node, leaves the other client's, and does it once
 } {*}$::oxf::common -body {
@@ -381,6 +402,28 @@ test ox-a-first-message-waits-for-the-keys {
     lappend out [lmap d $::oxf::Dropped { dict get [lindex [dict get [::oxf::opened e \
         [lindex [xsearch [lindex $d 1] openpgp -ns $::NS] 0]] payload] 0] body }]
 } -result {pending pending {one two}}
+
+test ox-a-link-that-drops-loses-nothing {
+    the link drops while a contact's keys are being read for a message of ours and for one of his: a new session reads them again, ours goes and his is signed
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    c setting set -key openpgp.chat.bob@example.org -value 1
+    set ::oxf::Mute bob@example.org
+    ::oxf::say c "to bob"
+    c conn feed [j message -type chat -from bob@example.org/x -to ann@example.net -id d1 {
+        j #as-is [::oxf::sealed c [::oxf::xml ann@example.net "from bob"] [e ox secret]]
+    }]
+    ::oxf::pump
+    set out [list [llength $::oxf::Dropped]]
+    c bus publish <Interrupted>
+    set ::oxf::Mute {}
+    c conn fire_ready 0
+    ::oxf::pump
+    set r [::oxf::last c bob@example.org]
+    lappend out [llength $::oxf::Dropped] [lmap r [::oxf::rowsOf c bob@example.org] {
+        list [dict get $r body] [dict get $r server_status] [expr {[dict get $r sender_fp] eq "pgp:[e ox fingerprint]"}] }]
+} -match glob -result {0 1 {{{to bob} pending 0} {{from bob} {} 1}}}
 
 test ox-turned-off-for-a-chat-what-waited-fails {
     a message still waiting for keys when the user turns OpenPGP off for the chat is failed, not sent another way
