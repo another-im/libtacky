@@ -256,11 +256,15 @@ namespace eval ::test::mucservice_int {
             variable ROOM
             joinRoom $A romeo
             joinRoom $B juliet
-            set ev [awaitEvent muc <Subject> -acc $B -jid $ROOM {
-                [tacky client $A] muc subject -jid $ROOM -body "Served subject"
-            }]
-            expr {[string first "Served subject" $ev] >= 0}
-        } -result 1
+            variable TIMEOUT
+            # The empty subject that ends juliet's join (XEP-0045 7.2.15) may
+            # still be under way: the first <Subject> need not be ours.
+            tacky muc subject -acc $A -jid $ROOM -body "Served subject"
+            set deadline [expr {[clock milliseconds] + $TIMEOUT}]
+            while {[set ev [[tacky client $B] muc get_subject -jid $ROOM]] ne "Served subject"
+                    && [clock milliseconds] < $deadline} { settle 50 }
+            set ev
+        } -result "Served subject"
 
     cleanupTests
     catch {tacky::xmpp::component destroy $C}
