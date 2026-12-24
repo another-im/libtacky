@@ -32,9 +32,35 @@ proc ::sj::verified {} {
 proc ::sj::rows {} { expr {[llength [c message messagestore rows [bob]]] + [llength [e message messagestore rows [ann]]]} }
 proc ::sj::steps {} { lmap e [::mf::events chatmail <SecureJoin>] { list [dict get $e -role] [dict get $e -step] } }
 
+# BYTES in ASCII armor with its checksum, as core writes every message (pgp.rs:
+# 37-43 and 386, to_armored_string), by hand (RFC 9580 6).
+proc ::sj::armored {bytes {headers {}}} {
+    set crc 0xB704CE
+    foreach b [split $bytes ""] {
+        set crc [expr {$crc ^ ([scan $b %c] << 16)}]
+        for {set i 0} {$i < 8} {incr i} {
+            set crc [expr {$crc << 1}]
+            if {$crc & 0x1000000} { set crc [expr {$crc ^ 0x1864CFB}] }
+        }
+    }
+    set sum [binary encode base64 [binary format cS [expr {$crc >> 16}] [expr {$crc & 0xFFFF}]]]
+    join [list "-----BEGIN PGP MESSAGE-----" {*}$headers "" {*}[regexp -all -inline {.{1,64}} [binary encode base64 $bytes]] \
+        =$sum "-----END PGP MESSAGE-----" ""] \r\n
+}
+# The mail around it as mimefactory.rs:2038-2051 wraps it (wrap_encrypted_part),
+# and what the gateway hands on: the content of the second part as it stands,
+# armor and all.
+proc ::sj::part {bytes} {
+    set mail [join [list "Content-Type: multipart/encrypted; protocol=\"application/pgp-encrypted\"; boundary=\"b1\"" "" \
+        "--b1" "Content-Type: application/pgp-encrypted" "Content-Transfer-Encoding: 7bit" "" "Version: 1" "" \
+        "--b1" "Content-Type: application/octet-stream" "Content-Transfer-Encoding: 7bit" "" [armored $bytes] "--b1--" ""] \r\n]
+    dict get [lindex [::tacky::xmpp::chatmail::mime leaves [::tacky::xmpp::chatmail::mime parse $mail]] end] body
+}
+
 # The mail TO client CL FROM the address, BYTES its ciphertext, as the gateway
 # hands it on; DKIM its verdict.
 proc ::sj::handed {cl from bytes {dkim pass}} {
+    set bytes [part $bytes]
     set id [binary encode hex [::tacky::crypto::random 16]]@localhost
     j message -type chat -from [::mf::contact $cl $from] -to [::mf::bare $cl] -id $id {
         j mail -ns $::sj::NS -id $id -from $from -chat true {
@@ -96,6 +122,35 @@ test securejoin3-what-is-tried-with-a-secret {
     lmap x [list $m [::tacky::openpgp secret_encrypt [dict get $k secret] pw] $skesk$m \
             [::tacky::openpgp encrypt hello -to [list [dict get $k public]]] $skesk "" \xc3 junk] { $::sj::S sealed $x }
 } -result {1 0 0 0 0 0 0 0}
+
+test securejoin3-the-seal-in-armor {
+    a mail's OpenPGP part is ASCII-armored (RFC 3156, pgp.rs:386), and is handed on so: the same is said of it as of the bytes, with armor headers and with bare line feeds too; armor around a mail to a key, or around nothing, is none
+} -body {
+    set k [::tacky::openpgp keygen Ann ann@example.net]
+    set m [::tacky::openpgp symmetric_encrypt hello pw]
+    set a [::sj::armored $m]
+    lmap x [list [::sj::part $m] $a [::sj::armored $m {{Version: x} {Comment: a: b}}] [string map {\r ""} $a] \n$a \
+            [::sj::armored [::tacky::openpgp encrypt hello -to [list [dict get $k public]]]] \
+            [::sj::armored [::tacky::openpgp secret_encrypt [dict get $k secret] pw]] \
+            [::sj::armored ""] "-----BEGIN PGP MESSAGE-----" [string repeat "-----BEGIN PGP MESSAGE-----\r\n" 5000]] { $::sj::S sealed $x }
+} -result {1 1 1 1 1 0 0 0 0 0}
+
+test securejoin3-as-the-older-gateway-hands-it {
+    mail-0.md says the part comes with its armor taken off: a gateway that does so is understood too
+} {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
+    set code [dict get [c chatmail invite] code]
+    set ::mf::Deaf e
+    set s [::sj::handed c bob@example.org x]
+    set ct [binary encode base64 [::sj::sealed bob@example.org vc-request-pubkey [::sj::auth $code] [::sj::secret $code]]]
+    dict set s children [lmap n [dict get $s children] {
+        if {[dict get $n tag] eq "mail"} { dict set n children [list [j encrypted -body $ct]] }
+        set n
+    }]
+    ::sj::feed c $s
+    ::sj::mails c
+} -result 1
 
 # ---- the exchange ---------------------------------------------------------------------
 
