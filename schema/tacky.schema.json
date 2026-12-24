@@ -13507,7 +13507,7 @@
         },
         "set": {
           "kind": "notify",
-          "doc": "Write a setting; emits <Changed>. A key the module's `settings` types takes only a value of its type within its bounds (a bool 0 or 1, an int from min to max, an enum one of its values) or empty, else an error (errorcode TACKY SETTING INVALID) and nothing is written; any other key is free-form.",
+          "doc": "Write a setting; emits <Changed>. A key the module's `settings` types takes only a value of its type within its bounds (a bool 0 or 1, an int from min to max, an enum one of its values) or empty, else an error (errorcode TACKY SETTING INVALID) and nothing is written; any other key is free-form. Since 1.5.0 `openpgp_enabled` or `chatmail_enabled` 1 in a build without that module is an error too (errorcode {TACKY NOT_BUILT openpgp} or {TACKY NOT_BUILT chatmail}).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": false, "doc": "The account's bare JID."},

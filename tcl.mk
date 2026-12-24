@@ -480,7 +480,7 @@ $(SHIM_FLAGS): shim-flags-check
 	@mkdir -p $(@D); printf '%s\n' '$(SHIM_CC) $(TCL_CFLAGS) $(SIZE_CFLAGS) $(EMBED_CFLAGS)' | cmp -s - $@ 2>/dev/null \
 	    || printf '%s\n' '$(SHIM_CC) $(TCL_CFLAGS) $(SIZE_CFLAGS) $(EMBED_CFLAGS)' > $@
 
-$(SHIM_OBJ): $(LIB_SHIM_SRC) $(TCLMK_DIR)/embed/tacky.h $(TCLMK_DIR)/embed/extensions.h $(TCLSH) $(SHIM_FLAGS)
+$(SHIM_OBJ): $(LIB_SHIM_SRC) $(TCLMK_DIR)/embed/tacky.h $(TCLMK_DIR)/embed/extensions.h $(TCLMK_DIR)/embed/protocols.h $(TCLSH) $(SHIM_FLAGS)
 	mkdir -p $(@D)
 	$(SHIM_CC) $(TCL_CFLAGS) -O2 $(SIZE_CFLAGS) $(EMBED_CFLAGS) -c -o $@ $(LIB_SHIM_SRC)
 

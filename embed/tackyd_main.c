@@ -37,6 +37,7 @@
 #include <tcl.h>
 
 #include "extensions.h"
+#include "protocols.h"
 
 #define DECLARE_INIT(name) extern int name##_Init(Tcl_Interp *);
 TACKY_EXTENSIONS(DECLARE_INIT)
@@ -92,6 +93,7 @@ AppInit(Tcl_Interp *interp)
      * nothing where a program is shipped. */
     Tcl_SetVar2(interp, "env", "TCL_LIBRARY", "//zipfs:/libtacky/tcl_library", TCL_GLOBAL_ONLY);
     if (Tcl_Init(interp) != TCL_OK) return TCL_ERROR;
+    if (SetProtocols(interp) != TCL_OK) return TCL_ERROR;
 #define INIT(name) if (name##_Init(interp) != TCL_OK) return TCL_ERROR;
     TACKY_EXTENSIONS(INIT)
 #undef INIT

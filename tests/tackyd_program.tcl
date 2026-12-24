@@ -122,6 +122,15 @@ check "and a -dir that is not there (exit 1, before any sign-in)" \
 file mkdir $dir/noimages
 lassign [run $bin stickers publish -acc a@example.test -password p -dir $dir/noimages -name N] status out
 check "and a -dir with no images (exit 1)" {$status == 1 && [string match "*no images*" $out]}
+puts "-- the protocols built in, as the library's C entry tells them"
+write $dir/protocols.tcl {
+    package require tacky::core::build
+    puts [::tacky::core::build::protocols]
+    puts [expr {[::tacky::core::build::has chatmail] == [::tacky::core::build::has openpgp]}]
+}
+lassign [run $bin $dir/protocols.tcl] status out
+check "a program of tackyd's has the protocols of the build, Delta Chat with OpenPGP" \
+    {$status == 0 && "omemo" in [lindex [split $out \n] 0] && [lindex [split $out \n] 1] eq "1"}
 puts "-- the no-XMPP OpenPGP package in a bare tackyd"
 lassign [run $bin [file join [file dirname [file normalize [info script]]] tcl test_ox_package.tcl]] status out
 check "tacky::xmpp::ox with tacky::crypto only: round trips (tests/tcl/test_ox_package.tcl)" \

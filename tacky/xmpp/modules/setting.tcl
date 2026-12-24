@@ -157,6 +157,12 @@ tacky::type tacky_setting {
         }
         array set opts $args
         tacky_setting_check $opts(-key) $opts(-value)
+        # What turns on a module this build does not carry says so, rather
+        # than be written and do nothing.
+        set needs [dict getdef {openpgp_enabled openpgp chatmail_enabled chatmail} $opts(-key) ""]
+        if {$needs ne "" && $opts(-value) eq "1" && ![::tacky::core::build::has $needs]} {
+            ::tacky::core::build::refuse "setting $opts(-key)" $needs
+        }
         $self put $opts(-key) $opts(-value)
     }
 

@@ -237,7 +237,7 @@ test build-openpgp-off-in-a-build-without-it {a build without OpenPGP, the accou
     {*}$::bp::client -body {
         set was [::bp::built openpgp]
         dict set ::tacky::core::build::Have openpgp 0
-        c setting set -key openpgp_enabled -value 1
+        c setting put openpgp_enabled 1
         c conn fire_ready 0
         set f [::bp::features c]
         c conn feed [j message -type chat -from romeo@montague.lit/garden -to juliet@capulet.lit/balcony -id ox1 {
@@ -252,11 +252,24 @@ test build-openpgp-off-in-a-build-without-it {a build without OpenPGP, the accou
             [dict get $r encryption]
     } -result {0 0 0 unreadable:urn:xmpp:openpgp:0}
 
+test build-a-setting-of-a-module-not-built-is-refused {openpgp_enabled or chatmail_enabled 1 in a build without the module: {TACKY NOT_BUILT ...}, nothing written; 0 and empty are taken} \
+    {*}$::bp::client -body {
+        lmap {key p} {openpgp_enabled openpgp chatmail_enabled chatmail} {
+            set was [::bp::built $p]
+            dict set ::tacky::core::build::Have $p 0
+            catch {c setting set -key $key -value 1} - opts
+            set out [list [dict get $opts -errorcode] [catch {c setting get -key $key} v] $v]
+            lappend out [catch {c setting set -key $key -value 0}] [catch {c setting set -key $key -value ""}]
+            dict set ::tacky::core::build::Have $p $was
+            set out
+        }
+    } -result {{{TACKY NOT_BUILT openpgp} 0 {} 0 0} {{TACKY NOT_BUILT chatmail} 0 {} 0 0}}
+
 test build-chatmail-off-in-a-build-without-it {a build without Delta Chat, the account's chatmail_enabled at 1: no module of it, nor the OpenPGP one it would bring, and nothing advertised; never built without OpenPGP} \
     {*}$::bp::client -body {
         set was [::bp::built chatmail]
         dict set ::tacky::core::build::Have chatmail 0
-        c setting set -key chatmail_enabled -value 1
+        c setting put chatmail_enabled 1
         c conn fire_ready 0
         set f [::bp::features c]
         dict set ::tacky::core::build::Have chatmail $was

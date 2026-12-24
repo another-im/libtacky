@@ -401,7 +401,7 @@ $(EMBED_HOST_OBJ): tests/embed_host.c embed/tacky.h $(TCLSH) $(EMBED_FLAGS_STAMP
 $(EMBED_HOST_HOOKS_OBJ): tests/embed_host.c embed/tacky.h $(TCLSH) $(EMBED_FLAGS_STAMP)
 	mkdir -p $(@D)
 	$(CC) $(EMBED_HOST_CFLAGS) -DTACKY_TEST_HOOKS -c -o $@ tests/embed_host.c
-$(EMBED_HOST_HOOKS_SHIM): embed/tacky.c embed/tacky.h embed/extensions.h $(EMBED_FLAGS_STAMP) $(TCLSH)
+$(EMBED_HOST_HOOKS_SHIM): embed/tacky.c embed/tacky.h embed/extensions.h embed/protocols.h $(EMBED_FLAGS_STAMP) $(TCLSH)
 	mkdir -p $(@D)
 	$(CC) $(TCL_CFLAGS) $(EMBED_CFLAGS) -DTACKY_TEST_HOOKS -O0 -g -Wall -Wextra -c -o $@ embed/tacky.c
 
@@ -546,7 +546,7 @@ TACKYD_RUN_OBJ := $(BUILDDIR)/tackyd_main.o
 .PHONY: tackyd
 tackyd: $(TACKYD_RUN)
 
-$(TACKYD_RUN_OBJ): embed/tackyd_main.c embed/extensions.h $(TCL_STAMPS) $(EMBED_FLAGS_STAMP)
+$(TACKYD_RUN_OBJ): embed/tackyd_main.c embed/extensions.h embed/protocols.h $(TCL_STAMPS) $(EMBED_FLAGS_STAMP)
 	mkdir -p $(@D)
 	$(CC) -O2 -g -Wall -Wextra $(TCL_CFLAGS) $(EMBED_CFLAGS) -c -o $@ embed/tackyd_main.c
 
