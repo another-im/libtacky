@@ -4121,3 +4121,37 @@ test omemo-muc-encrypted-room-gone-ineligible-sends-nothing-else-in-the-clear {i
             $xdc [dict get $xo -errorcode] $call [dict get $co -errorcode]
     } -result {0 1 1 {TACKY_MESSAGE EDIT ENCRYPTION} 1 CHATS 1 {WEBXDC ENCRYPTED} 1 {TACKY GROUPCALL ENCRYPTED}}
 
+foreach ::p $::xmpp::client::omemo::PROFILES {
+    test omemo-muc-an-opened-correction-is-not-read-again-from-the-archive-$::p \
+        "a member's correction, opened live, its key used and the words of his next session read since: the room's archive copy is no unreadable message, and the correction stands ($::p)" \
+        {*}$::t::common -body {
+            ::t::privateRoom $::p
+            set h $::t::H($::t::ROMEO,11)
+            ::t::learnJuliet $h $::p
+            set first [::t::groupchat $h $::t::ROMEO romeo occ-romeo "first" $::p]
+            c conn feed $first
+            set rep [j replace -ns urn:xmpp:message-correct:0 -id [xsearch $first -get @id]]
+            set m [expr {$::p eq "v2" ? [::t::groupchatInner $h $::t::ROMEO romeo occ-romeo "changed" [list $rep]]
+                : [::t::groupchat $h $::t::ROMEO romeo occ-romeo "changed" $::p "" [list $rep]]}]
+            c conn feed $m
+            ::t::settle
+            foreach n {1 2} {
+                ::t::readAs $h [::t::say "turn $n"]
+                c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "answer $n" $::p]
+                ::t::settle
+            }
+            set [c.omemo info vars SignalsLoaded] 0
+            dict unset m attrs to
+            # A page of the room's archive, as one paged back into is read.
+            set rn [j result -ns urn:xmpp:mam:2 -id [xsearch $m stanza-id -get @id] {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp [::t::awayStamp]
+                    j #as-is $m
+                }
+            }]
+            set got [lindex [c message IngestMamBatch $::t::ROOM?join [dict create messages [list $rn]]] 0 0]
+            list [dict get $got verdict] [lindex [::t::bodies] 0] [llength [lmap r [::t::rows] {
+                if {[dict get $r unreadable] eq ""} continue; set r }]]
+        } -result {drop changed 0}
+}
+unset ::p

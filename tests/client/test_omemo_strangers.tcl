@@ -450,3 +450,37 @@ test omemo-strangers-a-device-list-from-someone-we-wrote-to-is-taken \
         list $before [$::_client message messagestore hasOwn $::os::ROMEO] \
             [$::_client omemo DevicelistFrom $::os::ROMEO]
     } -result {0 1 1}
+
+test omemo-strangers-a-corrected-private-message-of-a-room-is-known-again-in-the-archive \
+    {an occupant's correction of a private message, with no stanza-id of ours: applied, its archive copy is known by its ciphertext and not read again; other words under the same id are} \
+    {*}$::os::common -body {
+        ::os::up
+        ::os::romeoOffers
+        ::os::romeoLearnsJuliet
+        ::os::join
+        set first [::os::romeoPm "psst"]
+        $::_client conn feed $first
+        ::os::settle
+        # The <replace/> beside a 0.3 ciphertext, as its clients send it.
+        set was $::os::P
+        set ::os::P legacy
+        try {
+            ::os::romeoOffers
+            ::os::romeoLearnsJuliet
+            $::_client omemo FetchDevicelist $::os::ROMEO legacy [list apply {args {}}]
+            ::os::settle
+            set first [::os::romeoPm "psst (0.3)"]
+            $::_client conn feed $first
+            ::os::settle
+            set m [::os::romeoPm "psst, corrected"]
+            dict lappend m children [j replace -ns urn:xmpp:message-correct:0 -id [xsearch $first -get @id]]
+            $::_client conn feed $m
+            ::os::settle
+            set other [::os::romeoPm "another"]
+            dict set other attrs id [xsearch $m -get @id]
+        } finally { set ::os::P $was }
+        dict set m archive_id a-1
+        dict set other archive_id a-2
+        list [lrange [::os::rows $::os::ROOM/romeo] end end] [$::_client omemo SignalSeen $m $::os::ROMEO] \
+            [$::_client omemo SignalSeen $other $::os::ROMEO]
+    } -result {{{psst, corrected}} 1 0}
