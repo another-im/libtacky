@@ -350,7 +350,7 @@ EOF
 }
 
 test_the_notices_follow_the_pins() {
-    out=$($MAKE -n IN_CONTAINER=1 release MEDIA_BACKEND=webrtc WASM=0 LIBRESSL_VER=9.8.7 2>&1)
+    out=$($MAKE -n IN_CONTAINER=1 release WITH_OPENPGP=1 MEDIA_BACKEND=webrtc WASM=0 LIBRESSL_VER=9.8.7 2>&1)
     line=$(printf '%s\n' "$out" | grep -e 'notices.py.*/THIRD-PARTY')
     for w in 'LibreSSL|9.8.7|' 'libressl-9.8.7.tar.gz:COPYING' "sqlcipher-$SQLCIPHER_VER.tar.gz" \
              "$(sed -n 's/^WEBRTC_RELEASE *?= *//p' tacky-media/webrtc.mk)/linux-x86_64/NOTICE"; do
