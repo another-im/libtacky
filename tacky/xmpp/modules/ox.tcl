@@ -104,7 +104,8 @@
 #   bus ox:<Published> -fpr
 #
 # Storage: module_state module `ox`: `key` -> {fpr created public secret
-# published stamp backup}, the keys base64, in the account's encrypted store;
+# published stamp backup ?unasked 1?}, the keys base64, in the account's
+# encrypted store (unasked: taken from the sync store, the list not read yet);
 # `peer.<bare JID>` -> {at SECONDS keys {FPR {key B64 date D trust T first
 # SECONDS listed 0|1 ?revoked 1?}}} (key "" for one that was revoked before it
 # was ever read); `seen.<digest>` -> {TIME IDS} of each signed envelope, ours
@@ -172,6 +173,14 @@ namespace eval ::tacky::xmpp::client::ox {
     # The times a message that raises an error is tried.
     variable OLD_TRIES 3
     variable OLD_ASKS_MAX 200
+}
+
+# A callback of the module's own (mymethod's words) for an answer or a turn
+# that may come once OpenPGP was turned off and the module is gone: nothing
+# then.
+proc ::tacky::xmpp::client::ox::Here {args} { list ::tacky::xmpp::client::ox::WhileHere {*}$args }
+proc ::tacky::xmpp::client::ox::WhileHere {my args} {
+    if {[info commands $my] ne ""} { tailcall $my {*}$args }
 }
 
 # STANZA was filed as one this device cannot read: OpenOld has something to do
@@ -348,6 +357,12 @@ tacky::type tacky_ox {
         $self Advertise
         if {![catch {$client sync tier secret} T]} {
             $T watch $::tacky::xmpp::client::ox::SYNC_KEY [mymethod OnSecretEntry]
+            # Turned on after the entry came (a watch tells of later ones
+            # alone): the account's key may be here already. Its publishing
+            # and its messages wait for the list (AfterList).
+            if {![dict size $Key] && ![catch {$T own_get $::tacky::xmpp::client::ox::SYNC_KEY} e]} {
+                $self TakeEntry $e 0
+            }
         }
         # Turned on in a session already up.
         if {![catch {$client conn state} st] && $st eq "connected"} { $self OnReady }
@@ -509,7 +524,7 @@ tacky::type tacky_ox {
     method ReadList {cmd} {
         $client iq request -type get -to [$self Me] -payload [j pubsub -ns $::tacky::xmpp::client::ox::NS_PUBSUB {
             j items -node $::tacky::xmpp::client::ox::NODE_LIST -max_items 1
-        }] -command [mymethod OnList $cmd]
+        }] -command [::tacky::xmpp::client::ox::Here {*}[mymethod OnList $cmd]]
     }
 
     method OnList {cmd stanza} {
@@ -571,6 +586,18 @@ tacky::type tacky_ox {
     method AfterList {} {
         if {[dict size $Key]} {
             $self OldStart
+            if {$PepRead && [dict exists $Key unasked]} {
+                # Taken before the list was read (the constructor): one it
+                # names was published by the device that made it.
+                set taken [dict remove $Key unasked]
+                foreach e $PepList {
+                    if {[lindex $e 0] ne [dict get $Key fpr]} continue
+                    dict set taken published 1
+                    if {[lindex $e 1] ne ""} { dict set taken created [lindex $e 1] }
+                }
+                $self Save $taken
+                if {[dict get $taken published]} { $client bus publish ox:<Published> -fpr [dict get $taken fpr] }
+            }
             if {![$self Listed [dict get $Key fpr]] || ![dict getdef $Key published 0]} {
                 $self Publish
             } else {
@@ -608,7 +635,9 @@ tacky::type tacky_ox {
             return
         }
         lappend Waiting [list $cmd $onerror $new]
-        if {[dict size $Key]} {
+        if {[dict exists $Key unasked] && !$PepRead} {
+            # The list is being read, or will be (AfterList).
+        } elseif {[dict size $Key]} {
             $self Publish
         } elseif {$Live && $PepRead} {
             $self MakeOrRefuse
@@ -728,7 +757,7 @@ tacky::type tacky_ox {
             }
         }]
         $client pubsub publishItem $::tacky::xmpp::client::ox::NODE_LIST:$fpr $item \
-            {pubsub#access_model open} [mymethod OnKeyPublished $fpr $date]
+            {pubsub#access_model open} [::tacky::xmpp::client::ox::Here {*}[mymethod OnKeyPublished $fpr $date]]
     }
 
     method OnKeyPublished {fpr date stanza} {
@@ -756,7 +785,7 @@ tacky::type tacky_ox {
         set PepList [lsort -decreasing -index 1 $entries]
         $client pubsub publishItem $::tacky::xmpp::client::ox::NODE_LIST \
             [::tacky::xmpp::client::ox::ListItem $entries] \
-            {pubsub#access_model open} [mymethod OnListPublished $fpr]
+            {pubsub#access_model open} [::tacky::xmpp::client::ox::Here {*}[mymethod OnListPublished $fpr]]
     }
 
     method OnListPublished {fpr stanza} {
@@ -811,21 +840,23 @@ tacky::type tacky_ox {
     method OnSecretEntry {key entry remote} { if {$remote} { $self TakeEntry $entry } }
 
     # Another device's key: taken when this one has none, checked against
-    # its fingerprint. A deletion is ignored, as the Matrix seeds' is.
-    method TakeEntry {entry} {
+    # its fingerprint. A deletion is ignored, as the Matrix seeds' is. $tell
+    # 0: TakeSecret's.
+    method TakeEntry {entry {tell 1}} {
         if {[catch {
             if {$entry eq "" || [dict get $entry del]} return
             set v [::tacky::core::json::parse [dict get $entry value]]
             $self TakeSecret [Decode [dict get $v secret]] [dict get $v fpr] [dict getdef $v created ""] \
-                [dict get $entry ts]
+                [dict get $entry ts] 0 $tell
         } err]} {
             jlog inform "ox: the OpenPGP key in the sync store was not taken: $err"
         }
     }
 
     # The account's secret key SEC, whose fingerprint must be FPR ("" for
-    # any): 1 when it is the key here now.
-    method TakeSecret {sec fpr created stamp {backup 0}} {
+    # any): 1 when it is the key here now. With $tell 0 it is kept and nothing
+    # more: AfterList does the rest.
+    method TakeSecret {sec fpr created stamp {backup 0} {tell 1}} {
         set f [string toupper [::tacky::openpgp fingerprint $sec]]
         if {$fpr ne "" && $f ne $fpr} { error "a key that is not its fingerprint's" }
         if {[dict size $Key]} {
@@ -839,8 +870,9 @@ tacky::type tacky_ox {
         foreach e $PepList { if {[lindex $e 0] eq $f && [lindex $e 1] ne ""} { set created [lindex $e 1] } }
         $self Save [dict create fpr $f created $created \
             public [binary encode base64 [::tacky::openpgp minimal $sec]] secret [binary encode base64 $sec] \
-            published [$self Listed $f] stamp $stamp backup $backup]
+            published [$self Listed $f] stamp $stamp backup $backup {*}[if {!$tell} {list unasked 1}]]
         jlog inform "ox: took the account's OpenPGP key $f"
+        if {!$tell} { return 1 }
         $self Emit
         $self OldStart
         if {[dict get $Key published]} {
@@ -1231,7 +1263,7 @@ tacky::type tacky_ox {
             j secretkey -ns $::tacky::xmpp::client::ox::NS -body [binary encode base64 $blob]
         }]
         $client pubsub publishPrivate $::tacky::xmpp::client::ox::NODE_SECRET $item \
-            {pubsub#access_model whitelist} [mymethod OnBackedUp [$self KeepCode $code $onerror] $cmd $onerror]
+            {pubsub#access_model whitelist} [::tacky::xmpp::client::ox::Here {*}[mymethod OnBackedUp [$self KeepCode $code $onerror] $cmd $onerror]]
         return
     }
 
@@ -1268,7 +1300,7 @@ tacky::type tacky_ox {
         set grouped [join [regexp -all -inline {.{1,4}} $code] -]
         $client iq request -type get -to [$self Me] -payload [j pubsub -ns $::tacky::xmpp::client::ox::NS_PUBSUB {
             j items -node $::tacky::xmpp::client::ox::NODE_SECRET -max_items 1
-        }] -command [mymethod OnBackupRead [$self KeepCode $grouped $onerror] $cmd $onerror]
+        }] -command [::tacky::xmpp::client::ox::Here {*}[mymethod OnBackupRead [$self KeepCode $grouped $onerror] $cmd $onerror]]
         return
     }
 
@@ -1415,7 +1447,7 @@ tacky::type tacky_ox {
         dict set Asked $bare [tacky::clock seconds]
         $client iq request -type get -to $bare -payload [j pubsub -ns $::tacky::xmpp::client::ox::NS_PUBSUB {
             j items -node $::tacky::xmpp::client::ox::NODE_LIST -max_items 1
-        }] -command [mymethod OnPeerList $bare]
+        }] -command [::tacky::xmpp::client::ox::Here {*}[mymethod OnPeerList $bare]]
     }
 
     method Fetched {bare how} {
@@ -1454,7 +1486,7 @@ tacky::type tacky_ox {
         foreach f $want {
             $client iq request -type get -to $bare -payload [j pubsub -ns $::tacky::xmpp::client::ox::NS_PUBSUB {
                 j items -node $::tacky::xmpp::client::ox::NODE_LIST:$f -max_items 1
-            }] -command [mymethod OnPeerKey $token $f]
+            }] -command [::tacky::xmpp::client::ox::Here {*}[mymethod OnPeerKey $token $f]]
         }
     }
 
@@ -1814,7 +1846,7 @@ tacky::type tacky_ox {
         $self Put seen.$digest [list $time $ids]
         if {[incr Noted] == 1 || $Noted > $::tacky::xmpp::client::ox::SEEN_MAX / 10} {
             set Noted 1
-            tacky::clock after idle [mymethod PruneSeen]
+            tacky::clock after idle [::tacky::xmpp::client::ox::Here {*}[mymethod PruneSeen]]
         }
     }
 
@@ -1969,7 +2001,7 @@ tacky::type tacky_ox {
 
     method OnUnsignedKeys {bare how} {
         # After the page that brought them is stored.
-        tacky::clock after idle [mymethod Sign $bare]
+        tacky::clock after idle [::tacky::xmpp::client::ox::Here {*}[mymethod Sign $bare]]
     }
 
     # The archived rows of BARE that had no signer checked again, the row

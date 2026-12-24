@@ -301,6 +301,24 @@ test oxh-a-siblings-key-and-a-switch-turned-on-open-them-too {
     lappend out [expr {[::oh::state] eq $first}]
 } -result {1 {{} unreadable:urn:xmpp:openpgp:0} 1}
 
+test oxh-the-key-in-the-sync-store-before-openpgp-is-turned-on-opens-them {
+    the key's entry taken by the sync store while OpenPGP is off: turned on, the messages read before are opened, with nothing restored and no session begun anew
+} {*}$::oh::common -body {
+    ::oh::talk
+    ::oh::freeze
+    set first [::oh::keyFirst]
+    ::oh::dUp
+    ::oh::read
+    set e [[c sync tier secret] own_get openpgp-secret]
+    set bid [::tacky_sync::BidOf tacky openpgp-secret]
+    [d sync tier secret] Merge $bid [dict create gc 0 entries [dict create [::tacky_sync::EKey tacky openpgp-secret] \
+        [dict create value [dict get $e value] ts [dict get $e ts] dev [dict get $e dev] del 0 u 0]]]
+    ::oh::pump
+    set out [lsort -unique [lmap r [lindex [::oh::state] 0] { lindex $r 1 }]]
+    ::oh::on
+    list $out [expr {[d ox fingerprint] eq [c ox fingerprint]}] [expr {[::oh::state] eq $first}]
+} -result {{{} unreadable:urn:xmpp:openpgp:0} 1 1}
+
 test oxh-a-server-that-does-not-answer-leaves-them-for-the-next-session {
     the archive, or bob's PEP, that does not answer: the rows stay notices, but for our own messages where bob's keys alone are missing, and open at the next session
 } {*}$::oh::common -body {
@@ -422,7 +440,7 @@ test oxh-an-earlier-key-restored-beside-a-new-one-opens-what-was-sealed-to-it {
 } -result {{{Encrypted message (OpenPGP)}} 1 1 1 0 0 {{Encrypted message (OpenPGP)}} 1 1 1 0 0}
 
 test oxh-another-key-of-the-account-goes-over-them-once-more {
-    a device tried everything with a key of its own; that key gone from its store and the earlier one restored: the messages open
+    a device tried everything with a key of its own; that key gone from its store, the sync store's entry of it too, and the earlier one restored: the messages open
 } {*}$::oh::common -body {
     ::oh::talk
     ::oh::freeze
@@ -439,6 +457,7 @@ test oxh-another-key-of-the-account-goes-over-them-once-more {
     d setting set -key openpgp_enabled -value 0
     ::oh::pump
     [d store] commit [list [::tacky::core::storage::op_module_delete [d account_id] ox key]]
+    [d sync tier secret] own_delete openpgp-secret
     ::oh::on
     ::oh::restore
     lappend out [expr {[::oh::state] eq $first}] [expr {[[d store] module_get_text [d account_id] ox old] eq [c ox fingerprint]}]
