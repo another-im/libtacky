@@ -243,7 +243,7 @@ tacky::type tacky_extdisco {
     # {*}$cmd with the MUX service's JID, "" when there is none.
     method FindService {cmd} {
         if {$Service ne ""} {
-            {*}$cmd [expr {$Service eq "none" ? "" : $Service}]
+            {*}$cmd [if {$Service eq "none"} {string cat ""} else {string cat $Service}]
             return
         }
         if {[$client has search]} {
@@ -328,7 +328,7 @@ tacky::type tacky_extdisco {
         foreach j [dict get $walk order] {
             if {[dict exists $walk found $j]} { set Service $j; break }
         }
-        {*}[dict get $walk cmd] [expr {$Service eq "none" ? "" : $Service}]
+        {*}[dict get $walk cmd] [if {$Service eq "none"} {string cat ""} else {string cat $Service}]
     }
 
     # restricted is xs:boolean: true or 1.
