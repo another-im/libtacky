@@ -3264,9 +3264,16 @@ told each time, `quiet` from the second on until the chat is read, for a
 host's count. A stranger's propose is refused there by the same hints
 (`calls`, `callinbox::stranger_caller`; hints without it, beta1's, ring):
 a caller they do not name waits in calls' Deferred for a roster get, sent
-only then (tacky_client CallRosterAsk), and the walk's end; what cannot be
-told (`callersKnown`) rings after ROSTER_WAIT_MS. The refused propose is
+only then (tacky_client CallRosterAsk), and the walk's end, ROSTER_WAIT_MS
+at most, and is then judged by what is known, whatever was not read
+(2026-12-24). Refused while the hints may lack
+the caller (`CallersSure` 0), the call is kept sealed (callinbox/c:<caller>:<sid>
+hashes, `keep_call`, one a caller, CALLS_MAX) for the unlock to log as
+missed (CallInboxCalls), and rings after all when a later answer admits its
+caller within the ring (calls Rejudge). The refused propose itself is
 not sealed: like every JMI message it is the archive's to bring back.
+A full inbox still reads whom we write to and bookmark into the hints
+(CallHintsLearn).
 It still acks and drops, logged and counted at info when the client goes,
 where it cannot seal: no inbox key yet (no full client since 1.1.3), the
 inbox past 50,000 rows or 64 MiB, no accounts.db handed in (-call-store).

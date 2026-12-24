@@ -367,12 +367,16 @@
 #     it is read from the hints the full client left (callinbox.tcl
 #     stranger_caller). They are as old as the lock: a caller they do not
 #     name waits for the server's roster, asked for then, and for the
-#     session's archive walk, ROSTER_WAIT_MS at most (Defer), and rings
-#     where that cannot tell (client.tcl callersKnown), as everyone does
-#     with no hints of the rule. A refused one is told as message <Blocked>,
+#     session's archive walk, ROSTER_WAIT_MS at most (Defer), and is then
+#     judged by what is known: one not named by then is turned away,
+#     whatever could not be read. Everyone rings only with no hints of the rule. A refused one
+#     is told as message <Blocked>,
 #     once, for a host that rang by the push alone, and gets no answer; the
 #     propose is in the archive, where the unlock's full client judges it
-#     by its own rule. A room's occupant is still turned away:
+#     by its own rule. One refused while something was not read yet
+#     (client.tcl CallersSure) rings after all when a later answer names
+#     its caller within the ring (Rejudge), and is else a missed call at
+#     the unlock, whoever it was. A room's occupant is still turned away:
 #     the rooms we know are in the store too, so the muc#user <x/> a room
 #     puts on a private message (XEP-0045 §7.5), the sign message.tcl's
 #     PeerChat reads, is what tells one (HandleJmiPropose). A group call is
@@ -522,6 +526,9 @@ tacky::type tacky_calls {
     # message <Blocked> once though the archive's walk brings it again.
     variable Refused [dict create]
     typevariable REFUSED_MAX 64
+    # sid -> {msg from at}: those of them refused while the hints may have
+    # lacked the caller, for Rejudge; `at` is when the ring began.
+    variable Doubted [dict create]
     typevariable ROSTER_WAIT_MS 5000
 
     constructor args {
@@ -3530,6 +3537,7 @@ tacky::type tacky_calls {
                 jlog inform "call $sid: a $action from $from that is not of the call's signalling ignored"
                 return 1
             }
+            $self DoubtOver $action $sid $from
             # A sibling's own word on a call this device does not hold: its
             # outgoing propose, retract or finish, its proceed or reject of
             # a call that never rang here (ObserveSibling).
@@ -3603,6 +3611,9 @@ tacky::type tacky_calls {
         if {[$self StrangerCall $from $stanza]} {
             jlog debug "call propose from $bare dropped: no subscription and calls from strangers are off"
             if {![$client has message]} {
+                set age [$self TrustedAge $stanza]
+                $self Doubt $sid $from $stanza \
+                    [expr {[tacky::clock microseconds] - ($age eq "" ? 0 : $age)}]
                 if {[dict exists $Refused [list $bare $sid]]} return
                 if {[dict size $Refused] >= $REFUSED_MAX} {
                     dict unset Refused [lindex [dict keys $Refused] 0]
@@ -4361,6 +4372,7 @@ tacky::type tacky_calls {
                     $self OnMessage $msg
                     break
                 }
+                $self DoubtOver $action $sid $from
                 set end ""
                 if {$own && $action in {proceed accept reject}
                         && [jid norm $from] eq [jid norm $myJid]} {
@@ -4428,7 +4440,13 @@ tacky::type tacky_calls {
             if {$end ne ""} {
                 if {[jid resource $from] ne "" && [$self FromRoomOccupant $from $msg]} continue
                 set bare [jid bare $from]
-                if {[$self StrangerCall $from $msg]} continue
+                if {[$self StrangerCall $from $msg]} {
+                    if {[dict get $end outcome] eq "missed"} {
+                        $self Doubt $sid $from $msg [expr {$now - $age}]
+                        dict unset Doubted $sid
+                    }
+                    continue
+                }
                 dict unset ArchivedEnds $sid
                 set video [$self ProposeHasVideo $child]
                 dict set Calls $sid [$self NewCallDict $from 0 ringing 0]
@@ -4450,6 +4468,7 @@ tacky::type tacky_calls {
             }
             jlog inform "call $sid from [jid bare $from]: a propose [expr {$age / 1000000}] s old in the archive rings"
             $self HandleJmiPropose $msg $sid $from
+            if {[dict exists $Doubted $sid]} { dict set Doubted $sid at [expr {$now - $age}] }
             if {[dict exists $Calls $sid] && [dict get $Calls $sid state] eq "ringing"} {
                 # The ring left; the skew forgiven above is forgiven here
                 # too, or a propose let in by it would ring out at once.
@@ -6358,14 +6377,69 @@ tacky::type tacky_calls {
     }
 
     # Whether the call $msg proposes from $from is turned away: by the
-    # message module's rule, in the call tier by the hints', once what they
-    # may lack was read.
+    # message module's rule, in the call tier by the hints', whatever they
+    # may lack (Doubt).
     method StrangerCall {from msg} {
         if {![$client has message]} {
-            return [expr {![catch {expr {[$client CallStranger $from] && [$client callersKnown]}} blocked]
-                && $blocked}]
+            return [expr {![catch {$client CallStranger $from} blocked] && $blocked}]
         }
         expr {![catch {$client message CallStrangerBlocked [jid bare $from] $msg} blocked] && $blocked}
+    }
+
+    # The call tier turned $from's call away, its propose $msg, rung since
+    # $at: where the hints may lack the caller it is kept for the unlock to
+    # show and for a later answer to name them (Rejudge).
+    method Doubt {sid from msg at} {
+        if {[$client CallersSure] || [dict exists $Doubted $sid]} return
+        if {[dict size $Doubted] >= $REFUSED_MAX} {
+            dict unset Doubted [lindex [dict keys $Doubted] 0]
+        }
+        dict set Doubted $sid [dict create msg $msg from $from at $at]
+        $client CallUnsure [jid bare $from] $sid [$self ProposeHasVideo \
+            [xsearch $msg propose -ns urn:xmpp:jingle-message:0 -get node]] $at
+    }
+
+    # A later word on a call turned away: given up by its caller, it rings
+    # no more and stays a missed call; answered or turned away by a device
+    # of ours, it was none.
+    method DoubtOver {action sid from} {
+        if {[$client has message] || ![jid valid $from]} return
+        set own [jid matches-bare $from [$client cget -jid]]
+        if {$own && $action in {proceed accept reject}} {
+            dict unset Doubted $sid
+            $client CallUnsureDrop $sid
+        } elseif {$action in {retract finish} && [dict exists $Doubted $sid]
+                && [jid matches-bare $from [dict get $Doubted $sid from]]} {
+            dict unset Doubted $sid
+        }
+    }
+
+    # The hints name someone they did not (the roster's late answer, a page
+    # of the walk, our other device writing to them): a call of theirs
+    # turned away before that rings for what is left of its ring.
+    method Rejudge {} {
+        set ringMs [$self RingMs]
+        dict for {sid d} $Doubted {
+            dict with d {}
+            set left [expr {$ringMs - ([tacky::clock microseconds] - $at) / 1000}]
+            if {$left <= 0} { dict unset Doubted $sid; continue }
+            if {[$self StrangerCall $from $msg]} continue
+            dict unset Doubted $sid
+            $client CallUnsureDrop $sid
+            jlog inform "call $sid from [jid bare $from]: turned away before the caller was known, rings"
+            $self HandleJmiPropose $msg $sid $from
+            if {[dict exists $Calls $sid] && [dict get $Calls $sid state] eq "ringing"} {
+                $self ArmRingTimer $sid $left
+            }
+        }
+    }
+
+    # Whether the call $sid is held here or over here, or another device's
+    # answer to it was seen (ObserveSibling), for the calls the call tier could not judge
+    # (client.tcl CallInboxCalls).
+    method Observes {sid} {
+        expr {[dict exists $Calls $sid] || [dict exists $Settled $sid]
+            || ([dict exists $Observed $sid] && [dict size [dict get $Observed $sid proceeds]])}
     }
 
     # Whether a call waits to be judged (Deferred), and the call tier's
@@ -6388,6 +6462,7 @@ tacky::type tacky_calls {
         if {$HeldTimer ne ""} { tacky::clock after cancel $HeldTimer }
         set HeldTimer ""
         set HeldProposes [dict create]
+        set Doubted [dict create]
     }
 
     # ITEM waits for the roster (Deferred); the call tier asks for it now.

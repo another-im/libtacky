@@ -14480,7 +14480,9 @@ tacky::type tacky_message {
         if {[catch {[$client store] module_prefix [$client account_id] $REACTIONS_HELD ""} rows]} return
         foreach {key value} $rows {
             set v [encoding convertfrom utf-8 $value]
-            if {[catch {llength $key} n] || $n != 2 || [catch {dict size $v} n] || $n != 4} continue
+            # With `lobby` where it waits for a room's mode (SendReactions).
+            if {[catch {llength $key} n] || $n != 2
+                    || [catch {foreach f {emojis rid sender old} { dict get $v $f }}]} continue
             dict set HeldReactions $key $v
         }
     }
@@ -15817,6 +15819,7 @@ tacky::type tacky_message {
             if {[catch {[$client store] module_prefix [$client account_id] $KEY_WAITS ""} rows]} { return {} }
             set KeyWaits [dict create]
             foreach {key value} $rows {
+                set value [encoding convertfrom utf-8 $value]
                 if {[catch {llength $key} n] || $n != 2 || [catch {dict get $value jid}]
                         || ![string is entier -strict [dict getdef $value since ""]]} continue
                 # Lists are counted by this process (omemo ListReads).
@@ -16213,6 +16216,7 @@ tacky::type tacky_message {
         }
         # History, not live traffic (NickIsOurs).
         dict set msgNode archived 1
+        dict set msgNode archived_at $ts
         # The archive's id of it, for a sealed signal opened live already
         # (omemo.tcl SignalSeen): not every archive repeats it inside.
         if {!$roomCopy && !$gateway && $serverId ne ""} { dict set msgNode archive_id $serverId }
@@ -17649,7 +17653,7 @@ tacky::type tacky_message {
             if {[dict getdef $patch $v ""] ne ""} { dict set node $k [dict get $patch $v] }
         }
         set archived [dict getdef $patch archive 0]
-        if {$archived} { dict set node archived 1 }
+        if {$archived} { dict set node archived 1; dict set node archived_at $ts }
         set ids [dict getdef $patch ids {}]
         if {[llength $ids] != 3} { set ids [$self ExtractEnvelopeIds $node $chatJid] }
         set verdict [$self Classify $chatJid $node $ts $ids [dict getdef $patch clock server]]

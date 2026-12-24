@@ -402,3 +402,68 @@ test mod-join-history-before-the-room-vouched-is-ours-once-it-does \
             set ::tacky_muc::InfoRetryMs $saved
         }
     } -result {0 1 0}
+
+# The room's archived message from $nick, $secs from now by its stamp, an
+# XEP-0308 correction of $target unless that is "".
+proc mod_archived {nick occ id body secs {target ""}} {
+    set stamp [clock format [expr {[clock seconds] + $secs}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+    j result -ns urn:xmpp:mam:2 -id sid-$id {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $stamp
+            j message -type groupchat -id $id -from $::ROOM/$nick -to $::acc {
+                j body -body $body
+                if {$target ne ""} { j replace -ns urn:xmpp:message-correct:0 -id $target }
+                j occupant-id -ns $::NS_OCC -id $occ
+            }
+        }
+    }
+}
+
+proc mod_page {args} {
+    set got [$::_client message IngestMamBatch $::ROOM?join [dict create messages $args]]
+    $::_client message messagestore store [lindex $got 1]
+}
+
+# Which of the texts $args are in the room's rows, 1 or 0 each.
+proc mod_shown {args} { lmap b $args { expr {[mod_row $b] ne "missing"} } }
+
+# Romeo's message $id as the store has it from two hours ago.
+proc mod_old {id body} {
+    $::_client message messagestore store [list [dict create \
+        timestamp [expr {[tacky::clock microseconds] - 7200000000}] chat_jid $::ROOM?join from_jid $::ROOM \
+        from_resource romeo body $body server_id sid-$id own_id "" origin_id $id \
+        occupant_id occ-r encryption "" server_status ""]]
+}
+
+test mod-an-archived-edit-under-an-id-handed-on-is-not-its-first-holders \
+    {the room gave Romeo's occupant id to Mallory: her corrections of his message, read from the archive, leave it as it was (a line of her own each), also after a restart, and hers of her own line stand; his own from before his last known message stands} \
+    {*}$mod_common -body {
+        mod_join me occ-me $FEATURES $acc/res
+        mod_presence romeo 0 occ-r romeo@example.net/x
+        mod_old m1 "his words"
+        mod_message romeo occ-r m2 "his second"
+        set c $::_client
+        mod_presence mallory 0 occ-r mallory@example.net/x
+        mod_page [mod_archived romeo occ-r e0 "his, mended" -3600 m2]
+        mod_page [mod_archived mallory occ-r e1 "hers, seen" 60 m1]
+        set out [mod_shown "his words" "hers, seen" "his, mended"]
+        # As the next start has it.
+        array unset [$c.muc info vars TakenOccupants]
+        set [$c.muc info vars TakenRead] 0
+        mod_page [mod_archived mallory occ-r e2 "hers, again" 61 m1]
+        mod_page [mod_archived mallory occ-r m3 "her line" 62]
+        mod_page [mod_archived mallory occ-r e3 "her line, mended" 63 m3]
+        list $out [mod_shown "his words" "hers, again" "her line" "her line, mended"]
+    } -result {{1 1 1} {1 1 0 1}}
+
+test mod-an-archived-edit-before-the-id-was-seen-handed-on \
+    {the id changed hands while we were away: a correction in the archive between his last known message and our return, whose sender nobody can tell, leaves his message as it was; an id that never changed hands keeps his} \
+    {*}$mod_common -body {
+        mod_join me occ-me $FEATURES $acc/res
+        mod_presence romeo 0 occ-r romeo@example.net/x
+        mod_old m1 "his words"
+        mod_page [mod_archived romeo occ-r e0 "his, mended" -5400 m1]
+        mod_presence mallory 0 occ-r mallory@example.net/x
+        mod_page [mod_archived mallory occ-r e1 "hers" -3600 m1]
+        mod_shown "his, mended" "hers"
+    } -result {1 1}
