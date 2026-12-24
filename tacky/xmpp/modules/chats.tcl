@@ -207,7 +207,8 @@ tacky::type tacky_chats {
     # Whether we may pin for everyone in $chat now, else an error naming why.
     method MayPinHere {chat} {
         if {[catch {$client message PrivateChat $chat} p] || $p ne ""
-                || (![catch {$client message MatrixRoutes $chat} m] && $m)} {
+                || (![catch {$client message MatrixRoutes $chat} m] && $m)
+                || (![catch {$client message IsCarried $chat} m] && $m)} {
             return -code error -errorcode {CHATS NOT_ALLOWED} \
                 "not allowed: $chat is no XMPP chat to pin for everyone in"
         }

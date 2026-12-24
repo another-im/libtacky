@@ -4401,6 +4401,11 @@ tacky::type tacky_message {
         # the account's own and asked afresh each time, so nothing here goes
         # stale.
         if {[catch {$messagestore hasOwn [jid norm $fromBare]} wrote] == 0 && $wrote} { return 0 }
+        # Someone a carrier knows ("Carriers"): a contact made over its own
+        # invitation, who is in no roster yet.
+        foreach mod $Carriers {
+            if {![catch {$client $mod Vouches $fromBare} known] && $known} { return 0 }
+        }
         # A MUX service's own headline (mux.tcl ServiceTraffic, since
         # 1.3.0-rc7): a room we just created, a channel we left, a room of
         # a service we are in a room of.
@@ -6139,10 +6144,15 @@ tacky::type tacky_message {
         # (matrix.tcl FpOf): its sender is vouched for by
         # nothing.
         if {$fp eq "backup"} { return 1 }
-        # A 1.3 beta's OpenPGP row's signer (XEP-0374 or Delta Chat, both
-        # removed in 1.3.0): pgp:<OpenPGP fingerprint>, which nothing here
-        # vouches for now.
-        if {[string match pgp:* $fp]} { return 1 }
+        # An OpenPGP row's signer, pgp:<OpenPGP fingerprint>: a carrier's to
+        # vouch for.
+        if {[string match pgp:* $fp]} {
+            foreach mod $Carriers {
+                if {[catch {$client $mod senderUntrusted $fromJid $fp} r]} { return 1 }
+                if {$r ne ""} { return $r }
+            }
+            return 1
+        }
         # A Matrix device's key is 43 characters of base64 (matrix.tcl),
         # an OMEMO fingerprint hex.
         if {[string length $fp] == 43 && ![string is xdigit $fp]} {
@@ -8036,6 +8046,10 @@ tacky::type tacky_message {
         if {[$self MatrixRoutes $opts(-chat)]} {
             return [$client matrix Send {*}[ReplyTsOut [array get opts]]]
         }
+        set carrier [$self CarrierOf $opts(-chat)]
+        if {$carrier ne ""} {
+            return [$client $carrier Send {*}[ReplyTsOut [array get opts]]]
+        }
         set checked [CheckMentions $opts(-body) $opts(-mentions)]
         if {[IsRoomChatJid $opts(-chat)]} {
             lassign [PlainNickMentions $opts(-body) $checked] opts(-body) checked
@@ -8510,6 +8524,10 @@ tacky::type tacky_message {
         if {[$self MatrixRoutes $chatJid]} {
             return [$client matrix SendFile {*}[ReplyTsOut [array get opts]]]
         }
+        set carrier [$self CarrierOf $chatJid]
+        if {$carrier ne ""} {
+            return [$client $carrier SendFile {*}[ReplyTsOut [array get opts]]]
+        }
         if {$animation} { set opts(-kind) animation }
         $self RefuseSecret $chatJid "a file"
         # A file of no bytes is refused before any row: a host whose bridge
@@ -8750,10 +8768,9 @@ tacky::type tacky_message {
         # pictures (interop#88 bug 9). A room's go as their own rows
         # still: the caption there names the last file's stanza-id, which
         # only its reflection brings.
-        set byFile [expr {$sealed && $encMode eq "omemo" && !$room
-            && ![$self MatrixRoutes $chatJid]}]
-        if {!$byFile && ($sealed || $hashless || !$referable
-                || [$self MatrixRoutes $chatJid])} {
+        set apart [expr {[$self MatrixRoutes $chatJid] || [$self IsCarried $chatJid]}]
+        set byFile [expr {$sealed && $encMode eq "omemo" && !$room && !$apart}]
+        if {!$byFile && ($sealed || $hashless || !$referable || $apart)} {
             # One by one, the caption attached to the last, a reply on the
             # caption (or the first file when there is no caption).
             # The caption waits for every file's message, not only the
@@ -10133,6 +10150,7 @@ tacky::type tacky_message {
         foreach {routed why} [list \
                 [expr {[$self PrivateChat $chatJid] eq "mtproto"}] "an MTProto secret chat" \
                 [$self MatrixRoutes $chatJid] "a Matrix chat" \
+                [$self IsCarried $chatJid] "a message of another format" \
                 [expr {[$self P2pTarget $chatJid $path] ne ""}] "a direct transfer"] {
             if {$routed} {
                 return -code error -errorcode {MESSAGE UPLOAD_FILE ROUTE} \
@@ -10355,6 +10373,8 @@ tacky::type tacky_message {
         if {[$self MatrixRoutes $chatJid]} {
             return [$client matrix RetryUpload $chatJid $opts(-timestamp)]
         }
+        set carrier [$self CarrierOf $chatJid]
+        if {$carrier ne ""} { return [$client $carrier RetryUpload $chatJid $opts(-timestamp)] }
         $self RefuseSecret $chatJid "a file"
         set ts $opts(-timestamp)
         set row [lindex [$messagestore get ids $chatJid [list $ts]] 0]
@@ -11000,6 +11020,13 @@ tacky::type tacky_message {
             if {[$client has matrix]} { return [$client matrix Resend $msg] }
             return
         }
+        # A carried chat's is its carrier's to send again; one whose carrier
+        # is off waits for it.
+        if {[catch {$self CarrierOf $chatJid} carrier]} {
+            jlog inform "RetrySend $chatJid oid=[dict get $msg own_id]: $carrier"
+            return
+        }
+        if {$carrier ne ""} { return [$client $carrier Resend $msg] }
         set body    [dict get $msg body]
         set oid     [dict get $msg own_id]
         # double check encryption desire
@@ -11700,6 +11727,12 @@ tacky::type tacky_message {
         if {$private ne ""} { return [$self SecretRead $opts(-chat) $opts(-timestamp)] }
         set row [$messagestore rowAt $opts(-chat) $opts(-timestamp)]
         if {$row eq "" || [dict get $row kind] ne "message"} return
+        # A carrier's own word of the read, for what it brought.
+        if {![catch {$self CarrierOf $opts(-chat)} carrier] && $carrier ne ""} {
+            if {[catch {$client $carrier Displayed $opts(-chat) $opts(-timestamp)} err]} {
+                jlog warn "mark_displayed: $carrier: $err"
+            }
+        }
         if {[IsRoomChatJid $opts(-chat)]} {
             $self RoomDisplayed $opts(-chat) $opts(-timestamp)
             $mds publishAt $opts(-chat) $opts(-timestamp)
@@ -12303,9 +12336,10 @@ tacky::type tacky_message {
     # $chatJid go: answers them to write, or "" for none. A room's chat is
     # refused (no reader of ours keeps a room's buttons, and select_action
     # presses none there), and so is a secret chat, whose OTR or MTProto
-    # message carries the text alone; an encrypted Matrix chat gets the
-    # buttons' fallback lines in the body $optsVar(-body), Matrix having
-    # no buttons of XMPP's, and answers "".
+    # message carries the text alone; an encrypted Matrix chat, or a
+    # carried one ("Carriers"), gets the
+    # buttons' fallback lines in the body $optsVar(-body), neither having
+    # buttons of XMPP's, and answers "".
     method QuickRoute {who chatJid quick optsVar} {
         if {$quick eq ""} { return "" }
         if {[IsRoomChatJid $chatJid]} {
@@ -12323,7 +12357,7 @@ tacky::type tacky_message {
             "" {}
             default { error "$who: quick responses are not available in a secret chat" }
         }
-        if {[$self MatrixRoutes $chatJid]} {
+        if {[$self MatrixRoutes $chatJid] || [$self IsCarried $chatJid]} {
             upvar 1 $optsVar o
             set o(-body) [lindex [QuickWire $o(-body) $quick] 0]
             jlog inform "$who $chatJid: quick responses go as their fallback lines alone"
@@ -12537,13 +12571,15 @@ tacky::type tacky_message {
         if {[dict size $qArgs]} {
             set asked [QuickFromArgs edit [dict getdef $qArgs -responses {}] \
                 [dict getdef $qArgs -actions {}]]
-            if {$private ne "" || [$self MatrixRoutes $chatJid]} {
+            if {$private ne "" || [$self MatrixRoutes $chatJid] || [$self IsCarried $chatJid]} {
                 $self QuickRoute edit $chatJid $asked opts
                 dict set args -body $opts(-body)
             }
         }
         if {$private ne ""} { return [$client $private Edit {*}$args] }
         if {[$self MatrixRoutes $chatJid]} { return [$client matrix Edit {*}$args] }
+        set carrier [$self CarrierOf $chatJid]
+        if {$carrier ne ""} { return [$client $carrier Edit {*}$args] }
         set row [$self MessageRowAt $chatJid $opts(-timestamp)]
         if {$row eq ""} {
             return -code error -errorcode {TACKY_MESSAGE EDIT NO_MESSAGE} \
@@ -12726,8 +12762,9 @@ tacky::type tacky_message {
         # Matrix's (matrix.tcl Forward), from any chat but a private one;
         # out of one into another chat it stays refused (its file's key
         # rides in its mxc url).
-        set intoMatrix [$self MatrixRoutes $opts(-to)]
-        if {$intoMatrix} {
+        # So is one into a carried chat its carrier's (Forward).
+        set carrier [if {[$self MatrixRoutes $opts(-to)]} {string cat matrix} else {$self CarrierOf $opts(-to)}]
+        if {$carrier ne ""} {
             set private [$self PrivateChat $opts(-chat)]
             if {$private ne ""} { $client $private RefuseWrite forwarding }
         } else {
@@ -12799,13 +12836,13 @@ tacky::type tacky_message {
             set first [expr {![llength $shares]
                 || [dict getdef [lindex [dict get $row attachments] 0] url ""] ne ""}]
         }
-        if {!$intoMatrix} {
+        if {$carrier eq ""} {
             set shares [lmap share $shares { $self WithShareHash $opts(-chat) $row $share }]
         }
         if {!$first} { set header [dict replace $header orig_id "" orig_sid "" orig_by ""] }
         if {[llength $shares] < 2} {
             return [$self ForwardOne $target $header $origBody \
-                [lindex $shares 0] $intoMatrix]
+                [lindex $shares 0] $carrier]
         }
         set n [llength $shares]
         set i 0
@@ -12813,7 +12850,7 @@ tacky::type tacky_message {
         foreach share $shares {
             incr i
             set ts [$self ForwardOne $target $header \
-                [if {$i == $n} {string cat $origBody}] $share $intoMatrix]
+                [if {$i == $n} {string cat $origBody}] $share $carrier]
             set header [dict replace $header orig_id "" orig_sid "" orig_by ""]
         }
         return $ts
@@ -12822,9 +12859,9 @@ tacky::type tacky_message {
     # One forward of `forward`: $origBody with $share (a ForwardShares
     # element, or {} for none) under $header, into $target. Answers the
     # forwarded row's stamp.
-    method ForwardOne {target header origBody share intoMatrix} {
-        if {$intoMatrix} {
-            return [$client matrix Forward $target $header $origBody $share]
+    method ForwardOne {target header origBody share carrier} {
+        if {$carrier ne ""} {
+            return [$client $carrier Forward $target $header $origBody $share]
         }
         set sentAt [tacky::clock microseconds]
         set oid [new_wire_id]
@@ -13209,6 +13246,8 @@ tacky::type tacky_message {
         # A Matrix chat's message is redacted through its gateway, and the
         # row here retracted with its history kept (matrix.tcl).
         if {[$self MatrixChat $chatJid]} { return [$client matrix Retract {*}$args] }
+        set carrier [$self CarrierOf $chatJid]
+        if {$carrier ne ""} { return [$client $carrier Retract {*}$args] }
         # In a room the retraction names our message by the stanza-id the
         # room gave it, as a reaction or a reply does (XEP-0424 for a
         # groupchat; the origin-id until the room's echo brings one, which
@@ -13778,6 +13817,7 @@ tacky::type tacky_message {
         # Megolm event of its own (matrix.tcl React), after the set is ours
         # here.
         set matrix [$self MatrixRoutes $chatJid]
+        set carrier [if {!$matrix} {$self CarrierOf $chatJid}]
         set old [$messagestore ownReactions $chatJid $targetId $ownId]
         set key [list $chatJid $targetId]
         if {[dict exists $HeldReactions $key]} { set old [dict get $HeldReactions $key old] }
@@ -13786,6 +13826,10 @@ tacky::type tacky_message {
         $self EmitReactionPatch $chatJid $targetTs
         if {$matrix} {
             $client matrix React $chatJid $targetTs $old $emojis
+            return
+        }
+        if {$carrier ne ""} {
+            $client $carrier React $chatJid $targetTs $old $emojis
             return
         }
         set why [$self SendReactions $chatJid $targetId $emojis [new_wire_id] $ownId $old]
@@ -16143,7 +16187,8 @@ tacky::type tacky_message {
         # path, and one beside the ciphertext still counts (omemo.tcl
         # EITHER_SIDE).
         set sealed [expr {[$client omemo FindEncrypted $msgNode] ne ""
-            || ([$client has matrix] && [$client matrix Sealed $msgNode])}]
+            || ([$client has matrix] && [$client matrix Sealed $msgNode])
+            || [$self CarrierSeals $msgNode]}]
         set eph [ephemeral::parse $msgNode]
         if {$eph ne "" && !$sealed && [$client has ephemeral]} {
             $client ephemeral Observe $chatJid $msgNode $ts
@@ -16298,6 +16343,21 @@ tacky::type tacky_message {
                 return [dict create verdict new timestamp $ts msg $msg]
             }
         }
+        # A carrier's message ("Carriers"): opened, no row, or a placeholder
+        # until it can be.
+        foreach mod $Carriers {
+            set msgNode [$client $mod decryptForwarded $msgNode $ts [list $chatJid $ids $clock]]
+            if {$msgNode eq ""} { return [dict create verdict drop timestamp $ts] }
+        }
+        if {[dict getdef $msgNode carrier_waits 0]} {
+            set msg [$self ParseMessage $msgNode -chat_jid $chatJid -timestamp $ts \
+                -server_id $serverId -own_id $ownId -origin_id $originId]
+            if {$msg eq ""} { return [dict create verdict drop timestamp $ts] }
+            dict set msg unreadable waiting
+            if {$silent} { dict set msg silent 1 }
+            dict set msg eph_ttl 0
+            return [dict create verdict new timestamp $ts msg $msg sealed 1]
+        }
         set msgNode [$client omemo decryptForwarded $msgNode $ts \
             [expr {$ChatPeeking ? 1 : [$self DecryptPhase] eq "peek" ? "peek" : $FirstWalkLive}]]
         if {$msgNode eq ""} {
@@ -16322,7 +16382,8 @@ tacky::type tacky_message {
         if {[$client has webxdc]
                 && [$client webxdc Observe $chatJid $msgNode $ts $ids $LiveUndelayed \
                     [expr {[dict exists $msgNode omemo_profile]
-                        || [dict exists $msgNode matrix_decrypted]}]]} {
+                        || [dict exists $msgNode matrix_decrypted]
+                        || [dict exists $msgNode openpgp_decrypted]}]]} {
             return [dict create verdict drop timestamp $ts]
         }
         # Read ahead of its turn and not opened (omemo_sealed, the peek):
@@ -16389,6 +16450,11 @@ tacky::type tacky_message {
         if {$silent} { dict set msg silent 1 }
         dict set msg eph_ttl [expr {$eph eq "" ? 0 : $eph}]
         return [dict create verdict new timestamp $ts msg $msg]
+    }
+
+    method CarrierSeals {msgNode} {
+        foreach mod $Carriers { if {[$client $mod Sealed $msgNode]} { return 1 } }
+        return 0
     }
 
     # An XEP-0482 answer to a call invite (<accept/>, <reject/>,
@@ -17048,12 +17114,15 @@ tacky::type tacky_message {
     # equal to that id is an occupant's choice and names nothing of the
     # room's.
     method RetractionAllowed {chatJid r row} {
-        # A 1.3 beta's OpenPGP row (XEP-0374 or Delta Chat, both removed in
-        # 1.3.0; encryption openpgp) was retracted only by a retraction that
-        # came OpenPGP-encrypted itself, which nothing opens now: a cleartext
-        # <retract/> does not hide it. Our own retraction is applied
-        # locally, never through here.
-        if {[dict get $row encryption] eq "openpgp"} { return 0 }
+        # An OpenPGP row is retracted only by a retraction that came
+        # encrypted itself and, when the row was signed, signed by the same
+        # key: a cleartext <retract/> or one from another key does not hide
+        # it. Our own retraction is applied locally, never through here.
+        if {[dict get $row encryption] eq "openpgp"} {
+            if {[dict getdef $r encryption ""] ne "openpgp"} { return 0 }
+            if {[dict get $row sender_fp] ne ""
+                    && [dict getdef $r sender_fp ""] ne [dict get $row sender_fp]} { return 0 }
+        }
         set rawFrom [dict get $r from]
         set targetFrom [dict get $row from_jid]
         set targetOwn [expr {[dict get $row own_id] ne ""}]
@@ -17884,6 +17953,114 @@ tacky::type tacky_message {
         expr {[$client has matrix] && ![catch {$client matrix Routes $chatJid} r] && $r}
     }
 
+    # -- Carriers ---------------------------------------------------------
+    #
+    # A module may carry some chats its own way: another message format,
+    # with its own encryption, over the same stream. It is no secret chat (a
+    # second one beside the contact's) but the chat itself, and message.tcl
+    # knows it only by what it answers here. The module enrols with
+    # addCarrier (its constructor) and leaves with dropCarrier; `client
+    # MODULE METHOD` then gets, of a chat it carries:
+    #
+    #   Routes CHAT              1 when what is written there goes through it
+    #   Send / SendFile / Edit / Retract ARGS   as the API's verbs have them
+    #   React CHAT TS OLD NEW    our set on the row, applied here already
+    #   Forward CHAT HEADER TEXT SHARE
+    #   Resend MSG / RetryUpload CHAT TS        (RetrySend, retry_upload)
+    #   Displayed CHAT TS        read up to there, beside what XEP-0333 says
+    #   RefuseWrite WHAT         an error for what it cannot carry ("a poll")
+    #   OnMessage STANZA         1 when it took a live 1:1 one (client.tcl)
+    #   decryptRoom ROOM STANZA / decryptForwarded NODE TS {CHAT IDS CLOCK}
+    #                            opened, unchanged, or "" for no row; a node
+    #                            with carrier_waits 1 is a placeholder to be
+    #                            opened later (OpenWaiting)
+    #   Sealed NODE              1 for a stanza decryptForwarded would open
+    #   Passes STANZA            1 for a <message/> of ours that may be
+    #                            written to a chat of its own (client.tcl write)
+    #   Vouches BARE             1 for a sender it knows (IsStranger)
+    #   senderUntrusted FROM FP  1, 0, or "" when it is no signer of its own
+    #
+    # A chat it ever sealed (MarkCarried, kept in the store) takes nothing
+    # in the clear when the module is off, or does not know the chat for its
+    # own yet: CarrierOf is then an error, {MESSAGE CARRIER_OFF MODULE}.
+
+    variable Carriers {}
+    # chat -> module, the chats ever sealed; read once from the store.
+    variable Carried ""
+
+    method addCarrier {mod} { if {$mod ni $Carriers} { lappend Carriers $mod } }
+    method dropCarrier {mod} { set Carriers [lsearch -all -inline -not -exact $Carriers $mod] }
+    method carriers {} { return $Carriers }
+
+    proc CarriedKey {chatJid} {
+        regsub {\?join$} $chatJid {} bare
+        if {[catch {jid norm $bare} bare]} { return "" }
+        return $bare
+    }
+    method ReadCarried {} {
+        if {$Carried ne ""} return
+        set Carried [dict create]
+        foreach {k v} [[$client store] module_prefix [$client account_id] carried] {
+            dict set Carried $k [encoding convertfrom utf-8 $v]
+        }
+    }
+    method MarkCarried {chatJid mod} {
+        $self ReadCarried
+        set key [CarriedKey $chatJid]
+        if {$key eq "" || [dict getdef $Carried $key ""] eq $mod} return
+        dict set Carried $key $mod
+        [$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] carried $key $mod]]
+    }
+    method CarriedBy {chatJid} {
+        $self ReadCarried
+        dict getdef $Carried [CarriedKey $chatJid] ""
+    }
+
+    # The module that carries the chat, "" for none.
+    method CarrierOf {chatJid} {
+        foreach mod $Carriers {
+            if {[$client $mod Routes $chatJid]} { return $mod }
+        }
+        set mod [$self CarriedBy $chatJid]
+        if {$mod ne ""} {
+            return -code error -errorcode [list MESSAGE CARRIER_OFF $mod] \
+                "this chat is encrypted by $mod, which is off or not ready here: nothing is sent in the clear"
+        }
+        return ""
+    }
+    # Whether the chat is a carrier's, or was: what a caller asks that only
+    # leaves something out there.
+    method IsCarried {chatJid} {
+        expr {[catch {$self CarrierOf $chatJid} mod] || $mod ne ""}
+    }
+
+    # A placeholder (carrier_waits) whose message opened: $node, what its
+    # carrier made of the row's stanza, or "" for what is no row. The row is
+    # opened in place, as the peek's sealed ones are (ApplyOpened); one that
+    # says something now is told as history is, its chat's <CatchupDone>.
+    # A node that waits still changes nothing. 1 when it was opened.
+    method OpenWaiting {chatJid ts node} {
+        set row [$messagestore rowAt $chatJid $ts]
+        if {$row eq "" || [dict get $row unreadable] ne "waiting"} { return 0 }
+        if {$node ne "" && [dict getdef $node carrier_waits 0]} { return 0 }
+        set ids [list [dict get $row server_id] [dict get $row own_id] [dict get $row origin_id]]
+        if {$node eq ""} {
+            set inner [dict create verdict drop timestamp $ts]
+        } else {
+            dict set node archived 1
+            set inner [$self Open $chatJid $node $ts $ids server 0 "" 1]
+        }
+        set said [$self ApplyOpened $chatJid [dict create verdict opened timestamp $ts \
+            stored_ts $ts clock server inner $inner]]
+        $self FlushRuns
+        if {$said} {
+            $self EmitTail $chatJid
+            $client emit message <CatchupDone> -jid $chatJid -count 1
+        }
+        return 1
+    }
+
     method RefuseSecret {chatJid what} {
         set private [$self PrivateChat $chatJid]
         if {$private ne ""} { $client $private RefuseWrite $what }
@@ -17892,6 +18069,8 @@ tacky::type tacky_message {
         # is asked): a reaction or a forward is refused rather than sent
         # beside the Megolm events.
         if {[$self MatrixRoutes $chatJid]} { $client matrix RefuseWrite $what }
+        set carrier [$self CarrierOf $chatJid]
+        if {$carrier ne ""} { $client $carrier RefuseWrite $what }
     }
 
     method SecretArchived {msgNode} {
@@ -18034,11 +18213,12 @@ tacky::type tacky_message {
     # (-server_id/-own_id/-origin_id) from ExtractEnvelopeIds. Returns ""
     # for a displayless stanza (control type or bodyless payload).
     # What opened a node, as its row's `encryption`: `matrix` (matrix.tcl),
-    # `omemo`, or "" for one that came in the
+    # `openpgp` (openpgp_decrypted), `omemo`, or "" for one that came in the
     # clear. Flags on the node dict alone, never serialised, so no peer can
     # set them.
     proc OpenedBy {node} {
         expr {[dict exists $node matrix_decrypted] ? "matrix"
+            : [dict exists $node openpgp_decrypted] ? "openpgp"
             : [dict exists $node decrypted] ? "omemo" : ""}
     }
 
@@ -18447,7 +18627,7 @@ tacky::type tacky_message {
         set out {}
         set rawFrom [xsearch $msgNode -get @from]
         set inside 0
-        foreach key {decrypted matrix_decrypted omemo_sealed omemo_unreadable unreadable} {
+        foreach key {decrypted matrix_decrypted openpgp_decrypted omemo_sealed omemo_unreadable unreadable} {
             if {[dict exists $msgNode $key]} { set inside 1 }
         }
         set idx 0
@@ -20584,6 +20764,12 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
         set url ""
         foreach target [xsearch $fs sources url-data -gather @target] {
             if {[is_remote_attachment_url $target]} {
+                set url $target
+                break
+            }
+            # A file a carrier opened ("Carriers") is at rest under a p2p:
+            # url already; off the wire one names nothing.
+            if {[dict exists $msgNode carrier_files] && [is_p2p_url $target]} {
                 set url $target
                 break
             }

@@ -703,7 +703,8 @@ tacky::type tacky_meetings {
             if {[$self Lookup $chat $id] ne ""} return
             # One that came with no OMEMO around it is answered in the clear.
             set clear [expr {![dict exists $msgNode decrypted]
-                && ![dict exists $msgNode matrix_decrypted]}]
+                && ![dict exists $msgNode matrix_decrypted]
+                && ![dict exists $msgNode openpgp_decrypted]}]
             $self Remember $id $chat [expr {$isOwn ? "out" : "in"}] [dict get $inv meeting] \
                 [if {!$isOwn} {$self Sender $chat $msgNode}] $clear $aliases
             if {!$isOwn && $live} {
@@ -725,7 +726,8 @@ tacky::type tacky_meetings {
             # message.tcl ApplyCallVerdict): the id it is named by may be
             # its message's, which stands beside the ciphertext.
             if {![dict getdef $known clear 0] && ![dict exists $msgNode decrypted]
-                    && ![dict exists $msgNode matrix_decrypted]} return
+                    && ![dict exists $msgNode matrix_decrypted]
+                    && ![dict exists $msgNode openpgp_decrypted]} return
             # In a room, the occupant who invited, not any other.
             if {[dict get $known from] ne "" && [$self Sender $chat $msgNode] ne [dict get $known from]} return
             $self Forget $id

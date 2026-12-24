@@ -6743,6 +6743,11 @@ tacky::type tacky_muc {
             set stanza [$client matrix decryptRoom $roomJid $stanza]
             if {$stanza eq ""} return
         }
+        # A carrier's message (message.tcl "Carriers"): opened, or nothing.
+        foreach mod [$client message carriers] {
+            set stanza [$client $mod decryptRoom $roomJid $stanza]
+            if {$stanza eq ""} return
+        }
         set stanza [$client omemo decryptRoomMessage $roomJid $stanza]
         if {$stanza eq ""} return
         # Only an occupant-id the room vouches for is one (TrustsOccupantId);

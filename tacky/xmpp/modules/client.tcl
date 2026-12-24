@@ -11,7 +11,7 @@ tacky::type tacky_client {
         search adhoc disco captcha serverinfo mucsub mux
         ephemeral polls webxdc mtprotoapps
         stickers spaces otr mtproto matrix matrixrtc muxvoice microblog
-        linkmeta meetings
+        linkmeta meetings chatmail
     }
     variable _modules $mods
     # Every module a client may have, the full tier's list: what `lacks`
@@ -20,6 +20,17 @@ tacky::type tacky_client {
     typevariable ALL_MODULES $mods
     foreach mod $mods {
         component $mod -public $mod
+    }
+
+    # The modules a client has only when the build carries their protocol and
+    # the account turned them on (since 1.5.0): module -> {protocol setting
+    # ?NEEDED ...?}, the setting an account's own (`setting set -acc`), off
+    # unless "1"; the modules it needs are there with it, whatever theirs say.
+    # One that is off is not made at all: none of its packages loaded,
+    # nothing advertised, asked or published. Turned on it is made at once,
+    # turned off it goes (SwitchOptional).
+    typevariable OPTIONAL {
+        chatmail {chatmail chatmail_enabled ox}
     }
 
     # The call tier's modules (the two-tier store: storage's
@@ -952,6 +963,11 @@ tacky::type tacky_client {
         if {![::tacky::core::build::has matrixrtc]} {
             set _modules [lsearch -all -inline -not -exact $_modules matrixrtc]
         }
+        dict for {mod how} $OPTIONAL {
+            if {![$self OptionalOn $mod]} {
+                set _modules [lsearch -all -inline -not -exact $_modules $mod]
+            }
+        }
         foreach mod $_modules {
             install $mod using tacky_$mod $self.$mod -client $self
         }
@@ -987,11 +1003,48 @@ tacky::type tacky_client {
         return ""
     }
 
+    # Whether an optional module (OPTIONAL) is to be there.
+    method OptionalOn {mod} {
+        lassign [dict get $OPTIONAL $mod] protocol key
+        if {![::tacky::core::build::has $protocol]} { return 0 }
+        if {![catch {$setting get -key $key} v] && $v eq "1"} { return 1 }
+        dict for {other how} $OPTIONAL {
+            if {$mod in [lrange $how 2 end] && [$self OptionalOn $other]} { return 1 }
+        }
+        return 0
+    }
+    # Made or taken down as its setting now says, and our presence said
+    # again with the caps that gives.
+    method SwitchOptional {mod} {
+        if {$options(-tier) ne "full"} return
+        set on [$self OptionalOn $mod]
+        if {$on == ($mod in $_modules)} return
+        if {$on} {
+            lappend _modules $mod
+            if {[catch {install $mod using tacky_$mod $self.$mod -client $self} err opts]} {
+                set _modules [lsearch -all -inline -not -exact $_modules $mod]
+                return -options $opts $err
+            }
+        } else {
+            set _modules [lsearch -all -inline -not -exact $_modules $mod]
+            [set $mod] destroy
+            set $mod ""
+        }
+        if {![catch {$self conn state} st] && $st eq "connected"} { catch {$self presence SendOwn} }
+    }
+
     # One of this account's settings was written: the privacy choices
     # follow it into the sync store (privacy.tcl), once that module is
     # built (a module built before it, presence adopting the call tier's
     # copy, writes settings from its constructor).
     method AccountSettingChanged {key value} {
+        dict for {mod how} $OPTIONAL {
+            if {[lindex $how 1] ne $key} continue
+            set needs [lrange $how 2 end]
+            foreach m [expr {[$self OptionalOn $mod] ? [list {*}$needs $mod] : [list $mod {*}$needs]}] {
+                $self SwitchOptional $m
+            }
+        }
         if {[$self has privacy] && $privacy ne ""} { $privacy OnSetting $key $value }
     }
 
@@ -1014,6 +1067,13 @@ tacky::type tacky_client {
         set mod [expr {$word eq "gateway" ? "search" : $word}]
         if {$mod in $ALL_MODULES && $mod ni $_modules} { return $mod }
         return ""
+    }
+
+    # The account's setting that turns an optional module on (OPTIONAL), ""
+    # for a module that always is there.
+    method optional {mod} {
+        if {![dict exists $OPTIONAL $mod]} { return "" }
+        lindex [dict get $OPTIONAL $mod] 1
     }
 
     # full or call (-tier).
@@ -1170,6 +1230,12 @@ tacky::type tacky_client {
             jlog debug "write: a <message> to an MTProto secret chat dropped"
             return
         }
+        # Nor in the clear to a chat a module carries (message.tcl
+        # "Carriers"), whatever path built it.
+        if {$content && $message ne "" && [set mod [$self CarrierRefuses $stanza]] ne ""} {
+            return -code error -errorcode [list MESSAGE CARRIER_REFUSED $mod] \
+                "nothing is sent in the clear to a chat of $mod"
+        }
         # Our available broadcast presence: one the stream carries already
         # (the server keeps it and its contacts have it) is not said again
         # -- a client that adopted its stream learning our vCard photo's
@@ -1206,6 +1272,18 @@ tacky::type tacky_client {
         if {![string match *+e2e-*@* $to] && ![string match */e2e-* $to]
                 && ![string match */mtproto-* $to]} { return 0 }
         expr {[$self privateChat $to] eq "mtproto"}
+    }
+
+    # The module whose chat the <message/> STANZA with content goes to and
+    # that did not make it, "" for none.
+    method CarrierRefuses {stanza} {
+        if {[dict get $stanza tag] ne "message"} { return "" }
+        set to [dict getdef [dict get $stanza attrs] to ""]
+        if {$to eq ""} { return "" }
+        foreach mod [$message carriers] {
+            if {[$self $mod Routes $to] && ![$self $mod Passes $stanza]} { return $mod }
+        }
+        return ""
     }
 
     # Commit the burst now (a held transaction, DurableSoon), for what must
@@ -1250,11 +1328,12 @@ tacky::type tacky_client {
     }
 
     # A message with a body or a payload of an encryption (OMEMO's, JET's
-    # key transport): one whose writes must precede it.
+    # key transport, whatever a XEP-0380 hint names): one whose writes must
+    # precede it.
     proc CarriesContent {stanza} {
         if {[dict get $stanza tag] ne "message"} { return 0 }
         foreach child [dict get $stanza children] {
-            if {[dict get $child tag] in {body encrypted}} { return 1 }
+            if {[dict get $child tag] in {body encrypted encryption}} { return 1 }
         }
         return 0
     }
@@ -2069,6 +2148,8 @@ tacky::type tacky_client {
         #   muxvoice: a MUX voice channel's <moved/> (muxvoice.tcl)
         #   matrix:  a Matrix gateway's <event/> (matrix.tcl) → opened and
         #            handed to message; its <sent/>
+        #   the carriers (message.tcl "Carriers"): a chat's own format →
+        #            opened and handed to message
         #   omemo:   XEP-0384 <encrypted> → decrypts and re-injects
         #            a synthesised plaintext <message> back into
         #            the chain (claims the encrypted original).
@@ -2129,6 +2210,11 @@ tacky::type tacky_client {
         # matrix module opens and hands to the call module itself
         # (matrixcall.tcl), never JMI on the stream.
         if {$matrix ne "" && [$matrix OnMessage $stanza]} return
+        # What a module carries its own way (message.tcl "Carriers"),
+        # likewise and before OMEMO, whose EME notice it would be.
+        foreach mod [$message carriers] {
+            if {[$self $mod OnMessage $stanza]} return
+        }
         if {[$calls OnMessage $stanza]} return
         # Before omemo, whose foreign-encryption notice an OTR body is when
         # secret chats are off (otr.tcl claims nothing then).
