@@ -887,13 +887,11 @@ tacky::type tacky_matrix {
                 if {[dict getdef $i category ""] eq "gateway" && [dict getdef $i type ""] eq "matrix"} { set ident 1 }
             }
             if {$feat && $ident} {
-                dict set Gw [jid norm [dict get $svc jid]] 1
-                dict set GwFeat [jid norm [dict get $svc jid]] [dict getdef $svc features {}]
                 lappend ServerGw [jid norm [dict get $svc jid]]
-                set found 1
+                $self TakeGateway [lindex $ServerGw end] [dict getdef $svc features {}]
             }
         }
-        if {[info exists found]} { $self Advertise }
+        if {[llength $ServerGw]} { $self Advertise }
         # The walk is in: a gateway to register with may be chosen now
         # (the server's, or with none listed a roster transport's).
         $self Start
@@ -1025,15 +1023,9 @@ tacky::type tacky_matrix {
 
     method OnDisco {domain stanza} {
         set has 0
-        set calls 0
-        set feats {}
         if {[xsearch $stanza -get @type] eq "result"} {
-            set feat 0
             set feats [xsearch $stanza query feature -gather @var]
-            foreach f $feats {
-                if {$f eq $::tacky::xmpp::client::matrix::NS} { set feat 1 }
-                if {$f eq "$::tacky::xmpp::client::matrix::NS#calls"} { set calls 1 }
-            }
+            set feat [expr {$::tacky::xmpp::client::matrix::NS in $feats}]
             set ident 0
             xsearch $stanza query identity -script n {
                 if {[xsearch $n -get @category] eq "gateway" && [xsearch $n -get @type] eq "matrix"} {
@@ -1042,17 +1034,26 @@ tacky::type tacky_matrix {
             }
             set has [expr {$feat && $ident}]
         }
-        dict set Gw $domain $has
-        dict set GwCalls $domain [expr {$has && $calls}]
-        dict set GwFeat $domain [expr {$has ? $feats : {}}]
-        if {$has} {
-            $self Advertise
-            $self Start
-            # The gateway's chats are callable now (or not): their rows
-            # say so.
-            foreach jid [$self ChatsOn $domain] {
-                catch {$client chatlist EmitIfChat $jid}
-            }
+        if {!$has} {
+            dict set Gw $domain 0
+            dict set GwCalls $domain 0
+            dict set GwFeat $domain {}
+            return
+        }
+        $self TakeGateway $domain $feats
+        $self Advertise
+        $self Start
+    }
+
+    # DOMAIN is a Matrix gateway that announces FEATS (its disco#info, asked
+    # here or by the services walk): what it carries. Its chats are callable
+    # now (or not): their rows say so.
+    method TakeGateway {domain feats} {
+        dict set Gw $domain 1
+        dict set GwFeat $domain $feats
+        dict set GwCalls $domain [expr {"$::tacky::xmpp::client::matrix::NS#calls" in $feats}]
+        foreach jid [$self ChatsOn $domain] {
+            catch {$client chatlist EmitIfChat $jid}
         }
     }
 
