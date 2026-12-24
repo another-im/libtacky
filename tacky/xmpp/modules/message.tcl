@@ -5185,7 +5185,14 @@ tacky::type tacky_message {
                     $first named] {
                 set at [dict get $row timestamp]
                 if {[$messagestore ownBetween $chatJid $at $ts]} continue
-                if {[$self SameStanza $msgNode [RawNode [dict get $row raw_xml]]]} { return $at }
+                # A row with a <delay/> of its own is this one's first copy
+                # only where it came routed on at the same time (its live
+                # copy), long after it was sent: an archive may hold first
+                # copies with one, each its own.
+                set node [RawNode [dict get $row raw_xml]]
+                set rowHeld [$self ServerDelay $node]
+                if {$rowHeld ne "" && ($rowHeld ne $held || $ts - $first < $IdlessNearUs)} continue
+                if {[$self SameStanza $msgNode $node]} { return $at }
             }
         }
         foreach row [$messagestore idlessRows $chatJid $fromJid $res $body \
