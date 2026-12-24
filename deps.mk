@@ -967,19 +967,21 @@ $(EXT_DIR)/matrixrtc/pkgIndex.tcl: $(EXT_DIR)/livekit/tackylivekit.so
 # auto_path and nothing else, so a directory a removed extension left in
 # _build/ext/ (tackystorage, tclwuffs, the C tackyhttp: the 2026-09-29 review,
 # L2) cannot answer a `package require` here that libtacky.a would fail.
+# Its script is written in EXT_DIR: the gate's lanes share the source tree, and
+# two of them wrote one file over the other's there.
 EXT_NAMES := sqlite3 core crypto $(PROTO_EXTS) $(if $(MEDIA_DATACHANNEL)$(MEDIA_WEBRTC),media)
 
 another-tacky: rust sqlite3 core crypto $(PROTO_EXTS) prune-off-exts
 	@printf 'lappend auto_path [file normalize %s/tacky]\n' \
-	    "$(TACKY_DIR)" > .tacky-load.tcl
+	    "$(TACKY_DIR)" > $(EXT_DIR)/.tacky-load.tcl
 	@printf 'foreach e {$(EXT_NAMES)} { if {[file isdirectory [file join %s $$e]]} { lappend auto_path [file normalize [file join %s $$e]] } }\n' \
-	    "$(EXT_DIR)" "$(EXT_DIR)" >> .tacky-load.tcl
-	@printf 'set bad 0\n' >> .tacky-load.tcl
-	@printf 'foreach p {tacky::xmpp tacky::xmpp::client tacky::core::wire} {\n' >> .tacky-load.tcl
-	@printf '  if {[catch {package require $$p} e]} { puts "FAIL $$p: $$e"; incr bad } \\\n' >> .tacky-load.tcl
-	@printf '  else { puts "ok   $$p" }\n}\n' >> .tacky-load.tcl
-	@printf 'exit $$bad\n' >> .tacky-load.tcl
-	@$(TCLSH9) .tacky-load.tcl; rc=$$?; rm -f .tacky-load.tcl; exit $$rc
+	    "$(EXT_DIR)" "$(EXT_DIR)" >> $(EXT_DIR)/.tacky-load.tcl
+	@printf 'set bad 0\n' >> $(EXT_DIR)/.tacky-load.tcl
+	@printf 'foreach p {tacky::xmpp tacky::xmpp::client tacky::core::wire} {\n' >> $(EXT_DIR)/.tacky-load.tcl
+	@printf '  if {[catch {package require $$p} e]} { puts "FAIL $$p: $$e"; incr bad } \\\n' >> $(EXT_DIR)/.tacky-load.tcl
+	@printf '  else { puts "ok   $$p" }\n}\n' >> $(EXT_DIR)/.tacky-load.tcl
+	@printf 'exit $$bad\n' >> $(EXT_DIR)/.tacky-load.tcl
+	@$(TCLSH9) $(EXT_DIR)/.tacky-load.tcl; rc=$$?; rm -f $(EXT_DIR)/.tacky-load.tcl; exit $$rc
 
 ## fault-shim: tests/c/fault_shim.c -> $(FAULT_SHIM), the library
 ##   the extensions' fault suites (ext/<name>/tests/test_<name>_faults.tcl)
