@@ -5919,12 +5919,18 @@ tacky::type tacky_messagestore {
               AND encryption=$encryption LIMIT 1)}] > 0}
     }
 
-    # Whether a message of the chat went out or came in under OMEMO: one that
-    # waits to go, or failed, never did. (Not a gateway room's Megolm rows:
-    # matrix.tcl guards that room itself, and OMEMO is not for it.)
-    method wasEncrypted {chatJid} {
+    # Whether a message of the chat went out or came in encrypted: one that
+    # waits to go, or failed, never did.
+    # With $encryption, under that one alone (`omemo`: a gateway room's
+    # Megolm rows say nothing of OMEMO there); with $own 1, a message of
+    # ours alone.
+    method wasEncrypted {chatJid {encryption ""} {own 0}} {
+        if {$encryption eq ""} { unset encryption }
+        set own [expr {$own ? 1 : 0}]
         expr {[One $db {SELECT COUNT(*) FROM (SELECT 1 FROM chat_message
-            WHERE account_id=$account AND chat_jid=$chatJid AND encryption='omemo'
+            WHERE account_id=$account AND chat_jid=$chatJid AND encryption <> ''
+              AND ($encryption IS NULL OR encryption=$encryption)
+              AND ($own = 0 OR own_id <> '')
               AND server_status NOT IN ('pending', 'uploading', 'failed') LIMIT 1)}] > 0}
     }
 
