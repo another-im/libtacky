@@ -819,6 +819,8 @@ tacky::type tacky_calls {
     # vtrack       : media handle of the video track, -1 when absent
     # vsend/vrecv  : 1 once we have asked the backend for that half and it
     #                has not reported the attach failed
+    # video_track, video_preview : the frame channel (its name, or the
+    #                host's id) of the peer's video and of our self-view
     # omemo_device : the OMEMO device the peer announced in its JMI message,
     #                "" for a peer that announced none; once a sealed
     #                fingerprint has been opened, the device that sealed it
@@ -847,7 +849,7 @@ tacky::type tacky_calls {
             peer_held 0 peer_audio_muted 0 peer_video_muted 0 \
             screen 0 peer_category "" focus 0 conference "" \
             video_local $wantVideo video_remote 0 had_video $wantVideo \
-            vtrack -1 vsend 0 vrecv 0 vsource camera \
+            vtrack -1 vsend 0 vrecv 0 vsource camera video_track "" video_preview "" \
             answered 0 our_setup "" reneg "" sdp_version 2 \
             omemo_device "" encryption none omemo_fingerprint "" omemo_trust "" \
             dtls_local "" dtls_remote "" dtls_local_all {} dtls_remote_all {} sas {} \
@@ -1296,7 +1298,20 @@ tacky::type tacky_calls {
                 gateway      [dict get $call gateway] \
                 sas_committed [dict get $call sas_committed] \
                 {*}[$self CategoryField $sid $call] \
+                {*}[ShownFields $call] \
                 {*}[$self SasFields $call]]
+        }
+        return $out
+    }
+
+    # What <Active>, <VideoTrack> and <VideoPreview> told, for a host whose
+    # screen is made anew in a call: CallRow.since, video_track and
+    # video_preview, each only while there is one.
+    proc ShownFields {call} {
+        set out {}
+        if {[dict get $call answered_ts] ne ""} { lappend out since [dict get $call answered_ts] }
+        foreach {key up} {video_track vrecv video_preview vsend} {
+            if {[dict get $call $up] && [dict get $call $key] ne ""} { lappend out $key [dict get $call $key] }
         }
         return $out
     }
@@ -1975,6 +1990,7 @@ tacky::type tacky_calls {
         if {[dict get $Calls $sid vsource] eq "lost"} { dict set Calls $sid vsource camera }
         set camId [$self VideoDeviceId $sid]
         dict set Calls $sid vsend 1
+        dict set Calls $sid video_preview ""
         ::tacky::media attachVideoSender [dict get $Calls $sid pc] $track \
             -device-id $camId
         # The camera muted (or the call held) before it came up stays off.
@@ -1989,6 +2005,7 @@ tacky::type tacky_calls {
         if {[dict get $Calls $sid vrecv]} return
         dict set Calls $sid vtrack $track
         dict set Calls $sid vrecv 1
+        dict set Calls $sid video_track ""
         ::tacky::media attachVideoReceiver [dict get $Calls $sid pc] $track
     }
 
@@ -3145,6 +3162,8 @@ tacky::type tacky_calls {
     # <VideoPreview> for our own self-view.
     method OnVideoChannel {sid ev} {
         set args [$self VideoEventArgs [dict get $ev channel]]
+        dict set Calls $sid [expr {[dict get $ev direction] eq "preview" ? "video_preview" : "video_track"}] \
+            [lindex $args 1]
         if {[dict get $ev direction] eq "preview"} {
             jlog debug "<VideoPreview> (sid=$sid) $args"
             $client emit calls <VideoPreview> -sid $sid \
