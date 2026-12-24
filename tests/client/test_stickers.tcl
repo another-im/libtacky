@@ -1084,6 +1084,9 @@ test stickers-our-room-sticker-names-our-jid {our sticker in a room carries jid=
         set sid gw+6xdCgOcvCYSKuQNrXH33lV9NMzuDf/s0huByCDsY=
         tacky stickers send -acc $acc -jid alice@example.com -pack_id $XEP_ID -sticker_id $sid
         set one [lindex [$::_client conn get_written] end]
+        # A room that has said what it is here before (one never heard
+        # takes nothing until it has: test_room_unheard.tcl).
+        $::_client muc KeepFeatures room@muc.example.com {muc_open}
         tacky stickers send -acc $acc -jid room@muc.example.com?join -pack_id $XEP_ID -sticker_id $sid
         set room [lindex [$::_client conn get_written] end]
         list [xsearch $one sticker -get @jid] [xsearch $room sticker -get @jid] [xsearch $room sticker -get @pack] \

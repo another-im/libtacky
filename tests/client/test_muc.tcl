@@ -6144,7 +6144,7 @@ test muc-line-to-a-mux-channel-is-mux's \
     } -result {{1 0} 1 0 pending}
 
 test muc-line-to-a-joined-room-and-to-no-room-goes-at-once \
-    {a groupchat line to a room we are in goes at once, and one to a room with no join of ours goes as before (the room answers)} \
+    {a groupchat line to a room we are in goes at once; one to a room with no join of ours, never heard here, goes once the room has said what it is (asked for the line), and at once from then on} \
     {*}$muc_common \
     -body {
         muc_stream_up 0
@@ -6152,8 +6152,13 @@ test muc-line-to-a-joined-room-and-to-no-room-goes-at-once \
         c.conn clear
         c message send -chat room@muc.example.com?join -body "hi"
         c message send -chat elsewhere@muc.example.com?join -body "hi"
-        list [muc_line_writes room@muc.example.com] [muc_line_writes elsewhere@muc.example.com]
-    } -result {1 1}
+        update
+        set r [list [muc_line_writes room@muc.example.com] [muc_line_writes elsewhere@muc.example.com]]
+        muc_info_answer elsewhere@muc.example.com {http://jabber.org/protocol/muc muc_open}
+        update
+        c message send -chat elsewhere@muc.example.com?join -body "again"
+        lappend r [muc_line_writes elsewhere@muc.example.com]
+    } -result {1 0 2}
 
 # interop #52, comment 3512: the session's <State> connected reaches the
 # host before the modules hear the stream's <Ready>, so a send made on it

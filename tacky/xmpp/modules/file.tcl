@@ -632,7 +632,13 @@ tacky::type tacky_file {
                 && [info exists DownloadByUrl($srcKey)]} {
             set id $DownloadByUrl($srcKey)
         }
-        if {$id eq "" || ![info exists Transfers($id)]} return
+        if {$id eq ""} return
+        if {![info exists Transfers($id)]} {
+            # An upload that waits for its room to say what it is is no
+            # transfer yet (message.tcl LobbyDefer).
+            if {[$client has message]} { $client message LobbyCancel $id }
+            return
+        }
         $self Abort $id idle cancelled
     }
 

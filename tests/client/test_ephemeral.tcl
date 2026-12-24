@@ -368,6 +368,10 @@ test ephemeral-a-cleared-chat-keeps-its-ephemeral-rows \
 # Join room@muc.example.com as "me" (a participant), with bob there in
 # $bobRole.
 proc eph_join_room {{bobRole moderator} {bobAffil member}} {
+    # The room has said what it is here before, as any room joined once
+    # has: one never heard takes nothing with content until it has
+    # (test_room_unheard.tcl).
+    $::_client muc KeepFeatures room@muc.example.com {muc_open}
     $::_client muc join -jid room@muc.example.com -nick me
     $::_client conn feed [j presence -from room@muc.example.com/bob {
         j x -ns http://jabber.org/protocol/muc#user {
@@ -752,6 +756,8 @@ test ephemeral-a-rooms-bounce-comes-from-the-room \
     {a room's negotiation is put back by the room's own error, not by an occupant's, and the revert is a notice} \
     {*}$eph_common -body {
         set chat room@muc.example.com?join
+        # (A room heard before: eph_join_room.)
+        $::_client muc KeepFeatures room@muc.example.com {muc_open}
         set id [tacky ephemeral set_timer -acc $acc -jid $chat -seconds 600]
         eph_bounce $id room@muc.example.com/mallory
         set a [tacky ephemeral get_timer -acc $acc -jid $chat]

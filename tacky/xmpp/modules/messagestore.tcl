@@ -1465,8 +1465,8 @@ tacky::type tacky_messagestore {
     # exceeds server limit (N > M)", an HTTP status); a direct transfer's
     # caller then sets its own reason over it (setP2pRow). Returns how many
     # rows changed (0 or 1).
-    method markUploadFailed {jid ownId {text ""}} {
-        $db eval {UPDATE chat_message SET server_status='failed', fail_reason='upload',
+    method markUploadFailed {jid ownId {text ""} {reason upload}} {
+        $db eval {UPDATE chat_message SET server_status='failed', fail_reason=$reason,
                 fail_text=$text
             WHERE account_id=$account AND chat_jid=$jid AND own_id != '' AND own_id=$ownId AND server_status='uploading'}
         return [$db changes]

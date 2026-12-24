@@ -1699,6 +1699,7 @@ tacky::type tacky_omemo {
         tacky::clock after cancel $DecisionRetryToken
         tacky::clock after cancel $PullHoldToken
         tacky::clock after cancel $RoomsFlushToken
+        dict for {- w} $ChannelWaits { catch {tacky::clock after cancel [dict get $w timer]} }
         if {$UnheardToken ne ""} {
             tacky::clock after cancel $UnheardToken
             $self StoreUnheard
@@ -2258,6 +2259,10 @@ tacky::type tacky_omemo {
         # <Ready>.
         incr Generation
         set Connected 0
+        # No room's wait to hear what it is runs without a stream (ModeWait).
+        foreach room [dict keys $ChannelWaits] {
+            if {[dict exists $Waited $room]} { $self ChannelWaitDone $room }
+        }
         foreach peerJid [dict keys $PrepareState] { $self AnswerPrepared $peerJid }
         $self StoreWatched
         $self CancelBundleTimers
@@ -7221,6 +7226,98 @@ tacky::type tacky_omemo {
         expr {![catch {$client has mux} m] && $m && ![catch {$client mux IsOmemoChannel $room} c] && $c}
     }
 
+    # Whether nothing says yet what $room is, for the question whether its
+    # lines go encrypted (since 1.4.5): it has never told this device (muc
+    # Heard: no disco#info of this connection, nothing kept, no refusal
+    # while it has us), no gateway is known to serve it, and the user has
+    # not chosen for the chat. A fresh device knows a room by its bookmark
+    # alone; what was written before the room's first answer was stamped in
+    # the clear, waited for the join and went so, and its files had gone up
+    # unencrypted, though the room is a private one where OMEMO is on by
+    # default. Now such a room is pending: nothing with content goes there
+    # until it has said (IsRoomEnabled answers 1, PlanRoom waits in
+    # ModeWait, message.tcl holds the rest: LobbyPending), and then it goes
+    # by what the room says, a members-only, non-anonymous room encrypted,
+    # any other in the clear as before.
+    #
+    # The user's switch comes first: off, the room is written to in the
+    # clear at once; on, it is under OMEMO by the chat's own rule and waits
+    # for the room as before. A MUX channel is encrypted whatever it says
+    # (IsChannel); a guest encrypts in no plain room, and a build without
+    # the ratchet in none at all: nothing to wait for.
+    method RoomUnheard {room} {
+        if {!$HaveExtension || [catch {jid norm [roomOf $room]} room] || $room eq ""} { return 0 }
+        if {[$self ExplicitChoice $room] ne "" || [$self GatewayMemory $room] eq "1"} { return 0 }
+        if {[$self IsChannel $room]} { return 0 }
+        # Nor a channel mux knows for what it is, made in the clear.
+        if {![catch {$client has mux} m] && $m && ![catch {$client mux ChannelOf $room} ch] && $ch ne ""} { return 0 }
+        if {![catch {$client anonymous} anon] && $anon} { return 0 }
+        # A build or a client without rooms has none to wait for; where muc
+        # cannot say, the room is not taken as heard: an error is no
+        # permission to write in the clear.
+        if {[catch {$client has muc} m] || !$m} { return 0 }
+        if {![catch {$client muc Heard $room} heard] && $heard} { return 0 }
+        dict set Waited $room 1
+        return 1
+    }
+    # The rooms RoomUnheard answered 1 for, until RoomHeard told of each.
+    variable Waited {}
+
+    # What says what $room is changed (muc TellHeard, the user's switch, a
+    # gateway learnt): where it is pending no more, what waited goes on,
+    # and the host hears what the room is now.
+    method RoomHeard {room} {
+        if {[catch {jid norm [roomOf $room]} room] || $room eq ""
+                || ![dict exists $Waited $room] || [$self RoomUnheard $room]} return
+        dict unset Waited $room
+        $self ChannelWaitDone $room
+        $self WakeRoom $room
+        $self TellRoomNow $room
+    }
+
+    # <RoomStatus> and <ChatState> of $room, whether anything in them
+    # changed or not: a host that waits for a room to say what it is
+    # (reasons `unknown`, chat_state mode_pending) hears that the wait is
+    # over when the room has said, encrypted or in the clear, when the wait
+    # ran out (the bound), and when the user switched.
+    method TellRoomNow {room} {
+        catch {$self EmitRoomStatus $room 1}
+        catch {$self EmitChatState $room}
+    }
+
+    # A room's wait ran out (ChannelWait's timer): what waited fails now,
+    # and the host hears of it.
+    method WaitOver {room} {
+        $self WakeRoom $room
+        $self TellRoomNow $room
+    }
+
+    # Returns once $room has said what it is; while it has not (RoomUnheard)
+    # raises NOT_READY while the room is asked, and {TACKY_OMEMO_TERMINAL
+    # ROOM UNKNOWN} once it has not said for CHANNEL_WAIT_MS of a live
+    # stream: offline nothing can answer, so a send made then waits for the
+    # next stream and the wait starts with it (OnDisconnect drops it).
+    # Every sender of content to a room passes here before anything is
+    # built (PlanRoom; message.tcl's own gates for what would go in the
+    # clear).
+    method ModeWait {room} {
+        set room [roomOf $room]
+        if {$room eq "" || ![$self RoomUnheard $room]} return
+        set why "whether $room is encrypted is not known yet"
+        if {!$Connected || [catch {$client conn state} state] || $state ne "connected"} {
+            $self ChannelWaitDone $room
+            return -code error -errorcode TACKY_OMEMO_NOT_READY "$why (offline)"
+        }
+        # Asked what it is: by the join that is out or made for the line
+        # (muc AskRoom), else followed as a channel never joined is.
+        catch {$client muc AskRoom $room}
+        if {([catch {$client muc is_joined -jid $room} joined] || !$joined)
+                && ([catch {$client muc IsKnown $room} known] || !$known)} {
+            catch {$client muc FollowChannel $room}
+        }
+        $self ChannelWait $room $why "the room did not say whether it is encrypted" UNKNOWN
+    }
+
     # Whether a gateway serves $room, as last known (RoomGateway).
     method IsGatewayRoom {room} {
         expr {[$self GatewayMemory $room] eq "1"}
@@ -7235,6 +7332,19 @@ tacky::type tacky_omemo {
         # says of itself (PlanRoom fails its sends closed when it cannot
         # be): no switch, never the clear.
         if {[$self IsChannel $room]} { return 1 }
+        # Nor is one that has not said what it is yet written to in the
+        # clear: unknown is not "off" (RoomUnheard). What is written waits,
+        # and is judged by the room's answer (message.tcl LobbyRejudge).
+        if {[$self RoomUnheard $room]} { return 1 }
+        $self RoomRule $room
+    }
+
+    # IsRoomEnabled by the room's own rule alone: what the room said of
+    # itself (this connection, else kept) and the user's switch.
+    # message.tcl asks it for a room that has not said what it is: a line
+    # the rule itself puts under OMEMO is not one written so for the
+    # waiting alone (LobbyNote).
+    method RoomRule {room} {
         set v [$self ExplicitChoice $room]
         set reasons [$self RoomReasons $room]
         if {[llength $reasons]} {
@@ -7338,7 +7448,9 @@ tacky::type tacky_omemo {
         # Eligible until this word: what was encrypted here holds it.
         if {$gateway && ![llength [$self RoomReasons $room]]} { $self HoldIfEncrypted $room }
         set was [$self IsRoomEnabled $room]
+        set unheard [$self RoomUnheard $room]
         $self SetRoomMemory gateway/$room $gateway
+        if {$unheard} { $self RoomHeard $room }
         if {[$self IsRoomEnabled $room] != $was} {
             $client emit omemo <Enabled> -jid $room -value [$self IsRoomEnabled $room]
         }
@@ -7722,6 +7834,9 @@ tacky::type tacky_omemo {
     # their own best profile, so a room of mixed members gets the double
     # envelope.
     method PlanRoom {room ps} {
+        # A room that has not said what it is takes nothing: it waits to
+        # hear.
+        $self ModeWait $room
         if {$Keys eq ""} {
             return -code error -errorcode TACKY_OMEMO_NOT_READY \
                 "OMEMO account not initialised yet"
@@ -7877,16 +7992,19 @@ tacky::type tacky_omemo {
     # room is woken, and that send and every later one fail (`encrypt`,
     # TERMINAL ROOM) until the channel answers, rather than stay parked
     # with nothing said. Raises NOT_READY with $why while the time runs.
-    method ChannelWait {room why} {
+    # $failed, $code: the words and the error code's last word for a wait
+    # that is not a channel's (ModeWait).
+    method ChannelWait {room why {failed ""} {code ""}} {
+        if {$failed eq ""} { set failed "the channel did not say who reads it" }
         set now [tacky::clock milliseconds]
         if {![dict exists $ChannelWaits $room]} {
             dict set ChannelWaits $room [dict create since $now \
-                timer [tacky::clock after $::xmpp::client::omemo::CHANNEL_WAIT_MS [mymethod WakeRoom $room]]]
+                timer [tacky::clock after $::xmpp::client::omemo::CHANNEL_WAIT_MS [mymethod WaitOver $room]]]
         }
         if {$now - [dict get $ChannelWaits $room since] >= $::xmpp::client::omemo::CHANNEL_WAIT_MS} {
             jlog warn "OMEMO $room: $why after [expr {$::xmpp::client::omemo::CHANNEL_WAIT_MS / 1000}] s; not sent"
-            return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
-                "not sent to $room: the channel did not say who reads it ($why)"
+            return -code error -errorcode [list TACKY_OMEMO_TERMINAL ROOM {*}$code] \
+                "not sent to $room: $failed ($why)"
         }
         return -code error -errorcode TACKY_OMEMO_NOT_READY $why
     }
@@ -8019,12 +8137,13 @@ tacky::type tacky_omemo {
 
     # <RoomStatus> when it says something new; the room's people change with
     # it.
-    method EmitRoomStatus {room} {
+    # $always: told also when nothing in it changed (TellRoomNow).
+    method EmitRoomStatus {room {always 0}} {
         # Its members' lists and trust are its versions too.
         $self RefreshChatState $room
         set status [$self RoomStatus $room]
         if {[dict exists $Rooms $room]} {
-            if {[dict get $Rooms $room shown] eq $status} return
+            if {!$always && [dict get $Rooms $room shown] eq $status} return
             dict set Rooms $room shown $status
         }
         $client emit omemo <RoomStatus> -jid $room -status $status
@@ -9004,6 +9123,9 @@ tacky::type tacky_omemo {
         set out [dict create jid $chat]
         if {!$HaveExtension} {
             set reason unavailable
+        } elseif {$isRoom && [$self RoomUnheard $chat]} {
+            # Not known yet whether it is encrypted: what is written waits.
+            set reason mode_pending
         } elseif {$isRoom && [$self IsChannel $chat]} {
             set reason channel
         } elseif {$enabled && $isRoom && $supports eq "no"} {
@@ -9208,9 +9330,13 @@ tacky::type tacky_omemo {
                     "OMEMO needs a members-only, non-anonymous room; $room is not\
                      ([join $reasons {, }])"
             }
+            # A room that has not said what it is yet: the user's word is
+            # before the rule, and switched off it is written to at once.
+            set unheard [$self RoomUnheard $room]
             $client setting set -key omemo.enabled.$room -value $v
+            if {$unheard} { $self RoomHeard $room }
             $client emit omemo <Enabled> -jid $room -value [$self IsRoomEnabled $room]
-            $self EmitRoomStatus $room
+            $self EmitRoomStatus $room $unheard
             $self EmitChatState $room
             $self ChatChoiceChanged $room
             # The room's sends parked for keys fail (message OnOmemoSwitchedOff).
@@ -9598,8 +9724,10 @@ tacky::type tacky_omemo {
             if {$en ne ""} { set en [expr {$en eq "true"}] }
         }
         if {[ChatJson $en $mode] eq [$self ChatEntry $jid]} { return 0 }
+        set unheard [$self RoomUnheard $jid]
         $client setting set -key omemo.enabled.$jid -value $en
         $client setting set -key omemo.mode.$jid -value [expr {$mode eq "auto" ? "" : $mode}]
+        if {$unheard} { $self RoomHeard $jid }
         $self ChatChoiceTold $jid
         return 1
     }
