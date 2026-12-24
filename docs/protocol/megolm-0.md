@@ -18,10 +18,15 @@ as a claimer it asks the 64 lowest JIDs of a domain's disco#items at most,
 eight at a time, remembers "none" for an hour, and lets a claim go on to
 §4.2 after ten seconds of looking. The private halves of keys handed out
 and never used are bounded by the Olm account, which keeps the newest five
-thousand one-time keys. Not implemented: a device being removed (its
-account removed or disabled, `matrix_e2e_enabled` turned off) retracts
-neither its pool items nor its device item. (The pool items of an id the
-same device had before, §1.2, do go, when the pool is next read.)
+thousand one-time keys. Changing back and forth between two claim services
+(or a server that turns `#claim` on and off) uses up the day's two hundred
+keys: from the fourth change within 24 hours, the first pool counted, the
+old pool is retracted and no new one may be published, so claims get the
+fallback key until the oldest batch is a day old. Not implemented: a
+device being removed (its account removed or disabled,
+`matrix_e2e_enabled` turned off) retracts neither its pool items nor its
+device item. (The pool items of an id the same device had before, §1.2, do
+go, when the pool is next read.)
 
 One protocol for every Megolm chat of an account: a 1:1 chat, a XEP-0045
 room, a MUX channel, a MUX voice call's frame keys, and — when the server
@@ -270,14 +275,14 @@ asked.
 A device works the choice out at every connect and keeps it for the
 session. When it differs from the last one (a service added or removed,
 the server gaining the feature), the device takes `<claimed/>` from the
-new one only and asks it at once (the iq below), before it publishes
-another key; the new service has no record for the account, so the rule
-for that case replaces the pool. A
-listed service looks at the server's disco#info and disco#items at start
-and every hour; while the server has the feature, or a listed entity with
-a lower JID has it, the service takes nothing from any pool (it answers
-the fallback key) and does not advertise the feature. A claimer remembers
-a domain's claim service for a day at most.
+new one only, asks it at once (the iq below) when it is a listed service,
+and replaces the pool itself (it retracts its own items before it
+publishes any key, below), also when the new one is the server. A listed
+service looks at the server's disco#info and disco#items at start and
+every hour; while the server has the feature, or a listed entity with a
+lower JID has it, the service takes nothing from any pool (it answers the
+fallback key) and does not advertise the feature. A claimer remembers a
+domain's claim service for a day at most.
 
 **The pool** is the node `https://ns.another.im/megolm/0#otk` on the
 account (open, persist, `max_items` `max`), one item per key, id
@@ -369,9 +374,12 @@ and the new one, the server above all, knows nothing of that). It
 remembers that a listed service has had the pool until the pool has been
 replaced, so listed service, then none, then the server is covered too; a
 device that never had a listed service keeps its pool. What remains: a
-claim the server serves before the retraction arrives. (Retracting a
-removed device's items together with its device item is not implemented;
-see Status.)
+claim the server serves before the retraction arrives; and another device
+of the account that is offline at the change, which retracts its own items
+only when it next connects: until then the server may hand out a key of
+that device which the old service already gave. (Retracting a removed
+device's items together with its device item is not implemented; see
+Status.)
 
 **A claimer on XMPP** sends the iq above to the bare JID first. On
 `service-unavailable` it looks for the account's listed claim service
