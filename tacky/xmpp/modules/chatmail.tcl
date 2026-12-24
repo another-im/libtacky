@@ -791,6 +791,7 @@ tacky::type tacky_chatmail {
                 # A join nobody answered in its time is over, and said so.
                 set j [$self Get $k]
                 $self Del $k
+                $self Later SubscribesAgain
                 catch {
                     $client emit chatmail <SecureJoin> -jid [$self ContactJid [string range $k 5 end]] -step failed \
                         -role joiner -group [dict getdef $j gid ""] -reason expired
@@ -2558,6 +2559,7 @@ tacky::type tacky_chatmail {
             # waited for.
             if {![dict getdef $j failed 0]} {
                 $self Put join/$sender [dict replace $j failed 1]
+                $self Later SubscribesAgain
                 $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step failed -role joiner \
                     -group [dict getdef $j gid ""] -reason key_mismatch
             }
@@ -2649,6 +2651,7 @@ tacky::type tacky_chatmail {
         $self SavePeer $addr $st
         $self Put who/[Fpr $key] $addr
         set VerifiedFprs ""
+        $self Later SubscribesAgain
         $self AdoptGroups $addr
         if {$old ne "" && $old ne [Fpr $key]} {
             $client emit chatmail <KeyChanged> -jid [$self ContactJid $addr] -fpr [Fpr $key] -old $old -verified 0
@@ -2816,6 +2819,22 @@ tacky::type tacky_chatmail {
         if {[$self GidOf $chat] ne ""} { return [list groupchat $b] }
         list chat $b
     }
+
+    # What this module says of a presence subscribe from BARE (roster.tcl
+    # CarrierSays): `approve` for a contact at the account's own gateway
+    # whose key a finished SecureJoin of this account verified, either way
+    # round (nothing else sets verified_key: not a code, not a step taken
+    # again, not a first mail); `wait` while such an exchange with them is
+    # under way; "" for anybody else, who is asked of the user as ever.
+    method SubscribeWord {bare} {
+        set addr [$self AddrOf $bare]
+        if {$addr eq "" || [catch {jid domain $bare} d] || $d ne [$self Home]} { return "" }
+        if {[dict get [$self Peer $addr] verified_key] ne ""} { return approve }
+        if {[$self Awaited $addr]} { return wait }
+        return ""
+    }
+    # An exchange ended, well or not: the subscribes that waited for it.
+    method SubscribesAgain {} { catch {$client roster Reconsider} }
 
     # -- waiting for a key ---------------------------------------------
     #

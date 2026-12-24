@@ -150,4 +150,72 @@ test core-a-reply-in-a-group-names-the-occupant {
     list [expr {[dict get $r reply_id] ne ""}] [dict get $r reply_to]
 } -result {1 ann@example.net}
 
+# ---- a contact's subscribe after a join (the rig's empty row) -------------------------
+
+# The gateway asks on a contact's behalf, as it does a moment after a join.
+proc ::cs::subscribe {jid} {
+    c conn feed [j presence -from $jid -to ann@example.net/phone -type subscribe {
+        j nick -ns http://jabber.org/protocol/nick -body [string map {\\40 @} [lindex [split $jid @] 0]]
+    }]
+    ::mf::pump
+}
+# The request notice the chat holds, and how the host was told of the
+# subscribe: 1 approved unasked, 0 asked, "" not told (it waits).
+proc ::cs::asked {jid} {
+    set told ""
+    foreach e [::mf::events roster <Subscribe>] {
+        if {[dict get $e -jid] eq $jid && [dict get $e -type] eq "subscribe"} { set told [dict get $e -preauth] }
+    }
+    list [dict getdef [c message messagestore lastSubscriptionNotice $jid] type ""] $told
+}
+
+test subscribe-after-a-finished-join-is-approved-without-a-notice {
+    bob's subscribe after his SecureJoin with us finished is approved with no request notice in the chat; one from a contact no join vouches for (a mere first mail, an invite of ours nobody answered) stays a request; so does one at a gateway that is not the account's own
+} {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
+    e chatmail join -code [dict get [c chatmail invite] code]
+    ::mf::pump
+    c conn clear
+    ::cs::subscribe [::cs::bob]
+    set joined [::cs::asked [::cs::bob]]
+    ::mf::firstWord e c "hello"
+    set carol [::mf::contact c carol@example.org]
+    c conn clear
+    ::cs::subscribe $carol
+    set stranger [::cs::asked $carol]
+    c chatmail GatewaySaid other.example.net 1
+    c conn clear
+    ::cs::subscribe {bob\40example.org@other.example.net}
+    list $joined $stranger [::cs::asked {bob\40example.org@other.example.net}]
+} -result {{{} 1} {subscription_request 0} {subscription_request 0}}
+
+test subscribe-during-a-join-waits-for-its-end {
+    a subscribe that comes while our join with the contact still runs is neither asked nor approved; when the join ends it is approved without a notice; when the join fails it is an ordinary request
+} {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
+    set code [dict get [e chatmail invite] code]
+    set ::mf::Deaf e
+    c chatmail join -code $code
+    ::mf::pump
+    c conn clear
+    ::cs::subscribe [::cs::bob]
+    set during [::cs::asked [::cs::bob]]
+    set ::mf::Deaf {}
+    c chatmail join -code $code
+    ::mf::pump
+    set after [::cs::asked [::cs::bob]]
+    # Another join, which runs out.
+    set ::mf::Deaf e
+    set dave [::mf::contact c dave@example.org]
+    c chatmail Put join/dave@example.org [dict create fpr AA inv i auth a gid "" group "" addrs {} step requested at [clock seconds]]
+    ::cs::subscribe $dave
+    set held [::cs::asked $dave]
+    c chatmail Put join/dave@example.org [dict replace [c chatmail Get join/dave@example.org] at [expr {[clock seconds] - 8 * 86400}]]
+    c chatmail Prune
+    ::mf::pump
+    list $during $after $held [::cs::asked $dave]
+} -result {{{} {}} {{} 1} {{} {}} {subscription_request 0}}
+
 cleanupTests
