@@ -9,10 +9,16 @@ bytes), `tacky/xmpp/matrix.tcl` (the Matrix JSON, no XMPP), `tacky::olm`
 (Olm, Megolm, SAS and Ed25519 over vodozemac, `ext/olm`). Suites:
 `tests/client/test_megolm_rules.tcl`, `test_megolm.tcl` (two accounts,
 three devices, no gateway), `test_matrix*.tcl` (a gateway that only
-translates). The device is told of a used pool key only by counting its
-pool at each connect (§4.1: the server retracts what it hands out); live
-keys handed out and never used are bounded by the Olm account, which
-keeps the newest fifty one-time keys.
+translates), `test_megolm_claims.tcl` (§4.1's claim services). Bounds of
+this implementation, §4.1: the last choice of a claim service, the keys
+published in a day and the used ones not retracted yet outlive a restart,
+what other domains list does not; as a claimer it asks the 64 lowest JIDs
+of a domain's disco#items at most, eight at a time, remembers "none" for
+an hour, and lets a claim go on to §4.2 after ten seconds of looking. The
+Olm account numbers one-time keys and fallback keys apart, so one of each
+may bear the same id; no id is used twice within a kind. The private
+halves of keys handed out and never used are bounded by the Olm account,
+which keeps the newest five thousand one-time keys.
 
 One protocol for every Megolm chat of an account: a 1:1 chat, a XEP-0045
 room, a MUX channel, a MUX voice call's frame keys, and — when the server
@@ -224,7 +230,7 @@ open. So the open pool is never read by a client. Three ways, tried in
 this order by a device that needs an Olm session with device `DEV` of
 `bob@example.net`:
 
-### 4.1 The server's claim (atomic, the device may be offline)
+### 4.1 The claim service (atomic, the device may be offline)
 
 ```xml
 <iq type='get' to='bob@example.net' id='c1'>
@@ -237,26 +243,131 @@ this order by a device that needs an Olm session with device `DEV` of
 </iq>
 ```
 
-An iq to a bare JID is answered by the account's server. A server with a
-claim service (the gateway module of §10, with or without federation)
-takes one item of the device's pool node, retracts it and answers it, one
-claim at a time per account; with the pool empty it answers the fallback
-key (`fallback='1'`), with no such device `<missing device/>`. It
-advertises `https://ns.another.im/megolm/0#claim` in the disco#info of
-the server and of every account's bare JID.
+**Which service.** An account has at most one claim service:
 
-The pool is the node `https://ns.another.im/megolm/0#otk` (open, persist,
-`max_items` `max`), one item per key, id `<device id>.<key id>`, payload
+- its server, when the server advertises
+  `https://ns.another.im/megolm/0#claim` in its disco#info (and in that of
+  every account's bare JID). The claim is the iq above to the bare JID.
+- else, of the entities in the server's disco#items whose disco#info has
+  that feature (a gateway, §10, or any component), the one whose JID is
+  lowest, the JIDs compared as lower-case bytes. Device and claimer reach
+  the same one by the same rule, whatever order the server lists them in.
+- else none: §4.2, then §4.3.
+
+Whose list: "the server" is always the server of the account whose keys
+are claimed. A device MUST take its claim service only from the
+disco#items of its own account's server; a claimer MUST take it only from
+the disco#items of the claimed account's server, never from its own
+server's list or any other entity's word. The server's own claim wins
+whenever the server advertises the feature, also over a service already
+chosen or remembered. An entity that advertises the feature but is not in
+that list is no claim service: its `<claimed/>` is ignored and it is never
+asked.
+
+A device works the choice out at every connect and keeps it for the
+session. When it differs from the last one (a service added or removed,
+the server gaining the feature), the device takes `<claimed/>` from the
+new one only and asks it at once (the iq below); the new service has no
+record for the account, so the rule for that case replaces the pool. A
+listed service looks at the server's disco#info and disco#items at start
+and every hour; while the server has the feature, or a listed entity with
+a lower JID has it, the service takes nothing from any pool (it answers
+the fallback key) and does not advertise the feature. A claimer remembers
+a domain's claim service for a day at most.
+
+**The pool** is the node `https://ns.another.im/megolm/0#otk` on the
+account (open, persist, `max_items` `max`), one item per key, id
+`<device id>.<key id>`, payload
 `<key xmlns='…megolm/0' device='DEV' id='signed_curve25519:AAAAHg'>JSON</key>`.
-**A device publishes a pool only when its own server advertises the claim
-service**; without one a pool could only be misused. It keeps fifty keys
-there, counts its items at every connect and tops up under twenty-five. A
-pool is filled a few keys at a time with a pause between (five, three
-seconds): fifty at once are a hundred kilobytes at sign-in, which a server
-shaping the stream makes everything else wait behind.
+A device publishes a pool only when its account has a claim service;
+without one a pool could only be misused. It keeps fifty keys there and tops up under twenty-five, a few at
+a time with a pause between (five, three seconds), and publishes at most
+two hundred new keys a day. A device MUST NOT publish a key id twice, in a
+pool or as a fallback key. No client ever reads the pool to use a key from
+it.
 
-Any other server answers the iq `service-unavailable` (RFC 6121 §8.5.2.1.1),
-and the claimer goes on.
+**A server's claim** takes one item of the device's pool, retracts it and
+answers it, one claim at a time per account; with the pool empty it
+answers the fallback key (`fallback='1'`), with no such device
+`<missing device/>`.
+
+**A listed service's claim.** The service reads the pool with an ordinary
+`pubsub` items request (the node is open) and, one claim at a time per
+account:
+
+1. picks an item of that device whose id is not in its record of keys
+   handed out;
+2. writes the id into that record, durably, **before** it answers;
+3. answers the key (`fallback='0'`), and sends the account's bare JID
+
+   ```xml
+   <message from='service.example.net' to='bob@example.net'>
+     <claimed xmlns='https://ns.another.im/megolm/0'><key device='GEZDGNBVGY3TQOJQ' id='signed_curve25519:AAAAHg'/></claimed>
+     <no-store xmlns='urn:xmpp:hints'/>
+   </message>
+   ```
+
+With no item left that it has not handed out it answers the fallback key
+of the device's item, read for that claim (`fallback='1'`); with no such
+device `<missing device/>`.
+
+For one account the read of the node, the pick, the write of the record
+and its clean-up happen one after another, never interleaved: a claim
+reads the node after the claim before it has written its record. The
+service drops an id from its record only when a read of the node that
+began after every claim that handed that id out, or could have picked it,
+shows the item gone; the read of the claim in hand is such a read, and no
+other is used. A service that has **no record** for an account (its first
+claim there, or its store was lost) hands out nothing it finds: it records
+every item then in the pool as handed out, names them all in `<claimed/>`
+and answers that claim with the fallback key.
+
+A service bounds what one asker takes: at most ten pool keys of one device
+an hour for one claiming server or bare JID, and a pool key at all only
+for a claimer who shares a room or a direct chat with the account, where
+the service can know that (a Matrix gateway can); every other claim is
+answered with the fallback key, never an error.
+
+**The device.** It takes `<claimed/>` only in a message whose `from` is
+its pinned claim service (never from a room, an occupant, another account
+or a carbon of one). For each key named with its own device id it retracts
+the item and tops up. At every connect, where it counts its pool, it asks
+the service
+
+```xml
+<iq type='get' to='service.example.net' id='p1'>
+  <claimed xmlns='https://ns.another.im/megolm/0' device='GEZDGNBVGY3TQOJQ'/>
+</iq>
+```
+
+and the result lists, as `<key id/>` children, the keys of that device the
+service holds as handed out (asked by the account itself only; anyone else
+gets `forbidden`); it retracts those too. Retracting an item does not
+forget its private half: the device keeps it as it keeps any published
+one-time key, until a pre-key message uses it. A device that uses a
+one-time key from an inbound pre-key message retracts its item if it is
+still there. It retracts pool items for no other reason while the device
+lives; a device being removed retracts its items and its device item
+together.
+
+**A claimer on XMPP** sends the iq above to the bare JID first. On
+`service-unavailable` it looks for the account's listed claim service
+(disco#items of the account's domain, the one the rule above names;
+remembered per domain for a day at most) and, if there is one, sends it
+
+```xml
+<iq type='get' to='service.example.net' id='c2'>
+  <claim xmlns='https://ns.another.im/megolm/0' jid='bob@example.net'><key device='GEZDGNBVGY3TQOJQ'/></claim>
+</iq>
+```
+
+answered as above. Then §4.2, then §4.3. A claimer verifies the key's
+signature under the device's Ed25519 key whoever answered, so a claim
+service is trusted for availability only: it can waste keys or refuse
+them, it cannot substitute one.
+
+Any other server answers the bare-JID iq `service-unavailable` (RFC 6121
+§8.5.2.1.1), and the claimer goes on.
 
 ### 4.2 The live claim (atomic, the device is online)
 
@@ -279,13 +390,12 @@ forward secrecy against a later theft of that one private key, for at most
 a day after its replacement. Every later message of the session is under
 the ratchet.
 
-**Why this and not the gateway retracting through privilege alone**: that
-would make first contact with an offline device depend on a gateway being
-installed, and the brief of this protocol is that it works with none.
-Privilege is used exactly where it is the right tool — the server's own
-claim service of §4.1, which is the same code path as the federation's
-`/keys/claim` — and the fallback key carries every other case, at the cost
-Matrix already accepts.
+**Why this and not a claim service alone**: that would make first contact
+with an offline device depend on one being installed, and the brief of
+this protocol is that it works with none. Where there is one, the
+server's own or a listed service that needs no privilege (§4.1), it is
+also what answers the federation's `/keys/claim`; the fallback key carries
+every other case, at the cost Matrix already accepts.
 
 ## 5. Rooms
 
@@ -608,7 +718,7 @@ A server's gateway `G` (disco identity `gateway/matrix`, feature
 | Matrix federation | XMPP |
 |---|---|
 | `/user/keys/query`, `/user/devices` for a local user | the user's node (§2), read through XEP-0356 (`pubsub`/`iq` permission); the JSON as published |
-| `/user/keys/claim` for a local user | §4.1's claim service, retracting through the same privilege |
+| `/user/keys/claim` for a local user | §4.1's claim service: the server's, or the gateway itself as the listed service |
 | `m.device_list_update` EDU, outbound | a change of a local user's node |
 | a remote user's devices and cross-signing keys | `pubsub` items of the node `…megolm/0` at `u%srv@G`, items shaped as §2 (no `<omemo/>`), and its `+notify` event on a remote `m.device_list_update` |
 | `/user/keys/claim` for a remote device | §4.1's `<claim/>` to `u%srv@G` |
@@ -625,7 +735,8 @@ legacy VoIP gate `…megolm/0#calls`. **Gone**: `<device/>`, `<keys-upload/>`,
 `<signing-keys/>`, `<keys-query/>`, `<keys-claim/>`, `<to-device/>` as an
 iq, `<resume/>` and the gateway's per-device queue with `<devices-changed/>`,
 `<keys-count/>` and `<device-deleted/>` — PEP, §3 and §4 replace them, and
-the gateway has no per-device state left.
+the gateway has no per-device state left, but for the ids of the pool keys
+it handed out when it is an account's listed claim service (§4.1).
 
 ### 10.1 Which gateway
 

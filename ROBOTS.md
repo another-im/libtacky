@@ -1890,7 +1890,9 @@ XMPP: the user id of a JID, the computed device id, items, the OMEMO
 binding's bytes). It needs no
 gateway: the device's keys are items of the account's open PEP node,
 to-device messages go to the bare JID (carbons, the archive), one-time
-keys by the server's claim, a live claim or the fallback key, and Megolm
+keys by the account's claim service (the server, or the lowest JID with
+`megolm/0#claim` among its disco#items: `ChooseClaim`; a claimer finds a
+peer's the same way, `ClaimListed`), a live claim or the fallback key, and Megolm
 runs in 1:1 chats, members-only non-anonymous rooms and MUX Megolm
 channels. A gateway whose disco#info has the feature and `gateway/matrix`
 only translates (megolm-0 §10): nothing is registered with it. The rig
