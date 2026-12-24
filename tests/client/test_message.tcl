@@ -181,6 +181,24 @@ proc msg_muc_join {room nick} {
     }]
 }
 
+# The room just joined says what it is: the first line to a room not seen
+# before waits for that (muc LineGate).
+proc msg_muc_there {room} {
+    set q ""
+    foreach st [$::_client conn get_written] {
+        if {[dict get $st tag] eq "iq" && [xsearch $st -get @to] eq $room
+                && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""
+                && [xsearch $st query -get @node] eq ""} { set q $st }
+    }
+    $::_client conn feed [j iq -type result -from $room -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text
+            j feature -var http://jabber.org/protocol/muc
+            j feature -var urn:xmpp:mam:2
+        }
+    }]
+}
+
 # Helper: complete a catchup by feeding MAM results + fin IQ
 proc msg_catchup_finish {results {complete true}} {
     msg_mam_finish [mam_catchup_iq] $results $complete
@@ -3238,6 +3256,7 @@ test message-room-walk-resends-a-send-pending-at-close-the-room-lacks-once \
         msg_ready
         msg_catchup_finish {}
         msg_muc_join room@conf.example.com me
+        msg_muc_there room@conf.example.com
         msg_room_peek room@conf.example.com [list \
             [mam_result id r-newer from room@conf.example.com/bob type groupchat \
                 body "newer" stamp 2024-06-01T12:01:00Z]]
@@ -14359,6 +14378,7 @@ test message-room-send-pending-waits-for-the-walk-in-line \
         msg_room_pending_then_newer oid-room-line
         msg_ready
         msg_muc_join room@conf.example.com me
+        msg_muc_there room@conf.example.com
         msg_room_peek room@conf.example.com [list \
             [mam_result id r-peek from room@conf.example.com/bob type groupchat \
                 body "newest" stamp 2024-06-01T12:05:00Z]]
@@ -14632,6 +14652,7 @@ test message-pending-room-send-goes-out-when-the-room-joined-first \
         msg_pending_room_row oid-r1
         msg_ready
         msg_muc_join room@conf.example.com me
+        msg_muc_there room@conf.example.com
         # The room's own walk settles first, its archive without the send.
         msg_mam_finish [mam_iq_to room@conf.example.com] {}
         set beforeSettle [msg_sent_to room@conf.example.com "to room"]
@@ -14663,6 +14684,7 @@ test message-pending-room-send-marked-twice-goes-out-once \
         $::_client message RetryPending
         msg_ready
         msg_muc_join room@conf.example.com me
+        msg_muc_there room@conf.example.com
         msg_mam_finish [mam_iq_to room@conf.example.com] {}
         msg_sent_to room@conf.example.com "to room"
     } -result {1}

@@ -14,9 +14,9 @@ ejabberd's relative, runs apart (`make test-tacky-mongooseim`, or
 it; its gaps are filled where that is cheap.
 
 The Matrix gateway suites (`test_matrix_gateway.tcl`,
-`test_matrix_key_backup.tcl`) run on the ejabberd rig alone: the gateway is
-anotherim-server's `mod_matrix_gw`, an ejabberd module. The Megolm suites
-with no gateway (`test_megolm_*.tcl`) run on every server.
+`test_matrix_key_backup.tcl`) run on every rig: each brings up a Matrix
+gateway (an XEP-0114 component) of its own on the server's component
+listener. So do the Megolm suites with no gateway (`test_megolm_*.tcl`).
 
 Two rigs federate over s2s on the loopback with `tests/servers/s2s_pair.sh`
 (the first rig Openfire, ejabberd or Prosody on example.local with the OMEMO
@@ -54,13 +54,13 @@ resolve).
 | test_blocking.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 1 / 0 | 4 / 0 / 0 |
 | test_bookmarks.tcl | 5 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_bookmarks_autojoin.tcl | 10 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 |
-| test_calls.tcl | 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 | 0 / 0 / 12 |
+| test_calls.tcl | 13 | 0 / 0 / 13 | 0 / 0 / 13 | 0 / 0 / 13 | 0 / 0 / 13 | 0 / 0 / 13 |
 | test_calls_crossversion.tcl | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 |
 | test_calls_elsewhere.tcl | 17 | 14 / 1 / 2 | 15 / 0 / 2 | 14 / 1 / 2 | 3 / 12 / 2 | 15 / 0 / 2 |
 | test_caps2.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_carbons.tcl | 5 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
-| test_catchup.tcl | 5 | 4 / 1 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
-| test_catchup_e2e.tcl | 22 | 14 / 0 / 8 | 14 / 0 / 8 | 13 / 1 / 8 | 14 / 0 / 8 | 14 / 0 / 8 |
+| test_catchup.tcl | 6 | 5 / 1 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
+| test_catchup_e2e.tcl | 23 | 15 / 0 / 8 | 15 / 0 / 8 | 14 / 1 / 8 | 15 / 0 / 8 | 15 / 0 / 8 |
 | test_catchup_gaps.tcl | 2 | 1 / 1 / 0 | 2 / 0 / 0 | 0 / 2 / 0 | 1 / 1 / 0 | 2 / 0 / 0 |
 | test_catchup_history.tcl | 20 | 13 / 0 / 7 | 13 / 0 / 7 | 13 / 0 / 7 | 13 / 1 / 6 | 13 / 0 / 7 |
 | test_catchup_rooms.tcl | 8 | 4 / 2 / 2 | 5 / 0 / 3 | 4 / 3 / 1 | 1 / 7 / 0 | 5 / 0 / 3 |
@@ -94,8 +94,8 @@ resolve).
 | test_jinglefile_jet2.tcl | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 |
 | test_jinglefile_p2p.tcl | 7 | 2 / 0 / 5 | 2 / 0 / 5 | 2 / 0 / 5 | 2 / 0 / 5 | 2 / 0 / 5 |
 | test_jinglefile_s5b.tcl | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 1 / 2 | 0 / 0 / 3 |
-| test_matrix_gateway.tcl | 13 | 0 / 13 / 0 | 13 / 0 / 0 | 0 / 13 / 0 | 0 / 13 / 0 | 13 / 0 / 0 |
-| test_matrix_key_backup.tcl | 3 | 0 / 3 / 0 | 3 / 0 / 0 | 0 / 3 / 0 | 0 / 3 / 0 | 3 / 0 / 0 |
+| test_matrix_gateway.tcl | 13 | 13 / 0 / 0 | 13 / 0 / 0 | 13 / 0 / 0 | 13 / 0 / 0 | 13 / 0 / 0 |
+| test_matrix_key_backup.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_mds.tcl | 9 | 9 / 0 / 0 | 9 / 0 / 0 | 3 / 6 / 0 | 2 / 7 / 0 | 9 / 0 / 0 |
 | test_megolm_dm.tcl | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 |
 | test_megolm_keys.tcl | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 1 / 9 | 0 / 0 / 10 |
@@ -128,13 +128,13 @@ resolve).
 | test_muc_threads.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 2 / 1 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_mucservice.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_mucsub.tcl | 17 | 0 / 17 / 0 | 17 / 0 / 0 | 0 / 17 / 0 | 0 / 17 / 0 | 17 / 0 / 0 |
-| test_mute_sync.tcl | 5 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
+| test_mute_sync.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_mux_create.tcl | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 |
 | test_mux_leave.tcl | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 |
-| test_mux_omemo.tcl | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 |
+| test_mux_omemo.tcl | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 |
 | test_mux_perms.tcl | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 |
 | test_mux_subreq.tcl | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 |
-| test_mux_voice.tcl | 29 | 0 / 0 / 29 | 0 / 0 / 29 | 0 / 0 / 29 | 0 / 0 / 29 | 0 / 0 / 29 |
+| test_mux_voice.tcl | 30 | 0 / 0 / 30 | 0 / 0 / 30 | 0 / 0 / 30 | 0 / 0 / 30 | 0 / 0 / 30 |
 | test_mux_voice_peer.tcl | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 |
 | test_oauth.tcl | 12 | 8 / 4 / 0 | 4 / 8 / 0 | 0 / 12 / 0 | 0 / 12 / 0 | 12 / 0 / 0 |
 | test_omemo.tcl | 11 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 |
@@ -178,7 +178,7 @@ resolve).
 | test_verify.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_wake_unread.tcl | 7 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 0 / 7 / 0 | 7 / 0 / 0 |
 | test_webxdc.tcl | 5 | 1 / 0 / 4 | 1 / 0 / 4 | 1 / 0 / 4 | 1 / 0 / 4 | 1 / 0 / 4 |
-| **total** | **879** | **488 / 67 / 324** | **531 / 14 / 334** | **411 / 157 / 311** | **397 / 175 / 307** | **544 / 0 / 335** |
+| **total** | **885** | **507 / 51 / 327** | **534 / 14 / 337** | **430 / 141 / 314** | **416 / 159 / 310** | **547 / 0 / 338** |
 
 Dead cases, marked off every server: none.
 <!-- /stats:rigs -->
@@ -237,7 +237,7 @@ with its reason beside the case and in `with_openfire.sh`'s header: no
 SASL2, FAST, OAuth, XEP-0158 registration forms, client access lists, MUC/Sub,
 hats, moderation, mention notifications or room proof of work; the body-only
 archive and the missing one-to-one stanza-id; PEP caps filtering and the
-outcast member; the ejabberd-only Matrix gateway and admin API.
+outcast member; the ejabberd-only admin API.
 
 ## Measured
 
