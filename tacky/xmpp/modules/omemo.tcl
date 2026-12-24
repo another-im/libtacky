@@ -1757,6 +1757,8 @@ tacky::type tacky_omemo {
         tacky::clock after cancel $DecisionRetryToken
         tacky::clock after cancel $PullHoldToken
         tacky::clock after cancel $RoomsFlushToken
+        dict for {- w} $ChannelWaits { catch {tacky::clock after cancel [dict get $w timer]} }
+        dict for {- ts} $ReAsks { foreach t $ts { catch {tacky::clock after cancel $t} } }
         if {$UnheardToken ne ""} {
             tacky::clock after cancel $UnheardToken
             $self StoreUnheard
@@ -7665,7 +7667,11 @@ tacky::type tacky_omemo {
         if {!$HaveExtension || [catch {jid norm [roomOf $room]} room] || $room eq ""} { return 0 }
         if {[$self ExplicitChoice $room] ne "" || [$self GatewayMemory $room] eq "1"} { return 0 }
         if {![catch {$client anonymous} anon] && $anon} { return 0 }
-        expr {![catch {$client muc Heard $room} heard] && !$heard}
+        # A client without rooms has none to wait for; where muc cannot
+        # say, the room is not taken as heard: an error is no permission
+        # to write in the clear.
+        if {[catch {$client has muc} m] || !$m} { return 0 }
+        expr {[catch {$client muc Heard $room} heard] || !$heard}
     }
 
     # A room pending for that reason alone (mux OnlyUnheard): one on no MUX
@@ -7741,8 +7747,26 @@ tacky::type tacky_omemo {
                 && ([catch {$client muc IsKnown $room} known] || !$known)} {
             catch {$client muc FollowChannel $room}
         }
+        $self ReAskSoon $room
         $self ChannelWait $room "whether $room is encrypted is not known yet" \
             "the room did not say whether it is encrypted" UNKNOWN
+    }
+
+    # While something waits to hear what $room is, the room is asked again
+    # inside the wait (REASK_MS after its start), and at once when it lets
+    # us in (OnMucJoined): an answer lost on the way, or a join that came
+    # after the first question went unanswered, would otherwise be asked
+    # again by muc only after the wait had failed what was written. The
+    # chain ends with the wait (ChannelWaitDone).
+    typevariable REASK_MS {5000 10000 20000}
+    variable ReAsks {}
+    method ReAskSoon {room} {
+        if {[dict exists $ReAsks $room] || !$Connected} return
+        dict set ReAsks $room [lmap ms $REASK_MS { tacky::clock after $ms [mymethod ReAsk $room] }]
+    }
+    method ReAsk {room} {
+        if {!$Connected || ![$self ModePending $room]} return
+        catch {$client muc AskInfoAgain $room}
     }
 
     # A MUX channel learnt, or its mode changed: what waited to know goes
@@ -7962,6 +7986,9 @@ tacky::type tacky_omemo {
         if {$room eq ""} return
         $self RoomEntry $room
         $self EmitRoomStatus $room
+        # Something waits to hear what the room is, and the room has us
+        # now: asked at once (ReAsk).
+        if {[dict exists $ReAsks $room]} { $self ReAsk $room }
     }
 
     # The room's members changed (muc MemberList): a new member's lists are
@@ -8476,6 +8503,10 @@ tacky::type tacky_omemo {
 
     # The channel answered: the next wait starts afresh.
     method ChannelWaitDone {room} {
+        if {[dict exists $ReAsks $room]} {
+            foreach t [dict get $ReAsks $room] { catch {tacky::clock after cancel $t} }
+            dict unset ReAsks $room
+        }
         if {![dict exists $ChannelWaits $room]} return
         catch {tacky::clock after cancel [dict get $ChannelWaits $room timer]}
         dict unset ChannelWaits $room
@@ -8525,6 +8556,9 @@ tacky::type tacky_omemo {
     # member's MemberKeys, those needing attention first, then by JID.
     method RoomStatus {room} {
         set reasons [$self RoomReasons $room]
+        # A pending room (chat_state mode_pending) says `unknown` here too,
+        # also where its features are kept and only its mode is not said.
+        if {"unknown" ni $reasons && [$self ModePending $room]} { set reasons [linsert $reasons 0 unknown] }
         set st [expr {[dict exists $Rooms $room] ? [dict get $Rooms $room] : {}}]
         set enabled [$self IsRoomEnabled $room]
         # A room that has only not said what it is yet is no channel: its
@@ -9933,6 +9967,10 @@ tacky::type tacky_omemo {
             set chat $jid
             set supports [$self PeerSupport $jid]
         }
+        # A room that is pending (not heard yet, or its mode not said):
+        # whatever is kept of it, the host is told one thing here and in
+        # room_status (RoomStatus): not known.
+        if {$isRoom && [$self ModePending $chat]} { set supports unknown }
         set explicit [expr {[$self ExplicitChoice $chat] ne ""}]
         set enabled [$self IsEnabled $chat]
         set out [dict create jid $chat]

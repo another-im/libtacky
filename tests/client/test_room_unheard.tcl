@@ -19,6 +19,7 @@ package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers
 package require tacky::omemoharness
+package require tacky::core::wire
 
 namespace eval ::t {
     variable JBARE  juliet@capulet.lit
@@ -711,7 +712,7 @@ test room-unheard-silent-room-fails-with-a-word-at-the-bound {a room that lets u
             [dict get [c omemo chat_state -jid $::t::ROOM] reason]
     } -result {{pending omemo {}} {pending omemo {}} {failed omemo room_unknown} 1 failed room_unknown 1 0 0 {} 0 mode_pending}
 
-test room-unheard-a-room-that-does-not-do-disco-goes-in-the-clear {a room that has us and answers its disco#info feature-not-implemented or service-unavailable (an old service, a transport's room) can tell nobody that it is private: its answer is an answer, the line that waited goes in the clear, the next at once; before the room has us the same error settles nothing} \
+test room-unheard-a-room-that-does-not-do-disco-goes-in-the-clear {a room that has us and answers its disco#info feature-not-implemented or service-unavailable (an old service, a transport's room) can tell nobody that it is private: its answer is an answer, the line that waited goes in the clear, the next at once; before the room has us the same error settles nothing, then or later (it may be our own server's word), and the room is asked again the moment it lets us in} \
     {*}$::t::common -body {
         set out {}
         foreach cond {feature-not-implemented service-unavailable} {
@@ -722,6 +723,8 @@ test room-unheard-a-room-that-does-not-do-disco-goes-in-the-clear {a room that h
             ::t::roomRefuses $cond
             lappend out [c mux ModePending $::t::ROOM?join] [::t::clearBodies]
             ::t::joinIn
+            # Asked again at once now that the room has us: the same word.
+            ::t::roomRefuses $cond
             c message send -chat $::t::ROOM?join -body "more $cond"
             ::t::settle
             lappend out [c mux ModePending $::t::ROOM?join] [::t::clearBodies] \
@@ -759,6 +762,76 @@ test room-unheard-an-error-that-is-no-answer-keeps-the-line {item-not-found (wha
         }
         lappend out [::t::state XYZZY-line] [::t::wire]
     } -result {1 1 1 1 {pending omemo {}} 0 {failed omemo room_unknown} {{} {}}}
+
+test room-unheard-written-offline-goes-when-the-room-answers-inside-the-wait {a line and a file written before the first connection, then a live stream with the room silent for ten seconds, then its answer (private): the line leaves under OMEMO and the file goes up encrypted, nothing fails; the wait began with the stream} \
+    {*}$::t::common -body {
+        ::t::people; ::t::bookmarked
+        tacky::clock freeze
+        try {
+            c message send -chat $::t::ROOM?join -body "XYZZY-line"
+            ::t::fileTo XYZZY-file.png
+            tacky::clock advance 600000
+            ::t::settle
+            ::t::up
+            c message RetryPending "" 1
+            ::t::joinOut
+            tacky::clock advance 10000
+            ::t::settle
+            set held [list [llength [::t::toRoom]] [llength $::t::uploads] [::t::state XYZZY-line]]
+            ::t::plainSays $::t::PRIVATE
+            ::t::joinIn
+        } finally {
+            tacky::clock thaw -drop
+        }
+        list $held [::t::sealed] [::t::state XYZZY-line] \
+            [lmap u $::t::uploads { string is true -strict [dict get $u -encrypt] }] \
+            [lsort -unique [lmap r [::t::rows] { dict get $r fail_reason }]] [::t::wire]
+    } -result {{0 0 {pending omemo {}}} 1 {pending omemo {}} 1 {{}} {{} {}}}
+
+test room-unheard-a-lost-answer-is-asked-for-again-inside-the-wait {the room's first disco#info goes unanswered (lost on the way); while a line waits the room is asked again 5, 10 and 20 s into the wait, not first after it; the second question is answered and the line goes, before the bound} \
+    {*}$::t::common -body {
+        ::t::people; ::t::bookmarked; ::t::up
+        tacky::clock freeze
+        try {
+            ::t::joinOut
+            ::t::joinIn
+            c message send -chat $::t::ROOM?join -body "XYZZY-line"
+            ::t::settle
+            # The first question is lost: never answered.
+            foreach st [::t::asked] { set ::t::answered([xsearch $st -get @id]) 1 }
+            set asks {}
+            foreach step {4000 2000 5000 10000} {
+                tacky::clock advance $step
+                ::t::settle
+                lappend asks [llength [::t::asked]]
+                foreach st [::t::asked] { set ::t::answered([xsearch $st -get @id]) 1 }
+            }
+            c message send -chat $::t::ROOM?join -body "XYZZY-line two"
+            ::t::settle
+            tacky::clock advance 3000
+            ::t::settle
+            set before [list [::t::state XYZZY-line] [llength [::t::toRoom]]]
+            # One of the questions is answered after all.
+            array unset ::t::answered *
+            ::t::plainSays $::t::PRIVATE
+        } finally {
+            tacky::clock thaw -drop
+        }
+        list $asks $before [::t::sealed] [::t::wire] [lsort -unique [lmap r [::t::rows] { dict get $r fail_reason }]]
+    } -result {{0 1 1 1} {{pending omemo {}} 0} 2 {{} {}} {{}}}
+
+test room-unheard-asked-at-once-when-the-room-lets-us-in {the room's disco#info was lost while the join was out; a line waits; the room lets us in: it is asked again in that turn, answers, and the line goes} \
+    {*}$::t::common -body {
+        ::t::people; ::t::bookmarked; ::t::up
+        ::t::joinOut
+        c message send -chat $::t::ROOM?join -body "XYZZY-line"
+        ::t::settle
+        foreach st [::t::asked] { set ::t::answered([xsearch $st -get @id]) 1 }
+        ::t::joinIn
+        set asked [llength [::t::asked]]
+        ::t::plainSays $::t::PRIVATE
+        list $asked [::t::sealed] [::t::wire]
+    } -result {1 1 {{} {}}}
 
 # -- the user's switch comes first -----------------------------------------------------
 
@@ -867,6 +940,121 @@ test room-unheard-room-status-says-unknown-and-is-always-told-when-it-ends {room
         }
         set out
     } -result {{1 unknown 1 0} {0 {not_members_only anonymous}} {1 unknown 1 0} {1 unknown} {1 unknown 1 0} {0 unknown} {1 unknown 1 0} {1 {}}}
+
+# The row that says $body as a host is given it, and what the wire makes
+# of its `encryption`.
+proc ::t::shown {body} {
+    variable ROOM
+    set r [row $body]
+    set m [lindex [c message messagestore get ids $ROOM?join [list [dict get $r timestamp]]] 0]
+    set json [::tacky::core::wire::ToJson {} $m {dict {}}]
+    list [dict get $m encryption] [dict getdef $m encryption_shown -] \
+        [regexp -inline {"encryption":"[a-z]*"} $json] [string match *encryption_shown* $json]
+}
+proc ::t::encTold {} {
+    lmap e $::_emitted {
+        if {[lindex $e 1] ne "<Status>" || ![dict exists [lrange $e 2 end] -encryption]} continue
+        list [dict get [lrange $e 2 end] -server_status] [dict get [lrange $e 2 end] -encryption]
+    }
+}
+
+test room-unheard-a-waiting-row-names-no-encryption-to-the-host {a row written while the room has not said what it is: the library keeps it stamped omemo, so that nothing of it leaves in the clear, and a host is given `encryption` `unknown` for it (no lock drawn that may never be true); when the room has said, <Status> names what it goes under, omemo in a private room and none in an open one, and the row says the same} \
+    {*}$::t::common -body {
+        set out {}
+        foreach how {public private} {
+            ::t::people; ::t::bookmarked; ::t::up
+            ::t::joinOut
+            ::t::joinIn
+            c message send -chat $::t::ROOM?join -body "words $how"
+            ::t::settle
+            lappend out [::t::shown "words $how"]
+            set ::_emitted {}
+            ::t::plainSays [expr {$how eq "public" ? $::t::PUBLIC : $::t::PRIVATE}]
+            lappend out [lindex [::t::encTold] 0] [::t::shown "words $how"]
+            c conn fire_disconnect "link lost"
+            ::t::settle
+            c muc leave -jid $::t::ROOM
+            c muc ForgetFeatures $::t::ROOM
+            c conn clear
+        }
+        set out
+    } -result {{omemo unknown {{"encryption":"unknown"}} 0} {pending {}} {{} - {{"encryption":""}} 0} {omemo unknown {{"encryption":"unknown"}} 0} {pending omemo} {omemo - {{"encryption":"omemo"}} 0}}
+
+test room-unheard-a-row-failed-at-the-bound-is-sent-again-by-what-the-room-is {a line failed room_unknown, the room says later that it is open: the user's retry sends it in the clear as the room's lines go, not failed for good as a line written under OMEMO; in a private room the retry goes under OMEMO} \
+    {*}$::t::common -body {
+        set out {}
+        foreach how {public private} {
+            ::t::people; ::t::bookmarked; ::t::up
+            tacky::clock freeze
+            try {
+                ::t::joinOut
+                ::t::joinIn
+                c message send -chat $::t::ROOM?join -body "late $how"
+                ::t::settle
+                tacky::clock advance [expr {$::xmpp::client::omemo::CHANNEL_WAIT_MS + 1000}]
+                ::t::settle
+                set failed [::t::state "late $how"]
+                array unset ::t::answered *
+                ::t::plainSays [expr {$how eq "public" ? $::t::PUBLIC : $::t::PRIVATE}]
+                set row [::t::row "late $how"]
+                c message retry -chat $::t::ROOM?join -id [row_id_of c $::t::ROOM?join [dict get $row timestamp]]
+                ::t::settle
+            } finally {
+                tacky::clock thaw -drop
+            }
+            lappend out $failed [::t::clearBodies] [::t::sealed] [::t::state "late $how"]
+            c conn fire_disconnect "link lost"
+            ::t::settle
+            c muc leave -jid $::t::ROOM
+            c muc ForgetFeatures $::t::ROOM
+            c conn clear
+        }
+        set out
+    } -result {{failed omemo room_unknown} {{late public}} 0 {pending {} {}} {failed omemo room_unknown} {} 1 {pending omemo {}}}
+
+test room-unheard-chat-state-and-room-status-say-the-same-of-a-pending-room {a room whose features are kept (members-only, addresses shown) on a service known as MUX, its lobby's mode not said yet (a restored store, an update): pending. chat_state says mode_pending with peer_supports unknown and room_status has the reason unknown and is not eligible, both, by the bare address and by the chat's; a line waits. When the room has said, both say what it is} \
+    {*}$::t::common -body {
+        ::t::people; ::t::bookmarked
+        c muc KeepFeatures $::t::ROOM $::t::PRIVATE
+        c mux NoteService $::t::ROOM
+        ::t::up
+        set out {}
+        foreach jid [list $::t::ROOM $::t::ROOM?join] {
+            set st [c omemo chat_state -jid $jid]
+            set rs [c omemo room_status -jid $jid]
+            lappend out [list [dict get $st enabled] [dict get $st reason] [dict get $st peer_supports] \
+                [dict get $rs enabled] [dict get $rs reasons] [dict get $rs eligible]]
+        }
+        ::t::joinOut
+        c message send -chat $::t::ROOM?join -body "XYZZY-line"
+        ::t::settle
+        lappend out [c mux ModePending $::t::ROOM?join] [llength [::t::toRoom]]
+        set ::t::SVCMUX 1
+        ::t::roomSays omemo $::t::PRIVATE
+        ::t::joinIn
+        set st [c omemo chat_state -jid $::t::ROOM]
+        set rs [c omemo room_status -jid $::t::ROOM]
+        lappend out [list [dict get $st reason] [dict get $st peer_supports] [dict get $rs reasons] [dict get $rs eligible]] \
+            [::t::sealed] [::t::wire]
+    } -result {{1 mode_pending unknown 1 unknown 0} {1 mode_pending unknown 1 unknown 0} 1 0 {channel yes {} 1} 1 {{} {}}}
+
+test room-unheard-a-channel-known-from-a-listing-alone-is-held {an address that a room's listing names as its channel, made in the clear, and that has never said what it is itself: whoever fills a room's node could name any address so. Kept as a clear channel, it takes nothing until its own disco#info has said; then, a private room in truth, the line goes under OMEMO} \
+    {*}$::t::common -body {
+        ::t::people; ::t::bookmarked; ::t::up
+        c mux KeepChannel $::t::ROOM [dict create room hall@[jid domain $::t::ROOM] kind text \
+            requires [list $::tacky::mux::NS_CLEAR]]
+        set known [list [c mux IsClearChannel $::t::ROOM] [c mux ModePending $::t::ROOM?join] \
+            [dict get [c omemo chat_state -jid $::t::ROOM] reason]]
+        ::t::joinOut
+        c message send -chat $::t::ROOM?join -body "XYZZY-line"
+        ::t::fileTo XYZZY-file.png
+        ::t::settle
+        set held [list [llength [::t::toRoom]] [llength $::t::uploads]]
+        ::t::plainSays $::t::PRIVATE
+        ::t::joinIn
+        list $known $held [::t::clearBodies] [::t::wire] [::t::sealed] [::t::state XYZZY-line] \
+            [lmap u $::t::uploads { string is true -strict [dict get $u -encrypt] }] [c mux IsClearChannel $::t::ROOM]
+    } -result {{1 1 mode_pending} {0 0} {} {{} {}} 1 {pending omemo {}} 1 0}
 
 # -- no slower than before ----------------------------------------------------------------
 

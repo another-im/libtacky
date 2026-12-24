@@ -1351,7 +1351,9 @@ tacky::type tacky_mux {
         set jid [Keyed $chat]
         if {$jid eq "" || [jid username $jid] eq ""} { return 0 }
         set mode [$self ModeOf $jid]
-        if {$mode eq "clear"} { return [expr {[$self LobbyChoice $jid] eq "required"}] }
+        if {$mode eq "clear"} {
+            return [expr {[$self LobbyChoice $jid] eq "required" || [$self ModePending $chat]}]
+        }
         if {$mode ne ""} { return 1 }
         $self ModePending $chat
     }
@@ -1366,7 +1368,19 @@ tacky::type tacky_mux {
     method ModePending {jid} {
         set room [string match {*\?join} $jid]
         set jid [Keyed $jid]
-        expr {[$self Unsaid $jid] && ($room || [$self IsRoomHere $jid])}
+        expr {([$self Unsaid $jid] || [$self ListedOnly $jid]) && ($room || [$self IsRoomHere $jid])}
+    }
+
+    # An address kept as a clear channel that has never said so itself: its
+    # mode is from its room's listing or another's word alone (LearnItem),
+    # and whoever fills a room's node could name any address of the service
+    # a clear channel of that room. It is pending like a room never heard
+    # (Unheard) until its own disco#info has said what it is; an encrypted
+    # channel needs no such care, nothing goes there in the clear.
+    method ListedOnly {jid} {
+        if {$jid eq "" || [$self ModeOf $jid] ne "clear"} { return 0 }
+        set ch [$self ChannelOf $jid]
+        expr {$ch ne "" && [dict get $ch room] ne $jid && [$self Unheard $jid]}
     }
 
     method Unsaid {jid} {

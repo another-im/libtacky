@@ -141,6 +141,13 @@ proc ::tacky::core::wire::ToJson {types value hint} {
         }
         dict {
             set schema [lindex $hint 1]
+            # A Message whose stamp is not what a host is to be shown
+            # (messagestore RowToDict: a row not decided yet): the word
+            # for the host goes out as its `encryption`.
+            if {[dict exists $value encryption_shown]} {
+                dict set value encryption [dict get $value encryption_shown]
+                dict unset value encryption_shown
+            }
             set pairs {}
             dict for {k v} $value {
                 set vhint string

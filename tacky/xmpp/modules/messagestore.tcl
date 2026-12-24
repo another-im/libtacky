@@ -100,6 +100,9 @@ tacky::type tacky_messagestore {
     # -> 0|1, omemo.tcl's senderUntrusted): Message.untrusted_sender, read
     # when the row is served, so a trust decision made since counts.
     option -sendertrustcmd -default ""
+    # CHAT TS -> 1 for a row of ours whose encryption is not decided yet
+    # (message.tcl RowUndecided): RowToDict says so beside the stamp.
+    option -undecidedcmd -default ""
 
     variable store ""
     variable account ""
@@ -7028,6 +7031,18 @@ tacky::type tacky_messagestore {
                 && [dict get $d sender_fp] ne ""
                 && [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]]} {
             dict set d untrusted_sender 1
+        }
+        # A row of ours that waits for its room to say what it is (since
+        # 1.5.0-beta2): stamped `omemo` so that nothing of it leaves in the
+        # clear meanwhile, though it may yet go so. The stamp stays what
+        # this library reads; a host is shown `unknown` in its place
+        # (encryption_shown, which tacky::core::wire writes as
+        # `encryption`), and draws neither a padlock nor an open one.
+        if {$options(-undecidedcmd) ne "" && [dict get $d encryption] eq "omemo"
+                && ([dict getdef $d server_status ""] in {pending uploading}
+                    || [dict getdef $d fail_reason ""] eq "room_unknown")
+                && ![catch {{*}$options(-undecidedcmd) [dict get $d chat_jid] [dict get $d timestamp]} und] && $und} {
+            dict set d encryption_shown unknown
         }
         # An OpenPGP row: trusted only when signed by a key message's
         # SenderUntrusted vouches for (sender_fp pgp:<fpr>); an unsigned one

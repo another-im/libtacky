@@ -23,6 +23,10 @@ namespace eval ::tacky_eventcheck {
     variable MAX 20
     # Events suites make up to test the emit itself.
     variable MADE_UP {"test <Ping>" "account <Probe>"}
+    # Fields a value carries inside the library that no host is given under
+    # that name: `encryption_shown` goes out as the Message's `encryption`
+    # (tacky::core::wire ToJson, messagestore RowToDict).
+    variable NOT_TOLD {encryption_shown}
 
     proc load {} {
         variable file
@@ -65,12 +69,13 @@ namespace eval ::tacky_eventcheck {
 
     proc fields {name spec d where} {
         variable seen
+        variable NOT_TOLD
         if {[catch {dict keys $d} keys]} return
         set fresh [expr {![dict exists $seen [list $name $keys]]}]
         dict set seen [list $name $keys] 1
         dict for {k v} $d {
             if {![dict exists $spec $k]} {
-                if {$fresh} { gap "$where $k" }
+                if {$fresh && $k ni $NOT_TOLD} { gap "$where $k" }
                 continue
             }
             value [dict get $spec $k] $v $where

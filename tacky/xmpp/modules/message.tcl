@@ -750,7 +750,8 @@ tacky::type tacky_message {
         install messagestore using tacky_messagestore $self.messagestore \
             -store [$client store] -account [$client account_id] -client $client \
             -invitecmd [mymethod InviteContent] \
-            -sendertrustcmd [mymethod SenderUntrusted]
+            -sendertrustcmd [mymethod SenderUntrusted] \
+            -undecidedcmd [mymethod RowUndecided]
         install gwhistory using tacky_gwhistory $self.gwhistory \
             -client $client -message $self
         install serverclock using tacky_serverclock $self.serverclock \
@@ -10744,6 +10745,7 @@ tacky::type tacky_message {
         if {$carrier ne ""} { return [$client $carrier RetryUpload $chatJid $opts(-timestamp)] }
         $self RefuseSecret $chatJid "a file"
         set ts $opts(-timestamp)
+        $self UnknownRetry $chatJid $ts
         set row [lindex [$messagestore get ids $chatJid [list $ts]] 0]
         if {$row eq "" || ![dict exists $row content] \
             || [dict get $row content type] ne "media"} return
@@ -12165,6 +12167,7 @@ tacky::type tacky_message {
         set chatJid $opts(-chat)
         set ts      $opts(-timestamp)
 
+        if {!$opts(-plaintext)} { $self UnknownRetry $chatJid $ts }
         set row [$self MessageRowAt $chatJid $ts]
         if {$row eq ""} return
         set oid [dict get $row own_id]
@@ -19591,6 +19594,32 @@ tacky::type tacky_message {
         return $LobbyMarksV
     }
 
+    # Whether the row of ours at TS in CHATJID was stamped while its room
+    # had not said what it is, and is not judged yet: its `omemo` is a
+    # hold, not a fact, and a host is shown `unknown` (messagestore
+    # RowToDict). It ends with the mark (LobbyRejudge), told by <Status>
+    # with the encryption it goes under.
+    method RowUndecided {chatJid ts} {
+        set since [dict getdef [$self LobbyMarks] $chatJid ""]
+        expr {$since ne "" && $ts >= $since}
+    }
+
+    # A row of ours that failed because its room did not say what it is
+    # (room_unknown), sent again by the user when the room has said since:
+    # stamped under the wait alone, in a room where OMEMO is not on, it
+    # goes as the room's lines do; it would fail `encrypt` for good
+    # otherwise. Not one that carries an encrypted file's key.
+    method UnknownRetry {chatJid ts} {
+        if {![IsRoomChatJid $chatJid] || [$self LobbyPending $chatJid]} return
+        set raw [$messagestore rowAt $chatJid $ts]
+        if {$raw eq "" || [dict getdef $raw fail_reason ""] ne "room_unknown"
+                || [dict getdef $raw encryption ""] ne "omemo" || [RowCarriesAesgcm $raw]
+                || [$self MustEncrypt $chatJid] || [catch {$client omemo IsEnabled $chatJid} on] || $on} return
+        $messagestore setEncryption $chatJid $ts ""
+        $client emit message <Status> -jid $chatJid -timestamp $ts \
+            -server_status [dict get $raw server_status] -fail_reason room_unknown -encryption ""
+    }
+
     method LobbyMark {chatJid since} {
         $self LobbyMarks
         set acct [$client account_id]
@@ -19683,7 +19712,16 @@ tacky::type tacky_message {
         set since [dict getdef [$self LobbyMarks] $chatJid ""]
         if {$since eq ""} return
         $self LobbyMark $chatJid ""
-        if {[$self MustEncrypt $chatJid] || [catch {$client omemo IsEnabled $chatJid} on] || $on} return
+        if {[$self MustEncrypt $chatJid] || [catch {$client omemo IsEnabled $chatJid} on] || $on} {
+            # They stay under OMEMO: decided, and the host hears it (a row
+            # shown as `unknown` until now, RowUndecided).
+            foreach row [$messagestore pendingSends omemo $chatJid] {
+                if {[dict get $row timestamp] < $since} continue
+                $client emit message <Status> -jid $chatJid -timestamp [dict get $row timestamp] \
+                    -server_status pending -fail_reason "" -encryption omemo
+            }
+            return
+        }
         foreach row [$messagestore pendingSends omemo $chatJid] {
             set oid [dict get $row own_id]
             set ts [dict get $row timestamp]
@@ -19794,6 +19832,10 @@ tacky::type tacky_message {
             $messagestore setEncryption $chatJid $ts ""
             $client emit message <Status> -jid $chatJid -timestamp $ts \
                 -server_status uploading -fail_reason "" -encryption ""
+        }
+        if {$enc eq "omemo" && $since ne "" && $ts >= $since} {
+            $client emit message <Status> -jid $chatJid -timestamp $ts \
+                -server_status uploading -fail_reason "" -encryption omemo
         }
         if {$how eq "album"} {
             $self AlbumNext $chatJid $oid $ts

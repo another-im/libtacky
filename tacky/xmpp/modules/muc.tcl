@@ -1748,8 +1748,11 @@ tacky::type tacky_muc {
     # the two that say "nothing to tell" (Heard).
     method NoteInfoRefused {roomJid stanza} {
         if {![info exists Rooms($roomJid)] || [info exists Hidden($roomJid)]} return
+        # Only one given while the room has us on this stream: before the
+        # join it may be our own server's word for a service not there.
         set refused [expr {[xsearch $stanza -get @type] eq "error"
-            && [dict get [stanza_error $stanza] condition] in {feature-not-implemented service-unavailable}}]
+            && [dict get [stanza_error $stanza] condition] in {feature-not-implemented service-unavailable}
+            && [dict get $Rooms($roomJid) joined] && [dict getdef $Rooms($roomJid) stream -1] == $StreamSerial}]
         if {$refused eq [dict getdef $Rooms($roomJid) infoRefused 0]} return
         dict set Rooms($roomJid) infoRefused $refused
         $self TellHeard $roomJid
@@ -1794,6 +1797,25 @@ tacky::type tacky_muc {
     }
     variable AskWaits -array {}
     proc AskNone {} { set none [list apply {args {}}]; list $none $none }
+
+    # The room is asked what it is once more, whatever became of the last
+    # question (omemo ReAsk: something waits to hear, and an answer may
+    # have been lost): a room we are in or joining its disco#info again,
+    # one followed alone the same, any other as AskRoom asks it.
+    method AskInfoAgain {roomJid} {
+        if {[catch {jid norm [jid bare $roomJid]} roomJid] || $roomJid eq ""
+                || [catch {$client conn connected_since} since] || $since == 0
+                || [info exists Hidden($roomJid)] || [$self Heard $roomJid]} return
+        if {[info exists Rooms($roomJid)]} {
+            dict set Rooms($roomJid) infoPending 0
+            $self FetchRoomInfo $roomJid
+        } elseif {[info exists SubRooms($roomJid)]} {
+            dict set SubRooms($roomJid) asked 0
+            $self SubRoom $roomJid
+        } else {
+            $self AskRoom $roomJid
+        }
+    }
 
     # What is known of the room for Heard may have changed.
     method TellHeard {roomJid} {
@@ -6103,8 +6125,6 @@ tacky::type tacky_muc {
             # configured; recorded before the join's caller hears of it.
             dict set Rooms($roomJid) created [expr {201 in $codes}]
             dict set Rooms($roomJid) locked [expr {201 in $codes}]
-            # It refused to say what it is before it had us (Heard).
-            if {[dict getdef $Rooms($roomJid) infoRefused 0]} { $self TellHeard $roomJid }
             $self EnsurePingTimer
             $self JoinResult $roomJid [dict create jid $roomJid nick $nick \
                 created [dict get $Rooms($roomJid) created]]
