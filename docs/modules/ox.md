@@ -26,7 +26,8 @@ sent, to whom and when, and:
 - that the user is typing, and the signals that set up a call.
 
 One key serves all of the user's devices. A device the user verified gets it
-by itself (only while OpenPGP is on there too). For any other:
+by itself, whether OpenPGP is turned on there before or after: `ox status`
+says `unpublished` for a moment, then `ready`. For any other:
 
 - `ox backup` answers a 24-character code and stores the key on the server
   encrypted with it. Show the code once; the library keeps no copy.

@@ -213,6 +213,7 @@ test ox-backup-and-restore {
     ::oxf::pump
     [e store] commit [list [::tacky::core::storage::op_module_put_text [e account_id] ox key ""]]
     dict unset ::oxf::Pep bob@example.org $::LIST
+    [e sync tier secret] own_delete openpgp-secret
     e setting set -key openpgp_enabled -value 0
     ::oxf::pump
     e setting set -key openpgp_enabled -value 1

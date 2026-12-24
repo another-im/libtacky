@@ -25,5 +25,6 @@ package ifneeded tacky::matrixfixture 0.1 [list source [file join $dir matrix_fi
 package ifneeded tacky::megolmfixture 0.1 [list source [file join $dir megolm_fixture.tcl]]
 # Two accounts with a PEP each, for the OpenPGP suites (ox.tcl).
 package ifneeded tacky::oxfixture 0.1 [list source [file join $dir ox_fixture.tcl]]
+package ifneeded tacky::threeharness 0.1 [list source [file join $dir three_harness.tcl]]
 # The Delta Chat suites' fixture: two accounts, their servers and gateways.
 package ifneeded tacky::chatmailfixture 0.1 [list source [file join $dir chatmail_fixture.tcl]]
