@@ -99,7 +99,7 @@ test mute-verb-mutes-and-puts-its-entry {chats mute mutes the chat forever and p
         tacky chats mute -acc $acc -jid alice@example.com
         list [mute_policy alice@example.com] [mute_entry alice@example.com] \
             [llength [mute_publishes]]
-    } -result {{1 1 never} {{"muted":true,"mentions":true,"until":"never"}} 0}
+    } -result {{1 1 never} {{"muted":true,"mentions":true,"until":"never","unset":"before"}} 0}
 
 # The `chats` verbs hand their work to chatsync's; a host's token is answered
 # by one of them, not by both.
@@ -119,7 +119,7 @@ test mute-chats-verbs-answer-once {chats mute and unmute, handing their work to 
 test mute-a-change-puts-only-its-chat {a change puts the entry of its own chat alone, at a newer stamp; the other chats' entries stay as they were} \
     {*}$mute_env -body {
         tacky chats mute -acc $acc -jid alice@example.com
-        tacky chats mute -acc $acc -jid bob@example.com
+        tacky notify set -acc $acc -chat bob@example.com -muted 1
         set a [[mute_tier] own_get mute/alice@example.com]
         set b [[mute_tier] own_get mute/bob@example.com]
         tacky chats unmute -acc $acc -jid bob@example.com
@@ -164,17 +164,22 @@ test mute-expired-room-reads-mentions-only \
         list $first $second [$::_client setting get -key notify_until] [$::_client notify ownLevel $room]
     } -result {{1 1 {}} {1 1 {}} {} {level mentions until {}}}
 
-test mute-unmute {chats unmute clears the mute and puts the chat's entry with it off} \
+test mute-unmute {chats unmute clears the mute: the entry of a chat with a level of its own says so, one that had none has none again} \
     {*}$mute_env -body {
+        tacky notify set -acc $acc -chat bob@example.com -muted 0
+        tacky chats mute -acc $acc -jid bob@example.com
+        tacky chats unmute -acc $acc -jid bob@example.com
         tacky chats mute -acc $acc -jid alice@example.com
         tacky chats unmute -acc $acc -jid alice@example.com
-        list [mute_policy alice@example.com] [mute_published_list]
-    } -result {{0 1 {}} {{alice@example.com 0 1 {}}}}
+        list [mute_policy alice@example.com] [mute_policy bob@example.com] [mute_published_list] \
+            [mute_entry alice@example.com]
+    } -result {{0 1 {}} {0 1 {}} {{bob@example.com 0 1 {}}} deleted}
 
 test mute-unmute-room-is-mentions-only \
     {chats unmute on a room lands on the room's default, muted with mentions through, and its entry says so; a room on every message is set with notify set -muted 0 and keeps it} \
     {*}$mute_env -body {
         set room room@conf.example.com?join
+        tacky notify set -acc $acc -chat $room -muted 1 -mentions 1
         tacky chats mute -acc $acc -jid $room
         tacky chats unmute -acc $acc -jid $room
         set after [mute_policy $room]
@@ -207,7 +212,7 @@ test mute-mirrored-in-account-settings {the list survives in the account's setti
     {*}$mute_env -body {
         tacky chats mute -acc $acc -jid alice@example.com
         dict get [$::_client setting get -key chatsync_mutes] alice@example.com
-    } -result {muted 1 mentions 1 until never}
+    } -result {muted 1 mentions 1 until never unset before}
 
 test mute-remote-entry-applied-not-written-back \
     {another device's entry is applied, told as notify <Settings>, and not written back: the entry stays the other device's} \
@@ -293,7 +298,7 @@ test mute-a-session-reads-the-old-node-once-to-move \
         update
         list [llength $reads] $moved [llength [mute_old_reads]] [llength [mute_publishes]] \
             [mute_policy alice@example.com] [mute_entry alice@example.com]
-    } -result {1 {1 0} 0 0 {1 1 never} {{"muted":true,"mentions":true,"until":"never"}}}
+    } -result {1 {1 0} 0 0 {1 1 never} {{"muted":true,"mentions":true,"until":"never","unset":"before"}}}
 
 test mute-a-list-in-clear-is-moved-by-a-device-without-an-identity \
     {a list in clear on the old node (a device without OMEMO wrote it) is read once by a device without an OMEMO identity that kept no stamp and put into the store; a chat muted here since keeps its mute, its entry being newer than the list} \
@@ -673,7 +678,7 @@ test mute-a-full-store-keeps-the-mute-here \
         list $code [mute_policy bob@example.com] [mute_entry bob@example.com] \
             [dict get [$::_client setting get -key chatsync_mutes] bob@example.com] \
             [llength [lsearch -all -glob $::mute_log "chatsync: the mute of bob@example.com stays on this device, not synced: *"]]
-    } -result {0 {1 1 never} {} {muted 1 mentions 1 until never} 1}
+    } -result {0 {1 1 never} {} {muted 1 mentions 1 until never unset before} 1}
 
 # A room's XEP-0492 setting stays the bookmark's (bookmarks.tcl), beside
 # the store's entry: neither writes the other; a policy set for the room
@@ -698,3 +703,367 @@ test mute-a-rooms-store-entry-and-its-bookmark-setting-do-not-fight \
         mute_remote_entry $room?join ""
         list $before $entry $written [$::_client bookmarks get_notification -jid $room] [mute_policy $room?join]
     } -result {{always {0 1 {}} 0} {{1 0 never} always} 0 always {0 1 {}}}
+
+
+# -- a chat with no level of its own (issues #148, #149, #151) -------------------
+
+# A room with a bookmark whose XEP-0492 setting is $value ("" for none), and
+# a message, so it has a row. $xml: other children of <notify/>.
+proc mute_bookmark {room value {xml ""}} {
+    set ext [::tacky::core::xml::parse "<extensions xmlns='urn:xmpp:bookmarks:1'><notify\
+        xmlns='urn:xmpp:notification-settings:1'>[expr {$value ne "" ? "<$value/>" : ""}]$xml</notify></extensions>"]
+    $::_client bookmarks Put [dict create jid $room name Room autojoin 0 nick "" password "" extensions $ext]
+}
+
+# The bookmark changed by another client, as the account's PEP tells it.
+proc mute_bookmark_event {room value} {
+    $::_client conn feed [j message -from $::acc -type headline {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:bookmarks:1 {
+                j item -id $room {
+                    j conference -ns urn:xmpp:bookmarks:1 -name Room {
+                        j extensions {
+                            j notify -ns urn:xmpp:notification-settings:1 {
+                                if {$value ne ""} { j $value }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }]
+}
+
+# What the host hears from here on: {settings JID muted mentions quiet until}
+# and {item JID notify quiet until}, in order. What waits for the event loop
+# (a message's own <Item>) comes before; a second call only empties it.
+proc mute_listen {} {
+    update
+    set ::heard {}
+    if {[info exists ::mute_listens] && $::mute_listens eq [tacky_backend]} return
+    set ::mute_listens [tacky_backend]
+    tacky listen notify <Settings> {apply {{ev} {
+        lappend ::heard [list settings [dict get $ev -jid] {*}[lmap k {-muted -mentions -quiet -until} { dict get $ev $k }]]
+    }}}
+    tacky listen chatlist <Item> {apply {{ev} {
+        set i [dict get $ev -item]
+        lappend ::heard [list item [dict get $ev -jid] {*}[lmap k {notify quiet muted_until} { dict get $i $k }]]
+    }}}
+}
+
+# The same as `get` and the row say it now: what one change must have told.
+proc mute_now {jid} {
+    set p [$::_client notify get -chat $jid]
+    set row [lindex [lmap e [$::_client chatlist get] { if {[dict get $e jid] ne $jid} continue; set e }] 0]
+    list [list item $jid {*}[lmap k {notify quiet muted_until} { dict get $row $k }]] \
+        [list settings $jid {*}[lmap k {muted mentions quiet until} { dict get $p $k }]]
+}
+
+proc mute_source {jid} {
+    set p [$::_client notify get -chat $jid]
+    list [lindex [mute_level $jid] 0] [dict get $p source] [dict get $p bookmark_newer]
+}
+
+test mute-the-first-level-of-a-room-is-in-its-item \
+    {a call that gives a room following its bookmark its first own level (issue #148) tells one <Item> and one <Settings>, both of the level that holds, whatever the bookmark said} \
+    {*}$mute_env -body {
+        set out {}
+        set n 0
+        foreach value {always on-mention never ""} {
+            foreach call {
+                {chats mute -until never} {chats mute -until 3600 -mentions 1} {chats mute -until 0}
+                {notify set -muted 0 -quiet 1} {notify set -muted 1 -mentions 0} {chats unmute}
+            } {
+                set room r[incr n]@conf.example.com
+                mute_bookmark $room $value
+                mute_listen
+                set args [lrange $call 2 end]
+                if {[lindex $call 0] eq "chats"} {
+                    $::_client chats [lindex $call 1] -jid $room?join {*}$args
+                } else {
+                    $::_client notify set -chat $room?join {*}$args
+                }
+                set want [mute_now $room?join]
+                # An unmute that changes nothing tells nothing.
+                if {$::heard ne {} && [lsort $::heard] ne [lsort $want]
+                        || $::heard eq {} && $call ne "chats unmute"} {
+                    lappend out [list $value $call $::heard $want]
+                }
+            }
+        }
+        list $n $out
+    } -result {24 {}}
+
+test mute-until-now-ends-the-mute-and-says-so \
+    {chats mute -until 0 ends a timed mute (issue #151): one <Settings> with the policy that holds after it, not a mute ending now, the same as the call's answer; a room of its own level is back on it and so its entry says, one that followed its bookmark follows it again, a 1:1 chat is unmuted} \
+    {*}$mute_env -body {
+        set out {}
+        foreach room {own mark} { mute_bookmark $room@conf.example.com always }
+        $::_client notify set -chat own@conf.example.com?join -muted 0 -quiet 1
+        foreach jid {own@conf.example.com?join mark@conf.example.com?join bob@example.com} {
+            $::_client chats mute -jid $jid -until 3600
+            set ::settings {}
+            set p [$::_client chats mute -jid $jid -until 0]
+            lappend out [list $::settings [lmap k {muted mentions until source} { dict get $p $k }] \
+                [string map {{,"bookmark":[["always"]]} {}} [mute_entry $jid]]]
+        }
+        join $out \n
+    } -result [join {
+        {{{own@conf.example.com?join 0 1 {}}} {0 1 {} own} {{"muted":false,"mentions":true,"quiet":true}}}
+        {{{mark@conf.example.com?join 0 1 {}}} {0 1 {} bookmark} deleted}
+        {{{bob@example.com 0 1 {}}} {0 1 {} default} deleted}
+    } \n]
+
+test mute-that-ends-by-itself-is-told-once \
+    {a mute's end is told when it comes (issue #151): one <Settings> and one <Item> a chat, of the policy that holds from then on, with nobody asking; a read just at the end does not double it; the mute's entry of a chat that had no level becomes a tombstone stamped just past it} \
+    {*}$mute_env -body {
+        tacky::clock freeze
+        set own own@conf.example.com?join
+        set mark mark@conf.example.com?join
+        foreach room {own mark} { mute_bookmark $room@conf.example.com always }
+        mute_incoming bob@example.com hi
+        $::_client notify set -chat $own -muted 1 -mentions 1
+        foreach jid [list $own $mark bob@example.com] { $::_client chats mute -jid $jid -until 60 }
+        set ts [dict get [[mute_tier] own_get mute/$mark] ts]
+        mute_listen
+        tacky::clock advance 59000
+        set before $::heard
+        # A read at the end, before the timer.
+        tacky::clock shift 1000
+        $::_client notify get -chat $mark
+        set read $::heard
+        tacky::clock advance 0
+        tacky::clock advance 86400000
+        set want {}
+        foreach jid [list $own $mark bob@example.com] { lappend want {*}[mute_now $jid] }
+        list $before $read [expr {[lsort $::heard] eq [lsort $want]}] \
+            [mute_level $own] [mute_source $mark] [mute_source bob@example.com] \
+            [mute_entry $mark] [expr {[dict get [[mute_tier] own_get mute/$mark] ts] - $ts}] \
+            [mute_entry bob@example.com]
+    } -result {{} {} 1 {mentions {}} {all bookmark 0} {all default 0} deleted 1 deleted}
+
+test mute-of-a-chat-with-no-level-leaves-none \
+    {a mute of a chat with no level of its own leaves none behind (issue #149), whether it ends by itself, by -until 0 or by chats unmute, one for good too: the room follows its bookmark as it changes, on the account's other devices as well (a tombstone); a second unmute changes nothing; a chat with a level gets that back and keeps it} \
+    {*}$mute_env -body {
+        set out {}
+        foreach own {0 1} {
+            foreach how {lapse until-0 unmute unmute-for-good} {
+                set jid $how$own@conf.example.com
+                mute_bookmark $jid always
+                if {$own} { $::_client notify set -chat $jid?join -muted 0 -quiet 1 }
+                $::_client chats mute -jid $jid?join -until [expr {$how eq "unmute-for-good" ? "never" : 60}]
+                switch -- $how {
+                    lapse { mute_lapse $jid?join; mute_level $jid?join }
+                    until-0 { $::_client chats mute -jid $jid?join -until 0 }
+                    default {
+                        $::_client chats unmute -jid $jid?join
+                        $::_client chats unmute -jid $jid?join
+                    }
+                }
+                set line [list $how $own [mute_source $jid?join]]
+                mute_bookmark_event $jid never
+                lappend line [mute_source $jid?join]
+                lappend out $line
+            }
+        }
+        join $out \n
+    } -result [join {
+        {lapse 0 {all bookmark 0} {none bookmark 0}}
+        {until-0 0 {all bookmark 0} {none bookmark 0}}
+        {unmute 0 {all bookmark 0} {none bookmark 0}}
+        {unmute-for-good 0 {all bookmark 0} {none bookmark 0}}
+        {lapse 1 {quiet own 0} {quiet own 1}}
+        {until-0 1 {quiet own 0} {quiet own 1}}
+        {unmute 1 {quiet own 0} {quiet own 1}}
+        {unmute-for-good 1 {quiet own 0} {quiet own 1}}
+    } \n]
+
+test mute-timed-over-one-for-good-of-a-room-with-no-level \
+    {a room with no level muted for good, then for a time: the end of the second leaves the mute for good, an unmute after it no level at all, also over a restart and where the bookmark silenced the room already; a timed mute there ends in no level, not in a mute} \
+    {*}$mute_env -body {
+        set out {}
+        foreach value {always never} {
+            set room $value@conf.example.com
+            mute_bookmark $room $value
+            $::_client chats mute -jid $room?join
+            $::_client chats mute -jid $room?join -until 60
+            mute_lapse $room?join
+            lappend out [mute_source $room?join]
+            $::_client chatsync Load
+            lappend out [mute_source $room?join]
+            $::_client chats unmute -jid $room?join
+            lappend out [mute_source $room?join]
+            $::_client chats mute -jid $room?join -until 60
+            mute_lapse $room?join
+            lappend out [mute_source $room?join]
+        }
+        set out
+    } -result {{none own 0} {none own 0} {all bookmark 0} {all bookmark 0} {none own 0} {none own 0} {none bookmark 0} {none bookmark 0}}
+
+test mute-a-quiet-chat-is-quiet-again \
+    {a quiet 1:1 chat muted for a time or for good is quiet again after it, and over a restart in between} \
+    {*}$mute_env -body {
+        set out {}
+        foreach how {lapse until-0 unmute} {
+            set jid $how@example.com
+            $::_client notify set -chat $jid -muted 0 -quiet 1
+            $::_client chats mute -jid $jid -until [expr {$how eq "unmute" ? "never" : 60}]
+            $::_client chatsync Load
+            lappend out [dict get [$::_client notify get -chat $jid] quiet]
+            switch -- $how {
+                lapse { mute_lapse $jid }
+                until-0 { $::_client chats mute -jid $jid -until 0 }
+                unmute { $::_client chats unmute -jid $jid }
+            }
+            set p [$::_client notify get -chat $jid]
+            lappend out [list [dict get $p muted] [dict get $p quiet] [dict get $p source]]
+        }
+        set out
+    } -result {0 {0 1 own} 0 {0 1 own} 0 {0 1 own}}
+
+test mute-that-ended-while-the-device-was-off \
+    {a mute that ended while this device was off (a start with the mirror and the store's entry as they were) is over at the start: no level for the chat that had none, a tombstone stamped past the entry, so a level chosen on another device after the mute, which this one hears of later, is newer} \
+    {*}$mute_env -body {
+        tacky::clock freeze
+        set room room@conf.example.com
+        mute_bookmark $room always
+        $::_client chats mute -jid $room?join -until 60
+        set entry [[mute_tier] own_get mute/$room?join]
+        # A minute after it, unheard here, another device puts the room quiet.
+        set other [expr {[tacky::clock microseconds] + 61000000}]
+        tacky::clock shift 3600000
+        $::_client chatsync Load
+        set started [list [mute_source $room?join] [mute_entry $room?join] \
+            [expr {[dict get [[mute_tier] own_get mute/$room?join] ts] < $other}]]
+        set T [mute_tier]
+        $T put tacky mute/$room?join [mute_json 0 1 "" {quiet 1}] $other 9 0
+        $T Notify mute/$room?join [$T raw tacky mute/$room?join] 1
+        list $started [mute_source $room?join]
+    } -result {{{all bookmark 0} deleted 1} {quiet own 0}}
+
+test mute-an-ended-mute-leaves-another-devices-newer-entry \
+    {a mute ends here just as the store holds a newer entry of the chat (put by another device): only the ended mute's own entry is deleted} \
+    {*}$mute_env -body {
+        set room room@conf.example.com?join
+        $::_client chats mute -jid $room -until 60
+        [mute_tier] own_set mute/$room [mute_json 1 0 never]
+        mute_lapse $room
+        list [mute_level $room] [mute_entry $room]
+    } -result [list {mentions {}} [mute_json 1 0 never]]
+
+test mute-remote-entries-of-a-chat-with-no-level \
+    {another device's mute of a chat with no level ends here in none, by itself or by an unmute here; one that had ended before it came is told once, as no mute; an entry that says no more than an older device writes ends in a level, as before; one of another unset is dropped} \
+    {*}$mute_env -body {
+        set past [clock format [expr {[clock seconds] - 5}] -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1]
+        set until [clock format [expr {[clock seconds] + 60}] -format "%Y-%m-%dT%H:%M:%SZ" -gmt 1]
+        foreach room {a b c d e} { mute_bookmark $room@conf.example.com always }
+        set entry {{jid until none} {
+            mute_remote_entry $jid@conf.example.com?join "[string range [mute_json 1 0 $until {back all before all}] 0 end-1]$none\}"
+        }}
+        apply $entry a $until {,"unset":"back"}
+        apply $entry b $until {,"unset":"back"}
+        mute_listen
+        apply $entry c $past {,"unset":"back"}
+        set told [list $::heard [mute_entry c@conf.example.com?join]]
+        apply $entry d $until ""
+        apply $entry e $until {,"unset":"all"}
+        foreach room {a d e} { mute_lapse $room@conf.example.com?join }
+        $::_client chats unmute -jid b@conf.example.com?join
+        list $told [lmap room {a b d e} { mute_source $room@conf.example.com?join }]
+    } -result {{{{item c@conf.example.com?join all 0 {}} {settings c@conf.example.com?join 0 1 0 {}}} deleted} {{all bookmark 0} {all bookmark 0} {all own 0} {all own 0}}}
+
+test mute-notify-forget \
+    {notify forget takes the chat's own level away, with a mute's end and quiet (issue #149): the room follows its bookmark, a chat with none its default; one <Item>, one <Settings>, a tombstone, the policy as the answer; nothing is told for a chat with no level, nor when another device's tombstone comes for it} \
+    {*}$mute_env -body {
+        set room room@conf.example.com
+        mute_bookmark $room on-mention
+        mute_incoming bob@example.com hi
+        set out {}
+        foreach {jid set} [list $room?join {-muted 0 -quiet 1} bob@example.com {-muted 0 -quiet 1}] {
+            $::_client notify set -chat $jid {*}$set
+            $::_client chats mute -jid $jid -until 3600
+            mute_listen
+            set p [tacky notify forget -acc $acc -chat $jid]
+            lappend out [expr {[lsort $::heard] eq [lsort [mute_now $jid]]}] \
+                [expr {$p eq [$::_client notify get -chat $jid]}] [mute_source $jid] [mute_entry $jid] \
+                [lmap k {notify_until notify_quiet notify_back notify_before} { $::_client setting get -key $k }]
+            set ::heard {}
+            tacky notify forget -acc $acc -chat $jid
+            mute_remote_entry $jid ""
+            lappend out $::heard
+        }
+        set out
+    } -result {1 1 {mentions bookmark 0} deleted {{} {} {} {}} {} 1 1 {all default 0} deleted {{} {} {} {}} {}}
+
+test mute-bookmark-newer-tells-which-came-last \
+    {notify get's bookmark_newer (issue #149): 1 when the bookmark says something else than when the level was chosen, whichever of the two this device hears first; not for a change taken back, a setting for other clients, a bookmark that is gone, or an entry that does not say what the bookmark was; a mute for a time leaves it as it was, a level chosen again ends it} \
+    {*}$mute_env -body {
+        set room room@conf.example.com
+        set jid $room?join
+        set out {}
+        mute_bookmark $room on-mention "<never identity-category='client' identity-type='phone'/>"
+        $::_client notify set -chat $jid -muted 0 -quiet 1
+        set entry [mute_entry $jid]
+        lappend out here [lindex [mute_source $jid] 2]
+        mute_bookmark $room on-mention "<always identity-category='client' identity-type='phone'/>"
+        lappend out other-client [lindex [mute_source $jid] 2]
+        mute_bookmark_event $room always
+        lappend out changed [lindex [mute_source $jid] 2]
+        $::_client chats mute -jid $jid -until 60
+        lappend out muted [lindex [mute_source $jid] 2]
+        mute_lapse $jid
+        lappend out lapsed [lindex [mute_source $jid] 2]
+        $::_client notify set -chat $jid -muted 0
+        lappend out chosen-again [lindex [mute_source $jid] 2]
+        # Another device's entry, chosen before the bookmark changed.
+        mute_remote_entry $jid $entry
+        lappend out remote-older [lindex [mute_source $jid] 2]
+        mute_bookmark_event $room on-mention
+        lappend out taken-back [lindex [mute_source $jid] 2]
+        # The entry first, the bookmark after it, and one chosen after.
+        mute_remote_entry $jid [string map {on-mention always} $entry]
+        lappend out entry-first [lindex [mute_source $jid] 2]
+        mute_bookmark_event $room always
+        lappend out bookmark-too [lindex [mute_source $jid] 2]
+        mute_remote_entry $jid [mute_json 0 1 "" {quiet 1}]
+        mute_bookmark_event $room never
+        lappend out not-said [lindex [mute_source $jid] 2]
+        mute_remote_entry $jid $entry
+        $::_client bookmarks Delete $room
+        lappend out gone [lindex [mute_source $jid] 2]
+        list $entry $out
+    } -result {{{"muted":false,"mentions":true,"quiet":true,"bookmark":[["on-mention"],["never","client","phone"]]}} {here 0 other-client 0 changed 1 muted 1 lapsed 1 chosen-again 0 remote-older 1 taken-back 0 entry-first 1 bookmark-too 0 not-said 0 gone 0}}
+
+test mute-bookmark-not-known-is-not-noted \
+    {a level chosen before the account's bookmarks were ever read says nothing of the bookmark, one of a room with none once they were says so, and the bookmark added later is newer} \
+    {*}$mute_env -body {
+        set room room@conf.example.com
+        $::_client notify set -chat $room?join -muted 0
+        set unread [mute_entry $room?join]
+        $::_client bookmarks NoteFiled
+        $::_client notify set -chat $room?join -muted 1
+        set read [mute_entry $room?join]
+        mute_bookmark_event $room always
+        list $unread $read [mute_source $room?join]
+    } -result {{{"muted":false,"mentions":true,"quiet":false}} {{"muted":true,"mentions":true,"bookmark":[]}} {mentions own 1}}
+
+test mute-a-start-tells-each-level-as-it-is \
+    {at a start each chat with a level of its own is told once and as it is, the room's level and not its bookmark's in the <Item> too (issue #148), a mute that ended meanwhile as what it left} \
+    {*}$mute_env -body {
+        foreach room {kept ended} { mute_bookmark $room@conf.example.com always }
+        $::_client chats mute -jid kept@conf.example.com?join
+        $::_client chats mute -jid ended@conf.example.com?join -until 60
+        tacky::clock shift 3600000
+        mute_listen
+        # As the client is built: chatsync answers nothing until it is made.
+        set real [$::_client info vars chatsync]
+        set saved [set $real]
+        set $real ""
+        $saved Load
+        set $real $saved
+        set built $::heard
+        update
+        list $built [expr {[lsort $::heard] eq [lsort [concat [mute_now kept@conf.example.com?join] \
+            [mute_now ended@conf.example.com?join]]]}] [mute_source kept@conf.example.com?join] \
+            [mute_source ended@conf.example.com?join]
+    } -result {{} 1 {none own 0} {all bookmark 0}}

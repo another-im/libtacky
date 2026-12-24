@@ -1395,7 +1395,7 @@ tacky::type tacky_chatlist {
         # account's devices (docs/protocol/mute-0.md): muted 0|1, muted_until
         # "" | never | RFC 3339.
         if {$facts eq "" || [dict exists $facts notify $chatJid]} {
-            set policy [$client notify get -chat $chatJid]
+            set policy [$client notify Policy $chatJid]
         } else {
             # A room's bookmark is $base, its XEP-0492 level in it.
             set policy [$client notify Unset $chatJid [dict getdef $base notification unspecified]]
@@ -1550,7 +1550,7 @@ tacky::type tacky_chatlist {
         dict set entry threaded 0
         dict set entry presence [$self ShowOf $peer]
         dict set entry idle_since [$client presence idle -jid $peer]
-        set policy [$client notify get -chat $chatJid]
+        set policy [$client notify Policy $chatJid]
         dict set entry muted [dict get $policy muted]
         dict set entry muted_until [dict get $policy until]
         dict set entry notify [NotifyWord $chatJid $policy]

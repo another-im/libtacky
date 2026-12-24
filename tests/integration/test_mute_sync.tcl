@@ -225,7 +225,32 @@ namespace eval ::test::mute_sync_int {
             waitUntil {[mutedOn $B $chat] == 1}
             set e [[$B sync tier open] own_get mute/$chat]
             list [dict get $e value] [expr {[oldItem] eq $before}]
-        } -result {{{"muted":true,"mentions":true,"until":"never"}} 1}
+        } -result {{{"muted":true,"mentions":true,"until":"never","unset":"before"}} 1}
+
+    test mute-sync-int-a-level-taken-away-is-gone-on-the-other-device \
+        {a room's level set on device A and taken away there (notify forget) is gone on device B, and a mute of a few seconds of a room with none, which ends on both at once, leaves none on either, told as over once on B (issue #149)} \
+        {*}$common \
+        -body {
+            variable ME
+            variable B
+            variable Ended {}
+            set room [chat forget]?join
+            tacky notify set -acc $ME -chat $room -muted 0
+            waitUntil {[$B chatsync hasPolicy $room]}
+            tacky notify forget -acc $ME -chat $room
+            waitUntil {![$B chatsync hasPolicy $room]}
+            set out [dict get [$B notify get -chat $room] source]
+            $B bus subscribe [namespace current]::ended notify:<Settings> [list apply {{ns room args} {
+                if {[dict get $args -jid] eq $room} { lappend ${ns}::Ended [dict get $args -mentions] }
+            }} [namespace current] $room]
+            tacky chats mute -acc $ME -jid $room -until 8
+            waitUntil {[$B chatsync hasPolicy $room]}
+            waitUntil {![$B chatsync hasPolicy $room]}
+            settle 3000
+            $B bus unsubscribe [namespace current]::ended
+            lappend out [dict get [$B notify get -chat $room] source] \
+                [dict get [tacky notify get -acc $ME -chat $room] source] $Ended
+        } -result {default default default {0 1}}
 
     test mute-sync-int-two-devices-muting-different-chats-keep-both \
         {device A and device B muting a chat each at the same moment both keep both mutes: one's change never takes the other's back} \

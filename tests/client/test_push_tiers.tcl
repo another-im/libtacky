@@ -242,6 +242,23 @@ test push-tiers-kept-lists-survive-an-unknown-probe {a public apush target's kep
         list $before [pt_kept]
     } -result {alice@example.com {alice@example.com carol@example.com}}
 
+test push-tiers-the-call-tier-knows-a-level-taken-away {the lists kept for the call tier follow a level taken away (notify forget) and a mute's early end, not the mute} \
+    {*}$pt_env -body {
+        ::tacky setting set -key push_mute_debounce_ms -value 20
+        pt_client full
+        pt_ready
+        c push set_target -serviceJid push.example.org -node tok-1 -options {pushModule fcm}
+        foreach n {a b c} { c chats mute -jid $n@example.com -until 3600 }
+        pt_quiet 100
+        set muted [llength [pt_kept]]
+        c notify forget -chat a@example.com
+        c chats mute -jid b@example.com -until 0
+        pt_quiet 100
+        pt_client call
+        pt_ready
+        list $muted [lmap m [dict get [lindex [pt_enables] 0 1] apushMuted] { lindex $m 0 }]
+    } -result {3 c@example.com}
+
 test push-tiers-the-call-tier-keeps-the-tigase-filters {where the account names the tigase filters, the call tier's enable carries the muted chats too, which the full tier keeps for it; not after -muteLists 0} \
     {*}$pt_env -body {
         set out {}
