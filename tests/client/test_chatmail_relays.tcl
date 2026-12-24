@@ -303,7 +303,7 @@ test relays-members-for-an-older-gateway {
     ::rl::group $::rl::One [dict create to {ann@example.net dora@one.example erin@example.com} member_added erin@example.com text add \
         group [dict create id $::rl::Gid name Team]]
     lappend out [lmap h [lrange [::mf::hints c members] 2 end] { lsort [xsearch [lindex $h 1] member -gather @addr] }]
-} -result {{} {bob@example.org dora@one.example} {{bob@example.org dora@one.example erin@example.com}}}
+} -result {{{} {}} {bob@example.org dora@one.example} {{bob@example.org dora@one.example erin@example.com}}}
 
 test relays-the-gateway-hears-of-a-members-move {
     a newer list of a member's key goes to the gateway with the group's members
