@@ -5762,6 +5762,7 @@ The public commands:
           ?-occupant-key BYTES? ?-history-default 20? ?-history-max 50?
           ?-max-occupants 0? ?-backend-timeout 30000? ?-name NAME?
           ?-mam-max 100? ?-occupant-id CMD? ?-context 0? ?-judge service|backend?
+          ?-audience CMD?
       makes H a MUC service: takes H's message and presence handlers and
       its iq routes for muc#admin, muc#owner, mam:2, ping, vcard-temp,
       message-moderate:1, disco#info and disco#items, keeping what was
@@ -5771,14 +5772,19 @@ The public commands:
       `{*}CMD ROOMJID -> 0|1`, which local@D are rooms (default: all);
       -max-occupants bounds the occupants shown without a session (0: no
       bound), the least recently active going first; -context 1 gives
-      the backend's room, post, invite, moderate, affiliations and author one
-      more argument,
+      the backend's room, post, invite, moderate, affiliations, author and
+      (with -audience) history one more argument,
       a dict: {purpose join|disco|items|message|admin|owner|mam|vcard|refresh
-      from FULLJID} for room, {from FULLJID} for the others (author
+      from FULLJID} for room, {purpose join|mam from FULLJID} for
+      history, {from FULLJID} for the others (author
       too; in user scope the viewer is the bare JID of from); -judge
       backend leaves the rights of speaking, the subject, private messages,
       invites, moderation and muc#admin (lists and changes) to the
-      backend's verdict, its refusal in its words
+      backend's verdict, its refusal in its words; -audience is
+      `{*}CMD ROOM STANZA SESSIONS CB`, which of the room's SESSIONS (full
+      JIDs) get a groupchat, answered as the backend answers ({ok 1 value
+      {FULLJID ..}}; `sync` makes a synchronous one): against duplicates,
+      no access control, for on an error every session gets it (README.md)
   tacky::xmpp::mucservice unserve H
       the handlers and routes as they were before serve; every room's state
       forgotten (nothing sent), the tasks under way ended
@@ -5877,7 +5883,7 @@ another `avatar_hash` sends the presence again.
 | `occupants ROOM VIEWER` | list of member dicts | members shown without a session, on the first join |
 | `member ROOM VIEWER mid\|jid KEY` | member dict, or `{}` for none | rights of a sender, an admin target, x-roomuser-item |
 | `affiliations ROOM VIEWER ?CONTEXT?` | `{{jid affiliation nick reason} ..}`, or `{items LIST extra NODES}` (NODES go in the muc#admin result beside the items) | muc#admin lists, XEP-0463 |
-| `history ROOM VIEWER QUERY` | `{messages {{id stamp stanza} ..} complete 0\|1 count N}` | join history, MAM; an unknown id is item-not-found |
+| `history ROOM VIEWER QUERY ?CONTEXT?` | `{messages {{id stamp stanza} ..} complete 0\|1 count N}` | join history, MAM; an unknown id is item-not-found |
 | `post ROOM MID KIND STANZA ?CONTEXT?` | `{id ARCHIVE-ID}` (`""`: not archived), `{pending TOKEN}` (answered later by notify `posted`), or a refusal | every reflected stanza: KIND message, correct, retract, subject, reaction, marker, chatstate, pm |
 | `author ROOM ID ?CONTEXT?` | `{mid M}` or `{occupant_id O}`, `{}` unknown, `{defer 1}` (no check: `post` judges) | correction and retraction checks after the service forgot; ID is an archive id or a client's id (which several members may have used: answer the asker's, CONTEXT `from`, when it is one of them) |
 | `set_affiliation ROOM ACTOR JID AFF REASON` | anything; `{status TEXT}` is the removal's `<status/>` (a ban's end) | muc#admin |
@@ -5910,7 +5916,8 @@ backend's own for it).
 
 CONTEXT (with `-context 1`) is the dict `{purpose P from FULLJID}` for
 `room`, `{purpose admin|mav from FULLJID affiliation A}` for
-`affiliations`, and `{from FULLJID}` for `post`, `invite` and `author`, and
+`affiliations`, `{purpose join|mam from FULLJID}` for `history` (the
+history of a join, or an archive query), and `{from FULLJID}` for `post`, `invite` and `author`, and
 `{from FULLJID author MID}` for `moderate` (MID the message's author as
 the recent messages or `author` say, "" unknown: the backend judges the
 moderator against it and refuses in its words): why the

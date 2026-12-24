@@ -297,7 +297,7 @@ proc ::tacky::xmpp::mucservice::Groupchat {H k from node} {
 }
 
 # Groupchat OUT (the stamped stanza, no stanza-id yet) of NODE, by MID, as
-# post took it under archive id SID: to every session, then reflected.
+# post took it under archive id SID: to the sessions (Deliver), then reflected.
 proc ::tacky::xmpp::mucservice::Reflect {H k out node mid oid kind nick sid} {
     variable NS_SID
     set room [RoomOf $k]
@@ -312,15 +312,52 @@ proc ::tacky::xmpp::mucservice::Reflect {H k out node mid oid kind nick sid} {
         RSet $k [list info subject] [xsearch $node subject -get body]
         RSet $k [list info subject_nick] $nick
     }
-    set live [Sessions $k]
+    set live [Deliver $H $k $out [Full [Attr $node from]]]
+    # The backend hears what went out, to whom, and whom it mentions (its
+    # MUC/Sub fan-out, XEP-0452 marking); the answer is not waited for.
+    Tell $H reflected $room $out $live [Mentions $H $k $node]
+}
+
+# Groupchat OUT (no `to`) to the room's sessions, or to those -audience
+# names and SENDER, the session whose post it is. Returns who got it.
+proc ::tacky::xmpp::mucservice::Deliver {H k out {sender ""}} {
+    set live [Audience $H $k $out $sender]
     foreach to $live {
         dict set out attrs to $to
         Send $H $out
     }
-    # The backend hears what went out, to whom, and whom it mentions (its
-    # MUC/Sub fan-out, XEP-0452 marking); the answer is not waited for.
-    dict unset out attrs to
-    Tell $H reflected $room $out $live [Mentions $H $k $node]
+    return $live
+}
+
+# Which of room K's sessions get OUT: all without -audience, else those of
+# them its CMD names, and SENDER always (its client waits for the
+# reflection). One call a stanza, none when it could change nothing. No
+# usable answer (an error, none in time, anything but a list of full JIDs)
+# is everyone: a message is never lost to it. A JID that is no session of
+# the room is ignored.
+proc ::tacky::xmpp::mucservice::Audience {H k out sender} {
+    set all [Sessions $k]
+    set cmd [Opt $H -audience]
+    if {$cmd eq "" || [Quiet $H] || ![llength $all] || $all eq [list $sender]} { return $all }
+    set got [dict create $sender 1]
+    set failed [catch {
+        set r [Ask $H audience $cmd [RoomOf $k] $out $all]
+        if {![dict get $r ok]} { error "[dict get $r condition] [dict get $r text]" }
+        foreach j [dict get $r value] {
+            if {[RGet $k [list sessions $j]] eq ""} {
+                set j [Full $j]
+                if {$j eq "" || [jid resource $j] eq ""} { error "the answer is no list of full JIDs" }
+            }
+            dict set got $j 1
+        }
+    } err]
+    # the sessions there are now: CMD may have taken its time
+    set all [Sessions $k]
+    if {$failed} {
+        if {![Quiet $H]} { Log $H warn "-audience failed for [RoomOf $k], the message goes to everyone: $err" }
+        return $all
+    }
+    lmap to $all { if {![dict exists $got $to]} continue; set to }
 }
 
 # {*}BACKEND METHOD ARG.. with a callback that drops the answer: a
@@ -660,7 +697,7 @@ proc ::tacky::xmpp::mucservice::AuthorMid {H k id from} {
 }
 
 # The room's XEP-0425 retraction of ID (by moderator MID, "" the room), to
-# every session; ARCH the archive id of the moderation itself.
+# the sessions; ARCH the archive id of the moderation itself.
 proc ::tacky::xmpp::mucservice::Tombstone {H k id mid reason {arch ""}} {
     variable NS_RETRACT
     variable NS_MODERATE
@@ -685,10 +722,7 @@ proc ::tacky::xmpp::mucservice::Tombstone {H k id mid reason {arch ""}} {
         if {$arch ne ""} { j stanza-id -ns $NS_SID -by $room -id $arch }
     }]
     RecentForget $k $id
-    foreach to [Sessions $k] {
-        dict set m attrs to $to
-        Send $H $m
-    }
+    Deliver $H $k $m
 }
 
 # Message ID (an archive or a client id) no longer remembered.
@@ -722,10 +756,7 @@ proc ::tacky::xmpp::mucservice::Relay {H k mid stanza opts} {
         if {[string is entier -strict $stamp] && [tacky::clock seconds] - $stamp > 30} {
             dict lappend out children [j delay -ns $NS_DELAY -from $room -stamp [Stamp $stamp]]
         }
-        foreach to [Sessions $k] {
-            dict set out attrs to $to
-            Send $H $out
-        }
+        Deliver $H $k $out
         return
     }
     set m ""
@@ -759,10 +790,7 @@ proc ::tacky::xmpp::mucservice::Relay {H k mid stanza opts} {
     }
     Recent $k c [Attr $stanza id] $mid $oid
     Recent $k s $sid $mid $oid
-    foreach to [Sessions $k] {
-        dict set out attrs to $to
-        Send $H $out
-    }
+    Deliver $H $k $out
 }
 
 # The backend's answer to a post it held ({pending TOKEN}): reflected
@@ -790,11 +818,9 @@ proc ::tacky::xmpp::mucservice::SubjectChanged {H k text nick} {
     RSet $k [list info subject_nick] $nick
     set room [RoomOf $k]
     set from [expr {$nick ne "" ? "$room/$nick" : $room}]
-    foreach to [Sessions $k] {
-        Send $H [j message -type groupchat -from $from -to $to {
-            if {$text eq ""} { j subject } else { j subject -body $text }
-        }]
-    }
+    Deliver $H $k [j message -type groupchat -from $from {
+        if {$text eq ""} { j subject } else { j subject -body $text }
+    }]
 }
 
 # A message gone outside XMPP: moderated (by -moderator MID, or by the
@@ -818,8 +844,5 @@ proc ::tacky::xmpp::mucservice::Retracted {H k id opts} {
         j body -body "This message was retracted."
     }]
     RecentForget $k $id
-    foreach to [Sessions $k] {
-        dict set m attrs to $to
-        Send $H $m
-    }
+    Deliver $H $k $m
 }

@@ -133,7 +133,7 @@ proc ::tacky::xmpp::mucservice::MamQuerying {H req room} {
             || [dict exists $query after_id] || [dict exists $query ids] || [dict exists $query with]
             || [dict exists $query text]}]
         set flip [expr {[llength [xsearch $q flip-page]] > 0}]
-        set page [V $H history $room $viewer $query]
+        set page [V $H history $room $viewer $query {*}[HistoryCx $H purpose mam from $from]]
         set msgs [expr {$max == 0 ? {} : [Getd $page messages]}]
         MamAnswer $H $k $req $from $qid $msgs $page $flip $bounded
     }

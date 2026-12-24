@@ -298,4 +298,177 @@ test mucservice-an-error-to-the-room-reaches-the-backend-after-the-ghost {an err
         [lmap c $calls { list [lindex $c 1] [dict get [lindex $c 2] tag] [dict get [::tacky::xmpp::stanza_error [lindex $c 2]] condition] }]
 } -result {0 1 {{r1@muc.example.test message service-unavailable} {r1@muc.example.test presence item-not-found}}}
 
+# -- the audience -------------------------------------------------------------------------
+
+set PHONE romeo@example.test/p
+set CORRECT "<replace xmlns='urn:xmpp:message-correct:0' id='m1'/>"
+
+# -audience: each call kept in ::asked, answered with the result dict ::answer.
+proc audience {room stanza sessions cb} {
+    lappend ::asked [list $room $stanza $sessions]
+    {*}$cb $::answer
+}
+
+# up with -audience naming WHO (full JIDs); Juliet, Romeo and Romeo's phone
+# are in the room, Romeo an admin. ARGS go to serve.
+proc upAudience {who args} {
+    up -audience audience {*}$args
+    tacky::xmpp::mucservice::mem member $::M $::ROOM romeo@example.test admin -nick Romeo
+    enter $::JULIET Juliet
+    enter $::ROMEO Romeo
+    enter $::PHONE Romeo
+    set ::asked {}
+    set ::answer [dict create ok 1 value $who]
+}
+
+# Who got the groupchats of NODES, by resource, and how often CMD was asked.
+proc heard {nodes} {
+    list [lsort [lmap n $nodes { if {[attr $n type] ne "groupchat"} continue; jid resource [attr $n to] }]] [llength $::asked]
+}
+
+proc raw {full inner} {
+    xml "<message type='groupchat' from='$full' to='$::ROOM' id='m2'>$inner</message>"
+    gather
+}
+
+test mucservice-audience-a-post-goes-to-those-named-and-its-sender {a session's message goes to the sessions -audience names and to the session that sent it, not to the sender's other one; CMD is asked once, with the room, the stanza as it goes out (its thread, the room's stanza-id, no `to`) and every session; the backend's reflected names who got it} {*}$common -body {
+    upAudience [list $JULIET]
+    set out [say $ROMEO hello m1 "<thread>t1</thread>"]
+    settle 50
+    lassign [lindex $::asked 0] room st sessions
+    set live [lindex [lindex [tacky::xmpp::mucservice::mem calls $::M reflected] 0] 3]
+    list [heard $out] $room [xsearch $st thread -get body] [sid $st] [attr $st to] $sessions $live
+} -result {{{a b} 1} r1@muc.example.test t1 1 {} {juliet@example.test/b romeo@example.test/a romeo@example.test/p} {juliet@example.test/b romeo@example.test/a}}
+
+test mucservice-audience-an-empty-answer-leaves-the-sender {an empty list is an answer: only the session that sent the post gets it, and nobody a message from outside} {*}$common -body {
+    upAudience {}
+    set a [heard [say $ROMEO hello]]
+    tacky::xmpp::mucservice notify $::H message $R1 romeo@example.test [j message -id x { j body -body hi }] -id 50
+    list $a [heard [gather]]
+} -result {{a 1} {{} 2}}
+
+test mucservice-audience-covers-every-kind-a-session-sends {a correction, a reaction, a marker, a chat state, a subject and a retraction each go to those named and the sender alone} {*}$common -body {
+    upAudience [list $JULIET]
+    say $ROMEO hello m1
+    set out {}
+    foreach inner [list "<body>hallo</body>$CORRECT" \
+        "<reactions xmlns='urn:xmpp:reactions:0' id='1'><reaction>+</reaction></reactions>" \
+        "<displayed xmlns='urn:xmpp:chat-markers:0' id='1'/>" \
+        "<composing xmlns='http://jabber.org/protocol/chatstates'/>" \
+        "<subject>News</subject>" \
+        "<retract xmlns='urn:xmpp:message-retract:1' id='m1'/>"] {
+        set ::asked {}
+        lappend out [heard [raw $ROMEO $inner]]
+    }
+    set out
+} -result {{{a b} 1} {{a b} 1} {{a b} 1} {{a b} 1} {{a b} 1} {{a b} 1}}
+
+test mucservice-audience-covers-a-late-posted-answer {a pending post reflected by notify posted goes to those named and its sender} {*}$common -body {
+    upAudience [list $JULIET]
+    tacky::xmpp::mucservice::mem room $::M $R1 {post_pending 1}
+    say $ROMEO "big file" f1
+    set token [lindex [dict keys [tacky::xmpp::mucservice::RGet [list $::H [list $R1]] pending]] 0]
+    tacky::xmpp::mucservice notify $::H posted $R1 $token -id 77
+    heard [gather]
+} -result {{a b} 1}
+
+test mucservice-audience-covers-the-message-notify {a member's message from outside goes to those named alone} {*}$common -body {
+    upAudience [list $JULIET $PHONE]
+    tacky::xmpp::mucservice notify $::H message $R1 tg:1 [j message -id x { j body -body hi }] -id 50 -nick Alice
+    heard [gather]
+} -result {{b p} 1}
+
+test mucservice-audience-covers-the-rooms-own-message {the room's own message (MID "") goes to those named alone} {*}$common -body {
+    upAudience [list $JULIET]
+    tacky::xmpp::mucservice notify $::H message $R1 "" [j message -id x { j body -body notice }] -id 50
+    heard [gather]
+} -result {b 1}
+
+test mucservice-audience-covers-the-subject-notify {notify subject_changed goes to those named alone} {*}$common -body {
+    upAudience [list $JULIET]
+    tacky::xmpp::mucservice notify $::H subject_changed $R1 News -nick Romeo
+    heard [gather]
+} -result {b 1}
+
+test mucservice-audience-covers-the-retracted-notify {notify retracted, the room's moderation and the author's own, goes to those named alone} {*}$common -body {
+    upAudience [list $JULIET]
+    tacky::xmpp::mucservice notify $::H retracted $R1 50
+    set a [heard [gather]]
+    tacky::xmpp::mucservice notify $::H retracted $R1 51 -mid romeo@example.test
+    list $a [heard [gather]]
+} -result {{b 1} {b 2}}
+
+test mucservice-audience-covers-a-moderation {the retraction after a session's moderate goes to those named alone; the moderator has its iq's result} {*}$common -body {
+    upAudience [list $PHONE]
+    say $JULIET hello m1
+    set ::asked {}
+    set out [iq set $ROMEO $R1 "<moderate xmlns='urn:xmpp:message-moderate:1' id='1'><retract xmlns='urn:xmpp:message-retract:1'/></moderate>"]
+    list [heard $out] [lmap n $out { if {[dict get $n tag] ne "iq"} continue; attr $n type }]
+} -result {{p 1} result}
+
+test mucservice-audience-a-jid-outside-the-room-is-ignored {a full JID that is no session of the room gets nothing, and the rest of the answer holds} {*}$common -body {
+    upAudience [list stranger@example.test/x $JULIET juliet@example.test/gone]
+    heard [say $ROMEO hello]
+} -result {{a b} 1}
+
+test mucservice-audience-a-failed-answer-is-everyone {an error of CMD's, a refusal, an answer that is no result dict, one whose ok is no boolean, a value that is no list, a word, and bare JIDs: the message goes to every session, once each, and the failure is logged} {*}$common -body {
+    upAudience {}
+    set out {}
+    foreach ::answer [list {ok 0 condition internal-server-error} nonsense {ok banana value {}} \
+        [dict create ok 1 value "\{"] {ok 1 value yes} {ok 1 value juliet@example.test}] {
+        lappend out [lindex [heard [say $ROMEO hello]] 0]
+    }
+    tacky::xmpp::mucservice configure $::H -audience no_such_command
+    lappend out [lindex [heard [say $ROMEO hello]] 0]
+    tacky::xmpp::mucservice configure $::H -audience "\{"
+    lappend out [lindex [heard [say $ROMEO hello]] 0]
+    list [lsort -unique $out] [llength $out]
+} -result {{{a b p}} 8}
+
+test mucservice-audience-no-answer-in-time-is-everyone {a CMD that never answers holds the message for -backend-timeout, then it goes to every session, and the room goes on} {*}$common -body {
+    upAudience {} -backend-timeout 100
+    tacky::xmpp::mucservice configure $::H -audience {apply {{args} {}}}
+    set a [lindex [heard [say $ROMEO hello]] 0]
+    tacky::xmpp::mucservice configure $::H -audience ""
+    list $a [lindex [heard [say $ROMEO again]] 0]
+} -result {{a b p} {a b p}}
+
+test mucservice-audience-may-answer-later-and-through-sync {an answer given later is taken, against the sessions there are then; `sync` makes a CMD of a synchronous command, whose error is everyone} {*}$common -body {
+    upAudience {}
+    tacky::xmpp::mucservice configure $::H -audience [list apply {{who room st sessions cb} {
+        after 50 [list {*}$cb [dict create ok 1 value [list $who]]]
+    }} $JULIET]
+    set a [lindex [heard [say $ROMEO hello]] 0]
+    tacky::xmpp::mucservice configure $::H -audience [tacky::xmpp::mucservice sync \
+        [list apply {{who room st sessions} { list $who }} $PHONE]]
+    list $a [lindex [heard [say $ROMEO hello]] 0]
+} -result {{a b} {a p}}
+
+test mucservice-audience-is-not-asked-when-it-could-change-nothing {no call for a room whose one session is the sender's, nor for a join's history and subject or a config change's status message, which every session gets} {*}$common -body {
+    up -audience audience
+    set ::asked {}
+    set ::answer {ok 1 value {}}
+    enter $ROMEO Romeo
+    set a [heard [say $ROMEO hello]]
+    set join [heard [enter $JULIET Juliet]]
+    tacky::xmpp::mucservice notify $::H config_changed $R1
+    list $a $join [heard [gather]]
+} -result {{a 0} {{b b} 0} {{a b} 0}}
+
+test mucservice-history-hears-who-asks {with -context 1 and -audience the backend's history gets {purpose join|mam from FULLJID}, so that a host may give each session the archive it gives it live; with -context 1 alone (a backend of before 1.5) or neither it gets no argument more} {*}$common -body {
+    up -context 1 -audience [list tacky::xmpp::mucservice sync {apply {{room stanza sessions} { return $sessions }}}]
+    enter $ROMEO Romeo
+    iq set $JULIET $R1 "<query xmlns='urn:xmpp:mam:2'/>"
+    set with [lmap c [tacky::xmpp::mucservice::mem calls $::M history] { lindex $c 4 }]
+    set out [list $with]
+    foreach opts {{-context 1} {}} {
+        cleanup
+        up {*}$opts
+        enter $ROMEO Romeo
+        iq set $JULIET $R1 "<query xmlns='urn:xmpp:mam:2'/>"
+        lappend out [lmap c [tacky::xmpp::mucservice::mem calls $::M history] { llength $c }]
+    }
+    set out
+} -result {{{purpose join from romeo@example.test/a} {purpose mam from juliet@example.test/b}} {4 4} {4 4}}
+
 cleanupTests
