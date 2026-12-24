@@ -267,6 +267,22 @@ test sync-old-an-empty-mute-node-is-left-alone {the emptied mute/0 stays listed:
         set out
     } -result {retract {} {} retract}
 
+test sync-old-a-server-that-names-no-items-still-loses-the-mute-list {a server that lists mute/0 and answers item-not-found when asked for its items (Openfire): a mute list put back is retracted all the same, by one try a session} \
+    {*}$so_env -body {
+        set o [so_other]
+        so_up
+        ::drafts_srv hide_node_items 1
+        set xml "<chats xmlns='$SO_MUTE'/>"
+        set out {}
+        foreach back {1 1 0} {
+            if {$back} { so_old $o $SO_MUTE [so_ago 10] $xml }
+            $::_client conn clear
+            so_up
+            lappend out [so_ends $SO_MUTE] [::drafts_srv item $acc $SO_MUTE]
+        }
+        set out
+    } -result {retract {} retract {} retract {}}
+
 test sync-old-the-marker-waits-for-the-list-on-the-server {the server refuses the bucket of a moved pin but would take the marker's: no moved/chatpin is written, which another device would delete the node on; once the pin is up the marker goes and then the node} \
     {*}$so_env -body {
         set o [so_other]

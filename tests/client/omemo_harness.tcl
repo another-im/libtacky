@@ -234,7 +234,12 @@ tacky::type omemo_fake_server {
     variable RefusedRead {}
     # Every disco#items is answered with error {type condition}; "" ends it.
     method refuse_items {error} { set RefusedItems $error }
+
+    # 1: disco#items on a node of an account is item-not-found though the
+    # node is there and listed (Openfire 5.1.2); 0 ends it.
+    method hide_node_items {on} { set HiddenItems $on }
     variable RefusedItems ""
+    variable HiddenItems 0
     # A read of $node's items is answered with a passing error (type wait).
     method fail_read {node condition} { dict set FailedRead $node $condition }
     method mend_read {node} { dict unset FailedRead $node }
@@ -413,7 +418,7 @@ tacky::type omemo_fake_server {
         }
         if {$type_ eq "get" && $asked ne "" && [xsearch $asked -get @node] ne ""} {
             set node [xsearch $asked -get @node]
-            if {![dict exists $Nodes [list $jid $node]]} { return $notFound }
+            if {$HiddenItems || ![dict exists $Nodes [list $jid $node]]} { return $notFound }
             return [j iq {*}$from -type result -id $id {
                 j query -ns http://jabber.org/protocol/disco#items -node $node {
                     foreach it [dict get $Nodes [list $jid $node]] {
