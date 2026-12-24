@@ -11,7 +11,7 @@
 #   tacky::xmpp::mucservice::mem room M ROOM ?INFO?   make or update a room (INFO
 #       merged into its info: name description subject lang public membersonly
 #       moderated anonymity allowpm allowinvites changesubject maxhistory
-#       features forms roominfo password persistent locknicks undiscoverable: a room
+#       sender_jids features forms roominfo password persistent locknicks undiscoverable: a room
 #       refused to disco when serve's -context 1 says the purpose; invite_relay 0
 #       and invite_to J: the invite answer {relay 0} or {to J}; ban_status T:
 #       set_affiliation outcast answers {status T}; list_extra NODES:

@@ -14,17 +14,18 @@ proc ::tacky::xmpp::mucservice::Standing {H k from} {
         set mid [dict get $s mid]
         set e [RGet $k [list occ $mid]]
         return [dict create mid $mid nick [dict get $e nick] affiliation [dict get $e affiliation] \
-            role [dict get $e role] admitted [Admitted $e] joined 1]
+            role [dict get $e role] admitted [Admitted $e] seesjids [Getd $e seesjids] joined 1]
     }
     set m [Call $H member [RoomOf $k] [Bare $from] jid [Bare $from]]
     if {![dict get $m ok] || [dict get $m value] eq ""} {
-        return [dict create mid [Bare $from] nick "" affiliation none role none admitted 0 joined 0]
+        return [dict create mid [Bare $from] nick "" affiliation none role none admitted 0 seesjids "" joined 0]
     }
     set v [dict get $m value]
     set aff [Getd $v affiliation none]
     if {$aff eq ""} { set aff none }
     dict create mid [Getd $v mid [Bare $from]] nick [Getd $v nick] affiliation $aff \
-        role [expr {$aff in {owner admin} ? "moderator" : "none"}] admitted [Admitted $v] joined 0
+        role [expr {$aff in {owner admin} ? "moderator" : "none"}] admitted [Admitted $v] \
+        seesjids [SeesKey $v] joined 0
 }
 
 # -- muc#admin ------------------------------------------------------------------------

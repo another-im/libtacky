@@ -127,8 +127,13 @@ proc ::tacky::xmpp::mucservice::MidSessions {k mid} {
 # dict's sees_jids), and when it said nothing a non-anonymous room or a
 # moderator (XEP-0045's rule).
 proc ::tacky::xmpp::mucservice::SeesJid {k to mid} {
+    if {[MidOf $k $to] eq $mid} { return 1 }
+    SeesJids $k $to
+}
+
+# The same of the occupants at large, its own apart.
+proc ::tacky::xmpp::mucservice::SeesJids {k to} {
     set rmid [MidOf $k $to]
-    if {$rmid eq $mid} { return 1 }
     if {$rmid ne ""} {
         set v [RGet $k [list occ $rmid seesjids]]
         if {$v ne ""} { return $v }
@@ -486,8 +491,9 @@ proc ::tacky::xmpp::mucservice::History {H k to h info} {
         Log $H info "history of [RoomOf $k] on join: [dict get $r condition] [dict get $r text]"
         return
     }
+    set sees [SeesJids $k $to]
     foreach m [Getd [dict get $r value] messages] {
-        set s [Archived $H $k $m $to]
+        set s [Archived $H $k $m $to $sees]
         if {$s eq ""} continue
         dict lappend s children [j delay -ns $NS_DELAY -from [RoomOf $k] -stamp [Stamp [Getd $m stamp [tacky::clock seconds]]]]
         Send $H $s
@@ -496,7 +502,9 @@ proc ::tacky::xmpp::mucservice::History {H k to h info} {
 
 # Archived message M ({id stamp stanza}) as sent to TO: the stored stanza
 # with `to`, the room's stanza-id (the archive id) and no delay of its own.
-proc ::tacky::xmpp::mucservice::Archived {H k m to} {
+# SEES 0: TO is shown no real JIDs, so whatever the backend left of
+# muc#user in it goes (its sender's JID, XEP-0313 5.1.2).
+proc ::tacky::xmpp::mucservice::Archived {H k m to {sees 1}} {
     variable NS_SID
     variable NS_DELAY
     set s [Getd $m stanza]
@@ -509,6 +517,7 @@ proc ::tacky::xmpp::mucservice::Archived {H k m to} {
         if {[dict get $c tag] eq "delay" && [dict get $c ns] eq $NS_DELAY} continue
         lappend kids $c
     }
+    if {!$sees} { set kids [NoUser $kids] }
     if {$id ne ""} { lappend kids [j stanza-id -ns $NS_SID -by $room -id $id] }
     dict set s children $kids
     dict set s ns ""

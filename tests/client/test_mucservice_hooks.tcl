@@ -214,6 +214,127 @@ proc bodies {nodes} {
     return $out
 }
 
+# -- the sender's real address (ROOMINFO sender_jids) -----------------------------
+
+set NURSE nurse@example.test/n
+
+# r1 with Romeo, Juliet (sees_jids 1), the nurse (0) and tybalt (says nothing,
+# a moderator of a non-anonymous room), INFO merged into the room's.
+proc namedRoom {info args} {
+    up {*}$args
+    tacky::xmpp::mucservice::mem room $::M $::R1 [dict merge {anonymity non} $info]
+    tacky::xmpp::mucservice::mem member $::M $::R1 romeo@example.test member -nick Romeo -sees-jids 1
+    tacky::xmpp::mucservice::mem member $::M $::R1 juliet@example.test member -nick Juliet -sees-jids 1
+    tacky::xmpp::mucservice::mem member $::M $::R1 nurse@example.test member -nick Nurse -sees-jids 0
+    tacky::xmpp::mucservice::mem member $::M $::R1 tybalt@example.test admin -nick Tybalt
+    foreach {full nick} [list $::ROMEO Romeo $::JULIET Juliet $::NURSE Nurse tybalt@example.test/t Tybalt] { enter $full $nick }
+}
+
+# Who of the room's four got a groupchat among NODES, and the real JIDs named
+# anywhere in each one's copies.
+proc namedTo {nodes} {
+    lmap u {romeo juliet nurse tybalt} {
+        set copies {}
+        foreach n $nodes {
+            if {[dict get $n tag] ne "message" || ![string match $u@* [attr $n to]]} continue
+            lappend copies [regexp -all -inline {jid='?"?([^'" ]+)} [::tacky::core::xml::write $n]]
+        }
+        list $u {*}[lmap c $copies { lmap {- j} $c { set j } }]
+    }
+}
+
+test mucservice-sender-jids-are-off-unless-the-room-asks {without ROOMINFO sender_jids no copy of a groupchat names its sender's real JID, in a non-anonymous room with receivers that see JIDs too} {*}$common -body {
+    namedRoom {}
+    namedTo [say $ROMEO hello c1]
+} -result {{romeo {}} {juliet {}} {nurse {}} {tybalt {}}}
+
+test mucservice-sender-jids-go-to-those-that-see-jids-alone {with sender_jids 1 the copy to a receiver whose member dict says sees_jids 1 has <item jid/> with the bare JID, the last child of muc#user and nothing else in it; the one that says 0 and the one that says nothing (a moderator, the room non-anonymous) get none; the right taken away by occupant_changed counts at once} {*}$common -body {
+    namedRoom {sender_jids 1}
+    set got [say $ROMEO hello c1]
+    set out [list [namedTo $got] [dict get [item [lindex [to $got $JULIET] 0]] attrs]]
+    tacky::xmpp::mucservice notify $::H occupant_changed $R1 juliet@example.test {sees_jids 0}
+    gather
+    lappend out [namedTo [say $ROMEO again c2]]
+} -result {{{romeo romeo@example.test} {juliet romeo@example.test} {nurse {}} {tybalt {}}} {jid romeo@example.test} {{romeo romeo@example.test} {juliet {}} {nurse {}} {tybalt {}}}}
+
+test mucservice-sender-jids-cover-every-message-that-has-an-author {a correction, a reaction and a member's message from outside name the author, by the member dict's jid, with the backend's item nodes; the room's own message and a remote member without a JID name nobody} {*}$common -body {
+    namedRoom {sender_jids 1}
+    say $ROMEO hello c1
+    set out {}
+    lappend out [lindex [namedTo [say $ROMEO hallo c2 "<replace xmlns='urn:xmpp:message-correct:0' id='c1'/>"]] 1]
+    xml "<message type='groupchat' from='$ROMEO' to='$R1' id='c3'><reactions xmlns='urn:xmpp:reactions:0' id='1'><reaction>x</reaction></reactions></message>"
+    lappend out [lindex [namedTo [gather]] 1]
+    tacky::xmpp::mucservice::mem remote $::M $R1 far@example.test [list nick Far jid far@example.test/desk item [list [j guest -ns urn:test:mux]]]
+    tacky::xmpp::mucservice::mem remote $::M $R1 tg:42 {nick Tg}
+    foreach mid {far@example.test tg:42 ""} {
+        tacky::xmpp::mucservice notify $::H message $R1 $mid [j message -id o1 { j body -body hi }]
+        set got [gather]
+        set m [lindex [lmap n [to $got $JULIET] { if {[dict get $n tag] ne "message"} continue; set n }] 0]
+        lappend out [lindex [namedTo $got] 1] [xsearch $m x -ns http://jabber.org/protocol/muc#user item guest -gather ns]
+    }
+    set out
+} -result {{juliet romeo@example.test} {juliet romeo@example.test} {juliet far@example.test} urn:test:mux {juliet {}} {} {juliet {}} {}}
+
+test mucservice-sender-jids-of-a-member-without-a-session {a member that posts without being in the room is named by the address it posted from, bare} {*}$common -body {
+    namedRoom {sender_jids 1}
+    tacky::xmpp::mucservice::mem member $::M $R1 paris@example.test member -nick Paris
+    lindex [namedTo [say paris@example.test/p hello c1]] 1
+} -result {juliet paris@example.test}
+
+test mucservice-sender-jids-are-not-in-what-the-backend-gets {post, -audience and reflected get the stanza with no real JID in it, so an archive or a copy to another room has none either} {*}$common -body {
+    set ::audienceSaw {}
+    namedRoom {sender_jids 1} -audience [tacky::xmpp::mucservice sync [list apply {{room stanza sessions} {
+        lappend ::audienceSaw $stanza
+        return $sessions
+    }}]]
+    set got [namedTo [say $ROMEO hello c1]]
+    settle 50
+    set seen [list {*}[lmap c [tacky::xmpp::mucservice::mem calls $::M post] { lindex $c 4 }] \
+        {*}[lmap c [tacky::xmpp::mucservice::mem calls $::M reflected] { lindex $c 2 }] {*}$::audienceSaw \
+        {*}[lmap r [tacky::xmpp::mucservice::mem archive $::M $R1] { dict get $r stanza }]]
+    list [lindex $got 1] [llength $seen] \
+        [lmap n $seen { list [xsearch $n body -get body] [regexp {romeo@example|muc#user} $n] }]
+} -result {{juliet romeo@example.test} 4 {{hello 0} {hello 0} {hello 0} {hello 0}}}
+
+test mucservice-sender-jids-a-senders-own-claim-is-stripped {what a sender writes of muc#user is taken out, in the message and in one it forwards from another room, whether the room asks for sender JIDs or not} {*}$common -body {
+    set out {}
+    foreach on {0 1} {
+        namedRoom [list sender_jids $on]
+        set x "<x xmlns='http://jabber.org/protocol/muc#user'><item jid='victim@example.test'/></x>"
+        set fwd "<forwarded xmlns='urn:xmpp:forward:0'><message xmlns='jabber:client' from='other@muc.example.test/V' type='groupchat'><body>old</body>$x</message></forwarded>"
+        set got [say $ROMEO hello c1 $x$fwd]
+        lappend out [namedTo $got] [xsearch [lindex [to $got $JULIET] 0] forwarded message body -get body]
+        if {!$on} cleanup
+    }
+    set out
+} -result {{{romeo {}} {juliet {}} {nurse {}} {tybalt {}}} old {{romeo romeo@example.test} {juliet romeo@example.test} {nurse {}} {tybalt {}}} old}
+
+test mucservice-sender-jids-left-in-an-archive-reach-only-those-that-see-jids {a history whose stanzas name their senders (the backend's own doing) loses that for a receiver with sees_jids 0, on a join and in MAM, in the room or not; one with sees_jids 1 gets it} {*}$common -body {
+    set ::hist {}
+    up
+    foreach {who sees} {juliet 1 nurse 0 tybalt 0} {
+        tacky::xmpp::mucservice::mem member $::M $R1 $who@example.test member -nick $who -sees-jids $sees
+    }
+    set stored [j message -type groupchat -from $R1/Romeo -id c1 {
+        j body -body hello
+        j x -ns http://jabber.org/protocol/muc#user { j item -jid romeo@example.test }
+    }]
+    rename ::tacky::xmpp::mucservice::mem::M_history ::keptHistory
+    proc ::tacky::xmpp::mucservice::mem::M_history {args} [list return [dict create complete 1 count 1 \
+        messages [list [dict create id 1 stamp 1700000000 stanza $stored]]]]
+    try {
+        set out {}
+        foreach who {juliet nurse} { lappend out [regexp -all romeo@example.test [enter $who@example.test/x $who]] }
+        foreach who {juliet nurse tybalt} {
+            lappend out [regexp -all romeo@example.test [iq set $who@example.test/x $R1 "<query xmlns='urn:xmpp:mam:2'/>"]]
+        }
+    } finally {
+        rename ::tacky::xmpp::mucservice::mem::M_history {}
+        rename ::keptHistory ::tacky::xmpp::mucservice::mem::M_history
+    }
+    set out
+} -result {1 0 1 0 0}
+
 test mucservice-history-seconds-or-since-alone-give-up-to-the-most {with no default history, <history seconds/> and <history since/> without maxstanzas replay the messages in that time, up to -history-max} {*}$common -body {
     up -history-default 0 -history-max 2
     enter $JULIET Juliet

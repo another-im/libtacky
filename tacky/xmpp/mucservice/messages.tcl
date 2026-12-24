@@ -16,18 +16,17 @@ namespace eval ::tacky::xmpp::mucservice {}
 proc ::tacky::xmpp::mucservice::Strip {room kids {keepnick 0}} {
     variable NS_SID
     variable NS_OCC
-    variable NS_USER
     variable NS_HATS
     variable NS_NICK
     variable NS_DELAY
     variable NS_MODERATE
     variable NS_RETRACT
     set out {}
-    foreach c $kids {
+    foreach c [NoUser $kids] {
         set ns [dict get $c ns]
         set tag [dict get $c tag]
         if {$tag eq "stanza-id" && $ns eq $NS_SID && [Bare [Attr $c by]] eq $room} continue
-        if {$ns in [list $NS_OCC $NS_USER $NS_HATS]} continue
+        if {$ns in [list $NS_OCC $NS_HATS]} continue
         if {$ns eq $NS_NICK && !$keepnick} continue
         if {$tag eq "delay" && $ns eq $NS_DELAY} continue
         if {!$keepnick} {
@@ -41,6 +40,18 @@ proc ::tacky::xmpp::mucservice::Strip {room kids {keepnick 0}} {
         lappend out $c
     }
     return $out
+}
+
+# KIDS without anything of muc#user, at any depth: a real JID is said by the
+# service alone (Named), and a message forwarded from a room (XEP-0297) may
+# carry its author's.
+proc ::tacky::xmpp::mucservice::NoUser {kids} {
+    variable NS_USER
+    lmap c $kids {
+        if {[dict get $c ns] eq $NS_USER} continue
+        if {[llength [Getd $c children]]} { dict set c children [NoUser [dict get $c children]] }
+        set c
+    }
 }
 
 # What a groupchat NODE is, for the rights it needs: subject, retract,
@@ -313,21 +324,46 @@ proc ::tacky::xmpp::mucservice::Reflect {H k out node mid oid kind nick sid} {
         RSet $k [list info subject] [xsearch $node subject -get body]
         RSet $k [list info subject_nick] $nick
     }
-    set live [Deliver $H $k $out [Full [Attr $node from]]]
+    set live [Deliver $H $k $out [Full [Attr $node from]] $mid]
     # The backend hears what went out, to whom, and whom it mentions (its
     # MUC/Sub fan-out, XEP-0452 marking); the answer is not waited for.
     Tell $H reflected $room $out $live [Mentions $H $k $node]
 }
 
 # Groupchat OUT (no `to`) to the room's sessions, or to those -audience
-# names and SENDER, the session whose post it is. Returns who got it.
-proc ::tacky::xmpp::mucservice::Deliver {H k out {sender ""}} {
+# names and SENDER, the session whose post it is. MID, its author, is named
+# by its real JID to those who may have it (Named). Returns who got it.
+proc ::tacky::xmpp::mucservice::Deliver {H k out {sender ""} {mid ""}} {
     set live [Audience $H $k $out $sender]
+    set named [Named $k $out $mid $sender]
     foreach to $live {
-        dict set out attrs to $to
-        Send $H $out
+        set s $out
+        if {$named ne "" && [RGet $k [list occ [MidOf $k $to] seesjids]] eq "1"} { set s $named }
+        dict set s attrs to $to
+        Send $H $s
     }
     return $live
+}
+
+# Groupchat OUT with its author MID's bare real JID, as a non-anonymous
+# room's archive has it (XEP-0313 5.1.2), and the backend's nodes of the
+# occupant's item beside it; "" when the room does not ask for that
+# (ROOMINFO's sender_jids) or the author has none. SENDER is the address a
+# post came from, for a member that has no session. For Deliver alone: OUT
+# as the backend gets it (post, -audience, reflected) names nobody.
+proc ::tacky::xmpp::mucservice::Named {k out mid sender} {
+    variable NS_USER
+    if {$mid eq "" || ![string is true -strict [Getd [RGet $k info] sender_jids 0]]} { return "" }
+    set e [RGet $k [list occ $mid]]
+    set real [Getd $e jid]
+    if {$real eq ""} { set real $sender }
+    if {$real eq ""} { set real [lindex [MidSessions $k $mid] 0] }
+    set real [Bare $real]
+    if {$real eq ""} { return "" }
+    dict lappend out children [j x -ns $NS_USER {
+        j item -jid $real { foreach n [Getd $e item] { j #as-is $n } }
+    }]
+    return $out
 }
 
 # Which of room K's sessions get OUT: all without -audience, else those of
@@ -794,7 +830,7 @@ proc ::tacky::xmpp::mucservice::Relay {H k mid stanza opts} {
     }
     Recent $k c [Attr $stanza id] $mid $oid
     Recent $k s $sid $mid $oid
-    Deliver $H $k $out
+    Deliver $H $k $out "" $mid
 }
 
 # The backend's answer to a post it held ({pending TOKEN}): reflected
@@ -849,5 +885,5 @@ proc ::tacky::xmpp::mucservice::Retracted {H k id opts} {
         j body -body "This message was retracted."
     }]
     RecentForget $k $id
-    Deliver $H $k $m
+    Deliver $H $k $m "" $author
 }
