@@ -106,7 +106,9 @@
  *     audio; a resume from sleep invalidated the endpoint) and a restart did
  *     not bring it back. Both libraries restart such a side by themselves:
  *     reopened on its device (libtackymedia: a pinned one that no longer
- *     opens gives way to the default, said as deviceFallback) and started;
+ *     opens gives way to the default, said as deviceFallback;
+ *     libtackymedia_webrtc: likewise one its sound server came back without)
+ *     and started;
  *     a first restart that heals it says nothing. One that did not is this
  *     event, once per loss, and the restarts go on, 1 s doubling to 10 s,
  *     while the side is attached; meanwhile it sends or plays nothing and

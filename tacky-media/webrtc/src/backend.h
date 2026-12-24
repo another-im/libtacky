@@ -4,6 +4,7 @@
 
 #include "tacky_media.h"
 #include "common.h"
+#include "pulse_guard.h"
 
 #include <atomic>
 #include <deque>
@@ -206,7 +207,9 @@ struct Engine {
     uint64_t adm_made = 0;  // factories' device modules made, for the test hook
     // No platform module opened: adm is libwebrtc's dummy, which moves no
     // audio, and every attachAudio says so.
-    bool no_audio_device = false;
+    // Until the sound server it wanted is there (audio_watch.cc, which
+    // clears this on the worker thread).
+    std::atomic<bool> no_audio_device{false};
     webrtc::scoped_refptr<webrtc::PeerConnectionFactoryInterface> factory;
     std::vector<tacky_media_backend*> backends;  // open
     size_t live = 0;                             // pcs open, of every backend
@@ -235,8 +238,17 @@ struct AudioDevice {
     std::string name;
     std::string id;
     bool is_default;
+    // The module gives this device no id (libwebrtc's PulseAudio one, any):
+    // `id` is its place in the list, another device's once the list changes.
+    bool by_place = false;
 };
+// The platform's module, initialised, or null; `server` is told of its
+// connection to the sound server, where it makes one.
+webrtc::scoped_refptr<webrtc::AudioDeviceModule> CreatePlatformAdm(
+    const webrtc::Environment& env, const std::shared_ptr<SoundServer>& server);
+// That one, or a test rig's, or libwebrtc's dummy when none opens.
 webrtc::scoped_refptr<webrtc::AudioDeviceModule> CreateAdm(const webrtc::Environment& env,
+                                                           const std::shared_ptr<SoundServer>& server,
                                                            bool* no_device);
 // null_adm.cc: the module of TACKY_MEDIA_WEBRTC_DUMMY_AUDIO, silence on a 10 ms clock.
 webrtc::scoped_refptr<webrtc::AudioDeviceModule> CreateNullAdm(int tone_hz = 0);
@@ -248,23 +260,37 @@ std::vector<AudioDevice> AudioDevices(webrtc::scoped_refptr<webrtc::AudioDeviceM
                                       bool capture);
 // Whether the device module records or plays now.
 bool AudioRunning(bool capture);
+// The name device `id` had in the list the caller last got from AudioDevices,
+// where its id is only a place in that list; else "".
+std::string AudioDeviceName(bool capture, const std::string& id);
 // The index of device `id` among `adm`'s (its id, the part after another
-// backend's `<backend>:`, or its name), or -1; on the worker thread.
+// backend's `<backend>:`, or its name), or -1; with a `name`
+// (AudioDeviceName), of the one so named. On the thread `adm` is used on
+// (the worker, but for a module not in use yet).
 int AudioDeviceIndex(webrtc::scoped_refptr<webrtc::AudioDeviceModule> adm, bool capture,
-                     const std::string& id);
+                     const std::string& id, const std::string& name);
 
 // audio_watch.cc: a side of the device module that stopped by itself and did
 // not come back at a first restart (audio_watch.h): its kind, the device the
 // caller picked ("" the default) and why. From the worker thread.
-using AudioLostFn = std::function<void(bool capture, const std::string& id, const std::string& why)>;
-// `inner` watched, on the worker thread (desktop; not the dummy module).
+// Or, `fallback`, a picked device the sound server came back without: the
+// side is on the default.
+using AudioTellFn =
+    std::function<void(bool capture, const std::string& id, const std::string& why, bool fallback)>;
+// `inner` watched, on the worker thread (desktop; not the dummy module,
+// unless it stands in for one whose sound server is away). When `server`
+// goes, a new platform module, of `env`, takes its place once one is back.
 webrtc::scoped_refptr<webrtc::AudioDeviceModule> WatchAdm(
-    webrtc::scoped_refptr<webrtc::AudioDeviceModule> inner, AudioLostFn on_lost);
+    webrtc::scoped_refptr<webrtc::AudioDeviceModule> inner, const webrtc::Environment& env,
+    std::shared_ptr<SoundServer> server, AudioTellFn tell);
+// The sound server of the module watched is gone, and not back yet: what the
+// module is asked for is noted, and done then. On the worker thread.
+bool AudioWatchAway();
 // On the worker thread, before the watched module is let go: no look after.
 void AudioWatchStop();
 // The device the caller picked for a side ("" the default), which a restart
-// opens again; from any thread.
-void AudioWatchPin(bool capture, const std::string& id);
+// opens again, and its AudioDeviceName; from any thread.
+void AudioWatchPin(bool capture, const std::string& id, const std::string& name);
 
 // facing: 0 unknown, 1 front, 2 back, as in rtc-mv.
 struct CameraInfo {

@@ -105,6 +105,15 @@ class AudioWatch {
         idle_ticks_ = 0;
     }
 
+    // The side was opened at `now` on a sound server that came back: its
+    // next restart, if it needs one, is a second away and not a whole
+    // backoff, and a loss already said is not said again.
+    void Reopened(int64_t now) {
+        Restarted(now);
+        if (attempts_ > 1) attempts_ = 1;
+        next_try_ = now + Backoff(1);
+    }
+
     int attempts() const { return attempts_; }
     bool lost() const { return lost_said_; }
 

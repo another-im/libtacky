@@ -619,12 +619,15 @@ class AudioStatsCb : public RTCStatsCollectorCallback {
 // older caller's advisory `error op attachAudio`. The watch goes on
 // restarting it; nothing for the caller to do but tell the user. g_ops is
 // only tried, as in AudioStatsTick, and the try made again shortly.
-void EmitAudioLost(bool capture, const std::string& id, const std::string& why) {
+// `fallback`: a picked device the sound server came back without,
+// deviceFallback.
+void EmitAudio(bool capture, const std::string& id, const std::string& why, bool fallback) {
     Engine* e = E();
     std::unique_lock<std::mutex> ops(g_ops, std::try_to_lock);
     if (!ops.owns_lock()) {
         TaskQueueBase::Current()->PostDelayedTask(
-            [capture, id, why] { EmitAudioLost(capture, id, why); }, TimeDelta::Millis(50));
+            [capture, id, why, fallback] { EmitAudio(capture, id, why, fallback); },
+            TimeDelta::Millis(50));
         return;
     }
     auto kind = capture ? TACKY_MEDIA_DEVICE_CAPTURE : TACKY_MEDIA_DEVICE_PLAYBACK;
@@ -632,6 +635,10 @@ void EmitAudioLost(bool capture, const std::string& id, const std::string& why) 
     for (tacky_media_backend* b : e->backends) {
         for (auto& pc : b->pcs) {
             if (pc->closed || pc->preview || !pc->audio) continue;
+            if (fallback) {
+                EmitFallback(pc->tag, kind, id, why);
+                continue;
+            }
             if ((b->cfg.abi & 0xffffu) < 1) {
                 EmitError(pc->tag, "attachAudio", why, false, kind);
                 continue;
@@ -684,13 +691,19 @@ bool MakeFactory() {
     Environment env = *deps.env;
     Thread* signaling = e->signaling.get();
     e->adm = e->worker->BlockingCall([&] {
-        scoped_refptr<AudioDeviceModule> adm = CreateAdm(env, &E()->no_audio_device);
+        auto server = std::make_shared<SoundServer>();
+        bool no_device = false;
+        scoped_refptr<AudioDeviceModule> adm = CreateAdm(env, server, &no_device);
+        E()->no_audio_device = no_device;
 #if !defined(WEBRTC_ANDROID)
         // A platform module (or the rigs' null one) watched: a side that
-        // stops by itself is started again (audio_watch.cc).
-        if (adm != nullptr && !E()->no_audio_device) {
-            adm = WatchAdm(adm, [signaling](bool capture, const std::string& id, const std::string& why) {
-                signaling->PostTask([capture, id, why] { EmitAudioLost(capture, id, why); });
+        // stops by itself is started again (audio_watch.cc). The dummy too
+        // when a sound server is only away: it may come back in the call.
+        if (adm != nullptr && (!no_device || server->gone)) {
+            adm = WatchAdm(adm, env, server,
+                           [signaling](bool capture, const std::string& id, const std::string& why,
+                                       bool fallback) {
+                signaling->PostTask([capture, id, why, fallback] { EmitAudio(capture, id, why, fallback); });
             });
         }
 #endif
@@ -1775,7 +1788,7 @@ int tacky_media_enumerate_audio_devices(tacky_media_backend* b, tacky_media_devi
     if (own) {
         adm = E()->worker->BlockingCall([] {
             bool no_device = false;
-            return CreateAdm(webrtc::CreateEnvironment(), &no_device);
+            return CreateAdm(webrtc::CreateEnvironment(), nullptr, &no_device);
         });
     }
     std::vector<AudioDevice> capture = AudioDevices(adm, true);

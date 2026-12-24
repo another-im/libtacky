@@ -1522,6 +1522,20 @@ test-media-webrtc: | $(if $(filter all dist media webrtc,$(MAKECMDGOALS)),webrtc
 	 $(MAKE) -f $(firstword $(MAKEFILE_LIST)) tacky-media-checkout libressl; \
 	 $(TACKY_MEDIA_MAKE) test-webrtc
 
+## test-sound-server: calls over a real sound server, PulseAudio's and then
+##   PipeWire's, private to the test, that is killed and started again under
+##   them: the sound back in the same call, on the devices picked, muted or
+##   not, with a hang-up or a switch at every point of it
+##   (tacky-media/tests/test_sound_server.c), for each media library built.
+##   Runs in the sound image, after test-media-webrtc in the build image has
+##   built it (about 5 min a library):
+##       docker/run.sh make test-media-webrtc && docker/run.sh sound make test-sound-server
+##   Not part of the gate (there is no sound server in the build image).
+.PHONY: test-sound-server
+test-sound-server:
+	@set -e; for t in $(wildcard $(TACKY_MEDIA_BUILD)/tacky_media/test_sound_server $(TACKY_MEDIA_BUILD)/tacky_media/test_sound_server_webrtc); do \
+	   echo "-- $$t"; $(TACKY_MEDIA_DIR)/tests/sound_server.sh run $$t; done
+
 ## test-libressl: what tacky-media/patches/libressl-*.patch fix, against the LibreSSL the
 ##   tree links (tests/c/test_libressl_dtls_mtu.c: a DTLS handshake nobody
 ##   answers, with a BIO like libdatachannel's, outlives its third retransmission;

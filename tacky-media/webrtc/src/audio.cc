@@ -3,6 +3,7 @@
 #include "mic_gain.h"
 
 #include <cstdlib>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -12,7 +13,10 @@
 namespace tackywebrtc {
 using namespace webrtc;
 
-std::vector<AudioDevice> AudioDevices(scoped_refptr<AudioDeviceModule> adm, bool capture) {
+namespace {
+
+// On the calling thread.
+std::vector<AudioDevice> ListDevices(AudioDeviceModule* adm, bool capture) {
     std::vector<AudioDevice> out;
 #if defined(WEBRTC_ANDROID)
     // Android routes audio itself; its device module has no device names,
@@ -23,18 +27,34 @@ std::vector<AudioDevice> AudioDevices(scoped_refptr<AudioDeviceModule> adm, bool
     return out;
 #endif
     if (adm == nullptr) return out;
-    E()->worker->BlockingCall([&] {
-        int16_t count = capture ? adm->RecordingDevices() : adm->PlayoutDevices();
-        for (int16_t i = 0; i < count; i++) {
-            char name[kAdmMaxDeviceNameSize] = {0};
-            char guid[kAdmMaxGuidSize] = {0};
-            int32_t rc = capture ? adm->RecordingDeviceName(i, name, guid)
-                                 : adm->PlayoutDeviceName(i, name, guid);
-            if (rc != 0) continue;
-            std::string id = guid[0] != '\0' ? std::string(guid) : std::to_string(i);
-            out.push_back({name, id, i == 0});
-        }
-    });
+    int16_t count = capture ? adm->RecordingDevices() : adm->PlayoutDevices();
+    for (int16_t i = 0; i < count; i++) {
+        char name[kAdmMaxDeviceNameSize] = {0};
+        char guid[kAdmMaxGuidSize] = {0};
+        int32_t rc = capture ? adm->RecordingDeviceName(i, name, guid)
+                             : adm->PlayoutDeviceName(i, name, guid);
+        if (rc != 0) continue;
+        std::string id = guid[0] != '\0' ? std::string(guid) : std::to_string(i);
+        out.push_back({name, id, i == 0, guid[0] == '\0'});
+    }
+    return out;
+}
+
+// The lists AudioDevices answered last, [1] capture.
+std::mutex listed_mu;
+std::vector<AudioDevice> listed[2];
+
+}  // namespace
+
+std::vector<AudioDevice> AudioDevices(scoped_refptr<AudioDeviceModule> adm, bool capture) {
+#if defined(WEBRTC_ANDROID)
+    return ListDevices(adm.get(), capture);
+#endif
+    if (adm == nullptr) return {};
+    std::vector<AudioDevice> out =
+        E()->worker->BlockingCall([&] { return ListDevices(adm.get(), capture); });
+    std::lock_guard<std::mutex> guard(listed_mu);
+    listed[capture ? 1 : 0] = out;
     return out;
 }
 
@@ -42,10 +62,17 @@ bool AudioRunning(bool capture) {
     Engine* e = E();
     if (e->adm == nullptr) return false;
     return e->worker->BlockingCall(
-        [&] { return capture ? e->adm->Recording() : e->adm->Playing(); });
+        [&] { return !AudioWatchAway() && (capture ? e->adm->Recording() : e->adm->Playing()); });
 }
 
-namespace {
+std::string AudioDeviceName(bool capture, const std::string& id) {
+    std::lock_guard<std::mutex> guard(listed_mu);
+    for (const AudioDevice& d : listed[capture ? 1 : 0]) {
+        // Not the default's: that is whichever is the default then.
+        if (d.id == id) return d.by_place && !d.is_default ? d.name : "";
+    }
+    return "";
+}
 
 // libwebrtc addresses devices by index; -1 when the id is unknown.
 //
@@ -57,13 +84,18 @@ namespace {
 // part after the colon is matched too, and the human-readable name last: the
 // alternative was "output device unavailable, using default" on every call
 // after switching backends, for a device that is right there.
-int IndexOf(bool capture, const std::string& id) { return AudioDeviceIndex(E()->adm, capture, id); }
-
-}  // namespace
-
-int AudioDeviceIndex(scoped_refptr<AudioDeviceModule> adm, bool capture, const std::string& id) {
+int AudioDeviceIndex(scoped_refptr<AudioDeviceModule> adm, bool capture, const std::string& id,
+                     const std::string& name) {
     if (id.empty()) return -1;
-    std::vector<AudioDevice> devices = AudioDevices(adm, capture);
+    std::vector<AudioDevice> devices = ListDevices(adm.get(), capture);
+    if (!name.empty()) {
+        // In its old place if it is still there: two may have one name.
+        int found = -1;
+        for (size_t i = 0; i < devices.size(); i++) {
+            if (devices[i].name == name && (found < 0 || devices[i].id == id)) found = static_cast<int>(i);
+        }
+        return found;
+    }
     for (size_t i = 0; i < devices.size(); i++) {
         if (devices[i].id == id) return static_cast<int>(i);
     }
@@ -117,16 +149,21 @@ bool UseDevice(bool capture, int index) {
 void SelectDevice(uint64_t tag, bool capture, const std::string& id) {
     if (id.empty()) return;
     auto kind = capture ? TACKY_MEDIA_DEVICE_CAPTURE : TACKY_MEDIA_DEVICE_PLAYBACK;
-    int index = IndexOf(capture, id);
-    if (index < 0) {
-        AudioWatchPin(capture, "");
-        EmitFallback(tag, kind, id, "no such device in this backend");
-        return;
-    }
-    bool ok = UseDevice(capture, index);
-    // What a restart of the side opens again (audio_watch.cc).
-    AudioWatchPin(capture, ok ? id : "");
-    if (!ok) EmitFallback(tag, kind, id, "device could not be opened");
+    // Looked up and used in one go on the worker: a sound server back in
+    // between numbers its devices anew.
+    const std::string name = AudioDeviceName(capture, id);
+    const char* why = E()->worker->BlockingCall([&]() -> const char* {
+        int index = AudioWatchAway() ? -1 : AudioDeviceIndex(E()->adm, capture, id, name);
+        bool ok = index >= 0 && UseDevice(capture, index);
+        // What a restart of the side opens again (audio_watch.cc), and what
+        // a sound server that is away, or went just now, is asked for when
+        // it is back.
+        bool keep = ok || AudioWatchAway();
+        AudioWatchPin(capture, keep ? id : "", name);
+        if (keep) return nullptr;
+        return index < 0 ? "no such device in this backend" : "device could not be opened";
+    });
+    if (why != nullptr) EmitFallback(tag, kind, id, why);
 }
 
 // Called under g_ops only (AudioAttach, AudioSetVolume), so the policy needs
@@ -170,10 +207,24 @@ void MuteLocalAudio(Peer* peer, bool muted) {
 
 }  // namespace
 
+scoped_refptr<AudioDeviceModule> CreatePlatformAdm(const Environment& env,
+                                                   const std::shared_ptr<SoundServer>& server) {
+#if defined(WEBRTC_ANDROID)
+    scoped_refptr<AudioDeviceModule> adm = CreateJavaAdm(env);
+#else
+    auto adm = CreateAudioDeviceModule(env, AudioDeviceModule::kPlatformDefaultAudio);
+#endif
+    SoundServerScope scope(server);
+    if (adm != nullptr && adm->Init() == 0) return adm;
+    if (server != nullptr && server->asked) server->gone = true;
+    return nullptr;
+}
+
 // libwebrtc's dummy module stands in when no platform module opens, so a
 // call still connects; it moves no audio (*no_device set), and AudioAttach
 // says so.
-scoped_refptr<AudioDeviceModule> CreateAdm(const Environment& env, bool* no_device) {
+scoped_refptr<AudioDeviceModule> CreateAdm(const Environment& env,
+                                           const std::shared_ptr<SoundServer>& server, bool* no_device) {
     *no_device = false;
     const char* tone = getenv("TACKY_MEDIA_WEBRTC_TONE_AUDIO");
     if (getenv("TACKY_MEDIA_WEBRTC_DUMMY_AUDIO") != nullptr || tone != nullptr) {
@@ -188,12 +239,8 @@ scoped_refptr<AudioDeviceModule> CreateAdm(const Environment& env, bool* no_devi
         null->Init();
         return null;
     }
-#if defined(WEBRTC_ANDROID)
-    scoped_refptr<AudioDeviceModule> adm = CreateJavaAdm(env);
-#else
-    auto adm = CreateAudioDeviceModule(env, AudioDeviceModule::kPlatformDefaultAudio);
-#endif
-    if (adm != nullptr && adm->Init() == 0) return adm;
+    scoped_refptr<AudioDeviceModule> adm = CreatePlatformAdm(env, server);
+    if (adm != nullptr) return adm;
     *no_device = true;
     adm = CreateAudioDeviceModule(env, AudioDeviceModule::kDummyAudio);
     if (adm != nullptr) adm->Init();
@@ -224,7 +271,7 @@ void AudioSetDevice(Peer* peer, bool capture, const std::string& id) {
         SelectDevice(peer->tag(), capture, id);
         return;
     }
-    AudioWatchPin(capture, "");
+    AudioWatchPin(capture, "", "");
     UseDevice(capture, 0);
 }
 
