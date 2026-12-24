@@ -6210,6 +6210,15 @@ tacky::type tacky_messagestore {
         return
     }
 
+    # Whose key signed the row, known after it was stored (message.tcl
+    # SetSigner).
+    method setSenderFp {chatJid ts fp} {
+        set ts [Int $ts]
+        $db eval {UPDATE chat_message SET sender_fp=$fp
+            WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}
+        return
+    }
+
     # The OMEMO versions a row of ours went out in, as its stanza was built
     # again (a retry, an upload that finished): `v2`, `legacy`, both, or ""
     # for none.
@@ -6853,7 +6862,7 @@ tacky::type tacky_messagestore {
                    invite invite_room invite_id invite_state unreadable_run notice location
                    attach_to attached_ts attach poll contact quick} { dict unset d $k }
         if {[dict getdef $d unreadable ""] eq ""} { dict unset d unreadable }
-        if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] in {omemo matrix mls}
+        if {$options(-sendertrustcmd) ne "" && [dict get $d encryption] in {omemo matrix mls openpgp}
                 && [dict get $d sender_fp] ne ""
                 && [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]]} {
             dict set d untrusted_sender 1

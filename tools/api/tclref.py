@@ -47,6 +47,7 @@ PACKAGES = [
     ('tacky::xmpp::otr', 'tacky/xmpp', ['tacky/xmpp/otr.tcl'], None),
     ('tacky::xmpp::mtproto', 'tacky/xmpp', ['tacky/xmpp/mtproto.tcl'], None),
     ('tacky::xmpp::matrix', 'tacky/xmpp', ['tacky/xmpp/matrix.tcl'], None),
+    ('tacky::xmpp::ox', 'tacky/xmpp', ['tacky/xmpp/ox.tcl'], None),
     ('tacky::xmpp::chatmail', 'tacky/xmpp/chatmail',
      ['tacky/xmpp/chatmail/chatmail.tcl', 'tacky/xmpp/chatmail/mime.tcl',
       'tacky/xmpp/chatmail/autocrypt.tcl', 'tacky/xmpp/chatmail/securejoin.tcl',

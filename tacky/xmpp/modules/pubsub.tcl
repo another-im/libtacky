@@ -443,7 +443,12 @@ tacky::type tacky_pubsub {
                 && !([catch {$client readyAdopted} adopted] == 0 && $adopted)} {
             set RecheckTimer [tacky::clock after $RecheckDelayMs [mymethod Recheck]]
         }
-        if {[$client kind] eq "client"} { $self DropMlsNode }
+        if {[$client kind] eq "client"} {
+            $self DropMlsNode
+            # An OpenPGP key of ours still on PEP while OpenPGP is off here:
+            # turned off while offline, or a 1.3 beta's (ox.tcl Leave).
+            if {![$client has ox]} { catch {::tacky::xmpp::client::ox::Leave $client} }
+        }
     }
 
     # The MLS key packages a 1.3 beta published (its PEP node

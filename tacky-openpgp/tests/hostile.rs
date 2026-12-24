@@ -1,0 +1,317 @@
+//! What a stranger's key or message may do and cost (src/lib.rs' header):
+//! every limit reached and refused, a revoked key and subkey, other people's
+//! certifications, weak hashes and the secret keys this crate never takes.
+
+use std::time::{Duration, Instant};
+
+use pgp::composed::{
+    Deserializable, KeyType, MessageBuilder, SecretKeyParamsBuilder, SignedPublicKey, SignedSecretKey,
+};
+use pgp::crypto::hash::HashAlgorithm;
+use pgp::crypto::sym::SymmetricKeyAlgorithm;
+use pgp::packet::{
+    PacketTrait, PublicKeyEncryptedSessionKey, Signature, SignatureConfig, SignatureType, Subpacket, SubpacketData,
+    SymEncryptedProtectedData,
+};
+use pgp::ser::Serialize;
+use pgp::types::{KeyDetails, Password, StringToKey, Tag, Timestamp};
+use rand::rand_core::UnwrapErr;
+use rand::rngs::SysRng;
+use tacky_openpgp::{self as openpgp, Error, MAX_ESKS, MAX_KEY, MAX_KEY_PARTS, MAX_SIGNATURES};
+
+fn rng() -> UnwrapErr<SysRng> {
+    UnwrapErr(SysRng)
+}
+
+fn secret_of(k: &openpgp::Keypair) -> SignedSecretKey {
+    SignedSecretKey::from_bytes(&k.secret[..]).unwrap()
+}
+
+fn public_of(k: &openpgp::Keypair) -> SignedPublicKey {
+    SignedPublicKey::from_bytes(&k.public[..]).unwrap()
+}
+
+/// A signature config of `by`'s, made `at`, naming its issuer.
+fn config(by: &SignedSecretKey, typ: SignatureType, at: u32) -> SignatureConfig {
+    let mut c = SignatureConfig::from_key(&mut rng(), &by.primary_key, typ).unwrap();
+    c.hashed_subpackets = vec![
+        Subpacket::regular(SubpacketData::SignatureCreationTime(Timestamp::from_secs(at))).unwrap(),
+        Subpacket::regular(SubpacketData::IssuerFingerprint(by.fingerprint())).unwrap(),
+    ];
+    c
+}
+
+/// `packets` as the inside of a SEIPDv1 message to `to`.
+fn seal(packets: &[u8], to: &openpgp::Keypair) -> Vec<u8> {
+    let alg = SymmetricKeyAlgorithm::AES128;
+    let key = alg.new_session_key(&mut rng());
+    let sub = &public_of(to).public_subkeys[0];
+    let mut out = Vec::new();
+    PublicKeyEncryptedSessionKey::from_session_key_v3(&mut rng(), &key, alg, &sub.key, true)
+        .unwrap()
+        .to_writer_with_header(&mut out)
+        .unwrap();
+    SymEncryptedProtectedData::encrypt_seipdv1(&mut rng(), alg, key.as_ref(), packets)
+        .unwrap()
+        .to_writer_with_header(&mut out)
+        .unwrap();
+    out
+}
+
+/// A new-format packet.
+fn packet(tag: u8, body: &[u8]) -> Vec<u8> {
+    let mut out = vec![0xc0 | tag, 255];
+    out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    out.extend_from_slice(body);
+    out
+}
+
+fn literal(text: &[u8]) -> Vec<u8> {
+    packet(11, &[b"b\0\0\0\0\0", text].concat())
+}
+
+/// A compressed packet of no compression (algorithm 0).
+fn stored(inner: &[u8]) -> Vec<u8> {
+    packet(8, &[&[0], inner].concat())
+}
+
+fn quick<T>(what: &str, f: impl FnOnce() -> T) -> T {
+    let t = Instant::now();
+    let r = f();
+    let took = t.elapsed();
+    eprintln!("{what}: {took:?}");
+    // Room for an unoptimised build on a loaded machine; what it guards
+    // against takes minutes.
+    assert!(took < Duration::from_secs(5), "{what} took {took:?}");
+    r
+}
+
+#[test]
+fn a_message_of_many_signatures_is_refused_before_it_is_hashed() {
+    let a = openpgp::keygen("", "ann@example.org").unwrap();
+    let sk = secret_of(&a);
+    let text = vec![b'x'; 1 << 20];
+    let signed = |n: usize| {
+        let mut m = MessageBuilder::from_bytes("", text.clone());
+        for _ in 0..n {
+            m.sign(&sk.primary_key, Password::empty(), HashAlgorithm::Sha256);
+        }
+        seal(&m.to_vec(&mut rng()).unwrap(), &a)
+    };
+    let d = openpgp::decrypt(&signed(MAX_SIGNATURES), &a.secret, b"", &[&a.public], 0).unwrap();
+    assert!(d.valid);
+    let over = signed(MAX_SIGNATURES + 1);
+    assert_eq!(openpgp::decrypt(&over, &a.secret, b"", &[&a.public], 0).unwrap_err(), Error::Message);
+    // Thousands of one-pass signatures ahead of the text, bytes each.
+    let ops = packet(4, &[3, 0, 8, 22, 1, 2, 3, 4, 5, 6, 7, 8, 0]);
+    let flood = seal(&[ops.repeat(20_000), literal(&text)].concat(), &a);
+    quick("20000 signatures over 1 MiB", || {
+        assert_eq!(openpgp::decrypt(&flood, &a.secret, b"", &[&a.public], 0).unwrap_err(), Error::Message);
+    });
+}
+
+#[test]
+fn a_message_of_many_recipients_is_refused_over_the_limit() {
+    let a = openpgp::keygen("", "ann@example.org").unwrap();
+    let b = openpgp::keygen("", "bob@example.org").unwrap();
+    // Anonymous ones to someone else first: each is tried with our key.
+    let esk = |to: &openpgp::Keypair| {
+        let sub = &public_of(to).public_subkeys[0];
+        let key = SymmetricKeyAlgorithm::AES128.new_session_key(&mut rng());
+        let mut out = Vec::new();
+        PublicKeyEncryptedSessionKey::from_session_key_v3(&mut rng(), &key, SymmetricKeyAlgorithm::AES128, &sub.key, true)
+            .unwrap()
+            .to_writer_with_header(&mut out)
+            .unwrap();
+        out
+    };
+    let other = esk(&b);
+    let mine = seal(&literal(b"hi"), &a);
+    let many = [other.repeat(MAX_ESKS - 1), mine.clone()].concat();
+    quick("a message to 1024", || {
+        assert_eq!(&openpgp::decrypt(&many, &a.secret, b"", &[], 0).unwrap().plain[..], b"hi");
+    });
+    let over = [other.repeat(MAX_ESKS), mine].concat();
+    assert_eq!(openpgp::decrypt(&over, &a.secret, b"", &[], 0).unwrap_err(), Error::Message);
+}
+
+#[test]
+fn compressed_packets_nest_once() {
+    let a = openpgp::keygen("", "ann@example.org").unwrap();
+    let open = |inner: Vec<u8>| openpgp::decrypt(&seal(&inner, &a), &a.secret, b"", &[], 0).map(|d| d.plain.to_vec());
+    assert_eq!(open(literal(b"hi")).unwrap(), b"hi");
+    assert_eq!(open(stored(&literal(b"hi"))).unwrap(), b"hi");
+    assert_eq!(open(stored(&stored(&literal(b"hi")))).unwrap(), b"hi");
+    assert_eq!(open(stored(&stored(&stored(&literal(b"hi"))))).unwrap_err(), Error::Message);
+    let mut deep = literal(b"hi");
+    for _ in 0..2_000 {
+        deep = stored(&deep);
+    }
+    quick("2000 compressed packets deep", || assert_eq!(open(deep).unwrap_err(), Error::Message));
+    // An encrypted message inside an encrypted one is not text.
+    assert_eq!(open(seal(&literal(b"hi"), &a)).unwrap_err(), Error::Message);
+}
+
+#[test]
+fn a_passphrase_message_may_not_ask_for_gigabytes() {
+    let sealed = |t: u8, m_enc: u8| {
+        let mut m = MessageBuilder::from_bytes("", &b"x"[..]).seipd_v1(&mut rng(), SymmetricKeyAlgorithm::AES128);
+        m.encrypt_with_password(StringToKey::new_argon2(&mut rng(), 1, 1, 10), &Password::from("pw")).unwrap();
+        let mut out = m.to_vec(&mut rng()).unwrap();
+        // The S2K is the SKESK's third byte on: type 4, salt 16, t, p, m.
+        let at = out.windows(2).position(|w| w == [7, 4]).unwrap() + 1;
+        assert_eq!(out[at + 17..at + 20], [1, 1, 10]);
+        (out[at + 17], out[at + 19]) = (t, m_enc);
+        out
+    };
+    let own = sealed(1, 10);
+    assert_eq!(&openpgp::symmetric_decrypt(&own, b"pw", &[], 0).unwrap().plain[..], b"x");
+    quick("Argon2 with 2 TiB", || {
+        assert_eq!(openpgp::symmetric_decrypt(&sealed(1, 31), b"pw", &[], 0).unwrap_err(), Error::Message);
+    });
+    assert_eq!(openpgp::symmetric_decrypt(&sealed(200, 10), b"pw", &[], 0).unwrap_err(), Error::Message);
+}
+
+#[test]
+fn a_key_over_the_limits_is_refused() {
+    let a = openpgp::keygen("Ann", "ann@example.org").unwrap();
+    let mut big = a.public.clone();
+    big.extend(packet(13, &vec![b'u'; MAX_KEY]));
+    assert_eq!(openpgp::fingerprint(&big).unwrap_err(), Error::Key);
+    let sk = secret_of(&a);
+    let user = &sk.details.users[0];
+    let sig = config(&sk, SignatureType::CertGeneric, 1_800_000_000)
+        .sign_certification(&sk.primary_key, sk.primary_key.public_key(), &Password::empty(), Tag::UserId, &user.id)
+        .unwrap();
+    let with = |n: usize| {
+        let mut k = public_of(&a);
+        k.details.users[0].signatures = vec![sig.clone(); n];
+        k.to_bytes().unwrap()
+    };
+    quick("a key of 1000 signatures", || openpgp::minimal(&with(1_000)).unwrap());
+    assert_eq!(openpgp::minimal(&with(MAX_KEY_PARTS + 1)).unwrap_err(), Error::Key);
+}
+
+#[test]
+fn a_key_keeps_only_what_its_holder_signed_last() {
+    let a = openpgp::keygen("Ann", "ann@example.org").unwrap();
+    let b = openpgp::keygen("Bob", "bob@example.org").unwrap();
+    let (sk, other) = (secret_of(&a), secret_of(&b));
+    let mut k = public_of(&a);
+    let id = k.details.users[0].id.clone();
+    let cert = |by: &SignedSecretKey, at| -> Signature {
+        config(by, SignatureType::CertGeneric, at)
+            .sign_certification_third_party(&by.primary_key, &Password::empty(), &k.primary_key, Tag::UserId, &id)
+            .unwrap()
+    };
+    let (theirs, newer) = (cert(&other, 1_900_000_000), cert(&sk, 1_900_000_001));
+    // Another's certification beside our own: a GnuPG key signed at a
+    // keysigning party. It read as no key at all.
+    k.details.users[0].signatures.push(theirs);
+    k.details.users[0].signatures.push(newer.clone());
+    let bytes = k.to_bytes().unwrap();
+    assert_eq!(openpgp::fingerprint(&bytes).unwrap(), a.fpr);
+    let small = openpgp::minimal(&bytes).unwrap();
+    let read = SignedPublicKey::from_bytes(&small[..]).unwrap();
+    assert_eq!(read.details.users[0].signatures, [newer]);
+    assert_eq!(openpgp::minimal(&small).unwrap(), small, "minimal once is minimal");
+    // It still encrypts, and a user id nobody certified is gone.
+    assert!(openpgp::encrypt(b"x", &[&small], None, true).is_ok());
+    let mut forged = public_of(&a);
+    forged.details.users[0].id = public_of(&b).details.users[0].id.clone();
+    assert_eq!(openpgp::minimal(&forged.to_bytes().unwrap()).unwrap_err(), Error::Key);
+}
+
+#[test]
+fn a_revoked_key_and_a_revoked_subkey_are_not_used() {
+    let a = openpgp::keygen("Ann", "ann@example.org").unwrap();
+    let b = openpgp::keygen("Bob", "bob@example.org").unwrap();
+    let (sk, other) = (secret_of(&a), secret_of(&b));
+    let msg = openpgp::encrypt(b"signed", &[&b.public], Some((&a.secret, b"")), true).unwrap();
+    let mut revoked = public_of(&a);
+    revoked.details.revocation_signatures.push(
+        config(&sk, SignatureType::KeyRevocation, 1_900_000_000)
+            .sign_key(&sk.primary_key, &Password::empty(), &revoked.primary_key)
+            .unwrap(),
+    );
+    let bytes = revoked.to_bytes().unwrap();
+    assert_eq!(openpgp::encrypt(b"x", &[&bytes], None, true).unwrap_err(), Error::Key);
+    let d = openpgp::decrypt(&msg, &b.secret, b"", &[&bytes], 0).unwrap();
+    assert_eq!((d.valid, d.skipped), (false, vec![0]));
+    // Somebody else's word does not revoke it.
+    let mut claimed = public_of(&a);
+    claimed.details.revocation_signatures.push(
+        config(&other, SignatureType::KeyRevocation, 1_900_000_000)
+            .sign_key(&other.primary_key, &Password::empty(), &claimed.primary_key)
+            .unwrap(),
+    );
+    assert!(openpgp::minimal(&claimed.to_bytes().unwrap()).is_ok());
+    let mut sub = public_of(&a);
+    let r = config(&sk, SignatureType::SubkeyRevocation, 1_900_000_000)
+        .sign_subkey_binding(&sk.primary_key, &sub.primary_key, &Password::empty(), &sub.public_subkeys[0].key)
+        .unwrap();
+    sub.public_subkeys[0].signatures.push(r);
+    let bytes = sub.to_bytes().unwrap();
+    assert_eq!(openpgp::info(&bytes).unwrap().subkeys, []);
+    assert_eq!(openpgp::encrypt(b"x", &[&bytes], None, true).unwrap_err(), Error::Key);
+}
+
+#[test]
+fn a_signature_by_a_broken_hash_counts_as_none() {
+    let a = openpgp::keygen("", "ann@example.org").unwrap();
+    let sk = secret_of(&a);
+    for (hash, good) in [(HashAlgorithm::Sha256, true), (HashAlgorithm::Sha1, false), (HashAlgorithm::Md5, false)] {
+        let mut m = MessageBuilder::from_bytes("", &b"text"[..]);
+        m.sign(&sk.primary_key, Password::empty(), hash);
+        let Ok(inner) = m.to_vec(&mut rng()) else { continue };
+        let d = openpgp::decrypt(&seal(&inner, &a), &a.secret, b"", &[&a.public], 0).unwrap();
+        assert_eq!((d.valid, d.signed_by.is_empty()), (good, !good), "{hash:?}");
+    }
+}
+
+#[test]
+fn an_rsa_secret_key_is_never_taken() {
+    let made = SecretKeyParamsBuilder::default()
+        .key_type(KeyType::Rsa(2048))
+        .can_certify(true)
+        .can_sign(true)
+        .primary_user_id("Rsa <rsa@example.org>".into())
+        .build()
+        .unwrap()
+        .generate(&mut rng())
+        .unwrap();
+    let secret = made.to_bytes().unwrap();
+    assert_eq!(openpgp::sign(b"x", &secret, b"").unwrap_err(), Error::Key);
+    assert_eq!(openpgp::decrypt(b"x", &secret, b"", &[], 0).unwrap_err(), Error::Key);
+    assert_eq!(openpgp::secret_encrypt(&secret, b"code").unwrap_err(), Error::Key);
+    // Nor out of another client's backup.
+    let mut m = MessageBuilder::from_bytes("", secret).seipd_v1(&mut rng(), SymmetricKeyAlgorithm::AES256);
+    m.encrypt_with_password(StringToKey::new_default(&mut rng()), &Password::from("code")).unwrap();
+    let blob = m.to_vec(&mut rng()).unwrap();
+    assert_eq!(openpgp::secret_decrypt(&blob, b"code").unwrap_err(), Error::Key);
+    // Its public half is a peer's key like any other.
+    let public = made.to_public_key().to_bytes().unwrap();
+    assert_eq!(openpgp::info(&public).unwrap().algo, "rsa");
+}
+
+/// Every prefix of a key and of a message, and each with a byte changed: an
+/// error or an answer, never a panic (the C ABI would answer INTERNAL).
+#[test]
+fn damaged_input_never_panics() {
+    let a = openpgp::keygen("Ann", "ann@example.org").unwrap();
+    let msg = openpgp::encrypt(b"text", &[&a.public], Some((&a.secret, b"")), true).unwrap();
+    for (bytes, step) in [(&a.public, 7), (&msg, 11)] {
+        for n in 0..bytes.len() {
+            let _ = openpgp::minimal(&bytes[..n]);
+            let _ = openpgp::decrypt(&bytes[..n], &a.secret, b"", &[&a.public], 1 << 20);
+            if n % step == 0 {
+                let mut bad = bytes.to_vec();
+                for x in [0x00, 0xff, bad[n] ^ 0x80] {
+                    bad[n] = x;
+                    let _ = openpgp::minimal(&bad);
+                    let _ = openpgp::decrypt(&bad, &a.secret, b"", &[&a.public], 1 << 20);
+                }
+            }
+        }
+    }
+}

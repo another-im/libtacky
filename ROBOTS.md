@@ -201,6 +201,7 @@ and the Rust core, statically linked); the browser build is
 (an xcframework). All run in the container image. Every end-to-end
 encryption protocol is a build option (`protocols.mk`: `WITH_OMEMO`,
 `WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, `WITH_LIVEKIT`, `WITH_MATRIXRTC`,
+`WITH_OPENPGP`,
 all on by default; "Optional protocols" below); `make config` says what a
 build carries.
 
@@ -258,6 +259,8 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   with a C ABI; everything else of OMEMO is `tacky/xmpp/modules/omemo.tcl`.
   `tacky-olm`: Olm, Megolm, the SAS and Ed25519 keypairs of Matrix's
   end-to-end encryption, a C ABI over vodozemac (Apache-2.0, `NOTICE`).
+  `tacky-openpgp`: OpenPGP over rPGP for XEP-0373/0374 and Delta Chat's mail,
+  with a bound on what a hostile key or message costs.
   `tacky-livekit`: the LiveKit client without I/O, LiveKit's signalling
   (protocol 17) as a state machine, its frame encryption with the key ring,
   and the outbound key policy, a C ABI over tacky-crypto; the per-frame
@@ -265,7 +268,7 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   tacky-matrixrtc in 1.3.0 (the user, 2026-11-22): MatrixRTC's Matrix side is
   Tcl (matrixrtc.tcl), and a MUX voice channel (muxvoice.tcl) uses the
   client with no Matrix at all.
-- `ext/*`: eight stubs-linked Tcl extensions over one shared header layer
+- `ext/*`: nine stubs-linked Tcl extensions over one shared header layer
   (`common.h`), built by `deps.mk` into `_build/ext/<name>/` (`make <name>`,
   or `make floor` for all of them); nothing under `_build/` is checked in
   and nothing prebuilt is dropped there -- what does not build from source
@@ -281,6 +284,7 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   | `olm/` | `tacky::olm` | `make olm` | Olm and Megolm of `tacky-olm`, one command per ABI function (in the browser build since 1.3.0) |
   | `otr/` | `tacky::otr` | `make otr` | OTR version 3's objects of `tacky-otr` (`tacky::crypto::otr::*` until 1.3) |
   | `mtproto/` | `tacky::mtproto` | `make mtproto` | MTProto 2.0's calls of `tacky-mtproto` (`tacky::crypto::mtproto::*` until 1.3) |
+  | `openpgp/` | `tacky::openpgp` | `make openpgp` | OpenPGP of `tacky-openpgp`, one ensemble (since 1.5.0) |
   | `livekit/` | `tacky::livekit` (and `tacky::matrixrtc`) | `make livekit` | `tacky-livekit`: `session`, `cryptor` and `policy` ensembles; events and actions arrive as dicts converted from the crate's records (in the browser build since 1.3.0, with `tacky_wasm_frame_transform` for the page); `Tackymatrixrtc_Init` provides the same ensembles as `tacky::matrixrtc` for the MatrixRTC module, registered only with `WITH_MATRIXRTC=1` (`_build/ext/matrixrtc/pkgIndex.tcl`) |
 
   `ext/core/tests` also holds the `sqlite3` package's suites (`test_sqlite3.tcl`,
@@ -2107,20 +2111,39 @@ It was in the 1.3 betas and parked (tag `park/mls-1.4`). What to know:
   tests/client/test_chatmail_mime.tcl has the shapes that were slow.
 - A 1.3 beta's module_state rows are read again as they are.
 
-**OpenPGP (removed in 1.3.0, parked for 2.0).** XEP-0373's account key and
-XEP-0374 messages (the module `ox`, the package `tacky::xmpp::chatmail::ox`
-with XEP-0027's forms, the ensemble `tacky::crypto::openpgp`, tacky-crypto's
-feature `openpgp` over rPGP) came with 1.3.0-beta and went with Delta Chat
-by the same ruling; the tag `park/mls-1.4` holds them and the removal is
-one commit. `TACKY_PROTOCOL_OPENPGP` (0x20) and tacky-crypto's error codes
--7 to -11 stay reserved and are never reused. `WITH_OPENPGP=0` is still
-accepted, `WITH_OPENPGP=1` stops the build. An OX message is the
-foreign-encryption notice `unreadable:urn:xmpp:openpgp:0` again, as in
-1.2. What a 1.3 beta stored: `encryption` `openpgp` rows stay readable,
-always untrusted_sender, corrected and retracted by nothing; the `ox`
-module_state row (the account's OpenPGP secret key) and the account's
-XEP-0373 PEP nodes and its openpgp-secret/0 synced list are left as they
-are, read by nothing.
+**OpenPGP (1.3.0 betas; back in 1.5.0).** XEP-0373 and XEP-0374 came with
+1.3.0-beta, went before 1.3.0 (the tag `park/mls-1.4`) and are back by the
+owner's ruling of 2026-12-24 ("as nicely modular and optional as OTR and
+Megolm"), reshaped:
+- A protocol like the others: the crate `tacky-openpgp` (rPGP pinned; it was
+  tacky-crypto's feature), the binding `ext/openpgp` (`tacky::openpgp`, was
+  `tacky::crypto::openpgp`), `WITH_OPENPGP` (default 1), the bit
+  `TACKY_PROTOCOL_OPENPGP` (0x20) again. tacky-crypto's codes -7 to -11 stay
+  reserved. The two forms of the XML are `tacky::xmpp::ox` (`tacky/xmpp/ox.tcl`,
+  XEP-0374 and XEP-0027), no session and no store, for a gateway too.
+- At run time an *optional module* (client.tcl `OPTIONAL`, module ->
+  {protocol setting}): `ox` is made only while the account's
+  `openpgp_enabled` is "1" (default off) and destroyed when it is not
+  (`SwitchOptional`); a method of it is refused {TACKY MODULE_OFF ox}. Its
+  key goes off PEP with it (`ox::Leave`, also run by pubsub at a connect
+  with the module off, for a 1.3 beta's leftover).
+- Advisories: RUSTSEC-2023-0071 (rsa's timing, private operations) was in
+  audit.toml while rPGP 0.21 brought rsa 0.9. rPGP 0.23 brings rsa 0.10,
+  which fixed it, and the crate refuses RSA, DSA and Elgamal secret keys, so
+  no such operation is reachable at all. `test_build.sh` fails should an
+  older rsa come back.
+- Bounds are in the crate (tacky-openpgp/src/lib.rs header, tests/hostile.rs),
+  the fuzz target `openpgp`; module-side: 8 keys read of a list, 32 kept, a
+  signer's list asked at most once a minute and only of a contact.
+- Sending is message.tcl's one path with a second word for an encryption:
+  `encryption` `openpgp`, `Encrypts`, `SealAs`, `SealerOf`; ox.tcl answers what
+  omemo.tcl answers for an OMEMO 2 envelope alone and raises the same two
+  errorcodes (TACKY_OMEMO_NOT_READY, TACKY_OMEMO_TERMINAL). The chat's choice
+  is the setting `openpgp.chat.<bare JID>`, read by message.tcl itself, so a
+  chat set to OpenPGP fails closed when the module is off or not built.
+  A correction or a retraction goes as its message did (`PatchEncMode`).
+- Not done: rooms, syncing the chats' choice and the trust between devices,
+  a real server and another client (the rigs), the browser build's figures.
 
 **MatrixRTC calls (2026-11-11, since 1.3.0, WIP).** Design
 `matrixrtc-design-1.3.md` (outside the tree). A call in a Matrix chat is a

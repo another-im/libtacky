@@ -1,5 +1,4 @@
-# tacky_ox and tacky_chatmail (tacky/xmpp/modules/ox.tcl, chatmail.tcl): the
-# account's OpenPGP key in PEP (XEP-0373) and its backup, and Delta Chat
+# tacky_chatmail (tacky/xmpp/modules/chatmail.tcl): Delta Chat
 # through a mail gateway (https://ns.another.im/mail/0, docs/protocol/mail-0.md), on the
 # fixture of chatmail_fixture.tcl: ann@example.net (c) and bob@example.org (e),
 # two scripted servers and gateways relaying each other's mail. The first
@@ -59,98 +58,16 @@ proc ::mf::hello {} {
     ::mf::pump
 }
 
-# ---- ox -------------------------------------------------------------------------
+# ---- the key ---------------------------------------------------------------------
 
-test ox-ensure-makes-and-publishes-the-key \
-    {ox ensure: a key made, the per-key node and the list node published open (XEP-0373 4.1, 4.2), the gateway told <key/>, status ready; ensure again is the same key} \
+test chatmail-the-key-is-made-and-the-gateway-told \
+    {Delta Chat on brings the account's OpenPGP key module with it (openpgp_enabled unset); ox ensure publishes the key and the gateway hears <key/> once} \
     {*}$::mf::common -body {
         ::mf::up c
         ::mf::keys
-        set fpr $::mf::got(c)
-        set list [lindex [dict get $::mf::Pep ann@example.net urn:xmpp:openpgp:0:public-keys] 1]
-        set again ""
-        c ox ensure [list set ::again]
-        ::mf::pump
-        list [regexp {^[0-9A-F]{40}$} $fpr] [expr {[xsearch $list public-keys-list pubkey-metadata -get @v4-fingerprint] eq $fpr}] \
-            [expr {[::mf::pubkeyOf ann@example.net] eq [c ox public]}] \
-            [llength [::mf::hints c key]] [dict get [c ox status] state] [expr {$::again eq $fpr}]
-    } -result {1 1 1 1 ready 1}
-
-# Another XEP-0373 client of the account (Gajim's, Profanity) adds its key
-# to the list: ours stays beside it, and the list is not written again.
-proc ::mf::otherKeyEvent {entries} {
-    set item [j item -id current { j public-keys-list -ns urn:xmpp:openpgp:0 {
-        foreach {f d} $entries { j pubkey-metadata -v4-fingerprint $f -date $d } } }]
-    dict set ::mf::Pep ann@example.net urn:xmpp:openpgp:0:public-keys [list current $item]
-    c ox OnListEvent [j message -from ann@example.net {
-        j event -ns http://jabber.org/protocol/pubsub#event {
-            j items -node urn:xmpp:openpgp:0:public-keys { j #as-is $item } } }]
-    ::mf::pump
-}
-proc ::mf::listedFprs {} {
-    set list [lindex [dict get $::mf::Pep ann@example.net urn:xmpp:openpgp:0:public-keys] 1]
-    lsort [lmap m [xsearch $list public-keys-list pubkey-metadata -gather node] { xsearch $m -get @v4-fingerprint }]
-}
-
-test ox-another-clients-key-beside-ours-is-kept {
-    the list names ours and another client's newer key: nothing is published, both stay listed, status ready
-} {*}$::mf::common -body {
-    ::mf::up c
-    ::mf::keys
-    set ours [c ox fingerprint]
-    set x [string repeat CD 20]
-    ::mf::otherKeyEvent [list $ours 2000-01-01T00:00:00Z $x 2099-01-01T00:00:00Z]
-    list [expr {[::mf::listedFprs] eq [lsort [list $ours $x]]}] [dict get [c ox status] state]
-} -result {1 ready}
-
-test ox-our-key-off-the-list-goes-back-beside-the-others {
-    the list names only another client's key: ours is published again beside it, that key kept
-} {*}$::mf::common -body {
-    ::mf::up c
-    ::mf::keys
-    set ours [c ox fingerprint]
-    set x [string repeat CD 20]
-    ::mf::otherKeyEvent [list $x 2099-01-01T00:00:00Z]
-    list [expr {[::mf::listedFprs] eq [lsort [list $ours $x]]}] [dict get [c ox status] state]
-} -result {1 ready}
-
-test ox-ensure-refuses-a-second-key {
-    a device without the secret whose PEP lists a key makes none: ensure is refused, status elsewhere
-} {*}$::mf::common -body {
-    ::mf::up c
-    dict set ::mf::Pep ann@example.net urn:xmpp:openpgp:0:public-keys [list current \
-        [j item -id current { j public-keys-list -ns urn:xmpp:openpgp:0 { j pubkey-metadata -v4-fingerprint [string repeat AB 20] -date 2026-01-01T00:00:00Z } }]]
-    c ox OnReady
-    ::mf::pump
-    set ::err ""
-    c ox ensure [list set ::ok] [list set ::err]
-    ::mf::pump
-    list [string match "*on another device*" $::err] [dict get [c ox status] state] [c ox fingerprint]
-} -result {1 elsewhere {}}
-
-test ox-backup-and-restore {
-    backup: the secret key under a 24-character code on the 5 node, whitelist; a fresh device restores it with the code, a wrong code is refused
-} {*}$::mf::common -body {
-    ::mf::up c
-    ::mf::keys
-    set fpr [c ox fingerprint]
-    set ::b ""
-    c ox backup -command [list set ::b]
-    ::mf::pump
-    set code [dict get $::b code]
-    # The key gone from this device, as on a new one.
-    [c store] commit [list [::tacky::core::storage::op_module_delete [c account_id] ox key]]
-    c ox Load
-    set ::werr ""
-    c ox restore -code AAAA-AAAA-AAAA-AAAA-AAAA-AAAA -command [list set ::wok] -onerror [list set ::werr]
-    ::mf::pump
-    set ::r ""
-    c ox restore -code [string tolower $code] -command [list set ::r]
-    ::mf::pump
-    list [regexp {^([1-9A-NP-Z]{4}-){5}[1-9A-NP-Z]{4}$} $code] [expr {$::werr ne ""}] \
-        [expr {$::r eq $fpr}] [expr {[c ox fingerprint] eq $fpr}] [dict get [c ox status] state] \
-        [dict exists $::mf::Pep ann@example.net urn:xmpp:openpgp:0:secret-key]
-} -result {1 1 1 1 ready 1}
+        list [c has ox] [c setting get -key openpgp_enabled] [expr {[::mf::pubkeyOf ann@example.net] eq [c ox public]}] \
+            [llength [::mf::hints c key]] [dict get [c chatmail status] key_state] [dict get [c chatmail status] gateway]
+    } -result {1 {} 1 1 ready delta.example.net}
 
 # ---- discovery and the gateway rule ------------------------------------------
 

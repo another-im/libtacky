@@ -278,7 +278,7 @@ tacky::type tacky_chatmail {
         set map {\\20 " " \\22 \" \\26 & \\27 ' \\2f / \\3a : \\3c < \\3e > \\40 @ \\5c \\}
         string map -nocase $map $s
     }
-    # A backslash is escaped only where it would read as an escape (4.).
+    # A backslash is escaped only where it would read as an escape (XEP-0106 4).
     proc Escape {s} {
         regsub -all -nocase {\\(?=(?:20|22|26|27|2f|3a|3c|3e|40|5c))} $s {\\5c} s
         string map {" " \\20 \" \\22 & \\26 ' \\27 / \\2f : \\3a < \\3c > \\3e @ \\40} $s

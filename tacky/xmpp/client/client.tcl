@@ -1576,7 +1576,7 @@ tacky::type tacky_type {
     # one whose protocol is not built is refused with errorcode {TACKY
     # NOT_BUILT <protocol>} before any account is looked at (since 1.3.0).
     typevariable PROTOCOL_MODULES {
-        omemo omemo otr otr mtproto mtproto matrix olm chatmail chatmail
+        omemo omemo otr otr mtproto mtproto matrix olm ox openpgp chatmail chatmail
     }
 
     method _routeToClient {module method args} {

@@ -10,7 +10,7 @@ tacky::type tacky_client {
         nick mood activity status tune geoloc chats chatlist author extdisco calls groupcall omemo file ibb jinglefile notify sync chatsync privacy shared cleanup omemolink history verify blocking clients push
         search adhoc disco captcha serverinfo mucsub mux
         ephemeral polls webxdc mtprotoapps
-        stickers spaces otr mtproto matrix matrixrtc muxvoice microblog
+        stickers spaces otr mtproto matrix matrixrtc muxvoice ox microblog
         linkmeta meetings chatmail
     }
     variable _modules $mods
@@ -30,6 +30,7 @@ tacky::type tacky_client {
     # nothing advertised, asked or published. Turned on it is made at once,
     # turned off it goes (SwitchOptional).
     typevariable OPTIONAL {
+        ox       {openpgp openpgp_enabled}
         chatmail {chatmail chatmail_enabled ox}
     }
 
@@ -1029,6 +1030,11 @@ tacky::type tacky_client {
             set _modules [lsearch -all -inline -not -exact $_modules $mod]
             [set $mod] destroy
             set $mod ""
+            # What it published goes with it (ox.tcl Leave).
+            if {[info commands ::tacky::xmpp::client::${mod}::Leave] ne "" && ![catch {$self conn state} st]
+                    && $st eq "connected"} {
+                catch {::tacky::xmpp::client::${mod}::Leave $self}
+            }
         }
         if {![catch {$self conn state} st] && $st eq "connected"} { catch {$self presence SendOwn} }
     }
@@ -2150,6 +2156,7 @@ tacky::type tacky_client {
         #            handed to message; its <sent/>
         #   the carriers (message.tcl "Carriers"): a chat's own format →
         #            opened and handed to message
+        #   ox:      XEP-0374 <openpgp> → opened and handed to message
         #   omemo:   XEP-0384 <encrypted> → decrypts and re-injects
         #            a synthesised plaintext <message> back into
         #            the chain (claims the encrypted original).
@@ -2215,6 +2222,9 @@ tacky::type tacky_client {
         foreach mod [$message carriers] {
             if {[$self $mod OnMessage $stanza]} return
         }
+        # A XEP-0374 message (ox.tcl), opened likewise and before OMEMO,
+        # whose EME notice it would be.
+        if {$ox ne "" && [$ox OnMessage $stanza]} return
         if {[$calls OnMessage $stanza]} return
         # Before omemo, whose foreign-encryption notice an OTR body is when
         # secret chats are off (otr.tcl claims nothing then).

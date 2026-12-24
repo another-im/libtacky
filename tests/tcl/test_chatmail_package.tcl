@@ -1,16 +1,13 @@
-# The no-XMPP packages the Delta Chat gateway runs on, loaded the
-# way such a program loads them: tacky::crypto and tacky::xmpp::chatmail
-# (and tacky::xmpp::chatmail::ox), no client, no session, no component, no
+# The no-XMPP package a Delta Chat gateway runs on, loaded the
+# way such a program loads it: tacky::crypto and tacky::xmpp::chatmail
+# (tacky::openpgp once it decrypts), no client, no session, no component, no
 # store. Round trips with real keys (tacky::openpgp keygen):
 #   - a chatmail message composed by bob, encrypted to ann and bob and
 #     signed, opened by `chatmail decrypt` with the Autocrypt peer state ann
 #     keeps for bob (a plain dict): the first mail signed by its own
 #     Autocrypt key (not authorized), the next by the key held (authorized),
 #     a forged inner From unsigned; the peer state's update/key/recommend;
-#   - a SecureJoin code and a step mail's headers read back; a group id;
-#   - a XEP-0374 <signcrypt/> composed and opened (signer, <to/>, payload,
-#     content, a stale time refused);
-#   - a XEP-0027 body composed and parsed, Dino's .pgp file url, a file.
+#   - a SecureJoin code and a step mail's headers read back; a group id.
 # Run either way:
 #   dist/tackyd tests/tcl/test_chatmail_package.tcl   (tests/tackyd_program.tcl does)
 #   tclsh9.0 tests/tcl/test_chatmail_package.tcl      (the checkout's tacky/ and _build/ext)
@@ -24,7 +21,6 @@ if {[catch {package require tacky::xmpp::chatmail}]} {
 }
 package require tacky::crypto
 package require tacky::xmpp::chatmail
-package require tacky::xmpp::chatmail::ox
 
 set fails 0
 set passes 0
@@ -43,7 +39,6 @@ proc errcode {script} {
 }
 
 set CM ::tacky::xmpp::chatmail
-set OX ::tacky::xmpp::chatmail::ox
 
 puts "-- loaded alone"
 set loaded [package names]
@@ -68,22 +63,6 @@ check "a step's headers read as the step" \
     {[dict get [$CM securejoin step {secure-join vc-auth-required}] step] eq "auth-required"}
 set gid [$CM groups newId]
 check "a group id and its Message-ID" {[$CM groups idOk $gid] && [$CM groups ofMsgid [$CM groups msgid example.org $gid]] eq $gid}
-
-puts "-- XEP-0374 padding"
-# A padding length drawn as 0 (a random byte of 0 or 201: 1 in 128) is no
-# padding; it once asked tacky::crypto::random for 0 bytes, and the send
-# failed.
-rename ::tacky::crypto::random ::rfls_random
-proc ::tacky::crypto::random {n} { if {$n == 1} { return \x00 }; ::rfls_random $n }
-set e [catch {${OX}::Rpad} pad]
-rename ::tacky::crypto::random {}
-rename ::rfls_random ::tacky::crypto::random
-check "a padding drawn as 0 bytes is empty" {!$e && $pad eq ""}
-set bad 0
-for {set i 0} {$i < 200} {incr i} {
-    if {![regexp {^[A-Za-z0-9]{0,200}$} [${OX}::Rpad]]} { incr bad }
-}
-check "a padding is 0 to 200 letters" {$bad == 0}
 
 set pgp [expr {![catch {package require tacky::openpgp}]}]
 if {!$pgp} {
@@ -138,35 +117,6 @@ if {!$pgp} {
     check "a mail not for this key: {CHATMAIL DECRYPT}" \
         {[errcode {$CM decrypt $ct [dict get $other secret] -sender bob@example.org}] eq {CHATMAIL DECRYPT}}
     check "an unknown option is refused" {[errcode {$CM decrypt $ct $annSec -nope 1}] eq {CHATMAIL USAGE}}
-
-    puts "-- XEP-0374"
-    set el [$OX signcrypt {ann@example.net} [$OX payload "secret hi"] [list $annPub $bobPub] $bobSec]
-    check "signcrypt is an <openpgp/> of base64" \
-        {[dict get $el tag] eq "openpgp" && [dict get $el ns] eq "urn:xmpp:openpgp:0"}
-    set r [$OX opencrypt $el $annSec [list $bobPub]]
-    check "opencrypt: <to/>, the signer, the body" \
-        {[dict get $r to] eq {ann@example.net} && [dict get $r signer] eq [string toupper [dict get $bob fpr]]
-         && [dict get [$OX content [dict get $r payload]] text] eq "secret hi"}
-    check "  with no key to verify, no signer" {[dict get [$OX opencrypt $el $annSec {}] signer] eq ""}
-    check "  a stale time is refused" {[errcode {$OX opencrypt $el $annSec {} [expr {$now + 3 * 86400}]}] eq {OX STALE}}
-    check "  not ours: {OX DECRYPT}" {[errcode {$OX opencrypt $el [dict get $other secret] {}}] eq {OX DECRYPT}}
-    set u https://up.example.net/a/pic.jpg
-    set r [$OX opencrypt [$OX signcrypt {ann@example.net} [$OX payload "" $u] [list $annPub] $bobSec] $annSec {}]
-    check "a file: the url as body and oob, read as urls" \
-        {[$OX content [dict get $r payload]] eq [list text "" urls [list $u]]}
-    check "stamp and scantime agree" {[$OX scantime [$OX stamp $now]] == $now}
-
-    puts "-- XEP-0027"
-    set x [$OX legacy_encrypt "legacy hello" [list $annPub] $bobSec]
-    check "legacy_encrypt: <x xmlns='jabber:x:encrypted'/> without armor lines" \
-        {[dict get $x ns] eq "jabber:x:encrypted" && ![string match *BEGIN* [dict get $x body]]}
-    check "legacy_decrypt reads the text" {[$OX legacy_decrypt $x $annSec] eq [list text "legacy hello" urls {}]}
-    set x [$OX legacy_encrypt "https://up.example.net/b/doc.pdf.pgp" [list $annPub] $bobSec]
-    check "  Dino's file is its url" \
-        {[$OX legacy_decrypt $x $annSec] eq [list text "" urls https://up.example.net/b/doc.pdf.pgp]}
-    check "  not ours: {OX DECRYPT}" {[errcode {$OX legacy_decrypt $x [dict get $other secret]}] eq {OX DECRYPT}}
-    check "a file both ways" \
-        {[$OX file_decrypt [$OX file_encrypt "\x00\x01bytes" [list $annPub] $bobSec] $annSec] eq "\x00\x01bytes"}
 }
 
 puts "$passes passed, $fails failed"
