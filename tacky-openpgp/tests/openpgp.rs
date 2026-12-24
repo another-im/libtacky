@@ -414,7 +414,7 @@ fn a_signature_made_for_somebody_else_does_not_count() {
             hashed.push(Subpacket::regular(SubpacketData::IntendedRecipientFingerprint(f)).unwrap());
         }
         hashed.push(Subpacket::regular(SubpacketData::IssuerFingerprint(bob_key.fingerprint())).unwrap());
-        let mut rng = rand::rand_core::UnwrapErr(rand::rngs::SysRng);
+        let mut rng = rand_core::OsRng;
         let mut m = MessageBuilder::from_bytes("", b"hello ann".to_vec())
             .seipd_v1(&mut rng, SymmetricKeyAlgorithm::AES256);
         m.encrypt_to_key(&mut rng, &carol_pub.public_subkeys[0]).unwrap();

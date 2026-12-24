@@ -20,3 +20,6 @@ tests/client/.tmp/
 
 # tools/api's byte code.
 __pycache__/
+
+# A cargo run in a crate's own directory (builds go under _build/).
+target/
