@@ -286,6 +286,32 @@ test sync-old-the-marker-waits-for-the-list-on-the-server {the server refuses th
                 < [lsearch -exact $bids [::tacky_sync::BidOf tacky moved/chatpin]]}]
     } -result {1 0 1 0 1}
 
+test sync-old-another-device-s-word-lets-the-delete-go {this device's marker waits to go up when another device's copy of the bucket comes with it: nothing is left to publish, no head either, and the node goes all the same} \
+    {*}$so_env -body {
+        set o [so_other]
+        so_up
+        so_verify $o
+        set T [$::_client sync tier open]
+        so_set sync_moved:chatpin ""
+        so_set sync_old_read:chatpin 1
+        set [$T info vars OldTried] {}
+        so_old $o $SO_PINS [so_ago 10] [so_pins theirs@example.com]
+        set bid [::tacky_sync::BidOf tacky moved/chatpin]
+        set xml [$T BucketXml $bid]
+        set ::tacky_sync::PUBLISH_MS 60000
+        # Something of this device's own in that bucket, not up yet ...
+        dict set [$T info vars Dirty] $bid 1
+        $::_client conn clear
+        $::_client sync mark_moved open chatpin
+        so_settle
+        set out [list [$T quiet] [so_ends $SO_PINS]]
+        # ... and the same from the other device.
+        ::drafts_h::event $::_client $acc $SO_SYNC $bid \
+            [::drafts_h::pteFromOther $::_client $o $SO_SYNC $bid [tacky::clock microseconds] $xml]
+        so_settle
+        lappend out [$T quiet] [so_ends $SO_PINS]
+    } -result {0 {} 1 delete}
+
 test sync-old-no-matrix-seeds-are-made-over-ones-not-readable {matrix-secrets/0 holds the account's seeds, signed by an own device not verified here, and no master key is known: this device makes none and is not moved, session after session; once the user verifies that device it takes the account's seeds} \
     {*}$so_env -body {
         set o [so_other]
