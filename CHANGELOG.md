@@ -3,6 +3,11 @@
 ## Unreleased
 
 Fixed
+- **Room service: a backend can let someone without an affiliation into a
+  members-only room (another-im/mux#2).** A member dict's `admitted 1`
+  (a guest who came with an invitation) passes the join, the archive and a
+  room's change to members-only; the service refused the join after the
+  backend had admitted the guest and spent the invitation.
 - **A room message corrected while the reader was away is one corrected
   message, not one bubble per correction (issue #102).** A correction its
   reader could not tie to the message's author was kept as a message of
