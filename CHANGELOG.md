@@ -1,9 +1,31 @@
 # Changes
 
-## 1.4.4 — 2026-12-24
+## 1.4.5 — 2026-12-24
 
-A patch of the 1.4 line for messages in encrypted rooms. No C ABI or schema
-change.
+A patch of the 1.4 line: **updating is advised** for every app. No C ABI
+change; the schema gains words, no method, event or field. (1.4.4 was made and
+never published; its fix is here.)
+
+Security
+- **A room that has never said what it is on this device takes nothing until
+  it has.** On a new device a room is known by its bookmark alone, and what
+  was written before the room's first answer went in the clear once the room
+  let us in, its files uploaded unencrypted, though the room was a private
+  one, where OMEMO is on by default. Now a message, a file, an album and
+  everything else with content waits until the room has said: a members-only
+  room that shows every address gets it encrypted, any other in the clear as
+  before, in the order written. Files are not uploaded before, and
+  `message upload_slot` and `upload_file` answer when the room has.
+  `omemo chat_state` says `mode_pending` (`enabled` true, `peer_supports`
+  `unknown`) and `omemo room_status` `enabled` with reasons `unknown`: draw
+  neither a padlock nor an open one; `<ChatState>` and `<RoomStatus>` come
+  when it ends. A room that says nothing for 30 s of a live connection fails
+  what waited with the new `fail_reason` `room_unknown`, an upload with words
+  ending in `{MESSAGE ROOM_UNKNOWN}`. The user's switch goes before the rule.
+- **A waiting message is judged when it leaves, not when it was written.** One
+  stored in the clear, by an older version or before the room turned private,
+  leaves encrypted when the room is one for OMEMO by then; if a file of it had
+  gone up unencrypted it fails with words that say to send it again.
 
 Fixed
 - **No message of an encrypted room stays unread, and no empty bubble,
@@ -11,9 +33,14 @@ Fixed
   in its turn is kept sealed until the room's catch-up has settled, and the
   room's own settle passed over it: a message could stay unread for good,
   and somebody's edited message came back as an empty bubble beside the
-  right one. It showed when the account's catch-up was through before the
-  room's page came. Rows an earlier version left so are read, or taken off
-  the chat, at the room's next join.
+  right one. Rows an earlier version left so are read, or taken off the
+  chat, at the room's next join.
+
+Known
+- A room on a service that never answers service discovery takes no message
+  until OMEMO is switched off for the chat: each fails after 30 s, saying so.
+- While it waits for the room, a message's row may already name OMEMO; go by
+  `chat_state` `mode_pending`.
 
 ## 1.4.3 — 2026-12-24
 
