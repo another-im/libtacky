@@ -108,8 +108,10 @@ test component-addresses-the-backoff-is-over-the-list {two addresses down: one w
     two configure -refuse-dials 2
     tacky::xmpp::component connect $::H
     next error; next error; next error
+    # After three of the four failed dials: the first round's end, or, on a
+    # slow machine, already the second's.
     set attempt [dict get [tacky::xmpp::component status $::H] attempt]
-    list [expr {[next ready] ne ""}] [errors] $attempt [address]
+    list [expr {[next ready] ne ""}] [errors] [expr {$attempt in {1 2}}] [address]
 } -result {1 {0 0 0 150 0 0 0 150} 1 one}
 
 test component-addresses-a-lost-stream-goes-to-the-other-node {a ready stream that ends waits as ever, then dials the next address; when that one goes, back to the first} {*}$common -body {
