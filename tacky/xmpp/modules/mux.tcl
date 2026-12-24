@@ -624,6 +624,9 @@ tacky::type tacky_mux {
     # encrypted or sealed; "" for none. Module state mux_mode, never
     # removed but with the account.
     variable Mode -array {}
+    # The channels whose mode the store did not take: written again at the
+    # next look at it (ModeOf), their record not deleted before.
+    variable Unstored -array {}
     # channel JID -> the claim last told in a <ModeConflict>.
     variable ConflictTold {}
     # The domains a channel or a room was learnt from (OnMuxDomain); read
@@ -988,7 +991,13 @@ tacky::type tacky_mux {
     method KeepChannel {jid ch} {
         # Every writer passes here, so none escapes the pin; and a record
         # that goes leaves its channel's mode behind.
-        if {$ch eq ""} { $self ModeOf $jid } else { set ch [$self Pin $jid $ch] }
+        if {$ch eq ""} {
+            $self ModeOf $jid
+            # Not while the record is all the store has to say it by.
+            if {![info exists Mode($jid)] || [info exists Unstored($jid)]} return
+        } else {
+            set ch [$self Pin $jid $ch]
+        }
         if {$ch ne ""} { dict set MuxDomains [jid domain $jid] 1 }
         if {[$self ChannelOf $jid] eq $ch} return
         set Channels($jid) $ch
@@ -1027,14 +1036,19 @@ tacky::type tacky_mux {
     # clear mark: VoiceSealed); "" for a JID never learnt as a channel. A
     # row that cannot be read, or says nothing known, is encrypted.
     method ModeOf {jid} {
-        if {[info exists Mode($jid)]} { return $Mode($jid) }
+        if {[info exists Mode($jid)]} {
+            if {[info exists Unstored($jid)]} { $self StoreMode $jid }
+            return $Mode($jid)
+        }
         if {[catch {[$client store] module_get_text [$client account_id] mux_mode [list $jid]} v]} {
             return encrypted
         }
         if {$v ni {"" clear encrypted sealed}} { set v encrypted }
         set Mode($jid) $v
-        # A channel learnt before 1.5.0-beta1 has a record and no mode.
-        if {$v eq "" && [set c [$self ChannelOf $jid]] ne "" && [dict get $c room] ne $jid} {
+        # A channel learnt before 1.5.0-beta1 has a record and no mode; one
+        # that turned encrypted, its mode then not stored, a record that
+        # says so.
+        if {$v in {"" clear} && [set c [$self ChannelOf $jid]] ne "" && [dict get $c room] ne $jid} {
             $self Pin $jid $c
         }
         return $Mode($jid)
@@ -1074,10 +1088,7 @@ tacky::type tacky_mux {
         }
         if {$now ne $was} {
             set Mode($jid) $now
-            if {[catch {
-                [$client store] commit [list [::tacky::core::storage::op_module_put_text \
-                    [$client account_id] mux_mode [list $jid] $now]]
-            } err]} { jlog error "mux: $jid: its mode ($now) was not stored: $err" }
+            $self StoreMode $jid
         }
         set keptWord [expr {$kept eq "clear" ? "clear" : "encrypted"}]
         if {$keptWord ne $claimed} {
@@ -1096,6 +1107,21 @@ tacky::type tacky_mux {
             if {[llength $req]} { dict set ch requires $req } else { dict unset ch requires }
         }
         return $ch
+    }
+
+    # JID's mode into the store; one it does not take is tried again.
+    method StoreMode {jid} {
+        if {[catch {
+            [$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                [$client account_id] mux_mode [list $jid] $Mode($jid)]]
+        } err]} {
+            if {![info exists Unstored($jid)]} {
+                jlog error "mux: $jid: its mode ($Mode($jid)) was not stored, tried again later: $err"
+            }
+            set Unstored($jid) 1
+            return
+        }
+        unset -nocomplain Unstored($jid)
     }
 
     # The channel JID is NEW now, as its own service says: one known as

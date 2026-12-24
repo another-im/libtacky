@@ -2310,4 +2310,50 @@ test mux-a-restored-store-knows-its-mux-services \
             [c mux MustEncrypt proj.new@elsewhere.example]
     } -result {1 1 1 0}
 
+# The store takes no mode (1), or does again (0).
+proc modes_unwritable {on} {
+    if {!$on} {
+        rename ::tacky::core::storage::op_module_put_text {}
+        rename ::tacky::core::storage::op_module_put_text.real ::tacky::core::storage::op_module_put_text
+        return
+    }
+    rename ::tacky::core::storage::op_module_put_text ::tacky::core::storage::op_module_put_text.real
+    proc ::tacky::core::storage::op_module_put_text {account module key value} {
+        if {$module eq "mux_mode"} { error "disk full" }
+        ::tacky::core::storage::op_module_put_text.real $account $module $key $value
+    }
+}
+
+test mux-a-mode-the-store-did-not-take-is-not-lost \
+    {the write of a channel's mode fails: its record is not deleted while that is so, so the next start still knows it as encrypted; the mode is written at the next look, and the record may go then; a clear channel that turned encrypted the same} \
+    {*}$m2_env -body {
+        modes_unwritable 1
+        try {
+            clear_learn item {}
+            clear_service [list $CLEAR]
+            set ::csay ""
+            call room -jid $DEV
+            set r [list [mode_row] [expr {[c mux ChannelOf $DEV] ne ""}]]
+            # The next start, the store still as it is: the clear claim is
+            # not the first word.
+            set m [tacky_mux create %AUTO% -client c]
+            $m KeepChannel $DEV [dict create room $ROOM kind text requires [list $CLEAR]]
+            lappend r [$m MustEncrypt $DEV] [$m IsClearChannel $DEV]
+            $m destroy
+        } finally {
+            modes_unwritable 0
+        }
+        lappend r [c mux ModeOf $DEV] [mode_row]
+        call room -jid $DEV
+        lappend r [c mux ChannelOf $DEV] [c mux MustEncrypt $DEV]
+        set two proj.two@$SVC
+        c mux KeepChannel $two [dict create room $ROOM kind text requires [list $CLEAR]]
+        modes_unwritable 1
+        try { c mux KeepChannel $two [dict create room $ROOM kind text] } finally { modes_unwritable 0 }
+        set m [tacky_mux create %AUTO% -client c]
+        lappend r [mode_row $two] [$m MustEncrypt $two] [mode_row $two]
+        $m destroy
+        set r
+    } -result {{} 1 1 0 encrypted encrypted {} 1 clear 1 encrypted}
+
 cleanupTests
