@@ -157,7 +157,9 @@ tacky::type tacky_search {
     }
 
     # The items' bare domains, kept: in place of the last list where this
-    # one is $whole, beside it where it was cut short or refused.
+    # one is $whole, beside it where it was cut short or refused. Bus
+    # search:<Listed> then, whether or not it changed (message.tcl
+    # AdmitDomains).
     method NoteListed {items whole} {
         set old [$self ReadListed]
         set jids [expr {$whole ? {} : [dict get $old jids]}]
@@ -167,10 +169,12 @@ tacky::type tacky_search {
             lappend jids [jid norm $j]
         }
         set now [dict create whole [expr {$whole || [dict get $old whole]}] jids [lsort -unique $jids]]
-        if {$now eq $old} return
-        set Listed $now
-        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
-            [$client account_id] search listed $now]]}
+        if {$now ne $old} {
+            set Listed $now
+            catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                [$client account_id] search listed $now]]}
+        }
+        $client bus publish search:<Listed>
     }
 
     # -- discovery --------------------------------------------------------
