@@ -566,7 +566,8 @@ tacky::type tacky_messagestore {
                             sticker_pack_uri, fail_text, silent, attach_to,
                             attached_ts, attach, poll, contact, spans, link_metadata, quick,
                             eph_ttl, eph_expires, id, wire_id, reply_fallback,
-                            retracted, moderated_by, retract_reason, spoiler, spoiler_hint)
+                            retracted, moderated_by, retract_reason, spoiler, spoiler_hint,
+                            unreadable_live)
                         VALUES ($account, $ts, $jid, $from_jid, $from_resource, $body,
                             $server_id, $own_id, $origin_id, $occupant_id, $reply_id,
                             $reply_to, $raw_xml, $server_status, $encryption, $sender_fp,
@@ -578,7 +579,8 @@ tacky::type tacky_messagestore {
                             $silent, $attach_to, $attached_ts, $attach, $poll,
                             $contact, $spans, $link_metadata, $quick,
                             $eph_ttl, $eph_expires, $id, $wire_id, $reply_fallback,
-                            $retracted, $moderated_by, $retract_reason, $spoiler, $spoiler_hint)}
+                            $retracted, $moderated_by, $retract_reason, $spoiler, $spoiler_hint,
+                            $unreadable_live)}
                 }
                 set prevTs $ts
                 lappend inserted $ts
@@ -693,6 +695,8 @@ tacky::type tacky_messagestore {
         # A silent message (https://ns.another.im/hints/0, message.tcl IsSilent): 0 or 1.
         set si [dict getdef $m silent 0]
         dict set row silent [expr {[string is true -strict $si] ? 1 : 0}]
+        # One this device cannot read that counts as unread (liveUnreadable).
+        dict set row unreadable_live [expr {[dict getdef $m unreadable_live 0] eq "1"}]
         # XEP-0466's timer (EphemeralRow): eph_set 1 when the caller named
         # one (0 included), which a send of ours then keeps.
         dict set row eph_set [dict exists $m eph_ttl]
@@ -1910,6 +1914,9 @@ tacky::type tacky_messagestore {
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND attached_ts=0 AND call='' AND own_id='' AND retracted=0
               AND unreadable='' AND notice='' AND transferred_from=0 AND timestamp > $prev}]
+        # A live one this device cannot read, and was not handed, stops it too.
+        set live [lindex [lsort -integer [$self LiveUnread $chatJid $prev]] 0]
+        if {$live ne "" && ($first eq "" || $live < $first)} { set first $live }
         if {$first ne "" && $first <= $ts} {
             set ts [One $db {SELECT MAX(timestamp) FROM chat_message
                 WHERE account_id=$account AND chat_jid=$chatJid AND timestamp < $first}]
@@ -2164,7 +2171,66 @@ tacky::type tacky_messagestore {
         # or below the read point: counted among the unread, and among the
         # mentions those a correction named us in (`mention`) alone.
         lassign [$self unreadAgainTally $chatJid] again againMentions
+        set read [dict get [$self ownRead $chatJid] read_ts]
+        incr unread [llength [$self LiveUnread $chatJid $read]]
         list unread [expr {$unread + $again}] mentions [expr {$mentions + $againMentions}] again $again
+    }
+
+    # --- live unreadable ones -------------------------------------------
+    # An OMEMO message this device cannot read (not_for_us, crypto) that came
+    # live in a 1:1 chat is unread like any other and can be its chat's
+    # preview (message.tcl CountsUnreadable; the app's issue #271). The mark
+    # is on the message: chat_message.unreadable_live of a placeholder,
+    # chat_unreadable_msg.live of one a run counts. So whatever takes the
+    # message out (a readable copy, another device's, a clear) takes it out
+    # of the count, and a run's other messages, an archive's, never count.
+
+    # The SELECT of them all as chat_jid, ts; $cond adds to both WHEREs.
+    proc LiveSql {{cond ""}} {
+        string map [list COND $cond] {SELECT chat_jid, timestamp AS ts
+                FROM chat_message INDEXED BY chat_message_unreadable_live
+                WHERE account_id=$account AND kind='message' AND unreadable_live=1
+                  AND unreadable IN ('not_for_us', 'crypto') AND retracted=0 COND
+            UNION ALL SELECT chat_jid, timestamp AS ts FROM chat_unreadable_msg
+                WHERE account_id=$account AND live=1 COND}
+    }
+
+    # The message a run of $chatJid counts by $serverId came live after all,
+    # its archive copy ahead of it: 1 when it is marked so now.
+    method countedLive {chatJid serverId} {
+        if {$serverId eq ""} { return 0 }
+        $db eval {UPDATE chat_unreadable_msg SET live=1 WHERE account_id=$account
+            AND chat_jid=$chatJid AND server_id != '' AND server_id=$serverId AND live=0}
+        expr {[$db changes] > 0}
+    }
+
+    # The stamps of $chatJid's past $fromTs.
+    method LiveUnread {chatJid fromTs} {
+        set fromTs [Int $fromTs]
+        Hinted eval $db "SELECT ts FROM ([LiveSql {AND chat_jid=$chatJid AND timestamp > $fromTs}])"
+    }
+
+    # The newest of $chatJid as {ts rowTs}: its own stamp, and that of the
+    # row that shows it (itself, or its day's run); "" for none.
+    method liveUnreadable {chatJid} {
+        set ts [Hinted onecolumn $db "SELECT MAX(ts) FROM ([LiveSql {AND chat_jid=$chatJid}])"]
+        if {$ts eq ""} { return "" }
+        if {[Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
+                AND chat_jid=$chatJid AND timestamp=$ts AND kind='message'
+                AND unreadable IN ('not_for_us', 'crypto')}]} { return [list $ts $ts] }
+        set run [$self runOf $chatJid $ts]
+        if {$run eq ""} { return "" }
+        list $ts [dict get $run timestamp]
+    }
+
+    # chat_jid -> liveUnreadable, for every chat that has one.
+    method liveUnreadables {} {
+        set out {}
+        foreach chat [Hinted eval $db "SELECT DISTINCT chat_jid FROM ([LiveSql])"] {
+            set live [$self liveUnreadable $chat]
+            if {$live ne ""} { dict set out $chat $live }
+        }
+        return $out
     }
 
     # --- Unread again (docs/corrections.md) -----------------
@@ -2289,6 +2355,14 @@ tacky::type tacky_messagestore {
               AND THREAD_READ
             GROUP BY m.chat_jid}] r {
             dict set tallies $r(chat_jid) [list unread $r(unread) mentions $r(mentions) again 0]
+        }
+        Hinted eval $db "SELECT l.chat_jid AS chat, COUNT(*) AS n FROM ([LiveSql]) l
+            WHERE l.ts > COALESCE((SELECT read_ts FROM chat_own_read
+                                   WHERE account_id=\$account AND chat_jid=l.chat_jid), 0)
+            GROUP BY l.chat_jid" r {
+            set t [dict getdef $tallies $r(chat) {unread 0 mentions 0 again 0}]
+            dict incr t unread $r(n)
+            dict set tallies $r(chat) $t
         }
         dict for {jid nm} [$self unreadAgainCounts] {
             lassign $nm n m
@@ -2957,14 +3031,24 @@ tacky::type tacky_messagestore {
               AND server_id != '' AND server_id=$serverId ORDER BY +timestamp LIMIT 1}
     }
 
-    # serverIdTs of each {chat serverId} pair of the flat list $pairs, in
+    # serverIdTs, or the stamp of a message a run counts by that id: where
+    # another device of ours, which read it, says it is (mds.tcl).
+    method readPointTs {chatJid serverId} {
+        set ts [$self serverIdTs $chatJid $serverId]
+        if {$ts ne "" || $serverId eq ""} { return $ts }
+        One $db {SELECT timestamp FROM chat_unreadable_msg
+            WHERE account_id=$account AND chat_jid=$chatJid
+              AND server_id != '' AND server_id=$serverId LIMIT 1}
+    }
+
+    # readPointTs of each {chat serverId} pair of the flat list $pairs, in
     # their order, a statement per 50 pairs: each pair looked up by the
     # server_id index as serverIdTs is (mds.tcl resolve, after
     # every catch-up page). Not one statement for all: its cost per pair
     # grows with its length (5,000 pairs in one took twice what 5,000
     # serverIdTs did, 50 at a time a ninth), and the full chunks share one
     # cached statement.
-    method serverIdTsMany {pairs} {
+    method readPointTsMany {pairs} {
         set out {}
         for {set o 0} {$o < [llength $pairs]} {incr o 100} {
             set rows {}
@@ -2977,10 +3061,13 @@ tacky::type tacky_messagestore {
             }
             set chunk [lrepeat $i ""]
             $db eval "WITH p(i, chat, sid) AS (VALUES [join $rows {, }])
-                SELECT p.i AS i, (SELECT timestamp FROM chat_message
+                SELECT p.i AS i, COALESCE((SELECT timestamp FROM chat_message
                         WHERE account_id=\$account AND chat_jid=p.chat AND kind='message'
                           AND server_id != '' AND server_id=p.sid
-                        ORDER BY +timestamp LIMIT 1) AS ts
+                        ORDER BY +timestamp LIMIT 1),
+                    (SELECT timestamp FROM chat_unreadable_msg
+                        WHERE account_id=\$account AND chat_jid=p.chat
+                          AND server_id != '' AND server_id=p.sid LIMIT 1)) AS ts
                     FROM p" {
                 lset chunk $i $ts
             }
@@ -3734,8 +3821,8 @@ tacky::type tacky_messagestore {
     # last_ts L not_for_us N crypto C unknown_sender U last_from J}, J the
     # newest one's from_jid (an older run has no U,
     # read as 0). It has no ids, no body and no sender: never a citizen, never
-    # a chat's preview, never unread (lastMessage, unreadTally). Days are
-    # this device's local calendar days.
+    # a chat's preview and never unread but for the live ones it counts
+    # (liveUnreadable). Days are this device's local calendar days.
 
     # The microsecond bounds {lo hi} of the local day $ts falls in, hi
     # excluded.
@@ -3780,7 +3867,8 @@ tacky::type tacky_messagestore {
     }
 
     # Count the message $m (a message dict: timestamp, server_id, origin_id,
-    # from_jid, and a room's from_resource and occupant_id) in the run of its day, for $reason (not_for_us, crypto or
+    # from_jid, a room's from_resource and occupant_id, and unreadable_live 1
+    # for one that counts as unread) in the run of its day, for $reason (not_for_us, crypto or
     # unknown_sender), making the run when the day has none. "" when it is counted already:
     # by its stanza-id, or without one by its origin-id from the same
     # sender; and "" when the chat holds it readable already by the same ids
@@ -3799,6 +3887,7 @@ tacky::type tacky_messagestore {
         set from [dict getdef $m from_jid ""]
         set resource [dict getdef $m from_resource ""]
         set occupant [dict getdef $m occupant_id ""]
+        set live [Int [dict getdef $m unreadable_live 0]]
         set out ""
         $db transaction {
             if {$serverId ne ""} {
@@ -3816,9 +3905,9 @@ tacky::type tacky_messagestore {
                         AND kind='message' AND unreadable='' LIMIT 1}]} { return "" }
             }
             $db eval {INSERT INTO chat_unreadable_msg(account_id, chat_jid, timestamp,
-                    server_id, origin_id, from_jid, reason, from_resource, occupant_id)
+                    server_id, origin_id, from_jid, reason, from_resource, occupant_id, live)
                 VALUES ($account, $chatJid, $ts, $serverId, $originId, $from, $reason,
-                    $resource, $occupant)}
+                    $resource, $occupant, $live)}
             lassign [DayBounds $ts] lo hi
             set run [RunIn $db $account $chatJid $lo $hi]
             if {$run eq ""} {
@@ -4318,6 +4407,8 @@ tacky::type tacky_messagestore {
             set row [lindex [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
                 AND chat_jid=$chatJid AND kind='message' AND timestamp=$ts}] 0]
             if {$row eq "" || [dict get $row unreadable] ni {not_for_us crypto unknown_sender}} { return "" }
+            dict set row unreadable_live [One $db {SELECT unreadable_live FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts}]
             $db eval {DELETE FROM chat_message WHERE account_id=$account
                 AND chat_jid=$chatJid AND timestamp=$ts}
             set out [$self absorbUnreadable $chatJid $row [dict get $row unreadable]]
@@ -5033,6 +5124,14 @@ tacky::type tacky_messagestore {
             }
             foreach row $rows {
                 set ts [Int [dict get $row timestamp]]
+                # A run deleted: the messages it counted are unread no more.
+                # Their ids stay, so the archive read again does not count
+                # them, and make the run, anew.
+                if {[dict get $row unreadable] eq "run"} {
+                    lassign [DayBounds [dict get $row unreadable_run last_ts]] lo hi
+                    $db eval {UPDATE chat_unreadable_msg SET live=0 WHERE account_id=$account
+                        AND chat_jid=$chatJid AND timestamp >= $lo AND timestamp < $hi}
+                }
                 foreach {kind col} {server server_id own own_id origin origin_id} {
                     set wid [dict get $row $col]
                     if {$wid eq ""} continue
@@ -5555,8 +5654,8 @@ tacky::type tacky_messagestore {
 
     # The newest message of one chat as a message dict, or "" when it has
     # none. A hole is not a message and is never the answer, nor is an OMEMO
-    # message this device cannot read (a placeholder, a run): the newest
-    # message it can read is what a chat previews. Notices are not, but for
+    # message this device cannot read (a placeholder, a run) but for a live
+    # one newer than all it can read (liveUnreadable): the row that shows it. Notices are not, but for
     # the subscription notices (roster.tcl Notice: a contact
     # request and its answer), which date and preview a chat that has
     # nothing else, so a request's chat stays in the list once answered;
@@ -5566,8 +5665,19 @@ tacky::type tacky_messagestore {
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND attached_ts=0 AND unreadable=''
               AND (notice='' OR substr(notice, 1, 17)='type subscription')
             ORDER BY timestamp DESC LIMIT 1}] 0]
+        set live [$self liveUnreadable $chatJid]
+        if {$live ne "" && ($row eq "" || [lindex $live 0] > [dict get $row timestamp])} {
+            return [$self MessageAt $chatJid [lindex $live 1]]
+        }
         if {$row eq ""} { return "" }
         return [$self RowToDict $row]
+    }
+
+    # The message row at $ts as a message dict.
+    method MessageAt {chatJid ts} {
+        $self RowToDict [lindex [Rows $db {SELECT COLS FROM chat_message
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+              AND timestamp=$ts}] 0]
     }
 
     # The newest subscription notice of a chat (roster.tcl Notice) as its
@@ -5605,6 +5715,12 @@ tacky::type tacky_messagestore {
                 ORDER BY timestamp DESC}] {
             dict set out [dict get $row chat_jid] [$self RowToDict $row]
         }
+        dict for {chat live} [$self liveUnreadables] {
+            lassign $live ts rowTs
+            if {$ts > [dict getdef $out $chat timestamp 0]} {
+                dict set out $chat [$self MessageAt $chat $rowTs]
+            }
+        }
         return $out
     }
 
@@ -5626,7 +5742,7 @@ tacky::type tacky_messagestore {
     }
 
     # chat_jid -> newest message timestamp, most recent chat first; what this
-    # device cannot read (lastMessage) moves no chat up, nor does a row
+    # device cannot read moves no chat up but as lastMessage has it, nor does a row
     # taken off the chat (matrixHide's attached_ts -1; a folded caption,
     # attached_ts its media row's stamp, still does).
     method activity {} {
@@ -5634,6 +5750,7 @@ tacky::type tacky_messagestore {
         # from its newest end (newestArchived says why): a GROUP BY over the
         # account read every row of it at each client's start.
         set out {}
+        set live [$self liveUnreadables]
         $db eval {WITH RECURSIVE chats(jid) AS (
                 SELECT MIN(chat_jid) FROM chat_message WHERE account_id=$account
                 UNION ALL
@@ -5646,6 +5763,8 @@ tacky::type tacky_messagestore {
                       AND (notice='' OR substr(notice, 1, 17)='type subscription')
                     ORDER BY timestamp DESC LIMIT 1) AS ts
                 FROM chats WHERE jid IS NOT NULL} {
+            lassign [dict getdef $live $jid {0 0}] at rowTs
+            if {$at > ($ts eq "" ? 0 : $ts)} { set ts $rowTs }
             if {$ts ne ""} { lappend out [list $jid $ts] }
         }
         concat {*}[lsort -integer -decreasing -index 1 $out]

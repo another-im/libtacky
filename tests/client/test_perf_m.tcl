@@ -258,7 +258,7 @@ test perf-m02-the-waiting-items-are-looked-for-fifty-at-a-time \
                 lappend pairs peer$i@example.com [expr {$i == 3 ? "seen3" : "never$i"}]
             }
             set st [pm_statements {
-                set ts [$::_client message messagestore serverIdTsMany $pairs]
+                set ts [$::_client message messagestore readPointTsMany $pairs]
             }]
             lappend out $st [llength $ts] [lindex $ts 3] [lindex $ts 4]
         }

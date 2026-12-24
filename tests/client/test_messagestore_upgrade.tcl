@@ -475,4 +475,35 @@ test messagestore-upgrade-a-1.3-store-gains-the-unreadable-sender-columns {a v5 
         list [[up_store db] onecolumn {PRAGMA user_version}] [up_ms unreadableList 10]
     } -result {5 {{room@muc.example.com?join s-new {} room@muc.example.com alice occ-a} {room@muc.example.com?join s-old {} room@muc.example.com {} {}}}}
 
+test messagestore-upgrade-a-1.4.2-store-gains-the-live-unreadable-mark {a v5 store from before chat_message's unreadable_live and chat_unreadable_msg's live gains both and the index in place, stays at v5; what it kept unreadable counts for nothing, a new live one counts and is the preview} \
+    -setup {
+        set path [file join $up_dir unreadable-live-old.db]
+        file delete -force $path
+        tacky_store create up_mk -path $path
+        tacky_messagestore create up_ms -store up_mk -account [up_mk account_id juliet@example.com]
+        set old [dict create chat_jid alice@example.com from_jid alice@example.com own_id "" raw_xml "" \
+            encryption omemo body unreadable]
+        up_ms absorbUnreadable alice@example.com [dict merge $old {timestamp 1000000 server_id s1}] not_for_us
+        up_ms store [list [dict merge $old {timestamp 2000000 server_id s2 unreadable crypto}]]
+        up_ms destroy
+        up_mk destroy
+        sqlite3 up_raw $path
+        up_raw eval {DROP INDEX chat_unreadable_msg_live; DROP INDEX chat_message_unreadable_live;
+                     ALTER TABLE chat_unreadable_msg DROP COLUMN live;
+                     ALTER TABLE chat_message DROP COLUMN unreadable_live}
+        up_raw close
+        tacky_store create up_store -path $path
+        tacky_messagestore create up_ms -store up_store \
+            -account [up_store account_id juliet@example.com]
+    } -cleanup up_close -body {
+        set out [list [[up_store db] onecolumn {PRAGMA user_version}] \
+            [up_ms unreadCount alice@example.com] [up_ms lastMessage alice@example.com] [up_ms unreadTallies]]
+        up_ms absorbUnreadable alice@example.com [dict merge $old \
+            {timestamp 3000000 server_id s3 unreadable_live 1}] not_for_us
+        lappend out [up_ms unreadCount alice@example.com] \
+            [dict get [up_ms lastMessage alice@example.com] unreadable] [up_ms unreadTallies] \
+            [[up_store db] onecolumn {SELECT count(*) FROM sqlite_master
+                WHERE name IN ('chat_unreadable_msg_live', 'chat_message_unreadable_live')}]
+    } -result {5 0 {} {} 1 run {alice@example.com {unread 1 mentions 0 again 0}} 2}
+
 file delete -force $up_dir

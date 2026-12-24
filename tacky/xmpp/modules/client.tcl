@@ -280,6 +280,9 @@ tacky::type tacky_client {
     # 1 while CallInboxReplay hands the call tier's kept stanzas to
     # HandleStanza (replaying): none of them is live.
     variable Replaying 0
+    # 1 while the one being handled is a message the server did not mark as
+    # held (no <delay/> of its own): live when the call tier took it.
+    variable ReplayingLive 0
     typevariable DURABLE_EVERY 50
     typevariable DURABLE_MS 200
 
@@ -2149,6 +2152,8 @@ tacky::type tacky_client {
             [::tacky::callinbox::bookmarked $stanza $options(-jid) $CarbonKind]]
         set notice [$self CallNotice $stanza $CarbonKind $at]
         if {$notice ne ""} { $self emit notify <Sealed> {*}$notice }
+        set read [::tacky::callinbox::read_by_us $stanza $options(-jid) $CarbonKind]
+        $self CallChatsRead $read
         if {[catch {::tacky::callinbox::seal $cs $options(-jid) $original $at \
                 [$self CallKeptOps $before]} why]} {
             set CallHints [lindex $before 0]
@@ -2165,7 +2170,7 @@ tacky::type tacky_client {
         # The person read or wrote a chat on another device of theirs (our
         # own send's carbon, a <displayed/> marker's, a XEP-0490 read
         # position): a host withdraws what it told of that chat.
-        foreach chat [::tacky::callinbox::read_by_us $stanza $options(-jid) $CarbonKind] {
+        foreach chat $read {
             $self emit notify <SealedRead> -chat $chat -timestamp $at
         }
         dict for {key point} [::tacky::callinbox::event_read_points $stanza $options(-jid) $CarbonKind] {
@@ -2182,6 +2187,15 @@ tacky::type tacky_client {
         if {$options(-call-store) eq ""} return
         catch {set CallHints [::tacky::callinbox::hints $options(-call-store) $options(-jid)]}
         catch {set CallTold [::tacky::callinbox::told $options(-call-store) $options(-jid)]}
+    }
+
+    # The CHATS were read elsewhere: the next message of each that this
+    # device cannot read is told again (CallNotice).
+    method CallChatsRead {chats} {
+        foreach chat $chats {
+            set CallTold [::tacky::callinbox::unreadable_mark $CallTold \
+                [dict getdef $CallHints salt ""] $chat 0]
+        }
     }
 
     # The ops that write what changed of the two since BEFORE, a list of
@@ -2213,6 +2227,9 @@ tacky::type tacky_client {
     method CallNotice {stanza carbon at {walkId ""}} {
         set n [::tacky::callinbox::tell $stanza $options(-jid) $carbon $CallHints]
         if {$n eq ""} { return "" }
+        set unreadable [dict getdef $n unreadable ""]
+        if {$unreadable ne "" && ($walkId ne "" || [::tacky::callinbox::unreadable_told \
+                $CallTold [dict getdef $CallHints salt ""] [dict get $n chat]])} { return "" }
         if {[dict get $n server_id] eq "" && $walkId ne "" && [dict get $n kind] ne "groupchat"} {
             dict set n server_id $walkId
         }
@@ -2234,10 +2251,14 @@ tacky::type tacky_client {
         if {[dict get $n server_id] ne "" && [dict exists $CallTold keys $key]
                 && ([dict get $CallTold keys $key] || ![dict get $n mention])} { return "" }
         set CallTold [::tacky::callinbox::told_add $CallTold $key [dict get $n mention]]
+        if {$unreadable ne ""} {
+            set CallTold [::tacky::callinbox::unreadable_mark $CallTold $salt $chat 1]
+        }
         list -chat [dict get $n chat] -nick [dict get $n nick] \
             -name [dict get $n name] -kind [dict get $n kind] -encrypted [dict get $n encrypted] -timestamp $at \
             -silent [dict get $n silent] -id [dict get $n id] -server_id [dict get $n server_id] \
-            -mention [dict get $n mention]
+            -mention [dict get $n mention] \
+            {*}[if {$unreadable ne ""} {list -unreadable $unreadable}]
     }
 
     # What an archive page the walk seals tells (CallInboxWalk), in its
@@ -2298,6 +2319,7 @@ tacky::type tacky_client {
         }
         set out {}
         if {![llength $page]} { return $out }
+        $self CallChatsRead [lmap key [dict keys $upto] { jid norm [jid bare $key] }]
         dict for {key to} $upto {
             if {$to >= 0} continue
             lappend out [list <SealedRead> -chat [jid norm [jid bare $key]] \
@@ -2581,6 +2603,12 @@ tacky::type tacky_client {
         }
         set CallReadPointsWhole 1
         set at [tacky::clock microseconds]
+        set before [list $CallHints $CallTold]
+        $self CallChatsRead $read
+        set ops [$self CallKeptOps $before]
+        if {[llength $ops] && [catch {$options(-call-store) commit $ops} err]} {
+            jlog warn "call tier: what was read elsewhere was not kept: $err" -obj $self
+        }
         foreach chat $read {
             $self emit notify <SealedRead> -chat $chat -timestamp $at
         }
@@ -2799,6 +2827,7 @@ tacky::type tacky_client {
                     # The arrival is on our clock; the stamp written for
                     # it is on the server's, which the offline window
                     # reads back onto ours (message.tcl FromServerClock).
+                    set ReplayingLive [expr {![::tacky::callinbox::server_held $stanza $options(-jid)]}]
                     set stanza [::tacky::callinbox::stamped $stanza \
                         [$message ToServerClock $at] $domain [jid bare $options(-jid)]]
                     if {[catch {$self HandleStanza $stanza} err]} {
@@ -2806,6 +2835,7 @@ tacky::type tacky_client {
                     }
                 }
                 set Replaying 0
+                set ReplayingLive 0
                 # A commit inside the batch (a message of ours it made, an
                 # OMEMO heartbeat: write settles the burst) failed and rolled
                 # the rows filed so far back: the batch stops here, with no
@@ -2846,6 +2876,8 @@ tacky::type tacky_client {
     # (CallInboxReplay): it says nothing of whether the offline flush is
     # over, so it never closes the offline window (message LiveStamp).
     method replaying {} { return $Replaying }
+    # Whether it is one that came live there (message CountsUnreadable).
+    method replayingLive {} { return $ReplayingLive }
 
     method DurableSoon {} {
         if {[info exists ::tacky::durable_by_host] && $::tacky::durable_by_host} return
