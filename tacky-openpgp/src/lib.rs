@@ -116,7 +116,7 @@ pub const MAX_KEY_PARTS: usize = 1024;
 /// The most subkeys and the most user ids looked at, and the most
 /// self-signatures checked for each and for the key itself.
 const MAX_SUBKEYS: usize = 16;
-const MAX_USERS: usize = 4;
+const MAX_USERS: usize = 16;
 const MAX_CHECKS: usize = 4;
 
 /// The most session key packets of a message (its recipients) tried: each
@@ -428,14 +428,25 @@ fn unlock(key: &SignedSecretKey, pw: &Password) -> Result<()> {
 
 /// A fresh key for `addr`, with the user id `NAME <ADDR>`, or `<ADDR>` when
 /// `name` is empty (what Delta Chat writes: its keys carry no name, since
-/// the public key travels in every mail's header). Neither may hold a
-/// control character, `<` or `>`; `addr` may not be empty.
+/// the public key travels in every mail's header); an `addr` that is an XMPP
+/// URI (`xmpp:ann@example.org`) is the whole user id (XEP-0373's form) and
+/// takes no name. Neither may hold a control character, `<` or `>`; `addr`
+/// may not be empty.
 pub fn keygen(name: &str, addr: &str) -> Result<Keypair> {
     let bad = |s: &str| s.chars().any(|c| c.is_control() || c == '<' || c == '>');
     if addr.is_empty() || bad(addr) || bad(name) || name.trim() != name {
         return Err(Error::Arg);
     }
-    let uid = if name.is_empty() { format!("<{addr}>") } else { format!("{name} <{addr}>") };
+    if addr.starts_with("xmpp:") && !name.is_empty() {
+        return Err(Error::Arg);
+    }
+    let uid = if addr.starts_with("xmpp:") {
+        addr.to_string()
+    } else if name.is_empty() {
+        format!("<{addr}>")
+    } else {
+        format!("{name} <{addr}>")
+    };
     let subkey = SubkeyParamsBuilder::default()
         .key_type(KeyType::ECDH(ECCCurve::Curve25519Legacy))
         .can_encrypt(EncryptionCaps::All)
