@@ -640,3 +640,25 @@ test forward-into-a-rooms-private-chat-names-us-by-our-nick \
                 [expr {[string first $::acc [::tacky::core::xml::write $st]] >= 0}]
         }
     } -result {{room@muc.example.com/me 0} {room@muc.example.com/me 0} {user@test.example.com 1}}
+
+# One message of 1000 spans over 100000 characters held the client for 105 s
+# (each span from 0 walked the body twice, several times a message).
+test reply-fallback-spans-are-bounded-per-message \
+    {more than MAX_SPANS spans, over all the <fallback/>s, and none is read: the body is whole, at once; as many as that are read} \
+    -body {
+        set body [string repeat "\u00e9\U1F600cdefghi " 10000]
+        set len [string length $body]
+        set max $::reply::MAX_SPANS
+        set many {}
+        for {set i 0} {$i < 1000} {incr i} { lappend many [list 0 [expr {$len - 1 - $i}]] }
+        set t [clock milliseconds]
+        set whole [string equal [strip $body [list urn:xmpp:reply:0 $many]] $body]
+        set quick [expr {[clock milliseconds] - $t < 5000}]
+        # $max - 1 spans of one character, and a <fallback/> of one or two more.
+        set some {}
+        for {set i 1} {$i < $max} {incr i} { lappend some [list [expr {2 * $i}] [expr {2 * $i + 1}]] }
+        set short [string repeat "xy" $max]
+        set at [strip $short [list urn:xmpp:reply:0 $some urn:xmpp:sfs:0 {{0 1}}]]
+        set over [strip $short [list urn:xmpp:reply:0 $some urn:xmpp:sfs:0 {{0 1} {0 1}}]]
+        list $whole $quick [expr {2 * $max - [string length $at] == $max - 1}] [expr {[string length $over] == 2 * $max}]
+    } -result {1 1 1 1}

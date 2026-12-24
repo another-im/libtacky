@@ -24,6 +24,12 @@ Breaking
   affected.
 
 Security
+- **One message can no longer hold the client for minutes.** Every span a
+  message's XEP-0428 `<fallback/>`s name was looked up by walking its whole
+  body, with no bound on their number: a message of a thousand spans over
+  100,000 characters, from a contact or in a room, stopped the client for
+  100 s, and again when the archive brought it. At most 256 spans are read
+  of one message now; one that names more is shown whole.
 - **A reaction in an OMEMO 2 chat is encrypted, in rooms and MUX channels
   too.** The servers saw every emoji, and which message it was for, in
   rooms, and in one-to-one chats unless both servers named
