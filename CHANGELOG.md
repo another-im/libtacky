@@ -34,6 +34,8 @@ Breaking
   library too.
 
 Security
+- `message upload_slot` is refused for a Delta Chat chat (`{CHATMAIL REFUSED}`):
+  a slot would take the file unencrypted. Send it by path (`message send_file`).
 - **A room that has never said what it is on this device takes nothing until
   it has** (in 1.4.5 too). On a new device a room is known by its bookmark
   alone: what was written before the room's first answer went in the clear
