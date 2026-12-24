@@ -112,6 +112,8 @@ if [ -n "${MUX_SRC:-}" ] || [ "${MUX_VOICE_CHAT:-}" = 1 ]; then suite_env="$suit
 # <permissions affiliation='outcast'/> (0.4.0-beta3): test_mux_leave.tcl's
 # last cases. MUX_TELLS_END=1 and MUX_SAYS_BANNED=1 by hand for an image.
 if [ -n "${MUX_SRC:-}" ] || [ "${MUX_TELLS_END:-}" = 1 ]; then suite_env="$suite_env -e MUX_TELLS_END=1"; fi
+# An image with unencrypted channels on (test_mux_mention.tcl): MUX_CLEAR=1.
+if [ -n "${MUX_SRC:-}" ] || [ "${MUX_CLEAR:-}" = 1 ]; then suite_env="$suite_env -e MUX_CLEAR=1"; fi
 if [ -n "${MUX_SRC:-}" ] || [ "${MUX_SAYS_BANNED:-}" = 1 ]; then suite_env="$suite_env -e MUX_SAYS_BANNED=1"; fi
 if [ "$voice" = builtin ]; then
   lines=$(secrets || true)

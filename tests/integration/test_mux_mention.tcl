@@ -22,6 +22,9 @@ namespace eval ::test::mux_mention_int {
 
     testConstraint muxRig [expr {[info exists ::env(MUX_E2E)] && $::env(MUX_E2E) eq "1"
         && [info exists ::env(XMPP_COMPONENT_DOMAIN)]}]
+    # An image that makes unencrypted channels (MUX 0.4.0 with that policy):
+    # with_mux.sh says it for a checkout, by hand MUX_CLEAR=1 for an image.
+    testConstraint muxClear [expr {[info exists ::env(MUX_CLEAR)] && $::env(MUX_CLEAR) eq "1"}]
 
     proc settle {ms} {
         set v [namespace current]::_settled[incr [namespace current]::Seq]
@@ -67,7 +70,7 @@ namespace eval ::test::mux_mention_int {
         wait_events [lmap acc [list $ME $B] { list message <CatchupDone> -acc $acc -jid "" }] $TIMEOUT
     }
 
-    test mux-mention-1 {a clear channel whose level is mentions, unknown to this device and never opened: a message naming nobody leaves no trace, one naming us is a <New> of the channel's chat with mentions_me 1 and the room's stanza-id, no <Mentioned>, and the chat's last line with one unread mention} -constraints muxRig -setup {
+    test mux-mention-1 {a clear channel whose level is mentions, unknown to this device and never opened: a message naming nobody leaves no trace, one naming us is a <New> of the channel's chat with mentions_me 1 and the room's stanza-id, no <Mentioned>, and the chat's last line with one unread mention} -constraints {muxRig muxClear} -setup {
         bringUp
     } -body {
         variable ME
