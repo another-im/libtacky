@@ -96,13 +96,20 @@ if 0 {
     the clear; a <join/> answer naming another mode than the one we asked
     for (none for pairwise: a downgrade) is refused the same way.
 
+    `none`, a channel whose service says its media is not encrypted, is
+    refused so too (since 1.5.0), whatever the user allows: no media of
+    ours goes in the clear, and an admin turns the encryption on again with
+    mux update_channel -voice_e2ee pairwise. A call under way keeps the
+    mode it was joined with, whatever the channel says meanwhile; a rejoin
+    whose answer says none ends it (no-e2ee).
+
     The mode is pinned (since 1.3.0-rc7, mux-voice-0 §9): the strongest
     voice#e2ee each channel was seen with (megolm > pairwise > none, from the
     disco#info a join reads) is kept in the account's store (module_state
     muxvoice/pin:<channel>), so a service that later says a weaker mode
-    for it (none above all) cannot take the call into the clear: the join
-    is refused with a <Warning> -code e2ee-downgrade -pinned MODE, nothing
-    sent to the channel. Only `groupcall join -allow_downgrade 1`, the
+    for it is noticed: the join is refused with a <Warning> -code
+    e2ee-downgrade -pinned MODE, nothing sent to the channel (one that says
+    none: no-e2ee, above). Only `groupcall join -allow_downgrade 1`, the
     user's explicit choice, joins it anyway and pins the weaker mode; a
     stronger one seen later pins that. The pin goes with the channel
     (<ChannelsChanged> -removed) and with the room (our leave of it, its
@@ -583,7 +590,6 @@ tacky::type tacky_muxvoice {
         # Out of the room, or the channel gone: out of its call at once,
         # not when the service's reconciliation drops us (OutOfRoom).
         $client bus subscribe $self mux:<Left> [mymethod OnRoomLeft]
-        $client bus subscribe $self mux:<VoiceSealed> [mymethod OnVoiceSealed]
         $client bus subscribe $self mux:<RoomChanged> [mymethod OnRoomChanged]
         $client bus subscribe $self mux:<ChannelsChanged> [mymethod OnChannelsChanged]
         $client bus subscribe $self muc:<Left> [mymethod OnMucLeft]
@@ -668,13 +674,14 @@ tacky::type tacky_muxvoice {
         return $j
     }
 
-    # The frame E2EE at the JoinResponse: none for a plain channel; for a
-    # pairwise one our cryptor opened, our first key (index 0) set and sent
-    # before anything is published, the keys that came before set.
+    # The frame E2EE at the JoinResponse: our cryptor opened, in a pairwise
+    # channel our first key (index 0) set and sent before anything is
+    # published, the keys that came before set. A call with no mode (Joinable
+    # lets none through) ends here: nothing goes in the clear.
     method JoinE2ee {jid e me} {
         if {[$self ModeOf $jid] eq "none"} {
-            dict set Sess $jid e2ee none
-            return 1
+            $self Fail $jid no-e2ee "no voice goes without media encryption"
+            return 0
         }
         set c [$self Lk cryptor new -keyring-size 256 -key-size 128 -ratchet-window 8]
         dict set Sess $jid cryptor $c
@@ -779,9 +786,6 @@ tacky::type tacky_muxvoice {
             return [dict create jid $jid state [expr {$enc ? "waiting" : "none"}] index -1 missing {} error ""]
         }
         set s [dict get $Sess $jid]
-        if {[dict get $s e2ee] eq "none"} {
-            return [dict create jid $jid state none index -1 missing {} error ""]
-        }
         set me [$self SelfKey $jid]
         set missing {}
         foreach {k m} [$self Live $jid] {
@@ -1447,9 +1451,10 @@ tacky::type tacky_muxvoice {
             dict set voice self_deaf [dict getdef [dict get $Sess $jid] deaf 0]
         }
         if {[dict exists $Calls $jid]} { dict set voice hand [dict get $Calls $jid hand] }
-        set info [dict getdef [dict getdef $Info $jid {}] info {}]
+        # In the call what it runs, else what the channel says.
         dict set st voice $voice
-        dict set st e2ee [dict getdef $info e2ee none]
+        dict set st e2ee [expr {[dict exists $Sess $jid] ? [$self ModeOf $jid]
+            : [dict getdef [dict getdef [dict getdef $Info $jid {}] info {}] e2ee none]}]
         dict set st listen_off [expr {[dict exists $Sess $jid] ? [dict getdef [dict get $Sess $jid] listen_off {}] : {}}]
         if {[dict exists $Sess $jid] && [dict get $Sess $jid e2ee] ni {"" none}} {
             dict set st keys [$self KeysView $jid]
@@ -1815,7 +1820,8 @@ tacky::type tacky_muxvoice {
         dict set Calls $jid [dict create state asking video $video ours $ours identity "" \
             muted 0 deaf 0 hand 0 gen [incr Seq] verb $verb allow $allow]
         set known [dict getdef $Info $jid {}]
-        if {$known ne "" && [tacky::clock milliseconds] - [dict get $known at] < $INFO_TTL_MS} {
+        # A `none` is asked again: an admin may have turned encryption on.
+        if {$known ne "" && [dict get $known info e2ee] ne "none" && [tacky::clock milliseconds] - [dict get $known at] < $INFO_TTL_MS} {
             tacky::clock after idle [mymethod Joinable $jid [dict get $Calls $jid gen] [dict get $known info] ""]
         } else {
             $self AskInfo $jid [mymethod Joinable $jid [dict get $Calls $jid gen]]
@@ -1828,7 +1834,7 @@ tacky::type tacky_muxvoice {
     }
 
     # The channel's disco#info read: a voice channel on LiveKit whose frames
-    # go as it says (none), then <join/>.
+    # this device encrypts as it says, then <join/>.
     method Joinable {jid n info why} {
         if {![$self Asking $jid $n]} return
         if {$info eq ""} {
@@ -1840,14 +1846,13 @@ tacky::type tacky_muxvoice {
             return
         }
         set e2ee [dict get $info e2ee]
-        if {$e2ee ni {none pairwise megolm}} {
-            $self Failed $jid no-e2ee "the voice channel encrypts its media in a way this device cannot yet ($e2ee)"
+        # No voice goes without media encryption, whatever the user allows.
+        if {$e2ee eq "none"} {
+            $self Failed $jid no-e2ee "this voice channel's media is not encrypted; an admin of the room can turn its encryption on"
             return
         }
-        # A voice channel that ever carried the clear mark: no voice goes
-        # without media encryption, also when the user allows a downgrade.
-        if {$e2ee eq "none" && ![catch {$client mux VoiceSealed $jid} sealed] && $sealed} {
-            $self Failed $jid no-e2ee "the voice channel says it is not encrypted; no voice goes without media encryption"
+        if {$e2ee ni {pairwise megolm}} {
+            $self Failed $jid no-e2ee "the voice channel encrypts its media in a way this device cannot yet ($e2ee)"
             return
         }
         # The pin (mux-voice-0 §9): never below the strongest mode the
@@ -1856,9 +1861,8 @@ tacky::type tacky_muxvoice {
         set pinned [$self PinOf $jid]
         if {[dict get $RANK $e2ee] < [dict get $RANK $pinned]} {
             if {![dict get $Calls $jid allow]} {
-                $self Failed $jid e2ee-downgrade [expr {$e2ee eq "none"
-                    ? "the voice channel's encryption was turned off (it was $pinned)"
-                    : "the voice channel's encryption is weaker than before ($pinned before, $e2ee now)"}] \
+                $self Failed $jid e2ee-downgrade \
+                    "the voice channel's encryption is weaker than before ($pinned before, $e2ee now)" \
                     [list -pinned $pinned]
                 return
             }
@@ -1893,17 +1897,6 @@ tacky::type tacky_muxvoice {
             dict set Calls $jid kp [::tacky::crypto::generate_keypair]
         }
         $self JoinNow $jid $n
-    }
-
-    # The clear mark appeared on a voice channel we are in, or joining,
-    # without frame encryption: out of it.
-    method OnVoiceSealed {args} {
-        set jid [dict get $args -jid]
-        if {[$self ModeOf $jid] ne "none"} return
-        if {[dict exists $Sess $jid] || ([dict exists $Calls $jid] && [dict get $Calls $jid state] ne "asking")} {
-            jlog warn "muxvoice: $jid says it is not encrypted; left"
-            $self LeaveVerb -jid $jid
-        }
     }
 
     method JoinNow {jid n} {
@@ -1957,21 +1950,17 @@ tacky::type tacky_muxvoice {
         $self Connect $jid $url $token
     }
 
-    # The channel's pinned frame encryption: pairwise, none (no pin).
+    # The channel's pinned frame encryption: megolm, pairwise, none (no pin).
     method PinOf {jid} {
         dict getdef [dict getdef $Pins $jid {}] mode none
     }
 
     # MODE pinned for the channel: a stronger one than its pin, or with
-    # DOWN (the user's choice) a weaker one; none drops the pin.
+    # DOWN (the user's choice) a weaker one.
     method Pin {jid mode {down 0}} {
         set was [$self PinOf $jid]
         if {$mode eq $was} return
         if {!$down && [dict get $RANK $mode] < [dict get $RANK $was]} return
-        if {$mode eq "none"} {
-            $self Unpin $jid
-            return
-        }
         set v [dict create mode $mode room [$self RoomOfChannel $jid]]
         dict set Pins $jid $v
         if {$store ne ""} {
@@ -2020,10 +2009,7 @@ tacky::type tacky_muxvoice {
         # asked for a call we have no keys for.
         set want [$self ModeOf $jid]
         if {[dict get $a e2ee] ne $want} {
-            if {$want ne "none"} {
-                return [list error "the voice channel no longer encrypts its media as it said ([dict get $a e2ee])" no-e2ee]
-            }
-            return [list error "the voice channel encrypts its media in a way this device cannot yet" no-e2ee]
+            return [list error "the voice channel no longer encrypts its media as it said ([dict get $a e2ee])" no-e2ee]
         }
         set private [expr {![catch {tacky_setting_get $client matrix_rtc_private_focus 0} v] && $v eq "1"}]
         # wss: and public; with matrix_rtc_private_focus (a test rig) also a

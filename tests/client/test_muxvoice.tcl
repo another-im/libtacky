@@ -71,6 +71,25 @@ proc ::vc::sfu {args} {
     pump
 }
 
+# The frame E2EE (tacky::media::e2ee): every voice channel's media is encrypted,
+# so each call here opens it. set_key and use_key are recorded in ::vk(e2ee)
+# while that exists; FrameCapable is no while ::vk(incapable) does.
+tacky::type::method tacky_muxvoice FrameCapable {} { expr {![info exists ::vk(incapable)]} }
+namespace eval ::tacky::media::e2ee {}
+foreach v {set_key use_key} {
+    proc ::tacky::media::e2ee::$v {s args} [string map [list VERB $v] {
+        if {[info exists ::vk(e2ee)]} { lappend ::vk(e2ee) [list VERB {*}[lrange $args 0 1]] }
+    }]
+}
+proc ::tacky::media::e2ee::open {s args} { return transform }
+proc ::tacky::media::e2ee::close {s} {}
+# The frame hooks on our pcs taken (an encrypted call fails without them).
+proc ::tacky::media::e2ee::bind {s args} {}
+proc ::tacky::media::e2ee::attach {s args} {}
+proc ::tacky::media::e2ee::status {s} { return {} }
+proc ::tacky::media::e2ee::mode {args} { return transform }
+catch {package provide tacky::media::e2ee 9.9}
+
 set vc_env [tacky_env -mock conn -capture-emit 1 -backend-client {
     -host test.example.com -port 5222 -username user -password pass -resource res
     -owner ::tacky
@@ -195,7 +214,7 @@ proc item {occ nick args} {
 # The component's default answers: a voice channel's disco#info (E2EE
 # $::E2EE), the occupancy ($::ITEMS: {occ nick ..}), <join/> with a token.
 proc voice_defaults {} {
-    set ::E2EE none
+    set ::E2EE pairwise
     set ::ITEMS [list $::ME me occ-bob bob]
     set ::URL $::SFU
     on info {apply {{iq p} {
@@ -224,9 +243,10 @@ proc voice_defaults {} {
     }}}
     on join {apply {{iq p} {
         ok [j join -ns $::NS -url $::URL -token JWT-V -identity $::ME \
-            -expires 2026-11-22T10:10:00Z -e2ee none]
+            -expires 2026-11-22T10:10:00Z -e2ee $::E2EE]
     }}}
     on state {apply {{iq p} { ok }}}
+    on keys {apply {{iq p} { ok }}}
     on leave {apply {{iq p} { ok }}}
     on moderate {apply {{iq p} { ok }}}
 }
@@ -520,7 +540,7 @@ test muxvoice-an-occupancy-notification-from-elsewhere-is-not-taken \
     } -result {occ-bob occ-bob {}}
 
 test muxvoice-the-state-rows-carry-the-voice-flags \
-    {groupcall get's participant rows carry occupant_id and voice from the item, and the call's own voice and e2ee none} \
+    {groupcall get's participant rows carry occupant_id and voice from the item, and the call's own voice and e2ee pairwise} \
     {*}$vc_env -body {
         set ::ITEMS {}
         joined
@@ -539,7 +559,7 @@ test muxvoice-the-state-rows-carry-the-voice-flags \
         list [dict get $st kind] [dict get $st e2ee] [dict get $st voice occupant_id] [dict get $st count] \
             [dict get $p nick] [dict get $p occupant_id] [dict get $p voice server_mute] \
             [dict get $p voice server_mute_by] [dict get $p voice screen] [dict get $p jid]
-    } -result {muxvoice none occ-me 2 bob occ-bob 1 occ-mod 1 {}}
+    } -result {muxvoice pairwise occ-me 2 bob occ-bob 1 occ-mod 1 {}}
 
 test muxvoice-watch-follows-a-channel-without-joining \
     {watch subscribes and reads the occupancy, answering its rows with nicks; groupcall get then shows the channel idle with its participants} \
@@ -1364,7 +1384,7 @@ test muxvoice-set-listen-outlives-a-rejoin-and-ends-with-the-call \
         set n [llength [::vc::lk::calls session subscribe]]
         joined [list [bob 0]]
         lappend a [subs_since $n] [dict get [lindex [c groupcall get -jid $VC] 0] listen_off]
-    } -result {{{lk2 TR-b 0}} occ-bob {} {}}
+    } -result {{{lk3 TR-b 0}} occ-bob {} {}}
 
 test muxvoice-set-listen-refuses-outside-the-call-and-an-unknown-participant \
     {set_listen without a channel, outside its call, for an occupant id that is no participant (ours included) or none is an error, and nothing is unsubscribed} \
@@ -1392,32 +1412,14 @@ test muxvoice-a-rejoin-watches-nobody \
         set n [llength [::vc::lk::calls session subscribe]]
         ::vc::sfu [dict create type Joined sid PA-me identity $ME ice_servers {} participants [list [bob]]]
         list $a [lrange [::vc::lk::calls session subscribe] $n end] [bob_row]
-    } -result {{{bob 0 0 muxvoice}} {{lk2 {TS-b TSA-b} 0}} {0 0}}
+    } -result {{{bob 0 0 muxvoice}} {{lk3 {TS-b TSA-b} 0}} {0 0}}
 
 
 # -- frame E2EE stubs ----------------------------------------------------------------
 #
-# The frame E2EE (tacky::media::e2ee open/set_key/use_key) recorded in
-# ::vk(e2ee); FrameCapable yes while ::vk(ready) exists. vk_setup is the
-# pairwise section's pk_setup (MLS is not in 1.3).
-
+# The frame E2EE stubs are at the top of this file. vk_setup is the pairwise
+# section's pk_setup (MLS is not in 1.3).
 proc vk_setup {} { pk_setup }
-tacky::type::method tacky_muxvoice FrameCapable {} { expr {[info exists ::vk(ready)]} }
-namespace eval ::tacky::media::e2ee {}
-foreach v {set_key use_key} {
-    proc ::tacky::media::e2ee::$v {s args} [string map [list VERB $v] {
-        if {[info exists ::vk(e2ee)]} { lappend ::vk(e2ee) [list VERB {*}[lrange $args 0 1]] }
-    }]
-}
-proc ::tacky::media::e2ee::open {s args} { if {[info exists ::vk(e2ee)]} { return transform }; return "" }
-proc ::tacky::media::e2ee::close {s} {}
-# The frame hooks on our pcs taken (an encrypted call fails without them).
-proc ::tacky::media::e2ee::bind {s args} {}
-proc ::tacky::media::e2ee::attach {s args} {}
-proc ::tacky::media::e2ee::status {s} { return {} }
-proc ::tacky::media::e2ee::mode {args} { return transform }
-catch {package provide tacky::media::e2ee 9.9}
-
 proc vk_cleanup {} { unset -nocomplain ::vk }
 
 # -- pairwise frame keys (mux-voice-0 §9.1, since 1.3.0-rc7) -------------------------
@@ -1440,7 +1442,6 @@ proc pk_setup {} {
     set ::vk(sent) {}
     set ::vk(e2ee) {}
     set ::vk(left) {}
-    set ::vk(ready) 1
     set ::E2EE pairwise
     set ::pk(answer) pairwise
     set ::pk(mine) ""
@@ -1466,7 +1467,7 @@ proc pk_setup {} {
 test muxvoice-a-device-that-cannot-encrypt-never-joins-an-encrypted-channel {without a frame hook a pairwise voice channel is refused no-e2ee, nothing joined} \
     {*}$vc_env -body {
         vk_setup
-        unset ::vk(ready)
+        set ::vk(incapable) 1
         c groupcall join -jid $VC
         pump
         after 50 {set ::vk(t) 1}
@@ -1729,7 +1730,7 @@ test muxvoice-a-pairwise-answer-saying-none-is-a-downgrade-and-refused \
         set ::_emitted {}
         set ::pk(answer) pairwise
         set n [nasked join]
-        unset ::vk(ready)
+        set ::vk(incapable) 1
         c groupcall join -jid $VC
         pump
         lappend r [dict get [lindex [emitted <Warning>] 0] -code] [expr {[nasked join] - $n}]
@@ -1796,14 +1797,6 @@ test muxvoice-an-encrypted-calls-pcs-say-so \
         }
     } -result {1 1}
 
-test muxvoice-a-clear-calls-pcs-say-not-encrypted \
-    {in a voice channel with no frame E2EE both pcs are created -e2ee 0} \
-    {*}$vc_env -body {
-        joined
-        pump
-        lmap c [mockmedia::calls CreatePeer] { dict get [lrange $c 1 end] -e2ee }
-    } -result {0 0}
-
 # A pairwise rotation while the XMPP stream is down: no <keys/> can
 # go, yet sent_to is marked; once the stream is back (PairwiseSync, as
 # OnReady -> Fetch -> Moved runs it) bob must get our key 1.
@@ -1864,32 +1857,41 @@ proc warn_codes {} {
     lmap w [emitted <Warning>] { list [dict getdef $w -code ""] [dict getdef $w -pinned ""] }
 }
 
-test muxvoice-a-channel-seen-encrypted-is-pinned-and-a-clear-join-is-refused \
-    {a pairwise call pins the channel's mode (in the account's store); the service then saying voice#e2ee none: the next join is refused e2ee-downgrade with the pinned mode, no <join/> sent, no SFU dialled, the pin kept} \
-    {*}$vc_env -body {
-        pk_setup
-        joined
-        set r [list [c muxvoice PinOf $VC] [dict get [pin_row $VC] mode] [dict get [pin_row $VC] room]]
-        c groupcall leave -jid $VC
-        pump
-        vk_cleanup
-        set ::E2EE none
-        set ::pk(answer) none
-        vc_relearn
-        set ::_emitted {}
-        set n [nasked join]
-        set ws [llength $::vc::ws::Conns]
-        c groupcall join -jid $VC
-        pump
-        lappend r [warn_codes] [expr {[nasked join] - $n}] [expr {[llength $::vc::ws::Conns] - $ws}] \
-            [c groupcall in_call -jid $VC] [c muxvoice PinOf $VC] [llength [emitted <Left>]]
-    } -result [list pairwise pairwise $ROOM {{e2ee-downgrade pairwise}} 0 0 0 pairwise 1]
+foreach {pinned allow} {0 0 0 1 1 0 1 1} {
+    test muxvoice-a-channel-that-says-none-is-never-joined-pinned-$pinned-allow-$allow \
+        {since 1.5.0: a voice channel whose voice#e2ee is none (made so by an earlier version or another client, or a service that is not honest) is refused no-e2ee with words that say so, seen encrypted before (its pin kept) or not, with -allow_downgrade too: no <join/> sent, no SFU dialled, no pc made; once an admin turned the encryption on it is joined, the channel asked again at once} \
+        {*}$vc_env -body {
+            set r {}
+            if {$pinned} {
+                joined
+                lappend r [c muxvoice PinOf $VC] [dict get [pin_row $VC] mode] [dict get [pin_row $VC] room]
+                c groupcall leave -jid $VC
+                pump
+            }
+            set ::E2EE none
+            vc_relearn
+            set ::_emitted {}
+            set n [nasked join]
+            set ws [llength $::vc::ws::Conns]
+            set pcs [llength [mockmedia::calls CreatePeer]]
+            c groupcall join -jid $VC -allow_downgrade $allow
+            pump
+            lappend r [warn_codes] [string match "*not encrypted*admin*" [dict get [lindex [emitted <Warning>] 0] -reason]] \
+                [llength [emitted <Left>]] [expr {[nasked join] - $n}] [expr {[llength $::vc::ws::Conns] - $ws}] \
+                [expr {[llength [mockmedia::calls CreatePeer]] - $pcs}] [c groupcall in_call -jid $VC] [c muxvoice PinOf $VC]
+            set ::E2EE pairwise
+            joined
+            lappend r [expr {[nasked join] - $n}] [dict get [lindex [c groupcall get -jid $VC] 0] e2ee]
+        } -result [list {*}[expr {$pinned ? [list pairwise pairwise $ROOM] : {}}] {{no-e2ee {}}} 1 1 0 0 0 0 \
+            [expr {$pinned ? "pairwise" : "none"}] 1 pairwise]
+}
 
 foreach {how vars} {info {} info {feature} item {}} {
     test muxvoice-a-voice-channel-marked-clear-never-publishes-unencrypted-$how-[llength $vars] \
         {since 1.5.0-beta1: a voice channel whose item or disco#info carries the clear mark (https://ns.another.im/mux/clear/0) and whose voice#e2ee is none: refused no-e2ee, with -allow_downgrade too, no <join/> sent and no SFU dialled; also once the mark is gone; its chat is an encrypted channel; a call with frame encryption is joined} \
         {*}$vc_env -body {
             set mark https://ns.another.im/mux/clear/0
+            set ::E2EE none
             if {$how eq "item"} {
                 c mux LearnItem $ROOM [dict create jid $VC name x kind voice position 1 category "" requires [list $mark] \
                     encryption omemo autojoin 0 node ""]
@@ -1930,33 +1932,42 @@ foreach {how vars} {info {} info {feature} item {}} {
         } -result {{{no-e2ee {}}} 0 0 0 {{no-e2ee {}}} 0 0 0 0 omemo 0 1 1}
 }
 
-test muxvoice-the-clear-mark-in-a-call-ends-it \
-    {since 1.5.0-beta1: a call without frame encryption whose channel comes to carry the clear mark is left} \
+test muxvoice-a-channel-that-turns-to-none-in-a-call-never-takes-it-into-the-clear \
+    {since 1.5.0: the channel says none, and carries the clear mark, while we are in its encrypted call: the call goes on as encrypted as it was joined (its <State> says pairwise, our key goes on); the SFU then asking for a full rejoin, whose <join/> answers none, ends it: <Warning> no-e2ee and <Left>, no SFU dialled again, no pc made} \
     {*}$vc_env -body {
         joined
-        set in [c groupcall in_call -jid $VC]
+        set ::E2EE none
+        c muxvoice AskInfo $VC [list apply {{args} {}}]
         c mux LearnItem $ROOM [dict create jid $VC name x kind voice position 1 category "" \
             requires https://ns.another.im/mux/clear/0 encryption omemo autojoin 0 node ""]
         pump
-        list $in [c groupcall in_call -jid $VC] [nasked leave]
-    } -result {1 0 1}
+        set st [lindex [c groupcall get -jid $VC] 0]
+        set r [list [c groupcall in_call -jid $VC] [dict get $st phase] [dict get $st e2ee] [dict get $st keys mode]]
+        set ::_emitted {}
+        set ws [llength $::vc::ws::Conns]
+        set pcs [llength [mockmedia::calls CreatePeer]]
+        ::vc::sfu [dict create type Leave action RECONNECT]
+        pump
+        lappend r [nasked join] [warn_codes] [llength [emitted <Left>]] [c groupcall in_call -jid $VC] \
+            [expr {[llength $::vc::ws::Conns] - $ws}] [expr {[llength [mockmedia::calls CreatePeer]] - $pcs}]
+    } -result {1 live pairwise pairwise 2 {{no-e2ee {}}} 1 0 0 0}
 
 test muxvoice-a-downgrade-the-user-confirms-joins-and-pins-the-weaker-mode \
-    {groupcall join -allow_downgrade 1 on a channel pinned pairwise that now says none: joined in the clear as the user chose, and the pin dropped (store row gone); a later plain join is not refused} \
+    {groupcall join -allow_downgrade 1 on a channel pinned megolm that now says pairwise: joined encrypted as the user chose, and pairwise the pin; a later plain join is not refused} \
     {*}$vc_env -body {
-        c muxvoice Pin $VC pairwise
+        c muxvoice Pin $VC megolm
         set before [dict get [pin_row $VC] mode]
         c groupcall join -jid $VC -allow_downgrade 1
         pump
         ::vc::sfu [dict create type Joined sid PA-me identity $::ME ice_servers {} participants {}]
-        set r [list $before [warn_codes] [nasked join] [c groupcall in_call -jid $VC] [c muxvoice PinOf $VC] [pin_row $VC]]
+        set r [list $before [warn_codes] [nasked join] [c groupcall in_call -jid $VC] [c muxvoice PinOf $VC] [dict get [pin_row $VC] mode]]
         c groupcall leave -jid $VC
         pump
         set ::_emitted {}
         c groupcall join -jid $VC
         pump
         lappend r [warn_codes] [nasked join]
-    } -result {pairwise {} 1 1 none {} {} 2}
+    } -result {megolm {} 1 1 pairwise pairwise {} 2}
 
 test muxvoice-a-beta-mls-pin-reads-as-pairwise \
     {a 1.3 beta's stored pin `mls` (MLS is not in 1.3) is pairwise from the next start, written back so; a pairwise join is not refused, a clear one is a downgrade} \
@@ -1974,13 +1985,6 @@ test muxvoice-a-beta-mls-pin-reads-as-pairwise \
         vk_cleanup
         set r
     } -result {pairwise pairwise {} 1}
-
-test muxvoice-a-clear-channel-is-never-pinned \
-    {a join of a channel that says none (never seen encrypted) pins nothing and is not refused} \
-    {*}$vc_env -body {
-        joined
-        list [warn_codes] [c muxvoice PinOf $VC] [pin_row $VC]
-    } -result {{} none {}}
 
 test muxvoice-the-pin-goes-with-the-channel-and-the-room \
     {a removed channel's pin goes (another channel's stays); leaving the room drops its channels' pins; a room destroyed too} \
@@ -2169,7 +2173,6 @@ proc mg_setup {} {
     set ::vk(sent) {}
     set ::vk(e2ee) {}
     set ::vk(left) {}
-    set ::vk(ready) 1
     set ::E2EE megolm
     set ::mg(room) {!abc:mux.test.example.com}
     set ::mg(sent) {}
