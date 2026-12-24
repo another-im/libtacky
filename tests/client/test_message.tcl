@@ -9126,6 +9126,56 @@ test message-prosody-moderation-names-the-moderator \
         }
     } -result {{p1 1 room@muc.example.com/mod spam} {p2 1 {} spam} {p3 1 {} spam} {p4 1 {} spam} {p5 0 {} {}}}
 
+# What Prosody 13.0.9 with mod_muc_moderation sent, as it came off the wire:
+# the live broadcast, and the two results its archive has of the one
+# moderation, the tombstone in the message's place and the broadcast under an
+# id of its own.
+set PROSODY_LIVE {<message from='cap0318@conference.combos.test' id='WAqgumUij-LYw14RzrUfXc_A' type='groupchat' to='bob@combos.test/test~FsveduIi5aqA'><apply-to xmlns='urn:xmpp:fasten:0' id='01a2a826-248a-79a2-be59-ebc69cd17224'><moderated by='cap0318@conference.combos.test/owner' xmlns='urn:xmpp:message-moderate:0'><occupant-id xmlns='urn:xmpp:occupant-id:0' id='uXWqXc5JJ0U6Lk6igaCwWwfAZf99Epmy1nQCV+E66D0='/><retract xmlns='urn:xmpp:message-retract:0'/><reason>off topic</reason></moderated></apply-to><occupant-id id='t9oatG/86ZEbYD1Idk3lJKkNbOW78Qsd6JIVENW0Tug=' xmlns='urn:xmpp:occupant-id:0'/><retract xmlns='urn:xmpp:message-retract:1' id='01a2a826-248a-79a2-be59-ebc69cd17224'><moderated xmlns='urn:xmpp:message-moderate:1'><occupant-id xmlns='urn:xmpp:occupant-id:0' id='uXWqXc5JJ0U6Lk6igaCwWwfAZf99Epmy1nQCV+E66D0='/></moderated><reason>off topic</reason></retract><stanza-id id='01a2a826-2c6b-74fb-8762-06686e971b9c' by='cap0318@conference.combos.test' xmlns='urn:xmpp:sid:0'/></message>}
+set PROSODY_TOMBSTONE {<message from='cap0318@conference.combos.test' to='ann@combos.test/test~2WkU+dj0UD7M'><result queryid='q1' id='01a2a826-248a-79a2-be59-ebc69cd17224' xmlns='urn:xmpp:mam:2'><forwarded xmlns='urn:xmpp:forward:0'><delay stamp='2026-12-24T13:03:21Z' xmlns='urn:xmpp:delay'/><message from='cap0318@conference.combos.test/other' id='bad-1' type='groupchat' xmlns='jabber:client'><moderated by='cap0318@conference.combos.test/owner' xmlns='urn:xmpp:message-moderate:0'><retracted xmlns='urn:xmpp:message-retract:0' stamp='2026-12-24T13:03:23Z'/><reason>off topic</reason><occupant-id xmlns='urn:xmpp:occupant-id:0' id='uXWqXc5JJ0U6Lk6igaCwWwfAZf99Epmy1nQCV+E66D0='/></moderated><occupant-id xmlns='urn:xmpp:occupant-id:0' id='t9oatG/86ZEbYD1Idk3lJKkNbOW78Qsd6JIVENW0Tug='/></message></forwarded></result></message>}
+set PROSODY_BROADCAST {<message from='cap0318@conference.combos.test' to='ann@combos.test/test~2WkU+dj0UD7M'><result queryid='q1' id='01a2a826-2c6b-74fb-8762-06686e971b9c' xmlns='urn:xmpp:mam:2'><forwarded xmlns='urn:xmpp:forward:0'><delay stamp='2026-12-24T13:03:23Z' xmlns='urn:xmpp:delay'/><message from='cap0318@conference.combos.test' id='WAqgumUij-LYw14RzrUfXc_A' type='groupchat' xmlns='jabber:client'><apply-to xmlns='urn:xmpp:fasten:0' id='01a2a826-248a-79a2-be59-ebc69cd17224'><moderated by='cap0318@conference.combos.test/owner' xmlns='urn:xmpp:message-moderate:0'><occupant-id xmlns='urn:xmpp:occupant-id:0' id='uXWqXc5JJ0U6Lk6igaCwWwfAZf99Epmy1nQCV+E66D0='/><retract xmlns='urn:xmpp:message-retract:0'/><reason>off topic</reason></moderated></apply-to><occupant-id xmlns='urn:xmpp:occupant-id:0' id='t9oatG/86ZEbYD1Idk3lJKkNbOW78Qsd6JIVENW0Tug='/><retract xmlns='urn:xmpp:message-retract:1' id='01a2a826-248a-79a2-be59-ebc69cd17224'><moderated xmlns='urn:xmpp:message-moderate:1'><occupant-id xmlns='urn:xmpp:occupant-id:0' id='uXWqXc5JJ0U6Lk6igaCwWwfAZf99Epmy1nQCV+E66D0='/></moderated><reason>off topic</reason></retract></message></forwarded></result></message>}
+
+# The moderated message as it came live, before the moderation.
+set PROSODY_MESSAGE {<message from='cap0318@conference.combos.test/other' id='bad-1' type='groupchat'><body>buy now</body><occupant-id xmlns='urn:xmpp:occupant-id:0' id='t9oatG/86ZEbYD1Idk3lJKkNbOW78Qsd6JIVENW0Tug='/><stanza-id xmlns='urn:xmpp:sid:0' id='01a2a826-248a-79a2-be59-ebc69cd17224' by='cap0318@conference.combos.test'/></message>}
+
+# A stanza off the wire, read as the stream reads it: its namespace is the
+# stream's.
+proc prosody_stanza {xml} {
+    ::tacky::core::xml::parse [regsub {^<message } $xml {<message xmlns='jabber:client' }]
+}
+
+# HOW: what the store holds and in what order the stanzas come; TOLD what the
+# host hears besides rows: a retraction once, and once more when the
+# broadcast names the moderator of a row the tombstone had retracted.
+foreach {how told} {live {alert retracted} archive {alert retracted retracted} empty retracted reversed retracted} {
+    test message-prosody-moderation-as-it-comes-$how \
+        {a moderation from Prosody, its stanzas as captured (live, then in a history page; in a page to a store that has the message; to an empty one; the broadcast's result ahead of the tombstone's), the page read twice: one retracted row that names the moderator and the reason, the broadcast no row, nothing told again for what is known, no alert} \
+        {*}$msg_common -body {
+            set room cap0318@conference.combos.test?join
+            [$::_client cget -owner] setting set -key notify_delay_ms -value 0
+            [$::_client cget -owner] setting set -key notify_floor -value 1
+            $::_client notify set -chat $room -muted 0
+            set ::_prosody {}
+            tacky listen notify <Notify> {apply {{ev} { lappend ::_prosody alert }}}
+            tacky listen message <Retracted> {apply {{ev} { lappend ::_prosody retracted }}}
+            set feed {xml { $::_client message ingestLive cap0318@conference.combos.test?join [prosody_stanza $xml] }}
+            set page {args {
+                msg_mam_ingest cap0318@conference.combos.test?join [lmap xml $args { lindex [xsearch [prosody_stanza $xml] result] 0 }]
+                $::_client bus publish message:<CatchupDone> -jid cap0318@conference.combos.test?join -count 0
+            }}
+            if {$how in {live archive}} { apply $feed $PROSODY_MESSAGE }
+            if {$how eq "live"} { apply $feed $PROSODY_LIVE }
+            if {$how eq "reversed"} { apply $page $PROSODY_BROADCAST; apply $page $PROSODY_TOMBSTONE }
+            apply $page $PROSODY_TOMBSTONE $PROSODY_BROADCAST
+            apply $page $PROSODY_TOMBSTONE $PROSODY_BROADCAST
+            update
+            list [lmap m [$::_client message messagestore rows $room] {
+                if {[dict get $m kind] ne "message"} continue
+                list [string range [dict get $m server_id] end-3 end] [dict get $m retracted] \
+                    [jid resource [dict get $m moderated_by]] [dict get $m retract_reason]
+            }] $::_prosody
+        } -result [list {{7224 1 owner {off topic}}} $told]
+}
+
 test message-archive-copy-of-an-occupants-message-names-no-moderator \
     {an occupant's archived message carrying a XEP-0425 tombstone of its own makes no moderator: with a body it is the message it says, without one a retracted row naming nobody} \
     {*}$msg_common -body {

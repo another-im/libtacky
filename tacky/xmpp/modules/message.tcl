@@ -18255,8 +18255,15 @@ tacky::type tacky_message {
         if {$rowTs eq ""} return
         set by [dict getdef $verdict moderated_by ""]
         set reason [dict getdef $verdict reason ""]
+        # The same retraction again (an archive keeps a room's broadcast of
+        # it beside the tombstone, and a page is read more than once): told
+        # only when it brings who moderated, or why, to a row naming nobody
+        # (messagestore applyRetractAt).
+        set row [$messagestore rowAt $chatJid $rowTs]
+        set known [expr {$row ne "" && [dict get $row retracted]
+            && ([dict get $row moderated_by] ne "" || ($by eq "" && $reason eq [dict get $row retract_reason]))}]
         set targetTs [$self Retract $chatJid $rowTs [dict get $verdict timestamp] $by $reason]
-        if {$targetTs eq ""} return
+        if {$targetTs eq "" || $known} return
         $self EmitRetracted $chatJid $targetTs $by $reason
     }
 
