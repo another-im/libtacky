@@ -748,9 +748,9 @@ tacky::type ::tacky::core::wire::jsonify_type {
         muc/<VoiceRequest>      {dict {form form}}
         muc/<RoomInfo>          {dict {info room_info}}
         chatlist/<Item>         {dict {item chat_entry}}
-        notify/<Notify>         {dict {timestamp int nick string unread int mention bool silent bool quiet bool spoiler bool edited bool}}
+        notify/<Notify>         {dict {timestamp int nick string unread int mention bool silent bool quiet bool spoiler bool edited bool file_duration int}}
         notify/<Settings>       {dict {muted bool mentions bool quiet bool}}
-        notify/<Sealed>         {dict {chat string nick string name string kind string encrypted bool timestamp int silent bool mention bool quiet bool}}
+        notify/<Sealed>         {dict {chat string nick string name string kind string encrypted bool timestamp int silent bool mention bool quiet bool file_duration int}}
         notify/<SealedRead>     {dict {chat string timestamp int}}
         push/<Refused>          {dict {public bool definitive bool retry int}}
         push/<Accepted>         {dict {public bool}}

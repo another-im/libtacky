@@ -376,7 +376,9 @@ proc ::tacky::callinbox::stamped {stanza at domain {ownBare ""}} {
 # <nick/>, trimmed, at most 256 characters, as message.tcl CarriedNick
 # reads it), "" for any other kind or none: the roster's names are in the
 # shut main tier, and without it a host could name the sender only by
-# the address -- a gateway's contact by its number (since 1.5.0).
+# the address -- a gateway's contact by its number (since 1.5.0). `file`,
+# of a clear message alone: its first file's -file_kind and -file_duration
+# (message.tcl notice_file), absent for none.
 proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     if {$carbon eq "sent"} { return "" }
     set type [xsearch $stanza -get @type]
@@ -453,6 +455,14 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
         }
     }
     set ids [list id $id server_id $serverId]
+    # What kind of file a clear message brings, as notify <Notify> says it
+    # (since 1.5.0): never of an encrypted one, whatever stands beside the
+    # ciphertext, nor of a spoiler's.
+    if {!$encrypted && !$invite && !$direct
+            && [xsearch $stanza spoiler -ns urn:xmpp:spoiler:0 -get node] eq ""} {
+        set file [notice_file [ExtractAttachments $stanza $body]]
+        if {[llength $file]} { lappend ids file $file }
+    }
     # A room's relayed invitation is kind `invite`, its chat the room's
     # own (room?join), where the full client files it: told as a 1:1 from
     # the room's bare JID it would open a chat with the room itself, the

@@ -2413,6 +2413,7 @@ tacky::type tacky_client {
             -name [dict get $n name] -kind [dict get $n kind] -encrypted [dict get $n encrypted] -timestamp $at \
             -silent [dict get $n silent] -id [dict get $n id] -server_id [dict get $n server_id] \
             -mention [dict get $n mention] \
+            {*}[dict getdef $n file {}] \
             {*}[if {$unreadable ne ""} {list -unreadable $unreadable -quiet $quiet}]
     }
 

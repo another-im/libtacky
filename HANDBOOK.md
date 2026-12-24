@@ -1859,13 +1859,15 @@ Events:
 
     notify <MissedCall> {acc: jid, jid: jid, reason: string, sid: string, timestamp: timestamp_us,
                          video: bool, nick?: string}
-    notify <Notify> {acc: jid, body?: string, edited?: bool, id?: string, jid?: jid, mention?: bool,
+    notify <Notify> {acc: jid, body?: string, edited?: bool, file_duration?: int,
+                     file_kind?: string, id?: string, jid?: jid, mention?: bool,
                      message_id?: string, nick?: string, quiet?: bool, server_id?: string,
                      silent?: bool, spoiler?: bool, timestamp?: int, unread?: int,
                      unreadable?: string}
     notify <Sealed> {acc: jid, chat: jid, encrypted: bool, kind: string, silent: bool,
-                     timestamp: timestamp_us, id?: string, mention?: bool, name?: string,
-                     nick?: string, quiet?: bool, server_id?: string, unreadable?: string}
+                     timestamp: timestamp_us, file_duration?: int, file_kind?: string, id?: string,
+                     mention?: bool, name?: string, nick?: string, quiet?: bool, server_id?: string,
+                     unreadable?: string}
     notify <SealedRead> {acc: jid, chat: jid, timestamp: timestamp_us}
     notify <Settings> {acc: jid, jid?: jid, mentions?: bool, muted?: bool, quiet?: bool,
                        until?: string}
