@@ -195,6 +195,9 @@ namespace eval ::tacky_backup {
     # Matrix (matrix.tcl): the devices and users seen and the master keys
     # we verified, never the Olm account, the sessions or the seeds.
     variable MatrixKeysKept {device/ user/ xsign_verified/}
+    # OpenPGP (ox.tcl): the contacts' keys with the user's trust in them,
+    # never the account's own key, which has its own backup (XEP-0373 5).
+    variable OxKeysKept {peer.}
     # PEP nodes that are device state and stay out (the Matrix seeds, and
     # the sync store's secret tier since 1.4.0, are sealed to the devices
     # that hold them).
@@ -969,6 +972,7 @@ proc ::tacky_backup::ModuleStateKept {module key} {
     variable OmemoKeysKept
     variable MatrixKeysKept
     variable SyncKeysKept
+    variable OxKeysKept
     if {$module in $ModulesKept} { return 1 }
     if {$module eq "sync"} {
         foreach p $SyncKeysKept { if {[string match "$p*" $key]} { return 1 } }
@@ -978,6 +982,9 @@ proc ::tacky_backup::ModuleStateKept {module key} {
     }
     if {$module eq "matrix"} {
         foreach p $MatrixKeysKept { if {[string match "$p*" $key]} { return 1 } }
+    }
+    if {$module eq "ox"} {
+        foreach p $OxKeysKept { if {[string match "$p*" $key]} { return 1 } }
     }
     return 0
 }

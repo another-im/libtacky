@@ -212,6 +212,18 @@ test ox-backup-and-restore {
         [expr {$::got eq [c ox fingerprint]}] [expr {[e ox secret] eq [c ox secret]}] [dict get [e ox status] state]
 } -result {1 0 1 1 {the backup code does not open the key backup} 1 1 ready}
 
+test ox-an-account-backup-has-the-contacts-keys-not-ours {
+    of the module's state a portable backup takes the contacts' keys with the user's trust, never the account's secret key
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    c ox trust -jid bob@example.org -fingerprint [e ox fingerprint] -state trusted
+    set out {}
+    foreach {key value} [[c store] module_prefix [c account_id] ox] {
+        lappend out [list $key [::tacky_backup::ModuleStateKept ox $key] [string match "*secret*" $value]]
+    }
+    lsort $out
+} -result {{key 0 1} {peer.bob@example.org 1 0}}
+
 test ox-the-key-travels-in-the-sync-stores-secret-tier {
     the key made is put into the sync store's secret tier (sealed to verified devices alone); an entry another device put there is taken by one with no key, ignored by one that has another, and refused when it is not its fingerprint's
 } {*}$::oxf::common -body {

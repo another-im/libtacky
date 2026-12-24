@@ -96,7 +96,8 @@
 # `peer.<bare JID>` -> {at SECONDS keys {FPR {key B64 date D trust T first
 # SECONDS listed 0|1}}}. The secret key leaves the store only sealed to our own
 # verified devices or under the backup code; it is never logged, never in an
-# event. A backup of the account holds both (backup.tcl). Removing the account
+# event. A backup of the account holds the contacts' keys and the trust in them,
+# never our secret key (backup.tcl): that has its own code. Removing the account
 # removes both here and leaves PEP as it is, as OMEMO's device list is left:
 # another device may have the key. A host that wants it gone turns
 # `openpgp_enabled` off first.
