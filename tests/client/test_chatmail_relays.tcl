@@ -77,8 +77,7 @@ proc ::rl::up {} { ::mf::up; ::mf::keys }
 # ... and bob, client e, a contact written to.
 proc ::rl::known {} {
     up
-    e message send -chat [::mf::contact e ann@example.net] -body "hello ann"
-    ::mf::pump
+    ::mf::firstWord e c "hello ann"
     c message send -chat [bob] -body "hi bob"
     ::mf::pump
 }

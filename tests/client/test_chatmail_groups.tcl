@@ -23,8 +23,7 @@ namespace eval ::cg {
 proc ::cg::hello {} {
     ::mf::up
     ::mf::keys
-    e message send -chat [ann] -body "hello ann"
-    ::mf::pump
+    ::mf::firstWord e c "hello ann"
     c message send -chat [bob] -body "hi bob"
     ::mf::pump
 }
@@ -148,7 +147,7 @@ test chatmail-a-group-mail-states-its-list {
     list $ids [xsearch $m -get @type] [expr {[dict get $r msgid] eq [xsearch $m -get @id]}] [dict get $r to] \
         [expr {[string is entier -strict $stamp] && abs([clock seconds] - $stamp) < 60}] \
         [expr {[::cg::H $r chat-group-member-fpr] eq [e ox fingerprint]}] \
-        [::cg::H $r chat-group-past-members] [string match -nocase [::cg::H $r chat-group-id]@* $room]
+        [::cg::H $r chat-group-past-members] [expr {[c chatmail GidOf $room] eq [::cg::H $r chat-group-id]}]
 } -result {{1 1} groupchat 1 bob@example.org 1 1 {} 1}
 
 test chatmail-a-removal-as-core-states-it {
@@ -564,22 +563,22 @@ test chatmail-one-message-id-is-one-that-waits {
 # ---- contacts of our own domain ---------------------------------------------------
 
 test chatmail-an-own-domain-address-is-a-contact-by-its-key {
-    somebody who uses the Delta Chat app on our own server: known by a key they are a contact of the gateway like any other, and written to encrypted; without one nothing goes out, least of all in the clear
+    somebody who uses the Delta Chat app on our own server: known by a key they are a contact of the gateway like any other, and written to encrypted; without one the message is refused before it is written ({CHATMAIL NO_KEY}), and nothing goes out, least of all in the clear
 } {*}$::mf::common -body {
     ::cg::hello
     set dave [::cg::known dave@example.net]
     set out {}
     foreach a {dave@example.net erin@example.net} {
         set n [llength [::cg::written]]
-        c message send -chat [::mf::contact c $a] -body "hello neighbour"
+        set refused [list [catch {c message send -chat [::mf::contact c $a] -body "hello neighbour"}] [lrange $::errorCode 0 2]]
         ::mf::pump
         lappend out [lmap m [lrange [::cg::written] $n end] {
             list [xsearch $m mail to -gather body] [expr {[xsearch $m mail encrypted -get node] ne ""}]
         }]
     }
-    lappend out [dict get [lindex [::cg::rows c [::mf::contact c erin@example.net]] end] server_status]
+    lappend out $refused [llength [::cg::rows c [::mf::contact c erin@example.net]]]
     ::cg::feed c [::cg::mail dave@example.net [dict get $dave secret] {text "hello ann"}]
     lappend out [dict get [lindex [::cg::rows c [::mf::contact c dave@example.net]] end] body]
-} -result {{{dave@example.net 1}} {} failed {hello ann}}
+} -result {{{dave@example.net 1}} {} {1 {CHATMAIL NO_KEY erin@example.net}} 0 {hello ann}}
 
 ::tcltest::cleanupTests
