@@ -90,7 +90,7 @@ proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
             set end   [xsearch $b -get @end]
             if {$start eq ""} { set start 0 }
             if {$end eq ""}   { set end $len }
-            if {![string is entier -strict $start] || ![string is entier -strict $end]
+            if {![::tacky::xmpp::isint $start] || ![::tacky::xmpp::isint $end]
                     || $start < 0 || $end < 0} continue
             if {$spans && ![content::spans_fallback $msgNode $body $start $end]} continue
             if {$start == 0 && !$quoted && [xsearch $fb -get @for] eq "urn:xmpp:reply:0"} {

@@ -6,8 +6,8 @@
 #   node.tcl    the stanza node dict {tag ns body tail attrs children} and
 #               the `j` builder that makes one
 #   xsearch.tcl `xsearch`: search and filter over node dicts
-#   number.tcl  `::tacky::xmpp::isint` and `::tacky::xmpp::uint`: a number off
-#               the wire, read by its length first
+#   number.tcl  `::tacky::xmpp::isint`, `isdecimal` and `uint`: a number off the
+#               wire, read by its length first
 #   forms.tcl   `::tacky::forms::*`: XEP-0004 data forms over node dicts
 #   bob.tcl     `::tacky::bob::*`: XEP-0231 bits of binary, the cid, its check,
 #               the <data/> node and a store of what an entity serves
