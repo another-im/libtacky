@@ -1689,9 +1689,9 @@ test omemo-muc-no-pin-for-an-occupant-whose-list-is-unknown {a key exchange from
         c conn feed [::t::groupchat $h $::t::MAL mallory occ-mal "hi" $::t::P]
         ::t::settle
         list [::t::bodies] [c omemo Row $::t::MAL 31] [::t::fetchedFrom $::t::MAL]
-    } -result {{{[OMEMO] Could not decrypt message: no key for this device yet}} {} 0}
+    } -result {{{[OMEMO] Waiting for the key of the sender's device}} {} 0}
 
-test omemo-muc-listed-device-without-a-bundle-is-read-once-its-bundle-is-in {a key exchange from a member's listed device whose bundle is not in yet is not pinned from the message: the placeholder, the bundle asked for, and the device's next message read under the bundle's key} \
+test omemo-muc-listed-device-without-a-bundle-is-read-once-its-bundle-is-in {a key exchange from a member's listed device whose bundle is not in yet is not pinned from the message: it waits, the bundle is asked for, and it and the device's later messages are read under the bundle's key} \
     {*}$::t::common -body {
         ::t::up
         set h11 [::t::device $::t::ROMEO 11]
@@ -1715,8 +1715,7 @@ test omemo-muc-listed-device-without-a-bundle-is-read-once-its-bundle-is-in {a k
         c conn feed [::t::groupchat $h13 $::t::ROMEO romeo occ-romeo "now" $::t::P]
         ::t::settle
         list [::t::bodies] $first $second
-    } -result [list [list {[OMEMO] Could not decrypt message: no key for this device yet} \
-        {[OMEMO] Could not decrypt message: no key for this device yet} now] {} {real undecided {}}]
+    } -result {{early {still early} now} {} {real undecided {}}}
 
 test omemo-muc-no-heal-on-a-rooms-word {an unreadable room message a room says a member's device wrote, where we hold no session with it, sends that member nothing} \
     {*}$::t::common -body {
@@ -2160,6 +2159,165 @@ test omemo-muc-mucsub-copy-in-our-archive-is-read-from-the-rooms-archive {a room
             mockmucsub::uninstall
         }
     } -result {{run:1 1} {{{while away}} 0} {{<Removed> RUN}} {while away} 1 1 1}
+
+# -- The first message of a device not known yet (since 1.5.0-beta2) -----------
+#
+# It waits, sealed, for its sender's list and bundle (omemo.tcl KeyWait;
+# message.tcl ReadKeyWaits), and is read then as if for the first time.
+
+set ::t::WAITS {[OMEMO] Waiting for the key of the sender's device}
+set ::t::NOKEY {[OMEMO] Could not decrypt message: no key for this device yet}
+
+# {body unreadable} of the room's rows, and the alerts told so far.
+proc ::t::states {} {
+    lmap r [rows] {
+        if {[dict get $r kind] ne "message"} continue
+        list [dict get $r body] [dict get $r unreadable]
+    }
+}
+# (Messages the notify module is handed as news it can read.)
+proc ::t::alerts {} { return $::t::news }
+
+# Juliet in a room romeo comes into as a member just now: his list is asked
+# for and not answered yet, and his device $dev, with nothing published,
+# knows hers.
+proc ::t::newcomer {{dev 13} {p ""}} {
+    variable ROMEO; variable MERC; variable PRIVATE; variable JBARE; variable P
+    if {$p eq ""} { set p $P }
+    set ::t::news 0
+    mock_proc ::tacky_notify OnNew {args} {
+        set m [dict get $args -message]
+        if {[dict getdef $m unreadable ""] eq "" && [dict get $m content type] eq "text"} { incr ::t::news }
+    }
+    up
+    device $MERC 21
+    publish $MERC $p {21}
+    set ::t::MEMBERS [list $JBARE owner $MERC admin]
+    join $PRIVATE {}
+    set h [device $ROMEO $dev]
+    learnJuliet $h $p
+    lappend ::t::MEMBERS $ROMEO member
+    c conn feed [presence romeo $ROMEO/garden member occ-romeo]
+    return $h
+}
+
+foreach ::p $::xmpp::client::omemo::PROFILES {
+    test omemo-muc-first-message-of-an-unknown-device-is-read-once-its-key-is-in-$::p \
+        "messages a room brings from a member's device neither whose list nor bundle is in wait, sealed, unalerted; once both are they are read in place, in their order, with one alert each and the store's pre-keys spent once ($::p)" \
+        {*}$::t::common -body {
+            set h [::t::newcomer 13 $::p]
+            c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "one" $::p]
+            c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "two" $::p]
+            set out [list [::t::states] [::t::alerts] [llength [::t::events <DecryptFailed>]]]
+            ::t::publish $::t::ROMEO $::p {13}
+            ::t::settle
+            c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "three" $::p]
+            ::t::settle
+            # A second look at nothing: read once.
+            c message ReadKeyWaits
+            lappend out [::t::states] [::t::alerts] [llength [::t::events <DecryptFailed>]] \
+                [::t::rowOf $::t::ROMEO 13 $h] [dict size [c message KeyWaitTable]]
+        } -result [list [list [list $::t::WAITS sealed] [list $::t::WAITS sealed]] 0 0 \
+            {{one {}} {two {}} {three {}}} 3 0 {real undecided {}} 0]
+}
+unset ::p
+
+# Romeo's list and bundle up, and read again.
+proc ::t::published {{devs 13}} {
+    publish $::t::ROMEO $::t::P $devs
+    settle
+}
+# As the next start has it: nothing in memory, the store as it is.
+proc ::t::forgetWaits {} {
+    set [c.message info vars KeyWaits] ""
+    foreach v {KeyWaits ListReads Lists} { set [c.omemo info vars $v] {} }
+}
+
+test omemo-muc-first-message-waits-over-a-restart {the wait is kept in the store: a start later the message is read when the device is known, and asked for on its own by then} \
+    {*}$::t::common -body {
+        set h [::t::newcomer]
+        c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "kept" $::t::P]
+        set before [::t::states]
+        ::t::forgetWaits
+        ::t::publish $::t::ROMEO $::t::P 13
+        c conn fire_interrupted reset
+        c conn fire_ready 0
+        ::t::settle
+        ::t::join $::t::PRIVATE [list [list romeo $::t::ROMEO/garden member occ-romeo]]
+        c message ReadKeyWaits
+        ::t::settle
+        list [expr {$before eq [list [list $::t::WAITS sealed]]}] [::t::states]
+    } -result {1 {{kept {}}}}
+
+test omemo-muc-first-message-from-the-archive-waits-too {the room's archive brings the message first: it waits, a second copy changes nothing, and it is read once the key is in} \
+    {*}$::t::common -body {
+        set h [::t::newcomer]
+        # His list is there, his bundle not yet.
+        srv put $::t::ROMEO [::xmpp::client::omemo::devicesNode $::t::P] current \
+            [::xmpp::client::omemo::deviceListToNode $::t::P 13]
+        set s [::t::groupchat $h $::t::ROMEO romeo occ-romeo "from the archive" $::t::P]
+        dict unset s attrs to
+        ::t::mamPageIds [list [xsearch $s stanza-id -get @id] $s] [clock seconds]
+        set before [::t::states]
+        c conn feed $s
+        set twice [::t::states]
+        ::t::published
+        # The bundle was asked for once in vain: the next try finds it.
+        c message ReadKeyWaits
+        ::t::settle
+        list [expr {$before eq [list [list $::t::WAITS sealed]] && $twice eq $before}] [::t::states] [::t::alerts]
+    } -result {1 {{{from the archive} {}}} 1}
+
+test omemo-muc-first-message-whose-key-never-comes {a day later the message is the placeholder it would have been, told as a failure once, and nothing waits any more} \
+    {*}$::t::common -body {
+        set h [::t::newcomer]
+        c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "lost" $::t::P]
+        set key [lindex [c message KeyWaitTable] 0]
+        dict set [c.message info vars KeyWaits] $key since [expr {[tacky::clock seconds] - 86401}]
+        c message ReadKeyWaits
+        c message ReadKeyWaits
+        list [expr {[::t::states] eq [list [list $::t::NOKEY {}]]}] [::t::alerts] \
+            [lmap e [::t::events <DecryptFailed>] { dict get $e -reason }] [dict size [c message KeyWaitTable]]
+    } -result {1 1 no_key 0}
+
+test omemo-muc-first-message-forged-gains-nothing-by-waiting {a message a room says romeo's device wrote, under another key, waits as his would; once his bundle is in it is refused: no words of it, the device pinned from the bundle, its real owner read} \
+    {*}$::t::common -body {
+        set h [::t::newcomer]
+        set fake [::t::impostor $::t::ROMEO 13]
+        ::t::learnJuliet $fake $::t::P
+        c conn feed [::t::groupchat $fake $::t::ROMEO romeo occ-romeo "forged" $::t::P]
+        set session [c omemo Session $::t::ROMEO 13 $::t::P]
+        ::t::published
+        c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "real" $::t::P]
+        ::t::settle
+        list $session [lsearch [::t::bodies] forged] [lindex [::t::bodies] end] \
+            [::t::rowOf $::t::ROMEO 13 $h] [dict size [c message KeyWaitTable]]
+    } -result {{} -1 real {real undecided new_key} 0}
+
+test omemo-muc-first-message-from-a-device-newer-than-the-list {a member's list was read before he added the device he writes from: the message waits for the list read again and then for the bundle} \
+    {*}$::t::common -body {
+        ::t::privateRoom $::t::P
+        set h [::t::device $::t::ROMEO 13]
+        ::t::learnJuliet $h $::t::P
+        ::t::publish $::t::ROMEO $::t::P {11 12 13}
+        c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "from the new one" $::t::P]
+        set held [lindex [::t::states] end 1]
+        ::t::settle
+        list $held [::t::states]
+    } -result {sealed {{{from the new one} {}}}}
+
+test omemo-muc-first-messages-that-wait-are-bounded {one sender has KeyWaitPerJid messages waiting at most; one more is the placeholder at once} \
+    {*}$::t::common -body {
+        set h [::t::newcomer]
+        set was $::tacky_message::KeyWaitPerJid
+        set ::tacky_message::KeyWaitPerJid 2
+        try {
+            foreach n {1 2 3} { c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "m$n" $::t::P] }
+            set r [lmap x [::t::states] { lindex $x 1 }]
+            ::t::published
+            list $r [lrange [::t::bodies] 0 1]
+        } finally { set ::tacky_message::KeyWaitPerJid $was }
+    } -result {{sealed sealed {}} {m1 m2}}
 
 test omemo-muc-mucsub-copy-still-unreadable-from-the-room-counts-once {a room message whose MUC/Sub copy in our archive and the room's archive copy both name no sender is counted once in the day's run, never a row beside it (issue #78)} \
     {*}$::t::common -body {

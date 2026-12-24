@@ -702,7 +702,9 @@ KeyChanged); it is `untrusted`, and the key is only recorded as `new_key`
 where the row holds none (ClaimedKey, no <FingerprintChanged> or
 <TrustChanged>). A key exchange from a device with no row is never pinned
 from it and spends no pre-key: `unlisted` when the owner's own list does
-not name it, else `no_key` (placeholder "no key for this device yet"), and
+not name it, else `no_key` (placeholder "no key for this device yet"; since
+1.5.0-beta2 either waits first, a `sealed` row read again when the list or
+the key is in: omemo.tcl KeyWait, message.tcl ReadKeyWaits), and
 the bundle (or the list) is asked for, for a room message only when the
 JID is a member of a room of ours; the device's next key exchange, which it
 repeats until answered, is read under the bundle's key. No heal goes out

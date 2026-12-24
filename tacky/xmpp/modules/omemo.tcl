@@ -75,6 +75,8 @@
 #
 # Internal bus events:
 #   omemo:<SessionReady>        -jid J    a peer became sendable-to
+#   omemo:<DeviceKeyed>         -jid J -device D  a device a message waits for
+#                                         (KeyWait) is known, or J's list was read
 #   omemo:<DevicelistResolved>  -jid J    a peer's list is known (maybe empty)
 #   omemo:<SelfReady>                     our own lists and bundles settled
 #   omemo:<SwitchedOff>         -jid J    the user turned OMEMO off for a
@@ -177,7 +179,7 @@
 #      trust or not) and makes no device compromised, it is only recorded
 #      as new_key where none is (ClaimedKey); a device with no row is never
 #      pinned from it (no_key: its bundle is fetched instead, when its
-#      owner's own list names it), and no heal goes out for it to a device
+#      owner's own list names it, and the message read again under it: KeyWait), and no heal goes out for it to a device
 #      we hold no session with. Keys come from the JID's own device list
 #      and bundles (its PEP) and from 1:1 traffic its server delivered.
 #   7. A device of our own account becomes trusted only through a
@@ -540,6 +542,11 @@ namespace eval ::xmpp::client::omemo {
     # once in this long per JID and profile: each message would otherwise
     # ask once the last read was answered.
     variable LIST_REFETCH_MS 30000
+    # A message that could not be read for the want of its sender's device
+    # (KEY_WAIT_REASONS) is read again once it is known (KeyWait), and says
+    # so until then.
+    variable KEY_WAIT_REASONS {no_key unlisted}
+    variable KEY_WAIT_TEXT {[OMEMO] Waiting for the key of the sender's device}
     # How many devices of one JID a key exchange may make known before that
     # JID's list is (Unwrap's provisional devices).
     variable PROVISIONAL_MAX 8
@@ -1384,8 +1391,15 @@ tacky::type tacky_omemo {
     variable HeldUnlisted {}
     # {jid profile} -> the timer that bounds the wait (UNLISTED_HOLD_MS).
     variable HeldUnlistedTimer {}
+    # {jid profile} -> ListReads as the last of them came.
+    variable HeldUnlistedReads {}
     # 1 while a held message is read again: it is not held twice.
     variable ReplayingUnlisted 0
+    # {jid device} -> 1: the devices a message waits for (KeyWait), and
+    # {jid profile} -> how often its list was read this process: a list
+    # read since a message came decides whether it names the device.
+    variable KeyWaits {}
+    variable ListReads {}
     # jid -> device -> {label L labelsig S} of its :2 list as last read or
     # published, unverified (DeviceLabel checks them).
     variable Labels {}
@@ -2877,6 +2891,10 @@ tacky::type tacky_omemo {
         set changed [expr {![dict exists $Lists $key]
             || [lsort -integer [dict get $Lists $key]] ne [lsort -integer $devices]}]
         dict set Lists $key $devices
+        dict incr ListReads $key
+        dict for {slot -} $KeyWaits {
+            if {[lindex $slot 0] eq $jid} { $self KeyWaitOver {*}$slot }
+        }
         dict set ListAt $key [tacky::clock seconds]
         dict unset ListRefused $key
         dict unset ListAbsent $key
@@ -4328,6 +4346,7 @@ tacky::type tacky_omemo {
     # no row and so no prompt; a device forgotten and back is a first sighting
     # again.
     method NewRowMade {jid dev} {
+        $self KeyWaitOver $jid $dev
         # A decision our other device took about it is put in force before
         # it is asked about: one asked and then answered by the sync at once
         # was a question that closed itself.
@@ -6519,6 +6538,10 @@ tacky::type tacky_omemo {
             return
         }
         if {[$self HoldUnlisted $stanza $encNode $peerJid $relayed $r]} return
+        if {[$self KeyWait $stanza $r $peerJid [expr {$ReplayingUnlisted ? "held" : ""}]]} {
+            $client message OnMessage [$self Waiting $stanza $r $peerJid]
+            return
+        }
         if {$kind eq "decrypt_error"} { $self TellFailed $r $peerJid }
         if {$kind eq "plaintext" && [dict get $r p] eq "v2"
                 && ![dict get [dict getdef $r envelope {has_body 1}] has_body]} {
@@ -6554,6 +6577,7 @@ tacky::type tacky_omemo {
         set key [list $peerJid $p]
         set first [expr {![dict exists $HeldUnlisted $key]}]
         dict lappend HeldUnlisted $key [list $stanza $encNode $relayed]
+        dict set HeldUnlistedReads $key [dict getdef $ListReads $key 0]
         jlog debug "OMEMO $peerJid/[dict get $r dev] ($p): not on the list we hold; held while it is read again"
         if {$first} {
             dict set HeldUnlistedTimer $key [tacky::clock after $::xmpp::client::omemo::UNLISTED_HOLD_MS \
@@ -6588,6 +6612,53 @@ tacky::type tacky_omemo {
         } finally {
             set ReplayingUnlisted 0
         }
+    }
+
+    # Whether the message $stanza that $r says cannot be read waits for its
+    # sender's device: a key exchange of a device of $jid nothing here
+    # knows yet. A room's word pins no key (no_key), so its message needs
+    # the device's own bundle; and a list read before the message may be
+    # older than the device (unlisted), the usual case of a member who has
+    # just come in. Nothing of it was read: no pre-key spent, no session
+    # touched, no row made. So reading it again, later, is reading it the
+    # first time, against the list and the key the sender's server gives
+    # then, and a forged one is refused then as it would be now.
+    # message.tcl keeps it sealed (KeyWaits there, the bounds too) and reads
+    # it again at omemo:<DeviceKeyed> (KeyWaitOver) and now and then.
+    # $how: "" for a message come now; held for one HoldUnlisted held;
+    # wait for one read again; end for one that waits no longer.
+    method KeyWait {stanza r jid {how ""}} {
+        if {[dict get $r kind] ne "decrypt_error" || $how eq "end" || $jid eq ""
+                || [dict get $r reason] ni $::xmpp::client::omemo::KEY_WAIT_REASONS} { return 0 }
+        if {[dict get $r reason] eq "unlisted" && $how ne ""} {
+            set key [list $jid [dict get $r p]]
+            set reads [dict getdef $stanza omemo_reads 0]
+            if {$how eq "held"} { set reads [dict getdef $HeldUnlistedReads $key 0] }
+            # Read since, and it does not name the device either.
+            if {[dict getdef $ListReads $key 0] > $reads} { return 0 }
+        }
+        if {$how ne "wait" && ([catch {$client message KeyWaitRoom $jid $stanza} ok] || !$ok)} { return 0 }
+        dict set KeyWaits [list $jid [dict get $r dev]] 1
+        return 1
+    }
+
+    # The node message.tcl files for a message that waits: a placeholder that
+    # says so, the stanza as it came beside it.
+    method Waiting {stanza r jid} {
+        set out [$self SynthesisePlain $stanza $::xmpp::client::omemo::KEY_WAIT_TEXT "" [dict get $r p]]
+        dict set out omemo_waiting [dict create jid $jid \
+            reads [dict getdef $ListReads [list $jid [dict get $r p]] 0]]
+        dict set out omemo_wire [::tacky::core::xml::write $stanza]
+        return $out
+    }
+
+    # A device a message waits for is known now, or its owner's list was
+    # read: message.tcl reads what waits for it, once this is through.
+    method KeyWaitOver {jid dev} {
+        set slot [list $jid $dev]
+        if {![dict exists $KeyWaits $slot]} return
+        dict unset KeyWaits $slot
+        tacky::clock after idle [list $client bus publish omemo:<DeviceKeyed> -jid $jid -device $dev]
     }
 
     method ReplayAllUnlisted {} {
@@ -7116,9 +7187,14 @@ tacky::type tacky_omemo {
     # it: what the ratchet may not open out of order comes back as an empty
     # message marked `omemo_sealed` (SynthesisePlain), for message.tcl to
     # keep sealed until the walk's copy opens it in its turn (isMam 3).
+    # $mode wait and end: a message that waited for its sender's device
+    # (KeyWait), read again, and for the last time.
     method decryptForwarded {msgNode {ts ""} {mode 0}} {
         set when [expr {[string is wide -strict $ts] && $ts > 0 ? $ts / 1000000 : 0}]
-        set mam [expr {$mode eq "peek" ? 3 : $mode ? 2 : 1}]
+        # One that waited (KeyWait) is read as a live message is, its key
+        # exchange counted and its answers sent at once.
+        set how [expr {$mode in {wait end} ? $mode : ""}]
+        set mam [expr {$how ne "" ? 0 : $mode eq "peek" ? 3 : $mode ? 2 : 1}]
         # An archived bounce is still a bounce (OnMessage).
         if {[xsearch $msgNode -get @type] eq "error"} { return $msgNode }
         if {![::xmpp::client::omemo::hasSealParts $msgNode]} { return $msgNode }
@@ -7140,7 +7216,13 @@ tacky::type tacky_omemo {
             set r [$self RoomDecrypt $room $msgNode $encNode $mam $when]
             if {$r eq ""} { return [$self SynthesiseBodyless $msgNode $p] }
             set r [$self Unshown $msgNode $r $room]
-            $self TellRefused $r [dict get $r sender] $room
+            set sender [dict get $r sender]
+            if {[$self KeyWait $msgNode $r $sender $how]} { return [$self Waiting $msgNode $r $sender] }
+            if {$how ne "" && [dict get $r kind] eq "decrypt_error"} {
+                $self TellFailed $r [if {$sender ne ""} {string cat $sender} else {xsearch $msgNode -get @from}] $room
+            } else {
+                $self TellRefused $r $sender $room
+            }
             return [$self PlainOf $msgNode $r]
         }
         set sid [xsearch $encNode header -get @sid]
@@ -7175,7 +7257,12 @@ tacky::type tacky_omemo {
             $self NoteResource $from $sid $when
         }
         set r [$self Unshown $msgNode $r $peerJid]
-        $self TellRefused $r $peerJid
+        if {[$self KeyWait $msgNode $r $peerJid $how]} { return [$self Waiting $msgNode $r $peerJid] }
+        if {$how ne "" && [dict get $r kind] eq "decrypt_error"} {
+            $self TellFailed $r $peerJid
+        } else {
+            $self TellRefused $r $peerJid
+        }
         # XEP-0450: a trust message the archive kept (one sent while we were
         # away) is read as a live one is, once per stanza (AtmOnce).
         if {[dict get $r kind] eq "plaintext" && [dict get $r p] eq "v2"} {
@@ -7859,6 +7946,8 @@ tacky::type tacky_omemo {
     # <from/>, which is checked against this); a MUX channel's own
     # muc#user <item/> last (ChannelItemSender).
     method RoomSender {room stanza isMam} {
+        # One read again (KeyWait) is whose the room said when it came.
+        if {[dict exists $stanza omemo_sender]} { return [dict get $stanza omemo_sender] }
         set from [xsearch $stanza -get @from]
         if {![jid valid $from]} { return "" }
         set nick [jid resource $from]
@@ -7953,6 +8042,7 @@ tacky::type tacky_omemo {
             jlog debug "OMEMO $kind from $room ($sender/[dict get $r dev])"
             return ""
         }
+        if {[$self KeyWait $stanza $r $sender]} { return [$self Waiting $stanza $r $sender] }
         if {$kind eq "decrypt_error"} {
             $self TellFailed $r [if {$sender ne ""} {string cat $sender} else {xsearch $stanza -get @from}] $room
         }

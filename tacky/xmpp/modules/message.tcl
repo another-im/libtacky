@@ -140,6 +140,25 @@ tacky::type tacky_message {
     # before the client went is not lost.
     variable HeldReactions {}
     typevariable REACTIONS_HELD reactions_held
+    # The messages that wait for their sender's OMEMO device to be known
+    # (omemo.tcl KeyWait): {chat id} -> {jid J since T reads N}, id the
+    # room's or archive's stanza-id, else the sender's; J the sender the room
+    # named when it came. Each is a row `sealed` with its stanza as it came,
+    # opened in place (ReadKeyWaits). Kept in the store (KEY_WAITS), "" until
+    # read from it. At most KeyWaitMax, KeyWaitPerJid of one sender, and
+    # KeyWaitS long; past that a message is what it was without the wait,
+    # unreadable.
+    variable KeyWaits ""
+    typevariable KEY_WAITS omemo_wait
+    typevariable KeyWaitMax 200
+    typevariable KeyWaitPerJid 20
+    typevariable KeyWaitS 86400
+    # Tried again this long after a connect or the last new one, then on.
+    typevariable KeyWaitTriesMs {15000 60000 300000 900000 3600000}
+    variable KeyWaitTimer ""
+    variable KeyWaitTry 0
+    # wait or end while ReadKeyWaits reads one.
+    variable KeyWaitHow ""
     variable PendingRetry
     # tag -> the ids of the tagged calls in flight under it (TagStart)
     variable ActiveTags
@@ -762,6 +781,7 @@ tacky::type tacky_message {
         # TERMINAL-fails on an empty list so the message stops hanging.
         $client bus subscribe $self omemo:<DevicelistResolved> \
             [mymethod OnOmemoSessionReady]
+        $client bus subscribe $self omemo:<DeviceKeyed> [mymethod OnDeviceKeyed]
         # omemo's account-level prerequisites (store, own device_list) may
         # land either side of the catchup that drives RetryPending, so
         # retry pending OMEMO sends once they do.
@@ -865,6 +885,7 @@ tacky::type tacky_message {
         if {$OfflineTimer ne ""} { tacky::clock after cancel $OfflineTimer }
         if {$RetractionTimer ne ""} { tacky::clock after cancel $RetractionTimer }
         if {$SignalTimer ne ""} { tacky::clock after cancel $SignalTimer }
+        if {$KeyWaitTimer ne ""} { tacky::clock after cancel $KeyWaitTimer }
         if {$GapTimer ne ""} { catch {tacky::clock after cancel $GapTimer} }
         catch {tacky::clock after cancel $ChatPeekIdle}
         if {$ChatPeekTimer ne ""} { catch {tacky::clock after cancel $ChatPeekTimer} }
@@ -879,6 +900,7 @@ tacky::type tacky_message {
     method OnReady {args} {
         # A server's word on sealed signals is asked again on this stream.
         set SealedSignalsSeen {}
+        $self KeyWaitLater 1
         # A fresh stream. The session keeps every stanza it was handed until
         # the server acks it, across a refused resume and a fresh bind as
         # much as across a resume (sm.tcl's replay at the session's
@@ -15515,6 +15537,136 @@ tacky::type tacky_message {
         return $opened
     }
 
+    # -- OMEMO messages that wait for their sender's device (omemo.tcl KeyWait)
+    # The first message a room brings from a device this one knows nothing
+    # of: the row says that it waits, unalerted and uncounted, and opens in
+    # place once the device's key is in; one alert then. When the wait is
+    # over with no key it becomes the placeholder it would have been.
+
+    method KeyWaitTable {} {
+        if {$KeyWaits eq ""} {
+            if {[catch {[$client store] module_prefix [$client account_id] $KEY_WAITS ""} rows]} { return {} }
+            set KeyWaits [dict create]
+            foreach {key value} $rows {
+                if {[catch {llength $key} n] || $n != 2 || [catch {dict get $value jid}]
+                        || ![string is entier -strict [dict getdef $value since ""]]} continue
+                # Lists are counted by this process (omemo ListReads).
+                dict set KeyWaits $key [dict replace $value reads 0]
+            }
+        }
+        return $KeyWaits
+    }
+
+    # Whether one more message of $jid's may wait, and could be found again.
+    method KeyWaitRoom {jid stanza} {
+        if {[xsearch $stanza -get @id] eq "" && [dict getdef $stanza archive_id ""] eq ""
+                && ![llength [xsearch $stanza stanza-id -ns urn:xmpp:sid:0]]} { return 0 }
+        set n 0
+        dict for {- w} [$self KeyWaitTable] { if {[dict get $w jid] eq $jid} { incr n } }
+        expr {$n < $KeyWaitPerJid && [dict size $KeyWaits] < $KeyWaitMax}
+    }
+
+    method KeepKeyWait {chatJid id waiting} {
+        set key [list $chatJid $id]
+        if {$id eq "" || [dict exists [$self KeyWaitTable] $key]} return
+        dict set waiting since [tacky::clock seconds]
+        if {[catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                [$client account_id] $KEY_WAITS $key $waiting]]} err]} {
+            jlog warn "message: a message waiting for a key not kept in the store: $err"
+        }
+        dict set KeyWaits $key $waiting
+        $self KeyWaitLater 1
+    }
+
+    method DropKeyWait {key} {
+        dict unset KeyWaits $key
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
+            [$client account_id] $KEY_WAITS $key]]}
+    }
+
+    # The key in KeyWaits of the sealed row $row, "" when it is none's.
+    method KeyWaitOf {chatJid row} {
+        foreach col {server_id origin_id own_id} {
+            if {[dict get $row $col] eq ""} continue
+            set key [list $chatJid [dict get $row $col]]
+            if {[dict exists [$self KeyWaitTable] $key]} { return $key }
+        }
+        return ""
+    }
+
+    # $again 1: from the first step (a connect, a new one).
+    method KeyWaitLater {{again 0}} {
+        if {$again} { set KeyWaitTry 0 }
+        if {$KeyWaitTimer ne ""} { tacky::clock after cancel $KeyWaitTimer }
+        set KeyWaitTimer ""
+        if {![dict size [$self KeyWaitTable]]} return
+        set KeyWaitTimer [tacky::clock after [lindex $KeyWaitTriesMs \
+            [expr {min($KeyWaitTry, [llength $KeyWaitTriesMs] - 1)}]] [mymethod KeyWaitAgain]]
+        incr KeyWaitTry
+    }
+
+    method KeyWaitAgain {} {
+        set KeyWaitTimer ""
+        $self ReadKeyWaits
+        $self KeyWaitLater
+    }
+
+    method OnDeviceKeyed {args} { $self ReadKeyWaits [dict get $args -jid] }
+
+    # What waits (of the sender $jid) read again, the oldest first: whatever
+    # is still missing is asked for once more (omemo DoDecrypt). One that
+    # waited KeyWaitS is read for the last time.
+    method ReadKeyWaits {{jid ""}} {
+        if {[catch {$client conn connected_since} since] || $since == 0} return
+        set due {}
+        dict for {key w} [$self KeyWaitTable] {
+            if {$jid ne "" && [dict get $w jid] ne $jid} continue
+            lassign $key chatJid id
+            set row ""
+            foreach r [$messagestore rowsByTarget $chatJid $id] {
+                if {[dict get $r unreadable] eq "sealed"} { set row $r; break }
+            }
+            # Opened by a copy meanwhile, deleted, never stored.
+            if {$row eq ""} { $self DropKeyWait $key; continue }
+            lappend due [list [dict get $row timestamp] $key $w $row]
+        }
+        foreach d [lsort -integer -index 0 $due] {
+            lassign $d ts key w row
+            set chatJid [lindex $key 0]
+            set node [RawNode [dict get $row raw_xml]]
+            if {$node eq ""} { $self DropKeyWait $key; continue }
+            dict set node omemo_sender [dict get $w jid]
+            dict set node omemo_reads [dict getdef $w reads 0]
+            set KeyWaitHow [expr {[tacky::clock seconds] - [dict get $w since] >= $KeyWaitS ? "end" : "wait"}]
+            try {
+                set r [$self Classify $chatJid $node $ts \
+                    [list [dict get $row server_id] [dict get $row own_id] [dict get $row origin_id]]]
+            } finally {
+                set KeyWaitHow ""
+            }
+            # Still not known: the row's own copy, or, for a row with no
+            # stanza-id to know it by (a room's private message), one more.
+            if {[dict get $r verdict] in {duplicate new} && [dict getdef $r sealed 0]} continue
+            if {[dict get $r verdict] ni {opened duplicate}} {
+                set r [dict create verdict opened stored_ts $ts inner $r]
+            }
+            if {[dict get $r verdict] eq "opened" && [$self ApplyOpened $chatJid $r]} {
+                $self KeyWaitOpened $chatJid $ts
+            }
+            $self DropKeyWait $key
+        }
+        $self FlushRuns
+    }
+
+    # The row at $ts reads as a message now: the arrival it was not when it
+    # came.
+    method KeyWaitOpened {chatJid ts} {
+        set msg [lindex [$messagestore get ids $chatJid [list $ts]] 0]
+        if {$msg eq ""} return
+        $self EmitTail $chatJid
+        if {[$client has notify]} { $client notify OnNew -jid $chatJid -message $msg }
+    }
+
     # A run settled ($complete 1: the archive read through to now): the
     # account's, every chat's rows, or a room's own ($chatJid), its rows.
     # Rows still sealed were not met by the walk (a chat with no citizen
@@ -15534,6 +15686,8 @@ tacky::type tacky_message {
         if {!$complete} { return $opened }
         foreach row [$messagestore sealedRows $chatJid] {
             set chatJid [dict get $row chat_jid]
+            # One that waits for its sender's device is not the walk's.
+            if {[$self KeyWaitOf $chatJid $row] ne ""} continue
             if {[string match {*\?join} $chatJid] && [$self RoomSyncing $chatJid]} continue
             # The stanza as it came (RowStanzaId reads raw_xml the same way).
             if {[catch {::tacky::core::xml::parse \
@@ -16430,10 +16584,32 @@ tacky::type tacky_message {
                 return [dict create verdict new timestamp $ts msg $msg]
             }
         }
-        set msgNode [$client omemo decryptForwarded $msgNode $ts \
-            [expr {$ChatPeeking ? 1 : [$self DecryptPhase] eq "peek" ? "peek" : $FirstWalkLive}]]
+        set how $KeyWaitHow
+        if {$how eq ""} {
+            set how [expr {$ChatPeeking ? 1 : [$self DecryptPhase] eq "peek" ? "peek" : $FirstWalkLive}]
+        }
+        set msgNode [$client omemo decryptForwarded $msgNode $ts $how]
         if {$msgNode eq ""} {
             return [dict create verdict drop timestamp $ts]
+        }
+        # Its sender's device is not known yet: a placeholder with the
+        # stanza as it came, read again when it is (ReadKeyWaits).
+        if {[dict exists $msgNode omemo_waiting]} {
+            set msg [$self ParseMessage $msgNode \
+                -chat_jid $chatJid -timestamp $ts \
+                -server_id $serverId -own_id $ownId -origin_id $originId]
+            if {$msg eq ""} {
+                return [dict create verdict drop timestamp $ts]
+            }
+            dict set msg unreadable sealed
+            dict set msg raw_xml [dict get $msgNode omemo_wire]
+            if {$silent} { dict set msg silent 1 }
+            dict set msg eph_ttl 0
+            if {$KeyWaitHow eq ""} {
+                $self KeepKeyWait $chatJid [if {$serverId ne ""} {string cat $serverId} else {string cat $originId}] \
+                    [dict get $msgNode omemo_waiting]
+            }
+            return [dict create verdict new timestamp $ts msg $msg sealed 1]
         }
         # The sealed message's timer, as it was opened (above).
         if {$sealed} {
