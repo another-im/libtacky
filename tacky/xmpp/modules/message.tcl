@@ -5102,7 +5102,8 @@ tacky::type tacky_message {
         # only as they arrive, never from a stanza the server held (any
         # <delay/>).
         set held [llength [xsearch $stanza delay -ns urn:xmpp:delay]]
-        set LiveUndelayed [expr {!$held && !([dict exists $stanza room_stamp] && $trusted ne "")}]
+        set delayed [expr {$trusted ne "" && ![$self CopyLive $stanza $trusted]}]
+        set LiveUndelayed [expr {!$held && !($delayed && [dict exists $stanza room_stamp])}]
         set verdict [$self Classify $chatJid $stanza $ts $ids $tsClock]
         set LiveUndelayed 0
         if {[dict get $verdict verdict] eq "new"} {
@@ -5112,7 +5113,7 @@ tacky::type tacky_message {
         # were away, is not news: no call invite rings for it. Only a stamp
         # TrustedStamp believes says so; a <delay/> is the sender's to
         # write, and any sender's would otherwise silence its own ring.
-        dict set verdict delayed [expr {$trusted ne ""}]
+        dict set verdict delayed $delayed
         $self DispatchLive $chatJid $verdict
         # A message the server held for us (its offline store: a <delay/>
         # from our domain, whatever stamp it carries) is from the past:
@@ -5554,14 +5555,20 @@ tacky::type tacky_message {
 
     # The time a MUX channel's service gave its copy of a message (mux.tcl
     # FileMention: `room_stamp`, a key of ours that no XML sets), on our
-    # clock: when the copy waited for us, for the message is filed at the
-    # moment it was said. "" for one given just now, which is live and
-    # stamped as it arrives, and for none that can be read.
-    typevariable CopyLiveUs 10000000
+    # clock: the message is filed at the moment it was said, however long
+    # the copy was on its way. "" (now) for a stamp later than now, and for
+    # none that can be read.
     method CopyStamp {stanza} {
         set ts [$self FromServerClock [ParseTimestamp [dict get $stanza room_stamp]]]
-        if {$ts eq "" || $ts < 0 || [tacky::clock microseconds] - $ts < $CopyLiveUs} { return "" }
+        if {$ts eq "" || $ts < 0 || $ts > [tacky::clock microseconds]} { return "" }
         return $ts
+    }
+
+    # Whether such a copy, given at $ts, is live for all its stamp: one given
+    # within CopyLiveUs is no history, and a call it invites to rings.
+    typevariable CopyLiveUs 10000000
+    method CopyLive {stanza ts} {
+        expr {[dict exists $stanza room_stamp] && [tacky::clock microseconds] - $ts < $CopyLiveUs}
     }
 
     # The windows LiveStamp's rule reads, as trusted_stamp takes them, for a

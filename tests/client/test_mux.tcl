@@ -3384,7 +3384,7 @@ proc mention_rows {} {
 }
 
 test mux-a-late-mention's-copy-is-filed-at-its-time \
-    {a copy that waited for us is filed at the stamp of its <forwarded/>, on our clock (the server's two minutes behind), under a newer row that was there, two of one second in the order they came; one held while the room is asked for its channels too; one just given, or stamped later than now, is filed as it arrives} \
+    {a copy that waited for us is filed at the stamp of its <forwarded/>, on our clock (the server's two minutes behind), under a newer row that was there, two of one second in the order they came; one held while the room is asked for its channels too; one stamped later than now is filed as it arrives} \
     {*}$m2_env -body {
         mention_env
         tacky_kept_server_offset -120000000 c
@@ -3405,6 +3405,68 @@ test mux-a-late-mention's-copy-is-filed-at-its-time \
         }
         set out
     } -result {s-early then s-early2 then s-now now s-later now}
+
+test mux-mentions-stand-in-the-order-they-were-said \
+    {a copy given 8 s late and one said 4 s after it but given 13 s late stand in the order they were said; an invitation to a call in a copy 8 s old is told as one that rings, in one 12 s old it is not} \
+    {*}$m2_env -body {
+        tacky::clock freeze
+        try {
+            mention_env
+            set ::invited 0
+            tacky listen meetings <Invited> {apply {{args} { incr ::invited }}}
+            set now [tacky::clock microseconds]
+            c.conn feed [mention_copy $DEV s-a "" [mention_stamp [expr {$now - 8000000}]]]
+            mention_run
+            tacky::clock advance 9000
+            c.conn feed [mention_copy $DEV s-b "" [mention_stamp [expr {$now - 4000000}]]]
+            mention_run
+            set out [list [dict keys [mention_rows]]]
+            foreach age {8 12} {
+                set st [::tacky::core::xml::write [mention_copy $DEV s-c$age "" \
+                    [mention_stamp [expr {[tacky::clock microseconds] - $age * 1000000}]]]]
+                regsub {<body} $st "<invite xmlns='urn:xmpp:call-invites:0' id='inv$age'><external uri='https://meet.example/x'/></invite><body" st
+                c.conn feed [::tacky::core::xml::parse $st]
+                mention_run
+                lappend out $::invited
+            }
+        } finally { tacky::clock thaw }
+        set out
+    } -result {{s-a s-b} 1 1}
+
+test mux-a-mention's-copy-keeps-its-time-and-its-mark-through-decrypting \
+    {the message as OMEMO's own PlainOf makes it, with neither the copy's stamp nor its mark: filed an hour ago, naming us; the copy of a message of our own half an hour ago, naming nobody} \
+    {*}$m2_env -body {
+        mention_env
+        c mux KeepChannel $DEV [list room $ROOM kind text]
+        set cmd [lindex [info commands ::c.omemo] 0]
+        rename $cmd ::real_omemo
+        proc $cmd {args} {
+            if {[lindex $args 0] ne "decryptRoomMessage"} { tailcall ::real_omemo {*}$args }
+            set st [lindex $args 2]
+            set n [::real_omemo PlainOf $st [dict create kind plaintext body "opened words" fp "" p v2 dev 7 \
+                reason "" content {} status ok sender juliet@example.org]]
+            lappend ::opened [dict exists $st room_stamp] [dict exists $n room_stamp] [dict exists $n mentions_us]
+            return $n
+        }
+        set ::opened {}
+        set out {}
+        try {
+            set now [clock microseconds]
+            foreach {sid more age} {
+                s-late {} 3600
+                s-own {<no-push xmlns='https://ns.another.im/hints/0' kind='own'/>} 1800
+            } {
+                c.conn feed [mention_copy $DEV $sid $more [mention_stamp [expr {$now - $age * 1000000}]]]
+                mention_run
+                lassign [lindex [mention_told] 0] - body me
+                lappend out $body $me [expr {abs([dict get [mention_rows] $sid] - $now + $age * 1000000) < 2000000}]
+            }
+        } finally {
+            rename $cmd {}
+            rename ::real_omemo $cmd
+        }
+        lappend out $::opened
+    } -result {{opened words} 1 1 {opened words} 0 1 {1 0 0 1 0 0}}
 
 test mux-a-mention's-copy-that-waits-is-not-lost \
     {a channel the room did not list a moment ago: the next copy from it waits for the minute to end, is asked for again and filed; when the room refuses its list, a copy is asked for once more after a minute, and told as <Mentioned> when that is refused too; a new session asks at once for what the last one left} \
