@@ -259,6 +259,14 @@ src/mimefactory.rs), so that it settles whatever order the mails come in:
   out when a member of `To` has no key (a local member, above): a reader
   matches them by their places.
 
+A mail that adds or removes somebody names their key beside the address
+(`Chat-Group-Member-Added-Fpr`, `Chat-Group-Member-Removed-Fpr`), and a
+removal is of the member with that key where it names one. The name goes with
+`Chat-Group-Name-Timestamp`, when it was given: the newest wins, whichever
+mail comes last, and of two given at one time the lesser. A mail that states
+no time renames only when it says so (`Chat-Group-Name-Changed`), as of its
+Date.
+
 One difference from core is meant: a core whose own list was not confirmed for
 60 days takes the next member's `To` for the list. The device does not; it
 only stops stating times, and goes on merging what members state.

@@ -24,12 +24,13 @@
 #       delete_of {MSGID ...}   mdn_for {MSGID ...} (an RFC 8098 receipt for
 #       them, the others as Additional-Message-IDs)
 #       request_mdn 0|1   ephemeral SECONDS
-#       group {id G name N ?past {A ...}? ?stamps {UNIX ...}? ?fprs {FPR ...}?}:
-#       past the past members (Chat-Group-Past-Members), stamps when each of
+#       group {id G name N ?name_stamp UNIX? ?past {A ...}? ?stamps {UNIX ...}? ?fprs {FPR ...}?}:
+#       name_stamp when the name was given (Chat-Group-Name-Timestamp), past the past members (Chat-Group-Past-Members), stamps when each of
 #       `to` was added and then each of past removed
 #       (Chat-Group-Member-Timestamps), fprs their keys in the same order, of
 #       `to` alone or of both (Chat-Group-Member-Fpr); in an encrypted mail only
-#       member_added A   member_removed A
+#       member_added A   member_removed A   member_added_fpr F
+#       member_removed_fpr F (their keys)
 #       name_changed OLDNAME   group_avatar FILENAME|0
 #       user_avatar BYTES|0   securejoin {Secure-Join V Secure-Join-Auth V ...}
 #       autocrypt VALUE (the inner Autocrypt header)   gossip {VALUE ...}
@@ -68,7 +69,7 @@
 # text quote in_reply_to references files {{name mime data part} ...}
 # sticker voice duration reaction (a list of emoji, or "" for none)
 # is_reaction edit_of delete_of mdn_for request_mdn ephemeral group {id name
-# member_added member_removed name_changed avatar past {ADDR ...} stamps {ADDR UNIX GONE ...}
+# name_stamp member_added member_removed member_removed_fpr name_changed avatar past {ADDR ...} stamps {ADDR UNIX GONE ...}
 # fprs {ADDR FPR ...}} user_avatar securejoin
 # (securejoin::step's dict) autocrypt (the inner header's value) gossip
 # {VALUE ...} location vcards {{email fn key} ...} forwarded protected
@@ -189,7 +190,7 @@ proc ::tacky::xmpp::chatmail::compose {opts} {
     set o [dict merge {from {} to {} msgid "" date "" subject "" text "" quote ""
         in_reply_to "" references {} files {} sticker 0 voice 0 duration ""
         location {} reaction -none- edit_of "" delete_of {} mdn_for "" request_mdn 0
-        ephemeral "" group {} member_added "" member_removed "" name_changed ""
+        ephemeral "" group {} member_added "" member_removed "" member_added_fpr "" member_removed_fpr "" name_changed ""
         group_avatar "" user_avatar "" securejoin {} autocrypt "" gossip {} protect 1} $opts]
     set M ::tacky::xmpp::chatmail::mime
     set from [dict get $o from]
@@ -214,8 +215,11 @@ proc ::tacky::xmpp::chatmail::compose {opts} {
     lappend h [list Chat-Version 1.0]
     if {$gid ne ""} {
         lappend h [list Chat-Group-ID $gid] [list Chat-Group-Name [$M encodeWord $gname]]
-        if {[dict get $o member_added] ne ""} { lappend h [list Chat-Group-Member-Added [dict get $o member_added]] }
-        if {[dict get $o member_removed] ne ""} { lappend h [list Chat-Group-Member-Removed [dict get $o member_removed]] }
+        if {[dict getdef $group name_stamp ""] ne ""} { lappend h [list Chat-Group-Name-Timestamp [dict get $group name_stamp]] }
+        foreach {k name} {member_added Chat-Group-Member-Added member_added_fpr Chat-Group-Member-Added-Fpr
+                member_removed Chat-Group-Member-Removed member_removed_fpr Chat-Group-Member-Removed-Fpr} {
+            if {[dict get $o $k] ne ""} { lappend h [list $name [dict get $o $k]] }
+        }
         if {[dict get $o name_changed] ne ""} { lappend h [list Chat-Group-Name-Changed [$M encodeWord [dict get $o name_changed]]] }
         if {[dict get $o group_avatar] ne ""} { lappend h [list Chat-Group-Avatar [dict get $o group_avatar]] }
         # The list as core states it (mimefactory.rs render_headers).
@@ -475,10 +479,13 @@ proc ::tacky::xmpp::chatmail::read {bytes {outer {}}} {
         [list [dict get $out in_reply_to]] [dict get $out references]]
     if {$gid ne ""} {
         set gav [string trim [dict getdef $h chat-group-avatar ""]]
+        set stamp [string trim [dict getdef $h chat-group-name-timestamp ""]]
         dict set out group [dict create id $gid \
             name [$M words [dict getdef $h chat-group-name ""]] \
             member_added [string tolower [$M msgid [dict getdef $h chat-group-member-added ""]]] \
             member_removed [string tolower [$M msgid [dict getdef $h chat-group-member-removed ""]]] \
+            member_removed_fpr [string toupper [string trim [dict getdef $h chat-group-member-removed-fpr ""]]] \
+            name_stamp [if {[regexp {^[0-9]{1,12}$} $stamp]} {scan $stamp %lld}] \
             name_changed [expr {[dict exists $h chat-group-name-changed]}] \
             avatar $gav past {} stamps {} fprs {}]
         # Today's core says of every member when they were added, of the past
