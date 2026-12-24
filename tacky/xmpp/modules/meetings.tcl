@@ -727,7 +727,7 @@ tacky::type tacky_meetings {
             # its message's, which stands beside the ciphertext.
             if {![dict getdef $known clear 0] && ![dict exists $msgNode decrypted]
                     && ![dict exists $msgNode matrix_decrypted]
-                    && ![dict exists $msgNode openpgp_decrypted]} return
+                    && ![dict exists $msgNode openpgp_sealed]} return
             # In a room, the occupant who invited, not any other.
             if {[dict get $known from] ne "" && [$self Sender $chat $msgNode] ne [dict get $known from]} return
             $self Forget $id

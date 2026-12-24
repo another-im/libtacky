@@ -816,6 +816,57 @@ test ox-an-old-correction-undoes-no-newer-one {
     lappend out [dict keys [dict get [::oxf::shown c bob@example.org] reactions]] [llength [::oxf::rowsOf c bob@example.org]]
 } -result {two two two three four five 👍 1}
 
+test ox-what-nobody-signed-is-not-sealed {
+    a pin of a sealed message, an app's update and a call's answer in an envelope without a signature, which anyone can make: not taken; bob's own, signed, are
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    ::oxf::say e "pin me"
+    ::oxf::hand e c
+    set id [dict get [::oxf::last c bob@example.org] origin_id]
+    set out {}
+    set n 0
+    foreach sign [list "" [e ox secret]] {
+        foreach more [list "<pin xmlns='https://ns.another.im/pin/0' id='$id' action='pin'/>" \
+                "<x xmlns='urn:xmpp:webxdc:0'><json xmlns='urn:xmpp:json:0'>{\"a\":1}</json></x><thread xmlns='jabber:client'>app1</thread>"] {
+            set xml "<signcrypt xmlns='$::NS'><to jid='ann@example.net'/><time stamp='[::oxf::now]'/><rpad>x[incr n]</rpad><payload>$more</payload></signcrypt>"
+            c conn feed [j message -type chat -from bob@example.org/laptop -to ann@example.net -id u$n {
+                j origin-id -ns urn:xmpp:sid:0 -id u$n
+                j #as-is [::oxf::sealed c $xml $sign]
+            }]
+            ::oxf::pump
+        }
+        lappend out [llength [c chats shared_pins -jid bob@example.org]] [llength [::oxf::events webxdc <Update>]]
+    }
+    set row [dict create encryption openpgp sender_fp pgp:X]
+    foreach r [list {encryption ""} {encryption openpgp sender_fp ""} {encryption openpgp sender_fp pgp:X}] {
+        lappend out [::tacky_message::SealedRetractionOk $r $row]
+    }
+    set out
+} -result {0 0 1 1 0 0 1}
+
+test ox-an-archived-change-counts-once-its-signer-is-known {
+    a pin in the archive, read before bob's key was: taken once the key is
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set res {}
+    foreach {id more} {m1 {<body xmlns='jabber:client'>words</body>} m2 {<pin xmlns='https://ns.another.im/pin/0' id='m1' action='pin'/>}} {
+        set xml "<signcrypt xmlns='$::NS'><to jid='ann@example.net'/><time stamp='[::oxf::now]'/><rpad>$id</rpad><payload>$more</payload></signcrypt>"
+        lappend res [j result -ns urn:xmpp:mam:2 -id arch-$id { j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp [::oxf::now]
+            j message -ns jabber:client -type chat -from bob@example.org/x -to ann@example.net -id $id {
+                j origin-id -ns urn:xmpp:sid:0 -id $id
+                j #as-is [::oxf::sealed c $xml [e ox secret]]
+            }
+        } }]
+    }
+    lassign [c message IngestMamBatch bob@example.org [dict create messages $res]] parsed toStore
+    c message messagestore store $toStore
+    set before [llength [c chats shared_pins -jid bob@example.org]]
+    ::oxf::pump
+    list $before [llength [c chats shared_pins -jid bob@example.org]]
+} -result {0 1}
+
 test ox-the-envelopes-remembered-are-bounded {
     of the envelopes noted the newest by their signed time stay
 } {*}$::oxf::common -body {

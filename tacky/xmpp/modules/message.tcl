@@ -16470,7 +16470,7 @@ tacky::type tacky_message {
                 && [$client webxdc Observe $chatJid $msgNode $ts $ids $LiveUndelayed \
                     [expr {[dict exists $msgNode omemo_profile]
                         || [dict exists $msgNode matrix_decrypted]
-                        || [dict exists $msgNode openpgp_decrypted]}]]} {
+                        || [dict exists $msgNode openpgp_sealed]}]]} {
             return [dict create verdict drop timestamp $ts]
         }
         # Read ahead of its turn and not opened (omemo_sealed, the peek):
@@ -16557,7 +16557,8 @@ tacky::type tacky_message {
                 is_own [dict get $sender is_own] sender_id [dict get $sender sender_id] \
                 from [xsearch $msgNode -get @from] \
                 encryption [OpenedBy $msgNode] \
-                omemo_profile [dict getdef $msgNode omemo_profile ""]]
+                omemo_profile [dict getdef $msgNode omemo_profile ""] \
+                sender_fp [dict getdef $msgNode sender_fp ""]]
         }
         return ""
     }
@@ -17276,7 +17277,13 @@ tacky::type tacky_message {
     # else); and a 0.3-only device's retraction of a message its sender's
     # OMEMO 2 device sent reaches no libtacky reader. The same rule holds
     # an XEP-0482 answer to a call invite (ApplyCallVerdict, issue #96).
+    # A row read under OpenPGP takes only what came under OpenPGP, signed
+    # when the row was: anyone can encrypt to our key.
     proc SealedRetractionOk {r row} {
+        if {[dict get $row encryption] eq "openpgp"} {
+            return [expr {[dict getdef $r encryption ""] eq "openpgp"
+                && ([dict get $row sender_fp] eq "" || [dict getdef $r sender_fp ""] ne "")}]
+        }
         if {[dict get $row encryption] ne "omemo"} { return 1 }
         if {"v2" ni [dict getdef $row omemo_profiles ""]} { return 1 }
         expr {[dict getdef $r encryption ""] eq "omemo" && [dict getdef $r omemo_profile ""] eq "v2"}

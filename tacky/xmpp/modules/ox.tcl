@@ -87,7 +87,10 @@
 # notice `unreadable:urn:xmpp:openpgp:0`. A signed envelope is one message, the
 # one it first came as (Seen): under another id, or again on a live stream, it
 # is a replay and nothing. A correction, reaction or pin counts by its signed
-# <time/>, not by when it came (message.tcl ParsePatch). The signature is checked against the
+# <time/>, not by when it came (message.tcl ParsePatch). What asks for a sealed
+# message -- an app's update, a pin, a meeting taken back, a call's answer --
+# gets it from a signature by a key we use alone (`openpgp_sealed`): encrypting
+# to us is open to everybody. The signature is checked against the
 # sender's keys as known here; of a contact whose key is not known yet they
 # are read from PEP first (a live message waits for that, an archived row is
 # told its signer after), at most once per FETCH_GAP and never of someone who
@@ -1411,7 +1414,8 @@ tacky::type tacky_ox {
     }
 
     # STANZA's <openpgp/> opened into a plaintext stanza (openpgp_decrypted,
-    # sender_fp pgp:<signer> with openpgp_time, when it was signed; `unsigned` 1 when no key known here
+    # sender_fp pgp:<signer> with openpgp_time, when it was signed, and
+    # openpgp_sealed for a key we use; `unsigned` 1 when no key known here
     # signed it), its notice row when it does not open, or "" for a replay,
     # LIVE 1 for one that is not the archive's.
     method Open {stanza at {live 0}} {
@@ -1444,6 +1448,7 @@ tacky::type tacky_ox {
         } else {
             dict set n sender_fp pgp:$signer
             dict set n openpgp_time [dict get $r time]
+            if {[$self KeyUsable $bare $signer]} { dict set n openpgp_sealed 1 }
         }
         return $n
     }
