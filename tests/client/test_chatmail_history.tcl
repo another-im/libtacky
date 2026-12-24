@@ -123,12 +123,18 @@ proc ::hs::read {cl} {
     llength $parsed
 }
 
+# The chat's rows as a host has them: a row taken off the chat (a
+# placeholder that opened to no message of its own: a receipt, an edit, a
+# reaction; the store's attached_ts -1) is on no page, in no count and no
+# preview, and is not among them.
 proc ::hs::rows {cl} {
     lmap r [$cl message messagestore rows [bob]] {
-        if {[dict get $r kind] ne "message" || [dict get $r notice] ne ""} continue
+        if {[dict get $r kind] ne "message" || [dict get $r notice] ne ""
+                || [dict getdef $r attached_ts 0] == -1} continue
         set r
     }
 }
+proc ::hs::page {cl} { llength [dict get [$cl message messagestore get latest [bob] 200] messages] }
 proc ::hs::bodies {cl} { lmap r [rows $cl] { dict get $r body } }
 proc ::hs::events {module event} {
     lmap e $::_emitted {
@@ -198,35 +204,35 @@ test hist-a-second-device-with-a-siblings-key-reads-the-whole-archive {
 } -result {1 1 {0 1 1 👍 1}}
 
 test hist-a-device-without-the-key-shows-every-message-as-a-placeholder {
-    a device that has no key of the account reads the archive: it opens nothing and shows each message as a placeholder with words and the mark that it waits, never an empty chat and never an empty bubble
+    a device that has no key of the account reads the archive: it opens nothing and shows each mail as a placeholder with words and the mark that it waits, never an empty chat and never an empty bubble; it cannot tell a receipt from a message, so all fifty-one mails show (twenty-five are messages)
 } {*}$::hs::common -body {
     ::hs::talk
     ::hs::dUp
     ::hs::read d
     set rows [::hs::rows d]
-    list [d ox fingerprint] [expr {[llength $rows] >= 25}] \
+    list [d ox fingerprint] [llength $rows] \
         [lsort -unique [lmap r $rows { dict get $r unreadable }]] \
         [lsort -unique [lmap r $rows { dict get $r body }]] \
         [llength [lmap r $rows { if {[string trim [dict get $r body]] ne ""} continue; set r }]]
-} -result {{} 1 waiting {{Encrypted message (Delta Chat)}} 0}
+} -result {{} 51 waiting {{Encrypted message (Delta Chat)}} 0}
 
 test hist-the-key-after-the-archive-opens-the-placeholders-in-place {
-    the archive is read before the key is here and the key comes later: the placeholders become the messages where they stand, in order and none twice, edit, reaction, reply and file as with the key first, and the mails that are no messages (receipts, the edit, the reaction) leave no row behind; each opened one is told once as its chat's catch-up and none as a new message's alert. FAILS on 587425252: the 26 mails that are no messages stay as "Encrypted message (Delta Chat)" rows (told to the lead 2026-12-24)
+    the archive is read before the key is here and the key comes later: the placeholders become the messages where they stand, in order and none twice, edit, reaction, reply and file as with the key first; no ordinary message is lost (all twenty-five are there); the mails that are no messages (receipts, the edit, the reaction) leave the chat, each told as <Removed>, so that the page a host reads has the messages alone; each opened one is told once as its chat's catch-up and none as a new message's alert
 } {*}$::hs::common -body {
     ::hs::talk
     ::hs::dUp
     ::hs::read d
-    set before [llength [::hs::rows d]]
+    set before [list [llength [::hs::rows d]] [::hs::page d]]
     set ::_emitted {}
     ::hs::keyByCode
     ::hs::pump
     set st [::hs::state d]
     set done [::hs::events message <CatchupDone>]
-    set alerts [llength [::hs::events notify <Notify>]]
-    set left [lmap r [::hs::rows d] { if {[dict get $r body] ne "Encrypted message (Delta Chat)"} continue; list [dict get $r unreadable] [dict get $r encryption] [expr {[dict get $r raw_xml] ne ""}] }]
-    list [expr {$before >= 25}] [expr {[lindex $st 0] eq $::hs::ALL}] [llength $left] [lrange $st 1 end] \
-        [expr {[llength $done] > 0}] [lsort -unique [lmap e $done { dict get $e -count }]] $alerts
-} -result {1 1 0 {0 1 1 👍 1} 1 1 0}
+    list $before [expr {[lindex $st 0] eq $::hs::ALL}] [::hs::page d] [lrange $st 1 end] \
+        [llength [::hs::events message <Removed>]] \
+        [expr {[llength $done] > 0}] [lsort -unique [lmap e $done { dict get $e -count }]] \
+        [llength [::hs::events notify <Notify>]]
+} -result {{51 51} 1 25 {0 1 1 👍 1} 26 1 1 0}
 
 test hist-unread-is-the-same-whenever-the-key-came {
     the unread count of the chat on a device that had the key before it read the archive, and on one that got it after: the same number
@@ -273,10 +279,10 @@ test hist-a-changed-key-leaves-earlier-mail-to-the-device-that-had-the-key {
     ::hs::read c
     set entry [::tacky::core::json::parse [dict get [[d sync tier secret] own_get openpgp-secret] value]]
     set had [::hs::bodies c]
-    list $two [expr {[llength $rowsNew] >= 25}] \
+    list $two [llength $rowsNew] \
         [lsort -unique [lmap r $rowsNew { list [dict get $r body] [dict get $r encryption] }]] \
         [expr {[lsort $had] eq [lsort [list {hello ann} {hi bob} {*}$::hs::ALL]]}] \
         [expr {[dict get $entry fpr] eq [d ox fingerprint]}] [lsort [dict keys $entry]]
-} -result {1 1 {{{Encrypted message (Delta Chat)} unreadable:urn:xmpp:openpgp:0}} 1 1 {created fpr secret}}
+} -result {1 51 {{{Encrypted message (Delta Chat)} unreadable:urn:xmpp:openpgp:0}} 1 1 {created fpr secret}}
 
 cleanupTests
