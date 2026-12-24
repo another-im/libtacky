@@ -169,7 +169,7 @@ tacky::type tacky_mam {
 
         set Results($queryId) {}
         set maxAsked [dict get $opts -max]
-        set Limits($queryId) [expr {[string is integer -strict $maxAsked] && $maxAsked >= 0
+        set Limits($queryId) [expr {[::tacky::xmpp::isint $maxAsked] && $maxAsked >= 0
             ? $maxAsked + $RESULT_MARGIN : $DEFAULT_RESULT_CAP}]
         set Callbacks($queryId) [dict get $opts -command]
         set archiveTo [dict get $opts -to]

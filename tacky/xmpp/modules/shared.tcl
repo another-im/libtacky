@@ -373,7 +373,7 @@ tacky::type tacky_shared {
             return ""
         }
         set ts [xsearch $payload -get @ts]
-        if {![string is entier -strict $ts] || $ts < 0} { set ts 0 }
+        if {![::tacky::xmpp::isint $ts] || $ts < 0} { set ts 0 }
         set type [xsearch $payload -get @type]
         if {$type eq ""} { set type application/json }
         if {[string length $type] > 128 || [regexp {[\s;]} $type]} { return "" }
@@ -385,7 +385,7 @@ tacky::type tacky_shared {
             set h [xsearch $bn -get @hash]
             set n [xsearch $bn -get @bytes]
             set t [xsearch $bn -get @type]
-            if {![ValidHash $h] || ![string is entier -strict $n] || $n < 0 || $n > 1048576} continue
+            if {![ValidHash $h] || ![::tacky::xmpp::isint $n] || $n < 0 || $n > 1048576} continue
             if {$t ni $::tacky_shared::BLOB_TYPES} { set t application/octet-stream }
             lappend blobs [dict create hash $h bytes $n type $t]
         }
@@ -489,7 +489,7 @@ tacky::type tacky_shared {
             # A page short of the count the server gave (XEP-0059) is part
             # of the node: what it lacks is not taken away.
             set count [xsearch $stanza pubsub set count -get body]
-            if {[string is entier -strict $count] && $count > [llength $seen]} {
+            if {[::tacky::xmpp::isint $count] && $count > [llength $seen]} {
                 set status failed
             } else {
                 set status ok

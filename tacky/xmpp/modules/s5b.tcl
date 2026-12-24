@@ -191,7 +191,7 @@ tacky::type tacky_s5b {
                 set port [xsearch $sh -get @port]
                 set shj [xsearch $sh -get @jid]
                 if {$shj eq ""} { set shj $ij }
-                if {$host eq "" || ![string is integer -strict $port] || $port < 1 || $port > 65535} continue
+                if {$host eq "" || ![::tacky::xmpp::isint $port] || $port < 1 || $port > 65535} continue
                 # A streamhost is the proxy itself (ejabberd names it with
                 # a resource of its own, proxy.example.org/123): one of
                 # another JID would have us activate somewhere else.
@@ -258,7 +258,7 @@ tacky::type tacky_s5b {
         catch {set link [dict get [$client conn status] link]}
         set host [dict getdef $link host ""]
         set port [expr {[dict exists $link port] ? [dict get $link port] : 0}]
-        if {$host eq "" || ![string is integer -strict $port] || $port < 1 || ![$self available]} {
+        if {$host eq "" || ![::tacky::xmpp::isint $port] || $port < 1 || ![$self available]} {
             $self LocalFound {}
             return
         }
@@ -699,7 +699,7 @@ proc s5b_ipv6_words {a} {
 proc s5b_ip_is_unusable {a} {
     set a [s5b_normalize_ip [string trim $a {[]}]]
     if {[s5b_ip_is_unspecified $a] || $a eq "255.255.255.255"} { return 1 }
-    if {[regexp {^(\d+)\.\d+\.\d+\.\d+$} $a -> first] && $first >= 224} { return 1 }
+    if {[regexp {^(\d{1,3})\.\d+\.\d+\.\d+$} $a -> first] && $first >= 224} { return 1 }
     if {[string match -nocase ff* $a] && [string first : $a] >= 0} { return 1 }
     return 0
 }

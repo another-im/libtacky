@@ -179,6 +179,9 @@ foreach {name inner result} [list \
     markup      "<markup xmlns='urn:xmpp:markup:0'><span start='0' end='$::LONG'><strong/></span></markup>" {{hi there} {} {}} \
     link        "<spans xmlns='https://ns.another.im/spans/0'><link start='0' end='$::LONG' href='https://a.example/'/></spans>" {{hi there} {} {}} \
     file-length "<file-sharing xmlns='urn:xmpp:sfs:0' id='f'><file xmlns='urn:xmpp:file:metadata:0'><name>x.ogg</name><size>5</size><length>$::LONG</length><width>$::LONG</width></file><sources><url-data xmlns='http://jabber.org/protocol/url-data' target='https://up.example.com/x.ogg'/></sources></file-sharing>" {{hi there} {{0 0}} {}} \
+    place       "<geoloc xmlns='http://jabber.org/protocol/geoloc'><lat>$::LONG</lat><lon>1</lon></geoloc>" {{hi there} {} {}} \
+    accuracy    "<geoloc xmlns='http://jabber.org/protocol/geoloc'><lat>1</lat><lon>1</lon><accuracy>$::LONG</accuracy></geoloc>" {{hi there} {} {}} \
+    timer       "<ephemeral xmlns='urn:xmpp:ephemeral:0' timer='$::LONG'/>" {{hi there} {} {}} \
 ] {
     hs_test hostile-number-$name "a very long number as a message's $name" [string map [list INNER [list $inner]] {
         hs_contact
@@ -194,3 +197,21 @@ hs_test hostile-number-geo-uri {and as a geo: URI of the text} {
     hs_contact
     list [hs_quick [hs_msg "" "geo:$::LONG,1"] 600] [dict get [lindex [hs_rows] 0] location]
 } -result {1 {}}
+
+hs_test hostile-number-devices {and as a device id, of a message and of a list} {
+    hs_contact
+    list [hs_quick [hs_msg "<encrypted xmlns='eu.siacs.conversations.axolotl'><header sid='$::LONG'/></encrypted>"] 600] \
+        [hs_quick [hs_event "<items node='eu.siacs.conversations.axolotl.devicelist'><item id='current'><list xmlns='eu.siacs.conversations.axolotl'><device id='$::LONG'/></list></item></items>"] 600]
+} -result {1 1}
+
+hs_test hostile-number-file-offer {and as the size of a file a stranger offers: refused} {
+    hs_up
+    hs_strangers_out
+    hs_quick "<iq xmlns='jabber:client' type='set' id='j1' from='evil@example.net/x' to='$::acc/res'><jingle xmlns='urn:xmpp:jingle:1' action='session-initiate' sid='s1'><content creator='initiator' name='f'><description xmlns='urn:xmpp:jingle:apps:file-transfer:5'><file><name>x</name><size>$::LONG</size></file></description><transport xmlns='urn:xmpp:jingle:transports:s5b:1' sid='z'/></content></jingle></iq>" 600
+} -result 1
+
+test hostile-number-call-offer {and in a call's offer: no offer} -body {
+    set t [clock milliseconds]
+    set c [catch {::jinglesdp::to_sdp [::tacky::core::xml::parse "<jingle xmlns='urn:xmpp:jingle:1'><content name='a'><description xmlns='urn:xmpp:jingle:apps:rtp:1' media='audio'><payload-type id='$::LONG' name='x'/></description><transport xmlns='urn:xmpp:jingle:transports:ice-udp:1' ufrag='a' pwd='b'/></content></jingle>"]}]
+    list $c [expr {[clock milliseconds] - $t < 300}]
+} -result {1 1}

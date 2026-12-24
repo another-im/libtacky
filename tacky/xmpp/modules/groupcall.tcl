@@ -1301,7 +1301,7 @@ tacky::type tacky_groupcall {
             set real [$client muc RealJid $room $nick]
             set d [xsearch $muji device -ns $NS_OMEMO_DTLS -get @id]
             if {$real ne "" && [jid resource $real] ne ""
-                    && [string is integer -strict $d] && $d > 0} {
+                    && [::tacky::xmpp::isint $d] && $d > 0} {
                 set dev $d
                 set djid $real
             }
@@ -2239,10 +2239,10 @@ tacky::type tacky_groupcall {
             set pts {}
             xsearch $d payload-type -script pt {
                 lassign [xsearch $pt -get {@id @name @clockrate @channels}] id name rate ch
-                if {![string is entier -strict $id] || $name eq ""
-                        || ![string is entier -strict $rate]} continue
+                if {![::tacky::xmpp::isint $id] || $name eq ""
+                        || ![::tacky::xmpp::isint $rate]} continue
                 set entry [dict create id $id name $name clockrate $rate]
-                if {[string is entier -strict $ch]} { dict set entry channels $ch }
+                if {[::tacky::xmpp::isint $ch]} { dict set entry channels $ch }
                 lappend pts $entry
             }
             dict set out $media $pts

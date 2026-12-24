@@ -402,7 +402,7 @@ tacky::type tacky_avatar {
             }
         }
         set png [lindex $renditions 0]
-        if {[string is entier -strict $DataKeeps] && $DataKeeps < [llength $renditions]} {
+        if {[::tacky::xmpp::isint $DataKeeps] && $DataKeeps < [llength $renditions]} {
             jlog inform "avatar publish: the data node keeps $DataKeeps item(s); the PNG alone goes out"
             set renditions [list $png]
         }
@@ -508,7 +508,7 @@ tacky::type tacky_avatar {
             }
         }
         set renditions [dict get $publishCtx renditions]
-        if {[string is entier -strict $kept] && $kept < [llength $renditions]} {
+        if {[::tacky::xmpp::isint $kept] && $kept < [llength $renditions]} {
             jlog inform "avatar publish: the data node keeps $kept item(s), not\
                 [llength $renditions]; the metadata names the PNG alone"
             set DataKeeps $kept

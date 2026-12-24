@@ -69,7 +69,7 @@ proc ::tacky::hats::Lang {attrs} {
 }
 
 proc ::tacky::hats::Hue {v} {
-    if {![string is double -strict $v] || $v < 0 || $v >= 360} { return "" }
+    if {![::tacky::xmpp::isdecimal $v] || $v < 0 || $v >= 360} { return "" }
     return $v
 }
 
