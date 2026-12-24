@@ -8159,6 +8159,7 @@ test message-reaction-incoming-1to1 {a peer reaction aggregates onto the target 
 
 test message-react-sends-reactions {react writes a <reactions> carrying the emoji and a store hint} \
     {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "hi"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
         tacky message react -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -emoji 👍
@@ -8177,6 +8178,7 @@ test message-react-own-shows-mine {our own reaction is marked mine on the messag
 
 test message-react-toggle-off-retracts {toggling the same emoji twice sends an empty reactions set} \
     {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "hi"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
         tacky message react -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -emoji 👍

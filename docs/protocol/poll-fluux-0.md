@@ -144,7 +144,9 @@ it read, and matches tallies by emoji (as it does every answer).
 Inside OMEMO the `<poll/>`, `<poll-closed/>` and their fallbacks are content:
 inside the XEP-0420 envelope of OMEMO 2 with the body; `<store/>` stays
 outside. OMEMO 0.3 carries the body alone, which is the fallback text. A
-reaction goes as the reactions module sends every reaction (in the clear).
+reaction goes as the reactions module sends every reaction: since 1.5.0
+inside an OMEMO 2 envelope where every device of the chat is on OMEMO 2, in
+the clear where one is on 0.3 alone, as every one was before.
 
 ## 4. Processing
 
@@ -282,8 +284,8 @@ both ends hold the reactions).
   tally does not leave the room's members. It is a clear IQ, readable and
   writable by the servers on its path: for an encrypted poll it carries no
   option text, and its word on closing is ignored (only the sealed close
-  closes such a poll). Its counts are no secret (the votes are clear
-  reactions) and are as forgeable as the votes.
+  closes such a poll). Its counts are readable there: where the votes go
+  sealed (§3) an answer still shows how many chose each emoji, never who.
 - Limits bound what a poll costs to store and draw; the archive and creator
   questions are at most 64 a session.
 

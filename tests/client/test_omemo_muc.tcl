@@ -1833,6 +1833,192 @@ foreach ::p $::xmpp::client::omemo::PROFILES {
 }
 unset ::p
 
+# -- Reactions sealed in a room (since 1.5.0) ----------------------------------
+
+# A device's groupchat message with $content in its :2 envelope and no body
+# on either side, as occupant $nick ($occ); $claims the envelope's <from/>.
+proc ::t::bodiless {h real nick occ content {claims ""}} {
+    variable ROOM; variable JBARE; variable JFULL
+    if {$claims eq ""} { set claims $real }
+    set pt [::tacky::core::xml::write [j envelope -ns urn:xmpp:sce:1 {
+        j content { foreach n $content { j #as-is $n } }
+        j rpad -body abc
+        j time -stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        j to -jid $ROOM
+        j from -jid $claims
+    }]]
+    set r [$h encrypt v2 [list $JBARE] [encoding convertto utf-8 $pt]]
+    if {[dict get $r status] ne "ok"} { error "cannot encrypt: $r" }
+    set n [incr ::t::seq]
+    return [j message -from $ROOM/$nick -to $JFULL -type groupchat -id g$n {
+        j origin-id -ns urn:xmpp:sid:0 -id g$n
+        j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
+        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+        j store -ns urn:xmpp:hints
+        j stanza-id -ns urn:xmpp:sid:0 -id rs$n -by $ROOM
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+    }]
+}
+proc ::t::reactionNode {id args} {
+    j reactions -ns urn:xmpp:reactions:0 -id $id { foreach e $args { j reaction -body $e } }
+}
+# Romeo's "mango" in the room, stored; its stanza-id. The peers read :2.
+proc ::t::mango {} {
+    variable H; variable ROMEO; variable MERC
+    learnJuliet $H($ROMEO,11) v2
+    learnJuliet $H($MERC,21) v2
+    set s [groupchat $H($ROMEO,11) $ROMEO romeo occ-romeo "mango" v2]
+    c conn feed $s
+    settle
+    return [xsearch $s stanza-id -get @id]
+}
+proc ::t::react {emoji} {
+    variable ROOM
+    set ts [dict get [lindex [rows] 0] timestamp]
+    c message react -chat $ROOM?join -id [row_id_of c $ROOM?join $ts] -emoji $emoji
+    settle
+}
+# {emoji {reactors} ...} on the mango.
+proc ::t::onMango {} {
+    variable ROOM
+    set out {}
+    dict for {e r} [c message messagestore reactionsForMessage $ROOM?join [dict get [lindex [rows] 0] timestamp]] {
+        lappend out $e [dict get $r reactors]
+    }
+    return $out
+}
+# What $h reads in the :2 envelope of $stanza: {target emojis}, or why not.
+proc ::t::reactionAs {h stanza} {
+    variable JBARE
+    set d [$h decrypt $JBARE [::xmpp::client::omemo::encFromNode [lindex [xsearch $stanza encrypted] 0]]]
+    if {[dict get $d status] ne "ok"} { return [dict get $d status] }
+    set env [::tacky::core::xml::parse [encoding convertfrom utf-8 [dict get $d plaintext]]]
+    set r [xsearch $env content reactions -ns urn:xmpp:reactions:0 -get node]
+    list [xsearch $r -get @id] [xsearch $r reaction -gather body] [xsearch $env to -get @jid] [xsearch $env from -get @jid]
+}
+
+foreach ::t::where {room channel} {
+    test omemo-muc-a-reaction-is-sealed-in-a-$::t::where "our reaction in a $::t::where whose members are all on OMEMO 2 goes in one envelope every member's device reads, changed and taken back alike; the server sees neither the emoji nor the message" \
+        {*}$::t::common -body {
+            if {$::t::where eq "room"} { ::t::privateRoom v2 } else { ::t::channelRoom }
+            set id [::t::mango]
+            ::t::say "warm"
+            c conn clear
+            foreach e {👍 🎉 👍 🎉} { ::t::react $e }
+            set out [::t::sent]
+            list [lsort -unique [lmap s $out { lmap k [dict get $s children] { dict get $k tag } }]] \
+                [lmap s $out { set x [::tacky::core::xml::write $s]
+                    expr {[string first $id $x] >= 0 || [string first 👍 $x] >= 0 || [string first 🎉 $x] >= 0} }] \
+                [lmap s $out { set got [::t::reactionAs $::t::H($::t::ROMEO,11) $s]
+                    list [expr {[lindex $got 0] eq $id}] {*}[lrange $got 1 end] }] \
+                [lindex [::t::reactionAs $::t::H($::t::MERC,21) [lindex $out 1]] 1] [::t::onMango]
+        } -result {{{origin-id encrypted encryption store}} {0 0 0 0} {{1 👍 lab@chat.capulet.lit juliet@capulet.lit} {1 {👍 🎉} lab@chat.capulet.lit juliet@capulet.lit} {1 🎉 lab@chat.capulet.lit juliet@capulet.lit} {1 {} lab@chat.capulet.lit juliet@capulet.lit}} {👍 🎉} {}}
+}
+unset ::t::where
+
+test omemo-muc-a-reaction-stays-clear-with-a-member-on-0.3 {a room where one member is on 0.3 alone: a message goes under both, a reaction once, in the clear, as before, since that member could read it nowhere else} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2 legacy
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) v2
+        c conn feed [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo "mango" v2]
+        ::t::settle
+        set m [::t::say "both"]
+        c conn clear
+        ::t::react 👍
+        list [lsort [lmap e [xsearch $m encrypted] { ::xmpp::client::omemo::profileOf $e }]] \
+            [lmap s [::t::sent] { lmap k [dict get $s children] { dict get $k tag } }]
+    } -result {{legacy v2} {{origin-id reactions store}}}
+
+test omemo-muc-a-reaction-goes-to-a-member-who-came-later {a member added after the message is keyed for the next reaction, as for a message; none of it goes in the clear while their devices are fetched} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::mango
+        ::t::say "warm"
+        # Both archives read: a reaction that waits, waits for that too.
+        ::t::mamPage {}
+        set ::_client c
+        tacky_mam_answer [tacky_account_query] {}
+        set h [::t::device $::t::MAL 31]
+        ::t::publish $::t::MAL v2 {31}
+        ::t::learnJuliet $h v2
+        c conn feed [::t::presence mal $::t::MAL/x member occ-mal]
+        lappend ::t::MEMBERS $::t::MAL member
+        c conn clear
+        ::t::react 👍
+        set out [::t::sent]
+        list [lmap s $out { lmap k [dict get $s children] { dict get $k tag } }] \
+            [lindex [::t::reactionAs $h [lindex $out 0]] 1]
+    } -result {{{origin-id encrypted encryption store}} 👍}
+
+test omemo-muc-a-sealed-reaction-is-applied {members' sealed reactions land on the message by who sealed them and make no row; an empty set takes one back; romeo's envelope handed on as mercutio's is dropped} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set id [::t::mango]
+        c conn feed [::t::presence mercutio $::t::MERC/x admin occ-merc]
+        set r $::t::H($::t::ROMEO,11)
+        c conn feed [::t::bodiless $r $::t::ROMEO romeo occ-romeo [list [::t::reactionNode $id 👍 🎉]]]
+        c conn feed [::t::bodiless $::t::H($::t::MERC,21) $::t::MERC mercutio occ-merc [list [::t::reactionNode $id 👍]]]
+        ::t::settle
+        set out [list [::t::onMango]]
+        c conn feed [::t::bodiless $r $::t::ROMEO romeo occ-romeo [list [::t::reactionNode $id]]]
+        ::t::settle
+        lappend out [::t::onMango]
+        c conn feed [::t::bodiless $r $::t::ROMEO mercutio occ-merc [list [::t::reactionNode $id 🙈]]]
+        ::t::settle
+        lappend out [::t::onMango] [llength [::t::rows]]
+    } -result {{👍 {romeo mercutio} 🎉 romeo} {👍 mercutio} {👍 mercutio} 1}
+
+test omemo-muc-a-sealed-reaction-from-the-archive {a room's sealed reaction read first from its archive is applied and is no row; one opened live, its chain left since, is nothing to show in the catch-up's peek, where it was a sealed placeholder in the chat until the walk came} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set id [::t::mango]
+        set r $::t::H($::t::ROMEO,11)
+        # A round trip each side of it: the ratchet leaves its chain.
+        foreach text {one two three} {
+            set s [::t::say $text]
+            $r decrypt $::t::JBARE [::xmpp::client::omemo::encFromNode [lindex [xsearch $s encrypted] 0]]
+            if {$text eq "two"} {
+                set live [::t::bodiless $r $::t::ROMEO romeo occ-romeo [list [::t::reactionNode $id 👍]]]
+                c conn feed $live
+            } else {
+                c conn feed [::t::groupchat $r $::t::ROMEO romeo occ-romeo "re $text" v2]
+            }
+            ::t::settle
+        }
+        set away [::t::bodiless $r $::t::ROMEO romeo occ-romeo [list [::t::reactionNode $id 🎉]]]
+        set rows [llength [::t::rows]]
+        set peeked [c omemo decryptForwarded $live "" peek]
+        set out [list [dict exists $peeked omemo_sealed] [llength [xsearch $peeked body]]]
+        foreach m [list $live $away] {
+            dict unset m attrs to
+            set v [c message ParseResultNode [j result -ns urn:xmpp:mam:2 -id [xsearch $m stanza-id -get @id] {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+                    j #as-is $m
+                }
+            }] $::t::ROOM?join]
+            lappend out [dict get $v verdict]
+            c message ApplyPatchVerdict $::t::ROOM?join $v 1
+        }
+        list $out [dict size [set [c.omemo info vars PostponedHeals]]] [::t::onMango] \
+            [expr {[llength [::t::rows]] - $rows}]
+    } -result {{0 0 drop reaction} 0 {🎉 romeo} 0}
+
+test omemo-muc-an-occupant-hides-no-other-members-signal {a sealed signal naming another message's stanza-id (a room that does not strip one) hides that device's own copies alone} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set id [::t::mango]
+        set mine [::t::bodiless $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo [list [::t::reactionNode $id 👍]]]
+        set other [::t::bodiless $::t::H($::t::MERC,21) $::t::MERC mercutio occ-merc [list [::t::reactionNode $id 👍]]]
+        c omemo NoteSignal $mine "" $::t::ROOM
+        set forged $other
+        dict set forged children [lmap k [dict get $other children] {
+            if {[dict get $k tag] eq "stanza-id"} { set k [lindex [xsearch $mine stanza-id] 0] }
+            set k
+        }]
+        list [c omemo SignalSeen $mine "" $::t::ROOM] [c omemo SignalSeen $forged "" $::t::ROOM]
+    } -result {1 0}
+
 # -- A message from our archive's MUC/Sub copy, then the room's (issue #78) --
 #
 # ejabberd archives a subscribed room's message under our JID too, as the

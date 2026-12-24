@@ -170,6 +170,12 @@ namespace eval ::test::mux_omemo_int {
         }
     }
 
+    # The emojis on ACC's row of BODY in CHAN.
+    proc reactionsAt {acc chan body} {
+        dict keys [[c $acc] message messagestore reactionsForMessage $chan?join \
+            [dict get [lindex [rowsWith $acc $chan $body] 0] timestamp]]
+    }
+
     proc say {acc chan body} {
         tacky message send -acc $acc -chat $chan?join -body $body
     }
@@ -208,6 +214,27 @@ namespace eval ::test::mux_omemo_int {
     } -cleanup {
         server_tacky_destroy
     } -result {1 1 0 1 omemo 1}
+
+    test mux-omemo-1-reaction {a reaction in a channel on OMEMO 2 goes sealed, the emoji not in what is written, is put on the message at the other member, and is taken back} -constraints muxRig -setup {
+        bringUp
+    } -body {
+        variable R; variable J
+        lassign [roomWithChannel] room chan
+        waitUntil {[readyFor $R $chan [list $J]] && [readyFor $J $chan [list $R]]}
+        say $R $chan "react to this"
+        waitRow $J $chan "react to this"
+        set out {}
+        foreach want {1 0} {
+            set ts [dict get [lindex [rowsWith $J $chan "react to this"] 0] timestamp]
+            tacky message react -acc $J -chat $chan?join -id [row_id_of [c $J] $chan?join $ts] -emoji 👍
+            waitUntil "\[reactionsAt $R $chan {react to this}\] eq {[expr {$want ? "👍" : ""}]}"
+            set xml [lastSent $J $chan]
+            lappend out [regexp {urn:xmpp:omemo:2} $xml] [regexp {reaction|👍|<body} $xml]
+        }
+        set out
+    } -cleanup {
+        server_tacky_destroy
+    } -result {1 0 1 0}
 
     test mux-omemo-2 {the same channel under OMEMO 0.3: the sender's mode legacy, the member decrypts it} -constraints muxRig -setup {
         bringUp

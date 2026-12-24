@@ -133,6 +133,13 @@ tacky::type tacky_message {
     variable SignalFlushing 0
     typevariable SignalHoldMs 15000
     typevariable MaxHeldSignals 256
+    # Our reaction sets waiting for the keys of their chat (SendReactions):
+    # {chat target} -> {emojis rid sender old}, the newest set per message;
+    # `old` is the set before the first one held, what a refusal goes back
+    # to. Kept in the store too (module REACTIONS_HELD), so one made just
+    # before the client went is not lost.
+    variable HeldReactions {}
+    typevariable REACTIONS_HELD reactions_held
     variable PendingRetry
     # tag -> the ids of the tagged calls in flight under it (TagStart)
     variable ActiveTags
@@ -744,6 +751,11 @@ tacky::type tacky_message {
         # A notice for the chat (see "Notices").
         $client bus subscribe $self omemo:<LegacySession> \
             [mymethod OnOmemoLegacySession]
+        # A reaction waiting for keys also waits for its chat's archive to
+        # be read and for its room to be joined (FlushHeldReactions).
+        $self ReadHeldReactions
+        $client bus subscribe $self message:<Settled> [mymethod FlushHeldReactions]
+        $client bus subscribe $self muc:<Subject> [mymethod FlushHeldReactions]
         $client bus subscribe $self <Ready>      [mymethod OnReady]
         # Every message and presence holds the offline and resume windows
         # open (OfflineWindowTick).
@@ -10456,6 +10468,7 @@ tacky::type tacky_message {
         }
         if {[llength $HeldRetractions]} { $self FlushHeldRetractions }
         $self FlushSignalsOf $jid
+        $self FlushHeldReactions -jid $jid
     }
 
     # Bus callback for omemo:<SessionReady>/<DevicelistResolved> on
@@ -10476,6 +10489,7 @@ tacky::type tacky_message {
         }
         if {[llength $HeldRetractions]} { $self FlushHeldRetractions }
         $self FlushSignalsOf $peerJid
+        $self FlushHeldReactions -jid $peerJid
         $self FlushSealedSources
     }
 
@@ -10493,6 +10507,7 @@ tacky::type tacky_message {
         }
         if {[llength $HeldRetractions]} { $self FlushHeldRetractions }
         if {[llength $HeldSignals]} { $self FlushHeldSignals }
+        $self FlushHeldReactions
         $self FlushSealedSources
     }
 
@@ -13202,7 +13217,7 @@ tacky::type tacky_message {
     }
 
     # How a bodyless peer signal ($content: receipts,
-    # chat markers, reactions) to $chatJid goes: {sealed ENC} (ENC the :2
+    # chat markers; a reaction goes by ReactionForm) to $chatJid goes: {sealed ENC} (ENC the :2
     # element), {clear}, or {wait disco|keys} while that cannot be
     # told yet. Sealed only in a 1:1 chat on OMEMO 2 (encrypt_bodiless: no
     # device on 0.3 alone, keys ready) and only when our server and the
@@ -13245,7 +13260,7 @@ tacky::type tacky_message {
     # and is dropped when the keys never came: the chat is on OMEMO 2 and
     # both servers take sealed signals, so the clear form would tell the
     # server what the envelope hides. A receipt or a marker lost so is a
-    # tick the peer misses, a reaction the user can send again. Held in
+    # tick the peer misses. Held in
     # memory, at most MaxHeldSignals (the oldest goes as its deadline
     # would have it).
     method SendSignal {chatJid content write {deadline ""}} {
@@ -13279,8 +13294,7 @@ tacky::type tacky_message {
         }
         # A warning, so a host at its default level sees why the peer got no
         # tick: no event says it, the hold is the library's.
-        set what [expr {[lindex $write 0] eq "WriteReactions" ? "reaction" : "receipt or marker"}]
-        jlog warn "message: a $what to $chatJid not sent: the chat's OMEMO keys did not come within ${SignalHoldMs}ms, and it is never sent in the clear"
+        jlog warn "message: a receipt or marker to $chatJid not sent: the chat's OMEMO keys did not come within ${SignalHoldMs}ms, and it is never sent in the clear"
     }
 
     # Try the held signals again: each written, still held, or given up on
@@ -13571,6 +13585,8 @@ tacky::type tacky_message {
         # here.
         set matrix [$self MatrixRoutes $chatJid]
         set old [$messagestore ownReactions $chatJid $targetId $ownId]
+        set key [list $chatJid $targetId]
+        if {[dict exists $HeldReactions $key]} { set old [dict get $HeldReactions $key old] }
         $messagestore applyReaction $chatJid $targetId $ownId $ownLabel 1 \
             $emojis [tacky::clock microseconds] local
         $self EmitReactionPatch $chatJid $targetTs
@@ -13578,11 +13594,16 @@ tacky::type tacky_message {
             $client matrix React $chatJid $targetTs $old $emojis
             return
         }
-        lassign [$self DeriveAddressing $chatJid] msgType toJid
-        set rid [$self SendReactions $toJid $msgType $targetId $emojis]
+        set why [$self SendReactions $chatJid $targetId $emojis [new_wire_id] $ownId $old]
+        if {$why ne ""} {
+            return -code error -errorcode {MESSAGE REACTION ENCRYPT} "the reaction was not sent: $why"
+        }
+    }
+
+    # Our reaction send $rid, for a bounce of it (RevertReaction).
+    method NoteReactionSend {chatJid targetId emojis rid sender old} {
         dict set ReactionSends $rid [dict create chat $chatJid target $targetId \
-            target_ts $targetTs sender $ownId label $ownLabel old $old sent $emojis \
-            at [tacky::clock microseconds]]
+            sender $sender old $old sent $emojis at [tacky::clock microseconds]]
         if {[dict size $ReactionSends] > $ReactionSendsMax} {
             DropOldestKey ReactionSends
         }
@@ -13607,9 +13628,9 @@ tacky::type tacky_message {
             return 1
         }
         jlog inform "reaction $id to $target in $chatJid refused: our reactions back to what they were"
-        $messagestore applyReaction $chatJid $target [dict get $r sender] [dict get $r label] 1 \
-            [dict get $r old] [tacky::clock microseconds] local
-        $self EmitReactionPatch $chatJid [dict get $r target_ts]
+        set targetTs [$messagestore applyReaction $chatJid $target [dict get $r sender] \
+            [$self OwnReactionLabel $chatJid] 1 [dict get $r old] [tacky::clock microseconds] local]
+        if {$targetTs ne ""} { $self EmitReactionPatch $chatJid $targetTs }
         return 1
     }
 
@@ -13755,28 +13776,134 @@ tacky::type tacky_message {
         return $occ
     }
 
-    # Send our current reaction set for $targetId. An empty set sends an
-    # empty <reactions/> (retract all). <store/> asks the server to archive
-    # it so the set reconstructs from MAM.
-    # Sealed in a :2 envelope in a 1:1 chat where SealedSignal says so
-    # (held while it cannot say yet, SendSignal), the origin-id, the
-    # XEP-0380 marker and <store/> beside it.
-    method SendReactions {toJid msgType targetId emojis} {
-        set rid [new_wire_id]
+    # Send our current reaction set for $targetId in $chatJid as stanza $rid;
+    # an empty one is an empty <reactions/> (all taken back). $sender is the
+    # key our set is filed under and $old the set it goes back to when it is
+    # refused. Answers "" when it went out or waits, else why it cannot be
+    # sent, our set then put back.
+    #
+    # Under OMEMO it goes as the messages of the chat do, by the same plan
+    # (omemo encrypt_bodiless; since 1.5.0 in rooms and channels too, and
+    # whatever the servers say of sealed signals): sealed in an OMEMO 2
+    # envelope where every device it is keyed for has one, in the clear
+    # where one is on 0.3 alone, which could read it nowhere else -- one or
+    # the other, never both. Without the keys yet it waits for them as a
+    # message does (HeldReactions), the newest set per message alone; where
+    # nobody can be reached it is refused as a message is, never sent in
+    # the clear.
+    method SendReactions {chatJid targetId emojis rid sender old} {
+        set key [list $chatJid $targetId]
+        lassign [$self DeriveAddressing $chatJid] msgType toJid
         set node [j reactions -ns urn:xmpp:reactions:0 -id $targetId {
             foreach e $emojis { j reaction -body $e }
         }]
-        set write [list WriteReactions $toJid $msgType $node $rid]
-        if {$msgType eq "chat"} {
-            $self SendSignal $toJid [list $node] $write
-        } else {
-            $self {*}$write ""
+        set waited [expr {[dict exists $HeldReactions $key] && [dict get $HeldReactions $key rid] eq $rid}]
+        lassign [$self ReactionForm $chatJid $msgType $node $waited] form what
+        # Sealing it told of keys (an omemo event), and the flush that set
+        # off has sent it already.
+        if {$waited && (![dict exists $HeldReactions $key] || [dict get $HeldReactions $key rid] ne $rid)} { return "" }
+        if {$form eq "wait"} {
+            jlog debug "message: a reaction in $chatJid waits for its OMEMO keys"
+            $self HoldReactions $key [dict create emojis $emojis rid $rid sender $sender old $old]
+            return ""
         }
-        return $rid
+        $self HoldReactions $key ""
+        $self NoteReactionSend $chatJid $targetId $emojis $rid $sender $old
+        if {$form eq "refused"} {
+            jlog warn "message: a reaction in $chatJid not sent: $what"
+            $self RevertReaction $chatJid $rid
+            return $what
+        }
+        $self WriteReactions $toJid $msgType $node $rid $what
+        return ""
     }
 
-    # The reactions stanza SendReactions built, sealed in $enc or, "", clear.
-    method WriteReactions {toJid msgType node rid enc} {
+    # How the reactions $node go to $chatJid: `clear`, {sealed ENC} (ENC the
+    # :2 element), `wait` while keys are fetched, {refused WHY}. $held: the
+    # set waited for keys; the chat since switched to the clear by the user
+    # refuses it, as it fails a message parked so (OnOmemoSwitchedOff).
+    method ReactionForm {chatJid msgType node held} {
+        if {[$self OutgoingEncMode $chatJid $msgType] ne "omemo"} {
+            if {$held && ![$self PlainByDefault $chatJid]} {
+                return [list refused "encryption was turned off before it could be sent"]
+            }
+            return clear
+        }
+        if {![catch {$client omemo encrypt_bodiless $chatJid [list $node]} enc opts]} {
+            return [expr {$enc eq "" ? "clear" : [list sealed $enc]}]
+        }
+        if {[lindex [dict getdef $opts -errorcode {}] 0] eq "TACKY_OMEMO_NOT_READY"} { return wait }
+        if {[$self PlainByDefault $chatJid]} { return clear }
+        return [list refused $enc]
+    }
+
+    # Whether a message of $chatJid goes in the clear although OMEMO is on
+    # by default there: the peer has none (omemo DefaultPlaintext).
+    method PlainByDefault {chatJid} {
+        expr {![catch {$client omemo DefaultPlaintext $chatJid} plain] && $plain}
+    }
+
+    # Keep $held for the message $key ({chat target}), or forget it with "".
+    method HoldReactions {key held} {
+        if {$held eq ""} {
+            if {![dict exists $HeldReactions $key]} return
+            dict unset HeldReactions $key
+            set op [::tacky::core::storage::op_module_delete [$client account_id] $REACTIONS_HELD $key]
+        } else {
+            dict set HeldReactions $key $held
+            set op [::tacky::core::storage::op_module_put_text [$client account_id] $REACTIONS_HELD $key $held]
+        }
+        if {[catch {[$client store] commit [list $op]} err]} {
+            jlog warn "message: a held reaction not kept in the store: $err"
+        }
+    }
+
+    # What an earlier run left waiting.
+    method ReadHeldReactions {} {
+        if {[catch {[$client store] module_prefix [$client account_id] $REACTIONS_HELD ""} rows]} return
+        foreach {key value} $rows {
+            set v [encoding convertfrom utf-8 $value]
+            if {[catch {llength $key} n] || $n != 2 || [catch {dict size $v} n] || $n != 4} continue
+            dict set HeldReactions $key $v
+        }
+    }
+
+    # The reactions waiting for keys, tried again; with -jid (an omemo
+    # event's) that chat's alone, every one for our own account's. Each once
+    # its chat's archive is read (Quiet; message:<Settled> tries again) and,
+    # in a room, once we are in it: our set may have been changed meanwhile
+    # by another device of ours, and the older one is then dropped.
+    method FlushHeldReactions {args} {
+        if {![dict size $HeldReactions]} return
+        # A room comes as its chat or, switched off, by its bare JID.
+        set only [SignalPeer [regsub {\?join$} [dict getdef $args -jid ""] {}]]
+        if {$only eq [SignalPeer [$client cget -jid]]} { set only "" }
+        dict for {key held} $HeldReactions {
+            lassign $key chatJid targetId
+            set inRoom [regsub {\?join$} $chatJid {} room]
+            if {$only ne "" && [SignalPeer $room] ne $only} continue
+            if {[$self Quiet $chatJid]} continue
+            if {$inRoom
+                    && ([catch {$client muc is_joined -jid $room} in] || !$in)
+                    && ([catch {$client muc Subscribed $room} in] || !$in)} continue
+            # One that went meanwhile (an event of an earlier one's sealing).
+            if {[dict getdef $HeldReactions $key ""] ne $held} continue
+            set emojis [dict get $held emojis]
+            set sender [dict get $held sender]
+            if {[$messagestore ownReactions $chatJid $targetId $sender] ne $emojis} {
+                $self HoldReactions $key ""
+                continue
+            }
+            $self SendReactions $chatJid $targetId $emojis [dict get $held rid] $sender [dict get $held old]
+        }
+    }
+
+    # The reactions stanza $rid, sealed in $enc or, "", clear. Beside the
+    # ciphertext stand only the origin-id, the XEP-0380 marker and <store/>,
+    # and no fallback body: a client that cannot read it shows nothing, and
+    # a push service or a locked device counts an OMEMO 2 message with a
+    # body as a new message (hints-0.md, callinbox.tcl notice).
+    method WriteReactions {toJid msgType node rid {enc ""}} {
         $client write [j message -to $toJid -type $msgType -id $rid {
             j origin-id -ns urn:xmpp:sid:0 -id $rid
             if {$enc ne ""} {
@@ -13787,7 +13914,6 @@ tacky::type tacky_message {
             }
             j store -ns urn:xmpp:hints
         }]
-        return $rid
     }
 
     # history -chat $chatJid ?-before $ts? ?-after $ts? ?-limit 50?
@@ -15309,6 +15435,9 @@ tacky::type tacky_message {
         }
         # History, not live traffic (NickIsOurs).
         dict set msgNode archived 1
+        # The archive's id of it, for a sealed signal opened live already
+        # (omemo.tcl SignalSeen): not every archive repeats it inside.
+        if {!$roomCopy && !$gateway && $serverId ne ""} { dict set msgNode archive_id $serverId }
         # A tombstone of a message never stored here: a row of its own, a
         # tombstone already, where history would otherwise have a gap
         # (unless an id of it names a row after all: adoptArchiveId above).

@@ -277,7 +277,8 @@ tacky::type tacky_polls {
     # that went encrypted (its <poll/> inside the envelope) the tallies
     # name the options by emoji alone, no label, so the option texts the
     # envelope hid do not leave through the servers; the asker holds them
-    # from the poll it read, and the counts are the room's clear reactions.
+    # from the poll it read. The counts it shows the servers, where the
+    # votes are sealed (message.tcl SendReactions) too; never who voted.
     method OnResultsQuery {stanza} {
         set q [lindex [xsearch $stanza poll-results -ns $NS] 0]
         set id [xsearch $q -get @message-id]

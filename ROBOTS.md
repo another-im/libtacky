@@ -1688,7 +1688,7 @@ setting which is on by default": the account setting `retract_hint`
 (unset or not `0`: on) keeps the bare `<retract id/>` beside the
 ciphertext, which ejabberd's mod_mam deletes the archived original by; at
 `0` nothing stands outside and an unsealable retraction is not sent.
-Receipts, chat markers and reactions in a 1:1 OMEMO 2 chat are sealed
+Receipts and chat markers in a 1:1 OMEMO 2 chat are sealed
 (SealedSignal) only when both our server and the peer's name
 `https://ns.another.im/hints/0#sealed-signals` (or, until the release after
 1.4.0, the old `https://ns.another.im/push/sealed-signals/0`) in their disco#info (asked through
@@ -1698,6 +1698,19 @@ feature once it no longer does. The user: "apushd already supports
 payload encryption, so use it while we can, otherwise stay as is."
 Otherwise, and in rooms and room PMs, they stay in the clear as before.
 No rig server names the feature: the sealed path is unit-tested only.
+
+**Reactions under OMEMO 2 (2026-12-24, since 1.5.0).** The owner: a
+reaction is sealed wherever everybody who has to read it has OMEMO 2, in
+rooms and MUX channels too. message.tcl SendReactions plans it as a
+message (`omemo encrypt_bodiless`) and asks no server; one device on 0.3
+alone, ours among them, sends it in the clear, once. It has no `<body/>`
+beside the envelope, as a sealed retraction or timer has none: mod_apush
+and callinbox.tcl count an OMEMO 2 message with a body as a new message.
+HeldReactions keeps what waits for keys, in the store. A clear reaction
+still replaces a sealed one: 1.4 and 1.5.0-beta1 send every room reaction
+in the clear, and refusing theirs would leave a reaction taken back on an
+older device standing for good. To be made strict, as SealedPatchOk is,
+once those versions are gone.
 
 **The record of an own OMEMO send (2026-11-09, since 1.2.5, interop#9
 C41).** The stored readable record (`raw_xml`, the XML view) of a message

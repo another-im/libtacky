@@ -3735,7 +3735,7 @@ test omemo-client-retract-hint-off-unsealable-sends-nothing {with retract_hint "
             [dict get [lindex [::test::omemoclient::romeoRows] end] retracted]
     } -result {{} 1}
 
-# ---- sealed receipts, markers and reactions, gated on the servers (S15) -------
+# ---- sealed receipts and markers, gated on the servers (S15) ------------------
 
 # Answer the disco#info the client asked of $domain since the last clear,
 # naming https://ns.another.im/hints/0#sealed-signals when $yes is 1, the
@@ -3770,12 +3770,11 @@ proc ::test::omemoclient::signalsToRomeo {} {
     }
     return $out
 }
-# Send a receipt, a displayed marker and a reaction to romeo.
+# Send a receipt and a displayed marker to romeo.
 proc ::test::omemoclient::sendSignals {} {
     variable ROMEO
     c message SendMarker $ROMEO/garden received {urn:xmpp:receipts urn:xmpp:chat-markers:0} m1 $ROMEO
     c message SendMarker $ROMEO displayed urn:xmpp:chat-markers:0 m1 $ROMEO
-    c message SendReactions $ROMEO chat m1 👍
 }
 proc ::test::omemoclient::signalsUp {ours theirs} {
     ::test::omemoclient::up
@@ -3796,7 +3795,7 @@ proc ::test::omemoclient::signalsUp {ours theirs} {
     return $first
 }
 
-test omemo-client-signals-sealed-when-both-servers-say-so {in a chat on OMEMO 2, with our server and romeo's both naming https://ns.another.im/hints/0#sealed-signals, a receipt, a displayed marker and a reaction go sealed: beside the ciphertext only the origin-id, the marker and <store/> (XEP-0420, interop#88 bug 4); the ones sent before romeo's server answered wait for it and go sealed then, none in the clear (interop#9 S15, interop#34)} \
+test omemo-client-signals-sealed-when-both-servers-say-so {in a chat on OMEMO 2, with our server and romeo's both naming https://ns.another.im/hints/0#sealed-signals, a receipt and a displayed marker go sealed: beside the ciphertext only the origin-id, the marker and <store/> (XEP-0420, interop#88 bug 4); the ones sent before romeo's server answered wait for it and go sealed then, none in the clear (interop#9 S15, interop#34)} \
     {*}$::test::omemoclient::common -body {
         set first [::test::omemoclient::signalsUp 1 1]
         set sent [lmap s [c conn get_written] {
@@ -3805,19 +3804,19 @@ test omemo-client-signals-sealed-when-both-servers-say-so {in a chat on OMEMO 2,
         }]
         list $first $::test::omemoclient::answered [::test::omemoclient::signalsToRomeo] \
             [lmap s $sent { ::test::omemoclient::tags [::test::omemoclient::v2Content $s] }]
-    } -result {{} {{origin-id encrypted encryption store} {origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{origin-id encrypted encryption store} {origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{received received} displayed reactions}}
+    } -result {{} {{origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{received received} displayed}}
 
 test omemo-client-signals-sealed-when-a-server-names-the-old-feature {the old https://ns.another.im/push/sealed-signals/0 opens the gate as the new #sealed-signals does, from either server (read until the release after 1.4.0)} \
     {*}$::test::omemoclient::common -body {
         set first [::test::omemoclient::signalsUp old 1]
         list $first $::test::omemoclient::answered [::test::omemoclient::signalsToRomeo]
-    } -result {{} {{origin-id encrypted encryption store} {origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{origin-id encrypted encryption store} {origin-id encrypted encryption store} {origin-id encrypted encryption store}}}
+    } -result {{} {{origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{origin-id encrypted encryption store} {origin-id encrypted encryption store}}}
 
 test omemo-client-signals-sealed-when-the-peer-server-names-the-old-feature {our server naming the new #sealed-signals and romeo's the old name seal the signals too} \
     {*}$::test::omemoclient::common -body {
         set first [::test::omemoclient::signalsUp 1 old]
         list $first $::test::omemoclient::answered [::test::omemoclient::signalsToRomeo]
-    } -result {{} {{origin-id encrypted encryption store} {origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{origin-id encrypted encryption store} {origin-id encrypted encryption store} {origin-id encrypted encryption store}}}
+    } -result {{} {{origin-id encrypted encryption store} {origin-id encrypted encryption store}} {{origin-id encrypted encryption store} {origin-id encrypted encryption store}}}
 
 # interop#88 bug 4: XEP-0420's business rules have the sender of an
 # envelope add <store/> outside it, the server seeing nothing within; a
@@ -3847,6 +3846,7 @@ test omemo-client-a-sealed-receipt-is-no-read-to-a-locked-device \
         ::test::omemoclient::signalsUp 1 1
         c conn clear
         ::test::omemoclient::sendSignals
+        c message SendReactions $::test::omemoclient::ROMEO m1 👍 r1 $::test::omemoclient::JBARE ""
         c message SendMarker $::test::omemoclient::ROMEO received urn:xmpp:receipts m3
         c message SendMarker $::test::omemoclient::ROMEO displayed urn:xmpp:chat-markers:0 m3
         c message send -chat $::test::omemoclient::ROMEO -body "a real answer"
@@ -3863,13 +3863,13 @@ test omemo-client-signals-clear-when-the-peer-server-does-not-say-so {romeo's se
     {*}$::test::omemoclient::common -body {
         set first [::test::omemoclient::signalsUp 1 0]
         list $first $::test::omemoclient::answered [::test::omemoclient::signalsToRomeo]
-    } -result {{} {{received received origin-id} {displayed origin-id store} {origin-id reactions store}} {{received received origin-id} {displayed origin-id store} {origin-id reactions store}}}
+    } -result {{} {{received received origin-id} {displayed origin-id store}} {{received received origin-id} {displayed origin-id store}}}
 
 test omemo-client-signals-clear-when-our-server-does-not-say-so {our server not naming the feature: the signals stay in the clear as before (S15)} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::signalsUp 0 1
         ::test::omemoclient::signalsToRomeo
-    } -result {{received received origin-id} {displayed origin-id store} {origin-id reactions store}}
+    } -result {{received received origin-id} {displayed origin-id store}}
 
 test omemo-client-signals-clear-to-a-legacy-device {both servers naming the feature, a chat with a device on 0.3 alone still gets them in the clear: it has no envelope to read (S15)} \
     {*}$::test::omemoclient::common -body {
@@ -3883,7 +3883,7 @@ test omemo-client-signals-clear-to-a-legacy-device {both servers naming the feat
         c conn clear
         ::test::omemoclient::sendSignals
         ::test::omemoclient::signalsToRomeo
-    } -result {{received received origin-id} {displayed origin-id store} {origin-id reactions store}}
+    } -result {{received received origin-id} {displayed origin-id store}}
 
 test omemo-client-signals-asked-again-on-a-new-stream {the servers' answers last one stream: after a reconnect the servers are asked again and the first signals wait for their answers, none in the clear; answered, they go sealed (S15, interop#34)} \
     {*}$::test::omemoclient::common -body {
@@ -3903,11 +3903,11 @@ test omemo-client-signals-asked-again-on-a-new-stream {the servers' answers last
         set one [::test::omemoclient::signalsToRomeo]
         ::test::omemoclient::answerDisco montague.lit 1
         list $held $one [::test::omemoclient::signalsToRomeo]
-    } -result {{{} 2} {} {{origin-id encrypted encryption store} {origin-id encrypted encryption store} {origin-id encrypted encryption store}}}
+    } -result {{{} 2} {} {{origin-id encrypted encryption store} {origin-id encrypted encryption store}}}
 
 # interop#34 (S15 note): after every sign-in the peer's device lists are
 # fetched again, and the first receipt went in the clear meanwhile.
-test omemo-client-signals-held-for-keys-then-sealed {both servers naming the feature, a receipt, a marker and a reaction while the chat's keys are not ready are held, nothing in the clear, and go sealed once omemo says the keys came} \
+test omemo-client-signals-held-for-keys-then-sealed {both servers naming the feature, a receipt and a marker while the chat's keys are not ready are held, nothing in the clear, and go sealed once omemo says the keys came} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::signalsUp 1 1
         c conn clear
@@ -3923,7 +3923,7 @@ test omemo-client-signals-held-for-keys-then-sealed {both servers naming the fea
             ::test::omemoclient::unstubSeal
         }
         list $before [::test::omemoclient::signalsToRomeo]
-    } -result {{} {{origin-id encrypted encryption store} {origin-id encrypted encryption store} {origin-id encrypted encryption store}}}
+    } -result {{} {{origin-id encrypted encryption store} {origin-id encrypted encryption store}}}
 
 test omemo-client-a-signal-dropped-for-its-keys-is-a-warning {a signal given up because the chat's keys never came is said at the warning level (the host's default), naming the chat and what was lost} \
     {*}$::test::omemoclient::common -body {
@@ -3953,7 +3953,7 @@ test omemo-client-a-signal-dropped-for-its-keys-is-a-warning {a signal given up 
         list [llength $::test::omemoclient::logged] \
             [lsort -unique [lmap l $::test::omemoclient::logged { lindex $l 0 }]] \
             [string match "*$::test::omemoclient::ROMEO*" [lindex $::test::omemoclient::logged 0 1]]
-    } -result {3 warning 1}
+    } -result {2 warning 1}
 
 test omemo-client-signals-whose-keys-never-come-are-dropped {a signal still waiting for the chat's keys when its hold runs out is not sent at all, never in the clear; one whose servers never answered goes in the clear then, as before} \
     {*}$::test::omemoclient::common -body {
@@ -3982,7 +3982,7 @@ test omemo-client-signals-whose-keys-never-come-are-dropped {a signal still wait
         }
         # Their holds end in one millisecond or the next: any order is right.
         list $keys [lsort [::test::omemoclient::signalsToRomeo]]
-    } -result {{} {{displayed origin-id store} {origin-id reactions store} {received received origin-id}}}
+    } -result {{} {{displayed origin-id store} {received received origin-id}}}
 
 # ---- albums sealed in OMEMO 2 envelopes (since 1.3.0-rc1) --------------------
 #
@@ -4257,6 +4257,407 @@ test omemo-client-our-sealed-album-reads-back-as-one-album {our own sealed album
                 eq [lmap f $files { dict get $f url }]}] \
             [dict get $row content caption]
     } -result {1 omemo 1 {our trip}}
+
+# ---- reactions sealed where every device is on OMEMO 2 (since 1.5.0) ----------
+#
+# A reaction goes as the chat's messages do, whatever the servers say of
+# sealed signals: in an OMEMO 2 envelope where every device it is keyed for
+# reads one, in the clear where one is on 0.3 alone, never both.
+
+# Romeo's "mango" in the chat, his devices as romeoLists puts them ($legacy,
+# $v2; his one device on the :2 list by default), the keys warmed: the wire id
+# of his message.
+proc ::test::omemoclient::mango {{legacy {}} {v2 default}} {
+    variable ROMEO; variable RDEV
+    up
+    caughtUp
+    if {$v2 eq "default"} { set v2 [list $RDEV] }
+    romeoLists $legacy $v2
+    set p [expr {[llength $v2] ? "v2" : "legacy"}]
+    romeoLearnsJuliet $p
+    set s [romeoSends "mango" $p]
+    c conn feed $s
+    settleClient
+    sendRomeo "warm"
+    c conn clear
+    return [xsearch $s -get @id]
+}
+# The archive's answers to a reconnect, to the run's end: $peek to its
+# newest page, $walk to the walk.
+proc ::test::omemoclient::runAnswered {peek walk} {
+    set ::_client c
+    for {set n 0} {$n < 8} {incr n} {
+        set iq [tacky_account_query]
+        if {$iq eq "" || [tacky_mam_answered $iq]} return
+        if {[tacky_mam_rsm $iq before]} {
+            tacky_mam_answer $iq $peek false ::c
+        } else {
+            tacky_mam_answer $iq $walk true ::c
+        }
+    }
+}
+# Our `react` to his mango; what of the call failed, "" for nothing.
+proc ::test::omemoclient::reactMango {args} {
+    variable ROMEO
+    set id [dict get [lindex [said $ROMEO] 0] id]
+    set out ""
+    foreach e $args {
+        if {[catch {c message react -chat $ROMEO -id $id -emoji $e} err]} { set out $err }
+    }
+    update
+    return $out
+}
+# {emoji mine} of each reaction on his mango as the row has it.
+proc ::test::omemoclient::onMango {} {
+    set out {}
+    dict for {e r} [dict getdef [lindex [said $::test::omemoclient::ROMEO] 0] reactions {}] {
+        lappend out $e [dict get $r mine]
+    }
+    return $out
+}
+# {target emojis} of a <reactions/> in $node, "" for none.
+proc ::test::omemoclient::reactionIn {node} {
+    if {$node eq ""} return
+    set r [lindex [xsearch $node reactions -ns urn:xmpp:reactions:0] 0]
+    if {$r eq ""} return
+    list [xsearch $r -get @id] [xsearch $r reaction -gather body]
+}
+# What went to romeo with no body: not the messages a reconnect sends again.
+proc ::test::omemoclient::bodilessToRomeo {} {
+    lmap s [toRomeo] { if {[llength [xsearch $s body]]} continue; set s }
+}
+proc ::test::omemoclient::reactionNode {id args} {
+    j reactions -ns urn:xmpp:reactions:0 -id $id { foreach e $args { j reaction -body $e } }
+}
+
+test omemo-client-a-reaction-is-sealed-in-an-omemo-2-chat {our reaction in a chat on OMEMO 2 goes in one :2 envelope though no server names sealed signals: the message and the emoji inside, beside the ciphertext the origin-id, the XEP-0380 marker and <store/> alone; no body either side, so a locked device counts no message of it} \
+    {*}$::test::omemoclient::common -body {
+        set id [::test::omemoclient::mango]
+        ::test::omemoclient::reactMango 👍
+        set out [::test::omemoclient::toRomeo]
+        set s [lindex $out 0]
+        set clear [::test::omemoclient::clearPart $s]
+        set got [::test::omemoclient::v2Content $s]
+        dict set s attrs from $::test::omemoclient::ROMEO/garden
+        list [llength $out] [::test::omemoclient::tags $s] [::test::omemoclient::StanzaProfilesOf $s] \
+            [expr {[string first $id $clear] >= 0}] [expr {[string first 👍 $clear] >= 0}] \
+            [string first reactions $clear] \
+            [::test::omemoclient::tags $got] [expr {[::test::omemoclient::reactionIn $got] eq [list $id 👍]}] \
+            [::tacky::callinbox::notice $s $::test::omemoclient::JBARE ""] \
+            [::test::omemoclient::onMango]
+    } -result {1 {origin-id encrypted encryption store} v2 0 0 -1 reactions 1 {} {👍 1}}
+
+test omemo-client-a-reaction-changed-and-taken-back-is-sealed {two emojis, one of them taken back, then the other: each time the whole set, each in one envelope, the last empty, and the chat stays on OMEMO 2} \
+    {*}$::test::omemoclient::common -body {
+        set id [::test::omemoclient::mango]
+        ::test::omemoclient::reactMango 👍 🎉 👍 🎉
+        set out [::test::omemoclient::toRomeo]
+        c conn clear
+        list [lmap s $out {
+                set got [::test::omemoclient::reactionIn [::test::omemoclient::v2Content $s]]
+                if {[lindex $got 0] ne $id} { error "another message: $got" }
+                lindex $got 1 }] \
+            [llength [lmap s $out { if {[xsearch $s reactions -ns urn:xmpp:reactions:0] eq ""} continue; set s }]] \
+            [::test::omemoclient::onMango] \
+            [::test::omemoclient::StanzaProfilesOf [::test::omemoclient::sendRomeo "after"]]
+    } -result {{👍 {👍 🎉} 🎉 {}} 0 {} v2}
+
+test omemo-client-a-reaction-stays-clear-to-a-0.3-device {a chat on 0.3 alone, and one with a device on the 0.3 list alone beside one on OMEMO 2, get the reaction once, in the clear: that device could read it nowhere else} \
+    {*}$::test::omemoclient::common -body {
+        set out {}
+        set dev $::test::omemoclient::RDEV
+        ::test::omemoclient::mango [list $dev] {}
+        ::test::omemoclient::reactMango 👍
+        lappend out [lmap s [::test::omemoclient::toRomeo] { ::test::omemoclient::tags $s }]
+        ::test::omemoclient::romeoDevice 4343
+        ::test::omemoclient::romeoLists [list $dev 4343] [list $dev]
+        foreach p {legacy v2} {
+            c omemo FetchDevicelist $::test::omemoclient::ROMEO $p [list apply {args {}}]
+        }
+        ::test::omemoclient::settleClient
+        lappend out [::test::omemoclient::StanzaProfilesOf [::test::omemoclient::sendRomeo "both"]]
+        c conn clear
+        ::test::omemoclient::reactMango 🎉
+        lappend out [lmap s [::test::omemoclient::toRomeo] { ::test::omemoclient::tags $s }]
+    } -result {{{origin-id reactions store}} {v2 legacy} {{origin-id reactions store}}}
+
+test omemo-client-a-reaction-stays-clear-past-our-own-0.3-device {a peer on OMEMO 2 and our own other device on 0.3 alone: the reaction goes once, in the clear, which that device reads by carbon} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::mango
+        set me [c omemo device_id]
+        set J $::test::omemoclient::JBARE
+        set J2 [omemo_peer $J 777]
+        srv put $J [::xmpp::client::omemo::devicesNode legacy] current \
+            [::xmpp::client::omemo::deviceListToNode legacy [list $me 777]]
+        srv put $J [::xmpp::client::omemo::bundlesNode legacy 777] current \
+            [::xmpp::client::omemo::bundleToNode [$J2 bundle legacy]]
+        c omemo FetchDevicelist $J legacy [list apply {args {}}]
+        ::test::omemoclient::settleClient
+        ::test::omemoclient::sendRomeo "warm"
+        c conn clear
+        ::test::omemoclient::reactMango 👍
+        $J2 destroy
+        lmap s [::test::omemoclient::toRomeo] { ::test::omemoclient::tags $s }
+    } -result {{origin-id reactions store}}
+
+test omemo-client-a-reaction-waits-for-the-keys {reactions while the chat's keys are fetched wait as a message does, with no end to the wait, nothing in the clear; when the keys come the newest set goes, once, sealed} \
+    {*}$::test::omemoclient::common -body {
+        set id [::test::omemoclient::mango]
+        set hold $::tacky_message::SignalHoldMs
+        set ::tacky_message::SignalHoldMs 20
+        ::test::omemoclient::stubSeal TACKY_OMEMO_NOT_READY
+        try {
+            ::test::omemoclient::reactMango 👍 🎉
+            after 60 { set ::test::omemoclient::waited 1 }
+            vwait ::test::omemoclient::waited
+            set out [list [llength [::test::omemoclient::toRomeo]] [::test::omemoclient::onMango]]
+            set ::test::omemoclient::sealFails ""
+            c message OnOmemoSessionReady -jid $::test::omemoclient::ROMEO
+            c message OnOmemoSessionReady -jid $::test::omemoclient::ROMEO
+            update
+        } finally {
+            ::test::omemoclient::unstubSeal
+            set ::tacky_message::SignalHoldMs $hold
+        }
+        set sent [::test::omemoclient::toRomeo]
+        lappend out [llength $sent] [lindex [::test::omemoclient::reactionIn \
+            [::test::omemoclient::v2Content [lindex $sent 0]]] 1] \
+            [[c store] module_prefix [c account_id] reactions_held ""]
+    } -result {0 {👍 1 🎉 1} 1 {👍 🎉} {}}
+
+test omemo-client-a-reaction-to-a-peer-without-omemo-waits-for-that-word {before romeo's device lists are read a reaction waits, as a message does; read empty (he has no OMEMO), it goes in the clear, once} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::caughtUp
+        c conn feed [j message -from $::test::omemoclient::ROMEO/pc -to $::test::omemoclient::JFULL -type chat -id plain1 {
+            j body -body "no omemo here"
+        }]
+        c conn clear
+        ::test::omemoclient::reactMango 👍
+        set out [list [llength [::test::omemoclient::toRomeo]]]
+        ::test::omemoclient::settleClient
+        lappend out {*}[lmap s [::test::omemoclient::toRomeo] { ::test::omemoclient::tags $s }] [::test::omemoclient::onMango]
+    } -result {0 {origin-id reactions store} {👍 1}}
+
+test omemo-client-a-waiting-reaction-is-sent-once-when-its-sealing-tells-of-keys {a waiting reaction whose sealing itself publishes that keys are ready goes once} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::mango
+        ::test::omemoclient::stubSeal TACKY_OMEMO_NOT_READY
+        try {
+            ::test::omemoclient::reactMango 👍
+            set ::test::omemoclient::sealFails ""
+            set ::test::omemoclient::nested 0
+            mock_proc ::tacky_omemo encrypt_bodiless {args} {
+                if {[incr ::test::omemoclient::nested] == 1} {
+                    $options(-client) message OnOmemoSessionReady -jid $::test::omemoclient::ROMEO
+                }
+                $self encrypt_bodiless.real {*}$args
+            }
+            c message OnOmemoSessionReady -jid $::test::omemoclient::ROMEO
+            update
+        } finally {
+            ::test::omemoclient::unstubSeal
+        }
+        llength [::test::omemoclient::toRomeo]
+    } -result 1
+
+test omemo-client-a-waiting-reaction-survives-a-restart {a reaction still waiting for keys when the client goes is sent sealed, under its id, by the next one once the archive is read; one our other device changed meanwhile is dropped, never sent over the newer set} \
+    {*}$::test::omemoclient::common -body {
+        set id [::test::omemoclient::mango]
+        set out {}
+        foreach newer {0 1} {
+            ::test::omemoclient::stubSeal TACKY_OMEMO_NOT_READY
+            try {
+                ::test::omemoclient::reactMango [lindex {👍 🎉} $newer]
+            } finally {
+                ::test::omemoclient::unstubSeal
+            }
+            set rid [dict get [lindex [set [c.message info vars HeldReactions]] 1] rid]
+            set [c.message info vars HeldReactions] {}
+            c OnDisconnect gone
+            c conn clear
+            c.message ReadHeldReactions
+            c conn fire_ready 0
+            ::test::omemoclient::settleClient
+            lappend out [llength [::test::omemoclient::bodilessToRomeo]]
+            set results {}
+            if {$newer} {
+                lappend results [j result -ns urn:xmpp:mam:2 -id arc-newer {
+                    j forwarded -ns urn:xmpp:forward:0 {
+                        j delay -ns urn:xmpp:delay -stamp [clock format [expr {[clock seconds] + 5}] \
+                            -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+                        j message -type chat -id other -from $::test::omemoclient::JBARE/phone \
+                                -to $::test::omemoclient::ROMEO {
+                            j #as-is [::test::omemoclient::reactionNode $id 🙈]
+                        }
+                    }
+                }]
+            }
+            ::test::omemoclient::runAnswered {} $results
+            ::test::omemoclient::settleClient
+            set sent [::test::omemoclient::bodilessToRomeo]
+            lappend out [lmap s $sent { list [expr {[xsearch $s -get @id] eq $rid}] \
+                [::test::omemoclient::tags $s] \
+                [lindex [::test::omemoclient::reactionIn [::test::omemoclient::v2Content $s]] 1] }]
+        }
+        lappend out [::test::omemoclient::onMango] \
+            [[c store] module_prefix [c account_id] reactions_held ""]
+    } -result {0 {{1 {origin-id encrypted encryption store} 👍}} 0 {} {🙈 1} {}}
+
+test omemo-client-a-reaction-nobody-can-read-is-refused {where the encryption reaches nobody a reaction is an error, nothing goes in the clear and the row keeps the set it had; one that waited for keys and then finds nobody, or whose chat is switched to the clear meanwhile, is put back} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::mango
+        ::test::omemoclient::reactMango 👍
+        c conn clear
+        set out {}
+        ::test::omemoclient::stubSeal {TACKY_OMEMO_TERMINAL UNTRUSTED}
+        try {
+            lappend out [string match "the reaction was not sent: *" [::test::omemoclient::reactMango 🎉]] \
+                [::test::omemoclient::onMango]
+            set ::test::omemoclient::sealFails TACKY_OMEMO_NOT_READY
+            ::test::omemoclient::reactMango 🎉 🙈
+            lappend out [::test::omemoclient::onMango]
+            set ::test::omemoclient::sealFails {TACKY_OMEMO_TERMINAL UNTRUSTED}
+            c message FlushHeldReactions
+            lappend out [::test::omemoclient::onMango]
+            set ::test::omemoclient::sealFails TACKY_OMEMO_NOT_READY
+            ::test::omemoclient::reactMango 🎉
+            c omemo set_enabled -jid $::test::omemoclient::ROMEO -value 0
+            update
+            lappend out [::test::omemoclient::onMango]
+        } finally {
+            ::test::omemoclient::unstubSeal
+        }
+        lappend out [llength [::test::omemoclient::toRomeo]]
+    } -result {1 {👍 1} {👍 1 🎉 1 🙈 1} {👍 1} {👍 1} 0}
+
+test omemo-client-a-refused-sealed-reaction-is-put-back {romeo's client answering our sealed reaction with an error puts our set back (XEP-0444 3.3)} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::mango
+        ::test::omemoclient::reactMango 👍
+        set rid [xsearch [lindex [::test::omemoclient::toRomeo] 0] -get @id]
+        set out [list [::test::omemoclient::onMango]]
+        c conn feed [j message -type error -id $rid -from $::test::omemoclient::ROMEO -to $::test::omemoclient::JFULL {
+            j error -type modify { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update
+        lappend out [::test::omemoclient::onMango]
+    } -result {{👍 1} {}}
+
+test omemo-client-a-sealed-reaction-before-its-message {a sealed reaction to a message not stored yet is kept, and is on it when it comes} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::mango
+        set next m[expr {$::test::omemoclient::seq + 2}]
+        c conn feed [::test::omemoclient::romeoSendsBodiless [list [::test::omemoclient::reactionNode $next 👍 🎉]]]
+        ::test::omemoclient::settleClient
+        set s [::test::omemoclient::romeoSends "late" v2]
+        c conn feed $s
+        ::test::omemoclient::settleClient
+        list [expr {[xsearch $s -get @id] eq $next}] \
+            [dict keys [dict get [lindex [::test::omemoclient::said $::test::omemoclient::ROMEO] end] reactions]]
+    } -result {1 {👍 🎉}}
+
+test omemo-client-our-other-devices-sealed-reaction {our other device's sealed reaction, by its sent carbon, is ours on the message, and its empty set takes it back} \
+    {*}$::test::omemoclient::common -body {
+        set id [::test::omemoclient::mango]
+        set J2 [::test::omemoclient::ownPhone]
+        ::test::omemoclient::phoneSends $J2 phone1 [list [::test::omemoclient::reactionNode $id 👍]]
+        set out [list [::test::omemoclient::onMango]]
+        ::test::omemoclient::phoneSends $J2 phone2 [list [::test::omemoclient::reactionNode $id]]
+        $J2 destroy
+        lappend out [::test::omemoclient::onMango] [llength [::test::omemoclient::romeoRows]]
+    } -result {{👍 1} {} 2}
+
+test omemo-client-a-sealed-reaction-from-the-archive {a sealed reaction read first from the archive lands on the message, by its sender, and makes no row} \
+    {*}$::test::omemoclient::common -body {
+        set id [::test::omemoclient::mango]
+        set m [::test::omemoclient::romeoSendsBodiless [list [::test::omemoclient::reactionNode $id 👍]]]
+        set rn [j result -ns urn:xmpp:mam:2 -id [xsearch $m stanza-id -get @id] {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp [clock format [tacky::clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+                j #as-is $m
+            }
+        }]
+        c conn fire_interrupted "connection reset"
+        c conn fire_ready 0
+        ::test::omemoclient::runAnswered [list $rn] [list $rn]
+        list [::test::omemoclient::onMango] [llength [::test::omemoclient::said $::test::omemoclient::ROMEO]]
+    } -result {{👍 0} 2}
+
+# A signal opened live is not opened again from an archive whose copy does
+# not repeat the stanza-id inside (Prosody's): the result's own id says it.
+test omemo-client-a-sealed-reaction-opened-live-is-known-by-the-archives-id {romeo's sealed reaction opened live is known in the archive by the result's id though the copy has no <stanza-id/> inside} \
+    {*}$::test::omemoclient::common -body {
+        set id [::test::omemoclient::mango]
+        set m [::test::omemoclient::romeoSendsBodiless [list [::test::omemoclient::reactionNode $id 👍]]]
+        c conn feed $m
+        ::test::omemoclient::settleClient
+        set sid [xsearch $m stanza-id -get @id]
+        dict set m children [lmap k [dict get $m children] {
+            if {[dict get $k tag] eq "stanza-id"} continue
+            set k
+        }]
+        set ::test::omemoclient::unwraps 0
+        mock_rename ::tacky_omemo DoDecrypt DoDecrypt.real
+        mock_proc ::tacky_omemo DoDecrypt {args} {
+            incr ::test::omemoclient::unwraps
+            $self DoDecrypt.real {*}$args
+        }
+        try {
+            set v [c message ParseResultNode [j result -ns urn:xmpp:mam:2 -id $sid {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp [clock format [tacky::clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+                    j #as-is $m
+                }
+            }] $::test::omemoclient::ROMEO]
+        } finally {
+            mock_rename ::tacky_omemo DoDecrypt {}
+            mock_rename ::tacky_omemo DoDecrypt.real DoDecrypt
+        }
+        list [dict get $v verdict] $::test::omemoclient::unwraps [::test::omemoclient::onMango]
+    } -result {drop 0 {👍 0}}
+
+# A device before 1.5.0 (or one in a chat a 0.3 device has joined) sends its
+# changes in the clear, so a clear set is taken after a sealed one, as a
+# clear timer is, and unlike a clear correction or retraction: refused, the
+# reaction taken back on the sender's older device would stay for good. The
+# server can write one, which changes an emoji and no word.
+test omemo-client-a-clear-reaction-after-a-sealed-one-is-taken {romeo's set sealed, then changed and taken back in the clear by a device that does not seal them: each replaces the one before, one set per person} \
+    {*}$::test::omemoclient::common -body {
+        set id [::test::omemoclient::mango]
+        c conn feed [::test::omemoclient::romeoSendsBodiless [list [::test::omemoclient::reactionNode $id 👍]]]
+        ::test::omemoclient::settleClient
+        set out [list [::test::omemoclient::onMango]]
+        foreach set {🎉 {}} {
+            c conn feed [j message -from $::test::omemoclient::ROMEO/old -to $::test::omemoclient::JFULL -type chat -id c[incr ::test::omemoclient::seq] {
+                j #as-is [::test::omemoclient::reactionNode $id {*}$set]
+                j store -ns urn:xmpp:hints
+            }]
+            update
+            lappend out [::test::omemoclient::onMango]
+        }
+        set out
+    } -result {{👍 0} {🎉 0} {}}
+
+test omemo-client-a-clear-reaction-beside-a-sealed-one-is-not-read {a <reactions/> a server puts beside an OMEMO 2 envelope that opens is not taken: the sealed one alone counts} \
+    {*}$::test::omemoclient::common -body {
+        set id [::test::omemoclient::mango]
+        set m [::test::omemoclient::romeoSendsBodiless [list [::test::omemoclient::reactionNode $id 👍]]]
+        dict lappend m children [::test::omemoclient::reactionNode $id 🙈]
+        c conn feed $m
+        ::test::omemoclient::settleClient
+        ::test::omemoclient::onMango
+    } -result {👍 0}
+
+test omemo-client-a-sealed-reaction-under-another-sender-is-refused {romeo's sealed reaction handed on by the server as another contact's is nobody's: the envelope names its sender} \
+    {*}$::test::omemoclient::common -body {
+        set id [::test::omemoclient::mango]
+        set m [::test::omemoclient::romeoSendsBodiless [list [::test::omemoclient::reactionNode $id 👍]]]
+        dict set m attrs from paris@verona.lit/x
+        c conn feed $m
+        ::test::omemoclient::settleClient
+        list [::test::omemoclient::onMango] [llength [::test::omemoclient::said paris@verona.lit]]
+    } -result {{} 0}
 
 # ---- sealed albums: the review's cases (r14 AR, M1, M2, L4) -------------------
 
