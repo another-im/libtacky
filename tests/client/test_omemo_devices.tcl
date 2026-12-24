@@ -465,30 +465,6 @@ test omemo-warm-fetches-a-known-device-under-a-new-profile {a device known under
             [::test::omdev::fetchesOf $::test::omdev::ROMEO $v2n]
     } -result {legacy 1 {legacy v2} 0}
 
-test omemo-warm-still-fetches-our-own-known-devices {our own other device is warmed though its key is held: its bundle gone is what takes it off our list (OwnBundleGone)} \
-    {*}$common -body {
-        set p legacy
-        ::test::omdev::up
-        set dev [c omemo device_id]
-        set ::J2 [omemo_peer $::test::omdev::JBARE 777]
-        srv put $::test::omdev::JBARE [::xmpp::client::omemo::bundlesNode $p 777] current \
-            [::xmpp::client::omemo::bundleToNode [$::J2 bundle $p]]
-        set bn [::xmpp::client::omemo::bundlesNode $p 777]
-        set out {}
-        foreach round {1 2} {
-            c clear
-            srv put $::test::omdev::JBARE [::xmpp::client::omemo::devicesNode $p] current \
-                [::test::omdev::listNode $p [list $dev 777]]
-            c feed [::test::omdev::event $::test::omdev::JBARE [j items -node [::test::omdev::dnode $p] {
-                j item -id current { j #as-is [::test::omdev::listNode $p [list $dev 777]] }
-            }]]
-            ::test::omdev::settle
-            lappend out [::test::omdev::fetchesOf $::test::omdev::JBARE $bn] \
-                [expr {[c omemo Fingerprint $::test::omdev::JBARE 777] ne ""}]
-        }
-        set out
-    } -result {1 1 1 1}
-
 # ---- a peer's bundle that is not there yet ------------------------------------------
 
 # Romeo's list under the first profile names his device, whose bundle is not
@@ -1048,6 +1024,97 @@ proc ::test::omdev::reconnectAndWait {} {
     pause 80
     settle
 }
+
+# Issue #125: our own known devices are checked to have a bundle still, not
+# fetched again. $n other devices of ours, 801 on, on both lists with a
+# bundle under each; `ownStart` is one start of the same store, answered
+# with {the bundles of other devices fetched} {the disco#items asked}.
+proc ::test::omdev::ownDevices {n} {
+    variable JBARE
+    set ids {}
+    for {set dev 801} {$dev < 801 + $n} {incr dev} {
+        lappend ids $dev
+        set h [omemo_peer $JBARE $dev]
+        foreach p {legacy v2} {
+            srv put $JBARE [::xmpp::client::omemo::bundlesNode $p $dev] [expr {$p eq "v2" ? $dev : "current"}] \
+                [::xmpp::client::omemo::bundleToNode [$h bundle $p]]
+        }
+        $h destroy
+    }
+    ownLists $ids
+}
+proc ::test::omdev::ownStart {} {
+    set own [c omemo device_id]
+    c disconnect
+    c clear
+    up
+    set fetched 0
+    set asked 0
+    foreach s [c written] {
+        if {[dict get $s tag] ne "iq" || [xsearch $s -get @type] ne "get"} continue
+        if {[llength [xsearch $s query -ns http://jabber.org/protocol/disco#items]]} { incr asked }
+        set node [xsearch $s pubsub items -get @node]
+        if {[string match eu.siacs.conversations.axolotl.bundles:* $node]} {
+            incr fetched [expr {$node ne [::xmpp::client::omemo::bundlesNode legacy $own]}]
+        } elseif {$node eq [::xmpp::client::omemo::bundlesNode v2]} {
+            incr fetched [expr {[xsearch $s pubsub items item -get @id] ne $own}]
+        }
+    }
+    return [list $fetched $asked]
+}
+
+test omemo-own-known-devices-are-not-fetched-at-every-start {with 12 other devices the first start that sees them fetches their bundles, the next asks for their names alone, once per version, a third asks nothing, and a day later the names are asked for again} \
+    {*}$common -body {
+        ::test::omdev::up
+        ::test::omdev::ownDevices 12
+        set out {}
+        lappend out [::test::omdev::ownStart] [::test::omdev::ownStart] [::test::omdev::ownStart]
+        ::test::omdev::virtualDeadlines
+        ::test::omdev::advance [expr {86400 * 1000}]
+        lappend out [::test::omdev::ownStart]
+    } -result {{24 0} {0 2} {0 0} {0 2}}
+
+test omemo-own-known-device-whose-bundle-is-gone-leaves-the-list {a known device of ours whose bundle is not named any more has it fetched, and leaves the list of that version alone when the server says twice it is gone} \
+    {*}$common -body {
+        set ::xmpp::client::omemo::STALE_OWN_RECHECK_MS 40
+        ::test::omdev::up
+        ::test::omdev::ownDevices 3
+        ::test::omdev::ownStart
+        foreach dev {802} { srv drop $::test::omdev::JBARE [::xmpp::client::omemo::bundlesNode legacy $dev] }
+        set start [::test::omdev::ownStart]
+        ::test::omdev::pause 80
+        ::test::omdev::settle
+        set own [c omemo device_id]
+        list $start [lmap p {legacy v2} {
+            lsearch -all -inline -not -exact [::test::omdev::served $::test::omdev::JBARE $p] $own
+        }]
+    } -result {{1 2} {{801 803} {801 802 803}}}
+
+test omemo-own-known-devices-error-is-not-gone {a passing error to the names' request fetches nothing, takes no device off, and the next start asks again} \
+    {*}$common -body {
+        set ::xmpp::client::omemo::STALE_OWN_RECHECK_MS 40
+        ::test::omdev::up
+        ::test::omdev::ownDevices 3
+        ::test::omdev::ownStart
+        srv refuse_items {wait internal-server-error}
+        set failed [::test::omdev::ownStart]
+        ::test::omdev::pause 80
+        ::test::omdev::settle
+        srv refuse_items ""
+        set own [c omemo device_id]
+        list $failed [::test::omdev::ownStart] [lmap p {legacy v2} {
+            lsearch -all -inline -not -exact [::test::omdev::served $::test::omdev::JBARE $p] $own
+        }]
+    } -result {{0 2} {0 2} {{801 802 803} {801 802 803}}}
+
+test omemo-own-known-devices-on-a-server-that-names-nothing {a server that refuses disco#items has each bundle fetched as before, once a day and not at every start} \
+    {*}$common -body {
+        ::test::omdev::up
+        ::test::omdev::ownDevices 3
+        ::test::omdev::ownStart
+        srv refuse_items {cancel service-unavailable}
+        list [::test::omdev::ownStart] [::test::omdev::ownStart]
+    } -result {{6 2} {0 0}}
 
 test omemo-own-device-without-a-bundle-is-pruned {another device of ours whose bundle the server says is gone, twice, is taken off both of our lists; this device stays} \
     {*}$common -body {

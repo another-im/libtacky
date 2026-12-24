@@ -167,4 +167,55 @@ namespace eval ::test::two_devices_int {
             set res [dict keys [[tacky client $PEER] presence resources -jid $ME]]
             list [expr {$a in $res}] [expr {$b in $res}]
         } -result {1 1}
+
+    # What the server answers a disco#items of the account's own (on $node
+    # when given): the $attr of each item.
+    proc named {c attr {node ""}} {
+        set v [namespace current]::_named[incr [namespace current]::Seq]
+        $c iq request -type get -to $::test::two_devices_int::ME \
+            -payload [j query -ns http://jabber.org/protocol/disco#items {*}[expr {$node eq "" ? {} : [list -node $node]}]] \
+            -command [list set $v]
+        vwait $v
+        xsearch [set $v] query item -gather @$attr
+    }
+
+    # Issue #125's check rests on these two answers; a server that names
+    # neither has each bundle fetched once a day instead (CheckOwnBundles).
+    test two-devices-int-the-server-names-our-bundles \
+        {disco#items on the account names the other device's 0.3 bundle node, and on the OMEMO 2 bundles node its item} \
+        {*}$common \
+        -body {
+            variable ME
+            variable B
+            set a [tacky client $ME]
+            waitUntil {[$B omemo listed_device_id] != 0}
+            set dev [$B omemo device_id]
+            list [expr {[::xmpp::client::omemo::bundlesNode legacy $dev] in [named $a node]}] \
+                [expr {$dev in [named $a name [::xmpp::client::omemo::bundlesNode v2]]}]
+        } -result {1 1}
+
+    test two-devices-int-a-retired-device-leaves-the-lists \
+        {omemo retire on one device (issue #119): the other sees it on neither list and with no bundle, itself still on both} \
+        {*}$common \
+        -body {
+            variable ME
+            variable B
+            set a [tacky client $ME]
+            set v [namespace current]::_retired[incr [namespace current]::Seq]
+            waitUntil {[$a omemo listed_device_id] != 0 && [$B omemo listed_device_id] != 0}
+            set dev [$B omemo device_id]
+            set mine [$a omemo device_id]
+            $B omemo retire -command [list set $v] -onerror [list set $v]
+            vwait $v
+            waitUntil {$dev ni [$a omemo device_list -jid $ME]}
+            set o [namespace current]::_own[incr [namespace current]::Seq]
+            $a omemo own_devices -command [list set $o] -onerror [list set $o]
+            vwait $o
+            list [dict get [set $v] ok] \
+                [lmap r [set $o] {
+                    if {[dict get $r device] == $dev} { string cat still-there
+                    } elseif {[dict get $r device] == $mine} { dict get $r lists
+                    } else continue
+                }]
+        } -result {1 {{legacy v2}}}
 }

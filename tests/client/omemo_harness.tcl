@@ -217,6 +217,10 @@ tacky::type omemo_fake_server {
     # Publishes to $node go unanswered until `unhold`, then are answered.
     method hold {node} { lappend Held $node }
     method unhold {node} { set Held [lsearch -all -inline -not -exact $Held $node] }
+    # What $client has written and is not answered yet never will be.
+    method swallow {client} {
+        foreach s [$client written] { set Answered([xsearch $s -get @id]) 1 }
+    }
     variable Held {}
     # Every set on $node (a publish, a retract, a delete) is answered with
     # the error $condition; and the owner deletes and retractions done, in
@@ -228,6 +232,13 @@ tacky::type omemo_fake_server {
     # without PEP: feature-not-implemented).
     method refuse_read {node condition} { dict set RefusedRead $node $condition }
     variable RefusedRead {}
+    # Every disco#items is answered with error {type condition}; "" ends it.
+    method refuse_items {error} { set RefusedItems $error }
+    variable RefusedItems ""
+    # A read of $node's items is answered with a passing error (type wait).
+    method fail_read {node condition} { dict set FailedRead $node $condition }
+    method mend_read {node} { dict unset FailedRead $node }
+    variable FailedRead {}
     method removals {} { return $Removals }
     variable Refused {}
     # ejabberd 1: a node it does not have is answered as ejabberd 26.09
@@ -308,6 +319,12 @@ tacky::type omemo_fake_server {
         set configure [lindex [xsearch $s pubsub configure] 0]
         if {$type_ eq "get" && $items ne ""} {
             set node [xsearch $items -get @node]
+            if {[dict exists $FailedRead $node]} {
+                set cond [dict get $FailedRead $node]
+                return [j iq {*}$from -type error -id $id {
+                    j error -type wait { j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                }]
+            }
             if {[dict exists $RefusedRead $node]} {
                 set cond [dict get $RefusedRead $node]
                 return [j iq {*}$from -type error -id $id {
@@ -382,6 +399,26 @@ tacky::type omemo_fake_server {
             return [j iq {*}$from -type result -id $id {
                 j query -ns http://jabber.org/protocol/disco#info -node $node {
                     j identity -category pubsub -type leaf
+                }
+            }]
+        }
+        # disco#items on a node of an account: its items by name (XEP-0060
+        # §5.5); refuse_items answers either kind with an error instead.
+        set asked [lindex [xsearch $s query -ns http://jabber.org/protocol/disco#items] 0]
+        if {$type_ eq "get" && $asked ne "" && $RefusedItems ne ""} {
+            lassign $RefusedItems errType cond
+            return [j iq {*}$from -type error -id $id {
+                j error -type $errType { j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+        }
+        if {$type_ eq "get" && $asked ne "" && [xsearch $asked -get @node] ne ""} {
+            set node [xsearch $asked -get @node]
+            if {![dict exists $Nodes [list $jid $node]]} { return $notFound }
+            return [j iq {*}$from -type result -id $id {
+                j query -ns http://jabber.org/protocol/disco#items -node $node {
+                    foreach it [dict get $Nodes [list $jid $node]] {
+                        j item -jid $jid -name [xsearch $it -get @id]
+                    }
                 }
             }]
         }
