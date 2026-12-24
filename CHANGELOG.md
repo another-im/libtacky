@@ -7,7 +7,8 @@ gateways share: a MUX room encrypted from its first line, reactions and
 voice channels sealed, a locked phone that keeps strangers out, camera and
 screen together, and messages that were lost or doubled. **By default a
 locked phone no longer rings for a stranger** (under "Security"). OpenPGP
-and Delta Chat are not in it yet.
+and Delta Chat are in it as options, off until an account turns them on;
+Delta Chat is experimental.
 
 Breaking
 - **Media in MUX voice channels is always encrypted; the way to turn it off
@@ -32,6 +33,20 @@ Breaking
   library too.
 
 Security
+- **A hostile OpenPGP key or message cannot hold the client**: sizes, parts,
+  recipients, signatures, nested compression and passphrase costs are bounded
+  before the work is done. No RSA, DSA or Elgamal secret key is ever made or
+  taken. DSA, Elgamal, Ed448 and X448 keys, and RSA ones under 2048 or over
+  4096 bits, are not read. Two advisories come with rPGP 0.22.1 and are let
+  through in `audit.toml`: RUSTSEC-2023-0071 is in RSA's secret key operations,
+  which are never done here, RUSTSEC-2026-0620 in code only a nightly Rust
+  compiler builds. (rPGP 0.23 has neither, and needs three crates that exist
+  only as pre-releases.)
+- **A server cannot replay an OpenPGP message as a new one** or bring an old
+  edit, reaction or pin back over a newer one: a signed message counts once, a
+  change by the time its author signed. An envelope nobody signed, which
+  anyone can make, is shown as untrusted and changes nothing of a sealed
+  message, an app or a call.
 - **A room that was encrypted with OMEMO here is never written to in the
   clear by what the room or its service says of itself later** (in 1.4.3
   too). When it is no longer members-only or non-anonymous, names itself a
@@ -107,6 +122,99 @@ Security
   (`unsupported`).
 
 Added
+- **OpenPGP for XMPP is back (XEP-0373 and XEP-0374), as an option of each
+  account, off until you turn it on.** `setting set -acc A -key
+  openpgp_enabled -value 1` makes the module `ox`; while it is off nothing of
+  it is loaded, advertised, published or fetched, and its methods answer
+  `{TACKY MODULE_OFF ox}`. What a host needs:
+  - `ox set_enabled -jid J -value 1` writes one contact's chat under OpenPGP;
+    the first message makes the account's key and reads the contact's.
+    Replies, edits, reactions, retractions, receipts, pins and files go
+    inside the encryption. `ox chat_state` says whether a message could go
+    and why not. **A chat set to OpenPGP never goes in the clear or under
+    another encryption**: what cannot be encrypted fails (`fail_reason`
+    `encrypt`, the reason in `error`), also after OpenPGP was turned off. (An
+    edit or a retraction of an earlier OMEMO message goes as that message did.)
+  - Rows have `encryption` `openpgp` and `sender_fp` `pgp:<fingerprint>`;
+    `untrusted_sender` when no key known of the sender, or none the user lets
+    count, signed it. An edit's time (`edited_ts`) is the one its author
+    signed.
+  - `ox trust_list` and `ox trust` are the contact's keys and the user's word
+    on them, by OMEMO's rule: all are used until one is trusted. A key its
+    holder revoked (`revoked`) is never used again; an expired one, or one
+    nothing can be encrypted to (`encrypts` 0), is left out of a send. With
+    no other key `ox chat_state` says `peer_key_unusable`.
+  - `ox status`, `ox ensure`, `ox backup`, `ox restore`: the account's key,
+    one for all its devices. A device the user verified gets it through the
+    sync store; for any other, and after a restored account backup, which
+    leaves the key out, there is the 24-character code. `ox ensure -new 1` is
+    for a key that is lost. Events `<State>`, `<Enabled>`,
+    `<TrustList>`.
+  - Rooms are not covered, nor the chat with oneself; files are uploaded,
+    never sent directly. Say to the user that OpenPGP has no forward secrecy:
+    whoever gets the secret key reads every earlier message.
+  - A key a 1.3 beta left on the server is taken off it at the first connect
+    while OpenPGP is off; turned on, it is the account's key again.
+  - Not yet tried against a real server or another client; the messages are
+    read and written by GnuPG 2.4.
+- **Build option `WITH_OPENPGP`** (default 1): the crate `tacky-openpgp` over
+  rPGP 0.22.1 and the package `tacky::openpgp`; at 0 nothing of either is in
+  the library. `library version` and `tacky_protocols()` name `openpgp`. A
+  host of the browser build registers `Tackyopenpgp_Init` and links
+  `libtacky_openpgp.a` when `TACKY_BUILD_OPENPGP` is 1. For Tcl programs: what
+  the 1.3 betas had as `tacky::crypto::openpgp` is `tacky::openpgp`, and
+  `tacky::xmpp::chatmail::ox` is `tacky::xmpp::ox`.
+- **Delta Chat is back** (module `chatmail`, https://ns.another.im/mail/0,
+  docs/protocol/mail-0.md), a module of its own over OpenPGP: a build option
+  (`WITH_CHATMAIL`, which needs `WITH_OPENPGP`; the protocol `chatmail` in
+  `library version`, `TACKY_PROTOCOL_CHATMAIL` 0x100) and off until an
+  account turns it on (`setting set -acc A -key chatmail_enabled -value 1`;
+  its OpenPGP key, `ox`, comes on with it). Off, there is no module and
+  nothing is loaded, advertised, asked or published; its methods answer
+  `{TACKY MODULE_OFF chatmail}`. 1:1 chats, groups, files, albums, forwards,
+  replies, edits, retractions, reactions, receipts, the chat's timer and
+  SecureJoin invites both ways, as in the 1.3 betas, and since then:
+  - nothing goes in the clear into a chat that was encrypted, whatever this
+    device knows of the contact's key: the message fails (`openpgp`), and
+    with the module off or its gateway unknown it is refused
+    (`{MESSAGE CARRIER_OFF chatmail}`);
+  - what a mail teaches (keys, members, SecureJoin steps) is learnt from the
+    archive too, once, in the order of the signed dates: a group or an
+    invite answered while the device was away works, and a replayed or late
+    mail undoes nothing;
+  - a contact's changed key is told (`<KeyChanged>`); a cleartext header
+    replaces no key; a verified contact's key is replaced only by the user's
+    word (`chatmail accept_key`, `chatmail join -replace_key 1`,
+    `{CHATMAIL KEY_DIFFERS fpr}`);
+  - a group's members are stated by contacts the user knows, not by a
+    stranger's mail (`{CHATMAIL GROUP_UNKNOWN}`); groups of today's Delta
+    Chat, which names them only inside the encryption, land in their room;
+  - a signature counts only for whom the mail is written to, a clear marker,
+    reaction or timer does nothing to encrypted messages, and an old
+    correction takes nothing back;
+  - meetings, group calls, polls, contact cards and mini-app updates are
+    refused in an encrypted mail chat, with the module off too;
+  - a mail that came before the account's key, or whose ciphertext could not
+    be fetched, is a placeholder (`unreadable` `waiting`) and becomes the
+    message in its place later; a live one still being fetched is not lost
+    with the process;
+  - strangers' mail obeys `messages_from_strangers`; who answers an invite of
+    ours gets through;
+  - mails of a chat leave in the order they were written;
+  - one hostile mail is bounded (48 MiB, 32 times its ciphertext, 128 parts,
+    2 MiB of headers, 1000 addresses): a boundary of dashes held the 1.3
+    betas' reader 22 s.
+  - **experimental**: it has been tried with neither a real Delta Chat client
+    nor a real gateway, and its groups were rewritten last. There are no calls
+    yet. A member whom Delta Chat removes may still see the group as theirs,
+    and an old list can bring a removed member back. Turning it on publishes
+    the account's OpenPGP key. A device with the module off, or an older
+    version, on the same account can write to such a contact in the clear.
+    Until a SecureJoin a contact's key is taken on first use through the
+    gateway, and an invite code lets in whoever holds it for 7 days.
+- A module may carry a kind of chat its own way (message.tcl "Carriers") or
+  be there only when an account turned it on (client.tcl `OPTIONAL`), with
+  nothing of its name in the message module.
 - **A chat's own notification level can be taken away** (issue #149).
   `notify forget {acc, chat}` removes it with a mute's end and its quiet
   setting, on the account's other devices too: a room follows its
@@ -261,6 +369,26 @@ Changed
   says that the chat is encrypted and it takes no calls there.
 
 Fixed
+- **The first message of a new member is no longer lost.** A message from an
+  OMEMO device this one did not know yet stayed "no key for this device yet"
+  for good, though the key was fetched a moment later. That could happen to
+  the first words of anybody who had just joined an encrypted room. The
+  message now waits: its row says so (`Message.unreadable` `sealed`), is not
+  counted as unread and does not alert. It opens in place (`message <Edited>`)
+  with one alert when the key is in. It waits over a restart too, and also
+  when it comes from the archive, in 1:1 chats and in a room's private chats.
+  After a day without a key it becomes the placeholder it was before. A forged
+  message gains nothing: nothing of it is read or spent while it waits.
+- `file cancel` also stops an upload that waits for a room to say whether it is
+  encrypted (`message upload_file`, a sent file or album). Before, it did
+  nothing and the upload started later.
+- "Not everyone here encrypts. Keep encrypting your messages?" is asked once
+  per account when it was answered with yes: the answer reaches the account's
+  other verified devices. A dismissed question may still come on each device.
+- **No message of an encrypted room stays unread, and no empty bubble, after a
+  restart** (in 1.4.4 too). What the newest page of a room's archive could not
+  open in its turn was passed over by the room's own settle: a message could
+  stay unread for good, and an edited one came back as an empty bubble.
 - **A component that is told much and says nothing stays connected on
   Openfire.** Its keepalive counted from the last read alone, so one that
   kept reading never pinged, and Openfire closes a component it has read

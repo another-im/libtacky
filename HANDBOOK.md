@@ -5713,9 +5713,11 @@ tacky::xmpp::chatmail::mime -- the MIME of chatmail messages, both ways: a bound
   mime::leaves E               -> every non-multipart entity, depth first
 
   mime::entity -type T ?-params {k v}? ?-headers {{N v} ...}?
-               ?-disposition D? ?-filename F? ?-body BYTES? ?-parts LIST?
+               ?-disposition D? ?-filename F? ?-body TEXT? ?-bytes B? ?-parts LIST?
       -> the entity's bytes, CRLF line ends: a text body 7bit when ASCII
-         with short lines else base64, any other body base64 in 76-column
+         with short lines else base64, its characters as UTF-8; with
+         -bytes 1 a text type's body is a file's bytes, left as they are
+         with no charset put on them. Any other body base64 in 76-column
          lines, a multipart's parts (each entity bytes) under a random
          boundary. Header values are written as given (callers encode
          names with mime::encodeWord).
