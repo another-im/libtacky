@@ -249,6 +249,31 @@ test relays-a-contacts-group-mail-from-a-new-address-is-not-lost {
     lappend out [lsort [lmap r [c message messagestore rows $::rl::Room] { dict get $r body }]] [llength [c chatmail Keys held/*]]
 } -result {waiting 0 1 {add {me first} start} 0}
 
+test relays-a-contact-let-in-once-lets-nobody-in {
+    with strangers kept out a contact's large mail comes by url from an address her key lists: it is read, and what comes in the clear from that address after it is a stranger's still
+} {*}$::mf::common -body {
+    ::rl::up
+    ::rl::says $::rl::One hi
+    c message send -chat [::mf::contact c $::rl::One] -body "hello dora"
+    ::mf::pump
+    c setting set -key messages_from_strangers -value 0
+    set s [::rl::mail $::rl::Two {text "a large one"}]
+    set url https://upload.example.org/get/91/a.pgp
+    set ::mf::Blobs($url) [binary decode base64 [xsearch $s mail encrypted -get body]]
+    dict set s children [lmap n [dict get $s children] {
+        if {[dict get $n tag] eq "mail"} {
+            dict set n children [lmap x [dict get $n children] {
+                if {[dict get $x tag] eq "encrypted"} { set x [j encrypted -url $url -size [string length $::mf::Blobs($url)]] }
+                set x
+            }]
+        }
+        set n
+    }]
+    ::rl::feed $s
+    ::rl::feed [j message -type chat -from [::mf::contact c $::rl::Two] -to ann@example.net -id clear1 { j body -body "let me in" }]
+    list [::rl::bodies $::rl::One] [::rl::bodies $::rl::Two]
+} -result {{hi {hello dora} {a large one}} {}}
+
 # ---- keyupdate -----------------------------------------------------------------------------
 
 test relays-keyupdate-teaches-addresses-alone {
@@ -317,6 +342,25 @@ test relays-a-code-does-not-take-a-contact-over {
     lappend out [dict get [c chatmail Get join/frank@example.com] step] \
         [expr {[dict get [c chatmail contact -jid [::rl::bob]] fpr] eq [e ox fingerprint]}]
 } -result {1 {} requested {} auth-sent 1}
+
+test relays-a-code-with-a-contacts-key-is-that-contact {
+    a code whose key a contact has is a join with them, whatever address it names first: their mail stays in the chat with them while it is open, nobody else gets their key, and it ends with them verified, the steps coming from the code's address
+} {*}$::mf::common -body {
+    ::rl::up
+    ::rl::says $::rl::One hi
+    set to [c chatmail join -code "https://i.delta.chat/#[::rl::fpr]&i=inv1234567&s=auth1234567&n=X&a=eve%40evil.example&r=dora%40one.example"]
+    ::mf::pump
+    set out [list [expr {$to eq [::mf::contact c $::rl::One]}] [c chatmail Keys join/*]]
+    ::rl::says $::rl::One "still me"
+    lappend out [::rl::bodies $::rl::One] [::rl::bodies eve@evil.example] [c chatmail Get peer/eve@evil.example]
+    # Her own code, from the address she has now.
+    c chatmail join -code "https://i.delta.chat/#[::rl::fpr]&i=inv1234567&s=auth1234567&n=Dora&a=dora%40two.example"
+    ::mf::pump
+    lappend out [xsearch [lindex [::mf::mails c] end] mail to -gather body]
+    ::rl::says $::rl::Two "Secure-Join: vc-auth-required" two {securejoin {Secure-Join vc-auth-required}}
+    ::rl::says $::rl::Two "Secure-Join: vc-contact-confirm" two {securejoin {Secure-Join vc-contact-confirm}}
+    lappend out [dict get [c chatmail contact -jid [::mf::contact c $::rl::One]] verified] [c chatmail Keys join/*] [c chatmail Get peer/$::rl::Two]
+} -result {1 join/dora@one.example {hi {still me}} {} {} dora@two.example 1 {} {}}
 
 test relays-an-invite-of-ours-asked-from-another-address {
     who joins by our invite from an address of theirs we did not know is the contact we had, verified

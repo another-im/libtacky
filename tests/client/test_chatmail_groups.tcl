@@ -504,6 +504,56 @@ test chatmail-mails-of-unknown-signers-wait-by-size-and-time {
     set out
 } -result {{{} waiting} {{} {}} 0 waiting}
 
+# STANZA as the archive has it under ID, a page of its own.
+proc ::cg::paged {chat stanza id} {
+    set res [j result -ns urn:xmpp:mam:2 -id $id {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp [rfc3339 [clock seconds]]
+            j #as-is [dict replace $stanza ns jabber:client]
+        }
+    }]
+    lassign [c message IngestMamBatch $chat [dict create messages [list $res]]] parsed toStore
+    c message messagestore store $toStore
+    ::mf::pump
+}
+
+test chatmail-a-mail-that-waits-may-come-twice {
+    one mail live and then from the archive, one from the archive and then live, one in two pages: each goes on waiting as it did, and opens when its signer is in the group
+} {*}$::mf::common -body {
+    ::cg::hello
+    ::cg::says {ann@example.net} [dict create text start date [expr {[clock seconds] - 100}]]
+    set k [::tacky::openpgp keygen X p1@example.com]
+    set chat [::mf::contact c p1@example.com]
+    foreach n {1 2 3} {
+        set s [::cg::groupMail p1@example.com [dict get $k secret] {ann@example.net bob@example.org} [dict create text "words $n" \
+            autocrypt [::tacky::xmpp::chatmail::autocrypt header p1@example.com [dict get $k public]]]]
+        switch $n {
+            1 { ::cg::feed c $s; ::cg::paged $chat $s a1 }
+            2 { ::cg::paged $chat $s a2; ::cg::feed c $s }
+            3 { ::cg::paged $chat $s a3; ::cg::paged $chat $s b3 }
+        }
+    }
+    set out [list [::cg::waiting 1] [llength [c chatmail Keys held/*]]]
+    ::cg::says {ann@example.net p1@example.com} [dict create text add member_added p1@example.com date [expr {[clock seconds] + 1}]]
+    lappend out [lsort [::cg::bodies c $::cg::Room]] [llength [c chatmail Keys held/*]]
+} -result {{waiting waiting waiting} 3 {add start {words 1} {words 2} {words 3}} 0}
+
+test chatmail-an-old-date-lets-nobody-in {
+    somebody never in the group dates a mail before its last change: it waits like any other; what a former member wrote before the removal is shown, one we only heard of among the past members too, and what they date after it is a notice
+} {*}$::mf::common -body {
+    ::cg::hello
+    set now [clock seconds]
+    set in [expr {$now - 1000}]
+    # carol was in it and is out, by the first mail we have of the group.
+    ::cg::says {ann@example.net} [dict create text start date [expr {$now - 10}]] {carol@example.com} [list $in [expr {$now - 100}]]
+    foreach {n addr at} [list 1 p1@example.com [expr {$now - 500}] 2 carol@example.com [expr {$now - 500}] 3 carol@example.com [expr {$now - 50}]] {
+        set k [::tacky::openpgp keygen X $addr]
+        ::cg::feed c [::cg::groupMail $addr [dict get $k secret] {ann@example.net bob@example.org} [dict create text "words $n" date $at \
+            autocrypt [::tacky::xmpp::chatmail::autocrypt header $addr [dict get $k public]]]]
+    }
+    list [::cg::waiting 1] [lsort [::cg::bodies c $::cg::Room]] [lmap r [::cg::rows c [::mf::contact c carol@example.com]] { dict get $r unreadable }]
+} -result {waiting {start {words 2}} {{}}}
+
 test chatmail-what-waits-is-not-let-in-by-another-change {
     a mail of somebody not in the group waits; a later change of the group that does not name them lets it in no more than before
 } {*}$::cg::bounded -body {
