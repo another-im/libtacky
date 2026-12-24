@@ -7989,6 +7989,45 @@ tacky::type tacky_omemo {
         # Something waits to hear what the room is, and the room has us
         # now: asked at once (ReAsk).
         if {[dict exists $ReAsks $room]} { $self ReAsk $room }
+        # What waited for the room's members is driven again from inside,
+        # where its lists are asked (PlanRoom).
+        if {[$self RoomMemberList $room] in {none pending}} { $self WakeRoom $room }
+    }
+
+    # Who else reads $room, for the last gate before a line is written
+    # (message.tcl AloneGate): `alone` when its members are known and none
+    # but us is among them, `others` when the list names somebody, and
+    # `unknown` while the list is not in or was not shown to us from inside
+    # (muc MemberList). Not known is not nobody.
+    method RoomOthers {room} {
+        set room [roomOf $room]
+        if {$room eq "" || [$self RoomMemberList $room] in {none pending}} { return unknown }
+        expr {[llength [$self RoomMembers $room]] ? "others" : "alone"}
+    }
+
+    # Whether the OMEMO in $stanza carries keys for devices of our own
+    # account alone: every OMEMO 2 <keys/> is ours, every OMEMO 0.3 key is
+    # for a device of ours. 0 for a stanza without OMEMO, or with no key.
+    method SealedForUsAlone {stanza} {
+        set any 0
+        set own [list $Device {*}[dict keys [dict getdef $Devs $accountJid {}]]]
+        foreach enc [xsearch $stanza encrypted] {
+            switch -- [::xmpp::client::omemo::profileOf $enc] {
+                v2 {
+                    foreach j [xsearch $enc header keys -gather @jid] {
+                        set any 1
+                        if {[catch {jid norm [jid bare $j]} n] || $n ne $accountJid} { return 0 }
+                    }
+                }
+                legacy {
+                    foreach rid [xsearch $enc header key -gather @rid] {
+                        set any 1
+                        if {$rid ni $own} { return 0 }
+                    }
+                }
+            }
+        }
+        return $any
     }
 
     # The room's members changed (muc MemberList): a new member's lists are
@@ -9976,9 +10015,15 @@ tacky::type tacky_omemo {
         set out [dict create jid $chat]
         if {!$HaveExtension} {
             set reason unavailable
-        } elseif {$isRoom && [$self ModePending $chat]} {
+        } elseif {$isRoom && ([$self ModePending $chat]
+                || ($enabled && !$explicit && "unknown" in $reasons))} {
             # Not known yet whether it is encrypted: what is written waits.
+            # So does what is written to a room that is on (a channel, an
+            # encrypted lobby kept from before, one encrypted here) and has
+            # not said on this connection or before what it is: who reads
+            # it is not known, room_status says `unknown`, and so does this.
             set reason mode_pending
+            set supports unknown
         } elseif {$isRoom && [$self IsChannel $chat]} {
             set reason channel
         } elseif {$enabled && $isRoom && $supports eq "no"} {
