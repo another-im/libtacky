@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+Security
+- **A bare domain is a stranger unless the account knows it (issue #141).**
+  With strangers shut out, any domain's message was still kept and its call
+  still rang and was answered `<ringing/>`, telling whoever runs it that the
+  user is online. A sender without a node now passes only when it is the
+  account's own server or a subdomain of it, a service that server lists, in
+  the roster, the service of a room the account is in or has bookmarked, or
+  one the account wrote to. Until the account's first list and roster are
+  here a message from an unknown domain is kept as before, but its call or
+  file offer is not answered. What was dropped from a domain that turns out
+  to be known (a new list, the roster, a bookmark, a join) is asked of the
+  archive then. A CAPTCHA from the server of someone we wrote
+  to is still taken.
+- **A room's private chat no longer gives our real address away (issue
+  #140).** `webxdc describe` told an app opened in a private chat with a
+  room's occupant our JID and our own nick; it now answers as in the room:
+  our occupant id, else `xmpp:room/nick`, and our nick there. A reply to a
+  message of our own in such a chat named our JID as its author
+  (`<reply to>`), and so did a message of ours forwarded into a room or its
+  private chats (the forwarded `from`): both name `room/nick` now, and a
+  reply naming us so finds the message it answers.
+- **Setting the disappearing-messages timer no longer shows it to the server
+  in an OMEMO 2 chat (issue #17).** `ephemeral set_timer`'s message has the
+  timer inside the envelope, in a one-to-one chat and in a room, as messages
+  under the timer have since 1.2.0; where a device on OMEMO 0.3 alone is
+  reached, its clear copy stands beside. It waits for keys being fetched, over a restart too, unless a
+  newer change came meanwhile, and
+  is an error where the encryption reaches nobody. A client older than 1.2.0
+  shows it as an empty message.
+
 Added
 - **Named, sealed pushes on a Prosody server through push.another.im.** An
   account whose server runs a mod_apush (anotherim-server's
@@ -36,6 +66,100 @@ Added
   change, so the server stops waking the device for them; `-muteLists 0`
   declines it. Mentions-only rooms are not sent, that filter reading
   XEP-0372 references only, nor a mute with an end, which it cannot carry.
+- **A room's message that names us reaches a locked device.** `<Sealed>`
+  carries `mention`: 1 for a room's message that names us by a reference,
+  a XEP-0513 mention, a reply to our nick or, with `muc_legacy_mentions`,
+  our nick in its text. The call tier is in no room, so a room's message
+  wrapped in a XEP-0452 mention notification or a MUC/Sub event, from a
+  room we have joined, bookmarked or subscribed to, is told as that room's
+  message; a host that drops room notices on a locked device can let
+  mentions through. A mention of a whole group, and one inside an OMEMO
+  message, which the call tier cannot read, comes with 0.
+- **The call tier's archive walk says who, not only how many.** Each
+  message a walk seals is told as `<Sealed>` with its ids, its archive id
+  and its archive stamp, the same the unlock's `<Notify>` names, so a host
+  can match what it already showed from a push. A chat the page or the
+  XEP-0490 node shows read or written on another device is told as
+  `<SealedRead>` instead, up to there; and what was told live, by an
+  earlier walk or by the full client before the lock is not told again
+  (but after a process killed in the middle: twice rather than never).
+- **A message kept sealed while the main tier is closed names its sender
+  by the name it carries.** The call tier has no roster, so a host told of
+  a locked device's message (`notify <Sealed>`) only by its address: a
+  Telegram contact through the gateway came up on the lock screen as
+  "1332845929" (the owner's report of 2026-12-21). `<Sealed>` now carries
+  `name`, the XEP-0172 `<nick/>` a 1:1 message gives its sender, trimmed
+  and at most 256 characters, as the gateway puts on each of its
+  contacts' messages; "" for a room's traffic, a secret chat's or a
+  message with none. It is the sender's own word, for a host to show as
+  it shows a stranger's name where it keeps no name of its own.
+- **The client suites check every event they hear against the schema
+  (issue #124).** An event, an argument or a field of a nested type that
+  `schema/tacky.schema.json` lacks fails the run (`tests/eventcheck.tcl`).
+- **`omemo retire`: a device that signs out leaves the account's OMEMO
+  device lists (issue #119).** `account remove` left both lists naming
+  the device and its bundles on the server, so contacts went on
+  encrypting to it. A host now asks `omemo retire` first: it publishes
+  both lists without this device, every other entry as it was read,
+  removes its bundles and answers with a row per OMEMO version. A list
+  that cannot be read fails the request with nothing changed; one the
+  server refuses says so in its row and keeps its bundle, and one that other
+  devices keep writing this one back to is `conflict`. A device
+  another client adds meanwhile stays on. The device then stays off
+  until the account is removed or starts a new session; a resumed
+  stream does not put it back. `account remove` does
+  not call it by itself.
+- **`history <DeviceOutdated>`: the host is told which of the account's
+  own devices runs a version before 1.4.0 (issue #81).** Such a device
+  shares neither history nor trust decisions with a 1.4 one, and nothing
+  said so. The event names the device, once until it is updated. It goes
+  by the features the device announces; another client is never told of.
+- **`push target_states` lists the account's declared push targets with their
+  state (issue #117)**: `registered`, `pending` or `refused`, the last with
+  the step, the condition, the server's text and whether asking again can
+  help, for a host that starts after `push <Refused>` went by, or that wants
+  to know which target it was about. The node, the device's token or
+  endpoint, is in the answer.
+- **The release packages bring the licences of the third-party code in
+  them (issue #128).** `share/doc/libtacky/THIRD-PARTY` in every package,
+  and `tackyd-json-<version>-<platform>.THIRD-PARTY` beside the daemon,
+  hold the licence texts of what those binaries carry: Tcl, Tcllib, snit,
+  SQLCipher and SQLite, LibreSSL, libwebrtc with its own libraries, libc++,
+  the Rust standard library and the Rust crates. They are collected at
+  release time from the pinned sources, and a component without a text
+  stops the release. An app that ships the prebuilt library can ship this
+  file.
+- **`account check_password` tries a password before it replaces the saved
+  one (issue #130).** It signs in once with it on a short stream of its
+  own, by the account's endpoint, proxy, accepted certificates and sign-in
+  rules, and answers `valid` 1, or 0 with the server's `condition` and
+  `reason`. What leaves the question open (no network, a certificate not
+  trusted, the server busy) is an error, never a no. Nothing is stored or
+  bound, no FAST token is asked for, no device is registered
+  and the account's own stream is not touched. It is one sign-in, never repeated by
+  itself; as in any, a refused password that SASLprep changes is tried once
+  more unprepared.
+- **`storage verify` asks for the passphrase, the PIN or the device key
+  again while the store is open (issue #129).** It answers when the secret
+  opens the store, fails in `unlock`'s words when it does not, and changes
+  nothing. On a split store the key is the main tier's. The library counts
+  no wrong PINs, for `unlock` either: a host that limits them counts
+  `incorrect pin` of both together. New in the C ABI:
+  `tacky_keyring_check`.
+
+Changed
+- **`chatlist get` takes 60 % less CPU (issue #126).** What most chats
+  have nothing of (a device online, a mood, a published nick, a mute of
+  their own, a secret chat offer) is read once for the whole list rather
+  than asked for every row: 200 one-to-one chats went from 48 ms to 19 ms
+  a call. Nothing is cached between calls. A contact's mood or activity
+  is read by its key, no longer found among everybody's.
+- **`chats unmute` puts a room back to the level it had before the mute
+  (issue #142)**, after a mute for good too, on every device of the account
+  from 1.4.3 on (the synced entry's new member `before`, which older devices
+  read past). It was always the room's default, mentions only, which now
+  stays for a room whose earlier level is not known. A room that is not
+  muted is left as it is.
 
 Fixed
 - **An edit in a room tells the reader only of what newly concerns
@@ -97,35 +221,6 @@ Fixed
 - **No log line names a push node** (the device's token or endpoint), and
   a trace's `-node` and `-replaces`, and the node in a stanza dump and the
   XML console, are blanked.
-- **A room's message that names us reaches a locked device.** `<Sealed>`
-  carries `mention`: 1 for a room's message that names us by a reference,
-  a XEP-0513 mention, a reply to our nick or, with `muc_legacy_mentions`,
-  our nick in its text. The call tier is in no room, so a room's message
-  wrapped in a XEP-0452 mention notification or a MUC/Sub event, from a
-  room we have joined, bookmarked or subscribed to, is told as that room's
-  message; a host that drops room notices on a locked device can let
-  mentions through. A mention of a whole group, and one inside an OMEMO
-  message, which the call tier cannot read, comes with 0.
-- **The call tier's archive walk says who, not only how many.** Each
-  message a walk seals is told as `<Sealed>` with its ids, its archive id
-  and its archive stamp, the same the unlock's `<Notify>` names, so a host
-  can match what it already showed from a push. A chat the page or the
-  XEP-0490 node shows read or written on another device is told as
-  `<SealedRead>` instead, up to there; and what was told live, by an
-  earlier walk or by the full client before the lock is not told again
-  (but after a process killed in the middle: twice rather than never).
-- **A message kept sealed while the main tier is closed names its sender
-  by the name it carries.** The call tier has no roster, so a host told of
-  a locked device's message (`notify <Sealed>`) only by its address: a
-  Telegram contact through the gateway came up on the lock screen as
-  "1332845929" (the owner's report of 2026-12-21). `<Sealed>` now carries
-  `name`, the XEP-0172 `<nick/>` a 1:1 message gives its sender, trimmed
-  and at most 256 characters, as the gateway puts on each of its
-  contacts' messages; "" for a room's traffic, a secret chat's or a
-  message with none. It is the sender's own word, for a host to show as
-  it shows a stranger's name where it keeps no name of its own.
-
-Fixed
 - **A locked device is told of what the unlock alerts for.** The call
   tier has no roster and no OMEMO keys, so `notify <Sealed>` told of a
   stranger's message while `messages_from_strangers` is off and of an OMEMO
@@ -176,7 +271,6 @@ Fixed
   it; meanwhile the library joins it neither on a fresh stream nor on a
   retry. The user's own join (force_join, autojoin turned on) still
   joins it.
-
 - **Read points and drafts no longer stop going out from one device
   until a restart (issue #115).** A stream's fetch of the XEP-0490 node
   that never answered held every read of that stream back without a
@@ -205,6 +299,189 @@ Fixed
 - Listing the audio devices where ALSA is installed but defines none
   (and no PulseAudio answers) gives two empty lists, as on a machine with
   no sound library, not an error (the datachannel media backend).
+- **A call through a gateway takes and offers video as any other call.**
+  Such a call kept the contents it started with: a content-add from the
+  gateway was rejected, and `set_video` on an audio call answered
+  `<Renegotiated>` with `rejected`. Both now go through; a gateway that
+  cannot take video rejects it and the call goes on.
+- **Calls whose DTLS fingerprint is sealed as a whole element under OMEMO 2
+  connect (issue #135).** Such a peer puts the XEP-0320 `<fingerprint/>`
+  itself in the OMEMO 2 envelope, where we took only its digits as text, and
+  every call ended `security-error`. The element is now read, its hash and
+  setup from inside the seal alone. An outer hash or setup that says
+  otherwise, a second element, another namespace or a hash that is not
+  SHA-256, SHA-384 or SHA-512 still ends the call.
+- **A video call the peer accepts without its video goes on as a voice call
+  (issue #137).** The answer had fewer lines than the offer and WebRTC
+  refused it. The video is now rejected in the answer, the camera is let go
+  and the host gets `<Renegotiated>` with both flags false. An accept with
+  no audio, or with a content we did not offer, still ends the call.
+- **`video_remote` is right on the caller's side (issue #138).** It stayed
+  false for the whole of an outgoing video call; it now says what the peer's
+  accept says. `CallRow.video_remote` is described, and the doc of
+  `<VideoTrack>` says it promises no picture.
+- **A contact that supports calls but does not announce XEP-0353 can be
+  called (issue #133).** `callable` no longer asks for
+  `urn:xmpp:jingle-message:0` where the device announces DTLS-SRTP. The call starts with the usual `<propose/>`;
+  where no device of the contact announces XEP-0353 and none answers within
+  five seconds, the session is started with the best device directly. A
+  device that answers late still gets the call, and a hangup stops both.
+  Such a session is not sealed with OMEMO
+  (`encryption` is `none`), so there is none with a contact whose calls were
+  sealed before or who has a verified device: that call rings out. Contacts who announce XEP-0353 are called as before. A call another device
+  of the account made that way is logged as ended, not as unanswered.
+- **An upload the user stops is `cancelled`, not a failed one (issue
+  #118).** `file cancel` on a file or an album still going up left the row
+  with fail_reason `upload`, as a real failure does, so a host that did not
+  compare the English word in `error` showed an error to the user who
+  pressed Stop. The row and its `<Status>` now say fail_reason
+  `cancelled`. Nothing retries it by itself; `retry_upload` still takes it.
+- **A file forwarded out of an album no longer passes for the album's
+  first.** `message forward` with `files` that left the first file out
+  still sent the album's id (and a room's stanza-id) with the first chosen
+  file, so a receiver or a gateway that forwards by the id could be
+  pointed at the album's first file. The original's ids now go only when
+  the first file goes; so too for an album whose first file has no url yet.
+- **Why a file cannot go directly is said (issue #122).** `message
+  send_direct` answered "no device of X can take the file directly now"
+  whatever the cause. It now has errorcode {TACKY MESSAGE SEND_DIRECT
+  <word>}, its text beginning `send_direct: <word>, `: `offline`,
+  `unknown` (the contact's features are not known yet), `unsupported`, or
+  `too-large` followed by the limit in bytes. A failed upload's `<Status>`
+  with `direct` 0 carries the same word as `direct_reason`, and the limit
+  as `direct_limit`. The error's old text is gone.
+- **The first direct file after a sign-in goes directly in an OMEMO chat
+  too (issue #132).** While the contact's keys were still being fetched
+  the file was uploaded at once. It now waits for them up to 30 s, shown
+  as a transfer the user can cancel, then is offered directly, else goes
+  by upload as before.
+- **A contact whose client answers slowly is not without features for the
+  session (issue #121).** A disco#info answer that came more than 20 s
+  after its query was thrown away and the client never asked again until
+  its next presence, so files could not go directly and the contact could
+  not be called. A late answer is now taken (up to five minutes after the
+  timeout, its hash checked as ever), and a contact online who did not
+  answer is asked again after 30 s, 2 min and 10 min: four queries at most
+  for one client, and only when no client waits to be asked for the first
+  time.
+- **A forwarded encrypted file carries a hash (issue #131).** A file
+  received and forwarded into an OMEMO chat went without one, which
+  XEP-0448 requires, and Psi then showed it as `<uuid>.bin`. The forward
+  now tells the SHA-256 of the plaintext, taken as the download is checked
+  (a file downloaded by an older version is read once, at its first
+  forward), else the hashes the original share gave (sha-1 included), but never one
+  that a download did not match.
+- **The chat list's row of a room without a bookmark says whether we are
+  in it (issue #144).** `room_state`, `room_reason`, `room_error` and our
+  `nick` there are on the row of every room, no longer a bookmarked one's
+  alone. And a connection that is over with no resume to come (`account
+  disable`) is told for every room we were in, as bookmarks `<RoomState>`
+  `idle` and the row again; before, nothing said so and the host's row
+  stayed `joined`.
+- **message `<Threads>` is told when the chat's read point moves (issue
+  #103)**, by another device's read or a send too, so an open list of
+  threads no longer keeps old unread counts. Once per chat for a burst.
+- **The schema has what the library sent undocumented (issue #124).**
+  register's events (`<Form>`, `<MediaReady>`, `<Progress>`, `<Success>`,
+  `<Error>`); `Message.chat_jid`, `from_resource` and `raw_xml` (which
+  holds an encrypted message's text and file keys in the clear); `name`,
+  the path of the socket the video is read from, and `id` of calls
+  `<VideoTrack>` and `<VideoPreview>`. Found by the new check:
+  `ChatEntry.muted`, `self`, `listed`, `notification` and `password`,
+  `MessageContent.seconds` and `status`, `Attachment.thumb_url`,
+  `Service.jid`, `name`, `category` and `type`, calls `<MediaRemote>`,
+  `<MediaCandidate>`, `<MediaClose>`, `role` and `sid` of `<MediaOpen>`,
+  `sid` of `<MediaData>`, and media `<HostCommand>`'s string fields.
+  Nothing of what is sent changed.
+- **A screen share given up for a camera that does not open is over
+  (issue #139).** With no camera, or one another program held, ending a
+  share by switching back to the camera left the screen on the sender
+  and its capture running until the hang-up, while the user was told it
+  had stopped. The screen is now taken off the sender and released
+  whatever the camera does, our video is off and said to be (the peer's
+  <mute/>, a <Warning>, <ScreenShare> with enabled 0), and the next
+  camera on tries again. `calls set_video` with on 0 and
+  `calls set_screen_share` with enabled 0 always end the capture, and so
+  do groupcall's in a Muji, MatrixRTC or MUX voice call, also while the
+  SFU's connection is being resumed; a share that ended on one leg of a
+  Muji call ends on every leg.
+- **A member let speak in a voice channel is heard without joining again
+  (issue #105).** Whoever joined a MUX voice channel server-muted, or in
+  a stage's audience, published no microphone when LiveKit granted the
+  permission during the call; and one muted and let speak again within
+  one call lost the microphone the SFU had taken down. Both are now
+  published as the permission comes, the camera the same way, and a
+  camera allowed while the microphone is not no longer waits for it. On
+  the page's and the host app's media backends the SFU is joined anew
+  for the second case, the call going on.
+- **The app no longer freezes when the sound server fails an audio
+  stream (issue #106).** On Linux, with PulseAudio or PipeWire's stand-in
+  for it, a microphone or speaker the server refused or dropped as a call
+  started left libwebrtc waiting for it without end, and the next call
+  into it, Leave or a hang-up, froze the whole backend. The call now goes
+  on without the device, a 1:1 call says it is lost, and it is opened
+  again until the server lets it in.
+- **`mux leave` leaves a MUX room for good (issue #136).** It ended the
+  membership but left us in the lobby of an open room, and the bookmarks'
+  autojoin made us a member again at the next start. The lobby and the
+  room's channels are now left and their bookmarks removed, on every join
+  model, so the account stays out on all its devices; the chats and their
+  history stay. An app that ends between the request and its answer finds
+  at its next start, before any bookmark joins, that the room no longer
+  has us.
+- **A membership of a MUX room that somebody else ends is told (issue
+  #143).** `mux <Left>` now comes when an admin removes or bans us or the
+  room is destroyed; its new `reason` is `left`, `removed`, `banned` or
+  `destroyed`. The service is asked when the room's lobby says we are out,
+  and once at each new connection for every room we were a member of; its
+  answer alone ends the membership, so a late presence about a removal
+  that is over, an error, a timeout or another occupant's stanza does not.
+  The room's bookmarks go as after our own leave, but stay with autojoin
+  off where the lobby told us nothing and the service only says it has no
+  such room, as one that lost its store does. `mux leave` of a room that no longer knows us ends as a
+  leave does, with no error.
+- **A second invitation to a room is no longer dropped after the first was
+  accepted and the room left (issue #134).** The accepted invitation still
+  counted as the room's pending request, and every later one was taken for
+  a repeat of it. One that took us into its room is now used up, those of
+  earlier versions too (marked once, at the first start). Repeats of an
+  invitation still waiting make no new notice, as before.
+- **A message that waits for a contact's device list says so (issue
+  #120).** While one of a contact's two device lists could not be read,
+  a message stayed pending without a word. OmemoChatState has
+  `unknown_lists`, the versions whose list is not known yet, `omemo
+  <ChatState>` tells when that changes or a read fails, and `omemo
+  prepare_chat` now fails naming the list it could not read. The message
+  still waits, so no device is left out.
+- **A start no longer downloads the bundles of all our own devices again
+  (issue #125).** Our known devices are checked to have a bundle still
+  with one small request per OMEMO version, once a day, instead of two
+  bundle requests per device at every start (12 other devices: 24
+  requests, now 2 on the first start of a day and none after). A device
+  whose bundle is gone still leaves the list.
+- **A wipe of own OMEMO devices cut by a lost connection ends.** When the
+  connection went while `omemo wipe_own_device` or `wipe_own_devices` was
+  publishing a device list, the request was never answered, every later
+  wipe was refused as already running until a restart, and a device that
+  was wiping itself could stay off its own lists. The wipe is now
+  answered with what the server did not confirm, and a device still in
+  use is put back on its lists.
+- **The Linux x86_64 release files start on Debian 12, Ubuntu 22.04 and
+  EL9 (issue #127).** They were built on Debian trixie and asked for glibc
+  2.38. `make release` builds `tackyd-json`, `libtacky.a` and
+  `libtackymedia_webrtc.so` in a Rocky Linux 9 image now, so they need
+  glibc 2.34, and it stops when one of them asks for a newer one.
+- **`conn set_active` and `conn set_online` while the store is locked are
+  no error (issue #116).** The word is kept for the accounts the unlock
+  builds, with `acc` for that account alone.
+- **A changed nickname, given or family name reaches vcard-temp on a server
+  that advertises XEP-0398 and converts only the avatar (issue #123).**
+  `vcard set` compared the full name alone; it compares all four fields.
+
+Documentation
+- The docs of `PushEnvelope.mention` and `notify set`, and docs/features.md,
+  say that a mention inside an OMEMO 2 or MLS room message is invisible to
+  the server, so a room on mentions only gets no push for it (issue #58).
 
 Toolchain
 - LibreSSL 4.4.1, was 4.4.0, in all five pins (deps.mk, the Android, iOS

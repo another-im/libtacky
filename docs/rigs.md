@@ -43,7 +43,7 @@ resolve).
 
 | suite | cases | Prosody | ejabberd | MongooseIM | Openfire | pod |
 |---|---:|---:|---:|---:|---:|---:|
-| test_account_password.tcl | 4 | 2 / 1 / 1 | 3 / 0 / 1 | 2 / 2 / 0 | 2 / 2 / 0 | 3 / 0 / 1 |
+| test_account_password.tcl | 5 | 3 / 1 / 1 | 4 / 0 / 1 | 3 / 2 / 0 | 3 / 2 / 0 | 4 / 0 / 1 |
 | test_active_chats.tcl | 9 | 9 / 0 / 0 | 9 / 0 / 0 | 0 / 9 / 0 | 0 / 9 / 0 | 9 / 0 / 0 |
 | test_album.tcl | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 1 / 9 | 0 / 1 / 9 | 0 / 0 / 10 |
 | test_album_devices.tcl | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 |
@@ -85,7 +85,7 @@ resolve).
 | test_gateway_upload.tcl | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 |
 | test_groupcall.tcl | 29 | 0 / 0 / 29 | 0 / 1 / 28 | 0 / 2 / 27 | 0 / 1 / 28 | 0 / 0 / 29 |
 | test_groupcall_omemo.tcl | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 |
-| test_groupcall_video.tcl | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 |
+| test_groupcall_video.tcl | 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 |
 | test_history.tcl | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 |
 | test_history_late_device.tcl | 4 | 1 / 0 / 3 | 1 / 0 / 3 | 1 / 0 / 3 | 0 / 1 / 3 | 1 / 0 / 3 |
 | test_identify.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
@@ -133,8 +133,8 @@ resolve).
 | test_mux_leave.tcl | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 |
 | test_mux_omemo.tcl | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 |
 | test_mux_perms.tcl | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 |
-| test_mux_subreq.tcl | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 |
-| test_mux_voice.tcl | 28 | 0 / 0 / 28 | 0 / 0 / 28 | 0 / 0 / 28 | 0 / 0 / 28 | 0 / 0 / 28 |
+| test_mux_subreq.tcl | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 |
+| test_mux_voice.tcl | 29 | 0 / 0 / 29 | 0 / 0 / 29 | 0 / 0 / 29 | 0 / 0 / 29 | 0 / 0 / 29 |
 | test_mux_voice_peer.tcl | 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 | 0 / 0 / 1 |
 | test_oauth.tcl | 12 | 8 / 4 / 0 | 4 / 8 / 0 | 0 / 12 / 0 | 0 / 12 / 0 | 12 / 0 / 0 |
 | test_omemo.tcl | 11 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 |
@@ -173,12 +173,12 @@ resolve).
 | test_subscription_one_action.tcl | 1 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_sync_store.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 5 / 1 / 0 | 6 / 0 / 0 |
 | test_tier_keep.tcl | 7 | 7 / 0 / 0 | 7 / 0 / 0 | 2 / 5 / 0 | 5 / 2 / 0 | 7 / 0 / 0 |
-| test_two_devices.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 3 / 1 / 0 | 4 / 0 / 0 |
+| test_two_devices.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 5 / 1 / 0 | 6 / 0 / 0 |
 | test_vcard4.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_verify.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_wake_unread.tcl | 7 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 0 / 7 / 0 | 7 / 0 / 0 |
 | test_webxdc.tcl | 5 | 1 / 0 / 4 | 1 / 0 / 4 | 1 / 0 / 4 | 1 / 0 / 4 | 1 / 0 / 4 |
-| **total** | **873** | **485 / 67 / 321** | **528 / 14 / 331** | **409 / 156 / 308** | **395 / 174 / 304** | **541 / 0 / 332** |
+| **total** | **879** | **488 / 67 / 324** | **531 / 14 / 334** | **412 / 156 / 311** | **398 / 174 / 307** | **544 / 0 / 335** |
 
 Dead cases, marked off every server: none.
 <!-- /stats:rigs -->
