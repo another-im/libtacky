@@ -14608,7 +14608,7 @@
             "jid": {"type": "jid", "required": false, "doc": "Whose profile (ours included); none for our own as held."}
           },
           "reply": "VcardProfile",
-          "notes": "Since 1.1.7 it takes jid and cached and answers VcardProfile, a superset of the fields it answered before (VcardGetReply), so a call with acc alone reads as it did. A card the server will not give (item-not-found, forbidden, service-unavailable...) is no card; a failure such as a timeout keeps what was stored."
+          "notes": "Since 1.1.7 it takes jid and cached and answers VcardProfile, a superset of the fields it answered before (VcardGetReply), so a call with acc alone reads as it did. A card the server will not give (item-not-found, forbidden, service-unavailable...) is no card; a failure such as a timeout keeps what was stored. For our own jid a vcard-temp that cannot be read is an error, except (since 1.5.0) when the server does not offer it (service-unavailable, feature-not-implemented): the vCard4 item is then the profile."
         },
         "nick": {
           "kind": "request",
@@ -14650,7 +14650,7 @@
             "urls": {"type": "list<string>", "required": false, "doc": "The web addresses, in order (url, URL). An empty list drops them."}
           },
           "reply": "VcardProfile",
-          "notes": "Reads both cards first when they are not held this session, so nothing on the server is lost. A server with no PEP takes only a public profile (vcard-temp alone); contacts there is an error. Text is at most 1024 characters (desc 8192), a list at most 20 entries."
+          "notes": "Reads both cards first when they are not held this session, so nothing on the server is lost; one that cannot be read is an error and nothing is written. Since 1.5.0 a server that does not offer vcard-temp (it refuses ours with service-unavailable or feature-not-implemented) gets the vCard4 item alone, whatever the access. A server with no PEP takes only a public profile (vcard-temp alone); contacts there is an error. Text is at most 1024 characters (desc 8192), a list at most 20 entries."
         },
         "set_fields": {
           "kind": "request",

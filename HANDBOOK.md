@@ -2104,9 +2104,9 @@ Profiles: XEP-0292 vCard4 over PEP and XEP-0054 vcard-temp as one profile; our n
 - `clear_name`: Clear the name fields of our vCard.
 - `clear_photo`: Clear the photo of our vCard.
 - `fetch`: Fetch a JID's vCard from the server and answer its common fields. Before 1.0.0-beta2 the reply was an undescribed dict of the four name fields; it is now VcardCard (email and tel are lists). Since 1.1.7 `set` and `get` -jid speak both vCard4 and vcard-temp; this method stays vcard-temp's.
-- `get`: A profile: with no jid our own as held (no request); with a jid its vCard4 item (PEP) and its vcard-temp asked afresh, stored and merged. Since 1.1.7 it takes jid and cached and answers VcardProfile, a superset of the fields it answered before (VcardGetReply), so a call with acc alone reads as it did. A card the server will not give (item-not-found, forbidden, service-unavailable...) is no card; a failure such as a timeout keeps what was stored.
+- `get`: A profile: with no jid our own as held (no request); with a jid its vCard4 item (PEP) and its vcard-temp asked afresh, stored and merged. Since 1.1.7 it takes jid and cached and answers VcardProfile, a superset of the fields it answered before (VcardGetReply), so a call with acc alone reads as it did. A card the server will not give (item-not-found, forbidden, service-unavailable...) is no card; a failure such as a timeout keeps what was stored. For our own jid a vcard-temp that cannot be read is an error, except (since 1.5.0) when the server does not offer it (service-unavailable, feature-not-implemented): the vCard4 item is then the profile.
 - `nick`: The cached NICKNAME of our vCard.
-- `set`: Replace the given fields of our profile and publish it: the vCard4 item to PEP at the chosen access, then vcard-temp as its mirror (whole when public; FN, N and NICKNAME only when contacts), unless the server converts vcard-temp itself (XEP-0398). Every field not given, and every element not mapped, is kept. Reads both cards first when they are not held this session, so nothing on the server is lost. A server with no PEP takes only a public profile (vcard-temp alone); contacts there is an error. Text is at most 1024 characters (desc 8192), a list at most 20 entries.
+- `set`: Replace the given fields of our profile and publish it: the vCard4 item to PEP at the chosen access, then vcard-temp as its mirror (whole when public; FN, N and NICKNAME only when contacts), unless the server converts vcard-temp itself (XEP-0398). Every field not given, and every element not mapped, is kept. Reads both cards first when they are not held this session, so nothing on the server is lost; one that cannot be read is an error and nothing is written. Since 1.5.0 a server that does not offer vcard-temp (it refuses ours with service-unavailable or feature-not-implemented) gets the vCard4 item alone, whatever the access. A server with no PEP takes only a public profile (vcard-temp alone); contacts there is an error. Text is at most 1024 characters (desc 8192), a list at most 20 entries.
 - `set_fields`: Replace some of our vCard's common fields and publish it; every field not given, and every element not read here, is kept. Fetches the vCard first when it is not cached, so nothing on the server is lost; a refusal comes back as the error. Since 1.1.7 `set` and `get` -jid speak both vCard4 and vcard-temp; this method stays vcard-temp's, and carries its change into our vCard4 item when there is one.
 - `set_name`: Set the name fields of our vCard. Since 1.1.7 `set` and `get` -jid speak both vCard4 and vcard-temp; this method stays vcard-temp's, and carries its change into our vCard4 item when there is one.
 - `set_nick`: Set NICKNAME and republish our vCard. Since 1.1.7 `set` and `get` -jid speak both vCard4 and vcard-temp; this method stays vcard-temp's, and carries its change into our vCard4 item when there is one.
@@ -2198,7 +2198,13 @@ these shapes:
 The order:
 
 1. Both cards are read when they are not held this session. An unreadable
-   vCard4 item, anything but item-not-found, stops the write.
+   vCard4 item, anything but item-not-found, stops the write, and so does
+   an unreadable vcard-temp, with one exception (since 1.5.0): a server
+   that refuses our own vcard-temp with service-unavailable or
+   feature-not-implemented does not offer it. The vCard4 item is then
+   written and read alone, and nothing is mirrored. `vcard get` with our own
+   address answers the item. Where the server offers no PEP either, both
+   are an error. The older methods below keep failing there.
 2. The vCard4 item `current` is published with `pubsub#access_model`
    `presence` (access `contacts`, the default) or `open` (`public`). With
    no `access` given, the last choice is kept. That choice is read off
