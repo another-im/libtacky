@@ -698,4 +698,57 @@ test chatmail-group-rename-and-avatar {
         [xsearch [lindex $eAv0 1] -get body] [xsearch [lindex $eAv0 1] -get @sha1]
 } -result {{Dream Team} abcdefghijk@delta.example.org {Dream Team} abcdefghijk@delta.example.net abcdefghijk@delta.example.org 1 {} {}}
 
+# ---- what a host's Delta Chat page asks ---------------------------------------------
+
+test chatmail-the-chat-list-names-the-carrier {
+    a mail chat's row in the chat list says carrier chatmail, from what the store keeps: the same once Delta Chat is turned off; an ordinary chat's row has none
+} {*}$::mf::common -body {
+    ::mf::hello
+    c conn feed [j message -type chat -from juliet@example.net/x -to ann@example.net -id p1 { j body -body "plain" }]
+    ::mf::pump
+    set on [dict getdef [c chatlist EntryFor [::mf::bobJid]] carrier ""]
+    c setting set -key chatmail_enabled -value 0
+    list $on [dict getdef [c chatlist EntryFor [::mf::bobJid]] carrier ""] \
+        [dict exists [c chatlist EntryFor juliet@example.net] carrier]
+} -result {chatmail chatmail 0}
+
+test chatmail-contact-says-what-waits-for-the-user {
+    a contact nobody verified who signs with another key than the first known: chatmail contact says it as `changed` until accept_key; a verified contact's other key that waits is `offered`; both are read from the store, so the module made anew still says them
+} {*}$::mf::common -body {
+    ::mf::hello
+    set new [::tacky::openpgp keygen Bob bob@example.org]
+    set nf [string toupper [::tacky::openpgp fingerprint [dict get $new public]]]
+    ::mf::forge c [::mf::bobJid] bob@example.org [dict create from [dict create addr bob@example.org] to ann@example.net \
+        text "new phone" autocrypt [::tacky::xmpp::chatmail::autocrypt header bob@example.org [dict get $new public]]] \
+        -sign [dict get $new secret]
+    set before [dict get [c chatmail contact -jid [::mf::bobJid]] changed]
+    c chatmail Put offer/carol@example.org [dict create key x fpr abcdef0123 at [clock seconds] gid ""]
+    c setting set -key chatmail_enabled -value 0
+    c setting set -key chatmail_enabled -value 1
+    ::mf::pump
+    set again [dict get [c chatmail contact -jid [::mf::bobJid]] changed]
+    set offered [dict get [c chatmail contact -jid [::mf::contact c carol@example.org]] offered]
+    c chatmail accept_key -jid [::mf::bobJid] -fpr $nf
+    list [expr {$before eq $nf}] [expr {$again eq $nf}] $offered \
+        [dict get [c chatmail contact -jid [::mf::bobJid]] changed] [dict get [c chatmail contact -jid [::mf::bobJid]] offered]
+} -result {1 1 ABCDEF0123 {} {}}
+
+test chatmail-a-join-says-where-it-stands-and-why-it-failed {
+    our join by bob's invite, bob's device silent: chatmail contact says joining requested; nobody answering within the invite's time, the join is given up and told as <SecureJoin> failed with reason expired, and joining is "" again
+} {*}$::mf::common -body {
+    ::mf::up
+    ::mf::keys
+    set code [dict get [e chatmail invite] code]
+    set ::mf::Deaf e
+    c chatmail join -code $code
+    ::mf::pump
+    set at [dict get [c chatmail contact -jid [::mf::bobJid]] joining]
+    set j [c chatmail Get join/bob@example.org]
+    c chatmail Put join/bob@example.org [dict replace $j at [expr {[clock seconds] - 8 * 86400}]]
+    set ::_emitted {}
+    c chatmail Prune
+    set ev [lindex [::mf::events chatmail <SecureJoin>] end]
+    list $at [dict get $ev -step] [dict get $ev -reason] [dict get [c chatmail contact -jid [::mf::bobJid]] joining]
+} -result {requested failed expired {}}
+
 cleanupTests

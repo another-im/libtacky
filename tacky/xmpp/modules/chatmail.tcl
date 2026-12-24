@@ -777,7 +777,15 @@ tacky::type tacky_chatmail {
             if {[dict getdef [$self Get $k] at 0] + $::tacky::xmpp::client::chatmail::INVITE_TTL < $now} { $self Del $k }
         }
         foreach k [$self Keys join/*] {
-            if {[dict getdef [$self Get $k] at 0] + $::tacky::xmpp::client::chatmail::INVITE_TTL < $now} { $self Del $k }
+            if {[dict getdef [$self Get $k] at 0] + $::tacky::xmpp::client::chatmail::INVITE_TTL < $now} {
+                # A join nobody answered in its time is over, and said so.
+                set j [$self Get $k]
+                $self Del $k
+                catch {
+                    $client emit chatmail <SecureJoin> -jid [$self ContactJid [string range $k 5 end]] -step failed \
+                        -role joiner -group [dict getdef $j gid ""] -reason expired
+                }
+            }
         }
     }
 
@@ -2513,7 +2521,7 @@ tacky::type tacky_chatmail {
             if {![dict getdef $j failed 0]} {
                 $self Put join/$sender [dict replace $j failed 1]
                 $client emit chatmail <SecureJoin> -jid [$self ContactJid $sender] -step failed -role joiner \
-                    -group [dict getdef $j gid ""]
+                    -group [dict getdef $j gid ""] -reason key_mismatch
             }
             return
         }
@@ -3674,9 +3682,27 @@ tacky::type tacky_chatmail {
         set k [::tacky::xmpp::chatmail::autocrypt key $st]
         set fpr ""
         if {$k ne "" && $Crypto} { catch {set fpr [string toupper [::tacky::openpgp fingerprint [dict get $k key]]]} }
+        # What waits for the user's word (accept_key), also after a restart:
+        # a verified contact's other key that answered an invite of ours
+        # (offer/<addr>), or the key an unverified contact signs with now
+        # where it is not the first one known of them nor one accepted.
+        set offered [string toupper [dict getdef [$self Get offer/$addr] fpr ""]]
+        set changed ""
+        set now [string toupper [Fpr [dict get $st public_key]]]
+        set first [string toupper [dict getdef $st first_fpr ""]]
+        if {[dict get $st verified_key] eq "" && $now ne "" && $first ne "" && $now ne $first
+                && [string toupper [dict getdef $st accepted_fpr ""]] ne $now} { set changed $now }
+        # Our join with them: the step under way, `failed`, "" for none.
+        set j [$self Get join/$addr]
+        set joining ""
+        if {$j ne ""} {
+            set joining [dict getdef $j step ""]
+            if {[dict getdef $j failed 0]} { set joining failed }
+        }
         dict create addr $addr fpr $fpr verified [expr {[dict get $st verified_key] ne ""}] \
             prefer [dict get $st prefer_encrypt] source [if {$k ne ""} {dict get $k source}] \
-            recommendation [::tacky::xmpp::chatmail::autocrypt recommend $st] addrs [$self Reach $addr]
+            recommendation [::tacky::xmpp::chatmail::autocrypt recommend $st] addrs [$self Reach $addr] \
+            offered $offered changed $changed joining $joining
     }
 
     method prefs {args} {

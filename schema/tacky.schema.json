@@ -383,6 +383,7 @@
         "autojoin": {"type": "bool", "required": true},
         "bot": {"type": "bool", "doc": "Since 1.2.0. A 1:1 chat whose contact is a bot: its disco identity (through the XEP-0115 caps of a device online, or a disco#info answer of theirs) has category `client` type `bot`, on any server, a gateway's users among them. Learnt lazily and kept in the account's store, so a restart has it before any answer; a later answer that says otherwise changes it and the row is said again. False for a room, a room PM, a secret chat and a contact not (yet) known to be a bot."},
         "callable": {"type": "bool", "doc": "Whether the peer can take a call right now: an online resource of a 1:1 contact advertises Jingle RTP audio over ICE-UDP (`tacky_caps`; and XEP-0353 or, since 1.5.0, DTLS-SRTP in its place: a client need not announce XEP-0353, and calls start copes with both), or the chat is a Matrix user's through a gateway that carries calls (since 1.2.0; since 1.3.0 https://ns.another.im/megolm/0#calls; since 1.5.0, in a chat that is not encrypted, also one whose users announce XEP-0353)."},
+        "carrier": {"type": "string", "doc": "Since 1.5.0-beta3. The module that carries the chat its own way, absent for an ordinary chat: `chatmail` for a Delta Chat mail chat (a contact or a group of a mail gateway in which an encrypted mail came or went). Read from what the store keeps, so the same with the module turned off and with no stream; `message send` there is the module's, refused {MESSAGE CARRIER_OFF chatmail} while it is off."},
         "channel": {"type": "bool", "doc": "Since 1.2.0. A room (kind `muc`) that is a broadcast channel: its disco#info carries a `https://ns.another.im/room/1` form whose `kind` is `channel` (a gateway's Telegram channel). Learnt from the room's disco#info and kept in the account's store, so a restart has it before the room answers again; a later answer that says otherwise changes it and the row is said again. False for every other room (a group, supergroup, forum or gigagroup, and a plain XEP-0045 room) and for every 1:1 chat."},
         "closed": {"type": "bool", "doc": "Whether the user closed the chat (`chatlist close`): the row stays -- a contact is still a contact, a room's bookmark still there -- but a front end leaves it out of its conversations until a new message or `chatlist reopen` clears it."},
         "encrypted_possible": {"type": "bool"},
@@ -482,7 +483,10 @@
       "fields": {
         "addr": {"type": "string", "required": true, "doc": "The mail address."},
         "addrs": {"type": "list<string>", "required": true, "doc": "Every address a message to them goes to: the ones their key lists, once the key is proven theirs (a mail they signed, or an invite), else `addr`."},
+        "changed": {"type": "string", "required": true, "doc": "Since 1.5.0-beta3. For a contact nobody verified: the fingerprint of the key their mail is signed with now, where it is another than the first one known of them and the user has not accepted it (`accept_key` with it; `<KeyChanged>` told of it when it came); \"\" otherwise. Kept, so a host can still ask after a restart."},
         "fpr": {"type": "string", "required": true, "doc": "The key mail to them is encrypted to, \"\" for none."},
+        "joining": {"type": "string", "required": true, "doc": "Since 1.5.0-beta3. Our SecureJoin with the contact by an invite of theirs: the step it stands at (`requested`, `auth-sent`), `failed` (an answer came whose key is not the code's; the genuine one is still waited for), \"\" for none."},
+        "offered": {"type": "string", "required": true, "doc": "Since 1.5.0-beta3. For a contact SecureJoin verified: the fingerprint of another key of theirs that answered an invite of ours and waits for the user's word (`accept_key` with it; `<KeyChanged>` `verified` true told of it); \"\" for none. Kept, so a host can still ask after a restart."},
         "prefer": {"type": "string", "required": true, "doc": "The contact's Autocrypt prefer-encrypt: mutual or nopreference."},
         "recommendation": {"type": "string", "required": true, "doc": "Autocrypt Level 1's: disable, discourage, available or encrypt."},
         "source": {"type": "string", "required": true, "doc": "Where the key came from: verified, autocrypt, gossip, or \"\"."},
@@ -5760,6 +5764,7 @@
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "group": {"type": "string", "required": true, "doc": "The group id, \"\" for a contact."},
             "jid": {"type": "jid", "required": true, "doc": "The contact."},
+            "reason": {"type": "string", "doc": "Since 1.5.0-beta3. With step `failed`, why, in fixed words: `key_mismatch` (an answer came signed by another key than the invite names; the join still waits for the genuine one) or `expired` (nobody answered within the invite's seven days; the join is given up). A later library may name more."},
             "role": {"type": "string", "required": true, "doc": "inviter or joiner."},
             "step": {"type": "string", "required": true, "doc": "The step."}
           }
