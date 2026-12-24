@@ -207,10 +207,10 @@ tacky::type tacky_matrixcall {
         return $out
     }
 
-    # kind -> mid of the first audio and the first video line.
+    # kind -> mid of the first audio and the first video line not rejected.
     proc KindMids {sdp} {
         set out {}
-        foreach m [dict get [::jinglesdp::ParseSdp $sdp] media] {
+        foreach m [::jinglesdp::live_media $sdp] {
             set kind [dict get $m media]
             if {$kind in {audio video} && ![dict exists $out $kind]} {
                 dict set out $kind [::jinglesdp::mm_first [dict get $m attrs] mid $kind]
@@ -220,7 +220,10 @@ tacky::type tacky_matrixcall {
     }
 
     proc HasVideo {sdp} {
-        regexp -line {^m=video } $sdp
+        foreach m [::jinglesdp::live_media $sdp] {
+            if {[dict get $m media] eq "video"} { return 1 }
+        }
+        return 0
     }
 
     # The first stream id an SDP's a=msid names, "" when none.
@@ -233,7 +236,7 @@ tacky::type tacky_matrixcall {
     # (a=inactive or a=sendonly from its side): a hold.
     proc Holds {sdp} {
         set lines 0
-        foreach m [dict get [::jinglesdp::ParseSdp $sdp] media] {
+        foreach m [::jinglesdp::live_media $sdp] {
             if {[dict get $m media] ni {audio video}} continue
             incr lines
             set attrs [dict get $m attrs]

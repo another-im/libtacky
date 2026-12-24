@@ -858,6 +858,109 @@ test jinglesdp-BuildCandidate-tcp "a tcp candidate is not built, since XEP-0176 
     jinglesdp::BuildCandidate "1 1 tcp 1518280447 192.0.2.1 9 typ host tcptype active"
 } -result {}
 
+# -- RFC 8843: port zero with a=bundle-only is an offer --
+
+# What Chromium and Firefox wrote under max-bundle (fixtures/sdp-browsers,
+# its README): the KIND-SDPTYPE of BROWSER, with a browser's CRLF or as the
+# file has it.
+set ::jinglesdp_test::Dir [file dirname [file normalize [info script]]]
+proc jinglesdp_test_browser {browser kind sdpType {crlf 1}} {
+    set dir [file join $::jinglesdp_test::Dir fixtures sdp-browsers]
+    set path [lsearch -inline -regexp [glob -directory $dir *.sdp] "/$browser-\[0-9.\]+-$kind-$sdpType\\.sdp\$"]
+    set f [open $path rb]
+    set sdp [read $f]
+    close $f
+    expr {$crlf ? [string map {\n \r\n} $sdp] : $sdp}
+}
+
+# An SDP's group, and its sections' kind, whether live, mid, credentials
+# and setup.
+proc jinglesdp_test_shape {sdp} {
+    set out {}
+    set ls [jinglesdp_test::lines $sdp]
+    foreach l $ls {
+        if {[regexp {^m=(\S+) (\d+)} $l -> kind port]} { lappend out [list $kind [expr {$port ne "0"}]] }
+        if {[regexp {^a=(mid:.*|ice-ufrag:.*|ice-pwd:.*|setup:.*)$} $l -> v] && [llength $out]} {
+            lset out end [list {*}[lrange [lindex $out end] 0 1] {*}[lsort [list {*}[lrange [lindex $out end] 2 end] $v]]]
+        }
+    }
+    list [lsearch -inline -glob $ls a=group:*] $out
+}
+
+test jinglesdp-browsers-both-ways "every offer and answer of Chromium and Firefox (voice, video, both), with CRLF and with LF, keeps its m-sections, mids, group, credentials and setup through from_sdp and to_sdp, every section live; an answer has as many as its offer" -body {
+    set out {}
+    foreach browser {chromium firefox} {
+        foreach kind {voice video voice-video} {
+            foreach crlf {1 0} {
+                set counts {}
+                foreach {sdpType initiator} {offer 1 answer 0} {
+                    set sdp [jinglesdp_test_browser $browser $kind $sdpType $crlf]
+                    set jingle [jinglesdp::from_sdp $sdp -initiator $initiator]
+                    set back [jinglesdp::to_sdp $jingle -initiator $initiator]
+                    # Firefox's bundle-only video is offered: a port to the backend.
+                    set want [jinglesdp_test_shape [string map {"m=video 0" "m=video 9"} $sdp]]
+                    if {[jinglesdp_test_shape $back] ne $want} { lappend out "$browser $kind $sdpType $crlf" }
+                    lappend counts [regexp -all -line {^m=} $back]
+                }
+                lappend out $counts
+            }
+        }
+    }
+    set out
+} -result {{1 1} {1 1} {1 1} {1 1} {2 2} {2 2} {1 1} {1 1} {1 1} {1 1} {2 2} {2 2}}
+
+test jinglesdp-from_sdp-bundle-only "Firefox's voice and video offer, the video port 0 with a=bundle-only, is two contents in one group; to_sdp makes two sections with a port of it" -body {
+    set sdp [jinglesdp_test_browser firefox voice-video offer]
+    set jingle [jinglesdp::from_sdp $sdp]
+    list [regexp -all -inline -line {^m=video \d+|^a=bundle-only} $sdp] \
+        [xsearch $jingle content -gather @name] [xsearch $jingle group content -gather @name] \
+        [xsearch $jingle content description -gather @media] \
+        [regexp -all -inline -line {^m=\w+ \d+|^a=bundle-only} [jinglesdp::to_sdp $jingle]]
+} -result {{{m=video 0} a=bundle-only} {0 1} {0 1} {audio video} {{m=audio 9} {m=video 9}}}
+
+# The offer with its second section leaving the transport's attributes to
+# the first, as RFC 8843 lets it.
+proc jinglesdp_test_shared {} {
+    set sdp [jinglesdp_test_browser firefox voice-video offer]
+    set at [string first m=video $sdp]
+    set video [regsub -all -line {^a=(ice-ufrag|ice-pwd|setup|rtcp-mux).*\n} [string range $sdp $at end] ""]
+    return [string range $sdp 0 $at-1]$video
+}
+
+test jinglesdp-from_sdp-shares-the-transport "a bundled section that leaves the transport's attributes to the group's first gets them in its content, bundle-only in an offer or with a port in an answer; the first's candidates stay there" -body {
+    set sdp [jinglesdp_test_shared]
+    set sdp [string map {"a=mid:0\r\n" "a=mid:0\r\na=candidate:0 1 UDP 2122252543 192.0.2.1 50000 typ host\r\n"} $sdp]
+    lmap s [list $sdp [string map {"m=video 0" "m=video 9" "a=bundle-only\r\n" ""} $sdp]] {
+        lmap c [xsearch [jinglesdp::from_sdp $s] content] {
+            set t [xsearch $c transport -get node]
+            list [xsearch $t -get @ufrag] [string length [xsearch $t -get @pwd]] \
+                [string range [xsearch $t fingerprint -get body] 0 4] [xsearch $t fingerprint -get @setup] \
+                [llength [xsearch $c description rtcp-mux]] [llength [xsearch $t candidate]]
+        }
+    }
+} -result {{{2a0d34dc 32 E4:23 actpass 1 1} {2a0d34dc 32 E4:23 actpass 1 0}} {{2a0d34dc 32 E4:23 actpass 1 1} {2a0d34dc 32 E4:23 actpass 1 0}}}
+
+test jinglesdp-from_sdp-bundle-only-with-no-transport-to-share "a bundle-only section that no BUNDLE group names, or whose group has no section with a port, is rejected after all; the group's next section with a port will do for its first" -body {
+    set sdp [jinglesdp_test_shared]
+    set group "a=group:BUNDLE 0 1\r\n"
+    set third "m=audio 9 UDP/TLS/RTP/SAVPF 0\r\na=mid:2\r\na=ice-ufrag:third\r\na=ice-pwd:thirdthird\r\n"
+    set dead [string map {"m=audio 9" "m=audio 0"} $sdp]
+    set out {}
+    foreach s [list $sdp [string map [list $group ""] $sdp] \
+            [string map [list $group "a=group:LS 0 1\r\n"] $sdp] \
+            [string map [list $group "a=group:BUNDLE 0\r\n"] $sdp] \
+            $dead [string map [list $group "a=group:BUNDLE 0 1 2\r\n"] $dead]$third] {
+        set jingle [jinglesdp::from_sdp $s]
+        lappend out [xsearch $jingle content -gather @name]
+    }
+    lappend out [xsearch $jingle content transport -gather @ufrag]
+} -result {{0 1} 0 0 0 {} {1 2} {third third}}
+
+test jinglesdp-from_sdp-rejected-section "a section rejected (port 0, out of the group, no a=bundle-only) is no content" -body {
+    set tail "m=video 0 UDP/TLS/RTP/SAVPF 120\r\nc=IN IP4 0.0.0.0\r\na=inactive\r\na=mid:2\r\na=rtpmap:120 VP8/90000\r\n"
+    xsearch [jinglesdp::from_sdp "[jinglesdp_test_browser firefox voice-video offer]$tail"] content -gather @name
+} -result {0 1}
+
 # -- XEP-0507 categories and RFC 4796's a=content: --
 
 test jinglesdp-to_sdp-video-category-is-a-content-line "a video description's XEP-0507 categories are written as RFC 4796's a=content: line of its m-section, known names only; an audio one's and a video without any write none" -body {

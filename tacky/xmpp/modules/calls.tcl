@@ -7739,7 +7739,7 @@ proc calls_lsubtract {a b} {
 proc calls_offer_changes {contents sdp} {
     set live {}
     foreach s [dict get [calls_sdp_split $sdp] sections] {
-        if {[dict get $s port] ne "0"} { lappend live [dict get $s mid] }
+        if {![dict get $s rejected]} { lappend live [dict get $s mid] }
     }
     set added {}
     foreach mid $live {
@@ -7865,8 +7865,9 @@ proc calls_on_session_transport {contents session} {
 }
 
 # An SDP split at its m-lines: {head LINES sections {{media M port P mid
-# MID lines LINES} ...}}, a section's mid its a=mid or, as jinglesdp reads
-# it, its media kind.
+# MID lines LINES rejected R} ...}}, a section's mid its a=mid or, as jinglesdp reads
+# it, its media kind, and rejected as jinglesdp reads that too (port zero,
+# but not a=bundle-only's).
 proc calls_sdp_split {sdp} {
     set head {}
     set sections {}
@@ -7890,8 +7891,9 @@ proc calls_sdp_split {sdp} {
     }
     if {$cur ne ""} { lappend sections $cur }
     set out {}
-    foreach s $sections {
+    foreach s $sections rejected [::jinglesdp::Rejected [::jinglesdp::ParseSdp $sdp]] {
         if {[dict get $s mid] eq ""} { dict set s mid [dict get $s media] }
+        dict set s rejected $rejected
         lappend out $s
     }
     dict create head $head sections $out
@@ -7903,6 +7905,7 @@ proc calls_sdp_rejected {section} {
     set formats [lrange $parts 3 end]
     if {![llength $formats]} { set formats 0 }
     dict set section port 0
+    dict set section rejected 1
     dict set section lines [list \
         "m=[lindex $parts 0] 0 [lindex $parts 2] [join $formats { }]" \
         "c=IN IP4 0.0.0.0" "a=mid:[dict get $section mid]" "a=inactive"]
@@ -7938,7 +7941,7 @@ proc calls_sdp_align {sdp template {reject {}} {version ""}} {
     }
     set live {}
     foreach s $sections {
-        if {[dict get $s port] ne "0"} { lappend live [dict get $s mid] }
+        if {![dict get $s rejected]} { lappend live [dict get $s mid] }
     }
     set lines {}
     foreach line [dict get $ours head] {
