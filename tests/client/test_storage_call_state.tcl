@@ -680,7 +680,7 @@ test closemain-a-message-in-the-call-tier-is-sealed-and-filed-after-the-unlock \
         list [expr {[llength $rows] / 2}] $acked $clear $notices \
             [llength $filed] $body [expr {$ts >= $t0 && $ts <= $t1}] \
             [closetest_inbox alice@example.com]
-    } -match glob -result {1 0 0 {{-acc alice@example.com -chat peer@example.com -nick {} -kind chat -encrypted 0 -timestamp *}} 1 {sealed words} 1 0}
+    } -match glob -result {1 0 0 {{-acc alice@example.com -chat peer@example.com -nick {} -name {} -kind chat -encrypted 0 -timestamp *}} 1 {sealed words} 1 0}
 
 test closemain-a-peer-stamped-message-in-the-call-tier-misdates-nothing \
     {AUDIT 2026-10-25 #6: a sealed message carrying the peer's own <delay/> is filed at its arrival like the rest, and the replay leaves the offline window open, so the next sealed message is filed at its arrival too, not at the unlock} \
@@ -860,6 +860,57 @@ test closemain-what-says-a-chat-was-read \
         lmap {m carbon} $cases { ::tacky::callinbox::read_by_us $m $own $carbon }
     } -result [list bob@example.com room@muc.example.com bob@example.com {} {} {} {} \
         {bob@example.com room@muc.example.com} {} {} {}]
+
+# The owner's phone, 2026-12-22: owl's OMEMO 2 messages came while the
+# messages were locked, and each was followed 70-80 ms later by the carbon
+# of what the desktop sent back by itself -- a receipt sealed in an OMEMO 2
+# envelope (XEP-0420), no body, since 1.3.4 with a <store/> hint (what
+# SendMarker really writes: test_omemo_client.tcl) -- which read_by_us took for a
+# message written there, so <SealedRead> withdrew the phone's notice of a
+# message nobody had read.
+test closemain-an-omemo2-signal-is-no-read \
+    {read_by_us: an OMEMO 2 envelope our other device sent with no body beside it (a receipt, a marker, a chat state sealed inside) names no chat, a <store/> hint or not; one with a fallback body is a message of ours and names it} \
+    -body {
+        set own alice@example.com/res
+        set signal [j message -from alice@example.com/laptop -to owl@example.com/web -type chat -id r1 {
+            j encrypted -ns urn:xmpp:omemo:2 { j header -sid 1; j payload -body AAAA }
+            j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+        }]
+        set stored [j message -from alice@example.com/laptop -to owl@example.com -type chat -id m1 {
+            j encrypted -ns urn:xmpp:omemo:2 { j header -sid 1; j payload -body AAAA }
+            j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+            j store -ns urn:xmpp:hints
+        }]
+        set fallback [j message -from alice@example.com/laptop -to owl@example.com -type chat -id m2 {
+            j encrypted -ns urn:xmpp:omemo:2 { j header -sid 1; j payload -body AAAA }
+            j body -body "I sent you an OMEMO encrypted message"
+        }]
+        lmap m [list $signal $stored $fallback] { ::tacky::callinbox::read_by_us $m $own sent }
+    } -result [list {} {} owl@example.com]
+
+test closemain-an-omemo2-receipt-carbon-tells-no-read \
+    {the call tier: a message told sealed, then the carbon of the receipt our other device sealed in OMEMO 2 for it: no notify <SealedRead>, the message's notice stays} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        $c conn feed [closetest_chat alice@example.com owl@example.com/web m1 "hi"]
+        $c conn feed [j message -from alice@example.com -to alice@example.com/res -type chat {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -from alice@example.com/laptop -to owl@example.com/web -type chat -id r1 {
+                        j origin-id -ns urn:xmpp:sid:0 -id r1
+                        j encrypted -ns urn:xmpp:omemo:2 { j header -sid 1; j payload -body AAAA }
+                        j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
+                        j store -ns urn:xmpp:hints
+                    }
+                }
+            }
+        }]
+        list [llength [closetest_events notify <Sealed>]] [llength [closetest_events notify <SealedRead>]]
+    } -result {1 0}
 
 # The call tier's last fetch of the XEP-0490 node (CallReadPointsAsk), or "".
 proc readpts_ask {c} {
@@ -1120,10 +1171,10 @@ test closemain-what-a-sealed-message-tells \
             [j message -from bob@example.com/phone -type chat { j body -body copy }] sent]
         lmap {m carbon} $cases { ::tacky::callinbox::notice $m $own $carbon }
     } -result [list \
-        {chat bob@example.com nick {} kind chat encrypted 0 silent 0 id {} server_id {}} \
-        {chat room@muc.example.com nick Ann kind pm encrypted 0 silent 0 id {} server_id {}} \
-        {chat room@muc.example.com nick Ann kind groupchat encrypted 0 silent 0 id {} server_id {}} \
-        {chat bob@example.com nick {} kind chat encrypted 1 silent 0 id {} server_id {}} \
+        {chat bob@example.com nick {} name {} kind chat encrypted 0 silent 0 id {} server_id {}} \
+        {chat room@muc.example.com nick Ann name {} kind pm encrypted 0 silent 0 id {} server_id {}} \
+        {chat room@muc.example.com nick Ann name {} kind groupchat encrypted 0 silent 0 id {} server_id {}} \
+        {chat bob@example.com nick {} name {} kind chat encrypted 1 silent 0 id {} server_id {}} \
         {} {} {} {} {} {}]
 
 # A receipt, marker or reaction sealed in OMEMO 2 (hints-0.md, #sealed-signals)
@@ -1154,8 +1205,81 @@ test closemain-a-sealed-signal-tells-nothing \
             ::tacky::callinbox::notice $m $own ""
         }
     } -result [list {} {} \
-        {chat bob@example.com nick {} kind chat encrypted 1 silent 0 id {} server_id {}} \
-        {chat bob@example.com nick {} kind chat encrypted 1 silent 0 id {} server_id {}}]
+        {chat bob@example.com nick {} name {} kind chat encrypted 1 silent 0 id {} server_id {}} \
+        {chat bob@example.com nick {} name {} kind chat encrypted 1 silent 0 id {} server_id {}}]
+
+# The roster's names are in the shut main tier: a sealed 1:1 message names
+# its sender only by what it carries, XEP-0172's <nick/>, as a gateway's
+# message does (tackygram: <id>@telegram.<domain> named "1332845929" on a
+# locked phone, the owner's report of 2026-12-21). Nothing for a room's
+# traffic, whose nick is the occupant's, nor for a secret chat's.
+test closemain-a-sealed-chat-message-names-its-sender-by-its-nick \
+    {notify <Sealed>'s name is a 1:1 message's XEP-0172 nick, trimmed and at most 256 characters; "" with none, and for a room's message, a room's private message and a secret chat's} \
+    -body {
+        set own alice@example.com/res
+        set NS http://jabber.org/protocol/nick
+        lmap m [list \
+            [j message -from 1332845929@telegram.example.com -type chat -id tg-1332845929-77 {
+                j body -body hi
+                j nick -ns $NS -body "  Ivan Petrov  "
+            }] \
+            [j message -from bob@example.com/phone -type chat { j body -body hi }] \
+            [j message -from bob@example.com/phone -type chat {
+                j body -body hi
+                j nick -ns $NS -body [string repeat x 300]
+            }] \
+            [j message -from room@muc.example.com/Ann -type groupchat {
+                j body -body all
+                j nick -ns $NS -body Annie
+            }] \
+            [j message -from room@muc.example.com/Ann -type chat {
+                j body -body psst
+                j x -ns http://jabber.org/protocol/muc#user
+                j nick -ns $NS -body Annie
+            }] \
+            [j message -from bob@example.com/phone -type chat {
+                j body -body "?OTR:AAMD"
+                j nick -ns $NS -body Bob
+            }]] {
+            list [dict get [::tacky::callinbox::notice $m $own ""] kind] \
+                [string range [dict get [::tacky::callinbox::notice $m $own ""] name] 0 20] \
+                [string length [dict get [::tacky::callinbox::notice $m $own ""] name]]
+        }
+    } -result {{chat {Ivan Petrov} 11} {chat {} 0} {chat xxxxxxxxxxxxxxxxxxxxx 256} {groupchat {} 0} {pm {} 0} {secret {} 0}}
+
+# The owner's report of 2026-12-21: a Telegram contact's message on a
+# locked phone, then a second notice after the unlock. The host tells the
+# two apart by the ids and the stamp: the unlock's <Notify> for the sealed
+# message names the same ids and the same stamp as its <Sealed> did.
+test closemain-a-gateways-sealed-message-is-the-unlocks-notify-by-ids-and-stamp \
+    {a gateway's message (an id of its own, no origin-id, a <nick/>, our archive's stanza-id) kept by the call tier is told as <Sealed> with its name, and the unlock's <Notify> for it names the same id, server_id and timestamp} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com
+        t setting set -key notify_delay_ms -value 0
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        $c conn feed [j message -from 1332845929@telegram.example.com -to alice@example.com -type chat -id tg-1332845929-77 {
+            j body -body "hello from telegram"
+            j nick -ns http://jabber.org/protocol/nick -body "Ivan Petrov"
+            j markable -ns urn:xmpp:chat-markers:0
+            j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id S77
+        }]
+        set sealed [lindex [closetest_events notify <Sealed>] 0]
+        after 20
+        t storage unlock -mainKey $K2
+        callstate_ready alice@example.com
+        set ::closetest_wait 0
+        after 200 {set ::closetest_wait 1}
+        vwait ::closetest_wait
+        set notify [lindex [closetest_events notify <Notify>] 0]
+        list [dict get $sealed -name] [dict get $notify -nick] \
+            [expr {[dict get $sealed -id] eq [dict get $notify -id]}] \
+            [expr {[dict get $sealed -server_id] eq [dict get $notify -server_id]}] \
+            [expr {[dict get $sealed -timestamp] == [dict get $notify -timestamp]}] \
+            [dict get $notify -id] [dict get $notify -server_id]
+    } -result {{Ivan Petrov} {Ivan Petrov} 1 1 1 tg-1332845929-77 S77}
 
 test closemain-what-changes-a-message-tells-nothing \
     {notify <Sealed> tells nothing of what changes a message already there -- a correction, a retraction (also moderated, also fastened), a reaction, each with a fallback body -- nor of a room's discussion history (a delay by the room); a room message delayed by anyone else is told, and a MUC/Sub event's wrapper tells nothing, so a room message is never counted twice} \
@@ -1204,7 +1328,7 @@ test closemain-what-changes-a-message-tells-nothing \
             }]]
         lmap m $cases { ::tacky::callinbox::notice $m $own "" }
     } -result [list {} {} {} {} {} {} \
-        {chat room@muc.example.com nick Ann kind groupchat encrypted 0 silent 0 id {} server_id {}} {}]
+        {chat room@muc.example.com nick Ann name {} kind groupchat encrypted 0 silent 0 id {} server_id {}} {}]
 
 test closemain-a-sealed-otr-message-is-a-secret-notice \
     {notify <Sealed> tells of an OTR body (a Data Message or a query) as kind secret under the secret chat's JID, the sender's full JID, so a locked host shows "Secret chat" and names no one (audit 2026-11-02 UI2-2); a room's OTR-looking body stays the room's} \
@@ -1217,9 +1341,9 @@ test closemain-a-sealed-otr-message-is-a-secret-notice \
             ::tacky::callinbox::notice $m $own ""
         }
     } -result [list \
-        {chat bob@example.com/phone nick {} kind secret encrypted 1 silent 0 id {} server_id {}} \
-        {chat bob@example.com/phone nick {} kind secret encrypted 1 silent 0 id {} server_id {}} \
-        {chat room@muc.example.com nick Ann kind groupchat encrypted 1 silent 0 id {} server_id {}}]
+        {chat bob@example.com/phone nick {} name {} kind secret encrypted 1 silent 0 id {} server_id {}} \
+        {chat bob@example.com/phone nick {} name {} kind secret encrypted 1 silent 0 id {} server_id {}} \
+        {chat room@muc.example.com nick Ann name {} kind groupchat encrypted 1 silent 0 id {} server_id {}}]
 
 test closemain-a-sealed-silent-message-says-so \
     {notify <Sealed> says a message came with the silent marker, https://ns.another.im/hints/0 (or its old https://ns.another.im/silent/0, read until the release after 1.4.0) or XEP-0334's proposed <no-notify/>, beside its payload} \
@@ -1273,7 +1397,12 @@ proc walktest_bounds {iq} {
 }
 
 # Answer $iq on $c's stream: each {id stamp message} a result, then the fin.
+# A call-tier client holds a page until the XEP-0490 node answered: refused
+# here, unless the test answered it first (an iq answered twice is dropped).
 proc walktest_answer {c iq results {complete true}} {
+    if {[$c tier] eq "call" && [set ask [readpts_ask $c]] ne ""} {
+        walktest_refuse $c $ask item-not-found
+    }
     set qid [xsearch $iq query -ns urn:xmpp:mam:2 -get @queryid]
     set own [jid bare [$c cget -jid]]
     set last ""
@@ -1295,6 +1424,14 @@ proc walktest_answer {c iq results {complete true}} {
             }
         }
     }]
+}
+
+# The same with the XEP-0490 node left unanswered.
+proc walktest_page {c iq results} {
+    proc walktest_ask_kept {c} [info body readpts_ask]
+    proc readpts_ask {c} { return "" }
+    walktest_answer $c $iq $results
+    proc readpts_ask {c} [info body walktest_ask_kept]
 }
 
 proc walktest_refuse {c iq cond} {
@@ -1932,7 +2069,7 @@ test closemain-a-relayed-invite-is-told-as-the-rooms-invite \
         list $notices \
             [llength [$full message messagestore rows team@conference.example.com]] \
             [llength [$full message messagestore rows team@conference.example.com?join]]
-    } -match glob -result {{{-acc alice@example.com -chat team@conference.example.com?join -nick {} -kind invite -encrypted 0 -timestamp * -silent 0 -id inv1 -server_id {}}} 0 1}
+    } -match glob -result {{{-acc alice@example.com -chat team@conference.example.com?join -nick {} -name {} -kind invite -encrypted 0 -timestamp * -silent 0 -id inv1 -server_id {} -mention 0}} 0 1}
 
 # r11 (2026-11-10): the app invites by member grant and a XEP-0249 direct
 # invitation alone, and Conversations and Gajim send theirs bodyless, so a
@@ -1967,4 +2104,981 @@ test closemain-a-direct-invite-is-told-as-an-invite \
             [llength [{*}$store rows bob@example.com]] \
             [{*}$store hasChat team@conference.example.com] \
             [{*}$store hasChat crew@conference.example.com]
-    } -match glob -result {{{-acc alice@example.com -chat ann@example.com -nick {} -kind invite -encrypted 0 -timestamp * -silent 0 -id dinv1 -server_id {}} {-acc alice@example.com -chat bob@example.com -nick {} -kind invite -encrypted 0 -timestamp * -silent 0 -id dinv2 -server_id {}}} 1 1 0 0}
+    } -match glob -result {{{-acc alice@example.com -chat ann@example.com -nick {} -name {} -kind invite -encrypted 0 -timestamp * -silent 0 -id dinv1 -server_id {} -mention 0} {-acc alice@example.com -chat bob@example.com -nick {} -name {} -kind invite -encrypted 0 -timestamp * -silent 0 -id dinv2 -server_id {} -mention 0}} 1 1 0 0}
+
+# -- The call tier's hints (the push review of 2026-12-22, M7 and M13) --------
+#
+# A full client leaves its call tier the stranger rule, who passes it, its
+# OMEMO device and its rooms as the main tier closes, so a locked device is
+# told only of what the unlock's full tier alerts for.
+
+# The roster $c asked for, answered: ITEMS {jid subscription ...}.
+# And the bookmarks as read, none of them there.
+proc callstate_roster {c {items {}}} {
+    $c bookmarks NoteFiled
+    foreach st [$c conn get_written] {
+        if {[xsearch $st query -ns jabber:iq:roster -get node] eq ""
+                || [xsearch $st -get @type] ne "get"} continue
+        $c conn feed [j iq -type result -id [xsearch $st -get @id] {
+            j query -ns jabber:iq:roster {
+                foreach {jid sub} $items { j item -jid $jid -subscription $sub }
+            }
+        }]
+    }
+}
+
+# Our server's disco#items answered with the services JIDS: a whole list,
+# or (WHOLE 0) one whose next page is refused. The kept list is search.tcl's.
+proc callstate_listed {c jids {whole 1}} {
+    set ask ""
+    foreach st [$c conn get_written] {
+        if {[xsearch $st query -ns http://jabber.org/protocol/disco#items -get node] ne ""} { set ask $st }
+    }
+    $c conn feed [j iq -type result -from [xsearch $ask -get @to] -id [xsearch $ask -get @id] {
+        j query -ns http://jabber.org/protocol/disco#items {
+            foreach jid $jids { j item -jid $jid }
+            if {!$whole} {
+                j set -ns http://jabber.org/protocol/rsm { j count -body 9; j last -body p1 }
+            }
+        }
+    }]
+    if {$whole} return
+    foreach st [$c conn get_written] {
+        if {[xsearch $st query -ns http://jabber.org/protocol/disco#items -get node] ne ""} { set ask $st }
+    }
+    $c conn feed [j iq -type error -from [xsearch $ask -get @to] -id [xsearch $ask -get @id] {
+        j error -type cancel { j feature-not-implemented -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+}
+
+proc hinttest_hints {args} {
+    set o [dict merge {strangers 0 known {} gateways {} device 0 rooms {} legacy 0} $args]
+    ::tacky::callinbox::make_hints [dict get $o strangers] [dict get $o known] \
+        [dict get $o gateways] [dict get $o device] [dict get $o rooms] [dict get $o legacy]
+}
+
+proc hinttest_kinds {hints msgs {wrote {}}} {
+    set hints [::tacky::callinbox::admit $hints $wrote]
+    lmap m $msgs {
+        set n [::tacky::callinbox::tell $m alice@example.com/res "" $hints]
+        expr {$n eq "" ? "-" : [dict get $n kind]}
+    }
+}
+
+test hints-a-strangers-message-tells-nothing-where-strangers-are-off \
+    {with the full client's hints and messages_from_strangers off, a stranger's 1:1, direct invitation or secret chat tells nothing; a roster contact, a transport's user, a server, someone we wrote to and a room's private message are told; strangers on, or no hints, everyone is} \
+    -body {
+        set msgs [list \
+            [j message -from Bob@Example.com/phone -type chat { j body -body hi }] \
+            [j message -from eve@example.net/x -type chat { j body -body spam }] \
+            [j message -from 77@telegram.example.com -type chat { j body -body hi }] \
+            [j message -from example.net -type chat { j body -body motd }] \
+            [j message -from eve@example.net/x -type chat { j body -body "?OTR:AAMD" }] \
+            [j message -from eve@example.net -type normal { j x -ns jabber:x:conference -jid r@muc.example.net }] \
+            [j message -from room@muc.example.com/Eve -type chat {
+                j body -body psst
+                j x -ns http://jabber.org/protocol/muc#user
+            }] \
+            [j message -from carol@example.org/x -type chat { j body -body answer }]]
+        set h [hinttest_hints known {bob@example.com} gateways {telegram.example.com} \
+            rooms {room@muc.example.com {nick Alice}}]
+        list [hinttest_kinds $h $msgs] \
+            [hinttest_kinds $h $msgs {carol@example.org}] \
+            [hinttest_kinds [hinttest_hints strangers 1] $msgs] \
+            [hinttest_kinds {} $msgs]
+    } -result {{chat - chat chat - - pm -} {chat - chat chat - - pm chat} {chat chat chat chat secret invite pm chat} {chat chat chat chat secret invite pm chat}}
+
+test hints-an-omemo-message-not-keyed-for-this-device-tells-nothing \
+    {with this device's OMEMO id in the hints, an OMEMO 0.3 or OMEMO 2 message carrying no key for it tells nothing (the full tier files it unreadable, no alert); one keyed for it is told; with no device known everything is} \
+    -body {
+        set msgs [list \
+            [j message -from bob@example.com/phone -type chat {
+                j encrypted -ns eu.siacs.conversations.axolotl {
+                    j header -sid 1 { j key -rid 7 -body AA; j iv -body AA }
+                    j payload -body AAAA
+                }
+            }] \
+            [j message -from bob@example.com/phone -type chat {
+                j encrypted -ns eu.siacs.conversations.axolotl {
+                    j header -sid 1 { j key -rid 8 -body AA; j iv -body AA }
+                    j payload -body AAAA
+                }
+            }] \
+            [j message -from bob@example.com/phone -type chat {
+                j encrypted -ns urn:xmpp:omemo:2 {
+                    j header -sid 1 {
+                        j keys -jid bob@example.com { j key -rid 7 -body AA }
+                        j keys -jid Alice@example.com { j key -rid 7 -body AA }
+                    }
+                    j payload -body AAAA
+                }
+                j body -body fallback
+            }] \
+            [j message -from bob@example.com/phone -type chat {
+                j encrypted -ns urn:xmpp:omemo:2 {
+                    j header -sid 1 {
+                        j keys -jid bob@example.com { j key -rid 7 -body AA }
+                        j keys -jid alice@example.com { j key -rid 9 -body AA }
+                    }
+                    j payload -body AAAA
+                }
+                j body -body fallback
+            }]]
+        list [hinttest_kinds [hinttest_hints strangers 1 device 7] $msgs] \
+            [hinttest_kinds [hinttest_hints strangers 1] $msgs]
+    } -result {{chat - chat -} {chat chat chat chat}}
+
+test hints-a-room-message-that-names-us-is-a-mention \
+    {with our nick and occupant id in the hints, a room's message is told with mention 1 when a XEP-0372 reference names our room/nick or bare JID, a XEP-0513 mention our occupant id (not noping), a XEP-0461 reply our nick, or, with legacy mentions on, the text our nick as a word; else 0; our own echo tells nothing; a room with no hints is told with mention 0} \
+    -body {
+        set room room@muc.example.com
+        set h [hinttest_hints rooms [list $room {nick Alice occupant_id occ-a}]]
+        set hl [hinttest_hints rooms [list $room {nick Alice occupant_id occ-a}] legacy 1]
+        set msgs [list \
+            [j message -from $room/Ann -type groupchat { j body -body "hello all" }] \
+            [j message -from $room/Ann -type groupchat {
+                j body -body "Alice: look"
+                j reference -ns urn:xmpp:reference:0 -type mention -begin 0 -end 5 -uri xmpp:$room/Alice
+            }] \
+            [j message -from $room/Ann -type groupchat {
+                j body -body "hey you"
+                j reference -ns urn:xmpp:reference:0 -type mention -begin 4 -end 7 -uri xmpp:alice@example.com
+            }] \
+            [j message -from $room/Ann -type groupchat {
+                j body -body "hey you"
+                j mention -ns urn:xmpp:mentions:0 -begin 4 -end 7 -occupantid occ-a
+            }] \
+            [j message -from $room/Ann -type groupchat {
+                j body -body "hey you"
+                j mention -ns urn:xmpp:mentions:0 -begin 4 -end 7 -occupantid occ-a { j noping -ns urn:xmpp:mentions:0 }
+            }] \
+            [j message -from $room/Ann -type groupchat {
+                j body -body "sure"
+                j reply -ns urn:xmpp:reply:0 -to $room/Alice -id s1
+            }] \
+            [j message -from $room/Ann -type groupchat { j body -body "ask alice, she knows" }] \
+            [j message -from $room/Ann -type groupchat { j body -body "malice aforethought" }] \
+            [j message -from $room/Alice -type groupchat { j body -body "my own words" }]]
+        set mentions {}
+        foreach hints [list $h $hl {}] {
+            lappend mentions [lmap m $msgs {
+                set n [::tacky::callinbox::tell $m alice@example.com/res "" $hints]
+                expr {$n eq "" ? "-" : [dict get $n mention]}
+            }]
+        }
+        set mentions
+    } -result {{0 1 1 1 0 1 0 0 -} {0 1 1 1 0 1 1 0 -} {0 0 0 0 0 0 0 0 0}}
+
+test hints-a-wrapped-room-message-is-told-as-the-rooms \
+    {the call tier is in no room: a XEP-0452 mention notification is told as the room's message it forwards, mention 1, and a MUC/Sub messages event from a room the hints name as that room's message (a mention by the same rules); one from a room they do not name, or with no hints, tells nothing} \
+    -body {
+        set room room@muc.example.com
+        set h [hinttest_hints rooms [list $room {nick Alice occupant_id occ-a}]]
+        set mmn [j message -from $room -to alice@example.com {
+            j mentions -ns urn:xmpp:mmn:0 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp 2026-12-22T10:00:00Z
+                    j message -from $room/Ann -type groupchat -id m1 {
+                        j body -body "Alice?"
+                        j reference -ns urn:xmpp:reference:0 -type mention -begin 0 -end 5 -uri xmpp:$room/Alice
+                        j stanza-id -ns urn:xmpp:sid:0 -by $room -id rs1
+                    }
+                }
+            }
+        }]
+        set sub [j message -from $room -to alice@example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:mucsub:nodes:messages {
+                    j item -id rs2 {
+                        j message -from $room/Ann -type groupchat -id m2 {
+                            j body -body "@Alice"
+                            j reply -ns urn:xmpp:reply:0 -to $room/Alice -id rs0
+                            j stanza-id -ns urn:xmpp:sid:0 -by $room -id rs2
+                        }
+                    }
+                }
+            }
+        }]
+        set other [hinttest_hints rooms {other@muc.example.com {nick Alice occupant_id ""}}]
+        set out {}
+        foreach {m hints} [list $mmn $h $sub $h $sub $other $mmn {} $sub {}] {
+            set n [::tacky::callinbox::tell $m alice@example.com/res "" $hints]
+            lappend out [expr {$n eq "" ? "-" : [list [dict get $n chat] [dict get $n nick] \
+                [dict get $n kind] [dict get $n mention] [dict get $n server_id]]}]
+        }
+        set out
+    } -result {{room@muc.example.com Ann groupchat 1 rs1} {room@muc.example.com Ann groupchat 1 rs2} - - -}
+
+test hints-close-main-leaves-the-call-tier-its-hints \
+    {close_main writes the full client's hints to accounts.db: messages_from_strangers, the roster's contacts and transports and the chats we wrote in (each address a keyed hash of 24 bits), the OMEMO device, and our nick in each room, hashed too} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        t setting set -key messages_from_strangers -value 0
+        set a [callstate_ready alice@example.com]
+        callstate_roster $a
+        keep_roster_push $a friend@example.com
+        $a conn feed [j iq -type set -id push-gw {
+            j query -ns jabber:iq:roster { j item -jid telegram.example.com -subscription both }
+        }]
+        $a muc join -jid room@muc.example.com -nick Ann
+        $a conn feed [j presence -from room@muc.example.com/Ann -to alice@example.com/res {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -affiliation member -role participant
+                j status -code 110
+            }
+        }]
+        t storage close_main
+        set h [::tacky::callinbox::hints [t storage store] alice@example.com]
+        set raw [[t storage store] module_get_text [::tacky::callinbox::call_account [t storage store] alice@example.com] callinbox hints]
+        set salt [dict get $h salt]
+        set me [::tacky::callinbox::room_hint $h room@muc.example.com]
+        list [dict get $h strangers] \
+            [expr {[::tacky::callinbox::hint_key $salt friend@example.com] in [dict get $h known]}] \
+            [expr {[::tacky::callinbox::hint_key $salt telegram.example.com] in [dict get $h gateways]}] \
+            [expr {[dict get $me me] eq [::tacky::callinbox::me_key $salt nick room@muc.example.com Ann]}] \
+            [dict get $me nick] [string length [lindex [dict get $h known] 0]] \
+            [string first friend@ $raw] [string first room@ $raw] [string first Ann $raw]
+    } -result {0 1 1 1 {} 6 -1 -1 -1}
+
+test hints-the-call-tier-tells-nothing-of-a-strangers-message-but-keeps-it \
+    {after close_main with messages_from_strangers off a stranger's message to the call tier is sealed and acked as ever but tells no notify <Sealed>; a contact's is told; once we wrote to the stranger from another device, their answer is told} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        t setting set -key messages_from_strangers -value 0
+        set a [callstate_ready alice@example.com]
+        callstate_roster $a
+        keep_roster_push $a friend@example.com
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        $c conn feed [closetest_chat alice@example.com eve@example.net/x m1 "spam"]
+        $c conn feed [closetest_chat alice@example.com friend@example.com/x m2 "hi"]
+        $c conn feed [j message -from alice@example.com -to alice@example.com/res {
+            j sent -ns urn:xmpp:carbons:2 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j message -from alice@example.com/laptop -to eve@example.net -type chat -id o1 { j body -body "who?" }
+                }
+            }
+        }]
+        $c conn feed [closetest_chat alice@example.com eve@example.net/x m3 "me"]
+        list [lmap e [closetest_events notify <Sealed>] { dict get $e -chat }] \
+            [closetest_inbox alice@example.com]
+    } -result {{friend@example.com eve@example.net} 4}
+
+# The push review of 2026-12-22, M8: the walk said how many, never who, so
+# after the unlock the replay alerted per chat with nothing to match an
+# earlier notice (a push's) against.
+test walk-the-call-tier-walk-tells-who-of-each-message-with-its-ids \
+    {the call tier's archive walk tells each sealed page's messages as notify <Sealed> in their order, with the message's id, its archive id as server_id and its archive stamp as timestamp; a message of ours on the page is told as <SealedRead> for its chat, and what came there before it is not told} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        walktest_full_with_cursor
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        set q [walktest_query $c]
+        set s1 [clock format [expr {[clock seconds] + 60}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        set s2 [clock format [expr {[clock seconds] + 120}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        set s3 [clock format [expr {[clock seconds] + 180}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        walktest_answer $c $q [list \
+            a1 $s1 [walktest_msg peer@example.com/phone alice@example.com/x m1 "while locked"] \
+            a2 $s2 [walktest_msg alice@example.com/laptop peer@example.com m2 "mine elsewhere"] \
+            a3 $s3 [walktest_msg other@example.com/pc alice@example.com m3 "later"]]
+        set sealed [lmap e [closetest_events notify <Sealed>] {
+            list [dict get $e -chat] [dict get $e -id] [dict get $e -server_id] \
+                [expr {[dict get $e -timestamp] == [ParseTimestamp $s1] ? "s1"
+                     : [dict get $e -timestamp] == [ParseTimestamp $s3] ? "s3" : "other"}]
+        }]
+        set read [lmap e [closetest_events notify <SealedRead>] {
+            list [dict get $e -chat] [expr {[dict get $e -timestamp] == [ParseTimestamp $s2]}]
+        }]
+        list $sealed $read
+    } -result {{{other@example.com m3 a3 s3}} {{peer@example.com 1}}}
+
+# -- The review of the above (2026-12-24, PRs 108 to 110) -----------------------
+
+# What was told since the capture, in order: {S chat server_id} for a
+# <Sealed>, {R chat} for a <SealedRead>.
+proc told_seq {} {
+    set out {}
+    foreach e $::closetest_events {
+        if {[lindex $e 0] ne "notify"} continue
+        set a [lrange $e 2 end]
+        switch [lindex $e 1] {
+            <Sealed> { lappend out [list S [dict get $a -chat] [dict get $a -server_id]] }
+            <SealedRead> { lappend out [list R [dict get $a -chat]] }
+        }
+    }
+    return $out
+}
+proc told_stamp {{secs 0}} {
+    clock format [expr {[clock seconds] + $secs}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1
+}
+# A sent carbon of a message our laptop wrote to $to.
+proc told_wrote {to} {
+    j message -from alice@example.com -to alice@example.com/res {
+        j sent -ns urn:xmpp:carbons:2 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j message -from alice@example.com/laptop -to $to -type chat -id o1 { j body -body "who?" }
+            }
+        }
+    }
+}
+proc told_mmn {room {id m1}} {
+    j message -from $room -to alice@example.com {
+        j mentions -ns urn:xmpp:mmn:0 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j message -from $room/Boss -type groupchat -id $id {
+                    j body -body "ring ring"
+                    j stanza-id -ns urn:xmpp:sid:0 -by $room -id s-$id
+                }
+            }
+        }
+    }
+}
+proc told_relayed {room inviter {id i1}} {
+    j message -from $room -to alice@example.com -id $id {
+        j x -ns http://jabber.org/protocol/muc#user { j invite -from $inviter }
+    }
+}
+
+test hints-whom-we-wrote-to-outlives-the-call-tiers-client \
+    {we wrote to a stranger from another device, by a live carbon or on the walk's page; the call tier's process is killed and a new client tells of the answer, as the unlock's full tier files it with no <Blocked>} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [walktest_full_with_cursor]
+        t setting set -key messages_from_strangers -value 0
+        callstate_roster $a
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        $c conn feed [told_wrote eve@example.net]
+        walktest_answer $c [walktest_query $c] [list \
+            a1 [told_stamp] [walktest_msg alice@example.com/laptop dan@example.net o2 "and you?"]]
+        $c destroy
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        $c conn feed [closetest_chat alice@example.com eve@example.net/x m3 "me"]
+        $c conn feed [closetest_chat alice@example.com dan@example.net/x m4 "me too"]
+        $c conn feed [closetest_chat alice@example.com mallory@example.net/x m5 "spam"]
+        set told [lmap e [closetest_events notify <Sealed>] { dict get $e -chat }]
+        t storage unlock -mainKey $K2
+        callstate_ready alice@example.com
+        set raw [[t storage store] module_get_text [::tacky::callinbox::call_account [t storage store] alice@example.com] callinbox hints]
+        list $told [lmap e [closetest_events message <Blocked>] { dict get $e -from }] \
+            [string first eve $raw]
+    } -result {{eve@example.net dan@example.net} mallory@example.net -1}
+
+test hints-a-contact-added-on-another-device-is-no-stranger \
+    {a roster push to the call tier (its stream the full client's) is answered and its contact, at a subscription or asked for, no stranger from then on, for a later client too; one from anyone else is refused and admits nobody} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        t setting set -key messages_from_strangers -value 0
+        set a [callstate_ready alice@example.com]
+        callstate_roster $a
+        t storage close_main
+        set c [callstate_ready alice@example.com]
+        $c conn clear
+        foreach {id from jid sub ask} {
+            p1 alice@example.com eve@example.net both ""
+            p2 alice@example.com dan@example.net none subscribe
+            p3 alice@example.com bob@example.net none ""
+            p4 mallory@example.net mallory@example.net both ""
+        } {
+            $c conn feed [j iq -type set -id $id -from $from {
+                j query -ns jabber:iq:roster {
+                    if {$ask eq ""} { j item -jid $jid -subscription $sub } else {
+                        j item -jid $jid -subscription $sub -ask $ask
+                    }
+                }
+            }]
+        }
+        set answers [lmap w [$c conn get_written] {
+            if {[xsearch $w -get @id] ni {p1 p2 p3 p4}} continue
+            xsearch $w -get @type
+        }]
+        $c destroy
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        foreach j {eve dan bob mallory} {
+            $c conn feed [closetest_chat alice@example.com $j@example.net/x m-$j hi]
+        }
+        list $answers [lmap e [closetest_events notify <Sealed>] { dict get $e -chat }]
+    } -result {{result result result error} {eve@example.net dan@example.net}}
+
+test hints-an-unknown-rooms-traffic-is-a-strangers \
+    {a XEP-0452 notification is told only from a room the hints name, strangers on or off, a body beside it or not; with strangers off a private or groupchat message of another room and a relayed invitation of one whose inviter is a stranger tell nothing, an invitation by a contact or by the room's own occupant is told} \
+    -body {
+        set known room@muc.example.com
+        set fake fake@evil.example
+        set decoy [told_mmn $fake]
+        dict lappend decoy children [j body -ns jabber:client -body "ring ring"]
+        set msgs [list [told_mmn $known] [told_mmn $fake] $decoy \
+            [j message -from $fake/Eve -type chat { j body -body hi; j x -ns http://jabber.org/protocol/muc#user }] \
+            [j message -from $fake/Eve -type groupchat { j body -body hi }] \
+            [told_relayed $known eve@example.net] \
+            [told_relayed $fake eve@example.net] \
+            [told_relayed $fake bob@example.com/phone] \
+            [told_relayed $fake $fake/Boss]]
+        set base [list known {bob@example.com} rooms [list $known {nick Alice}]]
+        list [hinttest_kinds [hinttest_hints {*}$base] $msgs] \
+            [hinttest_kinds [hinttest_hints {*}$base strangers 1] $msgs]
+    } -result {{groupchat - - - - invite - invite invite} {groupchat - - pm groupchat invite invite invite invite}}
+
+test hints-our-own-echo-is-known-by-the-occupant-id \
+    {our other device under another nick is our own echo by its occupant id, and whoever took our nick with an id of their own is not; with no id on either side the nick decides, as it is written} \
+    -body {
+        set room room@muc.example.com
+        set msgs [lmap {nick occ} {Alice2 occ-a Alice occ-b Alice {} alice {} Bob occ-b} {
+            j message -from $room/$nick -type groupchat {
+                j body -body hi
+                if {$occ ne ""} { j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ }
+            }
+        }]
+        list [hinttest_kinds [hinttest_hints rooms [list $room {nick Alice occupant_id occ-a}]] $msgs] \
+            [hinttest_kinds [hinttest_hints rooms [list $room {nick Alice}]] $msgs]
+    } -result {{- groupchat - groupchat groupchat} {groupchat - - groupchat groupchat}}
+
+test hints-what-cannot-be-read-opens-the-door \
+    {a roster never filed (the lock right after the sign-in), or one whose read fails, makes no stranger of anyone: everyone is told of; a roster filed empty is a roster} \
+    {*}$tiers_env -body {
+        set out {}
+        foreach case {unfiled failing empty} {
+            closetest_open $K1 $K2
+            t setting set -key messages_from_strangers -value 0
+            set a [callstate_ready alice@example.com]
+            if {$case ne "unfiled"} { callstate_roster $a }
+            if {$case eq "failing"} {
+                mock_rename ::tacky_messagestore ownChats ownChats.real
+                mock_proc ::tacky_messagestore ownChats {} { error "disk I/O error" }
+            }
+            t storage close_main
+            if {$case eq "failing"} {
+                mock_rename ::tacky_messagestore ownChats {}
+                mock_rename ::tacky_messagestore ownChats.real ownChats
+            }
+            lappend out [dict get [::tacky::callinbox::hints [t storage store] alice@example.com] strangers]
+            t storage lock
+        }
+        set out
+    } -result {1 1 0}
+
+test hints-a-lock-before-the-session-keeps-what-the-call-tier-learnt \
+    {the main tier opened and closed again with no session between: whom the call tier admitted and what it told stay, their rows still sealed} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        t setting set -key messages_from_strangers -value 0
+        set a [callstate_ready alice@example.com]
+        callstate_roster $a
+        t storage close_main
+        set c [callstate_ready alice@example.com]
+        $c conn feed [told_wrote eve@example.net]
+        $c destroy
+        t storage unlock -mainKey $K2
+        t client alice@example.com
+        set rows [closetest_inbox alice@example.com]
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        $c conn feed [closetest_chat alice@example.com eve@example.net/x m3 "me"]
+        list $rows [llength [closetest_events notify <Sealed>]]
+    } -result {1 1}
+
+test walk-tells-nothing-read-on-another-device \
+    {the walk's page waits for the XEP-0490 node: up to the message a chat's read point names nothing is told but one <SealedRead>, what came after is; a point on a later page withdraws what the first told; our <displayed/> marker reads up to the message it names and no further} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        walktest_full_with_cursor
+        t storage close_main
+        set out {}
+        set bob [lmap i {1 2 3} { walktest_msg bob@example.com/p alice@example.com m$i $i }]
+        lassign $bob b1 b2 b3
+        set c [t client alice@example.com]
+        readpts_answer $c [readpts_session $c] {}
+        # Slept; bob's chat read up to a2 on the desktop.
+        set iq [readpts_session $c]
+        closetest_capture
+        walktest_page $c [walktest_query $c] [list a1 [told_stamp] $b1 a2 [told_stamp] $b2 a3 [told_stamp] $b3]
+        lappend out [told_seq] [lindex [walktest_cursor alice@example.com] 0]
+        readpts_answer $c $iq [list bob@example.com a2 alice@example.com]
+        lappend out [told_seq] [lindex [walktest_cursor alice@example.com] 0]
+        # The point on the second page.
+        set iq [readpts_session $c]
+        closetest_capture
+        readpts_answer $c $iq [list bob@example.com a5 alice@example.com]
+        set d [walktest_msg bob@example.com/p alice@example.com m5 5]
+        walktest_answer $c [walktest_query $c] [list a4 [told_stamp] [walktest_msg bob@example.com/p alice@example.com m4 4]] false
+        walktest_answer $c [walktest_query $c] [list a5 [told_stamp] $d a6 [told_stamp] [walktest_msg bob@example.com/p alice@example.com m6 6]]
+        lappend out [told_seq]
+        # Our marker names m7; m8 came before the marker was archived.
+        set iq [readpts_session $c]
+        closetest_capture
+        walktest_answer $c [walktest_query $c] [list \
+            a7 [told_stamp] [walktest_msg bob@example.com/p alice@example.com m7 7] \
+            a8 [told_stamp] [walktest_msg bob@example.com/p alice@example.com m8 8] \
+            a9 [told_stamp] [j message -from alice@example.com/laptop -to bob@example.com -type chat -id r9 {
+                j displayed -ns urn:xmpp:chat-markers:0 -id m7
+                j store -ns urn:xmpp:hints
+            }]]
+        lappend out [told_seq]
+    } -result {{} a0 {{R bob@example.com} {R bob@example.com} {S bob@example.com a3}} a3 {{R bob@example.com} {S bob@example.com a4} {R bob@example.com} {S bob@example.com a6}} {{R bob@example.com} {S bob@example.com a8}}}
+
+test walk-goes-on-where-the-read-points-never-come \
+    {a server that never answers for the XEP-0490 node holds the walk's page CALL_POINTS_WAIT_MS and no longer} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        walktest_full_with_cursor
+        t storage close_main
+        closetest_capture
+        set was $::tacky_client::CALL_POINTS_WAIT_MS
+        set ::tacky_client::CALL_POINTS_WAIT_MS 50
+        set c [callstate_ready alice@example.com]
+        walktest_page $c [walktest_query $c] [list a1 [told_stamp] [walktest_msg bob@example.com/p alice@example.com m1 1]]
+        set held [told_seq]
+        set ::closetest_wait 0
+        after 200 {set ::closetest_wait 1}
+        vwait ::closetest_wait
+        set ::tacky_client::CALL_POINTS_WAIT_MS $was
+        list $held [told_seq] [llength [closetest_events message <CatchupDone>]]
+    } -result {{} {{S bob@example.com a1}} 1}
+
+test walk-tells-nothing-told-before \
+    {a message told live is not told again by the next session's walk, nor by a new client's, whether the server stamped it with its archive id or not; two live messages that share the sender's id are both told} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        walktest_full_with_cursor
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        walktest_answer $c [walktest_query $c] {}
+        $c conn feed [j message -from peer@example.com/phone -to alice@example.com/res -type chat -id m1 {
+            j body -body live
+            j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id a1
+        }]
+        $c conn feed [closetest_chat alice@example.com peer@example.com/phone m2 "no archive id"]
+        $c conn feed [closetest_chat alice@example.com peer@example.com/phone m2 "nor here"]
+        set out [list [told_seq]]
+        foreach killed {0 1} {
+            if {$killed} { $c destroy } else { $c conn clear }
+            closetest_capture
+            set c [callstate_ready alice@example.com]
+            walktest_answer $c [walktest_query $c] [list \
+                a1 [told_stamp] [walktest_msg peer@example.com/phone alice@example.com m1 live] \
+                a2 [told_stamp] [walktest_msg peer@example.com/phone alice@example.com m2 "no archive id"] \
+                b$killed [told_stamp] [walktest_msg peer@example.com/phone alice@example.com n$killed new]]
+            lappend out [told_seq]
+        }
+        set out
+    } -result {{{S peer@example.com a1} {S peer@example.com {}} {S peer@example.com {}}} {{S peer@example.com b0}} {{S peer@example.com b1}}}
+
+test walk-tells-nothing-the-full-client-filed \
+    {a server that gives live 1:1 messages no archive id (Openfire) leaves the cursor at the last catch-up: the walk does not tell what the full client filed live before the lock, and tells what came after} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [walktest_full_with_cursor]
+        $a conn feed [closetest_chat alice@example.com peer@example.com/phone m1 "seen before the lock"]
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        set q [walktest_query $c]
+        walktest_answer $c $q [list \
+            a1 [told_stamp -5] [walktest_msg peer@example.com/phone alice@example.com/res m1 "seen before the lock"] \
+            a2 [told_stamp] [walktest_msg peer@example.com/phone alice@example.com/res m2 "new"]]
+        list [walktest_bounds $q] [told_seq]
+    } -result {{a0 {}} {{S peer@example.com a2}}}
+
+test walk-the-told-record-is-bounded-by-a-floor \
+    {more messages filed since the cursor than the record holds: the newest are in it, and nothing older than the oldest of them is told by a walk} \
+    {*}$tiers_env -body {
+        set max $::tacky::callinbox::TOLD_MAX
+        set ::tacky::callinbox::TOLD_MAX 2
+        closetest_open $K1 $K2
+        set a [walktest_full_with_cursor]
+        foreach i {1 2 3 4} {
+            $a conn feed [closetest_chat alice@example.com peer$i@example.com/phone m$i $i]
+            after 1100 {set ::closetest_wait 1}
+            vwait ::closetest_wait
+        }
+        # The walk the event loop started meanwhile, ended.
+        set more [walktest_query $a]
+        walktest_run_complete $a
+        if {![$a message walkComplete]} { error "the full client's walk did not end: $more" }
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        walktest_answer $c [walktest_query $c] [concat {*}[lmap i {1 2 3 4 5} {
+            list a$i [told_stamp [expr {$i - 5}]] \
+                [walktest_msg peer$i@example.com/phone alice@example.com/res m$i $i]
+        }]]
+        set ::tacky::callinbox::TOLD_MAX $max
+        told_seq
+    } -result {{S peer5@example.com a5}}
+
+test hints-a-mention-told-first-as-a-room-message-is-told-as-a-mention \
+    {the same room message by MUC/Sub (no mention of us it can see) and by the room's XEP-0452 notification: the mention is told once, after the plain notice or instead of it} \
+    {*}$tiers_env -body {
+        set room room@muc.example.com
+        set sub [j message -from $room -to alice@example.com {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:mucsub:nodes:messages {
+                    j item -id s-m1 {
+                        j message -from $room/Boss -type groupchat -id m1 {
+                            j body -body "ring ring"
+                            j stanza-id -ns urn:xmpp:sid:0 -by $room -id s-m1
+                        }
+                    }
+                }
+            }
+        }]
+        set out {}
+        foreach order {0 1} {
+            closetest_open $K1 $K2
+            set a [callstate_ready alice@example.com]
+            [$a store] commit [list [$a bookmarks PutOp [list jid $room nick Ann autojoin 0]]]
+            t storage close_main
+            closetest_capture
+            set c [callstate_ready alice@example.com]
+            set two [list $sub [told_mmn $room]]
+            foreach m [expr {$order ? [lreverse $two] : $two}] { $c conn feed $m }
+            $c conn feed $sub
+            lappend out [lmap e [closetest_events notify <Sealed>] { dict get $e -mention }]
+            t storage lock
+        }
+        set out
+    } -result {{0 1} 1}
+
+# The same stanzas judged by both tiers: the call tier tells (<Sealed>) of
+# exactly those the unlock's full client, filing them from the inbox,
+# alerts for or shows (notify <Notify>, a mention, an invitation).
+test hints-the-call-tiers-verdict-is-the-full-tiers \
+    {with messages_from_strangers off, each stanza the call tier tells of is one the full tier alerts for at the unlock, and each it keeps quiet about one the full tier drops or files without an alert; without the full tier's grace (notify_grace_ms 0), which holds its alerts for a while after we were at another device and which the call tier has none of} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        t setting set -key messages_from_strangers -value 0
+        t setting set -key notify_delay_ms -value 0
+        # The carbon says we are at another device: no grace for it here.
+        t setting set -key notify_grace_ms -value 0
+        set a [callstate_ready alice@example.com]
+        callstate_roster $a {
+            c1@example.com both c2@example.com from c3@example.com to c4@example.com both
+            c5@example.com both c6@example.com none telegram.example.com both irc.example.com from
+        }
+        set room room@muc.example.com
+        set fake fake@evil.example
+        [$a store] commit [list [$a bookmarks PutOp [list jid $room nick Ann autojoin 0]] \
+            [$a bookmarks PutOp [list jid r@rooms.example.org nick Ann autojoin 0]]]
+        callstate_listed $a {svc.example.net other.example.net}
+        # This rig publishes no OMEMO identity: the device it would name.
+        mock_rename ::tacky_omemo device_id device_id.real
+        mock_proc ::tacky_omemo device_id {args} { return 7 }
+        t storage close_main
+        mock_rename ::tacky_omemo device_id {}
+        mock_rename ::tacky_omemo device_id.real device_id
+        set c [callstate_ready alice@example.com]
+        set omemo {{from rid id} {
+            j message -from $from -type chat -id $id {
+                j encrypted -ns eu.siacs.conversations.axolotl {
+                    j header -sid 1 { j key -rid $rid -body AA; j iv -body AA }
+                    j payload -body AAAA
+                }
+            }
+        }}
+        set said {{from id} { j message -from $from -to alice@example.com/res -type chat -id $id { j body -body $id } }}
+        set direct {{from id} { j message -from $from -to alice@example.com -id $id { j x -ns jabber:x:conference -jid r-$id@muc.example.net } }}
+        set cases [list \
+            contact   [apply $said c1@example.com/x contact] \
+            subfrom   [apply $said c2@example.com/x subfrom] \
+            subto     [apply $said c3@example.com/x subto] \
+            subnone   [apply $said c6@example.com/x subnone] \
+            stranger  [apply $said eve@example.net/x stranger] \
+            gwuser    [apply $said 77@telegram.example.com gwuser] \
+            gwfrom    [apply $said 77@irc.example.com gwfrom] \
+            ownserver [apply $said example.com ownserver] \
+            subdomain [apply $said muc.example.com subdomain] \
+            listed    [apply $said svc.example.net listed] \
+            rosterdom [apply $said irc.example.com rosterdom] \
+            roomsvc   [apply $said rooms.example.org roomsvc] \
+            server    [apply $said example.net server] \
+            domwrote  [told_wrote wrote.example.net] \
+            domanswer [apply $said wrote.example.net domanswer] \
+            dominvite [apply $direct example.net dominvite] \
+            carbon    [told_wrote dan@example.net] \
+            answer    [apply $said dan@example.net/x answer] \
+            secret    [j message -from eve@example.net/x -type chat -id secret { j body -body ?OTRv3? }] \
+            unkeyed   [apply $omemo c4@example.com/x 4294967 unkeyed] \
+            receipt   [j message -from c1@example.com/x -type chat -id receipt { j received -ns urn:xmpp:receipts -id o9 }] \
+            mention   [told_mmn $room mention] \
+            fakement  [told_mmn $fake fakement] \
+            pm        [j message -from $fake/Eve -type chat -id pm { j body -body pm; j x -ns http://jabber.org/protocol/muc#user }] \
+            line      [j message -from $fake/Eve -type groupchat -id line { j body -body line }] \
+            dinvite   [apply $direct c5@example.com/x dinvite] \
+            dstranger [apply $direct eve@example.net/x dstranger] \
+            rknown    [told_relayed $room eve@example.net rknown] \
+            rstranger [told_relayed r1@muc.example.net eve@example.net rstranger] \
+            rcontact  [told_relayed r2@muc.example.net c1@example.com rcontact]]
+        set call {}
+        foreach {name m} $cases {
+            closetest_capture
+            $c conn feed $m
+            if {[llength [closetest_events notify <Sealed>]]} { lappend call $name }
+        }
+        closetest_capture
+        t storage unlock -mainKey $K2
+        set f [callstate_ready alice@example.com]
+        # The unknown room the contact invites to says it is one.
+        foreach w [$f conn get_written] {
+            if {[xsearch $w -get @to] ne "r2@muc.example.net"} continue
+            $f conn feed [j iq -type result -from r2@muc.example.net -id [xsearch $w -get @id] {
+                j query -ns http://jabber.org/protocol/disco#info { j identity -category conference -type text }
+            }]
+        }
+        set ::closetest_wait 0
+        after 300 {set ::closetest_wait 1}
+        vwait ::closetest_wait
+        set ids [concat [lmap e [closetest_events notify <Notify>] { dict get $e -id }] \
+            [lmap e [closetest_events message <Mentioned>] { regsub {^s-} [dict get $e -id] {} }]]
+        set full {}
+        foreach {name m} $cases { if {$name in $ids} { lappend full $name } }
+        list $call [expr {$call eq $full ? "same" : $full}]
+    } -result {{contact subfrom subto gwuser ownserver subdomain listed rosterdom roomsvc domanswer answer mention dinvite rknown rcontact} same}
+
+# The re-review of 2026-12-24.
+proc told_bookmark {from room} {
+    j message -from $from -to alice@example.com/res -type headline {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:bookmarks:1 {
+                j item -id $room { j conference -ns urn:xmpp:bookmarks:1 -name New { j nick -body Ann } }
+            }
+        }
+    }
+}
+
+test hints-a-room-bookmarked-on-another-device-is-ours \
+    {our own account's urn:xmpp:bookmarks:1 event makes its room ours, for a new client and through an unlock without a session too: its mention notice is told and our echo by the bookmark's nick is not; an event from anyone else, or from a resource of ours, makes none; the call tier's caps ask for the events} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        t setting set -key messages_from_strangers -value 0
+        set a [callstate_ready alice@example.com]
+        callstate_roster $a
+        t storage close_main
+        set c [callstate_ready alice@example.com]
+        $c conn feed [told_bookmark alice@example.com new@muc.example.com]
+        $c conn feed [told_bookmark eve@example.net fake@evil.example]
+        $c conn feed [told_bookmark alice@example.com/x fake2@evil.example]
+        set out [expr {"urn:xmpp:bookmarks:1+notify" in [xsearch [$c caps BuildQueryNode] feature -gather @var]}]
+        foreach unlocked {0 1} {
+            $c destroy
+            if {$unlocked} {
+                t storage unlock -mainKey $K2
+                t client alice@example.com
+                t storage close_main
+            }
+            closetest_capture
+            set c [callstate_ready alice@example.com]
+            foreach room {new@muc.example.com fake@evil.example fake2@evil.example} {
+                $c conn feed [told_mmn $room m$unlocked]
+            }
+            $c conn feed [j message -from new@muc.example.com/Ann -type groupchat -id e { j body -body mine }]
+            lappend out [lmap e [closetest_events notify <Sealed>] { dict get $e -chat }]
+        }
+        set out
+    } -result {1 new@muc.example.com new@muc.example.com}
+
+test walk-the-host-is-told-before-the-record-says-so \
+    {a message, live or of a walk's page, is told before it is sealed and recorded as told: a process killed between the two is sent it again and tells it again} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        walktest_full_with_cursor
+        t storage close_main
+        set c [callstate_ready alice@example.com]
+        set ::told_at {}
+        catch {rename ::tacky {}}
+        proc ::tacky {verb args} {
+            if {$verb ne "emit" || [lindex $args 1] ne "<Sealed>"} return
+            set cs [t storage store]
+            lappend ::told_at [list [closetest_inbox alice@example.com] \
+                [dict size [dict get [::tacky::callinbox::told $cs alice@example.com] keys]] \
+                [lindex [walktest_cursor alice@example.com] 0]]
+        }
+        set was [dict size [dict get [::tacky::callinbox::told [t storage store] alice@example.com] keys]]
+        $c conn feed [closetest_chat alice@example.com peer@example.com/x m1 live]
+        walktest_answer $c [walktest_query $c] [list a1 [told_stamp] [walktest_msg peer@example.com/x alice@example.com m2 walked]]
+        list [lmap t $::told_at { lset t 1 [expr {[lindex $t 1] - $was}] }] [closetest_inbox alice@example.com] \
+            [expr {[dict size [dict get [::tacky::callinbox::told [t storage store] alice@example.com] keys]] - $was}] \
+            [lindex [walktest_cursor alice@example.com] 0]
+    } -result {{{0 0 a0} {1 1 a0}} 2 2 a1}
+
+test walk-a-reused-message-id-is-another-message \
+    {on a server with no live archive ids the walk's copy of a message told live is known by its own id once: a later message under the same id is told, also where the first was read on another device; the same page again tells neither} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        walktest_full_with_cursor
+        t storage close_main
+        set c [callstate_ready alice@example.com]
+        $c conn feed [closetest_chat alice@example.com peer@example.com/x 1 first]
+        $c conn feed [closetest_chat alice@example.com bob@example.com/x 1 first]
+        set page [list a1 [told_stamp] [walktest_msg peer@example.com/x alice@example.com 1 first] \
+            a2 [told_stamp] [walktest_msg peer@example.com/y alice@example.com 1 second] \
+            a3 [told_stamp] [walktest_msg bob@example.com/x alice@example.com 1 first] \
+            a4 [told_stamp] [walktest_msg bob@example.com/x alice@example.com 1 second]]
+        set out {}
+        foreach again {0 1} {
+            set iq [readpts_session $c]
+            closetest_capture
+            readpts_answer $c $iq [list bob@example.com a3 alice@example.com]
+            walktest_page $c [walktest_query $c] $page
+            lappend out [lsearch -all -inline -index 0 [told_seq] S]
+        }
+        set out
+    } -result {{{S peer@example.com a2} {S bob@example.com a4}} {}}
+
+test walk-no-floor-where-the-full-clients-walk-stopped-short \
+    {a full client whose archive walk had not ended says nothing of the messages it does not list: more filed than the record holds, an older one it never had is told} \
+    {*}$tiers_env -body {
+        set max $::tacky::callinbox::TOLD_MAX
+        set ::tacky::callinbox::TOLD_MAX 2
+        closetest_open $K1 $K2
+        walktest_full_with_cursor
+        set a [callstate_ready alice@example.com]
+        foreach i {1 2 3} { $a conn feed [closetest_chat alice@example.com peer$i@example.com/x m$i $i] }
+        set complete [$a message walkComplete]
+        t storage close_main
+        set ::tacky::callinbox::TOLD_MAX $max
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        walktest_answer $c [walktest_query $c] [list \
+            a1 [told_stamp -120] [walktest_msg bob@example.com/x alice@example.com b1 "never had"]]
+        list $complete [told_seq]
+    } -result {0 {{S bob@example.com a1}}}
+
+test hints-before-the-first-bookmarks-any-room-may-be-ours \
+    {locked before the bookmarks were ever read, any room's mention notice is told, a timeout or a passing error saying nothing; read once, empty, none there or refused for good, only a known room's} \
+    {*}$tiers_env -body {
+        set out {}
+        foreach answer {none {wait internal-server-error} {wait remote-server-timeout} {cancel undefined-condition}
+                {cancel item-not-found} {auth forbidden} {cancel service-unavailable} empty} {
+            closetest_open $K1 $K2
+            t setting set -key messages_from_strangers -value 0
+            set a [callstate_ready alice@example.com]
+            if {$answer ne "none"} {
+                $a conn clear
+                $a bookmarks request
+                set id [xsearch [lindex [$a conn get_written] end] -get @id]
+                $a conn feed [if {$answer eq "empty"} {
+                    j iq -type result -id $id { j pubsub -ns http://jabber.org/protocol/pubsub { j items -node urn:xmpp:bookmarks:1 } }
+                } else {
+                    j iq -type error -id $id { j error -type [lindex $answer 0] { j [lindex $answer 1] -ns urn:ietf:params:xml:ns:xmpp-stanzas } }
+                }]
+            }
+            t storage close_main
+            closetest_capture
+            set c [callstate_ready alice@example.com]
+            $c conn feed [told_mmn some@muc.example.com]
+            lappend out [llength [closetest_events notify <Sealed>]]
+            t storage lock
+            if {$answer ne "none"} {
+                # The next account reads its list anew.
+                t storage unlock -key $K1 -mainKey $K2
+                set a [t client alice@example.com]
+                [$a store] commit [list [::tacky::core::storage::op_module_delete [$a account_id] bookmarks filed]]
+                t storage lock
+            }
+        }
+        set out
+    } -result {1 1 1 1 0 0 0 0}
+
+# Issue #141: a sender without a node is anyone's server.
+test hints-a-bare-domain-is-a-stranger-unless-known \
+    {strangers off and our server's whole disco#items list kept, as search.tcl writes it from the answer: a bare domain is told of only when it is our own or under it (never merely ending like it), listed, in the roster at any subscription, the service of a room of ours (bookmarked elsewhere since too), pushed into the roster or written to since; with strangers on, with no list or only a cut one ever kept, or by hints from before, every one is} \
+    {*}$tiers_env -body {
+        set from {example.com deep.sub.example.com badexample.com svc.example.net gw.example.org muc.example.net muc2.example.net pushed.example.net wrote.example.net evil.example}
+        set out {}
+        foreach {strangers whole} {0 none 0 0 0 1 1 1} {
+            closetest_open $K1 $K2
+            t setting set -key messages_from_strangers -value $strangers
+            set a [callstate_ready alice@example.com]
+            callstate_roster $a {gw.example.org none}
+            [$a store] commit [list [$a bookmarks PutOp {jid room@muc.example.net nick Ann autojoin 0}]]
+            if {$whole ne "none"} { callstate_listed $a {svc.example.net other.example.net} $whole }
+            t storage close_main
+            set c [callstate_ready alice@example.com]
+            $c conn feed [told_bookmark alice@example.com new@muc2.example.net]
+            $c conn feed [j iq -type set -id p1 -from alice@example.com {
+                j query -ns jabber:iq:roster { j item -jid pushed.example.net -subscription none }
+            }]
+            $c conn feed [told_wrote wrote.example.net]
+            closetest_capture
+            foreach d $from { $c conn feed [closetest_chat alice@example.com $d m-$d hi] }
+            set told [lmap e [closetest_events notify <Sealed>] { dict get $e -chat }]
+            lappend out [lmap d $from { if {$d in $told} continue; set d }]
+            t storage lock
+        }
+        lappend out [hinttest_kinds [hinttest_hints] [list [closetest_chat alice@example.com evil.example m1 hi]]]
+    } -result {{} {} {badexample.com evil.example} {} chat}
+
+test hints-one-broken-source-takes-no-other-with-it \
+    {a value no JID (or no list) in one source of the hints opens that door alone and the hints are written: a contact added since is told of, a stranger still is not where the list of domains is the broken one} \
+    {*}$tiers_env -body {
+        set out {}
+        foreach case {none domains roster told rooms} {
+            closetest_open $K1 $K2
+            t setting set -key messages_from_strangers -value 0
+            set a [callstate_ready alice@example.com]
+            callstate_roster $a {old@example.com both}
+            callstate_listed $a svc.example.net
+            t storage close_main
+            t storage unlock -mainKey $K2
+            set a [callstate_ready alice@example.com]
+            keep_roster_push $a new@example.com
+            switch $case {
+                domains {
+                    [$a store] commit [list [::tacky::core::storage::op_module_put_text \
+                        [$a account_id] search listed {whole 1 jids {a@@b c}}]]
+                    # Read again by a client that has not.
+                    $a destroy
+                    set a [callstate_ready alice@example.com]
+                }
+                roster { [$a store] commit [list [::tacky::core::storage::op_roster_put \
+                    [$a account_id] "x@@y@" -subscription both]] }
+                rooms { [$a store] commit [list [$a bookmarks PutOp {jid "x@@y@" nick Ann autojoin 0}]] }
+                told { [t storage store] commit [list [::tacky::callinbox::cursor_op [t storage store] \
+                    alice@example.com a0 1]]
+                    mock_rename ::tacky_messagestore receivedSince receivedSince.real
+                    mock_proc ::tacky_messagestore receivedSince {s l} { error "disk I/O error" } }
+            }
+            t storage close_main
+            if {$case eq "told"} {
+                mock_rename ::tacky_messagestore receivedSince {}
+                mock_rename ::tacky_messagestore receivedSince.real receivedSince
+            }
+            closetest_capture
+            set c [callstate_ready alice@example.com]
+            foreach from {new@example.com eve@example.net evil.example} {
+                $c conn feed [closetest_chat alice@example.com $from m-$from hi]
+            }
+            $c conn feed [told_mmn some@muc.example.net]
+            lappend out [lmap e [closetest_events notify <Sealed>] { dict get $e -chat }]
+            t storage lock
+        }
+        set out
+    } -result {new@example.com {new@example.com evil.example} {new@example.com eve@example.net evil.example} new@example.com {new@example.com evil.example some@muc.example.net}}
+
+test hints-the-service-of-a-mux-room-is-known \
+    {the service of a room joined natively over MUX is no stranger to the locked device, as to the full tier (mux servesRoom)} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        t setting set -key messages_from_strangers -value 0
+        set a [callstate_ready alice@example.com]
+        callstate_roster $a
+        callstate_listed $a {svc.example.net other.example.net}
+        mock_rename ::tacky_mux roomServices roomServices.real
+        mock_proc ::tacky_mux roomServices {} { return mux.example.org }
+        set full [$a message KnownDomain mux.example.org]
+        t storage close_main
+        mock_rename ::tacky_mux roomServices {}
+        mock_rename ::tacky_mux roomServices.real roomServices
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        foreach from {mux.example.org evil.example} { $c conn feed [closetest_chat alice@example.com $from m-$from hi] }
+        list $full [lmap e [closetest_events notify <Sealed>] { dict get $e -chat }]
+    } -result {1 mux.example.org}

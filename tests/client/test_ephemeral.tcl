@@ -18,6 +18,7 @@ set eph_common [tacky_env -mock conn -account $acc -extra-setup {
     $::_client conn fire_ready 0
     $::_client roster StoreItem [j item -jid alice@example.com -subscription both]
     $::_client omemo set_enabled -jid alice@example.com -value 0
+    $::_client omemo set_enabled -jid 42@tg.example.com -value 0
     $::_client conn clear
     set ::eph_events {}
     tacky listen -tag eph1 ephemeral <TimerChanged> {apply {{ev} {

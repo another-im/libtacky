@@ -3803,8 +3803,8 @@ tacky::type tacky_message {
         # once as <Blocked>, so a client may count it. What passes mirrors
         # mod_block_strangers's allow rules: a roster contact, a user of a
         # transport we are subscribed to (allow_transports: the sender's
-        # domain a bare domain JID in the roster at to or both), a server
-        # or component (no node), a joined room (its occupants' PMs are
+        # domain a bare domain JID in the roster at to or both), our own
+        # server and the bare domains KnownDomain names, a joined room (its occupants' PMs are
         # claimed by the MUC module before this), and our own copies. A subscription request is
         # presence and never comes here. The modules ahead of this one in
         # the chain that would answer a stranger on their own -- omemo (a
@@ -4287,16 +4287,17 @@ tacky::type tacky_message {
         }
     }
 
-    # Whether the stranger rule drops a stanza from $fromBare (see OnMessage).
+    # Whether the stranger rule drops a stanza from $fromBare (see OnMessage);
+    # $answered 1 for one we would answer, a call or a file offer (IsStranger).
     # The account's privacy choice `messages_from_strangers` (since 1.4.0,
     # privacy.tcl: the account's value, else the installation's) is "0"
     # unless set; "1" is the open door every client had before it.
-    method StrangerBlocked {fromBare stanza} {
+    method StrangerBlocked {fromBare stanza {answered 0}} {
         # A client with no backend behind it (a bare fixture) has no settings
         # and so no rule; with one, an unset value reads as "0".
         if {[catch {tacky_privacy_value $client messages_from_strangers} v]} { return 0 }
         if {$v ne "" && $v ne "0"} { return 0 }
-        $self IsStranger $fromBare $stanza
+        $self IsStranger $fromBare $stanza $answered
     }
 
     # The stranger rule for a call propose (calls.tcl HandleJmiPropose): the
@@ -4306,20 +4307,27 @@ tacky::type tacky_message {
     # rule's own judgement (IsStranger), so the two never disagree on that.
     method CallStrangerBlocked {fromBare stanza} {
         if {[catch {tacky_privacy_value $client calls_from_strangers} v]} { return 0 }
-        if {$v eq ""} { return [$self StrangerBlocked $fromBare $stanza] }
+        if {$v eq ""} { return [$self StrangerBlocked $fromBare $stanza 1] }
         if {$v ne "0"} { return 0 }
-        $self IsStranger $fromBare $stanza
+        $self IsStranger $fromBare $stanza 1
     }
 
     # Whether $fromBare is a stranger to this account for $stanza, whatever
-    # the settings say: what mod_block_strangers would not admit.
-    method IsStranger {fromBare stanza} {
+    # the settings say: what mod_block_strangers would not admit. $answered
+    # as StrangerBlocked has it: until our server's list and the roster were
+    # ever here (DomainsTold) an unknown bare domain may be a service of
+    # ours, so its message passes; its call or file offer, whose answer says
+    # we are online, does not.
+    method IsStranger {fromBare stanza {answered 0}} {
         # Every type but an error (the bounce of a stanza of ours, which
         # OnMessage handles before this): a headline or a groupchat from a
         # stranger is as unasked-for as a chat.
         if {[xsearch $stanza -get @type] eq "error"} { return 0 }
-        # A server or a component (a gateway, a MUC service) has no node.
-        if {[string first @ $fromBare] < 0} { return 0 }
+        # A bare domain (a server, a gateway, a MUC service) is anyone's to
+        # run: only one we know is no stranger (issue #141). Any other is
+        # judged below as a user is: one we wrote to may answer.
+        if {[string first @ $fromBare] < 0 && ([$self KnownDomain $fromBare]
+                || (!$answered && ![$self DomainsTold]))} { return 0 }
         if {[catch {$client muc is_joined -jid $fromBare} joined] == 0 && $joined} { return 0 }
         # A room we are subscribed to (MUC/Sub) is as much ours as a joined one.
         if {[catch {$client muc Subscribed $fromBare} sub] == 0 && $sub} { return 0 }
@@ -4353,6 +4361,68 @@ tacky::type tacky_message {
         if {[$client has mux] && [catch {$client mux ServiceTraffic $fromBare $stanza} st] == 0
                 && $st} { return 0 }
         return 1
+    }
+
+    # Whether the bare domain $domain is ours to hear: the account's own
+    # server or a subdomain of it (nobody else runs one, and the server may
+    # not list it), a service its disco#items lists (search.tcl `listed`, by
+    # the last answer kept), a domain in the roster (a gateway, whatever its
+    # subscription), or the service of a room of ours (RoomService).
+    method KnownDomain {domain} {
+        set domain [jid norm $domain]
+        if {[own_domain $domain [$client cget -jid]]} { return 1 }
+        if {![catch {$client search listed $domain} listed] && $listed} { return 1 }
+        if {![catch {$client roster itemOf $domain} item] && $item ne ""} { return 1 }
+        $self RoomService $domain
+    }
+
+    # Whether $domain serves a room we are in or joining, are subscribed to
+    # or have bookmarked.
+    method RoomService {domain} {
+        expr {$domain in [$self RoomServices]}
+    }
+
+    method RoomServices {} {
+        set out {}
+        if {[$client has mux]} { catch {lappend out {*}[$client mux roomServices]} }
+        set rooms {}
+        catch {lappend rooms {*}[dict keys [$client muc Occupancies]]}
+        catch {lappend rooms {*}[$client muc SubscribedRooms]}
+        catch {lappend rooms {*}[lmap r [$client bookmarks Rows] { dict get $r jid }]}
+        foreach room $rooms { catch {lappend out [jid norm [jid domain $room]]} }
+        return $out
+    }
+
+    # Whether DOMAIN (normalised) is the server of OWNJID or a subdomain of
+    # it: KnownDomain's, and the call tier's, which has no message module
+    # (callinbox.tcl stranger).
+    proc own_domain {domain ownJid} {
+        set own [jid norm [jid domain $ownJid]]
+        expr {$domain eq $own || [string equal .$own \
+            [string range $domain end-[string length $own] end]]}
+    }
+
+    # Every domain KnownDomain names but those own_domain does, for the call
+    # tier's hints (client.tcl CallInboxHints). Raises where one of its
+    # sources cannot be read.
+    method KnownDomains {} {
+        set out [$client search listedDomains]
+        foreach item [$client roster get] {
+            set b [dict get $item jid]
+            if {[string first @ $b] < 0} { lappend out $b }
+        }
+        lappend out {*}[$self RoomServices]
+        lsort -unique [lmap d $out { jid norm $d }]
+    }
+
+    # Whether what tells a domain of ours was ever here: a whole list of our
+    # server's services (search.tcl) and the roster (an anonymous account
+    # has none), this stream's or an earlier one's kept.
+    method DomainsTold {} {
+        if {[catch {$client search listedEver} ever]} { return 0 }
+        if {!$ever} { return 0 }
+        if {![catch {$client anonymous} anon] && $anon} { return 1 }
+        expr {![catch {$client roster filed} filed] && $filed}
     }
 
     # XEP-0085 in: a peer's <composing/>, <paused/>, <active/>, <inactive/>
@@ -6593,6 +6663,29 @@ tacky::type tacky_message {
             [jid resource [$client cget -jid]]]
     }
 
+    # Who we are to the readers of $chatJid, a room or one of its private
+    # chats (room/nick): room/ournick, the room alone where no nick of ours
+    # is known. Our own JID goes into no such chat (issue #140): in a
+    # semi-anonymous room its reader does not know it.
+    method OwnAddressIn {chatJid} {
+        regsub {\?join$} $chatJid {} room
+        set room [jid norm [jid bare $room]]
+        set nick ""
+        catch {set nick [$self MyNickFor $room]}
+        if {$nick eq "" && ![catch {$client bookmarks Row $room} bm] && $bm ne ""} {
+            set nick [dict get $bm nick]
+        }
+        if {$nick eq ""} {string cat $room} else {string cat $room/$nick}
+    }
+
+    # $jid, or our address in $chatJid (OwnAddressIn) where that is a room's
+    # chat and $jid our own.
+    method AuthorIn {chatJid jid} {
+        if {$jid eq "" || ![IsMucChatJid $chatJid] || [catch {jid norm [jid bare $jid]} bare]
+                || $bare ne [jid norm [jid bare [$client cget -jid]]]} { return $jid }
+        $self OwnAddressIn $chatJid
+    }
+
     # {receipt markers}: whether a message to $chatJid asks for an XEP-0184
     # receipt and XEP-0333 markers. A bare JID's contact is asked both, as
     # any of its devices may answer. A full JID -- a room's private chat
@@ -6757,7 +6850,7 @@ tacky::type tacky_message {
             lappend pointers $replaceNode
         }
         if {$replyId ne ""} {
-            set replyNode [j reply -ns urn:xmpp:reply:0 -to $replyTo -id $replyId]
+            set replyNode [j reply -ns urn:xmpp:reply:0 -to [$self AuthorIn $chatJid $replyTo] -id $replyId]
             lappend pointers $replyNode
             # XEP-0428: the quote the body starts with. Its offsets index the
             # body it travels with, so under OMEMO 2 it rides inside the
@@ -12216,6 +12309,12 @@ tacky::type tacky_message {
         # A forward of a forward names the original's author, date and ids,
         # not whoever forwarded it last (ForwardOfForward).
         set header [$self ForwardOfForward $row $header]
+        # Words of our own go into a room's chat under our address there.
+        set author [$self AuthorIn $target [dict get $header from]]
+        if {$author ne [dict get $header from]} {
+            dict set header from $author
+            dict set header name [jid resource $author]
+        }
         # A file's caption is the row's words when one is attached to it
         # (XEP-0367, folded by FoldCaption; or ours still waiting to go),
         # as the view shows it (messagestore RowToDict): the row's own body

@@ -60,7 +60,9 @@
 # occupant's, never taken as a challenge, and goes on to muc as the
 # occupant's message -- and from a
 # sender the stranger rule admits (message.tcl StrangerBlocked: a roster
-# contact, a component, or anyone with messages_from_strangers open), the
+# contact, a service our server lists, or anyone with
+# messages_from_strangers open) or from the server of a user the rule admits,
+# whom its form names (AsksForReached), the
 # last marked -known 0 so the host can say so. A stranger's is dropped
 # whole, and goes to message.tcl so the rule tells it as <Blocked>, like
 # every other stanza of theirs: it carried a body, a form and inline images
@@ -245,7 +247,8 @@ tacky::type tacky_captcha {
         # admits, which the host is told is not known. A stranger's goes to
         # message.tcl as it is, whose rule drops it and tells it as <Blocked>.
         set known [$self Known $from]
-        if {!$known && [$self StrangerBlocked $from $stanza]} {
+        if {!$known && [$self StrangerBlocked $from $stanza]
+                && ![$self AsksForReached $from $captcha $stanza]} {
             jlog debug "captcha from $from dropped: no subscription and messages_from_strangers is off"
             $client message OnMessage $stanza
             return 1
@@ -499,6 +502,24 @@ tacky::type tacky_captcha {
         if {![catch {$client message IsKnownRoom $bare} known] && $known} { return 1 }
         if {![catch {$client muc IsKnown $bare} known] && $known} { return 1 }
         return [$self Subscribing $bare]
+    }
+
+    # Whether a bare domain asks for a user of its own whom the rule admits
+    # (one we wrote to, asked to subscribe to, or have as a contact): the
+    # server of the party our stanza went to challenges it in its own name,
+    # the form's hidden `from` being that party (XEP-0158 3.1).
+    method AsksForReached {from captcha stanza} {
+        set domain [jid norm [jid bare $from]]
+        if {[jid username $domain] ne ""} { return 0 }
+        foreach f [xsearch $captcha x -ns $NS_DATA field] {
+            if {[xsearch $f -get @var] ne "from"} continue
+            set whom [string trim [lindex [xsearch $f value -gather body] 0]]
+            if {![jid valid $whom] || [jid username $whom] eq ""} { return 0 }
+            set whom [jid norm [jid bare $whom]]
+            if {[jid domain $whom] ne $domain} { return 0 }
+            return [expr {![$self StrangerBlocked $whom $stanza]}]
+        }
+        return 0
     }
 
     # Whether message.tcl's stranger rule drops a stanza from $from (its

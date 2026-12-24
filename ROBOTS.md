@@ -3036,7 +3036,19 @@ walk's anchor taken first), feeds them through HandleStanza with a
 batch and then deletes them; `notify <Sealed>` tells who wrote, never
 what, and `notify <SealedRead>` that a chat was read or written on another
 device (`callinbox::read_by_us`: a sent carbon with content or
-`<displayed/>`, a XEP-0490 event of ours).
+`<displayed/>`, a XEP-0490 event of ours). Since 1.4.3 `callinbox::tell`
+filters and marks the notice by the hints DemoteClients has each full
+client write (tacky_client CallInboxHints, module_state callinbox/hints:
+the stranger rule's setting, the admitted JIDs and, once
+message DomainsTold, the known bare domains (message KnownDomains), the OMEMO device, our
+nick and occupant id per known room, muc_legacy_mentions; keyed hashes,
+the addresses' cut to 24 bits), the call tier adding whom we write to,
+whom a roster push admits and the rooms our own bookmarks events name in
+the commit that seals the row (the host is told before it: twice, never
+not at all); the walk tells
+its pages (CallPageNotices) once the XEP-0490 node has answered, nothing
+read elsewhere and nothing in callinbox/told, the keyed record of what was
+told or filed before the lock.
 It still acks and drops, logged and counted at info when the client goes,
 where it cannot seal: no inbox key yet (no full client since 1.1.3), the
 inbox past 50,000 rows or 64 MiB, no accounts.db handed in (-call-store).
@@ -3197,6 +3209,34 @@ repeat-suppression), as for an invitation. Other types, gateways at
 from/none and other domains are unchanged. Tests at the end of
 `tests/client/test_roster.tcl`.
 `tests/client/test_message_gateway_history.tcl` is the suite.
+
+**The disappearing timer's negotiation is sealed (issue #17, the owner's
+ruling, since 1.4.3).** ephemeral.tcl `Form`: `omemo encrypt_bodiless ...
+all`, the clear copy beside for a 0.3-only device, clear where no OMEMO 2
+device is reached; held for keys (`Held`, FlushHeld), refused on TERMINAL.
+A clear copy for old readers (before 1.2.0-rc3) is not sent.
+
+**No clear marker of a sealed mention (issue #58, the owner's ruling).** A
+mention inside an OMEMO 2 or MLS room message is invisible to the server, so
+mod_apush pushes nothing for it from a mentions-only room. A marker beside
+the envelope would name to the server whom the message mentions: do not add
+one.
+
+**A bare domain is a stranger unless known (issue #141, since 1.4.3).**
+Until then every sender without a node passed the stranger rule, so any
+domain could ring and be answered `<ringing/>`. message.tcl KnownDomain
+admits our own server and its subdomains (nobody else runs one, and it
+covers a service it hides or added since), what its disco#items last listed
+(search.tcl `listed`, module state `search listed`: a whole answer replaces
+the kept list, one cut short or refused adds to it), a domain in the roster
+at any subscription, and the service of a room we are in, joining,
+subscribed to or have bookmarked (RoomService, MUX's too); any other is
+judged as a user is (written to, asked for). Decided at once, never held: a
+stanza is acked once the chain had it. Until a whole list and a roster were
+ever here (DomainsTold) an unknown domain's message passes, while its call
+or file offer (IsStranger's `answered`) is not answered. A CAPTCHA from the
+server of someone we wrote to, whom its form names, is still taken
+(captcha.tcl AsksForReached).
 
 **Stickers (XEP-0449 0.2.0, 1.0.6).** stickers.tcl keeps the account's
 packs in two tables made in place (STICKER_SQL, and chat_message's

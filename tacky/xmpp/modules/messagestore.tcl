@@ -1380,6 +1380,14 @@ tacky::type tacky_messagestore {
         return $ts
     }
 
+    # Whether $replyTo names us in a room's private chat $chat (room/nick):
+    # the row's $from is our bare JID, the reply says room/ournick
+    # (message.tcl OwnAddressIn), an address of the room's not the chat's.
+    proc IsOwnInPm {chat from replyTo} {
+        expr {![IsRoomChatJid $chat] && [string first / $from] < 0
+            && $replyTo ne $chat && [Bare $replyTo] eq [Bare $chat]}
+    }
+
     # resolveReply's lookup of one id, aliases aside; by the stanza-id
     # alone when $strict.
     proc ReplyTargetTs {db account jid replyId replyTo strict} {
@@ -1412,6 +1420,7 @@ tacky::type tacky_messagestore {
         if {[llength $candidates] == 2 && !$isMuc} { return [lindex $candidates 0] }
         foreach {ts from} $candidates {
             if {$replyTo eq "" || ($isMuc && $from eq $replyTo)
+                || ($isMuc && [IsOwnInPm $jid $from $replyTo])
                 || (!$isMuc && [Bare $from] eq [Bare $replyTo])} {
                 return $ts
             }
@@ -2896,6 +2905,35 @@ tacky::type tacky_messagestore {
             }
         }
         return 0
+    }
+
+    # The chats holding a message of ours (an own_id), each once: who the
+    # stranger rule admits for having been written to (hasOwn), for the
+    # call tier's hints (client.tcl CallInboxHints).
+    method ownChats {} {
+        Hinted eval $db {SELECT DISTINCT chat_jid FROM chat_message INDEXED BY chat_message_own_id
+            WHERE account_id=$account AND own_id != ''}
+    }
+
+    # The newest $limit messages from others in the 1:1 chats stamped $since
+    # or later, oldest first, as a flat list {chat timestamp server_id
+    # origin_id ...}: what the call tier's walk is not to tell again
+    # (client.tcl CallFiledAsTold). Chat by chat down the primary key, as
+    # newestArchived.
+    method receivedSince {since limit} {
+        $db eval {WITH RECURSIVE chats(jid) AS (
+                SELECT MIN(chat_jid) FROM chat_message WHERE account_id=$account
+                UNION ALL
+                SELECT (SELECT MIN(chat_jid) FROM chat_message
+                        WHERE account_id=$account AND chat_jid > chats.jid)
+                    FROM chats WHERE chats.jid IS NOT NULL)
+            SELECT chat_jid, timestamp, server_id, origin_id FROM (
+                SELECT m.chat_jid, m.timestamp, m.server_id, m.origin_id
+                FROM chats CROSS JOIN chat_message m
+                WHERE m.account_id=$account AND m.chat_jid=chats.jid AND m.timestamp >= $since
+                  AND m.kind='message' AND m.own_id='' AND chats.jid NOT LIKE '%?join'
+                ORDER BY m.timestamp DESC LIMIT $limit)
+            ORDER BY timestamp}
     }
 
     # Whether $chatJid holds a row of ours: one with an own id, which our

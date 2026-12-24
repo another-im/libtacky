@@ -1131,6 +1131,17 @@ tacky::type tacky_mux {
         {*}$next {*}$args
     }
 
+    # Whether $domain is the service of a room we are in, or of one whose
+    # create is still out (message.tcl RoomService).
+    method servesRoom {domain} {
+        expr {$domain in [$self roomServices]}
+    }
+
+    # Those services (message.tcl RoomServices).
+    method roomServices {} {
+        concat [dict keys $Creating] [lmap room [dict keys $Joined] { jid domain $room }]
+    }
+
     # Whether a headline from the bare JID $from is a MUX service's own
     # traffic for us (message.tcl IsStranger, since 1.3.0-rc7): a space
     # node item, a voice channel's #participants retraction after we left

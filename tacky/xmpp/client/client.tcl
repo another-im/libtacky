@@ -1081,6 +1081,9 @@ tacky::type tacky_type {
             # Where the call tier's archive walk starts: the newest message
             # this client filed (tacky_client CallInboxCursor).
             catch {$client CallInboxCursor}
+            # What the call tier needs of the shut main tier to tell only
+            # what the full tier would alert for (tacky_client CallInboxHints).
+            catch {$client CallInboxHints}
             # What it knew of where the chats were read, for the call tier.
             if {![catch {$client message readPointsKnown} known]
                     && [lindex $known 0]} {

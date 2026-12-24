@@ -67,8 +67,9 @@ tacky::type tacky_client {
     # The walk's page: smaller than message.tcl's forward pages, as each
     # is one sealed row, opened whole at the replay.
     typevariable CALL_WALK_PAGE 100
-    # The archive ids of told messages kept per chat (CallTold).
-    typevariable CALL_TOLD_MAX 50
+    # How long a sealed page of the walk waits for the XEP-0490 node's
+    # answer (CallReadPointsAsk) before it is told without it.
+    typevariable CALL_POINTS_WAIT_MS 5000
     # Pages of one walk at most; the next session goes on from the cursor.
     typevariable CALL_WALK_PAGES 50
     # A walk from a stamp alone (a cursor with no archive id) starts this
@@ -307,16 +308,24 @@ tacky::type tacky_client {
     variable WalkSealed 0
     # The call tier's word of a chat read on another device across a fresh
     # session (CallReadPoints): the XEP-0490 read point it last knew per
-    # item (callinbox read_points' key -> stanza-id), and per chat the
-    # archive ids of the messages it told of (notify <Sealed> -server_id),
-    # the newest CALL_TOLD_MAX.
+    # item (callinbox read_points' key -> stanza-id).
     variable CallReadPoints {}
-    variable CallTold {}
+    # Waiting for the node's answer on this session, the timer that ends the
+    # wait, and the walk's page held until then (CallPointsIn).
+    variable CallPointsWait 0
+    variable CallPointsTimer ""
+    variable CallWalkHeld {}
     # 1 once CallReadPoints holds every point the node had (an answered
     # fetch, or the full client's knowledge handed down at the lock,
     # CallReadPointsSeed): an item missing from it then is a chat first
     # read on another device since.
     variable CallReadPointsWhole 0
+    # What the full client left its call tier of the shut main tier and
+    # what the call tier told since (callinbox.tcl hints and told), read
+    # once from accounts.db (CallKept: "-" until then) and written back with
+    # the messages that change them.
+    variable CallHints -
+    variable CallTold {}
 
     # The timers of `after` (the entity interface): n -> after id.
     variable Timers -array {}
@@ -940,7 +949,13 @@ tacky::type tacky_client {
         # <SealedRead> (callinbox.tcl read_by_us).
         if {$options(-tier) eq "call"} {
             $self caps addFeature urn:xmpp:mds:displayed:0+notify
+            # And for XEP-0402's: a room bookmarked on another device is ours
+            # from then on (callinbox.tcl bookmarked).
+            $self caps addFeature urn:xmpp:bookmarks:1+notify
             $bus subscribe $self <Ready> [mymethod CallReadPointsAsk]
+            # The kept stream's full client asked for the roster, so its
+            # pushes come here (CallRosterPush).
+            $iq handler set jabber:iq:roster [mymethod CallRosterPush]
         }
     }
 
@@ -2117,27 +2132,33 @@ tacky::type tacky_client {
     method CallInboxKeep {stanza} {
         set cs $options(-call-store)
         if {$cs eq ""} { return nostore }
+        set why [::tacky::callinbox::refuses $cs $options(-jid)]
+        if {$why ne ""} { return $why }
         set original [expr {$ChainOriginal ne "" ? $ChainOriginal : $stanza}]
         set at [tacky::clock microseconds]
-        if {[catch {::tacky::callinbox::seal $cs $options(-jid) $original $at} why]} {
+        $self CallKept
+        set before [list $CallHints $CallTold]
+        if {$CarbonKind eq "sent"} {
+            set CallHints [::tacky::callinbox::admit $CallHints \
+                [::tacky::callinbox::wrote_to $stanza $options(-jid)]]
+        }
+        set CallHints [::tacky::callinbox::admit_rooms $CallHints \
+            [::tacky::callinbox::bookmarked $stanza $options(-jid) $CarbonKind]]
+        set notice [$self CallNotice $stanza $CarbonKind $at]
+        if {$notice ne ""} { $self emit notify <Sealed> {*}$notice }
+        if {[catch {::tacky::callinbox::seal $cs $options(-jid) $original $at \
+                [$self CallKeptOps $before]} why]} {
+            set CallHints [lindex $before 0]
             jlog error "call tier: a message was not kept, nothing more acked on this stream: $why" \
                 -obj $self
             set AckHeld 1
             return ""
         }
-        if {$why ne ""} { return $why }
-        incr CallTierSealed
-        set n [::tacky::callinbox::notice $stanza $options(-jid) $CarbonKind]
-        if {$n ne ""} {
-            $self emit notify <Sealed> -chat [dict get $n chat] -nick [dict get $n nick] \
-                -kind [dict get $n kind] -encrypted [dict get $n encrypted] -timestamp $at \
-                -silent [dict get $n silent] -id [dict get $n id] -server_id [dict get $n server_id]
-            if {[dict get $n server_id] ne ""} {
-                set told [dict getdef $CallTold [dict get $n chat] {}]
-                lappend told [dict get $n server_id]
-                dict set CallTold [dict get $n chat] [lrange $told end-[expr {$CALL_TOLD_MAX - 1}] end]
-            }
+        if {$why ne ""} {
+            set CallHints [lindex $before 0]
+            return $why
         }
+        incr CallTierSealed
         # The person read or wrote a chat on another device of theirs (our
         # own send's carbon, a <displayed/> marker's, a XEP-0490 read
         # position): a host withdraws what it told of that chat.
@@ -2148,6 +2169,335 @@ tacky::type tacky_client {
             if {[dict get $point sid] ne ""} { dict set CallReadPoints $key [dict get $point sid] }
         }
         return ""
+    }
+
+    # CallHints and CallTold read from accounts.db, once.
+    method CallKept {} {
+        if {$CallHints ne "-"} return
+        set CallHints {}
+        set CallTold [dict create floor "" keys {}]
+        if {$options(-call-store) eq ""} return
+        catch {set CallHints [::tacky::callinbox::hints $options(-call-store) $options(-jid)]}
+        catch {set CallTold [::tacky::callinbox::told $options(-call-store) $options(-jid)]}
+    }
+
+    # The ops that write what changed of the two since BEFORE, a list of
+    # them, for the commit that seals the message that changed them: a call
+    # tier killed after it (Android's push job) leaves the next one knowing
+    # whom we wrote to and what was told. The host is told first, so a kill
+    # before the commit leaves the message neither kept nor recorded, to
+    # come and be told again: twice, never not at all.
+    method CallKeptOps {before} {
+        lassign $before hints told
+        set cs $options(-call-store)
+        set ops {}
+        if {$CallHints ne $hints} {
+            lappend ops [::tacky::callinbox::hints_op $cs $options(-jid) $CallHints]
+        }
+        if {$CallTold ne $told} {
+            lappend ops [::tacky::callinbox::told_op $cs $options(-jid) $CallTold]
+        }
+        lsearch -all -inline -not -exact $ops ""
+    }
+
+    # The arguments of notify <Sealed> for STANZA (CARBON its kind), "" where
+    # the call tier tells nothing of it: by the full client's hints
+    # (callinbox tell), and where it was told already (callinbox told), but
+    # for a message told before without its mention. AT is its time in
+    # microseconds. WALKID is, for an archive walk's result, its archive id,
+    # which such a message does not carry itself; one told live with no
+    # archive id is known by its own.
+    method CallNotice {stanza carbon at {walkId ""}} {
+        set n [::tacky::callinbox::tell $stanza $options(-jid) $carbon $CallHints]
+        if {$n eq ""} { return "" }
+        if {[dict get $n server_id] eq "" && $walkId ne "" && [dict get $n kind] ne "groupchat"} {
+            dict set n server_id $walkId
+        }
+        set salt [dict getdef $CallHints salt ""]
+        set chat [dict get $n chat]
+        if {[dict get $n kind] eq "pm"} { append chat /[dict get $n nick] }
+        set key [::tacky::callinbox::told_key $salt $chat [dict get $n server_id] [dict get $n id]]
+        if {$walkId ne ""} {
+            set floor [dict get $CallTold floor]
+            if {$floor ne "" && $at < $floor} { return "" }
+            set own [::tacky::callinbox::told_key $salt $chat "" [dict get $n id]]
+            if {$own ne "" && [dict exists $CallTold keys $own]
+                    && ![dict exists $CallTold keys $key]} {
+                set CallTold [::tacky::callinbox::told_archived $CallTold $own $key]
+            }
+        }
+        # Live, only an archive id says it is the same message: the sender
+        # chose the other, and may use it twice.
+        if {[dict get $n server_id] ne "" && [dict exists $CallTold keys $key]
+                && ([dict get $CallTold keys $key] || ![dict get $n mention])} { return "" }
+        set CallTold [::tacky::callinbox::told_add $CallTold $key [dict get $n mention]]
+        list -chat [dict get $n chat] -nick [dict get $n nick] \
+            -name [dict get $n name] -kind [dict get $n kind] -encrypted [dict get $n encrypted] -timestamp $at \
+            -silent [dict get $n silent] -id [dict get $n id] -server_id [dict get $n server_id] \
+            -mention [dict get $n mention]
+    }
+
+    # What an archive page the walk seals tells (CallInboxWalk), in its
+    # order, as a list of notify event and arguments: <Sealed> for each
+    # message a person would be told of, with its ids (its archive id the
+    # server_id) and its archive stamp on our clock, the stamp the unlock's
+    # <Notify> names it by; <SealedRead> for a chat read or written on
+    # another device, once, where the page shows how far, and nothing of
+    # that chat's messages up to there: a message of ours, one our
+    # <displayed/> marker names, or the one the chat's XEP-0490 read point
+    # names (CallReadPoints). The rest of the chat came after and is told.
+    # A read point on a later page withdraws what the earlier one told.
+    method CallPageNotices {results} {
+        set own [jid norm [jid bare $options(-jid)]]
+        # The page as {archive-id message at own chatkey chat}: the key the
+        # occupant's JID for a room's private message, as a read point's
+        # item names it, else the bare JID.
+        set page {}
+        set wrote {}
+        foreach r $results {
+            set fwd [lindex [xsearch $r forwarded -ns urn:xmpp:forward:0] 0]
+            set msg [lindex [xsearch $fwd message] 0]
+            if {$msg eq ""} continue
+            set at [ParseTimestamp [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp]]
+            if {$at eq ""} { set at [tacky::clock microseconds] }
+            catch {set at [$calls FromServerClock $at]}
+            set from [xsearch $msg -get @from]
+            set mine [expr {$from ne "" && [jid valid $from] && [jid norm [jid bare $from]] eq $own}]
+            set peer [expr {$mine ? [xsearch $msg -get @to] : $from}]
+            if {$peer eq "" || ![jid valid $peer]} continue
+            set chat [jid norm [jid bare $peer]]
+            set key $chat
+            if {[jid resource $peer] ne ""
+                    && [xsearch $msg x -ns http://jabber.org/protocol/muc#user -get node] ne ""} {
+                set key [jid norm $peer]
+            }
+            if {$mine} { lappend wrote {*}[::tacky::callinbox::wrote_to $msg $options(-jid)] }
+            lappend page [list [xsearch $r -get @id] $msg $at $mine $key $chat]
+        }
+        # As the full tier files a page (message.tcl OwnRecipients).
+        set CallHints [::tacky::callinbox::admit $CallHints $wrote]
+        # chatkey -> the page's index it is read up to, -1 for before it.
+        set upto [dict create]
+        set i -1
+        foreach entry $page {
+            incr i
+            lassign $entry id msg at mine key chat
+            set to ""
+            if {$mine && [llength [::tacky::callinbox::read_by_us $msg $options(-jid) sent]]} {
+                set to $i
+                set named [xsearch $msg displayed -ns urn:xmpp:chat-markers:0 -get @id]
+                if {$named ne "" && ![llength [::tacky::callinbox::wrote_to $msg $options(-jid)]]} {
+                    set to [PageIndex [lrange $page 0 $i] $key $named]
+                }
+            }
+            if {$id ne "" && [dict getdef $CallReadPoints $key ""] eq $id} { set to $i }
+            if {$to ne "" && $to > [dict getdef $upto $key -2]} { dict set upto $key $to }
+        }
+        set out {}
+        if {![llength $page]} { return $out }
+        dict for {key to} $upto {
+            if {$to >= 0} continue
+            lappend out [list <SealedRead> -chat [jid norm [jid bare $key]] \
+                -timestamp [lindex $page 0 2]]
+        }
+        set i -1
+        foreach entry $page {
+            incr i
+            lassign $entry id msg at mine key chat
+            set to [dict getdef $upto $key -1]
+            # One read elsewhere is judged too, untold: it is known then,
+            # and its own id with it.
+            if {!$mine} {
+                if {[catch {$self CallNotice $msg "" $at $id} n]} {
+                    jlog error "call tier: an archived message was not told: $n" -obj $self
+                    set n ""
+                }
+                if {$n ne "" && $i > $to} { lappend out [list <Sealed> {*}$n] }
+            }
+            if {$i == $to} { lappend out [list <SealedRead> -chat $chat -timestamp $at] }
+        }
+        return $out
+    }
+
+    # The index in PAGE (CallPageNotices) of KEY's message NAMED by its
+    # archive, origin or own id, -1 for none there.
+    proc PageIndex {page key named} {
+        for {set i [expr {[llength $page] - 1}]} {$i >= 0} {incr i -1} {
+            lassign [lindex $page $i] id msg at mine k
+            if {$k ne $key || $mine} continue
+            if {$named in [list $id [xsearch $msg -get @id] \
+                    [xsearch $msg origin-id -ns urn:xmpp:sid:0 -get @id]]} { return $i }
+        }
+        return -1
+    }
+
+    # A roster push on a stream the full client asked the roster on: whom it
+    # admits is a stranger no more (a contact added on another device), kept
+    # in the hints; a removal is the full tier's, which a stale hint only
+    # has told of a message too many. Answered as roster.tcl answers one.
+    method CallRosterPush {stanza} {
+        if {![jid fromMe [xsearch $stanza -get @from] $options(-jid)]} {
+            $iq respond -for $stanza -type error \
+                -payload [::tacky::xmpp::fail::error_node service-unavailable]
+            return
+        }
+        $iq respond -for $stanza
+        set known {}
+        set gateways {}
+        set domains {}
+        xsearch $stanza query item -script item {
+            set jid [xsearch $item -get @jid]
+            if {![jid valid $jid]} continue
+            set field [AdmittedBy [jid norm $jid] [xsearch $item -get @subscription] \
+                [xsearch $item -get @ask]]
+            if {$field ne ""} { lappend $field [jid norm $jid] }
+            if {[string first @ $jid] < 0 && [xsearch $item -get @subscription] ne "remove"} {
+                lappend domains [jid norm $jid]
+            }
+        }
+        $self CallKept
+        set before [list $CallHints $CallTold]
+        set CallHints [::tacky::callinbox::admit $CallHints $known $gateways $domains]
+        set ops [$self CallKeptOps $before]
+        if {![llength $ops]} return
+        if {[catch {$options(-call-store) commit $ops} err]} {
+            lassign $before CallHints CallTold
+            jlog warn "call tier: a roster push was not kept: $err" -obj $self
+        }
+    }
+
+    # The hints' field a roster item puts JID in: `known`, `gateways`, or ""
+    # for neither (message.tcl IsStranger, roster.tcl transportUser).
+    proc AdmittedBy {jid subscription ask} {
+        if {[string first @ $jid] < 0} {
+            return [expr {$subscription in {to both} ? "gateways" : ""}]
+        }
+        expr {$subscription in {to from both} || $ask eq "subscribe" ? "known" : ""}
+    }
+
+    # The hints a full client leaves its call tier as the main tier closes
+    # (callinbox.tcl hints; tacky_type DemoteClients): the stranger rule's
+    # setting and who passes it, this device's OMEMO id, our nick and
+    # occupant id in each room, and muc_legacy_mentions; and the messages it
+    # filed since the walk's cursor, as told (callinbox.tcl told). What could
+    # not be read opens the door it guards, never shuts it: a roster never
+    # filed (the lock right after a new account's sign-in) or a failing read
+    # would make a stranger of every contact.
+    method CallInboxHints {} {
+        set cs $options(-call-store)
+        if {$options(-tier) ne "full" || $cs eq "" || $options(-store-throwaway)} return
+        set jid [jid bare $options(-jid)]
+        # No rule where the setting cannot be asked, as StrangerBlocked.
+        set strangers 1
+        catch {
+            set v [tacky_privacy_value $self messages_from_strangers]
+            set strangers [expr {$v ne "" && $v ne "0"}]
+        }
+        set known {}
+        set gateways {}
+        set anyroom 0
+        if {[catch {
+            if {![$roster filed]} { error "no roster filed yet" }
+            foreach item [[$self store] roster_items [$self account_id]] {
+                set b [dict get $item jid]
+                set field [AdmittedBy $b [dict get $item subscription] [dict getdef $item ask ""]]
+                if {$field ne ""} { lappend $field $b }
+            }
+            foreach c [$message messagestore ownChats] {
+                if {[string first ? $c] < 0} { lappend known $c }
+            }
+        } err]} {
+            jlog inform "call inbox: whom the stranger rule admits is not known, the call tier tells of everyone: $err" -obj $self
+            set strangers 1
+        }
+        set device 0
+        catch {set device [$omemo device_id]}
+        # Every room the full tier takes for ours (message.tcl IsKnownRoom).
+        set rooms [dict create]
+        if {![$self bookmarks filed]} { set anyroom 1 }
+        if {[catch {
+            foreach bm [$self bookmarks Rows] {
+                dict set rooms [jid norm [dict get $bm jid]] [dict get $bm nick]
+            }
+            foreach r [$muc SubscribedRooms] { dict set rooms [jid norm $r] "" }
+            dict for {room nick} [$muc Occupancies] {
+                if {[$muc IsHidden $room]} { dict unset rooms $room; continue }
+                dict set rooms $room $nick
+            }
+            dict for {room nick} $rooms {
+                if {$nick eq ""} { catch {set nick [$muc my_nick -jid $room]} }
+                set o ""
+                catch {set o [$message MyOccupantIdFor $room]}
+                dict set rooms $room [dict create nick $nick occupant_id $o]
+            }
+        } err]} {
+            jlog warn "call inbox: the rooms were not read for the call tier's hints: $err" -obj $self
+            set anyroom 1
+        }
+        # The bare domains that are ours to hear (message.tcl KnownDomain,
+        # issue #141); where the full tier could not say yet, or the rooms
+        # were not read, any may be.
+        set domains -
+        if {[catch {
+            if {!$anyroom && [$message DomainsTold]} { set domains [$message KnownDomains] }
+        } err]} {
+            jlog warn "call inbox: the known domains were not read for the call tier's hints: $err" -obj $self
+        }
+        set legacy 0
+        catch {set legacy [$message LegacyMentions]}
+        # What the call tier learnt itself; unreadable, only that is lost.
+        # Its rows not filed yet are taken to be there where none can say.
+        set old {}
+        set unfiled 1
+        catch {set old [::tacky::callinbox::hints $cs $jid]}
+        catch {set unfiled [expr {[::tacky::callinbox::count $cs $jid] > 0}]}
+        set salt ""
+        catch {set salt [dict get $old salt]}
+        if {[catch {
+            set hints [::tacky::callinbox::make_hints $strangers $known $gateways $device $rooms $legacy \
+                $salt $anyroom $domains]
+            if {[catch {::tacky::callinbox::carry_hints $hints $old $unfiled} carried]} {
+                jlog warn "call inbox: the call tier's own hints were not read: $carried" -obj $self
+            } else {
+                set hints $carried
+            }
+            if {[catch {$self CallFiledAsTold $jid [dict get $hints salt] $unfiled} told]} {
+                jlog warn "call inbox: what was filed was not read for the call tier, its walk may tell it again: $told" -obj $self
+                set told [dict create floor "" keys {}]
+            }
+            set ops [list [::tacky::callinbox::hints_op $cs $jid $hints] \
+                [::tacky::callinbox::told_op $cs $jid $told]]
+            set ops [lsearch -all -inline -not -exact $ops ""]
+            if {[llength $ops]} { $cs commit $ops }
+        } err]} {
+            jlog warn "call inbox: the call tier's hints were not written: $err" -obj $self
+        }
+    }
+
+    # The told record (callinbox.tcl) a full client starts its call tier
+    # with: the 1:1 messages from others filed since the archive cursor less
+    # the margin a walk from its stamp starts at, so that no walk tells what
+    # this client already had. With UNFILED the call tier's own record goes
+    # on under them. Where there are more than fit, the floor is the oldest
+    # that did; only a client whose walk read the archive through may say so
+    # of what it does not list.
+    method CallFiledAsTold {jid salt unfiled} {
+        set cs $options(-call-store)
+        set told [dict create floor "" keys {}]
+        if {$unfiled} { set told [::tacky::callinbox::told $cs $jid] }
+        lassign [::tacky::callinbox::cursor $cs $jid] _ since
+        if {$since eq ""} { return $told }
+        set max $::tacky::callinbox::TOLD_MAX
+        set rows [$message messagestore receivedSince \
+            [expr {$since - $CALL_WALK_MARGIN_US}] $max]
+        if {[llength $rows] >= 4 * $max && [$message walkComplete]} {
+            dict set told floor [lindex $rows 1]
+        }
+        foreach {chat ts sid id} $rows {
+            set told [::tacky::callinbox::told_add $told \
+                [::tacky::callinbox::told_key $salt $chat $sid $id] 0]
+        }
+        return $told
     }
 
     # The read points the account's full client knew as the main tier
@@ -2172,19 +2522,45 @@ tacky::type tacky_client {
     # to have moved: another than the one this client last knew (or the
     # full client before it, CallReadPointsSeed), a point for a chat the
     # node had none for when it was last read whole, or, where it knew
-    # nothing yet, the very message it told of. A point it cannot place
+    # nothing yet, a message it told of. A point it cannot place
     # (nothing known yet, a message it never told of) says nothing either
     # way: what it told stays, and the unlock's full tier reads the node
     # again.
+    # A page of the walk waits for the answer (CallPointsIn): told before
+    # it, a chat read on another device while this one slept came up as new.
     method CallReadPointsAsk {args} {
+        set CallPointsWait 1
+        if {$CallPointsTimer ne ""} { $self cancel $CallPointsTimer }
+        set CallPointsTimer [$self after $CALL_POINTS_WAIT_MS [mymethod CallPointsIn]]
         $iq request -type get \
             -payload [j pubsub -ns http://jabber.org/protocol/pubsub {
                 j items -node urn:xmpp:mds:displayed:0
             }] -command [mymethod OnCallReadPoints]
     }
 
+    # The node's answer is in, refused or not coming: the walk's page held
+    # for it goes on.
+    method CallPointsIn {} {
+        if {$CallPointsTimer ne ""} { $self cancel $CallPointsTimer }
+        set CallPointsTimer ""
+        set CallPointsWait 0
+        set held $CallWalkHeld
+        set CallWalkHeld {}
+        if {[llength $held]} { $self CallWalkPageIn {*}$held }
+    }
+
     method OnCallReadPoints {stanza} {
+        try {
+            $self CallReadPointsRead $stanza
+        } finally {
+            $self CallPointsIn
+        }
+    }
+
+    method CallReadPointsRead {stanza} {
         if {[xsearch $stanza -get @type] ne "result"} return
+        $self CallKept
+        set salt [dict getdef $CallHints salt ""]
         set items [xsearch $stanza pubsub -ns http://jabber.org/protocol/pubsub items item]
         set read {}
         dict for {key point} [::tacky::callinbox::read_points $items $options(-jid)] {
@@ -2194,7 +2570,8 @@ tacky::type tacky_client {
             if {[dict exists $CallReadPoints $key]} {
                 set moved [expr {[dict get $CallReadPoints $key] ne $sid}]
             } else {
-                set moved [expr {$CallReadPointsWhole || $sid in [dict getdef $CallTold $chat {}]}]
+                set moved [expr {$CallReadPointsWhole || [dict exists $CallTold keys \
+                    [::tacky::callinbox::told_key $salt $key $sid ""]]}]
             }
             dict set CallReadPoints $key $sid
             if {$moved && $chat ni $read} { lappend read $chat }
@@ -2270,6 +2647,20 @@ tacky::type tacky_client {
         if {[catch {$calls ObserveArchive $results $more} err]} {
             jlog warn "call tier: the archive page's calls not read: $err" -obj $self
         }
+        if {$CallPointsWait} {
+            set CallWalkHeld [list $run $after $ts $page $result]
+            return
+        }
+        $self CallWalkPageIn $run $after $ts $page $result
+    }
+
+    # A page of the walk sealed and told, and the next one asked for.
+    method CallWalkPageIn {run after ts page result} {
+        if {$run != $WalkRun} return
+        set cs $options(-call-store)
+        set jid [jid bare $options(-jid)]
+        set results [dict get $result messages]
+        set last [dict getdef $result last ""]
         if {[llength $results]} {
             # The newest result's id and stamp: where the next walk starts.
             set node [lindex $results end]
@@ -2281,15 +2672,29 @@ tacky::type tacky_client {
             # a row's stamp) and put_cursor compares the two.
             catch {set stamp [$calls FromServerClock $stamp]}
             if {$stamp eq ""} { set stamp $ts }
-            set op [::tacky::callinbox::cursor_op $cs $jid $id $stamp]
+            set ops [lsearch -all -inline -not -exact \
+                [list [::tacky::callinbox::cursor_op $cs $jid $id $stamp]] ""]
+            # Who, never what, as the live stream's are told (M8 of the push
+            # review of 2026-12-22: a count alone left the unlock's replay
+            # nothing to match an earlier notice against).
+            $self CallKept
+            set before [list $CallHints $CallTold]
+            set why [::tacky::callinbox::refuses $cs $jid]
+            if {$why ne ""} {
+                $self CallInboxWalkDone $run $why
+                return
+            }
+            foreach n [$self CallPageNotices $results] { $self emit notify {*}$n }
             if {[catch {::tacky::callinbox::seal $cs $jid \
                     [::tacky::callinbox::page_stanza $results] [tacky::clock microseconds] \
-                    [expr {$op eq "" ? {} : [list $op]}]} why]} {
+                    [concat $ops [$self CallKeptOps $before]]} why]} {
+                set CallHints [lindex $before 0]
                 jlog error "call tier: an archive page was not kept: $why" -obj $self
                 $self CallInboxWalkDone $run "not kept"
                 return
             }
             if {$why ne ""} {
+                set CallHints [lindex $before 0]
                 $self CallInboxWalkDone $run $why
                 return
             }

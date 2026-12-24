@@ -1846,6 +1846,32 @@ test omemo-client-a-sealed-message-decrypts-once-after-the-promotion \
             [::tacky::callinbox::count ::omemoclient_calls $::test::omemoclient::JBARE]
     } -result {{} 0 {} {{kept while closed}} {{kept while closed}} 0}
 
+# The row is gone from accounts.db once the chain had it, so what the chain
+# does not take at once has no other copy here (issue #141's first fix held it).
+test omemo-client-a-sealed-row-of-a-bare-domain-is-filed-at-the-replay \
+    {with strangers shut out and no list of our server's services yet, a message sealed by the call tier from a bare domain is stored when the client replays the inbox} \
+    {*}$::test::omemoclient::inbox -body {
+        rename ::tacky_privacy_value ::test::omemoclient::privacyReal
+        proc ::tacky_privacy_value {client key args} {
+            if {[string match *_from_strangers $key]} { return 0 }
+            ::test::omemoclient::privacyReal $client $key {*}$args
+        }
+        try {
+            ::tacky::callinbox::ensure_key c ::omemoclient_calls
+            set sealed [::tacky::callinbox::seal ::omemoclient_calls $::test::omemoclient::JBARE \
+                [j message -type chat -from gw.example.net -to $::test::omemoclient::JBARE -id g1 {
+                    j body -body "login code 1234"
+                }] [clock microseconds]]
+            ::test::omemoclient::up
+            c CallInboxReplay
+            list $sealed [::test::omemoclient::storedBodies gw.example.net] \
+                [::tacky::callinbox::count ::omemoclient_calls $::test::omemoclient::JBARE]
+        } finally {
+            rename ::tacky_privacy_value {}
+            rename ::test::omemoclient::privacyReal ::tacky_privacy_value
+        }
+    } -result {{} {{login code 1234}} 0}
+
 # ---- XEP-0466's timer under OMEMO (the final audit of 2026-10-27, H1) --------
 #
 # The timer stands beside the ciphertext as libtacky sends it, or inside a :2
@@ -1933,10 +1959,9 @@ test omemo-client-ephemeral-envelope-only-on-the-archive-path \
 # when there is one, so an OMEMO 2 message carries it inside its envelope
 # alone, out of the server's sight; a 0.3 element's reader (alone or in a
 # double envelope) has no envelope and still finds it beside the ciphertext.
-# The negotiation still goes in the clear under :2 (a reader without omemo
-# PlainOf's rule would make an empty message of a sealed one); its sealed form
-# (omemo encrypt_bodiless, an envelope holding the timer and no body) is read
-# when a peer sends it.
+# The negotiation goes the same way (issue #17): sealed under :2 (omemo
+# encrypt_bodiless, an envelope holding the timer and no body), its clear copy
+# beside for a 0.3 reader, in the clear where nobody reads :2.
 
 # The <ephemeral/> timers among $nodes' children, in order.
 proc ::test::omemoclient::timersIn {node} {
@@ -2025,21 +2050,108 @@ test omemo-client-ephemeral-our-double-envelope-has-it-both-sides \
             [::test::omemoclient::timersIn $content]
     } -result {{v2 legacy} 600 600}
 
-test omemo-client-ephemeral-our-negotiation-goes-in-the-clear-under-v2 \
-    {set_timer in a chat whose devices are all on :2 sends one message as before: the timer beside, the <store/> hint, the origin-id, no body and no <encrypted/>} \
+test omemo-client-ephemeral-our-negotiation-is-sealed-under-v2 \
+    {set_timer in a chat whose devices are all on :2 sends one message: the timer inside an envelope with no body, nothing of it beside the ciphertext, which has the XEP-0380 marker, the <store/> hint and the origin-id} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
         ::test::omemoclient::romeoOffers v2
         ::test::omemoclient::timedChat 600
         set out [::test::omemoclient::toRomeo]
         set s [lindex $out 0]
-        list [llength $out] [llength [xsearch $s encrypted]] \
-            [::test::omemoclient::timersIn $s] [llength [xsearch $s body]] \
-            [llength [xsearch $s store -ns urn:xmpp:hints]] \
-            [llength [xsearch $s encryption -ns urn:xmpp:eme:0]] \
+        set content [::test::omemoclient::v2Content $s]
+        list [llength $out] [::test::omemoclient::StanzaProfilesOf $s] \
+            [lsort [lmap k [dict get $s children] { dict get $k tag }]] \
+            [::test::omemoclient::timersIn $content] [llength [xsearch $content body]] \
+            [xsearch $s encryption -ns urn:xmpp:eme:0 -get @namespace] \
             [expr {[xsearch $s origin-id -ns urn:xmpp:sid:0 -get @id] eq [xsearch $s -get @id]}] \
             [c ephemeral get_timer -jid $::test::omemoclient::ROMEO]
-    } -result {1 0 600 0 1 0 1 600}
+    } -result {1 v2 {encrypted encryption origin-id store} 600 0 urn:xmpp:omemo:2 1 600}
+
+test omemo-client-ephemeral-our-negotiation-in-a-mixed-chat-has-it-both-sides \
+    {set_timer in a chat with a device on the 0.3 list alone beside one on :2 seals the timer for the :2 device and has its clear copy beside the ciphertext, as a message there does; no 0.3 element, no XEP-0380 marker} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoDevice 4343
+        ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV 4343] [list $::test::omemoclient::RDEV]
+        ::test::omemoclient::timedChat 600
+        set s [lindex [::test::omemoclient::toRomeo] 0]
+        list [::test::omemoclient::StanzaProfilesOf $s] [::test::omemoclient::timersIn $s] \
+            [::test::omemoclient::timersIn [::test::omemoclient::v2Content $s]] \
+            [llength [xsearch $s encryption -ns urn:xmpp:eme:0]] [llength [xsearch $s body]]
+    } -result {v2 600 600 0 0}
+
+test omemo-client-ephemeral-our-negotiation-waits-for-the-keys \
+    {set_timer before romeo's keys are fetched sends nothing in the clear: the timer holds here at once, the last one set goes sealed when the keys come, once} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        c omemo set_enabled -jid $::test::omemoclient::ROMEO -value 1
+        c conn clear
+        c ephemeral set_timer -jid $::test::omemoclient::ROMEO -seconds 300
+        set id [c ephemeral set_timer -jid $::test::omemoclient::ROMEO -seconds 600]
+        set before [list [llength [::test::omemoclient::toRomeo]] \
+            [c ephemeral get_timer -jid $::test::omemoclient::ROMEO]]
+        ::test::omemoclient::settleClient
+        set out [::test::omemoclient::toRomeo]
+        set s [lindex $out 0]
+        list $before [llength $out] [expr {[xsearch $s -get @id] eq $id}] \
+            [::test::omemoclient::timersIn $s] [::test::omemoclient::timersIn [::test::omemoclient::v2Content $s]]
+    } -result {{0 600} 1 1 {} 600}
+
+test omemo-client-ephemeral-a-waiting-negotiation-survives-a-restart \
+    {a set_timer still waiting for romeo's keys when the client goes is sent, sealed and under its id, by the next one once it is on the stream and has them; it is then forgotten} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        c omemo set_enabled -jid $::test::omemoclient::ROMEO -value 1
+        c conn clear
+        set id [c ephemeral set_timer -jid $::test::omemoclient::ROMEO -seconds 600]
+        # The next run's module over the same store; this one knows nothing
+        # any more.
+        set [c.ephemeral info vars Held] {}
+        tacky_ephemeral create ::test::omemoclient::next -client c
+        try {
+            c conn fire_ready 0
+            ::test::omemoclient::settleClient
+            set out [::test::omemoclient::toRomeo]
+            set s [lindex $out 0]
+            list [llength $out] [expr {[xsearch $s -get @id] eq $id}] \
+                [::test::omemoclient::timersIn $s] \
+                [::test::omemoclient::timersIn [::test::omemoclient::v2Content $s]] \
+                [[c store] module_prefix [c account_id] ephemeral held:]
+        } finally {
+            ::test::omemoclient::next destroy
+        }
+    } -result {1 1 {} 600 {}}
+
+test omemo-client-ephemeral-a-negotiation-nobody-can-read-is-refused \
+    {set_timer where the encryption can reach nobody is an error, sends nothing in the clear and sets nothing; one that waited for keys and then finds nobody puts the timer back} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::timedChat 600
+        c conn clear
+        mock_rename ::tacky_omemo encrypt_bodiless encrypt_bodiless.real
+        mock_proc ::tacky_omemo encrypt_bodiless {args} {
+            return -code error -errorcode $::test::omemoclient::sealCode "no key"
+        }
+        try {
+            set ::test::omemoclient::sealCode {TACKY_OMEMO_TERMINAL UNTRUSTED}
+            set code [catch {c ephemeral set_timer -jid $::test::omemoclient::ROMEO -seconds 60} err]
+            set out [list $code $err [c ephemeral get_timer -jid $::test::omemoclient::ROMEO]]
+            set ::test::omemoclient::sealCode TACKY_OMEMO_NOT_READY
+            c ephemeral set_timer -jid $::test::omemoclient::ROMEO -seconds 60
+            lappend out [c ephemeral get_timer -jid $::test::omemoclient::ROMEO]
+            set ::test::omemoclient::sealCode {TACKY_OMEMO_TERMINAL UNTRUSTED}
+            c ephemeral FlushHeld
+            lappend out [c ephemeral get_timer -jid $::test::omemoclient::ROMEO] \
+                [llength [::test::omemoclient::toRomeo]]
+        } finally {
+            mock_rename ::tacky_omemo encrypt_bodiless {}
+            mock_rename ::tacky_omemo encrypt_bodiless.real encrypt_bodiless
+        }
+        set out
+    } -result {1 {no key} 600 60 600 0}
 
 test omemo-client-encrypt-bodiless-seals-the-timer-alone \
     {omemo encrypt_bodiless for a chat whose devices are all on :2 gives a :2 element whose envelope holds the timer and no body} \
@@ -2079,7 +2191,7 @@ test omemo-client-encrypt-bodiless-is-empty-for-a-legacy-peer \
     } -result {}
 
 test omemo-client-ephemeral-negotiation-in-the-clear-for-a-legacy-peer \
-    {set_timer in an OMEMO chat with a device on 0.3 sends the negotiation as before: the timer beside, nothing encrypted} \
+    {set_timer in an OMEMO chat none of whose devices is on :2 sends the negotiation as before: the timer in the clear, nothing encrypted} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
         ::test::omemoclient::romeoOffers legacy
@@ -3645,6 +3757,26 @@ test omemo-client-a-sealed-receipt-carries-the-store-hint \
             [::test::omemoclient::tags [::test::omemoclient::v2Content $sealed]] \
             [llength [xsearch $clear store -ns urn:xmpp:hints]]
     } -result {1 0 received 0}
+
+# Our other device's call tier gets these as sent carbons: the sealed
+# receipt it writes by itself says nobody read anything, <store/> or not.
+test omemo-client-a-sealed-receipt-is-no-read-to-a-locked-device \
+    {callinbox read_by_us of what this client really writes: a sealed <received/>, <displayed/> or reaction names no chat, a sealed message does, by the body beside it; the clear <displayed/> does, the clear <received/> does not} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::signalsUp 1 1
+        c conn clear
+        ::test::omemoclient::sendSignals
+        c message SendMarker $::test::omemoclient::ROMEO received urn:xmpp:receipts m3
+        c message SendMarker $::test::omemoclient::ROMEO displayed urn:xmpp:chat-markers:0 m3
+        c message send -chat $::test::omemoclient::ROMEO -body "a real answer"
+        update
+        lmap s [c conn get_written] {
+            if {[dict get $s tag] ne "message"} continue
+            list [expr {[xsearch $s encrypted -get node] ne "" ? "sealed" : "clear"}] \
+                [llength [xsearch $s store -ns urn:xmpp:hints]] \
+                [::tacky::callinbox::read_by_us $s [c cget -jid] sent]
+        }
+    } -result {{sealed 1 {}} {sealed 1 {}} {sealed 1 {}} {clear 0 {}} {clear 1 romeo@montague.lit} {sealed 1 romeo@montague.lit}}
 
 test omemo-client-signals-clear-when-the-peer-server-does-not-say-so {romeo's server not naming the feature: the signals stay in the clear as before, the first ones once it answered (S15)} \
     {*}$::test::omemoclient::common -body {

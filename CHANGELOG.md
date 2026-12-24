@@ -97,6 +97,64 @@ Fixed
 - **No log line names a push node** (the device's token or endpoint), and
   a trace's `-node` and `-replaces`, and the node in a stanza dump and the
   XML console, are blanked.
+- **A room's message that names us reaches a locked device.** `<Sealed>`
+  carries `mention`: 1 for a room's message that names us by a reference,
+  a XEP-0513 mention, a reply to our nick or, with `muc_legacy_mentions`,
+  our nick in its text. The call tier is in no room, so a room's message
+  wrapped in a XEP-0452 mention notification or a MUC/Sub event, from a
+  room we have joined, bookmarked or subscribed to, is told as that room's
+  message; a host that drops room notices on a locked device can let
+  mentions through. A mention of a whole group, and one inside an OMEMO
+  message, which the call tier cannot read, comes with 0.
+- **The call tier's archive walk says who, not only how many.** Each
+  message a walk seals is told as `<Sealed>` with its ids, its archive id
+  and its archive stamp, the same the unlock's `<Notify>` names, so a host
+  can match what it already showed from a push. A chat the page or the
+  XEP-0490 node shows read or written on another device is told as
+  `<SealedRead>` instead, up to there; and what was told live, by an
+  earlier walk or by the full client before the lock is not told again
+  (but after a process killed in the middle: twice rather than never).
+- **A message kept sealed while the main tier is closed names its sender
+  by the name it carries.** The call tier has no roster, so a host told of
+  a locked device's message (`notify <Sealed>`) only by its address: a
+  Telegram contact through the gateway came up on the lock screen as
+  "1332845929" (the owner's report of 2026-12-21). `<Sealed>` now carries
+  `name`, the XEP-0172 `<nick/>` a 1:1 message gives its sender, trimmed
+  and at most 256 characters, as the gateway puts on each of its
+  contacts' messages; "" for a room's traffic, a secret chat's or a
+  message with none. It is the sender's own word, for a host to show as
+  it shows a stranger's name where it keeps no name of its own.
+
+Fixed
+- **A locked device is told of what the unlock alerts for.** The call
+  tier has no roster and no OMEMO keys, so `notify <Sealed>` told of a
+  stranger's message while `messages_from_strangers` is off and of an OMEMO
+  message not keyed for this device, both of which the full tier then
+  drops or files without an alert: the phone rang and after the unlock
+  there was nothing. A full client now leaves its call tier a few hints as
+  the main tier closes (in accounts.db beside the archive cursor, under the
+  device key): the stranger rule's setting and who passes it, this device's
+  OMEMO id, the rooms it knows with our nick and occupant id. Addresses,
+  nicks and occupant ids are keyed hashes, an address's cut to 24 bits so
+  that a match proves nothing; only with `muc_legacy_mentions` on is our
+  nick kept as it is written. With them those messages are kept sealed as
+  ever and told of no more. Whom we write to from another device
+  meanwhile, and a contact a roster push brings, is no stranger from then
+  on, and a room one of our devices bookmarks is ours, for a call tier
+  started again too; what the closing client could not read makes nobody a
+  stranger. Once the account's store has our server's list of its services,
+  a bare domain not among them, not our own or under it, not in the roster
+  and no service of a room of ours is a stranger to the call tier too (issue #141).
+- **A locked phone's notice is no longer withdrawn by the receipt another
+  device of ours sends by itself.** In the call tier a copy of our own
+  send counted as the chat read or written there (`notify <SealedRead>`)
+  whenever it carried an encrypted payload; an OMEMO 2 envelope seals the
+  receipt and the `<received/>` marker the other device sends the moment
+  a message lands, so each message's notice went 70-80 ms after it came
+  (the owner's phone, 2026-12-22). An OMEMO 2 envelope now counts only
+  with a body beside it, as our messages and Conversations' carry; a
+  `<store/>` hint is no sign, our sealed receipts having one since 1.3.4.
+  A read there still comes as the XEP-0490 position that device publishes.
 - **A room message corrected while the reader was away is one corrected
   message, not one bubble per correction (issue #102).** A correction its
   reader could not tie to the message's author was kept as a message of

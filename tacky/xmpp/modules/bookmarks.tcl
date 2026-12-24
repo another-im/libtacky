@@ -1195,6 +1195,7 @@ tacky::type tacky_bookmarks {
         $self Fetched
         set type_ [xsearch $stanza -get @type]
         if {$type_ eq "error"} {
+            $self NoteRefused $stanza
             if {$onerror ne ""} {
                 {*}$onerror "Could not fetch bookmarks: [$self ErrorCondition $stanza]"
             }
@@ -1222,6 +1223,7 @@ tacky::type tacky_bookmarks {
         set ops [list [::tacky::core::storage::op_pep_clear [$self A] [$client bare] $NODE]]
         lappend ops {*}[dict values $fetched]
         [$self S] commit $ops
+        $self NoteFiled
 
         $client emit bookmarks <Changed> -action clear
         dict for {jid old} $before { $self FollowNick $jid $old }
@@ -1237,6 +1239,34 @@ tacky::type tacky_bookmarks {
     # bookmarks never sees.
     method Fetched {} {
         $client bus publish bookmarks:<Fetched>
+    }
+
+    # Whether the account's list was ever read whole from the server, an
+    # empty one included (module state bookmarks/filed): until then no row
+    # here says nothing of a room (client.tcl CallInboxHints).
+    method filed {} {
+        expr {[[$self S] module_get_text [$self A] bookmarks filed] eq "1"}
+    }
+
+    method NoteFiled {} {
+        if {[$self filed]} return
+        [$self S] commit [list [::tacky::core::storage::op_module_put_text [$self A] \
+            bookmarks filed 1]]
+    }
+
+    # A fetch refused for good (no node yet, no such service, not allowed)
+    # is a list read and empty; a wait-type error, a timeout, a dropped
+    # request (iq.tcl's undefined-condition) or a server's own failure says
+    # nothing of it.
+    typevariable FINAL_ERRORS {
+        item-not-found feature-not-implemented service-unavailable forbidden
+        not-allowed not-authorized registration-required subscription-required
+        not-acceptable bad-request
+    }
+    method NoteRefused {stanza} {
+        if {[xsearch $stanza error -get @type] eq "wait"
+                || [dict get [stanza_error $stanza] condition] ni $FINAL_ERRORS} return
+        $self NoteFiled
     }
 
     # The room JID an <item/> or <retract/> id names, "" when it names none:
@@ -1662,6 +1692,7 @@ tacky::type tacky_bookmarks {
         $self Fetched
         if {[xsearch $stanza -get @type] eq "error"} {
             set condition [$self ErrorCondition $stanza]
+            $self NoteRefused $stanza
             # item-not-found: nothing stored yet, an empty list.
             if {$condition ne "item-not-found"} {
                 $self FailLegacyWaiting $stanza
@@ -1711,6 +1742,7 @@ tacky::type tacky_bookmarks {
         set ops [list [::tacky::core::storage::op_pep_clear [$self A] [$client bare] $NODE]]
         foreach row [dict values $rows] { lappend ops [$self PutOp $row] }
         [$self S] commit $ops
+        $self NoteFiled
         set LegacyKept $kept
         set LegacyFetched 1
 

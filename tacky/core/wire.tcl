@@ -736,7 +736,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         chatlist/<Item>         {dict {item chat_entry}}
         notify/<Notify>         {dict {timestamp int nick string unread int mention bool silent bool quiet bool spoiler bool edited bool}}
         notify/<Settings>       {dict {muted bool mentions bool quiet bool}}
-        notify/<Sealed>         {dict {chat string nick string kind string encrypted bool timestamp int silent bool}}
+        notify/<Sealed>         {dict {chat string nick string name string kind string encrypted bool timestamp int silent bool mention bool}}
         notify/<SealedRead>     {dict {chat string timestamp int}}
         push/<Refused>          {dict {public bool definitive bool retry int}}
         push/<Accepted>         {dict {public bool}}
