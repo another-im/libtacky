@@ -155,7 +155,9 @@ Other limits, said plainly:
   is dated later than the one that verified them before.
 - Messages a device read while Delta Chat was off there show as ones it
   cannot read. Once it is on and the key is there they open in place, and the
-  account's own messages of that time are read from the archive. Its own
+  account's own messages of that time are read from the archive. A call that
+  was started less than its ring ago, two minutes, rings then: it is still
+  going on. Its own
   messages from before the contact's oldest one in a chat, and chats where
   only the account wrote, are not brought back.
 

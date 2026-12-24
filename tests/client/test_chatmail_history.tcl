@@ -55,6 +55,8 @@ proc ::hs::pump {} {
 # start, after, max). What it asked is kept.
 set ::hs::Queries {}
 set ::hs::Extra {}
+# The server's own limit to a page.
+set ::hs::PageMax 100
 proc ::hs::mam {s} {
     set q [lindex [xsearch $s query -ns urn:xmpp:mam:2] 0]
     if {$q eq "" || [xsearch $s -get @type] ne "set"} { return 0 }
@@ -67,6 +69,7 @@ proc ::hs::mam {s} {
     set set [lindex [xsearch $q set -ns http://jabber.org/protocol/rsm] 0]
     set max [xsearch $set max -get body]
     if {$max eq ""} { set max 50 }
+    set max [expr {min($max, $::hs::PageMax)}]
     set after [xsearch $set after -get body]
     set all [if {[dict get $opt with] eq [bob]} { archive }]
     set from 0
@@ -476,6 +479,129 @@ test old-mail-filed-after-the-module-was-turned-off-again-opens-too {
     ::hs::pump
     list $was $filed [lindex [::hs::bodies d] end] [expr {[lrange [::hs::bodies d] 0 end-1] eq $::hs::ALL}] [::hs::old]
 } -result [list 1 $::hs::NOTICE {while it was off} 1 1]
+
+test old-the-archives-bound-is-remembered {
+    a chat with more in the archive than a session may ask for, and a second chat: each session opens what stands up to where it read, the second chat has its turn in the first, the next session goes on where the last stopped with no more queries than the bound, and it ends as if there were no bound, the reaction and the edit among them; then nothing is asked again
+} {*}$::hs::common -body {
+    ::hs::talk
+    set carol [::tacky::openpgp keygen Carol carol@example.com]
+    set cj [::mf::contact c carol@example.com]
+    ::hs::readOff
+    # One mail of carol's, older than all of bob's.
+    set msg [dict get [::tacky::xmpp::chatmail compose [dict create from {addr carol@example.com name Carol} to ann@example.net \
+        msgid c1@localhost date [clock seconds] text "from carol" \
+        autocrypt [::tacky::xmpp::chatmail::autocrypt header carol@example.com [dict get $carol public]]]] message]
+    set ct [::tacky::openpgp encrypt $msg -to [list [c ox public]] -sign [dict get $carol secret]]
+    lassign [d message IngestMamBatch $cj [dict create messages [list [j result -ns urn:xmpp:mam:2 -id carol1 {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp [clock format [expr {[clock seconds] - 7200}] -format "%Y-%m-%dT%H:%M:%SZ" -timezone :UTC]
+            j message -ns jabber:client -type chat -from $cj -to ann@example.net -id c1@localhost {
+                j mail -ns $::mf::NS -id c1@localhost -from carol@example.com { j to -body ann@example.net; j encrypted -body [binary encode base64 $ct] }
+                j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:openpgp:0 -name OpenPGP
+                j body -body "Encrypted message from Delta Chat"
+            }
+        }
+    }]]]] parsed toStore
+    d message messagestore store $toStore
+    set was [list $::tacky::xmpp::client::chatmail::OLD_ASKS_MAX $::tacky::xmpp::client::chatmail::OLD_ASKS_CHAT]
+    lassign {3 1} ::tacky::xmpp::client::chatmail::OLD_ASKS_MAX ::tacky::xmpp::client::chatmail::OLD_ASKS_CHAT
+    set ::hs::PageMax 12
+    set notices {{} { llength [lsearch -all -exact [::hs::bodies d] $::hs::NOTICE] }}
+    try {
+        d setting set -key chatmail_enabled -value 1
+        ::hs::pump
+        set ::hs::Queries {}
+        ::hs::keyByCode
+        ::hs::pump
+        set left [apply $notices]
+        set out [list [expr {$left > 0 && $left < 25}] [llength $::hs::Queries] [::hs::old] \
+            [lmap r [d message messagestore rows $cj] { if {[dict get $r kind] ne "message"} continue; dict get $r body }]]
+        set most 0
+        for {set s 1} {$s <= 6 && ![::hs::old]} {incr s} {
+            set ::hs::Queries {}
+            d conn fire_ready 0
+            ::hs::pump
+            set most [expr {max($most, [llength $::hs::Queries])}]
+        }
+        lappend out [expr {$s <= 4}] $most [expr {[lindex [::hs::state d] 0] eq $::hs::ALL}] [lrange [::hs::state d] 1 end] [d chatmail Get oldpos]
+        set ::hs::Queries {}
+        d conn fire_ready 0
+        ::hs::pump
+        lappend out [llength $::hs::Queries]
+    } finally {
+        lassign $was ::tacky::xmpp::client::chatmail::OLD_ASKS_MAX ::tacky::xmpp::client::chatmail::OLD_ASKS_CHAT
+        set ::hs::PageMax 100
+    }
+} -result {1 3 0 {{from carol}} 1 3 1 {0 1 1 👍 1} {} 0}
+
+test old-the-module-turned-off-while-a-page-is-out-hears-no-late-answer {
+    the module turned off while the archive is asked, the answer coming after: no error, and on again everything opens
+} {*}$::hs::common -body {
+    ::hs::talk
+    ::hs::readOff
+    d setting set -key chatmail_enabled -value 1
+    ::hs::pump
+    set ::hs::Held {}
+    rename ::hs::mam ::hs::mam__real
+    proc ::hs::mam {s} {
+        set q [lindex [xsearch $s query -ns urn:xmpp:mam:2] 0]
+        if {$q eq "" || [xsearch $s -get @type] ne "set"} { return 0 }
+        lappend ::hs::Held $s
+        return 1
+    }
+    try {
+        ::hs::keyByCode
+        ::hs::pump
+        set out [llength $::hs::Held]
+        d setting set -key chatmail_enabled -value 0
+        ::hs::pump
+        lappend out [catch { foreach s $::hs::Held { ::hs::mam__real $s }; ::hs::pump } err] $err
+    } finally {
+        rename ::hs::mam {}
+        rename ::hs::mam__real ::hs::mam
+    }
+    d setting set -key chatmail_enabled -value 1
+    ::hs::pump
+    lappend out [expr {[lindex [::hs::state d] 0] eq $::hs::ALL}] [::hs::old]
+} -result {1 0 {} 1 1}
+
+test old-a-call-that-is-still-ringing-rings {
+    the start of a call of a minute ago among the mails filed with the module off: it is going on, so it rings once the module is on and the key here, as from a catch-up
+} {*}$::hs::common -body {
+    ::hs::talk
+    set at [expr {[clock seconds] - 60}]
+    lappend ::hs::Extra [::hs::bobMail [dict create text "\[call\]" date $at] \
+        [list [list Chat-Content call] [list Chat-Webrtc-Room "=?utf-8?B?[binary encode base64 "v=0\r\no=- 1 1 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtpmap:111 opus/48000/2\r\na=setup:actpass\r\na=mid:0\r\na=sendrecv\r\na=ice-ufrag:abc\r\na=ice-pwd:0123456789012345678901\r\na=fingerprint:sha-256 AA:BB:CC\r\n"]?="]]]
+    # The archive has it at its time, a minute ago.
+    rename ::hs::archive ::hs::archive__real
+    proc ::hs::archive {} [string map [list %AT $at] {
+        set out [::hs::archive__real]
+        set r [lindex $out end]
+        set fwd [lindex [dict get $r children] 0]
+        set kids [dict get $fwd children]
+        set d [lindex $kids 0]
+        dict set d attrs stamp [clock format %AT -format "%Y-%m-%dT%H:%M:%SZ" -timezone :UTC]
+        lset kids 0 $d
+        dict set fwd children $kids
+        dict set r children [list $fwd]
+        lset out end $r
+        return $out
+    }]
+    try {
+        ::hs::readOff
+        set ::_emitted {}
+        d setting set -key chatmail_enabled -value 1
+        ::hs::pump
+        ::hs::keyByCode
+        ::hs::pump
+        after 1500 {set ::hs::waited 1}; vwait ::hs::waited
+        ::hs::pump
+    } finally {
+        rename ::hs::archive {}
+        rename ::hs::archive__real ::hs::archive
+    }
+    list [llength [::hs::events calls <Incoming>]] [::hs::old]
+} -result {1 1}
 
 test old-a-mail-shaped-message-of-a-contact-elsewhere-stays-what-it-was {
     a message with a <mail/> in it and the notice of OpenPGP from a contact who is at no gateway, filed while the module was off: nothing opens it, it stays the notice it was, and the archive is not asked for its chat

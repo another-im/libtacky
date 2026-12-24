@@ -2287,7 +2287,9 @@ It was in the 1.3 betas and parked (tag `park/mls-1.4`). What to know:
   read again from the oldest notice on (`message FileAgain`: the account's
   own mails, which no notice stands for, and the envelope of a row filed by
   a version before 1.5.0 final), then the notices, oldest first, ten a turn.
-  The archive first, because KnownKey asks whether we wrote. The store's
+  The archive first, because KnownKey asks whether we wrote; 20 pages a chat
+  and turn, 200 a session, the notices opened as far as was read and the place
+  kept (`oldpos`). A step's error ends the walk (`OldStep`). The store's
   entry `old` is `done` after it; `chatmail::Off` (client.tcl SwitchOptional)
   and a gateway newly found take it away. tests/client/test_chatmail_history.tcl.
 

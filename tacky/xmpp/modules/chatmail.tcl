@@ -77,6 +77,8 @@
 #                   waits for the one that says its signer is in (Hold)
 #   old             done: nothing filed while the module was off is left to
 #                   open (OpenOld); gone when the module is turned off (Off)
+#   oldpos          {CHAT {from TS after ID} | {CHAT done}}: how far the chats'
+#                   archives were read for it
 #
 # Rules kept:
 #   1. A <mail> is taken only from a mail gateway (FromGateway): from it,
@@ -116,8 +118,10 @@ namespace eval ::tacky::xmpp::client::chatmail {
     variable WAITS_MAX 200
     variable RETRY_MAX 200
     # The archive's pages read again in a session for the account's own
-    # mails of the time the module was off (OpenOld).
+    # mails of the time the module was off (OpenOld), and those of one chat
+    # before the others have their turn.
     variable OLD_ASKS_MAX 200
+    variable OLD_ASKS_CHAT 20
     # Notices filed while the module was off opened a turn.
     variable OLD_SLICE 10
     variable FALLBACK_BODY "Encrypted message (Delta Chat)"
@@ -170,7 +174,16 @@ proc ::tacky::xmpp::client::chatmail::Back {obj method args} {
 # for OpenOld when it is back.
 proc ::tacky::xmpp::client::chatmail::Off {client} {
     variable MODULE
-    [$client store] commit [list [::tacky::core::storage::op_module_delete [$client account_id] $MODULE old]]
+    set acc [$client account_id]
+    set ops [list [::tacky::core::storage::op_module_delete $acc $MODULE old]]
+    # A chat read to its end has more to read now; one still being read has
+    # it before it.
+    set pos [[$client store] module_get_text $acc $MODULE oldpos]
+    if {$pos ne ""} {
+        lappend ops [::tacky::core::storage::op_module_put_text $acc $MODULE oldpos \
+            [dict filter $pos script {chat at} { expr {$at ne "done"} }]]
+    }
+    [$client store] commit $ops
 }
 
 tacky::type tacky_chatmail {
@@ -243,6 +256,7 @@ tacky::type tacky_chatmail {
         catch {$client bus unsubscribe $self}
         catch {$client caps removeFeature $::tacky::xmpp::client::chatmail::NS}
         foreach id $Afters { tacky::clock after cancel $id }
+        if {$OldQuery ne ""} { catch {$client mam cancel $OldQuery} }
         dict for {url id} $FetchIds { catch {[$client cget -owner] http cancel -id $id} }
     }
 
@@ -786,14 +800,19 @@ tacky::type tacky_chatmail {
     #
     # First the chat's archive is read again from its oldest notice on
     # (message FileAgain), which brings the account's own mails of that
-    # time, OLD_ASKS_MAX pages a session: first, because whom the account
-    # wrote to is what makes a contact's key known (KnownKey), as it was
-    # for a device that read both in order. The pages also give the
+    # time: first, because whom the account wrote to is what makes a
+    # contact's key known (KnownKey), and a reaction needs the mail it is to,
+    # as it was for a device that read both in order. OLD_ASKS_CHAT pages of
+    # it, then the notices up to there are opened and the next chat has its
+    # turn, the rest of this one coming after them; OLD_ASKS_MAX pages in a
+    # session. How far each was read is kept (`oldpos`), so that the next
+    # session goes on from there and it ends. The pages also give the
     # envelope of a notice filed by a version that did not keep it (before
     # 1.5.0 final). Then each notice is opened where it stands, as a
     # placeholder of ours is (Reopen), the oldest first, so that a change
     # comes after what it changes, OLD_SLICE a turn. Told as history: no
-    # alert, and an old call is a row that rings nothing.
+    # alert, and a call that is over is a row that rings nothing. One whose
+    # start is younger than its ring rings, as from a catch-up: it is going on.
     #
     # The store's entry `old` is `done` once all were gone through; turning
     # the module off takes it away (Off), a gateway newly found too. A chat
@@ -809,6 +828,10 @@ tacky::type tacky_chatmail {
     variable OldRuns 0
     variable OldLeft 0
     variable OldAsks 0
+    # The pages of this turn of the chat; up to when it was read (our clock,
+    # "" to its end).
+    variable OldTurnAsks 0
+    variable OldUpTo 0
     variable OldQuery ""
 
     method OpenOld {} {
@@ -830,20 +853,49 @@ tacky::type tacky_chatmail {
                 set OldLeft 1
             }
         }
+        # The chats still to be read, and the notices of one that was not all
+        # read; those read to the end keep what did not open.
+        dict for {chat at} [$self Get oldpos] {
+            if {$at eq "done"} { dict unset OldChats $chat } else {
+                set ts [dict getdef $OldChats $chat {}]
+                dict unset OldChats $chat
+                dict set OldChats $chat $ts
+            }
+        }
         if {[dict size $OldChats]} { jlog inform "chatmail: opening what was filed while the module was off, [dict size $OldChats] chat(s)" }
         $self OldNext
     }
 
-    # The next chat: its archive from the oldest notice on.
+    # A step of the walk: an error ends it, and the next sign-in starts it
+    # again where it was. Its text alone is logged: a trace quotes the opened
+    # mail.
+    method OldStep {step args} {
+        if {[catch {$self $step {*}$args} err]} {
+            jlog error "chatmail: opening what was filed while the module was off stopped: $err"
+            set OldRuns 0
+        }
+    }
+
+    # The next chat: its archive from the oldest notice on, or from where it
+    # was read to.
     method OldNext {} {
         if {!$OldRuns} return
         set OldNeed {}
         set OldFound {}
+        if {$Live && [dict size $OldChats] && $OldAsks >= $::tacky::xmpp::client::chatmail::OLD_ASKS_MAX} {
+            set OldLeft 1
+            set OldChats {}
+        }
         if {!$Live || ![dict size $OldChats]} {
             set OldRuns 0
-            if {$Live && !$OldLeft} { $self Put old done }
+            if {$Live && !$OldLeft} {
+                $self Del oldpos
+                $self Put old done
+            }
             return
         }
+        set OldTurnAsks 0
+        set OldUpTo 0
         set OldChat [lindex [dict keys $OldChats] 0]
         set OldRows [dict get $OldChats $OldChat]
         dict unset OldChats $OldChat
@@ -854,8 +906,11 @@ tacky::type tacky_chatmail {
                 if {[set id [dict getdef $row $col ""]] ne ""} { dict set OldNeed $id 1 }
             }
         }
-        $self OldAsk [list -start [FormatTimestampISO [expr {[$client message ToServerClock [lindex $OldRows 0]] - 60000000}]]]
+        set at [dict getdef [$self Get oldpos] $OldChat ""]
+        if {$at eq ""} { set at [dict create from [expr {[lindex $OldRows 0] - 60000000}] after ""] }
+        $self OldAsk $at
     }
+    method OldPos {at} { $self Put oldpos [dict replace [$self Get oldpos] $OldChat $at] }
     # The stanza a notice's ROW keeps, when a mail's envelope is in it.
     proc OldEnvelope {row} {
         set raw [dict get $row raw_xml]
@@ -864,21 +919,32 @@ tacky::type tacky_chatmail {
                 || [MailNode $node] eq ""} { return "" }
         return $node
     }
-    method OldAsk {from} {
-        if {!$Live || [incr OldAsks] > $::tacky::xmpp::client::chatmail::OLD_ASKS_MAX} {
+    # AT: {from TS after ID}, the archive's id to go on after, else the time
+    # (our clock) to start from.
+    method OldAsk {at} {
+        if {!$Live} {
             set OldLeft 1
-            set OldChats {}
-            $self Later OldNext
+            $self Later OldStep OldNext
             return
         }
-        set OldQuery [$client mam query -with $OldChat {*}$from -max 100 -command [mymethod OldPage]]
+        incr OldAsks
+        incr OldTurnAsks
+        set from [if {[dict get $at after] ne ""} {list -after [dict get $at after]} else {
+            list -start [FormatTimestampISO [$client message ToServerClock [dict get $at from]]]
+        }]
+        set OldQuery [$client mam query -with $OldChat {*}$from -max 100 -command [$self Cb OldStep OldPage $at]]
     }
-    method OldPage {page} {
+    method OldPage {at page} {
         set OldQuery ""
         if {!$OldRuns} return
         if {[dict getdef $page error 0]} {
+            # The archive has that message no more: from the time, once.
+            if {[dict get $at after] ne "" && [dict getdef $page error_condition ""] eq "item-not-found"} {
+                $self OldAsk [dict replace $at after ""]
+                return
+            }
             set OldLeft 1
-            $self Later OldNext
+            $self Later OldStep OldNext
             return
         }
         if {[dict size $OldNeed]} {
@@ -896,16 +962,33 @@ tacky::type tacky_chatmail {
             }
         }
         if {[catch {$client message FileAgain $OldChat $page} n]} {
-            jlog error "chatmail: a page of the archive read again was not filed: $n\n$::errorInfo"
+            jlog error "chatmail: a page of the archive read again was not filed: $n"
             set OldLeft 1
             set n 0
         }
         if {$n} { $client message OpenedSome $OldChat $n }
         set last [dict getdef $page last ""]
         if {[dict getdef $page complete 1] || $last eq ""} {
-            $self Later OldSlice
+            set OldUpTo ""
+            $self OldPos done
+            $self Later OldStep OldSlice
+            return
+        }
+        # Where it was read to, by the time too, should the id go.
+        foreach r [dict get $page messages] {
+            set stamp [ParseTimestamp [xsearch $r forwarded -ns urn:xmpp:forward:0 delay -ns urn:xmpp:delay -get @stamp]]
+            if {$stamp ne ""} { set OldUpTo [expr {max($OldUpTo, [$client message FromServerClock $stamp])}] }
+        }
+        set at [dict create from [expr {max([dict get $at from], $OldUpTo)}] after $last]
+        $self OldPos $at
+        if {$OldTurnAsks >= $::tacky::xmpp::client::chatmail::OLD_ASKS_CHAT
+                || $OldAsks >= $::tacky::xmpp::client::chatmail::OLD_ASKS_MAX} {
+            # What stands up to here; the rest when its turn comes again.
+            dict set OldChats $OldChat [lmap ts $OldRows { if {$ts <= $OldUpTo} continue; set ts }]
+            set OldRows [lmap ts $OldRows { if {$ts > $OldUpTo} continue; set ts }]
+            $self Later OldStep OldSlice
         } else {
-            $self OldAsk [list -after $last]
+            $self OldAsk $at
         }
     }
 
@@ -915,13 +998,13 @@ tacky::type tacky_chatmail {
         set said 0
         foreach ts [lrange $OldRows 0 [expr {$::tacky::xmpp::client::chatmail::OLD_SLICE - 1}]] {
             if {[catch {incr said [$self OpenOldRow $OldChat $ts]} err]} {
-                jlog error "chatmail: a mail filed while the module was off was not opened: $err\n$::errorInfo"
+                jlog error "chatmail: a mail filed while the module was off was not opened: $err"
                 set OldLeft 1
             }
         }
         if {$said} { $client message OpenedSome $OldChat $said }
         set OldRows [lrange $OldRows $::tacky::xmpp::client::chatmail::OLD_SLICE end]
-        $self Later [if {[llength $OldRows]} {string cat OldSlice} else {string cat OldNext}]
+        $self Later OldStep [if {[llength $OldRows]} {string cat OldSlice} else {string cat OldNext}]
     }
 
     # The notice at TS of CHAT: how many messages it is now (0, 1). One
@@ -2362,20 +2445,37 @@ tacky::type tacky_chatmail {
             dict unset former [lindex [dict keys $former] 0]
         }
         set times [dict filter $times script {a t} { expr {$a in $members || [dict exists $former $a]} }]
-        # The members' keys by the signer's word.
+        # The members' keys by the signer's word, each by the newest mail that
+        # says one: a mail read late puts no earlier key back. A record from
+        # before the dates were kept has them all of its newest mail.
         set keys [dict getdef $g keys {}]
+        set keysAt [dict getdef $g keys_at {}]
         if {$known || $by ne "" || $first} {
-            foreach {a f} [dict get $gr fprs] { dict set keys $a $f }
+            set newer {{a} {
+                upvar 1 keys keys keysAt keysAt date date g g
+                set at 0
+                if {[dict exists $keysAt $a]} {
+                    set at [dict get $keysAt $a]
+                } elseif {[dict exists $keys $a]} {
+                    set at [dict getdef $g listed_at 0]
+                }
+                if {$date < $at} { return 0 }
+                dict set keysAt $a $date
+                return 1
+            }}
+            foreach {a f} [dict get $gr fprs] { if {[apply $newer $a]} { dict set keys $a $f } }
             foreach gs [dict get $r gossip] {
                 set gh [::tacky::xmpp::chatmail::autocrypt parse $gs]
                 if {$gh eq ""} continue
                 dict set gh addr [dict getdef $r at [dict get $gh addr] [dict get $gh addr]]
-                if {[dict get $gh addr] in [dict get $r to] && [set f [Fpr [dict get $gh keydata]]] ne ""} {
+                if {[dict get $gh addr] in [dict get $r to] && [set f [Fpr [dict get $gh keydata]]] ne ""
+                        && [apply $newer [dict get $gh addr]]} {
                     dict set keys [dict get $gh addr] $f
                 }
             }
         }
         set keys [dict filter $keys script {a f} { expr {$a in $members && $a ne [$client bare]} }]
+        set keysAt [dict filter $keysAt script {a at} { dict exists $keys $a }]
         # The name by the time it was given, as core settles it (receive_imf.rs
         # apply_chat_name_avatar_and_description_changes): stated, or the Date
         # of a mail that says it changes it. At one time the lesser name, so
@@ -2397,7 +2497,7 @@ tacky::type tacky_chatmail {
         }
         if {$msgid ne ""} { set seen [lrange [list {*}$seen $msgid] end-63 end] }
         $self PutGroup $gid [dict create id [dict getdef $g id $gid] name $name members $members \
-            changed_at $changedAt named_at $namedAt name_ts $nameTs seen $seen former $former keys $keys times $times \
+            changed_at $changedAt named_at $namedAt name_ts $nameTs seen $seen former $former keys $keys keys_at $keysAt times $times \
             listed_at [expr {max([dict getdef $g listed_at 0], $date)}] \
             by [expr {$known || $own || $joined ? "" : [list $sender $signer]}]]
         # Placeholders of members not known to be ones then.
