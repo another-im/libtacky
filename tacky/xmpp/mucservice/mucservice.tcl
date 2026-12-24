@@ -193,6 +193,9 @@ namespace eval ::tacky::xmpp::mucservice {
     array set Q {}
     variable Busy
     array set Busy {}
+    # [list H CTX] -> the task its worker runs now
+    variable Doing
+    array set Doing {}
     # backend calls out: token -> {co C yielded 0|1 timer T ?result R?}
     variable Wait
     array set Wait {}
@@ -496,7 +499,11 @@ proc ::tacky::xmpp::mucservice::Answer {t res} {
 
 # The value of a backend call, or its refusal raised as `fail`.
 proc ::tacky::xmpp::mucservice::V {H method args} {
-    set r [Call $H $method {*}$args]
+    Value [Call $H $method {*}$args]
+}
+
+# The value of a call's answer R, or its refusal raised as `fail`.
+proc ::tacky::xmpp::mucservice::Value {r} {
     if {[dict get $r ok]} { return [dict get $r value] }
     Fail [dict get $r condition] -type [dict get $r type] -text [dict get $r text] -uri [dict get $r uri]
 }
@@ -538,15 +545,35 @@ proc ::tacky::xmpp::mucservice::Enqueue {k task} {
 proc ::tacky::xmpp::mucservice::Worker {k} {
     variable Q
     variable Busy
+    variable Doing
     set H [lindex $k 0]
     while {[info exists Q($k)] && [llength $Q($k)]} {
         set Q($k) [lassign $Q($k) task]
         if {![Live $H]} break
+        set Doing($k) $task
         if {[catch {{*}$task} msg opts]} {
             Log $H error "task [lindex $task 0] failed: $msg"
         }
     }
-    unset -nocomplain Busy($k) Q($k)
+    unset -nocomplain Busy($k) Q($k) Doing($k)
+}
+
+# 1 when a join of session FROM (a full JID) is being taken on room K's
+# queue, or waits there.
+proc ::tacky::xmpp::mucservice::Joining {k from} {
+    variable Q
+    variable Doing
+    variable NS_MUC
+    set tasks {}
+    if {[info exists Doing($k)]} { lappend tasks $Doing($k) }
+    if {[info exists Q($k)]} { lappend tasks {*}$Q($k) }
+    foreach t $tasks {
+        if {[lindex $t 0] ne "::tacky::xmpp::mucservice::PresenceIn"} continue
+        set node [lindex $t end]
+        if {[Attr $node type] eq "" && [Full [Attr $node from]] eq $from
+                && [llength [xsearch $node x -ns $NS_MUC]]} { return 1 }
+    }
+    return 0
 }
 
 # A task beside the queues (read-only requests): its own coroutine.
@@ -611,6 +638,26 @@ proc ::tacky::xmpp::mucservice::RUnset {k key} {
 
 # The room's joined sessions (full JIDs, prepared).
 proc ::tacky::xmpp::mucservice::Sessions {k} { dict keys [RGet $k sessions] }
+
+# 1 when INFO (a ROOMINFO) is a locked room's: made by its creator's
+# presence, not configured yet (XEP-0045 10.1).
+proc ::tacky::xmpp::mucservice::Locked {info} {
+    expr {[string is true -strict [Getd $info locked 0]] ? 1 : 0}
+}
+
+# Refuses what FROM asks of room K while the room is locked: its owner is
+# to finish making it first, to anyone else there is no such room, in the
+# words the backend has for one. The backend is asked for the room by most
+# requests and says so itself; this is for those that ask it of something
+# else. Nothing happens in a room that is not locked.
+proc ::tacky::xmpp::mucservice::Unfinished {H k from purpose} {
+    if {![Locked [RGet $k info]]} return
+    if {[dict get [Standing $H $k $from] affiliation] ne "owner"} {
+        V $H room [RoomOf $k] [Bare $from] {*}[Cx $H purpose $purpose from $from]
+        Fail item-not-found
+    }
+    Fail not-acceptable -text "Finish making the room first."
+}
 
 # The room forgotten (nothing sent).
 proc ::tacky::xmpp::mucservice::Forget {k} {

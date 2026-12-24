@@ -341,12 +341,16 @@ proc ::tacky::xmpp::mucservice::Join {H k from node x nick} {
     set a [V $H admit $room $from $nick [dict create password $password]]
     set mid [Getd $a mid $viewer]
     if {$mid eq ""} { set mid $viewer }
+    # the backend made the room by this join (XEP-0045 10.1)
+    set created [string is true -strict [Getd $a created 0]]
     # the nick the backend gives is the member's, never the one asked
     # instead: a reserved nick that is no resourcepart refuses the join
     set got [Getd $a nick $nick]
     if {$got eq ""} { set got $nick }
     if {![NickOk $room $got]} {
         Log $H warn "$room: the nick the backend gives $mid is not a valid nick; the join of $from refused"
+        # a room this join made has nobody in it then
+        if {$created} { Tell $H left $room $from $mid }
         Fail not-acceptable -text "Your nick in this room is not a valid nick."
     }
     # One more session of an occupant in the room is seated under the
@@ -418,6 +422,7 @@ proc ::tacky::xmpp::mucservice::Join {H k from node x nick} {
         }
     }
     set codes {110}
+    if {$created} { lappend codes 201 }
     if {[Getd $info anonymity semi] eq "non"} { lappend codes 100 }
     if {$got ne $nick} { lappend codes 210 }
     Send $H [OccPresence $H $k $mid $from -codes $codes -id [Attr $node id] -mav $mav]

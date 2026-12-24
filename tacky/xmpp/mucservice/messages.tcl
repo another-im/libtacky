@@ -242,6 +242,7 @@ proc ::tacky::xmpp::mucservice::Groupchat {H k from node} {
     variable NS_OCC
     variable NS_NICK
     set room [RoomOf $k]
+    Unfinished $H $k $from message
     set who [Sender $H $k $from]
     set info [Info $H $k [Bare $from] message $from]
     set kind [Kind $node]
@@ -529,6 +530,7 @@ proc ::tacky::xmpp::mucservice::Private {H k from node} {
     if {$type eq "groupchat"} { Fail bad-request -text "A message to an occupant is not groupchat." }
     set s [RGet $k [list sessions $from]]
     if {$s eq ""} { Fail not-acceptable -text "You are not in this room." }
+    Unfinished $H $k $from message
     set info [Info $H $k [Bare $from] message $from]
     set mid [dict get $s mid]
     set role [RGet $k [list occ $mid role]]
@@ -564,6 +566,7 @@ proc ::tacky::xmpp::mucservice::Private {H k from node} {
 proc ::tacky::xmpp::mucservice::Invite {H k from node} {
     variable NS_USER
     set room [RoomOf $k]
+    Unfinished $H $k $from message
     set who [Sender $H $k $from]
     set info [Info $H $k [Bare $from] message $from]
     if {![Judge $H] && ![Getd $info allowinvites 0] && [dict get $who affiliation] ni {owner admin}
@@ -665,6 +668,7 @@ proc ::tacky::xmpp::mucservice::Moderating {H room viewer req} {
         if {$id eq ""} { Fail bad-request -text "Name the message by the room's stanza-id." }
         set reason [xsearch $m reason -get body]
         set from [Full [Attr $req from]]
+        Unfinished $H $k $from message
         set s [RGet $k [list sessions $from]]
         if {$s ne ""} {
             if {![Judge $H] && [RGet $k [list occ [dict get $s mid] role]] ne "moderator"} {
