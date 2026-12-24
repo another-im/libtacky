@@ -21,7 +21,7 @@ account's domain, so nobody else's server can push to the token.
 ## 2. Version history
 
 - v1.2.17: first version.
-- v1.4.3: the apush fields at an account server with a mod_apush (§4).
+- v1.5.0: the apush fields at an account server with a mod_apush (§4).
 
 ## 3. Wire format
 
@@ -86,10 +86,10 @@ with `secret`. Then the enable, at the account's own server:
   rotated key heals); a refusal then keeps the declared target and its
   secret. Within one session, a resumed one included, declaring it again
   once it was registered sends no command; other `-options` or `-muteLists`
-  are enabled with the secret it has (since 1.4.3).
+  are enabled with the secret it has (since 1.5.0).
 - A refusal of the command is an error to the host, its condition named
   (`resource-constraint` past the App Server's rate, `forbidden` for a
-  denied domain), and `push <Refused>` with `-step register` (since 1.4.3).
+  denied domain), and `push <Refused>` with `-step register` (since 1.5.0).
 - The secret is blanked in logs, traces and the XML console.
 - Turning push off is XEP-0357's `<disable/>` (`push remove_target`).
 

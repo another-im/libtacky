@@ -2152,7 +2152,7 @@ tacky::type tacky_storage {
     # host's, for unlock as for this, and the keyring keeps no count. Changes
     # nothing: the keyring is only read (no record an unwrap makes), and
     # AutolockVerified stays the last unlock's. One derivation, no more than
-    # an unlock blocks for. Since 1.4.3.
+    # an unlock blocks for. Since 1.5.0.
     #
     # On a split store the passphrase and the PIN are checked where unlock
     # checks them first, against accounts.db.keys; the key is data.keys', the

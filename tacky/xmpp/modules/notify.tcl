@@ -76,7 +76,7 @@
 #                       then -timestamp is that message's, -quiet is 1
 #                       and -mention whether the correction names us
 #                       where the message did not)
-#                       -unreadable not_for_us|crypto (since 1.4.3: an OMEMO
+#                       -unreadable not_for_us|crypto (since 1.5.0: an OMEMO
 #                       message this device cannot read, message.tcl
 #                       CountsUnreadable; -body is tacky's own words. One
 #                       such alert a chat until it is read: Unreadable)
@@ -310,9 +310,9 @@ tacky::type tacky_notify {
 
     # The level a room had before it was muted, for good or for a time, in
     # Back's words: where `chats unmute` puts it (chatsync Unmute, since
-    # 1.4.3). It is not Back when a room muted for good is muted for a time:
+    # 1.5.0). It is not Back when a room muted for good is muted for a time:
     # the lapse goes back to the mute for good, the unmute to what was before
-    # both. "" when no level is known (a mute from before 1.4.3, or an older
+    # both. "" when no level is known (a mute from before 1.5.0, or an older
     # device's). In the account's settings (notify_before).
     method Before {chat} { $self LevelKept notify_before $chat }
     method SetBefore {chat level} { $self KeepLevel notify_before $chat $level }

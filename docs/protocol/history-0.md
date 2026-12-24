@@ -294,7 +294,7 @@ version kept is deleted. Since 1.5.0 an asker does not know them either:
 `<pending/>` is a `<forbidden/>` like any other (the device is let be for
 10 minutes) and a `<ready/>` is answered `<bad-request/>`.
 
-Since 1.4.3 a device also asks `<info/>` of a device of the account that
+Since 1.5.0 a device also asks `<info/>` of a device of the account that
 comes online and announces itself as one before 1.4.0: it has the feature
 `https://ns.another.im/omemo-trust/0+notify` and not
 `https://ns.another.im/sync/0#verified+notify`. The answer tells which

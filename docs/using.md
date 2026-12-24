@@ -98,7 +98,7 @@ Three directories, each overridable with `-config-dir`, `-data-dir` and
 - cache: anything that can be rebuilt.
 
 To ask for the passphrase, the PIN or the device key again while the store
-is open, use `storage verify` (since 1.4.3): it fails as `storage unlock`
+is open, use `storage verify` (since 1.5.0): it fails as `storage unlock`
 does (`incorrect pin`) and changes nothing. The library keeps no count of
 wrong PINs, for `unlock` or `verify`. If your app limits them, count both
 together.
@@ -139,10 +139,10 @@ keep the call tier's device key ungated. Then:
   list's database, to a key only the main tier holds, and filed into the
   history when the main tier opens: receipts, markers and encrypted
   messages too. `notify <Sealed>` says who wrote, never what; names and
-  mutes are in the closed tier, so they are yours to apply. Since 1.4.3
+  mutes are in the closed tier, so they are yours to apply. Since 1.5.0
   its `name` is the name a 1:1 message gives its sender (XEP-0172's
   `<nick/>`, as a gateway names its contacts), for a chat you keep no
-  name for: the sender's own word, like a stranger's. Also since 1.4.3
+  name for: the sender's own word, like a stranger's. Also since 1.5.0
   the full client leaves its call tier a few hints as the main tier
   closes, so `<Sealed>` stays quiet about a stranger's message while
   `messages_from_strangers` is off and an OMEMO message not keyed for this

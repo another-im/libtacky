@@ -48,7 +48,7 @@ namespace eval ::tacky::xmpp::session {
     # ssdp 0|1}, "" for nothing yet; an offer below it ends the sign-in with
     # the condition downgrade, and a sign-in that reached more emits
     # `sasl_pin` with the union (sasl.tcl's header).
-    # -check-only 1 (since 1.4.3) signs in with the password and stops there:
+    # -check-only 1 (since 1.5.0) signs in with the password and stops there:
     # at the server's <success/>, its proof checked, `authenticated` is
     # emitted and the stream closed, before anything is bound (sasl.tcl).
     variable Defaults {

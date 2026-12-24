@@ -223,7 +223,7 @@
 #   -onsaslpin cmd         Called with the pin when a sign-in grew it, for
 #                          the host to store and hand back as -sasl-pin.
 #   -check-only 0|1        Ask the server whether it takes -password and stop
-#                          there (the session's -check-only; since 1.4.3):
+#                          there (the session's -check-only; since 1.5.0):
 #                          one sign-in, nothing bound, no FAST token, no
 #                          device. Ends in -onauthenticated, or -onautherror
 #                          (`auth_failure` has the server's words) or

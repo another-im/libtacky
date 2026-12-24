@@ -563,7 +563,7 @@ unknown fields skipped), `livekit::Session` (bytes in, frames and events
 out, the publisher offer held until every `add_track` is published; one our
 `ParticipantPermission` does not allow is parked and sent when it does, and
 a track the SFU took down is announced again by livekit.tcl OurTrackGone and
-sent on a new m-line, libwebrtc keeping a line's SSRCs for good, since 1.4.3),
+sent on a new m-line, libwebrtc keeping a line's SSRCs for good, since 1.5.0),
 `e2ee` (the frame format of livekit-client's e2ee worker, held byte for
 byte to vectors that worker made, `tests/vectors/gen-livekit-e2ee.mjs`) and
 `keys` (matrix-js-sdk's RTCEncryptionManager rules over a fake clock).
@@ -654,7 +654,7 @@ A call's sealed DTLS fingerprint (`encrypt`) and XEP-0396 key transports
 (`keyTransport`) stay 0.3, which carries an `<iv/>`. A peer's call may seal
 the whole XEP-0320 `<fingerprint/>` as an OMEMO 2 envelope's one element: hash
 and setup are then the sealed ones, anything else in the envelope ends the
-call (calls.tcl `jingle_sealed_fingerprint`, since 1.4.3). JET-OMEMO 2
+call (calls.tcl `jingle_sealed_fingerprint`, since 1.5.0). JET-OMEMO 2
 (`https://ns.another.im/jingle/jet-omemo/2`, docs/proposals/jet-omemo-2.md) carries
 the file's key and IV as a `<secret sid name cipher/>` in a full OMEMO 2
 message's envelope (`encrypt_content` / `decrypt_content`, never the empty
@@ -725,7 +725,7 @@ waits one round trip; a changed key, a gone bundle (PeerBundleUnavailable)
 or a :2 bundle that fails (ChatProfiles, Downgraded) of such a device is
 learnt at that send or its next message rather than at connect. Our own
 known devices are checked once a day with one disco#items per profile
-(CheckOwnBundles, since 1.4.3; before, each bundle was fetched at every
+(CheckOwnBundles, since 1.5.0; before, each bundle was fetched at every
 start): what the answer does not name is fetched, and that fetch alone
 says gone (OwnBundleGone).
 
@@ -1608,7 +1608,7 @@ its timestamp the newest counted message's), keeping its ids and stamp in
 Only a live one is still its placeholder row (`unreadable` its reason),
 folded into the run when the next live one from the same sender follows
 it the same day. Runs and placeholders are never a preview, unread or
-notified, but since 1.4.3 (anotherim-js #271, the owner's ruling) for the
+notified, but since 1.5.0 (anotherim-js #271, the owner's ruling) for the
 `not_for_us` and `crypto` ones that came live in a 1:1 chat (message.tcl
 CountsUnreadable): each is marked, `chat_message.unreadable_live` or,
 counted by a run, `chat_unreadable_msg.live`, and counts, previews the chat
@@ -2285,7 +2285,7 @@ a track to the app's pc that is up, nor takes one off. Since
 "Renegotiation"); a Matrix call does not (RenegBlocked); a gateway's
 renegotiates as any peer's.
 
-**The direct start (2026-12-24, since 1.4.3, issue #133).** `callable` does
+**The direct start (2026-12-24, since 1.5.0, issue #133).** `callable` does
 not ask for `urn:xmpp:jingle-message:0`. A call still opens with the
 `<propose/>`; only where no device of the contact announces XEP-0353 and
 nothing answers for `DIRECT_START_MS` does the session-initiate go to the
@@ -2699,7 +2699,7 @@ Facts for a host moving its libtacky pin past `v1.0.0-alpha6`, read from
 - Tcl suites: `docker/run.sh bash -c 'cd /src && tclsh9.0 tests/run.tcl -v
   -j 8 test_x.tcl'`. A client suite's run also compares
   every event it hears with the schema, nested types too, and fails for an
-  event or a field the schema lacks (`tests/eventcheck.tcl`, since 1.4.3;
+  event or a field the schema lacks (`tests/eventcheck.tcl`, since 1.5.0;
   `TACKY_EVENT_CHECK=0` leaves it out): document it, typed as the wire
   sends it. Rust: `cargo test --offline` with
   `CARGO_HOME=/src/_build/linux/.cargo CARGO_TARGET_DIR=/src/_build/linux/target`;
@@ -3062,7 +3062,7 @@ walk's anchor taken first), feeds them through HandleStanza with a
 batch and then deletes them; `notify <Sealed>` tells who wrote, never
 what, and `notify <SealedRead>` that a chat was read or written on another
 device (`callinbox::read_by_us`: a sent carbon with content or
-`<displayed/>`, a XEP-0490 event of ours). Since 1.4.3 `callinbox::tell`
+`<displayed/>`, a XEP-0490 event of ours). Since 1.5.0 `callinbox::tell`
 filters and marks the notice by the hints DemoteClients has each full
 client write (tacky_client CallInboxHints, module_state callinbox/hints:
 the stranger rule's setting, the admitted JIDs and, once
@@ -3237,7 +3237,7 @@ from/none and other domains are unchanged. Tests at the end of
 `tests/client/test_message_gateway_history.tcl` is the suite.
 
 **The disappearing timer's negotiation is sealed (issue #17, the owner's
-ruling, since 1.4.3).** ephemeral.tcl `Form`: `omemo encrypt_bodiless ...
+ruling, since 1.5.0).** ephemeral.tcl `Form`: `omemo encrypt_bodiless ...
 all`, the clear copy beside for a 0.3-only device, clear where no OMEMO 2
 device is reached; held for keys (`Held`, FlushHeld; kept over a
 restart, sent only once the chat's archive is read and, for a room, we are
@@ -3250,7 +3250,7 @@ mod_apush pushes nothing for it from a mentions-only room. A marker beside
 the envelope would name to the server whom the message mentions: do not add
 one.
 
-**A bare domain is a stranger unless known (issue #141, since 1.4.3).**
+**A bare domain is a stranger unless known (issue #141, since 1.5.0).**
 Until then every sender without a node passed the stranger rule, so any
 domain could ring and be answered `<ringing/>`. message.tcl KnownDomain
 admits our own server and its subdomains (nobody else runs one, and it

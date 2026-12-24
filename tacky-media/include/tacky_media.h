@@ -756,7 +756,7 @@ TACKY_MEDIA_API int tacky_media_set_screen_parent(tacky_media_pc *pc, const char
  * and goes on without. TACKY_MEDIA_E_CLOSED for a closed pc. */
 TACKY_MEDIA_API int tacky_media_restart_ice(tacky_media_pc *pc);
 
-/* Publish a track of ours anew on a pc that is up (libtacky 1.4.3): the
+/* Publish a track of ours anew on a pc that is up (libtacky 1.5.0): the
  * same track, device and state on a line of its own under new SSRCs in the
  * pc's next offer, the line it had going inactive. For an SFU that took the
  * track down and lets it in again: it knows a track by its SSRCs, and a

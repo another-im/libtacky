@@ -1367,7 +1367,7 @@ test mux-a-link-to-a-room-never-seen-asks-its-disco-info-and-joins-natively \
             [xsearch $p -get @to] [xsearch $p x -ns http://jabber.org/protocol/muc password -get body]
     } -result {0 1 Zk3v proj@mux.test.example.com/Juliet {}}
 
-# -- the end of a membership (since 1.4.3) --------------------------------------
+# -- the end of a membership (since 1.5.0) --------------------------------------
 
 set NOTES proj.notes@mux.test.example.com
 

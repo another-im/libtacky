@@ -52,22 +52,22 @@ if 0 {
             unrelated OS callbacks (APNs token, then PushKit token, in any
             order, at any time) always end up correlated once a session is
             up. Replaces a prior declaration for the same (serviceJid, node).
-            ?-replaces $oldNode? (since 1.4.3): the target at the same
+            ?-replaces $oldNode? (since 1.5.0): the target at the same
             service under the old node (a rotated token, a new endpoint) is
             removed as remove_target removes it, once this one is declared.
             An enable of a declared target the server refuses for a while
             or does not answer is sent again after 30 s, 2, 8 and 30 min,
             then hourly, until it is taken or a fresh session sends every
-            target; one refused for good is not (since 1.4.3).
+            target; one refused for good is not (since 1.5.0).
         tacky push remove_target -acc $acc -serviceJid $jid -node $n
             Un-declares a target and sends its disable immediately if ready;
             it is forgotten once the server answers that disable, and one
             the stream lost, or removed offline, goes when the stream is
             back, and one not answered after a while as an enable does
-            (since 1.4.3). A set_public_target still waiting for its App
+            (since 1.5.0). A set_public_target still waiting for its App
             Server declares nothing then: its -onerror is called.
         tacky push target_states -acc $acc
-            -> the declared targets with their state (since 1.4.3), a list
+            -> the declared targets with their state (since 1.5.0), a list
             of {serviceJid J node N public 0|1 state S ?step ... condition
             ... reason ... definitive ...?}: S is registered (the server
             took its enable this session), refused (the last <Refused> of
@@ -77,7 +77,7 @@ if 0 {
             tier opened or closed, an account enabled again): a refusal is
             not kept over that, the target is pending until its new enable
             is answered.
-        Events (since 1.4.3, the push review of 2026-12-22):
+        Events (since 1.5.0, the push review of 2026-12-22):
             push <Refused> -serviceJid J -public 0|1 -step register|enable
                 -condition C -reason R -definitive 0|1 -retry SECONDS
             a public target's register command refused or answered with no
@@ -93,8 +93,8 @@ if 0 {
         Session upkeep: a resumed session keeps what the server took, so a
         host declaring its targets again after a resume sends nothing
         unchanged, and a target declared while the stream was down goes
-        when it resumes (since 1.4.3).
-        Filters (since 1.4.3): where the account's disco#info names
+        when it resumes (since 1.5.0).
+        Filters (since 1.5.0): where the account's disco#info names
         tigase:push:filter:muted:0 (Prosody's mod_cloud_notify_filters), a
         target that takes no mute lists -- a public one, or one with no
         apush field -- carries the chats muted without an end as
@@ -149,7 +149,7 @@ if 0 {
             is none or the sweep has not answered. The two apart: a server
             with plain XEP-0357 (ejabberd's mod_push, Prosody's
             mod_cloud_notify) and no App Server of ours has `supported` and
-            no tacky service. apush (since 1.4.3) 1 when the account's
+            no tacky service. apush (since 1.5.0) 1 when the account's
             disco#info names https://ns.another.im/push/apush/0 (a mod_apush
             decides its pushes: set_public_target -options), else 0.
         tacky push set_public_target -acc $acc -serviceJid $jid -node $n
@@ -170,17 +170,17 @@ if 0 {
             answers as a success. Declaring it again runs the command again,
             so a rotated key heals -- on a fresh session: within one, a
             resumed one included, declaring it again unchanged once it was
-            registered answers with no command (since 1.4.3); an
+            registered answers with no command (since 1.5.0); an
             unchanged answer sends no second enable this session.
             ?-replaces $oldNode? as set_target's, once registered (or
             still registered, the command answered as a success). A refused
             or secretless command is push <Refused> -step register too.
             remove_target withdraws it. Callback: {*}$cb {} | {*}$ecb $message.
-            ?-muteLists 0|1? (since 1.4.3, default 1): 0 keeps the account's
+            ?-muteLists 0|1? (since 1.5.0, default 1): 0 keeps the account's
             muted chats from its server for this target, the lists below
             and the tigase filters alike; kept with the target.
             ?-options {apushEncryptionPublicKey K apushCalls C apushRead R}?
-            (since 1.4.3): for an account server that
+            (since 1.5.0): for an account server that
             decides pushes as our own do (a mod_apush, anotherim-server's
             prosody/mod_apush): when the account's disco#info names
             https://ns.another.im/push/apush/0 the enable also carries these

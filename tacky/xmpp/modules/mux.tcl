@@ -55,7 +55,7 @@ if 0 {
         mux join -room R ?-nick? ?-token? ?-subscriptions {CHANNEL LEVEL ..}?
                                             -> MuxJoined (<join/>); the
             room's space node notifications are taken from then on
-        mux leave -room R                   -> "" (<leave/>); since 1.4.3
+        mux leave -room R                   -> "" (<leave/>); since 1.5.0
             the lobby and the room's channels are left and their bookmarks
             removed, on every join model, so the account stays out on all
             its devices; a room that no longer knows us ends the same way
@@ -104,7 +104,7 @@ if 0 {
         <Joined> -room R -nick N -occupant_id ID
         <Left> -room R -reason left|removed|banned|destroyed
                                           our membership ended (reason since
-                                          1.4.3): through mux leave or mux
+                                          1.5.0): through mux leave or mux
                                           destroy, or by somebody else's hand,
                                           heard live in the lobby or found at
                                           the next connection, and confirmed
@@ -644,7 +644,7 @@ tacky::type tacky_mux {
     # (ServiceTraffic).
     variable Creating {}
     # The rooms we are a member of, kept in the store (module state
-    # mux_member, since 1.4.3): room -> member, or leaving once a mux leave
+    # mux_member, since 1.5.0): room -> member, or leaving once a mux leave
     # went out; "" for none. Read once each (MemberState).
     variable Members -array {}
     # Our own <leave/> or <destroy/> in flight: room -> the reason the lobby
@@ -2051,7 +2051,7 @@ tacky::type tacky_mux {
             {not-allowed "The room's only owner may not leave it"}]
     }
 
-    # -- the end of a membership (since 1.4.3) ---------------------------------------
+    # -- the end of a membership (since 1.5.0) ---------------------------------------
     #
     # However our membership of a room ends, the room is left behind the same
     # way (Ended): its lobby and channels left, their bookmarks removed (a

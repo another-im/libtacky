@@ -215,7 +215,7 @@
 #     ;# video sender per pc, kept for the pc's life) and the host app (no
 #     ;# renegotiation) throw
 #   tacky::media republishTrack <pc> <track>
-#     ;# since 1.4.3: a track of ours on a line of its own under new SSRCs
+#     ;# since 1.5.0: a track of ours on a line of its own under new SSRCs
 #     ;# in the pc's next offer, the line it had inactive, for an SFU
 #     ;# publisher whose track was taken down and is let in again. webrtc
 #     ;# alone; the others throw

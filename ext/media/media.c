@@ -326,7 +326,7 @@ typedef int (*SetVideoLayersFn)(tacky_media_pc *, int);
 /* An ICE restart's next offer (libtacky 1.3.0): likewise optional, NULL
  * where the library has none (capabilities then say restartIce 0). */
 typedef int (*RestartIceFn)(tacky_media_pc *);
-/* A track published anew (libtacky 1.4.3): likewise. */
+/* A track published anew (libtacky 1.5.0): likewise. */
 typedef int (*RepublishTrackFn)(tacky_media_pc *, const char *);
 typedef int (*GenerateCertificateFn)(tacky_media_backend *, char **, char **);
 

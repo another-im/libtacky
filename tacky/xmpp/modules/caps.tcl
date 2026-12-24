@@ -466,7 +466,7 @@ tacky::type tacky_caps {
     # IQs, an RTP audio description and the ICE-UDP transport they ride on.
     # Less than this client advertises: XEP-0353's var is not demanded, since
     # that protocol leaves its discovery out on purpose and a session can be
-    # started without it (calls.tcl, "The direct start"; since 1.4.3), video
+    # started without it (calls.tcl, "The direct start"; since 1.5.0), video
     # is optional, and the DTLS var is not demanded because jinglesdp
     # treats the fingerprint as optional, so a peer that omits the var but
     # sends one still connects.

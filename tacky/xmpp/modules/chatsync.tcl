@@ -20,9 +20,9 @@
 #   quiet on every chat that is not muted (false too), never on a muted
 #   one; until absent for no end; back only on a room's mute with an end:
 #   the level it goes back to when the mute lapses (notify Back); before
-#   (since 1.4.3) on a room's mute with an end or for good: the level the
+#   (since 1.5.0) on a room's mute with an end or for good: the level the
 #   room had before it was muted, where an unmute puts it (notify Before),
-#   left out when it is not known. A device before 1.4.3 reads past it. Every
+#   left out when it is not known. A device before 1.5.0 reads past it. Every
 #   chat a policy was set for has an entry, an unmuted one too, since a
 #   room's policy here comes before its bookmark's XEP-0492 setting
 #   (notify ShouldNotify); a chat with none has no key and the default of
@@ -214,7 +214,7 @@ tacky::type tacky_chatsync {
     }
 
     # The level a muted room had before it was muted, "" when it is not known:
-    # notify Before, else a timed mute's Back (one from before 1.4.3, or an
+    # notify Before, else a timed mute's Back (one from before 1.5.0, or an
     # older device's). There `none` may stand for a mute for good under the
     # timed one, so it is no level to unmute to.
     method Earlier {jid} {
@@ -335,7 +335,7 @@ tacky::type tacky_chatsync {
     # republishing the list); back only on a room's mute with an end, and
     # one left off by a device older than 1.0.5 keeps ours when the rest
     # is the same; before likewise, on a room's mute with an end or without,
-    # left off by a device older than 1.4.3.
+    # left off by a device older than 1.5.0.
     method ChatPolicy {jid attrs} {
         set until [dict getdef $attrs until ""]
         if {$until ni {"" never}} {

@@ -30,7 +30,7 @@ moment, both are rejected; try again. `set_screen_share` needs a video
 content, so call it after video was added. A group call's leg
 renegotiates as a 1:1 call does; a Matrix call does not.
 
-Since 1.4.3 `<Renegotiated>` also comes, with both flags false, when the peer
+Since 1.5.0 `<Renegotiated>` also comes, with both flags false, when the peer
 accepts a video call without its video. The call goes on as a voice call, and
 the answer the host applies has the video line rejected.
 
@@ -72,7 +72,7 @@ screen source yet, and the `remote` backend's host shares its own.
 ### A contact that does not announce XEP-0353
 
 A contact is `callable` when one of its online devices announces Jingle RTP
-audio over ICE-UDP and `urn:xmpp:jingle-message:0`. Since 1.4.3 DTLS-SRTP
+audio over ICE-UDP and `urn:xmpp:jingle-message:0`. Since 1.5.0 DTLS-SRTP
 (`urn:xmpp:jingle:apps:dtls:0`) will do in place of the last: XEP-0353 leaves
 its own discovery out on purpose, and some clients that support it do not
 announce it.

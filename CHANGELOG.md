@@ -1,6 +1,20 @@
 # Changes
 
-## Unreleased
+## 1.5.0-beta1 — 2026-12-24
+
+The first beta of the 1.5 line: a call, push and notification round, MUX
+channels that are not encrypted, new requests for signing out and for
+checking a password or PIN, and the end of the 1.3 line's support.
+
+Breaking
+- **Update every device of the account: 1.5 does not support a device on
+  1.3 beside it.** A device still on 1.3 goes on sending, receiving and
+  calling, and keeps the lists it has, but its mutes, pinned chats, chats
+  marked unread, groups, trusted senders, OMEMO choices and trust decisions,
+  and its Matrix keys, no longer pass between it and the updated ones until
+  it is updated; then they are merged in. Do not sign in on a new device
+  with 1.3: it finds those lists empty. A 1.3 installation updates straight
+  to 1.5 and keeps every list. Contacts on 1.3 are not affected.
 
 Security
 - **A bare domain is a stranger unless the account knows it (issue #141).**
@@ -177,10 +191,24 @@ Changed
   is read by its key, no longer found among everybody's.
 - **`chats unmute` puts a room back to the level it had before the mute
   (issue #142)**, after a mute for good too, on every device of the account
-  from 1.4.3 on (the synced entry's new member `before`, which older devices
+  from 1.5.0 on (the synced entry's new member `before`, which older devices
   read past). It was always the room's default, mentions only, which now
   stays for a room whose earlier level is not known. A room that is not
   muted is left as it is.
+- **The nodes the 1.3 line kept its lists on are deleted for good.** Since
+  1.4 a device deleted them once, after its move into the sync store, and a
+  1.3 device that put one back kept it. Now a node put back is deleted
+  again, unread, once a session (docs/protocol/sync-0.md §7.5). The mute
+  list's item is retracted rather than its node deleted: a 1.3 device
+  without OMEMO unmuted every chat when the server told it of the deletion,
+  as Prosody does.
+- `history <DeviceOutdated>` now says that the device it names is not
+  supported beside this one; show it to the user.
+
+Removed
+- `history <Waiting>`, `HistoryDevice.waiting` and `HistoryStatus.waiting`,
+  with history/0's `<pending/>` and `<ready/>`: a device of 1.3 that asks its
+  user before it hands over messages counts as one that refused.
 
 Fixed
 - **A line written before a MUX channel was known as encrypted no longer goes
@@ -532,6 +560,50 @@ Fixed
 - **A changed nickname, given or family name reaches vcard-temp on a server
   that advertises XEP-0398 and converts only the avatar (issue #123).**
   `vcard set` compared the full name alone; it compares all four fields.
+- **An old list is deleted only when it was read and the store holds it.** A
+  device that could not open the list on the server (signed by a device not
+  verified there, not sealed to it, no OMEMO identity yet) marked the account
+  as moved and deleted the node all the same, and the delete went out before
+  the store's own publish was through. Such a node now stays for a device
+  that can read it, the account is not told it moved, and the delete waits
+  for the store. When the store is full the move is made again at the next
+  session.
+- **New Matrix keys are never made over the account's old ones.** A device
+  updated from 1.3 that could not open the account's cross-signing keys on
+  the server (the device that signed them not verified there) could make new
+  ones. It now waits, and takes them once that device is verified.
+- An account closed while its sync store was about to be read again logged a
+  background error.
+- **A message that comes in a 1:1 chat and cannot be read on this device
+  is told (anotherim-js #271).** A live OMEMO message not encrypted for
+  this device, or that would not decrypt, was only a grey row in the
+  chat: no unread count, no notice, no place in the chat list. In a 1:1
+  chat it now counts as unread, is the chat's preview until something
+  newer comes, and alerts once until the chat is read, however many
+  follow. `notify <Notify>` has `unreadable` (`not_for_us` or `crypto`),
+  and `ChatEntry.last_message` may be the row that shows such a message.
+  Rooms, room private messages, the archive, the server's offline queue
+  and our own other devices' messages stay silent, as before. When
+  another device of ours hands the message over later, it leaves the
+  count and alerts nobody; reading it on another device reads it here.
+  A phone whose store is locked is told as well: `notify <Sealed>` comes
+  for a live 1:1 message with no key for this device, `unreadable` saying
+  so, once a chat until it is read. And a message of a chat with mixed
+  devices, whose OMEMO 0.3 part names other devices and whose OMEMO 2 part
+  this one, is told there again; it was taken for one not for us.
+- **An OMEMO key transport this device has no key for is no message any
+  more.** One that came with a `<body/>` was shown as a message that
+  cannot be read; an element with no payload never holds one.
+- **A sign-up form without a FORM_TYPE keeps all its fields (issue
+  #145).** A server's or a gateway's registration data form that left out
+  its FORM_TYPE was answered with XEP-0077's legacy elements, and a field
+  that is none of them, a required one too, was dropped without a word.
+  Such a form now goes back as a data form with every field; the elements
+  go only to a service that sent elements, which the form's `legacy` says
+  (a host passes it back as it came, and `register form` has it too). A
+  value for a field the form does not have is now said: `gateway register`
+  answers an error naming it, `register submit` an `<Error>`, and nothing
+  is sent.
 
 Documentation
 - The docs of `PushEnvelope.mention` and `notify set`, and docs/features.md,

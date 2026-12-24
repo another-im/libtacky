@@ -130,7 +130,7 @@ rule decides: a moderator, or anyone in a non-anonymous room). Since 1.3.0,
 `self` is a list of element node dicts put into this member's presence to
 its own sessions alone (MUX's `<permissions/>` in a channel, so a hat or
 overwrite change reaches the member with the refresh's presence). Since
-1.4.3, `admitted 1` is one the backend lets into a members-only room though
+1.5.0, `admitted 1` is one the backend lets into a members-only room though
 its affiliation is none (a guest with an invitation): it joins, reads the
 archive and stays when the room is made members-only; without the key such
 a join is registration-required whatever `admit` said.

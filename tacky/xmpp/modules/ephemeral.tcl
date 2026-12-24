@@ -27,7 +27,7 @@ if 0 {
         message with that element, an origin-id, XEP-0334's <store/> and no
         body, to the contact (type chat) or the room (groupchat); timer='0'
         turns it off (the opt-out <i-want-out/> of section 3.3 has no
-        namespace in the spec and is neither sent nor read). Since 1.4.3 it
+        namespace in the spec and is neither sent nor read). Since 1.5.0 it
         goes as the timer on a message does (issue #17): in an OMEMO chat or
         room inside an OMEMO 2 envelope holding the timer and no body
         (omemo encrypt_bodiless), nothing of it beside the ciphertext;

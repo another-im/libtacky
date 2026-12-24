@@ -376,7 +376,7 @@ proc ::tacky::callinbox::stamped {stanza at domain {ownBare ""}} {
 # <nick/>, trimmed, at most 256 characters, as message.tcl CarriedNick
 # reads it), "" for any other kind or none: the roster's names are in the
 # shut main tier, and without it a host could name the sender only by
-# the address -- a gateway's contact by its number (since 1.4.3).
+# the address -- a gateway's contact by its number (since 1.5.0).
 proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     if {$carbon eq "sent"} { return "" }
     set type [xsearch $stanza -get @type]
@@ -483,7 +483,7 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     dict create chat $bare nick "" name $name kind chat encrypted $encrypted silent $silent {*}$ids
 }
 
-# -- What the call tier is told of the shut main tier (since 1.4.3) --------
+# -- What the call tier is told of the shut main tier (since 1.5.0) --------
 #
 # A notice from `notice` alone is told of messages the full tier then drops
 # or never alerts for: a stranger's 1:1 where messages_from_strangers is
@@ -735,7 +735,7 @@ proc ::tacky::callinbox::wrote_to {stanza ownJid} {
     list $bare
 }
 
-# -- What was told (since 1.4.3) --------------------------------------------
+# -- What was told (since 1.5.0) --------------------------------------------
 #
 # A message comes to the call tier more than once: live and again on the
 # next session's archive walk, on a page asked for by a stamp (the cursor's

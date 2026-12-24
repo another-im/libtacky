@@ -26,7 +26,7 @@
 # tacky listen calls <Renegotiated>    $cmd  ;# -sid $sid -video_local B -video_remote B ?-rejected 1 -reason R?
 #   ;# (since 1.2.0) a content-add / content-accept / content-reject /
 #   ;# content-remove exchange is over: video added to or taken from a
-#   ;# running call, see "Renegotiation" below; or (since 1.4.3) the peer
+#   ;# running call, see "Renegotiation" below; or (since 1.5.0) the peer
 #   ;# took our video call without its video
 #
 # Enumeration and the persisted preferred device + volume live on the
@@ -93,7 +93,7 @@
 #   hangup while proposed: send <message><retract/></message>
 #   hangup after proceed:  pc + media teardown + <jingle action=session-terminate>
 #
-# A contact with no device that announces XEP-0353 (since 1.4.3, "The direct
+# A contact with no device that announces XEP-0353 (since 1.5.0, "The direct
 # start" below) is proposed to all the same, and with no answer at all within
 # DIRECT_START_MS the session-initiate goes to its best device that takes
 # calls:
@@ -267,7 +267,7 @@
 # fails the call closed when the peer announced a device, and is taken as
 # plaintext from one that announced none). From a peer that seals under
 # OMEMO 2 the payload may be the whole <fingerprint/> element instead (since
-# 1.4.3), whose sealed hash and setup are then the ones taken
+# 1.5.0), whose sealed hash and setup are then the ones taken
 # (jingle_sealed_fingerprint); we send the text. The receiver opens it with the peer's session,
 # puts the plaintext back where jinglesdp reads it, and the media backend --
 # libdatachannel or the browser's RTCPeerConnection -- verifies the handshake
@@ -1298,7 +1298,7 @@ tacky::type tacky_calls {
     # declaring screenCapture): what the camera on sends, the screen the
     # user picks (the desktop portal) or the camera, on the same video
     # content; no -source keeps the one it has. -on 0 ends a share whatever
-    # -source says (since 1.4.3; before, only with -source camera): the
+    # -source says (since 1.5.0; before, only with -source camera): the
     # screen is released (the portal session ends) and the camera left off,
     # and the next on without a -source is the camera. The content's
     # category is set_screen_share's to say, but for a share ended here with
@@ -3597,7 +3597,7 @@ tacky::type tacky_calls {
         }
     }
 
-    # -- The direct start (since 1.4.3) -----------------------------------
+    # -- The direct start (since 1.5.0) -----------------------------------
     #
     # XEP-0353 speaks of the "(intentionally) missing discovery of this
     # protocol", so a contact whose devices announce Jingle calls and not
@@ -6686,7 +6686,7 @@ tacky::type tacky_calls {
     # with no category being the camera), and tells <ScreenShare> for us.
     # The pixels are the host's to switch (its capture into the same
     # track), but where the backend captures the screen (set_video -source
-    # screen) -enabled 0 ends that capture too, our video off (since 1.4.3):
+    # screen) -enabled 0 ends that capture too, our video off (since 1.5.0):
     # nobody is told a share is over while it goes on. The peer's categories,
     # in its session-initiate or session-accept (NotePeerCategory) or a
     # description-info (HandleDescriptionInfo), are CallRow.category and a

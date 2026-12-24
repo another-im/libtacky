@@ -47,7 +47,7 @@
 # tacky::backend account check_password -acc $jid -password P -command $cb ?-onerror $ecb?
 #   whether the server takes P, asked on a stream of its own; stores
 #   nothing: {valid 0|1 condition C reason T}, an error when it could not
-#   be found out (since 1.4.3; CheckDone)
+#   be found out (since 1.5.0; CheckDone)
 # tacky::backend account oauth_begin -acc $jid ?-client_name N? ?-client_uri U?
 #                            ?-redirect_uri R? ?-client_id C? ?-authorization_endpoint URL?
 #                            -command $cb ?-onerror $ecb?
@@ -1591,7 +1591,7 @@ tacky::type tacky_account {
         tacky::clock after idle [list catch [list $link destroy]]
     }
 
-    # ---- a password tried before it is kept (since 1.4.3) ----------------
+    # ---- a password tried before it is kept (since 1.5.0) ----------------
 
     # Whether the server takes -password for the account, answered through
     # -command: {valid 1 condition "" reason ""}, or {valid 0 condition C

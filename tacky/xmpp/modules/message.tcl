@@ -6233,7 +6233,7 @@ tacky::type tacky_message {
         }
     }
 
-    # Once per account store, at the client's start (since 1.4.3): the
+    # Once per account store, at the client's start (since 1.5.0): the
     # invitations accepted before `accepted` was kept. What a room is was
     # kept as we joined it (muc KeptFeatures), so an invitation from such a
     # room is taken for one that was used; at worst a request still waiting

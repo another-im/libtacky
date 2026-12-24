@@ -135,7 +135,7 @@
 # <preparing/> presence and the announcing one alike. Monocles names its
 # own as an attribute, <muji device='N'>, and reads only that: ours is
 # written both ways, and theirs read from the child, else the attribute
-# (since 1.4.3; anotherim-js #276). This is an
+# (since 1.5.0; anotherim-js #276). This is an
 # extension of the draft that Dino 0.5 shares: it announces its device
 # there too and seals its legs' fingerprints with OMEMO 0.3 -- but sends
 # them in the clear when it has no session with the device we announced

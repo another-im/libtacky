@@ -435,7 +435,7 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- row. Local: no read point moves and nothing is sent.
         unread_again   TEXT   NOT NULL DEFAULT '',
         -- 1 on an OMEMO placeholder that counts as unread
-        -- (UNREADABLE_LIVE_COLUMNS, since 1.4.3); 0 on every other row.
+        -- (UNREADABLE_LIVE_COLUMNS, since 1.5.0); 0 on every other row.
         unreadable_live INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (account_id, chat_jid, timestamp)
     ) STRICT;
@@ -768,7 +768,7 @@ set ::tacky::core::storage::UNREAD_AGAIN_INDEX {
         ON chat_message (account_id, chat_jid, timestamp) WHERE unread_again != '';
 }
 # chat_message's unreadable_live (HISTORY_SQL) and chat_unreadable_msg's
-# live, added in place (1.4.3): 1 on an OMEMO message this device cannot
+# live, added in place (1.5.0): 1 on an OMEMO message this device cannot
 # read that came live in a 1:1 chat, which counts as unread, alerts and
 # previews its chat (messagestore, "live unreadable ones"). On the message,
 # not on the run that counts it, since a run counts an archive's too. An

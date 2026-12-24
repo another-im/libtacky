@@ -102,7 +102,7 @@ reply. `Message.mentions` follows the words. A
 correction that had to wait, for its message or for the room's
 disco#info, is read for mentions when it is applied.
 
-Until 1.4.3 every row made unread again counted as a mention and was
+Until 1.5.0 every row made unread again counted as a mention and was
 told as one, so a room on mentions only rang and showed "@" for an old
 message edited there (the app's issue #287).
 
@@ -167,7 +167,7 @@ names the original's id, as XEP-0308 says. There is no limit and no warning: the
 side decides what an old edit deserves.
 
 The correction is the whole message again: the reply it is, its thread,
-and since 1.4.3 its mentions, those whose words the new text still has.
+and since 1.5.0 its mentions, those whose words the new text still has.
 
 ## Read markers and receipts
 
