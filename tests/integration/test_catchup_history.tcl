@@ -107,13 +107,18 @@ namespace eval ::test::catchup_hist {
     proc flush {accs} {
         variable HOST
         variable TIMEOUT
+        # Answered, not given up on: a request ends by itself after a minute,
+        # and that end counted as the server having read everything before it
+        # (2026-12-24, a slow ejabberd: 92 of 500 messages there).
         set ::test::catchup_hist::pinged 0
         foreach acc $accs {
-            [tacky client $acc] iq request -type get -to $HOST \
+            [tacky client $acc] iq request -type get -to $HOST -timeout 0 \
                 -payload [j ping -ns urn:xmpp:ping] \
-                -command {apply {{args} { incr ::test::catchup_hist::pinged }}}
+                -command {apply {{st args} {
+                    if {[xsearch $st -get @type] eq "result"} { incr ::test::catchup_hist::pinged }
+                }}}
         }
-        wait_value ::test::catchup_hist::pinged [llength $accs] $TIMEOUT
+        wait_value ::test::catchup_hist::pinged [llength $accs] [expr {3 * $TIMEOUT}]
     }
 
     # The front end and $n senders signed in, the recipient added (through
