@@ -78,8 +78,7 @@ proc ::mc::annJid {} { ::mf::contact e ann@example.net }
 proc ::mc::hello {} {
     ::mf::up
     ::mf::keys
-    e message send -chat [::mc::annJid] -body "hello ann"
-    ::mf::pump
+    ::mf::firstWord e c "hello ann"
     c message send -chat [::mc::bobJid] -body "hi bob"
     ::mf::pump
     set ::_emitted {}
@@ -623,8 +622,7 @@ test mailcall-somebody-we-never-wrote-to-does-not-ring \
     {*}$::mc::common -body {
         ::mf::up
         ::mf::keys
-        e message send -chat [::mc::annJid] -body "hello ann"
-        ::mf::pump
+        ::mf::firstWord e c "hello ann"
         set ::_emitted {}
         ::mc::ring
         list [llength [lsearch -all -index 0 [::mc::events] <Incoming>]] [llength [::mc::sent c]] [dict size [::mc::state c]]

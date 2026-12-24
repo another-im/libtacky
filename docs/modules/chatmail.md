@@ -33,8 +33,16 @@ A build can leave it out (`WITH_CHATMAIL=0`).
 - `chatmail prefs` sets what the gateway lets in: classic mail (none,
   contacts, all), strangers' first messages, read receipts.
 
-The first message to a new contact goes in the clear, as Delta Chat's do;
-after that everything is encrypted, and stays so: with no key at hand a
+Nothing is sent in the clear (since 1.5.0), as in Delta Chat itself. You
+write to someone once their key is here: after an invite was exchanged
+(`chatmail invite`, `join`), or after their first encrypted mail came. A
+message to an address with no key is refused before it is written,
+`{CHATMAIL NO_KEY address}`: say "exchange invites first"; an ordinary mail
+address is not written to from here. A message written while an invite
+exchange is still under way waits (the row is `pending` with `fail_reason`
+`key`), may be deleted, and leaves in its order when the key is in; after
+two days without one it fails. In a chat that was encrypted, with the key
+not on this device, a
 message fails (`fail_reason` `openpgp`) rather than go in the clear, and
 turned off, Delta Chat's encrypted chats can be read and not written to
 (`{MESSAGE CARRIER_OFF chatmail}`). A group message is never sent in the

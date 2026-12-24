@@ -170,16 +170,17 @@ or the room (`type='groupchat'`):
     recipients), and the outer `From` the bare address.
   - `<mime>base64</mime>`: a cleartext MIME entity the device composed (its
     own `Content-Type` and body: `text/plain`, `multipart/mixed`, an RFC 9078
-    reaction, an RFC 8098 MDN), used as the mail's body as given. The device
-    sends cleartext only to a contact it has no key for (a first contact, a
-    classic mailer) and for the `vc-request`/`vg-request` step. `<mime>` is
-    for **text alone** (and those control mails): it never carries a file,
-    so it stays small.
+    reaction, an RFC 8098 MDN), used as the mail's body as given. A
+    libtacky device composes one mail in the clear only (since 1.5.0): the
+    legacy `vc-request`/`vg-request` step. To a contact it has no key for
+    it writes nothing ({CHATMAIL NO_KEY}); while a SecureJoin with them is
+    under way the message waits on the device for the key. `<mime>` is
+    for **text alone**: it never carries a file, so it stays small.
   - neither: the gateway composes the cleartext MIME itself from the
     stanza's `<body>`, XEP-0066/0447 files (which it fetches), XEP-0461,
     XEP-0444, XEP-0308, XEP-0424 and XEP-0333. That is an ordinary XMPP
-    message of any client (no `<mail>` at all), and also a libtacky
-    device's cleartext mail **with a file**: the device uploads the file as
+    message of any client (no `<mail>` at all); until 1.5.0-beta2 also a libtacky
+    device's cleartext mail **with a file**: the device uploaded the file as
     it is to the user's own XEP-0363 service and sends the plain form (the
     body, `<x xmlns='jabber:x:oob'>` and `<file-sharing/>` with the url)
     with a `<mail>` carrying only its `id`, `<to>`s, `<from name/>` and the

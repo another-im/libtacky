@@ -41,9 +41,8 @@
 #   add_member -room -jid / remove_member -room -jid
 #   rename_group -room -name / set_group_avatar -room ?-path?
 # Events: chatmail <SecureJoin> -jid -step -role inviter|joiner -group,
-#   chatmail <Verified> -jid -fpr, chatmail <NoKey> -jid (a message went in
-#   the clear to a contact who prefers encryption and whose key is not known
-#   yet; it is sent all the same, as Delta Chat does with a first contact),
+#   chatmail <Verified> -jid -fpr (<NoKey> is in the schema and no longer
+#   sent: nothing goes in the clear),
 #   chatmail <KeyChanged> -jid -fpr -old -verified 0|1 (a contact's mail is
 #   signed by another key than before; a verified contact's changes nothing
 #   until SecureJoin is run again).
@@ -71,9 +70,10 @@
 # Rules kept:
 #   1. A <mail> is taken only from a mail gateway (FromGateway): from it,
 #      or ours to it. Another sender's <mail/> is an ordinary message.
-#   2. Nothing is sent in the clear to a contact whose key we know, nor in a
-#      chat that ever was encrypted (message.tcl MarkCarried), whatever this
-#      device knows of the contact's key now; a group
+#   2. No mail is composed in the clear but the legacy SecureJoin request
+#      (`join`): a message to a contact with no key is refused before it is
+#      written ({CHATMAIL NO_KEY addr}), or waits for the key a SecureJoin
+#      under way brings (WaitForKey); a group
 #      message goes encrypted to every member or not at all -- but for a
 #      member of our own domain without a key, whom the gateway hands the
 #      ciphertext over XMPP (listed in <to>, not encrypted to).
@@ -121,6 +121,9 @@ namespace eval ::tacky::xmpp::client::chatmail {
     # The largest profile picture sent in Chat-User-Avatar (inside the
     # encryption; the spec recommends 20 KB, the host scales it).
     variable AVATAR_MAX 65536
+    # How long a message waits for the key a SecureJoin under way is to
+    # bring (seconds), from when it was written.
+    variable KEY_WAIT_S 172800
 }
 
 # A callback into a module that may be gone by the time it comes (turned
@@ -157,6 +160,8 @@ tacky::type tacky_chatmail {
     variable Read {}
     # addr -> {{AT FPR} ...}: its SecureJoin requests answered lately.
     variable Answered {}
+    # chat -> {ADDR MSGID TIMER}: the head of its line waits for ADDR's key.
+    variable KeyWait {}
 
     constructor args {
         $self configurelist $args
@@ -275,6 +280,7 @@ tacky::type tacky_chatmail {
             if {[dict get $st $k] ne ""} { dict set st $k [binary encode base64 [dict get $st $k]] }
         }
         lappend ops [$self PutOp peer/$addr $st]
+        if {[dict size $KeyWait]} { $self KeyMaybe $addr }
         return $ops
     }
 
@@ -407,7 +413,25 @@ tacky::type tacky_chatmail {
         expr {[$self AddrOf $chat] ne "" || [$self GidOf $chat] ne ""}
     }
 
-    method Routes {chat} { $self IsMailChat $chat }
+    method Routes {chat} { expr {[$self IsMailChat $chat] || [$self Undecided $chat]} }
+
+    # Whether CHAT may be a mail gateway's contact whose domain has not
+    # answered yet (a moment after the first sign-in, before the server's
+    # services or the domain itself said what it is): an address in the
+    # local part, at a domain under the account's own that is neither known
+    # as a gateway nor as none. Nothing is written to it meanwhile: as an
+    # ordinary message it would leave in the clear (Writable).
+    method Undecided {chat} {
+        set b [Bare $chat]
+        if {$b eq "" || [string first @ $b] < 0} { return 0 }
+        if {[string first \\40 [string tolower [jid username $b]]] < 0} { return 0 }
+        set d [jid domain $b]
+        set mine [jid domain [$client bare]]
+        if {$d eq $mine || ![string match *.$mine $d]} { return 0 }
+        # Asked now, if it never was.
+        $self IsGateway $d
+        expr {[dict getdef $Gw $d ""] in {"" asked}}
+    }
 
     # A <message/> of ours to a mail chat goes only as this module wrote it
     # (client.tcl write): one with a <mail/>.
@@ -2032,6 +2056,72 @@ tacky::type tacky_chatmail {
         list chat $b
     }
 
+    # -- waiting for a key ---------------------------------------------
+    #
+    # Whether a key of ADDR is on its way: a SecureJoin with them is under
+    # way, ours (join/<addr>) or theirs by an invite of ours they asked by.
+    method Awaited {addr} {
+        if {[dict exists $St join/$addr]} { return 1 }
+        foreach k [dict keys $St invite/*] {
+            foreach who [dict keys [dict getdef [$self Get $k] asked {}]] {
+                if {[lindex $who 0] eq $addr} { return 1 }
+            }
+        }
+        return 0
+    }
+
+    # The row of JOB waits for ADDR's key, at the head of its chat's line:
+    # the row says so (pending, fail_reason `key`), stays over a restart as
+    # any pending row (Resend), may be deleted, and leaves when the key is
+    # in (PeerOps); KEY_WAIT_S after it was written it fails.
+    method WaitForKey {job addr} {
+        set chat [Bare [dict get $job chat]]
+        set msgid [dict get $job msgid]
+        set row [$client message messagestore rowByOwnId $chat $msgid]
+        if {$row eq "" || [dict get $row retracted]} { $self Over $job; return }
+        set left [expr {[dict get $row timestamp] / 1000000 + $::tacky::xmpp::client::chatmail::KEY_WAIT_S
+            - [tacky::clock seconds]}]
+        if {$left <= 0} {
+            dict unset KeyWait $chat
+            $self FailJob $job "no key came from $addr"
+            return
+        }
+        # The line stands: its head is not under way.
+        dict unset SendBusy $chat
+        set was [dict getdef $KeyWait $chat ""]
+        if {$was ne "" && [lindex $was 2] ne ""} { tacky::clock after cancel [lindex $was 2] }
+        set t [tacky::clock after [expr {min($left, 86400) * 1000}] [mymethod Pump $chat]]
+        lappend Afters $t
+        dict set KeyWait $chat [list $addr $msgid $t]
+        if {[dict get $row fail_reason] ne "key"} {
+            $client message messagestore setP2pRow $chat [dict get $row timestamp] -fail_reason key
+            $client emit message <Status> -jid $chat -timestamp [dict get $row timestamp] \
+                -server_status pending -fail_reason key
+        }
+    }
+
+    # The head of CHAT's line waits no more (its key is here, or it failed).
+    method KeyWaitOver {chat msgid} {
+        set chat [Bare $chat]
+        if {![dict exists $KeyWait $chat]} return
+        set t [lindex [dict get $KeyWait $chat] 2]
+        if {$t ne ""} { tacky::clock after cancel $t }
+        dict unset KeyWait $chat
+        set row [$client message messagestore rowByOwnId $chat $msgid]
+        if {$row ne "" && [dict get $row fail_reason] eq "key"} {
+            $client message messagestore clearFailReason $chat [dict get $row timestamp]
+            $client emit message <Status> -jid $chat -timestamp [dict get $row timestamp] \
+                -server_status pending -fail_reason ""
+        }
+    }
+
+    # ADDR's state is written: a line that waits for its key moves again.
+    method KeyMaybe {addr} {
+        dict for {chat w} $KeyWait {
+            if {[lindex $w 0] eq $addr} { $self Later Pump $chat }
+        }
+    }
+
     # -- the line -------------------------------------------------------
     #
     # A chat's mails leave in the order they were written: one whose file is
@@ -2151,8 +2241,24 @@ tacky::type tacky_chatmail {
 
     # An error where nothing can be written: a group we are no member of.
     method Writable {chat} {
+        if {[$self Undecided $chat]} {
+            return -code error -errorcode [list CHATMAIL GATEWAY_UNKNOWN [jid domain [Bare $chat]]] \
+                "whether [jid domain [Bare $chat]] is a mail gateway is not known yet: try again in a moment"
+        }
         set gid [$self GidOf $chat]
-        if {$gid eq ""} return
+        if {$gid eq ""} {
+            # A contact no key is known of, and none on its way: nothing is
+            # written, since nothing goes in the clear (Deliver). In a chat
+            # that was encrypted the key is only not on this device: its
+            # message is written and fails, to be sent again when it is.
+            set addr [$self AddrOf $chat]
+            if {$addr ne "" && [::tacky::xmpp::chatmail::autocrypt key [$self Peer $addr]] eq ""
+                    && ![$self Awaited $addr] && ![$self WasSealed $chat]} {
+                return -code error -errorcode [list CHATMAIL NO_KEY $addr] \
+                    "no Delta Chat key is known for $addr: exchange invites with them first (chatmail invite, join); an ordinary mail address is not written to from here"
+            }
+            return
+        }
         set g [$self Group $gid]
         if {$g eq "" || [dict getdef $g by ""] ne ""} {
             return -code error -errorcode {CHATMAIL GROUP_UNKNOWN} \
@@ -2355,8 +2461,7 @@ tacky::type tacky_chatmail {
         }
     }
 
-    # One mail of ours composed, encrypted and written (or in the clear to a
-    # contact no key was ever known of).
+    # One mail of ours composed, encrypted and written.
     method Deliver {job {fetched 0} args} {
         set chat [dict get $job chat]
         set msgid [dict get $job msgid]
@@ -2392,14 +2497,20 @@ tacky::type tacky_chatmail {
             }
             set missing $remote
         }
-        # Never in the clear where it was encrypted before (rule 2): the key
-        # another device of ours knows is not here, or was let go. A receipt
-        # is for an encrypted mail alone.
-        if {[llength $missing] && ($gid ne "" || [dict get $job kind] in {mdn member call}
-                || [$self WasSealed $chat])} {
-            $self FailJob $job "no key yet for [join $missing {, }]"
+        # No mail is composed in the clear (since 1.5.0; the one cleartext
+        # mail left is the legacy SecureJoin request, `join`): a message to
+        # a contact whose key an exchange under way will bring waits for it
+        # in its place in the line (WaitForKey); anything else without a
+        # key fails.
+        if {[llength $missing]} {
+            if {$gid eq "" && $isRow && [$self Awaited [lindex $missing 0]]} {
+                $self WaitForKey $job [lindex $missing 0]
+            } else {
+                $self FailJob $job "no key yet for [join $missing {, }]"
+            }
             return
         }
+        $self KeyWaitOver $chat $msgid
         if {$isRow} {
             set row [$client message messagestore rowByOwnId $chat $msgid]
             # Taken back or deleted here before its turn came.
@@ -2450,33 +2561,6 @@ tacky::type tacky_chatmail {
             foreach k {member_added member_removed name_changed group_avatar} {
                 if {[dict exists $job $k]} { dict set opts $k [dict get $job $k] }
             }
-        }
-        if {[llength $missing]} {
-            # A 1:1 mail to a contact no key was ever known of: cleartext
-            # MIME, as any mailer's first word.
-            set st [$self Peer [lindex $to 0]]
-            if {[dict get $st prefer_encrypt] eq "mutual" && [dict get $st last_seen] > 0} {
-                $client emit chatmail <NoKey> -jid $chat
-            }
-            dict set opts protect 0
-            # No picture in the clear: it waits for the first encrypted mail.
-            dict unset opts user_avatar
-            # A file in the clear goes the way any client's does: uploaded
-            # to our service as it is, the plain XMPP message (body, OOB and
-            # XEP-0447) with a <mail/> of <to/>s and headers alone, and the
-            # gateway fetches it and writes the MIME (mail-0.md). <mime/> is
-            # for text alone.
-            if {[llength [dict getdef $job files {}]]} {
-                set files [dict get $job files]
-                dict set opts files {}
-                set c [::tacky::xmpp::chatmail compose $opts]
-                $self ClearFiles $chat $job $to [dict get $c headers] $files {}
-                return
-            }
-            set c [::tacky::xmpp::chatmail compose $opts]
-            if {$isRow} { $self StampRow $chat $msgid "" }
-            $self WriteMail $job $to [dict get $c headers] mime [dict get $c body] [dict getdef $job text ""]
-            return
         }
         if {$gid ne ""} {
             set gossip {}
@@ -2559,6 +2643,7 @@ tacky::type tacky_chatmail {
 
     method FailJob {job why args} {
         jlog inform "chatmail: a mail to [dict get $job chat] was not sent: $why"
+        dict unset KeyWait [Bare [dict get $job chat]]
         if {[dict exists $job failed]} { catch {{*}[dict get $job failed] $why} }
         if {[dict get $job kind] eq "message"} {
             catch {$client message MarkOutgoingFailed [dict get $job chat] [dict get $job msgid] openpgp 0 $why}
@@ -2586,37 +2671,6 @@ tacky::type tacky_chatmail {
     }
     variable ScratchSeq 0
     proc Unscratch {tmp} { catch {file delete -force -- [file dirname $tmp]} }
-
-    # The files of a cleartext mail up one by one (DONE the shares so far,
-    # {name mime size url} each), then ClearWrite.
-    method ClearFiles {chat job to hdrs files done} {
-        if {![llength $files]} {
-            $self ClearWrite $chat $job $to $hdrs $done
-            return
-        }
-        set files [lassign $files f]
-        set tmp [$self Scratch [dict get $f name] [dict get $f data]]
-        set info [dict create name [dict get $f name] mime [dict get $f mime] size [string length [dict get $f data]]]
-        $client file upload -id "[dict get $job msgid]-[llength $done]" -path $tmp -name [dict get $f name] -encrypt 0 \
-            -command [$self Cb OnClearFileUp $chat $job $to $hdrs $files $done $info $tmp] \
-            -onerror [$self Cb OnUploadFailed $job $tmp]
-    }
-    method OnClearFileUp {chat job to hdrs rest done info tmp url} {
-        Unscratch $tmp
-        if {$url eq ""} { $self FailJob $job "upload failed"; return }
-        $self ClearFiles $chat $job $to $hdrs $rest [list {*}$done [dict set info url $url]]
-    }
-    method ClearWrite {chat job to hdrs shares} {
-        # A key may have come while the file went up.
-        if {![llength [lindex [$self KeysOf $to] 1]] || [$self WasSealed $chat]} {
-            $self Deliver $job
-            return
-        }
-        set text [dict getdef $job text ""]
-        set body [if {$text ne ""} {string cat $text} else {dict get [lindex $shares 0] url}]
-        if {[dict get $job kind] eq "message"} { $self StampRow $chat [dict get $job msgid] "" }
-        $self WriteMail $job $to $hdrs shares $shares $body
-    }
 
     method UploadMail {job to hdrs ct told avatar} {
         set tmp [$self Scratch "mail.pgp" $ct]

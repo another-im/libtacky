@@ -20,8 +20,7 @@ namespace eval ::cs {
 proc ::cs::hello {} {
     ::mf::up
     ::mf::keys
-    e message send -chat [ann] -body "hello ann"
-    ::mf::pump
+    ::mf::firstWord e c "hello ann"
     c message send -chat [bob] -body "hi bob"
     ::mf::pump
 }
@@ -581,8 +580,7 @@ test chatmail-the-inviters-list-is-the-list {
     ::mf::pump
     set gid [lindex [split $room @] 0]
     set code [dict get [c chatmail invite -room $room] code]
-    e message send -chat [::cs::ann] -body "hello"
-    ::mf::pump
+    ::mf::firstWord e c "hello"
     ::cs::feed e [::cs::groupMail e [::cs::ann] ann@example.net [dict get $eve secret] $gid Team {bob@example.org ghost@evil.example} \
         [dict create text seeded autocrypt [::tacky::xmpp::chatmail::autocrypt header ann@example.net [dict get $eve public]]]]
     set before [::cs::members e $gid]
@@ -702,8 +700,7 @@ test chatmail-strangers {
     ::mf::up
     ::mf::keys
     c setting set -key messages_from_strangers -value 0
-    e message send -chat [::cs::ann] -body "you do not know me"
-    ::mf::pump
+    ::mf::firstWord e c "you do not know me"
     ::cs::feed c [::cs::mail c [::cs::bob] bob@example.org [dict create text "nor me" \
         autocrypt [::tacky::xmpp::chatmail::autocrypt header bob@example.org [e ox public]]] [e ox secret]]
     set out [list [::cs::bodies c [::cs::bob]] [c chatmail Get peer/bob@example.org]]

@@ -52,8 +52,7 @@ proc ::mf::last {cl chat} { lindex [rowsOf $cl $chat] end }
 proc ::mf::hello {} {
     ::mf::up
     ::mf::keys
-    e message send -chat [::mf::annJid] -body "hello ann"
-    ::mf::pump
+    ::mf::firstWord e c "hello ann"
     c message send -chat [::mf::bobJid] -body "hi bob"
     ::mf::pump
 }
@@ -96,22 +95,21 @@ test chatmail-a-mail-from-no-gateway-is-an-ordinary-message {
 
 # ---- first contact, encryption -------------------------------------------------
 
-test chatmail-first-contact-in-the-clear-then-encrypted {
-    bob (no key of ann's) writes in the clear with <mime> and a body; ann learns his key from the gateway's Autocrypt and answers encrypted; bob reads it decrypted, the row openpgp, signed by ann's key
+test chatmail-first-contact-then-encrypted {
+    bob's first word comes as an ordinary mailer's would, in the clear with his Autocrypt header (no device of ours composes that); ann learns his key from it and answers encrypted; bob reads it decrypted, the row openpgp, signed by ann's key; bob's device has written nothing in the clear
 } {*}$::mf::common -body {
     ::mf::hello
-    set bobMail [lindex [::mf::mails e] 0]
     set annMail [lindex [::mf::mails c] 0]
     set inC [lindex [::mf::rowsOf c [::mf::bobJid]] 0]
     set inE [::mf::last e [::mf::annJid]]
-    list [expr {[xsearch $bobMail mail mime -get body] ne ""}] [xsearch $bobMail body -get body] \
+    list [llength [::mf::mails e]] \
         [expr {[xsearch $annMail mail encrypted -get body] ne ""}] [xsearch $annMail body -get body] \
         [regexp {^Mr\.[A-Za-z0-9_-]{24}@example\.net$} [xsearch $annMail -get @id]] \
         [expr {[xsearch $annMail -get @id] eq [xsearch $annMail mail -get @id]}] \
         [dict get $inC body] [dict get $inE body] [dict get $inE encryption] \
         [expr {[dict get $inE sender_fp] eq "pgp:[c ox fingerprint]"}] \
         [dict get [c chatmail contact -jid [::mf::bobJid]] source]
-} -result {1 {hello ann} 1 {} 1 1 {hello ann} {hi bob} openpgp 1 autocrypt}
+} -result {0 1 {} 1 1 {hello ann} {hi bob} openpgp 1 autocrypt}
 
 test chatmail-a-key-not-verified-by-securejoin-marks-the-row {
     a row of an encrypted mail signed by a key bob only learned from Autocrypt is served untrusted_sender 1 (RowToDict); once SecureJoin verified ann the same row is not (review r13p2 M4)
@@ -323,26 +321,16 @@ test chatmail-sticker-send {
         [dict get [lindex [dict get $r attachments] 0] name] [dict get $own sticker]
 } -result {1 openpgp 1 cat.webp 1}
 
-test chatmail-a-file-in-the-clear-goes-the-plain-way {
-    bob has no key of ann's: his file goes up to his service as it is and leaves as the plain XMPP message (body, OOB, XEP-0447) with a <mail/> of <to/> and headers only, no <mime/>; ann gets it as the gateway's file
+test chatmail-a-file-to-a-contact-without-a-key-is-refused {
+    bob has no key of ann's and none is on its way: his file is refused before anything is uploaded or written, {CHATMAIL NO_KEY address}
 } {*}$::mf::common -body {
     ::mf::up
     ::mf::keys
-    set bytes [binary format a*c* "GIF89a" {1 2 3}]
     set path [makeFile "" pic.gif]
-    set f [open $path wb]; puts -nonewline $f $bytes; close $f
-    e message send_file -chat [::mf::annJid] -path $path -name pic.gif -mime image/gif -caption "plain pic"
-    ::mf::pump
-    set m [lindex [::mf::mails e] end]
-    set url [xsearch $m x -ns jabber:x:oob url -get body]
-    set r [::mf::last c [::mf::bobJid]]
-    list [xsearch $m mail mime -get node] [xsearch $m mail encrypted -get node] [xsearch $m mail to -get body] \
-        [xsearch $m body -get body] [string match https://upload.example.org/get/* $url] \
-        [expr {$::mf::Blobs($url) eq $bytes}] [xsearch $m file-sharing file name -get body] \
-        [dict get $r body] [expr {[dict get [lindex [dict get $r attachments] 0] url] eq $url}]
-} -result {{} {} ann@example.net {plain pic} 1 1 pic.gif {plain pic} 1}
-
-# ---- SecureJoin ------------------------------------------------------------------
+    set f [open $path wb]; puts -nonewline $f [binary format a*c* "GIF89a" {1 2 3}]; close $f
+    list [catch {e message send_file -chat [::mf::annJid] -path $path -name pic.gif -mime image/gif -caption "plain pic"}] \
+        [lrange $::errorCode 0 2] [llength [::mf::mails e]] [array size ::mf::Blobs] [llength [::mf::rowsOf e [::mf::annJid]]]
+} -result {1 {CHATMAIL NO_KEY ann@example.net} 0 0 0}
 
 test chatmail-securejoin-verifies-both-sides {
     ann's invite code; bob joins with it: a cleartext vc-request with the INVITENUMBER, the encrypted vc-auth-required, vc-request-with-auth with AUTH and bob's fingerprint, vc-contact-confirm; both see the other verified, no step is a row
