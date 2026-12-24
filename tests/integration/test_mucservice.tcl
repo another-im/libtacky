@@ -266,6 +266,50 @@ namespace eval ::test::mucservice_int {
             set ev
         } -result "Served subject"
 
+    # As after a restart of the server whose service comes back later than it:
+    # both users on fresh sessions, the component away for 100 s.
+    test mucservice-int-the-service-away-after-a-restart \
+        {the service is away for 100 s after both users came back on new sessions; a line written in between stays pending, and once the service is back the other member has it exactly once, its row sent} \
+        {*}$common \
+        -body {
+            variable A
+            variable B
+            variable C
+            variable M
+            variable ROOM
+            variable TIMEOUT
+            tacky::xmpp::mucservice::mem member $M $ROOM $B member
+            foreach {acc nick} [list $A romeo $B juliet] {
+                awaitEvent muc <Joined> -acc $acc -jid $ROOM {
+                    tacky bookmarks item -acc $acc -jid $ROOM -autojoin 1 -nick $nick
+                }
+                [tacky client $acc] omemo set_enabled -jid $ROOM?join -value 0
+            }
+            sendWait $A $B $ROOM?join "before"
+            tacky::xmpp::component close $C
+            foreach acc [list $A $B] { tacky account disable -acc $acc }
+            settle 1000
+            set back [expect_events [list [list message <CatchupDone> -acc $A -jid ""] \
+                [list message <CatchupDone> -acc $B -jid ""]]]
+            foreach acc [list $A $B] { tacky account enable -acc $acc }
+            wait_expected $back $TIMEOUT
+            settle 40000
+            tacky message send -acc $A -chat $ROOM?join -body "in the gap"
+            settle 60000
+            set row [lindex [rows $A $ROOM?join] end]
+            set held [list [::test::helpers::msgText $row] [dict get $row server_status] \
+                [expr {"in the gap" in [bodies $B $ROOM?join]}]]
+            componentUp
+            set deadline [expr {[clock milliseconds] + 120000}]
+            while {"in the gap" ni [bodies $B $ROOM?join] && [clock milliseconds] < $deadline} { settle 250 }
+            settle 5000
+            set took [llength [lsearch -all [lmap a [tacky::xmpp::mucservice::mem archive $M $ROOM] {
+                string match "*in the gap*" $a }] 1]]
+            list $held $took [llength [lsearch -all -exact [bodies $B $ROOM?join] "in the gap"]] \
+                [llength [lsearch -all -exact [bodies $A $ROOM?join] "in the gap"]] \
+                [dict get [lindex [rows $A $ROOM?join] end] server_status]
+        } -result {{{in the gap} pending 0} 1 1 1 {}}
+
     cleanupTests
     catch {tacky::xmpp::component destroy $C}
 }

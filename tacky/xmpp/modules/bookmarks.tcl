@@ -162,6 +162,22 @@ tacky::type tacky_bookmarks {
     typevariable JoinRetryFinal {forbidden registration-required conflict
         item-not-found gone jid-malformed not-acceptable not-allowed
         bad-request feature-not-implemented nick-not-accepted}
+    # A service that is not there (JoinSoonFor) is most often one that is
+    # starting after its server did, back within seconds: its rooms are tried
+    # after JoinSoonMs first and by JoinRetryMs then. Every wait of either
+    # kind is up to JoinSpread longer than its step, by chance, so the
+    # clients of one server do not come all at once.
+    typevariable JoinSoonMs {5000 15000}
+    typevariable JoinSoonFor {remote-server-not-found remote-server-timeout
+        service-unavailable recipient-unavailable internal-server-error}
+    typevariable JoinSpread 0.5
+    # room -> when its last join failed (monotonic enough: milliseconds). A
+    # join asked out of turn (JoinSoon: the user writes into the room, or it
+    # refused a line as from outside) goes at once, unless the last one
+    # failed less than JoinAgainMs ago; the wait running goes on.
+    variable JoinFailedAt {}
+    typevariable JoinAgainMs 5000
+    variable JoinSoonTimers {}
 
     # A gateway's room (its service a gateway, XEP-0100: identity category
     # gateway, roster IfGateway) is no room on a MUC service: it is the
@@ -803,6 +819,7 @@ tacky::type tacky_bookmarks {
         array set opts {-jid ""}
         array set opts $args
         $self ForgetJoinRetry $opts(-jid)
+        dict unset JoinFailedAt $opts(-jid)
         dict set mucStatus $opts(-jid) joined
         dict unset mucReason $opts(-jid)
         $self EmitRoomState $opts(-jid)
@@ -825,17 +842,20 @@ tacky::type tacky_bookmarks {
     # the room's decisions (JoinRetryFinal; not-authorized too when it
     # refused the bookmark's password, or the room says it wants one: its
     # disco#info's muc_passwordprotected). Nor a join whose CAPTCHA was the
-    # user's to answer (captcha HostAsked).
+    # user's to answer (captcha HostAsked). A room not asked again by itself
+    # is told as bookmarks:<JoinOver> (message.tcl fails what waited for it).
     method RetryJoinLater {jid condition stanza} {
         if {$jid eq "" || [catch {jid norm [jid bare $jid]} jid]} return
         set row [$self Row $jid]
         if {$row eq "" || ![dict get $row autojoin]} return
+        dict set JoinFailedAt $jid [tacky::clock milliseconds]
         # A join whose CAPTCHA went to the user (an image, no proof of work
         # we solve), unanswered or answered wrong: asked again, it would put
         # a fresh challenge before the user at every step of the wait. The
         # user's own join is the next.
         if {![catch {$client captcha HostAsked $jid} asked] && $asked} {
             jlog inform "$jid: the join failed ($condition) on a CAPTCHA the user was asked; not joined again"
+            $self JoinOver $jid $condition $stanza
             return
         }
         set type ""
@@ -843,26 +863,80 @@ tacky::type tacky_bookmarks {
         if {$type ne "wait"} {
             if {$condition in $JoinRetryFinal} {
                 # Unless the room is a gateway's (GatewayFailed).
-                catch {$client roster IfGateway [jid domain $jid] \
-                    [mymethod GatewayJoinFailed $jid $condition] {}}
+                set over [mymethod JoinOver $jid $condition $stanza]
+                if {$condition ni {item-not-found gone}} { {*}$over }
+                if {[catch {$client roster IfGateway [jid domain $jid] \
+                        [mymethod GatewayJoinFailed $jid $condition $stanza] \
+                        [if {$condition in {item-not-found gone}} {string cat $over} else {list apply {{} {}}}]}]
+                        && $condition in {item-not-found gone}} { {*}$over }
                 return
             }
             if {$condition eq "not-authorized" && ([dict get $row password] ne ""
-                    || [$self WantsPassword $jid])} return
+                    || [$self WantsPassword $jid])} {
+                $self JoinOver $jid $condition $stanza
+                return
+            }
         }
+        # A join out of turn (JoinSoon) failed too: the wait that runs stands.
+        if {[dict getdef $JoinRetry $jid timer ""] ne ""} return
         set n [dict getdef $JoinRetry $jid n 0]
-        tacky::clock after cancel [dict getdef $JoinRetry $jid timer ""]
-        set wait [lindex $JoinRetryMs [expr {min($n, [llength $JoinRetryMs] - 1)}]]
+        set steps $JoinRetryMs
+        if {$condition in $JoinSoonFor} { set steps [concat $JoinSoonMs $steps] }
+        set wait [Spread [lindex $steps [expr {min($n, [llength $steps] - 1)}]]]
         jlog inform "$jid: the join failed ($condition); joining again in [expr {$wait / 1000}] s"
         dict set JoinRetry $jid [dict create n [expr {$n + 1}] \
             timer [tacky::clock after $wait [mymethod RetryJoinNow $jid]]]
+    }
+
+    # WAIT, and up to JoinSpread of it more.
+    proc Spread {wait} {
+        expr {$wait + int(rand() * $::tacky_bookmarks::JoinSpread * $wait)}
+    }
+
+    # No more joins of the autojoin room $jid by itself: what waited to be
+    # sent there is told so, with the refusal's words.
+    method JoinOver {jid condition {stanza ""}} {
+        if {[dict exists $JoinSoonTimers $jid]} {
+            tacky::clock after cancel [dict get $JoinSoonTimers $jid]
+            dict unset JoinSoonTimers $jid
+        }
+        set text [if {$stanza ne ""} {dict get [stanza_error $stanza] text}]
+        if {$text eq ""} { set text [$self JoinErrorText $condition] }
+        $client bus publish bookmarks:<JoinOver> -jid $jid -condition $condition -text $text
+    }
+
+    # Whether the autojoin room $jid is out for now: a join of it failed and
+    # the next is waiting its turn, or a rejoin after a removal is.
+    method JoinWaits {jid} {
+        expr {[dict getdef $JoinRetry $jid timer ""] ne "" || [dict exists $RejoinLater $jid]}
+    }
+
+    # The autojoin room $jid is wanted now (the user writes to it, or it
+    # refused a line as from outside): joined at once, unless we are in it or
+    # joining; JoinAgainMs after its last join failed when that was sooner, so
+    # a burst of lines asks once.
+    method JoinSoon {jid} {
+        if {$jid eq "" || [catch {jid norm [jid bare $jid]} jid]} return
+        if {[dict exists $JoinFailedAt $jid]
+                && [tacky::clock milliseconds] - [dict get $JoinFailedAt $jid] < $JoinAgainMs} {
+            if {![dict exists $JoinSoonTimers $jid]} {
+                dict set JoinSoonTimers $jid [tacky::clock after $JoinAgainMs [mymethod JoinSoonNow $jid]]
+            }
+            return
+        }
+        $self AutojoinOne $jid
+    }
+
+    method JoinSoonNow {jid} {
+        dict unset JoinSoonTimers $jid
+        $self AutojoinOne $jid
     }
 
     # A gateway's room refused for good (RetryJoinLater): noted for the
     # gateway's return, and joined again after GatewayRetryMs when it was
     # item-not-found or gone. Not when the bookmark has turned autojoin
     # off meanwhile, or the room took us in the meantime.
-    method GatewayJoinFailed {jid condition} {
+    method GatewayJoinFailed {jid condition {stanza ""}} {
         set row [$self Row $jid]
         if {$row eq "" || ![dict get $row autojoin] || [$self InOrJoining $jid]} return
         dict set GatewayFailed $jid $condition
@@ -875,6 +949,7 @@ tacky::type tacky_bookmarks {
         if {$n >= [llength $GatewayRetryMs]} {
             dict set JoinRetry $jid [dict create n $n timer ""]
             jlog inform "$jid: the gateway still says $condition; joined again when the gateway is back"
+            $self JoinOver $jid $condition $stanza
             return
         }
         set wait [lindex $GatewayRetryMs $n]
@@ -944,6 +1019,10 @@ tacky::type tacky_bookmarks {
     method ForgetJoinRetry {jid} {
         if {$jid eq "" || [catch {jid norm [jid bare $jid]} jid]} return
         dict unset GatewayFailed $jid
+        if {[dict exists $JoinSoonTimers $jid]} {
+            tacky::clock after cancel [dict get $JoinSoonTimers $jid]
+            dict unset JoinSoonTimers $jid
+        }
         if {![dict exists $JoinRetry $jid]} return
         tacky::clock after cancel [dict get $JoinRetry $jid timer]
         dict unset JoinRetry $jid
@@ -952,6 +1031,9 @@ tacky::type tacky_bookmarks {
     method CancelJoinRetries {} {
         dict for {jid r} $JoinRetry { tacky::clock after cancel [dict get $r timer] }
         set JoinRetry {}
+        dict for {jid t} $JoinSoonTimers { tacky::clock after cancel $t }
+        set JoinSoonTimers {}
+        set JoinFailedAt {}
         set GatewayFailed {}
     }
 
@@ -981,7 +1063,10 @@ tacky::type tacky_bookmarks {
         # status code is present".
         if {333 in $codes} { set codes [lsearch -all -inline -not -exact $codes 307] }
         foreach code {301 307 321 322} {
-            if {$code in $codes} return
+            if {$code in $codes} {
+                $self JoinOver $jid [expr {$code == 322 ? "registration-required" : "forbidden"}]
+                return
+            }
         }
         set now [tacky::clock milliseconds]
         if {[dict exists $mucRejoined $jid]

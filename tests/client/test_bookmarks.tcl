@@ -870,7 +870,16 @@ test bookmarks-purge-keeps-a-room-being-written \
 proc bm_retry_knobs {ms script} {
     set old $::tacky_bookmarks::JoinRetryMs
     set ::tacky_bookmarks::JoinRetryMs $ms
-    try { uplevel 1 $script } finally { set ::tacky_bookmarks::JoinRetryMs $old }
+    # No spread, and no sooner steps for a service that is away.
+    set spread $::tacky_bookmarks::JoinSpread
+    set soon $::tacky_bookmarks::JoinSoonMs
+    set ::tacky_bookmarks::JoinSpread 0
+    set ::tacky_bookmarks::JoinSoonMs {}
+    try { uplevel 1 $script } finally {
+        set ::tacky_bookmarks::JoinRetryMs $old
+        set ::tacky_bookmarks::JoinSpread $spread
+        set ::tacky_bookmarks::JoinSoonMs $soon
+    }
 }
 
 proc bm_join_error {jid condition {type wait}} {
