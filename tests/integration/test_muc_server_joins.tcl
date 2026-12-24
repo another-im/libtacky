@@ -66,8 +66,19 @@ namespace eval ::test::muc_server_joins_int {
         lappend Twins $c
         $c connect
         waitUntil {[jid resource [$c cget -jid]] ne "" && [$c conn isReady]}
+        photoSaid $c
         watch $c
         return $c
+    }
+
+    # Our own vCard's answer in: our presence says our photo's hash from
+    # then on (XEP-0153 4.2 allows none before), and the rooms we are in
+    # by then are sent it again. A case counts the presences of its own
+    # joins, so no join goes out ahead of that answer.
+    proc photoSaid {c} {
+        waitUntil {[llength [concat {*}[lmap x [$c presence RoomChildren] {
+            xsearch $x photo
+        }]]]}
     }
 
     proc A {} { tacky client $::test::muc_server_joins_int::ROMEO }
@@ -188,8 +199,10 @@ namespace eval ::test::muc_server_joins_int {
         wait_events [list \
             [list message <CatchupDone> -acc $ROMEO -jid ""] \
             [list message <CatchupDone> -acc $JULIET -jid ""]] $TIMEOUT
-        watch [A]
-        watch [J]
+        foreach c [list [A] [J]] {
+            photoSaid $c
+            watch $c
+        }
         makeRoom $ROOM
     }
 
