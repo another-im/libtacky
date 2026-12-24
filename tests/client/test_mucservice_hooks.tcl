@@ -128,6 +128,60 @@ test mucservice-hooks-self-elements-go-to-the-members-own-sessions-alone {a memb
     set out
 } -result {romeo@example.test/a v1 juliet@example.test/b {} romeo@example.test/a v2 juliet@example.test/b {}}
 
+# The item of the first presence from OCC in NODES: its attributes without the
+# jid, and its children, {tag ns attrs} each.
+proc itemOf {nodes nick} {
+    foreach n $nodes {
+        if {[dict get $n tag] ne "presence" || [attr $n from] ne "$::R1/$nick"} continue
+        set i [item $n]
+        return [list [attr $i affiliation] [attr $i role] [lmap c [dict get $i children] {
+            list [dict get $c tag] [dict get $c ns] [dict get $c attrs]
+        }]]
+    }
+}
+
+test mucservice-hooks-the-backends-nodes-are-in-the-occupants-item {a member dict's `item` is inside the muc#user <item/> of the occupant's presence to every session, the joiner's and the others', and of its unavailable; occupant_changed gives other nodes, keeps them without the key and takes them away with {}} {*}$common -body {
+    up
+    set guest [j guest -ns urn:test:mux]
+    tacky::xmpp::mucservice::mem member $::M $R1 romeo@example.test none -nick Romeo -item [list $guest]
+    enter $JULIET Juliet
+    set got [enter $ROMEO Romeo]
+    set out [list [itemOf [to $got $JULIET] Romeo] [itemOf [to $got $ROMEO] Romeo] [itemOf $got Juliet]]
+    foreach info [list [list item [list [j vip -ns urn:test:mux -level 2]]] {hats {}} {item {}}] {
+        tacky::xmpp::mucservice notify $::H occupant_changed $R1 romeo@example.test $info
+        lappend out [lindex [itemOf [to [gather] $JULIET] Romeo] 2]
+    }
+    tacky::xmpp::mucservice notify $::H occupant_changed $R1 romeo@example.test [list item [list $guest]]
+    gather
+    xml "<presence type='unavailable' from='$ROMEO' to='$R1/Romeo'/>"
+    lappend out [itemOf [to [gather] $JULIET] Romeo]
+} -result {{none participant {{guest urn:test:mux {}}}} {none participant {{guest urn:test:mux {}}}} {none participant {}} {{vip urn:test:mux {level 2}}} {{vip urn:test:mux {level 2}}} {} {none none {{guest urn:test:mux {}}}}}
+
+test mucservice-hooks-the-backends-item-nodes-replace-nothing-of-the-services {of a member dict's `item`, a node in no namespace, in XEP-0045's or a stream's, one that is no element or cannot be written, and a value that is no list are left out; the presence goes out with the others, its <actor/> and <reason/> the service's} {*}$common -body {
+    up
+    enter $JULIET Juliet
+    set bad [list [j reason -body forged] [j actor -ns http://jabber.org/protocol/muc#user -nick Mallory] \
+        [j item -ns http://jabber.org/protocol/muc -affiliation owner] [j x -ns jabber:client] nonsense {tag "a b" ns urn:test:x} \
+        [j ok -ns urn:test:mux]]
+    tacky::xmpp::mucservice::mem member $::M $R1 romeo@example.test none -nick Romeo -item $bad
+    set got [enter $ROMEO Romeo]
+    set out [list [itemOf [to $got $JULIET] Romeo]]
+    tacky::xmpp::mucservice notify $::H occupant_changed $R1 romeo@example.test "" -codes 307 -actor Juliet -reason bye
+    lappend out [itemOf [to [gather] $JULIET] Romeo]
+    tacky::xmpp::mucservice::mem member $::M $R1 romeo@example.test none -nick Romeo -item "\{"
+    lappend out [itemOf [to [enter $ROMEO Romeo] $JULIET] Romeo]
+} -result {{none participant {{ok urn:test:mux {}}}} {none none {{actor http://jabber.org/protocol/muc#user {nick Juliet}} {reason http://jabber.org/protocol/muc#user {}} {ok urn:test:mux {}}}} {none participant {}}}
+
+test mucservice-hooks-the-item-follows-an-affiliation {affiliation_changed takes the item's nodes from the member asked for: a guest made a member loses its mark} {*}$common -body {
+    up
+    tacky::xmpp::mucservice::mem member $::M $R1 romeo@example.test none -nick Romeo -item [list [j guest -ns urn:test:mux]]
+    enter $JULIET Juliet
+    enter $ROMEO Romeo
+    tacky::xmpp::mucservice::mem member $::M $R1 romeo@example.test member -nick Romeo
+    tacky::xmpp::mucservice notify $::H affiliation_changed $R1 romeo@example.test member
+    itemOf [to [gather] $JULIET] Romeo
+} -result {member participant {}}
+
 test mucservice-hooks-an-occupants-avatar-hash-is-in-its-presence {a member dict's avatar_hash is XEP-0153's <photo/> in the occupant's presence to a joiner (empty for "", no vcard-temp:x:update without the key); occupant_changed with a new hash sends the presence again to every session with it, and the unavailable has none} {*}$common -body {
     up
     set sha 0123456789abcdef0123456789abcdef01234567

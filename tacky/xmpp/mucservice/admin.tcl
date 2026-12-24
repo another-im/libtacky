@@ -279,9 +279,13 @@ proc ::tacky::xmpp::mucservice::AffiliationChanged {H k jid aff opts} {
     if {[dict get $r ok] && [dict get $r value] ne "" && [Getd [dict get $r value] role] ne ""} {
         set role [dict get [dict get $r value] role]
     }
-    # who sees real JIDs follows the new standing
+    # who sees real JIDs follows the new standing, and so do the backend's
+    # nodes in the item (a guest's mark, once it is a member)
     set sees ""
-    if {[dict get $r ok] && [dict get $r value] ne ""} { set sees [SeesKey [dict get $r value]] }
+    if {[dict get $r ok] && [dict get $r value] ne ""} {
+        set sees [SeesKey [dict get $r value]]
+        RSet $k [list occ $mid item] [ItemNodes [dict get $r value]]
+    }
     RSet $k [list occ $mid seesjids] $sees
     RSet $k [list occ $mid affiliation] $aff
     RSet $k [list occ $mid role] $role

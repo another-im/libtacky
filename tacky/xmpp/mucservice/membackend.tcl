@@ -24,9 +24,9 @@
 #       serve needs -context 1): locked, its creator's alone until the first
 #       configure, gone when the creator's last session left it; INFO: what
 #       such a room's info has over an instant room's
-#   tacky::xmpp::mucservice::mem member M ROOM JID AFF ?-nick N? ?-reason R? ?-sees-jids 0|1?
+#   tacky::xmpp::mucservice::mem member M ROOM JID AFF ?-nick N? ?-reason R? ?-sees-jids 0|1? ?-item NODES?
 #       an XMPP member's affiliation (none forgets it); -sees-jids is its
-#       member dict's sees_jids (unset: the room's rule)
+#       member dict's sees_jids (unset: the room's rule), -item its item
 #   tacky::xmpp::mucservice::mem remote M ROOM MID ?{nick N jid J affiliation A role R hats H}?
 #       a remote member shown as an occupant without a session; no dict: gone
 #   tacky::xmpp::mucservice::mem archive M ROOM -> {{id stamp mid kind stanza} ..}
@@ -127,14 +127,15 @@ proc ::tacky::xmpp::mucservice::mem::MemberCmd {m room jid aff args} {
     }
     set e [dict create affiliation $aff nick [G $args -nick] reason [G $args -reason]]
     if {[dict exists $args -sees-jids]} { dict set e sees_jids [dict get $args -sees-jids] }
+    if {[dict exists $args -item]} { dict set e item [dict get $args -item] }
     if {[dict exists $args -admitted]} { dict set e admitted [dict get $args -admitted] }
     dict set M($m) rooms $room members $jid $e
 }
 
-# The sees_jids and admitted of member record E, as a member dict's keys
+# The sees_jids, admitted and item of member record E, as a member dict's keys
 # ({} unset).
 proc ::tacky::xmpp::mucservice::mem::Sees {e} {
-    dict filter $e script {k v} { expr {$k in {sees_jids admitted}} }
+    dict filter $e script {k v} { expr {$k in {sees_jids admitted item}} }
 }
 
 proc ::tacky::xmpp::mucservice::mem::RemoteCmd {m room mid {info ""}} {

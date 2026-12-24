@@ -33,7 +33,26 @@ proc ::tacky::xmpp::mucservice::Entry {m info virtual} {
         hats [Getd $m hats] last [tacky::clock milliseconds] virtual $virtual show "" status "" \
         protected [expr {[string is true -strict [Getd $m protected 0]] ? 1 : 0}] \
         admitted [Admitted $m] \
-        seesjids [SeesKey $m] self [Getd $m self] {*}[AvatarKey $m]
+        seesjids [SeesKey $m] self [Getd $m self] item [ItemNodes $m] {*}[AvatarKey $m]
+}
+
+# A member dict's `item`: the backend's own nodes for the occupant's
+# muc#user <item/> (a guest's mark, say). Left out: what is no node that can
+# be written, and one in no namespace or in the stream's or XEP-0045's: the
+# <actor/>, the <reason/> and the rest of an item are the service's.
+proc ::tacky::xmpp::mucservice::ItemNodes {m} {
+    variable NS_MUC
+    set out {}
+    if {[catch {llength [Getd $m item]}]} { return {} }
+    foreach n [Getd $m item] {
+        if {[catch {
+            set n [::tacky::core::xml::parse [::tacky::core::xml::write $n]]
+            set ns [dict get $n ns]
+        }]} continue
+        if {$ns eq "" || [string match jabber:* $ns] || $ns eq $NS_MUC || [string match $NS_MUC#* $ns]} continue
+        lappend out $n
+    }
+    return $out
 }
 
 # A member dict's (or an entry's) `admitted`: 1 for one the backend lets
@@ -162,6 +181,7 @@ proc ::tacky::xmpp::mucservice::OccPresence {H k mid to args} {
             j item {*}$iattrs {
                 if {[dict get $o -actor] ne ""} { j actor -nick [dict get $o -actor] }
                 if {[dict get $o -reason] ne ""} { j reason -body [dict get $o -reason] }
+                foreach n [Getd $e item] { j #as-is $n }
             }
             foreach c [dict get $o -codes] { j status -code $c }
             set d [dict get $o -destroy]
@@ -730,6 +750,7 @@ proc ::tacky::xmpp::mucservice::Notified {H room viewer event pos opts} {
                 if {[dict exists $info $f]} { RSet $k [list occ $mid $f] [dict get $info $f] }
             }
             if {[dict exists $info sees_jids]} { RSet $k [list occ $mid seesjids] [SeesKey $info] }
+            if {[dict exists $info item]} { RSet $k [list occ $mid item] [ItemNodes $info] }
             Broadcast $H $k $mid -codes [Getd $opts -codes]
         }
         affiliation_changed { AffiliationChanged $H $k {*}$pos $opts }

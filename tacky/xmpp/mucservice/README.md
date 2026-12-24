@@ -143,6 +143,16 @@ of its vCard's PHOTO): its presence to every session carries
 photo the backend does not know), so that clients ask `room@D/nick` for
 the vCard (the host's, as before serve); a later `occupant_changed` with
 another `avatar_hash` sends the presence again.
+`item` (since 1.5.0) is a list of element node dicts of the backend's own
+inside the `<item/>` of the member's muc#user, in its presence to every
+session, available or not (MUX marks a guest there: `<guest/>`). They add
+and never replace: each needs a namespace of its own, and one in none, in
+XEP-0045's (`http://jabber.org/protocol/muc` and its `#..`) or a stream's
+(`jabber:..`), or one that cannot be written as XML, is left out while the
+rest of the presence goes. `occupant_changed` with another `item` sends the
+presence again (`{}` takes the nodes away; without the key they stay), and
+at `affiliation_changed` the `member` the service asks for has the word.
+Everybody in the room sees them: nothing private belongs there.
 
 | method | answers | used for |
 |---|---|---|
