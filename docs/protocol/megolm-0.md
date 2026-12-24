@@ -13,13 +13,12 @@ translates), `test_megolm_claims.tcl` (§4.1's claim services). Bounds of
 this implementation, §4.1: the last choice of a claim service, the keys
 published in a day and the used ones not retracted yet outlive a restart,
 what other domains list does not; a listed service that has never answered
-the device's question gets no pool and is asked again every ten minutes; as a claimer it asks the 64 lowest JIDs
-of a domain's disco#items at most, eight at a time, remembers "none" for
-an hour, and lets a claim go on to §4.2 after ten seconds of looking. The
-Olm account numbers one-time keys and fallback keys apart, so one of each
-may bear the same id; no id is used twice within a kind. The private
-halves of keys handed out and never used are bounded by the Olm account,
-which keeps the newest five thousand one-time keys.
+the device's question gets no pool and is asked again every ten minutes;
+as a claimer it asks the 64 lowest JIDs of a domain's disco#items at most,
+eight at a time, remembers "none" for an hour, and lets a claim go on to
+§4.2 after ten seconds of looking. The private halves of keys handed out
+and never used are bounded by the Olm account, which keeps the newest five
+thousand one-time keys.
 
 One protocol for every Megolm chat of an account: a 1:1 chat, a XEP-0045
 room, a MUX channel, a MUX voice call's frame keys, and — when the server
@@ -282,11 +281,14 @@ account (open, persist, `max_items` `max`), one item per key, id
 `<device id>.<key id>`, payload
 `<key xmlns='…megolm/0' device='DEV' id='signed_curve25519:AAAAHg'>JSON</key>`.
 A device publishes a pool only when its account has a claim service;
-without one a pool could only be misused. It keeps fifty keys there and tops up under twenty-five, a few at
-a time with a pause between (five, three seconds), and publishes at most
-two hundred new keys a day. A device MUST NOT publish a key id twice, in a
-pool or as a fallback key. No client ever reads the pool to use a key from
-it.
+without one a pool could only be misused. It keeps fifty keys there and
+tops up under twenty-five, a few at a time with a pause between (five,
+three seconds), and publishes at most two hundred new keys a day. A device
+MUST NOT publish a one-time key id twice in its pool, nor a fallback key
+id twice as a fallback key; a pool key and a fallback key may carry the
+same id (the Olm library numbers the two kinds separately), and a claim
+service's record holds pool ids only. No client ever reads the pool to use
+a key from it.
 
 **A server's claim** takes one item of the device's pool, retracts it and
 answers it, one claim at a time per account; with the pool empty it
