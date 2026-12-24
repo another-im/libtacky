@@ -2027,7 +2027,13 @@ call's `driver` names it ("" for the stream), and every JMI message and
 Jingle iq of a call leaves through `SendJmi`/`SendJingle`, a driven call's
 to its driver: `tacky/xmpp/modules/matrixcall.tcl` (`tacky_matrixcall`,
 owned by the matrix module) for a Matrix chat, `chatmailcall.tcl` for a
-mail contact. A driver feeds synthesized JMI
+mail contact (chatmail.tcl Open hands it every mail whose protected
+Chat-Content is call, call-accepted or call-ended; it keeps `call/<id>` in
+the chatmail module's store, rings by the signed Date held against the
+arrival, holds a start that did not come live until `message Quiet` is
+over, and leaves its gateways as `sealed` in the call tier's hints, where
+there is no driver and a propose in the clear from them is ignored;
+`tests/client/test_chatmail_calls.tcl`). A driver feeds synthesized JMI
 and Jingle back through `OnMessage`/`OnJingleIq` marked `driver_call` with
 its name (no ack or error on the wire for them); a description the driver feeds carries
 the peer's SDP as it came (`remote_sdp`), applied after the Jingle checks,

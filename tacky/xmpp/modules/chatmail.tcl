@@ -173,6 +173,10 @@ tacky::type tacky_chatmail {
         $client bus subscribe $self search:<Services> [mymethod OnServices]
         $client bus subscribe $self ox:<State> [mymethod OnKeyState]
         $client message addCarrier chatmail
+        # Calls with a contact (chatmailcall.tcl), where the client has calls.
+        if {$Crypto && [$client has calls]} {
+            set Call [tacky_chatmailcall %AUTO% -client $client -mail $self]
+        }
         if {$Crypto} { $client caps addFeature $::tacky::xmpp::client::chatmail::NS }
         # Turned on while the account is signed in: what <Ready> would do,
         # and the server's services as the search module has them.
@@ -180,8 +184,13 @@ tacky::type tacky_chatmail {
     }
 
     variable Gone 0
+    # The call driver, "" on a client with no calls.
+    variable Call ""
+    # Whether a host was told that mails are still being judged (`judged`).
+    variable JudgeTold 0
     destructor {
         set Gone 1
+        if {$Call ne ""} { catch {$Call destroy} }
         catch {$client message dropCarrier chatmail}
         catch {$client bus unsubscribe $self}
         catch {$client caps removeFeature $::tacky::xmpp::client::chatmail::NS}
@@ -709,6 +718,7 @@ tacky::type tacky_chatmail {
     }
 
     method FetchOver {url part} {
+        $self Later JudgedMaybe
         set waiting [dict getdef $Fetching $url {}]
         dict unset Fetching $url
         dict unset FetchIds $url
@@ -941,6 +951,15 @@ tacky::type tacky_chatmail {
             if {$step ne "member-added"} { return "" }
         }
         if {$kind eq "steps"} { return "" }
+        # A call's mail is the call driver's and makes no row (1:1 only: a
+        # group has no calls). One it does not take is words in the chat.
+        set what [string tolower [string trim [dict getdef [dict get $r headers] chat-content ""]]]
+        if {$Call ne "" && $gid eq "" && $what in {call call-accepted call-ended}
+                && [xsearch $stanza -get @type] ne "groupchat"
+                && [$Call Mail $what $stanza $r [expr {$own || $sender eq [$client bare]}] $known \
+                    [$self Arrival $stanza $ctx]]} {
+            return ""
+        }
         # Groups: the headers' bookkeeping (H2: signed mail of members only).
         if {$gid ne "" && $fresh} { $self GroupHeaders $gid $sender $r $own $signer $known $joined }
         if {$fresh && [dict get $r request_mdn] && !$own && $signer ne ""} { $self AskedReceipt [dict get $r msgid] $sender }
@@ -986,6 +1005,18 @@ tacky::type tacky_chatmail {
         if {$here eq $room && [xsearch $stanza -get @type] eq "groupchat"} { return $node }
         $self Refile $room?join $node $ctx
         return ""
+    }
+
+    # When a mail reached us, in microseconds: the archive's stamp for one
+    # read there, our server's (or the call tier's own) trusted <delay/> for
+    # one it held, "" for one that came just now.
+    method Arrival {stanza ctx} {
+        if {[lindex $ctx 0] eq "archive"} {
+            set ts [lindex $ctx 1]
+            if {[string is wide -strict $ts] && $ts > 0} { return $ts }
+        }
+        if {[catch {$client message TrustedStamp [$self ChatOf $stanza] $stanza} ts]} { return "" }
+        return $ts
     }
 
     # STANZA as of TYPE from FROM: what the room or the archive said of who
@@ -2364,7 +2395,7 @@ tacky::type tacky_chatmail {
         # Never in the clear where it was encrypted before (rule 2): the key
         # another device of ours knows is not here, or was let go. A receipt
         # is for an encrypted mail alone.
-        if {[llength $missing] && ($gid ne "" || [dict get $job kind] in {mdn member}
+        if {[llength $missing] && ($gid ne "" || [dict get $job kind] in {mdn member call}
                 || [$self WasSealed $chat])} {
             $self FailJob $job "no key yet for [join $missing {, }]"
             return
@@ -2392,7 +2423,7 @@ tacky::type tacky_chatmail {
         set g [$self Group $gid]
         set opts [dict create from [dict create addr $me name [$self OwnName]] to $to msgid $msgid \
             autocrypt [::tacky::xmpp::chatmail::autocrypt header $me $own]]
-        foreach k {text quote edit_of delete_of mdn_for location voice duration files securejoin sticker reaction} {
+        foreach k {text quote edit_of delete_of mdn_for location voice duration files securejoin sticker reaction extra} {
             if {[dict exists $job $k]} { dict set opts $k [dict get $job $k] }
         }
         if {[dict getdef $job forwarded 0]} {
@@ -2465,7 +2496,12 @@ tacky::type tacky_chatmail {
         $client message MarkCarried $chat chatmail
         if {$isRow} { $self StampRow $chat $msgid openpgp }
         set hdrs {}
-        if {$reply ne ""} { lappend hdrs [list In-Reply-To "<$reply>"] [list References "<$reply>"] }
+        # A call's accept and end name their call inside alone: outside,
+        # a small mail in reply to one sent a moment ago would tell the
+        # gateway what the two are.
+        if {$reply ne "" && [dict get $job kind] ne "call"} {
+            lappend hdrs [list In-Reply-To "<$reply>"] [list References "<$reply>"]
+        }
         set told [lmap a $to { if {$a in $keyless} continue; set a }]
         if {[string length $ct] > $::tacky::xmpp::client::chatmail::INLINE_MAX} {
             $self UploadMail $job $to $hdrs $ct $told $avatar
@@ -2523,6 +2559,7 @@ tacky::type tacky_chatmail {
 
     method FailJob {job why args} {
         jlog inform "chatmail: a mail to [dict get $job chat] was not sent: $why"
+        if {[dict exists $job failed]} { catch {{*}[dict get $job failed] $why} }
         if {[dict get $job kind] eq "message"} {
             catch {$client message MarkOutgoingFailed [dict get $job chat] [dict get $job msgid] openpgp 0 $why}
         }
@@ -2607,8 +2644,12 @@ tacky::type tacky_chatmail {
         lassign [$self Addressing [dict get $job chat]] mtype to
         set clear [expr {$how in {mime shares}}]
         set name [if {$clear} {$self OwnName}]
+        # A mail that is worth nothing later (a call's) says for how long
+        # the gateway may try (mail-0.md `expires`).
+        set life {}
+        if {[dict exists $job expires]} { set life [list -expires [dict get $job expires]] }
         set stanza [j message -to $to -type $mtype -id $msgid {
-            j mail -ns $NS -id $msgid {
+            j mail -ns $NS -id $msgid {*}$life {
                 foreach a $rcpts { j to -body $a }
                 if {$name ne ""} { j from -name $name }
                 foreach h $hdrs { j header -name [lindex $h 0] -body [lindex $h 1] }
@@ -2812,6 +2853,32 @@ tacky::type tacky_chatmail {
     }
 
     # ================================================================ host verbs
+
+    # How many mails are not judged yet: ciphertexts on their way, and start
+    # mails of calls held before they ring (chatmailcall.tcl). A host's push
+    # job asks before it ends or says "new message"; with any, <Judged>
+    # follows when there is none.
+    tackymethod judged {args} {
+        set n [$self Unjudged]
+        if {$n > 0} { set JudgeTold 1 }
+        dict create pending $n
+    }
+    method Unjudged {} {
+        set n [dict size $Fetching]
+        if {$Call ne ""} { incr n [$Call Pending] }
+        return $n
+    }
+    # What is left of the ring of the call ID that rings or waits to, in
+    # milliseconds (the suites' question).
+    method CallLeft {id} {
+        if {$Call eq "" || ![$Call Holds $id]} { return 0 }
+        $Call Left $id
+    }
+    method JudgedMaybe {} {
+        if {!$JudgeTold || $Gone || [$self Unjudged] > 0} return
+        set JudgeTold 0
+        $client emit chatmail <Judged>
+    }
 
     tackymethod status {args} {
         set gw [lindex [$self Gateways] 0]

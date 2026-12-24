@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 714 methods, 264 events, 267 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 715 methods, 265 events, 268 types.
 
 ## Contents
 
@@ -2462,9 +2462,9 @@ Events:
     calls <MediaKeyRingOpen> {acc: jid, ring: string, failure_tolerance?: int,
                               key_derivation?: string, key_ring_size?: int, ratchet_salt?: string,
                               ratchet_window?: int}   dynamic
-    calls <MediaOpen> {acc: jid, role: string, sid: string, data?: bool, e2ee?: bool,
-                       ice_servers?: [IceServer], participant?: jid, relay_only?: bool, room?: jid,
-                       sfu?: string, video?: bool}   dynamic
+    calls <MediaOpen> {acc: jid, role: string, sid: string, candidate_channel?: bool, data?: bool,
+                       e2ee?: bool, ice_servers?: [IceServer], participant?: jid, relay_only?: bool,
+                       room?: jid, sfu?: string, video?: bool}   dynamic
     calls <MediaPreviewClose> {acc: jid, preview: string, participant?: string, room?: jid} dynamic
     calls <MediaPreviewOpen> {acc: jid, preview: string, participant?: string, room?: jid} dynamic
     calls <MediaRemote> {acc: jid, sdp: string, sid: string, type: string, participant?: string,
@@ -3168,6 +3168,7 @@ Since 1.5.0. Delta Chat (chatmail) through the mail gateway of the account's dom
     chatmail create_group {acc: jid, name: string, members?: [jid]} -> jid
     chatmail invite {acc: jid, room?: jid}                      -> ChatmailInvite
     chatmail join {acc: jid, code: string, replace_key?: bool}  -> jid
+    chatmail judged {acc: jid}                                  -> ChatmailJudged
     chatmail prefs {acc: jid, classic?: string, mdn?: bool, strangers?: bool} -> ChatmailPrefs
     chatmail remove_member {acc: jid, jid: jid, room: jid}      -> string
     chatmail rename_group {acc: jid, name: string, room: jid}   -> string
@@ -3177,6 +3178,7 @@ Since 1.5.0. Delta Chat (chatmail) through the mail gateway of the account's dom
     ChatmailContact = {addr: string, fpr: string, prefer: string, recommendation: string,
                        source: string, verified: bool}
     ChatmailInvite = {code: string, expires: int, fpr: string, link: string}
+    ChatmailJudged = {pending: int}
     ChatmailPrefs = {classic: string, mdn: bool, strangers: bool}
     ChatmailStatus = {fpr: string, gateway: string, key_state: OxKeyState}
     OxKeyState = "none" | "ready" | "unpublished" | "elsewhere"
@@ -3187,6 +3189,7 @@ Since 1.5.0. Delta Chat (chatmail) through the mail gateway of the account's dom
 - `create_group`: A new Delta Chat group: a room of the gateway with a new group id, its name and members told to the gateway, the first mail adding every member. Answers the room's JID. Errorcode {CHATMAIL NO_MEMBER_KEY} as add_member, {CHATMAIL NO_GATEWAY}, {CHATMAIL NO_KEY}: nothing is made then.
 - `invite`: A SecureJoin invite (securejoin.delta.chat) for the account, or for a group's room: the OPENPGP4FPR: code and its https://i.delta.chat/ link, both for a QR code. The INVITENUMBER is announced to the gateway; the invite lives seven days. A Delta Chat app or another libtacky client that scans it gets verified with this account both ways (chatmail \<SecureJoin\>). Errorcode {CHATMAIL NO_KEY} before `ox ensure`, {CHATMAIL NO_GATEWAY}.
 - `join`: Join with a scanned or pasted SecureJoin code (either scheme): the handshake starts with the inviter (or the group's inviter) and goes on by itself; answers the contact's or room's JID. Errorcode {CHATMAIL SECUREJOIN BAD_CODE} for what is no invite, {CHATMAIL REFUSED v3} for an invite with no INVITENUMBER, {CHATMAIL KEY_DIFFERS \<fingerprint\>} for one naming another key than the one verified for its address (ask the user, then -replace_key 1), {CHATMAIL NO_GATEWAY}, {CHATMAIL NO_KEY}.
+- `judged`: How many mails this device has not judged yet: ciphertexts still being fetched, and start mails of calls that wait for the chat's catch-up before they ring. For a host's background job that a push woke: with `pending` 0 it may end, or say what came; with more, `<Judged>` follows when there is none. A locked device has no such module (storage `call`): the request is refused at once, {TACKY TIER call chatmail}, and there is nothing to wait for, since nothing can be opened there.
 - `prefs`: The gateway's settings for the account, set when given, then read back.
 - `remove_member`: A member removed from a group: the Chat-Group-Member-Removed mail to every member, the removed one included. With our own JID, we leave: the group stays readable and takes no message.
 - `rename_group`: A group's new name: the Chat-Group-Name-Changed mail to every member, the room's name told to the gateway.
@@ -3197,6 +3200,8 @@ Since 1.5.0. Delta Chat (chatmail) through the mail gateway of the account's dom
 
 `ChatmailInvite`: Since 1.5.0. A SecureJoin invite (`chatmail invite`). `code`: OPENPGP4FPR:\<fingerprint\>#a=…&i=…&s=… `expires`: Unix seconds. `fpr`: The account's fingerprint. `link`: The same as https://i.delta.chat/#…
 
+`ChatmailJudged`: Since 1.5.0. `chatmail judged`. `pending`: The mails not judged yet.
+
 `ChatmailPrefs`: Since 1.5.0. The gateway's settings for the account (`chatmail prefs`). `classic`: none, contacts or all. `mdn`: The gateway sends receipts for cleartext mail. `strangers`: Strangers' contact requests come in.
 
 `ChatmailStatus`: Since 1.5.0. Delta Chat on this account (`chatmail status`). `fpr`: The account's key, "" for none. `gateway`: The gateway's domain, "" while none is known. `key_state`: As `ox status` says.
@@ -3205,11 +3210,13 @@ Since 1.5.0. Delta Chat (chatmail) through the mail gateway of the account's dom
 
 Events:
 
+    chatmail <Judged> {acc: jid}
     chatmail <KeyChanged> {acc: jid, fpr: string, jid: jid, old: string, verified: bool}
     chatmail <NoKey> {acc: jid, jid: jid}
     chatmail <SecureJoin> {acc: jid, group: string, jid: jid, role: string, step: string}
     chatmail <Verified> {acc: jid, fpr: string, jid: jid}
 
+- `<Judged>`: Every mail `judged` counted as pending has been judged: fetched and opened, rung or filed. Once after a `judged` that answered more than 0.
 - `<KeyChanged>`: A contact has another key than before (Delta Chat set up anew, or somebody else). `verified` true: SecureJoin verified the old one, and the new one answered an invite of ours; nothing changes until the user says so (`accept_key`). `verified` false: the contact's mail is signed by it now, or an invite was exchanged with it, and mail goes to it from here on.
 - `<NoKey>`: A message went in the clear to a contact who prefers encryption and whose key is not known yet.
 - `<SecureJoin>`: A SecureJoin step happened (one line each for the host): request, auth-required, request-with-auth, done, failed.
@@ -5648,6 +5655,8 @@ tacky::xmpp::chatmail -- the chatmail messages of Delta Chat (chatmail spec 0.37
       name_changed OLDNAME   group_avatar FILENAME|0
       user_avatar BYTES|0   securejoin {Secure-Join V Secure-Join-Auth V ...}
       autocrypt VALUE (the inner Autocrypt header)   gossip {VALUE ...}
+      extra {{Name value} ...} (more protected headers, written as given:
+      a call's Chat-Content and Chat-Webrtc-*)
       protect 0|1 (default 1)
   chatmail::read BYTES ?OUTER?  -> what a message says (the dict below); OUTER
       the outer headers the gateway relayed ({name value ...} lower-cased),
@@ -7166,6 +7175,10 @@ Commands:
     ;# encrypted, so a pc whose frame hook never came must not carry
     ;# media (createPeer's `e2ee`, <MediaOpen>'s -e2ee); the native
     ;# backends ignore it
+    ;# -candidate-channel 1 (since 1.5.0): the pc is of a call with a
+    ;# Delta Chat app, for the page and the app to speak its candidate
+    ;# channel (media_remote.tcl; createPeer's `candidateChannel`,
+    ;# <MediaOpen>'s -candidate_channel); the native backends ignore it
     ;# -certificate <pem> (since 1.3.5, the `certificate` capability):
     ;# the DTLS certificate generateCertificate made, used by the pc
   tacky::media generateCertificate         -> {pem P fingerprint F}
@@ -7547,6 +7560,8 @@ tacky::media with the peer connection on the other end of the JSON pipe: a brows
                          now, 0 to 1 linear, -1 unknown (tacky::media
                          audioLevel), four a second at most
 ```
+
+The candidate channel (since 1.5.0). A pc created with `-candidate-channel 1` is of a call with a Delta Chat app (chatmailcall.tcl), whose offer and answer travel whole in two mails and are never renegotiated; \<MediaOpen\> then carries `-candidate_channel 1`, and the page, before its offer or answer, creates two negotiated data channels on the pc beside the media, as that app does: id 1 `iceTrickling`, on which each side sends every ICE candidate it finds after its description was reported as JSON (RTCIceCandidate.toJSON(), `null` for no more) and adds what it receives; and id 3 `mutedState`, on which each side sends {"audioEnabled": bool, "videoEnabled": bool} when either changes. The page still reports every candidate with `calls local_candidate`: those that come before the mail is written go into the description, the later ones are dropped here. A page that does not know the flag opens the pc as ever; the call then lives on the candidates in the two descriptions.
 
 The data channel (media.tcl's, over the page): a pc created with `-data 1` is a file transfer's. Its \<MediaOpen\> carries `-data 1` (and no -video); for `role offer` the page creates the channel (label `file`, protocol `xmpp-jingle`) before its offer, for `role answer` it takes the one that arrives. The bytes cross base64:
 

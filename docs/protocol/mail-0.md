@@ -202,6 +202,14 @@ or the room (`type='groupchat'`):
   MX), and a `<message type='error' id='<stanza id>'>` with the condition
   (below) and `<text>` naming the remote answer when it finally did not.
 
+### A mail worth nothing later: `expires`
+
+`<mail expires='SECONDS'>` on a mail the device sends (a whole number, 1 to
+172800): the gateway stops trying to deliver it after that many seconds and
+answers `remote-server-timeout`. Without it the usual two days hold; an
+older gateway ignores it. The device sets 120 on the three mails of a call
+(below, "Calls").
+
 ### Local members
 
 A group mail is always encrypted, to every member with a key and to the
@@ -446,6 +454,48 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
   own domain is the one recipient not encrypted to (listed in `<to>`, the
   gateway hands them the ciphertext); nothing goes in the clear for them.
   A keyless remote member blocks the send.
+
+## Calls
+
+A call with a Delta Chat contact (chatmail core 2.73: `src/calls.rs`) is
+three encrypted mails like any other; the gateway cannot tell them from
+messages and needs nothing for them but `expires`. 1:1 only. Inside, in the
+protected headers:
+
+| mail | headers | |
+|---|---|---|
+| start | `Chat-Content: call`, `Chat-Webrtc-Room: <the SDP offer>`, `Chat-Webrtc-Has-Video-Initially: 0\|1` | its Message-ID is the call's id |
+| accept | `Chat-Content: call-accepted`, `Chat-Webrtc-Accepted: <the SDP answer>`, `In-Reply-To: <the call>` | hidden |
+| end | `Chat-Content: call-ended`, `In-Reply-To: <the call>` | decline, cancel, hang-up; hidden |
+
+An SDP is one RFC 2047 B word. Offer and answer are complete: the device
+gathers its candidates before it sends either, and nothing trickles over
+mail. The device writes no In-Reply-To outside the encryption for these.
+
+What the device holds to (`tacky/xmpp/modules/chatmailcall.tcl`):
+
+- The mail authenticates the call: the DTLS fingerprints are inside the
+  signature. A start mail rings only when signed by a key known before it
+  for the chat's contact; an accept counts only from the contact called,
+  signed so, once, for a call that is not over; an end only from the call's
+  other side or the user's own other device. Anything else moves nothing.
+- It rings for 120 s from the signed Date. The caller's clock may be off by
+  120 s either way. A Date more than 240 s behind now never rings, whatever
+  the gateway's or server's stamps say; one more than 120 s ahead of the
+  mail's arrival is not believed. A mail the server held longer than 120 s
+  does not ring. What does not ring is a missed call.
+- One ring per Message-ID (the protected one), kept across restarts.
+- A start mail that did not come live rings only after the chat's catch-up,
+  so that an end or the user's other device's accept settles it first.
+- A locked device (storage `call`) cannot open the mail and does not ring;
+  it tells of an encrypted message. It takes no call in the clear from a
+  contact of D either: with a device key that could only be the gateway's.
+- TURN and STUN are the account's own (XEP-0215); under `ice_relay_only`
+  the description carries relay candidates alone.
+
+With a gateway-held key (the user's choice, "Companion") the gateway turns
+the three mails into Jingle and back for a client without the module; that
+is the gateway's and nothing of this wire.
 
 ## What the gateway sees
 

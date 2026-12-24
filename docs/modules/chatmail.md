@@ -71,6 +71,47 @@ the same account, does not know that rule.
 What a contact's key is, and a group's members, each device learns from the
 mail itself. A new device knows them once the archive has been read.
 
+#### Calls
+
+A call with a Delta Chat contact is an ordinary call for the host: `calls
+start -to <the contact's JID>`, `calls <Incoming>`, `accept`, `reject`,
+`hangup`, the same events and the same row in the chat. Only 1:1; a group
+has none. Underneath it is three encrypted mails (start, accept, end), as
+Delta Chat's own apps send them. It needs the contact's key, so the first
+call comes after the first messages.
+
+**On a locked phone a Delta Chat call does not ring.** From outside it is an
+encrypted mail like any other, and the key that could tell is closed. You
+get the notice of an encrypted message with the sender's name
+(`notify <Sealed>`), like for any message, quiet where the chat is muted.
+Unlock within two minutes of the call and it rings then, for the time that
+is left; later it is a missed call in the chat. There is no option that
+makes it ring while locked: every way to do that lets a locked phone open
+all Delta Chat mail. Someone who wants every call to ring and trusts their
+own server with their mail can let the gateway hold the key instead (its
+own setting; mail-0.md "Companion"): the gateway then sees a call and rings
+the phone as for any XMPP call. A device that has its own key never takes a
+call from a gateway's contact in the clear, locked or not.
+
+Other limits, said plainly:
+
+- A call rings for two minutes from when the caller placed it, by the
+  caller's clock, which may be two minutes off either way. A mail that took
+  longer does not ring; it is a missed call.
+- A call from someone whose key this device does not know yet (nobody you
+  wrote to or joined with) does not ring. It shows as a line in the chat.
+- Both sides put all their network addresses into the two mails; nothing
+  is added later. Where the app or the page holds the connection (the
+  `remote` and `host` media backends) `calls <MediaOpen>` says
+  `candidate_channel`, and it should speak Delta Chat's two data channels
+  (see that event). The library's own media backends cannot, so such a call
+  may go through a relay where a direct path would have been found later.
+- Your own call placed on another device shows no row on this one.
+- A background job that a push woke asks `chatmail judged` before it ends:
+  it says how many mails are still being fetched or wait to ring.
+- Not tried yet with a real Delta Chat app (2026-12-24): the mails follow
+  chatmail core 2.73/2.74's source.
+
 #### Other OpenPGP clients
 
 Gajim, Profanity and Dino cannot read Delta Chat mail. The gateway can

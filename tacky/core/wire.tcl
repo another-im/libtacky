@@ -414,6 +414,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         meetings/providers      {list meeting_provider}
         otr/state               {dict {fingerprint_changed bool}}
         otr/resources           list
+        chatmail/judged         {dict {pending int}}
         chatmail/status         {dict {}}
         chatmail/contact        {dict {verified bool}}
         chatmail/invite         {dict {expires int}}
@@ -805,7 +806,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         calls/<Failed>          {dict {duration_ms int video bool}}
         calls/<Encryption>      {dict {device int}}
         calls/<Security>        {dict {device int sas_committed bool sas {list int} sas_emoji list sas_names list}}
-        calls/<MediaOpen>       {dict {video bool data bool relay_only bool e2ee bool ice_servers {list ice_server}}}
+        calls/<MediaOpen>       {dict {video bool data bool relay_only bool e2ee bool candidate_channel bool ice_servers {list ice_server}}}
         calls/<MediaAddScreen>  {dict {audio bool}}
         calls/<MediaKeyRingOpen> {dict {ratchet_window int failure_tolerance int key_ring_size int}}
         calls/<MediaFrameKey>   {dict {index int}}
