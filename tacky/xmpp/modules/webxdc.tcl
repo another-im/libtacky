@@ -462,20 +462,35 @@ tacky::type tacky_webxdc {
     # chat whose messages OMEMO seals: one nothing of which reads OMEMO 2
     # (its devices on 0.3 alone, set to 0.3 alone) is refused
     # ({WEBXDC ENCRYPTED}), 0.3 sealing a body's text and nothing else.
+    #
+    # Nor in the clear into a room that takes nothing so (message
+    # MustEncrypt: a MUX channel, an encrypted lobby, a lobby that has not
+    # said its mode yet), whatever the chat's OMEMO says or this build has
+    # (ClearInto, since 1.5.0-beta2): {WEBXDC ENCRYPTED}.
     method Seal {what chat} {
         if {[$client has message]} {
             $client message RefuseSecret $chat "a WebXDC [expr {$what eq "send_update" ? "update" : "realtime packet"}]"
         }
-        if {![$client has omemo]} { return clear }
+        if {![$client has omemo]} { return [$self ClearInto $what $chat] }
         # An error is no "off".
-        if {![catch {$client omemo IsEnabled $chat} on] && !$on} { return clear }
+        if {![catch {$client omemo IsEnabled $chat} on] && !$on} { return [$self ClearInto $what $chat] }
         set why [$client omemo envelope_check $chat]
         if {$why eq ""} { return seal }
         lassign $why code msg
         if {[lindex $code 0] eq "TACKY_OMEMO_NOT_READY"} { return wait }
-        if {![catch {$client omemo DefaultPlaintext $chat} plain] && $plain} { return clear }
+        if {![catch {$client omemo DefaultPlaintext $chat} plain] && $plain} { return [$self ClearInto $what $chat] }
         return -code error -errorcode {WEBXDC ENCRYPTED} \
             "webxdc $what: $chat is encrypted and none of its devices reads an OMEMO 2 envelope, and an app's [expr {$what eq "send_update" ? "updates" : "data"}] would go in the clear ($msg)"
+    }
+
+    # `clear`, or {WEBXDC ENCRYPTED} for a chat that takes nothing in the
+    # clear. An error asking is no permission.
+    method ClearInto {what chat} {
+        if {[$client has message] && ([catch {$client message MustEncrypt $chat} m] || $m)} {
+            return -code error -errorcode {WEBXDC ENCRYPTED} \
+                "webxdc $what: $chat is end-to-end encrypted, and an app's data would go in the clear"
+        }
+        return clear
     }
 
     # Write the message to $to of $msgType with id $id carrying $content (the
@@ -503,6 +518,12 @@ tacky::type tacky_webxdc {
         }
         set stanza [j message -to $to -type $msgType -id $id]
         if {$how eq "clear"} {
+            # Never into a room that takes nothing in the clear (ClearInto):
+            # the callers' Seal refused it; this is the last gate.
+            if {[catch {$self ClearInto deliver $chat} err]} {
+                jlog warn "webxdc: $id to $chat dropped, not sent in the clear: $err"
+                return
+            }
             dict set stanza children [list {*}$content {*}$outside]
             $client write $stanza
             return
