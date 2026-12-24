@@ -727,3 +727,26 @@ test message-unreadable-a-deleted-run-is-unread-no-more \
         }
         set out
     } -result {{{2 run} 0 {} {} 0} {{2 run} 0 {} {} 0}}
+
+test message-unreadable-archive-copies-of-live-ones-with-no-stanza-id \
+    {live messages a server gave no stanza-id (Openfire) and a run counts are the archive's copies when those come: none is counted again, each takes its archive id, a read of the last one elsewhere reads the chat, and another message under the same origin-id is one more} \
+    {*}$unr_common -body {
+        foreach i {1 2} {
+            set node [j message -type chat -from alice@example.com/phone -to $::acc -id o-a$i { j body -body unreadable }]
+            dict set node decrypted 1
+            dict set node omemo_unreadable not_for_us
+            $::_client conn feed $node
+        }
+        set out [list [unr_state] [unr_runs alice@example.com]]
+        set page [list [unr_archived a1 [msg_iso 2] not_for_us] [unr_archived a2 [msg_iso 1] not_for_us]]
+        unr_catchup $page
+        unr_catchup $page
+        lappend out [unr_state] [unr_runs alice@example.com]
+        $::_client message AdvanceOwnRead alice@example.com \
+            [$::_client message messagestore readPointTs alice@example.com a2]
+        lappend out [unr_state]
+        set again [string map {a9 a1} [unr_archived a9 [msg_iso 1] not_for_us]]
+        dict set again attrs id a9
+        unr_catchup [list $again]
+        lappend out [unr_runs alice@example.com]
+    } -result {{2 run} {{2 2 0}} {2 run} {{2 2 0}} {0 run} {{3 3 0}}}

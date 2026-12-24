@@ -3871,7 +3871,7 @@ tacky::type tacky_messagestore {
     # for one that counts as unread) in the run of its day, for $reason (not_for_us, crypto or
     # unknown_sender), making the run when the day has none. "" when it is counted already:
     # by its stanza-id, or without one by its origin-id from the same
-    # sender; and "" when the chat holds it readable already by the same ids
+    # sender (one counted without a stanza-id takes this copy's); and "" when the chat holds it readable already by the same ids
     # (one another device of ours handed over, history.tcl, that the
     # archive brings again). Else {day LO timestamp T before B}: the day's start, the run's
     # stamp now, and its stamp before this message ("" when this one made
@@ -3896,6 +3896,17 @@ tacky::type tacky_messagestore {
                 if {[Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
                         AND chat_jid=$chatJid AND server_id != '' AND server_id=$serverId
                         AND kind='message' AND unreadable='' LIMIT 1}]} { return "" }
+                # One counted as it came live, from a server that gives a
+                # live message no stanza-id: its archive copy names it.
+                if {$originId ne ""} {
+                    set held [One $db {SELECT rowid FROM chat_unreadable_msg WHERE account_id=$account
+                        AND chat_jid=$chatJid AND origin_id != '' AND origin_id=$originId
+                        AND from_jid=$from AND server_id='' ORDER BY timestamp LIMIT 1}]
+                    if {$held ne ""} {
+                        $db eval {UPDATE chat_unreadable_msg SET server_id=$serverId WHERE rowid=$held}
+                        return ""
+                    }
+                }
             } elseif {$originId ne ""} {
                 if {[Exists $db {SELECT 1 FROM chat_unreadable_msg WHERE account_id=$account
                         AND chat_jid=$chatJid AND origin_id != '' AND origin_id=$originId AND from_jid=$from

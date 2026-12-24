@@ -1402,6 +1402,8 @@ tacky::type tacky_sync {
         if {$State ne "reading"} return
         tacky::clock after cancel $ReadToken
         set ReadToken ""
+        # The next read of the session has its own tries.
+        set ReadTries 0
         if {$HeadUnverified && $SessionRead} {
             # The head on the node is not one to go by: ours goes up over
             # it, naming the unverified buckets left there with no digest
