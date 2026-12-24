@@ -765,6 +765,9 @@ tacky::type tacky_message {
         # for keys fail (OnOmemoSwitchedOff).
         $client bus subscribe $self omemo:<SwitchedOff> \
             [mymethod OnOmemoSwitchedOff]
+        # A MUX room said whether its lobby is encrypted: what waited to
+        # hear goes on (LobbyWake).
+        $client bus subscribe $self mux:<ModeSettled> [mymethod OnModeSettled]
         # A notice for the chat (see "Notices").
         $client bus subscribe $self omemo:<LegacySession> \
             [mymethod OnOmemoLegacySession]
@@ -10713,6 +10716,11 @@ tacky::type tacky_message {
     # user. One already written stays SM's.
     method OnOmemoSwitchedOff {args} {
         set jid [dict get $args -jid]
+        # A room whose rows waited for its mode or the user's choice of it
+        # (LobbyMarks): this is the choice, and they go by it.
+        if {[dict exists [$self LobbyMarks] ${jid}?join] && ![$self LobbyPending ${jid}?join]} {
+            $self LobbyWake ${jid}?join
+        }
         foreach msg [$self PendingSends all] {
             set chatJid [dict get $msg chat_jid]
             if {$chatJid ne $jid && $chatJid ne "${jid}?join"} continue
@@ -18060,9 +18068,22 @@ tacky::type tacky_message {
     # Whether CHATJID is a room's chat whose address has not said yet
     # whether it is encrypted (mux ModePending). An error is no "yes":
     # MustEncrypt then keeps a room's line out of the clear.
+    #
+    # A lobby in the clear where the user must first choose whether to go
+    # on encrypting (mux LobbyChoice `required`, §6.4 rule 4) holds what is
+    # written the same way, and its rows are judged by the choice.
     method LobbyPending {chatJid} {
         if {![string match {*\?join} $chatJid] || ![$client has mux]} { return 0 }
-        expr {![catch {$client mux ModePending [string range $chatJid 0 end-5]} p] && $p}
+        set room [string range $chatJid 0 end-5]
+        expr {(![catch {$client mux ModePending $room} p] && $p)
+            || (![catch {$client mux LobbyChoice $room} c] && $c eq "required")}
+    }
+
+    # mux:<ModeSettled> -jid J: the room said what it is.
+    method OnModeSettled {args} {
+        set jid [dict get $args -jid]
+        if {[string first / $jid] >= 0} return
+        $self OnOmemoSessionReady -jid [regsub {\?join$} $jid {}]?join
     }
 
     # OutgoingEncMode answered omemo for a room: while its mode is pending

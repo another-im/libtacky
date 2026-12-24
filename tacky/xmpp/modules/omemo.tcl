@@ -7440,9 +7440,23 @@ tacky::type tacky_omemo {
     # stream. Every sender of content to a room passes here before anything
     # is built (PlanRoom; message.tcl's own gates for what would go in the
     # clear).
+    #
+    # Two more of a lobby's states end here (mux.tcl): one that names an
+    # encryption this version does not know takes nothing at all ({TERMINAL
+    # ROOM}), and one where the user must choose first (mux LobbyChoice
+    # `required`, mux-0 §6.4 rule 4) waits for the choice, however long.
     method ModeWait {room} {
         set room [roomOf $room]
-        if {$room eq "" || ![$self ModePending $room]} return
+        if {$room eq "" || [catch {$client has mux} m] || !$m} return
+        if {![catch {$client mux Unwritable $room} u] && $u} {
+            return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
+                "not sent to $room: it is encrypted in a way this version does not know"
+        }
+        if {![catch {$client mux LobbyChoice $room} c] && $c eq "required"} {
+            return -code error -errorcode TACKY_OMEMO_NOT_READY \
+                "whether to go on encrypting in $room is the user's to choose first"
+        }
+        if {![$self ModePending $room]} return
         # Asked what it is: by the join that is out, else followed as a
         # channel never joined is.
         if {$Connected && ([catch {$client muc is_joined -jid $room} joined] || !$joined)
