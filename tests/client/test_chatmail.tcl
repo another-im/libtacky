@@ -623,7 +623,7 @@ test chatmail-group-mail-with-gossip {
     set m [lindex [::mf::mails c] end]
     set mem [lindex [::mf::hints e members] end]
     list [xsearch $m -get @type] [lsort [xsearch $m mail to -gather body]] \
-        [lindex $mem 0] [lsort [xsearch [lindex $mem 1] member -gather @addr]] \
+        [lindex $mem 0] [lsort [xsearch [lindex $mem 1] member addr -gather body]] \
         [dict get [e chatmail contact -jid [::mf::contact e carol@example.com]] source]
 } -result {groupchat {bob@example.org carol@example.com} abcdefghijk@delta.example.org {ann@example.net carol@example.com} gossip}
 
