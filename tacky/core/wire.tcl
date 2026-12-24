@@ -415,7 +415,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         otr/state               {dict {fingerprint_changed bool}}
         otr/resources           list
         chatmail/judged         {dict {pending int}}
-        chatmail/status         {dict {}}
+        chatmail/status         {dict {gateways list}}
         chatmail/contact        {dict {verified bool}}
         chatmail/invite         {dict {expires int}}
         chatmail/prefs          {dict {strangers bool mdn bool}}

@@ -519,7 +519,8 @@
       "kind": "object",
       "fields": {
         "fpr": {"type": "string", "required": true, "doc": "The account's key, \"\" for none."},
-        "gateway": {"type": "string", "required": true, "doc": "The gateway's domain, \"\" while none is known."},
+        "gateway": {"type": "string", "required": true, "doc": "The account's own gateway, \"\" while none is known: the one its own server lists with the mail feature. It alone is where the account's rooms, invites and joins are and where hints about the account go. With two listed the choice is made once and kept."},
+        "gateways": {"type": "list<string>", "required": true, "doc": "Since 1.5.0-beta3. Every domain known as a mail gateway, the account's own first: another one (a second the server lists, a name under the server's domain that says the feature) serves its own contacts and nothing else."},
         "key_state": {"type": "OxKeyState", "required": true, "doc": "As `ox status` says."}
       }
     },

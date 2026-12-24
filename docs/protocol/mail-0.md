@@ -59,6 +59,22 @@ Hints (below) are iqs.
 - A device remembers a gateway it found, so that a chat there is a mail
   chat before the next session's disco#info has answered.
 
+### The account's own gateway
+
+Saying the feature makes a domain a mail gateway for the device: its
+contacts are mail chats and its `<mail/>`s are mail. Nothing more. The
+account's **own** gateway is the one its own server lists (disco#items)
+with the feature: the user's rooms, invites and joins are there, and the
+hints about the user go there alone (`<key/>`, `<members/>`, `<name/>`,
+`<avatar/>`, `<invite/>`, the prefs). Another domain that says the feature
+(a second one the server lists, a name under the server's domain that a
+chat names) serves its own contacts and is sent none of these. With two
+listed the device picks once, the first by name, and keeps the choice while
+the server lists it (`chatmail status` `gateway`, `gateways`). A group
+recorded at a domain stays there; a group first heard of is at the
+account's own gateway, whichever gateway's contact brought its mail. With
+none listed the account has no gateway (`{CHATMAIL NO_GATEWAY}`).
+
 ## Gateway → device: a mail that came in
 
 Every mail the gateway let in, as a `<message>` to the user's bare JID:

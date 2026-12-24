@@ -3180,7 +3180,7 @@ Since 1.5.0. Delta Chat (chatmail) through the mail gateway of the account's dom
     ChatmailInvite = {code: string, expires: int, fpr: string, link: string}
     ChatmailJudged = {pending: int}
     ChatmailPrefs = {classic: string, mdn: bool, strangers: bool}
-    ChatmailStatus = {fpr: string, gateway: string, key_state: OxKeyState}
+    ChatmailStatus = {fpr: string, gateway: string, gateways: [string], key_state: OxKeyState}
     OxKeyState = "none" | "ready" | "unpublished" | "elsewhere"
 
 - `accept_key`: The user's word on another key of a contact, the one \<KeyChanged\> named. A contact SecureJoin verified who answered an invite of ours with it: it is verified in place of the old one and the invite goes on (\<Verified\>, \<SecureJoin\> done). A contact nobody verified whose mail it signs now: it speaks for them (groups) as the old one did. Errorcode {CHATMAIL NO_OFFER} when no such key is waiting.
@@ -3204,7 +3204,7 @@ Since 1.5.0. Delta Chat (chatmail) through the mail gateway of the account's dom
 
 `ChatmailPrefs`: Since 1.5.0. The gateway's settings for the account (`chatmail prefs`). `classic`: none, contacts or all. `mdn`: The gateway sends receipts for cleartext mail. `strangers`: Strangers' contact requests come in.
 
-`ChatmailStatus`: Since 1.5.0. Delta Chat on this account (`chatmail status`). `fpr`: The account's key, "" for none. `gateway`: The gateway's domain, "" while none is known. `key_state`: As `ox status` says.
+`ChatmailStatus`: Since 1.5.0. Delta Chat on this account (`chatmail status`). `fpr`: The account's key, "" for none. `gateway`: The account's own gateway, "" while none is known: the one its own server lists with the mail feature. It alone is where the account's rooms, invites and joins are and where hints about the account go. With two listed the choice is made once and kept. `gateways`: Since 1.5.0-beta3. Every domain known as a mail gateway, the account's own first: another one (a second the server lists, a name under the server's domain that says the feature) serves its own contacts and nothing else. `key_state`: As `ox status` says.
 
 `OxKeyState`: Since 1.5.0. The account's OpenPGP key as a device sees it.
 

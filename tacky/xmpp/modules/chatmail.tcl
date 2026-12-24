@@ -253,6 +253,8 @@ tacky::type tacky_chatmail {
     }
     method PutGroup {gid g} {
         if {![dict exists $g id]} { dict set g id $gid }
+        # A group stays at the domain it has (GroupDomain).
+        if {[dict getdef $g domain ""] eq "" && [set d [$self GroupDomain $gid]] ne ""} { dict set g domain $d }
         $self Put [$self GroupKey $gid] $g
     }
     # The local part of the room of group GID.
@@ -363,7 +365,14 @@ tacky::type tacky_chatmail {
         if {[catch {jid unescape_exact $node} id] || [jid escape_exact $id] ne $node
                 || ![::tacky::xmpp::chatmail::groups idOk $id]} { return "" }
         set was [dict getdef [$self Get group/$node] id ""]
-        if {$was ne "" && [string tolower $was] eq $node} { return $was }
+        if {$was ne "" && [string tolower $was] eq $node} { set id $was }
+        # Our rooms are at the account's own gateway; at another one only a
+        # group recorded there (GroupDomain).
+        set d [jid domain $b]
+        set home [$self Home]
+        if {$home ne "" && $d ne $home} {
+            if {[$self Group $id] eq "" || [$self GroupDomain $id] ne $d} { return "" }
+        }
         return $id
     }
 
@@ -401,13 +410,76 @@ tacky::type tacky_chatmail {
     }
 
     method OnServices {args} {
+        set listed {}
         foreach svc [dict getdef $args -services {}] {
             set d [jid norm [dict get $svc jid]]
             if {$::tacky::xmpp::client::chatmail::NS in [dict getdef $svc features {}]} {
                 $self GatewaySaid $d 1
+                lappend listed $d
             } elseif {[dict getdef $Gw $d ""] eq "1" && [llength [dict getdef $svc features {}]]} {
                 $self GatewaySaid $d 0
             }
+        }
+        $self ChooseHome [lsort -unique $listed]
+    }
+
+    # -- the account's own gateway ----------------------------------------
+    #
+    # A domain is a mail gateway when it says the feature: one our server
+    # lists, or a name under our server's domain that a chat names (Disco).
+    # That makes its contacts mail chats and its <mail/>s mail, and no more.
+    # The account's OWN gateway is the one its own server lists (disco#items)
+    # with the feature: it alone is where our rooms, joins and invites are,
+    # and where hints about us go (our key, a room's members, name and
+    # picture, a contact's name, the prefs). With two listed the choice is
+    # made once, the first by name, and kept (module_state `home`) for as
+    # long as the server lists it; `status` says it. A group keeps the
+    # domain its record names (GroupDomain).
+    method Home {} {
+        set h [$self Get home]
+        if {$h ne "" && [dict getdef $Gw $h ""] eq "1"} { return $h }
+        return ""
+    }
+
+    # LISTED: the gateways our server's list names now.
+    method ChooseHome {listed} {
+        set h [$self Get home]
+        if {$h ne "" && ($h in $listed || ![llength $listed])} return
+        if {![llength $listed]} return
+        set h [lindex $listed 0]
+        $self Put home $h
+        jlog inform "chatmail: the account's gateway is $h"
+        if {[$client ox fingerprint] ne ""} { $self Hint $h [j key -ns $::tacky::xmpp::client::chatmail::NS] }
+        $self StampGroups
+    }
+
+    # The domain the room of group GID is at: the one its record names; for
+    # a record of before 1.5.0-beta3, which names none, the gateway a chat
+    # of it is kept under; else the account's own, or FALLBACK while that
+    # is not known.
+    method GroupDomain {gid {fallback ""}} {
+        set g [$self Group $gid]
+        if {[dict getdef $g domain ""] ne ""} { return [dict get $g domain] }
+        set home [$self Home]
+        if {$g ne ""} {
+            set local [$self RoomLocal $gid]
+            foreach d [list {*}[if {$home ne ""} {list $home}] {*}[$self Gateways]] {
+                foreach chat [list $local@$d $local@$d?join] {
+                    if {![catch {$client message messagestore hasChat $chat} has] && $has} { return $d }
+                }
+            }
+        }
+        if {$home ne ""} { return $home }
+        return $fallback
+    }
+
+    # Every group's record names its domain, once it can be told.
+    method StampGroups {} {
+        foreach k [$self Keys group/*] {
+            set g [$self Get $k]
+            if {[dict getdef $g domain ""] ne "" || ![dict exists $g id]} continue
+            set d [$self GroupDomain [dict get $g id]]
+            if {$d ne ""} { $self Put $k [dict replace $g domain $d] }
         }
     }
 
@@ -415,16 +487,18 @@ tacky::type tacky_chatmail {
     # a mail chat before the next session has asked again.
     method GatewaySaid {domain is} {
         dict set Gw $domain $is
-        if {$is && [$self Get gw/$domain] eq ""} {
-            $self Put gw/$domain 1
-            if {[$client ox fingerprint] ne ""} { $self Hint $domain [j key -ns $::tacky::xmpp::client::chatmail::NS] }
-        }
+        if {$is && [$self Get gw/$domain] eq ""} { $self Put gw/$domain 1 }
         if {!$is} { $self Del gw/$domain }
     }
 
+    # Every domain known as a mail gateway, the account's own first.
     method Gateways {} {
         set out {}
-        dict for {d v} $Gw { if {$v eq "1"} { lappend out $d } }
+        set home [$self Home]
+        if {$home ne ""} { lappend out $home }
+        foreach d [lsort [dict keys $Gw]] {
+            if {[dict get $Gw $d] eq "1" && $d ne $home} { lappend out $d }
+        }
         return $out
     }
 
@@ -498,7 +572,7 @@ tacky::type tacky_chatmail {
         set KeySaid $said
         if {[lindex $said 1] eq ""} return
         if {[lindex $said 0] eq "ready"} {
-            foreach d [$self Gateways] { $self Hint $d [j key -ns $::tacky::xmpp::client::chatmail::NS] }
+            if {[set d [$self Home]] ne ""} { $self Hint $d [j key -ns $::tacky::xmpp::client::chatmail::NS] }
         }
         $self Later RetryWaiting
     }
@@ -1052,7 +1126,9 @@ tacky::type tacky_chatmail {
                 return [$self Unreadable $stanza "a message to a group its sender is not known to be in" 1]
             }
         }
-        set room [$self RoomLocal [$self GroupId $gid]]@$domain
+        # The room is at the domain its group has, the account's own gateway
+        # for one first heard of, whichever gateway's contact brought the mail.
+        set room [$self RoomLocal [$self GroupId $gid]]@[$self GroupDomain [$self GroupId $gid] $domain]
         set stanza2 [$self Moved $stanza groupchat $room/[$self NickIn $gid $sender [if {$here eq $room} {
             Unescape [jid resource [xsearch $stanza -get @from]]}]]]
         set node [$self Render $stanza2 $r $fp]
@@ -1333,10 +1409,7 @@ tacky::type tacky_chatmail {
     }
 
     method HintContact {addr payload} {
-        foreach d [$self Gateways] {
-            $self Hint [JidOf $addr $d] $payload
-            return
-        }
+        if {[set d [$self Home]] ne ""} { $self Hint [JidOf $addr $d] $payload }
     }
 
     # The plaintext stanza of a decrypted mail.
@@ -1677,8 +1750,9 @@ tacky::type tacky_chatmail {
     }
 
     method RoomJid {gid} {
-        foreach d [$self Gateways] { return [$self RoomLocal $gid]@$d }
-        return ""
+        set d [$self GroupDomain $gid]
+        if {$d eq ""} { return "" }
+        return [$self RoomLocal $gid]@$d
     }
     method HintMembers {room members} {
         set me [$client bare]
@@ -1739,7 +1813,7 @@ tacky::type tacky_chatmail {
     }
 
     method ContactJid {addr} {
-        foreach d [$self Gateways] { return [JidOf $addr $d] }
+        if {[set d [$self Home]] ne ""} { return [JidOf $addr $d] }
         return ""
     }
 
@@ -1964,7 +2038,7 @@ tacky::type tacky_chatmail {
     }
 
     method NeedGateway {} {
-        set d [lindex [$self Gateways] 0]
+        set d [$self Home]
         if {$d eq ""} {
             return -code error -errorcode {CHATMAIL NO_GATEWAY} "no Delta Chat gateway on this server"
         }
@@ -1997,7 +2071,7 @@ tacky::type tacky_chatmail {
         set name [jid username $me]
         set ca [list -fpr $fpr -addr $me -name $name -inv $inv -auth $auth]
         if {$gid ne ""} { lappend ca -group $gname -gid $gid }
-        foreach d [$self Gateways] {
+        foreach d [list [$self NeedGateway]] {
             if {$gid ne ""} {
                 $self Hint $d [j invite -ns $::tacky::xmpp::client::chatmail::NS -inv $inv -expires $expires -group $gid]
             } else {
@@ -2967,10 +3041,9 @@ tacky::type tacky_chatmail {
     }
 
     tackymethod status {args} {
-        set gw [lindex [$self Gateways] 0]
         set ks none
         catch {set ks [dict get [$client ox status] state]}
-        dict create fpr [$client ox fingerprint] gateway $gw key_state $ks
+        dict create fpr [$client ox fingerprint] gateway [$self Home] gateways [$self Gateways] key_state $ks
     }
 
     tackymethod contact {args} {
@@ -2988,7 +3061,7 @@ tacky::type tacky_chatmail {
     method prefs {args} {
         set cmd [dict getdef $args -command ""]
         set onerror [tacky_onerror $client chatmail prefs $cmd [dict getdef $args -onerror ""]]
-        set gw [lindex [$self Gateways] 0]
+        set gw [$self Home]
         if {$gw eq ""} {
             set e "no Delta Chat gateway on this server"
             if {$onerror ne ""} { tacky::clock after idle [list {*}$onerror $e]; return }
