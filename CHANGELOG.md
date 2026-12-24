@@ -478,6 +478,11 @@ Fixed
   do groupcall's in a Muji, MatrixRTC or MUX voice call, also while the
   SFU's connection is being resumed; a share that ended on one leg of a
   Muji call ends on every leg.
+- **A screen share the server of a voice channel takes down is over.** When
+  a moderator muted it or sent us back to the audience, the capture ran on
+  with nobody seeing it, the host went on showing the share, and it could
+  not be shared again in that call. It now ends for the host too, and the
+  next share is seen.
 - **A share that ended by itself never shows another call's screen
   (issue #139).** A call whose share was stopped from the system stayed
   on the shared capture: a screen shared in a second call went to the
