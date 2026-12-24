@@ -6637,6 +6637,16 @@ of its vCard's PHOTO): its presence to every session carries
 photo the backend does not know), so that clients ask `room@D/nick` for
 the vCard (the host's, as before serve); a later `occupant_changed` with
 another `avatar_hash` sends the presence again.
+`item` (since 1.5.0) is a list of element node dicts of the backend's own
+inside the `<item/>` of the member's muc#user, in its presence to every
+session, available or not (MUX marks a guest there: `<guest/>`). They add
+and never replace: each needs a namespace of its own, and one in none, in
+XEP-0045's (`http://jabber.org/protocol/muc` and its `#..`) or a stream's
+(`jabber:..`), or one that cannot be written as XML, is left out while the
+rest of the presence goes. `occupant_changed` with another `item` sends the
+presence again (`{}` takes the nodes away; without the key they stay), and
+at `affiliation_changed` the `member` the service asks for has the word.
+Everybody in the room sees them: nothing private belongs there.
 
 | method | answers | used for |
 |---|---|---|
@@ -6671,6 +6681,8 @@ ROOMINFO keys (all optional): `name description subject subject_nick lang`,
 `locked` (a boolean, 0 when not given: "Rooms made by presence"),
 `configurable` (since 1.5.0, read under `-judge backend` alone: the
 `muc#roomconfig_*` variables this VIEWER may change; below),
+`sender_jids` (since 1.5.0, a boolean, 0 when not given: "The sender's real
+address" below),
 `identities` (extra disco identities beside conference/text, `{{category C
 type T ?name N?} ..}`: a room that is also a pubsub service),
 `features` (extra disco features), `roominfo` (extra roominfo fields, var →
@@ -6762,7 +6774,7 @@ membackend.tcl - `tacky::xmpp::mucservice::mem`, a backend for tacky::xmpp::mucs
   tacky::xmpp::mucservice::mem room M ROOM ?INFO?   make or update a room (INFO
       merged into its info: name description subject lang public membersonly
       moderated anonymity allowpm allowinvites changesubject maxhistory
-      features forms roominfo password persistent locknicks undiscoverable: a room
+      sender_jids features forms roominfo password persistent locknicks undiscoverable: a room
       refused to disco when serve's -context 1 says the purpose; invite_relay 0
       and invite_to J: the invite answer {relay 0} or {to J}; ban_status T:
       set_affiliation outcast answers {status T}; list_extra NODES:
@@ -6775,9 +6787,9 @@ membackend.tcl - `tacky::xmpp::mucservice::mem`, a backend for tacky::xmpp::mucs
       serve needs -context 1): locked, its creator's alone until the first
       configure, gone when the creator's last session left it; INFO: what
       such a room's info has over an instant room's
-  tacky::xmpp::mucservice::mem member M ROOM JID AFF ?-nick N? ?-reason R? ?-sees-jids 0|1?
+  tacky::xmpp::mucservice::mem member M ROOM JID AFF ?-nick N? ?-reason R? ?-sees-jids 0|1? ?-item NODES?
       an XMPP member's affiliation (none forgets it); -sees-jids is its
-      member dict's sees_jids (unset: the room's rule)
+      member dict's sees_jids (unset: the room's rule), -item its item
   tacky::xmpp::mucservice::mem remote M ROOM MID ?{nick N jid J affiliation A role R hats H}?
       a remote member shown as an occupant without a session; no dict: gone
   tacky::xmpp::mucservice::mem archive M ROOM -> {{id stamp mid kind stanza} ..}

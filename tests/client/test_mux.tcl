@@ -1809,6 +1809,36 @@ test mux-the-room-tells-a-device-in-no-channel-of-the-end \
         set out
     } -result {{1 {proj removed} project} {1 {proj banned} project} {1 {proj destroyed} project} {1 {proj left} project} {1 {proj removed} project}}
 
+test mux-the-services-own-headlines-end-a-private-rooms-membership \
+    {the stanzas as MUX 0.4 writes them (mux-0 5.1, with id, reason and alternate) to a member of a private room in none of its channels, which then answers <no-such-room/>: <Left> at once with removed, banned and destroyed apart, the bookmarks gone, no message kept; a copy that comes late, after the user is back in, has the room asked and ends nothing} \
+    {*}$m2_env -body {
+        set ::shown 0
+        foreach e {<New> <Blocked>} { tacky listen message $e {apply {{args} { incr ::shown }}} }
+        set out {}
+        foreach kids {
+            {<item affiliation='none' role='none' jid='user@test.example.com'><reason>Moved on</reason></item>}
+            {<item affiliation='outcast' role='none' jid='user@test.example.com'><reason>Spam</reason></item>}
+            {<item affiliation='none' role='none' jid='user@test.example.com'/><destroy jid='other@mux.test.example.com'><reason>Closing</reason></destroy>}
+        } {
+            end_setup
+            end_perms member
+            c bus publish <Ready>
+            fake_run
+            on permissions {apply {{iq p} { list error item-not-found "No such room" [no_such_room] }}}
+            set told "<message xmlns='jabber:client' type='headline' from='$ROOM' to='user@test.example.com' id='ended-0a1b2c3d4e5f'><x xmlns='http://jabber.org/protocol/muc#user'>$kids</x>"
+            c.conn feed [::tacky::core::xml::parse $told</message>]
+            fake_run
+            lappend out {*}[end_left] [end_marks] $::shown
+            end_perms member
+            c mux NoteMember $ROOM
+            set n [llength [dict get $::seen permissions]]
+            c.conn feed [::tacky::core::xml::parse "$told<delay xmlns='urn:xmpp:delay' stamp='2026-12-24T10:00:00Z'/></message>"]
+            fake_run
+            lappend out [expr {[llength [dict get $::seen permissions]] - $n}] [llength [end_left]] [c mux MemberState $ROOM]
+        }
+        set out
+    } -result {{proj removed} project 0 1 1 member {proj banned} project 0 1 1 member {proj destroyed} project 0 1 1 member}
+
 test mux-the-room's-headline-of-a-membership-that-goes-on-ends-nothing \
     {the headline of a removal that is over (the room still says that we are a member), one from another room or an occupant of ours, a normal message of the same content from elsewhere, one about affiliation member: nothing is told or removed, and only the first has the room asked} \
     {*}$m2_env -body {

@@ -135,11 +135,15 @@ proc ::tacky::xmpp::mucservice::MamQuerying {H req room} {
         set flip [expr {[llength [xsearch $q flip-page]] > 0}]
         set page [V $H history $room $viewer $query {*}[HistoryCx $H purpose mam from $from]]
         set msgs [expr {$max == 0 ? {} : [Getd $page messages]}]
-        MamAnswer $H $k $req $from $qid $msgs $page $flip $bounded
+        # Whether the asker is shown real JIDs: as presence has it, for a
+        # session or a member without one.
+        set sees [dict get $me seesjids]
+        if {$sees eq ""} { set sees [expr {[Getd $info anonymity semi] eq "non" || [dict get $me role] eq "moderator"}] }
+        MamAnswer $H $k $req $from $qid $msgs $page $flip $bounded $sees
     }
 }
 
-proc ::tacky::xmpp::mucservice::MamAnswer {H k req to qid msgs page flip bounded} {
+proc ::tacky::xmpp::mucservice::MamAnswer {H k req to qid msgs page flip bounded sees} {
     variable NS_MAM
     variable NS_RSM
     variable NS_FORWARD
@@ -149,7 +153,7 @@ proc ::tacky::xmpp::mucservice::MamAnswer {H k req to qid msgs page flip bounded
     set last [if {[llength $msgs]} {Getd [lindex $msgs end] id}]
     set order [expr {$flip ? [lreverse $msgs] : $msgs}]
     foreach m $order {
-        set inner [Archived $H $k $m $to]
+        set inner [Archived $H $k $m $to $sees]
         if {$inner eq ""} continue
         dict unset inner attrs to
         dict set inner ns jabber:client

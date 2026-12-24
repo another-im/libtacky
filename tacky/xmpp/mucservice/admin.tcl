@@ -14,17 +14,18 @@ proc ::tacky::xmpp::mucservice::Standing {H k from} {
         set mid [dict get $s mid]
         set e [RGet $k [list occ $mid]]
         return [dict create mid $mid nick [dict get $e nick] affiliation [dict get $e affiliation] \
-            role [dict get $e role] admitted [Admitted $e] joined 1]
+            role [dict get $e role] admitted [Admitted $e] seesjids [Getd $e seesjids] joined 1]
     }
     set m [Call $H member [RoomOf $k] [Bare $from] jid [Bare $from]]
     if {![dict get $m ok] || [dict get $m value] eq ""} {
-        return [dict create mid [Bare $from] nick "" affiliation none role none admitted 0 joined 0]
+        return [dict create mid [Bare $from] nick "" affiliation none role none admitted 0 seesjids "" joined 0]
     }
     set v [dict get $m value]
     set aff [Getd $v affiliation none]
     if {$aff eq ""} { set aff none }
     dict create mid [Getd $v mid [Bare $from]] nick [Getd $v nick] affiliation $aff \
-        role [expr {$aff in {owner admin} ? "moderator" : "none"}] admitted [Admitted $v] joined 0
+        role [expr {$aff in {owner admin} ? "moderator" : "none"}] admitted [Admitted $v] \
+        seesjids [SeesKey $v] joined 0
 }
 
 # -- muc#admin ------------------------------------------------------------------------
@@ -279,9 +280,13 @@ proc ::tacky::xmpp::mucservice::AffiliationChanged {H k jid aff opts} {
     if {[dict get $r ok] && [dict get $r value] ne "" && [Getd [dict get $r value] role] ne ""} {
         set role [dict get [dict get $r value] role]
     }
-    # who sees real JIDs follows the new standing
+    # who sees real JIDs follows the new standing, and so do the backend's
+    # nodes in the item (a guest's mark, once it is a member)
     set sees ""
-    if {[dict get $r ok] && [dict get $r value] ne ""} { set sees [SeesKey [dict get $r value]] }
+    if {[dict get $r ok] && [dict get $r value] ne ""} {
+        set sees [SeesKey [dict get $r value]]
+        RSet $k [list occ $mid item] [ItemNodes [dict get $r value]]
+    }
     RSet $k [list occ $mid seesjids] $sees
     RSet $k [list occ $mid affiliation] $aff
     RSet $k [list occ $mid role] $role
