@@ -1170,6 +1170,32 @@ test ox-a-retraction-is-sealed-or-refused {
     lappend out [dict get [::oxf::last c bob@example.org] retracted] [expr {[llength $::oxf::Dropped] - $n}]
 } -result {{1 0 1} {retract body fallback} {TACKY_MESSAGE RETRACT ENCRYPTION} 0 0}
 
+# -- what waits, what is asked, what is old (since 1.5.0-rc1) --------------------------
+
+test ox-a-message-waiting-for-its-signers-key-outlives-the-process {
+    two messages of a contact whose key is being read when the module ends (words outside ASCII): read again by the next, in their order, signed, at the time they came, and kept no longer
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set ::oxf::Mute bob@example.org
+    foreach {id words} {w1 "first \u00f5\u4e00" w2 second} {
+        c conn feed [j message -type chat -from bob@example.org/x -to ann@example.net -id $id {
+            j #as-is [::oxf::sealed c [::oxf::xml ann@example.net $words] [e ox secret]]
+        }]
+    }
+    ::oxf::pump
+    set kept {{} { llength [dict keys [[c store] module_prefix [c account_id] ox wait.]] }}
+    set out [list [llength [::oxf::rowsOf c bob@example.org]] [apply $kept]]
+    # The module gone as a process is: nothing handed on.
+    c setting set -key openpgp_enabled -value 0
+    c setting set -key openpgp_enabled -value 1
+    set ::oxf::Mute {}
+    c conn fire_ready 0
+    ::oxf::pump
+    lappend out [lmap r [::oxf::rowsOf c bob@example.org] {
+        list [dict get $r body] [expr {[dict get $r sender_fp] eq "pgp:[e ox fingerprint]"}] }] [apply $kept]
+} -result "0 2 {{{first \u00f5\u4e00} 1} {second 1}} 0"
+
 test ox-a-strangers-key-list-is-not-read-on-an-event {
     a list event naming a key we know with another date: read again for a contact, not for one who is no contact any more
 } {*}$::oxf::common -body {
@@ -1206,7 +1232,5 @@ test ox-a-senders-delay-makes-no-old-message-new {
     }
     lsort [lmap r [::oxf::rowsOf c bob@example.org] { list [dict get $r encryption] [dict get $r body] }]
 } -result {{openpgp {words d4}} {unreadable:urn:xmpp:openpgp:0 {Encrypted message (OpenPGP)}} {unreadable:urn:xmpp:openpgp:0 {Encrypted message (OpenPGP)}} {unreadable:urn:xmpp:openpgp:0 {Encrypted message (OpenPGP)}}}
-
-cleanupTests
 
 cleanupTests

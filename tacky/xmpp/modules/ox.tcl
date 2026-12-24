@@ -93,8 +93,8 @@
 # gets it from a signature by a key we use alone (`openpgp_sealed`): encrypting
 # to us is open to everybody. The signature is checked against the
 # sender's keys as known here; of a contact whose key is not known yet they
-# are read from PEP first (a live message waits for that, an archived row is
-# told its signer after), at most once per FETCH_GAP and never of someone who
+# are read from PEP first (a live message waits for that, over a restart too;
+# an archived row is told its signer after), at most once per FETCH_GAP and never of someone who
 # is no contact, whom the reading would tell that we are here. A message
 # nobody known signed is shown, untrusted_sender.
 #
@@ -108,7 +108,8 @@
 # `peer.<bare JID>` -> {at SECONDS keys {FPR {key B64 date D trust T first
 # SECONDS listed 0|1 ?revoked 1?}}} (key "" for one that was revoked before it
 # was ever read); `seen.<digest>` -> {TIME IDS} of each signed envelope, ours
-# and theirs, the newest SEEN_MAX. The secret key leaves the store only sealed to our own
+# and theirs, the newest SEEN_MAX; `wait.<n>` -> {bare us xml}, a live
+# message waiting for its signer's keys. The secret key leaves the store only sealed to our own
 # verified devices or under the backup code; it is never logged, never in an
 # event. A backup of the account holds the contacts' keys and the trust in them,
 # never our secret key (backup.tcl): that has its own code. Removing the account
@@ -143,6 +144,10 @@ namespace eval ::tacky::xmpp::client::ox {
     # Messages of one contact waiting for their keys, and archived rows
     # waiting to be told their signer, at most.
     variable WAIT_MAX 100
+    # Of the first kept in the store, all contacts' together, and the
+    # characters of one: past either it waits in memory alone.
+    variable WAIT_KEPT 500
+    variable WAIT_BYTES 262144
     # Signed envelopes remembered (`seen.<digest>`, some 100 bytes each). A
     # forgotten one is older than a live message may be (TIME_WINDOW); in the
     # archive its replay would be a second row among those of its day.
@@ -265,9 +270,11 @@ tacky::type tacky_ox {
     # token -> {bare listed left got}: key nodes being read.
     variable KeyReads {}
     variable Serial 0
-    # bare JID -> {{STANZA AT} ...}: live messages waiting for the sender's keys;
+    # bare JID -> {{STANZA AT KEY} ...}: live messages waiting for the
+    # sender's keys, KEY where the store has it (WaitKeys, "" for nowhere);
     # bare JID -> {{CHAT ID NODE AT} ...}: archived rows with no signer yet.
     variable PeerWait {}
+    variable WaitKeys {}
     variable Unsigned {}
     # bare JID -> 1: a send is held for this contact's keys, or ours.
     variable HeldFor {}
@@ -286,6 +293,7 @@ tacky::type tacky_ox {
         set accountId [$client account_id]
         package require tacky::xmpp::ox
         $self Load
+        $self ReadWaits
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Interrupted> [mymethod OnInterrupted]
         $client bus subscribe $self <Resumed> [mymethod OnResumed]
@@ -1365,7 +1373,7 @@ tacky::type tacky_ox {
         # In the order they came: behind one that waits.
         if {[dict exists $PeerWait $bare]} {
             if {[llength [dict get $PeerWait $bare]] < $::tacky::xmpp::client::ox::WAIT_MAX} {
-                dict lappend PeerWait $bare [list $stanza $at]
+                $self Wait $bare $stanza $us
             } else {
                 $self Deliver $stanza $at
             }
@@ -1374,7 +1382,7 @@ tacky::type tacky_ox {
         set n [$self Open $stanza $at 1]
         if {$n eq ""} { return 1 }
         if {[dict getdef $n unsigned 0] && [$self MayFetch $bare]} {
-            dict lappend PeerWait $bare [list $stanza $at]
+            $self Wait $bare $stanza $us
             $self Fetch $bare [mymethod OnSignerKeys $bare]
             return 1
         }
@@ -1391,10 +1399,57 @@ tacky::type tacky_ox {
         tacky::clock microseconds
     }
 
+    # STANZA waits for BARE's keys, in the store too (`wait.<n>`): a process
+    # that ends meanwhile has acked it, and reads it again (ReadWaits).
+    method Wait {bare stanza us} {
+        set key ""
+        set xml [::tacky::core::xml::write $stanza]
+        if {[string length $xml] <= $::tacky::xmpp::client::ox::WAIT_BYTES
+                && [dict size $WaitKeys] < $::tacky::xmpp::client::ox::WAIT_KEPT} {
+            set key wait.[format %020ld-%06d [tacky::clock microseconds] [incr Serial]]
+            $self Put $key [dict create bare $bare us $us xml $xml]
+            dict set WaitKeys $key 1
+        }
+        dict lappend PeerWait $bare [list $stanza [expr {$us / 1000000}] $key]
+    }
+
+    # What an earlier run left waiting, in the order it came: asked for at
+    # the next session (OnReady), with the time it came as our server's
+    # <delay/>.
+    method ReadWaits {} {
+        set me [$client cget -jid]
+        foreach key [lsort [dict keys [$store module_prefix $accountId $::tacky::xmpp::client::ox::MODULE wait.]]] {
+            dict set WaitKeys $key 1
+            if {[catch {
+                set w [$store module_get_text $accountId $::tacky::xmpp::client::ox::MODULE $key]
+                set stanza [lindex [dict get [::tacky::core::xml::parse \
+                    "<w xmlns='jabber:client'>[dict get $w xml]</w>"] children] 0]
+                if {[dict get $stanza tag] ne "message"} { error "no message" }
+                set us [dict get $w us]
+                set stanza [::tacky::callinbox::stamped $stanza $us [jid domain $me] $me]
+                dict lappend PeerWait [dict get $w bare] [list $stanza [expr {$us / 1000000}] $key]
+            } err]} {
+                jlog warn "ox: a message that waited for its sender's keys does not read: $err"
+                $self WaitOver $key
+            }
+        }
+    }
+
+    method WaitOver {key} {
+        if {$key eq ""} return
+        dict unset WaitKeys $key
+        $store commit [list [::tacky::core::storage::op_module_delete $accountId \
+            $::tacky::xmpp::client::ox::MODULE $key]]
+    }
+
     method OnSignerKeys {bare how} {
         set waiting [dict getdef $PeerWait $bare {}]
         dict unset PeerWait $bare
-        foreach w $waiting { $self Deliver {*}$w }
+        foreach w $waiting {
+            lassign $w stanza at key
+            $self Deliver $stanza $at
+            $self WaitOver $key
+        }
     }
 
     method Deliver {stanza at} {
