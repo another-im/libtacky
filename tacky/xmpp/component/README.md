@@ -605,7 +605,10 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
    `-domain`); a component's ping carries `from` = `-domain` and `to` =
    `-ping-to`, and only an answer from `-ping-to` counts (a missing `from`
    is not the server's on a component stream). A component session with no
-   `-ping-to` is not probed. This module always passes `-ping-to` =
+   `-ping-to` is not probed. The interval counts from the last read or the
+   last write, whichever is longer ago: a server may close a component it
+   reads nothing from (Openfire, six minutes, with no ping of its own),
+   however much it told it meanwhile. This module always passes `-ping-to` =
    `-server`.
 2. **The server domain** is `-server`, by default `-domain` minus its
    leftmost label. It is the ping's target and "the server" of the answer

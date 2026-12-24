@@ -766,6 +766,35 @@ test live-r18-keepalive-on-a-component-stream-pings-the-server-domain {a compone
     lappend out [string match *probe* [dict get $e reason]]
 } -result {300 get comp.example.test example.test urn:xmpp:ping 2 0 connected 1}
 
+test live-a-component-told-all-day-still-speaks {a component stream that keeps reading and writes nothing pings its server once an interval has passed since its last write; a write of the host's puts it off; a client's stream, whose server pings it, does not} -body {
+    set S [rig::new -mode component -domain comp.example.test -password s -username {} \
+        -port 5347 -ping-to example.test -ping-interval 300 -probe-grace 200]
+    tacky::xmpp::session::connect $S
+    mockstream::opened [rig::h] {encrypted 0}
+    mockstream::header [rig::h] {from comp.example.test id abc}
+    rig::el "<handshake/>"
+    rig::events; mockstream::take [rig::h]
+    # N hundred ms, a presence read at each
+    proc told {n} {
+        for {set i 0} {$i < $n} {incr i} {
+            rig::advance 100
+            rig::el "<presence from='a@example.test/x' to='comp.example.test'/>"
+        }
+        mockstream::take [rig::h]
+    }
+    set out [llength [told 2]]
+    set sent [told 1]
+    lappend out [llength $sent] [dict get [lindex [dict get [lindex $sent 0] children] 0] ns]
+    told 2
+    tacky::xmpp::session::send $S [j presence -from comp.example.test -to a@example.test]
+    lappend out [llength [mockstream::take [rig::h]]] [llength [told 2]] [rig::st state]
+    set S [ready -ping-interval 300 -probe-grace 200]
+    mockstream::take [rig::h]
+    lappend out [llength [told 4]]
+} -cleanup {
+    rename told {}
+} -result {0 1 urn:xmpp:ping 1 0 connected 0}
+
 test live-r18-a-component-without-ping-to-sends-no-keepalive {a component stream with no -ping-to is never probed: there is no server domain to ping} -body {
     set S [rig::new -mode component -domain comp.example.test -password s -username {} \
         -port 5347 -ping-interval 300 -probe-grace 200]

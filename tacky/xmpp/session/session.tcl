@@ -864,6 +864,7 @@ proc ::tacky::xmpp::session::session::Send {S node} {
         Log $S debug "write refused: $bytes"
         return 0
     }
+    liveness::P $S last_sent [liveness::Now]
     console::Record $S out $node $bytes
     return $bytes
 }
@@ -915,7 +916,10 @@ proc ::tacky::xmpp::session::session::Write {S node op} {
         set written 0
     }
     sm::Sent $S $node $op $bytes
-    if {$written} { console::Record $S out $node $bytes }
+    if {$written} {
+        liveness::P $S last_sent [liveness::Now]
+        console::Record $S out $node $bytes
+    }
 }
 
 # The request $id to $to (withdraw), off the pending queue and off stream
