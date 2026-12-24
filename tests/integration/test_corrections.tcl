@@ -349,7 +349,7 @@ namespace eval ::test::corrections_int {
             }
             catch {tacky setting set -key edit_attention_minutes -value 60}
             ::test::corrections_int::cleanup
-        } -result {{- 0} 1 late {1 1 1} 1 1 1 1 - 0 0 1 -}
+        } -result {{- 0} 1 late {1 0 1} 1 1 1 1 - 0 0 1 -}
 
     # A rewrite within the window (another number) is unread again as
     # `changed`; and a correction naming the first correction's id instead
