@@ -1536,7 +1536,8 @@ tacky::type tacky_chatmail {
     }
     method RefileArchived {chat node ts clock stood} {
         set origin [xsearch $node origin-id -ns urn:xmpp:sid:0 -get @id]
-        if {[xsearch $node body -get body] ne "" && ![llength [xsearch $node retract]] && ![llength [xsearch $node replace]]
+        if {([xsearch $node body -get body] ne "" || [llength [xsearch $node file-sharing]])
+                && ![llength [xsearch $node retract]] && ![llength [xsearch $node replace]]
                 && $origin ne "" && [$client message messagestore rowByTarget $chat $origin] ne ""} return
         if {$ts eq ""} { set ts [tacky::clock microseconds]; set clock local }
         if {$clock eq ""} { set clock server }
@@ -1819,8 +1820,13 @@ tacky::type tacky_chatmail {
             }
             foreach f [dict get $r files] {
                 set share [$self LandFile $f [dict get $r voice] [dict get $r duration]]
-                if {$share ne ""} { lappend kids $share }
-                if {$body eq ""} { set body [dict get $f name] }
+                # The row of a file with no caption has no words; one whose
+                # file could not be kept names it.
+                if {$share ne ""} {
+                    lappend kids $share
+                } elseif {$body eq ""} {
+                    set body [dict get $f name]
+                }
             }
             set loc [dict get $r location]
             if {$loc ne ""} {
@@ -1882,6 +1888,19 @@ tacky::type tacky_chatmail {
         $self HandOn $stanza $kind [$self Render $stanza $r $senderFp]
     }
 
+    # {width W height H} of the picture DATA, {} when its own first bytes do not
+    # say (core names neither in a picture's mail) or say what no picture
+    # has.
+    proc Pixels {mime data} {
+        if {![string match image/* $mime]
+                || [catch {::tacky_stickers::ImageInfo [string range $data 0 262143]} info]} { return {} }
+        lassign $info - w h
+        foreach n [list $w $h] {
+            if {![string is entier -strict $n] || $n < 1 || $n > 65535} { return {} }
+        }
+        list width $w height $h
+    }
+
     # A decrypted file part put to rest as an OMEMO file is (file.tcl
     # p2p_land: sealed again on the fly, or plaintext when the user keeps
     # attachments decrypted), its XEP-0447 share naming the p2p: url, which
@@ -1907,11 +1926,13 @@ tacky::type tacky_chatmail {
         set mime [dict get $f mime]
         set fileKids [list [Node name {} {} [dict get $f name]] [Node media-type {} {} $mime] \
             [Node size {} {} [string length $data]]]
+        foreach {tag n} [Pixels $mime $data] { lappend fileKids [Node $tag {} {} $n] }
         set attrs {}
-        if {$voice && [string match audio/* $mime]} {
-            dict set attrs disposition inline
-            if {$duration ne ""} { lappend fileKids [Node length {} {} $duration] }
-        }
+        # An audio with a length is a voice note to who reads the share
+        # (MergeMediaKind): music goes without one.
+        set voice [expr {$voice && [string match audio/* $mime]}]
+        if {$voice} { dict set attrs disposition inline }
+        if {$duration ne "" && ($voice || [string match video/* $mime])} { lappend fileKids [Node length {} {} $duration] }
         Node file-sharing $attrs [list [Node file {} $fileKids "" urn:xmpp:file:metadata:0] \
             [Node sources {} [list [Node url-data [dict create target [dict get $landed url]] {} "" http://jabber.org/protocol/url-data]]]] \
             "" urn:xmpp:sfs:0

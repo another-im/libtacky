@@ -476,7 +476,8 @@ proc ::tacky::xmpp::chatmail::read {bytes {outer {}}} {
     if {[string tolower [string trim [dict getdef $h chat-content ""]]] eq "sticker"} { dict set out sticker 1 }
     if {[string trim [dict getdef $h chat-voice-message ""]] eq "1"} { dict set out voice 1 }
     set dur [string trim [dict getdef $h chat-duration ""]]
-    if {[string is entier -strict $dur] && $dur >= 0} { dict set out duration $dur }
+    # Milliseconds, between core's own bounds (mimeparser.rs: under a day).
+    if {[string is entier -strict $dur] && $dur > 0 && $dur < 86400000} { dict set out duration $dur }
 
     # The group.
     set gid [::tacky::xmpp::chatmail::groups::find $h [dict get $out msgid] \

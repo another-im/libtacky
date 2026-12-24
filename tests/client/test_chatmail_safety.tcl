@@ -947,7 +947,7 @@ test chatmail-mails-leave-in-the-order-they-were-written {
         [lsort [lmap r [lrange [::cs::rows e [::cs::ann]] end-3 end] {
             list [dict get $r body] [lmap a [dict get $r attachments] { dict get $a name }]
         }]]
-} -result {{url inline url url} {{1.jpg 1.jpg} {after {}} {big.jpg big.jpg} {two 2.jpg}}}
+} -result {{url inline url url} {{after {}} {two 2.jpg} {{} 1.jpg} {{} big.jpg}}}
 
 test chatmail-a-read-answers-every-mail-that-asked {
     three mails read at once: one receipt mail naming the three, encrypted; ann's rows are read; no XEP-0333 marker goes
