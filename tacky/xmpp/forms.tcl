@@ -32,16 +32,21 @@
 #   ::tacky::forms::offer FORM          -> an <x> node as the form's owner offers
 #                                          it (a component's ad-hoc stage), media too
 #   ::tacky::forms::apply FORM VALUES   -> FORM filled from {var value ..}, type submit
+#   ::tacky::forms::unknown FORM VALUES -> the vars of VALUES with something in
+#                                          them that no field of FORM has, which
+#                                          apply passes over
 #   ::tacky::forms::validate FORM       -> one line per problem, "" when none
 #   ::tacky::forms::restore OLD NEW     -> NEW with OLD's values in its empty fields
 #   ::tacky::forms::mediaMap FORM       -> {cid var ..} of the fields with media
 #   ::tacky::forms::fromRegister QUERY  -> the <x> of a jabber:iq:register query
 #                                          (XEP-0077): its data form, else its
 #                                          legacy fields made into one
+#   ::tacky::forms::registerForm QUERY  -> that <x> parsed, with `legacy` 1 when
+#                                          it was made from the legacy fields
 #   ::tacky::forms::toRegister FORM     -> the <query jabber:iq:register> that
-#                                          answers a filled FORM: the data form
-#                                          when it has a FORM_TYPE, else the
-#                                          legacy field elements
+#                                          answers a filled FORM: the legacy
+#                                          field elements when its `legacy` is
+#                                          1, else the data form
 
 namespace eval ::tacky {}
 namespace eval ::tacky::forms {}
@@ -414,6 +419,18 @@ proc ::tacky::forms::apply {form values} {
     return $form
 }
 
+# The answers of a {var value ...} map that FORM has no field for: apply
+# leaves them out, so a caller whose user gave them says so. An empty one
+# answers nothing and is not named.
+proc ::tacky::forms::unknown {form values} {
+    set vars [lmap field [dict get $form fields] { dict get $field var }]
+    set out {}
+    dict for {var value} $values {
+        if {$var ni $vars && [string trim $value] ne ""} { lappend out $var }
+    }
+    return $out
+}
+
 # What is wrong with a filled form before it goes up, as one line per
 # problem ("" when nothing is): a required field left empty (XEP-0004 3.2),
 # a boolean that is not one, a single-valued field given several values.
@@ -479,8 +496,11 @@ proc ::tacky::forms::mediaMap {form} {
 # data form when the query carries one (XEP-0077 5), else the query's
 # legacy field elements (3.1) made into a form of the same shape, each
 # labelled by its element name, <password/> private, <key/> hidden (the
-# server's token, returned as it came). Answered back the same way: a form
-# with a FORM_TYPE goes back as a data form, any other as the elements.
+# server's token, returned as it came). Answered back the same way it came,
+# which registerForm's `legacy` says and a host passes back with the form: a
+# data form as a data form, all its fields with it, whether or not it has a
+# FORM_TYPE; the elements as elements. A query with both is its data form (5:
+# the legacy fields beside it are for a client that reads no form).
 
 namespace eval ::tacky::forms {
     variable RegisterFields {
@@ -527,13 +547,15 @@ proc ::tacky::forms::fromRegister {query} {
     }
 }
 
+proc ::tacky::forms::registerForm {query} {
+    set form [parse [fromRegister $query]]
+    if {[xsearch $query x -ns jabber:x:data -get node] eq ""} { dict set form legacy 1 }
+    return $form
+}
+
 proc ::tacky::forms::toRegister {form} {
     variable RegisterFields
-    set dataForm 0
-    foreach field [dict get $form fields] {
-        if {[dict get $field var] eq "FORM_TYPE"} { set dataForm 1; break }
-    }
-    if {$dataForm} {
+    if {![string is true -strict [dict getdef $form legacy 0]]} {
         set x [serialize $form]
         return [j query -ns jabber:iq:register { j #as-is $x }]
     }

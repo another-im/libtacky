@@ -3411,8 +3411,9 @@ things wherever possible" -- a host links a gateway through XEP-0077 rather
 than its ad-hoc `register`. `gateway registration`, `register` and
 `unregister` (search.tcl) are jabber:iq:register towards a JID; the form is
 forms.tcl's `fromRegister` (a data form, else the 3.1 legacy fields, shared
-with register.tcl) and goes back by `toRegister` (a data form when it has a
-FORM_TYPE, else the elements). A registration that takes more than one
+with register.tcl) and goes back by `toRegister` the way it came (the
+elements when `registerForm` marked it `legacy`, else a data form, FORM_TYPE
+or not, since 1.5.0). A registration that takes more than one
 round (a login code sent after the first form) comes back as an error
 carrying the next form in its query, XEP-0077 3.3's shape, and `register`
 answers it as `registered` 0 with that form, not as an error. On a result,

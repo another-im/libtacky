@@ -717,11 +717,11 @@ XEP-0077 in-band registration of a new account, one session per token.
 - `invite`: Ask the account's server for an account invitation (XEP-0401, its urn:xmpp:invite#invite ad-hoc command) and answer the xmpp: URI it hands back (a XEP-0445 xmpp:inviter@server?roster;preauth=...;ibr=y), with which someone registers an account on that server and is added to the inviter's roster. Since 1.2.0. Runs urn:xmpp:invite#invite at the account's server through the account's XEP-0050 commands and reads the invitation form's uri (FORM_TYPE urn:xmpp:invite#invitation, or none, as Prosody writes it); a refusal reaches the error in words. ejabberd 26.09 (mod_invites) and Prosody 13 (mod_invites_adhoc, allow_user_invites) hand them out.
 - `media`: A media element of the registration form (a CAPTCHA image), by field.
 - `set_challenge`: Answer the other XEP-0158 challenge of a form that offers both (since 1.0.0-beta7): the form is rebuilt with that challenge's fields, and `<Form>` fires again (with `challenges` and `challenge`), followed by `<MediaReady>` for a CAPTCHA's image. Errors: no form, a challenge the form does not offer, a proof of work being solved.
-- `submit`: Submit the registration form. A stream the server closed while the form was open (an idle timeout: nothing goes on the wire until now) is no \<Error\>: the submit dials again, asks for the form again and sends the answers in it, the new challenge and proof of work included, with no new \<Form\> unless the new form needs the user (a captcha image, a required field the answers leave empty). A close while waiting for the answer, or a dial again that fails, is the \<Error\> "The server closed the connection, try again".
+- `submit`: Submit the registration form. Since 1.5.0 a value for a field the server's form does not have is an `<Error>` naming it, and nothing is sent; the form stays, to be submitted again. A stream the server closed while the form was open (an idle timeout: nothing goes on the wire until now) is no \<Error\>: the submit dials again, asks for the form again and sends the answers in it, the new challenge and proof of work included, with no new \<Form\> unless the new form needs the user (a captcha image, a required field the answers leave empty). A close while waiting for the answer, or a dial again that fails, is the \<Error\> "The server closed the connection, try again".
 
 Internal, the modules' own plumbing rather than an API: `session`.
 
-`DataForm`: A XEP-0004 data form as form.tcl encodes it. `instructions`: Every \<instructions\> of the form, one per line. `items`: The table's rows: each a list of {var, values}. `legacy`: Set on a form made from a service's legacy fields (XEP-0055 without data forms); passed back as it came, it is answered the same way. `reported`: A result table's columns (XEP-0004 §3.4), when the form has one. `type`: `form` (questions), `result` (an answer, read-only), `submit`, `cancel`; absent reads as `form`.
+`DataForm`: A XEP-0004 data form as form.tcl encodes it. `instructions`: Every \<instructions\> of the form, one per line. `items`: The table's rows: each a list of {var, values}. `legacy`: Set on a form made from a service's legacy fields (XEP-0055 or XEP-0077 without data forms); passed back as it came, it is answered the same way. Since 1.5.0 `gateway register` goes by it alone, so a host must not drop it: a form without it goes back as a data form. `reported`: A result table's columns (XEP-0004 §3.4), when the form has one. `type`: `form` (questions), `result` (an answer, read-only), `submit`, `cancel`; absent reads as `form`.
 
 `FormField`: One field of a data form. `type`: XEP-0004 field type: `fixed`, `boolean`, `text-multi`, `list-single`, `list-multi`, `text-private`, `jid-single`, ... `value`: A single-valued field's answer; `fixed` puts its prose here. `var`: The field's name, which the answer is keyed by.
 
@@ -3258,7 +3258,7 @@ On an account, XEP-0100 gateways: `gateway resolve`, what an address means on th
                          ok: bool, ...}
 
 - `prompt`: Ask a gateway what it wants typed to name one of its users (jabber:iq:gateway get). Tcl: the search module's `gateway_prompt`. A gateway that does not translate is an error.
-- `register`: Register with a service (XEP-0077 jabber:iq:register set): the form `registration` answered, filled from `values`, sent back as it came (a data form, or the legacy elements). Answers `registered` true on a result; then, when the service is a gateway, it is added to the roster with its presence asked for, and its own subscription request is approved ahead (XEP-0100 4.1 steps 10 and 11). A service whose registration takes more than one round answers an error carrying the next form in its query, as XEP-0077 3.3 has it: that is `registered` false with the next `form`, `media`, `instructions` and the error's text as `error`, to be filled and registered again. Any other error is an error reply with the service's words. Tcl: the search module's `gateway_register`. A form whose required fields are left empty is refused before anything is sent.
+- `register`: Register with a service (XEP-0077 jabber:iq:register set): the form `registration` answered, filled from `values`, sent back as it came (a data form, or the legacy elements when the form says `legacy`; since 1.5.0 a data form without a FORM_TYPE is one too, with every field, where before its fields outside XEP-0077's own were dropped). Since 1.5.0 a value for a field the form does not have is an error naming it and nothing is sent. Answers `registered` true on a result; then, when the service is a gateway, it is added to the roster with its presence asked for, and its own subscription request is approved ahead (XEP-0100 4.1 steps 10 and 11). A service whose registration takes more than one round answers an error carrying the next form in its query, as XEP-0077 3.3 has it: that is `registered` false with the next `form`, `media`, `instructions` and the error's text as `error`, to be filled and registered again. Any other error is an error reply with the service's words. Tcl: the search module's `gateway_register`. A form whose required fields are left empty is refused before anything is sent.
 - `registration`: Ask a service what registering with it takes (XEP-0077 jabber:iq:register get): its form, a data form or its legacy fields made into one, or that the account is registered already (\<registered/\>, XEP-0100 4.2). Tcl: the search module's `gateway_registration`. A service that answers an error does not register.
 - `resolve`: What a typed address means on the account's domain: which gateway, and the JID to chat with. Tcl: the `resolve` method (snit keeps `resolve` for itself): the account's `search resolve`.
 - `translate`: Have a gateway turn what the user typed into the JID to chat with (jabber:iq:gateway set), answered as a bare, normalised JID. An answer outside the gateway's own domain (or below it) is refused as an error. Tcl: the search module's `gateway_translate`.
@@ -4743,19 +4743,24 @@ A field's var is its key, and what an answer is sent under. A fixed field may ha
   ::tacky::forms::offer FORM          -> an <x> node as the form's owner offers
                                          it (a component's ad-hoc stage), media too
   ::tacky::forms::apply FORM VALUES   -> FORM filled from {var value ..}, type submit
+  ::tacky::forms::unknown FORM VALUES -> the vars of VALUES with something in
+                                         them that no field of FORM has, which
+                                         apply passes over
   ::tacky::forms::validate FORM       -> one line per problem, "" when none
   ::tacky::forms::restore OLD NEW     -> NEW with OLD's values in its empty fields
   ::tacky::forms::mediaMap FORM       -> {cid var ..} of the fields with media
   ::tacky::forms::fromRegister QUERY  -> the <x> of a jabber:iq:register query
                                          (XEP-0077): its data form, else its
                                          legacy fields made into one
+  ::tacky::forms::registerForm QUERY  -> that <x> parsed, with `legacy` 1 when
+                                         it was made from the legacy fields
   ::tacky::forms::toRegister FORM     -> the <query jabber:iq:register> that
-                                         answers a filled FORM: the data form
-                                         when it has a FORM_TYPE, else the
-                                         legacy field elements
+                                         answers a filled FORM: the legacy
+                                         field elements when its `legacy` is
+                                         1, else the data form
 ```
 
-Commands: `applyFilter`, `extractFields`, `extractSingleField`, `filterByAttr`, `filterByAttrValue`, `filterByField`, `j`, `jid`, `tacky::forms::apply`, `tacky::forms::fromRegister`, `tacky::forms::mediaMap`, `tacky::forms::offer`, `tacky::forms::parse`, `tacky::forms::restore`, `tacky::forms::serialize`, `tacky::forms::toRegister`, `tacky::forms::validate`, `xsearch`, `xsearch_general`
+Commands: `applyFilter`, `extractFields`, `extractSingleField`, `filterByAttr`, `filterByAttrValue`, `filterByField`, `j`, `jid`, `tacky::forms::apply`, `tacky::forms::fromRegister`, `tacky::forms::mediaMap`, `tacky::forms::offer`, `tacky::forms::parse`, `tacky::forms::registerForm`, `tacky::forms::restore`, `tacky::forms::serialize`, `tacky::forms::toRegister`, `tacky::forms::unknown`, `tacky::forms::validate`, `xsearch`, `xsearch_general`
 
 ## tacky::xmpp::sce (tacky/xmpp)
 
