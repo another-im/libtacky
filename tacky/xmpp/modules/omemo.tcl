@@ -10512,6 +10512,31 @@ tacky::type tacky_omemo {
         return [expr {$v eq $fp}]
     }
 
+    # What this device holds of $jid's devices that a signature of theirs is
+    # judged by: {DEVICE {TRUST FINGERPRINT} ...}, and under "" whether blind
+    # trust is on and whether one is verified, which judge the undecided ones.
+    method TrustsOf {jid} {
+        if {$Keys eq ""} { return {} }
+        set out [dict create "" [list [$self blind_trust] [$self HasVerified $jid]]]
+        dict for {dev row} [dict getdef $Devs $jid {}] {
+            dict set out $dev [list [dict getdef $row trust ""] [$self Fingerprint $jid $dev]]
+        }
+        return $out
+    }
+
+    # Whether trust_list has a `verified` row for $jid, without making the
+    # list: the seal rule asks it for every signer of every sealed item, and
+    # a list is a signature check a device (an account of forty devices spent
+    # most of a sign-in there).
+    method HasVerified {jid} {
+        if {$Keys eq ""} { return 0 }
+        dict for {dev row} [dict getdef $Devs $jid {}] {
+            if {[dict getdef $row trust ""] eq "trusted"
+                    && [$self Verified $jid $dev [$self Fingerprint $jid $dev]]} { return 1 }
+        }
+        return 0
+    }
+
     # The user's own choice for a device: trusted keeps its key as verified,
     # anything else forgets it.
     method NoteVerified {jid dev state} {
