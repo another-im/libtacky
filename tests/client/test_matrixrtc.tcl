@@ -596,6 +596,17 @@ test matrixrtc-a-state-not-from-the-gateway-is-dropped \
         list [c groupcall status -jid $::mxg::BOBJID] [llength [::mxg::rows c $::mxg::BOBJID]]
     } -result {{active 0 joined 0 count 0 mode sfu kind matrixrtc} 0}
 
+test matrixrtc-a-state-right-after-a-start-is-taken \
+    {the account's gateway sends bob's membership before its disco#info of this session has answered (its features not known yet): the call is counted} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        set known [set [info object namespace ::c.matrix]::GwFeat]
+        set [info object namespace ::c.matrix]::GwFeat {}
+        ::mxr::bobJoins $::mxg::BOBJID
+        set n [dict get [c groupcall status -jid $::mxg::BOBJID] count]
+        list [expr {$known ne ""}] $n
+    } -result {1 1}
+
 # ---- ringing -------------------------------------------------------------------------
 
 test matrixrtc-a-memberships-own-figures-are-clamped-to-its-event \
