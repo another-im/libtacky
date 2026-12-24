@@ -2951,3 +2951,32 @@ test hints-before-the-first-bookmarks-any-room-may-be-ours \
         }
         set out
     } -result {1 0 0}
+
+# Issue #141: a sender without a node is anyone's server.
+test hints-a-bare-domain-is-a-stranger-unless-known \
+    {strangers off and our server's disco#items list kept: a bare domain is told of only when it is our own or under it (never merely ending like it), listed, in the roster at any subscription, the service of a room of ours (bookmarked elsewhere since too), pushed into the roster or written to since; with strangers on, with no list kept, or by hints from before, every one is} \
+    {*}$tiers_env -body {
+        set from {example.com deep.sub.example.com badexample.com svc.example.net gw.example.org muc.example.net muc2.example.net pushed.example.net wrote.example.net evil.example}
+        set out {}
+        foreach {strangers list} {0 svc.example.net 0 "" 1 svc.example.net} {
+            closetest_open $K1 $K2
+            t setting set -key messages_from_strangers -value $strangers
+            set a [callstate_ready alice@example.com]
+            callstate_roster $a {gw.example.org none}
+            [$a store] commit [list [$a bookmarks PutOp {jid room@muc.example.net nick Ann autojoin 0}] \
+                [::tacky::core::storage::op_module_put_text [$a account_id] search listed $list]]
+            t storage close_main
+            set c [callstate_ready alice@example.com]
+            $c conn feed [told_bookmark alice@example.com new@muc2.example.net]
+            $c conn feed [j iq -type set -id p1 -from alice@example.com {
+                j query -ns jabber:iq:roster { j item -jid pushed.example.net -subscription none }
+            }]
+            $c conn feed [told_wrote wrote.example.net]
+            closetest_capture
+            foreach d $from { $c conn feed [closetest_chat alice@example.com $d m-$d hi] }
+            set told [lmap e [closetest_events notify <Sealed>] { dict get $e -chat }]
+            lappend out [lmap d $from { if {$d in $told} continue; set d }]
+            t storage lock
+        }
+        lappend out [hinttest_kinds [hinttest_hints] [list [closetest_chat alice@example.com evil.example m1 hi]]]
+    } -result {{badexample.com evil.example} {} {} chat}

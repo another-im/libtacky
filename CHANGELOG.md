@@ -48,7 +48,9 @@ Fixed
   meanwhile, and a contact a roster push brings, is no stranger from then
   on, and a room one of our devices bookmarks is ours, for a call tier
   started again too; what the closing client could not read makes nobody a
-  stranger.
+  stranger. Once the account's store has our server's list of its services,
+  a bare domain not among them, not our own or under it, not in the roster
+  and no service of a room of ours is a stranger to the call tier too (issue #141).
 - **A locked phone's notice is no longer withdrawn by the receipt another
   device of ours sends by itself.** In the call tier a copy of our own
   send counted as the chat read or written there (`notify <SealedRead>`)

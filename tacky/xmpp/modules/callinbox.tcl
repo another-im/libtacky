@@ -507,6 +507,13 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
 #                   them too
 #   gateways {H ...}  a bare domain JID in the roster at to or both (a
 #                   transport we are registered with, XEP-0100)
+#   domains {H ...}  the bare domains that are no strangers (issue #141):
+#                   what our server's disco#items lists, a domain in the
+#                   roster at any subscription, the services of our rooms;
+#                   our own domain and its subdomains need no entry.
+#                   Left out where the server's list was never kept or the
+#                   roster never filed: every sender without a node passes
+#                   then
 #   device N        this device's OMEMO id, 0 for none
 #   rooms {H {me M occupant O nick N} ...}  each room we know (in it,
 #                   bookmarked or subscribed to): the hashes of our nick
@@ -546,8 +553,9 @@ proc ::tacky::callinbox::me_key {salt what room value} {
 
 # The hints dict from what a full client knows (the header's fields, each
 # address list as plain bare JIDs: they are hashed here), ROOMS a dict of
-# room -> {nick N occupant_id O}. SALT "" makes a new one.
-proc ::tacky::callinbox::make_hints {strangers known gateways device rooms legacy {salt ""} {anyroom 0}} {
+# room -> {nick N occupant_id O}. SALT "" makes a new one. DOMAINS "-" is
+# not known.
+proc ::tacky::callinbox::make_hints {strangers known gateways device rooms legacy {salt ""} {anyroom 0} {domains -}} {
     if {$salt eq ""} { set salt [binary encode hex [::tacky::crypto::random 16]] }
     set legacy [expr {$legacy ? 1 : 0}]
     set r [dict create]
@@ -558,7 +566,10 @@ proc ::tacky::callinbox::make_hints {strangers known gateways device rooms legac
         known [lsort -unique [lmap b $known { hint_key $salt [jid norm $b] }]] \
         gateways [lsort -unique [lmap d $gateways { hint_key $salt [jid norm $d] }]] \
         device [expr {[string is entier -strict $device] ? $device + 0 : 0}] \
-        rooms $r anyroom [expr {$anyroom ? 1 : 0}] legacy $legacy
+        rooms $r anyroom [expr {$anyroom ? 1 : 0}] legacy $legacy \
+        {*}[if {$domains ne "-"} {
+            list domains [lsort -unique [lmap d $domains { hint_key $salt [jid norm $d] }]]
+        }]
 }
 
 # A rooms entry of the hints for ROOM, ME {nick N occupant_id O}.
@@ -581,6 +592,7 @@ proc ::tacky::callinbox::admit_rooms {hints rooms} {
         set entry [RoomEntry $salt [dict get $hints legacy] $room [dict create nick $nick]]
         dict set entry occupant [dict getdef $hints rooms $h occupant ""]
         dict set hints rooms $h $entry
+        set hints [admit $hints {} {} [list [jid domain $room]]]
     }
     return $hints
 }
@@ -624,7 +636,8 @@ proc ::tacky::callinbox::carry_hints {hints old unfiled} {
         }
     }
     if {$unfiled} {
-        foreach f {known gateways} {
+        foreach f {known gateways domains} {
+            if {![dict exists $hints $f] || ![dict exists $old $f]} continue
             dict set hints $f [lsort -unique [concat [dict get $hints $f] [dict get $old $f]]]
         }
         dict set hints rooms [dict merge [dict get $old rooms] [dict get $hints rooms]]
@@ -656,11 +669,13 @@ proc ::tacky::callinbox::hints {callStore jid} {
     return $h
 }
 
-# HINTS with the bare JIDs KNOWN and the domains GATEWAYS no strangers any
+# HINTS with the bare JIDs KNOWN, the domains GATEWAYS (their users too) and
+# DOMAINS (themselves alone, where the hints keep them) no strangers any
 # more; as it was when they were none. {} stays {}: it tells of everyone.
-proc ::tacky::callinbox::admit {hints known {gateways {}}} {
+proc ::tacky::callinbox::admit {hints known {gateways {}} {domains {}}} {
     if {![llength $hints]} { return $hints }
-    foreach {field jids} [list known $known gateways $gateways] {
+    foreach {field jids} [list known $known gateways $gateways domains $domains] {
+        if {![dict exists $hints $field]} continue
         foreach j $jids {
             set h [hint_key [dict get $hints salt] [jid norm $j]]
             if {$h ni [dict get $hints $field]} { dict lappend hints $field $h }
@@ -677,13 +692,20 @@ proc ::tacky::callinbox::room_hint {hints room} {
 }
 
 # Whether BARE is a stranger by HINTS, as message.tcl IsStranger has it. A
-# server, a component or a room of ours never is.
-proc ::tacky::callinbox::stranger {hints bare} {
+# room of ours never is, nor our own domain (OWNJID's) or one under it, a
+# bare domain among the hints' or one we wrote to; where they name none, no
+# bare domain is (issue #141).
+proc ::tacky::callinbox::stranger {hints bare ownJid} {
     set at [string first @ $bare]
-    if {$at < 0} { return 0 }
+    if {$at < 0 && ![dict exists $hints domains]} { return 0 }
     set bare [jid norm $bare]
     set salt [dict getdef $hints salt ""]
     if {[hint_key $salt $bare] in [dict getdef $hints known {}]} { return 0 }
+    if {$at < 0} {
+        set own [jid norm [jid domain $ownJid]]
+        if {$bare eq $own || [string match *.$own $bare]} { return 0 }
+        return [expr {[hint_key $salt $bare] ni [dict get $hints domains]}]
+    }
     set domain [string range $bare [expr {$at + 1}] end]
     if {[hint_key $salt $domain] in [dict getdef $hints gateways {}]} { return 0 }
     expr {![llength [room_hint $hints $bare]]}
@@ -905,7 +927,7 @@ proc ::tacky::callinbox::tell {stanza ownJid carbon hints} {
         return ""
     }
     set from [jid norm [jid bare [xsearch $stanza -get @from]]]
-    if {![dict getdef $hints strangers 0] && [stranger $hints $from]
+    if {![dict getdef $hints strangers 0] && [stranger $hints $from $ownJid]
             && !($kind in {pm groupchat invite} && [dict getdef $hints anyroom 0])} {
         if {$kind ne "invite" || ![string match {*\?join} [dict get $n chat]]} { return "" }
         # The full tier asks an unknown room what it is where the inviter
@@ -913,7 +935,7 @@ proc ::tacky::callinbox::tell {stanza ownJid carbon hints} {
         set by [xsearch $stanza x -ns http://jabber.org/protocol/muc#user invite -get @from]
         if {$by eq "" || ![jid valid $by]} { return "" }
         set byBare [jid norm [jid bare $by]]
-        if {!($byBare eq $from && [jid resource $by] ne "") && [stranger $hints $byBare]} {
+        if {!($byBare eq $from && [jid resource $by] ne "") && [stranger $hints $byBare $ownJid]} {
             return ""
         }
     }

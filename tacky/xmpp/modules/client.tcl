@@ -2344,16 +2344,20 @@ tacky::type tacky_client {
         $iq respond -for $stanza
         set known {}
         set gateways {}
+        set domains {}
         xsearch $stanza query item -script item {
             set jid [xsearch $item -get @jid]
             if {![jid valid $jid]} continue
             set field [AdmittedBy [jid norm $jid] [xsearch $item -get @subscription] \
                 [xsearch $item -get @ask]]
             if {$field ne ""} { lappend $field [jid norm $jid] }
+            if {[string first @ $jid] < 0 && [xsearch $item -get @subscription] ne "remove"} {
+                lappend domains [jid norm $jid]
+            }
         }
         $self CallKept
         set before [list $CallHints $CallTold]
-        set CallHints [::tacky::callinbox::admit $CallHints $known $gateways]
+        set CallHints [::tacky::callinbox::admit $CallHints $known $gateways $domains]
         set ops [$self CallKeptOps $before]
         if {![llength $ops]} return
         if {[catch {$options(-call-store) commit $ops} err]} {
@@ -2391,13 +2395,16 @@ tacky::type tacky_client {
         }
         set known {}
         set gateways {}
+        set domains {}
         set anyroom 0
+        set rosterRead 1
         if {[catch {
             if {![$roster filed]} { error "no roster filed yet" }
             foreach item [[$self store] roster_items [$self account_id]] {
                 set b [dict get $item jid]
                 set field [AdmittedBy $b [dict get $item subscription] [dict getdef $item ask ""]]
                 if {$field ne ""} { lappend $field $b }
+                if {[string first @ $b] < 0} { lappend domains $b }
             }
             foreach c [$message messagestore ownChats] {
                 if {[string first ? $c] < 0} { lappend known $c }
@@ -2405,6 +2412,7 @@ tacky::type tacky_client {
         } err]} {
             jlog inform "call inbox: whom the stranger rule admits is not known, the call tier tells of everyone: $err" -obj $self
             set strangers 1
+            set rosterRead 0
         }
         set device 0
         catch {set device [$omemo device_id]}
@@ -2430,6 +2438,19 @@ tacky::type tacky_client {
             jlog warn "call inbox: the rooms were not read for the call tier's hints: $err" -obj $self
             set anyroom 1
         }
+        # The bare domains that are ours to hear beside our own and those
+        # under it (message.tcl KnownDomain, issue #141), where the store
+        # keeps what our server's disco#items listed (search.tcl, module
+        # state `search listed`): with no such list, or the roster or the
+        # rooms not read, any may be, as before.
+        set listed ""
+        catch {set listed [[$self store] module_get_text [$self account_id] search listed]}
+        if {$listed eq "" || $anyroom || !$rosterRead} {
+            set domains -
+        } else {
+            lappend domains {*}$listed \
+                {*}[lmap room [dict keys $rooms] { jid domain $room }]
+        }
         set legacy 0
         catch {set legacy [$message LegacyMentions]}
         if {[catch {
@@ -2438,7 +2459,7 @@ tacky::type tacky_client {
             set unfiled [expr {[::tacky::callinbox::count $cs $jid] > 0}]
             set hints [::tacky::callinbox::carry_hints \
                 [::tacky::callinbox::make_hints $strangers $known $gateways $device $rooms $legacy \
-                    [dict getdef $old salt ""] $anyroom] $old $unfiled]
+                    [dict getdef $old salt ""] $anyroom $domains] $old $unfiled]
             set ops [list [::tacky::callinbox::hints_op $cs $jid $hints] \
                 [::tacky::callinbox::told_op $cs $jid [$self CallFiledAsTold $jid \
                     [dict get $hints salt] $unfiled]]]
