@@ -2242,7 +2242,7 @@ tacky::type tacky_chatmail {
     #   coming ID    the words, and the file of the mail ID is to come
     #   of ID        a part of the row whose origin-id is ID
     #   share ID     its file is the one the row waits for under ID
-    #   drop 1       the row has it
+    #   drop 1       the row has it, or is gone
     method Halves {stanza r senderFp} {
         set id [dict get $r msgid]
         set post [dict get $r post_id]
@@ -2280,6 +2280,8 @@ tacky::type tacky_chatmail {
         # The placeholder this one had is off the chat by then.
         $self Later FileAlias $chat $id $first
         set row [$self PostRow $chat $first $senderFp]
+        # Taken back, or deleted here: its file is not kept.
+        if {$row eq "" ? [$client message messagestore deletedId $chat $first] : [dict get $row retracted]} { return {drop 1} }
         if {$row ne ""} {
             foreach att [dict get $row attachments] {
                 if {[dict getdef $att sfs_id ""] eq $id && [dict getdef $att url ""] ne ""} { return {drop 1} }
