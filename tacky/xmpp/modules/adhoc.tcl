@@ -36,10 +36,13 @@
 #       dropped. `cancel` and `prev` carry no form (3.2: prev goes back to
 #       the previous stage's form, the current one's answers are dropped).
 #       A note is {type text}; `body` repeats `text` for the hosts that
-#       read the old key. A refusal reaches -onerror as text; a XEP-0050
-#       condition in it (bad-sessionid, session-expired, bad-action,
-#       bad-locale, bad-payload, malformed-action, 4.4) is named in
-#       parentheses, else the stanza condition is when there is no text.
+#       read the old key. A refusal (of `list` too) reaches -onerror as text, the
+#       service's or ours when it sent none, with the stanza condition in
+#       parentheses after it: "Node not found (item-not-found)" (always,
+#       since 1.5.0; before, only without a text of the service's). A
+#       XEP-0050 condition (bad-sessionid, session-expired, bad-action,
+#       bad-locale, bad-payload, malformed-action, 4.4) follows in
+#       parentheses of its own, last.
 #       When the completed command was `register` on a service the search
 #       module knows as a gateway (XEP-0100), the gateway is added to the
 #       roster and asked for presence (`roster add`) so its own subscribe
@@ -350,21 +353,18 @@ tacky::type tacky_adhoc {
         $client search Linked $service
     }
 
-    # The refusal as one line of text: the server's <text/> when it sent
-    # one, else the fallback; the condition in parentheses when it tells
-    # more than the text does -- always the XEP-0050 one, the stanza one
-    # only without text.
+    # The refusal as one line of text: the server's <text/>, else the
+    # fallback, then the stanza condition in parentheses, whatever the text
+    # (issue #150: a host tells "no commands here" from "could not ask" by
+    # it, not by the server's words), then the XEP-0050 one in its own. An
+    # <error/> that names no condition adds none.
     method Refusal {onerror stanza fallback} {
         set text $fallback
         if {$stanza ne ""} {
             set err [$self CommandError $stanza]
-            set text [dict get $err text]
-            if {$text eq ""} { set text $fallback }
-            if {[dict get $err command] ne ""} {
-                append text " ([dict get $err command])"
-            } elseif {[dict get $err text] eq "" && [dict get $err condition] ne "unknown"} {
-                append text " ([dict get $err condition])"
-            }
+            if {[dict get $err text] ne ""} { set text [dict get $err text] }
+            if {[dict get $err condition] ne "unknown"} { append text " ([dict get $err condition])" }
+            if {[dict get $err command] ne ""} { append text " ([dict get $err command])" }
         }
         if {$onerror ne ""} { {*}$onerror $text }
     }

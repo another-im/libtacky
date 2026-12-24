@@ -15,8 +15,8 @@
 # moving it as the transfer object's `file <Transfer>`.
 #
 #   tacky http request  -method GET|POST|PUT -url U ?-headers {name value ...}?
-#       ?-body TEXT? ?-type MIME? ?-timeout_ms MS? ?-acc JID? ?-id ID?
-#       -command CB ?-onerror ECB?
+#       ?-body TEXT? ?-type MIME? ?-timeout_ms MS? ?-acc JID? ?-proxy SOCKS5?
+#       ?-id ID? -command CB ?-onerror ECB?
 #         -> {status N body TEXT url U}: any completed exchange, any status
 #            (the caller judges it), the body as text, a mebibyte at most.
 #   tacky http upload   -id ID -url U ?-method PUT|POST? (-path FILE | -data BYTES)
@@ -67,6 +67,15 @@
 #   apply, and a certificate its TLS refuses is `account
 #   <CertificateUntrusted>` (source https). Without it the installation's
 #   answers apply and a refusal is `setting <CertificateUntrusted>`.
+# - A request of no account may name a proxy (-proxy, since 1.5.0, issue
+#   #152: a host's own web sign-in before `account add`), in the form and
+#   with the check of `account add`'s: every dial of it goes there, its
+#   redirects' too, the host named to the proxy and nothing looked up here,
+#   and a proxy that cannot get there fails the request. With -acc the
+#   account's own route applies and -proxy is only checked, as `account
+#   oauth_begin` has it for an account that exists. Where the page or the
+#   host moves the request (-transfer memory or host) no proxy can be kept
+#   to, so one is refused, as an account's is (transfer.tcl).
 # - An upload follows a redirect only within its origin (the slot's bytes
 #   and headers belong to the host that issued the slot); a download or a
 #   request follows any, ten deep. `-auto 1` marks an automatic fetch: the
@@ -165,9 +174,11 @@ tacky::type tacky_http {
     # of an OAuth sign-in for an account not made yet (transfer.tcl).
     method request {args} {
         array set o [$self Options request {-method GET -url "" -headers {} -body ""
-            -type "" -timeout_ms "" -acc "" -id "" -route ""} $args]
+            -type "" -timeout_ms "" -acc "" -id "" -proxy "" -route ""} $args]
         if {$o(-timeout_ms) eq ""} { set o(-timeout_ms) $DEFAULT_TIMEOUT_MS }
         $self Check request o
+        # Raises on what is no proxy: never a request sent around it.
+        if {$o(-proxy) ne ""} { set o(-route) [::tacky::xmpp::proxy::parse $o(-proxy)] }
         $self TypeFromHeaders o
         $self Start request $o(-id) "" "" $o(-command) $o(-onerror) 0 \
             -method $o(-method) -url $o(-url) -headers $o(-headers) \

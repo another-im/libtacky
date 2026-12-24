@@ -164,6 +164,16 @@ the device watch restarts it and says the device is lost.
 `test_contract_webrtc_pulse` plays it over a libpulse of its own
 (`tests/fakepulse.c`). Look at the guard again with every libwebrtc pin.
 
+A video sender with a frame transform sends from a task queue of its own in
+libwebrtc, and a call closed while a transformed frame waited there let that
+queue go on its own thread, which joined itself and aborted the process. The
+engine's `Environment` makes that queue through `src/transform_queue.cc`,
+which parks one deleted from itself and ends its thread with the next such
+queue, or before `tacky_media_close` of the last backend returns.
+`test_contract_webrtc transform_close` closes calls with frames waiting. The
+queue is known by its name, `VideoFrameTransformerQueue`: look at it, too,
+with every libwebrtc pin (the test fails when the name is another).
+
 `TACKY_MEDIA_WEBRTC_DUMMY_AUDIO=1` puts a null audio module in place of the
 platform's (`src/null_adm.cc`; a container has no sound server): one device
 each way, "null", which takes silence in and plays out on a 10 ms clock, as

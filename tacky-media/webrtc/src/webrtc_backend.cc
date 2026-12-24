@@ -6,6 +6,7 @@
 #include "recv_budget.h"
 #include "test_hooks.h"
 #include "transform.h"
+#include "transform_queue.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -680,7 +681,7 @@ bool MakeFactory() {
     deps.network_thread = e->network.get();
     deps.worker_thread = e->worker.get();
     deps.signaling_thread = e->signaling.get();
-    deps.env = CreateEnvironment();
+    deps.env = CreateEnvironment(TransformQueueFactory());
     Environment env = *deps.env;
     Thread* signaling = e->signaling.get();
     e->adm = e->worker->BlockingCall([&] {
@@ -727,6 +728,8 @@ void StopEngine() {
     e->signaling.reset();
     e->worker.reset();
     e->network.reset();
+    // No thread of the library is left after this: a caller may unload it.
+    TransformQueuesEnd();
 }
 
 bool StartEngine() {
@@ -2002,6 +2005,11 @@ int tacky_media_test_streams(tacky_media_pc* pc, uint64_t* preview, uint64_t* in
         VideoStreamCounts(peer, preview, incoming);
         return TACKY_MEDIA_OK;
     });
+}
+
+int tacky_media_test_transform_late(int ms) {
+    if (ms >= 0) TransformQueueLate(ms);
+    return TransformQueuesParked();
 }
 
 void tacky_media_test_adm(int* exists, uint64_t* made) {

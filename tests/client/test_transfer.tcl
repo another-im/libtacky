@@ -209,6 +209,17 @@ test transfer-memory-hands-text-exchanges-to-the-host {-transfer memory: a GET w
             [dict get $ev2 -method] [dict get $ev2 -body] [dict get $ev2 -type] $::_res [transfer backend]
     } -result {GET {} {Accept text/html} POST a=1 application/x-www-form-urlencoded {{status ok code 200 body <form/>} {status ok code 400 body {{"error":"x"}}}} memory}
 
+foreach {mode fixture} [list memory $memory host $host] {
+    test transfer-$mode-refuses-a-requests-proxy "http request -proxy under -transfer $mode, where the host moves the exchange and no proxy can be kept to: an error and no <Transfer>; without one it goes to the host" \
+        {*}$fixture -body {
+            [tacky_backend] http request -method GET -url https://a.example/x -command list
+            set plain [count_events Transfer]
+            catch {[tacky_backend] http request -method GET -url https://a.example/x \
+                -proxy socks5://127.0.0.1:1080 -command list} err
+            list $plain [count_events Transfer] $err
+        } -result {1 1 {a proxy cannot carry the host's transfer}}
+}
+
 test transfer-memory-refuses-files {-transfer memory: a transfer of a file fails at once and nothing is emitted} \
     {*}$memory -body {
         set n [count_events Transfer]

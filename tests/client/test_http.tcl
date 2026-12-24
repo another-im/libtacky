@@ -451,6 +451,88 @@ test http-request-answers-status-body-and-url {http request answers {status body
 
 # --- an automatic fetch: the account's domain, redirects included ---------------
 
+# A SOCKS5 proxy taking no login, on the event loop: each request is
+# connected to this machine's port asked for and copied both ways. ::_asked
+# collects the HOST:PORT it was asked for. -> {socket url}.
+proc socks_start {} {
+    set ::_asked {}
+    set s [socket -server socks_accept -myaddr 127.0.0.1 0]
+    return [list $s socks5://127.0.0.1:[lindex [fconfigure $s -sockname] 2]]
+}
+proc socks_accept {ch addr port} {
+    fconfigure $ch -translation binary -blocking 1 -buffering none
+    binary scan [read $ch 2] cucu - n
+    read $ch $n
+    puts -nonewline $ch [binary format cucu 5 0]
+    binary scan [read $ch 4] cucucucu - - - atyp
+    if {$atyp == 3} {
+        binary scan [read $ch 1] cu len
+        set host [read $ch $len]
+    } else {
+        binary scan [read $ch 4] cucucucu a b c d
+        set host $a.$b.$c.$d
+    }
+    binary scan [read $ch 2] Su target
+    lappend ::_asked $host:$target
+    set up [socket 127.0.0.1 $target]
+    fconfigure $up -translation binary -buffering none -blocking 0
+    puts -nonewline $ch [binary format cucucucucucucucuS 5 0 0 1 127 0 0 1 0]
+    fconfigure $ch -blocking 0
+    set done [list apply {{a b args} { catch {close $a}; catch {close $b} }} $ch $up]
+    fcopy $ch $up -command $done
+    fcopy $up $ch -command $done
+}
+
+test http-request-of-no-account-goes-through-its-proxy {-proxy takes a request of no account, and the redirect it follows, through that SOCKS5 proxy with the host named to it; a PUT's body goes the same way; empty is none} \
+    {*}$plainEnv -body {
+        set srv [srv_start]
+        lassign [socks_start] socks proxy
+        call request -method GET -url http://localhost:$::_port/local -proxy $proxy
+        set out [dict get [lindex [answer] 1] status]
+        call request -method PUT -url http://localhost:$::_port/put -body abc -proxy $proxy
+        lappend out [dict get [lindex [answer] 1] status]
+        set asked $::_asked
+        call request -method GET -url http://127.0.0.1:$::_port/echo -proxy ""
+        lappend out [dict get [lindex [answer] 1] status]
+        close $socks
+        srv_stop $srv
+        list $out [expr {$asked eq [lrepeat 3 localhost:$::_port]}] [llength $::_asked] \
+            [lmap r $::_seen { lrange $r 0 1 }]
+    } -result {{200 201 200} 1 3 {{GET /local} {GET /ok} {PUT /put} {GET /echo}}}
+
+test http-request-with-a-bad-or-dead-proxy-is-never-sent-directly {a -proxy that is none is refused as `account add` refuses it, beside -acc too, and one nobody listens at fails the request; the server hears of none of them, and the words name no login} \
+    {*}$accEnv -body {
+        set srv [srv_start]
+        set out {}
+        foreach {proxy more} {
+            http://127.0.0.1:8080 {}
+            socks5://127.0.0.1 {}
+            { } {}
+            socks5://alice:s3cret@proxy.example:0 {-acc user@127.0.0.1}
+        } {
+            catch {call request -method GET -url http://127.0.0.1:$::_port/ok -proxy $proxy {*}$more} err
+            lappend out $err
+        }
+        lassign [socks_start] socks proxy
+        close $socks
+        call request -method GET -url http://127.0.0.1:$::_port/ok -proxy [string map {// //alice:s3cret@} $proxy]
+        set dead [answer]
+        srv_stop $srv
+        list $out [lindex $dead 0] [string match "cannot connect to *" [lindex $dead 1]] \
+            [string match *s3cret* $dead] $::_seen
+    } -result {{{Invalid proxy: it must start with socks5://} {Invalid proxy: no port} {Invalid proxy: it must start with socks5://} {Invalid proxy: the port must be 1 to 65535}} error 1 0 {}}
+
+test http-request-with-an-account-takes-the-accounts-route {with -acc the account's route applies and -proxy does not: an account that dials directly sends its request directly} \
+    {*}$accEnv -body {
+        set srv [srv_start]
+        lassign [socks_start] socks proxy
+        call request -method GET -url http://127.0.0.1:$::_port/ok -acc user@127.0.0.1 -proxy $proxy
+        set status [dict get [lindex [answer] 1] status]
+        close $socks
+        srv_stop $srv
+        list $status $::_asked
+    } -result {200 {}}
+
 test http-download-auto-keeps-to-the-accounts-domain {-auto 1 fetches only within the account's domain, judges every redirect before dialing it, and needs -acc} \
     {*}$accEnv -body {
         [the_backend] setting set -key attachment_autofetch -value anyone

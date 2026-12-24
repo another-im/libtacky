@@ -326,7 +326,7 @@ test adhoc-media-with-an-https-uri-still-answers {a form whose media is an https
         list [dict get $::stage status] [dict get [lindex [dict get $::stage form fields] 0] media uri] [dict get $::stage media]
     } -result {executing https://example.org/ocr.png {}}
 
-test adhoc-error-names-the-command-condition {the XEP-0050 condition (4.4) is named beside the server's text} \
+test adhoc-error-names-the-command-condition {the stanza condition and the XEP-0050 one (4.4) are named beside the server's text, the XEP-0050 one last} \
     {*}$adhoc_common \
     -body {
         set ::err ""
@@ -343,9 +343,9 @@ test adhoc-error-names-the-command-condition {the XEP-0050 condition (4.4) is na
         }]
         update idletasks
         set ::err
-    } -result {That session is gone (bad-sessionid)}
+    } -result {That session is gone (bad-request) (bad-sessionid)}
 
-test adhoc-error-command-condition-without-text {without text the XEP-0050 condition stands in for the stanza one} \
+test adhoc-error-command-condition-without-text {without text both conditions are named after our own words} \
     {*}$adhoc_common \
     -body {
         set ::err ""
@@ -361,9 +361,9 @@ test adhoc-error-command-condition-without-text {without text the XEP-0050 condi
         }]
         update idletasks
         set ::err
-    } -result {The command failed (session-expired)}
+    } -result {The command failed (not-allowed) (session-expired)}
 
-test adhoc-error-text-alone {a plain stanza error with text is the text, as before} \
+test adhoc-error-names-the-condition-beside-the-text {a stanza error with a text is the text and the condition after it, so a host need not know the server's words} \
     {*}$adhoc_common \
     -body {
         set ::err ""
@@ -378,7 +378,36 @@ test adhoc-error-text-alone {a plain stanza error with text is the text, as befo
         }]
         update idletasks
         set ::err
-    } -result {Not for you}
+    } -result {Not for you (forbidden)}
+
+test adhoc-a-refused-list-names-the-condition {what `list` is refused with says the condition with the server's text and without one; an error that names no condition is the text alone} \
+    {*}$adhoc_common \
+    -body {
+        set out {}
+        foreach {cond text} {
+            item-not-found "Node does not exist"
+            service-unavailable ""
+            remote-server-timeout "No answer"
+            "" "Go away"
+        } {
+            set ::err ""
+            c.conn clear
+            c adhoc list -jid $gw -command {} -onerror {apply {{m} { set ::err $m }}}
+            set iq [lindex [c.conn get_written] end]
+            c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from $gw {
+                j error -type cancel {
+                    if {$cond ne ""} { j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                    if {$text ne ""} { j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body $text }
+                }
+            }]
+            update idletasks
+            lappend out $::err
+        }
+        join $out \n
+    } -result {Node does not exist (item-not-found)
+The service lists no commands (service-unavailable)
+No answer (remote-server-timeout)
+Go away}
 
 # The discovery walk (search.tcl), answered so the search module knows
 # $gw as a gateway and vjud as a directory.

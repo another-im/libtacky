@@ -81,6 +81,13 @@ TACKY_MEDIA_API int tacky_media_test_audio(int capture, tacky_media_test_audio_s
  * pc, and the last pc's close drops it. Process-wide. */
 TACKY_MEDIA_API void tacky_media_test_adm(int *exists, uint64_t *made);
 
+/* The frames a video sender has transformed leave late by `ms` each (0 as
+ * they come, < 0 only asks), on the thread libwebrtc has for them: so some
+ * are waiting there whenever a pc closes, as a loaded machine has it.
+ * Returns how many of those threads' queues were let go by their own last
+ * frame since the process started (src/transform_queue.cc). Process-wide. */
+TACKY_MEDIA_API int tacky_media_test_transform_late(int ms);
+
 /* The watch's stall: 0 its default (2 s), > 0 that many ms, < 0 no watch at
  * all (as before 2026-12-07: a side that stops stays silent). Process-wide. */
 TACKY_MEDIA_API void tacky_media_test_audio_watch(int stall_ms);

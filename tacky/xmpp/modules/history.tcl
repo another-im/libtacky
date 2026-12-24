@@ -80,7 +80,8 @@
 #   <Pulled>   -device D -kept N               a pull ended
 #   <DeviceOutdated> -device D -jid J -label L our device D runs a version before
 #                                              1.4.0, not supported beside this one
-#                                              (CheckVersions), once until it changes
+#                                              (CheckVersions), once until it changes;
+#                                              `status` lists them (outdated)
 
 tacky::type tacky_history {
     option -client -readonly yes
@@ -373,11 +374,25 @@ tacky::type tacky_history {
         dict for {dev p} [$self Pulls] {
             if {[dict getdef $p state done] ne "done"} { set pulling 1 }
         }
+        # Our devices <DeviceOutdated> named and not seen on a later version
+        # since, the one told last at the end: for a host that was not there
+        # to hear it. One our device lists no longer name (removed, or its
+        # OMEMO made anew) is left out.
+        set outdated {}
+        if {$h ne ""} {
+            set me [$h account_jid]
+            dict for {dev res} [$self Outdated] {
+                if {$dev == [$h device_id] || ![$h mayBeOwn $dev]} continue
+                lappend outdated [dict create device $dev jid $me/$res \
+                    label [$h device_label -jid $me -device $dev]]
+            }
+        }
         dict create mode [$self Mode] \
             unreadable [llength [$client message messagestore unreadableList 1000]] \
             verified $verified \
             online [llength [$self OnlineDevices]] \
-            pulling $pulling
+            pulling $pulling \
+            outdated $outdated
     }
 
     # -- the holder ------------------------------------------------------------

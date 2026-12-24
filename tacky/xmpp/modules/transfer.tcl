@@ -240,10 +240,11 @@ tacky::type tacky_transfer {
         set route [$self ProxyRoute $o(-acc)]
         # -route: the proxy route of a request of no account that will be
         # one's (account.tcl's OAuth sign-in of an account not made yet,
-        # since 1.3.8); an account's own route outranks it.
+        # since 1.3.8, and `http request`'s -proxy, since 1.5.0); an
+        # account's own route outranks it.
         if {$o(-acc) eq "" && $o(-route) ne ""} { set route $o(-route) }
         if {$route ne "" && $options(-backend) ne "builtin"} {
-            error "the account's proxy cannot carry the host's transfer"
+            error "[expr {$o(-acc) eq "" ? "a" : "the account's"}] proxy cannot carry the host's transfer"
         }
         if {$o(-method) in {PUT POST} && $o(-file) ne "" && ![file readable $o(-file)]} {
             error "transfer request: -file is not readable: $o(-file)"

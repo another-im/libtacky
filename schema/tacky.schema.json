@@ -999,6 +999,16 @@
         "pull": {"type": "string", "required": true, "doc": "The pull of its whole history here: none (not begun), list (its chats are being listed), chats (being walked) or done."}
       }
     },
+    "HistoryOutdatedDevice": {
+      "doc": "Since 1.5.0. Another device of the account that runs a version before 1.4.0 (`HistoryStatus.outdated`), as `history <DeviceOutdated>` told of it.",
+      "kind": "object",
+      "open": false,
+      "fields": {
+        "device": {"type": "int", "required": true, "doc": "Its OMEMO device id."},
+        "jid": {"type": "jid", "required": true, "doc": "The full JID it was online under when it was told of; it may be offline now."},
+        "label": {"type": "string", "required": true, "doc": "The name it gave itself on our OMEMO 2 device list, \"\" for none."}
+      }
+    },
     "HistoryStatus": {
       "doc": "Since 1.3.0-rc9. Where the asking of the account's other devices stands (`history status`).",
       "kind": "object",
@@ -1006,6 +1016,7 @@
       "fields": {
         "mode": {"type": "string", "required": true, "doc": "off (the setting `history_sync` is \"0\") or auto (every verified device is answered). `ask` (each device needed `allow`) until 1.3.10."},
         "online": {"type": "int", "required": true, "doc": "The account's other devices online that speak this, verified or not."},
+        "outdated": {"type": "list<HistoryOutdatedDevice>", "required": true, "doc": "Since 1.5.0. The account's other devices known to run a version before 1.4.0: those `<DeviceOutdated>` told of once, for a host that missed it, the last told at the end. One goes when it is seen on a later version, or when the account's device lists no longer name it. Empty while no store is open for the account's OMEMO."},
         "pulling": {"type": "bool", "required": true, "doc": "A pull of a device's whole history is not finished."},
         "unreadable": {"type": "int", "required": true, "doc": "Messages this device holds and cannot read, that another device may have (at most 1000 counted)."},
         "verified": {"type": "int", "required": true, "doc": "The account's other devices the user verified. 0: nothing is asked of anyone; offer the user to verify a device."}
@@ -3982,7 +3993,8 @@
             "sessionid": {"type": "string", "required": false, "doc": "The session of a stage after the first."},
             "values": {"type": "dict", "required": false, "doc": "The filled form, field to value."}
           },
-          "reply": "AdhocStage"
+          "reply": "AdhocStage",
+          "notes": "A refusal is an error reply: the service's text, or ours when it sent none, then the stanza condition in parentheses, always (since 1.5.0; before, only without a text): `Node not found (item-not-found)`. A XEP-0050 condition (bad-sessionid, session-expired, ...) follows in parentheses of its own, last: `That session is gone (bad-request) (bad-sessionid)`."
         },
         "list": {
           "kind": "request",
@@ -3992,7 +4004,8 @@
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "jid": {"type": "jid", "required": true, "doc": "The JID the call is about (a contact, a room or a service, as the method says)."}
           },
-          "reply": "list<dict>"
+          "reply": "list<dict>",
+          "notes": "A refusal is an error reply: the service's text, or ours when it sent none, then the stanza condition in parentheses, always (since 1.5.0; before, only without a text): `Node not found (item-not-found)`. So item-not-found or service-unavailable (no commands there) is told from remote-server-timeout (could not ask) by the condition, not by the server's words."
         }
       },
       "events": {}
@@ -7025,7 +7038,7 @@
       },
       "events": {
         "DeviceOutdated": {
-          "doc": "Another device of the account runs a version before 1.4.0, which is not supported beside this one since 1.5.0: tell the user to update it. Until then mutes, pinned chats, OMEMO trust decisions and the other lists do not pass between the two (what it sets stays on it, and comes across when it is updated), and messages it can read may stay unreadable here. Told once per device, kept across restarts, and again only if the device was seen on a later version since. Known by the features it announces, never by a client's name: it asks for updates of the trust list 1.3 kept in a node of its own and not for the sync store's, which only a libtacky before 1.4.0 does. An own device that is another client altogether has neither feature and is not told of, nor is one that has not been online with this one, one older than 1.3.0, or one whose OMEMO device id could not be learned.",
+          "doc": "Another device of the account runs a version before 1.4.0, which is not supported beside this one since 1.5.0: tell the user to update it. Until then mutes, pinned chats, OMEMO trust decisions and the other lists do not pass between the two (what it sets stays on it, and comes across when it is updated), and messages it can read may stay unreadable here. Told once per device, kept across restarts, and again only if the device was seen on a later version since; `history status` lists such devices at any time (`outdated`). Known by the features it announces, never by a client's name: it asks for updates of the trust list 1.3 kept in a node of its own and not for the sync store's, which only a libtacky before 1.4.0 does. An own device that is another client altogether has neither feature and is not told of, nor is one that has not been online with this one, one older than 1.3.0, or one whose OMEMO device id could not be learned.",
           "since": "1.5.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -7112,6 +7125,7 @@
             "headers": {"type": "map<string>", "required": false, "doc": "Request headers, as a key/value object. They go to the URL's origin only, never to a redirect's other host; a Content-Type among them is the body's type (`type` wins)."},
             "id": {"type": "string", "required": false, "doc": "The host's name for the exchange, for `http cancel`."},
             "method": {"type": "string", "required": true, "doc": "GET, POST or PUT."},
+            "proxy": {"type": "string", "required": false, "doc": "Since 1.5.0, for a request without acc: a SOCKS5 proxy, `socks5://[user:pass@]host:port`, as account add's `proxy` and checked as it is (anything else is an error and nothing is sent). Every connection of the request goes through it, its redirects' too; the host is named to the proxy and not looked up here, and a proxy that cannot get there fails the request: it is never sent directly. Empty or left out sends it directly. With acc the account's own route applies, a direct one too, and this is only checked (as `account oauth_begin` has it for an account that exists). Where the host moves the requests (backend -transfer memory, the browser build, or host) no proxy can be kept to, and one is refused."},
             "timeout_ms": {"type": "int", "required": false, "doc": "The whole exchange's deadline in milliseconds; 30000 when absent."},
             "type": {"type": "string", "required": false, "doc": "The body's Content-Type."},
             "url": {"type": "string", "required": true, "doc": "An https URL (plain http only to this machine)."}
