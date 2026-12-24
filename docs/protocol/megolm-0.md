@@ -76,7 +76,11 @@ above.
   server folds the case of a localpart), `%`, `\`, the characters no
   localpart may hold (space `" & ' / : < > @`), controls, and every byte
   outside ASCII. An ordinary server name is unchanged; a port's colon is
-  `\3a`.
+  `\3a`. An id is split at its **first** `:` (`@bob:[::1]:8448` is `bob` at
+  `[::1]:8448`, the JID `bob%[\3a\3a1]\3a8448@G`).
+- A server name is ASCII. An id whose server name holds a raw letter outside
+  it is no valid id and has no JID, and a JID that reads as one names nobody;
+  whoever starts from an XMPP domain takes `ace(D)` first.
 - A `#` or `!` that begins `u` is escaped too (`\23`, `\21`): `#x%srv@G` and
   `!x%srv@G` are a room's addresses, never a user's.
 - The reverse splits the localpart at its **last** `%`, undoes every `\xx`
@@ -95,11 +99,22 @@ above.
   in front and is what marks a room, all after it is escaped as a user's is
   (`!AbC:example.org` is `!\41b\43%example.org@G`, `#Räume:example.org` is
   `#\52\c3\a4ume%example.org@G`). A room id that names no server (room
-  version 12) has no `%`: `!\41b\43@G`; by which server one gets into it is no
-  part of the address. An alias always has one. The reverse reads as a user's
-  does (the last `%`, if there is one; no `:` in `opaque` or `alias`), and the
-  same MUST holds: written back and compared, or the JID names no room. A
-  room id or an alias over 255 bytes has no such JID.
+  version 12: `!` and exactly 43 characters of base64url) has no `%`:
+  `!\41b\43…@G`; no other id is written or read so. An alias always has a
+  server. The reverse reads as a user's does (the last `%`; no `:` in `opaque`
+  or `alias`), and the same MUST holds: written back and compared, or the JID
+  names no room. A room id or an alias over 255 bytes has no such JID.
+- The id's form is the room's identity: everything a gateway originates (an
+  invitation, a link, `<room-info/>`, a reference) names the room by it. The
+  alias's form is accepted for a join, and may open another room later, when
+  the alias moves. Through which server a room is joined is asked of the
+  gateway, never said in the address.
+- In an `xmpp:` URI (RFC 5122) the localpart is percent-encoded besides: `#`
+  is `%23`, `%` is `%25`, `\` is `%5C`; `!` may stay. An invitation to
+  `!AbC:example.org`:
+  `xmpp:!%5C41b%5C43%25example.org@matrix.example.com?join`; the alias
+  `#Räume:example.org`:
+  `xmpp:%23%5C52%5Cc3%5Ca4ume%25example.org@matrix.example.com?join`.
 - This is not XEP-0106, whose escapes it shares: that one leaves capitals,
   `%` and what is outside ASCII alone, and a `\` where nothing could be
   misread. A JID an earlier gateway wrote with a capital unescaped reached

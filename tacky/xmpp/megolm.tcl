@@ -24,7 +24,7 @@
 #          to know
 #   ::tacky::xmpp::megolm::gateway_room_jid ID GATEWAY -> the bare JID of a
 #          Matrix room behind a gateway, ID a room id (`!opaque:srv`, or
-#          `!opaque` of a room version that names no server) or an alias
+#          `!` and 43 characters of room version 12, no server) or an alias
 #          (`#alias:srv`); "" for an ID that has none, a user's among them
 #   ::tacky::xmpp::megolm::gateway_room_id BARE -> the room id or alias such a
 #          JID stands for, "" for none (a user's, or one gateway_room_jid
@@ -238,10 +238,11 @@ proc ::tacky::xmpp::megolm::GwEscape {text} {
 }
 
 # {USER SERVER} of a Matrix user id that may have a gateway JID, {} for any
-# other: a colon in USER cannot be, the server beginning at the first one.
+# other: a colon in USER cannot be, the server beginning at the first one. A
+# server's name is ASCII (an XMPP domain's is its `ace`).
 proc ::tacky::xmpp::megolm::SplitMxid {mxid} {
     variable USER_MAX
-    if {![regexp {^@([^:\0]+):([^\0]+)$} $mxid -> user server]} { return {} }
+    if {![regexp {^@([^:\0]+):([\x01-\x7f]+)$} $mxid -> user server]} { return {} }
     if {[catch {encoding convertto -profile strict utf-8 $mxid} bytes]} { return {} }
     if {[string length $bytes] > $USER_MAX} { return {} }
     return [list $user $server]
@@ -285,12 +286,12 @@ proc ::tacky::xmpp::megolm::gateway_user_id {bare} {
 }
 
 # {SIGIL NAME SERVER} of a room id or an alias that may have a gateway JID,
-# {} for any other; SERVER "" for a `!` id that names none, which an alias
-# cannot be.
+# {} for any other; SERVER "" for an id that names none (room version 12: `!`
+# and 43 base64url characters, the hash of the room's create event).
 proc ::tacky::xmpp::megolm::SplitRoomId {id} {
     variable USER_MAX
-    if {![regexp {^([!#])([^:\0]+)(?::([^\0]+))?$} $id -> sigil name server]} { return {} }
-    if {$server eq "" && $sigil ne "!"} { return {} }
+    if {[regexp {^!([A-Za-z0-9_-]{43})$} $id -> name]} { return [list ! $name ""] }
+    if {![regexp {^([!#])([^:\0]+):([\x01-\x7f]+)$} $id -> sigil name server]} { return {} }
     if {[catch {encoding convertto -profile strict utf-8 $id} bytes]} { return {} }
     if {[string length $bytes] > $USER_MAX} { return {} }
     return [list $sigil $name $server]

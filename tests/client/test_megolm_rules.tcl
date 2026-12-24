@@ -256,15 +256,15 @@ test megolm-rules-gateway-jid-refuses {an id that is none, a NUL, one over 255 b
         [::t::gateway_jid @bob:x.org "a b"] [::t::gateway_jid @bob:x.org g/r]
 } -result {{} {} {} {} {} {} {} {} {}}
 
-test megolm-rules-gateway-room-jid {a room's JID behind a gateway: the sigil bare, the rest as a user's localpart, no percent for an id that names no server} -body {
-    lmap id {!AbC:example.org #Räume:example.org !AbC !a%b:x.org !#x:x.org ##x:x.org !a:x.org:8448} { ::t::gateway_room_jid $id g }
-} -result {{!\41b\43%example.org@g} {#\52\c3\a4ume%example.org@g} {!\41b\43@g} {!a\25b%x.org@g} !#x%x.org@g ##x%x.org@g {!a%x.org\3a8448@g}}
+test megolm-rules-gateway-room-jid {a room's JID behind a gateway: the sigil bare, the rest as a user's localpart, the id split at its first colon} -body {
+    lmap id {!AbC:example.org #Räume:example.org !a%b:x.org !#x:x.org ##x:x.org !a:x.org:8448 !a:[::1]:8448} { ::t::gateway_room_jid $id g }
+} -result {{!\41b\43%example.org@g} {#\52\c3\a4ume%example.org@g} {!a\25b%x.org@g} !#x%x.org@g ##x%x.org@g {!a%x.org\3a8448@g} {!a%[\3a\3a1]\3a8448@g}}
 
 test megolm-rules-gateway-room-jid-round-trip {every room id and alias comes back from its JID, also after a server prepared it, no two share one, and none reads as a user's; nor a user's as a room's} -body {
-    set ids [list !AbC:x.org !abc:x.org !AbC !abc !a%x.org !a:x.org {!a\25x.org} #A:x.org #a:x.org !a:X.org !a:x.org:1 !!:x.org !#:x.org \
-        #!:x.org !% #%:% {!\:x.org} {! :x.org} !é #é:x.org !31hneApxJ_1o-63DmFrpeqnkFfWppnzWso1JvH3ogLM \
-        ![string repeat É 124]:x.org ![string repeat É 127]]
-    for {set i 1} {$i < 256} {incr i} { if {$i != 58} { lappend ids !a[format %c $i]z:x.org !a[format %c $i]z #a[format %c $i]z:x.org } }
+    set ids [list !AbC:x.org !abc:x.org !a%x.org:y.org !a:x.org {!a\25x.org:y.org} #A:x.org #a:x.org !a:X.org !a:x.org:1 !!:x.org !#:x.org \
+        #!:x.org !%:% #%:% {!\:x.org} {! :x.org} !é:x.org #é:x.org !31hneApxJ_1o-63DmFrpeqnkFfWppnzWso1JvH3ogLM \
+        !31HNEApxJ_1o-63DmFrpeqnkFfWppnzWso1JvH3ogLM ![string repeat É 124]:x.org]
+    for {set i 1} {$i < 256} {incr i} { if {$i != 58} { lappend ids !a[format %c $i]z:x.org #a[format %c $i]z:x.org } }
     set seen {}
     set bad {}
     foreach id $ids {
@@ -281,13 +281,47 @@ test megolm-rules-gateway-room-jid-round-trip {every room id and alias comes bac
     list $bad [expr {[dict size $seen] - [llength $ids]}]
 } -result {{} 0}
 
-test megolm-rules-gateway-room-refuses {ids and JIDs that are no room's: a user's, no sigil, an alias or a percent with no server, an empty name, a NUL, over 255 bytes, a gateway that makes the JID too long; a JID spelt otherwise} -body {
-    list [lmap id [list @a:x.org a:x.org #a #a: !a: ! !:x.org #:x.org !a\0:x.org ![string repeat a 249]:x.org ![string repeat é 128]] {
+test megolm-rules-gateway-room-refuses {ids and JIDs that are no room's: a user's, no sigil, a name of no version 12 or an alias with no server, an empty name, a NUL, over 255 bytes, a gateway that makes the JID too long; a JID spelt otherwise} -body {
+    list [lmap id [list @a:x.org a:x.org #a !a ![string repeat a 42] ![string repeat a 44] ![string repeat a 42]= #[string repeat a 43] !a:bücher.example #a:bücher.example #a: !a: ! !:x.org #:x.org !a\0:x.org ![string repeat a 249]:x.org ![string repeat é 128]] {
         ::t::gateway_room_jid $id g
     }] [::t::gateway_room_jid !a:x.org [string repeat a 1024]] [::t::gateway_room_jid !a:x.org ""] [::t::gateway_room_jid !a:x.org g/r] \
-    [lmap j [list g a%x.org@g {\21a%x.org@g} #a@g !@g !%x.org@g !a%@g !é%x.org@g {!\61%x.org@g} {!\c3\A9%x.org@g} !A%x.org@g !a%b%x.org@g \
+    [lmap j [list g a%x.org@g {\21a%x.org@g} #a@g !a@g ![string repeat a 42]@g ![string repeat a 44]@g #[string repeat a 43]@g {!a%b\c3\bccher.example@g} !@g !%x.org@g !a%@g !é%x.org@g {!\61%x.org@g} {!\c3\A9%x.org@g} !A%x.org@g !a%b%x.org@g \
             {!a\3ab%x.org@g} {!a\3ax.org@g} {!a\2@g} {!a\ff@g} {!a\00@g} ![string repeat a 249]%x.org@g] { ::t::gateway_room_id $j }]
-} -result [list [lrepeat 11 {}] {} {} {} [lrepeat 18 {}]]
+} -result [list [lrepeat 18 {}] {} {} {} [lrepeat 23 {}]]
+
+test megolm-rules-gateway-room-of-version-12 {an id of 43 base64url characters and no server has no percent in its JID, comes back from it, and with a server too is another room} -body {
+    set id !AbC_-hneApxJ1o63DmFrpeqnkFfWppnzWso1JvH3ogL
+    set j [::t::gateway_room_jid $id g]
+    list [string length $id] $j [expr {[::t::gateway_room_id $j] eq $id}] [::t::gateway_room_id [string map {@ %x.org@} $j]]
+} -result {44 {!\41b\43_-hne\41px\4a1o63\44m\46rpeqnk\46f\57ppnz\57so1\4av\483og\4c@g} 1 !AbC_-hneApxJ1o63DmFrpeqnkFfWppnzWso1JvH3ogL:x.org}
+
+# fixtures/gateway-ids/vectors.tsv: the vectors a gateway's own side was
+# checked by (tab-separated: group, direction, input, expected, what the
+# library gave, the localpart; hex of UTF-8, "-" for nothing), two changed since:
+# a server name outside ASCII is no valid id.
+test megolm-rules-gateway-vectors {the gateway's vectors, both ways, byte for byte} -body {
+    set f [open [file join [file dirname [info script]] fixtures gateway-ids vectors.tsv]]
+    set lines [split [string trim [read $f] \n] \n]
+    close $f
+    set text {{hex} { if {$hex eq "-"} { return "" }; encoding convertfrom utf-8 [binary decode hex $hex] }}
+    set bad {}
+    foreach line $lines {
+        lassign [split $line \t] group way input want
+        set input [apply $text $input]
+        set code [catch {
+            switch -- $way {
+                write { ::t::gateway_jid $input matrix.example.com }
+                read { ::t::gateway_user_id $input }
+                user_jid { ::t::user_jid $input }
+                escape { jid escape $input }
+                unescape { jid unescape $input }
+                default { error "no way $way" }
+            }
+        } got]
+        if {$want eq "!error" ? !$code : $code || $got ne [apply $text $want]} { lappend bad $group/$way/$input $got }
+    }
+    list [llength $lines] $bad
+} -result {147 {}}
 
 test megolm-rules-gateway-room-id-at-the-bound {255 bytes of id are a room, with a localpart three times as long inside a JID's 1023} -body {
     set id !\U1F600[string repeat É 122]:x.org
