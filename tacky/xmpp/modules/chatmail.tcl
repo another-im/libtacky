@@ -1278,10 +1278,8 @@ tacky::type tacky_chatmail {
             if {$gone ne "" && $date >= $gone} {
                 return [$self Unreadable $stanza "a message to a group its sender is no member of"]
             }
-            # One that waits is let in by the list alone, not by a change of it
-            # that is newer than the mail.
-            if {$gone eq "" && ($date >= [dict getdef $g changed_at 0]
-                    || [dict exists $St held/[xsearch $mail -get @id]])} {
+            # Whatever its Date says: a sender writes that as they like.
+            if {$gone eq ""} {
                 dict unset Read [dict get $r msgid]
                 return [$self Unreadable $stanza "a message to a group its sender is not known to be in" \
                     [$self Hold $stanza $ctx [string length $ct]]]
@@ -1853,7 +1851,11 @@ tacky::type tacky_chatmail {
             dict set times $a [list $add $rem]
             set in [expr {$add >= $rem}]
             if {$in && $a ni $members} { lappend members $a }
-            if {!$in} { set members [lsearch -all -inline -not -exact $members $a] }
+            if {!$in} {
+                set members [lsearch -all -inline -not -exact $members $a]
+                # What they wrote before is theirs to have said.
+                if {![dict exists $former $a]} { dict set former $a $rem }
+            }
         }
         set members [lsort -unique $members]
         if {[llength $members] > $::tacky::xmpp::client::chatmail::MEMBERS_MAX} {
