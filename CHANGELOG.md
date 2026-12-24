@@ -1,5 +1,42 @@
 # Changes
 
+## 1.4.3 — 2026-12-24
+
+A security patch of the 1.4 line; updating is advised, for apps and for
+components. No C ABI change; the wire schema gains one word,
+`room_was_encrypted`, in `OmemoChatState.reason`.
+
+Security
+- **One message can no longer hold the client for minutes.** Specially
+  made messages, some of them from a stranger, stopped the client while
+  they were read, one of them for minutes, and again when the archive
+  brought it; every version since 1.0 is affected. The work spent on one
+  message's fallback spans, thumbnails, pubsub events and status codes, on
+  the numbers of a stanza, and on what of it goes into the log, is bounded
+  now. A message with more than 256 fallback spans is shown whole. The room
+  service (`tacky::xmpp::mucservice`) reads the numbers of its queries,
+  joins and forms the same way, and refuses a `muc#maxhistoryfetch` that is
+  empty or no number (it was stored and ignored). `tacky::xmpp::isint`,
+  `uint` and `isdecimal` read a number off the wire for any component.
+- **A room that was encrypted with OMEMO here is not written to in the
+  clear because the room or its service says something else of itself
+  later.** When it is no longer members-only or non-anonymous, or its
+  service names itself a gateway, OMEMO stays on, a message written there
+  fails `encrypt`, and only the user's `omemo set_enabled` 0 lets the chat
+  go on in the clear; `omemo chat_state` gives the reason
+  `room_was_encrypted`, for a host to say so and offer the switch. So
+  does a room the user switched OMEMO on in. Any other room goes as it
+  says, as before.
+
+Fixed
+- **Hanging up a call with encrypted video no longer ends the process.**
+  With the webrtc backend, a call whose video goes through a frame
+  transform (MatrixRTC, LiveKit, a MUX voice channel) could abort the
+  whole process when it closed while a video frame still waited to be
+  sent, more likely on a loaded machine: libwebrtc's queue for such frames
+  was let go on its own thread and joined itself. That queue is now ended
+  from another thread.
+
 ## 1.4.2 — 2026-12-17
 
 A patch of the 1.4 line for the app's 0.10.2; no C ABI change and no
