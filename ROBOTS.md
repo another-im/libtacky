@@ -2519,6 +2519,11 @@ the linux image; the AppImage's in anotherim-js's own); a Debian-built
 library is not release material, and `release-glibc`
 (`tools/release/glibc-floor.sh`, `RELEASE_GLIBC_MAX`) refuses one, a static
 archive too, by linking all of it.
+Each package's `THIRD-PARTY` is
+`tools/release/notices.py`'s, from the pinned tarballs, libwebrtc's NOTICE
+and cargo's sources: a library newly merged into the archive or the media
+library needs a `--part` in release.mk's `NOTICES_*` (crates come by
+themselves).
 
 ## Upgrading a host pin past v1.0.0-alpha6
 

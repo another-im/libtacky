@@ -26,7 +26,8 @@ $(DESTDIR)$(PREFIX). The tree, relative to the prefix:
     share/libtacky/wasm/      the browser backend (platforms/wasm.mk's
                               WASM_OUT: lib/ include/ fs/), when built
     share/libtacky/SHA256SUMS every file above, relative to the prefix
-    share/doc/libtacky/       LICENSE, HANDBOOK.md, CHANGELOG.md
+    share/doc/libtacky/       LICENSE, HANDBOOK.md, CHANGELOG.md, and in a
+                              release package THIRD-PARTY (notices.py)
 
 manifest.json: name, version (LibraryVersion), commit, describe, dirty,
 platform, abi (tacky.h's TACKY_ABI_VERSION), wire (the schema's version),

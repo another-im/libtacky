@@ -23,11 +23,14 @@
 #                        lib/cmake/libtacky/, share/libtacky/ (manifest.json,
 #                        VERSION, tacky.schema.json, the script tree tcl/,
 #                        the browser backend wasm/ when built, SHA256SUMS)
-#                        and share/doc/libtacky/
+#                        and share/doc/libtacky/ (LICENSE, the handbook, the
+#                        changelog, and THIRD-PARTY, the licence texts of
+#                        the third-party code in the package's binaries)
 #   libtacky-<ver>-wasm.tar.zst        the browser backend alone, the same
 #                        prefix with share/libtacky/wasm/ (platforms/wasm.mk's
 #                        lib/, include/, fs/ -- what anotherim-js's worker links)
 #   tackyd-json-<ver>-<platform>       the daemon, one static executable
+#   tackyd-json-<ver>-<platform>.THIRD-PARTY  its notices, below
 #   SHA256SUMS                         of the files above
 #
 # manifest.json says what the tree is: version, commit, describe, platform,
@@ -59,6 +62,7 @@ RELEASE_VERSION  ?= $(shell sed -n 's/^namespace eval ::tacky { variable Library
 RELEASE_COMMIT   ?= $(or $(LIBTACKY_COMMIT),$(shell git -C $(TACKY_DIR) rev-parse HEAD 2>/dev/null),unknown)
 RELEASE_DESCRIBE ?= $(or $(LIBTACKY_DESCRIBE),$(shell git -C $(TACKY_DIR) describe --tags --long --always --dirty 2>/dev/null),unknown)
 RELEASE_PLATFORM ?= linux-$(shell uname -m)
+RELEASE_RUST_TARGET ?= $(shell uname -m)-unknown-linux-gnu
 RELEASE_ABI      := $(shell sed -n 's/^\#define TACKY_ABI_VERSION *\([0-9][0-9]*\).*/\1/p' $(TACKY_DIR)/embed/tacky.h)
 RELEASE_WIRE     := $(shell sed -n 's/^  "version": *\([0-9][0-9]*\).*/\1/p' $(TACKY_DIR)/schema/tacky.schema.json | head -n 1)
 RELEASE_STAGE    := $(abspath _build/release-stage)
@@ -91,6 +95,38 @@ RELEASE_SWITCHES = --build MEDIA_BACKEND=$(MEDIA_BACKEND) --build CARGO_PROFILE=
     --build 'PROTOCOLS=$(PROTOCOLS)' --build 'RUSTC=$(RELEASE_RUSTC)'
 RELEASE_STAGE_ARGS = --version '$(RELEASE_VERSION)' --commit '$(RELEASE_COMMIT)' \
     --describe '$(RELEASE_DESCRIBE)' --abi '$(RELEASE_ABI)' --wire '$(RELEASE_WIRE)'
+# ---------------------------------------------------------------------------
+# THIRD-PARTY (tools/release/notices.py, issue #128): what each binary holds
+# that is not ours, with the licence texts from the very sources it is built
+# from: the pinned tarballs, whose names and versions are the pins' own, the
+# prebuilt libwebrtc's NOTICE and libc++'s licence, and the crates cargo
+# links, as CARGO_HOME holds them. Nothing is fetched; a missing text fails
+# the release. A library merged into the archive or linked into the media
+# library is named here. (The datachannel backend's libraries are in no
+# package: RELEASE's media library is the webrtc one or none.)
+NOTICES_PY = $(PYTHON3) $(TACKY_DIR)/tools/release/notices.py
+NOTICES_TITLE = libtacky $(RELEASE_VERSION)
+RELEASE_NOTICES := $(abspath _build/release-notices)
+RELEASE_RUST_DOC ?= $(shell rustc --print sysroot 2>/dev/null)/share/doc/rust
+NOTICES_TCL := --part 'Tcl|$(TCL_VER)|$(DEPSDIR)/$(TCL_TAR):license.terms' \
+    --part 'LibTomMath (in Tcl)|$(TCL_VER)|$(DEPSDIR)/$(TCL_TAR):libtommath/LICENSE' \
+    --part 'Tcllib|$(TCLLIB_VER)|$(DEPSDIR)/$(TCLLIB_TAR):license.terms' \
+    --part 'snit (in Tcllib)|$(TCLLIB_VER)|$(DEPSDIR)/$(TCLLIB_TAR):modules/snit/license.txt'
+NOTICES_SQLCIPHER := --part 'SQLCipher|$(SQLCIPHER_VER)|$(SQLCIPHER_TAR):LICENSE.txt' \
+    --part 'SQLite (in SQLCipher)|$(SQLCIPHER_VER)|$(SQLCIPHER_TAR):SQLITE_LICENSE.md'
+NOTICES_LIBRESSL := --part 'LibreSSL|$(LIBRESSL_VER)|$(LIBRESSL_TAR):COPYING'
+NOTICES_ZLIB := --part 'zlib (in Tcl)|$(TCL_VER)|$(DEPSDIR)/$(TCL_TAR):compat/zlib/LICENSE'
+# The crates merged into an archive: $(call notices-crates,TARGET[,core's cargo flags])
+notices-crates = --rust-doc '$(RELEASE_RUST_DOC)' --crates '$(TACKY_CORE_DIR)/Cargo.toml|$(1)|$(2)' \
+    $(foreach c,tacky-crypto $(foreach p,$(filter-out matrixrtc,$(PROTOCOLS)),tacky-$(p)),--crates '$(TACKY_DIR)/$(c)/Cargo.toml|$(1)|')
+# The media library's: $(call notices-webrtc,<release>'s directory,its platform)
+WEBRTC_PIN := $(shell sed -n 's/^WEBRTC_RELEASE *?= *//p' $(TACKY_MEDIA_DIR)/webrtc.mk)
+notices-webrtc = --part 'libwebrtc and its libraries|$(WEBRTC_PIN)|$(1)/$(WEBRTC_PIN)/$(2)/NOTICE'
+notices-libcxx = --part 'libc++ and libc++abi|$(WEBRTC_PIN)|$(1)/$(WEBRTC_PIN)/libcxx/LICENSE.TXT|$(1)/$(WEBRTC_PIN)/libcxxabi/LICENSE.TXT'
+NOTICES_ARCHIVE = $(NOTICES_TCL) $(NOTICES_SQLCIPHER) $(NOTICES_LIBRESSL)
+NOTICES_WASM = $(NOTICES_TCL) $(NOTICES_SQLCIPHER) \
+    $(call notices-crates,wasm32-unknown-emscripten,--no-default-features --features browser)
+
 STAGE_PY = $(PYTHON3) $(TACKY_DIR)/tools/release/stage.py
 PYTHON3 ?= python3
 # DIR as DIR.tar.zst in its parent (tools/release/tarzst.py: zstd, or libzstd
@@ -133,50 +169,69 @@ release-glibc: release-build
 ##   newer than RELEASE_GLIBC_MAX (2.34)
 release: release-build release-glibc handbook
 	rm -rf $(RELEASE_STAGE) $(RELEASE_DIR)/libtacky-$(RELEASE_VERSION)-$(RELEASE_PLATFORM) $(RELEASE_DIR)/libtacky-$(RELEASE_VERSION)-wasm
+	rm -rf $(RELEASE_NOTICES)
 	mkdir -p $(RELEASE_DIR) $(RELEASE_STAGE)
+	$(NOTICES_PY) --out $(RELEASE_NOTICES)/tackyd-json --title 'tackyd-json of $(NOTICES_TITLE) ($(RELEASE_PLATFORM))' \
+	    $(NOTICES_ARCHIVE) $(call notices-crates,$(RELEASE_RUST_TARGET))
+	$(NOTICES_PY) --out $(RELEASE_NOTICES)/$(RELEASE_PLATFORM)/THIRD-PARTY --title '$(NOTICES_TITLE) ($(RELEASE_PLATFORM))' \
+	    $(NOTICES_ARCHIVE) $(call notices-crates,$(RELEASE_RUST_TARGET)) \
+	    $(if $(MEDIA_WEBRTC),$(call notices-webrtc,$(WEBRTC_DIR),linux-x86_64) $(call notices-libcxx,$(WEBRTC_DIR))) \
+	    $(if $(filter 1,$(WASM)),$(NOTICES_WASM))
+	$(if $(filter 1,$(WASM)),$(NOTICES_PY) --out $(RELEASE_NOTICES)/wasm/THIRD-PARTY --title '$(NOTICES_TITLE) (wasm32-emscripten)' $(NOTICES_WASM))
 	$(STAGE_PY) --root $(RELEASE_DIR)/libtacky-$(RELEASE_VERSION)-$(RELEASE_PLATFORM) \
 	    --platform $(RELEASE_PLATFORM) $(RELEASE_STAGE_ARGS) $(RELEASE_SWITCHES) \
 	    --archive $(RELEASE_LIB) $(addprefix --header ,$(RELEASE_HEADERS)) \
 	    $(if $(MEDIA_WEBRTC),--private $(WEBRTC_SO)) \
 	    --schema schema/tacky.schema.json --scripts tacky \
 	    $(if $(filter 1,$(WASM)),--wasm $(RELEASE_WASM)) \
-	    $(addprefix --doc ,$(RELEASE_DOCS)) \
+	    $(addprefix --doc ,$(RELEASE_DOCS) $(RELEASE_NOTICES)/$(RELEASE_PLATFORM)/THIRD-PARTY) \
 	    --libs-private '$(RELEASE_LIBS_PRIVATE_linux)'
 	$(if $(filter 1,$(WASM)),$(STAGE_PY) --root $(RELEASE_DIR)/libtacky-$(RELEASE_VERSION)-wasm \
 	    --platform wasm32-emscripten $(RELEASE_STAGE_ARGS) $(RELEASE_SWITCHES) \
 	    --schema schema/tacky.schema.json --wasm $(RELEASE_WASM) \
-	    $(addprefix --doc ,$(RELEASE_DOCS)))
+	    $(addprefix --doc ,$(RELEASE_DOCS) $(RELEASE_NOTICES)/wasm/THIRD-PARTY))
 	for d in libtacky-$(RELEASE_VERSION)-$(RELEASE_PLATFORM) $(if $(filter 1,$(WASM)),libtacky-$(RELEASE_VERSION)-wasm); do \
 	    $(TARZST) $(RELEASE_DIR) $$d $(RELEASE_DIR)/$$d.tar.zst || exit 1; done
 	cp -f $(RELEASE_TACKYD) $(RELEASE_DIR)/tackyd-json-$(RELEASE_VERSION)-$(RELEASE_PLATFORM)
+	cp -f $(RELEASE_NOTICES)/tackyd-json $(RELEASE_DIR)/tackyd-json-$(RELEASE_VERSION)-$(RELEASE_PLATFORM).THIRD-PARTY
 	cd $(RELEASE_DIR) && sha256sum $$(ls *.tar.zst tackyd-json-* 2>/dev/null) > SHA256SUMS
 	@echo "$(RELEASE_DIR):"; ls -l $(RELEASE_DIR); cat $(RELEASE_DIR)/SHA256SUMS
 
 ## release-android, release-windows: the same package for the archive and
 ##   media library android-lib + webrtc-android, or docker-windows, left in
-##   dist/ (libtacky-<ver>-android-arm64 / -windows-x86_64 and .tar.zst)
+##   dist/ (libtacky-<ver>-android-arm64 / -windows-x86_64 and .tar.zst);
+##   their THIRD-PARTY reads the crates and tarballs of this clone, which
+##   `make fetch` leaves
 release-android:
 	@for f in dist/libtacky-android.a dist/libtackymedia_webrtc-android.so dist/webrtc-android.jar; do \
 	    test -f $$f || { echo "release-android: no $$f (make android-lib webrtc-android in the android image)" >&2; exit 1; }; done
+	$(NOTICES_PY) --out $(RELEASE_NOTICES)/android-arm64/THIRD-PARTY --title '$(NOTICES_TITLE) (android-arm64)' \
+	    $(NOTICES_ARCHIVE) $(call notices-crates,aarch64-linux-android) \
+	    $(call notices-webrtc,$(WEBRTC_DIR),android) $(call notices-libcxx,$(WEBRTC_DIR))
 	rm -rf $(RELEASE_DIR)/libtacky-$(RELEASE_VERSION)-android-arm64
 	$(STAGE_PY) --root $(RELEASE_DIR)/libtacky-$(RELEASE_VERSION)-android-arm64 \
 	    --platform android-arm64 $(RELEASE_STAGE_ARGS) $(RELEASE_SWITCHES) \
 	    --archive dist/libtacky-android.a $(addprefix --header ,$(RELEASE_HEADERS)) \
 	    --private dist/libtackymedia_webrtc-android.so --private dist/webrtc-android.jar \
-	    --schema schema/tacky.schema.json $(addprefix --doc ,$(RELEASE_DOCS)) \
+	    --schema schema/tacky.schema.json $(addprefix --doc ,$(RELEASE_DOCS) $(RELEASE_NOTICES)/android-arm64/THIRD-PARTY) \
 	    --libs-private '$(RELEASE_LIBS_PRIVATE_android)'
 	$(TARZST) $(RELEASE_DIR) libtacky-$(RELEASE_VERSION)-android-arm64 $(RELEASE_DIR)/libtacky-$(RELEASE_VERSION)-android-arm64.tar.zst
 	cd $(RELEASE_DIR) && sha256sum $$(ls *.tar.zst tackyd-json-* 2>/dev/null) > SHA256SUMS
 
+# docker/in-image-windows.sh's own copy of the prebuilt.
+RELEASE_WINDOWS_WEBRTC ?= $(abspath _build/windows/webrtc)
 release-windows:
 	@for f in dist/libtacky-win.a dist/libtackymedia_webrtc-win.dll; do \
 	    test -f $$f || { echo "release-windows: no $$f (make docker-windows)" >&2; exit 1; }; done
+	$(NOTICES_PY) --out $(RELEASE_NOTICES)/windows-x86_64/THIRD-PARTY --title '$(NOTICES_TITLE) (windows-x86_64)' \
+	    $(NOTICES_ARCHIVE) $(NOTICES_ZLIB) $(call notices-crates,x86_64-pc-windows-gnu) \
+	    $(call notices-webrtc,$(RELEASE_WINDOWS_WEBRTC),windows-x86_64)
 	rm -rf $(RELEASE_DIR)/libtacky-$(RELEASE_VERSION)-windows-x86_64
 	$(STAGE_PY) --root $(RELEASE_DIR)/libtacky-$(RELEASE_VERSION)-windows-x86_64 \
 	    --platform windows-x86_64 $(RELEASE_STAGE_ARGS) $(RELEASE_SWITCHES) \
 	    --archive dist/libtacky-win.a $(addprefix --header ,$(RELEASE_HEADERS)) \
 	    --private dist/libtackymedia_webrtc-win.dll \
-	    --schema schema/tacky.schema.json $(addprefix --doc ,$(RELEASE_DOCS)) \
+	    --schema schema/tacky.schema.json $(addprefix --doc ,$(RELEASE_DOCS) $(RELEASE_NOTICES)/windows-x86_64/THIRD-PARTY) \
 	    --libs-private '$(RELEASE_LIBS_PRIVATE_windows)'
 	$(TARZST) $(RELEASE_DIR) libtacky-$(RELEASE_VERSION)-windows-x86_64 $(RELEASE_DIR)/libtacky-$(RELEASE_VERSION)-windows-x86_64.tar.zst
 	cd $(RELEASE_DIR) && sha256sum $$(ls *.tar.zst tackyd-json-* 2>/dev/null) > SHA256SUMS

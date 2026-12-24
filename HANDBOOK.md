@@ -7973,6 +7973,16 @@ EL9). `make release` builds them in an image of its own, Rocky Linux 9
 (`docker/el9.Dockerfile`), and stops when one of them asks for a newer
 glibc; `RELEASE_GLIBC_MAX` is the limit.
 
+Every package has `share/doc/libtacky/THIRD-PARTY`: the licences of the
+third-party code in its binaries, collected from the sources they were
+built from. `tackyd-json` has its own beside it,
+`tackyd-json-<version>-linux-x86_64.THIRD-PARTY`. Ship the file with an app
+that carries the prebuilt library. A component without a licence text stops
+the release. `make release-android` and `make release-windows` read the
+crates' sources of this clone, so `make fetch` goes before them. `make
+install` leaves the file out: a distribution has its own place for
+licences.
+
 `manifest.json` says what the tree is: `version` (LibraryVersion),
 `commit`, `platform`, `abi` (`TACKY_ABI_VERSION` in `tacky.h`), `wire`
 (the schema's version), the build switches (`MEDIA_BACKEND`, `WITH_*`, the
