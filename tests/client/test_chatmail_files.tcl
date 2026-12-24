@@ -390,10 +390,18 @@ test chatmail-two-mails-in-a-group {
     lappend out [lindex [::cf::seen $room] 0] [llength [::cf::rows $room]] [llength [::cf::rows]]
 } -result {{{for all} dora-300k.bin 307200 0} {{for all} dora-300k.bin 307200 1} 2 0}
 
+# The files under client c's cache.
+proc ::cf::kept {{dir ""}} {
+    if {$dir eq ""} { set dir [::file join [c cget -cache-dir] attachments] }
+    list {*}[glob -nocomplain -type f -directory $dir *] \
+        {*}[concat {*}[lmap d [glob -nocomplain -type d -directory $dir *] { kept $d }]]
+}
+
 test chatmail-the-file-of-a-message-taken-back {
-    the words retracted, or deleted here, before their file comes: the file shows nowhere
+    the words retracted, or deleted here, before their file comes: the file shows nowhere and its bytes are not kept
 } {*}$::mf::common -body {
     ::cf::hello
+    set n [llength [::cf::kept]]
     set a [::cf::id]; set b [::cf::id]; set d [::cf::id]
     ::cf::feed [::cf::first $a $b "taken back"]
     ::cf::feed [::cf::stanza $d [::cf::mime $d "deleted" "" [list Chat-Delete <$b>]]]
@@ -403,8 +411,8 @@ test chatmail-the-file-of-a-message-taken-back {
     ::cf::feed [::cf::first $x $y "deleted here"]
     c message messagestore deleteRows [::cf::bob] [list [row_id_of c [::cf::bob] [dict get [lindex [::cf::rows] end] timestamp]]]
     ::cf::feed [::cf::second $y -url https://upload.example.org/get/8/encrypted.asc]
-    lappend out [llength [::cf::rows]]
-} -result {{1 0} 1}
+    lappend out [llength [::cf::rows]] [expr {[llength [::cf::kept]] - $n}]
+} -result {{1 0} 1 0}
 
 test chatmail-another-key-of-the-same-address-brings-no-file {
     the promised Message-ID in a mail signed with a key the address has since: whoever holds the new one is not known to have written the words, so it is a message of its own
