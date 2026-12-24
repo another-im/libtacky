@@ -74,11 +74,17 @@
 #   that many addresses share it, so a guessed one that matches is a
 #   likelihood and no proof.
 #
+# - A call the stranger rule turned away while the call tier could not know
+#   everything the account knows (client.tcl CallersSure) is kept too, a
+#   `c:` row sealed as the messages are (`keep_call`), beside the inbox and
+#   not counted in its caps: the unlock shows it as a missed call.
+#
 # Where nothing is sealed the message is acked and dropped (counted and
 # logged, client.tcl): an account with no public key in accounts.db (no
 # full client of it has run yet), and an inbox
 # past MAX_ROWS rows or MAX_BYTES bytes, which a call tier left up for weeks
-# on a busy account could reach.
+# on a busy account could reach. What such a message says of whom the account
+# knows is still taken into the hints (client.tcl CallInboxKeep).
 
 package require tacky::crypto
 
@@ -88,6 +94,8 @@ namespace eval ::tacky::callinbox {
     variable LABEL tacky-callinbox-v1
     variable MAX_ROWS 50000
     variable MAX_BYTES [expr {64 * 1024 * 1024}]
+    # The callers whose turned-away call is kept (`keep_call`), at most.
+    variable CALLS_MAX 100
     # The element a sealed page of the account archive is kept in
     # (CallInboxWalk), the archive's <result/>s as they came, in order.
     variable PAGE_NS https://ns.another.im/callinbox/0
@@ -300,6 +308,69 @@ proc ::tacky::callinbox::open_row {client envelope} {
         error "not a call inbox row"
     }
     list $at [::tacky::core::xml::parse $xml]
+}
+
+# A call from BARE turned away with a doubt (the header), kept for the
+# unlock: SID, whether it was a VIDEO call, when it came (AT, microseconds).
+# One a caller, the last; a new caller past CALLS_MAX is not kept. Its key
+# has hashes of the caller (short, as in the hints) and of the sid, so that
+# `drop_call` finds it. Returns 1 when it was kept.
+proc ::tacky::callinbox::keep_call {callStore jid salt bare sid video at} {
+    variable MODULE
+    variable LABEL
+    variable CALLS_MAX
+    set acc [call_account $callStore $jid]
+    if {$acc eq ""} { return 0 }
+    set pub [$callStore module_get $acc $MODULE pub]
+    if {[string length $pub] != 32} { return 0 }
+    set caller c:[hint_key $salt [jid norm $bare]]:
+    set old {}
+    set others 0
+    foreach k [CallKeys $callStore $acc] {
+        if {[string first $caller $k] == 0} { lappend old $k } else { incr others }
+    }
+    if {$others >= $CALLS_MAX} { return 0 }
+    set call [dict create body {} tail {} children {} ns $::tacky::callinbox::PAGE_NS \
+        attrs [dict create jid [jid norm $bare] sid $sid video $video] tag call]
+    set plain [encoding convertto utf-8 "v1\n$at\n[::tacky::core::xml::write $call]"]
+    $callStore commit [list \
+        {*}[lmap k $old { ::tacky::core::storage::op_module_delete $acc $MODULE $k }] \
+        [::tacky::core::storage::op_module_put $acc $MODULE $caller[KeyedHash $salt call $sid 8] \
+            [::tacky::crypto::box_seal $LABEL $pub $plain]]]
+    return 1
+}
+
+proc ::tacky::callinbox::CallKeys {callStore acc} {
+    variable MODULE
+    [$callStore db] eval {
+        SELECT key FROM module_state
+        WHERE account_id = $acc AND module = $MODULE AND substr(key, 1, 2) = 'c:'
+    }
+}
+
+# The call SID is kept no more: it rang after all, or another device of
+# ours answered it.
+proc ::tacky::callinbox::drop_call {callStore jid salt sid} {
+    variable MODULE
+    set acc [call_account $callStore $jid]
+    if {$acc eq ""} return
+    set h [KeyedHash $salt call $sid 8]
+    set ops [lmap k [CallKeys $callStore $acc] {
+        if {[lindex [split $k :] 2] ne $h} continue
+        ::tacky::core::storage::op_module_delete $acc $MODULE $k
+    }]
+    if {[llength $ops]} { $callStore commit $ops }
+}
+
+# The kept calls, as `rows` gives the messages: {key envelope ...}.
+proc ::tacky::callinbox::calls {callStore jid} {
+    variable MODULE
+    set acc [call_account $callStore $jid]
+    if {$acc eq ""} { return {} }
+    [$callStore db] eval {
+        SELECT key, value FROM module_state
+        WHERE account_id = $acc AND module = $MODULE AND substr(key, 1, 2) = 'c:'
+    }
 }
 
 # Every counter dropped: accounts.db closed (storage CloseStore), and the

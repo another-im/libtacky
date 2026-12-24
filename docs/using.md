@@ -169,10 +169,14 @@ keep the call tier's device key ungated. Then:
   are those of the moment the main tier closed. A caller who was no
   contact then waits up to 5 seconds for the server's contact list and
   the archive, so a contact added on another device meanwhile still
-  rings. When libtacky cannot tell who is a stranger (no answer in that
-  time, or the main tier not closed once since the update), the call
-  rings. Whatever was refused is judged again when the main tier opens,
-  and shows as a missed call if the caller is a contact by then. Turning
+  rings. When something could not be read in that time, whoever is still
+  not known is refused all the same. Such a call is not lost. It
+  rings late, after its `<Blocked>`, if an answer then names the caller
+  within the ring, and otherwise shows as a missed call when the main tier
+  opens (`reason` `stranger`), whoever called. Only where the main tier was
+  not closed once since the update does every call ring. Any other refused
+  call is judged again when the main tier opens, and shows as a missed call
+  if the caller is a contact by then. Turning
   the setting on or off on another device counts here from the next
   unlock.
 - Since 1.1.9 each fresh session in `call` also walks the account's

@@ -3042,24 +3042,6 @@ test ring-a-contact-added-or-written-to-while-away-rings \
     } -result {{{} {} {} 1} {{n1 w1} {n1 w1} {} 1} {{n1 missed}} {{n2 w2} {n2 w2} {} 0}}
 
 foreach {name says do} {
-    no-answer {neither the roster nor the archive answers in time} {
-        set ::tacky_calls::ROSTER_WAIT_MS 20
-        ringtest_propose $c s1 eve@example.net/x
-        after 60 {set ::closetest_wait 1}
-        vwait ::closetest_wait
-        set ::tacky_calls::ROSTER_WAIT_MS 5000
-    }
-    refused {the server refuses the roster} {
-        ringtest_propose $c s1 eve@example.net/x
-        foreach st [$c conn get_written] {
-            if {[xsearch $st query -ns jabber:iq:roster -get node] ne ""} { walktest_refuse $c $st internal-server-error }
-        }
-    }
-    walk-stopped {the archive walk stops before its end} {
-        ringtest_propose $c s1 eve@example.net/x
-        callstate_roster $c {}
-        walktest_refuse $c [walktest_query $c] internal-server-error
-    }
     old-hints {the hints are 1.5.0-beta1's, which say nothing of calls} {
         set h [::tacky::callinbox::hints [t storage store] alice@example.com]
         dict unset h calls
@@ -3072,14 +3054,6 @@ foreach {name says do} {
             [[t storage store] account_find alice@example.com] callinbox hints]]
         set c [callstate_ready alice@example.com]
         ringtest_propose $c s1 eve@example.net/x
-    }
-    inbox-full {the inbox takes no more, so nobody saw whom our other devices wrote to} {
-        set max $::tacky::callinbox::MAX_ROWS
-        set ::tacky::callinbox::MAX_ROWS 0
-        walktest_answer $c [walktest_query $c] {}
-        ringtest_propose $c s1 eve@example.net/x
-        callstate_roster $c {}
-        set ::tacky::callinbox::MAX_ROWS $max
     }
     roster-not-written {the server's roster names them and accounts.db could not be written} {
         walktest_answer $c [walktest_query $c] {}
@@ -3099,6 +3073,237 @@ foreach {name says do} {
             lrange [ringtest_seen $c] 0 2
         }] -result {s1 s1 {}}
 }
+
+# The calls the locked tier left for the unlock to show, as the unlocked
+# history has them: who, how it ended and how often.
+proc ringtest_history {{K2 ""}} {
+    if {$K2 ne ""} { t storage unlock -mainKey $K2 }
+    set f [callstate_ready alice@example.com]
+    # As once the rings are over.
+    $f CallInboxCalls 1
+    lmap m [$f message call_history] {
+        list [dict get $m chat_jid] [dict get $m content state] [dict get $m content sid]
+    }
+}
+
+proc ringtest_sleep {ms} {
+    after $ms {set ::closetest_wait 1}
+    vwait ::closetest_wait
+}
+
+# In each, $c is a locked client with calls_from_strangers 0, bob@example.com
+# its one contact, and something keeps it from knowing whom else the account
+# has come to know since the lock. eve@example.net is named by nothing.
+foreach {name says do} {
+    no-answer {neither the roster nor the archive answers in time} {
+        set ::tacky_calls::ROSTER_WAIT_MS 20
+        ringtest_propose $c s1 eve@example.net/x
+        after 60 {set ::closetest_wait 1}
+        vwait ::closetest_wait
+        set ::tacky_calls::ROSTER_WAIT_MS 5000
+    }
+    refused {the server refuses the roster} {
+        ringtest_propose $c s1 eve@example.net/x
+        foreach st [$c conn get_written] {
+            if {[xsearch $st query -ns jabber:iq:roster -get node] ne ""} { walktest_refuse $c $st internal-server-error }
+        }
+    }
+    walk-stopped {the archive walk stops before its end} {
+        ringtest_propose $c s1 eve@example.net/x
+        callstate_roster $c {}
+        walktest_refuse $c [walktest_query $c] internal-server-error
+    }
+    inbox-full {the inbox takes no more, so nobody saw whom our other devices wrote to} {
+        set max $::tacky::callinbox::MAX_ROWS
+        set ::tacky::callinbox::MAX_ROWS 0
+        walktest_answer $c [walktest_query $c] {}
+        ringtest_propose $c s1 eve@example.net/x
+        callstate_roster $c {}
+        set ::tacky::callinbox::MAX_ROWS $max
+    }
+    walk-longer-than-the-wait {the roster is in and the archive walk is still running when the wait ends} {
+        set ::tacky_calls::ROSTER_WAIT_MS 20
+        ringtest_propose $c s1 eve@example.net/x
+        callstate_roster $c {bob@example.com both}
+        walktest_answer $c [walktest_query $c] [list \
+            e1 [told_stamp -50] [walktest_msg bob@example.com/x alice@example.com o1 "one of a long backlog"]] false
+        ringtest_sleep 60
+        set ::tacky_calls::ROSTER_WAIT_MS 5000
+    }
+    page-cap {the walk ends at its page cap} {
+        set pages $::tacky_client::CALL_WALK_PAGES
+        set ::tacky_client::CALL_WALK_PAGES 1
+        walktest_answer $c [walktest_query $c] [list \
+            e1 [told_stamp] [walktest_msg eve@example.net/x alice@example.com o1 "spam"]] false
+        set ::tacky_client::CALL_WALK_PAGES $pages
+        ringtest_propose $c s1 eve@example.net/x
+        callstate_roster $c {bob@example.com both}
+    }
+    filled-inbox {the inbox filled up while locked} {
+        walktest_answer $c [walktest_query $c] {}
+        set max $::tacky::callinbox::MAX_ROWS
+        set ::tacky::callinbox::MAX_ROWS 2
+        foreach i {1 2 3} {
+            $c conn feed [closetest_chat alice@example.com eve@example.net/x f$i "x"]
+        }
+        ringtest_propose $c s1 eve@example.net/x
+        callstate_roster $c {bob@example.com both}
+        set ::tacky::callinbox::MAX_ROWS $max
+    }
+} {
+    test ring-whom-the-call-tier-does-not-know-is-refused-and-missed-$name \
+        "the rule stays on where the locked tier could not read everything: who is in neither the hints nor the roster does not ring and is not answered, is told as <Blocked> once, and the unlock shows the missed call: $says" \
+        {*}$tiers_env -body [string map [list DO $do] {
+            set c [ringtest_locked $K1 $K2 0]
+            DO
+            set out [list [lrange [ringtest_seen $c] 0 2]]
+            # Bob rings all the same.
+            ringtest_retract $c s1 eve@example.net/x
+            ringtest_propose $c b1 bob@example.com/phone
+            ringtest_retract $c b1 bob@example.com/phone
+            lappend out [lindex [ringtest_seen $c] 0] [lsort [ringtest_history $K2]] \
+                [[[t storage store] db] onecolumn {SELECT count(*) FROM module_state WHERE key LIKE 'c:%'}]
+        }] -result {{{} {} eve@example.net} b1 {{bob@example.com missed b1} {eve@example.net missed s1}} 0}
+}
+
+# Whoever is no stranger rings in the same states.
+foreach {state do} {
+    full {
+        walktest_answer $c [walktest_query $c] {}
+        set ::tacky::callinbox::MAX_ROWS 0
+    }
+    page-cap {
+        set ::tacky_client::CALL_WALK_PAGES 1
+        walktest_answer $c [walktest_query $c] [list \
+            e1 [told_stamp] [walktest_msg eve@example.net/x alice@example.com o1 "spam"]] false
+    }
+    walking {
+        walktest_answer $c [walktest_query $c] [list \
+            e1 [told_stamp] [walktest_msg eve@example.net/x alice@example.com o1 "spam"]] false
+    }
+} {
+    test ring-no-contacts-call-is-lost-by-the-stranger-rule-$state \
+        "a contact in the hints, a gateway's user, one written to from the laptop since the lock, one in the server's roster alone and one written to in an archived page ring while the tier cannot know everything: $state" \
+        {*}$tiers_env -body [string map [list DO $do] {
+            set max $::tacky::callinbox::MAX_ROWS
+            set pages $::tacky_client::CALL_WALK_PAGES
+            set wait $::tacky_calls::ROSTER_WAIT_MS
+            set ::tacky_calls::ROSTER_WAIT_MS 40
+            try {
+                set c [ringtest_locked $K1 $K2 0 {bob@example.com both telegram.example.com to}]
+                DO
+                $c conn feed [told_wrote wrote@example.net]
+                foreach {sid from} {c1 bob@example.com/phone c2 77@telegram.example.com/gw c3 wrote@example.net/x} {
+                    ringtest_propose $c $sid $from
+                    ringtest_retract $c $sid $from
+                }
+                set out [list [ringtest_seen $c]]
+                ringtest_propose $c c4 new@example.net/x
+                callstate_roster $c {bob@example.com both telegram.example.com to new@example.net from}
+                ringtest_sleep 80
+                ringtest_retract $c c4 new@example.net/x
+                lappend out [ringtest_seen $c]
+            } finally {
+                set ::tacky::callinbox::MAX_ROWS $max
+                set ::tacky_client::CALL_WALK_PAGES $pages
+                set ::tacky_calls::ROSTER_WAIT_MS $wait
+            }
+            set out
+        }] -result {{{c1 c2 c3} {c1 c2 c3} {} 0} {{c1 c2 c3 c4} {c1 c2 c3 c4} {} 1}}
+}
+
+test ring-a-call-turned-away-too-early-rings-once-its-caller-is-known \
+    {the wait ended before the roster and the walk were in and both callers were turned away; the roster's late answer names one, the walk's next page shows the laptop wrote to the other: each rings then, what is left of the ring, and no missed call of theirs is left behind} \
+    {*}$tiers_env -body {
+        set wait $::tacky_calls::ROSTER_WAIT_MS
+        set ::tacky_calls::ROSTER_WAIT_MS 20
+        try {
+            set c [ringtest_locked $K1 $K2 0]
+            ringtest_propose $c n1 new@example.net/x
+            ringtest_propose $c w1 wrote@example.net/x
+            ringtest_propose $c s1 eve@example.net/x
+            ringtest_sleep 60
+            set out [list [ringtest_seen $c]]
+            callstate_roster $c {bob@example.com both new@example.net to}
+            lappend out [lindex [ringtest_seen $c] 0]
+            ringtest_retract $c n1 new@example.net/x
+            walktest_answer $c [walktest_query $c] [list \
+                e1 [told_stamp] [walktest_msg alice@example.com/laptop wrote@example.net o1 "call me"]]
+            lappend out [lindex [ringtest_seen $c] 0]
+            ringtest_retract $c w1 wrote@example.net/x
+            lappend out [lsort [ringtest_history $K2]]
+        } finally { set ::tacky_calls::ROSTER_WAIT_MS $wait }
+    } -result {{{} {} {new@example.net wrote@example.net eve@example.net} 1} n1 {n1 w1} {{eve@example.net missed s1} {new@example.net missed n1} {wrote@example.net missed w1}}}
+
+test ring-a-call-turned-away-and-given-up-does-not-ring-late \
+    {the caller gave up, or our laptop took the call, before the roster's late answer names them: nothing rings; the first is a missed call at the unlock, the second none} \
+    {*}$tiers_env -body {
+        set wait $::tacky_calls::ROSTER_WAIT_MS
+        set ::tacky_calls::ROSTER_WAIT_MS 20
+        try {
+            set c [ringtest_locked $K1 $K2 0]
+            ringtest_propose $c n1 new@example.net/x
+            ringtest_propose $c l1 laptop@example.net/x
+            ringtest_sleep 60
+            ringtest_retract $c n1 new@example.net/x
+            $c conn feed [j message -from alice@example.com -to alice@example.com/res {
+                j sent -ns urn:xmpp:carbons:2 {
+                    j forwarded -ns urn:xmpp:forward:0 {
+                        j #as-is [walktest_jmi proceed l1 alice@example.com/laptop laptop@example.net/x]
+                    }
+                }
+            }]
+            callstate_roster $c {new@example.net to laptop@example.net to}
+            list [lrange [ringtest_seen $c] 0 1] [ringtest_history $K2]
+        } finally { set ::tacky_calls::ROSTER_WAIT_MS $wait }
+    } -result {{{} {}} {{new@example.net missed n1}}}
+
+test ring-an-unlock-while-a-turned-away-call-still-rings \
+    {the phone is unlocked while two calls the locked tier could not judge still ring: the unlocked client rings the contact's by its own walk; the other's is no missed call before its ring is over, and is one then} \
+    {*}$tiers_env -body {
+        set ring $::tacky_calls::RING_TIMEOUT_MS
+        set wait $::tacky_calls::ROSTER_WAIT_MS
+        set ::tacky_calls::ROSTER_WAIT_MS 20
+        set ::tacky_calls::RING_TIMEOUT_MS 3000
+        try {
+            set c [ringtest_locked $K1 $K2 0]
+            ringtest_propose $c n1 new@example.net/x
+            ringtest_propose $c s1 eve@example.net/x
+            ringtest_sleep 60
+            closetest_capture
+            t storage unlock -mainKey $K2
+            set f [callstate_ready alice@example.com]
+            callstate_roster $f {bob@example.com both new@example.net both}
+            walktest_answer $f [walktest_query $f] [list \
+                e1 [told_stamp] [walktest_jmi propose n1 new@example.net/x alice@example.com] \
+                e2 [told_stamp] [walktest_jmi propose s1 eve@example.net/x alice@example.com]]
+            set out [list [lmap e [closetest_events calls <Incoming>] { dict get $e -sid }] [llength [$f message call_history]]]
+            $f conn feed [callstate_jmi alice@example.com retract n1 new@example.net/x]
+            ringtest_sleep 3400
+            lappend out [lsort [lmap m [$f message call_history] { list [dict get $m chat_jid] [dict get $m content sid] }]]
+        } finally {
+            set ::tacky_calls::RING_TIMEOUT_MS $ring
+            set ::tacky_calls::ROSTER_WAIT_MS $wait
+        }
+    } -result {n1 0 {{eve@example.net s1} {new@example.net n1}}}
+
+test ring-the-unlock-shows-one-missed-call-a-caller-and-a-bounded-number \
+    {the calls the locked tier could not judge outlive its process and are kept sealed, one a caller, the last, and no more than CALLS_MAX of them} \
+    {*}$tiers_env -body {
+        set max $::tacky::callinbox::CALLS_MAX
+        set ::tacky::callinbox::CALLS_MAX 3
+        try {
+            set c [ringtest_locked $K1 $K2 0]
+            foreach {sid who} {a1 j\u00fcrgen b1 b a2 j\u00fcrgen c1 c d1 d} {
+                ringtest_propose $c $sid [subst $who]@example.net/x
+            }
+            callstate_roster $c {bob@example.com both}
+            walktest_refuse $c [walktest_query $c] internal-server-error
+            set raw [[[t storage store] db] eval {SELECT key, value FROM module_state WHERE key LIKE 'c:%'}]
+            list [expr {[llength $raw] / 2}] [string match *example.net* $raw] \
+                [lsort [lmap r [ringtest_history $K2] { lrange $r 0 2 }]]
+        } finally { set ::tacky::callinbox::CALLS_MAX $max }
+    } -result [list 3 0 [list {b@example.net missed b1} {c@example.net missed c1} [list j\u00fcrgen@example.net missed a2]]]
 
 test ring-a-server-without-an-archive-still-knows-its-strangers \
     {the walk refused as a service the server has not: the roster alone decides, and a stranger is refused} \
@@ -3174,11 +3379,6 @@ proc ringtest_walk {c results {complete true}} {
     }]] $complete
 }
 
-proc ringtest_sleep {ms} {
-    after $ms {set ::closetest_wait 1}
-    vwait ::closetest_wait
-}
-
 # In each, $c is a locked client with calls_from_strangers 0, its walk asked
 # for and unanswered; new@example.net is a contact the hints do not name.
 foreach {name says do result} {
@@ -3204,24 +3404,24 @@ foreach {name says do result} {
         lappend out [ringtest_order]
         callstate_roster $c {new@example.net both}
     } {started {started {ring n1} {missed n1} {done 1}}}
-    no-answer {no roster comes, and the wait ends by itself} {
+    no-answer {no roster comes, the wait ends by itself and the caller, whom nothing known here names, is refused} {
         ringtest_walk $c {{e1 propose n1 new@example.net/x}}
         lappend out [ringtest_order]
         ringtest_sleep 300
-    } {started {started {ring n1} {done 1}}}
+    } {started {started {blocked new@example.net} {done 1}}}
     session-lost {the session is lost for good while the call waits} {
         ringtest_walk $c {{e1 propose n1 new@example.net/x}}
         $c conn fire_disconnect "link lost"
         lappend out [ringtest_order]
         ringtest_sleep 300
-    } {started {started {ring n1} {done 1}}}
+    } {started {started {blocked new@example.net} {done 1}}}
     new-session {a fresh session's walk begins while the last one's call waits: one word of each walk} {
         ringtest_walk $c {{e1 propose n1 new@example.net/x}}
         set c [callstate_ready alice@example.com]
         lappend out [ringtest_order]
         ringtest_sleep 300
         ringtest_walk $c {}
-    } {{started started} {started started {ring n1} {done 1} {done 0}}}
+    } {{started started} {started started {blocked new@example.net} {done 1} {done 0}}}
     unlocked {the store is unlocked while the call waits: the full client judges it by its own walk} {
         ringtest_walk $c {{e1 propose n1 new@example.net/x}}
         lappend out [ringtest_order]
