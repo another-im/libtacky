@@ -364,10 +364,13 @@ proc ::tacky::xmpp::session::sm::Sent {S node op {bytes 0}} {
 }
 
 # Whether $node is the request (an iq get or set) with $id addressed to $to
-# ("" for none: the server), as session::withdraw names one.
+# ("" for none: the server), as session::withdraw names one, or the message.
 proc ::tacky::xmpp::session::sm::IsRequest {node id to} {
-    if {[dict get $node tag] ne "iq"} { return 0 }
     set attrs [dict get $node attrs]
+    if {[dict get $node tag] eq "message"} {
+        return [expr {[dict getdef $attrs id ""] eq $id && [dict getdef $attrs to ""] eq $to}]
+    }
+    if {[dict get $node tag] ne "iq"} { return 0 }
     return [expr {[dict getdef $attrs type ""] in {get set}
         && [dict getdef $attrs id ""] eq $id && [dict getdef $attrs to ""] eq $to}]
 }

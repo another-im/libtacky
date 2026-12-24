@@ -82,6 +82,33 @@ used, and extra headers and pings are not available.
 with no UI: `tackyd SCRIPT ?ARG ...?`, or the program it carries,
 `tackyd stickers`.
 
+A program with a C extension of its own (since 1.5.0) names it in a table and
+links `dist/tackyd_main.o`, as it is, beside the archive (`embed/tackyd.h`):
+
+    #include "tackyd.h"
+    extern int Mine_Init(Tcl_Interp *);
+    const TackydPackage tackyd_packages[] = {{"Mine", Mine_Init}, {NULL, NULL}};
+
+    c++ -o program packages.o mine.o dist/tackyd_main.o dist/libtacky.a \
+        -pthread -ldl -lz -lm -lrt
+
+`dist/embed-cflags` holds the flags the archive was compiled with, for a host
+that compiles an entry point of its own over `embed/extensions.h`.
+
+### Parts for a gateway
+
+A gateway is a component (`tacky::xmpp::component`,
+tacky/xmpp/component/README.md). Since 1.5.0 the library has the parts most of
+them need, none of which loads a client or a store:
+
+- `jid nick-safe NAME` makes a foreign name into a nick every server routes,
+  `jid nick-fold NICK` gives the form two nicks are the same by.
+- `tacky::xmpp::component upload` finds the server's upload service and gets
+  slots from it.
+- `tacky::xmpp::share::read` and `::nodes` read and write the files a message
+  shares.
+- `tacky::core::child` runs a helper program and speaks JSON lines with it.
+
 ## Storage layout
 
 Three directories, each overridable with `-config-dir`, `-data-dir` and
@@ -169,10 +196,14 @@ keep the call tier's device key ungated. Then:
   are those of the moment the main tier closed. A caller who was no
   contact then waits up to 5 seconds for the server's contact list and
   the archive, so a contact added on another device meanwhile still
-  rings. When libtacky cannot tell who is a stranger (no answer in that
-  time, or the main tier not closed once since the update), the call
-  rings. Whatever was refused is judged again when the main tier opens,
-  and shows as a missed call if the caller is a contact by then. Turning
+  rings. When something could not be read in that time, whoever is still
+  not known is refused all the same. Such a call is not lost. It
+  rings late, after its `<Blocked>`, if an answer then names the caller
+  within the ring, and otherwise shows as a missed call when the main tier
+  opens (`reason` `stranger`), whoever called. Only where the main tier was
+  not closed once since the update does every call ring. Any other refused
+  call is judged again when the main tier opens, and shows as a missed call
+  if the caller is a contact by then. Turning
   the setting on or off on another device counts here from the next
   unlock.
 - Since 1.1.9 each fresh session in `call` also walks the account's
@@ -205,7 +236,8 @@ A host started with the option `-error-detail 1` (`--error-detail 1` for
 `tackyd-json`; since 1.5.0) gets a fourth element in an error reply when a
 stanza error is behind it, with the defined condition and the type (RFC
 6120, 8.3). Without the option an error reply always has three elements, as
-before 1.5.0, so turn it on only in a host whose reader takes four:
+before 1.5.0, so turn it on only in a host whose reader takes four. An
+older library does not know the option and does not start with it:
 
     ["error", 1, "Not possible here", {"condition": "forbidden", "type": "auth"}]
 

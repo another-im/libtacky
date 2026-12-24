@@ -21,7 +21,7 @@ tests/client/mock_session.tcl); the namespace was `::tacky::session` until
     tacky::xmpp::session::open -command CB            -> handle (tackysessionN)
     tacky::xmpp::session::configure H ?-option value ...?
     tacky::xmpp::session::connect H | close H | destroy H
-    tacky::xmpp::session::send H NODE | withdraw H ID ?TO? -> N | handled H N | durable H | durable_all
+    tacky::xmpp::session::send H NODE ?QUEUE? | withdraw H ID ?TO? -> N | handled H N | durable H | durable_all
     tacky::xmpp::session::suspend H | network_changed H       -> 0|1
     tacky::xmpp::session::active H 0|1 | online H 0|1          (online -> 0|1)
     tacky::xmpp::session::console H 0|1 -> backlog | console_ring H COUNT ?BYTES?
@@ -88,6 +88,9 @@ unacknowledged or queued while no stream was up (sm.tcl HoldRoomPms). Nor a requ
 withdrew (`withdraw H ID ?TO?`: its iq timeout answered the caller, so the
 server is not to get it later), which comes off the pending and the
 unacknowledged queue alike.
+
+`send H NODE 0` (since 1.5.0) keeps nothing for a later stream: 1 when the
+stanza was handed to this ready one, 0 when it was dropped for want of one.
 
 The `-option`s of `configure` are the ones the Rust session's settings took
 (ext/core/tackycore.c's SettingsCmd until 2026-10-07), with the same names,

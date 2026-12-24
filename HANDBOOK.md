@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 715 methods, 265 events, 269 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 715 methods, 266 events, 269 types.
 
 ## Contents
 
@@ -106,6 +106,7 @@ libtacky is a headless XMPP client: a host drives it with requests and gets back
   - [tacky::core::keyring (tacky/core)](#tackycorekeyring-tackycore)
   - [tacky::core::build (tacky/core)](#tackycorebuild-tackycore)
   - [tacky::core::clock (tacky/core)](#tackycoreclock-tackycore)
+  - [tacky::core::child (tacky/core)](#tackycorechild-tackycore)
   - [tacky::core::zip (tacky/core)](#tackycorezip-tackycore)
   - [tacky::media (tacky/media)](#tackymedia-tackymedia)
   - [tacky::media::native (tacky/media)](#tackymedianative-tackymedia)
@@ -228,6 +229,33 @@ used, and extra headers and pings are not available.
 with no UI: `tackyd SCRIPT ?ARG ...?`, or the program it carries,
 `tackyd stickers`.
 
+A program with a C extension of its own (since 1.5.0) names it in a table and
+links `dist/tackyd_main.o`, as it is, beside the archive (`embed/tackyd.h`):
+
+    #include "tackyd.h"
+    extern int Mine_Init(Tcl_Interp *);
+    const TackydPackage tackyd_packages[] = {{"Mine", Mine_Init}, {NULL, NULL}};
+
+    c++ -o program packages.o mine.o dist/tackyd_main.o dist/libtacky.a \
+        -pthread -ldl -lz -lm -lrt
+
+`dist/embed-cflags` holds the flags the archive was compiled with, for a host
+that compiles an entry point of its own over `embed/extensions.h`.
+
+### Parts for a gateway
+
+A gateway is a component (`tacky::xmpp::component`,
+tacky/xmpp/component/README.md). Since 1.5.0 the library has the parts most of
+them need, none of which loads a client or a store:
+
+- `jid nick-safe NAME` makes a foreign name into a nick every server routes,
+  `jid nick-fold NICK` gives the form two nicks are the same by.
+- `tacky::xmpp::component upload` finds the server's upload service and gets
+  slots from it.
+- `tacky::xmpp::share::read` and `::nodes` read and write the files a message
+  shares.
+- `tacky::core::child` runs a helper program and speaks JSON lines with it.
+
 ## Storage layout
 
 Three directories, each overridable with `-config-dir`, `-data-dir` and
@@ -315,10 +343,14 @@ keep the call tier's device key ungated. Then:
   are those of the moment the main tier closed. A caller who was no
   contact then waits up to 5 seconds for the server's contact list and
   the archive, so a contact added on another device meanwhile still
-  rings. When libtacky cannot tell who is a stranger (no answer in that
-  time, or the main tier not closed once since the update), the call
-  rings. Whatever was refused is judged again when the main tier opens,
-  and shows as a missed call if the caller is a contact by then. Turning
+  rings. When something could not be read in that time, whoever is still
+  not known is refused all the same. Such a call is not lost. It
+  rings late, after its `<Blocked>`, if an answer then names the caller
+  within the ring, and otherwise shows as a missed call when the main tier
+  opens (`reason` `stranger`), whoever called. Only where the main tier was
+  not closed once since the update does every call ring. Any other refused
+  call is judged again when the main tier opens, and shows as a missed call
+  if the caller is a contact by then. Turning
   the setting on or off on another device counts here from the next
   unlock.
 - Since 1.1.9 each fresh session in `call` also walks the account's
@@ -351,7 +383,8 @@ A host started with the option `-error-detail 1` (`--error-detail 1` for
 `tackyd-json`; since 1.5.0) gets a fourth element in an error reply when a
 stanza error is behind it, with the defined condition and the type (RFC
 6120, 8.3). Without the option an error reply always has three elements, as
-before 1.5.0, so turn it on only in a host whose reader takes four:
+before 1.5.0, so turn it on only in a host whose reader takes four. An
+older library does not know the option and does not start with it:
 
     ["error", 1, "Not possible here", {"condition": "forbidden", "type": "auth"}]
 
@@ -878,7 +911,7 @@ The typed keys (`setting set` refuses a value outside its type and bounds; read-
 | `attachment_autofetch_foreign` | installation | bool | `0` | 1.2.2 | Auto-download from any host, not only the account's own server. |
 | `attachment_autofetch_max` | installation | int 0..4294967296 | `5242880` | 1.2.2 | The largest file auto-downloaded, in bytes. |
 | `attachment_autofetch_stickers` | installation | `contacts` / `never` / `anyone` | `contacts` | 1.2.2 | The same for a sticker. |
-| `calls_from_strangers` | account | bool | `0` | 1.2.0 | A stranger may ring; unset follows messages_from_strangers. Since 1.5.0 it holds while the main tier is closed too (storage `call`), by the value and the contacts as the main tier closed, the server's roster and what our other devices wrote since; where they cannot be read, or no full client has closed the main tier since the update, the call rings. An account's privacy choice since 1.4.0 (`setting set -acc A`; the installation's value only the starting value of an account without its own until its first read of the sync store, where a device that chose nothing takes the account's value, and an installation write that changes it sets every account's): synced to the account's devices unless `privacy_local`. |
+| `calls_from_strangers` | account | bool | `0` | 1.2.0 | A stranger may ring; unset follows messages_from_strangers. Since 1.5.0 it holds while the main tier is closed too (storage `call`), by the value and the contacts as the main tier closed, the server's roster and what our other devices wrote since; whoever none of them names is refused, also where one could not be read (the call then shows as missed at the unlock); only where no full client has closed the main tier since the update does every call ring. An account's privacy choice since 1.4.0 (`setting set -acc A`; the installation's value only the starting value of an account without its own until its first read of the sync store, where a device that chose nothing takes the account's value, and an installation write that changes it sets every account's): synced to the account's devices unless `privacy_local`. |
 | `chatmail_enabled` | account | bool | `0` | 1.5.0 | Delta Chat through the domain's mail gateway (module `chatmail`), and with it the account's OpenPGP key (module `ox`). Taken at once, both ways. |
 | `contacts_first` | account | bool | `0` | 1.4.0 | The host's: ask a stranger to add us before writing to them. libtacky reads none of it and syncs it as a privacy choice (1 the private value). |
 | `edit_attention_minutes` | installation | int 0..525600 | `60` | 1.4.0 | A peer's correction later than this many minutes makes a read message unread again; 0 is off. |
@@ -1063,7 +1096,7 @@ The chat list: one row per chat with its last message, unread counts and pin ord
 
 `QuickAction`: One XEP-0439 action a message offers (Message.actions, since 1.1.7): a button that answers the sender, such as a bot's inline keyboard over a gateway; pressed with `message select_action`. `app`: Since 1.4.0 (https://ns.another.im/mtproto/1's \<webapps/\>, docs/protocol/mtproto-1.md "Web apps"): true when the message marks the button as a web app of the sender's; open it with `mtproto webapp_open` `ref` = app_ref. Pressing it with `message select_action` is still allowed, and a gateway then answers with the page's plain url as a line. Absent (false) on a button of ours. Shown only on a message from a bot on a gateway the account is registered with that lists https://ns.another.im/mtproto/1 (judged when the row is read: a row stored before the gateway's features were known shows it once they are). When the gateway's answer comes or changes (the roster arriving after sign-in, a registration mid-session, a gateway leaving the roster), the bot's rows with a mark are told again as message \<Edited\>. `app_ref`: Since 1.4.0: the sender's opaque token for the web app, at most 2048 characters, given back as `mtproto webapp_open` `ref`. Present with `app`. `id`: The action's id as the sender gave it, what select_action names. `label`: What the button shows: the sender's label, cleaned of control characters and cut to 64 characters, else the id.
 
-`MessageContent`: What a row carries besides the text: a call record, a room invite, a group-call invite, search matches, attachments. Switch on `type` and tolerate kinds you do not know. `accuracy`: `location` only (XEP-0080, since 1.0.0-beta8): horizontal accuracy in metres, absent when not known. `active`: `call_invite`: whether we are in that call right now. `actor`: `service` only (since 1.1.5): who did it, as its sender named it; '' when it did not say. `address`: `location` only (since 1.1.5): the place's address, its XEP-0080 street, locality, postal code and country joined, else its text; '' for none. `attachments`: `media` only. `attrs`: `service` only (since 1.1.5): the kind's own attributes as sent: `period` (seconds, `ttl`), `emoji` (`theme`), `text` (`custom`, `gift`). `body`: `text`, which since 1.0.0-rc5 may be '' (a message sent with an empty \<body/\>, or edited to one, is kept: hosts render it as an empty message); since 1.0.0-beta8 `location` (its geo: URI); on `unreadable` an English line saying how many messages cannot be read; since 1.0.0-beta4 on `omemo_session` an English line saying which device the OMEMO 0.3 session is with; and on `invite` and `call_invite` the text that reads as the invitation for anything not drawing it (for `call_invite` the sender's body, or one tacky wrote for a bodyless invite; for `invite` since 1.2.6 always tacky's own words, "\<inviter\> invites you to the room \<room\>" or "Invitation to the room \<room\>", never the body it came with: a server writes the room's password into the body of an invite it relays, and the password stays out of the body, previews and notifications). Since 1.1.5 also `contact` and `poll` (the fallback text a client without them shows) and `service` (an English line tacky words from kind and attrs, else the sender's body). `by`: Since 1.3.0-rc8. On the `mls_stranger` and `mls_channel` rows a 1.3 beta stored: who added the device, or turned MLS on or off. `caption`: `media` only. `count`: Since 1.0.0-beta2. `unreadable` only: how many OMEMO messages of the day this device could not read, `not_for_us` plus `crypto` plus `unknown_sender`. Since 1.3.0-rc5 `schedule_cancelled`: how many scheduled messages were cancelled. `crypto`: Since 1.0.0-beta2. `unreadable` only: how many of `count` were keyed for this device and would not decrypt. `device`: Since 1.0.0-beta4. `omemo_session` only: the device id. On the `mls_stranger` and `mls_channel` rows a 1.3 beta stored: the OMEMO device id the row named. `direction`: `call`: `in` or `out`. Since 1.0.0-beta4 `omemo_session`: always `in` since 1.1.1 (told at the device's first message to us in the session), kept for compatibility; before 1.1.1 also `out` when this device started the session from the device's OMEMO 0.3 bundle for a message to the chat, told at that send. `duration_ms`: `call` only: milliseconds connected, 0 unless `state` is `ended`. `first_ts`: Since 1.0.0-beta2. `unreadable` only: the stamp of the oldest message counted; the newest is `last_ts`, which is also the row's own timestamp (the run moves there as newer ones join it, told as `message <Removed>` and `<New>`). `heading`: `location` only (since 1.1.5): a live location's heading in degrees from north, 0..359, absent when not told. `id`: `call_invite`: the XEP-0482 invite id the answers to it name. `inviter`: `invite` and `call_invite`: who invites, as a bare JID; `""` when unknown (a relayed invite that does not say, a room occupant whose real JID the room hides; since 1.2.0 also a relayed invite naming its inviter by occupant JID, which before read as the room's own bare JID). For a relayed (XEP-0045) invite it is only the room's word. `jid`: Since 1.3.0 `muc_membership`: the person's real bare JID where the room says it, '' where it does not. `contact` only (since 1.1.5): the shared contact's bare JID, '' when the card names only phones. Since 1.0.0-beta4 `omemo_session`: the bare JID the device belongs to (the peer, or in a room the member). On the `mls_stranger` and `mls_channel` rows a 1.3 beta stored: the JID the row named. `kind`: Since 1.3.0-rc8 `muc_membership`: `joined`, `left`, `removed`, `banned` or `renamed`. `service` only (since 1.1.5, https://ns.another.im/service/0, docs/protocol/service-0.md): what happened: `pin` (the row's reply_to_ts is the pinned message), `ttl`, `screenshot`, `joined`, `theme`, `gift`, `photo-suggested`, `custom`, or another a newer gateway sends, which a host shows as `body`. On an `mls_channel` row a 1.3 beta stored: what happened to the MLS channel (joined, left, removed, enabled, disabled, unvouched, locked, refused). `last_ts`: Since 1.0.0-beta2. `unreadable` only: the stamp of the newest message counted. `lat`: `location` only (XEP-0080, since 1.0.0-beta8): latitude in decimal degrees, WGS84. `leaf`: Since 1.3.0-rc1. On an `mls_channel` row a 1.3 beta stored: the device's leaf index the row named. `live`: `call_invite`: whether anyone is in the call, as its room last said (a hosted call's room is gone once empty). Only the chat's newest call invite is asked about, older ones read `false`; absent while the room has not answered, and the row comes again as `message <Edited>` once it has. `live_stopped`: `location` only (since 1.1.5): a live location that its sender stopped; absent while it runs, on a still one, and on one that ran out without a stop: past `live_until` a host shows it ended (docs/protocol/live-location-0.md §4). `live_until`: `location` only (since 1.1.5): on a live location (https://ns.another.im/live-location/0, docs/protocol/live-location-0.md), when it ends; its moves arrive as `message <Edited>` of the row, whose `edited_ts` says when it was last updated, without adding to its history. Absent on a still one. `lon`: `location` only (XEP-0080, since 1.0.0-beta8): longitude in decimal degrees, WGS84. `matches`: Only on a search hit. `name`: `contact` only: the name the sender gave the contact, '' for none. Since 1.1.5 `location` too: the place's name (XEP-0080 \<description/\>, a venue's title), '' for none. Since 1.3.0-rc4 `muc_membership`: what to call the person, as `muc people` names the absent (the roster's name, else the room nick, else their XEP-0172 or vCard name), absent when nothing names them; `body` uses it, but for `renamed` (since 1.3.0-rc4), which reads by the nicks. `new_nick`: Since 1.3.0. `muc_membership` of kind `renamed` only: the new nick. `nick`: Since 1.3.0-rc7. `muc_membership`: the person's nick in the room (the old one for `renamed`), '' when the room named only a JID. `not_for_us`: Since 1.0.0-beta2. `unreadable` only: how many of `count` were not encrypted for this device. `own`: `ephemeral_timer` (since 1.1.9): true when the timer was changed by us, from this device or another of ours. `poll`: `poll` only (since 1.1.5; since 1.2.0 the Fluux protocol, urn:fluux:poll:0): the poll as it stands, its reactions tallied and the creator's results folded in; on a \<poll-closed/\> message (`closes`) the closed poll it reports. `profile`: Since 1.0.0-beta4. `omemo_session` only: the OMEMO version of the session, `legacy` (OMEMO 0.3, the only one told today). `reason`: `call`: the backend's reason text, often empty; since 1.3.0-rc2 `other_device` on an incoming `declined` call another device of ours turned away (one it took reads `other_device` as its `state`). `invite`: the inviter's reason, often empty. On the `mls_channel` and `schedule_cancelled` rows a 1.3 beta stored: what the row said (`mls`). `room`: `invite`: the room invited to (a bare JID; its chat is `room?join`). `call_invite`: the call's room, what `groupcall` methods take as `jid`; `""` (since 1.3.0) for an invite to a direct Jingle session, which carries `sid` instead. `seconds`: `ephemeral_timer` only (since 1.1.9): the timer set, in seconds, a decimal string; `0` for off. Documented since 1.5.0 (it was always sent). `sid`: `call`: the Jingle sid. `call_invite` (since 1.3.0): set only on an invite to a direct Jingle session (XEP-0482 \<jingle sid/\>, no room), the sid of the 1:1 call it rings as (calls \<Incoming\>), what `calls accept` and `calls reject` take. `state`: `call`: how it ended. `invite`: `pending`, `joined` (the room is bookmarked with autojoin, through this invite or not) or `declined`. `call_invite`: `pending`, `joined` (we went into the call, here or by this invite; since 1.2.1 our own invite only while this device is in the call: another device's reads `elsewhere`, one sent while not in it `pending`), `declined` (we turned it down, here or on another device of ours), `missed` (the inviter took it back before anyone answered), `elsewhere` (another device of ours answered it) or `ended` (the call was over when we tried to join). A change arrives as `message <Edited>` with the whole row. `status`: `subscription_request` only: the words sent with the contact request (its \<status/\>), '' for none. Documented since 1.5.0 (it was always sent). `tel`: `contact` only (since 1.1.5): the card's phone numbers as given, at most 8, possibly none. `text`: `location` only (XEP-0080, since 1.0.0-beta8): a description of the place, '' for none. `type`: `text`; `media`; `call` for a one-to-one call that ended (see {@link messageCall}); `invite` for an invitation to a group chat (XEP-0045 mediated or XEP-0249 direct; `room`, `inviter`, `reason`, `state`, `body`), answered with `muc accept_invite` / `muc decline_invite`; `call_invite` for an invitation to a group call (XEP-0482 with XEP-0272 Muji; `room`, `id`, `inviter`, `video`, `state`, `active`, `live`, `body`), answered with `groupcall join` / `groupcall decline`. A `call_invite` is never a `call`: `call` stays the record of a finished one-to-one call. Since 1.0.0-beta8, `location` for a shared place (XEP-0080 in the message, or a body that is only a geo: URI; lat, lon, accuracy, text, and the geo: URI as `body`), sent by `send_location`. Since 1.1.5: `poll` (https://ns.another.im/poll/0 until 1.2.0, ProcessOne's urn:fluux:poll:0 since, a poll or a poll's close; poll, body), `contact` (https://ns.another.im/contact/0; jid, name, tel, body) and `service` (https://ns.another.im/service/0, a gateway's service message such as a pin; kind, actor, attrs, body: never unread or notified, kept in history); and `location` gains name, address, uri and the live fields. Since 1.0.0-beta2, `unreadable` for a chat's run row of one day (Message.unreadable `run`; `count`, `not_for_us`, `crypto`, `unknown_sender`, `first_ts`, `last_ts`, and a `body` in English for a host that draws no notice of its own). Since 1.0.0-beta4, `omemo_session`, a notice tacky writes into the chat (Message `from_jid` empty, never unread, notified, the chat's preview or backed up; `jid`, `device`, `profile`, `direction`, `body`): a device of the chat's recipients wrote a message to us in an OMEMO 0.3 session started where there was none (by its key exchange, or by our send from its 0.3 bundle), while the chat's mode is `auto` -- a device writing OMEMO 0.3 where OMEMO 2 was possible (one that could speak OMEMO 2 now writing 0.3, or a new 0.3-only device), worth showing so a downgrade is noticed. Once per session start, not per message, and since 1.1.1 once per chat and sender per connection: only a sender's first such device to write a message in the chat after a connect is told, at its first message in the session (which may come on a later connection than the one the session started on) (before 1.1.1 every device a send reached in 0.3 was told at the send, direction `out`); never for a key transport or a call's seal, and a room's private message is told in its room/nick chat; never under the modes `legacy` and `modern`, for an OMEMO 2 session, or for our own devices. Since 1.1.3, in an MTProto secret chat: `mtproto_ttl` (`seconds`, the self-destruct timer set, 0 for off, as a string; `by`, who set it: `me` or `peer`) and `mtproto_screenshot` (`by`: the peer's app took a screenshot of the chat), notices tacky writes into the chat. Since 1.1.9, `ephemeral_timer` (module `ephemeral`): a chat's XEP-0466 timer set or turned off, a notice tacky writes into the chat at the stamp of the message that changed it (`seconds`, as a string, "0" for off; `by`, as `ephemeral <TimerChanged>` names who; `own` true when we did; and an English `body`). Since 1.3.0, `muc_membership` (module `muc`): in a members-only room that is no gateway's (https://ns.another.im/room/1: a broadcast channel, a Telegram group, whose network tells these itself), a change in who belongs, a notice tacky writes into the room's chat as the room tells it, live or through MUC/Sub (`kind`: `joined`, given an affiliation; `left`, the affiliation taken away (status 321, or the room's notice naming none); `removed`, kicked (307); `banned` (301, or outcast); `renamed` (303, `new_nick`); `nick`, `jid`, and an English `body` such as "Anna joined"). Never for the presences of a join or a rejoin, for anyone merely coming or going, or for ourselves; a change told twice (a presence and the room's notice, a MUC/Sub event again after a reconnect) is filed once, across restarts. Since 1.3.0-rc4 also in a MUX room (its disco#info advertises https://ns.another.im/mux/0): the service's own membership events, a bodiless groupchat message from the member's occupant JID with `<event xmlns='https://ns.another.im/mux/0' type='joined|left|nick'/>`, live, on MUC/Sub's system node or from the lobby's archive, filed once by its stanza-id (`joined`, `left`, guests' too; `renamed` with `nick` the old nick and `new_nick` the new one, and its body "old is now new"; `jid` where the room vouched for the occupant id, else ''); never ours, never one beside a body or from the room's bare JID, and in a MUX room or channel the XEP-0045 face's presences and affiliation notices are none. Never unread, notified, the chat's preview or backed up. Since 1.2.23, the subscription notices (module `roster`), tacky's rows in a contact's chat with no sender: `subscription_request` (their contact request asked of the host, `status` the line it carried and `nick` their XEP-0172 nick; one row however often the server repeats it), `subscription_approved` (we accepted it with `roster approve`) and `subscription_accepted` (they accepted ours), each with an English `body`; unlike other notices these date and preview the chat (ChatEntry last_message and last_activity), so a request's chat stays in the list once answered; never unread or notified, and never for a gateway's user. A host shows an unknown type as its fallback body. `mls_stranger`, `mls_channel` and `schedule_cancelled` (MLS's notices) are on rows a 1.3 beta stored only: MLS is not in 1.3.0, and nothing writes them now; they keep their English `body`, never unread or notified. `unknown_sender`: Since 1.0.0-alpha12. `unreadable` only: how many of `count` came from senders the room did not name (a group chat's or a room private message's, read with no session since the room did not say who wrote it). A run stored by an older tacky reads 0. `uri`: `location` only (since 1.1.5): a page about the place (XEP-0080 \<uri/\>, http or https only), '' for none. `video`: `call`; and `call_invite`: whether the inviter started it as a video call. `voice`: Since 1.3.0-beta6. `call_invite` only: an invite to a MUX voice channel (XEP-0482 with \<voice channel/\>), `room` the channel; groupcall join takes it as for any call invite. Absent otherwise.
+`MessageContent`: What a row carries besides the text: a call record, a room invite, a group-call invite, search matches, attachments. Switch on `type` and tolerate kinds you do not know. `accuracy`: `location` only (XEP-0080, since 1.0.0-beta8): horizontal accuracy in metres, absent when not known. `active`: `call_invite`: whether we are in that call right now. `actor`: `service` only (since 1.1.5): who did it, as its sender named it; '' when it did not say. `address`: `location` only (since 1.1.5): the place's address, its XEP-0080 street, locality, postal code and country joined, else its text; '' for none. `attachments`: `media` only. `attrs`: `service` only (since 1.1.5): the kind's own attributes as sent: `period` (seconds, `ttl`), `emoji` (`theme`), `text` (`custom`, `gift`). `body`: `text`, which since 1.0.0-rc5 may be '' (a message sent with an empty \<body/\>, or edited to one, is kept: hosts render it as an empty message); since 1.0.0-beta8 `location` (its geo: URI); on `unreadable` an English line saying how many messages cannot be read; since 1.0.0-beta4 on `omemo_session` an English line saying which device the OMEMO 0.3 session is with; and on `invite` and `call_invite` the text that reads as the invitation for anything not drawing it (for `call_invite` the sender's body, or one tacky wrote for a bodyless invite; for `invite` since 1.2.6 always tacky's own words, "\<inviter\> invites you to the room \<room\>" or "Invitation to the room \<room\>", never the body it came with: a server writes the room's password into the body of an invite it relays, and the password stays out of the body, previews and notifications). Since 1.1.5 also `contact` and `poll` (the fallback text a client without them shows) and `service` (an English line tacky words from kind and attrs, else the sender's body). `by`: Since 1.3.0-rc8. On the `mls_stranger` and `mls_channel` rows a 1.3 beta stored: who added the device, or turned MLS on or off. `caption`: `media` only. `count`: Since 1.0.0-beta2. `unreadable` only: how many OMEMO messages of the day this device could not read, `not_for_us` plus `crypto` plus `unknown_sender`. Since 1.3.0-rc5 `schedule_cancelled`: how many scheduled messages were cancelled. `crypto`: Since 1.0.0-beta2. `unreadable` only: how many of `count` were keyed for this device and would not decrypt. `device`: Since 1.0.0-beta4. `omemo_session` only: the device id. On the `mls_stranger` and `mls_channel` rows a 1.3 beta stored: the OMEMO device id the row named. `direction`: `call`: `in` or `out`. Since 1.0.0-beta4 `omemo_session`: always `in` since 1.1.1 (told at the device's first message to us in the session), kept for compatibility; before 1.1.1 also `out` when this device started the session from the device's OMEMO 0.3 bundle for a message to the chat, told at that send. `duration_ms`: `call` only: milliseconds connected, 0 unless `state` is `ended`. `first_ts`: Since 1.0.0-beta2. `unreadable` only: the stamp of the oldest message counted; the newest is `last_ts`, which is also the row's own timestamp (the run moves there as newer ones join it, told as `message <Removed>` and `<New>`). `heading`: `location` only (since 1.1.5): a live location's heading in degrees from north, 0..359, absent when not told. `id`: `call_invite`: the XEP-0482 invite id the answers to it name. `inviter`: `invite` and `call_invite`: who invites, as a bare JID; `""` when unknown (a relayed invite that does not say, a room occupant whose real JID the room hides; since 1.2.0 also a relayed invite naming its inviter by occupant JID, which before read as the room's own bare JID). For a relayed (XEP-0045) invite it is only the room's word. `jid`: Since 1.3.0 `muc_membership`: the person's real bare JID where the room says it, '' where it does not. `contact` only (since 1.1.5): the shared contact's bare JID, '' when the card names only phones. Since 1.0.0-beta4 `omemo_session`: the bare JID the device belongs to (the peer, or in a room the member). On the `mls_stranger` and `mls_channel` rows a 1.3 beta stored: the JID the row named. `kind`: Since 1.3.0-rc8 `muc_membership`: `joined`, `left`, `removed`, `banned` or `renamed`. `service` only (since 1.1.5, https://ns.another.im/service/0, docs/protocol/service-0.md): what happened: `pin` (the row's reply_to_ts is the pinned message), `ttl`, `screenshot`, `joined`, `theme`, `gift`, `photo-suggested`, `custom`, or another a newer gateway sends, which a host shows as `body`. On an `mls_channel` row a 1.3 beta stored: what happened to the MLS channel (joined, left, removed, enabled, disabled, unvouched, locked, refused). `last_ts`: Since 1.0.0-beta2. `unreadable` only: the stamp of the newest message counted. `lat`: `location` only (XEP-0080, since 1.0.0-beta8): latitude in decimal degrees, WGS84. `leaf`: Since 1.3.0-rc1. On an `mls_channel` row a 1.3 beta stored: the device's leaf index the row named. `live`: `call_invite`: whether anyone is in the call, as its room last said (a hosted call's room is gone once empty). Only the chat's newest call invite is asked about, older ones read `false`; absent while the room has not answered, and the row comes again as `message <Edited>` once it has. `live_stopped`: `location` only (since 1.1.5): a live location that its sender stopped; absent while it runs, on a still one, and on one that ran out without a stop: past `live_until` a host shows it ended (docs/protocol/live-location-0.md §4). `live_until`: `location` only (since 1.1.5): on a live location (https://ns.another.im/live-location/0, docs/protocol/live-location-0.md), when it ends; its moves arrive as `message <Edited>` of the row, whose `edited_ts` says when it was last updated, without adding to its history. Absent on a still one. `lon`: `location` only (XEP-0080, since 1.0.0-beta8): longitude in decimal degrees, WGS84. `matches`: Only on a search hit. `name`: `contact` only: the name the sender gave the contact, '' for none. Since 1.1.5 `location` too: the place's name (XEP-0080 \<description/\>, a venue's title), '' for none. Since 1.3.0-rc4 `muc_membership`: what to call the person, as `muc people` names the absent (the roster's name, else the room nick, else their XEP-0172 or vCard name), absent when nothing names them; `body` uses it, but for `renamed` (since 1.3.0-rc4), which reads by the nicks. `new_nick`: Since 1.3.0. `muc_membership` of kind `renamed` only: the new nick. `nick`: Since 1.3.0-rc7. `muc_membership`: the person's nick in the room (the old one for `renamed`), '' when the room named only a JID. `not_for_us`: Since 1.0.0-beta2. `unreadable` only: how many of `count` were not encrypted for this device. `own`: `ephemeral_timer` (since 1.1.9): true when the timer was changed by us, from this device or another of ours. `poll`: `poll` only (since 1.1.5; since 1.2.0 the Fluux protocol, urn:fluux:poll:0): the poll as it stands, its reactions tallied and the creator's results folded in; on a \<poll-closed/\> message (`closes`) the closed poll it reports. `profile`: Since 1.0.0-beta4. `omemo_session` only: the OMEMO version of the session, `legacy` (OMEMO 0.3, the only one told today). `reason`: `call`: the backend's reason text, often empty; since 1.3.0-rc2 `other_device` on an incoming `declined` call another device of ours turned away (one it took reads `other_device` as its `state`); since 1.5.0 `stranger` on a `missed` call refused under calls_from_strangers while the main tier was closed and not everything that could name its caller had been read. `invite`: the inviter's reason, often empty. On the `mls_channel` and `schedule_cancelled` rows a 1.3 beta stored: what the row said (`mls`). `room`: `invite`: the room invited to (a bare JID; its chat is `room?join`). `call_invite`: the call's room, what `groupcall` methods take as `jid`; `""` (since 1.3.0) for an invite to a direct Jingle session, which carries `sid` instead. `seconds`: `ephemeral_timer` only (since 1.1.9): the timer set, in seconds, a decimal string; `0` for off. Documented since 1.5.0 (it was always sent). `sid`: `call`: the Jingle sid. `call_invite` (since 1.3.0): set only on an invite to a direct Jingle session (XEP-0482 \<jingle sid/\>, no room), the sid of the 1:1 call it rings as (calls \<Incoming\>), what `calls accept` and `calls reject` take. `state`: `call`: how it ended. `invite`: `pending`, `joined` (the room is bookmarked with autojoin, through this invite or not) or `declined`. `call_invite`: `pending`, `joined` (we went into the call, here or by this invite; since 1.2.1 our own invite only while this device is in the call: another device's reads `elsewhere`, one sent while not in it `pending`), `declined` (we turned it down, here or on another device of ours), `missed` (the inviter took it back before anyone answered), `elsewhere` (another device of ours answered it) or `ended` (the call was over when we tried to join). A change arrives as `message <Edited>` with the whole row. `status`: `subscription_request` only: the words sent with the contact request (its \<status/\>), '' for none. Documented since 1.5.0 (it was always sent). `tel`: `contact` only (since 1.1.5): the card's phone numbers as given, at most 8, possibly none. `text`: `location` only (XEP-0080, since 1.0.0-beta8): a description of the place, '' for none. `type`: `text`; `media`; `call` for a one-to-one call that ended (see {@link messageCall}); `invite` for an invitation to a group chat (XEP-0045 mediated or XEP-0249 direct; `room`, `inviter`, `reason`, `state`, `body`), answered with `muc accept_invite` / `muc decline_invite`; `call_invite` for an invitation to a group call (XEP-0482 with XEP-0272 Muji; `room`, `id`, `inviter`, `video`, `state`, `active`, `live`, `body`), answered with `groupcall join` / `groupcall decline`. A `call_invite` is never a `call`: `call` stays the record of a finished one-to-one call. Since 1.0.0-beta8, `location` for a shared place (XEP-0080 in the message, or a body that is only a geo: URI; lat, lon, accuracy, text, and the geo: URI as `body`), sent by `send_location`. Since 1.1.5: `poll` (https://ns.another.im/poll/0 until 1.2.0, ProcessOne's urn:fluux:poll:0 since, a poll or a poll's close; poll, body), `contact` (https://ns.another.im/contact/0; jid, name, tel, body) and `service` (https://ns.another.im/service/0, a gateway's service message such as a pin; kind, actor, attrs, body: never unread or notified, kept in history); and `location` gains name, address, uri and the live fields. Since 1.0.0-beta2, `unreadable` for a chat's run row of one day (Message.unreadable `run`; `count`, `not_for_us`, `crypto`, `unknown_sender`, `first_ts`, `last_ts`, and a `body` in English for a host that draws no notice of its own). Since 1.0.0-beta4, `omemo_session`, a notice tacky writes into the chat (Message `from_jid` empty, never unread, notified, the chat's preview or backed up; `jid`, `device`, `profile`, `direction`, `body`): a device of the chat's recipients wrote a message to us in an OMEMO 0.3 session started where there was none (by its key exchange, or by our send from its 0.3 bundle), while the chat's mode is `auto` -- a device writing OMEMO 0.3 where OMEMO 2 was possible (one that could speak OMEMO 2 now writing 0.3, or a new 0.3-only device), worth showing so a downgrade is noticed. Once per session start, not per message, and since 1.1.1 once per chat and sender per connection: only a sender's first such device to write a message in the chat after a connect is told, at its first message in the session (which may come on a later connection than the one the session started on) (before 1.1.1 every device a send reached in 0.3 was told at the send, direction `out`); never for a key transport or a call's seal, and a room's private message is told in its room/nick chat; never under the modes `legacy` and `modern`, for an OMEMO 2 session, or for our own devices. Since 1.1.3, in an MTProto secret chat: `mtproto_ttl` (`seconds`, the self-destruct timer set, 0 for off, as a string; `by`, who set it: `me` or `peer`) and `mtproto_screenshot` (`by`: the peer's app took a screenshot of the chat), notices tacky writes into the chat. Since 1.1.9, `ephemeral_timer` (module `ephemeral`): a chat's XEP-0466 timer set or turned off, a notice tacky writes into the chat at the stamp of the message that changed it (`seconds`, as a string, "0" for off; `by`, as `ephemeral <TimerChanged>` names who; `own` true when we did; and an English `body`). Since 1.3.0, `muc_membership` (module `muc`): in a members-only room that is no gateway's (https://ns.another.im/room/1: a broadcast channel, a Telegram group, whose network tells these itself), a change in who belongs, a notice tacky writes into the room's chat as the room tells it, live or through MUC/Sub (`kind`: `joined`, given an affiliation; `left`, the affiliation taken away (status 321, or the room's notice naming none); `removed`, kicked (307); `banned` (301, or outcast); `renamed` (303, `new_nick`); `nick`, `jid`, and an English `body` such as "Anna joined"). Never for the presences of a join or a rejoin, for anyone merely coming or going, or for ourselves; a change told twice (a presence and the room's notice, a MUC/Sub event again after a reconnect) is filed once, across restarts. Since 1.3.0-rc4 also in a MUX room (its disco#info advertises https://ns.another.im/mux/0): the service's own membership events, a bodiless groupchat message from the member's occupant JID with `<event xmlns='https://ns.another.im/mux/0' type='joined|left|nick'/>`, live, on MUC/Sub's system node or from the lobby's archive, filed once by its stanza-id (`joined`, `left`, guests' too; `renamed` with `nick` the old nick and `new_nick` the new one, and its body "old is now new"; `jid` where the room vouched for the occupant id, else ''); never ours, never one beside a body or from the room's bare JID, and in a MUX room or channel the XEP-0045 face's presences and affiliation notices are none. Never unread, notified, the chat's preview or backed up. Since 1.2.23, the subscription notices (module `roster`), tacky's rows in a contact's chat with no sender: `subscription_request` (their contact request asked of the host, `status` the line it carried and `nick` their XEP-0172 nick; one row however often the server repeats it), `subscription_approved` (we accepted it with `roster approve`) and `subscription_accepted` (they accepted ours), each with an English `body`; unlike other notices these date and preview the chat (ChatEntry last_message and last_activity), so a request's chat stays in the list once answered; never unread or notified, and never for a gateway's user. A host shows an unknown type as its fallback body. `mls_stranger`, `mls_channel` and `schedule_cancelled` (MLS's notices) are on rows a 1.3 beta stored only: MLS is not in 1.3.0, and nothing writes them now; they keep their English `body`, never unread or notified. `unknown_sender`: Since 1.0.0-alpha12. `unreadable` only: how many of `count` came from senders the room did not name (a group chat's or a room private message's, read with no session since the room did not say who wrote it). A run stored by an older tacky reads 0. `uri`: `location` only (since 1.1.5): a page about the place (XEP-0080 \<uri/\>, http or https only), '' for none. `video`: `call`; and `call_invite`: whether the inviter started it as a video call. `voice`: Since 1.3.0-beta6. `call_invite` only: an invite to a MUX voice channel (XEP-0482 with \<voice channel/\>), `room` the channel; groupcall join takes it as for any call invite. Absent otherwise.
 
 `Attachment`: One file a message carries. `date`: The file's date as its share states it (XEP-0446 or XEP-0234 \<date/\>), unix seconds; 0 when unknown. An outgoing file's is its modification time. `desc`: The file's description as its share states it (XEP-0446 \<desc/\>), '' for none. `duration`: A note's length, in milliseconds. `encrypted`: Whether the file is on disk as ciphertext: by default every OMEMO (XEP-0454 aesgcm://, since 1.2.5 XEP-0448 aescbc://) download and direct JET file is kept so, under its own key, and decrypted in memory only when `file read` (or export, plain_copy) asks for it; `localpath` is then ''. With the installation setting `keep_attachments_decrypted` at 1 they are decrypted once when they land and are plaintext with their path, and turning it on or off decrypts or seals the files already on disk. A plain download is plaintext with its path either way. `hash`: What `message media` adds to a row's attachments (MEDIA.md §4, `file describe`): the file's hash, where the backend has a plaintext copy on disk, whether it holds the file as ciphertext instead, and whether it is on disk at all. Thumbnails are the host's own, decoded from the bytes `file read` hands it. `height`: The original's height in pixels (XEP-0446 \<height/\>), 0 when unknown. `kind`: `voice` or `video_note` for a recorded note, since 1.1.3 `animation` for a GIF of an MTProto secret chat (the network's animated document, drawn looping and silent), since 1.1.15 also for a video or GIF share whose XEP-0446 \<file/\> carries https://ns.another.im/animation/0 (a Telegram GIF through a gateway), since 1.3.0 also for a file of ours sent with `send_file`'s `animation`, '' for any other file. `name_unauthenticated`: Since 1.1.0-rc1. On a direct file received under JET: its name came in the session-initiate's \<file/\>, which crosses the server in clear and nothing authenticates, while the row is shown as encrypted. `mime` is then the name's own mapping, never the offered type. A host shows the name as the sender's unconfirmed word and previews or opens the file by its bytes, not by its name. `p2p`: JINGLE-FT.md §3.9: the file went, or is going, straight to the contact's device. `p2p_from`: Since 1.1.0-beta1. The full JID that offered a direct file, as its announcement's XEP-0447 \<jinglepub/\> source names it (on the sender's own row, ours). `p2p_sid`: The Jingle session behind a direct file, and how it ended: `received`, `declined`, `cancelled`, `failed`, `expired`, or '' in flight or for a file elsewhere. `p2p_to`: On the sender's row: the full JID the file went to. `sfs_id`: The XEP-0447 \<file-sharing/\> id: what a later \<sources/\> for the file names ('' for a share that had none). `thumb`: A `data:` URI for the XEP-0264 thumbnail the message carried, or `''`: a XEP-0231 `cid:` one resolved, or (since 1.1.5) an inline `data:image/png|jpeg|webp;base64` one of at most 16 KiB, as anotherim-desktop sends. Since 1.3.0-rc9 also a received Megolm or Matrix media event's thumbnail (thumbnail_file, or a gateway's plain thumbnail_url): fetched by the library itself under exactly the chat's automatic-download rule (`attachment_autofetch` and its host rule; the size that counts is the thumbnail's own, 256 KiB at most), checked against its hash, decrypted and taken only as a PNG, JPEG or WebP picture by its own bytes; it lands after the row, told by `<Edited>`, with `thumb_width` and `thumb_height` from the event. `thumb_url`: On a file sent to a Matrix or Megolm chat: where its thumbnail was uploaded; for an encrypted one the address carries the key, as `url` does. Absent otherwise. Documented since 1.5.0 (it was always sent). `thumb_width`: The thumbnail's size, as XEP-0264 defines those attributes. `unreadable`: Since 1.2.5. A XEP-0448 share whose encrypted source Tacky cannot open: `cipher` (a cipher this build does not read) or `source` (its key, iv or source is not of a usable shape, or no https source is named). `url` is then '': the share's OOB or body url, the ciphertext's, is never offered in its place. Draw it from name, size and mime as a file that cannot be downloaded. Absent otherwise; a \<sources/\> attached later that can be opened fills `url` and drops it. `url`: Where the file can be had. Since 1.2.5 a XEP-0448 aes-256-cbc-pkcs7 share (Kaidan's) is an `aescbc://` url of Tacky's own, the https source with hex(iv) \|\| hex(key) in its fragment as `aesgcm://` has them: the key is in the url, so a host treats it as it treats an `aesgcm://` one (never logs the fragment, never sends it in clear) and has `file download` fetch and open it. '' on a share announced before its source (XEP-0447 with no \<sources/\>: anotherim-desktop's album announcement, our own while it uploads): draw it as a waiting tile from name, size, mime and thumb; the url arrives later as `message <Edited>` of the row (a \<sources/\> attached to it), and autofetch then fetches it as any other. `verified`: Whether the file's bytes on disk were checked: true when a hash its sender gave, in a function Tacky computes, matched them (a share's XEP-0300 hash for an HTTP or SFS download, a direct offer's or \<checksum/\>'s for a Jingle file), when an OMEMO (aesgcm) or JET file's GCM tag held, or for our own file; false when the file is not on disk, or was kept with nothing to check it by (an HTTP or SFS share with no hash, or only hashes in functions Tacky lacks; a direct file whose sender gave no hash in a function Tacky computes). A file that fails a check is never kept. On the attachments `message media` returns (the `file describe` fact), and on a direct file's row once it is received; absent elsewhere. `width`: The original's width in pixels as its share states it (XEP-0446 \<width/\>), 0 when unknown -- not the thumbnail's.
 
@@ -1431,13 +1464,13 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
 - `raw_xml`: The stored XML of a message, for the XML view; empty for a retracted message, whose stanza is not kept. Since 1.2.5 an own message sent under OMEMO is stored as its wire stanza opened: the body and what the OMEMO 2 envelope sealed (a file's XEP-0447 share with its XEP-0448 source included) in place of the \<encrypted/\> elements, everything beside the ciphertext as it went, without the fallback body; as an incoming OMEMO message is stored. Since 1.2.6 a group chat invite's stored stanza hides the room's password: the mediated invite's \<password/\>, a XEP-0249 invite's password attribute and the password's words in the body read \[hidden\], the rest as it came; a store from before is redacted once at the client's start.
 - `react`: Toggle one emoji in our reactions to a message (XEP-0444). Since 1.2.0, when the peer, or the room, answers the send with an error (XEP-0444 3.3, a not-acceptable from a chat that restricts reactions), our reactions on the message go back to what they were before it, told as `message <Reactions>`; a newer reaction of ours made since stays. Since 1.5.0 a reaction under OMEMO goes encrypted as the chat's messages do where every device is on OMEMO 2 (in the clear where one is on 0.3 alone); while keys are fetched it shows here and waits, and where the encryption reaches nobody it is the error {MESSAGE REACTION ENCRYPT} (`clear_reactions` too), our reactions put back.
 - `readers`: Who read a room: each occupant whose XEP-0333 displayed marker we hold, with how far it reads (a marker covers every message up to the one it names, so a reader of a later message read this one too). With `id`, only those who read that message: its count of readers. Newest read first. A reader is one person however many devices or nicks: the room's XEP-0421 occupant id where the room vouches for ids, else the real JID it shows, else the nick held live. Our own markers are not readers. A room PM answers an empty list: its one reader is the row's `remote_status` `read`. A 1:1 chat (since 1.2.22) answers its peer as its one reader once a displayed marker of theirs covers the message (reader `jid:<their bare JID>`, nick the roster's name for them, else the JID's localpart, real_jid their bare JID, read_at when that marker came; a chat whose rows were read before 1.2.22 and has no reader kept answers the peer at the newest read row with read_at 0), and `<Readers>` tells their read point moving. Rooms get markers only from clients that send them (Conversations in members-only rooms, for one, and since 1.2.20 libtacky: what it sends a room asks for markers with \<markable/\>, and mark_displayed sends the room one groupchat displayed for the newest such message of someone else it read, since 1.2.22 in private rooms alone unless room_markers_public is "1"); `send_chat_markers` "0" stops ours, not the counting of others'.
-- `resend`: Send a failed message again.
+- `resend`: Send a failed message again. Since 1.5.0 under OpenPGP when its chat was set to that since it was written.
 - `retract`: Retract our own message (XEP-0424), in a 1:1, a private message or a room; in a room it names the room's stanza-id, and another occupant's message is moderation's (moderate). Here the row reads as retracted; with `preserve_history` on (the default since 1.1.3) it keeps what it said as its revisions (`message revisions`), off it keeps nothing and its downloaded files are deleted. Since 1.2.9 a retraction that cannot go is an error, never a quiet nothing: no message there (errorcode TACKY_MESSAGE RETRACT NO_MESSAGE), another's (NOT_OURS: in a room that is moderation's), or none of its ids to name it by (NO_ID).
 - `retry`: The retry button: resend with the row's stamp and encryption.
 - `retry_upload`: Upload a failed attachment again from its local file, one whose upload the user stopped (fail_reason `cancelled`) too. Since 1.2.14 a file the contact declined (fail_reason `declined`) is never uploaded: it is offered to a device of theirs directly again (a new XEP-0234 session; the row `uploading` until they accept, and `failed` with `declined` again if they decline, the offer fails or a restart cuts it off, the words beside it as `error`); refused (an error, the row left declined) when no device of theirs can take it now.
 - `revisions`: The earlier forms of a message, oldest first: what it said before each correction and before its retraction (`Message.has_history`). Kept while the installation setting `preserve_history` is on (the default since 1.1.3): a retracted message reads as retracted and its text and files stay here. Empty for a message never patched, one patched while the setting was off, and every message once it is turned off.
 - `search`: Search messages, locally or in the archive, a page at a time. A remote search the archive refuses, or cannot run (no full-text field), is an error reply saying so (it used to be a page with error, and unsupported, set); `both` answers from the store instead. Since 1.3.3, while the host says there is no network (conn state `offline`, `conn set_online 0`) `both` is `local` and `remote` fails at once, "the account is not connected", instead of waiting for a session.
-- `select_action`: Press one of the XEP-0439 actions a received message offers (Message.actions): a chat message to the chat's JID carrying \<action-selected id/\> and no body, sent in the clear and stored nowhere (it is not a message of the chat); the sender answers with a message, by correcting the one with the buttons. Since 1.4.0 a room's message is pressed too: the press goes to its sender, room/nick under the nick the row came with, as a XEP-0045 private message (type chat, with the muc#user \<x/\>), never to the room; the press is refused (an error, nothing sent) when nobody holds that nick now, or its holder is not the row's sender: another occupant id than the row's (XEP-0421), or, in a room that gave the row none, an occupant who came in after the row; a room's refusal is message \<ActionRefused\>. The sender's answer is an ordinary message (in a room, a private one from the occupant). Before 1.4.0 a room's chat was refused. Errors, sending nothing, for a message not stored, a room's message naming no occupant, our own, a tombstone, an id the message does not offer, or (since 1.1.9) a message that came encrypted (its `encryption` not empty): its id would go to both servers in the clear, as no OMEMO 0.3 envelope carries a bodiless element; answer it with an ordinary message instead.
+- `select_action`: Press one of the XEP-0439 actions a received message offers (Message.actions): a chat message to the chat's JID carrying \<action-selected id/\> and no body, sent in the clear and stored nowhere (it is not a message of the chat); the sender answers with a message, by correcting the one with the buttons. Since 1.4.0 a room's message is pressed too: the press goes to its sender, room/nick under the nick the row came with, as a XEP-0045 private message (type chat, with the muc#user \<x/\>), never to the room; the press is refused (an error, nothing sent) when nobody holds that nick now, or its holder is not the row's sender: another occupant id than the row's (XEP-0421), or, in a room that gave the row none, an occupant who came in after the row; a room's refusal is message \<ActionRefused\>. The sender's answer is an ordinary message (in a room, a private one from the occupant). Before 1.4.0 a room's chat was refused. Errors, sending nothing, for a message not stored, a room's message naming no occupant, our own, a tombstone, an id the message does not offer, or (since 1.1.9) a message that came encrypted (its `encryption` not empty): its id would go to both servers in the clear, as no OMEMO 0.3 envelope carries a bodiless element; answer it with an ordinary message instead. Since 1.5.0 an error in a chat set to OpenPGP, where it would go in the clear.
 - `send`: Send a message: stored first, then sent, confirmed on the echo or ack. Answers the stored row's timestamp, the key its \<New\> carries, so a host can match the bubble it drew while waiting (it was a notify, answering nothing). Since 1.1.0-beta1 a secret chat's jid (ChatEntry kind `secret`) sends through its OTR session (module `otr`): refused with errorcode {OTR NOT_ENCRYPTED} and the row stored failed (fail_reason `otr`) unless it is encrypted; `edit` and `retract` go the same way, and what OTR cannot carry is refused with {OTR REFUSED secret}. Since 1.1.3 an MTProto secret chat's jid (ChatEntry kind `mtproto`) sends through the module `mtproto`: the row is stored first and failed (fail_reason `mtproto`, errorcode {MTPROTO NOT_READY}) unless the chat is ready and this device's; an edit and what MTProto secret chats do not carry are refused {MTPROTO REFUSED \<what\>}.
 - `send_album`: Send several files as one album. Since 1.1.5, in the clear, anotherim-desktop's form (XEP-0447 with XEP-0367): every file is uploaded first (progress under the row's id), then one announcement carries a \<file-sharing/\> per file with its metadata and a SHA-256 and no source (since 1.4.0 with a stand-in body, "An album of N files", marked whole as XEP-0447's fallback (XEP-0428), so a server whose archive keeps only messages with a body, Openfire's, keeps it, and the account's other devices and the peer's read the album from the archive; before, it had no body), then one message per file attaches its source (body url and OOB, so a client without XEP-0447 shows N files; recorded as aliases of the row, so retracting the album retracts them too), then the caption as its own message attached to the announcement (Message.caption_ts); in a room the sources and caption wait for the announcement's reflection and name its stanza-id. One row holds every attachment. A room that does not advertise urn:xmpp:sid:0 and urn:xmpp:mam:2, or a url file with no hash, sends the files one by one instead. Into an encrypted chat each file goes as a send_file of its own and the caption as one encrypted message attached to the last, sent once every file's message is out (or has failed), so it comes after all of them although each file uploads on its own (since 1.2.10; before, it followed the last file's message only, and an earlier file whose upload ended later went after it). A failed upload fails the row, and `retry_upload` goes on from the first file still without a url. The one-message form sent before 1.1.5 (the caption and urls as the body) is still read. The reply is the row's timestamp_us since 1.1.5 (a string before).
 - `send_contact`: Share a contact card in a chat (https://ns.another.im/contact/0, docs/protocol/contact-0.md, since 1.1.5): a \<contact/\> with the contact's JID, name and phones, inside the OMEMO envelope in an encrypted chat, and a body for a client without it ("👤 Name", the phones, the xmpp: URI) marked as its fallback. Stored with content type `contact`. Answers the stored row's timestamp, as `send` does.
@@ -1516,7 +1549,7 @@ Events:
 
 - `<ActionRefused>`: Since 1.4.0 (XEP-0439). The sender of a message refused a press of ours (`message select_action`): its error bounce naming the press, from the chat it went to (a gateway that could not do what the action asks: a file gone at the source, a fetch failing again). Told once a press; the newest 64 presses are remembered for it, in memory only.
 - `<ActionSelected>`: Since 1.3.0 (XEP-0439). The peer of a 1:1 chat (a contact, or a room occupant in a private chat) pressed an action of a message of ours: a message from it with \<action-selected id/\> and no body. The element names no message, so it is the newest of ours in the chat (among its 200 newest with buttons) that offers the id; a press naming none is dropped, and so is one from anyone but the chat's peer. Told once per press: the same action of the same message again is not told twice (one press per message held in memory, nothing stored).
-- `<Blocked>`: A message from a blocked sender was dropped, or with `reason` `stranger` a message, a call or a file offer from someone `messages_from_strangers` or `calls_from_strangers` shuts out; nothing was answered. Since 1.5.0 also for a stranger's call while the main tier is closed (storage `call`), once a call: a host that rang by the push alone stops ringing. A stranger's message is not told there, and the unlock's full client judges both again and may tell them here.
+- `<Blocked>`: A message from a blocked sender was dropped, or with `reason` `stranger` a message, a call or a file offer from someone `messages_from_strangers` or `calls_from_strangers` shuts out; nothing was answered. Since 1.5.0 also for a stranger's call while the main tier is closed (storage `call`), once a call: a host that rang by the push alone stops ringing. `calls <Incoming>` may still follow for that call, when the server's roster or archive names the caller only later, within the ring. A stranger's message is not told there, and the unlock's full client judges both again and may tell them here.
 - `<CatchupDone>`: A chat's catch-up finished. `reason` is `no-archive` (since 1.2.0) when the account, or the room, keeps no archive: its disco#info lists none, or the archive was refused as a service the server does not have (service-unavailable or feature-not-implemented, not of type wait); nothing was asked or bracketed, and the account's holes are taken back. With `jid` empty, the account's archive walk; since 1.1.9 also a call-tier client's (storage `call`), whose walk seals what it fetched for the main tier instead of filing it, `count` the messages it sealed; since 1.5.0 it comes after the ring or the `<Blocked>` of a call still waiting to be judged by `calls_from_strangers` as the walk ends, up to 5 seconds later, and once for that walk in any case; and the unlock tells each chat its sealed archive pages filed into with one of these.
 - `<CatchupStarted>`: A chat's catch-up started. With `jid` empty, the account's archive walk, a call-tier client's too since 1.1.9 (see `CatchupDone`).
 - `<ChatState>`: A contact's, a private message partner's or a room occupant's chat state (XEP-0085).
@@ -1638,7 +1671,7 @@ XEP-0045 group chats: join, leave, moderation, configuration and occupants.
 - `decline_invite`: Turn down the group chat invite stored as a message, named by its chat and id. A relayed (XEP-0045) invite sends its inviter a decline through the room, addressed to the inviter as the room named it (since 1.2.0 an occupant JID is kept whole: before, its bare JID, the room's own, had the decline go to the room and reach nobody); a direct (XEP-0249) one has no decline to send and is only marked. The row reads `declined` (`message <Edited>`), unless that leaves a room's `room?join` chat holding nothing but declined invites -- a room never joined -- which is dropped whole (`chatlist <Remove>`). Does nothing for a row that is not an invite.
 - `destroy_hat`: Remove a XEP-0317 hat from a room, and so from everyone who wore it (its `destroy` command). Since 1.2.0. Runs the room's urn:xmpp:hats:commands:destroy command with hats#uri; answers the room's note, "" when it gives none.
 - `destroy_room`: Destroy a room we own. Answers "" once the room has taken it (it used to answer the room's result stanza); a refusal is an error reply with the reason. Since 1.2.2 a destroy the room took leaves the room (muc \<Destroyed\>, told once whether or not we were in it) and clears the autojoin of its bookmark, which is kept, so no sign-in creates the room again.
-- `direct_invite`: Invite someone to a room directly (XEP-0249), not through the room: the invitee's client gets the room's JID and joins itself. The room grants nothing, so a members-only room also needs the invitee made a member (`affiliation`) or a mediated `invite`. Since 1.2.8 it carries a body for a client that knows no XEP-0249 ("\<account\> invites you to the room \<room\>", the reason after it in brackets, never the password), marked the XEP-0428 fallback for the invitation, so the archive and an offline store keep it and the invitee's client files it in the inviter's chat. Since 1.3.0-rc7 a bounce of it (an error from the invitee or the invitee's server, such as remote-server-timeout while that server cannot be reached over s2s) is \<InviteFailed\>. Since 1.3.0 into a MUX room or channel without `password` it carries a single-use token made for it. Since 1.5.0 a MUX room neither public nor open, which hides itself from strangers, or a channel of it every member sees, is invited to through the room instead (XEP-0045 7.8.2, one invitation, `reason`, `continue` and `thread` kept): the room makes the invitee a member at once, before they accept, or, when we may not invite, asks its admins once the invitee joins; its refusal is \<InviteFailed\>, the invitee finds the invitation in `room?join`, and our chat with them keeps it as a message of ours. A channel of its own privacy still gets the direct one with a token. With `password` it is always direct.
+- `direct_invite`: Invite someone to a room directly (XEP-0249), not through the room: the invitee's client gets the room's JID and joins itself. The room grants nothing, so a members-only room also needs the invitee made a member (`affiliation`) or a mediated `invite`. Since 1.2.8 it carries a body for a client that knows no XEP-0249 ("\<account\> invites you to the room \<room\>", the reason after it in brackets, never the password), marked the XEP-0428 fallback for the invitation, so the archive and an offline store keep it and the invitee's client files it in the inviter's chat. Since 1.3.0-rc7 a bounce of it (an error from the invitee or the invitee's server, such as remote-server-timeout while that server cannot be reached over s2s) is \<InviteFailed\>. Since 1.3.0 into a MUX room or channel without `password` it carries a single-use token made for it. Since 1.5.0 a MUX room neither public nor open, which hides itself from strangers, or a channel of it every member sees, is invited to through the room instead (XEP-0045 7.8.2, one invitation, `reason`, `continue` and `thread` kept): the room makes the invitee a member at once, before they accept, or, when we may not invite, asks its admins once the invitee joins; its refusal is \<InviteFailed\>, the invitee finds the invitation in `room?join`, and our chat with them keeps it as a message of ours. A channel of its own privacy still gets the direct one with a token. With `password` it is always direct. Since 1.5.0 to a contact whose chat is set to OpenPGP it goes inside the encryption, password and words with it; one that cannot be encrypted is not sent and is \<InviteFailed\> with the error not-acceptable.
 - `discover_rooms`: The rooms a MUC service lists.
 - `get_config`: The room's owner configuration form.
 - `get_list`: One of a room's affiliation or role lists, each item {jid nick role affiliation reason?}.
@@ -2206,7 +2239,8 @@ The order:
    feature-not-implemented does not offer it. The vCard4 item is then
    written and read alone, and nothing is mirrored. `vcard get` with our own
    address answers the item. Where the server offers no PEP either, both
-   are an error. The older methods below keep failing there.
+   are an error. The older methods below write the item there too, and the
+   avatar's vcard-temp mirror has nothing to do, which is no failure.
 2. The vCard4 item `current` is published with `pubsub#access_model`
    `presence` (access `contacts`, the default) or `open` (`public`). With
    no `access` given, the last choice is kept. That choice is read off
@@ -3252,6 +3286,7 @@ Since 1.5.0. Delta Chat (chatmail) through the mail gateway of the account's dom
 
 Events:
 
+    chatmail <ChangeFailed> {acc: jid, id: string, jid: jid, kind: string, reason: string}
     chatmail <Judged> {acc: jid}
     chatmail <KeyChanged> {acc: jid, fpr: string, jid: jid, old: string, verified: bool}
     chatmail <NoKey> {acc: jid, jid: jid}                       reserved, not emitted yet
@@ -3259,6 +3294,7 @@ Events:
                            reason?: string}
     chatmail <Verified> {acc: jid, fpr: string, jid: jid}
 
+- `<ChangeFailed>`: Since 1.5.0. An edit, a retraction or a reaction of ours in a Delta Chat chat could not be sent after it was taken (the upload of its mail failed, a key went meanwhile): the others still have the message as it was. One that cannot be sent when it is asked for is refused at once instead, {CHATMAIL NO_KEY}, and nothing changes here. A change waits over a restart until it went.
 - `<Judged>`: Every mail `judged` counted as pending has been judged: fetched and opened, rung or filed. Once after a `judged` that answered more than 0.
 - `<KeyChanged>`: A contact has another key than before (Delta Chat set up anew, or somebody else). `verified` true: SecureJoin verified the old one, and the new one answered an invite of ours; nothing changes until the user says so (`accept_key`). `verified` false: the contact's mail is signed by it now, or an invite was exchanged with it, and mail goes to it from here on.
 - `<NoKey>`: No longer sent (since 1.5.0-beta3: nothing goes in the clear). Before: a message went in the clear to a contact who prefers encryption and whose key is not known yet.
@@ -3408,6 +3444,12 @@ Other limits, said plainly:
   chatmail core 2.73/2.74's source.
 
 #### Limits
+
+- With Delta Chat turned off for the account, or from a second device that
+  does not have it, a message to a gateway's contact whose chat was never
+  encrypted goes out as an ordinary XMPP message. The gateway refuses it.
+- A second invite exchange with the same contact counts only when its mail
+  is dated later than the one that verified them before.
 
 - Groups need a gateway of version 0.2: an older one refuses what is sent to
   them.
@@ -3856,7 +3898,7 @@ XEP-0483 HTTP Online Meetings, since 1.2.0 (reserved at 1.1.6): a meeting on a w
 - `leave`: Tell the inviter the account left the meeting (\<left id/\>).
 - `providers`: Since 1.3.0: who offers to create meetings, with their types: the server (asked of its disco#info) and the items of its disco#items, the first 50 without a node, each asked of its disco#info (urn:xmpp:http:online-meetings:initiate:0 and one urn:xmpp:http:online-meetings#\<type\> each). The server first, then the items in the order it lists them; empty when none offers any. A refusal of the server's disco#info reaches -onerror; an item that refuses is left out.
 - `reject`: Decline an invitation (\<reject id/\>).
-- `retract`: Withdraw an invitation the account sent (\<retract id/\>).
+- `retract`: Withdraw an invitation the account sent (\<retract id/\>). Since 1.5.0 also one of a message sent under OpenPGP that cannot be encrypted (RETRACT ENCRYPTION): the message stays.
 - `services`: The meeting service types the account's server offers to create meetings with, asked of its disco#info (urn:xmpp:http:online-meetings:initiate:0 and one urn:xmpp:http:online-meetings#\<type\> each); since 1.3.0 with the types of the providers its disco#items lists (as providers walks them), each once, the server's first; empty when none offers any.
 
 `Meeting`: An HTTP online meeting (XEP-0483): its service type and the URLs to join and to create it. Since 1.2.0 (reserved at 1.1.6). `desc`: Its description, '' when none. `initiate_url`: What the requester opens first to create and configure it (\<initiate\>\<url/\>), '' when the server created it already. `type`: The meeting service's type (jitsi, galene, ...). `url`: What invitees open to join (the invitation's \<external uri/\>).
@@ -4424,7 +4466,7 @@ One key per account, Ed25519 with a Cv25519 subkey, made when first needed (`ens
 - `ensure`: The account's key made and published when it has none: answers its fingerprint once PEP holds it. Refused when the server lists a key this device has no secret for, or the sync store may hold one (`restore` it with the backup code, or verify a device that has it), and when the publish fails.
 - `is_enabled`: Whether the user set the chat to OpenPGP.
 - `restore`: The secret key out of the server's backup with its code: answers the fingerprint. Refused when there is no backup, the code does not open it, it holds an RSA key (another client's; not used here), or this device has another key.
-- `set_enabled`: Write to a one-to-one chat under OpenPGP (1), or as before (0: OMEMO, or as `omemo set_enabled` says). Kept on this device. Turning it on makes the account's key if there is none and reads the contact's. Answers the new value. errorcode {OX ROOM} for a room or its occupant, {OX SELF} for the chat with oneself. Messages still waiting to be encrypted when it is turned off are failed, not sent another way.
+- `set_enabled`: Write to a one-to-one chat under OpenPGP (1), or as before (0: OMEMO, or as `omemo set_enabled` says), a message to one of the contact's devices (a full JID) too. What was written before and has not left goes under it as well: its \<Status\> says `encryption` openpgp; a file that was going up in the clear fails, to be sent again. Kept on this device. Turning it on makes the account's key if there is none and reads the contact's. Answers the new value. errorcode {OX ROOM} for a room or its occupant, {OX SELF} for the chat with oneself. Messages still waiting to be encrypted when it is turned off are failed, not sent another way.
 - `status`: The account's key as this device sees it.
 - `trust`: The user's word on a contact's key, by its fingerprint. As with OMEMO, once one key of a contact is `trusted` the others are not used until they are too. Answers the fingerprint. errorcode {OX NO_KEY} for a fingerprint not known here.
 - `trust_list`: A contact's keys as known here, read again from the server first when online.
@@ -4461,9 +4503,20 @@ account:
 - `ox set_enabled -jid J -value 1` writes one chat under OpenPGP. The first
   time it makes the account's key. `ox chat_state` says whether a message
   would go and, if not, why. A chat set to OpenPGP never goes in the clear or
-  under OMEMO: a message that cannot be encrypted fails.
+  under OMEMO: a message that cannot be encrypted fails. `message resend`
+  with `plaintext` 1 is refused there, so offer no "send unencrypted" for a
+  row whose `encryption` is `openpgp`; the way out is `ox set_enabled` 0.
+  Only a change to an earlier OMEMO message goes as that message did.
 - `ox trust_list` and `ox trust` show and decide a contact's keys. As with
   OMEMO, all are used until you trust one.
+
+Edits, reactions, retractions, receipts and read markers go inside the
+encryption too, or not at all. The server still sees that something was
+sent, to whom and when, and:
+
+- beside an encrypted retraction, the id of the message it takes back, so that
+  the server's archive drops it (setting `retract_hint` 0 leaves it out);
+- that the user is typing, and the signals that set up a call.
 
 One key serves all of the user's devices. A device the user verified gets it
 by itself (only while OpenPGP is on there too). For any other:
@@ -4475,6 +4528,10 @@ by itself (only while OpenPGP is on there too). For any other:
   backup.
 - `ox ensure -new 1` makes another key when the old one is lost. Say first
   that older messages stay unreadable.
+
+In the browser build a panic of the OpenPGP library would end the worker with
+every account in it; elsewhere it is an error of that one call. No message or
+key is known to cause one. A host that restarts its worker is safe either way.
 
 Tell the user what OpenPGP lacks beside OMEMO: whoever gets the secret key
 reads every earlier message. Rooms are not covered.
@@ -4979,6 +5036,9 @@ tacky::xmpp: the XMPP primitives the rest of the Tcl tree is written over, with 
   fail.tcl    `::tacky::xmpp::fail`: the failure rule of an iq handler,
               which the client's and the component's routers both answer
               as that stanza error, and `::tacky::xmpp::stanza_error`
+  share.tcl   `::tacky::xmpp::share::*`: the files a message shares, read and
+              written: XEP-0447 with XEP-0446, XEP-0385, XEP-0066, and the
+              sticker of XEP-0449
   caps2.tcl   `::tacky::caps2::*`: XEP-0390 Entity Capabilities 2.0, the hash
               input, hash sets, <c/> and hash nodes (a skeleton since 1.1.6;
               nothing calls it)
@@ -5060,6 +5120,28 @@ JIDs (RFC 7622). Tcl 9 has no Unicode normalisation or property tables: where th
               other spellings of one text too (\62ob beside bob), so
               where an address must have one spelling the caller writes
               the result back and compares.
+  nick-safe   a name made into a nick that a server with RFC 3454's
+              tables routes (since 1.5.0). Such a server prepares every
+              resourcepart with resourceprep over Unicode 3.2 and answers a
+              stanza from a nick it refuses with an error. The result is
+              the prepared form, so the nick the server hands on is the one
+              the caller has: NFKC (fullwidth and mathematical letters
+              become the plain ones), spaces as single U+0020 and none at
+              the ends, without what resourceprep maps to nothing or
+              prohibits, what Unicode 3.2 did not assign, what lies past
+              the Basic Multilingual Plane (emoji; the rarer ideographs
+              too), and what `why` refuses. Right-to-left words keep
+              RFC 3454's rule (6): beside left-to-right letters nothing is
+              left, else the neutral characters at either end go. At most
+              MAX characters (200) and always 1023 bytes. "" when nothing
+              is left: what to call the one so named is the caller's
+              business. It is the same for the result again.
+  nick-fold   the form two nicks are the same by for whoever reads them:
+              what resourceprep drops taken out, NFKC, and case folded.
+              Wider than the servers' own comparison, which keeps the case.
+              nicktables.tcl (tools/nicktables.py, from RFC 3454) is read
+              the first time nick-safe is given a text that is not ASCII;
+              both skip NFKC without the core.
   norm        the PRECIS-like preparation JIDs are compared by:
                 localpart  UsernameCaseMapped: fullwidth forms to their
                            ASCII (width mapping), Unicode lower case,
@@ -5086,6 +5168,8 @@ Everything that compares JIDs goes through the preparation: matches-bare, forMe 
   jid assemble VAR              -> the JID array VAR spells
   jid bare JID                  -> local@domain (no resource, no query)
   jid username|domain|resource|query JID   -> that part, "" when absent
+  jid nick-safe TEXT ?MAX?      -> TEXT as a nick any server routes, "" for none
+  jid nick-fold NICK            -> the form two nicks are the same by
   jid noquery JID               -> JID without its ?query
   jid norm JID                  -> the prepared form rows are keyed by
   jid compared JID              -> the form comparisons use (A-labels decoded)
@@ -5221,7 +5305,56 @@ A field's var is its key, and what an answer is sent under. A fixed field may ha
                                          1, else the data form
 ```
 
-Commands: `applyFilter`, `extractFields`, `extractSingleField`, `filterByAttr`, `filterByAttrValue`, `filterByField`, `j`, `jid`, `tacky::forms::apply`, `tacky::forms::fromRegister`, `tacky::forms::mediaMap`, `tacky::forms::offer`, `tacky::forms::parse`, `tacky::forms::registerForm`, `tacky::forms::restore`, `tacky::forms::serialize`, `tacky::forms::toRegister`, `tacky::forms::unknown`, `tacky::forms::validate`, `tacky::xmpp::isdecimal`, `tacky::xmpp::isint`, `tacky::xmpp::uint`, `xsearch`, `xsearch_general`
+### share.tcl
+
+share.tcl - `::tacky::xmpp::share::*`: the files a message shares, read from its node and written into one, with no client, no store and no transfer: XEP-0447 with XEP-0446's metadata, XEP-0385 (SIMS), XEP-0066, and the sticker of XEP-0449.
+
+```
+  ::tacky::xmpp::share::read NODE ?-schemes {https http}?   -> {FILE ..}
+      What the message NODE shares: its XEP-0447 shares; when it has none,
+      its XEP-0385 ones; when none either, its XEP-0066 addresses (but a
+      meeting's, XEP-0483). So a file that is said three times over, as
+      senders do for older readers, is one. FILE is a dict that has only
+      the keys that were said and are sound:
+        url          the first source whose scheme is among -schemes
+        encrypted    1: a XEP-0448 share with no other source (no url)
+        name mime desc    texts, trimmed; mime one that is type/subtype
+        size         bytes
+        width height pixels (the <dimensions/> of older XEP-0446 too)
+        duration     milliseconds
+        hashes       {{ALGO BASE64} ..}, one of an algorithm
+        id           XEP-0447's
+        disposition  inline | attachment
+        animation    1: https://ns.another.im/animation/0
+        sticker      {?pack P? ?jid J? ?node N?}: the message is this sticker
+      With aesgcm among -schemes an address of XEP-0454 counts, and a body
+      that is nothing but one is a file too. A share with nothing to fetch
+      that is not `encrypted` is left out. At most FILES_MAX files.
+      Nothing is fetched, no name is made up for a file without one, and
+      which hosts may be asked is the caller's to say: every word here is a
+      stranger's.
+  ::tacky::xmpp::share::nodes FILE ?-id I? ?-sources 0|1? ?-oob 0|1?
+      ?-sticker STICKER? ?-fallback whole|none|{START END}?   -> {NODE ..}
+      The elements that share FILE (read's dict; `url` is needed unless
+      -sources is 0): the <file-sharing/>; with -oob 1 (the default for a
+      file with sources) XEP-0066's <x/> before it; with -sticker, which may
+      be {}, the <sticker/>; and XEP-0428's <fallback/> for the share, and
+      for the sticker, over the whole body (the default), a range of it, or
+      none. Without a `disposition` a picture and a sticker are inline.
+  ::tacky::xmpp::share::node FILE ?-id I? ?-sources NODES? ?-thumbnails NODES?
+      ?-dimensions 0|1?   -> the <file-sharing/> alone, with the <sources/>
+      given in place of the url's ({} for none), and with the <dimensions/>
+      XEP-0449 shows in place of <width/> and <height/>
+  ::tacky::xmpp::share::metadata FILENODE  -> what a <file/> says, XEP-0446's
+      or the XEP-0234 one of SIMS: read's keys name .. animation, and
+      `date` as it is written. The numbers are checked, the texts are as
+      they came, unbounded and untrimmed.
+  ::tacky::xmpp::share::hashes NODE        -> the {ALGO BASE64} pairs of its
+      XEP-0300 <hash/> children, the first of an algorithm
+  ::tacky::xmpp::share::mime V             -> V when it is type/subtype, else ""
+```
+
+Commands: `applyFilter`, `extractFields`, `extractSingleField`, `filterByAttr`, `filterByAttrValue`, `filterByField`, `j`, `jid`, `tacky::forms::apply`, `tacky::forms::fromRegister`, `tacky::forms::mediaMap`, `tacky::forms::offer`, `tacky::forms::parse`, `tacky::forms::registerForm`, `tacky::forms::restore`, `tacky::forms::serialize`, `tacky::forms::toRegister`, `tacky::forms::unknown`, `tacky::forms::validate`, `tacky::xmpp::isdecimal`, `tacky::xmpp::isint`, `tacky::xmpp::share::hashes`, `tacky::xmpp::share::metadata`, `tacky::xmpp::share::mime`, `tacky::xmpp::share::node`, `tacky::xmpp::share::nodes`, `tacky::xmpp::share::read`, `tacky::xmpp::uint`, `xsearch`, `xsearch_general`
 
 ## tacky::xmpp::sce (tacky/xmpp)
 
@@ -6021,7 +6154,7 @@ tests/client/mock_session.tcl); the namespace was `::tacky::session` until
     tacky::xmpp::session::open -command CB            -> handle (tackysessionN)
     tacky::xmpp::session::configure H ?-option value ...?
     tacky::xmpp::session::connect H | close H | destroy H
-    tacky::xmpp::session::send H NODE | withdraw H ID ?TO? -> N | handled H N | durable H | durable_all
+    tacky::xmpp::session::send H NODE ?QUEUE? | withdraw H ID ?TO? -> N | handled H N | durable H | durable_all
     tacky::xmpp::session::suspend H | network_changed H       -> 0|1
     tacky::xmpp::session::active H 0|1 | online H 0|1          (online -> 0|1)
     tacky::xmpp::session::console H 0|1 -> backlog | console_ring H COUNT ?BYTES?
@@ -6089,6 +6222,9 @@ withdrew (`withdraw H ID ?TO?`: its iq timeout answered the caller, so the
 server is not to get it later), which comes off the pending and the
 unacknowledged queue alike.
 
+`send H NODE 0` (since 1.5.0) keeps nothing for a later stream: 1 when the
+stanza was handed to this ready one, 0 when it was dropped for want of one.
+
 The `-option`s of `configure` are the ones the Rust session's settings took
 (ext/core/tackycore.c's SettingsCmd until 2026-10-07), with the same names,
 defaults and words for what is wrong; the session reads them from its own dict
@@ -6143,7 +6279,7 @@ component.tcl - `tacky::xmpp::component`, an XEP-0114 component host over one `t
 
 The session does the dial, the SHA-1 handshake, the namespace swap, reconnects and the keepalive (-mode component, -ping-to the server). This file is what a component adds: the handle and its events, `send` with the default `from` and the no-spoofing rule, the iq router (requests and their answers matched by id, then checked against the entity asked, with timeouts, handlers by type and payload namespace, service-unavailable for the rest, the error rule for handlers that fail or throw), the addressing check on every inbound request, the refusals that stop the redials (a wrong secret; a conflict after three redials of its own), and the timers of every file of the package, so that destroy leaves none of the handle behind (a stream that is up is closed politely, its session kept for the close's grace).
 
-Each handle has an entity (entity.tcl): the object the shared XEP modules of tacky/xmpp/modules/ take as `-client`, so a module file serves a client and a component alike. The parts beside this file (disco.tcl, bob.tcl, adhoc.tcl, whichever exist) load the modules they wire into the entity from their `New H` and give the ensemble its subcommand from their `Cmd H ..` (README.md: Calls across files). An iq handler, the host's or a module's, fails by the one rule of tacky/xmpp/fail.tcl.
+Each handle has an entity (entity.tcl): the object the shared XEP modules of tacky/xmpp/modules/ take as `-client`, so a module file serves a client and a component alike. The parts beside this file (disco.tcl, bob.tcl, adhoc.tcl, upload.tcl, whichever exist) load the modules they wire into the entity from their `New H` and give the ensemble its subcommand from their `Cmd H ..` (README.md: Calls across files). An iq handler, the host's or a module's, fails by the one rule of tacky/xmpp/fail.tcl.
 
 Events and request callbacks are queued and delivered from the event loop, never from inside the call that caused them, as the session's are.
 
@@ -6158,7 +6294,7 @@ A handle made with -standby 1 is one instance of several for one domain (README.
         ?-max-sessions 1000? ?-max-sessions-per-jid 10? ?-defer-timeout 30000?
         ?-standby 0? ?-warming 0? ?-warming-presence drop|refuse? ?-warming-hold 0?
         ?-warming-text "The service is starting; try again shortly."?
-        ?-answer-policy CMD?
+        ?-answer-policy CMD? ?-addressing deliver|mark|drop?
             -> H (tackycomponentN)
     tacky::xmpp::component connect H      dial; nothing while connecting or connected
     tacky::xmpp::component close H        polite close, no reconnect; `disconnected` follows
@@ -6166,17 +6302,24 @@ A handle made with -standby 1 is one instance of several for one domain (README.
     tacky::xmpp::component status H       -> dict state connected ready domain server attempt
                                        retry_in_ms last_error link address pending requests sessions
                                        standby warming held
-    tacky::xmpp::component send H NODE    a message, presence or iq
+    tacky::xmpp::component send H NODE ?-queue 0|1?    a message, presence or iq
     tacky::xmpp::component request H NODE -command CB ?-timeout MS?    -> the id
     tacky::xmpp::component reply H REQUEST ?PAYLOAD?
-    tacky::xmpp::component error H REQUEST CONDITION ?-type T? ?-text T? ?-app NODE?
+    tacky::xmpp::component error H REQUEST CONDITION ?-type T? ?-text T? ?-app NODE? ?-uri U?
     tacky::xmpp::component handle H iq get|set NS CMD ?-while-warming 1? | unhandle H iq get|set NS
     tacky::xmpp::component warming H ?BOOL? ?-pass {NS ..}?    -> 1|0
     tacky::xmpp::component handle H message CMD | handle H presence CMD
     tacky::xmpp::component unhandle H message | unhandle H presence
-    tacky::xmpp::component fail CONDITION ?-type T? ?-text TEXT? ?-app NODE?
+    tacky::xmpp::component handler H iq get|set NS | handler H message | handler H presence
+                                          -> the command prefix there is, "" for none
+    tacky::xmpp::component fail CONDITION ?-type T? ?-text TEXT? ?-app NODE? ?-uri U?
     tacky::xmpp::component disco H ...    (disco.tcl, when loaded)
     tacky::xmpp::component adhoc H ...    (adhoc.tcl, when loaded)
+    tacky::xmpp::component upload H ...   (upload.tcl, when loaded)
+
+A process may have any number of these handles, each with its own name, secret
+and server: they share no state, one's end leaves the others as they are, and
+every answer goes out under the name that was asked.
 
 - `new` checks its options and creates the session with `-mode component
   -domain D -password S -host HOST -port PORT -username {} -resource {}
@@ -6208,7 +6351,20 @@ A handle made with -standby 1 is one instance of several for one domain (README.
   bad-request and ejabberd ends the stream with improper-addressing). A
   missing `from` becomes D; a `from` of D or `local@D`, with or without a
   resource, is kept; any other `from` is an error (a component may not
-  spoof). Queued while not ready, like the session's send.
+  spoof). Queued while not ready, like the session's send, and returns
+  nothing. With `-queue 0` (since 1.5.0) it is for the stream there is now or
+  for none, for a host that keeps a log of its own and sends again by it: 1
+  when the stanza was handed to a ready stream, 0 when it was dropped because
+  there is none, which is so too while a stream is up but not ready yet
+  (`connecting`: the handshake). A stanza that got 1 never goes out on a later
+  stream.
+- **What was written may still be lost.** A component's stream has no stream
+  management (XEP-0198 is a client's), so what was written to a stream that is
+  dying is lost without a word: the end is seen later than it happens. A
+  component that must know asks after what it sent: the server handles a
+  stream in order, so a ping (XEP-0199, a `request` to the server) that is
+  answered says that the server had every stanza written before it. It says
+  nothing of what became of them behind the server.
 - `request`: NODE is an iq get or set with a `to`; its id is minted (16
   random bytes, hex) when it has none. CB is called once as `{*}CB DICT`:
   `{ok 1 node N}` for a result; `{ok 0 condition C type T text TXT node N}`
@@ -6226,12 +6382,26 @@ A handle made with -standby 1 is one instance of several for one domain (README.
   condition in `urn:ietf:params:xml:ns:xmpp-stanzas`, the optional `<text/>`
   and the application condition node `-app`. The default type is the RFC's
   for the condition (component.tcl's `Conditions`); a condition outside RFC
-  6120 8.3.3 is a Tcl error.
+  6120 8.3.3 is a Tcl error. `-uri U` (since 1.5.0), for `gone` and `redirect`
+  alone, is the new address, written as the condition element's own text
+  (8.3.3.5, 8.3.3.14): a JID, which goes out as its xmpp: URI with what a URI
+  cannot hold escaped, or a URI as it is; anything else is a Tcl error.
 - `handle H iq TYPE NS CMD`: the handler for iq TYPE whose payload (the one
   child element) is in NS; called as `{*}CMD H REQUEST`. It answers with
   `reply`, `error` or `fail`, now or later. One handler per (TYPE, NS); a
   second `handle` replaces it. `handle H message CMD` and `presence CMD`:
   `{*}CMD H NODE`; without one the stanza comes as an event.
+- `handler` (since 1.5.0) reads what `handle` would replace, the package's own
+  handlers too (disco#info, disco#items, commands, whatever a part serves). A
+  host that wants some of a namespace's requests puts its handler there and
+  calls the one there was, as `{*}PREV H REQUEST`, for the rest: that one
+  answers, or raises `fail` for the router to answer by. Read it after
+  whoever else registers (`mucservice serve`), and before your own `handle`.
+- `-addressing` (since 1.5.0) says what becomes of a message or presence whose
+  `to` is not D or `local@D`, with or without a resource, or is missing: the
+  check that requests always have (The addressing rule). `deliver`, the
+  default, hands it over as it is; `mark` hands it over with the key
+  `misaddressed 1` in its node; `drop` drops it, logged at debug.
 
 ### README: Events
 
@@ -6276,11 +6446,42 @@ row is fatal. Under `-reconnect 0` a conflict is fatal at once.
     tacky::xmpp::component disco H items LIST|CMD ?-node NODE?
     tacky::xmpp::component disco H entity CMD
     tacky::xmpp::component disco H remove feature VAR ?VAR ..? ?-node NODE?
+    tacky::xmpp::component disco H remove identity CATEGORY TYPE ?-node NODE?
+    tacky::xmpp::component disco H remove form FORM_TYPE ?-node NODE?
+    tacky::xmpp::component disco H remove items ?-node NODE?
     tacky::xmpp::component disco H forget ?-node NODE?
+    tacky::xmpp::component disco H query ?-node NODE? ?-features {VAR ..}?    -> NODE
+    tacky::xmpp::component disco H alias NODE | unalias NODE
+    tacky::xmpp::component disco H serve ping|version|time ?-option V ..? | unserve ping|version|time
 
-- `remove feature` (since 1.5.0) takes features back one by one, whoever
-  registered them; one that is not there is no error. `forget` drops all a
-  node has.
+- `remove` (since 1.5.0) takes registrations back one by one, whoever made
+  them: a feature, the identities of a category and type, the forms whose
+  FORM_TYPE is the one named, a node's items. One that is not there is no
+  error. `forget` drops all a node has.
+- `query` (since 1.5.0) is the `<query/>` D answers now for NODE, as a node,
+  with the features of `-features` among its own: what the ver of a
+  component's own XEP-0115 `<c/>` is made of. `alias` makes NODE answer
+  disco#info as D itself does, for that ver's `node#ver`; `unalias` takes it
+  back. A node nobody registered is a Tcl error.
+- **A disco#info of D that depends on who asks** (a feature for some accounts
+  alone) is made of these two: put a handler of your own before the package's
+  and answer what is yours with `query`; there is no callback for it.
+
+      set prev [tacky::xmpp::component handler $H iq get http://jabber.org/protocol/disco#info]
+      tacky::xmpp::component handle $H iq get http://jabber.org/protocol/disco#info [list onInfo $prev]
+      proc onInfo {prev H req} {
+          set node [xsearch $req query -get @node]
+          if {$node ne "" || ![special $H $req]} { return [{*}$prev $H $req] }
+          tacky::xmpp::component reply $H $req [tacky::xmpp::component disco $H query -features {urn:x}]
+      }
+
+  A request answered so is the host's: `-answer-policy` is asked for those
+  passed on alone.
+- `serve` (since 1.5.0) has the package answer pings, the version (`-name`,
+  `-version`, `-os`, `-allow`) or the time (`-allow`) and advertise it; the
+  options are the disco module's (tacky/xmpp/modules/disco.tcl). With it
+  everything a host does with that module has a public command: `Entity` is the
+  package's own.
 - disco#info answers a node's identities sorted by category, type, lang and
   name (`-lang` is written as `xml:lang`, as caps.tcl writes its own),
   its features sorted and unique, and each form through
@@ -6450,6 +6651,37 @@ CMD is called once per stage, `{*}CMD H REQ -> STAGE`:
   any) is registered, through the disco module (above), and removed the
   same way once `forget` leaves none.
   Registering a command again under its node replaces its `-features`.
+
+### README: Upload slots
+
+    tacky::xmpp::component upload H service {JID ..} ?-allow-http 1?
+    tacky::xmpp::component upload H service      -> {state idle|asking|found|none jid J max N}
+    tacky::xmpp::component upload H slot NAME SIZE TYPE CMD ?-from JID? ?-wait 600000?
+    tacky::xmpp::component upload H limit        -> bytes, "" while unknown or not said
+
+It finds the service and gets slots; it neither fetches nor puts a file.
+
+- `service` names the addresses to ask, in turn, for XEP-0363; the first that
+  advertises it is used, with the largest file its disco#info names. It is
+  looked for at every `ready`, and again for the next slot once five minutes
+  have passed since none was found. Several addresses because of ejabberd's
+  mod_privilege, which drops an iq a component sends to a bare domain it has
+  no privileges at: `{upload.example.org/gw upload.example.org}` asks at a full
+  JID first, which ejabberd's service answers, then at the bare one, which
+  Prosody's does.
+- `slot` calls `{*}CMD RESULT` once, from the event loop:
+  `{ok 1 put URL get URL headers {NAME VALUE ..}}`, or
+  `{ok 0 condition C text T max N}` with `max` the service's bound when that is
+  the reason (`""` otherwise). A file over the bound is refused
+  (`not-acceptable`) without asking. `-from` is who asks, D by default.
+- A slot waits while the stream is down or the service is not found yet, and
+  one lost with its stream is asked for again at the next `ready`, three times
+  in all; after `-wait` ms altogether it is `timeout`. With no service it is
+  `service-unavailable`, and with 1024 waiting `resource-constraint`.
+- Both addresses must be https (`-allow-http 1` lets http pass, for a server of
+  one's own on a closed network), and of the headers only Authorization, Cookie
+  and Expires are handed on, without line ends. Whether to trust the hosts is
+  the caller's to say.
 
 Commands: `tacky::xmpp::component`
 
@@ -7149,6 +7381,57 @@ For the suites (real time is the default, and what a host runs on):
 A suite that freezes this clock compares stamps with `tacky::clock microseconds`: Tcl's `clock` stays the real time. On real time with no offset the ensemble maps straight onto `clock` and `after` (Remap), so the library pays nothing for it.
 
 Commands: `tacky::clock`, `tacky::clock::advance`, `tacky::clock::after`, `tacky::clock::freeze`, `tacky::clock::frozen`, `tacky::clock::microseconds`, `tacky::clock::milliseconds`, `tacky::clock::pending`, `tacky::clock::seconds`, `tacky::clock::shift`, `tacky::clock::thaw`
+
+## tacky::core::child (tacky/core)
+
+child.tcl - the package `tacky::core::child`: a link to a child process that speaks JSON lines, one object a line each way over its stdin and stdout. Requests are matched to answers by `id`; every other line is a frame for the host. What the lines say (a hello, versions, accounts, error codes) is the host's business, and so is starting the child again. Not in a browser build, nor on a phone: it takes a system with processes.
+
+```
+  tacky::core::child new -command {PROGRAM ?ARG ..?} -onframe CMD -onend CMD
+      ?-max-line 1048576? ?-max-pending 10000? ?-max-unsent 16777216?
+      ?-burst 200? ?-timeout 60000?                    -> LINK
+      Starts the child; an error when it cannot be started. Its stderr is
+      ours.
+  tacky::core::child call LINK FIELDS CMD ?-timeout MS?   -> the id
+      Writes {FIELDS.., "id": N}. FIELDS is {KEY JSON KEY JSON ..}, the
+      values encoded already (tacky::core::json); `id` is the link's.
+      {*}CMD RESULT follows once, from the event loop, always:
+        {status answer frame DICT line TEXT}   the line with that id
+        {status timeout text T}       none in MS; one that comes later is
+                                      dropped
+        {status limit text T}         not written: over a bound (below)
+        {status unavailable text T}   the link is over or cannot write; what
+                                      the child had been told it may have done
+  tacky::core::child send LINK FIELDS      -> 1, or 0 when it was not written
+      A line with no answer (FIELDS without `id`).
+  tacky::core::child stop LINK ?-timeout 10000? ?-input close|keep?
+      An orderly end: the child's stdin is closed once all is written, and
+      what the child still says is delivered until it has gone; after the
+      time it is killed. With `keep` its stdin stays open, for a child told
+      by a line of the host's own that is to be answered meanwhile. A second
+      stop sets the time anew.
+  tacky::core::child status LINK
+      -> {state up|stopping|ending pid P pending N unsent BYTES stray N}
+  tacky::core::child links                 -> the links there are
+```
+
+{\*}ONFRAME FRAME LINE is a line without `id`: the parsed object, and the text as it came. {\*}ONEND REASON TEXT comes once, last, when the child has gone, so that a new one never meets the old one alive: every request has had its result by then, and LINK is no more. REASON:
+
+```
+  stopped     it went after `stop`
+  killed      it did not, in time
+  exited      it went by itself, or closed its stdout
+  line        a line longer than -max-line bytes
+  json        a line that is no JSON object
+```
+
+After the last three nothing more of the child's is delivered, and it is killed if it has not gone: a child that breaks the form is not one to go on with. An empty line is nothing, and what it wrote behind its last line end is dropped.
+
+The bounds. -max-line holds for both ways (the line end not counted). -max-pending: requests waiting for an answer at once. -max-unsent: bytes the child has not taken; a child that hangs is known by it and by the timeouts, and what to do then is the host's to say. -burst: lines one turn of the event loop takes; while more wait nothing is read, so a child that floods blocks on its own pipe. An `id` that is not waiting (answered already, timed out, never asked) is counted in `stray` and dropped, never a frame.
+
+A callback may call anything here; an error in one goes to bgerror and the link goes on. A child is ended by SIGTERM and, KILL_MS later, SIGKILL. Its own children are not looked after.
+
+Commands: `tacky::core::child`, `tacky::core::child::call`, `tacky::core::child::links`, `tacky::core::child::new`, `tacky::core::child::send`, `tacky::core::child::status`, `tacky::core::child::stop`
 
 ## tacky::core::zip (tacky/core)
 

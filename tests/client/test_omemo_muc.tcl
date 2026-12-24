@@ -2249,6 +2249,26 @@ test omemo-muc-first-message-waits-over-a-restart {the wait is kept in the store
         list [expr {$before eq [list [list $::t::WAITS sealed]]}] [::t::states]
     } -result {1 {{kept {}}}}
 
+test omemo-muc-first-message-waits-over-a-restart-for-a-jid-outside-ascii {the same for a member whose address has letters outside ASCII} \
+    {*}$::t::common -body {
+        set was $::t::ROMEO
+        set ::t::ROMEO "ромео@montague.lit"
+        try {
+            set h [::t::newcomer]
+            c conn feed [::t::groupchat $h $::t::ROMEO romeo occ-romeo "kept" $::t::P]
+            set before [::t::states]
+            ::t::forgetWaits
+            ::t::publish $::t::ROMEO $::t::P 13
+            c conn fire_interrupted reset
+            c conn fire_ready 0
+            ::t::settle
+            ::t::join $::t::PRIVATE [list [list romeo $::t::ROMEO/garden member occ-romeo]]
+            c message ReadKeyWaits
+            ::t::settle
+            list [expr {$before eq [list [list $::t::WAITS sealed]]}] [::t::states]
+        } finally { set ::t::ROMEO $was }
+    } -result {1 {{kept {}}}}
+
 test omemo-muc-first-message-from-the-archive-waits-too {the room's archive brings the message first: it waits, a second copy changes nothing, and it is read once the key is in} \
     {*}$::t::common -body {
         set h [::t::newcomer]

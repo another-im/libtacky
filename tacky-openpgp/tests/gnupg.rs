@@ -16,7 +16,9 @@
 //!   exit 2 after trying its key on the other recipient's;
 //! - V1 to our own key alone (the companion's relays): gpg holding that
 //!   key decrypts it;
-//! - gpg's signed message to our key: we decrypt it and verify gpg's key.
+//! - gpg's signed message to our key: we decrypt it and verify gpg's key;
+//! - a gpg key whose primary only certifies, with a signing subkey: both
+//!   ways, gpg reads what we sign with it and we what gpg does.
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -179,4 +181,37 @@ fn we_read_gpgs_signed_message() {
     let d = openpgp::decrypt(&am, &a.secret, b"", &[&gpub], 0).unwrap();
     assert_eq!(&d.plain[..], b"armored");
     assert!(d.valid);
+}
+
+#[test]
+fn a_gpg_key_whose_primary_only_certifies_signs_both_ways() {
+    if !have_gpg() {
+        return;
+    }
+    let g = Gpg::new();
+    g.must(&["--quick-generate-key", "Gee <gee@example.net>", "ed25519", "cert", "0"], b"");
+    let list = String::from_utf8(g.must(&["--with-colons", "--list-keys", "gee@example.net"], b"")).unwrap();
+    let fpr = list.lines().find(|l| l.starts_with("fpr:")).unwrap().split(':').nth(9).unwrap().to_string();
+    g.must(&["--quick-add-key", &fpr, "ed25519", "sign", "0"], b"");
+    g.must(&["--quick-add-key", &fpr, "cv25519", "encr", "0"], b"");
+    let public = g.must(&["--export", &fpr], b"");
+    let secret = g.must(&["--export-secret-keys", &fpr], b"");
+    let a = openpgp::keygen("", "ann@example.org").unwrap();
+    g.must(&["--import"], &a.public);
+    // gpg's message, read here.
+    let m = g.must(&["--sign", "--encrypt", "--local-user", &fpr, "--recipient", &a.fpr], b"by gpg");
+    let d = openpgp::decrypt(&m, &a.secret, b"", &[&public], 0).unwrap();
+    assert_eq!((d.valid, &d.signed_by, &d.plain[..]), (true, &fpr, &b"by gpg"[..]));
+    // Ours with the same key, read by gpg: a message and a detached one.
+    let m = openpgp::encrypt_format(b"by us", &[&public], Some((&secret, b"")), false, Format::V1).unwrap();
+    let (ok, out, err) = g.run(&["--decrypt"], &m);
+    assert!(ok, "{err}");
+    assert_eq!(out, b"by us");
+    // VALIDSIG names the subkey first and the primary key last.
+    let valid = err.lines().find(|l| l.contains("VALIDSIG")).unwrap_or_else(|| panic!("no VALIDSIG:\n{err}"));
+    assert!(valid.ends_with(&fpr) && !valid.contains(&format!("VALIDSIG {fpr}")), "{valid}");
+    let sig = g.home.join("detached.sig");
+    std::fs::write(&sig, openpgp::sign(b"data", &secret, b"").unwrap()).unwrap();
+    let (ok, _, err) = g.run(&["--verify", sig.to_str().unwrap(), "-"], b"data");
+    assert!(ok && err.contains("GOODSIG"), "{err}");
 }

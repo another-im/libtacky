@@ -395,7 +395,7 @@ proc ::tacky::xmpp::session::online {S on} {
     return $did
 }
 
-proc ::tacky::xmpp::session::send {S node} {
+proc ::tacky::xmpp::session::send {S node {queue 1}} {
     Check $S
     if {[catch {dict size $node}] || ![dict exists $node tag] || [dict get $node tag] eq ""} {
         Arg "node has no tag"
@@ -403,6 +403,8 @@ proc ::tacky::xmpp::session::send {S node} {
     foreach k {ns attrs body tail children} {
         if {![dict exists $node $k]} { dict set node $k {} }
     }
+    # QUEUE 0: for the stream there is now, or for none.
+    if {!$queue && ![Get $S ready]} { return 0 }
     # A node the stream would refuse is refused here, at the call, as the
     # core refused it: sent at once, the stream's own check answers; queued,
     # the writer checks it now.
@@ -422,7 +424,7 @@ proc ::tacky::xmpp::session::send {S node} {
                 [session::TooLarge $node $over]
         }
     }
-    if {[catch {session::Queue $S $node} err opts]} {
+    if {[catch {session::Queue $S $node "" [expr {!$queue}]} err opts]} {
         # The stream's own refusal of one over the server's limit is told
         # apart (TOO_LARGE) from a node it could not write at all: a
         # caller that keeps the stanza for a retry would be refused again
@@ -438,6 +440,7 @@ proc ::tacky::xmpp::session::send {S node} {
         return -code error -errorcode $code $err
     }
     liveness::Settle $S
+    if {!$queue} { return $err }
     return
 }
 
@@ -495,7 +498,9 @@ proc ::tacky::xmpp::session::handled {S n} {
 # returned, and an account removal or password change the user was
 # told had failed be carried out later). One the server has already
 # acknowledged is its to act on; its answer finds no handler. How many
-# were taken out.
+# were taken out. A message is taken out the same way (since 1.5.0), by the
+# host that will write it again another way: one queued in the clear in a
+# chat set to encryption meanwhile.
 proc ::tacky::xmpp::session::withdraw {S id {to ""}} {
     Check $S
     if {$id eq ""} { Arg "withdraw: an id is required" }
@@ -933,19 +938,21 @@ proc ::tacky::xmpp::session::session::Now {S} {
 
 # A stanza of the host's: out at once on a ready stream with nothing
 # queued before it and room in the outbox, counted and kept for its ack;
-# else held in order, for Flush's next look or the next Ready.
-proc ::tacky::xmpp::session::session::Queue {S node {op ""}} {
+# else held in order, for Flush's next look or the next Ready. With ONCE 1 it
+# is this stream's alone: one still held when the stream ends is dropped at
+# the next Ready. 1, or 0 when the stream had died under it.
+proc ::tacky::xmpp::session::session::Queue {S node {op ""} {once 0}} {
     if {$op eq ""} {
         set op [dict get [dict incr ::tacky::xmpp::session::State($S) opseq] opseq]
     }
     if {[Now $S]} {
-        Write $S $node $op
-        return
+        return [Write $S $node $op]
     }
-    dict lappend ::tacky::xmpp::session::State($S) pending [list $node $op]
+    dict lappend ::tacky::xmpp::session::State($S) pending [list $node $op {*}[if {$once} {string cat 1}]]
     if {[Get $S ready] && [Get $S flush_at] eq "" && [sm::Room $S] > 0} {
         Set $S flush_at [expr {[liveness::Now] + $::tacky::xmpp::session::FLUSH_RECHECK_MS}]
     }
+    return 1
 }
 
 # One stanza onto the stream and into stream management's books. A stream
@@ -972,6 +979,7 @@ proc ::tacky::xmpp::session::session::Write {S node op} {
         liveness::P $S last_sent [liveness::Now]
         console::Record $S out $node $bytes
     }
+    return $written
 }
 
 # The request $id to $to (withdraw), off the pending queue and off stream
@@ -1022,7 +1030,7 @@ proc ::tacky::xmpp::session::session::Flush {S} {
             Set $S flush_at [expr {[liveness::Now] + $FLUSH_RECHECK_MS}]
             return
         }
-        if {[catch {Write $S {*}[lindex $pending $i]} err]} {
+        if {[catch {Write $S {*}[lrange [lindex $pending $i] 0 1]} err]} {
             # Checked when it was queued, against the limit in force then;
             # one this stream refuses anyway (its server's XEP-0478 limit
             # smaller than the last one, or than the fallback before any)
@@ -1030,7 +1038,7 @@ proc ::tacky::xmpp::session::session::Flush {S} {
             # with a `refused` event, TOO_LARGE as the queue-time check
             # says it, so the message it carried does not stay pending with no
             # ack ever coming.
-            Refused $S {*}[lindex $pending $i] $err
+            Refused $S {*}[lrange [lindex $pending $i] 0 1] $err
         }
     }
 }
@@ -1185,6 +1193,8 @@ proc ::tacky::xmpp::session::session::Ready {S resumed} {
     liveness::Ready $S
     if {$jid ne "" && !$resumed} { Set $S bound_jid $jid }
     if {[llength $acked]} { sm::EmitAcked $S $acked }
+    # What was held for the last stream alone (send with QUEUE 0) went with it.
+    Set $S pending [lmap e [Get $S pending] { if {[llength $e] > 2} continue; set e }]
     # The unacknowledged stanzas first, then what the host queued while the
     # stream was not ready, all counted afresh.
     set replay [sm::TakeUnacked $S]

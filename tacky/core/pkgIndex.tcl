@@ -27,3 +27,6 @@ package ifneeded tacky::core::clock 0.1 [list source [file join $dir clock.tcl]]
 # A bounded reader of a zip archive in memory (zip.tcl): what a WebXDC
 # app's .xdc is read with; since 1.4.0.
 package ifneeded tacky::core::zip 0.1 [list source [file join $dir zip.tcl]]
+# A child process speaking JSON lines (child.tcl): requests matched to their
+# answers under bounds, an orderly stop; for a server-side program; since 1.5.0.
+package ifneeded tacky::core::child 0.1 [list source [file join $dir child.tcl]]

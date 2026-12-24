@@ -1526,7 +1526,7 @@
         "own": {"type": "bool", "doc": "`ephemeral_timer` (since 1.1.9): true when the timer was changed by us, from this device or another of ours."},
         "poll": {"type": "Poll", "doc": "`poll` only (since 1.1.5; since 1.2.0 the Fluux protocol, urn:fluux:poll:0): the poll as it stands, its reactions tallied and the creator's results folded in; on a <poll-closed/> message (`closes`) the closed poll it reports."},
         "profile": {"type": "string", "doc": "Since 1.0.0-beta4. `omemo_session` only: the OMEMO version of the session, `legacy` (OMEMO 0.3, the only one told today)."},
-        "reason": {"type": "string", "doc": "`call`: the backend's reason text, often empty; since 1.3.0-rc2 `other_device` on an incoming `declined` call another device of ours turned away (one it took reads `other_device` as its `state`). `invite`: the inviter's reason, often empty. On the `mls_channel` and `schedule_cancelled` rows a 1.3 beta stored: what the row said (`mls`)."},
+        "reason": {"type": "string", "doc": "`call`: the backend's reason text, often empty; since 1.3.0-rc2 `other_device` on an incoming `declined` call another device of ours turned away (one it took reads `other_device` as its `state`); since 1.5.0 `stranger` on a `missed` call refused under calls_from_strangers while the main tier was closed and not everything that could name its caller had been read. `invite`: the inviter's reason, often empty. On the `mls_channel` and `schedule_cancelled` rows a 1.3 beta stored: what the row said (`mls`)."},
         "room": {"type": "jid", "doc": "`invite`: the room invited to (a bare JID; its chat is `room?join`). `call_invite`: the call's room, what `groupcall` methods take as `jid`; `\"\"` (since 1.3.0) for an invite to a direct Jingle session, which carries `sid` instead."},
         "seconds": {"type": "string", "doc": "`ephemeral_timer` only (since 1.1.9): the timer set, in seconds, a decimal string; `0` for off. Documented since 1.5.0 (it was always sent)."},
         "sid": {"type": "string", "doc": "`call`: the Jingle sid. `call_invite` (since 1.3.0): set only on an invite to a direct Jingle session (XEP-0482 <jingle sid/>, no room), the sid of the 1:1 call it rings as (calls <Incoming>), what `calls accept` and `calls reject` take."},
@@ -5744,6 +5744,17 @@
         }
       },
       "events": {
+        "ChangeFailed": {
+          "doc": "Since 1.5.0. An edit, a retraction or a reaction of ours in a Delta Chat chat could not be sent after it was taken (the upload of its mail failed, a key went meanwhile): the others still have the message as it was. One that cannot be sent when it is asked for is refused at once instead, {CHATMAIL NO_KEY}, and nothing changes here. A change waits over a restart until it went.",
+          "since": "1.5.0",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
+            "id": {"type": "string", "required": true, "doc": "The id of the message the change was of."},
+            "jid": {"type": "jid", "required": true, "doc": "The chat."},
+            "kind": {"type": "string", "required": true, "doc": "`edit`, `retraction` or `reaction`."},
+            "reason": {"type": "string", "required": true, "doc": "Why, in words."}
+          }
+        },
         "Judged": {
           "doc": "Every mail `judged` counted as pending has been judged: fetched and opened, rung or filed. Once after a `judged` that answered more than 0.",
           "since": "1.5.0",
@@ -8437,7 +8448,7 @@
         },
         "retract": {
           "kind": "request",
-          "doc": "Withdraw an invitation the account sent (<retract id/>).",
+          "doc": "Withdraw an invitation the account sent (<retract id/>). Since 1.5.0 also one of a message sent under OpenPGP that cannot be encrypted (RETRACT ENCRYPTION): the message stays.",
           "since": "1.1.6",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -8852,13 +8863,13 @@
         },
         "resend": {
           "kind": "notify",
-          "doc": "Send a failed message again.",
+          "doc": "Send a failed message again. Since 1.5.0 under OpenPGP when its chat was set to that since it was written.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
             "chat": {"type": "jid", "required": true, "doc": "The chat's JID."},
             "id": {"type": "string", "required": false, "doc": "Since 1.2.0. The message's id (Message.id)."},
-            "plaintext": {"type": "bool", "required": false, "doc": "1 sends a failed OMEMO row again without encryption; since 1.3.0-rc1 not an album sealed in OMEMO 2 envelopes (one whose files are encrypted, whatever its `encryption` says now), which stays as it is, its <Status> carrying `error`, kept as the row's. Since 1.3.0 nor a row of a MUX channel (not its lobby), refused the same way: the service takes no message without encryption."}
+            "plaintext": {"type": "bool", "required": false, "doc": "1 sends a failed OMEMO row again without encryption; since 1.3.0-rc1 not an album sealed in OMEMO 2 envelopes (one whose files are encrypted, whatever its `encryption` says now), which stays as it is, its <Status> carrying `error`, kept as the row's. Since 1.3.0 nor a row of a MUX channel (not its lobby), refused the same way: the service takes no message without encryption. Since 1.5.0 nor a row written under OpenPGP, nor any in a chat set to it, refused the same way: the user turns it off for the chat (`ox set_enabled` 0) and writes again."}
           }
         },
         "retract": {
@@ -8924,7 +8935,7 @@
         },
         "select_action": {
           "kind": "request",
-          "doc": "Press one of the XEP-0439 actions a received message offers (Message.actions): a chat message to the chat's JID carrying <action-selected id/> and no body, sent in the clear and stored nowhere (it is not a message of the chat); the sender answers with a message, by correcting the one with the buttons. Since 1.4.0 a room's message is pressed too: the press goes to its sender, room/nick under the nick the row came with, as a XEP-0045 private message (type chat, with the muc#user <x/>), never to the room; the press is refused (an error, nothing sent) when nobody holds that nick now, or its holder is not the row's sender: another occupant id than the row's (XEP-0421), or, in a room that gave the row none, an occupant who came in after the row; a room's refusal is message <ActionRefused>. The sender's answer is an ordinary message (in a room, a private one from the occupant). Before 1.4.0 a room's chat was refused. Errors, sending nothing, for a message not stored, a room's message naming no occupant, our own, a tombstone, an id the message does not offer, or (since 1.1.9) a message that came encrypted (its `encryption` not empty): its id would go to both servers in the clear, as no OMEMO 0.3 envelope carries a bodiless element; answer it with an ordinary message instead.",
+          "doc": "Press one of the XEP-0439 actions a received message offers (Message.actions): a chat message to the chat's JID carrying <action-selected id/> and no body, sent in the clear and stored nowhere (it is not a message of the chat); the sender answers with a message, by correcting the one with the buttons. Since 1.4.0 a room's message is pressed too: the press goes to its sender, room/nick under the nick the row came with, as a XEP-0045 private message (type chat, with the muc#user <x/>), never to the room; the press is refused (an error, nothing sent) when nobody holds that nick now, or its holder is not the row's sender: another occupant id than the row's (XEP-0421), or, in a room that gave the row none, an occupant who came in after the row; a room's refusal is message <ActionRefused>. The sender's answer is an ordinary message (in a room, a private one from the occupant). Before 1.4.0 a room's chat was refused. Errors, sending nothing, for a message not stored, a room's message naming no occupant, our own, a tombstone, an id the message does not offer, or (since 1.1.9) a message that came encrypted (its `encryption` not empty): its id would go to both servers in the clear, as no OMEMO 0.3 envelope carries a bodiless element; answer it with an ordinary message instead. Since 1.5.0 an error in a chat set to OpenPGP, where it would go in the clear.",
           "since": "1.1.7",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -9160,7 +9171,7 @@
           }
         },
         "Blocked": {
-          "doc": "A message from a blocked sender was dropped, or with `reason` `stranger` a message, a call or a file offer from someone `messages_from_strangers` or `calls_from_strangers` shuts out; nothing was answered. Since 1.5.0 also for a stranger's call while the main tier is closed (storage `call`), once a call: a host that rang by the push alone stops ringing. A stranger's message is not told there, and the unlock's full client judges both again and may tell them here.",
+          "doc": "A message from a blocked sender was dropped, or with `reason` `stranger` a message, a call or a file offer from someone `messages_from_strangers` or `calls_from_strangers` shuts out; nothing was answered. Since 1.5.0 also for a stranger's call while the main tier is closed (storage `call`), once a call: a host that rang by the push alone stops ringing. `calls <Incoming>` may still follow for that call, when the server's roster or archive names the caller only later, within the ring. A stranger's message is not told there, and the unlock's full client judges both again and may tell them here.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
@@ -10129,7 +10140,7 @@
         },
         "direct_invite": {
           "kind": "notify",
-          "doc": "Invite someone to a room directly (XEP-0249), not through the room: the invitee's client gets the room's JID and joins itself. The room grants nothing, so a members-only room also needs the invitee made a member (`affiliation`) or a mediated `invite`. Since 1.2.8 it carries a body for a client that knows no XEP-0249 (\"<account> invites you to the room <room>\", the reason after it in brackets, never the password), marked the XEP-0428 fallback for the invitation, so the archive and an offline store keep it and the invitee's client files it in the inviter's chat. Since 1.3.0-rc7 a bounce of it (an error from the invitee or the invitee's server, such as remote-server-timeout while that server cannot be reached over s2s) is <InviteFailed>. Since 1.3.0 into a MUX room or channel without `password` it carries a single-use token made for it. Since 1.5.0 a MUX room neither public nor open, which hides itself from strangers, or a channel of it every member sees, is invited to through the room instead (XEP-0045 7.8.2, one invitation, `reason`, `continue` and `thread` kept): the room makes the invitee a member at once, before they accept, or, when we may not invite, asks its admins once the invitee joins; its refusal is <InviteFailed>, the invitee finds the invitation in `room?join`, and our chat with them keeps it as a message of ours. A channel of its own privacy still gets the direct one with a token. With `password` it is always direct.",
+          "doc": "Invite someone to a room directly (XEP-0249), not through the room: the invitee's client gets the room's JID and joins itself. The room grants nothing, so a members-only room also needs the invitee made a member (`affiliation`) or a mediated `invite`. Since 1.2.8 it carries a body for a client that knows no XEP-0249 (\"<account> invites you to the room <room>\", the reason after it in brackets, never the password), marked the XEP-0428 fallback for the invitation, so the archive and an offline store keep it and the invitee's client files it in the inviter's chat. Since 1.3.0-rc7 a bounce of it (an error from the invitee or the invitee's server, such as remote-server-timeout while that server cannot be reached over s2s) is <InviteFailed>. Since 1.3.0 into a MUX room or channel without `password` it carries a single-use token made for it. Since 1.5.0 a MUX room neither public nor open, which hides itself from strangers, or a channel of it every member sees, is invited to through the room instead (XEP-0045 7.8.2, one invitation, `reason`, `continue` and `thread` kept): the room makes the invitee a member at once, before they accept, or, when we may not invite, asks its admins once the invitee joins; its refusal is <InviteFailed>, the invitee finds the invitation in `room?join`, and our chat with them keeps it as a message of ours. A channel of its own privacy still gets the direct one with a token. With `password` it is always direct. Since 1.5.0 to a contact whose chat is set to OpenPGP it goes inside the encryption, password and words with it; one that cannot be encrypted is not sent and is <InviteFailed> with the error not-acceptable.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -12437,7 +12448,7 @@
         },
         "set_enabled": {
           "kind": "request",
-          "doc": "Write to a one-to-one chat under OpenPGP (1), or as before (0: OMEMO, or as `omemo set_enabled` says). Kept on this device. Turning it on makes the account's key if there is none and reads the contact's. Answers the new value.",
+          "doc": "Write to a one-to-one chat under OpenPGP (1), or as before (0: OMEMO, or as `omemo set_enabled` says), a message to one of the contact's devices (a full JID) too. What was written before and has not left goes under it as well: its <Status> says `encryption` openpgp; a file that was going up in the clear fails, to be sent again. Kept on this device. Turning it on makes the account's key if there is none and reads the contact's. Answers the new value.",
           "since": "1.5.0",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -13446,7 +13457,7 @@
         "attachment_autofetch_foreign": {"type": "bool", "default": "0", "scope": "installation", "since": "1.2.2", "doc": "Auto-download from any host, not only the account's own server."},
         "attachment_autofetch_max": {"type": "int", "default": "5242880", "min": 0, "max": 4294967296, "scope": "installation", "since": "1.2.2", "doc": "The largest file auto-downloaded, in bytes."},
         "attachment_autofetch_stickers": {"type": "enum", "default": "contacts", "values": ["contacts", "never", "anyone"], "scope": "installation", "since": "1.2.2", "doc": "The same for a sticker."},
-        "calls_from_strangers": {"type": "bool", "default": "0", "scope": "account", "since": "1.2.0", "doc": "A stranger may ring; unset follows messages_from_strangers. Since 1.5.0 it holds while the main tier is closed too (storage `call`), by the value and the contacts as the main tier closed, the server's roster and what our other devices wrote since; where they cannot be read, or no full client has closed the main tier since the update, the call rings. An account's privacy choice since 1.4.0 (`setting set -acc A`; the installation's value only the starting value of an account without its own until its first read of the sync store, where a device that chose nothing takes the account's value, and an installation write that changes it sets every account's): synced to the account's devices unless `privacy_local`."},
+        "calls_from_strangers": {"type": "bool", "default": "0", "scope": "account", "since": "1.2.0", "doc": "A stranger may ring; unset follows messages_from_strangers. Since 1.5.0 it holds while the main tier is closed too (storage `call`), by the value and the contacts as the main tier closed, the server's roster and what our other devices wrote since; whoever none of them names is refused, also where one could not be read (the call then shows as missed at the unlock); only where no full client has closed the main tier since the update does every call ring. An account's privacy choice since 1.4.0 (`setting set -acc A`; the installation's value only the starting value of an account without its own until its first read of the sync store, where a device that chose nothing takes the account's value, and an installation write that changes it sets every account's): synced to the account's devices unless `privacy_local`."},
         "chatmail_enabled": {"type": "bool", "default": "0", "scope": "account", "since": "1.5.0", "doc": "Delta Chat through the domain's mail gateway (module `chatmail`), and with it the account's OpenPGP key (module `ox`). Taken at once, both ways."},
         "contacts_first": {"type": "bool", "default": "0", "scope": "account", "since": "1.4.0", "doc": "The host's: ask a stranger to add us before writing to them. libtacky reads none of it and syncs it as a privacy choice (1 the private value)."},
         "edit_attention_minutes": {"type": "int", "default": "60", "min": 0, "max": 525600, "scope": "installation", "since": "1.4.0", "doc": "A peer's correction later than this many minutes makes a read message unread again; 0 is off."},

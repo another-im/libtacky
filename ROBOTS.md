@@ -226,6 +226,10 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   needs `tacky::core`'s XML and `tacky::crypto`'s randomness): XEP-0420's
   envelope as OMEMO 2 uses it, `wrap`/`serialize`/`parse`/`unwrap`, its
   vectors from Python and QXmpp in `tests/client/fixtures/sce/`.
+  `share.tcl` there (since 1.5.0) reads and writes the files a message
+  shares; message.tcl's readers and SfsNode and StickerNodes stand on it.
+  `nicktables.tcl` is generated (`tools/nicktables.py`, from RFC 3454) and
+  read only when `jid nick-safe` needs it.
   `tacky/xmpp/component/`: the XEP-0114 component host (`tacky::xmpp::component`),
   a handle over one `tacky::xmpp::session` with no client loaded; its README is
   the contract between its files.
@@ -235,7 +239,9 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
 - `tacky/core/`: core's Tcl beside the `tacky::core` extension: the wire
   (`wire.tcl`, `tacky::core::wire`, with the generated `methods.tcl`), the
   store (`storage.tcl`, `tacky::core::storage`, `tacky_store`), the
-  keyring's typed layer (`keyring.tcl`, `tacky::core::keyring`) and the net
+  keyring's typed layer (`keyring.tcl`, `tacky::core::keyring`), the link to
+  a child process in JSON lines (`child.tcl`, `tacky::core::child`, for
+  server-side programs) and the net
   package (`net/net.tcl`, `tacky::core::net`, over the binding's `socket`
   and `tls` commands; `net/http.tcl` was the interim HTTP engine and is
   `tacky/http/`'s history once the library lands).
@@ -318,7 +324,8 @@ there is the stores' encryption at rest (SQLCipher, the sealed keyring).
   beside `tackymedia.so`, whose RUNPATH is `$ORIGIN`, so `_build/ext/media/`
   can move as a unit.
   `embed/`: the host-facing C API (`tacky.h`), the daemon `tackyd.c` that
-  hosts it on stdin/stdout, and `tclimage.tcl`, which zips `tacky/` into the
+  hosts it on stdin/stdout, `tackyd_main.c`, which runs a Tcl program (a host's
+  own extensions: `tackyd.h`), and `tclimage.tcl`, which zips `tacky/` into the
   archive.
 - `schema/tacky.schema.json`: the wire contract. `tools/api/`: its checker and
   generators; the handbook (the signatures from the schema, the prose from
@@ -2249,6 +2256,10 @@ Megolm"), reshaped:
   is the setting `openpgp.chat.<bare JID>`, read by message.tcl itself, so a
   chat set to OpenPGP fails closed when the module is off or not built.
   A correction or a retraction goes as its message did (`PatchEncMode`).
+  Every door asks it (`NotOpenpgp`), a row written before the choice is
+  restamped when it is sent (`StampOpenpgp`), and `client write` is the last
+  gate (`message OpenpgpRefuses`): a new message with content for a contact
+  goes through `Sealer` or `groupcall Post`, or it is refused there.
 - Not done: rooms, syncing the chats' choice and the trust between devices,
   a real server and another client (the rigs), the browser build's figures.
 
@@ -3272,9 +3283,16 @@ told each time, `quiet` from the second on until the chat is read, for a
 host's count. A stranger's propose is refused there by the same hints
 (`calls`, `callinbox::stranger_caller`; hints without it, beta1's, ring):
 a caller they do not name waits in calls' Deferred for a roster get, sent
-only then (tacky_client CallRosterAsk), and the walk's end; what cannot be
-told (`callersKnown`) rings after ROSTER_WAIT_MS. The refused propose is
+only then (tacky_client CallRosterAsk), and the walk's end, ROSTER_WAIT_MS
+at most, and is then judged by what is known, whatever was not read
+(2026-12-24). Refused while the hints may lack
+the caller (`CallersSure` 0), the call is kept sealed (callinbox/c:<caller>:<sid>
+hashes, `keep_call`, one a caller, CALLS_MAX) for the unlock to log as
+missed (CallInboxCalls), and rings after all when a later answer admits its
+caller within the ring (calls Rejudge). The refused propose itself is
 not sealed: like every JMI message it is the archive's to bring back.
+A full inbox still reads whom we write to and bookmark into the hints
+(CallHintsLearn).
 It still acks and drops, logged and counted at info when the client goes,
 where it cannot seal: no inbox key yet (no full client since 1.1.3), the
 inbox past 50,000 rows or 64 MiB, no accounts.db handed in (-call-store).

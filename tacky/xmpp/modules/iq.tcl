@@ -243,9 +243,10 @@ tacky::type iq {
     method Failed {stanza answered msg opts} {
         if {[::tacky::xmpp::fail::is $opts]} {
             if {$answered} return
-            lassign [::tacky::xmpp::fail::args $opts] cond etype text app
+            lassign [::tacky::xmpp::fail::args $opts] cond etype text app uri
+            if {$cond ni {gone redirect}} { set uri "" }
             if {[catch {
-                ::tacky::xmpp::fail::error_node $cond -type $etype -text $text -app $app
+                ::tacky::xmpp::fail::error_node $cond -type $etype -text $text -app $app -uri $uri
             } err]} {
                 jlog warn "iq handler failed with an unusable condition: $err" -stanza $stanza
                 set err [::tacky::xmpp::fail::error_node internal-server-error]

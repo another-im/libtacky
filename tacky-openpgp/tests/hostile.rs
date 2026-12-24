@@ -6,8 +6,10 @@ use std::num::NonZero;
 use std::time::{Duration, Instant};
 
 use pgp::composed::{
-    Deserializable, KeyType, MessageBuilder, SecretKeyParamsBuilder, SignedPublicKey, SignedSecretKey,
+    Deserializable, DetachedSignature, EncryptionCaps, KeyType, MessageBuilder, SecretKeyParamsBuilder,
+    SignedPublicKey, SignedSecretKey, SubkeyParamsBuilder,
 };
+use pgp::crypto::ecc_curve::ECCCurve;
 use pgp::crypto::hash::HashAlgorithm;
 use pgp::crypto::sym::SymmetricKeyAlgorithm;
 use pgp::packet::{
@@ -415,5 +417,101 @@ fn a_session_key_packet_of_many_kilobytes_is_refused() {
     let mut body = vec![3u8; 9000];
     body[1..9].fill(0);
     body[9] = 18;
-    assert_eq!(openpgp::decrypt(&[packet(1, &body), good].concat(), &a.secret, b"", &[], 0).unwrap_err(), Error::Message);
+    assert_eq!(openpgp::decrypt(&[packet(1, &body), good.clone()].concat(), &a.secret, b"", &[], 0).unwrap_err(), Error::Message);
+    // Nor behind a packet that is passed over: private, unassigned, padding.
+    for tag in [10, 21, 40, 59, 60, 63] {
+        let skipped = packet(tag, b"PGP");
+        let d = openpgp::decrypt(&[skipped.clone(), good.clone()].concat(), &a.secret, b"", &[], 0).unwrap();
+        assert_eq!(&d.plain[..], b"hi", "{tag}");
+        let m = [skipped, packet(1, &body), good.clone()].concat();
+        assert_eq!(openpgp::decrypt(&m, &a.secret, b"", &[], 0).unwrap_err(), Error::Message, "{tag}");
+        // What rPGP would take for the next packets, a message among them.
+        let within = [&body[..8192], &good[..]].concat();
+        let m = [packet(tag, b"PGP"), packet(1, &within)].concat();
+        assert_eq!(openpgp::decrypt(&m, &a.secret, b"", &[], 0).unwrap_err(), Error::Message, "{tag}");
+    }
+}
+
+/// A key as GnuPG often makes one: a primary that certifies alone, a signing
+/// subkey, an encryption subkey. `signs`: the signing subkey is there.
+fn certifying(signs: bool) -> openpgp::Keypair {
+    let sub = |sign: bool| {
+        let mut b = SubkeyParamsBuilder::default();
+        if sign {
+            b.key_type(KeyType::Ed25519Legacy).can_sign(true);
+        } else {
+            b.key_type(KeyType::ECDH(ECCCurve::Curve25519Legacy)).can_encrypt(EncryptionCaps::All);
+        }
+        b.build().unwrap()
+    };
+    let mut p = SecretKeyParamsBuilder::default();
+    p.key_type(KeyType::Ed25519Legacy).can_certify(true).can_sign(false).primary_user_id("xmpp:gee@example.net".into());
+    if signs {
+        p.subkey(sub(true));
+    }
+    let key = p.subkey(sub(false)).build().unwrap().generate(&mut rng()).unwrap();
+    openpgp::Keypair {
+        secret: zeroize::Zeroizing::new(key.to_bytes().unwrap()),
+        public: key.to_public_key().to_bytes().unwrap(),
+        fpr: format!("{:X}", key.fingerprint()),
+    }
+}
+
+/// The issuers a detached signature names.
+fn issuers(sig: &[u8]) -> Vec<String> {
+    let s = DetachedSignature::from_bytes(sig).unwrap();
+    s.signature.issuer_fingerprint().iter().map(|f| format!("{f:X}")).collect()
+}
+
+#[test]
+fn a_key_that_only_certifies_signs_with_its_subkey() {
+    let (a, g) = (openpgp::keygen("", "ann@example.org").unwrap(), certifying(true));
+    let sub = openpgp::info(&g.public).unwrap().subkeys.iter().find(|s| s.usage == ["sign"]).unwrap().fpr.clone();
+    let sig = openpgp::sign(b"data", &g.secret, b"").unwrap();
+    assert_eq!(issuers(&sig), [sub]);
+    assert!(openpgp::verify(b"data", &sig, &g.public).unwrap());
+    let sig = openpgp::sign(b"data", &a.secret, b"").unwrap();
+    assert_eq!(issuers(&sig), [a.fpr.clone()]);
+    let m = openpgp::encrypt(b"hi", &[&a.public], Some((&g.secret, b"")), false).unwrap();
+    let d = openpgp::decrypt(&m, &a.secret, b"", &[&g.public], 0).unwrap();
+    assert_eq!((d.valid, &d.signed_by), (true, &g.fpr));
+    let m = openpgp::symmetric_encrypt(b"hi", b"code", Some((&g.secret, b""))).unwrap();
+    assert!(openpgp::symmetric_decrypt(&m, b"code", &[&g.public], 0).unwrap().valid);
+}
+
+#[test]
+fn a_key_that_may_not_sign_counts_for_no_message() {
+    let (a, g) = (openpgp::keygen("", "ann@example.org").unwrap(), certifying(false));
+    assert_eq!(openpgp::sign(b"data", &g.secret, b"").unwrap_err(), Error::Key);
+    // What such a primary signs all the same is by nobody.
+    let key = secret_of(&g);
+    let mut m = MessageBuilder::from_bytes("", &b"text"[..]);
+    m.sign(&key.primary_key, Password::empty(), HashAlgorithm::Sha256);
+    let sealed = seal(&m.to_vec(&mut rng()).unwrap(), &a);
+    let d = openpgp::decrypt(&sealed, &a.secret, b"", &[&g.public], 0).unwrap();
+    assert_eq!((d.valid, &d.plain[..]), (false, &b"text"[..]));
+}
+
+#[test]
+fn a_user_id_with_a_nul_is_not_cut_short() {
+    let key = SecretKeyParamsBuilder::default()
+        .key_type(KeyType::Ed25519Legacy)
+        .can_certify(true)
+        .can_sign(true)
+        .primary_user_id("xmpp:bob@example.org\0 of eve".into())
+        .build()
+        .unwrap()
+        .generate(&mut rng())
+        .unwrap();
+    let i = openpgp::info(&key.to_public_key().to_bytes().unwrap()).unwrap();
+    assert_eq!(i.userids, ["xmpp:bob@example.org\u{fffd} of eve"]);
+}
+
+#[test]
+fn a_damaged_armored_signature_is_an_error() {
+    let a = openpgp::keygen("", "ann@example.org").unwrap();
+    let armored = openpgp::armor(&openpgp::sign(b"data", &a.secret, b"").unwrap()).unwrap();
+    assert!(openpgp::verify(b"data", armored.as_bytes(), &a.public).unwrap());
+    let cut = armored.replace("END PGP SIGNATURE", "END PGP MESSAGE");
+    assert_eq!(openpgp::verify(b"data", cut.as_bytes(), &a.public).unwrap_err(), Error::Message);
 }

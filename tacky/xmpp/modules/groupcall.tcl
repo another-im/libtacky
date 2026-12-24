@@ -2772,6 +2772,9 @@ tacky::type tacky_groupcall {
         set key [if {$msgType eq "groupchat"} {string cat "$chat?join"} else {string cat $chat}]
         set allow [dict getdef $spec allow_clear 0]
         set sealOnly [expr {$msgType eq "groupchat" && ![RingsAlone $nodes] && [$self TakesNoClear $key]}]
+        # A chat set to OpenPGP takes nothing in the clear either, a call's
+        # invitation and the answer to one that came so with the rest.
+        if {[$client has message] && [$client message OpenpgpChosen $key]} { set sealOnly 1 }
         if {$sealOnly} { set allow 0 }
         if {[dict get $spec clear] && !$sealOnly} {
             set how clear

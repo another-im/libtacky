@@ -150,4 +150,30 @@ test nokey-with-the-module-off-nothing-is-written-either \
             [expr {[llength [c conn get_written]] - $n}]
     } -result {1 {MESSAGE CARRIER_OFF} 0}
 
+test nokey-a-waiting-message-leaves-with-the-joins-key-alone \
+    {while the join with bob runs, another key turns up for his address (a header in the clear, which anybody on the way can write): the waiting message does not leave with it; when the join ends it leaves, encrypted to the key the code named; and where the join failed with that other key in hand the message fails, saying so} \
+    {*}$::nk::common -body {
+        ::nk::joining
+        c message send -chat [::nk::bob] -body "one"
+        ::mf::pump
+        set other [::tacky::openpgp keygen Bob bob@example.org]
+        c conn feed [j message -type chat -from [::nk::bob] -to ann@example.net -id planted1 {
+            j mail -ns $::mf::NS -id planted1 -from bob@example.org -date 2030-01-01T00:00:00Z {
+                j to -body ann@example.net
+                j header -name Autocrypt -body [::tacky::xmpp::chatmail::autocrypt header bob@example.org [dict get $other public]]
+                j auth -spf pass -dkim pass -domain example.org
+            }
+            j body -body "hello"
+        }]
+        ::mf::pump
+        set planted [expr {[::tacky::xmpp::chatmail::autocrypt key [c chatmail Peer bob@example.org]] ne ""}]
+        set held [list [lrange [lindex [::nk::rows] 0] 0 2] [::nk::wrote]]
+        # The join fails: an answer signed by another key than the code's.
+        c chatmail Put join/bob@example.org [dict replace [c chatmail Get join/bob@example.org] failed 1]
+        c chatmail Pump [::nk::bob]
+        ::mf::pump
+        set r [lindex [c message messagestore rows [::nk::bob]] 0]
+        list $planted $held [dict get $r server_status] [string match "*did not finish*" [dict getdef $r fail_text ""]] [::nk::wrote]
+    } -result {1 {{one pending key} {0 0}} failed 1 {0 0}}
+
 cleanupTests

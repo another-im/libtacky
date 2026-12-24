@@ -411,6 +411,11 @@ tacky::type tacky_muc {
     # state holds of it read so far; "" for an id the store knows nothing
     # of. Not the room's state, so OnDisconnect leaves it.
     variable KnownOccupants -array {}
+    # {room occId} -> {after HOLDERS}, an occupant id the room gave to
+    # another person than the one it named first (NoteTaken). Module state
+    # muc_occupant_taken, read whole, once.
+    variable TakenOccupants -array {}
+    variable TakenRead 0
     # roomJid -> {nick usSince}: when each occupant now present came in
     # (our clock, microseconds), for a room that vouches for no occupant
     # ids (here_since): XEP-0308 §5 takes a correction there from the same
@@ -3623,7 +3628,29 @@ tacky::type tacky_muc {
             if {$now - [lindex $v 2] > 600000} { unset SentInvites($k) }
         }
         set SentInvites($id) [list $room $opts(-to) $now direct]
-        $client write [$self DirectInviteStanza $id $args]
+        set stanza [$self DirectInviteStanza $id $args]
+        # To a contact whose chat is set to OpenPGP it goes sealed with its
+        # words and password, or not at all (<InviteFailed>).
+        if {[$client has message] && [$client message OpenpgpChosen $opts(-to)]} {
+            set withheld [mymethod InviteWithheld $id]
+            if {![$client has groupcall]} {
+                {*}$withheld "the chat is set to OpenPGP, and the invitation would go in the clear"
+                return
+            }
+            set origin [lindex [dict get $stanza children] 0]
+            $client groupcall Post $opts(-to) [lrange [dict get $stanza children] 1 end] chat \
+                [dict create id $id clear 0 ring 1 outer [list $origin] store 0 withheld $withheld]
+            return
+        }
+        $client write $stanza
+    }
+
+    # A direct invitation that could not be sealed: not sent.
+    method InviteWithheld {id why} {
+        if {![info exists SentInvites($id)]} return
+        lassign $SentInvites($id) room to
+        unset SentInvites($id)
+        $self emit muc <InviteFailed> -jid $room -to $to -error not-acceptable -text $why
     }
 
     method DirectInviteStanza {id invite} {
@@ -3744,10 +3771,18 @@ tacky::type tacky_muc {
         # (preview, which answers strangers), then to the address itself.
         # The one that knows it is joined natively; where neither does, and
         # with no token to show, the address is joined as the XEP-0045 room
-        # it reads as.
+        # it reads as. Only on a service known as a MUX one, or that says so
+        # now: a password is shown to no address but the invitation's own
+        # where x.y and x may be strangers to each other.
         if {$password ne "" && $stanza ne "" && [xsearch $stanza -get @type] eq "error"
                 && [$client has mux]
                 && [regexp {^([^.@/]+)\.[^@/]+@([^@/]+)$} $room -> rlocal domain]} {
+            if {![$client mux OnMuxDomain $room]} {
+                $client iq request -type get -to $domain \
+                    -payload [j query -ns http://jabber.org/protocol/disco#info] \
+                    -command [mymethod AcceptInviteOn $domain $room $jid $password $stanza]
+                return
+            }
             set r [jid norm $rlocal@$domain]
             jlog inform "muc: the invite to $room: its info was refused ([dict get [stanza_error $stanza] condition]); asking whether its token is the MUX room $r's or its own"
             $client mux preview -room $r -token $password \
@@ -3773,6 +3808,18 @@ tacky::type tacky_muc {
         }
         if {![catch {$client mux IsMuxRoom $room} isMux] && $isMux} {
             $self AcceptMuxRoom $room $jid $password
+            return
+        }
+        $client bookmarks item -jid $jid -autojoin 1 -password $password
+    }
+
+    # What DOMAIN, the service of an invitation's room that hides itself
+    # (STANZA its refusal), says it is: a MUX one, whose rooms the token is
+    # asked of, or any other, whose room is joined with the password.
+    method AcceptInviteOn {domain room jid password stanza answer} {
+        catch {$client mux ServiceOf $domain $answer}
+        if {![catch {$client mux OnMuxDomain $room} mux] && $mux} {
+            $self AcceptInviteAs $room $jid $password $stanza
             return
         }
         $client bookmarks item -jid $jid -autojoin 1 -password $password
@@ -4794,6 +4841,7 @@ tacky::type tacky_muc {
         set real [$self OccupantRealJid $occ]
         if {$occId eq "" || $real eq ""} return
         set known [$self OccupantJid $roomJid $occId]
+        if {$known ne ""} { $self NoteTaken $roomJid $occId $known $real }
         if {$known eq $real} return
         if {$known ne ""} {
             jlog warn "$roomJid: occupant-id $occId was $known and is now\
@@ -4841,17 +4889,81 @@ tacky::type tacky_muc {
         expr {$real ne "" && $real eq [jid norm [jid bare [$client cget -jid]]]}
     }
 
-    # The real JID of a live message's sender where the room paired its
+    # The occupant id $occId, $known's by its first word, is $real's now: who
+    # holds it since when, each change of hands ({since REAL ...}), and the
+    # stamp of the newest message stored under it as the first change was
+    # seen, up to which it was the first one's. Nothing while it never was
+    # another's.
+    method NoteTaken {roomJid occId known real} {
+        set taken [$self TakenOccupant $roomJid $occId]
+        if {$taken eq ""} {
+            if {$real eq $known} return
+            set after 0
+            catch {set after [$client message messagestore newestOfOccupant $roomJid?join $occId]}
+            set holders {}
+        } else {
+            lassign $taken after holders
+            if {[lindex $holders end] eq $real} return
+        }
+        # Bounded: a service that hands one id round and round.
+        set holders [lrange [concat $holders [list [tacky::clock microseconds] $real]] end-39 end]
+        set taken [list $after $holders]
+        set TakenOccupants([list $roomJid $occId]) $taken
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+            [$client account_id] muc_occupant_taken [list $roomJid $occId] $taken]]}
+    }
+
+    method TakenOccupant {roomJid occId} {
+        if {!$TakenRead && ![catch {[$client store] module_prefix [$client account_id] muc_occupant_taken} rows]} {
+            set TakenRead 1
+            foreach {k v} $rows {
+                set v [encoding convertfrom utf-8 $v]
+                if {![catch {llength $v} n] && $n == 2} { set TakenOccupants($k) $v }
+            }
+        }
+        set key [list $roomJid $occId]
+        if {![info exists TakenOccupants($key)]} { return "" }
+        return $TakenOccupants($key)
+    }
+
+    # Whose an archived or delayed message under $occId is, where the room
+    # gave the id to somebody else: "" for the one it named first, a real
+    # JID for a later holder, "?" where it came between the last message
+    # known for the first one's and the change of hands as seen here, and
+    # may be either's. By the message's stamp, the archive's.
+    method OccupantHeld {roomJid occId stanza} {
+        set taken [$self TakenOccupant $roomJid $occId]
+        if {$taken eq ""} { return "" }
+        lassign $taken after holders
+        set ts [dict getdef $stanza archived_at ""]
+        if {$ts eq ""} {
+            set ts [ParseTimestamp [lindex [xsearch $stanza delay -ns urn:xmpp:delay -gather @stamp] 0]]
+            catch {set ts [$client message FromServerClock $ts]}
+        }
+        if {![string is wide -strict $ts]} { return "?" }
+        if {$ts <= $after} { return "" }
+        set by "?"
+        foreach {since real} $holders { if {$ts >= $since} { set by $real } }
+        if {$by eq [$self OccupantJid $roomJid $occId]} { return "" }
+        return $by
+    }
+
+    # The real JID of a message's sender where the room paired its
     # occupant id with another person before, "" otherwise: an id handed to
     # someone else, who is not the one it named (message.tcl OccupantIdOf).
+    # A live message's by who is here under the nick, an archived one's by
+    # when the id changed hands (OccupantHeld).
     method OccupantIdTaken {roomJid nick occId stanza} {
         if {[dict getdef $stanza archived 0]
-                || [llength [xsearch $stanza delay -ns urn:xmpp:delay]]} { return "" }
+                || [llength [xsearch $stanza delay -ns urn:xmpp:delay]]} {
+            return [$self OccupantHeld [jid norm $roomJid] $occId $stanza]
+        }
         set real [$self RealJid $roomJid $nick]
         if {$real eq ""} { return "" }
         set real [jid norm [jid bare $real]]
         if {$real eq [jid norm [jid bare [$client cget -jid]]]} { return "" }
         set known [$self OccupantJid [jid norm $roomJid] $occId]
+        if {$known ne ""} { $self NoteTaken [jid norm $roomJid] $occId $known $real }
         if {$known ne "" && $known ne $real} { return $real }
         return ""
     }

@@ -622,7 +622,10 @@ tacky::type tacky_chatmailcall {
         $self Note $msgid [expr {$left > 0 ? "ringing" : "over"}] $date
         # A call that came long ago (a new device reading the archive) is a
         # row in its chat and no news.
-        if {$now - $arrival > [V TELL_S] * 1000000} { dict set Calls $msgid untold 1 }
+        # (by when it came, and by its own Date: an old mail handed in
+        # again as if it had just come is no news either)
+        if {$now - $arrival > [V TELL_S] * 1000000
+                || ($date > 0 && $now / 1000000 - $date > [V TELL_S])} { dict set Calls $msgid untold 1 }
         if {$left <= 0} { dict set Calls $msgid offer "" }
         if {$live || $Held >= [V CALLS_MAX]} {
             $self Ring $msgid

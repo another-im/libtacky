@@ -35,7 +35,11 @@ pub const TACKY_OPENPGP_E_PASSPHRASE: c_int = -11;
 pub const TACKY_OPENPGP_E_REVOKED: c_int = -12;
 
 /// `f`'s answer, or `on_panic` when it panics: nothing a panic interrupts is
-/// seen again, the closures own their state.
+/// seen again, the closures own their state. Not in the browser build, which
+/// is `panic=abort` (platforms/wasm.mk): a panic there ends the worker. By
+/// reading (2026-12-24) none of rPGP 0.22.1's own is within reach of a key or
+/// message as this crate hands them on; what remains is the system's random
+/// numbers failing and memory running out.
 fn guarded<T>(on_panic: T, f: impl FnOnce() -> T) -> T {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or(on_panic)
 }

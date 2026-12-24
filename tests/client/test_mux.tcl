@@ -811,6 +811,57 @@ test mux-a-room-cannot-claim-another-room-or-its-channels \
             [c mux ChannelOf $DEV] [lmap e $::ev(ChannelsChanged) { list [dict get $e -changed] [dict get $e -removed] }]
     } -result {proj.dev@mux.test.example.com {room other@mux.test.example.com kind text} {room other@mux.test.example.com kind text} 1 {room proj@mux.test.example.com kind text} {{{} {}}}}
 
+# How many records and modes of channels the store holds.
+proc kept_rows {} {
+    lmap m {mux_channel mux_mode} {
+        expr {[llength [[c store] module_prefix [c account_id] $m proj.c]] / 2}
+    }
+}
+
+test mux-a-room-lists-no-more-channels-than-are-kept \
+    {of a room's list and its later notifications no more than LISTED_MAX channels are taken, a known one always; a channel taken off the list goes with its record and its mode and makes room, unless we have a word of ours or a message there: its mode stays then; leaving the room takes what is left} \
+    {*}$m2_env -body {
+        set max $::tacky_mux::LISTED_MAX
+        set ::tacky_mux::LISTED_MAX 3
+        try {
+            joined_answer
+            on pubsub {apply {{iq p} {
+                ok [j pubsub -ns http://jabber.org/protocol/pubsub {
+                    j items -node urn:xmpp:spaces:0 {
+                        foreach n {1 2 3 4 5} {
+                            j item -id proj.c$n@mux.test.example.com { j conference -ns urn:xmpp:bookmarks:1 -name c$n }
+                        }
+                    }
+                }]
+            }}}
+            call join -room $ROOM
+            set out [list [llength [call channels -room $ROOM]] [kept_rows]]
+            set tell {{room tag n} {
+                c.conn feed [j message -type headline -from $room {
+                    j event -ns http://jabber.org/protocol/pubsub#event {
+                        j items -node urn:xmpp:spaces:0 {
+                            j $tag -id proj.c$n@mux.test.example.com { if {$tag eq "item"} { j conference -ns urn:xmpp:bookmarks:1 -name c$n } }
+                        }
+                    }
+                }]
+            }}
+            apply $tell $ROOM item 6
+            apply $tell $ROOM item 2
+            lappend out [kept_rows]
+            c message messagestore store [list [dict create timestamp 1000000 \
+                chat_jid proj.c1@mux.test.example.com?join from_jid proj.c1@mux.test.example.com/bob \
+                body earlier server_id r-1 own_id "" raw_xml ""]]
+            apply $tell $ROOM retract 1
+            apply $tell $ROOM retract 2
+            lappend out [kept_rows] [c mux ModeOf proj.c1@mux.test.example.com] [c mux ModeOf proj.c2@mux.test.example.com]
+            apply $tell $ROOM item 6
+            lappend out [kept_rows] [c mux ChannelOf proj.c6@mux.test.example.com]
+            on leave {apply {{iq p} { ok }}}
+            call leave -room $ROOM
+            lappend out [kept_rows]
+        } finally { set ::tacky_mux::LISTED_MAX $max }
+    } -result {3 {3 3} {3 3} {2 2} encrypted {} {3 3} {room proj@mux.test.example.com kind text} {1 1}}
+
 test mux-a-channel's-heading-is-learnt-and-follows-a-move {since 1.3.0-rc4: a channel's heading (category) is kept from the room's list, from a space node item published after the join (a channel moved to another heading) and from its disco#info, and is its chat row's mux_category; a channel listed with no heading is kept too (since 1.3.0, the OM round: it is an OMEMO channel before its first join)} \
     {*}$m2_env -body {
         on pubsub {apply {{iq p} {

@@ -54,7 +54,8 @@
 //! Every public key is read down to what its holder's own valid signatures
 //! say ([`minimal`]): the newest self-signature of each part, other
 //! people's certifications left out, a revoked part dropped, a revoked key
-//! refused. A signature by MD5, SHA-1 or RIPEMD-160 over a message counts as
+//! refused. A signature is made and taken by the primary key where that may
+//! sign, by a signing subkey otherwise. A signature by MD5, SHA-1 or RIPEMD-160 over a message counts as
 //! none.
 //!
 //! No RSA (nor DSA or Elgamal) secret key is ever made, imported or used
@@ -241,7 +242,7 @@ pub struct SubkeyInfo {
 pub struct KeyInfo {
     /// The primary key's fingerprint, uppercase hex.
     pub fpr: String,
-    /// The user ids, as UTF-8 (an invalid sequence replaced).
+    /// The user ids, as UTF-8 (an invalid sequence, and a NUL, replaced).
     pub userids: Vec<String>,
     /// The primary key's creation time, seconds since the epoch.
     pub created: u32,
@@ -548,10 +549,11 @@ fn message_bytes(bytes: &[u8]) -> Result<Cow<'_, [u8]>> {
 
 /// A message, its session key packets walked first: each at most 8 KiB, as
 /// far as rPGP 0.22 reads one before it takes the rest of it for packets of
-/// their own (fixed in 0.23), and no more of them than are tried.
+/// their own (fixed in 0.23), and no more of them than are tried. The other
+/// tags walked are the ones rPGP passes over on its way to them.
 fn read_message(bytes: &[u8]) -> Result<Message<'_>> {
     let (mut at, mut n) = (0, 0);
-    while let Some((1 | 3 | 10 | 21, start, end)) = packet_at(bytes, at) {
+    while let Some((1 | 3 | 10 | 21 | 40..=63, start, end)) = packet_at(bytes, at) {
         n += 1;
         if end - start > 8192 || n > 2 * MAX_ESKS {
             return Err(Error::Message);
@@ -689,7 +691,9 @@ pub fn info(key: &[u8]) -> Result<KeyInfo> {
     let primary = &key.primary_key;
     Ok(KeyInfo {
         fpr: hex(&primary.fingerprint()),
-        userids: key.details.users.iter().map(|u| String::from_utf8_lossy(u.id.id()).into_owned()).collect(),
+        // One with a NUL, which no honest key has, would read as less than it
+        // is on the other side of the C boundary.
+        userids: key.details.users.iter().map(|u| String::from_utf8_lossy(u.id.id()).replace('\0', "\u{fffd}")).collect(),
         created: primary.created_at().as_secs(),
         algo: algo_name(primary.algorithm(), primary.public_params()),
         subkeys: key
@@ -816,7 +820,7 @@ fn supports_seipd_v2(key: &SignedPublicKey) -> bool {
 /// chatmail's signature subpackets: the creation time (critical), each
 /// recipient's fingerprint (intended recipients), the issuer's fingerprint;
 /// unhashed, the issuer's key id for a v4 key.
-fn signature_subpackets(now: Timestamp, signer: &SignedSecretKey, to: &[SignedPublicKey]) -> Result<SubpacketConfig> {
+fn signature_subpackets(now: Timestamp, signer: &dyn SigningKey, to: &[SignedPublicKey]) -> Result<SubpacketConfig> {
     let e = |_| Error::Key;
     let mut hashed = vec![Subpacket::critical(SubpacketData::SignatureCreationTime(now)).map_err(e)?];
     for key in to {
@@ -884,7 +888,7 @@ pub fn encrypt_format(
         None => None,
     };
     let subpackets = match &signer {
-        Some((key, _)) => Some(signature_subpackets(now, key, &keys)?),
+        Some((key, _)) => Some(signature_subpackets(now, signing_part(key)?, &keys)?),
         None => None,
     };
     let builder = MessageBuilder::from_bytes("", wiped(plain));
@@ -901,7 +905,8 @@ pub fn encrypt_format(
             }
             if let (Some((key, pw)), Some(subpackets)) = (&signer, subpackets) {
                 let pw = Password::from(pw.read().as_slice());
-                $msg.sign_with_subpackets(&key.primary_key, pw, key.primary_key.hash_alg(), subpackets);
+                let part = signing_part(key)?;
+                $msg.sign_with_subpackets(part, pw, part.hash_alg(), subpackets);
             }
             if compress {
                 $msg.compression(CompressionAlgorithm::ZLIB);
@@ -975,9 +980,49 @@ enum Part<'a> {
     Sub(&'a pgp::packet::PublicSubkey),
 }
 
+/// Whether `key`'s primary key may sign messages: its self-signatures say
+/// so, or none of them says what it is for (RFC 9580 5.2.3.29). GnuPG often
+/// makes one that only certifies, with a signing subkey beside it.
+fn primary_signs(key: &SignedPublicKey) -> bool {
+    let mut stated = false;
+    for sig in key.details.users.iter().flat_map(|u| &u.signatures).chain(&key.details.direct_signatures) {
+        if sig.key_flags().sign() {
+            return true;
+        }
+        stated |= sig
+            .config()
+            .is_some_and(|c| c.hashed_subpackets().any(|p| matches!(p.data, SubpacketData::KeyFlags(_))));
+    }
+    !stated
+}
+
+/// What `key` signs a message with: the primary key where it may, else the
+/// newest signing subkey that has not expired. [`Error::Key`] with neither.
+fn signing_part(key: &SignedSecretKey) -> Result<&dyn SigningKey> {
+    let public = read_public(&key.to_public_key().to_bytes().map_err(|_| Error::Key)?)?;
+    if primary_signs(&public) {
+        return Ok(&key.primary_key);
+    }
+    let now = Timestamp::now().as_secs();
+    let sub = public
+        .public_subkeys
+        .iter()
+        .filter(|s| {
+            s.signatures.first().is_some_and(|b| b.key_flags().sign() && !expired(b, s.key.created_at().as_secs(), now))
+        })
+        .max_by_key(|s| s.key.created_at().as_secs())
+        .ok_or(Error::Key)?;
+    let fpr = sub.key.fingerprint();
+    match key.secret_subkeys.iter().find(|s| s.key.fingerprint() == fpr) {
+        Some(s) => Ok(&s.key),
+        None => Err(Error::Key),
+    }
+}
+
 /// The part of `key`, by its fingerprint, that made `sig` as it says of
-/// itself: the key or a signing subkey, neither of them expired when it was
-/// made. None for a signature that names nobody, or no time.
+/// itself: the key, where it may sign, or a signing subkey, neither of them
+/// expired when it was made. None for a signature that names nobody, or no
+/// time.
 fn maker<'a>(sig: &Signature, key: &'a SignedPublicKey) -> Option<Part<'a>> {
     if sig.issuer_fingerprint().is_empty() && sig.issuer_key_id().is_empty() {
         return None;
@@ -987,7 +1032,7 @@ fn maker<'a>(sig: &Signature, key: &'a SignedPublicKey) -> Option<Part<'a>> {
         return None;
     }
     if own(sig, &key.primary_key) {
-        return Some(Part::Key(&key.primary_key));
+        return primary_signs(key).then_some(Part::Key(&key.primary_key));
     }
     let sub = key.public_subkeys.iter().find(|s| own(sig, &s.key))?;
     let binding = sub.signatures.first()?;
@@ -1101,13 +1146,14 @@ pub fn decrypt(message: &[u8], secret: &[u8], passphrase: &[u8], verify: &[&[u8]
     finish_read(msg, verify, max, Some(&key.fingerprint()))
 }
 
-/// A detached signature (binary, type 0x00: binary data) over `data` by the
-/// primary key of `secret`.
+/// A detached signature (binary, type 0x00: binary data) over `data` by
+/// `secret`: its primary key, or a signing subkey where that only certifies.
 pub fn sign(data: &[u8], secret: &[u8], passphrase: &[u8]) -> Result<Vec<u8>> {
     let key = read_secret(secret)?;
     let pw = Password::from(passphrase);
     unlock(&key, &pw)?;
-    let sig = DetachedSignature::sign_binary_data(&mut os_rng(), &key.primary_key, &pw, key.primary_key.hash_alg(), data)
+    let part = signing_part(&key)?;
+    let sig = DetachedSignature::sign_binary_data(&mut os_rng(), &Box::new(part), &pw, part.hash_alg(), data)
         .map_err(|_| Error::Key)?;
     sig.to_bytes().map_err(|_| Error::Key)
 }
@@ -1116,7 +1162,9 @@ pub fn sign(data: &[u8], secret: &[u8], passphrase: &[u8]) -> Result<Vec<u8>> {
 /// signature over `data` by `public`'s primary key or a signing subkey.
 pub fn verify(data: &[u8], sig: &[u8], public: &[u8]) -> Result<bool> {
     let key = read_public(public)?;
-    let (sig, _) = DetachedSignature::from_reader_single(sig).map_err(|_| Error::Message)?;
+    // Out of its armor here, so that nothing reads rPGP's armor reader on
+    // after an error: it panics then.
+    let sig = DetachedSignature::from_bytes(&message_bytes(sig)?[..]).map_err(|_| Error::Message)?;
     if sig.signature.hash_alg().is_none_or(weak_hash) {
         return Ok(false);
     }
@@ -1154,7 +1202,8 @@ pub fn symmetric_encrypt(data: &[u8], passphrase: &[u8], sign: Option<(&[u8], &[
     msg.encrypt_with_password(&mut rng, s2k, &Password::from(passphrase)).map_err(|_| Error::Arg)?;
     if let Some((key, pw)) = &signer {
         let pw = Password::from(pw.read().as_slice());
-        msg.sign(&key.primary_key, pw, key.primary_key.hash_alg());
+        let part = signing_part(key)?;
+        msg.sign(part, pw, part.hash_alg());
     }
     msg.to_vec(&mut rng).map_err(|_| Error::Arg)
 }

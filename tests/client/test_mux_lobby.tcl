@@ -914,4 +914,38 @@ test mux-lobby-known-clear-sends-at-once {a lobby known as in the clear, and a p
         list $mux $plain [c mux ModePending $other?join]
     } -result {1 1 0}
 
+
+test mux-lobby-a-reaction-held-for-the-mode-outlives-a-restart {a reaction made while the room's mode is pending is there at the next start, goes once the room said its mode, and leaves nothing in the store} \
+    {*}$::t::common -body {
+        ::t::people; ::t::known; ::t::up
+        ::t::joinOut
+        ::t::joinIn
+        c message messagestore store [list [dict create timestamp [expr {[tacky::clock microseconds] - 60000000}] \
+            chat_jid $::t::ROOM?join from_jid $::t::ROOM from_resource romeo body "react to me" server_id sid-1 \
+            own_id "" origin_id o-1 encryption "" server_status ""]]
+        set id [row_id_of c $::t::ROOM?join [dict get [lindex [::t::rows] 0] timestamp]]
+        c message react -chat $::t::ROOM?join -id $id -emoji 👍
+        ::t::settle
+        set kept {{} { expr {[llength [[c store] module_prefix [c account_id] reactions_held ""]] / 2} }}
+        set out [apply $kept]
+        # As the next start has it.
+        set [c.message info vars HeldReactions] {}
+        c message ReadHeldReactions
+        set gone {{} { llength [lmap s [c conn get_written] {
+            if {[dict get $s tag] ne "message" || [xsearch $s reactions -ns urn:xmpp:reactions:0 -get node] eq ""} continue
+            set s
+        }] }}
+        lappend out [apply $gone]
+        ::t::roomSays none $::t::SEMI
+        for {set i 0} {$i < 5} {incr i} {
+            foreach st [c conn get_written] {
+                if {[xsearch $st query -ns urn:xmpp:mam:2] eq "" || [info exists ::t::answered([xsearch $st -get @id])]} continue
+                set ::t::answered([xsearch $st -get @id]) 1
+                tacky_mam_answer $st {} true c
+            }
+            ::t::settle
+        }
+        lappend out [apply $gone] [apply $kept]
+    } -result {1 0 1 0}
+
 cleanupTests
