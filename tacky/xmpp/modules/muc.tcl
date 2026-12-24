@@ -7390,9 +7390,7 @@ tacky::type tacky_muc {
         set codes {}
         xsearch $mucX status -script snode {
             set code [xsearch $snode -get @code]
-            if {$code ne ""} {
-                lappend codes [scan $code %d]
-            }
+            if {[regexp {^[0-9]{3}$} $code]} { lappend codes [scan $code %d] }
         }
         return $codes
     }
