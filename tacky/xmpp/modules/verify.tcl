@@ -312,7 +312,7 @@ tacky::type tacky_verify {
     # does not; else every resource of ours online that speaks this.
     method Targets {h dev} {
         set row [$self Row $h $dev]
-        set res [expr {$row eq "" ? "" : [dict getdef $row resource ""]}]
+        set res [if {$row eq ""} {string cat ""} else {dict getdef $row resource ""}]
         set all {}
         foreach r [$self Resources] {
             lassign $r jid known features
@@ -369,7 +369,7 @@ tacky::type tacky_verify {
     method Public {s} {
         set sas [dict get $s emoji]
         dict create sid [dict get $s sid] device [dict get $s device] label [dict get $s label] \
-            resource [expr {[dict get $s jid] eq "" ? "" : [jid resource [dict get $s jid]]}] \
+            resource [if {[dict get $s jid] eq ""} {string cat ""} else {jid resource [dict get $s jid]}] \
             role [dict get $s role] state [dict get $s state] \
             emoji [calls_sas_emoji $sas] names [calls_sas_names $sas] \
             fingerprint [dict get $s fp] own_fingerprint [dict get $s own_fp] \
@@ -1111,7 +1111,7 @@ tacky::type tacky_verify {
 
     # The <info/> retries of $jid (of every full JID with none) dropped.
     method InfoForget {{jid ""}} {
-        foreach j [expr {$jid eq "" ? [dict keys $InfoTimers] : [list $jid]}] {
+        foreach j [if {$jid eq ""} {dict keys $InfoTimers} else {list $jid}] {
             if {[dict exists $InfoTimers $j]} { tacky::clock after cancel [dict get $InfoTimers $j] }
             dict unset InfoTimers $j
         }

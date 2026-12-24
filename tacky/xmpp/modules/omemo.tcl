@@ -5989,7 +5989,7 @@ tacky::type tacky_omemo {
     # any more.
     method senderUntrusted {jid fp} {
         if {$Keys eq "" || $fp eq ""} { return 0 }
-        set jids [expr {[dict exists $Devs $jid] ? [list $jid] : [dict keys $Devs]}]
+        set jids [if {[dict exists $Devs $jid]} {list $jid} else {dict keys $Devs}]
         foreach j $jids {
             dict for {dev row} [dict get $Devs $j] {
                 if {[dict getdef $row key ""] ne $fp} continue
@@ -9791,7 +9791,7 @@ tacky::type tacky_omemo {
         # A room whose member list is not in yet is not known: PlanRoom
         # waits for it, and its members may be on 0.3.
         if {$room && [$self RoomMemberList $chat] in {none pending}} { return 0 }
-        set peers [expr {$room ? [$self RoomMembers $chat] : [list $chat]}]
+        set peers [if {$room} {$self RoomMembers $chat} else {list $chat}]
         set peers [lsearch -all -inline -not -exact $peers $accountJid]
         # The chat with oneself: our other devices are its recipients.
         set selfChat [expr {!$room && ![llength $peers]}]
@@ -9805,7 +9805,7 @@ tacky::type tacky_omemo {
             set devs [lsort -unique [concat {*}[lmap p $ps { dict get $Lists [list $jid $p] }]]]
             foreach dev $devs {
                 if {$own && $dev == $Device} continue
-                if {![$self Usable $jid $dev $verified "" [expr {$room ? $chat : ""}]]} continue
+                if {![$self Usable $jid $dev $verified "" [if {$room} {string cat $chat}]]} continue
                 set p [$self DeviceProfile $jid $dev $ps]
                 if {$p eq "legacy"} { return 0 }
                 if {$p eq "v2" && (!$own || $selfChat)} { set any 1 }

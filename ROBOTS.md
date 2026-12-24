@@ -3049,6 +3049,11 @@ answers its branch as it is: `[if {$c} {string cat $body}]`,
 `[if {$c} {string cat $a} else {Cmd x}]`; `dict getdef` for a dict's
 default. A notification once showed an EVM address (`0xb0fe...`) as its
 decimal value this way.
+`==` and `!=` read their sides as numbers too ("1.0" == "1"): texts are
+compared with `eq` and `ne`. tests/client/test_expr_text.tcl reads every
+source for both (tests/exprtext.tcl) and names the place; one that can hold
+nothing but a number, a flag, a fixed word, a dict or a tree goes into
+tests/exprtext-allowed.txt.
 
 **The C API.** `libtacky.a` holds C++ (the archive's own runtime; the webrtc
 backend is loaded at run time), hence the C++ linker. The backend defaults

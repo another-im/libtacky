@@ -2366,7 +2366,7 @@ proc ::tacky::muxvoice::Rand {} {
 proc ::tacky::xmpp::client::muxvoice::Cryptor {c self verb args} {
     variable Ctx
     if {![info exists Ctx]} { set Ctx {} }
-    set who [expr {[lindex $args 0] eq $self ? "" : [lindex $args 0]}]
+    set who [if {[lindex $args 0] eq $self} {string cat ""} else {lindex $args 0}]
     switch -- $verb {
         set_key   { ::tacky::livekit cryptor set_key $c $who [lindex $args 1] [lindex $args 2] }
         use_key   { if {$who eq ""} { ::tacky::livekit cryptor use $c [lindex $args 1] } }

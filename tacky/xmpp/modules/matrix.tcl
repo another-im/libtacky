@@ -6451,7 +6451,7 @@ tacky::type tacky_matrix {
             jlog inform "matrix: the server did not describe itself; no claim service is chosen this session"
             return
         }
-        $self TakeClaimService [expr {$has ? "server" : $ListedClaim}]
+        $self TakeClaimService [if {$has} {string cat "server"} else {string cat $ListedClaim}]
     }
 
     # The session's claim service: `server`, a listed service's JID or "".
@@ -6463,7 +6463,7 @@ tacky::type tacky_matrix {
         set row [$self Get pool]
         set last [dict getdef $row service ""]
         if {$last ne $svc} {
-            jlog inform "matrix: the account's claim service is [expr {$svc eq "" ? "none" : $svc}][expr {$last ne "" ? " (was $last)" : ""}]"
+            jlog inform "matrix: the account's claim service is [if {$svc eq ""} {string cat "none"} else {string cat $svc}][if {$last ne ""} {string cat " (was $last)"}]"
             dict set row service $svc
             dict set row asked 0
             # A listed service has the pool from here on, whatever comes
@@ -6766,7 +6766,7 @@ tacky::type tacky_matrix {
     # The pool holds nothing the last service saw: it is this one's.
     method PoolReplaced {} {
         set row [$self Get pool]
-        dict set row had [expr {$ClaimAt eq "server" ? "" : $ClaimAt}]
+        dict set row had [if {$ClaimAt eq "server"} {string cat ""} else {string cat $ClaimAt}]
         $self Put pool $row
     }
 

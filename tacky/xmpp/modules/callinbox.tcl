@@ -333,14 +333,14 @@ proc ::tacky::callinbox::remove {callStore jid keys} {
 # every later row.
 proc ::tacky::callinbox::stamped {stanza at domain {ownBare ""}} {
     set domain [string tolower $domain]
-    set own [expr {$ownBare ne "" ? [jid norm [jid bare $ownBare]] : ""}]
+    set own [if {$ownBare ne ""} {jid norm [jid bare $ownBare]}]
     set from [xsearch $stanza -get @from]
     set fromOwn [expr {$own ne "" && [jid valid $from] && [jid norm [jid bare $from]] eq $own}]
     set kept {}
     foreach c [dict get $stanza children] {
         if {[dict get $c tag] eq "delay" && [dict getdef $c attrs xmlns ""] in {"" urn:xmpp:delay}} {
             set by [dict getdef [dict get $c attrs] from ""]
-            set byBare [expr {$by ne "" && [jid valid $by] ? [jid norm [jid bare $by]] : ""}]
+            set byBare [if {$by ne "" && [jid valid $by]} {jid norm [jid bare $by]}]
             if {$fromOwn && $byBare eq $own} { return $stanza }
             if {$byBare ne "" && ($byBare eq $domain || $byBare eq $own)} continue
         }
@@ -443,7 +443,7 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
     # <stanza-id/> of the archive it is in, our account's or the room's.
     set id [xsearch $stanza origin-id -ns urn:xmpp:sid:0 -get @id]
     if {$id eq ""} { set id [xsearch $stanza -get @id] }
-    set archive [expr {$type eq "groupchat" ? $bare : [jid norm [jid bare $ownJid]]}]
+    set archive [if {$type eq "groupchat"} {string cat $bare} else {jid norm [jid bare $ownJid]}]
     set serverId ""
     foreach sid [xsearch $stanza stanza-id -ns urn:xmpp:sid:0] {
         set by [xsearch $sid -get @by]
@@ -1094,7 +1094,7 @@ proc ::tacky::callinbox::read_by_us {stanza ownJid carbon} {
         set enc [xsearch $stanza encrypted -ns eu.siacs.conversations.axolotl -get node]
         if {$enc ne "" && [xsearch $enc payload -get node] ne ""} { set wrote 1 }
         set read [expr {[xsearch $stanza displayed -ns urn:xmpp:chat-markers:0 -get node] ne ""}]
-        return [expr {$wrote || $read ? [list $chat] : {}}]
+        return [if {$wrote || $read} {list $chat}]
     }
     set chats {}
     dict for {key point} [event_read_points $stanza $ownJid $carbon] {

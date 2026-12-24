@@ -1344,7 +1344,7 @@ tacky::type tacky_roster {
         dict set Identified $bare [dict create state asking waiters [list $command] \
             want $want got {}]
         foreach which $want {
-            set to [expr {$which eq "domain" ? $domain : $bare}]
+            set to [if {$which eq "domain"} {string cat $domain} else {string cat $bare}]
             $client iq request -type get -to $to -timeout $IDENTIFY_TIMEOUT_MS \
                 -payload [j query -ns http://jabber.org/protocol/disco#info] \
                 -command [mymethod OnIdentifyInfo $bare $which]

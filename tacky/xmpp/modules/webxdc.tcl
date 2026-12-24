@@ -867,7 +867,7 @@ tacky::type tacky_webxdc {
     method RowSender {chat own from occ} {
         if {$own ne ""} { return [jid bare [$client cget -jid]] }
         if {[IsMucChatJid $chat]} {
-            return [expr {$occ ne "" ? $occ : $from}]
+            return [if {$occ ne ""} {string cat $occ} else {string cat $from}]
         }
         jid bare $from
     }
@@ -1054,7 +1054,7 @@ tacky::type tacky_webxdc {
             set me [$client message OwnAddressIn $chat]
             set occ ""
             catch {set occ [$client message MyOccupantIdFor [jid bare $me]]}
-            return [list [expr {$occ ne "" ? $occ : "xmpp:$me"}] [jid resource $me]]
+            return [list [if {$occ ne ""} {string cat $occ} else {string cat "xmpp:$me"}] [jid resource $me]]
         }
         set name ""
         catch {set name [$client roster OwnNick]}
