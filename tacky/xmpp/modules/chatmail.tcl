@@ -2096,6 +2096,9 @@ tacky::type tacky_chatmail {
         set kids [Kept $stanza]
         set msgid [dict get $r msgid]
         set body [dict get $r text]
+        if {[dict get $r cut]} {
+            append body "\n\[The end of this message is missing here: its text has [expr {([dict get $r cut] + 1023) / 1024}] KiB.\]"
+        }
         # A receipt or a reaction nobody signed is anybody's: the gateway has
         # our public key too.
         if {$senderFp eq "" && ([llength [dict get $r mdn_for]] || [dict get $r is_reaction])} { return "" }

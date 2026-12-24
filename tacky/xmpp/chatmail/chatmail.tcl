@@ -76,7 +76,8 @@
 # fprs {ADDR FPR ...} past_fprs {ADDR FPR ...}} user_avatar securejoin
 # (securejoin::step's dict) autocrypt (the inner header's value) gossip
 # {VALUE ...} location vcards {{email fn key} ...} forwarded protected
-# headers (the merged header dict, lower-cased names).
+# headers (the merged header dict, lower-cased names) cut (0, or the bytes of
+# a text of which TEXT is the beginning alone, MAX_TEXT).
 
 package require tacky::crypto
 package require tacky::core::clock
@@ -488,7 +489,7 @@ proc ::tacky::xmpp::chatmail::read {bytes {outer {}}} {
         ephemeral "" group {} user_avatar "" \
         securejoin [::tacky::xmpp::chatmail::securejoin::step $h] \
         autocrypt [dict getdef $h autocrypt ""] gossip $gossip location "" vcards {} \
-        forwarded 0 is_post 0 post_id "" post_file [dict create name "" size ""] protected $protected headers $h]
+        forwarded 0 cut 0 is_post 0 post_id "" post_file [dict create name "" size ""] protected $protected headers $h]
     # A file over some 140 kB is two mails of core's (mimefactory.rs,
     # PreMessageMode): the first has the text, names the second and says what
     # comes; the second is the message, its text left out. Read from inside
@@ -585,19 +586,28 @@ proc ::tacky::xmpp::chatmail::read {bytes {outer {}}} {
         }
         set fname [dict getdef [dict get $p dparams] filename [dict getdef [dict get $p params] name ""]]
         if {$type eq "text/plain" && $disp ne "attachment" && !$textDone} {
-            # Cut before it is decoded and unfolded, at a line's end so that
-            # no character is halved.
-            if {[string length [dict get $p body]] > 4 * $MAX_TEXT} {
+            # Cut before it is decoded and unfolded, with no character halved:
+            # at a line's end, or before the last one of UTF-8 where that
+            # would leave too little.
+            set size [string length [dict get $p body]]
+            if {$size > 4 * $MAX_TEXT} {
                 set b [string range [dict get $p body] 0 [expr {4 * $MAX_TEXT - 1}]]
                 set nl [string last "\n" $b]
-                if {$nl > 0} { set b [string range $b 0 $nl] }
+                if {$nl >= 3 * $MAX_TEXT} {
+                    set b [string range $b 0 $nl]
+                } else {
+                    regsub {[\xC0-\xFF][\x80-\xBF]{0,3}$} $b "" b
+                }
                 dict set p body $b
             }
             set t [$M text $p]
             if {[string tolower [dict getdef [dict get $p params] format ""]] eq "flowed"} {
                 set t [unflow $t [expr {[string tolower [dict getdef [dict get $p params] delsp no]] eq "yes"}]]
             }
-            set t [lindex [footer $t] 0]
+            lassign [footer $t] t sign
+            set t [string trimright $t "\n"]
+            # Whole when what was cut is after the signature's mark.
+            if {[string length $t] > $MAX_TEXT || ($size > 4 * $MAX_TEXT && $sign eq "")} { dict set out cut $size }
             if {[string length $t] > $MAX_TEXT} { set t [string range $t 0 [expr {$MAX_TEXT - 1}]] }
             if {[string match "---------- Forwarded message ----------\n*" $t]} {
                 dict set out forwarded 1

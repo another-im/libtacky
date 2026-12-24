@@ -32,6 +32,8 @@ A build can leave it out (`WITH_CHATMAIL=0`).
   draw it as a waiting tile. When the file is here the row changes, once
   (`message <Edited>`); the same row changes when the words come after the file.
 - A file without a caption is a row with an empty body.
+- A text over 128 Ki characters is cut there, and its last line then says so, in
+  English and in brackets, with the length of the whole.
 - A Delta Chat user may have several mail addresses. They are one contact and
   one chat all the same, known by their key: a message goes to every address,
   and one from any of them is in that chat. `chatmail contact` names the
