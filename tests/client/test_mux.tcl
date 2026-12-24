@@ -2136,6 +2136,22 @@ test mux-a-chat-encrypted-before-it-was-known-as-a-channel \
         list [clear_state $a] [clear_state $b] [clear_state $w] [llength [conflicts]]
     } -result [list $SEALED $SEALED $CLEARED 2]
 
+test mux-a-store-that-cannot-say-is-no-word-for-clear \
+    {a channel's first word that it is clear, and the message store fails to say whether its chat was encrypted before: it is kept as encrypted; one asked about while the store answers is clear} \
+    {*}$m2_env -body {
+        set a proj.a@$SVC; set b proj.b@$SVC
+        clear_service
+        mock_rename ::tacky_messagestore wasEncrypted wasEncrypted.real
+        mock_proc ::tacky_messagestore wasEncrypted {chatJid} { error "database is locked" }
+        set ::citems [list [clear_item $a [list $CLEAR]]]
+        call channels -room $ROOM
+        mock_rename ::tacky_messagestore wasEncrypted {}
+        mock_rename ::tacky_messagestore wasEncrypted.real wasEncrypted
+        set ::citems [list [clear_item $a [list $CLEAR]] [clear_item $b [list $CLEAR]]]
+        call channels -room $ROOM
+        list [clear_state $a] [clear_state $b]
+    } -result [list $SEALED $CLEARED]
+
 test mux-a-renamed-encrypted-channel-stays-encrypted \
     {an encrypted channel renamed, by us (update_channel -slug) or by the service (its old address redirecting), is encrypted under its new address whatever that says; another domain's address is not taken} \
     {*}$m2_env -body {

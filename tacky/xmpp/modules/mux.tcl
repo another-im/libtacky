@@ -1158,7 +1158,9 @@ tacky::type tacky_mux {
     method EncryptedBefore {jid} {
         if {![catch {$client omemo ExplicitChoice $jid} v] && $v eq "1"} { return 1 }
         if {![catch {$client matrix IsMegolm $jid?join} v] && $v} { return 1 }
-        expr {![catch {$client message messagestore wasEncrypted $jid?join} v] && $v}
+        # A store that cannot say is no word that it never was.
+        if {[catch {$client message messagestore wasEncrypted $jid?join} v]} { return 1 }
+        return $v
     }
 
     # A chat's JID (room?join too) as this module keys it, "" for none.
