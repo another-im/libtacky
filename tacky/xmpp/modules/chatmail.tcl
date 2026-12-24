@@ -3250,8 +3250,11 @@ tacky::type tacky_chatmail {
     # message, and why.
     method TellChangeFailed {job why} {
         set kind [dict get $job kind]
-        set target [expr {$kind eq "delete" ? [lindex [dict getdef $job delete_of {}] 0]
-            : [dict getdef $job edit_of [dict getdef $job reply ""]]}]
+        if {$kind eq "delete"} {
+            set target [lindex [dict getdef $job delete_of {}] 0]
+        } else {
+            set target [dict getdef $job edit_of [dict getdef $job reply ""]]
+        }
         $client emit chatmail <ChangeFailed> -jid [dict get $job chat] \
             -kind [dict get {edit edit delete retraction reaction reaction} $kind] -id $target -reason $why
     }
