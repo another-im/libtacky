@@ -325,6 +325,20 @@ Fixed
   false for the whole of an outgoing video call; it now says what the peer's
   accept says. `CallRow.video_remote` is described, and the doc of
   `<VideoTrack>` says it promises no picture.
+- **Two people calling each other at once are left with one call
+  (anotherim-js #279).** Who pressed Call while the other's call rang
+  could keep that ring with nobody behind it. The two are now settled as
+  the call is placed: ours with the lower session id stops their ring,
+  theirs with the lower one rings on and ours ends. Answering either ends
+  the other. The dropped call ends with `calls <Ended>`'s new `reason`
+  `tie-break` and leaves no row in the chat, on this device or the
+  account's others.
+- **Encrypted group calls with clients that name their OMEMO device in
+  `<muji device='N'/>` (anotherim-js #276).** The attribute is read where
+  the `<device/>` child is missing, and our presence carries both, so the
+  legs with such a client are sealed both ways instead of unencrypted. A
+  seal over the whole `<fingerprint/>` element is opened on a leg as in a
+  one-to-one call.
 - **A contact that supports calls but does not announce XEP-0353 can be
   called (issue #133).** `callable` no longer asks for
   `urn:xmpp:jingle-message:0` where the device announces DTLS-SRTP. The call starts with the usual `<propose/>`;
