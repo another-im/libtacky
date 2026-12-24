@@ -31,6 +31,9 @@ set ::oh::common [::oxf::makeEnv {
     set ::oh::Queries {}
     set ::oh::Cut 0
     set ::oh::Handed 0
+    # The server's own limit to a page, and what its archive has no more.
+    set ::oh::PageMax 100
+    set ::oh::Gone {}
 }]
 
 # The fixture's pump, with d beside it.
@@ -61,6 +64,7 @@ proc ::oh::mam {s} {
     set set [lindex [xsearch $q set -ns http://jabber.org/protocol/rsm] 0]
     set max [xsearch $set max -get body]
     if {$max eq ""} { set max 50 }
+    set max [expr {min($max, $::oh::PageMax)}]
     set after [xsearch $set after -get body]
     if {![dict exists $opt with]} {
         d conn feed [j iq -type result -id [xsearch $s -get @id] -to [::oxf::full d] { j fin -ns urn:xmpp:mam:2 -complete true }]
@@ -68,7 +72,7 @@ proc ::oh::mam {s} {
     }
     lappend ::oh::Queries $opt
     if {$::oh::Cut} { return 1 }
-    set all [archive]
+    set all [lmap r [archive] { if {[xsearch $r -get @id] in $::oh::Gone} continue; set r }]
     set from 0
     if {[dict exists $opt start]} {
         set from [llength $all]
@@ -645,6 +649,56 @@ test oxh-no-error-tells-a-secret-key-or-a-code {
     }
     list $out [expr {$hit > 20}] [expr {$::oh::Backgrounds > 0}]
 } -result {{} 1 1}
+
+test oxh-the-archives-bound-is-remembered {
+    more old messages than a session may ask the archive for, every other one no longer there: what keeps its envelope opens in the first session all the same, in the chat that met the bound and in another; each session goes on where the last stopped, asks no more than its bound, and it ends, after which nothing is asked
+} {*}$::oh::common -body {
+    ::oxf::up
+    ::oxf::keys
+    set ::oh::from [llength $::oxf::Dropped]
+    for {set i 1} {$i <= 300} {incr i} {
+        set el [::tacky::xmpp::ox signcrypt ann@example.net [list [j body -body m$i]] [list [c ox public]] [e ox secret]]
+        lappend ::oxf::Dropped [list e [j message -type chat -id m$i -to ann@example.net { j #as-is $el; j origin-id -ns urn:xmpp:sid:0 -id m$i }]]
+        if {$i % 2 == 0} { lappend ::oh::Gone arch[format %05d $i] }
+    }
+    ::oh::freeze
+    ::oh::dUp
+    ::oh::read
+    ::oh::strip "AND timestamp / 1000000 <= [expr {$::oh::t0 + 280}]"
+    # Another chat, older than all of it.
+    set el [::tacky::xmpp::ox signcrypt ann@example.net [list [j body -body "from carol"]] [list [c ox public]] [e ox secret]]
+    lassign [d message IngestMamBatch carol@example.org [dict create messages [list [j result -ns urn:xmpp:mam:2 -id carol1 {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp [clock format [expr {$::oh::t0 - 900}] -format "%Y-%m-%dT%H:%M:%SZ" -timezone :UTC]
+            j message -ns jabber:client -type chat -id c1 -from carol@example.org/x -to ann@example.net { j #as-is $el }
+        }
+    }]]]] parsed toStore
+    d message messagestore store $toStore
+    set was $::tacky::xmpp::client::ox::OLD_ASKS_MAX
+    set ::tacky::xmpp::client::ox::OLD_ASKS_MAX 2
+    set ::oh::PageMax 40
+    set has {{body} { expr {[llength [lsearch -all -exact [lmap r [d message messagestore rows $::oh::BOB] { dict get $r body }] $body]]} }}
+    try {
+        ::oh::on
+        ::oh::restore
+        set out [list [apply $has m1] [apply $has m279] [apply $has m281] [apply $has m300] \
+            [lmap r [d message messagestore rows carol@example.org] { if {[dict get $r kind] ne "message"} continue; dict get $r body }] \
+            [llength $::oh::Queries] [expr {[[d store] module_get_text [d account_id] ox old] eq ""}]]
+        set most 0
+        for {set s 1} {$s <= 6 && [[d store] module_get_text [d account_id] ox old] eq ""} {incr s} {
+            set ::oh::Queries {}
+            d conn fire_ready 0
+            ::oh::pump
+            set most [expr {max($most, [llength $::oh::Queries])}]
+        }
+        lappend out [expr {$s <= 5}] $most [apply $has m279] [expr {[[d store] module_get_text [d account_id] ox oldpos] eq ""}]
+        set open [llength [lsearch -all [lmap r [d message messagestore rows $::oh::BOB] { dict get $r encryption }] openpgp]]
+        set ::oh::Queries {}
+        d conn fire_ready 0
+        ::oh::pump
+        lappend out $open [llength $::oh::Queries]
+    } finally { set ::tacky::xmpp::client::ox::OLD_ASKS_MAX $was }
+} -result {1 0 1 1 {{from carol}} 2 1 1 2 1 1 160 0}
 
 test oxh-a-long-history-opens-in-slices {
     six hundred messages of bob's, read without the key, every other one with nothing kept of its envelope: all of them opened, signed and in order, a few at a time, told a batch at a time, the archive read once through

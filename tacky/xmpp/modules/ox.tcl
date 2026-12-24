@@ -109,7 +109,7 @@
 # SECONDS listed 0|1 ?revoked 1?}}} (key "" for one that was revoked before it
 # was ever read); `seen.<digest>` -> {TIME IDS} of each signed envelope, ours
 # and theirs, the newest SEEN_MAX; `wait.<n>` -> {bare us xml}, a live
-# message waiting for its signer's keys; `old` -> <FPR> ?more? (OpenOld). The secret key leaves the store only sealed to our own
+# message waiting for its signer's keys; `old` -> <FPR> ?more?, `oldpos` (OpenOld). The secret key leaves the store only sealed to our own
 # verified devices or under the backup code; it is never logged, never in an
 # event. A backup of the account holds the contacts' keys and the trust in them,
 # never our secret key (backup.tcl): that has its own code. Removing the account
@@ -182,6 +182,10 @@ proc ::tacky::xmpp::client::ox::Filed {client stanza} {
         set old [[$client store] module_get_text $acc $MODULE old]
         if {[llength $old] == 1} {
             [$client store] commit [list [::tacky::core::storage::op_module_put_text $acc $MODULE old [list {*}$old more]]]
+        }
+        # It may lie before where the reading stopped.
+        if {[[$client store] module_get_text $acc $MODULE oldpos] ne ""} {
+            [$client store] commit [list [::tacky::core::storage::op_module_delete $acc $MODULE oldpos]]
         }
     }
 }
@@ -853,6 +857,14 @@ tacky::type tacky_ox {
     # again; another key of the account goes over it once more. A server that
     # does not answer leaves its chat for the next session.
     #
+    # Past OLD_ASKS_MAX pages the archive is asked no more in the session; what
+    # keeps its envelope opens all the same, in this chat and the others. How
+    # far each chat was gone through is kept (`oldpos`, {FPR {CHAT TS ...}}),
+    # so that the next session goes on from there and it ends.
+    variable OldPos {}
+    # 1 once a row of the chat was left: its place in OldPos stands.
+    variable OldHeld 0
+    #
     # A device that holds a key keeps it: a backup of another one restored
     # there (OnBackupRead) opens what was sealed to that one, in memory for the
     # pass alone, and is told as refused all the same.
@@ -894,6 +906,7 @@ tacky::type tacky_ox {
         set OldSecret $OldQueued
         set OldQueued ""
         set OldAgain 0
+        set OldPos {}
         if {!$Live || ![$self Usable]} { set OldSecret ""; return }
         set tried $::tacky::xmpp::client::ox::FALLBACK_BODY
         if {$OldSecret eq ""} {
@@ -902,6 +915,8 @@ tacky::type tacky_ox {
                 if {[llength $old] < 2} return
                 set tried ""
             }
+            set pos [$store module_get_text $accountId $::tacky::xmpp::client::ox::MODULE oldpos]
+            if {[lindex $pos 0] eq [dict get $Key fpr]} { set OldPos [lindex $pos 1] }
         }
         set by [dict create]
         foreach {chat ts} [$client message messagestore foreignRows $::tacky::xmpp::client::ox::NS \
@@ -958,9 +973,13 @@ tacky::type tacky_ox {
         set OldPageRows {}
         set OldUpTo 0
         set OldLast ""
+        set OldHeld 0
         if {!$Live || ![llength $OldChats]} {
             set OldRuns 0
-            if {$OldSecret eq "" && $Live && !$OldLeft} { $self Put old [dict get $Key fpr] }
+            if {$OldSecret eq "" && $Live && !$OldLeft} {
+                $self Put old [dict get $Key fpr]
+                $store commit [list [::tacky::core::storage::op_module_delete $accountId $::tacky::xmpp::client::ox::MODULE oldpos]]
+            }
             set OldSecret ""
             if {!$Live} { set OldQueued "" } elseif {$OldAgain} { $self OldStart }
             return
@@ -979,18 +998,35 @@ tacky::type tacky_ox {
     method OldSlice {} {
         set said 0
         set n 0
+        set pos [dict getdef $OldPos $OldChat 0]
         while {[llength $OldRows] && [incr n] <= $::tacky::xmpp::client::ox::OLD_SLICE} {
             set ts [lindex $OldRows 0]
+            if {$ts <= [dict getdef $OldPos $OldChat 0]} {
+                set OldRows [lrange $OldRows 1 end]
+                continue
+            }
             set row [$client message messagestore rowAt $OldChat $ts]
             set stanza [if {$row ne ""} { $self OldStanza $row }]
-            if {$stanza eq "wait"} break
+            if {$stanza eq "wait"} {
+                if {$OldAsks < $::tacky::xmpp::client::ox::OLD_ASKS_MAX} break
+                set OldLeft 1
+                set OldHeld 1
+                set OldRows [lrange $OldRows 1 end]
+                continue
+            }
             set OldRows [lrange $OldRows 1 end]
             if {$row eq ""} continue
             if {[catch {incr said [$self OpenRow $OldChat $ts $stanza]} err]} {
                 # The trace would quote the opened message.
                 jlog error "ox: a message read before the key was here was not opened: $err"
                 set OldLeft 1
+                set OldHeld 1
             }
+            if {!$OldHeld} { dict set OldPos $OldChat $ts }
+        }
+        # Without the archive a chat is soon gone through again.
+        if {$OldSecret eq "" && $OldAsks && [dict getdef $OldPos $OldChat 0] ne $pos} {
+            $self Put oldpos [list [dict get $Key fpr] $OldPos]
         }
         if {$said} { $client message OpenedSome $OldChat $said }
         if {![llength $OldRows]} {
@@ -1023,7 +1059,8 @@ tacky::type tacky_ox {
 
     # The archive asked for the chat from the row at TS on.
     method OldAsk {ts} {
-        if {!$Live || [incr OldAsks] > $::tacky::xmpp::client::ox::OLD_ASKS_MAX} {
+        incr OldAsks
+        if {!$Live} {
             set OldLeft 1
             $self OldLater OldNext
             return
