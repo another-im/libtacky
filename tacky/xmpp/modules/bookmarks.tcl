@@ -178,6 +178,15 @@ tacky::type tacky_bookmarks {
     variable JoinFailedAt {}
     typevariable JoinAgainMs 5000
     variable JoinSoonTimers {}
+    # room -> when it last took us. A room that did and does not have us within
+    # RejoinSpacingMs is joined out of turn (JoinSoon) no sooner than that
+    # after: no answer of a room drives our joins faster.
+    variable JoinedAt {}
+    # room -> 1: autojoin in its bookmark, and not wanted for all that until
+    # somebody joins it again: it put us out by a decision (a kick, a ban),
+    # refused us for good, or the user left it (JoinOver, NotWanted). Nothing
+    # joins it by itself meanwhile, no timer and no line that waits.
+    variable Unwanted {}
 
     # A gateway's room (its service a gateway, XEP-0100: identity category
     # gateway, roster IfGateway) is no room on a MUC service: it is the
@@ -637,6 +646,7 @@ tacky::type tacky_bookmarks {
         } else {
             $client emit bookmarks <Changed> -action add -jid $bm(jid)
         }
+        if {$existed && [dict get $row autojoin] && !$bm(autojoin)} { $self NotWanted $bm(jid) }
         $self AutojoinOne $bm(jid) 0
         $self Publish bm [dict getdef $args -command ""] [tacky_onerror $client bookmarks item \
                 [dict getdef $args -command ""] [dict getdef $args -onerror ""]] $row
@@ -810,6 +820,7 @@ tacky::type tacky_bookmarks {
     method OnMucJoining {args} {
         array set opts {-jid ""}
         array set opts $args
+        dict unset Unwanted $opts(-jid)
         dict set mucStatus $opts(-jid) joining
         dict unset mucReason $opts(-jid)
         $self EmitRoomState $opts(-jid)
@@ -820,6 +831,7 @@ tacky::type tacky_bookmarks {
         array set opts $args
         $self ForgetJoinRetry $opts(-jid)
         dict unset JoinFailedAt $opts(-jid)
+        dict set JoinedAt $opts(-jid) [tacky::clock milliseconds]
         dict set mucStatus $opts(-jid) joined
         dict unset mucReason $opts(-jid)
         $self EmitRoomState $opts(-jid)
@@ -896,13 +908,44 @@ tacky::type tacky_bookmarks {
     # No more joins of the autojoin room $jid by itself: what waited to be
     # sent there is told so, with the refusal's words.
     method JoinOver {jid condition {stanza ""}} {
-        if {[dict exists $JoinSoonTimers $jid]} {
-            tacky::clock after cancel [dict get $JoinSoonTimers $jid]
-            dict unset JoinSoonTimers $jid
-        }
+        $self CancelRoom $jid
+        dict set Unwanted $jid 1
         set text [if {$stanza ne ""} {dict get [stanza_error $stanza] text}]
         if {$text eq ""} { set text [$self JoinErrorText $condition] }
         $client bus publish bookmarks:<JoinOver> -jid $jid -condition $condition -text $text
+    }
+
+    # Every timer that would join room $jid by itself, stopped: the retry of a
+    # failed join (its count stays), the rejoin after a removal, the join asked
+    # out of turn. The one place that knows them all.
+    method CancelRoom {jid} {
+        foreach timers {JoinSoonTimers RejoinLater} {
+            if {![dict exists [set $timers] $jid]} continue
+            tacky::clock after cancel [dict get [set $timers] $jid]
+            dict unset $timers $jid
+        }
+        if {[dict exists $JoinRetry $jid]} {
+            tacky::clock after cancel [dict get $JoinRetry $jid timer]
+            dict set JoinRetry $jid timer ""
+        }
+    }
+
+    # The user does not want to be in $jid any more, or another device of
+    # theirs does not (left, its bookmark removed, its autojoin switched off):
+    # no timer joins it, and if we are out of it already, what waited for it
+    # is told.
+    method NotWanted {jid} {
+        if {$jid eq "" || [catch {jid norm [jid bare $jid]} jid]} return
+        $self ForgetJoinRetry $jid
+        if {[$self InOrJoining $jid]} return
+        dict set Unwanted $jid 1
+        $client bus publish bookmarks:<JoinOver> -jid $jid -condition not-in-room -text "You left this room"
+    }
+
+    # Whether we mean to be in $jid without being asked: its bookmark's
+    # autojoin, and nothing since that ended the wish (Unwanted).
+    method Wants {jid} {
+        expr {[$self autojoin -jid $jid] in {1 true} && ![dict exists $Unwanted $jid]}
     }
 
     # Whether the autojoin room $jid is out for now: a join of it failed and
@@ -914,9 +957,19 @@ tacky::type tacky_bookmarks {
     # The autojoin room $jid is wanted now (the user writes to it, or it
     # refused a line as from outside): joined at once, unless we are in it or
     # joining; JoinAgainMs after its last join failed when that was sooner, so
-    # a burst of lines asks once.
+    # a burst of lines asks once; RejoinSpacingMs after it last took us, as a
+    # rejoin after a removal (JoinedAt).
     method JoinSoon {jid} {
-        if {$jid eq "" || [catch {jid norm [jid bare $jid]} jid]} return
+        if {$jid eq "" || [catch {jid norm [jid bare $jid]} jid] || ![$self Wants $jid]
+                || [$self InOrJoining $jid]} return
+        set since [expr {[tacky::clock milliseconds] - [dict getdef $JoinedAt $jid 0]}]
+        if {$since < $RejoinSpacingMs} {
+            if {![dict exists $RejoinLater $jid]} {
+                dict set RejoinLater $jid [tacky::clock after [expr {$RejoinSpacingMs - $since}] \
+                    [mymethod RejoinNow $jid]]
+            }
+            return
+        }
         if {[dict exists $JoinFailedAt $jid]
                 && [tacky::clock milliseconds] - [dict get $JoinFailedAt $jid] < $JoinAgainMs} {
             if {![dict exists $JoinSoonTimers $jid]} {
@@ -1019,12 +1072,7 @@ tacky::type tacky_bookmarks {
     method ForgetJoinRetry {jid} {
         if {$jid eq "" || [catch {jid norm [jid bare $jid]} jid]} return
         dict unset GatewayFailed $jid
-        if {[dict exists $JoinSoonTimers $jid]} {
-            tacky::clock after cancel [dict get $JoinSoonTimers $jid]
-            dict unset JoinSoonTimers $jid
-        }
-        if {![dict exists $JoinRetry $jid]} return
-        tacky::clock after cancel [dict get $JoinRetry $jid timer]
+        $self CancelRoom $jid
         dict unset JoinRetry $jid
     }
 
@@ -1034,6 +1082,8 @@ tacky::type tacky_bookmarks {
         dict for {jid t} $JoinSoonTimers { tacky::clock after cancel $t }
         set JoinSoonTimers {}
         set JoinFailedAt {}
+        set JoinedAt {}
+        set Unwanted {}
         set GatewayFailed {}
     }
 
@@ -1045,7 +1095,10 @@ tacky::type tacky_bookmarks {
         dict unset mucReason $opts(-jid)
         $self EmitRoomState $opts(-jid)
         # Left by us: no failed join of it is asked again.
-        if {!$opts(-involuntary)} { $self ForgetJoinRetry $opts(-jid) }
+        if {!$opts(-involuntary)} {
+            $self ForgetJoinRetry $opts(-jid)
+            dict set Unwanted $opts(-jid) 1
+        }
         # A join that failed (-failed) is no removal.
         if {$opts(-involuntary) && ![dict getdef [array get opts] -failed 0]} {
             $self RejoinAfterRemoval $opts(-jid) $opts(-codes)
@@ -1240,6 +1293,7 @@ tacky::type tacky_bookmarks {
         if {$doLeave} { catch {$client muc ForgetPeople $jid} }
 
         $self Delete $jid
+        $self NotWanted $jid
         $client emit bookmarks <Changed> -action remove -jid $jid
         set seq [$self MarkPending $jid retract]
         # A refusal reaches the caller's -onerror, else error <MethodError> (tacky_onerror).
@@ -1451,6 +1505,8 @@ tacky::type tacky_bookmarks {
     method LeaveIfJoined {jid} {
         if {[$self InOrJoining $jid]} {
             $client muc leave -jid $jid
+        } else {
+            $self NotWanted $jid
         }
     }
 
@@ -2032,6 +2088,7 @@ tacky::type tacky_bookmarks {
                 jlog warn "bookmarks: autojoin of destroyed $jid not cleared: $err"
             }
         }
+        $self ForgetJoinRetry $jid
         dict set mucStatus $jid left
         dict unset mucReason $jid
         $self EmitRoomState $jid

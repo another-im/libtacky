@@ -882,27 +882,25 @@ tacky::type tacky_muc {
     # known: held, which is safe either way.
 
     # Whether we mean to be in $roomJid without being asked: its bookmark's
-    # autojoin, which bookmarks tries again by itself. Not a MUX channel with
+    # autojoin, which bookmarks tries again by itself (Wants: not once we were
+    # kicked, banned or refused for good, or the user left). Not a MUX channel with
     # no XEP-0045 face, which no join of ours enters.
     method Meant {roomJid} {
         if {[$client has mux] && ![catch {$client mux NoMucFace $roomJid} nf] && $nf} { return 0 }
-        expr {![catch {$client bookmarks autojoin -jid $roomJid} auto] && $auto in {1 true}}
+        expr {![catch {$client bookmarks Wants $roomJid} wants] && $wants}
     }
 
-    # Whether a room's refusal of a line is about the line, not about where it
-    # came from. Both are not-acceptable on some services: ejabberd's "Only
-    # occupants are allowed to send messages to the conference" is of type
-    # modify, a MUX room's "You are not in this room" of type cancel, and what
-    # an encrypted MUX channel says to a body in the clear (mux-0 6.4; until
-    # its 0.4 not-acceptable too) of type modify. So modify is the line's fault
-    # on a MUX service alone; elsewhere the words are asked.
+    # Whether a room's not-acceptable says beyond doubt that the line itself
+    # will not do, not that it came from outside: an encrypted MUX channel's,
+    # to a body in the clear (mux-0 6.4). By its words: the type says nothing,
+    # as ejabberd's "Only occupants are allowed to send messages to the
+    # conference" and tacky::xmpp::mucservice's "You are not in this room: join
+    # it first." (MUX, gateways) are of type modify like it.
     method RefusedAsItIs {roomJid stanza} {
         set serr [stanza_error $stanza]
         if {[dict get $serr condition] ne "not-acceptable"} { return 0 }
-        if {[llength [xsearch $stanza error not-encrypted]]
-                || [string match -nocase "*end-to-end encrypted*" [dict get $serr text]]} { return 1 }
-        expr {[xsearch $stanza error -get @type] eq "modify" && [$client has mux]
-            && ([$client mux ChannelOf $roomJid] ne "" || [$client mux OnMuxDomain [jid domain $roomJid]])}
+        expr {[llength [xsearch $stanza error not-encrypted]]
+            || [string match -nocase "*end-to-end encrypted*" [dict get $serr text]]}
     }
 
     # A room we are in, joining, or mean to be in: its catch-up comes, or has
@@ -1214,7 +1212,7 @@ tacky::type tacky_muc {
         dict set Rooms($roomJid) pinging 0
         set type_ [xsearch $stanza -get @type]
         if {$type_ ne "error"} {
-            $self Touch $roomJid
+            $self StillIn $roomJid
             return
         }
 
@@ -1224,7 +1222,7 @@ tacky::type tacky_muc {
             feature-not-implemented {
                 # The room passed the ping on to another client of ours,
                 # which does not answer pings: we are that occupant.
-                $self Touch $roomJid
+                $self StillIn $roomJid
             }
             item-not-found {
                 # Still joined, the nick changed under us (another client
@@ -1240,6 +1238,12 @@ tacky::type tacky_muc {
             }
             remote-server-not-found -
             remote-server-timeout {
+                # A line was refused just before: gone, not a blip.
+                if {[$client has message] && [$client message AsksRefused $roomJid]} {
+                    jlog inform "$roomJid: refused a line and does not answer ($condition); we are out"
+                    $self SelfLeft $roomJid 1 {}
+                    return
+                }
                 # Transient; do not declare the room lost over a network
                 # blip the server itself couldn't resolve. Ask again soon.
                 dict set Rooms($roomJid) nextPing \
@@ -1269,7 +1273,14 @@ tacky::type tacky_muc {
             $self SelfLeft $roomJid 1 {}
             return
         }
+        $self StillIn $roomJid
+    }
+
+    # The room answered that it has us: heard from, and a line it refused
+    # meanwhile was refused for itself (message RefusedStands).
+    method StillIn {roomJid} {
         $self Touch $roomJid
+        if {[$client has message]} { $client message RefusedStands $roomJid }
     }
 
     # =====================================================================
@@ -2856,7 +2867,11 @@ tacky::type tacky_muc {
         array set opts $args
         set opts(-jid) [jid norm $opts(-jid)]
 
-        if {![info exists Rooms($opts(-jid))]} return
+        if {![info exists Rooms($opts(-jid))]} {
+            # Out of it already, and not to go back by itself (bookmarks).
+            catch {$client bookmarks NotWanted $opts(-jid)}
+            return
+        }
         set nick [dict get $Rooms($opts(-jid)) nick]
         # The room's unavailable echo is identical whether we left or were
         # put out, so record that we asked.
@@ -8218,17 +8233,40 @@ tacky::type tacky_muc {
         # it (message RevertEdit), no row failed.
         if {![catch {$client message RevertEdit $chat $id $condition \
                 [dict get $serr text]} reverted] && $reverted} return
+        if {!$fromOccupant && [$client has message] && [$self Meant $roomJid]} {
+            # The server's word that the room's service is not there: our stay
+            # went with it. Out, so the room is joined again (bookmarks), and
+            # the line waits for that as one refused from outside (message
+            # RoomRefused).
+            if {$condition in {remote-server-not-found remote-server-timeout}
+                    && [$client message MayHold $id]} {
+                jlog inform "$roomJid: its service is not there ($condition); we are out"
+                $self SelfLeft $roomJid 1 {}
+                $client message RoomRefused $roomJid $stanza
+                return
+            }
+            # Not-acceptable is the line's fault or our place's: a service
+            # started again under a stream of ours that lived on does not
+            # have us, and says so in words of its own. The line is held and
+            # the room asked at once, one ping for a burst of them; the
+            # answer decides (OnSelfPingResult: message RefusedStands, or
+            # OnRoomLeft when we are out).
+            if {$condition eq "not-acceptable" && ![$self RefusedAsItIs $roomJid $stanza]
+                    && ![dict get $Rooms($roomJid) leaving]
+                    && [$client message RefusedInRoom $roomJid $id [dict get $serr text]]} {
+                if {![dict get $Rooms($roomJid) pinging]} {
+                    jlog inform "$roomJid: a line of ours was refused; asking the room whether we are in"
+                    $self SelfPing $roomJid
+                }
+                return
+            }
+            # Refused after the last join it had: the line fails. Whether the room has
+            # us after all is asked as on any hint, once in PingRetryMs.
+            if {![$client message MayHold $id]} { $self PingOnHint $roomJid "a line of ours was refused again" }
+        }
         if {[catch {$client message MarkOutgoingFailed $chat $id \
                 $condition 1 [dict get $serr text]} err]} {
             jlog debug "$roomJid: a refused send not marked: $err"
-        }
-        # Or the room no longer has us (its service started again under a
-        # stream of ours that lived on): asked, and if so the line waits for
-        # the rejoin after all (message RefusedInRoom).
-        if {!$fromOccupant && $condition eq "not-acceptable"
-                && ![$self RefusedAsItIs $roomJid $stanza] && [$self Meant $roomJid]} {
-            catch {$client message RefusedInRoom $roomJid $id}
-            $self PingOnHint $roomJid "a line of ours was refused"
         }
     }
 

@@ -35,7 +35,7 @@ proc ro::reset {} {
     variable st
     array unset st
     array set st {svc up archive 1 member 0 echo 1 in 0 at 0 took {} joins 0 sid 0 old {} mux 0 sealed 0
-        subject 1 stamps {} history {}}
+        subject 1 stamps {} history {} gone remote-server-not-found pings 0 never 0 refusals 0 pinged "" refusal {not-acceptable modify "You are not in this room: join it first."}}
     set ::ro::oldMono $::tacky_muc::MonoCmd
     set ::tacky_muc::MonoCmd {tacky::clock milliseconds}
     set ::ro::oldSpread $::tacky_bookmarks::JoinSpread
@@ -62,7 +62,7 @@ proc ro::err {tag to id cond {type cancel} {text ""}} {
 
 proc ro::iq {s to id} {
     variable st; variable ROOM
-    if {$st(svc) eq "away"} { return [err iq $to $id remote-server-not-found] }
+    if {$st(svc) eq "away"} { return [err iq $to $id $st(gone)] }
     if {[xsearch $s query -ns http://jabber.org/protocol/disco#info] ne ""} {
         if {[xsearch $s query -get @node] ne ""} { return [err iq $to $id item-not-found] }
         c.conn feed [j iq -type result -from $to -id $id {
@@ -101,6 +101,9 @@ proc ro::iq {s to id} {
         return
     }
     if {[xsearch $s ping] ne ""} {
+        incr st(pings)
+        # PINGED: what a room says to it though it has us.
+        if {$st(pinged) ne ""} { return [err iq $to $id $st(pinged)] }
         if {$st(in)} { c.conn feed [j iq -type result -from $to -id $id]; return }
         return [err iq $to $id not-acceptable]
     }
@@ -131,7 +134,7 @@ proc ro::presence {s to id} {
     if {[xsearch $s -get @type] eq "unavailable"} { set st(in) 0; return }
     if {[xsearch $s x -ns http://jabber.org/protocol/muc] eq ""} return
     incr st(joins)
-    if {$st(svc) eq "away"} { return [err presence $to $id remote-server-not-found] }
+    if {$st(svc) eq "away"} { return [err presence $to $id $st(gone)] }
     if {[lindex $st(svc) 0] eq "refuse"} { return [err presence $to $id {*}[lrange $st(svc) 1 end]] }
     if {[lindex $st(svc) 0] eq "silent"} return
     set st(in) 1
@@ -148,14 +151,15 @@ proc ro::presence {s to id} {
 proc ro::message {s to id} {
     variable st; variable ROOM
     if {[xsearch $s -get @type] ni {groupchat chat}} return
-    if {$st(svc) eq "away"} { return [err message $to $id remote-server-not-found] }
+    if {$st(svc) eq "away"} { return [err message $to $id $st(gone)] }
     if {$st(sealed) && [xsearch $s body] ne ""} {
         return [err message $ROOM $id not-acceptable modify "This channel is end-to-end encrypted"]
     }
-    if {!$st(in) && !$st(member)} {
-        return [err message $to $id not-acceptable {*}[if {$st(mux)} {
-            list cancel "You are not in this room: join it first."
-        } else { list cancel "" }]]
+    if {(!$st(in) && !$st(member)) || $st(never)} {
+        incr st(refusals)
+        # tacky::xmpp::mucservice's type and words (MUX and gateways are built
+        # on it); ejabberd's refusal is of type modify too.
+        return [err message $to $id {*}$st(refusal)]
     }
     if {[xsearch $s -get @type] ne "groupchat"} { lappend st(took) [list pm $to $id [xsearch $s body -get body] 0]; return }
     set what [xsearch $s body -get body]
@@ -258,6 +262,14 @@ proc ro::ack {} {
     # The server acks all it was sent.
     {*}[c.conn cget -onacked] [c.conn get_written]
     update
+}
+
+proc ro::muxRoom {member} {
+    variable ROOM; variable st
+    set st(mux) 1
+    set st(member) $member
+    c mux KeepChannel $ROOM [dict create room $ROOM kind text requires https://ns.another.im/mux/clear/0] none
+    if {$member} { c mux SetMember $ROOM member }
 }
 
 test room-out-the-service-away-for-100-seconds \
@@ -636,6 +648,295 @@ test room-out-the-service-restarts-under-a-living-stream \
         list [ro::took] [ro::rows]
     } -result {hello {{hello {} {}}}}
 
+foreach {ro_kind ro_mux} {gateway 0 mux 1} {
+    test room-out-the-$ro_kind-service-crashes-under-a-living-stream \
+        {a room service built on mucservice (a gateway's, a MUX one) crashes and is back while our stream lives, and refuses a line to a room we take ourselves to be in, not-acceptable of type modify: the line is held, never told failed, the room asked at once, and it goes once after the rejoin; a second time, and three lines in a burst with one ask, the same} \
+        {*}$ro_env -body {
+            set ::ro::told {}
+            tacky listen message <Status> {apply {{ev} { lappend ::ro::told [dict get $ev -server_status] }}}
+            if {$ro_mux} { ro::muxRoom 0 }
+            ro::enter
+            foreach line {first second} {
+                set ::ro::st(in) 0
+                ro::say $line
+                # The second rejoin in a minute waits for its turn.
+                ro::pass 61000
+            }
+            set ::ro::st(in) 0
+            set pings $::ro::st(pings)
+            foreach b {b1 b2 b3} { c message send -chat $::ro::CHAT -body $b }
+            ro::run
+            ro::pass 61000
+            list [ro::took] [expr {$::ro::st(pings) - $pings}] [expr {"failed" in $::ro::told}] \
+                [lsort -unique [lmap x [ro::rows] { lindex $x 1 }]]
+        } -result {{first second b1 b2 b3} 1 0 {{}}}
+}
+
+foreach ro_cond {remote-server-not-found remote-server-timeout} {
+    test room-out-under-a-living-stream-$ro_cond \
+        {the server answers for a room's service that is gone (ejabberd remote-server-not-found, Prosody remote-server-timeout): we are out of the room with it, the line waits, and goes once when it is back} \
+        {*}$ro_env -body {
+            ro::enter
+            set ::ro::st(in) 0
+            set ::ro::st(svc) away
+            set ::ro::st(gone) $ro_cond
+            ro::say gap
+            ro::pass 2000
+            set r [lindex [ro::rows] end 1]
+            set ::ro::st(svc) up
+            ro::pass 10000
+            list $r [ro::took] [ro::rows]
+        } -result {pending gap {{gap {} {}}}}
+}
+
+test room-out-a-line-the-room-refuses-stays-failed \
+    {in a room that has us, a line refused for itself fails with the room's words and is not sent again: at once where the refusal is plain (muted, moderated, an encrypted channel's), after the room's word that it has us where it may be our place's (a file too large)} \
+    {*}$ro_env -body {
+        ro::enter
+        set held {}
+        foreach {body cond type text} {muted forbidden auth "You may not write here"
+                large not-acceptable modify "The file is too large for the gateway."
+                clear not-acceptable modify "This channel is end-to-end encrypted"
+                moderated policy-violation modify "Moderated"} {
+            c message send -chat $::ro::CHAT -body $body
+            set ::ro::st(at) [llength [c.conn get_written]]
+            ro::err message $::ro::ROOM [xsearch [lindex [c.conn get_written] end] -get @id] $cond $type $text
+            lappend held [lindex [ro::rows] end 1]
+            ro::run
+        }
+        ro::pass 60000
+        list $held [ro::rows] [ro::took] [c muc InRoomNow $::ro::ROOM] \
+            [lmap x [c message messagestore rows $::ro::CHAT] { dict get $x fail_text }]
+    } -result {{failed pending failed failed} {{muted failed forbidden} {large failed not-acceptable} {clear failed not-acceptable} {moderated failed policy-violation}} {} 1 {{You may not write here} {The file is too large for the gateway.} {This channel is end-to-end encrypted} Moderated}}
+
+test room-out-a-line-refused-again-after-the-join \
+    {a line refused as from outside, and refused again once we are in, fails then: one join, no loop} \
+    {*}$ro_env -body {
+        ro::enter
+        set ::ro::st(in) 0
+        set joins $::ro::st(joins)
+        set ::ro::st(never) 1
+        ro::say stubborn
+        # The ping's truth: out the first time, in the second.
+        ro::pass 200000
+        list [ro::rows] [ro::took] [expr {$::ro::st(joins) - $joins}] $::ro::st(refusals)
+    } -result {{{stubborn failed not-acceptable}} {} 1 2}
+
+# A room that takes our join and refuses the line, however it answers the ping
+# or names the refusal: no answer of it makes us join or send at its speed.
+foreach {ro_name ro_pinged ro_refusal ro_failed} {
+    ping-not-acceptable not-acceptable {not-acceptable modify "Not this"} not-acceptable
+    ping-not-allowed not-allowed {not-acceptable modify "Not this"} not-acceptable
+    ping-timeout remote-server-timeout {not-acceptable modify "Not this"} not-acceptable
+    service-gone "" {remote-server-not-found cancel "Not this"} remote-server-not-found
+} {
+    test room-out-a-room-that-takes-the-join-and-not-the-line-$ro_name \
+        {the room takes each join and refuses each line, and says so to our ping or that its service is gone: a line is held three times, a join each, a minute apart, and then fails with the room's words; ten lines at once buy no more joins than one; what is written over the next minutes has a join a minute at the most} \
+        {*}$ro_env -body {
+            ro::enter
+            set ::ro::st(pinged) $ro_pinged
+            set ::ro::st(refusal) $ro_refusal
+            set ::ro::st(never) 1
+            set joins $::ro::st(joins)
+            ro::say one
+            ro::pass 50000
+            set r [list [expr {$::ro::st(joins) - $joins}] $::ro::st(refusals)]
+            ro::pass 100000
+            lappend r {*}[list [expr {$::ro::st(joins) - $joins}] $::ro::st(refusals) [ro::rows] \
+                [dict get [lindex [c message messagestore rows $::ro::CHAT] end] fail_text]]
+            ro::pass 600000
+            set joins $::ro::st(joins)
+            set ::ro::st(refusals) 0
+            for {set i 0} {$i < 10} {incr i} { c message send -chat $::ro::CHAT -body l$i }
+            ro::run
+            ro::pass 150000
+            lappend r [expr {$::ro::st(joins) - $joins}] $::ro::st(refusals) \
+                [lsort -unique [lmap x [ro::rows] { lrange $x 1 2 }]]
+            ro::pass 600000
+            # A line every 10 s for ten minutes.
+            set joins $::ro::st(joins)
+            for {set i 0} {$i < 60} {incr i} { c message send -chat $::ro::CHAT -body m$i; ro::run; ro::pass 10000 }
+            lappend r [expr {$::ro::st(joins) - $joins <= 11}]
+            ro::pass 240000
+            lappend r [lsort -unique [lmap x [ro::rows] { lrange $x 1 2 }]] [ro::took]
+        } -result [list 1 2 3 4 [list [list one failed $ro_failed]] "Not this" 3 40 [list [list failed $ro_failed]] 1 \
+            [list [list failed $ro_failed]] {}]
+}
+
+test room-out-crashes-again-before-the-same-line \
+    {the service crashes again each time before it takes the line, twice: the line goes once at the third rejoin} \
+    {*}$ro_env -body {
+        ro::enter
+        set ::ro::st(in) 0
+        rename ro::message ro::message.real
+        set ::ro::crash 3
+        proc ro::message {s to id} {
+            if {[incr ::ro::crash -1] > 0} { set ::ro::st(in) 0 }
+            ro::message.real $s $to $id
+        }
+        try {
+            ro::say line
+            ro::pass 200000
+        } finally {
+            rename ro::message ""
+            rename ro::message.real ro::message
+        }
+        list [ro::took] [ro::rows]
+    } -result {line {{line {} {}}}}
+
+# -- the wish to be there ended ----------------------------------------------
+
+# In the room, put out by its service's end (332), which then refuses the join
+# until the retry: the line written meanwhile has a rejoin set for later.
+proc ro::outWithTimers {} {
+    enter
+    pass 5000
+    set ::ro::st(svc) {refuse service-unavailable wait}
+    gone 332
+    c message send -chat $::ro::CHAT -body x
+    run
+}
+# The room puts us out, or answers our leave, with CODES.
+proc ro::gone {args} {
+    variable st; variable ROOM; variable ME
+    set st(in) 0
+    c.conn feed [j presence -type unavailable -from $ROOM/me {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role none -affiliation none -jid $ME/res
+            foreach code [list 110 {*}$args] { j status -code $code }
+        }
+    }]
+    run
+}
+# {in now, joins in the next ten minutes, a line that waited}
+proc ro::staysOut {} {
+    variable st
+    set joins $st(joins)
+    set in [c muc InRoomNow $::ro::ROOM]
+    pass 600000
+    list $in [expr {$st(joins) - $joins}] [lindex [rows] end]
+}
+
+foreach {ro_end ro_script} {
+    kicked {ro::gone 307}
+    banned {ro::gone 301}
+    left {c muc leave -jid $::ro::ROOM; ro::run; ro::gone}
+    left-by-the-bookmark {c bookmarks leave -jid $::ro::ROOM; ro::run; ro::gone}
+    bookmark-removed {c bookmarks remove -jid $::ro::ROOM; ro::run; ro::gone}
+    destroyed {
+        set ::ro::st(in) 0
+        c.conn feed [j presence -type unavailable -from $::ro::ROOM/me {
+            j x -ns http://jabber.org/protocol/muc#user { j item -role none -affiliation none; j destroy; j status -code 110 }
+        }]
+    }
+} {
+    test room-out-no-way-back-by-itself-$ro_end \
+        {a line written while the room was out had set a rejoin; the retry took us in before it, and then we are kicked, banned, leave, lose the bookmark, or the room is destroyed: nothing joins it again} \
+        {*}$ro_env -body {
+            ro::outWithTimers
+            set ::ro::st(svc) up
+            ro::pass 10000
+            set r [c muc InRoomNow $::ro::ROOM]
+            eval $ro_script
+            lappend r {*}[ro::staysOut]
+        } -result {1 0 0 {x {} {}}}
+}
+
+foreach {ro_end ro_script} {
+    left {c muc leave -jid $::ro::ROOM}
+    left-by-the-bookmark {c bookmarks leave -jid $::ro::ROOM}
+    bookmark-removed {c bookmarks remove -jid $::ro::ROOM}
+    autojoin-off {c bookmarks item -jid $::ro::ROOM -autojoin 0}
+    another-device-removes-it {
+        c bookmarks OnNotification [j message -from $::ro::ME {
+            j event -ns http://jabber.org/protocol/pubsub#event {
+                j items -node urn:xmpp:bookmarks:1 { j retract -id $::ro::ROOM }
+            }
+        }]
+    }
+} {
+    test room-out-given-up-while-out-$ro_end \
+        {out of the room, its joins waiting their turn and a line with them: the user leaves it, here or on another device: no join comes, and the line fails with a word} \
+        {*}$ro_env -body {
+            ro::outWithTimers
+            # The write of the bookmark answered, so another device's is newer.
+            foreach v {Busy Next} { set [c bookmarks info vars $v] {} }
+            eval $ro_script
+            set ::ro::st(svc) up
+            ro::run
+            ro::staysOut
+        } -result {0 0 {x failed not-in-room}}
+}
+
+test room-out-the-account-off-with-a-rejoin-waiting \
+    {account disconnect with a rejoin waiting: nothing is dialled for it, and at the next connect the bookmark joins the room as ever} \
+    {*}$ro_env -body {
+        ro::outWithTimers
+        c shutdown "account disconnected"
+        update
+        set at [llength [c.conn get_written]]
+        ro::pass 600000
+        set quiet [expr {[llength [c.conn get_written]] == $at}]
+        c configure -enabled 1
+        set ::ro::st(svc) up
+        ro::signIn
+        ro::pass 5000
+        list $quiet [c muc InRoomNow $::ro::ROOM] [ro::took]
+    } -result {1 1 x}
+
+test room-out-a-join-of-the-users-ends-the-exile \
+    {left by the user, a room is joined by them again: a line refused as from outside waits and goes as ever} \
+    {*}$ro_env -body {
+        ro::enter
+        c muc leave -jid $::ro::ROOM
+        ro::run
+        ro::gone
+        c muc join -jid $::ro::ROOM -nick me
+        ro::run
+        ro::pass 61000
+        set ::ro::st(in) 0
+        ro::say back
+        ro::pass 61000
+        list [ro::took] [ro::rows]
+    } -result {back {{back {} {}}}}
+
+foreach ro_how {resumed fresh} {
+    test room-out-the-stream-cut-while-the-room-is-asked-$ro_how \
+        {the stream ends while a refused line waits for the room's answer to our ping, and comes back: the line is no line refused twice, and goes once} \
+        {*}$ro_env -body {
+            ro::enter
+            set ::ro::st(in) 0
+            c message send -chat $::ro::CHAT -body line
+            ro::err message $::ro::ROOM [xsearch [lindex [c.conn get_written] end] -get @id] not-acceptable modify \
+                "You are not in this room: join it first."
+            c.conn fire_interrupted "cut"
+            # The ping went with the stream, unanswered.
+            set ::ro::st(at) [llength [c.conn get_written]]
+            ro::up [expr {$ro_how eq "resumed"}]
+            c bookmarks AutojoinAll
+            ro::run
+            ro::pass 90000
+            list [ro::took] [ro::rows]
+        } -result {line {{line {} {}}}}
+}
+
+test room-out-the-users-resend-is-held-again \
+    {a line refused twice failed; the room as it should be again but without us, the user's resend is held once more and goes} \
+    {*}$ro_env -body {
+        ro::enter
+        set ::ro::st(in) 0
+        set ::ro::st(never) 1
+        ro::say again
+        ro::pass 120000
+        set r [ro::rows]
+        set ::ro::st(never) 0
+        set ::ro::st(in) 0
+        c message resend -chat $::ro::CHAT -id [ro::rowId again]
+        ro::run
+        ro::pass 61000
+        list $r [ro::took] [ro::rows]
+    } -result {{{again failed not-acceptable}} again {{again {} {}}}}
+
 test room-out-a-line-refused-for-what-it-is \
     {an encrypted channel's refusal of a body in the clear (0.3.3: not-acceptable, type modify) fails the row with its words, in the room and out of it, and is never repeated} \
     {*}$ro_env -body {
@@ -653,13 +954,6 @@ test room-out-a-line-refused-for-what-it-is \
 
 # -- rooms that take a line from outside -----------------------------------
 
-proc ro::muxRoom {member} {
-    variable ROOM; variable st
-    set st(mux) 1
-    set st(member) $member
-    c mux KeepChannel $ROOM [dict create room $ROOM kind text requires https://ns.another.im/mux/clear/0] none
-    if {$member} { c mux SetMember $ROOM member }
-}
 
 test room-out-mux-member-posts-from-outside \
     {a MUX room we are a member of takes the line without us in it: it goes at once, nothing comes back, the server's ack settles it, the archive's copy adds no second row, and it never goes again} \
