@@ -307,3 +307,14 @@ gateway's domain in the roster at `to` or `both`) is approved without a
 question, and asked back so it ends at both: `roster <Subscribe>` comes
 with `preauth` 1, which a host shows as done rather than as a request.
 A JID the account blocks is never approved this way.
+
+## The user's own devices
+
+The user's devices share trust decisions, privacy choices and keys only with
+the devices the user verified. One that is on the account's device list and not
+verified can still write there. Where its copy was the last one on the server,
+the others do not make a new secret unasked: no Matrix keys, no key backup
+(`backup_enable` waits too), no OpenPGP key. Often that ends by itself, when a
+verified device puts its own copy back. If it does not, only the user can end
+it, so say so: "Verify this device or remove it", with `omemo trust_list` for
+which one.

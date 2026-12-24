@@ -64,11 +64,15 @@
 # device of ours whose key is not in yet (UNREADABLE), holds this device's
 # changes to it back for UNREAD_GRACE_MS. On the verified and secret tiers
 # an item signed by a device of ours the user has not verified here
-# (UNVERIFIED) is never merged and counts as absent: at the read of a
-# session (<Ready>, not a re-read, never a PEP event) a bucket of it this
-# device holds entries for goes up over it at once, and an unverified head
-# is read past (every bucket) and replaced. Either kind is read again when
-# our own devices' trust changes (omemo <TrustList> for our JID).
+# (UNVERIFIED), and on every tier one pte_seal refuses (REFUSED: signed by a
+# device of ours that is not trusted here -- any not verified, once one is --
+# or by none of ours, or with no good signature; since 1.5.0), is never merged
+# and counts as absent: at the read of a session (<Ready>, not a re-read,
+# never a PEP event) a bucket of it this device holds entries for goes up
+# over it at once, and such a head is read past (every bucket) and replaced.
+# So does the re-read after the user verified one more of our devices: what
+# goes up then is sealed to it. Either kind is read again when our own
+# devices' trust changes (omemo <TrustList> for our JID).
 #
 # Tacky API (the open tier; the schema's module sync):
 #   tacky sync set -acc A -ns NS -key K -value V   -> SyncEntry
@@ -101,8 +105,9 @@
 #       store is local: no OMEMO identity, no PEP)
 #   $T blocked KEY ?UNVERIFIED? -> 1 when the read left KEY's bucket unknown
 #       here (not openable, UNREADABLE or UNVERIFIED, or its fetch failed):
-#       the node may hold an entry this device has not seen; UNVERIFIED 0
-#       leaves the UNVERIFIED buckets out
+#       the node may hold an entry this device has not seen; one refused
+#       counts as UNVERIFIED while its signer is on our device list, and as
+#       nothing there once it is not; UNVERIFIED 0 leaves these out
 #   $T failed                   -> 1 when the read got an error other than
 #       item-not-found (the store is ready all the same, as an empty node)
 #   bus sync:<Settled> -tier NAME -state ready|local
@@ -285,15 +290,20 @@ tacky::type tacky_sync {
     # {prefix cmd} for each watch of a `tacky` key prefix.
     variable Watches {}
     # Items signed by a device of ours not verified here (verified-signer
-    # tiers): bid -> 1, and `head`; read again when our trust changes.
+    # tiers), or refused (every tier): bid, and `head`, -> the device it says
+    # signed it, "" for none; read again when our trust changes.
     variable Unverified {}
     # bid -> {ts T dev D} of an unverified bucket left on the node, kept in
     # the head this device puts up over an unverified one (sha "": read it).
     variable UnverifiedLines {}
     # 1 while the read under way is a session's (<Ready>, a resume that
-    # cut the read, an identity made): only it publishes over an
-    # unverified item.
+    # cut the read, an identity made), or the one after the user verified one
+    # more of our devices: only these publish over an unverified item.
     variable SessionRead 0
+    # Our devices the user had verified when last looked at, and 1 while the
+    # re-read to come is for one more of them.
+    variable Verified {}
+    variable RereadOver 0
     # A re-read's buckets to fetch by id whatever the head says: those the
     # read before left out as unverified or not openable here (a head put
     # up since, ours say, need not name them).
@@ -790,7 +800,8 @@ tacky::type tacky_sync {
             $MODULE state [dict create head $Head head_dirty $HeadDirty hlc $Hlc over $Over unread $UnreadSince]]]}
     }
 
-    # This device's copy of $bid went up over an item it could not read.
+    # This device's copy of $bid went up over an item it could not read, or
+    # another device's now stands where one was.
     method MarkOver {bid} {
         dict set Over $bid [tacky::clock microseconds]
         $self SaveState
@@ -1062,9 +1073,13 @@ tacky::type tacky_sync {
     }
 
     # A read of the store; $session 1 for a session's (not a re-read for
-    # our trust's sake).
-    method StartRead {session} {
-        set SessionRead $session
+    # our trust's sake, which publishes over unverified items with $over 1).
+    method StartRead {session {over 0}} {
+        # A device the user verified since the last read (offline, or while a
+        # read ran) is answered by this one.
+        set SessionRead [expr {$session || $over || $RereadOver}]
+        set RereadOver 0
+        set Verified [$self VerifiedOwn]
         set Again {}
         if {!$session} {
             foreach bid [concat [dict keys $Unverified] [dict keys $UnreadBids]] {
@@ -1220,7 +1235,14 @@ tacky::type tacky_sync {
     # Our own devices changed: an item not sealed to this device may be now.
     method OnTrustList {args} {
         if {![dict exists $args -jid] || [jid norm [dict get $args -jid]] ne [$client bare]} return
-        if {![dict size $UnreadBids] && !$HeadUnread && ![dict size $Unverified]} return
+        set was $Verified
+        set Verified [$self VerifiedOwn]
+        foreach dev $Verified { if {$dev ni $was} { set RereadOver 1 } }
+        if {$State eq "reading" && $RereadOver} { set RereadWanted 1; return }
+        if {![dict size $UnreadBids] && !$HeadUnread && ![dict size $Unverified]} {
+            set RereadOver 0
+            return
+        }
         if {$State eq "reading"} { set RereadWanted 1; return }
         if {$State eq "ready" && !$RereadWanted} {
             set RereadWanted 1
@@ -1231,9 +1253,22 @@ tacky::type tacky_sync {
     method Reread {} {
         set RereadToken ""
         set RereadWanted 0
+        set over $RereadOver
+        set RereadOver 0
         if {$State eq "ready" && ([dict size $UnreadBids] || $HeadUnread || [dict size $Unverified])} {
-            $self StartRead 0
+            $self StartRead 0 $over
         }
+    }
+
+    # Our other devices the user verified (pte_seal OwnDeviceVerified).
+    method VerifiedOwn {} {
+        set out {}
+        catch {
+            foreach row [[$client omemo handle] trust_list -jid [$client bare]] {
+                if {[dict get $row trust] eq "trusted" && ![dict getdef $row blind 0]} { lappend out [dict get $row device] }
+            }
+        }
+        return $out
     }
 
     method ready {} { expr {$State eq "ready" || $State eq "local"} }
@@ -1244,8 +1279,10 @@ tacky::type tacky_sync {
 
     # Whether this session's read left KEY unknown here: its bucket on the
     # node could not be opened (not sealed to this device yet, its signer's
-    # key not in, or, on a verified-signer tier, an own device not verified
-    # here signed it) or not fetched (failed). The node may hold an entry
+    # key not in, or an own device not verified here signed it) or not
+    # fetched (failed). One whose signer is gone from our device list (or
+    # names none) is absent: nobody would ever put it right, and an owner
+    # would wait for good (ForgetGoneSigners has the same rule). The node may hold an entry
     # of KEY this device has not seen. With $unverified 0 a bucket left out
     # for its unverified signer does not count: what it holds is never
     # taken here anyway (privacy.tcl, which would otherwise wait for good
@@ -1253,8 +1290,25 @@ tacky::type tacky_sync {
     method blocked {key {unverified 1}} {
         if {$ReadFailed} { return 1 }
         set bid [BidOf tacky $key]
-        expr {[dict exists $UnreadBids $bid] || ($unverified && [dict exists $Unverified $bid])
-              || [dict exists $FailedBids $bid]}
+        expr {[dict exists $UnreadBids $bid] || [dict exists $FailedBids $bid]
+              || ($unverified && [dict exists $Unverified $bid] && [$self Listed [dict get $Unverified $bid]])}
+    }
+
+    # Whether $dev is on our published device list, as far as known here.
+    method Listed {dev} {
+        if {![string is entier -strict $dev]} { return 0 }
+        if {[catch {$client omemo handle} h] || $h eq ""} { return 1 }
+        $h mayBeOwn $dev
+    }
+
+    # The device an item says signed it, "" for none.
+    method SignerOf {itemNode} {
+        set dev ""
+        catch {
+            set enc [::xmpp::client::pte::find $itemNode]
+            set dev [xsearch [dict get [::xmpp::client::pte::unwrap $enc] inner] sig -get @by]
+        }
+        return $dev
     }
 
     # 1 when this session's read of the node got an error other than
@@ -1320,7 +1374,7 @@ tacky::type tacky_sync {
                 if {[xsearch $itemNode -get @id] ne "head"} continue
                 set sawHead 1
                 if {[catch {ParseHead [$self Open $itemNode]} remote opts]} {
-                    $self Unopened $opts $remote "the store's head"
+                    $self Unopened $opts $remote "the store's head" head $itemNode
                     set remote {}
                 }
             }
@@ -1362,15 +1416,19 @@ tacky::type tacky_sync {
         }
     }
 
-    method Unopened {opts why what {bid head}} {
+    method Unopened {opts why what bid itemNode} {
         set code [lindex [dict getdef $opts -errorcode {}] 1]
-        if {$code eq "UNVERIFIED" && $Signer eq "verified"} {
+        if {$code eq "REFUSED" || ($code eq "UNVERIFIED" && $Signer eq "verified")} {
             # Never merged; counts as absent (TakeBucket, OnHeadRead).
-            dict set Unverified $bid 1
+            dict set Unverified $bid [$self SignerOf $itemNode]
             # Not waiting to be sealed to us any more: nothing held back.
             if {$bid eq "head"} { set HeadUnread 0 } else { dict unset UnreadBids $bid }
             $self Readable $bid
-            jlog debug "sync: $what of the $Tier tier was signed by a device of ours not verified here: left out"
+            if {$code eq "REFUSED"} {
+                jlog inform "sync: $what was refused: $why"
+            } else {
+                jlog debug "sync: $what of the $Tier tier was signed by a device of ours not verified here: left out"
+            }
             return
         }
         if {$code in {UNREADABLE UNVERIFIED}} {
@@ -1435,9 +1493,12 @@ tacky::type tacky_sync {
         $self Settle
         if {$RereadWanted} {
             set RereadWanted 0
-            if {[dict size $UnreadBids] || $HeadUnread} {
+            if {[dict size $UnreadBids] || $HeadUnread || [dict size $Unverified]} {
                 set RereadWanted 1
                 set RereadToken [tacky::clock after idle [mymethod Reread]]
+            } else {
+                # Nothing to write over: not kept for a later one.
+                set RereadOver 0
             }
         }
     }
@@ -1447,24 +1508,25 @@ tacky::type tacky_sync {
         set bid [xsearch $itemNode -get @id]
         if {![IsBid $bid]} return
         if {[catch {$self Open $itemNode} xml opts]} {
-            $self Unopened $opts $xml "bucket $bid" $bid
+            $self Unopened $opts $xml "bucket $bid" $bid $itemNode
             if {[dict exists $Unverified $bid]} {
                 $self TookUnverified $bid $itemNode $atRead
                 return
             }
-            if {[dict exists $UnreadBids $bid]} {
-                set signer ""
-                catch {
-                    set enc [::xmpp::client::pte::find $itemNode]
-                    set signer [xsearch [dict get [::xmpp::client::pte::unwrap $enc] inner] sig -get @by]
-                }
-                dict set UnreadBids $bid $signer
-            }
+            if {[dict exists $UnreadBids $bid]} { dict set UnreadBids $bid [$self SignerOf $itemNode] }
             return
         }
         dict unset UnreadBids $bid
         $self Readable $bid
         dict unset FailedBids $bid
+        # Another device's copy that counts stands there now. Not our own:
+        # what the item it went up over held is still not known here. Nor is
+        # it with another's, which may have gone up over that item too: no
+        # copy of ours after it carries a gc either (MarkOver).
+        if {[dict exists $Unverified $bid] && [$self SignerOf $itemNode] ne [$self Dev]} {
+            dict unset Unverified $bid
+            $self MarkOver $bid
+        }
         if {[catch {ParseBucket $xml $bid} remote]} {
             jlog inform "sync: bucket $bid was not read: $remote"
             return
@@ -1482,7 +1544,7 @@ tacky::type tacky_sync {
         }
     }
 
-    # A bucket signed by a device of ours not verified here: at a session's
+    # A bucket signed by a device of ours not verified here, or refused: at a session's
     # read, one this device holds entries for goes up over it at once (no
     # grace: it is not waiting to be sealed to us); otherwise it stays, and
     # its line is kept for a head put up over an unverified one.
@@ -1672,11 +1734,12 @@ tacky::type tacky_sync {
             set id [xsearch $itemNode -get @id]
             if {$id eq "head"} {
                 if {[catch {ParseHead [$self Open $itemNode]} remote opts]} {
-                    $self Unopened $opts $remote "the store's head"
+                    $self Unopened $opts $remote "the store's head" head $itemNode
                     continue
                 }
                 set headSeen 1
                 set HeadUnread 0
+                dict unset Unverified head
                 $self Readable head
                 if {[$self MergeHead $remote]} { $self ScheduleHead }
                 # A bucket the head names that no event brought.
@@ -2092,7 +2155,7 @@ tacky::type tacky_sync {
             # Emptied: an empty bucket item keeps its gc horizon.
             dict set Buckets $bid [dict create entries {} gc 0]
         }
-        # Over a bucket signed by an own device not verified here, or one
+        # Over a bucket signed by an own device not verified here or refused, or one
         # whose fetch failed this session: what it held is unknown, so no
         # horizon goes up (OverUnread).
         if {[dict exists $Unverified $bid] || [dict exists $FailedBids $bid] || $ReadFailed} {

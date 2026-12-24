@@ -257,6 +257,30 @@ newer one.
   them. Such a bucket copy carries no `gc` (above). Both are read again
   when the user's trust in our own devices changes. One merely not sealed
   to this device keeps the two-minute rule above.
+- Every tier (since 1.5.0): an item refused for its signature (no good one,
+  or by a device that is not trusted here) is treated the same way. Once the
+  user has verified one own device, blind trust ends for the others, and
+  what they sign is refused rather than unverified; through 1.5.0-rc1 such
+  an item was only skipped: nobody put it right, a head so signed read as an
+  empty store, and its owners were told that nothing was there.
+- When the user verifies one more own device, the read again that follows
+  may publish over such items as a session's does, once: what goes up is
+  sealed to that device (since 1.5.0).
+- An owner of a type asks whether a key's bucket is known (`blocked`): it is
+  not while an item left out so stands there and its signer is on the
+  account's device list. An item of a device gone from the list, or that
+  names no signer, is absent: nobody would ever put it right. Another
+  counted device's copy arriving ends it; this device's own copies of that
+  bucket still carry no `gc` for the 90 days (above), since that copy may
+  have gone up over the item as well. Where no counted device has anything
+  in the bucket, only the user ends it, by verifying the device that signed
+  it or taking it off the account's list.
+- Known and left: such a device's own older entry goes up over the item, so
+  at its next session the bucket is its own and `blocked` says no more, though
+  the newer entry of a device that has been away since is not in it. A Matrix
+  key backup the user turned off on that device can so be made again once,
+  until it is back and its newer word wins (§7.4). It takes an own device not
+  verified having written in that very bucket.
 
 ## 5. Shared items on the wire
 
