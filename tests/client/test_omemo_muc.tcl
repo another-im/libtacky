@@ -1073,8 +1073,9 @@ test omemo-muc-switched-on-send-to-a-gateway-room-fails-closed {a send the user 
         ::t::privateRoom v2
         c omemo set_enabled -jid $::t::ROOM -value 1
         lassign [::t::waitingSend "secret"] held s enc status
-        list $held [llength [::t::sent]] $status [c omemo is_enabled -jid $::t::ROOM]
-    } -result {0 0 failed 0}
+        list $held [llength [::t::sent]] $status [c omemo is_enabled -jid $::t::ROOM] \
+            [dict get [c omemo chat_state -jid $::t::ROOM] reason]
+    } -result {0 0 failed 1 room_was_encrypted}
 
 test omemo-muc-a-silent-service-is-no-gateway {a service whose disco#info errors is taken as no gateway: the waiting send goes encrypted} \
     {*}$::t::common -body {
@@ -3905,6 +3906,26 @@ test omemo-muc-a-row-of-another-encryption-holds-no-room-to-omemo {a gateway's r
             [llength [xsearch $s encrypted]] [xsearch $s body -get body] [c omemo WasEncrypted $::t::ROOM]
     } -result {0 room_not_eligible 0 {through the gateway} 0}
 
+test omemo-muc-room-we-alone-wrote-in-is-held-without-its-echo {a room in which we wrote under OMEMO and nothing confirmed it (the reflection withheld, or the history cleared since) is remembered as encrypted from the moment the line was written: it says it is open, and the next line fails, not in the clear} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set first [llength [xsearch [::t::say "under the padlock"] encrypted]]
+        set kept [[c store] module_get_text [c account_id] omemo_muc encrypted/$::t::ROOM]
+        ::t::reconfigure $::t::OPEN {104}
+        list $first $kept [::t::heldTo "to an open room"]
+    } -result {1 1 {1 room_was_encrypted 0 failed encrypt 1}}
+
+test omemo-muc-switched-on-by-the-user-holds-a-room-that-opens {a room the user switched OMEMO on in, nothing written yet, that says it is open: the switch holds as an encrypted history does, the line fails and is not sent in the clear; switched off, it goes} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        c omemo set_enabled -jid $::t::ROOM -value 1
+        ::t::reconfigure $::t::OPEN {104}
+        set held [::t::heldTo "to an open room"]
+        c omemo set_enabled -jid $::t::ROOM -value 0
+        set s [::t::say "my own choice"]
+        list $held [llength [xsearch $s encrypted]] [xsearch $s body -get body]
+    } -result {{1 room_was_encrypted 0 failed encrypt 1} 0 {my own choice}}
+
 test omemo-muc-room-never-encrypted-here-goes-as-it-says {a room in which nothing was ever encrypted here that opens, or whose service is a gateway, is written to in the clear as before} \
     {*}$::t::common -body {
         ::t::privateRoom v2
@@ -3913,6 +3934,15 @@ test omemo-muc-room-never-encrypted-here-goes-as-it-says {a room in which nothin
         list [c omemo is_enabled -jid $::t::ROOM] [dict get [c omemo chat_state -jid $::t::ROOM] reason] \
             [llength [xsearch $s encrypted]] [xsearch $s body -get body]
     } -result {0 room_not_eligible 0 {nothing to protect}}
+
+test omemo-muc-encrypted-room-is-not-made-a-clear-channel {a room we wrote in under OMEMO, its history gone, whose service then says it is a MUX channel made in the clear: kept as encrypted, nothing goes there in the clear} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::say "under the padlock"
+        c mux KeepChannel $::t::ROOM [dict create room lab-r@chat.capulet.lit kind text \
+            requires [list https://ns.another.im/mux/clear/0]]
+        list [c mux IsClearChannel $::t::ROOM] [c mux MustEncrypt $::t::ROOM?join] [c omemo is_enabled -jid $::t::ROOM]
+    } -result {0 1 1}
 
 test omemo-muc-encrypted-room-gone-ineligible-sends-nothing-else-in-the-clear {in a room that was encrypted and says it is open now, a reaction, a correction, a shared pin, a WebXDC update and a call's or meeting's message are refused: none is written in the clear} \
     {*}$::t::common -body {

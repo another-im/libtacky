@@ -1312,6 +1312,10 @@ tacky::type tacky_mux {
     method EncryptedBefore {jid} {
         if {![catch {$client omemo ExplicitChoice $jid} v] && $v eq "1"} { return 1 }
         if {![catch {$client matrix IsMegolm $jid?join} v] && $v} { return 1 }
+        # What omemo remembers of the room, which outlives its history: a
+        # room we wrote in under OMEMO is not made a clear channel by its
+        # service once the rows are gone.
+        if {![catch {$client omemo WasEncrypted $jid} v] && $v} { return 1 }
         # A store that cannot say is no word that it never was.
         if {[catch {$client message messagestore wasEncrypted $jid?join} v]} { return 1 }
         return $v
