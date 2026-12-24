@@ -942,6 +942,26 @@ test chatmail-a-read-answers-every-mail-that-asked {
         [lmap r [::cs::rows c [::cs::bob]] { if {[dict get $r own_id] eq ""} continue; dict get $r remote_status }]
 } -result {1 4 1 {} {read read read read}}
 
+test chatmail-a-groups-receipt {
+    bob reads ann's message in a group: his receipt goes to her alone and names no group; it is a reader of the message in the group's chat, and nothing in the one with him
+} {*}$::mf::common -body {
+    ::cs::hello
+    set room [c chatmail create_group -name Team -members [list [::cs::bob]]]
+    ::mf::pump
+    c message send -chat $room?join -body "for the team"
+    ::mf::pump
+    set gid [lindex [split $room @] 0]
+    set theirs [string tolower $gid]@delta.example.org?join
+    set n [llength [::cs::written e]]
+    e message mark_displayed -chat $theirs -id [row_id_of e $theirs [dict get [::cs::last e $theirs] timestamp]]
+    ::mf::pump
+    set m [lindex [::cs::written e] end]
+    set row [::cs::last c $room?join]
+    list [dict get [::cs::last e $theirs] body] [expr {[llength [::cs::written e]] - $n}] [xsearch $m mail to -gather body] [xsearch $m -get @type] \
+        [lmap r [c message readers -chat $room?join -id [row_id_of c $room?join [dict get $row timestamp]]] { dict get $r nick }] \
+        [::cs::bodies c [::cs::bob]]
+} -result {{for the team} 1 ann@example.net chat bob@example.org {{hello ann} {hi bob}}}
+
 test chatmail-forwards-in-and-out {
     a text of another chat forwarded into a mail chat goes as Delta Chat's forward, encrypted, naming nobody; a file of a mail chat goes on to another mail chat as its bytes; a mail chat's words go out to another chat
 } {*}$::mf::common -body {

@@ -1961,7 +1961,7 @@ tacky::type tacky_chatmail {
             j store -ns urn:xmpp:hints
         }]
         $client emit chatmail <SecureJoin> -jid $to -step request -role joiner -group [dict get $c gid]
-        if {[dict get $c gid] ne ""} { return [dict get $c gid]@$domain }
+        if {[dict get $c gid] ne ""} { return [Bare [dict get $c gid]@$domain] }
         return $to
     }
 
@@ -2709,7 +2709,8 @@ tacky::type tacky_chatmail {
         $self HintMembers $room $members
         catch {$client muc join -room $room}
         foreach m $members { $self MemberMail $gid $members text "Member $m added." member_added $m }
-        return $room
+        # As every chat is spelt; the group's id keeps its case in the record.
+        return [Bare $room]
     }
 
     # The record G with ADDR added (IN 1) or removed by us at AT.
