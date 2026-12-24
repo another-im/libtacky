@@ -738,6 +738,7 @@ test muc-strangers-invites-into-a-mux-room-left-are-used-up \
         foreach r {proj@mux.example.org proj.voice@mux.example.org project@mux.example.org} {
             ms_invite_reason $r friend@example.org a
         }
+        $::_client mux KeepChannel proj@mux.example.org {room proj@mux.example.org kind text}
         $::_client bus publish mux:<Left> -acc user@test.example.com -room proj@mux.example.org -reason removed
         lmap r {proj@mux.example.org proj.voice@mux.example.org project@mux.example.org} { ms_states $r?join }
     } -result {accepted accepted {{}}}

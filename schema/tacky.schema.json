@@ -4270,7 +4270,7 @@
       }
     },
     "bookmarks": {
-      "doc": "XEP-0402 bookmarks (XEP-0048 in private XML storage where the server has no PEP bookmarks): the rooms we keep, autojoin, nicknames and notification settings.",
+      "doc": "XEP-0402 bookmarks (XEP-0048 in private XML storage where the server has no PEP bookmarks): the rooms we keep, autojoin, nicknames and notification settings. Since 1.4.3 the bookmarks of a MUX room and its channels go when our membership of it ends (mux <Left>); where the service only says it has no such room they stay, autojoin off.",
       "scope": "account",
       "tcl": ["tacky/xmpp/modules/bookmarks.tcl"],
       "methods": {
@@ -10897,11 +10897,11 @@
           }
         },
         "Left": {
-          "doc": "Our membership of a MUX room ended: through mux leave or mux destroy, or (since 1.4.3) by somebody else, told live by the room's lobby or found at the next connection, where every room we were a member of is asked once. The room's channels are left and their bookmarks removed by then. A room whose service gives no definite answer is not told.",
+          "doc": "Our membership of a MUX room ended: through mux leave or mux destroy, or (since 1.4.3) by somebody else, heard live in the room's lobby or found at the next connection, where every room we were a member of is asked once; the service has confirmed it either way. The room's channels are left and their bookmarks removed by then. Where the service only says it has no such room (a private room's answer to who is no member, but also a service's that lost its store), the bookmarks are kept with autojoin off instead, so the room can be joined again if it comes back; after our own mux leave they are removed on that answer too. A room whose service gives no definite answer is not told.",
           "since": "1.3.0-rc1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
-            "reason": {"type": "string", "required": true, "doc": "Since 1.4.3: `left` (mux leave), `removed` (no member any more: an admin took us off, or another device of ours left), `banned` or `destroyed`. Found only at the next connection, a ban from a public room reads `removed`."},
+            "reason": {"type": "string", "required": true, "doc": "Since 1.4.3: `left` (mux leave), `removed` (no member any more: an admin took us off, or another device of ours left), `banned` or `destroyed`. Found only at the next connection, a ban from a public room, or the end of a private one, reads `removed`."},
             "room": {"type": "jid", "required": true, "doc": "The room's JID."}
           }
         },

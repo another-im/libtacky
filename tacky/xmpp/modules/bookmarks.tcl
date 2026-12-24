@@ -44,6 +44,11 @@
 #   the native GUI's "Leave Room" menu item, which is this call unadorned).
 #   Pass -leave 0 to drop the bookmark without leaving a room you're in -
 #   a plain unstar, as opposed to leaving-and-forgetting.
+#   A MUX room's bookmarks, its channels' too, are removed by the mux module
+#   when our membership of the room ends (mux <Left>), or only have their
+#   autojoin turned off where the service merely says it has no such room
+#   (mux.tcl, "The end of a membership"): a service that lost its store
+#   says so of every room.
 # tacky bookmarks nick -acc $jid -jid $roomJid -nick $nick
 # tacky bookmarks leave -acc $jid -jid $roomJid
 # tacky bookmarks autojoin -acc $jid -jid $roomJid
