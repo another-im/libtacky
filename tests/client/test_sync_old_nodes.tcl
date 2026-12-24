@@ -252,6 +252,22 @@ test sync-old-a-full-store-does-not-hang-the-omemo-move {the verified tier has n
             [expr {[[$::_client sync tier verified] own_get omemo-chat/bob@example.com] ne ""}]
     } -result {0 1 1 0 0 1}
 
+test sync-a-closed-store-re-reads-nothing {a re-read asked for our devices' sake and the account closed before it ran: no background error} \
+    {*}$so_env -body {
+        so_up
+        set T [$::_client sync tier verified]
+        set ::so_told {}
+        set was [interp bgerror {}]
+        interp bgerror {} {apply {{msg opts} { lappend ::so_told $msg }}}
+        try {
+            set [$T info vars HeadUnread] 1
+            $T OnTrustList -jid $acc
+            $T destroy
+            update
+        } finally { interp bgerror {} $was }
+        set ::so_told
+    } -result {}
+
 test sync-old-the-mute-list-is-retracted-never-deleted {mute/0's item goes by a retraction, at the move and when put back: a 1.3 device without OMEMO unmutes every chat at a <delete/> event of that node} \
     {*}$so_env -body {
         set o [so_other]

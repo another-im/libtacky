@@ -368,6 +368,8 @@ tacky::type tacky_sync {
     variable UnreadSince {}
     variable GraceToken ""
     variable RereadWanted 0
+    # The pending re-read (after idle); "" for none.
+    variable RereadToken ""
     variable PublishToken ""
     variable MergeToken ""
     # A refused bucket publish tried again (OnPublished): the token and the
@@ -423,7 +425,7 @@ tacky::type tacky_sync {
     }
 
     destructor {
-        foreach t [list $PublishToken $MergeToken $HeadToken $GraceToken $RetryToken $ReadToken] { tacky::clock after cancel $t }
+        foreach t [list $PublishToken $MergeToken $HeadToken $GraceToken $RetryToken $ReadToken $RereadToken] { tacky::clock after cancel $t }
         catch {$client pubsub unhandler $Node}
         catch {$client bus unsubscribe $self}
         dict for {name t} $Tiers {
@@ -1181,11 +1183,12 @@ tacky::type tacky_sync {
         if {$State eq "reading"} { set RereadWanted 1; return }
         if {$State eq "ready" && !$RereadWanted} {
             set RereadWanted 1
-            tacky::clock after idle [mymethod Reread]
+            set RereadToken [tacky::clock after idle [mymethod Reread]]
         }
     }
 
     method Reread {} {
+        set RereadToken ""
         set RereadWanted 0
         if {$State eq "ready" && ([dict size $UnreadBids] || $HeadUnread || [dict size $Unverified])} {
             $self StartRead 0
@@ -1391,7 +1394,7 @@ tacky::type tacky_sync {
             set RereadWanted 0
             if {[dict size $UnreadBids] || $HeadUnread} {
                 set RereadWanted 1
-                tacky::clock after idle [mymethod Reread]
+                set RereadToken [tacky::clock after idle [mymethod Reread]]
             }
         }
     }
