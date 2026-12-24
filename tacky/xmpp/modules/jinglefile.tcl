@@ -883,8 +883,7 @@ tacky::type tacky_jinglefile {
                 if {[dict get $s jet]} {
                     # XEP-0396's type is the OMEMO 0.3 element's namespace,
                     # as Conversations sends it; ours names the profile.
-                    set type [expr {[dict get $s jet_profile] eq "v2"
-                        ? $NS_JET_OMEMO2 : [dict get [dict get $s security] ns]}]
+                    set type [if {[dict get $s jet_profile] eq "v2"} {string cat $NS_JET_OMEMO2} else {dict get [dict get $s security] ns}]
                     j security -ns $NS_JET -name $cname -cipher [dict get $s cipher] \
                             -type $type {
                         j #as-is [dict get $s security]
