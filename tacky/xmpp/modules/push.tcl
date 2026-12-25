@@ -92,9 +92,8 @@ if 0 {
             stands (a public one whose renewal alone was refused).
         Session upkeep: a resumed session keeps what the server took, so a
         host declaring its targets again after a resume sends nothing
-        unchanged (an enable ten minutes old is renewed by the resume itself
-        on a server without our push module, which may have dropped it
-        unsaid), and a target declared while the stream was down goes
+        unchanged (an enable ten minutes old is renewed by the resume itself:
+        the server may have dropped it unsaid), and a target declared while the stream was down goes
         when it resumes (since 1.5.0).
         Filters (since 1.5.0): where the account's disco#info names
         tigase:push:filter:muted:0 (Prosody's mod_cloud_notify_filters), a
@@ -390,8 +389,8 @@ tacky::type tacky_push {
     variable Filters unknown
     variable FSent {}
     variable EnabledAt {}
-    # On a server without our push module a resume renews an enable this
-    # old: ejabberd's mod_push drops a registration for good when the push
+    # A resume renews an enable this old, on every server (one with our push
+    # module drops it as well): ejabberd's mod_push drops a registration for good when the push
     # service answers one publish with an error (a restart of it is enough),
     # says nothing, and the session, resumed for days, was woken no more.
     typevariable RENEW_MS 600000
@@ -550,7 +549,6 @@ tacky::type tacky_push {
         foreach key [dict keys $dirty] {
             if {[dict exists $Targets $key]} { $self SendTarget $key [dict get $Targets $key] }
         }
-        if {$Apush ne "0"} return
         set now [tacky::clock milliseconds]
         dict for {key target} $Targets {
             if {[dict exists $Flying $key] || ![dict exists $Acked $key]

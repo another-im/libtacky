@@ -361,8 +361,8 @@ test push-health-a-resume-sends-no-unchanged-enable \
         list [llength [iqs enable]] [last_command] $::got
     } -result {0 {} ok}
 
-test push-health-a-resume-renews-an-old-enable-on-another-server \
-    {an enable ten minutes old goes again with a resume where the account's server is without our push module (ejabberd's drops a registration unsaid when the push service fails once), once in ten minutes; where it has our module, and an enable younger than that, nothing} \
+test push-health-a-resume-renews-an-old-enable \
+    {an enable ten minutes old goes again with a resume, on another's server and on one with our push module (ejabberd drops a registration unsaid when the push service fails once), once in ten minutes; an enable younger than that does not} \
     {*}$health -body {
         tacky::clock freeze
         try {
@@ -383,7 +383,7 @@ test push-health-a-resume-renews-an-old-enable-on-another-server \
             }
             set out
         } finally { tacky::clock thaw }
-    } -result {{} tok-1 {} {} {} {}}
+    } -result {{} tok-1 {} {} tok-1 {}}
 
 test push-health-a-fresh-session-runs-the-register-command-again \
     {after a fresh session a public target declared again runs the command (a rotated key heals)} \

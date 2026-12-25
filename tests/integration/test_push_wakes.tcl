@@ -62,7 +62,10 @@ namespace eval ::test::push_wakes {
         # So does its mod_apush, but for a room whose session is over, and it
         # wakes for typing never.
         if {[apush] && $case in {room-gone room-out}} { return {woken 0 lost 0 twice 0} }
-        if {[apush]} { set k ours }
+        # A push made while the App Server is away is held and sent after.
+        if {[apush] && $case eq "service-away"} { return {woken 2 lost 0 twice 0} }
+        # ejabberd drops a registration at one error with our module too.
+        if {[apush] && $k ne "ejabberd service-fails"} { set k ours }
         if {[info exists ::env(XMPP_OPENFIRE_OURS)] && $::env(XMPP_OPENFIRE_OURS) eq "1"} { set k ours }
         expr {[info exists Known($k)] ? $Known($k) : [list woken $n lost 0 twice 0]}
     }
@@ -108,6 +111,9 @@ namespace eval ::test::push_wakes {
             }] -result [want omemo-$mode-$how 1]
         }
     }
+    # With mod_apush a chat he was in on another device is held back for two
+    # minutes: test_push_ours.tcl reads there.
+    ::tcltest::testConstraint noApush [expr {![apush]}]
     foreach how {held gone} {
         test push-wakes-typing-$how "juliet types and stops, $how: no wake" {*}$common -constraints [needs $how] -body [string map [list %H $how] {
             cell typing %H $JULIET {} {
@@ -117,7 +123,7 @@ namespace eval ::test::push_wakes {
             }
         }] -result [want typing-$how 0]
 
-        test push-wakes-read-$how "his other device is online, gets the message and reads it, $how: woken, and the message there once" {*}$common -constraints [needs $how] -body [string map [list %H $how] {
+        test push-wakes-read-$how "his other device is online, gets the message and reads it, $how: woken, and the message there once" {*}$common -constraints [concat noApush [needs $how]] -body [string map [list %H $how] {
             set d [desk]
             set b [uniq both]
             # A held session is woken for the reading too: by ejabberd for
