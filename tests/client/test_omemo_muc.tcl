@@ -1929,6 +1929,30 @@ test omemo-muc-a-reaction-stays-clear-with-a-member-on-0.3 {a room where one mem
             [lmap s [::t::sent] { lmap k [dict get $s children] { dict get $k tag } }]
     } -result {{legacy v2} {{origin-id reactions store}}}
 
+test omemo-muc-a-sealed-reaction-changed-past-a-member-on-0.3 {our sealed reaction in a room, changed once a member on 0.3 alone came: one stanza, sealed for the others with the same set in the clear beside it} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set id [::t::mango]
+        ::t::say "warm"
+        ::t::react 👍
+        # Both archives read: a reaction that waits, waits for that too.
+        ::t::mamPage {}
+        set ::_client c
+        tacky_mam_answer [tacky_account_query] {}
+        ::t::device $::t::MAL 31
+        ::t::publish $::t::MAL legacy {31}
+        c conn feed [::t::presence mal $::t::MAL/x member occ-mal]
+        lappend ::t::MEMBERS $::t::MAL member
+        ::t::say "both"
+        c conn clear
+        ::t::react 🎉
+        set out [::t::sent]
+        set s [lindex $out 0]
+        set r [lindex [xsearch $s reactions -ns urn:xmpp:reactions:0] 0]
+        list [lmap s $out { lmap k [dict get $s children] { dict get $k tag } }] \
+            [lindex [::t::reactionAs $::t::H($::t::ROMEO,11) $s] 1] [expr {[xsearch $r -get @id] eq $id}] [xsearch $r reaction -gather body]
+    } -result {{{origin-id encrypted reactions store}} {👍 🎉} 1 {👍 🎉}}
+
 test omemo-muc-a-reaction-goes-to-a-member-who-came-later {a member added after the message is keyed for the next reaction, as for a message; none of it goes in the clear while their devices are fetched} \
     {*}$::t::common -body {
         ::t::privateRoom v2

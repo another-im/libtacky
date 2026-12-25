@@ -1,0 +1,444 @@
+# Corrections, reactions and retractions made while there is no connection:
+# they are no message, so no row of the history keeps them for the next one.
+# Each is shown here at once and leaves once, in order with the messages
+# around it, over a restart of the app too; not twice when the server had it
+# already, never in the clear in a chat encrypted by then, and not when the
+# message was taken back or deleted meanwhile.
+# protocols: omemo
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::omemoharness
+
+namespace eval ::oc {
+    variable BOB bob@example.com
+    variable JUL juliet@capulet.lit
+    variable ROM romeo@montague.lit
+}
+if {[info commands omemo_client_probe] eq ""} {
+    tacky::type omemo_client_probe {
+        option -client -default ""
+        method written {} { return [$options(-client) conn get_written] }
+        method feed {stanza} { $options(-client) conn feed $stanza }
+        method clear {} { $options(-client) conn clear }
+    }
+}
+set oc_opts {-host capulet.lit -port 5222 -username juliet -password pass -resource balcony}
+set oc_env [tacky_env -mock conn -backend-client $oc_opts -extra-setup {
+    # On a file, for a second client to open it.
+    set ::oc::dir [file tempdir]
+    ::oc::restart
+    omemo_fake_server create srv
+    omemo_client_probe create probe -client c
+    set ::_client c
+    set ::acc juliet@capulet.lit
+    set ::oc::refused {}
+    tacky listen message <EditRefused> {apply {{ev} { lappend ::oc::refused [dict get $ev -condition] }}}
+} -extra-cleanup {
+    probe destroy
+    srv destroy
+    ::c destroy
+    uplevel #0 [list tacky_client c {*}$::oc_opts]
+    file delete -force $::oc::dir
+}]
+
+proc ::oc::settle {} {
+    for {set i 0} {$i < 20} {incr i} {
+        update
+        if {![srv answer probe $::oc::JUL]} return
+    }
+}
+# The archive's answers to the run's end: $results to each query.
+proc ::oc::catchup {{results {}}} {
+    set ::_client c
+    for {set n 0} {$n < 8} {incr n} {
+        set iq [tacky_account_query]
+        if {$iq eq "" || [tacky_mam_answered $iq]} return
+        tacky_mam_answer $iq $results true ::c
+        settle
+    }
+}
+proc ::oc::up {{sm 1}} {
+    c.conn configure -bound-jid $::oc::JUL/balcony
+    c.conn set_sm $sm
+    c.conn fire_ready 0
+    settle
+}
+# No connection; what the client writes from here is in the session's queue.
+proc ::oc::down {} {
+    c.conn fire_interrupted "connection reset"
+    update
+    c.conn clear
+}
+# The same, and the device lists of the last session forgotten with it, as
+# `account disconnect` leaves them: nothing can be sealed until the next.
+proc ::oc::cold {} {
+    c.conn fire_disconnect gone
+    update
+    c.conn clear
+}
+# The app ends and starts again on the same store, with no connection yet.
+proc ::oc::restart {} {
+    ::c destroy
+    uplevel #0 [list tacky_client c {*}$::oc_opts -store-path $::oc::dir/s.db]
+    catch {srv forget_answered}
+    set ::_tackyMamAnswered {}
+    update
+    c.conn clear
+}
+# Plain chat with bob, one line of ours and one of his, both settled.
+proc ::oc::plain {{sm 1}} {
+    up $sm
+    c omemo set_enabled -jid $::oc::BOB -value 0
+    catchup
+    c message send -chat $::oc::BOB -body mine
+    c.conn feed [j message -type chat -from $::oc::BOB/r -id his1 { j body -body his }]
+    update
+    ack
+    c.conn clear
+}
+proc ::oc::ack {} { {*}[c.conn cget -onacked] [c.conn get_written]; update }
+proc ::oc::romeoKeys {} {
+    set h [omemo_peer $::oc::ROM 11]
+    foreach P {v2} {
+        srv put $::oc::ROM [::xmpp::client::omemo::devicesNode $P] current [::xmpp::client::omemo::deviceListToNode $P 11]
+        srv put $::oc::ROM [::xmpp::client::omemo::bundlesNode $P 11] 11 [::xmpp::client::omemo::bundleToNode [$h bundle $P]]
+    }
+}
+# The same with romeo, under OMEMO 2.
+proc ::oc::sealed {} {
+    romeoKeys
+    up
+    c omemo set_enabled -jid $::oc::ROM -value 1
+    catchup
+    c message send -chat $::oc::ROM -body mine
+    settle
+    ack
+    c.conn clear
+}
+proc ::oc::id {body {chat ""}} {
+    if {$chat eq ""} { set chat [expr {[llength [c message messagestore rows $::oc::ROM]] ? $::oc::ROM : $::oc::BOB}] }
+    foreach r [c message messagestore rows $chat] { if {[dict get $r body] eq $body} { return [dict get $r id] } }
+    error "no row says $body"
+}
+# What went to CHAT: the body (- under a seal), then what it is.
+proc ::oc::sent {{chat ""}} {
+    if {$chat eq ""} { set chat $::oc::BOB }
+    set out {}
+    foreach s [c.conn get_written] {
+        if {[dict get $s tag] ne "message" || [xsearch $s -get @to] ne $chat} continue
+        set sealed [llength [xsearch $s encrypted]]
+        set what [if {$sealed} {string cat -} else {xsearch $s body -get body}]
+        foreach k {replace retract reactions} { if {[llength [xsearch $s $k]]} { append what <$k> } }
+        lappend out $what
+    }
+    return $out
+}
+proc ::oc::wire {chat} {
+    lmap s [c.conn get_written] {
+        if {[dict get $s tag] ne "message" || [xsearch $s -get @to] ne $chat} continue
+        set s
+    }
+}
+proc ::oc::ids {chat} { lmap s [wire $chat] { xsearch $s -get @id } }
+proc ::oc::bodies {chat} { lmap r [c message messagestore rows $chat] { dict get $r body } }
+# The archive's copy of STANZA, one of ours.
+proc ::oc::archived {stanza n} {
+    dict set stanza attrs from $::oc::JUL/balcony
+    j result -ns urn:xmpp:mam:2 -id arc-$n {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp [clock format [clock seconds] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+            j #as-is $stanza
+        }
+    }
+}
+proc ::oc::changes {chat} {
+    c message edit -chat $chat -id [id mine] -body "mine, corrected"
+    c message react -chat $chat -id [id his] -emoji "\U1F44D"
+    c message send -chat $chat -body after
+    c message retract -chat $chat -id [id "mine, corrected"]
+}
+proc ::oc::kept {} {
+    set n 0
+    foreach m {message_ops message_room_ops reactions_held} {
+        incr n [expr {[llength [[c store] module_prefix [c account_id] $m ""]] / 2}]
+    }
+    return $n
+}
+
+# -- under OMEMO, in one process -------------------------------------------
+
+test offline-changes-a-sealed-correction-waits \
+    {a correction in an OMEMO chat made off line is no error: the row shows it at once, and it leaves once, sealed, when the keys are here, before the line written after it} \
+    {*}$oc_env -body {
+        ::oc::sealed
+        ::oc::cold
+        set err [catch {c message edit -chat $::oc::ROM -id [::oc::id mine] -body corrected}]
+        c message send -chat $::oc::ROM -body after
+        update
+        set off [list $err [::oc::bodies $::oc::ROM] [::oc::sent $::oc::ROM]]
+        ::oc::up
+        ::oc::catchup
+        ::oc::settle
+        set ids [::oc::ids $::oc::ROM]
+        set after [dict get [lindex [c message messagestore rows $::oc::ROM] end] own_id]
+        c message OnOmemoSessionReady -jid $::oc::ROM
+        ::oc::ack
+        ::oc::settle
+        list $off [::oc::sent $::oc::ROM] [expr {[lindex $ids end] eq $after}] [::oc::kept] $::oc::refused \
+            [dict get [lindex [c message messagestore rows $::oc::ROM] 0] encryption]
+    } -result {{0 {corrected after} {}} {- -} 1 0 {} omemo}
+
+test offline-changes-a-sealed-correction-nobody-can-read-is-put-back \
+    {one that waited and can never be sealed: the row says what it said before, told as <EditRefused>, and what waited behind it is not held up} \
+    {*}$oc_env -body {
+        ::oc::sealed
+        ::oc::cold
+        c message edit -chat $::oc::ROM -id [::oc::id mine] -body one
+        c message edit -chat $::oc::ROM -id [::oc::id one] -body two
+        # Romeo's devices are gone.
+        srv put $::oc::ROM [::xmpp::client::omemo::devicesNode v2] current [::xmpp::client::omemo::deviceListToNode v2 {}]
+        ::oc::up
+        ::oc::catchup
+        ::oc::settle
+        list [::oc::bodies $::oc::ROM] $::oc::refused [::oc::sent $::oc::ROM] [::oc::kept]
+    } -result {mine encrypt {} 0}
+
+test offline-changes-encryption-switched-off-puts-the-correction-back \
+    {a correction waiting for keys in a chat the user then switches to the clear is not sent in the clear: put back, as a line parked so fails} \
+    {*}$oc_env -body {
+        ::oc::sealed
+        ::oc::cold
+        c message edit -chat $::oc::ROM -id [::oc::id mine] -body secret
+        c omemo set_enabled -jid $::oc::ROM -value 0
+        update
+        ::oc::up
+        ::oc::catchup
+        list [::oc::bodies $::oc::ROM] $::oc::refused [::oc::sent $::oc::ROM]
+    } -result {mine encrypt {}}
+
+test offline-changes-a-line-that-never-left \
+    {a line still waiting for keys, corrected: it leaves as it reads now, with no correction; one taken back never leaves} \
+    {*}$oc_env -body {
+        ::oc::sealed
+        ::oc::cold
+        foreach b {first second} { c message send -chat $::oc::ROM -body $b }
+        c message edit -chat $::oc::ROM -id [::oc::id first] -body better
+        c message retract -chat $::oc::ROM -id [::oc::id second]
+        update
+        ::oc::up
+        ::oc::catchup
+        ::oc::settle
+        list [::oc::sent $::oc::ROM] [lindex [::oc::bodies $::oc::ROM] 1] [::oc::kept]
+    } -result {- better 0}
+
+test offline-changes-a-sealed-retraction-waits-for-the-connection \
+    {a retraction in an OMEMO chat made off line waits for the connection however long, and goes sealed: the time it has for its keys runs only while there is one} \
+    {*}$oc_env -body {
+        ::oc::sealed
+        ::oc::cold
+        tacky::clock freeze
+        c message retract -chat $::oc::ROM -id [::oc::id mine]
+        tacky::clock advance 600000
+        update
+        set off [::oc::sent $::oc::ROM]
+        tacky::clock thaw
+        ::oc::up
+        ::oc::catchup
+        ::oc::settle
+        list $off [::oc::sent $::oc::ROM]
+    } -result {{} -<retract>}
+
+# -- over a restart ---------------------------------------------------------
+
+test offline-changes-kept-over-a-restart \
+    {a correction, a reaction and a retraction made off line leave after the app was started again, each once, in the order they were made with the line between them, and nothing is kept once the server has them} \
+    {*}$oc_env -body {
+        ::oc::plain
+        ::oc::down
+        ::oc::changes $::oc::BOB
+        # Taken back: its correction does not go any more.
+        ::oc::restart
+        ::oc::up
+        set before [::oc::sent]
+        ::oc::catchup
+        set sent [::oc::sent]
+        ::oc::ack
+        set kept [::oc::kept]
+        ::oc::down
+        ::oc::restart
+        ::oc::up
+        ::oc::catchup
+        list $before $sent $kept [::oc::sent]
+    } -result {{} {<reactions> after {This message was retracted.<retract>}} 0 {}}
+
+test offline-changes-a-correction-kept-over-a-restart \
+    {two corrections of one message: the newest leaves, once, naming the message, before the line written after it} \
+    {*}$oc_env -body {
+        ::oc::plain
+        ::oc::down
+        c message edit -chat $::oc::BOB -id [::oc::id mine] -body one
+        c message edit -chat $::oc::BOB -id [::oc::id one] -body two
+        c message send -chat $::oc::BOB -body after
+        ::oc::restart
+        ::oc::up
+        ::oc::catchup
+        set own [dict get [lindex [c message messagestore rows $::oc::BOB] 0] own_id]
+        list [::oc::sent] [expr {[xsearch [lindex [::oc::wire $::oc::BOB] 0] replace -get @id] eq $own}] \
+            [::oc::bodies $::oc::BOB]
+    } -result {{two<replace> after} 1 {two his after}}
+
+test offline-changes-under-omemo-kept-over-a-restart \
+    {the same under OMEMO: sealed once the keys are here, nothing in the clear, in order} \
+    {*}$oc_env -body {
+        ::oc::sealed
+        c message send -chat $::oc::ROM -body other
+        ::oc::settle
+        ::oc::ack
+        ::oc::down
+        c message edit -chat $::oc::ROM -id [::oc::id mine] -body corrected
+        c message react -chat $::oc::ROM -id [::oc::id other] -emoji "\U1F44D"
+        c message send -chat $::oc::ROM -body after
+        set after [dict get [lindex [c message messagestore rows $::oc::ROM] end] own_id]
+        c message retract -chat $::oc::ROM -id [::oc::id other]
+        ::oc::restart
+        ::oc::up
+        ::oc::catchup
+        ::oc::settle
+        list [::oc::sent $::oc::ROM] [lsearch [::oc::ids $::oc::ROM] $after] [lindex [::oc::bodies $::oc::ROM] 0]
+    } -result {{- - -<retract>} 1 corrected}
+
+test offline-changes-the-server-had-already \
+    {changes whose ack was lost with the app are not sent again when the archive shows them, and are sent under the same ids when it does not} \
+    {*}$oc_env -body {
+        set out {}
+        ::oc::plain
+        c message edit -chat $::oc::BOB -id [::oc::id mine] -body corrected
+        c message react -chat $::oc::BOB -id [::oc::id his] -emoji "\U1F44D"
+        update
+        set went [::oc::wire $::oc::BOB]
+        set ids [::oc::ids $::oc::BOB]
+        ::oc::restart
+        ::oc::up
+        ::oc::catchup [lmap s [lrange $went 0 0] { ::oc::archived $s 1 }]
+        lappend out [llength $ids] [expr {[::oc::ids $::oc::BOB] eq [lrange $ids 1 1]}] [::oc::sent]
+        # Acknowledged now.
+        ::oc::ack
+        lappend out [::oc::kept]
+    } -result {2 1 <reactions> 0}
+
+test offline-changes-a-resumed-stream-writes-nothing-twice \
+    {changes in the session's queue are the session's: a resumed stream and a fresh one of the same process do not write them again} \
+    {*}$oc_env -body {
+        ::oc::plain
+        ::oc::down
+        c message edit -chat $::oc::BOB -id [::oc::id mine] -body corrected
+        c message react -chat $::oc::BOB -id [::oc::id his] -emoji "\U1F44D"
+        update
+        c.conn fire_ready 1
+        ::oc::catchup
+        set resumed [::oc::sent]
+        c.conn fire_interrupted "connection reset"
+        ::oc::up
+        ::oc::catchup
+        list $resumed [::oc::sent] [::oc::kept]
+    } -result {{corrected<replace> <reactions>} {corrected<replace> <reactions>} 2}
+
+test offline-changes-without-stream-management \
+    {on a stream without XEP-0198 a change is gone as it is written: nothing is kept, nothing goes again} \
+    {*}$oc_env -body {
+        ::oc::plain 0
+        c message edit -chat $::oc::BOB -id [::oc::id mine] -body corrected
+        c message react -chat $::oc::BOB -id [::oc::id his] -emoji "\U1F44D"
+        update
+        list [::oc::sent] [::oc::kept]
+    } -result {{corrected<replace> <reactions>} 0}
+
+test offline-changes-encrypted-by-then \
+    {made off line in a chat in the clear that is encrypted when they can leave: sealed, in the same process (taken out of the session's queue) and over a restart} \
+    {*}$oc_env -body {
+        ::oc::romeoKeys
+        ::oc::up
+        c omemo set_enabled -jid $::oc::ROM -value 0
+        ::oc::catchup
+        foreach b {mine other} { c message send -chat $::oc::ROM -body $b }
+        update
+        ::oc::ack
+        set out {}
+        ::oc::down
+        c message edit -chat $::oc::ROM -id [::oc::id mine] -body one
+        c message retract -chat $::oc::ROM -id [::oc::id other]
+        set queued [::oc::ids $::oc::ROM]
+        c omemo set_enabled -jid $::oc::ROM -value 1
+        update
+        lappend out [expr {[lsort [lmap w [c.conn get_withdrawn] { lindex $w 0 }]] eq [lsort $queued]}]
+        ::oc::restart
+        ::oc::up
+        ::oc::catchup
+        ::oc::settle
+        lappend out [::oc::sent $::oc::ROM]
+    } -result {1 {- -<retract>}}
+
+test offline-changes-of-a-message-taken-back-or-deleted \
+    {a correction and a reaction of a message the user then deletes here do not leave; a retraction does, its row deleted or not} \
+    {*}$oc_env -body {
+        ::oc::plain
+        c message send -chat $::oc::BOB -body second
+        update
+        ::oc::ack
+        ::oc::down
+        c message edit -chat $::oc::BOB -id [::oc::id mine] -body corrected
+        c message react -chat $::oc::BOB -id [::oc::id his] -emoji "\U1F44D"
+        set second [::oc::id second]
+        c message retract -chat $::oc::BOB -id $second
+        set queued [lrange [::oc::ids $::oc::BOB] 0 1]
+        c message delete -chat $::oc::BOB -ids [list [::oc::id corrected] [::oc::id his] $second]
+        update
+        set out [list [expr {[lsort [lmap w [c.conn get_withdrawn] { lindex $w 0 }]] eq [lsort $queued]}]]
+        ::oc::restart
+        ::oc::up
+        ::oc::catchup
+        lappend out [::oc::sent]
+    } -result {1 {{This message was retracted.<retract>}}}
+
+test offline-changes-overtaken-by-another-device \
+    {a correction another device of ours made of the message meanwhile stands: the waiting older one is dropped} \
+    {*}$oc_env -body {
+        ::oc::plain
+        set own [dict get [lindex [c message messagestore rows $::oc::BOB] 0] own_id]
+        ::oc::down
+        c message edit -chat $::oc::BOB -id [::oc::id mine] -body old
+        ::oc::restart
+        ::oc::up
+        set newer [::oc::archived [j message -type chat -to $::oc::BOB -id other-dev {
+            j body -body newer
+            j replace -ns urn:xmpp:message-correct:0 -id $own
+        }] 9]
+        set stamp [clock format [expr {[clock seconds] + 60}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+        ::oc::catchup [list [j result -ns urn:xmpp:mam:2 -id arc-9 {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp $stamp
+                j #as-is [lindex [xsearch $newer forwarded message] 0]
+            }
+        }]]
+        list [::oc::sent] [lindex [::oc::bodies $::oc::BOB] 0] [::oc::kept]
+    } -result {{} newer 0}
+
+test offline-changes-refused-after-a-restart \
+    {a correction sent after the restart and refused by the peer's server: the row as it was before it, told as <EditRefused>} \
+    {*}$oc_env -body {
+        ::oc::plain
+        ::oc::down
+        c message edit -chat $::oc::BOB -id [::oc::id mine] -body corrected
+        ::oc::restart
+        ::oc::up
+        ::oc::catchup
+        set id [lindex [::oc::ids $::oc::BOB] 0]
+        c.conn feed [j message -type error -from $::oc::BOB -id $id {
+            j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update
+        list [lindex [::oc::bodies $::oc::BOB] 0] $::oc::refused [::oc::kept]
+    } -result {mine service-unavailable 0}
+
+cleanupTests

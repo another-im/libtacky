@@ -4600,6 +4600,43 @@ test omemo-client-a-reaction-stays-clear-to-a-0.3-device {a chat on 0.3 alone, a
         lappend out [lmap s [::test::omemoclient::toRomeo] { ::test::omemoclient::tags $s }]
     } -result {{{origin-id reactions store}} {v2 legacy} {{origin-id reactions store}}}
 
+test omemo-client-a-sealed-reaction-changed-past-a-0.3-device {our reaction went out sealed, then romeo gets a device on OMEMO 0.3 alone: a change of it and taking it back go in one stanza, sealed for his OMEMO 2 devices, which refuse a clear one in place of a sealed, with the same set in the clear beside it for the other and no XEP-0380 hint; waiting for keys and a restart in between do not change that} \
+    {*}$::test::omemoclient::common -body {
+        set out {}
+        set id [::test::omemoclient::mango]
+        ::test::omemoclient::reactMango 👍
+        ::test::omemoclient::romeoDevice 4343
+        set dev $::test::omemoclient::RDEV
+        ::test::omemoclient::romeoLists [list $dev 4343] [list $dev]
+        foreach p {legacy v2} {
+            c omemo FetchDevicelist $::test::omemoclient::ROMEO $p [list apply {args {}}]
+        }
+        ::test::omemoclient::settleClient
+        ::test::omemoclient::sendRomeo "both"
+        c conn clear
+        set look {{id} { lmap s [::test::omemoclient::toRomeo] {
+            set in [::test::omemoclient::reactionIn [::test::omemoclient::v2Content $s]]
+            set beside [::test::omemoclient::reactionIn $s]
+            list [::test::omemoclient::tags $s] [expr {[lindex $in 0] eq $id && $in eq $beside}] [lindex $in 1]
+        } }}
+        ::test::omemoclient::reactMango 🎉
+        lappend out {*}[apply $look $id]
+        c conn clear
+        ::test::omemoclient::stubSeal TACKY_OMEMO_NOT_READY
+        try { ::test::omemoclient::reactMango 👍 🎉 } finally { ::test::omemoclient::unstubSeal }
+        set [c.message info vars HeldReactions] {}
+        c.message ReadHeldReactions
+        c message FlushHeldReactions
+        update
+        lappend out {*}[apply $look $id]
+        # A reaction to another message, none of ours sealed there: clear alone.
+        c conn clear
+        c message react -chat $::test::omemoclient::ROMEO -emoji 👍 \
+            -id [dict get [lindex [::test::omemoclient::said $::test::omemoclient::ROMEO] end] id]
+        update
+        lappend out [lmap s [::test::omemoclient::toRomeo] { ::test::omemoclient::tags $s }]
+    } -result {{{origin-id encrypted reactions store} 1 {👍 🎉}} {{origin-id encrypted reactions store} 1 {}} {{origin-id reactions store}}}
+
 test omemo-client-a-reaction-stays-clear-past-our-own-0.3-device {a peer on OMEMO 2 and our own other device on 0.3 alone: the reaction goes once, in the clear, which that device reads by carbon} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::mango

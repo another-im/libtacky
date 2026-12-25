@@ -8816,6 +8816,8 @@ test message-react-refused-reverts \
         tacky message send -acc $acc -chat alice@example.com -body "hi"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
         tacky message react -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -emoji 👍
+        # The server has the first one: it is what a refusal of the next goes back to.
+        {*}[$::_client conn cget -onacked] [lrange [$::_client conn get_written] end end]
         tacky message react -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -emoji 💯
         set rid [xsearch [lindex [$::_client conn get_written] end] -get @id]
         set before [dict keys [dict get [lindex [msg_store_latest alice@example.com] 0] reactions]]
@@ -9759,6 +9761,8 @@ test message-edit-refused-twice-edited-goes-back-to-the-first-edit \
         tacky message send -acc $acc -chat alice@example.com -body "a"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
         tacky message edit -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -body "b"
+        # The server has the first one.
+        {*}[$::_client conn cget -onacked] [lrange [$::_client conn get_written] end end]
         after 2
         tacky message edit -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -body "c"
         set cid [xsearch [lindex [$::_client conn get_written] end] -get @id]
