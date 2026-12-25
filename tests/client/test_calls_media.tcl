@@ -1278,6 +1278,50 @@ test media-content-modify-beyond-the-negotiated-is-countered \
             [dict get [calls_state] tk-cm3 contents audio senders]
     } -result {{{result {}} {set content-modify}} initiator initiator}
 
+# The last Jingle iq of ours with $action, its id.
+proc media_iq_id {action} {
+    dict get [lindex [lmap w [c.conn get_written] { if {[xsearch $w jingle -get @action] ne $action} continue; set w }] end] attrs id
+}
+
+test media-an-initiate-answered-late-ends-no-call {the peer took the call and its answer to our session-initiate never comes, or is an error: the call goes on} \
+    {*}$media_env -body {
+        set out {}
+        foreach how {timeout error} {
+            set sid [media_caller]
+            mockrtc::fire [media_pc $sid] localDescription sdp $::MEDIA_OFFER_SDP sdpType offer
+            set id [media_iq_id session-initiate]
+            c.conn feed [media_session_accept $sid $::MEDIA_PEER]
+            c.calls OnPcState $sid connected
+            c.conn clear
+            set ::_emitted {}
+            if {$how eq "timeout"} {
+                foreach key [array names [lsearch -inline [c.iq info vars] *::Pending]] {
+                    if {[string match *$id* $key]} { c.iq OnTimeout $key }
+                }
+            } else {
+                c.conn feed [j iq -type error -from $::MEDIA_PEER -to user@test.example.com/res -id $id {
+                    j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                }]
+            }
+            lappend out [dict getdef [calls_state] $sid state gone] [calls_events] [media_written]
+            catch {c.calls hangup -sid $sid}
+        }
+        set out
+    } -result {active {} {} active {} {}}
+
+test media-an-accept-refused-when-the-call-is-over-tells-nothing {hung up at once after our session-accept, which the peer then answers with an error: no <Warning> of a call that is no more} \
+    {*}$media_env -body {
+        media_callee tk-late
+        mockrtc::fire [media_pc tk-late] localDescription sdp [string map {actpass active} $::MEDIA_OFFER_SDP] sdpType answer
+        set id [media_iq_id session-accept]
+        c.calls hangup -sid tk-late
+        set ::_emitted {}
+        c.conn feed [j iq -type error -from $::MEDIA_PEER -to user@test.example.com/res -id $id {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        list [expr {$id ne ""}] [calls_events]
+    } -result {1 {}}
+
 test media-content-remove-of-the-last-content-ends-the-session \
     {removing the only content leaves a void session, which is terminated} \
     {*}$media_env -body {

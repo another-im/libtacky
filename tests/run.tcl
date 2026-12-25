@@ -451,6 +451,15 @@ while {[llength $queue] || [llength $running]} {
             fconfigure $ch -blocking 1
             catch {close $ch}
             set took($suite) [expr {([clock milliseconds] - $t0) / 1000.0}]
+            # On a rig, an hour long: how each suite went, as it ends.
+            if {$integration} {
+                set counts "no result"
+                regexp -line {^@@DONE (\d+ \d+ \d+ \d+)$} $out($suite) -> counts
+                set reds [lsort -unique [lmap {- red} \
+                    [regexp -all -inline -line {^==== (\S+) FAILED$} $out($suite)] { set red }]]
+                puts stderr "[clock format [clock seconds] -format %T] [file tail $suite]: $counts\
+                    (total passed failed skipped), $took($suite) s [join $reds]"
+            }
         } else {
             lappend still $pair
         }

@@ -1020,7 +1020,7 @@ tacky::type tacky_roster {
     # (message.tcl IsStranger; since 1.5.0-rc2) is a question as anybody's:
     # approved unasked it would make a contact of whoever wrote us a mail.
     method TransportJudged {bare nick status} {
-        if {![catch {$client message StrangerBlocked $bare [j message -type chat -from $bare]} b] && $b} {
+        if {[tacky_stranger $client $bare [j message -type chat -from $bare]]} {
             $self Asked $bare subscribe $nick $status ""
         } else {
             $self TransportApprove $bare $nick $status

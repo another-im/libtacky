@@ -4551,9 +4551,12 @@ tacky::type tacky_muc {
         array set opts $args
         set opts(-onerror) [tacky_onerror $client muc set_config $opts(-command) $opts(-onerror)]
 
+        set before ""
+        catch {set before [dict get $Rooms([jid norm $opts(-jid)]) serial]}
         $self SubmitOut [jid norm $opts(-jid)] $opts(-form)
         $client iq request -type set -to $opts(-jid) \
-            -command [mymethod OnOwnerResult [jid norm $opts(-jid)] $opts(-command) $opts(-onerror)] \
+            -command [mymethod OnOwnerResult [jid norm $opts(-jid)] $before \
+                $opts(-command) $opts(-onerror)] \
             -payload [j query -ns http://jabber.org/protocol/muc#owner {
                 j #as-is [::tacky::forms::serialize $opts(-form)]
             }]
@@ -4577,9 +4580,12 @@ tacky::type tacky_muc {
         set opts(-onerror) [tacky_onerror $client muc create_instant \
                 $opts(-command) $opts(-onerror)]
 
+        set before ""
+        catch {set before [dict get $Rooms([jid norm $opts(-jid)]) serial]}
         $self SubmitOut [jid norm $opts(-jid)]
         $client iq request -type set -to $opts(-jid) \
-            -command [mymethod OnOwnerResult [jid norm $opts(-jid)] $opts(-command) $opts(-onerror)] \
+            -command [mymethod OnOwnerResult [jid norm $opts(-jid)] $before \
+                $opts(-command) $opts(-onerror)] \
             -payload [j query -ns http://jabber.org/protocol/muc#owner {
                 j x -ns jabber:x:data -type submit
             }]
@@ -7343,8 +7349,7 @@ tacky::type tacky_muc {
         if {![jid valid $from]} { return 1 }
         set bare [jid norm [jid bare $from]]
         if {[jid matches-bare $bare [$client cget -jid]]} { return 0 }
-        if {[catch {$client message StrangerBlocked $bare $stanza} blocked]} { return 0 }
-        return $blocked
+        tacky_stranger $client $bare $stanza
     }
 
     # A configuration change the room told with status codes (XEP-0045
@@ -7891,9 +7896,12 @@ tacky::type tacky_muc {
 
     # A configuration or an instant creation went through: what the room
     # is has changed (or, for a room just created, can now be asked).
-    method OnOwnerResult {roomJid command onerror stanza} {
+    # A room left and joined again since the submit is another one: its own
+    # submit is what its lines wait for, and stays out.
+    method OnOwnerResult {roomJid before command onerror stanza} {
+        set same [expr {[info exists Rooms($roomJid)] && [dict get $Rooms($roomJid) serial] eq $before}]
         set ok [expr {[xsearch $stanza -get @type] ne "error"}]
-        if {[info exists Rooms($roomJid)]} {
+        if {$same} {
             dict set Rooms($roomJid) submitOut 0
             if {$ok} { dict set Rooms($roomJid) locked 0 }
             if {$ok && [dict getdef $Rooms($roomJid) submitPrivate 0]} { $self NoteChanged $roomJid }
@@ -7901,7 +7909,7 @@ tacky::type tacky_muc {
         }
         if {$ok} {
             $self FetchRoomInfo $roomJid
-        } elseif {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) infoPending]} {
+        } elseif {$same && ![dict get $Rooms($roomJid) infoPending]} {
             $self InfoSettled $roomJid [dict get $Rooms($roomJid) serial]
         }
         $self OnActionResult $command $onerror $stanza

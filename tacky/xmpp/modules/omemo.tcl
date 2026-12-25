@@ -6978,8 +6978,7 @@ tacky::type tacky_omemo {
     # Whether message.tcl's stranger rule drops a 1:1 stanza from $peerJid; a
     # client without the rule (a test's stand-in) has none.
     method StrangerBlocked {peerJid stanza} {
-        if {[catch {$client message StrangerBlocked $peerJid $stanza} blocked]} { return 0 }
-        return [expr {$blocked eq "1"}]
+        tacky_stranger $client $peerJid $stanza
     }
 
     # A live 1:1 message's <encrypted/> opened (DoDecrypt), and what it said
@@ -8786,7 +8785,8 @@ tacky::type tacky_omemo {
     }
 
     # In the words of a send that failed because a room whose switch is on
-    # did not say what it is: message.tcl UnknownRetry knows such a row by it.
+    # did not say what it is: message.tcl WaitStamped knows such a row of an
+    # earlier version by it.
     typevariable HELD_ON "switched on"
 
     # The plan of a room message under $ps, as PlanWith makes one for a chat,

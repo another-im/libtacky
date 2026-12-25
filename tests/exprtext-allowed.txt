@@ -114,7 +114,6 @@ tacky/xmpp/modules/cleanup.tcl
     $pts
 tacky/xmpp/modules/client.tcl
     $ChainOriginal | $stanza
-    $strangers
     $word
     [::tacky_register::PasswordForm $stanza]
 tacky/xmpp/modules/clients.tcl
@@ -208,7 +207,6 @@ tacky/xmpp/modules/message.tcl
     $heard
     $msgNode | $wireNode
     $perChatMax
-    $targetOwn
     $url
     $v
     == | $far | $edge

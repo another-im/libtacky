@@ -46,8 +46,30 @@ proc ::drafts_h::settle {acc} {
     }
 }
 
+# This client's own device id, drawn as ever but so that its entry
+# privacy-device/ID stands in the sync bucket of $key: by default one that
+# this client alone writes. Where another device's entry shares a bucket with
+# one of ours, that bucket goes up anew with both, and an id drawn freely did
+# that to a case's own entries one time in 64. Until cleanup.
+proc ::drafts_h::drawBeside {{key moved/privacy}} {
+    drawFreely
+    rename ::xmpp::client::omemo::drawDeviceId ::drafts_h::drawn
+    proc ::xmpp::client::omemo::drawDeviceId {} [string map [list @B@ [::tacky_sync::BidOf tacky $key]] {
+        while {1} {
+            set dev [::drafts_h::drawn]
+            if {[::tacky_sync::BidOf tacky privacy-device/$dev] eq "@B@"} { return $dev }
+        }
+    }]
+}
+proc ::drafts_h::drawFreely {} {
+    if {[info commands ::drafts_h::drawn] eq ""} return
+    rename ::xmpp::client::omemo::drawDeviceId {}
+    rename ::drafts_h::drawn ::xmpp::client::omemo::drawDeviceId
+}
+
 proc ::drafts_h::cleanup {} {
     variable Others
+    drawFreely
     dict for {dev o} $Others { catch {[dict get $o h] destroy} }
     set Others {}
     catch {::drafts_probe_c destroy}

@@ -306,4 +306,175 @@ test storage-move-chat-merges-by-the-jid-migration-rules \
         $db eval {SELECT chat_jid, timestamp, body FROM chat_message ORDER BY timestamp}
     } -result {r@m/b 10 one r@m/b 20 three r@m/b 21 two}
 
+test muc-pm-a-message-is-taken-back-by-its-occupant-alone \
+    {a private message of the occupant occ-bob; bob leaves and another occupant (occ-eve) takes the nick: neither its correction nor its retraction of that message changes the row} \
+    {*}$pmn_env -body {
+        pmn_join $WITH_IDS
+        c.conn feed [pmn_presence bob -occ occ-bob]
+        c.conn feed [pmn_pm bob m1 occ-bob "bob's words"]
+        c.conn feed [pmn_presence bob -type unavailable -occ occ-bob]
+        c.conn feed [pmn_presence bob -occ occ-eve]
+        set row {apply {{} {
+            set m [lindex [dict get [c message messagestore get latest $::ROOM/bob] messages] 0]
+            list [dict getdef $m content body ""] [dict getdef $m retracted ""]
+        }}}
+        set out [list [{*}$row]]
+        c.conn feed [j message -type chat -id c1 -from $ROOM/bob {
+            j x -ns http://jabber.org/protocol/muc#user
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-eve
+            j body -body "eve's words"
+            j replace -ns urn:xmpp:message-correct:0 -id m1
+        }]
+        lappend out [{*}$row]
+        c.conn feed [j message -type chat -id r1 -from $ROOM/bob {
+            j x -ns http://jabber.org/protocol/muc#user
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-eve
+            j retract -ns urn:xmpp:message-retract:1 -id m1
+        }]
+        lappend out [{*}$row]
+    } -result {{{bob's words} 0} {{bob's words} 0} {{bob's words} 0}}
+
+test muc-pm-a-retraction-follows-the-occupant-as-a-correction-does \
+    {a private message is taken back by its occupant under a new nick, and one of ours by our other device alone} \
+    {*}$pmn_env -body {
+        proc pmn_retract {from id occ} {
+            c.conn feed [j message -type chat -id r$id -from $from -to [expr {[string match user@* $from] ? "$::ROOM/bob" : "user@test.example.com/res"}] {
+                j x -ns http://jabber.org/protocol/muc#user
+                if {$occ ne ""} { j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ }
+                j retract -ns urn:xmpp:message-retract:1 -id $id
+            }]
+        }
+        proc pmn_gone {nick} {
+            lmap m [dict get [c message messagestore get latest $::ROOM/$nick] messages] { string is true -strict [dict getdef $m retracted 0] }
+        }
+        pmn_join $WITH_IDS
+        c.conn feed [pmn_presence bob -occ occ-bob]
+        c.conn feed [pmn_pm bob m1 occ-bob one]
+        pmn_rename bob rob occ-bob
+        pmn_retract $ROOM/rob m1 occ-bob
+        set out [list [pmn_gone rob]]
+        # Ours: the occupant cannot, our other device can.
+        c.conn feed [pmn_presence ann -occ occ-ann]
+        c message messagestore store [list [dict create timestamp 1000000 chat_jid $ROOM/ann from_jid $ROOM/me \
+            body mine server_id "" own_id own1 origin_id own1]]
+        pmn_retract $ROOM/ann own1 occ-ann
+        lappend out [pmn_gone ann]
+        set row [lindex [c message messagestore rows $ROOM/ann] 0]
+        foreach from [list user@test.example.com/phone $ROOM/ann] {
+            lappend out [c message RetractionAllowed $ROOM/ann [dict create target_id own1 from $from \
+                sender [c message resolveSender $ROOM/ann [j message -type chat -from $from]] encryption ""] $row]
+        }
+        set out
+    } -result {1 0 1 0}
+
+test muc-pm-a-retraction-goes-by-the-nick-where-nobody-is-vouched-for \
+    {in a room without occupant ids the holder of the nick takes a private message back, as before} \
+    {*}$pmn_env -body {
+        pmn_join {http://jabber.org/protocol/muc}
+        c.conn feed [pmn_presence bob]
+        c.conn feed [pmn_pm bob m1 "" one]
+        c.conn feed [j message -type chat -id r1 -from $ROOM/bob {
+            j x -ns http://jabber.org/protocol/muc#user
+            j retract -ns urn:xmpp:message-retract:1 -id m1
+        }]
+        lmap m [dict get [c message messagestore get latest $ROOM/bob] messages] { string is true -strict [dict getdef $m retracted 0] }
+    } -result 1
+
+# Markers in a private chat whose nick changed hands. pmn_ours stores ours sent
+# to room/bob at $at; pmn_mark has the nick's holder mark one; pmn_status
+# reads the status of each of ours, oldest first.
+proc pmn_ours {id at} {
+    c message messagestore store [list [dict create timestamp $at chat_jid $::ROOM/bob \
+        from_jid $::ROOM/me body $id server_id "" own_id $id origin_id $id]]
+}
+proc pmn_mark {id occ {what displayed}} {
+    c.conn feed [j message -type chat -id k$id -from $::ROOM/bob {
+        j x -ns http://jabber.org/protocol/muc#user
+        if {$occ ne ""} { j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ }
+        j $what -ns urn:xmpp:chat-markers:0 -id $id
+    }]
+}
+proc pmn_status {} {
+    lmap m [c message messagestore rows $::ROOM/bob] {
+        if {[dict get $m own_id] eq ""} continue
+        dict get $m remote_status
+    }
+}
+
+test muc-pm-a-marker-is-its-occupants-alone \
+    {ours to occ-bob, who leaves; occ-eve takes the nick: her receipt and marker for it move nothing, bob's own would} \
+    {*}$pmn_env -body {
+        pmn_join $WITH_IDS
+        c.conn feed [pmn_presence bob -occ occ-bob]
+        c.conn feed [pmn_pm bob m1 occ-bob hi]
+        pmn_ours own1 [clock microseconds]
+        after 5
+        c.conn feed [pmn_presence bob -type unavailable -occ occ-bob]
+        c.conn feed [pmn_presence bob -occ occ-eve]
+        pmn_mark own1 occ-eve received
+        pmn_mark own1 occ-eve
+        set out [list [pmn_status]]
+        pmn_mark own1 occ-bob
+        lappend out [pmn_status]
+    } -result {none read}
+
+test muc-pm-a-marker-covers-what-its-occupant-was-sent \
+    {ours to occ-bob and, once occ-eve has the nick, ours to her: her marker for the second leaves the first as it was, whether she wrote or not} \
+    {*}$pmn_env -body {
+        pmn_join $WITH_IDS
+        c.conn feed [pmn_presence bob -occ occ-bob]
+        c.conn feed [pmn_pm bob m1 occ-bob hi]
+        pmn_ours own1 [clock microseconds]
+        after 5
+        c.conn feed [pmn_presence bob -type unavailable -occ occ-bob]
+        c.conn feed [pmn_presence bob -occ occ-eve]
+        after 5
+        pmn_ours own2 [clock microseconds]
+        pmn_mark own2 occ-eve
+        set out [list [pmn_status]]
+        after 5
+        c.conn feed [pmn_pm bob m2 occ-eve hello]
+        pmn_ours own3 [clock microseconds]
+        pmn_mark own3 occ-eve
+        lappend out [pmn_status]
+    } -result {{none read} {none read read}}
+
+test muc-pm-an-archived-marker-is-its-occupants-alone \
+    {the same from the archive, where nobody says since when the nick was hers: from her first message on} \
+    {*}$pmn_env -body {
+        pmn_join $WITH_IDS
+        c.conn feed [pmn_presence bob -occ occ-bob]
+        c.conn feed [pmn_pm bob m1 occ-bob hi]
+        pmn_ours own1 [clock microseconds]
+        after 5
+        proc pmn_archived {id occ} {
+            c message ApplyMarkerVerdict $::ROOM/bob [c message ParseMarker $::ROOM/bob \
+                [dict replace [j message -type chat -id k$id -from $::ROOM/bob {
+                    j x -ns http://jabber.org/protocol/muc#user
+                    j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+                    j displayed -ns urn:xmpp:chat-markers:0 -id $id
+                }] archived 1] [clock microseconds]]
+        }
+        pmn_archived own1 occ-eve
+        set out [list [pmn_status]]
+        c.conn feed [pmn_pm bob m2 occ-eve hello]
+        pmn_ours own2 [clock microseconds]
+        pmn_archived own2 occ-eve
+        lappend out [pmn_status]
+        pmn_archived own1 occ-bob
+        lappend out [pmn_status]
+    } -result {none {none read} {read read}}
+
+test muc-pm-a-marker-goes-by-the-nick-where-nobody-is-vouched-for \
+    {with no occupant ids a marker covers all before it, as before} \
+    {*}$pmn_env -body {
+        pmn_join {http://jabber.org/protocol/muc}
+        c.conn feed [pmn_presence bob]
+        c.conn feed [pmn_pm bob m1 "" hi]
+        pmn_ours own1 [clock microseconds]
+        pmn_ours own2 [expr {[clock microseconds] + 10}]
+        pmn_mark own2 ""
+        pmn_status
+    } -result {read read}
+
 cleanupTests
