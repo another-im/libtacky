@@ -2249,7 +2249,7 @@ tacky::type tacky_storage {
     variable StoreSeq 0
 
     # One account's store, opened with the key it is under right now.
-    # Only called with every client destroyed (DisconnectAllAccounts), so this
+    # Only called with every client destroyed (PauseClients), so this
     # is the file's one open handle. Refused in `call`: the key it is under
     # is not here, and opening it without one would read nothing, or create
     # a plaintext file where none was.
@@ -2389,7 +2389,7 @@ tacky::type tacky_storage {
         }
         # Nothing may hold a live file open across the swap: Windows refuses
         # a rename over an open file, and elsewhere the handle would stay on
-        # the old inode. The clients are gone (DisconnectAllAccounts); this
+        # the old inode. The clients are gone (PauseClients); this
         # is accounts.db's own handle, which ReopenDb opens again after.
         $self CloseStore
         # A swap that fails part-way (a rename Windows refused) is finished
