@@ -70,6 +70,8 @@ Added
 - `Attachment.outside`: the file's name, size and type came from outside the encryption (OMEMO 0.3); a host shows the name as unconfirmed.
 - `MuxInvite.hats`: the hats an invite link gives, in `mux invite`, `mux invites` and a meeting's link (issue #163). 1.5.0-rc1 does not say them either.
 - `MuxPreview.grant` and `MuxPreview.hats`: what a link makes of who joins by it, once the service sends it; empty until then.
+- `file delete_upload`: takes a file this account uploaded off its server again, where the upload service offers it (xsf/xeps pull request
+  1584, `urn:xmpp:http:upload:delete:0`); `unsupported` elsewhere. The key in an encrypted file's address never goes out.
 
 Security
 - **A build without Megolm sends nothing in the clear into a chat that was
