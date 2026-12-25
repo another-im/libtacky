@@ -96,10 +96,10 @@ namespace eval ::tacky::core::wire {
             fetch
         }
         file {
-            accept cancel decline describe download export get_thumbnail
-            plain_copy read request_direct sender_admitted set_thumbnail slot
-            transfer_done transfer_progress trust_sender trusted_senders
-            uncache untrust_sender upload
+            accept cancel decline delete_upload describe download export
+            get_thumbnail plain_copy read request_direct sender_admitted
+            set_thumbnail slot transfer_done transfer_progress trust_sender
+            trusted_senders uncache untrust_sender upload
         }
         gateway {
             prompt register registration resolve translate unregister
@@ -442,6 +442,7 @@ namespace eval ::tacky::core::wire {
         file/accept {acc id}
         file/cancel {acc}
         file/decline {acc id}
+        file/delete_upload {acc url}
         file/describe {acc path url}
         file/download {acc url}
         file/export {acc to}
@@ -1248,6 +1249,7 @@ namespace eval ::tacky::core::wire {
         file/accept {acc jid}
         file/cancel {acc jid}
         file/decline {acc jid}
+        file/delete_upload {acc jid}
         file/describe {acc jid}
         file/download {acc jid from jid}
         file/export {acc jid}

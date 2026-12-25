@@ -221,6 +221,10 @@ tacky::type tacky_file {
     variable MaxFileSize 0    ;# bytes; 0 = unknown / no advertised limit
     variable Candidate   ""   ;# the transient service seen so far in a probe
     variable CandidateMax 0
+    # Whether that service, and the one found, deletes an upload (NS_DELETE).
+    variable CandidateDeletes 0
+    variable Deletes 0
+    typevariable NS_DELETE urn:xmpp:http:upload:delete:0
     variable Discovered  0    ;# whether discovery has been attempted this session
     variable ServiceWaiters {} ;# commands waiting on the probe in flight
     # The probe's generation: a drop starts a new one, so the answers to a
@@ -327,6 +331,7 @@ tacky::type tacky_file {
         set MaxFileSize 0
         set Candidate ""
         set CandidateMax 0
+        set Deletes 0
         set Discovered 0
         set waiters $ServiceWaiters
         set ServiceWaiters {}
@@ -3634,6 +3639,54 @@ tacky::type tacky_file {
             $name $opts(-size) $mime $opts(-command) $opts(-onerror)]
     }
 
+    # delete_upload -url U: the account's upload service takes a file of ours
+    # off again (xsf/xeps pull request 1584: the uploader's bare address
+    # alone may). U is the address the upload answered, an aesgcm:// one too:
+    # what goes out is its https form without the fragment, which has the
+    # key. Answers "" once it is gone, which it may have been already.
+    method delete_upload {args} {
+        array set opts {-url "" -command "" -onerror ""}
+        array set opts $args
+        set opts(-onerror) [tacky_onerror $client file delete_upload $opts(-command) $opts(-onerror)]
+        set url [regsub {#.*$} [string trim $opts(-url)] {}]
+        regsub -nocase {^aesgcm://} $url https:// url
+        if {![regexp -nocase {^https://[^/\s]+/\S} $url]} {
+            $self DeleteFailed $opts(-onerror) "not the address of an upload"
+            return
+        }
+        $self DiscoverService [mymethod OnServiceForDelete $url $opts(-command) $opts(-onerror)]
+    }
+
+    method OnServiceForDelete {url cmd ecb serviceJid} {
+        if {$serviceJid eq "" || !$Deletes} {
+            $self DeleteFailed $ecb "unsupported"
+            return
+        }
+        $client iq request -type set -to $serviceJid \
+            -payload [j delete -ns $NS_DELETE -url $url] \
+            -command [mymethod OnUploadDeleted $cmd $ecb]
+    }
+
+    method OnUploadDeleted {cmd ecb stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            set e [stanza_error $stanza]
+            if {[dict get $e condition] ni {item-not-found gone}} {
+                set text [string trim [regsub -all {\s+} [dict get $e text] " "]]
+                $self DeleteFailed $ecb "delete refused: [dict get $e condition][if {$text ne ""} {string cat ": [string range $text 0 255]"}]"
+                return
+            }
+        }
+        if {$cmd ne ""} { {*}$cmd "" }
+    }
+
+    method DeleteFailed {ecb why} {
+        if {$ecb eq ""} {
+            jlog warn "upload delete: $why"
+            return
+        }
+        {*}$ecb $why
+    }
+
     method OnServiceForSlot {name size mime cmd ecb serviceJid} {
         if {$serviceJid eq ""} {
             $self SlotFailed $ecb "no upload service advertised by server"
@@ -3784,6 +3837,7 @@ tacky::type tacky_file {
     method ServiceResolved {jid maxsize} {
         set ServiceJid $jid
         set MaxFileSize $maxsize
+        set Deletes [expr {$jid ne "" && $CandidateDeletes}]
         set Discovered 1
         set ProbeError ""
         set waiters $ServiceWaiters
@@ -3864,6 +3918,7 @@ tacky::type tacky_file {
                 && "gateway" ni [xsearch $stanza query identity -gather @category]} {
             set Candidate $jidProbed
             set CandidateMax [$self ReadMaxFileSize $stanza]
+            set CandidateDeletes [expr {[llength [xsearch $stanza query feature @var $NS_DELETE]] > 0}]
         }
     }
 

@@ -6482,6 +6482,17 @@
           },
           "reply": "string"
         },
+        "delete_upload": {
+          "kind": "request",
+          "doc": "Take a file this account uploaded off its upload service again (xsf/xeps pull request 1584, urn:xmpp:http:upload:delete:0): a file taken out of a draft, say. Answers '' once it is gone, also when it was gone already. Never done by the library itself.",
+          "since": "1.5.0-rc2",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "url": {"type": "string", "required": true, "doc": "The address the upload answered, https:// or aesgcm://. The part after the #, an encrypted file's key, never goes out."}
+          },
+          "reply": "string",
+          "notes": "The error is `unsupported`, before anything is asked, where the account's service does not announce the feature or there is none: the file then stays until the service drops it; `delete refused: CONDITION` with the service's words after it (`: TEXT`) when it refuses (only the account that uploaded a file may delete it); `not the address of an upload` for another address."
+        },
         "describe": {
           "kind": "request",
           "doc": "What is on disk for a source, without transferring anything.",
