@@ -574,8 +574,8 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
 # day's unreadable run, no alert), and it cannot tell a room's message that
 # names us from the rest, so a host dropped every room notice (the push
 # review of 2026-12-22, M7 and M13). A full client therefore leaves its
-# call tier a few hints as the main tier closes (`put_hints`, client.tcl
-# CallInboxHints), in accounts.db beside the cursor, under the device key
+# call tier a few hints, as they change and as the main tier closes
+# (client.tcl CallKeepSoon, CallInboxHints), in accounts.db beside the cursor, under the device key
 # (K1) as the host's own mute lists are:
 #
 #   v 2
@@ -879,7 +879,8 @@ proc ::tacky::callinbox::wrote_to {stanza ownJid} {
 # brings what the open main tier had filed and told. So accounts.db keeps
 # the keys of the messages told, `told` = {floor F keys {K M ...}}, M 1
 # where it was told as a mention: written in the commit that seals the
-# message, after the host was told (client.tcl CallKeptOps), and by the closing full client with
+# message, after the host was told (client.tcl CallKeptOps), and by the
+# full client, as it files and as it closes, with
 # the 1:1 messages it filed since the cursor (client.tcl CallInboxHints).
 # K is `told_key`, the chat
 # with the archive id, or with the message's own id where it came with no
@@ -889,7 +890,7 @@ proc ::tacky::callinbox::wrote_to {stanza ownJid} {
 # client had more and had read the archive through.
 # `unreadable` in it, where there is one, names the chats told of a message
 # this device cannot read and not read since (`unreadable_mark`); the
-# closing full client writes the record without it.
+# full client writes the record without it.
 # `rung` in it, {K M ...}, is the part of them the call tier told of itself.
 # `read` in it, where there is one, lists those of the keys that a XEP-0490
 # read point known here named (`read_mark`): a new process knows no read

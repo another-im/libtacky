@@ -306,6 +306,18 @@ tacky::type tacky_client {
     # devices got or sent, which is the one to answer it (IsCarbon).
     variable CarbonKind ""
 
+    # What the call tier is left by this full client (CallKeepSoon), as it
+    # stands at every moment and not only at a lock: an app on a phone is
+    # killed far oftener than its main tier is closed. What changed since it
+    # was written, `filed` and `hints`; the timer that writes it; when it was
+    # written last; and the chats whose first message of ours was seen.
+    # Once in CALL_KEEP_MS at most, the first change at once.
+    typevariable CALL_KEEP_MS 5000
+    variable CallKeepWhat {}
+    variable CallKeepTimer ""
+    variable CallKeepLast ""
+    variable CallKeepOwn {}
+
     # What the call tier dropped (MessageChain): every message calls did not
     # take, and of those the ones with no <body/>, which a server's archive
     # need not keep. Said once, when the client goes (the destructor).
@@ -1002,6 +1014,15 @@ tacky::type tacky_client {
             # The kept stream's full client asked for the roster, so its
             # pushes come here (CallRosterPush).
             $iq handler set jabber:iq:roster [mymethod CallRosterPush]
+        } elseif {$options(-tier) eq "full" && $options(-call-store) ne "" && !$options(-store-throwaway)} {
+            $bus subscribe $self message:<New> [mymethod CallKeepNew]
+            $bus subscribe $self message:<CatchupDone> [mymethod CallKeepWalked]
+            foreach event {roster:<Changed> bookmarks:<Changed> mucsub:<Changed> muc:<Joined> muc:<Left>
+                    omemo:<IdentityReady> chatmail:<Verified>} {
+                $bus subscribe $self $event [mymethod CallKeepSoon hints]
+            }
+            $bus subscribe $self muc:<NickChanged> [mymethod CallKeepNick]
+            $bus subscribe $self setting:<Changed> [mymethod CallKeepSetting]
         }
     }
 
@@ -2761,8 +2782,9 @@ tacky::type tacky_client {
         expr {$subscription in {to from both} || $ask eq "subscribe" ? "known" : ""}
     }
 
-    # The hints a full client leaves its call tier as the main tier closes
-    # (callinbox.tcl hints; tacky_type DemoteClients): the stranger rule's
+    # The hints a full client leaves its call tier as they change and as the
+    # main tier closes (callinbox.tcl hints; CallKeepSoon, tacky_type
+    # DemoteClients): the stranger rule's
     # setting and who passes it, this device's OMEMO id, our nick and
     # occupant id in each room, and muc_legacy_mentions; and the messages it
     # filed since the walk's cursor, as told (callinbox.tcl told). What could
@@ -2855,8 +2877,9 @@ tacky::type tacky_client {
                 jlog warn "call inbox: what was filed was not read for the call tier, its walk may tell it again: $told" -obj $self
                 set told [dict create floor "" keys {}]
             }
-            set ops [list [::tacky::callinbox::hints_op $cs $jid $hints] \
-                [::tacky::callinbox::told_op $cs $jid $told]]
+            set ops [list \
+                [if {$hints ne $old} { ::tacky::callinbox::hints_op $cs $jid $hints }] \
+                [if {$told ne [::tacky::callinbox::told $cs $jid]} { ::tacky::callinbox::told_op $cs $jid $told }]]
             set ops [lsearch -all -inline -not -exact $ops ""]
             if {[llength $ops]} { $cs commit $ops }
         } err]} {
@@ -3212,6 +3235,86 @@ tacky::type tacky_client {
             ::tacky::callinbox::put_cursor $cs [jid bare $options(-jid)] $sid $ts
         } err]} {
             jlog warn "call inbox: the archive cursor was not written: $err" -obj $self
+        }
+    }
+
+    # The call tier's cursor, its record of what was told and its hints,
+    # written by this full client as they change (CallInboxCursor,
+    # CallInboxTold, CallInboxHints): killed, it closes no main tier, and
+    # the next locked process would tell again what it had filed and told,
+    # and know nobody met since the last lock. WHAT is `filed` or `hints`.
+    method CallKeepSoon {what args} {
+        dict set CallKeepWhat $what 1
+        if {$CallKeepTimer ne ""} return
+        # At once is after the commit of what is at hand (Durable's idle).
+        set wait idle
+        if {$CallKeepLast ne ""} {
+            set left [expr {$CallKeepLast + $CALL_KEEP_MS - [tacky::clock milliseconds]}]
+            if {$left > 0} { set wait [expr {min($CALL_KEEP_MS, $left)}] }
+        }
+        set CallKeepTimer [$self after $wait [mymethod CallKeepNow]]
+    }
+
+    method CallKeepNew {args} {
+        $self CallKeepSoon filed
+        # Whoever we wrote to is no stranger (the hints' `known`).
+        set row [dict getdef $args -message {}]
+        if {[dict getdef $row own_id ""] ne ""} {
+            set chat [dict getdef $args -jid ""]
+            if {![dict exists $CallKeepOwn $chat]} {
+                dict set CallKeepOwn $chat 1
+                $self CallKeepSoon hints
+            }
+        }
+    }
+
+    # A walk's end: what it filed, and at the account's, with every module's
+    # first answers in, what the sign-in taught.
+    method CallKeepWalked {args} {
+        $self CallKeepSoon filed
+        if {[dict getdef $args -jid ""] eq ""} { $self CallKeepSoon hints }
+    }
+
+    method CallKeepNick {args} {
+        if {[string is true -strict [dict getdef $args -self 0]]} { $self CallKeepSoon hints }
+    }
+
+    method CallKeepSetting {args} {
+        if {[dict getdef $args -key ""] in {messages_from_strangers calls_from_strangers muc_legacy_mentions}} {
+            $self CallKeepSoon hints
+        }
+    }
+
+    method CallKeepNow {} {
+        set CallKeepTimer ""
+        # Never of a row whose own commit is still to come.
+        if {[$store holding]} {
+            set CallKeepTimer [$self after $DURABLE_MS [mymethod CallKeepNow]]
+            return
+        }
+        set hints [dict exists $CallKeepWhat hints]
+        set CallKeepWhat {}
+        $self CallInboxCursor
+        if {$hints} { $self CallInboxHints } else { $self CallInboxTold }
+        set CallKeepLast [tacky::clock milliseconds]
+    }
+
+    # CallInboxHints' other part alone: the record of what was told.
+    method CallInboxTold {} {
+        set cs $options(-call-store)
+        if {[catch {
+            set jid [jid bare $options(-jid)]
+            set salt [dict getdef [::tacky::callinbox::hints $cs $jid] salt ""]
+            # No hints yet, whose salt the record's keys are made with.
+            if {$salt eq ""} { $self CallInboxHints; return }
+            set was [::tacky::callinbox::told $cs $jid]
+            set told [$self CallFiledAsTold $jid $salt [expr {[::tacky::callinbox::count $cs $jid] > 0}]]
+            if {$told ne $was} {
+                set op [::tacky::callinbox::told_op $cs $jid $told]
+                if {$op ne ""} { $cs commit [list $op] }
+            }
+        } err opts] && [dict get $opts -code] == 1} {
+            jlog warn "call inbox: what was filed was not written for the call tier, its walk may tell it again: $err" -obj $self
         }
     }
 
