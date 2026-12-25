@@ -102,7 +102,8 @@
 #     ;# {jid J nick N created 0|1} once in (created: the service made the
 #     ;# room for us, status 201), or {error condition} for a refusal,
 #     ;# {error left|removed|destroyed|disconnected} for a join that
-#     ;# ended before the room had us
+#     ;# ended before the room had us, {error superseded} for one another
+#     ;# join of the room has taken the place of (nothing ended)
 #     ;# ({error conflict} at once for a room we are in or joining as
 #     ;# ourselves)
 #   $client muc CreateRoom -jid $room -nick $nick ?-config {var value ..}? -command $cb -onerror $ecb
@@ -406,8 +407,15 @@ tacky::type tacky_muc {
     variable Absent -array {}
     variable AbsentAsked -array {}
     variable AbsentSaveDue -array {}
+    # roomJid -> when (ms) its roster was last written, and how far apart two
+    # writes of it are, each being the whole roster.
+    variable AbsentSavedAt -array {}
+    typevariable AbsentSaveMs 1000
     variable PeopleFetchDue -array {}
     variable Leaving -array {}
+    # roomJid -> j:REALJID or o:OCCUPANTID -> {nick 1 ..}: whose leaves those
+    # are, so that who is back is looked up, not searched for (LeaveBack).
+    variable LeavingBy -array {}
     variable Snapshot -array {}
     variable LeaveGraceMs 5000
     # 1 while an <Unavailable> in its grace is told (emit says no change).
@@ -495,7 +503,7 @@ tacky::type tacky_muc {
         catch {$client bus unsubscribe $self}
         foreach t [array names JoinTimers] { tacky::clock after cancel $JoinTimers($t) }
         foreach r [array names PeopleDue] { tacky::clock after cancel $PeopleDue($r) }
-        foreach r [array names AbsentSaveDue] { tacky::clock after cancel $AbsentSaveDue($r) }
+        $self AbsentFlush
         foreach r [array names PeopleFetchDue] { tacky::clock after cancel $PeopleFetchDue($r) }
         foreach r [array names Leaving] { $self LeavesDrop $r }
         foreach r [array names Snapshot] { tacky::clock after cancel [dict get $Snapshot($r) timer] }
@@ -514,6 +522,7 @@ tacky::type tacky_muc {
 
     method OnDisconnect {args} {
         incr StreamSerial
+        $self AbsentFlush
         # An anonymous account has no bookmarks to come back by: the rooms
         # it is in are kept to join again at the next fresh stream
         # (GuestRejoin).
@@ -543,9 +552,11 @@ tacky::type tacky_muc {
         array unset JoinCallbacks *
         # Answered once every module has let go of the stream.
         foreach room [array names JoinResults] {
-            tacky::clock after idle [list apply {{cmd} {
-                if {[catch {{*}$cmd {error disconnected}} err]} { jlog debug "muc: a hidden join's caller: $err" }
-            }} $JoinResults($room)]
+            tacky::clock after idle [list apply {{self room cmd} {
+                if {[catch {$self EndJoinResult $room $cmd disconnected} err]} {
+                    jlog debug "muc: a hidden join's caller: $err"
+                }
+            }} $self $room $JoinResults($room)]
         }
         array unset JoinResults *
         array unset Hidden *
@@ -2610,6 +2621,7 @@ tacky::type tacky_muc {
             set kept [dict get $Rooms($opts(-jid)) occupants]
             set keptTold [dict get $Rooms($opts(-jid)) told]
         }
+        set waiting [$self TakeJoinResult $opts(-jid)]
         $self Abandon $opts(-jid)
         unset -nocomplain DestroyTold($opts(-jid))
         $self CancelJoinTimer $opts(-jid)
@@ -2619,7 +2631,6 @@ tacky::type tacky_muc {
             set HiddenEver($opts(-jid)) 1
         } else {
             unset -nocomplain Hidden($opts(-jid))
-            unset -nocomplain JoinResults($opts(-jid))
         }
         set Rooms($opts(-jid)) [dict create \
             nick $opts(-nick) myOccupantId "" subject "" joined 0 \
@@ -2665,6 +2676,7 @@ tacky::type tacky_muc {
         $self emit muc <Joining> -jid $opts(-jid)
         # Lines that waited in the stay this join replaced.
         $self AskWaitersAgain $opts(-jid)
+        $self EndJoinResult $opts(-jid) $waiting superseded
     }
 
     # A join made by the library itself, not asked by the user: bookmarks'
@@ -3051,7 +3063,10 @@ tacky::type tacky_muc {
         # That leave takes back whichever of our joins the room has.
         dict set Rooms($roomJid) joinIds {}
         dict set Rooms($roomJid) stray ""
+        set serial [dict get $Rooms($roomJid) serial]
         $self TellFailedJoin $roomJid
+        # (joined again by a listener of that: its callers wait for that one)
+        if {![info exists Rooms($roomJid)] || [dict get $Rooms($roomJid) serial] != $serial} return
         $self JoinResult $roomJid [dict create error remote-server-timeout]
         $self FailHeldPms $roomJid "The room did not answer"
         $self FailJoin $roomJid "The room did not answer"
@@ -3385,6 +3400,7 @@ tacky::type tacky_muc {
         array set opts {-command ""}
         array set opts $args
         set room [jid norm $opts(-jid)]
+        set before [if {[info exists Rooms($room)]} {dict get $Rooms($room) serial}]
         set JoiningHidden 1
         try {
             $self join {*}[dict remove $args -command]
@@ -3397,7 +3413,9 @@ tacky::type tacky_muc {
         } finally {
             set JoiningHidden 0
         }
-        if {[info exists Rooms($room)] && $opts(-command) ne ""} {
+        # (refused before it was made, it leaves the one that is out alone)
+        if {[info exists Rooms($room)] && [dict get $Rooms($room) serial] ne $before
+                && $opts(-command) ne ""} {
             set JoinResults($room) $opts(-command)
         } elseif {$opts(-command) ne ""} {
             {*}$opts(-command) [dict create error jid-malformed]
@@ -3418,8 +3436,12 @@ tacky::type tacky_muc {
         return $cmd
     }
 
-    proc EndJoinResult {cmd why} {
-        if {$cmd ne ""} { {*}$cmd [dict create error $why] }
+    # A room joined again meanwhile, by a listener of that event, is not to
+    # be taken for ended.
+    method EndJoinResult {roomJid cmd why} {
+        if {$cmd eq ""} return
+        if {[info exists Rooms($roomJid)]} { set why superseded }
+        {*}$cmd [dict create error $why]
     }
 
     # Answer a JoinHidden caller once.
@@ -4612,7 +4634,7 @@ tacky::type tacky_muc {
         set DestroyTold($roomJid) 1
         $self emit muc <Destroyed> -jid $roomJid -altRoom $altRoom -reason $reason
         $self ForgetHidden $roomJid
-        EndJoinResult $waiting destroyed
+        $self EndJoinResult $roomJid $waiting destroyed
         $self RoomGone $roomJid destroyed
     }
 
@@ -5704,15 +5726,36 @@ tacky::type tacky_muc {
         return $changed
     }
 
-    # The roster written to the store once the turn is over.
-    method AbsentSave {roomJid} {
-        if {[info exists AbsentSaveDue($roomJid)]} return
-        set AbsentSaveDue($roomJid) [tacky::clock after idle [mymethod AbsentWrite $roomJid]]
+    # The roster written to the store once the turn is over, but no sooner
+    # than AbsentSaveMs after its last write: a crowd that goes one by one is
+    # not a write each. With $now 1 as soon as the turn is over all the same:
+    # what must not stay in the store (AbsentHideJids).
+    method AbsentSave {roomJid {now 0}} {
+        if {[info exists AbsentSaveDue($roomJid)]} {
+            if {!$now} return
+            tacky::clock after cancel $AbsentSaveDue($roomJid)
+        }
+        set wait 0
+        if {!$now && [info exists AbsentSavedAt($roomJid)]} {
+            set wait [expr {$AbsentSavedAt($roomJid) + $AbsentSaveMs - [tacky::clock milliseconds]}]
+        }
+        # (longer than that: the clock was set back)
+        if {$wait <= 0 || $wait > $AbsentSaveMs} { set wait idle }
+        set AbsentSaveDue($roomJid) [tacky::clock after $wait [mymethod AbsentWrite $roomJid]]
+    }
+
+    # What is due is written now: the stream or the client ends.
+    method AbsentFlush {} {
+        foreach roomJid [array names AbsentSaveDue] {
+            tacky::clock after cancel $AbsentSaveDue($roomJid)
+            $self AbsentWrite $roomJid
+        }
     }
 
     method AbsentWrite {roomJid} {
         unset -nocomplain AbsentSaveDue($roomJid)
         if {![info exists Absent($roomJid)]} return
+        set AbsentSavedAt($roomJid) [tacky::clock milliseconds]
         catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$client account_id] muc_people $roomJid $Absent($roomJid)]]}
     }
@@ -5726,7 +5769,8 @@ tacky::type tacky_muc {
             tacky::clock after cancel $AbsentSaveDue($roomJid)
             unset AbsentSaveDue($roomJid)
         }
-        unset -nocomplain Absent($roomJid) AbsentAsked($roomJid) SendersCache($roomJid)
+        unset -nocomplain Absent($roomJid) AbsentAsked($roomJid) SendersCache($roomJid) \
+            AbsentSavedAt($roomJid)
         catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
             [$client account_id] muc_people $roomJid]]}
     }
@@ -5764,7 +5808,7 @@ tacky::type tacky_muc {
         }
         if {!$changed} { return 0 }
         set Absent($roomJid) $out
-        $self AbsentSave $roomJid
+        $self AbsentSave $roomJid 1
         return 1
     }
 
@@ -6067,44 +6111,57 @@ tacky::type tacky_muc {
         $self AbsentPut $roomJid $fields [expr {$affil in {owner admin member}}]
         if {[llength $codes] || $LeaveGraceMs <= 0} { return 0 }
         $self LeaveCancel $roomJid $nick
-        dict set Leaving($roomJid) $nick [dict create occ $occ \
+        set keys [$self LeaveKeys $occ]
+        foreach key $keys { dict set LeavingBy($roomJid) $key $nick 1 }
+        dict set Leaving($roomJid) $nick [dict create occ $occ keys $keys \
             timer [tacky::clock after $LeaveGraceMs [mymethod LeaveDone $roomJid $nick]]]
         return 1
     }
 
+    # What somebody is known again by, besides the nick.
+    method LeaveKeys {occ} {
+        set keys {}
+        set real [$self OccupantRealJid $occ]
+        if {$real ne ""} { lappend keys j:$real }
+        set occId [dict getdef $occ occupant_id ""]
+        if {$occId ne ""} { lappend keys o:$occId }
+        return $keys
+    }
+
     method LeaveDone {roomJid nick} {
-        if {![info exists Leaving($roomJid)] || ![dict exists $Leaving($roomJid) $nick]} return
-        dict unset Leaving($roomJid) $nick
-        if {![dict size $Leaving($roomJid)]} { unset Leaving($roomJid) }
-        $self PeopleChanged $roomJid
+        if {[$self LeaveCancel $roomJid $nick]} { $self PeopleChanged $roomJid }
     }
 
     # A leave still in its grace ends without being told: they are back
     # (under $nick, or the same real JID or occupant id).
     method LeaveBack {roomJid nick occ} {
         if {![info exists Leaving($roomJid)]} return
-        set real [$self OccupantRealJid $occ]
-        set occId [dict getdef $occ occupant_id ""]
-        dict for {n l} $Leaving($roomJid) {
-            set o [dict get $l occ]
-            if {$n eq $nick || ($real ne "" && [$self OccupantRealJid $o] eq $real)
-                    || ($occId ne "" && [dict getdef $o occupant_id ""] eq $occId)} {
-                $self LeaveCancel $roomJid $n
+        set back [dict create $nick 1]
+        foreach key [$self LeaveKeys $occ] {
+            if {[info exists LeavingBy($roomJid)] && [dict exists $LeavingBy($roomJid) $key]} {
+                set back [dict merge $back [dict get $LeavingBy($roomJid) $key]]
             }
         }
+        foreach n [dict keys $back] { $self LeaveCancel $roomJid $n }
     }
 
+    # 1 when $nick had a leave in its grace.
     method LeaveCancel {roomJid nick} {
-        if {![info exists Leaving($roomJid)] || ![dict exists $Leaving($roomJid) $nick]} return
+        if {![info exists Leaving($roomJid)] || ![dict exists $Leaving($roomJid) $nick]} { return 0 }
         tacky::clock after cancel [dict get $Leaving($roomJid) $nick timer]
+        foreach key [dict get $Leaving($roomJid) $nick keys] {
+            dict unset LeavingBy($roomJid) $key $nick
+            if {![dict size [dict get $LeavingBy($roomJid) $key]]} { dict unset LeavingBy($roomJid) $key }
+        }
         dict unset Leaving($roomJid) $nick
-        if {![dict size $Leaving($roomJid)]} { unset Leaving($roomJid) }
+        if {![dict size $Leaving($roomJid)]} { unset -nocomplain Leaving($roomJid) LeavingBy($roomJid) }
+        return 1
     }
 
     method LeavesDrop {roomJid} {
         if {![info exists Leaving($roomJid)]} return
         dict for {n l} $Leaving($roomJid) { tacky::clock after cancel [dict get $l timer] }
-        unset Leaving($roomJid)
+        unset -nocomplain Leaving($roomJid) LeavingBy($roomJid)
     }
 
     # The occupants of a stay the stream (or the room, unasked) ended, kept
@@ -6269,9 +6326,14 @@ tacky::type tacky_muc {
             jlog inform "muc: $roomJid refused the join as a channel with requirements; not joined"
             $self JoinResult $roomJid [dict create error $errorType]
             $self FailJoin $roomJid "A channel this client cannot join"
+            # (a listener of that may have joined it again: not this join)
+            set serial [dict get $Rooms($roomJid) serial]
             $self TellFailedJoin $roomJid
-            $self Abandon $roomJid
-            unset Rooms($roomJid)
+            if {[info exists Rooms($roomJid)] && [dict get $Rooms($roomJid) serial] == $serial} {
+                $self Abandon $roomJid
+                unset Rooms($roomJid)
+                $self FollowedAgain $roomJid
+            }
             $self ForgetHidden $roomJid
             $self emit muc <Error> -jid $roomJid -error feature-not-implemented -stanza ""
             # After the <Error>, which bookmarks reads as a join that failed.
@@ -6347,9 +6409,14 @@ tacky::type tacky_muc {
 
         # Clean up room tracking if we never joined
         if {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]} {
+            # (a listener of that may have joined it again: not this join)
+            set serial [dict get $Rooms($roomJid) serial]
             $self TellFailedJoin $roomJid
-            $self Abandon $roomJid
-            unset Rooms($roomJid)
+            if {[info exists Rooms($roomJid)] && [dict get $Rooms($roomJid) serial] == $serial} {
+                $self Abandon $roomJid
+                unset Rooms($roomJid)
+                $self FollowedAgain $roomJid
+            }
         }
 
         $self emit muc <Error> -jid $roomJid -error $errorType -stanza $stanza
@@ -6575,6 +6642,14 @@ tacky::type tacky_muc {
         }
     }
 
+    # Whether $nick is the one we have in the room, or asked for: as the
+    # server writes it (SameNick) where 110 says that the presence is ours,
+    # to the letter without, as another occupant may have a nick like ours.
+    method NamesUs {roomJid nick codes} {
+        set mine [dict get $Rooms($roomJid) nick]
+        expr {$nick eq $mine || 110 in $codes && [SameNick $nick $mine]}
+    }
+
     method OnUnavailable {roomJid nick stanza mucX} {
         $self MavStanza $roomJid $stanza
         set codes [$self ParseStatusCodes $mucX]
@@ -6609,7 +6684,7 @@ tacky::type tacky_muc {
         # refuses one with an error, so a removal of us before that answer
         # (a kick, a ban, membership revoked) ends an earlier stay.
         if {110 in $codes && ![dict get $Rooms($roomJid) joined]
-                && ($nick ne [dict get $Rooms($roomJid) nick]
+                && (![SameNick $nick [dict get $Rooms($roomJid) nick]]
                     || [string match ml* [xsearch $stanza -get @id]]
                     || $nick eq [dict get $Rooms($roomJid) stray]
                     || (![dict get $Rooms($roomJid) leaving] && 332 ni $codes
@@ -6640,7 +6715,7 @@ tacky::type tacky_muc {
             set altRoom [xsearch $destroyNode -get @jid]
             set destroyReason [xsearch $destroyNode reason -get body]
 
-            set ours [expr {$nick eq [dict get $Rooms($roomJid) nick]}]
+            set ours [$self NamesUs $roomJid $nick $codes]
             $self RoomDestroyed $roomJid $altRoom $destroyReason
             if {$ours} { $self OwnStanding $roomJid none 1 }
             return
@@ -6710,7 +6785,7 @@ tacky::type tacky_muc {
         }
 
         if {$isSelf} {
-            set ours [expr {$nick eq [dict get $Rooms($roomJid) nick]}]
+            set ours [$self NamesUs $roomJid $nick $codes]
             $self SelfLeft $roomJid \
                 [expr {![dict get $Rooms($roomJid) leaving]}] $codes
             # Put out for good: a subscription to the room goes with it
@@ -8674,7 +8749,7 @@ tacky::type tacky_muc {
         $self emit muc <Left> -jid $roomJid -nick $myNick \
             -involuntary $involuntary -codes $codes
         $self ForgetHidden $roomJid
-        EndJoinResult $waiting [expr {$involuntary ? "removed" : "left"}]
+        $self EndJoinResult $roomJid $waiting [expr {$involuntary ? "removed" : "left"}]
     }
 
     # A hidden room we are out of, its last events told, is hidden no
@@ -8698,6 +8773,20 @@ tacky::type tacky_muc {
         # The next stay asks the room's lists again.
         unset -nocomplain AbsentAsked($roomJid)
         $self CancelJoinTimer $roomJid
+        $self FollowedAgain $roomJid
+    }
+
+    # The record of a stay or a join is gone, and a room we follow answers
+    # from its events again (MembersHome): its members, and the lists asked
+    # of it, were the stay's to keep meanwhile. They are not known now, and
+    # are asked again when wanted (omemo PlanRoom).
+    method FollowedAgain {roomJid} {
+        if {[info exists Rooms($roomJid)] || ![info exists SubRooms($roomJid)]
+                || [dict getdef $SubRooms($roomJid) memberList none] eq "none"} return
+        dict set SubRooms($roomJid) members {}
+        dict set SubRooms($roomJid) memberList none
+        dict set SubRooms($roomJid) memberSerial [incr MemberSerial]
+        $self EmitMembers $roomJid
     }
 
     # A stay of ours in $roomJid (joined, not hidden) is ending: its nick

@@ -2729,6 +2729,8 @@ tacky::type tacky_groupcall {
     }
 
     method OnHostedJoined {room video result} {
+        # A later join of the same room stands, and has its own answer.
+        if {[dict getdef $result error ""] eq "superseded"} return
         if {![info exists Calls($room)]} {
             # Left while we were getting in.
             if {![dict exists $result error]} { $client muc leave -jid $room }
