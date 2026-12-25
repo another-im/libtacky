@@ -340,12 +340,14 @@ test sync-three-a-refused-item-is-judged-by-what-it-was-refused-by \
     {an item refused by an event after the read (sync.tcl Unopened) is worth another read once what judged it changed since that moment, not since the read: the signer's trust, whether an own device is verified, whether the signer is on our list; with all as it was it is not} \
     {*}$::three::env -body {
         set k [::three::keys 1]
-        foreach who {a b c} { ::three::up $who }
-        ::three::put b verified $k B
         set jid $::three::ACC
-        set T [::c sync tier verified]
         set bid [::tacky_sync::BidOf tacky $k]
+        # As b sealed it, before another device seals it anew.
+        ::three::up b
+        ::three::put b verified $k B
         set item [::three_pep item $jid https://ns.another.im/sync/0#verified $bid]
+        foreach who {a c} { ::three::up $who }
+        set T [::c sync tier verified]
         # c verified, which ends blind trust, and b's item refused then.
         ::c omemo SetTrust -jid $jid -device [::three::dev c] -state trusted
         ::three::settle
