@@ -2658,7 +2658,8 @@ tacky::type tacky_matrix {
         if {$loc ne ""} {
             $self Enqueue $chat [$self LocationJob $ts $opts(-body) $loc $replyEvid]
         } else {
-            $self Enqueue $chat [dict create kind message oid $ts body $opts(-body) reply $replyEvid]
+            $self Enqueue $chat [dict create kind message oid $ts body $opts(-body) reply $replyEvid \
+                names [expr {[info exists opts(-mentions)] && [llength $opts(-mentions)]}]]
         }
         return $ts
     }
@@ -4056,6 +4057,12 @@ tacky::type tacky_matrix {
             j event -ns $evNs -type m.room.encrypted \
                 -body [::tacky::xmpp::matrix::jtext $ev]
             j origin-id -ns urn:xmpp:sid:0 -id $oid
+            # As under OMEMO (message.tcl BuildMessageStanza). A gateway reads
+            # the event itself; a reaction is no content.
+            if {!$gw && $mtype eq "groupchat" && [dict get $job kind] in {message edit file location}} {
+                j #as-is [content::mention_sign [expr {[dict get $job kind] ne "edit"
+                    && ([dict getdef $job reply ""] ne "" || [dict getdef $job names 0])}]]
+            }
             j store -ns urn:xmpp:hints
         }]
         dict set Outstanding $oid [list $chat [dict get $job kind] [dict getdef $job sas ""] \

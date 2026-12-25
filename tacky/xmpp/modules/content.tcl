@@ -7,6 +7,7 @@
 #
 # Public procs:
 #   content::no_push_node kind        -> <no-push xmlns='https://ns.another.im/hints/0'/>
+#   content::mention_sign any         -> <mention xmlns='https://ns.another.im/hints/0'/>
 #                                        (hints-0.md), for beside a
 #                                        message's encryption
 #   content::contact_node card        -> <contact/> of a card {jid name tel}
@@ -45,6 +46,26 @@ namespace eval content {
 
 # <no-push/>: the push service skips the message (hints-0.md). Always
 # written outside any encryption.
+# <mention any='1|0'/>: what an encrypted group message says in the clear of
+# whom it names, to the push services on its way: that somebody is (a
+# mention of any kind, a reply), never who (hints-0.md §4.4).
+proc content::mention_sign {any} {
+    variable NS_HINTS
+    j mention -ns $NS_HINTS -any [expr {$any ? 1 : 0}]
+}
+
+# Whether the content NODES (message.tcl MentionNodes) name somebody.
+proc content::names_somebody {nodes} {
+    foreach n $nodes {
+        set tag [dict get $n tag]
+        set ns [dict get $n ns]
+        if {$tag eq "mention" && $ns eq "urn:xmpp:mentions:0"
+                || $tag eq "reference" && $ns eq "urn:xmpp:reference:0"
+                    && [xsearch $n -get @type] eq "mention"} { return 1 }
+    }
+    return 0
+}
+
 proc content::no_push_node {kind} {
     variable NS_HINTS
     j no-push -ns $NS_HINTS -kind $kind

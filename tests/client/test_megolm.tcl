@@ -494,6 +494,29 @@ test megolm-a-room-is-a-megolm-room-of-its-members \
     } -result [list 1 0 1 groupchat orchard@rooms.capulet.lit {juliet@capulet.lit romeo@montague.lit} \
         {{under the trees}} {{under the trees}} {{under the trees}} matrix 0 1]
 
+test megolm-the-sign-of-a-mention \
+    {a room's Megolm message says in the clear whether it names somebody (hints-0.md): 0 for plain words, 1 for a mention, for a reply; none in a one-to-one chat} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+        foreach cl {c e d} { ::mgx::join $cl $::mgx::ROOM }
+        c matrix set_encrypted -jid $::mgx::ROOM
+        c matrix set_encrypted -jid $::mgx::ROMEO
+        ::mgx::pump
+        set chat $::mgx::ROOM?join
+        set ts [c message send -chat $chat -body plain]
+        ::mgx::pump
+        c message send -chat $chat -body "@romeo hi" -mentions [list [dict create begin 0 end 6 uri xmpp:$::mgx::ROMEO]]
+        ::mgx::pump
+        c message send -chat $chat -body yes -reply_to_id [row_id_of c $chat $ts]
+        ::mgx::pump
+        c message send -chat $::mgx::ROMEO -body alone
+        ::mgx::pump
+        lmap ev [::mgx::wrote c event $::mgx::NS] {
+            list [xsearch $ev -get @type] [xsearch $ev mention -ns https://ns.another.im/hints/0 -get @any]
+        }
+    } -result {{groupchat 0} {groupchat 1} {groupchat 1} {chat {}}}
+
 test megolm-a-room-authors-by-its-occupant-list \
     {since 1.3.0 (FR13 C6): the author of a room's event is whom the room's presence showed behind the nick, not the <x muc#user><item jid/> the stanza carries: romeo naming juliet there is still romeo} \
     {*}$::mgx::common -body {
