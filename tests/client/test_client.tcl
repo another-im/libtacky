@@ -787,6 +787,21 @@ test client-durable-once-per-batch {a batch of inbound stanzas is followed by on
         list $before [c.conn get_durables]
     } -result {0 1}
 
+test client-durable-before-a-sign-out {what came just before a sign-out is stored and said durable before the stream closes, so the last <a/> counts it; with nothing waiting nothing is said; a sign-out asked for while a stanza is handled leaves that one uncounted} \
+    {*}$common \
+    -body {
+        set out [list]
+        foreach i {1 2 3} { c.conn feed [j message -from bob@example.com/p -to user@example.com/res -type chat -id m$i { j body -body hi }] }
+        set before [c.conn get_durables]
+        c disconnect
+        lappend out [expr {[c.conn get_durables] - $before}] [[c store] holding]
+        c disconnect
+        lappend out [expr {[c.conn get_durables] - $before}]
+        c bus subscribe signout message:<New> [list apply {{args} { c disconnect }}]
+        c.conn feed [j message -from bob@example.com/p -to user@example.com/res -type chat -id m4 { j body -body hi }]
+        lappend out [expr {[c.conn get_durables] - $before}]
+    } -result {1 0 1 1}
+
 # A burst's writes share one commit, made before the durable that acks them
 # (tacky_store hold; the user, 2026-10-21: a resume after a sleep a minute
 # behind the phone, a commit an fsync and 8.7 ms on a btrfs home).

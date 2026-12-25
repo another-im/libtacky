@@ -1151,6 +1151,10 @@ tacky::type tacky_client {
 
     method disconnect {} {
         if {$conn eq ""} return
+        # What was handled is stored first, so the close's last <a/> counts
+        # it: a server keeps or tells again what is left out. Not from
+        # within a stanza's handling, which that would count half done.
+        if {$DurableAfter ne "" && !$InStanza} { catch {$self Durable} }
         $conn close
     }
 
@@ -2136,9 +2140,16 @@ tacky::type tacky_client {
         return
     }
 
+    # 1 while a stanza of the stream is handled (disconnect).
+    variable InStanza 0
     method OnStanza {stanza} {
         $self DurableSoon
-        $self HandleStanza $stanza
+        set InStanza 1
+        try {
+            $self HandleStanza $stanza
+        } finally {
+            set InStanza 0
+        }
     }
 
     # OnStanza's handling of one stanza, without its part in the ack
