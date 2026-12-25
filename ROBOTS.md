@@ -1856,7 +1856,12 @@ No rig server names the feature: the sealed path is unit-tested only.
 reaction is sealed wherever everybody who has to read it has OMEMO 2, in
 rooms and MUX channels too. message.tcl SendReactions plans it as a
 message (`omemo encrypt_bodiless`) and asks no server; one device on 0.3
-alone, ours among them, sends it in the clear, once. It has no `<body/>`
+alone, ours among them, sends it in the clear, once -- unless our set on that
+message went sealed before (`message_reaction.seal`, HeldReactions' `sealed`):
+readers of that take no clear one in its place, so it goes sealed for the
+OMEMO 2 devices with the clear set beside it for the rest, one stanza without
+the XEP-0380 marker, as a shared pin does (ReactionForm). A reader that opens
+the envelope (1.4 too) drops what is beside it. It has no `<body/>`
 beside the envelope, as a sealed retraction or timer has none: mod_apush
 and callinbox.tcl count an OMEMO 2 message with a body as a new message.
 HeldReactions keeps what waits for keys, in the store. What comes in the
@@ -1873,7 +1878,7 @@ seals in this chat" refuse the clear ones on other messages: it would lose
 those of their 1.4 device, of a chat a 0.3 device joined, and all from before
 their upgrade that a new device reads in the archive. The price, known: a
 sealed reaction changed or taken back later in the clear (on a 1.4 device,
-or by any version once a 0.3 device is in the chat) stands for those who
+or in a chat whose encryption was switched off since) stands for those who
 read the sealed one.
 
 **The record of an own OMEMO send (2026-11-09, since 1.2.5, interop#9

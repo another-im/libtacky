@@ -133,7 +133,7 @@ tacky::type tacky_message {
     typevariable SignalHoldMs 15000
     typevariable MaxHeldSignals 256
     # Our reaction sets waiting for the keys of their chat (SendReactions):
-    # {chat target} -> {emojis rid sender old at}, the newest set per message;
+    # {chat target} -> {emojis rid sender old at sealed}, the newest set per message;
     # `old` is the set before the first one held, what a refusal goes back
     # to. Kept in the store too (module REACTIONS_HELD), so one made just
     # before the client went is not lost; one the session was given stays
@@ -15708,9 +15708,12 @@ tacky::type tacky_message {
         if {$carrier ne ""} { $client $carrier Sendable $chatJid "a reaction" }
         set old [$messagestore ownReactions $chatJid $targetId $ownId]
         set key [list $chatJid $targetId]
+        # Whether the set its readers have of us went sealed (ReactionForm).
+        set wasSealed [expr {[$messagestore ownReactionSeal $chatJid $targetId $ownId] ni {"" -}}]
         # The set the peer has: one that has not left is replaced by this one.
         if {[dict exists $HeldReactions $key] && [$self RecallOp [dict get $HeldReactions $key rid]]} {
             set old [dict get $HeldReactions $key old]
+            set wasSealed [dict getdef [dict get $HeldReactions $key] sealed 0]
             $self HoldReactions $key ""
         }
         # Sealed by us until it goes in the clear (SendReactions), so that
@@ -15732,7 +15735,7 @@ tacky::type tacky_message {
             $client $carrier React $chatJid $targetTs $old $emojis
             return
         }
-        set why [$self SendReactions $chatJid $targetId $emojis [new_wire_id] $ownId $old]
+        set why [$self SendReactions $chatJid $targetId $emojis [new_wire_id] $ownId $old $wasSealed]
         if {$why ne ""} {
             return -code error -errorcode {MESSAGE REACTION ENCRYPT} "the reaction was not sent: $why"
         }
@@ -15954,11 +15957,16 @@ tacky::type tacky_message {
     # whatever the servers say of sealed signals): sealed in an OMEMO 2
     # envelope where every device it is keyed for has one, in the clear
     # where one is on 0.3 alone, which could read it nowhere else -- one or
-    # the other, never both. Without the keys yet it waits for them as a
+    # the other. But where our set there before went sealed ($wasSealed), a
+    # reader takes none in the clear in its place (messagestore applyReaction):
+    # the new one goes sealed for the OMEMO 2 devices with the same set in the
+    # clear beside it for the others, in one stanza, as a shared pin does
+    # (chats.tcl): who opens the envelope takes nothing from beside it, who
+    # reads 0.3 alone sees no more than the clear one. Without the keys yet it waits for them as a
     # message does (HeldReactions), the newest set per message alone; where
     # nobody can be reached it is refused as a message is, never sent in
     # the clear.
-    method SendReactions {chatJid targetId emojis rid sender old} {
+    method SendReactions {chatJid targetId emojis rid sender old {wasSealed 0}} {
         set key [list $chatJid $targetId]
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         set node [j reactions -ns urn:xmpp:reactions:0 -id $targetId {
@@ -15970,13 +15978,13 @@ tacky::type tacky_message {
         # by the mode: in the clear where the lobby turned out so, under the
         # condition a line's stamp falls by (LobbyNote's mark).
         set forMode [expr {$waited && [dict getdef [dict get $HeldReactions $key] lobby 0]}]
-        lassign [$self ReactionForm $chatJid $msgType $node [expr {$waited && !$forMode}]] form what
+        lassign [$self ReactionForm $chatJid $msgType $node [expr {$waited && !$forMode}] $wasSealed] form what beside
         # Sealing it told of keys (an omemo event), and the flush that set
         # off has sent it already.
         if {$waited && (![dict exists $HeldReactions $key] || [dict get $HeldReactions $key rid] ne $rid)} { return "" }
         if {$form eq "wait"} {
             jlog debug "message: a reaction in $chatJid waits for its OMEMO keys"
-            set held [dict create emojis $emojis rid $rid sender $sender old $old at $at]
+            set held [dict create emojis $emojis rid $rid sender $sender old $old at $at sealed $wasSealed]
             if {$forMode || ([$self LobbyPending $chatJid] && [dict exists [$self LobbyMarks] $chatJid])} {
                 dict set held lobby 1
             }
@@ -15988,7 +15996,7 @@ tacky::type tacky_message {
         # clear it goes by the mode then, as one that waited for a mode.
         if {$form ne "refused" && [IsRoomChatJid $chatJid]
                 && ![catch {$client muc WaitsOutside [RoomOfChat $chatJid]} out] && $out} {
-            set held [dict create emojis $emojis rid $rid sender $sender old $old at $at \
+            set held [dict create emojis $emojis rid $rid sender $sender old $old at $at sealed $wasSealed \
                 room [tacky::clock milliseconds]]
             if {$form eq "clear"} { dict set held lobby 1 }
             $self HoldReactions $key $held
@@ -15998,7 +16006,7 @@ tacky::type tacky_message {
         }
         # Kept until the server has it ("Changes that wait"); in a chat in the
         # clear it goes, should it go again, by the mode it finds.
-        set held [dict create emojis $emojis rid $rid sender $sender old $old at $at]
+        set held [dict create emojis $emojis rid $rid sender $sender old $old at $at sealed $wasSealed]
         if {$form eq "clear"} { dict set held lobby 1 }
         # Behind a line or a change that has not left.
         if {!$waited && $form ne "refused" && [$self ChangeQueues $chatJid]} {
@@ -16021,15 +16029,15 @@ tacky::type tacky_message {
             set targetTs [$messagestore ownReactionClear $chatJid $targetId]
             if {$targetTs ne ""} { $self EmitReactionPatch $chatJid $targetTs }
         }
-        $self WriteReactions $toJid $msgType $node $rid $what
+        $self WriteReactions $toJid $msgType $node $rid $what $beside
         return ""
     }
 
-    # How the reactions $node go to $chatJid: `clear`, {sealed ENC} (ENC the
-    # :2 element), `wait` while keys are fetched, {refused WHY}. $held: the
+    # How the reactions $node go to $chatJid: `clear`, {sealed ENC BESIDE} (ENC
+    # the :2 element; BESIDE 1: the clear set beside it, SendReactions), `wait` while keys are fetched, {refused WHY}. $held: the
     # set waited for keys; the chat since switched to the clear by the user
     # refuses it, as it fails a message parked so (OnOmemoSwitchedOff).
-    method ReactionForm {chatJid msgType node held} {
+    method ReactionForm {chatJid msgType node held {wasSealed 0}} {
         set mode [$self OutgoingEncMode $chatJid $msgType]
         if {![Encrypts $mode]} {
             if {$held && ![$self PlainByDefault $chatJid]} {
@@ -16037,8 +16045,17 @@ tacky::type tacky_message {
             }
             return clear
         }
-        if {![catch {$self SealAs $mode encrypt_bodiless $chatJid [list $node]} enc opts]} {
-            return [expr {$enc eq "" ? "clear" : [list sealed $enc]}]
+        if {![catch {
+            set beside 0
+            set enc [$self SealAs $mode encrypt_bodiless $chatJid [list $node]]
+            if {$enc eq "" && $wasSealed} {
+                set enc [$self SealAs $mode encrypt_bodiless $chatJid [list $node] all]
+                # Nothing in the clear where the chat takes none.
+                set beside [expr {![$self MustEncrypt $chatJid]}]
+            }
+            set enc
+        } enc opts]} {
+            return [if {$enc eq ""} {string cat clear} else {list sealed $enc $beside}]
         }
         if {[lindex [dict getdef $opts -errorcode {}] 0] eq "TACKY_OMEMO_NOT_READY"} { return wait }
         if {[$self PlainByDefault $chatJid]} { return clear }
@@ -16108,7 +16125,8 @@ tacky::type tacky_message {
             $self HoldReactions $key ""
             return 1
         }
-        $self SendReactions $chatJid $targetId $emojis [dict get $held rid] $sender [dict get $held old]
+        $self SendReactions $chatJid $targetId $emojis [dict get $held rid] $sender [dict get $held old] \
+            [dict getdef $held sealed 0]
         expr {![dict exists $HeldReactions $key] || [dict exists $OpWired [dict get $HeldReactions $key rid]]}
     }
 
@@ -16117,12 +16135,18 @@ tacky::type tacky_message {
     # and no fallback body: a client that cannot read it shows nothing, and
     # a push service or a locked device counts an OMEMO 2 message with a
     # body as a new message (hints-0.md, callinbox.tcl notice).
-    method WriteReactions {toJid msgType node rid {enc ""}} {
+    # $beside 1: the clear set too, and no XEP-0380 marker, by which a client
+    # without OMEMO 2 would show a message it cannot read (chats.tcl).
+    method WriteReactions {toJid msgType node rid {enc ""} {beside 0}} {
         $client write [j message -to $toJid -type $msgType -id $rid {
             j origin-id -ns urn:xmpp:sid:0 -id $rid
             if {$enc ne ""} {
                 j #as-is $enc
-                j encryption -ns urn:xmpp:eme:0 -namespace [SealedNs $enc]
+                if {$beside eq "1"} {
+                    j #as-is $node
+                } else {
+                    j encryption -ns urn:xmpp:eme:0 -namespace [SealedNs $enc]
+                }
             } else {
                 j #as-is $node
             }
