@@ -22,7 +22,8 @@ ours_props() {
   cat >> "$out" <<PROPS
 
 #### The rig's (tests/servers/openfire/ours.sh)
-${S2S_PROPS}
+# federation as the image has it, unless a peer rig is named
+$([ -z "${XMPP_S2S_PEERS-}" ] || echo "$S2S_PROPS")
 # any component domain, with _lib.sh's secret
 xmpp.component.permission = blacklist
 xmpp.component.defaultSecret = ${XMPP_COMPONENT_SECRET}

@@ -169,6 +169,112 @@ namespace eval ::test::catchup_int {
         -cleanup { ::test::catchup_int::cleanup }
     }
 
+    # What the person has once nothing has moved for ten seconds: for each
+    # sender of $want (user {body ...}) whether its chat holds those lines,
+    # once, in that order, with no hole cutting the page, and how many it
+    # counts unread; {} for a chat as it should be.
+    proc whatIsHeld {want unread} {
+        variable ME
+        variable HOST
+        variable TIMEOUT
+        set c [tacky client $ME]
+        set seen ""
+        set still 0
+        set deadline [expr {[clock milliseconds] + $TIMEOUT}]
+        while {$still < 10 && [clock milliseconds] < $deadline} {
+            set now {}
+            foreach u [dict keys $want] {
+                lappend now [llength [dict get [$c message messagestore get latest $u@$HOST 1000] messages]]
+            }
+            set still [expr {$now eq $seen ? $still + 1 : 0}]
+            set seen $now
+            after 1000 {set ::test::catchup_int::tick 1}
+            vwait ::test::catchup_int::tick
+        }
+        set bad {}
+        dict for {u lines} $want {
+            set page [$c message messagestore get latest $u@$HOST 1000]
+            set all [lmap m [dict get $page messages] { ::test::helpers::msgText $m }]
+            set got [lmap b $all { if {$b ni $lines} continue; set b }]
+            # Our Openfire's offline store gives lines of one millisecond in
+            # no fixed order (its fault, RFC 6120 10.1): there each once.
+            if {[info exists ::env(XMPP_OPENFIRE_OURS)]} {
+                set got [lsort -dictionary $got]
+                set lines [lsort -dictionary $lines]
+            }
+            if {$got ne $lines} {
+                set at 0
+                while {[lindex $got $at] eq [lindex $lines $at]} { incr at }
+                lappend bad [list $u [llength $got] of [llength $lines] once [llength [lsort -unique $got]] \
+                    differs $at got [lrange $got $at $at+3]]
+            }
+            if {[dict getdef $page bounded 0]} { lappend bad [list $u bounded] }
+            set n [$c message messagestore unreadCount $u@$HOST]
+            if {[dict exists $unread $u] && $n != [dict get $unread $u]} { lappend bad [list $u unread $n] }
+        }
+        return $bad
+    }
+    # <New>s told more than once for one line since [arm].
+    proc arm {} {
+        variable ME
+        variable Told {}
+        set ::test::catchup_int::NewTag [tacky listen message <New> -acc $ME {apply {{ev} {
+            lappend ::test::catchup_int::Told [::test::helpers::msgText [dict get $ev -message]]
+        }}}]
+    }
+    proc toldTwice {} {
+        variable Told
+        set n {}
+        foreach b $Told { dict incr n $b }
+        dict filter $n script {k v} { expr {$v > 1} }
+    }
+    proc again {} {
+        variable ME
+        variable HOST
+        variable TIMEOUT
+        if {"juliet@$HOST" ni [tacky account list]} {
+            tacky account add -acc juliet@$HOST -password [pass juliet] -domain $HOST -username juliet
+            tacky account enable -acc juliet@$HOST
+            wait_events [list [list message <CatchupDone> -acc juliet@$HOST -jid ""]] $TIMEOUT
+        }
+        set full [[tacky client $ME] cget -jid]
+        tacky account disable -acc $ME
+        gone $full
+        comeBack
+    }
+
+    test catchup-int-the-person-has-the-backlog \
+        {the 600 missed messages, whoever brings them (the walk, or the server's offline store live): each chat holds its 200, once, in order, with no hole and counted unread, no line told twice; the same after the next sign-in} \
+        {*}$common -constraints withServer -body {
+            variable SENDERS
+            variable EACH
+            set want {}
+            set unread {}
+            foreach u $SENDERS {
+                for {set i 0} {$i < $EACH} {incr i} { dict lappend want $u "$u $i" }
+                dict set unread $u [expr {$EACH + ($u eq "juliet")}]
+            }
+            arm
+            comeBack
+            set first [whatIsHeld $want $unread]
+            again
+            list $first [whatIsHeld $want $unread] [toldTwice]
+        } -result {{} {} {}}
+
+    test catchup-int-the-person-has-the-backlog-on-a-fresh-account \
+        {a fresh account's missed messages, whoever brings them: held once, in order, with no hole, none told twice; the same after the next sign-in} \
+        -setup { ::test::catchup_int::setupFresh } -cleanup { ::test::catchup_int::cleanup } \
+        -constraints withServer -body {
+            set tag $::test::catchup_int::freshTag
+            set lines {}
+            for {set i 0} {$i < 30} {incr i} { lappend lines "fresh $i $tag" }
+            arm
+            comeBack
+            set first [whatIsHeld [dict create romeo $lines] {}]
+            again
+            list $first [whatIsHeld [dict create romeo $lines] {}] [toldTwice]
+        } -result {{} {} {}}
+
     test catchup-int-backlog-comes-back-whole-and-in-order \
         {a backlog of 600 messages from three contacts, sent while the account was away, is stored whole by the forward walk, each chat in the order it was sent} \
         {*}$common -constraints withServer -body {
