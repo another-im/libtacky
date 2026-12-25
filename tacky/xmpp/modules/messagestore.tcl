@@ -78,6 +78,10 @@
 # way leaves nothing behind. What stays above the SQL is the shape of the
 # results and the one enrichment step, RowToDict.
 #
+# `own_id=+$x`, with the plus: compared bare, a bound value stands against the
+# '' of the partial index on own_id='' (chat_message_no_ids), and SQLite
+# prepares the statement anew at every run, five times the cost of the lookup.
+#
 # Binding: a `$name` in a statement is the Tcl variable of the method running
 # it (tclsqlite's rule); one that is unset binds NULL, which is how an
 # optional filter is left out. Every timestamp and count goes through Int so
@@ -798,7 +802,7 @@ tacky::type tacky_messagestore {
                         ORDER BY +timestamp LIMIT 1}] \
                     [$db eval {SELECT timestamp, server_status FROM chat_message
                         WHERE account_id=$account AND chat_jid=$jid AND kind='message'
-                          AND own_id != '' AND own_id=$own_id
+                          AND own_id != '' AND own_id=+$own_id
                         ORDER BY +timestamp LIMIT 1}] \
                     [$db eval {SELECT timestamp, server_status FROM chat_message
                         WHERE account_id=$account AND chat_jid=$jid AND kind='message'
@@ -1274,7 +1278,7 @@ tacky::type tacky_messagestore {
             UNION ALL
             SELECT MIN(+timestamp) AS t FROM chat_message
                 WHERE account_id = $account AND chat_jid = $jid AND kind = 'message'
-                  AND own_id != '' AND own_id = $thread)}
+                  AND own_id != '' AND own_id=+$thread)}
     }
 
     # {rows bounded} -> {messages $dicts bounded $b}.
@@ -1448,7 +1452,7 @@ tacky::type tacky_messagestore {
                       AND origin_id != '' AND origin_id=$replyId}] \
                 [$db eval {SELECT timestamp, from_jid FROM chat_message
                     WHERE account_id=$account AND chat_jid=$jid AND kind='message'
-                      AND own_id != '' AND own_id=$replyId}] \
+                      AND own_id != '' AND own_id=+$replyId}] \
                 [$db eval {SELECT timestamp, from_jid FROM chat_message
                     WHERE account_id=$account AND chat_jid=$jid AND kind='message'
                       AND wire_id != '' AND wire_id=$replyId}]] {
@@ -1484,7 +1488,7 @@ tacky::type tacky_messagestore {
                       AND server_id='' AND from_jid=$replyTo}] \
                 [$db eval {SELECT timestamp FROM chat_message
                     WHERE account_id=$account AND chat_jid=$jid AND kind='message'
-                      AND own_id != '' AND own_id=$replyId
+                      AND own_id != '' AND own_id=+$replyId
                       AND server_id='' AND from_jid=$replyTo}] \
                 [$db eval {SELECT timestamp FROM chat_message
                     WHERE account_id=$account AND chat_jid=$jid AND kind='message'
@@ -1505,7 +1509,7 @@ tacky::type tacky_messagestore {
         if {$media eq "__derive__"} { set media [MediaKinds $attachments $url] }
         $db eval {UPDATE chat_message SET body=$url, raw_xml=$rawXml, attachments=$attachments,
                 server_status='pending', encryption=$encryption, media=$media
-            WHERE account_id=$account AND chat_jid=$jid AND own_id != '' AND own_id=$ownId AND server_status='uploading'}
+            WHERE account_id=$account AND chat_jid=$jid AND own_id != '' AND own_id=+$ownId AND server_status='uploading'}
         return
     }
 
@@ -1524,7 +1528,7 @@ tacky::type tacky_messagestore {
     method markUploadFailed {jid ownId {text ""} {reason upload}} {
         $db eval {UPDATE chat_message SET server_status='failed', fail_reason=$reason,
                 fail_text=$text
-            WHERE account_id=$account AND chat_jid=$jid AND own_id != '' AND own_id=$ownId AND server_status='uploading'}
+            WHERE account_id=$account AND chat_jid=$jid AND own_id != '' AND own_id=+$ownId AND server_status='uploading'}
         return [$db changes]
     }
 
@@ -1599,7 +1603,7 @@ tacky::type tacky_messagestore {
     # Retry: a failed upload back to uploading, its reason gone with it.
     method markUploading {jid ownId} {
         $db eval {UPDATE chat_message SET server_status='uploading', fail_reason='', fail_text=''
-            WHERE account_id=$account AND chat_jid=$jid AND own_id != '' AND own_id=$ownId AND server_status='failed'}
+            WHERE account_id=$account AND chat_jid=$jid AND own_id != '' AND own_id=+$ownId AND server_status='failed'}
         return
     }
 
@@ -1690,11 +1694,11 @@ tacky::type tacky_messagestore {
             foreach oid $ownIds {
                 if {$oid eq ""} continue
                 foreach {chatJid ts} [$db eval {SELECT chat_jid, timestamp FROM chat_message
-                        WHERE account_id=$account AND own_id != '' AND own_id=$oid AND server_status='pending'}] {
+                        WHERE account_id=$account AND own_id != '' AND own_id=+$oid AND server_status='pending'}] {
                     lappend rows [dict create chat_jid $chatJid timestamp $ts]
                 }
                 $db eval {UPDATE chat_message SET server_status=''
-                    WHERE account_id=$account AND own_id != '' AND own_id=$oid AND server_status='pending'}
+                    WHERE account_id=$account AND own_id != '' AND own_id=+$oid AND server_status='pending'}
             }
         }
         return $rows
@@ -1707,7 +1711,7 @@ tacky::type tacky_messagestore {
     method pendingChatsOf {ownId} {
         if {$ownId eq ""} { return {} }
         Hinted eval $db {SELECT DISTINCT chat_jid FROM chat_message INDEXED BY chat_message_pending
-            WHERE account_id=$account AND own_id != '' AND own_id=$ownId
+            WHERE account_id=$account AND own_id != '' AND own_id=+$ownId
               AND kind='message' AND server_status='pending'}
     }
 
@@ -1768,7 +1772,7 @@ tacky::type tacky_messagestore {
         if {$targetId eq ""} { return "" }
         set ts [One $db {SELECT timestamp FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
-              AND own_id != '' AND own_id=$targetId ORDER BY +timestamp LIMIT 1}]
+              AND own_id != '' AND own_id=+$targetId ORDER BY +timestamp LIMIT 1}]
         if {$ts eq ""} {
             set ts [One $db {SELECT timestamp FROM chat_message
                 WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
@@ -2890,7 +2894,7 @@ tacky::type tacky_messagestore {
         if {$ts ne ""} { return $ts }
         set ts [One $db {SELECT timestamp FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
-              AND own_id != '' AND own_id=$targetId ORDER BY +timestamp LIMIT 1}]
+              AND own_id != '' AND own_id=+$targetId ORDER BY +timestamp LIMIT 1}]
         if {$ts ne ""} { return $ts }
         set ts [One $db {SELECT timestamp FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
@@ -3146,7 +3150,7 @@ tacky::type tacky_messagestore {
                 || [Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
                     AND chat_jid=$chatJid AND origin_id != '' AND origin_id=$id LIMIT 1}]
                 || [Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
-                    AND chat_jid=$chatJid AND own_id != '' AND own_id=$id LIMIT 1}]} {
+                    AND chat_jid=$chatJid AND own_id != '' AND own_id=+$id LIMIT 1}]} {
                 return 1
             }
         }
@@ -3288,7 +3292,7 @@ tacky::type tacky_messagestore {
     method markArchivedOwn {chatJid serverId ownId occ} {
         if {$serverId eq "" || $ownId eq ""} { return "" }
         if {[Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
-                AND chat_jid=$chatJid AND own_id != '' AND own_id=$ownId LIMIT 1}]} { return "" }
+                AND chat_jid=$chatJid AND own_id != '' AND own_id=+$ownId LIMIT 1}]} { return "" }
         set ts [One $db {SELECT timestamp FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND server_id != '' AND server_id=$serverId AND own_id=''
@@ -3339,7 +3343,7 @@ tacky::type tacky_messagestore {
                 encryption != '' OR body=$body, edited_ts != 0 OR retracted != 0 FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND origin_id != '' AND origin_id=$originId AND from_jid=$fromJid
-              AND own_id='' AND server_id != $serverId
+              AND own_id='' AND server_id != +$serverId
             ORDER BY +timestamp}] {
             if {$same || ($changed && [$db exists {SELECT 1 FROM message_revision
                     WHERE account_id=$account AND chat_jid=$chatJid AND target_ts=$ts
@@ -4049,7 +4053,7 @@ tacky::type tacky_messagestore {
                         ORDER BY +timestamp LIMIT 1}] \
                     [$db eval {SELECT timestamp, server_status, server_id, unreadable FROM chat_message
                         WHERE account_id=$account AND chat_jid=$jid AND kind='message'
-                          AND own_id != '' AND own_id=$ownId
+                          AND own_id != '' AND own_id=+$ownId
                         ORDER BY +timestamp LIMIT 1}]] {
                 if {$dupTs eq "" || $ts < $dupTs} {
                     lassign [list $ts $st $sid [expr {$ur in $Reopenable}]] dupTs status rowSid sealed
@@ -4066,7 +4070,7 @@ tacky::type tacky_messagestore {
                 if {$orig ne $ownId} {
                     set ts [One $db {SELECT timestamp FROM chat_message
                         WHERE account_id=$account AND chat_jid=$jid AND kind='message'
-                          AND own_id != '' AND own_id=$orig
+                          AND own_id != '' AND own_id=+$orig
                         ORDER BY +timestamp LIMIT 1}]
                     if {$ts ne ""} {
                         return [dict create verdict duplicate stored_ts $ts sid_filled 0 sealed 0]
@@ -4962,7 +4966,7 @@ tacky::type tacky_messagestore {
                       AND server_id != '' AND server_id=$targetId ORDER BY +timestamp}] \
                 [Rows $db {SELECT COLS FROM chat_message
                     WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
-                      AND own_id != '' AND own_id=$targetId ORDER BY +timestamp}] \
+                      AND own_id != '' AND own_id=+$targetId ORDER BY +timestamp}] \
                 [Rows $db {SELECT COLS FROM chat_message
                     WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
                       AND origin_id != '' AND origin_id=$targetId ORDER BY +timestamp}] \
@@ -5425,7 +5429,7 @@ tacky::type tacky_messagestore {
     method rowByOwnId {chatJid ownId} {
         if {$ownId eq ""} { return "" }
         lindex [Rows $db {SELECT COLS FROM chat_message
-            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND own_id != '' AND own_id=$ownId
+            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND own_id != '' AND own_id=+$ownId
             LIMIT 1}] 0
     }
 
@@ -6536,7 +6540,7 @@ tacky::type tacky_messagestore {
 
     method setRawXml {chatJid ownId rawXml} {
         $db eval {UPDATE chat_message SET raw_xml=$rawXml
-            WHERE account_id=$account AND chat_jid=$chatJid AND own_id != '' AND own_id=$ownId}
+            WHERE account_id=$account AND chat_jid=$chatJid AND own_id != '' AND own_id=+$ownId}
         return
     }
 
@@ -6631,7 +6635,7 @@ tacky::type tacky_messagestore {
     method ownIdChats {ownId since} {
         set since [Int $since]
         Hinted eval $db {SELECT DISTINCT chat_jid FROM chat_message INDEXED BY chat_message_pending
-            WHERE account_id=$account AND own_id != '' AND own_id=$ownId
+            WHERE account_id=$account AND own_id != '' AND own_id=+$ownId
               AND kind='message'
               AND (server_status='pending' OR (server_status='' AND timestamp >= $since))}
     }
@@ -6639,12 +6643,12 @@ tacky::type tacky_messagestore {
     method markFailed {chatJid ownId reason {acked 0} {text ""}} {
         $db eval {UPDATE chat_message SET server_status='failed', fail_reason=$reason,
                 fail_text=$text
-            WHERE account_id=$account AND chat_jid=$chatJid AND own_id != '' AND own_id=$ownId
+            WHERE account_id=$account AND chat_jid=$chatJid AND own_id != '' AND own_id=+$ownId
               AND kind='message'
               AND (server_status='pending' OR ($acked AND server_status=''))}
         if {[$db changes] == 0} { return "" }
         One $db {SELECT timestamp FROM chat_message
-            WHERE account_id=$account AND chat_jid=$chatJid AND own_id != '' AND own_id=$ownId}
+            WHERE account_id=$account AND chat_jid=$chatJid AND own_id != '' AND own_id=+$ownId}
     }
 
     # Every stored row (holes included) of one chat or of the account, as plain
