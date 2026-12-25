@@ -838,7 +838,9 @@ tacky::type tacky_matrix {
         set room [dict getdef $JidRoom $b ""]
         if {$room ne ""} {
             set r [$self Get room/$room]
-            if {$r ne ""} { return [dict getdef $r encrypted 0] }
+            # (Another room than the encrypted one we knew: the send is the
+            # queue's all the same, which refuses it, Plain.)
+            if {$r ne ""} { return [expr {[$self RoomSealed $room $b] || [$self ChatWasEncrypted $b]}] }
             # A room known only by the Megolm session of a carbon of ours
             # (Open: our own event names no room) has no row yet: it is
             # encrypted, which a session in it says. Until 1.3.0 such a
@@ -848,6 +850,43 @@ tacky::type tacky_matrix {
         }
         if {[string match {*\?join} $chat] || [RoomShaped $b]} { return 0 }
         return [$self EncryptDms]
+    }
+
+    # Whether ROOM of the bare JID B is encrypted: its row says so, or, in a
+    # gateway's chat, lines here do (LinesSealed), which the row then says too.
+    # A room's encryption never goes off (Matrix has no such event), so what
+    # was read or written sealed outweighs a row that names none, whoever
+    # wrote that. Lines that another encrypted room of B explains make this
+    # one no encrypted room: a send into it is refused, not sealed to whom
+    # it names. The lines are looked for once a room, and again after a
+    # Megolm event of it (OpenMegolm).
+    method RoomSealed {room b} {
+        set r [$self Get room/$room]
+        if {[dict getdef $r encrypted 0]} { return 1 }
+        if {$r eq "" || [dict getdef $r native 0] || [dict exists $PlainKnown $room]} { return 0 }
+        foreach k [$self Keys room/*] {
+            set o [$self Get $k]
+            if {[dict getdef $o jid ""] eq $b && [dict getdef $o encrypted 0]} { return 0 }
+        }
+        if {![$self LinesSealed $b]} {
+            dict set PlainKnown $room 1
+            return 0
+        }
+        dict set r encrypted 1
+        dict set r algorithm $::tacky::xmpp::client::matrix::MEGOLM
+        $self Put room/$room $r
+        return 1
+    }
+    # room id -> 1: no sealed line of its chat is here (RoomSealed).
+    variable PlainKnown {}
+
+    # Whether the store holds a Megolm line of the bare JID B, read, waiting
+    # for its key, or ours.
+    method LinesSealed {b} {
+        foreach chat [list $b $b?join] {
+            if {![catch {$client message messagestore wasEncrypted $chat matrix} is] && $is} { return 1 }
+        }
+        return 0
     }
 
     # Whether the store says that the chat is encrypted, whatever this build
@@ -2585,6 +2624,7 @@ tacky::type tacky_matrix {
             fetched_at [tacky::clock milliseconds]]
         set wasEnc [dict getdef $old encrypted 0]
         $self Put room/$id $r
+        dict set r encrypted [$self RoomSealed $id [Bare $chat]]
         dict set JidRoom [Bare $chat] $id
         if {[$self A gw] eq ""} { $self SetA gw [jid domain [Bare $chat]] }
         if {$old ne "" && [dict getdef $old members {}] ne $members} {
@@ -3915,14 +3955,15 @@ tacky::type tacky_matrix {
     }
 
     # 1 when a room row of CHAT was ever encrypted (a room's encryption
-    # never goes off: TakeRoomInfo and Open keep it).
+    # never goes off: TakeRoomInfo and Open keep it), or lines of it say so.
     method ChatWasEncrypted {chat} {
         set b [Bare $chat]
         foreach k [$self Keys room/*] {
             set r [$self Get $k]
-            if {[dict getdef $r jid ""] eq $b && [dict getdef $r encrypted 0]} { return 1 }
+            if {[dict getdef $r jid ""] eq $b && [$self RoomSealed [string range $k 5 end] $b]} { return 1 }
         }
-        return 0
+        # No row of it yet: known by its lines alone.
+        expr {![dict exists $JidRoom $b] || ![$self Has room/[dict get $JidRoom $b]] ? [$self LinesSealed $b] : 0}
     }
 
     proc Members {r} {
@@ -4719,6 +4760,7 @@ tacky::type tacky_matrix {
                 }
             }
         }
+        dict unset PlainKnown $room
         set k megolm_in/$room/$sid
         set rec [$self Get $k]
         if {$rec eq ""} {

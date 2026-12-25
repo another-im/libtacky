@@ -135,4 +135,75 @@ test guard-matrix-a-file-the-gateway-names-badly-does-not-go \
         lappend out [lmap g [::mxg::peer::read BOBPHONEAA] { ::mxg::M jval [lindex $g 1] body }]
     } -result {failed 0 {} after}
 
+# What E writes goes sealed or not at all, whatever the gateway says of the
+# room: a line, a correction, a file, a reaction, and the way of a call.
+proc ::mxg::nothingInClear {cl} {
+    dict set ::mxg::Rooms [::mxg::roomOfJid $::mxg::BOBJID] encrypted 0
+    set ts [$cl message send -chat $::mxg::BOBJID -body "secret one"]
+    pump
+    set rid [row_id_of $cl $::mxg::BOBJID $ts]
+    catch {$cl message edit -chat $::mxg::BOBJID -id $rid -body "secret two"}
+    catch {$cl message react -chat $::mxg::BOBJID -id $rid -emoji 👍}
+    catch {$cl message send_file -chat $::mxg::BOBJID -path [mkfile a.txt secret-file] -mime text/plain}
+    pump
+    set out [inClear $cl]
+    foreach w $::mxg::Wire { if {[regexp {secret (one|two)|secret-file} $w]} { lappend out wire } }
+    foreach {url bytes} [array get ::mxg::Blobs] { if {$bytes eq "secret-file"} { lappend out upload } }
+    set ::mxg::way NONE
+    $cl matrix CallWay $::mxg::BOBJID ::mxg::hearWay
+    pump
+    lappend out [lindex $::mxg::way 0] [$cl matrix Routes $::mxg::BOBJID]
+}
+proc ::mxg::hearWay {args} { set ::mxg::way $args }
+
+test guard-matrix-a-chat-read-encrypted-stays-so \
+    {e has read our other device's line in bob's chat and heard no more of its room; the gateway then names that room without encryption: a line, a correction, a file and a reaction of e's go sealed, and a call as sealed events} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        c message send -chat $::mxg::BOBJID -body "sealed one"
+        ::mxg::pump
+        list [::mxg::bodies e $::mxg::BOBJID] [::mxg::nothingInClear e]
+    } -result {{{sealed one}} {event 1}}
+
+test guard-matrix-a-chat-whose-line-waits-for-its-key-stays-encrypted \
+    {the same where e could not read that line: the key never reached it} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        lappend ::mxg::Hold e
+        c message send -chat $::mxg::BOBJID -body "sealed one"
+        ::mxg::pump
+        list [::mxg::field e $::mxg::BOBJID unreadable] [::mxg::nothingInClear e]
+    } -result {matrix_key {event 1}}
+
+test guard-matrix-a-room-row-kept-as-plain-is-put-right-by-its-lines \
+    {a store in which the room of a chat with sealed lines stands as not encrypted: the chat is encrypted, at once and after the gateway's word; a chat with no sealed line stays as the gateway says, a room key somebody sent for it notwithstanding} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        c message send -chat $::mxg::BOBJID -body "sealed one"
+        ::mxg::pump
+        set room [::mxg::roomOfJid $::mxg::BOBJID]
+        e matrix Put room/$room [dict create jid $::mxg::BOBJID direct 1 encrypted 0 algorithm "" members {}]
+        set out [list [e matrix Routes $::mxg::BOBJID] [::mxg::nothingInClear e]]
+        ::mxg::newRoom [::mxg::carolJid] 1 0 [dict create $::mxg::ME join @carol:matrix.org join]
+        e matrix Put megolm_in/[::mxg::roomOfJid [::mxg::carolJid]]/sid [dict create sender_key K ed25519 E mxid @x:y device D pickle ""]
+        e message send -chat [::mxg::carolJid] -body "plain"
+        ::mxg::pump
+        lappend out [::mxg::inClear e]
+    } -result {1 {event 1} plain}
+
+test guard-matrix-another-room-of-no-encryption-takes-nothing \
+    {bob's encrypted DM, and the gateway then names another room, not encrypted, for his chat: a first line and those after it, a correction, a file and a reaction go nowhere} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c message send -chat $::mxg::BOBJID -body "sealed one"
+        ::mxg::pump
+        dict unset ::mxg::Rooms [::mxg::roomOfJid $::mxg::BOBJID]
+        ::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]
+        c matrix RoomInfo $::mxg::BOBJID list
+        ::mxg::pump
+        set n [llength [::mxg::peer::read BOBPHONEAA]]
+        list [::mxg::nothingInClear c] [expr {[llength [::mxg::peer::read BOBPHONEAA]] - $n}] \
+            [lindex [::mxg::field c $::mxg::BOBJID server_status] 1]
+    } -result {{event 1} 0 failed}
+
 cleanupTests
