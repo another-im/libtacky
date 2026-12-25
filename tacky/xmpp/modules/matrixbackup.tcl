@@ -8,7 +8,8 @@
 # stores (Noted) and every placeholder it asks a key for (Wanted), and
 # carries its key in the seeds' sync store entry (SealedNode, TakeSealed).
 #
-# What it does. Every inbound Megolm session the device holds is exported at
+# What it does. Every inbound Megolm session of a Matrix room (matrix.tcl
+# GatewayRoom) the device holds is exported at
 # its first known index, encrypted to the backup's Curve25519 public key
 # (tacky::olm backup encrypt: libolm's PkEncryption) and put on the gateway
 # in batches of at most CHUNK_MAX bytes of JSON; the backup's private key
@@ -22,6 +23,11 @@
 # each placeholder that waits for its key; a session so restored is taken as
 # a forwarded room key is (matrix OnRoomKey ... 1), its session id checked
 # against its key, its placeholders decrypted in place.
+#
+# The sessions of chats between XMPP accounts are Megolm's too, and never go
+# there, nor is the gateway asked for one: a room's id is reckoned from the
+# addresses of who is in it (megolm-0 5), and a homeserver learns nothing of
+# who writes to whom outside Matrix.
 #
 # On by default while Matrix E2EE is (matrix_e2e_enabled), as Element has
 # it (ROBOTS.md Decisions, "Matrix key backup"): a cross-signed device that
@@ -496,6 +502,7 @@ tacky::type tacky_matrixbackup {
     # A session the matrix module stored (or replaced): put up, or, when it
     # came from the backup itself, marked as there.
     method Noted {room sid} {
+        if {![$matrix GatewayRoom $room]} return
         if {$Importing} {
             set rec [$matrix Get megolm_in/$room/$sid]
             if {$rec ne "" && [$self B version] ne ""} {
@@ -508,6 +515,12 @@ tacky::type tacky_matrixbackup {
         # (One from the backup, marked up above, stays out of Todo: an
         # insertion each would cost a restore of S sessions O(S^2).)
         $self TodoAdd megolm_in/$room/$sid
+        if {$State eq "ready"} { $self Later Pump }
+    }
+
+    # A Matrix room's row is new: sessions of it may have come before.
+    method RoomKnown {} {
+        set TodoV ""
         if {$State eq "ready"} { $self Later Pump }
     }
 
@@ -560,7 +573,9 @@ tacky::type tacky_matrixbackup {
         set Inflight {}
         set bad {}
         if {$TodoV ne $v} {
-            set Todo [$matrix Keys megolm_in/*]
+            set Todo {}
+            foreach room [$matrix GatewayRooms] { lappend Todo {*}[$matrix Keys megolm_in/$room/*] }
+            set Todo [lsort $Todo]
             set TodoV $v
         }
         # Todo's head, in order: the keys that went (up, marked bad, gone)
@@ -570,7 +585,7 @@ tacky::type tacky_matrixbackup {
         foreach k $Todo {
             if {![$matrix Has $k] || [$self IsUp $k $v]} { incr pos; continue }
             lassign [SplitKey $k] room sid
-            if {$room eq "" || $sid eq ""} { incr pos; continue }
+            if {$sid eq "" || ![$matrix GatewayRoom $room]} { incr pos; continue }
             if {[catch {$self KeyData $room $sid [$matrix Get $k] $pub} r]} {
                 jlog inform "matrix: a session of $room is not backed up: $r"
                 lappend bad [$self PutOp up/$room/$sid [dict create v $v first 0 bad 1]]
@@ -645,17 +660,10 @@ tacky::type tacky_matrixbackup {
     # Restoring
     # =====================================================================
 
-    # Every session of the rooms this device knows (its rooms and those its
-    # placeholders wait in), from the backup.
+    # Every session of the Matrix rooms this device knows, from the backup.
     method Restore {} {
         if {$State ne "ready" || $Busy eq "restoring"} return
-        set rooms {}
-        foreach k [$matrix Keys room/*] { lappend rooms [string range $k 5 end] }
-        foreach k [$matrix Keys pending/*] {
-            set r [lindex [split [string range $k 8 end] /] 0]
-            if {$r ne ""} { lappend rooms $r }
-        }
-        set RestoreQ [lsort -unique $rooms]
+        set RestoreQ [$matrix GatewayRooms]
         set Restored 0
         set Busy restoring
         $self Emit
@@ -710,7 +718,7 @@ tacky::type tacky_matrixbackup {
 
     # A placeholder of (ROOM, SID) waits: the backup is asked for it.
     method Wanted {room sid} {
-        if {$State ne "ready" || ![$self Ready] || [$self Secret] eq ""} return
+        if {$State ne "ready" || ![$self Ready] || [$self Secret] eq "" || ![$matrix GatewayRoom $room]} return
         set now [tacky::clock milliseconds]
         set w [dict getdef $Wants $room/$sid 0]
         if {$now - $w < $::tacky::xmpp::client::matrixbackup::WANT_MS} return
@@ -850,7 +858,7 @@ tacky::type tacky_matrixbackup {
         set s [expr {![$matrix Enabled] ? "off" : ($State eq "ready" && $Busy ne "" ? $Busy : $State)}]
         dict create enabled [expr {![$self B off 0] && [$matrix Enabled]}] state $s \
             version [if {$State eq "ready" || $Theirs eq ""} {string cat $v} else {string cat $Theirs}] \
-            backed_up $up total [$matrix KeyCount megolm_in] \
+            backed_up $up total [$matrix GatewaySessions] \
             key_held [expr {[$self Secret] ne ""}] error $Error
     }
 

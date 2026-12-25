@@ -519,4 +519,60 @@ test matrix-backup-a-disable-wins-over-a-create-in-flight \
             [xsearch $b -get @state] [dict size $::mxg::BkVersions] $::mxg::BkCur
     } -result {1 off 0 off 0 {}}
 
+# ---- chats between XMPP accounts stay out ------------------------------------------------
+
+# A chat of juliet's with ROMEO, no Matrix user, in Megolm on CL, with a
+# session of ours and one of his: its room id.
+proc ::mxg::bk::xmppChat {cl} {
+    set chat romeo@montague.lit
+    set room [$cl matrix TakeNative $chat 1]
+    $cl matrix Outbound $room
+    set g [::tacky::olm group new]
+    $cl matrix OnRoomKey @romeo:montague.lit DEV [dict create curve25519 [string repeat A 43] ed25519 [string repeat B 43]] \
+        [::mxg::M room_key $room [::tacky::olm group id $g] [::tacky::olm group session_key $g]] 0
+    $cl matrix AddPending $room waits $chat {$w1} K
+    ::mxg::pump
+    return $room
+}
+# How often anything CL wrote to the gateway names ROOM, or a session of it.
+proc ::mxg::bk::named {cl room} {
+    set names [list $room waits {*}[lmap k [$cl matrix Keys megolm_in/$room/*] { string range $k [string length megolm_in/$room/] end }]]
+    set n 0
+    foreach s [::mxg::sent $cl backup] { foreach w $names { if {[string first $w $s] >= 0} { incr n } } }
+    return $n
+}
+
+test matrix-backup-a-chat-between-xmpp-accounts-is-never-named-there \
+    {c has a Megolm chat with romeo, no Matrix user, and bob's Matrix DM: the DM's sessions go up; romeo's room and its sessions are in no request of the backup, not in what goes up, nor in the restore, nor as a line that waits asks for its key; the status counts what is meant to go up} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        set native [::mxg::bk::xmppChat c]
+        ::mxg::peer::say BOBPHONEAA $room "hello"
+        ::mxg::pump
+        c message send -chat $::mxg::BOBJID -body "hi bob"
+        ::mxg::pump
+        c matrix backup_restore
+        ::mxg::pump
+        c matrix MaybeRequest $native waits 1
+        ::mxg::pump
+        set st [c matrix backup_status]
+        list [llength [c matrix Keys megolm_in/$native/*]] [::mxg::bk::named c $native] \
+            [expr {[dict keys [dict get $::mxg::BkKeys $::mxg::BkCur]] eq [list $room]}] \
+            [dict get $st backed_up] [dict get $st total] [::mxg::bk::sessions]
+    } -result {2 0 1 2 2 2}
+
+test matrix-backup-a-key-before-its-room-goes-up-once-the-room-is-known \
+    {a room key of a Matrix room this device has not heard of stays here until the gateway has said what the room is, then goes up} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        ::mxg::peer::outbound BOBPHONEAA $room
+        ::mxg::pump
+        set out [list [c matrix KeyCount megolm_in] [::mxg::bk::sessions]]
+        c matrix RoomInfo $::mxg::BOBJID list
+        ::mxg::pump
+        lappend out [::mxg::bk::sessions]
+    } -result {1 0 1}
+
 cleanupTests
