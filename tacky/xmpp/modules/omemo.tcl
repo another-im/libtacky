@@ -1297,6 +1297,13 @@ namespace eval ::xmpp::client::omemo {
     proc outsideOk {node p {opened 1}} {
         variable SERVER_SIDE; variable PEER_SIGNALS; variable LEGACY_OUTSIDE; variable EITHER_SIDE
         variable LEGACY_PATCHES
+        # A room's invitation or a decline of one is a message of its own,
+        # never beside sealed words, which it would be shown in place of.
+        if {[dict get $node tag] eq "x"} {
+            foreach ch [dict get $node children] {
+                if {[dict get $ch tag] in {invite decline}} { return 0 }
+            }
+        }
         if {[inTable $SERVER_SIDE $node] || [inTable $PEER_SIGNALS $node]
                 || [inTable $EITHER_SIDE $node]} { return 1 }
         if {$p ne "legacy" || ![inTable $LEGACY_OUTSIDE $node]} { return 0 }

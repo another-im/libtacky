@@ -3914,6 +3914,23 @@ test omemo-outer-routing-kept {the server's side of the stanza and a peer's sign
     } -result {hi o1 2026-09-23T00:00:00Z {active body delay encryption markable no-copy occupant-id origin-id private request stanza-id store x}}
 
 
+test omemo-outer-invite-dropped {a room's <invite/> or <decline/> a server writes beside a ciphertext, which would show in place of the sealed words, is dropped under both profiles; the bare muc#user <x/> of a room's private message is kept} \
+    {*}$common -body {
+        ::test::omemo::up
+        set out {}
+        foreach p $::xmpp::client::omemo::PROFILES {
+            ::test::omemo::settle
+            ::test::omemo::romeoLearnsJuliet $p
+            foreach what {invite decline item} {
+                c clear
+                c feed [::test::omemo::romeoSends "sealed words" $p "" [list \
+                    [j x -ns http://jabber.org/protocol/muc#user { j $what { j reason -body "server's words" } }]]]
+                lappend out [llength [xsearch [lindex [c delivered] 0] x -ns http://jabber.org/protocol/muc#user]]
+            }
+        }
+        set out
+    } -result {0 0 1 0 0 1}
+
 test omemo-legacy-outer-pointers-kept {under legacy an outer <replace/> and <reply/> are kept: the profile has no other place for them} \
     {*}$common -body {
         ::test::omemo::up
