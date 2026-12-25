@@ -521,15 +521,17 @@ tacky::type tacky_mds {
         if {$originId eq ""} { set originId [xsearch $msg -get @id] }
         set body [xsearch $msg body -get body]
         set moved ""
-        if {$originId ne ""} {
-            set moved [$messagestore adoptArchiveId $chatJid $sid $originId $author $body]
+        set stamp [xsearch $result forwarded -ns urn:xmpp:forward:0 delay -ns urn:xmpp:delay -get @stamp]
+        if {$stamp ne "" && ![catch {ParseTimestamp $stamp} us] && [::tacky::xmpp::isint $us]} {
+            catch {set us [$message FromServerClock $us]}
+        } else {
+            set us ""
         }
-        if {$moved eq "" && $body ne ""} {
-            set stamp [xsearch $result forwarded -ns urn:xmpp:forward:0 delay -ns urn:xmpp:delay -get @stamp]
-            if {$stamp ne "" && ![catch {ParseTimestamp $stamp} us] && [::tacky::xmpp::isint $us]} {
-                catch {set us [$message FromServerClock $us]}
-                set moved [$messagestore adoptArchiveIdNear $chatJid $sid $author $body $us]
-            }
+        if {$originId ne ""} {
+            set moved [$messagestore adoptArchiveId $chatJid $sid $originId $author $body $us]
+        }
+        if {$moved eq "" && $body ne "" && $us ne ""} {
+            set moved [$messagestore adoptArchiveIdNear $chatJid $sid $author $body $us]
         }
         if {$moved eq ""} {
             jlog inform "XEP-0490: no message here is '$sid' of the archive; $chatJid's read point stays"

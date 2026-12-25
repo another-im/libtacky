@@ -2244,6 +2244,12 @@ tacky::type tacky_chatmail {
     # key is.
     method LearnInner {own sender r signer signerKey authorized proves} {
         if {$signer eq ""} return
+        # Then it teaches nothing under another key than one we hold for them,
+        # and changes none; a first key it may bring, as in Delta Chat.
+        if {!$own && !$proves} {
+            set held [lmap k {public_key verified_key} { Fpr [dict get [$self Peer $sender] $k] }]
+            if {$held ne {{} {}} && $signer ni $held} return
+        }
         set now [tacky::clock seconds]
         set date [dict get $r date]
         set ops {}
