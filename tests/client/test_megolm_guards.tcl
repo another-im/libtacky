@@ -932,4 +932,39 @@ test guard-what-was-changed-offline-outlives-the-process \
             [lmap r [::mgx::rows c $::mgx::ROMEO] { dict get $r server_status }]
     } -result {3 {{{} 1} {romeo's 0} {offline 0}} {{} 👍 {}} 0 {{} {} {}}}
 
+test guard-a-line-read-writes-no-room-row \
+    {a member's lines in a Megolm room: the room's row stands as it is, and follows a member who goes or comes at once} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member nurse@capulet.lit member]
+        foreach cl {c d} { ::mgx::join $cl $::mgx::ROOM }
+        foreach cl {c d} { $cl matrix set_encrypted -jid $::mgx::ROOM }
+        ::mgx::pump
+        foreach cl {c d} { $cl matrix TakeNative $::mgx::ROOM?join 1 }
+        set k room/[c matrix RoomOf $::mgx::ROOM]
+        set was [c matrix Get $k]
+        foreach n {1 2} { d message send -chat $::mgx::ROOM?join -body "line $n"; ::mgx::pump }
+        set out [list [::mgx::bodies c $::mgx::ROOM?join] [expr {[c matrix Get $k] eq $was}]]
+        ::mgx::affiliate $::mgx::ROOM nurse@capulet.lit none
+        lappend out [lsort [dict keys [dict get [c matrix Get $k] members]]]
+        ::mgx::affiliate $::mgx::ROOM tybalt@capulet.lit member
+        lappend out [lsort [dict keys [dict get [c matrix Get $k] members]]]
+    } -result {{{line 1} {line 2}} 1 {@juliet:capulet.lit @romeo:montague.lit} {@juliet:capulet.lit @romeo:montague.lit @tybalt:capulet.lit}}
+
+test guard-a-chats-trust-follows-its-devices \
+    {the word the chat list shows of a chat's devices: after a verification, a block and a device that is gone} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        d message send -chat $::mgx::JULIET -body x
+        ::mgx::pump
+        set word { dict get [d matrix entryOf $::mgx::JULIET] trust }
+        set out [list [eval $word]]
+        foreach {cl t} {c verified e verified e blocked} { ::mgx::trusts d $cl $t; lappend out [eval $word] }
+        ::mgx::offline e
+        dict unset ::mgx::Pep $::mgx::JULIET $::mgx::NS [::mgx::dev e]
+        ::mgx::notify $::mgx::JULIET $::mgx::NS {} [list [::mgx::dev e]]
+        ::mgx::pump
+        lappend out [eval $word]
+    } -result {unverified mixed verified mixed verified}
+
 cleanupTests

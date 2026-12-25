@@ -649,13 +649,17 @@ tacky::type tacky_matrix {
         } else {
             $self IndexKey $key 1
         }
-        if {[string match device/* $key]} { $self NoteVerified $key $value }
+        if {[string match device/* $key]} {
+            if {[dict getdef [$self Get $key] trust ""] ne [dict getdef $value trust ""]} { incr TrustSerial }
+            $self NoteVerified $key $value
+        }
         dict set St $key $value
         $self IndexDevice $key $value 1
         ::tacky::core::storage::op_module_put_text $accountId $::tacky::xmpp::client::matrix::MODULE $key $value
     }
     method DelOp {key} {
         if {[dict exists $St $key]} {
+            if {[string match device/* $key]} { incr TrustSerial }
             $self IndexDevice $key [dict get $St $key] 0
             $self IndexKey $key 0
         }
@@ -5099,7 +5103,11 @@ tacky::type tacky_matrix {
                 jlog inform "matrix: a Megolm event in $chat with no id or no room dropped"
                 return ""
             }
-            $self TakeNative $chat
+            # (Its row follows the room's own news, OnMucMembers, and every
+            # send: a line read has nothing to add to it.)
+            if {[$self RoomOf $chat] ne [dict get $f room] || ![$self Has room/[dict get $f room]]} {
+                $self TakeNative $chat
+            }
         }
         set room [dict get $f room]
         # A room id is the chat's own: an event naming a room another chat
@@ -5332,8 +5340,12 @@ tacky::type tacky_matrix {
             set dk device/$sm/[dict get $rec device]
             set d [$self Get $dk]
             if {$d ne ""} {
-                dict set d last_used [tacky::clock milliseconds]
-                $self Put $dk $d
+                # (To the minute: a commit a line is dear.)
+                set now [tacky::clock milliseconds]
+                if {abs($now - [dict getdef $d last_used 0]) >= 60000} {
+                    dict set d last_used $now
+                    $self Put $dk $d
+                }
             }
         }
         $self Plaintext $stanza $f $chat $room [dict get $r plain] [$self FpOf $rec] $ctx
@@ -6700,7 +6712,21 @@ tacky::type tacky_matrix {
     }
 
     # The members' devices in one word (MatrixChatTrust).
+    # (Kept a room, until a device comes, goes or changes its trust: the
+    # chat list asks at each of its lines.)
     method ChatTrust {room} {
+        set members [dict getdef [$self Get room/$room] members {}]
+        lassign [dict getdef $Trusts $room {}] serial of trust
+        if {$serial eq $TrustSerial && $of eq $members} { return $trust }
+        set trust [$self ReckonTrust $room]
+        dict set Trusts $room [list $TrustSerial $members $trust]
+        return $trust
+    }
+    # room id -> {TrustSerial members ChatTrust's word}; TrustSerial counts
+    # the changes of whose devices there are and how they are trusted.
+    variable Trusts {}
+    variable TrustSerial 0
+    method ReckonTrust {room} {
         set v 0
         set u 0
         set me [$self OwnMxid]
@@ -8102,6 +8128,25 @@ tacky::type tacky_matrix {
 
     # ---- rooms (megolm-0 §5) ----------------------------------------------------------
 
+    # Whether a chat that is no gateway's is a room's: its chat (room?join),
+    # a room the muc module knows, or a MUX room or channel as the mux
+    # module learnt it: a channel's JID is never a 1:1 chat, joined as a
+    # room or not (a voice channel's call names the channel's room,
+    # megolm-0 §9).
+    method IsRoomChat {chat} {
+        set b [Bare $chat]
+        expr {[string match {*\?join} $chat]
+            || (![catch {$client muc IsKnown $b} known] && $known)
+            || ([$client has mux] && ![catch {$client mux ChannelOf $b} ch] && $ch ne "")}
+    }
+    # The room id megolm-0 §5 gives such a chat, by its address alone
+    # (NativeFacts says whether it can be a Megolm room, and of whom).
+    method NativeRoomId {chat} {
+        set b [Bare $chat]
+        if {[$self IsRoomChat $chat]} { return [::tacky::xmpp::megolm::room_id $b] }
+        ::tacky::xmpp::megolm::dm_room_id [$client bare] $b
+    }
+
     # What a chat that is no gateway's is as a Megolm room:
     # {id ROOM direct 0|1 members {mxid join ...} reason WHY}; WHY "" when it
     # can be one, else anonymous_room, open_room, unknown_room (the room has
@@ -8112,14 +8157,7 @@ tacky::type tacky_matrix {
         set me [$self OwnMxid]
         set members [dict create]
         set reason ""
-        # A room's chat (room?join), a room the muc module knows, or a MUX
-        # room or channel as the mux module learnt it: a channel's JID is
-        # never a 1:1 chat, joined as a room or not (a voice channel's
-        # call names the channel's room, megolm-0 §9).
-        set isRoom [expr {[string match {*\?join} $chat]
-            || (![catch {$client muc IsKnown $b} known] && $known)
-            || ([$client has mux] && ![catch {$client mux ChannelOf $b} ch] && $ch ne "")}]
-        if {!$isRoom} {
+        if {![$self IsRoomChat $chat]} {
             set peer [$self MxidOfJid $b]
             set id [::tacky::xmpp::megolm::dm_room_id [$client bare] $b]
             if {$peer eq "" || $me eq "" || $id eq "" || [string first @ $b] < 0} {
@@ -8188,8 +8226,7 @@ tacky::type tacky_matrix {
             # the ones we knew (never fewer on no answer).
             set members [dict getdef $old members {}]
         }
-        foreach {k v} [list jid $b native 1 direct [dict get $f direct] members $members \
-                fetched_at [tacky::clock milliseconds]] {
+        foreach {k v} [list jid $b native 1 direct [dict get $f direct] members $members] {
             dict set r $k $v
         }
         if {$on} {
@@ -8370,8 +8407,8 @@ tacky::type tacky_matrix {
     method OnMucMembers {args} {
         set jid [dict getdef $args -jid ""]
         $self NativeRoomHeard $jid
-        if {$jid eq "" || [catch {Bare $jid} b] || ![$self IsMegolm $b?join]} return
-        $self TakeNative $b?join
+        if {$jid eq "" || [catch {Bare $jid} b] || (![$self IsMegolm $b?join] && [$self RoomOf $b] eq "")} return
+        if {![$self IsMatrix $b]} { $self TakeNative $b?join }
     }
 
     # set_encrypted on a chat between XMPP accounts: on once it can be a
@@ -8424,7 +8461,7 @@ tacky::type tacky_matrix {
     # room the chat's own, its sender whoever the stanza is from; "" when
     # the chat is no room or OID no id.
     method NativeFill {stanza chat f oid} {
-        set room [dict get [$self NativeFacts $chat] id]
+        set room [$self NativeRoomId $chat]
         set evid [::tacky::xmpp::megolm::event_id $oid]
         if {$room eq "" || $evid eq ""} { return "" }
         dict set f id $evid
@@ -8577,7 +8614,7 @@ tacky::type tacky_matrix {
     # room?join chat.
     method RoomIdOf {chat} {
         if {[$self IsMatrix $chat]} { return [$self RoomOf $chat] }
-        dict get [$self NativeFacts $chat] id
+        $self NativeRoomId $chat
     }
 
     # The device a full JID is (megolm-0 §1.2's strong rule): CMD hears
