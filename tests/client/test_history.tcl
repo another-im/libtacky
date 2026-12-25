@@ -774,6 +774,18 @@ test history-holder-hands-on-what-it-was-handed {a row another device of ours ha
         list [llength [xsearch $doc result -ns $NS_MAM]] [string match "*handed twice*" $text] [string match "*987654321*" $text]
     } -result {1 1 0}
 
+test history-a-file-handed-over-with-no-kinds-is-in-the-media-list {a row handed over that names its files but not their kinds has them derived, so the chat's media shows it; kinds it names stay} \
+    {*}$h_env -body {
+        set png {{url https://x/a.png name a.png mime image/png}}
+        $::_client message messagestore adoptAllTransferred [list \
+            [dict merge [::tacky_backup::EmptyRow] [h_msg 1000000 bob@example.com one attachments $png]] \
+            [dict merge [::tacky_backup::EmptyRow] [h_msg 2000000 bob@example.com two attachments $png media file]] \
+            [dict merge [::tacky_backup::EmptyRow] [h_msg 3000000 bob@example.com three]]] 777
+        list [lmap ts {1000000 2000000 3000000} {
+            dict get [$::_client message messagestore rowAt bob@example.com $ts] media
+        }] [llength [$::_client message messagestore mediaRows bob@example.com image 10]]
+    } -result {{image file {}} 1}
+
 # -- the device that asks ----------------------------------------------------
 
 test history-asker-keeps-what-it-asked-for {a device asks a verified device of ours for the messages it cannot read, by their ids, and keeps the page in place of the run, marked as handed over by that device; a message it did not ask for is not kept, and what is missing is not asked for again; <Received> names the device, and the chat is told message <CatchupDone> with the count kept, which this module does not take for a catch-up to ask after} \
