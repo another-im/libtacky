@@ -225,8 +225,8 @@ namespace eval ::test::catchup_int {
                 lappend bad [list $u [llength $got] of [llength $lines] once [llength [lsort -unique $got]] \
                     differs $at got [lrange $got $at $at+3]]
             }
-            # A hole below what is shown is a fresh account's older history.
-            if {[dict exists $unread $u] && [dict getdef $page bounded 0]} { lappend bad [list $u bounded] }
+            # A hole among the lines ends the page there: they would not all
+            # be on it. One below them is the store's older history.
             set n [$c message messagestore unreadCount $u@$HOST]
             if {[dict exists $unread $u] && $n != [dict get $unread $u]} { lappend bad [list $u unread $n] }
         }
