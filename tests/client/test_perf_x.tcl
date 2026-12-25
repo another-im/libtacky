@@ -101,7 +101,9 @@ test perf-x01-a-users-devices-and-a-rooms-trust-are-read-off-an-index-not-a-glob
         lappend out $same [c matrix Keys device/@ann:x.org/*]
     } -result {1 1 1 1 1 {{} A B a b} mixed 1 {device/@ann:x.org/ device/@ann:x.org/A device/@ann:x.org/a}}
 
-# The lookups as they were (b6a88d6f), over MOD's keys by a glob.
+# The lookups as they were (b6a88d6f), over MOD's keys by a glob;
+# senderUntrusted by today's rule: any device of the key, a user verified by
+# one device too (megolm-0 §8).
 namespace eval ::perfx::old {
     proc devicesOf {mod mxid} {
         set out {}
@@ -121,8 +123,9 @@ namespace eval ::perfx::old {
             if {[dict get $d ed25519] ne $fp} continue
             if {[dict get $d trust] eq "blocked"} { return 1 }
             set mxid [join [lrange [split $k /] 1 end-1] /]
-            if {[dict get $d trust] ne "verified" && [dict getdef [$mod Get user/$mxid] verified 0]} { return 1 }
-            return 0
+            if {[dict get $d trust] eq "verified"} continue
+            if {[dict getdef [$mod Get user/$mxid] verified 0]} { return 1 }
+            foreach {- o} [devicesOf $mod $mxid] { if {[dict get $o trust] eq "verified"} { return 1 } }
         }
         return 0
     }
@@ -184,7 +187,7 @@ test perf-x01-b-a-new-module-over-the-same-store-answers-as-the-glob-from-the-in
         }
         list $bad $walks [$m RoomOfSession cd+ef] [$m senderUntrusted x SHARED]
     } -cleanup [concat {catch {c.matrix2 destroy};} [dict get $::mxg::common -cleanup]] \
-    -result {{} {1 1 1 1 1} !v:x.org 0}
+    -result {{} {1 1 1 1 1} !v:x.org 1}
 
 test perf-x01-c-the-device-an-omemo-device-is-bound-to-is-found-by-an-index \
     {BoundMegolm's index over the devx/ rows: a row made, bound to another OMEMO device, unbound and deleted, two of one OMEMO device, one that is bound to none and one that does not read; it names what the walk names, and a new module's Load builds the same} \
@@ -235,7 +238,7 @@ test perf-x01-c-the-device-an-omemo-device-is-bound-to-is-found-by-an-index \
 # X02 ---- the reverse lookups ------------------------------------------------------
 
 test perf-x02-a-rows-sender-trust-a-curve-and-a-sessions-room-are-found-without-walking-every-row \
-    {senderUntrusted, DeviceByCurve and RoomOfSession over a state of 3000 users find their row through an index; two devices of one ed25519 key: the first in key order decides, as the walk had it; a session id with slashes finds its room} \
+    {senderUntrusted, DeviceByCurve and RoomOfSession over a state of 3000 users find their row through an index; two devices of one ed25519 key: not trusted while either is not; a session id with slashes finds its room} \
     {*}$::mxg::common -body {
         ::perfx::fill c 3000
         [c store] commit [list \
@@ -260,14 +263,15 @@ test perf-x02-a-rows-sender-trust-a-curve-and-a-sessions-room-are-found-without-
             lassign [::perfx::scanned $s] r n
             lappend out [expr {[lindex $r 0] eq $want && $n < 100}]
         }
-        # The shared key's first row in key order is @amy's: unverified on a
-        # verified user. Blocked, @zed's would have answered the same; trust
-        # it and the answer turns.
+        # @amy's is unverified on a verified user, @zed's blocked: with one
+        # verified the other still counts, with both the answer turns.
         c matrix Put device/@amy:x.org/Y [dict create ed25519 SHARED curve25519 CY trust verified verified_by ""]
         lappend out [c matrix senderUntrusted x SHARED]
-        c matrix Del device/@amy:x.org/Y
+        c matrix Put device/@zed:x.org/Z [dict create ed25519 SHARED curve25519 CZ trust verified verified_by ""]
         lappend out [c matrix senderUntrusted x SHARED]
-    } -result {1 1 1 1 1 1 1 1 1 0 1}
+        c matrix Put device/@amy:x.org/Y [dict create ed25519 SHARED curve25519 CY trust unverified verified_by ""]
+        lappend out [c matrix senderUntrusted x SHARED]
+    } -result {1 1 1 1 1 1 1 1 1 1 0 1}
 
 # A forwarded room key's sender as OnRoomKey and OnMegolm name it: the
 # first user whose device has both keys, over USERS.
