@@ -2352,4 +2352,37 @@ test video-hung-up-inside-video-ended {a host that hangs up when <VideoEnded> te
         }
     } -result {{hangup <VideoEnded> 1 {}} {terminate <VideoEnded> 1 {}} {finish <VideoEnded> 1 {}} {failed <VideoEnded> 1 {}} {closed <VideoEnded> 1 {}} {stream <VideoEnded> 1 {}}}
 
+test video-hung-up-inside-ended {a host that hangs up, or turns away, when <Ended> or <Failed> tells it a call is over, however it ended: told once, one row, nothing sent twice; and one that calls again there has its call} \
+    {*}$native_env -body {
+        lmap {how do} {hangup hangup  terminate hangup  failed reject  ring hangup  proposed reject  hangup start} {
+            set rows [llength [calls_logged peer@example.com]]
+            if {$how eq "ring"} {
+                c.conn feed [calls_jmi_in propose [set sid tk-inside] $::VPEER]
+            } elseif {$how eq "proposed"} { set sid [c.calls start -to peer@example.com] } else { set sid [vn_call] }
+            c.conn clear
+            set ::_emitted {}
+            set ::inside 0
+            foreach ev {<Ended> <Failed>} {
+                c bus subscribe inside calls:$ev [list apply {{sid do args} {
+                    if {[dict get $args -sid] ne $sid || [incr ::inside] > 3} return
+                    if {$do eq "start"} { c.calls start -to peer@example.com } else { c.calls $do -sid $sid }
+                }} $sid $do]
+            }
+            switch -- $how {
+                terminate { c.conn feed [v_action $sid session-terminate [list [j reason { j success }]]] }
+                failed    { c.calls MediaFailed $sid }
+                default   { c.calls hangup -sid $sid }
+            }
+            c bus unsubscribe inside
+            set sent [lmap w [c.conn get_written] {
+                set jmi [xsearch $w * -ns urn:xmpp:jingle-message:0 -get tag]
+                if {$jmi eq "" && [set jmi [xsearch $w jingle -get @action]] eq ""} continue
+                set jmi
+            }]
+            set out [list $how/$do $::inside [expr {[llength [calls_logged peer@example.com]] - $rows}] $sent [dict size [calls_state]]]
+            foreach left [dict keys [calls_state]] { c.calls hangup -sid $left }
+            set out
+        }
+    } -result {{hangup/hangup 1 1 {session-terminate finish} 0} {terminate/hangup 1 1 finish 0} {failed/reject 1 1 {session-terminate finish} 0} {ring/hangup 1 1 reject 0} {proposed/reject 1 1 retract 0} {hangup/start 1 1 {session-terminate propose finish} 1}}
+
 cleanupTests

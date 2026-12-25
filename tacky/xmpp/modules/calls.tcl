@@ -1007,8 +1007,14 @@ tacky::type tacky_calls {
     # again beside <CapsResolved>: caps says nothing when it gives one up.
     typevariable DIRECT_RECHECK_MS 1000
 
+    # Whether $sid is a call that is not being told as over: one the host
+    # ends inside <Ended> or <Failed> has ended.
+    method Standing {sid} {
+        expr {[dict exists $Calls $sid] && ![dict exists $Calls $sid over]}
+    }
+
     method Finish {sid outcome {reason ""} {event Ended}} {
-        if {![dict exists $Calls $sid]} return
+        if {![$self Standing $sid]} return
         # Whatever the outcome, the media goes with the call, here, before
         # the host is told (since 1.3.0): a pc left open past its call kept
         # the microphone capturing and sending for minutes. The paths that
@@ -1032,6 +1038,8 @@ tacky::type tacky_calls {
             || [dict get $call had_video] ? 1 : 0}]
         set record [dict create state $outcome direction $direction \
             duration_ms $durationMs video $video sid $sid reason $reason]
+        # The record is there while the host hears of the end, `over` in it.
+        dict set Calls $sid over 1
         set args [list -sid $sid -outcome $outcome -direction $direction \
             -duration_ms $durationMs -video $video]
         if {$event eq "Failed"} {
@@ -1283,7 +1291,7 @@ tacky::type tacky_calls {
     tackymethod reject {args} {
         array set opts {-sid "" -reason decline}
         array set opts $args
-        if {![dict exists $Calls $opts(-sid)]} return
+        if {![$self Standing $opts(-sid)]} return
         $self AnswerUnsaid $opts(-sid)
         set call [dict get $Calls $opts(-sid)]
         set state [dict get $call state]
@@ -1309,7 +1317,7 @@ tacky::type tacky_calls {
     tackymethod hangup {args} {
         array set opts {-sid "" -reason success}
         array set opts $args
-        if {![dict exists $Calls $opts(-sid)]} return
+        if {![$self Standing $opts(-sid)]} return
         $self AnswerUnsaid $opts(-sid)
         set call [dict get $Calls $opts(-sid)]
         if {[dict get $call state] eq "proposed"} {
