@@ -4562,6 +4562,21 @@ tacky::type tacky_message {
         dict for {id e} $EditSends { if {[dict get $e chat] eq $from} { dict set EditSends $id chat $to } }
         dict for {id e} $RetractSends { if {[dict get $e chat] eq $from} { dict set RetractSends $id chat $to } }
         dict for {o v} $Held { if {[lindex $v 0] eq $from} { dict set Held $o [lreplace $v 0 0 $to] } }
+        # What is remembered of the chat: read here and not told yet, marked
+        # already, and whether its occupant takes chat states.
+        if {[dict exists $LocalReadFrom $from]} {
+            set at [dict get $LocalReadFrom $from]
+            dict set LocalReadFrom $to [expr {min($at, [dict getdef $LocalReadFrom $to $at])}]
+            dict unset LocalReadFrom $from
+        }
+        if {[dict exists $Marked1 $from]} {
+            dict set Marked1 $to [expr {max([dict get $Marked1 $from], [dict getdef $Marked1 $to 0])}]
+            dict unset Marked1 $from
+        }
+        if {[dict exists $ChatStatesSeen $from]} {
+            $self NoteStatesSeen $to [dict get $ChatStatesSeen $from]
+            dict unset ChatStatesSeen $from
+        }
         dict unset PmSeen $from
         dict unset PmSeen $to
         $self NotePmAlias $from $to
