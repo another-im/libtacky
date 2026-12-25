@@ -39,7 +39,9 @@
 #           <call xmlns='https://ns.another.im/pie/0' …/>*  <hole …/>*     what has no stanza
 #         </archive>
 #         <client xmlns='https://ns.another.im/pie/0'>
-#           <account …/> <read …/>* <notify …/>*
+#           <account …/>   how the account connects: resource, chosen-resource,
+#                          websocket-url, host, port, tls, proxy, tor, i2p, sasl2, sasl-pin
+#           <read …/>* <notify …/>*
 #           <reaction …>…</reaction>*  (a 1.1.x <vote …/> is read and dropped)
 #           <deleted …/>*   ids of messages deleted on the device (message delete)
 #           <module-state …>base64</module-state>*
@@ -656,12 +658,51 @@ proc ::tacky_backup::NodeConfig {node {vcardAccess ""}} {
     Node configure $NS_PUBSUB_OWNER [dict create node $node] "" [list $x]
 }
 
+# How the account connects, as attributes of its <account/>: `proxy`, `tor`
+# and `i2p`, and `sasl2` where the user chose one (account.tcl's header). The
+# proxy's password goes only into a sealed document that holds the account's
+# too (`login`); without it the restored account is refused by its proxy
+# until the user gives it again, and never dials around it.
+proc ::tacky_backup::RouteOut {settings login} {
+    set out {}
+    set proxy [dict getdef $settings proxy ""]
+    if {!$login} { set proxy [::tacky::xmpp::proxy::without_password $proxy] }
+    if {$proxy ne ""} { dict set out proxy $proxy }
+    foreach key {tor i2p} {
+        if {[dict getdef $settings $key 0]} { dict set out $key true }
+    }
+    set sasl2 [dict getdef $settings sasl2 ""]
+    if {$sasl2 ne ""} { dict set out sasl2 [expr {$sasl2 ? "true" : "false"}] }
+    return $out
+}
+
+# The same read back: {proxy tor i2p sasl2 sasl_pin}, "" for what the
+# document does not say (one written before 1.5.0 says nothing of any). A
+# route this build cannot take as it is written fails the restore, since the
+# account would sign in directly without it.
+proc ::tacky_backup::RouteIn {jid accountNode} {
+    if {$accountNode eq ""} { return {"" "" "" "" ""} }
+    set proxy [Attr $accountNode proxy]
+    foreach key {tor i2p} {
+        set $key [expr {[BoolAttr $accountNode $key] ? 1 : ""}]
+        if {[Attr $accountNode $key] ni {"" true false 1 0}} { Format "the $key of $jid is not true or false" }
+    }
+    if {[catch {::tacky::xmpp::proxy::parse $proxy}]} { Format "the proxy of $jid does not read" }
+    if {$tor ne "" && $i2p ne ""} { Format "$jid goes through both Tor and I2P" }
+    set sasl2 ""
+    if {[Attr $accountNode sasl2] ne ""} { set sasl2 [expr {[BoolAttr $accountNode sasl2] ? 1 : 0}] }
+    set pin [Attr $accountNode sasl-pin]
+    # A pin of words this build does not know is recorded afresh.
+    if {$pin ne "" && [catch {::tacky::xmpp::session::sasl::PinMerge {} $pin} pin]} { set pin "" }
+    return [list $proxy $tor $i2p $sasl2 $pin]
+}
+
 # One account's <user> element as text, streamed leaf by leaf. `store` is
 # the account's tacky_store or "" for an account that never connected.
 # With `emit`, a command prefix, the text is handed to it a piece at a time
 # as the archive is written (the export's stream), and what is answered is
-# the rest.
-proc ::tacky_backup::WriteUser {store settings passwords {emit ""}} {
+# the rest. `proxyLogin` 1 writes the proxy's password too (RouteOut).
+proc ::tacky_backup::WriteUser {store settings passwords {emit ""} {proxyLogin 0}} {
     variable NS_AIM
     variable NS_ROSTER
     variable NS_PUBSUB
@@ -691,11 +732,11 @@ proc ::tacky_backup::WriteUser {store settings passwords {emit ""}} {
     # element in the specification, gathered while the tables are read and
     # written as the last child.
     set acct [dict create enabled [expr {[dict get $settings enabled] ? "true" : "false"}]]
-    foreach {attr key} {resource resource websocket-url websocket_url host host port port tls tls} {
-        if {[dict exists $settings $key] && [dict get $settings $key] ne ""} {
-            dict set acct $attr [dict get $settings $key]
-        }
+    foreach {attr key} {resource resource websocket-url websocket_url host host port port tls tls
+                        sasl-pin sasl_pin chosen-resource chosen_resource} {
+        if {[dict getdef $settings $key ""] ne ""} { dict set acct $attr [dict get $settings $key] }
     }
+    set acct [dict merge $acct [RouteOut $settings $proxyLogin]]
     set client [list [Node account $NS_AIM $acct]]
 
     set acc ""
@@ -1062,7 +1103,7 @@ proc ::tacky_backup::ClientText {children} {
 # name -> live path; `rawkey` opens the live per-account files and
 # `accountsRawkey` accounts.db ("" for a plaintext installation; the same
 # DEK unless the store is split into two tiers, storage.tcl's header).
-proc ::tacky_backup::WriteDocument {files rawkey accountsRawkey passwords generator emit} {
+proc ::tacky_backup::WriteDocument {files rawkey accountsRawkey passwords generator emit {proxyLogin 0}} {
     variable NS_PIE
     variable NS_AIM
     variable AccountsEntry
@@ -1071,7 +1112,11 @@ proc ::tacky_backup::WriteDocument {files rawkey accountsRawkey passwords genera
     set accountsKeyopts [expr {$accountsRawkey ne "" ? [list -rawkey $accountsRawkey] : {}}]
     set accounts [tacky_store %AUTO% -path [dict get $files $AccountsEntry] {*}$accountsKeyopts]
     try {
-        set settings [$accounts account_list]
+        # The resource the user chose lies beside the row (account.tcl
+        # ChosenResource).
+        set settings [lmap s [$accounts account_list] {
+            dict set s chosen_resource [$accounts module_get_text [dict get $s account] account resource]
+        }]
         set head "<?xml version='1.0' encoding='UTF-8'?>\n<server-data xmlns='$NS_PIE'>\n"
         append head "  [OpenTag installation $NS_AIM [dict create \
             created [Stamp [expr {[NowSecs] * 1000000}]] generator $generator]]\n"
@@ -1106,7 +1151,7 @@ proc ::tacky_backup::WriteDocument {files rawkey accountsRawkey passwords genera
                 set store [tacky_store %AUTO% -path [dict get $files $name] {*}$keyopts]
             }
             try {
-                {*}$emit put $name [WriteUser $store $s $passwords [list {*}$emit put $name]]
+                {*}$emit put $name [WriteUser $store $s $passwords [list {*}$emit put $name] $proxyLogin]
             } finally {
                 if {$store ne ""} { $store destroy }
             }
@@ -1172,7 +1217,7 @@ proc ::tacky_backup::export {out passphrase files args} {
         passphrase $passphrase]
     try {
         WriteDocument $files $rawkey $accountsRawkey $passwords $generator \
-            ::tacky_backup::ExportPut
+            ::tacky_backup::ExportPut [expr {$passwords && $format eq "sealed"}]
         if {$format eq "sealed"} {
             set gz [dict get $Export gz]
             $gz put -finalize ""
@@ -2014,11 +2059,17 @@ proc ::tacky_backup::ImportInto {text survey slots accounts accountDir stage nam
                 set havePort [expr {[string is integer -strict $port] && $port >= 1 && $port <= 65535}]
                 set port [expr {$havePort ? int($port) : 0}]
                 if {$tls ni {starttls direct}} { set tls "" }
+                lassign [RouteIn $jid $accountNode] proxy tor i2p sasl2 pin
                 $db eval {UPDATE accounts SET resource = NULLIF($resource, ''), enabled = $enabled,
                     password = NULLIF($password, ''), websocket_url = NULLIF($websocket, ''),
                     host = NULLIF($host, ''), port = CASE WHEN $havePort THEN $port ELSE NULL END,
-                    tls = NULLIF($tls, '')
+                    tls = NULLIF($tls, ''), proxy = NULLIF($proxy, ''), tor = NULLIF($tor, ''),
+                    i2p = NULLIF($i2p, ''), sasl2 = NULLIF($sasl2, ''), sasl_pin = NULLIF($pin, '')
                     WHERE id = $acc}
+                if {$accountNode ne "" && [set chosen [Attr $accountNode chosen-resource]] ne ""
+                        && [jid valid "$jid/$chosen"]} {
+                    $store commit [list [::tacky::core::storage::op_module_put_text $acc account resource $chosen]]
+                }
             }
             foreach el [dict get $survey appstate] {
                 set module [Attr $el module]

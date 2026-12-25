@@ -6,6 +6,7 @@
 #
 #   ::tacky::xmpp::proxy::parse URL      -> {host H port N username U password W}, "" for none
 #   ::tacky::xmpp::proxy::endpoint URL   -> "host:port", the login left out; "" for none
+#   ::tacky::xmpp::proxy::without_password URL -> URL, its login's name kept alone
 #   ::tacky::xmpp::proxy::route URL TOR KEY ?I2P?  -> the proxy a connection
 #                                           is handed, as parse answers it
 #
@@ -84,6 +85,11 @@ proc ::tacky::xmpp::proxy::parse {url} {
         error "Invalid proxy: the username and the password are 255 bytes at most"
     }
     return [dict create host $host port [scan $port %d] username $user password $pass]
+}
+
+# URL with its login's password left out, the name kept.
+proc ::tacky::xmpp::proxy::without_password {url} {
+    regsub {^(socks5://[^:]*):.*(@[^@]*)$} $url {\1\2}
 }
 
 proc ::tacky::xmpp::proxy::endpoint {url} {
