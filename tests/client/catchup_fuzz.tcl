@@ -12,7 +12,7 @@
 #
 #   tclsh9.0 tests/client/catchup_fuzz.tcl ?-from 1 -to 200? ?-events 80?
 #       ?-skew US? ?-sec 0|1? ?-pages N? ?-moderate 0|1? ?-wake 0|1?
-#       ?-seed N -v 1?
+#       ?-fail P? ?-seed N -v 1?
 #
 # -skew fixes the server's clock offset in microseconds, -sec whole-second
 # stamps, -pages MaxCatchupPages, -moderate 1 adds the moderated anchor
@@ -29,6 +29,10 @@
 # first N`, the messages of one stamp in any order, and now and then one
 # stamped a little before the one its id follows; with bursts (sim::burst)
 # and the walks' pages of N (0, off).
+# -fail P has each archive query refused with that chance (an error that says
+# to try again, the link staying up), until the last connect; messages come in
+# rushes too (sim::rush), several within a second and across a page's edge,
+# and the link is known to have been alive up to each drop (0, off).
 # result counts the walks that did (fromStart). Environment, for digging into one seed: FUZZ_TRACE=<chat>
 # prints its rows after each answer, FUZZ_DUMP=<chat> its rows and archive
 # at the end, FUZZ_PROCS="<method> ..." traces tacky_message methods,
@@ -146,6 +150,8 @@ proc sim::reset {seed} {
     variable fromStart 0
     variable milli [dict getdef $force -ms 0]
     variable bursting 0
+    variable failing [dict getdef $force -fail 0]
+    variable rushing 0
     if {$milli} {
         set secondStamps 0
         set neverComplete 0
@@ -164,7 +170,8 @@ proc sim::tick {} {
         set lastTs [expr {max($now + $skew, $lastTs)}]
         return [expr {[chance 0.1] ? $lastTs - 1000 : $lastTs}]
     }
-    set step [pick {1000 50000 500000 2000000 60000000 3600000000}]
+    variable rushing
+    set step [pick [expr {$rushing ? {0 1000 20000} : {1000 50000 500000 2000000 60000000 3600000000}}]]
     if {[chance 0.2]} { set step 0 }
     incr now $step
     set ts [expr {$now + $skew}]
@@ -440,6 +447,8 @@ proc sim::disconnect {} {
     set online 0
     set joined 0
     if {!$lateAnswers} { set pending {} }
+    variable failing; variable now
+    if {$failing > 0} { $::_client conn set_heard [expr {$now / 1000}] 0 }
     $::_client conn fire_disconnect bench
 }
 
@@ -590,6 +599,16 @@ proc sim::burst {} {
     set bursting 0
 }
 
+# A rush under -fail: messages of the contacts, or the room's, a few to the
+# second, most of them while we are away.
+proc sim::rush {} {
+    variable rushing; variable online
+    if {$online && [chance 0.7]} { disconnect }
+    set rushing 1
+    for {set i [between 4 24]} {$i > 0} {incr i -1} { [pick {contactSays contactSays contactSays roomSays}] }
+    set rushing 0
+}
+
 # Answer the $idx'th pending query: its results, then its <fin/>.
 proc sim::answerOne {idx} {
     variable pending; variable stream
@@ -599,6 +618,14 @@ proc sim::answerOne {idx} {
     dict with query {}
     set room [expr {$to ne "" && $to ne $::ACC}]
     set from [expr {$to ne "" ? [list -from $to] : {}}]
+    variable failing
+    if {$failing > 0 && [chance $failing]} {
+        say "answer $id refused (to=$to with=$with after=$after before=$before)"
+        catch {$::_client iq feed [j iq -type error -id $id {*}$from {
+            j error -type wait { j internal-server-error -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]}
+        return
+    }
     lassign [selectPage $room $query] status page complete
     if {$status eq "error"} {
         say "answer $id error $page (with=$with after=$after before=$before)"
@@ -842,6 +869,7 @@ proc sim::nextEvent {} {
     set all [expr {$moderating ? [concat $events $moderateEvents] : $events}]
     if {$waking} { set all [concat $all $wakeEvents] }
     if {$::sim::milli} { lappend all 12 burst }
+    if {$::sim::failing > 0} { lappend all 8 rush }
     set total 0
     foreach {w e} $all { incr total $w }
     set r [expr {[rnd] % $total}]
@@ -874,6 +902,7 @@ proc sim::run {seed nEvents} {
         pump $autoAnswer
         if {$flushLater} { set flushLater 0; flushOffline }
     }
+    variable failing 0
     # A fresh connect with everything answered, then the user scrolls every
     # chat to its start, twice (a fill the first pass set going may have
     # answered since).
@@ -934,7 +963,7 @@ if {[info exists ::FUZZ_LIB]} return
 
 set opts $::FUZZ_OPTS
 set ::sim::verbose [dict get $opts -v]
-set force [dict filter $opts key -skew -sec -pages -moderate -wake -ms]
+set force [dict filter $opts key -skew -sec -pages -moderate -wake -ms -fail]
 set seeds [expr {[dict get $opts -seed] ne "" ? [list [dict get $opts -seed]] \
     : [lseq [dict get $opts -from] [dict get $opts -to]]}]
 set fails 0

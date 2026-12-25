@@ -69,6 +69,13 @@ test catchup-fuzz-walks-from-a-stamp-lose-nothing {with sleeps, lost sends and r
     list $lost [expr {$walks > 0}]
 } -result {{} 1}
 
+# Queries refused with the link up, rushes of messages within a second across
+# a page's edge: a walk refused beside the peek's page was taken for complete
+# by its stamps, and what lay between them was asked for by nothing.
+test catchup-fuzz-refused-pages-lose-nothing {with an archive of whole seconds that refuses four queries in ten, the seeds that lost messages lose none} -body {
+    ::catchupFuzz::losses {35 68 92 120} {-sec 1 -fail 0.4}
+} -result {}
+
 # Openfire's archive: a page is `id past the cursor, ordered by the
 # millisecond, the first N`, so a page's end inside a burst left out a
 # message with a lower id than the last one's, and the walk after the last
