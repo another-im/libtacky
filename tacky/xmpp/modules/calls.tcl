@@ -40,7 +40,7 @@
 # tacky listen calls <Ringing>         $cmd  ;# -sid $sid          (caller side: peer device alerting)
 # tacky listen calls <Active>          $cmd  ;# -sid $sid -since $us  (RTP flowing; -since is when it
 #                                            ;#   first did, in microseconds, kept across an ICE restart)
-# tacky listen calls <Ended>           $cmd  ;# -sid $sid -outcome $o -direction in|out -duration_ms $n -video $b ?-reason tie-break?  (terminal — normal teardown)
+# tacky listen calls <Ended>           $cmd  ;# -sid $sid -outcome $o -direction in|out -duration_ms $n -video $b -peer $jid -timestamp $t ?-reason tie-break?  (terminal — normal teardown)
 # tacky listen calls <Failed>          $cmd  ;# same fields, -outcome failed, -reason $text  (terminal — unrecoverable)
 #
 # -outcome names how it ended: ended (connected, then hung up; -duration_ms
@@ -1041,7 +1041,8 @@ tacky::type tacky_calls {
         # The record is there while the host hears of the end, `over` in it.
         dict set Calls $sid over 1
         set args [list -sid $sid -outcome $outcome -direction $direction \
-            -duration_ms $durationMs -video $video]
+            -duration_ms $durationMs -video $video -peer [jid bare [dict get $call peer]] \
+            -timestamp [dict getdef $call ended_ts $now]]
         if {$event eq "Failed"} {
             $client emit calls <Failed> {*}$args -reason $reason
         } else {
@@ -1126,10 +1127,13 @@ tacky::type tacky_calls {
     # out (timeout) or it was turned away because a call was up (busy, and
     # it never rang). On the bus for the notify module, which alerts the
     # user by the chat's mute policy as it would for a message; <Ended>
-    # and the chat's row say the rest.
-    method NoteMissed {sid from video reason} {
+    # and the chat's row say the rest. In the call tier, which has no notify
+    # module, the client tells of it (client.tcl CallMissed). AT is when it
+    # was missed, now for none.
+    method NoteMissed {sid from video reason {at ""}} {
+        if {$at eq ""} { set at [tacky::clock microseconds] }
         $client bus publish calls:<Missed> -sid $sid -from [jid bare $from] \
-            -video $video -reason $reason -timestamp [tacky::clock microseconds]
+            -video $video -reason $reason -timestamp $at
     }
 
     # Nobody answers forever. Incoming, the caller usually retracts; if it
@@ -4744,7 +4748,7 @@ tacky::type tacky_calls {
                 if {$end ne ""} {
                     lassign $end outcome reason
                     dict lappend ArchivedEnds $sid [dict create outcome $outcome \
-                        reason $reason at $now from $from]
+                        reason $reason at $now from $from stamp [expr {min($stamp, $now)}]]
                 }
                 break
             }
@@ -4797,8 +4801,9 @@ tacky::type tacky_calls {
                 dict set Calls $sid video_remote $video
                 dict set Calls $sid started_ts [expr {$now - $age}]
                 jlog inform "call $sid from $bare: over in the archive ([dict get $end outcome]), not ringing"
+                dict set Calls $sid ended_ts [dict get $end stamp]
                 if {[dict get $end outcome] eq "missed"} {
-                    $self NoteMissed $sid $from $video [dict get $end reason]
+                    $self NoteMissed $sid $from $video [dict get $end reason] [dict get $end stamp]
                 }
                 $self Finish $sid [dict get $end outcome] [dict get $end reason]
                 continue
@@ -4859,13 +4864,18 @@ tacky::type tacky_calls {
     #     <retract/> missed (one to a sibling's full JID is that sibling's).
     # The stranger and room rules hold for an incoming row as for a ring.
     # Nothing rings, alerts or is told on the bus: the row is history.
-    # Only in the full tier: the call tier has no history to file it in,
-    # and the promoted client's archive walk reads the same messages.
+    # The call tier has no history to file it in, and the promoted client's
+    # archive walk reads the same messages; but nothing else tells its host
+    # that somebody called, so there a missed call is told (NoteMissed),
+    # once the caller's <retract/> is read. In the archive's order what
+    # answered the call comes before it. A propose with neither an answer nor
+    # an end is not told: a caller whose link died leaves one, and so does a
+    # call another device of ours is on, taken in a session started directly,
+    # which no <proceed/> or <accept/> names on any server.
     variable Observed [dict create]
     typevariable OBSERVED_MAX 256
 
     method ObserveSibling {action child from to at {msg ""}} {
-        if {![$client has message]} return
         set sid [xsearch $child -get @id]
         if {$sid eq "" || ![jid valid $from]} return
         if {$to ne "" && ![jid valid $to]} return
@@ -5034,7 +5044,7 @@ tacky::type tacky_calls {
                     dict set Observed $sid filed 1
                     return
                 }
-                if {[tacky_stranger $client [jid bare $from] $msg 1 1]} {
+                if {[$self StrangerCall $from $msg]} {
                     dict set Observed $sid filed 1
                     return
                 }
@@ -5042,6 +5052,12 @@ tacky::type tacky_calls {
         }
         dict set Observed $sid filed 1
         set chat [dict get $e peer]
+        if {![$client has message]} {
+            if {$outcome eq "missed" && ![dict size $proceeds] && ![$self EncryptedPeer $chat]} {
+                $self NoteMissed $sid $chat [dict get $e video] $reason $at
+            }
+            return
+        }
         if {![catch {$client message CallLogged $chat $sid} logged] && $logged} return
         set record [dict create state $outcome direction $dir duration_ms $duration \
             video [dict get $e video] sid $sid reason $reason]

@@ -119,7 +119,9 @@
 # A missed call (calls.tcl's calls:<Missed>: the caller gave up, the ring
 # ran out, or it was turned away busy) alerts by the chat's mute like a
 # message, with no delay and no watermark: a call has no read state. A call
-# we declined ourselves, or another device of ours took, is not missed.
+# we declined ourselves, or another device of ours took, is not missed. While
+# the main tier is shut the call tier tells it (client.tcl CallMissed), also
+# one older than a ring that its archive walk brings; not told here again.
 
 tacky::type tacky_notify {
     option -client -readonly yes
@@ -1098,6 +1100,9 @@ tacky::type tacky_notify {
         set jid $opts(-from)
         if {$jid eq ""} return
         if {![$self ShouldNotify $jid 0]} return
+        # Told by the call tier (client.tcl CallMissed), its row not filed yet.
+        $self ToldLoad
+        if {[dict exists $ToldSealed [::tacky::callinbox::told_call $ToldSalt [jid norm $jid] $opts(-sid)]]} return
         set ts $opts(-timestamp)
         if {$ts eq ""} { set ts [tacky::clock microseconds] }
         $client emit notify <MissedCall> -jid $jid -timestamp $ts \

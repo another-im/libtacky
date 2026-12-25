@@ -124,6 +124,20 @@ test calls-start-with-video-says-so {a call placed with video says so on <Outgoi
         string map [list $sid SID] [lindex [calls_events] end]
     } -result {<Outgoing> -sid SID -to peer@example.com -video 1}
 
+test calls-an-end-says-whose-and-when {<Ended> and <Failed> name the other side's bare JID and the time} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-pw1 $::PEER]
+        c calls reject -sid tk-pw1
+        c.conn feed [calls_jmi_in propose tk-pw2 $::PEER]
+        c.calls Finish tk-pw2 failed why Failed
+        lmap e $::_emitted {
+            if {[lindex $e 0] ne "calls" || [lindex $e 1] ni {<Ended> <Failed>}} continue
+            set a [lrange $e 2 end]
+            list [lindex $e 1] [dict get $a -peer] \
+                [expr {abs([clock microseconds] - [dict get $a -timestamp]) < 5000000}]
+        }
+    } -result {{<Ended> peer@example.com 1} {<Failed> peer@example.com 1}}
+
 test calls-hangup-while-proposed-retracts {a call cancelled before proceed retracts} \
     {*}$calls_env -body {
         set sid [c.calls start -to peer@example.com]

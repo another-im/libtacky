@@ -813,8 +813,8 @@ tacky::type ::tacky::core::wire::jsonify_type {
 
         audio/<Volume>          {dict {volume double}}
         calls/<Incoming>        {dict {video bool}}
-        calls/<Ended>           {dict {duration_ms int video bool}}
-        calls/<Failed>          {dict {duration_ms int video bool}}
+        calls/<Ended>           {dict {duration_ms int timestamp int video bool}}
+        calls/<Failed>          {dict {duration_ms int timestamp int video bool}}
         calls/<Encryption>      {dict {device int}}
         calls/<Security>        {dict {device int sas_committed bool sas {list int} sas_emoji list sas_names list}}
         calls/<MediaOpen>       {dict {video bool data bool relay_only bool e2ee bool candidate_channel bool ice_servers {list ice_server}}}

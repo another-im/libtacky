@@ -3352,6 +3352,20 @@ tacky::type tacky_messagestore {
             ORDER BY timestamp}
     }
 
+    # The calls logged at $since or later, the newest $limit, oldest first, as
+    # {chat sid ...}: none is missed anew by the call tier (client.tcl
+    # CallFiledAsTold).
+    method callsSince {since limit} {
+        set out {}
+        $db eval {SELECT chat_jid, call FROM chat_message
+                WHERE account_id=$account AND kind='message' AND call != '' AND timestamp >= $since
+                ORDER BY timestamp DESC LIMIT $limit} row {
+            if {[catch {dict get $row(call) sid} sid] || $sid eq ""} continue
+            set out [linsert $out 0 $row(chat_jid) $sid]
+        }
+        return $out
+    }
+
     # Whether $chatJid holds a row of ours: one with an own id, which our
     # sends carry and so does our own copy from another device, by carbons
     # or from the archive (message.tcl ExtractEnvelopeIds). The stranger

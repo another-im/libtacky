@@ -5072,8 +5072,10 @@
             "direction": {"type": "string", "doc": "`in` or `out`."},
             "duration_ms": {"type": "int"},
             "outcome": {"type": "string", "doc": "How the call ended: `ended` (connected, then hung up), `missed` (incoming, nobody here answered), `unanswered` (outgoing, the peer never answered), `declined` (turned down: by us, another device of ours, or the peer), `busy` (since 1.3.0-rc8, outgoing: the peer was in another call, its <reject/> or session-terminate named <busy/>; `declined` with reason `busy` before), `failed`, `other_device` (another device of ours took or ended it)."},
+            "peer": {"type": "jid", "doc": "Since 1.5.0. The other side's bare JID."},
             "reason": {"type": "string", "doc": "Since 1.5.0, only for a call dropped for the other of two that crossed, each side having called the other (XEP-0353): `tie-break`. The other call goes on, and the chat gets no row for this one. Absent otherwise."},
             "sid": {"type": "string"},
+            "timestamp": {"type": "timestamp_us", "doc": "Since 1.5.0. When it ended, in microseconds since the epoch; the archive's time of it for a call the archive showed over."},
             "video": {"type": "bool"}
           }
         },
@@ -5085,8 +5087,10 @@
             "direction": {"type": "string", "doc": "`in` or `out`."},
             "duration_ms": {"type": "int"},
             "outcome": {"type": "string", "doc": "`failed`."},
+            "peer": {"type": "jid", "doc": "Since 1.5.0. The other side's bare JID."},
             "reason": {"type": "string"},
             "sid": {"type": "string"},
+            "timestamp": {"type": "timestamp_us", "doc": "Since 1.5.0. When it ended, in microseconds since the epoch; the archive's time of it for a call the archive showed over."},
             "video": {"type": "bool"}
           }
         },
@@ -11719,15 +11723,15 @@
       },
       "events": {
         "MissedCall": {
-          "doc": "A call nobody here answered: the caller gave up, it rang out, or it was turned away because another call was up. By the chat's mute like a message (`notify get`), at once, with no read state to cancel it; a call declined here or taken by another device of ours is not missed.",
+          "doc": "A call nobody here answered: the caller gave up, it rang out, or it was turned away because another call was up. By the chat's mute like a message (`notify get`), at once, with no read state to cancel it; a call declined here or taken by another device of ours is not missed. Since 1.5.0 also while the main tier is closed (storage `call`), for every missed call told once over restarts and the unlock: one that rang here, and one its archive walk brings, however old, when the archive shows that the caller gave up and no device of ours answered or declined it. The mutes are in the closed tier then: the host applies them, as for `<Sealed>`. With the main tier open, a call older than a ring that the archive brings still gets a row and no event.",
           "since": "1.0.0-rc5",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},
             "jid": {"type": "jid", "required": true, "doc": "The caller's bare JID, the chat the call belongs to."},
-            "nick": {"type": "string", "doc": "The caller's display name as `<Notify>` gives it; since 1.2.17 the JID's local part when they have none (before, the JID)."},
+            "nick": {"type": "string", "doc": "The caller's display name as `<Notify>` gives it; since 1.2.17 the JID's local part when they have none (before, the JID). Since 1.5.0 \"\" from the call tier (storage `call`), whose names are sealed: name the caller by `jid`, as for `<Sealed>`."},
             "reason": {"type": "string", "required": true, "doc": "`retracted` (the caller gave up), `timeout` (it rang out here) `busy` (turned away, another call was up; it never rang) or `proxy` (refused: the account's connections go through a proxy or Tor, which a call's media cannot take; it never rang)."},
             "sid": {"type": "string", "required": true, "doc": "The call's session id, as `calls <Ended>` and the chat's call row carry it."},
-            "timestamp": {"type": "timestamp_us", "required": true, "doc": "When it was missed, in microseconds since the epoch."},
+            "timestamp": {"type": "timestamp_us", "required": true, "doc": "When it was missed, in microseconds since the epoch. Since 1.5.0 the archive's time of it for a call the archive brought."},
             "video": {"type": "bool", "required": true, "doc": "Whether the caller offered video."}
           }
         },
