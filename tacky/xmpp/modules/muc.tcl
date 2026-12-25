@@ -1468,8 +1468,12 @@ tacky::type tacky_muc {
             $self NotARoom $roomJid
             return
         }
-        if {[dict getdef $Rooms($roomJid) await 0]} {
-            dict set Rooms($roomJid) await 0
+        # The answer a join waited for, unless the room has us meanwhile (its
+        # self-presence under the join's nick came first): nothing is to join
+        # then, nor to give up.
+        set awaited [dict getdef $Rooms($roomJid) await 0]
+        dict set Rooms($roomJid) await 0
+        if {$awaited && ![dict get $Rooms($roomJid) joined]} {
             # Left while the answer was awaited: the presence the join held
             # back does not go out after the leave.
             if {[dict get $Rooms($roomJid) leaving]} {

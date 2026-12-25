@@ -461,3 +461,31 @@ test muc-ends-invitation-refused-joins-by-the-bookmark-there-was \
         }
         list $r [dict get [c bookmarks Row $::ms::ROOM] password] $pw [c muc IsKnown $::ms::ROOM] [c muc IsJoining $::ms::ROOM]
     } -result {1 old old 1 1}
+
+test muc-ends-in-before-the-room-is-asked-is-sent-no-join \
+    {our presence under the join's nick comes while the room is still being asked what it is: at its answer no join is written and no clock runs (our presence as it stands goes, which that join had not told it), and the caller has been answered} \
+    {*}$::ms::running -body {
+        set ::ms::answer {}
+        c muc JoinIfExists -jid $::ms::ROOM -nick me -command {lappend ::ms::answer ok} -onerror {lappend ::ms::answer}
+        c.conn feed [::ms::presence me self 1]
+        ::ms::says $::ms::OPEN
+        set r [::ms::wrote]
+        ::ms::pass 121000
+        list $r [::ms::wrote] [lindex $::ms::answer 0] [c muc is_joined -jid $::ms::ROOM] [::ms::told {Error Left} -error]
+    } -result {{} {presence me} ok 1 {}}
+
+test muc-ends-in-before-the-room-is-asked-hidden-or-left \
+    {the same, the room's answer being that it is not there: it has us and stays; and left meanwhile, the room's echo ends it, not the answer} \
+    {*}$::ms::env -body {
+        set r {}
+        foreach how {hides left} {
+            c muc JoinIfExists -jid $::ms::ROOM -nick me
+            c.conn feed [::ms::presence me self 1]
+            if {$how eq "left"} { c muc leave -jid $::ms::ROOM }
+            ::ms::says "" item-not-found
+            lappend r [c muc IsKnown $::ms::ROOM]
+            c.conn feed [::ms::presence me self 1 type unavailable]
+            lappend r [c muc IsKnown $::ms::ROOM]
+        }
+        lappend r [::ms::told {Gone Error Left} -involuntary]
+    } -result {1 0 1 0 {{Left 1} {Left 0}}}
