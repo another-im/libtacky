@@ -392,7 +392,7 @@ namespace eval ::test::push_wakes {
     }
     foreach mode {legacy modern} {
         foreach how {held gone out} {
-            test push-wakes-omemo-$mode-$how "an encrypted message (OMEMO, $mode), $how: one wake, the message read" {*}$common -body [string map [list %H $how %M $mode] {
+            test push-wakes-omemo-$mode-$how "an encrypted message (OMEMO, $mode), $how: one wake, the message read" {*}$common -constraints [needs $how] -body [string map [list %H $how %M $mode] {
                 omemo %M
                 set b [uniq sealed]
                 cell omemo-%M %H $JULIET [list $b] { say $b }
