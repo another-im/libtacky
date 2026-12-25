@@ -95,6 +95,9 @@ proc public {args} {
         -command {apply {{r} { set ::got ok }}} -onerror {apply {{m} { set ::err $m }}}
 }
 
+proc down {} { $::_client conn fire_interrupted "link lost" }
+proc resume {} { $::_client conn fire_ready 1; update idletasks }
+proc fresh {} { $::_client conn fire_ready 0; update idletasks }
 proc wait_ms {ms} {
     set flag [testwait::Flag]
     after $ms [list set $flag 1]
@@ -246,7 +249,7 @@ test push-health-set-target-replaces-the-old-node \
         $::_client push set_target -serviceJid push.example.org -node new -replaces old
         list [lmap e [iqs enable] { lindex $e 0 }] [lmap e [iqs disable] { lindex $e 0 }] \
             [lmap t [$::_client push targets] { dict get $t node }]
-    } -result {new old new}
+    } -result {{new new} old new}
 
 test push-health-set-public-target-replaces-the-old-endpoint-once-registered \
     {set_public_target -replaces OLD removes the old target once the new one is registered; a refusal keeps it} \
@@ -263,7 +266,39 @@ test push-health-set-public-target-replaces-the-old-endpoint-once-registered \
         register_answer [last_command] 2.S
         list $kept [lmap e [iqs enable] { lindex $e 0 }] [lmap e [iqs disable] { lindex $e 0 }] \
             [lmap t [$::_client push targets] { dict get $t node }]
-    } -result {TOKEN NEW TOKEN NEW}
+    } -result {TOKEN {NEW NEW} TOKEN NEW}
+
+test push-health-a-disable-is-followed-by-the-other-targets-enables \
+    {a target taken away (a token replaced, one removed, the one-shot disable, one removed while the link was down) goes before an enable of each other that stands: ejabberd's session forgets every push at any disable; one not enabled yet is left to its turn} \
+    {*}$health -body {
+        proc ::order {} {
+            set out {}
+            foreach s [written] {
+                foreach v {enable disable} {
+                    set n [xsearch $s $v -ns urn:xmpp:push:0 -get @node]
+                    if {$n ne ""} { lappend out $v $n }
+                }
+            }
+            $::_client conn clear
+            return $out
+        }
+        foreach n {a b c} {
+            $::_client push set_target -serviceJid push.example.org -node $n
+            if {$n ne "c"} { answer [lindex [iqs enable] end 1] }
+        }
+        refuse [lindex [iqs enable] end 1] wait internal-server-error
+        $::_client conn clear
+        $::_client push remove_target -serviceJid push.example.org -node a
+        set out [list [order]]
+        $::_client push disable -serviceJid push.example.org -node other
+        lappend out [order]
+        down
+        $::_client push remove_target -serviceJid push.example.org -node c
+        resume
+        lappend out [lrange [order] end-1 end]
+        $::_client push remove_target -serviceJid push.example.org -node b
+        lappend out [order]
+    } -result {{disable a enable b} {disable other enable b} {enable b} {disable b}}
 
 # -- TL1: forgotten once the disable is answered ----------------------------
 
@@ -419,9 +454,6 @@ test push-health-no-tigase-filters-on-an-apush-target \
 # An outage as a real client has it: -autoreconnect 1, so <Interrupted> and
 # then <Resumed> or a fresh <Ready>, never a <Disconnect>.
 
-proc down {} { $::_client conn fire_interrupted "link lost" }
-proc resume {} { $::_client conn fire_ready 1; update idletasks }
-proc fresh {} { $::_client conn fire_ready 0; update idletasks }
 proc nodes {verb} { lmap e [iqs $verb] { lindex $e 0 } }
 proc told {} { lmap e $::events { lindex $e 0 } }
 proc state {node} {
@@ -850,7 +882,7 @@ test push-health-no-callback-carries-the-node \
         list [regexp -all {RetryFire} $all] [regexp -all {OnTargetFlushResult} $all] \
             [regexp -all {OnRemovalFlushResult} $all] [regexp -all {OnPublicRegistered} $all] \
             [string match *TOKEN* $all]
-    } -result {1 2 1 1 0}
+    } -result {1 3 1 1 0}
 
 test push-health-target-states \
     {push target_states (issue #117): each declared target registered, pending or refused with what the last <Refused> said, until the server takes it} \

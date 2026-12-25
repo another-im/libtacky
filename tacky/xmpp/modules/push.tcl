@@ -537,7 +537,7 @@ tacky::type tacky_push {
         set dirty $Dirty
         set Dirty {}
         if {$Support eq "unsupported"} return
-        $self FlushRemoved
+        $self EnableAfter [$self FlushRemoved] [dict keys $dirty]
         foreach key [dict keys $dirty] {
             if {[dict exists $Targets $key]} { $self SendTarget $key [dict get $Targets $key] }
         }
@@ -715,6 +715,7 @@ tacky::type tacky_push {
         }
         $self SendDisable $opts(-serviceJid) $opts(-node) \
             [mymethod OnOperationResult $opts(-command) $opts(-onerror)]
+        if {$Ready} { $self EnableAfter 1 }
     }
 
     # Shared wire-building for enable, used by both the imperative `enable`
@@ -1198,18 +1199,37 @@ tacky::type tacky_push {
             serviceJid $opts(-serviceJid) node $opts(-node)]
         $self PersistTargets
         dict unset Disabling $key
-        if {$Ready && $Support ne "unsupported"} { $self FlushRemoved }
+        if {$Ready && $Support ne "unsupported"} { $self EnableAfter [$self FlushRemoved] }
     }
 
-    # The disable of every target removed, but one still to be answered.
+    # N disables just went out on a session whose other targets are enabled:
+    # those are enabled again behind them. ejabberd's mod_push keeps one flag
+    # a session, and any disable, of another node too, takes it away: a phone
+    # whose token had changed was woken for nothing more until its next fresh
+    # session (seen on 26.12, 2026-12-25). A target that is not enabled, or
+    # waits for its retry, goes when its turn comes; SKIP are sent by the
+    # caller.
+    method EnableAfter {n {skip {}}} {
+        if {!$n} return
+        dict for {key target} $Targets {
+            if {$key in $skip || (![dict exists $Acked $key] && ![dict exists $Flying $key])} continue
+            $self SendTarget $key $target
+        }
+    }
+
+    # The disable of every target removed, but one still to be answered; how
+    # many went.
     method FlushRemoved {} {
+        set n 0
         dict for {key target} $Removed {
             if {[dict exists $Disabling $key]} continue
+            incr n
             $self Resent $key
             dict set Disabling $key [incr SendSeq]
             $self SendDisable [dict get $target serviceJid] [dict get $target node] \
                 [mymethod OnRemovalFlushResult $SendSeq]
         }
+        return $n
     }
 
     method targets {args} { return [dict values $Targets] }
@@ -1661,7 +1681,7 @@ tacky::type tacky_push {
         if {[dict exists $Targets $key]} {
             $self SendTarget $key [dict get $Targets $key]
         } elseif {[dict exists $Removed $key]} {
-            $self FlushRemoved
+            $self EnableAfter [$self FlushRemoved]
         }
     }
 
