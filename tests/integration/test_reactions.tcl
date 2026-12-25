@@ -235,7 +235,7 @@ namespace eval ::test::reactions_int {
     # 2026-11-07).
     test reactions-int-a-fresh-store-applies-the-archived-reaction \
         {after a fresh store's catch-up reacta's message carries reactb's reaction} \
-        {*}$common -constraints {withServer notOpenfire} \
+        {*}$common -constraints {withServer notPlainOpenfire} \
         -body {
             variable A
             variable B

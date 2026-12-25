@@ -374,6 +374,12 @@ namespace eval ::test::component_int {
                     [expr {[dict get [tacky::xmpp::component status $H] address port] == $Relay(b)}]
                 tacky::xmpp::component destroy $H
                 set H ""
+                # Openfire closes a second stream for a domain still held
+                # with no word (the case above): the first one gone by then.
+                if {$::env(TACKY_SERVER) eq "openfire"} {
+                    after 1000 {set ::test::component_int::_gone 1}
+                    vwait ::test::component_int::_gone
+                }
                 set from [llength $Events]
                 set bad [tacky::xmpp::component new -secret not-the-secret {*}$opts]
                 tacky::xmpp::component connect $bad

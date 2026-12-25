@@ -290,7 +290,7 @@ namespace eval ::test::omemo_atm_int {
     # trust message (XEP-0450) never reaches a session that was away.
     test omemo-atm-int-bob-away-reads-it-on-his-catch-up \
         {bob is offline while alice verifies A2 on A1; once he is back his catch-up reads A1's trust message: A2 trusted and verified, and his message reaches A2} \
-        {*}$common -constraints {withServer notOpenfire} \
+        {*}$common -constraints {withServer notPlainOpenfire} \
         -body {
             set alice atmalice2@example.local
             set bob atmbob2@example.local
