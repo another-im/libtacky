@@ -2023,7 +2023,8 @@ tacky::type tacky_matrix {
             lassign $c m d key
             set dev [$self Get device/$m/$d]
             if {$dev eq "" || [catch {::tacky::olm session outbound $Acc [dict get $dev curve25519] $key} h]} {
-                jlog inform "matrix: no Olm session with $m $d: [expr {$dev eq "" ? "the device is gone" : $h}]"
+                if {$dev eq ""} { set h "the device is gone" }
+                jlog inform "matrix: no Olm session with $m $d: $h"
                 continue
             }
             set sid [::tacky::olm session id $h]
@@ -2597,7 +2598,10 @@ tacky::type tacky_matrix {
         set oldAt [dict getdef $old first_index 0]
         set newAt [dict get $new first_index]
         set sameEd [expr {[dict get $old ed25519] eq [dict get $new ed25519]}]
-        if {!$oldFwd && !$newFwd} { return [expr {$oldAt <= $newAt && $sameEd ? "" : $new}] }
+        if {!$oldFwd && !$newFwd} {
+            if {$oldAt <= $newAt && $sameEd} { return "" }
+            return $new
+        }
         if {$newFwd} {
             if {$newAt >= $oldAt || !$sameEd || ![SameRatchet $new $old]} { return "" }
             return [dict replace $old pickle [dict get $new pickle] first_index $newAt]
@@ -3031,8 +3035,9 @@ tacky::type tacky_matrix {
             set k pending/$room/$sid
             set p [$self Get $k]
             if {$p eq ""} { set p $was }
-            $self Put $k [dict replace $p withheld "" events [lsort -unique [concat \
-                [expr {[$self Has $k] ? [dict get $p events] : {}}] $early]]]
+            set held {}
+            if {[$self Has $k]} { set held [dict get $p events] }
+            $self Put $k [dict replace $p withheld "" events [lsort -unique [concat $held $early]]]
         } elseif {[llength $events]} {
             $self RefileSoon
         }
@@ -4601,7 +4606,9 @@ tacky::type tacky_matrix {
             if {[dict getdef $r jid ""] eq $b && [$self RoomSealed [string range $k 5 end] $b]} { return 1 }
         }
         # No row of it yet: known by its lines alone.
-        expr {![dict exists $JidRoom $b] || ![$self Has room/[dict get $JidRoom $b]] ? [$self LinesSealed $b] ne "0" : 0}
+        if {[dict exists $JidRoom $b] && [$self Has room/[dict get $JidRoom $b]]} { return 0 }
+        # (`unknown` counts as sealed.)
+        return [expr {[$self LinesSealed $b] ne "0"}]
     }
 
     proc Members {r} {
