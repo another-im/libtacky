@@ -765,7 +765,12 @@ tacky::type tacky_messagestore {
     # encrypted row is matched without its words, as adoptArchiveId does:
     # its body is what its decrypt gave and the copy's what the copy's
     # gave, a placeholder when the copy's key was spent live, and the copy
-    # under another archive id would be a second, unreadable row.
+    # under another archive id would be a second, unreadable row. A row
+    # corrected or taken back since is known by the words it had first
+    # (message_revision `original`): an archive that holds a message twice
+    # (Openfire archives again what met a closing session, "test tset" of
+    # 2026-12-25) brought the first form back beside the corrected one. With
+    # `preserve_history` off no first form is kept to know it by.
     #
     # $live 1: the copy came live and nothing says the server held it, or it
     # is a 1:1's, whose copies message.tcl has told apart already
@@ -800,9 +805,18 @@ tacky::type tacky_messagestore {
                           AND origin_id != '' AND origin_id=$origin_id
                           AND from_jid=$from_jid
                           AND (from_resource=$from_resource
-                               OR ($anyResource AND body=$body))
+                               OR ($anyResource AND (body=$body OR (edited_ts != 0 OR retracted != 0)
+                                   AND EXISTS (SELECT 1 FROM message_revision r
+                                       WHERE r.account_id=$account AND r.chat_jid=$jid
+                                         AND r.target_ts=chat_message.timestamp
+                                         AND r.kind='original' AND r.body=$body))))
                           AND (server_id='' OR $server_id='' OR server_id=$server_id
-                               OR encryption != '' OR body=$body)
+                               OR encryption != '' OR body=$body
+                               OR (edited_ts != 0 OR retracted != 0)
+                                   AND EXISTS (SELECT 1 FROM message_revision r
+                                       WHERE r.account_id=$account AND r.chat_jid=$jid
+                                         AND r.target_ts=chat_message.timestamp
+                                         AND r.kind='original' AND (r.encryption != '' OR r.body=$body)))
                         ORDER BY +timestamp LIMIT 1}]] {
                 if {$hit eq "" || $ts < [lindex $hit 0]} { set hit [list $ts $status] }
             }
@@ -3304,7 +3318,8 @@ tacky::type tacky_messagestore {
     # The archive's result id is its own word, so the row takes it, found
     # as IsDuplicate finds a copy without the id: by the sender's origin-id
     # (or @id) from the same author, and the same words $body unless the
-    # row is encrypted (the copy's are ciphertext then): another message
+    # row is encrypted (the copy's are ciphertext then), or the words it
+    # had before it was corrected or taken back: another message
     # that reused the id is no copy (the MAM fuzzer's r_repeated_messages).
     # Only a row with no own id (a message
     # of ours keeps what the ack and reconcile gave it) and only when no
@@ -3320,7 +3335,12 @@ tacky::type tacky_messagestore {
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND origin_id != '' AND origin_id=$originId AND from_jid=$fromJid
               AND own_id='' AND server_id != $serverId
-              AND (encryption != '' OR body=$body)
+              AND (encryption != '' OR body=$body
+                   OR (edited_ts != 0 OR retracted != 0)
+                       AND EXISTS (SELECT 1 FROM message_revision r
+                           WHERE r.account_id=$account AND r.chat_jid=$chatJid
+                             AND r.target_ts=chat_message.timestamp
+                             AND r.kind='original' AND (r.encryption != '' OR r.body=$body)))
             ORDER BY +timestamp LIMIT 1}]
         if {$hit eq ""} { return "" }
         lassign $hit ts old
