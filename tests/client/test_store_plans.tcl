@@ -108,7 +108,8 @@ namespace eval ::plans {
     }
 }
 
-# {line method statement} of every statement written whole in a file.
+# {line method statement} of every statement written whole in a file (`INSERT
+# ON`, `UPDATE OF` are a trigger's events, no statements).
 proc ::plans::literal {path} {
     set f [open $path]
     fconfigure $f -encoding utf-8
@@ -124,7 +125,7 @@ proc ::plans::literal {path} {
         regexp {^    (?:method|proc|typemethod) ("[^"]+"|\S+)} $l -> name
         if {![string match "#*" [string trimleft $l]]} {
             set text $l[string cat "\n" [lindex $lines $line]]
-            foreach pos [regexp -all -inline -indices {\{\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH|DROP)\M} $text] {
+            foreach pos [regexp -all -inline -indices {\{\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH|DROP)\M(?! O[NF] )} $text] {
                 set from [lindex $pos 0]
                 # One that starts on the next line is found there.
                 if {$from >= [string length $l]} continue
@@ -282,7 +283,7 @@ proc ::plans::building {} {
         foreach l [split [read $f] \n] {
             regexp {^    (?:method|proc|typemethod) ("[^"]+"|\S+)} $l -> name
             if {[string match "#*" [string trimleft $l]]} continue
-            if {[regexp {(?:\$db (?:eval|onecolumn|exists)|Hinted (?:eval|onecolumn) \$db|(?:One|Rows|HintedRows|Exists) \$db) (?:"|\$sql)} $l]} {
+            if {[regexp {(?:\$db (?:eval|onecolumn|exists)|Hinted (?:eval|onecolumn) \$db|(?:One|Rows|HintedRows|Exists) \$db) (?:"(?!CREATE )|\$sql)} $l]} {
                 dict set out [string trim $name \"] 1
             }
         }

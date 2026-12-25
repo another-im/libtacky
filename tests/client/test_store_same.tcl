@@ -415,6 +415,9 @@ proc ::same::scene {} {
 }
 proc ::same::at {k} { expr {$::same::T0 + 90000000000000 + $k * 10000000} }
 
+# Run after each step of the dice.
+set ::same::After {}
+
 # With `preserve_history` off: what is deleted then, and leaves nothing.
 proc ::same::scene_off {} {
     set c off@x.example
@@ -525,6 +528,7 @@ proc ::same::run {seed steps {keep 1}} {
             set at [expr {$i - 40}]
             if {$at >= 0 && $at < [llength $Kinds] / 2} { set k [lindex $Kinds [expr {$at * 2}]] }
             step $k
+            uplevel #0 $::same::After
         }
         if {$keep} { scene } else { scene_off }
         set out {}
@@ -608,5 +612,125 @@ foreach {seed keep want} {
         list $::same::Errors [lmap {t v} $got w [dict values $want] { if {$v eq $w} continue; list $t $v }]
     } -result {{} {}}
 }
+
+# The unread tally a chat has kept (messagestore KeepTallies) against the
+# count of its rows, for every chat after every write of the same dice, each
+# with a write straight to a table beside it (another module's, a
+# migration's), one in five undone by its transaction; and that most were
+# kept ones.
+proc ::same::straight {} {
+    variable Chats
+    variable Now
+    set db [::same_st db]
+    set chat [pick $Chats]
+    set other [pick $Chats]
+    set ts [some $chat [pick {1 "unreadable != ''"}]]
+    set on [rnd 2]
+    set word [pick {"" x}]
+    set c [pick {attached_ts call own_id retracted unreadable unreadable_live notice transferred_from
+        mentions_me thread unread_again timestamp chat_jid kind read point gone run norun runs alone alone2 noalone live}]
+    if {$ts eq ""} return
+    switch -- $c {
+        attached_ts - retracted - unreadable_live - transferred_from - mentions_me {
+            $db eval "UPDATE chat_message SET $c=\$on WHERE chat_jid=\$chat AND timestamp=\$ts"
+        }
+        call - own_id - notice { $db eval "UPDATE chat_message SET $c=\$word WHERE chat_jid=\$chat AND timestamp=\$ts" }
+        unreadable {
+            set word [pick {"" crypto}]
+            $db eval {UPDATE chat_message SET unreadable=$word WHERE chat_jid=$chat AND timestamp=$ts}
+        }
+        thread {
+            if {$on} { ::same_ms markThreadRead $chat t0 $Now; ::same_ms unreadTally $chat }
+            set word [pick {"" t0 t1}]
+            $db eval {UPDATE chat_message SET thread=$word WHERE chat_jid=$chat AND timestamp=$ts}
+        }
+        unread_again { set word [pick {"" late mention}]; $db eval {UPDATE chat_message SET unread_again=$word WHERE chat_jid=$chat AND timestamp=$ts} }
+        timestamp { $db eval {UPDATE OR IGNORE chat_message SET timestamp=timestamp - 5000000000 WHERE chat_jid=$chat AND timestamp=$ts} }
+        chat_jid { $db eval {UPDATE OR IGNORE chat_message SET chat_jid=$other WHERE chat_jid=$chat AND timestamp=$ts} }
+        kind { $db eval {UPDATE chat_message SET kind='hole' WHERE chat_jid=$chat AND timestamp=$ts} }
+        read { $db eval {UPDATE chat_own_read SET read_ts=$ts WHERE chat_jid=$chat} }
+        point { $db eval {UPDATE OR IGNORE chat_own_read SET chat_jid=$other WHERE chat_jid=$chat} }
+        gone { $db eval {DELETE FROM chat_own_read WHERE chat_jid=$chat} }
+        run { $db eval {INSERT INTO chat_unreadable_msg (account_id, chat_jid, timestamp, live) SELECT id, $chat, $ts, 1 FROM accounts LIMIT 1} }
+        runs { $db eval {UPDATE chat_unreadable_msg SET live=1 - live WHERE chat_jid=$chat} }
+        norun { $db eval {DELETE FROM chat_unreadable_msg WHERE chat_jid=$chat} }
+        alone - alone2 {
+            set key "$chat\nt0"
+            if {$c eq "alone"} { ::same_ms markThreadRead $chat t0 $ts }
+            $db eval {UPDATE module_state SET value=CAST($Now AS BLOB) WHERE module='thread_read' AND key=$key}
+        }
+        noalone { $db eval {DELETE FROM module_state WHERE module='thread_read'} }
+        live {
+            ::same_ms store [list [dict merge [message $chat] {unreadable crypto unreadable_live 1 encryption omemo own_id "" origin_id "" server_id "" notice x}]]
+        }
+    }
+}
+
+proc ::same::tallies {} {
+    variable Chats
+    variable Now
+    variable Wrong
+    variable Kept
+    set db [::same_st db]
+    if {[rnd 5] == 0} {
+        catch {$db transaction {
+            step [pick {live page retract ownread clear thread again_unread run}]
+            straight
+            foreach c $Chats { ::same_ms unreadTally $c }
+            error undone
+        }}
+    }
+    if {[rnd 2]} straight
+    foreach c $Chats {
+        incr Kept [$db onecolumn {SELECT count(*) FROM unread_tally WHERE chat_jid=$c}]
+        set got [::same_ms unreadTally $c]
+        set want [::same_ms CountUnread $c]
+        if {$got ne $want} { lappend Wrong [list $c $got $want] }
+    }
+}
+test store-same-tallies-kept-are-the-counts {the unread tally kept on the connection is the count of the rows after each of 3,000 writes, rolled-back ones among them, and stands through the messages that only add to it} -setup {
+    set ::same::Wrong {}
+    set ::same::Kept 0
+    set ::same::From $::tacky_messagestore::TallyKeptFrom
+    set ::tacky_messagestore::TallyKeptFrom 0
+    set ::same::After ::same::tallies
+} -cleanup {
+    set ::same::After {}
+    set ::tacky_messagestore::TallyKeptFrom $::same::From
+} -body {
+    ::same::run 4242 1500
+    ::same::run 99 1500 0
+    list [llength $::same::Wrong] [lindex $::same::Wrong 0] [expr {$::same::Kept > 3000 ? "kept" : $::same::Kept}] $::same::Errors
+} -result {0 {} kept {}}
+
+test store-tally-of-a-chat-never-read-is-counted-once {in a chat with many unread the tally after each new message moves by one with nothing counted again, and a chat with few keeps none} -setup {
+    tacky_store create ::same_st
+    tacky_messagestore create ::same_ms -store ::same_st -account [::same_st account_id me@x.example]
+} -cleanup {
+    ::same_ms destroy
+    ::same_st destroy
+} -body {
+    proc msg {chat k} {
+        dict create chat_jid $chat timestamp [expr {$k * 1000000}] from_jid $chat from_resource p body b$k \
+            server_id s$k origin_id o$k own_id "" raw_xml "" encryption ""
+    }
+    ::same_ms store [lmap k [lseq 1 150] { msg busy@x $k }]
+    ::same_ms store [list [msg calm@x 1]]
+    set ::counted 0
+    oo::objdefine ::same_ms method CountUnread {chat} { incr ::counted; next $chat }
+    oo::objdefine ::same_ms export CountUnread
+    set out {}
+    foreach chat {busy@x calm@x} {
+        set ::counted 0
+        ::same_ms unreadTally $chat
+        for {set k 200} {$k < 210} {incr k} {
+            ::same_ms store [list [msg $chat $k]]
+            set t [::same_ms unreadTally $chat]
+        }
+        lappend out [dict get $t unread] $::counted
+    }
+    ::same_ms markOwnRead busy@x 205000000
+    lappend out [dict get [::same_ms unreadTally busy@x] unread]
+} -result {160 1 11 11 4}
 
 cleanupTests

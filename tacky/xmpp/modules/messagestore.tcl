@@ -171,6 +171,7 @@ tacky::type tacky_messagestore {
         }
         set account [Int $options(-account)]
         set db [$store db]
+        KeepTallies $db
     }
 
     # --- SQL helpers ------------------------------------------------------
@@ -2199,9 +2200,82 @@ tacky::type tacky_messagestore {
         return $out
     }
 
+    # The tallies unreadTally counted, kept on the connection (TEMP: in
+    # memory, gone with it, nothing of it in the store) and right through
+    # every write whoever makes it: a message that counts moves its chat's
+    # by one; any other change a tally may hang on -- a row's columns the
+    # count reads, a row gone or moved, the read point, a thread's own, what
+    # a run counts -- drops the chat's, and the next question counts anew. A
+    # transaction rolled back takes its changes here back with it. Counting
+    # at each message of a room of 40,000 unread took 76 ms a message. One
+    # that found fewer than TallyKeptFrom is not kept: it is counted sooner
+    # than written down.
+    typevariable TallyKeptFrom 100
+    proc KeepTallies {db} {
+        $db eval {CREATE TEMP TABLE IF NOT EXISTS unread_tally (
+            account_id INTEGER NOT NULL, chat_jid TEXT NOT NULL, read_ts INTEGER NOT NULL,
+            unread INTEGER NOT NULL, mentions INTEGER NOT NULL, again INTEGER NOT NULL,
+            PRIMARY KEY (account_id, chat_jid)) WITHOUT ROWID}
+        # A new row that counts, by unreadTally's conditions.
+        $db eval [string map [list THREAD_READ [ThreadReadSql new]] {
+            CREATE TEMP TRIGGER IF NOT EXISTS unread_tally_new AFTER INSERT ON main.chat_message
+            WHEN new.kind='message' AND new.attached_ts=0 AND new.call='' AND new.own_id=''
+                AND new.retracted=0 AND new.unreadable='' AND new.notice='' AND new.transferred_from=0
+                AND new.unread_again='' BEGIN
+                UPDATE unread_tally SET unread = unread + 1, mentions = mentions + new.mentions_me
+                    WHERE account_id = new.account_id AND chat_jid = new.chat_jid
+                      AND new.timestamp > read_ts AND THREAD_READ;
+            END}]
+        foreach {name event drop} {
+            odd {INSERT ON main.chat_message
+                WHEN new.unreadable_live != 0 OR new.unread_again != ''} new
+            changed {UPDATE OF account_id, chat_jid, timestamp, kind, attached_ts, call, own_id, retracted,
+                unreadable, unreadable_live, notice, transferred_from, mentions_me, thread, unread_again
+                ON main.chat_message} {old new}
+            gone {DELETE ON main.chat_message WHEN old.kind='message'} old
+            read {INSERT ON main.chat_own_read} new
+            reread {UPDATE ON main.chat_own_read} {old new}
+            unread {DELETE ON main.chat_own_read} old
+            counted {INSERT ON main.chat_unreadable_msg WHEN new.live != 0} new
+            recounted {UPDATE ON main.chat_unreadable_msg} {old new}
+            uncounted {DELETE ON main.chat_unreadable_msg WHEN old.live != 0} old
+        } {
+            set body ""
+            foreach row $drop {
+                append body "DELETE FROM unread_tally WHERE account_id = $row.account_id AND chat_jid = $row.chat_jid; "
+            }
+            $db eval "CREATE TEMP TRIGGER IF NOT EXISTS unread_tally_$name AFTER $event BEGIN $body END"
+        }
+        # A thread read alone, whose key names its chat and the thread.
+        foreach {name event row} {thread INSERT new rethread UPDATE new unthread DELETE old} {
+            $db eval "CREATE TEMP TRIGGER IF NOT EXISTS unread_tally_$name AFTER $event ON main.module_state
+                WHEN $row.module = 'thread_read' BEGIN
+                DELETE FROM unread_tally WHERE account_id = $row.account_id
+                    AND chat_jid = substr($row.key, 1, instr($row.key, char(10)) - 1); END"
+        }
+    }
+
+    # {unread N mentions M again A} of a chat: the one kept (KeepTallies),
+    # else counted.
+    method unreadTally {chatJid} {
+        set kept [$db eval {SELECT unread, mentions, again FROM unread_tally
+            WHERE account_id=$account AND chat_jid=$chatJid}]
+        if {[llength $kept]} {
+            lassign $kept unread mentions again
+            return [list unread $unread mentions $mentions again $again]
+        }
+        set tally [$self CountUnread $chatJid]
+        dict with tally {}
+        if {$unread < $TallyKeptFrom} { return $tally }
+        $db eval {INSERT OR REPLACE INTO unread_tally (account_id, chat_jid, read_ts, unread, mentions, again)
+            VALUES ($account, $chatJid, COALESCE((SELECT read_ts FROM chat_own_read
+                WHERE account_id=$account AND chat_jid=$chatJid), 0), $unread, $mentions, $again)}
+        return $tally
+    }
+
     # A handed-over row is not counted, as unreadTail does not alert for
     # it: the badge and the alerts agree.
-    method unreadTally {chatJid} {
+    method CountUnread {chatJid} {
         lassign [$db eval [string map [list THREAD_READ [ThreadReadSql chat_message]] {SELECT COUNT(*), COALESCE(SUM(mentions_me=1),0) FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND attached_ts=0 AND call=''
               AND own_id='' AND retracted=0 AND unreadable='' AND notice='' AND transferred_from=0
