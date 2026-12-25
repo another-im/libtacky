@@ -355,6 +355,8 @@ namespace eval ::test::push_wakes {
     proc want {case n} {
         variable Known
         set k "[expr {[info exists ::env(TACKY_SERVER)] ? $::env(TACKY_SERVER) : ""}] $case"
+        # anotherim-server's own Openfire wakes for a room and for a call.
+        if {[info exists ::env(XMPP_OPENFIRE_OURS)] && $::env(XMPP_OPENFIRE_OURS) eq "1"} { set k ours }
         expr {[info exists Known($k)] ? $Known($k) : [list woken $n lost 0 twice 0]}
     }
 
