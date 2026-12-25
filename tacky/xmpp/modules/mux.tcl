@@ -2897,6 +2897,7 @@ tacky::type tacky_mux {
         dict set inner mentions_us [expr {!$own}]
         dict set inner room_stamp [dict get $n stamp]
         if {[dict exists $n quiet]} { dict set inner room_quiet 1 }
+        if {[dict exists $n archived]} { dict set inner room_archived 1 }
         $client message OnSubscribedRoomMessage $jid $inner
     }
 

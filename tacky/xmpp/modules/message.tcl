@@ -5486,6 +5486,7 @@ tacky::type tacky_message {
         # TrustedStamp believes says so; a <delay/> is the sender's to
         # write, and any sender's would otherwise silence its own ring.
         dict set verdict delayed $delayed
+        if {[dict exists $stanza room_archived]} { dict set verdict archived 1 }
         # The copy of a mention (mux.tcl FileMention) of a message that came
         # another way first, where nothing said whom it names.
         if {[dict getdef $stanza mentions_us 0] && ![dict exists $stanza room_quiet]} { dict set verdict names_us 1 }
@@ -5752,7 +5753,7 @@ tacky::type tacky_message {
                 [mymethod OnSubscribedRoomMessage $room $stanza 1]} held] && $held} {
             return
         }
-        set copy [dict filter $stanza key mentions_us room_stamp room_quiet]
+        set copy [dict filter $stanza key mentions_us room_stamp room_quiet room_archived]
         set stanza [$client omemo decryptRoomMessage $room $stanza]
         if {$stanza eq ""} return
         # (what the copy said beside the message, which decrypting leaves out)
@@ -6332,7 +6333,10 @@ tacky::type tacky_message {
                 if {[dict getdef $verdict sid_filled 0]} {
                     $self TellServerId $chatJid [dict get $verdict stored_ts]
                 }
-                if {[dict getdef $verdict names_us 0]} { $self NamedAfterAll $chatJid [dict get $verdict stored_ts] }
+                if {[dict getdef $verdict names_us 0]} {
+                    $self NamedAfterAll $chatJid [dict get $verdict stored_ts] \
+                        [expr {[dict getdef $verdict delayed 0] || [dict getdef $verdict archived 0]}]
+                }
                 # The server's copy of a row stored at a wake (its
                 # <delay/> trusted: the flush, the resumed queue).
                 if {[dict getdef $verdict delayed 0]} { $self Relocate $chatJid $verdict }
@@ -6357,7 +6361,7 @@ tacky::type tacky_message {
                 if {[llength $confirmed] > 0} {
                     $self HandleConfirmation $chatJid $confirmed
                 } else {
-                    set NewDelayed [dict getdef $verdict delayed 0]
+                    set NewDelayed [expr {[dict getdef $verdict delayed 0] || [dict getdef $verdict archived 0]}]
                     try { $self HandleInsertion $chatJid [dict get $result inserted] } finally { set NewDelayed 0 }
                     $self NoteElsewhere $chatJid [dict get $result inserted]
                     # Someone else's group call invite, arriving now: a ring.
@@ -7303,7 +7307,7 @@ tacky::type tacky_message {
     # flush) is from when its row is stamped, which notify weighs.
     # The row at $ts, which came as naming nobody of us, does name us: counted
     # so, and told once, by the rules of a new message (notify OnNew).
-    method NamedAfterAll {chatJid ts} {
+    method NamedAfterAll {chatJid ts late} {
         set row [$messagestore rowAt $chatJid $ts]
         if {$row eq "" || [dict get $row own_id] ne "" || [dict get $row retracted]
                 || ![$messagestore setMentionsMe $chatJid $ts 1]} return
@@ -7312,7 +7316,8 @@ tacky::type tacky_message {
         set msg [lindex [$messagestore get ids $chatJid [list $ts]] 0]
         if {$msg eq ""} return
         $self EmitTail $chatJid
-        $client notify OnNew -jid $chatJid -message $msg
+        set NewDelayed $late
+        try { $client notify OnNew -jid $chatJid -message $msg } finally { set NewDelayed 0 }
     }
 
     # Whether the row being told as <New> is from the past (DispatchLive):
