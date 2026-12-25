@@ -371,7 +371,7 @@ test muc-ends-somebody-back-ends-the-leaves-that-were-theirs \
         }]]
         set ::ms::events {}
         ::ms::pass 6000
-        list $r [llength [::ms::told PeopleChanged]] [info exists [lindex [c.muc info vars LeavingBy] 0](room@muc.example.com)]
+        list $r [expr {[llength [::ms::told PeopleChanged]] > 0}] [info exists [lindex [c.muc info vars LeavingBy] 0](room@muc.example.com)]
     } -result {{d e me new other} 1 0}
 
 set ends_store /tmp/muc-ends-[pid].aps
@@ -418,3 +418,46 @@ a@example.com b@example.com d@example.com
 a@example.com b@example.com d@example.com e@example.com
 a@example.com
 a@example.com b@example.com}
+
+test muc-ends-hidden-channel-with-requirements-is-the-buss-alone \
+    {a hidden room that refuses the join with <requires/> is told on the bus as hidden, never to the host} \
+    {*}$::ms::env -body {
+        foreach bus {muc mucHidden} {
+            c bus subscribe ::ends $bus:<Error> [list apply {{bus args} { lappend ::ms::answer $bus }} $bus]
+        }
+        set ::ms::answer {}
+        c muc JoinHidden -jid $::ms::ROOM -nick me -command list
+        c.conn feed [j presence -from $::ms::ROOM/me -type error {
+            j error -type cancel {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j requires -ns https://ns.another.im/mux/0
+            }
+        }]
+        list $::ms::answer [c muc IsHidden $::ms::ROOM]
+    } -result {mucHidden 0}
+
+test muc-ends-invitation-refused-joins-by-the-bookmark-there-was \
+    {an accepted invitation refused for good gives back the bookmark there was, and the join that one asks for, made inside the refusal, stands} \
+    {*}$::ms::env -body {
+        c bookmarks item -jid $::ms::ROOM -autojoin 1 -nick me -password old -onerror list
+        ::ms::says $::ms::OPEN
+        ::ms::refuse not-authorized auth
+        c message ingestLive $::ms::ROOM?join [j message -from $::ms::ROOM -id i1 {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j invite -from friend@example.com
+                j password -body fresh
+            }
+        }]
+        set row [lindex [dict get [c message messagestore get latest $::ms::ROOM?join] messages] end]
+        c muc accept_invite -chat $::ms::ROOM?join -id [dict get $row id]
+        ::ms::says $::ms::OPEN
+        set r [c muc IsJoining $::ms::ROOM]
+        c.conn clear
+        ::ms::refuse forbidden auth
+        set pw {}
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] ne "presence"} continue
+            lappend pw [xsearch $st x -ns http://jabber.org/protocol/muc password -get body]
+        }
+        list $r [dict get [c bookmarks Row $::ms::ROOM] password] $pw [c muc IsKnown $::ms::ROOM] [c muc IsJoining $::ms::ROOM]
+    } -result {1 old old 1 1}

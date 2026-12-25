@@ -6334,8 +6334,8 @@ tacky::type tacky_muc {
                 unset Rooms($roomJid)
                 $self FollowedAgain $roomJid
             }
-            $self ForgetHidden $roomJid
             $self emit muc <Error> -jid $roomJid -error feature-not-implemented -stanza ""
+            $self ForgetHidden $roomJid
             # After the <Error>, which bookmarks reads as a join that failed.
             catch {$client bookmarks ForgetRoomState $roomJid}
             return
@@ -6385,6 +6385,9 @@ tacky::type tacky_muc {
                 && ![info exists Hidden($roomJid)]
                 && [dict exists $Rooms($roomJid) enter]
                 && [$self RetryUnderReservedNick $roomJid $errorType]} return
+        # (taken before anybody hears of it: who hears may join the room again,
+        # bookmarks as an accepted invitation is undone, and that join stands)
+        set serial [if {[info exists Rooms($roomJid)]} {dict get $Rooms($roomJid) serial}]
         if {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]} {
             $self JoinResult $roomJid [dict create error $errorType]
             set text [dict get [stanza_error $stanza] text]
@@ -6408,9 +6411,8 @@ tacky::type tacky_muc {
         }
 
         # Clean up room tracking if we never joined
-        if {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]} {
-            # (a listener of that may have joined it again: not this join)
-            set serial [dict get $Rooms($roomJid) serial]
+        if {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]
+                && [dict get $Rooms($roomJid) serial] == $serial} {
             $self TellFailedJoin $roomJid
             if {[info exists Rooms($roomJid)] && [dict get $Rooms($roomJid) serial] == $serial} {
                 $self Abandon $roomJid
