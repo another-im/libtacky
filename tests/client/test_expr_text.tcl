@@ -50,3 +50,19 @@ test expr-text-no-expression-makes-a-number-of-a-text {every source of the libra
     }
     join $bad \n
 } -result {}
+
+# jlog's levels are its methods: another word raises where the line is said.
+test expr-text-a-log-line-names-a-level-there-is {every jlog of the library calls a method it has} -body {
+    set bad {}
+    foreach file [::exprtext::files $root] {
+        set n 0
+        foreach line [split [::exprtext::source_of [file join $root $file]] \n] {
+            incr n
+            if {[regexp {^\s*#} $line]} continue
+            foreach {- word} [regexp -all -inline {(?:^|[\s\[\{;])jlog +([a-z]+) +["$\[\{]} $line] {
+                if {$word ni {debug inform warn error log read write}} { lappend bad "$file:$n: $word" }
+            }
+        }
+    }
+    join $bad \n
+} -result {}
