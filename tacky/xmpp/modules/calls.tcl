@@ -4974,13 +4974,14 @@ tacky::type tacky_calls {
     # allowance; what is learnt is kept in accounts.db for the next wake.
     method LearnCallTierOffset {} {
         set ServerOffsetFresh 0
-        catch {$client caps time -command [mymethod OnCallTierTime] \
+        catch {$client caps time -slack 1 -command [mymethod OnCallTierTime] \
             -onerror [list apply {{e} {}}]}
     }
 
     method OnCallTierTime {answer} {
         set off [::tacky_serverclock::settle_offset \
-            [expr {[dict get $answer offset_ms] * 1000}] [$self CallTierOffset]]
+            [expr {[dict get $answer offset_ms] * 1000}] [$self CallTierOffset] \
+            [expr {[dict getdef $answer slack_ms 0] * 1000}]]
         if {$off eq ""} return
         set ServerOffsetUs $off
         set ServerOffsetFresh 1
