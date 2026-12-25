@@ -267,6 +267,45 @@ test linkmeta-send-waits-a-bounded-time \
         }
     } -result {0 1 1 0 0}
 
+test linkmeta-a-link-corrected-away-before-the-line-left-takes-its-preview \
+    {a line waiting for its preview, corrected: with the link gone it goes at once, without a preview, and the row has none; with the link still there it goes with it} \
+    {*}$common -body {
+        lm_setup always
+        set out {}
+        foreach {body page} {"never mind" p "still https://ex.example/q" q} {
+            dict set ::lm_pages https://ex.example/$page [list 200 [lm_page Hello] 60]
+            $::_client conn clear
+            tacky message send -acc $acc -chat bob@example.com -body "look https://ex.example/$page"
+            tacky message edit -acc $acc -chat bob@example.com -id [dict get [lm_last bob@example.com] id] -body $body
+            lappend out [llength [lm_written]]
+            until {[llength [lm_written]] > 0}
+            after 150 {set ::lm_tick 1}
+            vwait ::lm_tick
+            set row [lindex [$::_client message messagestore rows bob@example.com] end]
+            lappend out {*}[lmap s [lm_written] {
+                list [xsearch $s body -get body] [llength [lm_desc $s]] [llength [xsearch $s replace]]
+            }] [llength [dict get $row link_metadata]]
+        }
+        set out
+    } -result {1 {{never mind} 0 0} 0 0 {{still https://ex.example/q} 1 0} 1}
+
+test linkmeta-a-preview-kept-with-a-line-goes-only-with-its-link \
+    {a line that had its preview and goes again after a correction leaves the preview of a link it has no more} \
+    {*}$common -body {
+        lm_setup always
+        dict set ::lm_pages https://ex.example/r [list 200 [lm_page Hello]]
+        wait_call tacky linkmeta preview -acc $acc -url https://ex.example/r
+        tacky message send -acc $acc -chat bob@example.com -body "look https://ex.example/r"
+        set row [lindex [$::_client message messagestore rows bob@example.com] end]
+        lmap b {"look https://ex.example/r" "never mind"} {
+            dict set row body $b
+            llength [lmap n [dict get [$::_client message RowParts bob@example.com $row $row ""] extra] {
+                if {[dict get $n tag] ne "Description"} continue
+                set n
+            }]
+        }
+    } -result {1 0}
+
 test linkmeta-preview-then-send-fetches-once \
     {linkmeta preview answers the LinkMetadata, and a send of the link right after attaches it at once from the cache, with no second fetch} \
     {*}$common -body {

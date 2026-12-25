@@ -2615,6 +2615,25 @@ tacky::type tacky_messagestore {
         return $out
     }
 
+    # Our own set on the message made here is newer than what the server
+    # stamped $ts, whatever its chat's mark was when it was made (message.tcl
+    # OlderThanHeld); editPassed: so is our correction of the row at $targetTs.
+    method reactionPassed {chatJid targetId ts} {
+        set ts [Int $ts]
+        set targetTs [RefTargetTs $db $account $chatJid $targetId]
+        set targetId [CanonicalId $db $account $chatJid $targetId]
+        foreach id [TargetIds $db $account $chatJid $targetTs $targetId] {
+            $db eval {UPDATE message_reaction SET after_ts=$ts WHERE account_id=$account
+                AND chat_jid=$chatJid AND target_id=$id AND is_own=1 AND clock='local' AND after_ts < $ts}
+        }
+    }
+    method editPassed {chatJid targetTs ts} {
+        set ts [Int $ts]
+        set targetTs [Int $targetTs]
+        $db eval {UPDATE chat_message SET edited_after=$ts WHERE account_id=$account
+            AND chat_jid=$chatJid AND timestamp=$targetTs AND edited_clock='local' AND edited_after < $ts}
+    }
+
     # Whether a set's `seal` names who sealed it.
     proc IsSealed {seal} { expr {$seal ni {"" -}} }
 

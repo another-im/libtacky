@@ -245,6 +245,48 @@ test muc-pm-correction-after-a-nick-change \
         pmn_chat robert
     } -result {{hello bob}}
 
+test muc-pm-303-moves-what-waits \
+    {a line that waits in the chat and the reaction made behind it go with it, to the new nick} \
+    {*}$pmn_env -body {
+        # A live stream, its archive read.
+        set ::_client c
+        c.conn configure -bound-jid user@test.example.com/res
+        c.conn fire_ready 0
+        update
+        while {[set iq [tacky_account_query]] ne "" && ![tacky_mam_answered $iq]} {
+            tacky_mam_answer $iq {} true ::c
+            update
+        }
+        pmn_join $WITH_IDS
+        c.conn feed [pmn_presence bob -occ occ-bob]
+        c.conn feed [pmn_pm bob m1 occ-bob "hi"]
+        update
+        c omemo set_enabled -jid $ROOM/bob -value 0
+        # The line waits for its preview.
+        mock_rename ::tacky_linkmeta Refusal Refusal.real
+        mock_proc ::tacky_linkmeta Refusal {url} { return "" }
+        c linkmeta configure -fetchcmd [list apply {{url max ms path command} { set ::pmn_page $command }}]
+        try {
+            set hi [dict get [lindex [c message messagestore rows $ROOM/bob] 0] id]
+            c message send -chat $ROOM/bob -body "see https://ex.example/p"
+            c message react -chat $ROOM/bob -id $hi -emoji "\U1F44D"
+            c.conn clear
+            pmn_rename bob robert occ-bob
+            {*}$::pmn_page [dict create status error code 0 error x message x]
+            update
+        } finally {
+            mock_rename ::tacky_linkmeta Refusal {}
+            mock_rename ::tacky_linkmeta Refusal.real Refusal
+        }
+        set out {}
+        foreach s [c.conn get_written] {
+            if {[dict get $s tag] ne "message"} continue
+            lappend out [list [jid resource [xsearch $s -get @to]] [xsearch $s body -get body] \
+                [xsearch $s reactions reaction -get body]]
+        }
+        set out
+    } -result [list {robert {see https://ex.example/p} {}} [list robert {} "\U1F44D"]]
+
 test storage-move-chat-merges-by-the-jid-migration-rules \
     {move_chat keeps a message both chats hold once and moves one at the same instant a microsecond on} \
     -setup {

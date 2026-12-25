@@ -4153,6 +4153,21 @@ tacky::type tacky_message {
         dict for {id op} $Ops {
             if {[dict get $op chat] eq $from} { $self PutOp $id [dict replace $op chat $to] }
         }
+        dict for {key held} $HeldReactions {
+            if {[lindex $key 0] ne $from} continue
+            set rid [dict get $held rid]
+            set wired [dict getdef $OpWired $rid ""]
+            $self HoldReactions $key ""
+            set new [list $to [lindex $key 1]]
+            if {[dict getdef [dict getdef $HeldReactions $new {}] at 0] > [dict getdef $held at 0]} continue
+            $self HoldReactions $new $held
+            if {$wired ne ""} { dict set OpWired $rid $wired }
+        }
+        # A refusal of one that is with the session finds it, and the lines
+        # not out yet go from there.
+        dict for {id r} $ReactionSends { if {[dict get $r chat] eq $from} { dict set ReactionSends $id chat $to } }
+        dict for {id e} $EditSends { if {[dict get $e chat] eq $from} { dict set EditSends $id chat $to } }
+        dict for {o v} $Held { if {[lindex $v 0] eq $from} { dict set Held $o [lreplace $v 0 0 $to] } }
         dict unset PmSeen $from
         dict unset PmSeen $to
         $self NotePmAlias $from $to
@@ -7032,7 +7047,7 @@ tacky::type tacky_message {
     # sticker still pending uploads its copy again.
     variable StickerFallbacks {}
     variable StickerPrep {}
-    # own_id -> 1 while a sent row waits on its XEP-0511 preview (linkmeta
+    # own_id -> the link while a sent row waits on its XEP-0511 preview (linkmeta
     # WaitFor, SEND_WAIT_MS at most): RowParts builds nothing of it until
     # LinkPreviewReady sends it. Memory-only: after a restart it goes
     # without waiting.
@@ -8667,7 +8682,7 @@ tacky::type tacky_message {
             $self RetrySend [dict create chat_jid $opts(-chat) body $opts(-body) \
                 own_id $oid encryption $encMode reply_id "" reply_to ""]
         } elseif {$linkLater ne ""} {
-            dict set LinkWaits $oid 1
+            dict set LinkWaits $oid $linkLater
             $client linkmeta WaitFor $linkLater [mymethod LinkPreviewReady $opts(-chat) $oid]
         }
         return $newTs
@@ -8679,8 +8694,11 @@ tacky::type tacky_message {
     # wire (a flush may have sent it without the preview meanwhile).
     method LinkPreviewReady {chatJid oid lms} {
         dict unset LinkWaits $oid
+        # A private chat may have moved meanwhile (MovePmChat).
+        if {[dict exists $Held $oid]} { set chatJid [lindex [dict get $Held $oid] 0] }
         set row [$messagestore rowByOwnId $chatJid $oid]
         if {$row eq "" || [dict get $row server_status] ne "pending" || [$self IsWired $oid]} return
+        set lms [linkmeta::still_in $lms [dict get $row body]]
         if {[llength $lms]} {
             $messagestore setLinkMetadata $chatJid [dict get $row timestamp] $lms
             $self EmitMessagePatch $chatJid [dict get $row timestamp]
@@ -12108,8 +12126,8 @@ tacky::type tacky_message {
 
     # The changes that wait in $chatJid go, those made before $before alone
     # when given, oldest first, while each can. A retraction goes though a
-    # change before it waits for keys: it gives up on its own. How many wait
-    # no more.
+    # change before it waits for keys (it gives up on its own), and though a
+    # line does, after a while (RetractionPasses). How many wait no more.
     method FlushChanges {chatJid {before ""}} {
         if {!$Live || [dict exists $OpFlushing $chatJid]} { return 0 }
         set waiting [$self ChangesWaiting $chatJid $before]
@@ -12131,14 +12149,15 @@ tacky::type tacky_message {
                     if {$stuck || $quiet || !$in && [IsRoomChatJid $chatJid]} continue
                     if {![dict exists $HeldReactions $key]
                             || [dict exists $OpWired [dict get $HeldReactions $key rid]]} continue
-                    if {[$self LineBefore $chatJid $at]} break
+                    if {[$self LineBefore $chatJid $at]} { set stuck 1; continue }
                     incr n [$self TryReaction $key]
                     continue
                 }
                 if {![$self OpWaits $key] || !$in || $stuck && $kind ne "retract"
                         || $quiet && $at < $StreamUpUs
                             && ($kind ne "retract" || [dict exists $OpDoubt $key])} continue
-                if {[$self LineBefore $chatJid $at]} break
+                if {[$self LineBefore $chatJid $at]
+                        && ($kind ne "retract" || ![$self RetractionPasses $key])} { set stuck 1; continue }
                 if {[$self TryOp $key]} { incr n } else { set stuck 1 }
             }
         } finally {
@@ -12587,10 +12606,11 @@ tacky::type tacky_message {
         if {[dict exists $LinkWaits $oid]} { return "" }
         if {$dbRow ne ""} {
             lappend extra {*}[MentionNodes [dict getdef $dbRow mentions ""] 0]
-            # Its XEP-0511 previews (linkmeta.tcl), as first attached.
+            # Its XEP-0511 previews (linkmeta.tcl), as first attached, but
+            # not of a link corrected away since.
             set lms [dict getdef $dbRow link_metadata ""]
             if {![catch {llength $lms}] && [llength $lms]} {
-                catch {lappend extra {*}[linkmeta::nodes $lms]}
+                catch {lappend extra {*}[linkmeta::nodes [linkmeta::still_in $lms [dict get $dbRow body]]]}
             }
             # A location share's <geoloc/> (send_location).
             if {[dict getdef $dbRow location ""] ne ""} {
@@ -14505,7 +14525,16 @@ tacky::type tacky_message {
         }
         set op [dict replace $op edit_ts $editTs before $before]
         if {$neverLeft} {
-            # It goes with its line.
+            # It goes with its line, whose preview goes with its link.
+            set own [dict get $row own_id]
+            set lms [dict getdef $rawRow link_metadata ""]
+            set keep [linkmeta::still_in $lms $newBody]
+            if {[llength $keep] != [llength $lms]} { $messagestore setLinkMetadata $chatJid $targetTs $keep }
+            if {[dict exists $LinkWaits $own]
+                    && ![llength [linkmeta::still_in [list [dict create url [dict get $LinkWaits $own]]] $newBody]]} {
+                dict unset LinkWaits $own
+                set waits 1
+            }
         } elseif {$waits} {
             $self PutOp $oid $op
             if {$keysOf ne ""} { dict set OpState $oid mode $keysOf }
@@ -15567,6 +15596,24 @@ tacky::type tacky_message {
 
     # The time a retraction has for its keys (TryRetraction): the timer due
     # at the next one's end, while any waits so.
+    # Whether the retraction $id goes before the lines written earlier that
+    # have not left: once it has waited RetractionHoldMs for them on a live
+    # stream, unless the message it takes back is one.
+    method RetractionPasses {id} {
+        set now [tacky::clock milliseconds]
+        if {![dict exists $OpState $id deadline]} {
+            dict set OpState $id deadline [expr {$now + $RetractionHoldMs}]
+            $self ArmRetractionTimer
+        }
+        if {$now < [dict get $OpState $id deadline]} { return 0 }
+        set op [dict get $Ops $id]
+        foreach row [$messagestore rowsByTarget [dict get $op chat] [dict get $op target]] {
+            if {[dict get $row server_status] in {pending uploading} && [dict get $row own_id] ne ""
+                    && ![$self IsWired [dict get $row own_id]]} { return 0 }
+        }
+        return 1
+    }
+
     method ArmRetractionTimer {} {
         if {$RetractionTimer ne ""} { tacky::clock after cancel $RetractionTimer }
         set RetractionTimer ""
@@ -16117,7 +16164,16 @@ tacky::type tacky_message {
     }
 
     # Keep $held for the message $key ({chat target}), or forget it with "".
+    # `prior`: the ids our earlier sets on it went under (OlderThanHeld).
     method HoldReactions {key held} {
+        if {$held ne "" && ![dict exists $held prior]} {
+            set prior [dict getdef [dict getdef $HeldReactions $key {}] prior {}]
+            dict for {id r} $ReactionSends {
+                if {[list [dict get $r chat] [dict get $r target]] eq $key && $id ne [dict get $held rid]
+                        && $id ni $prior} { lappend prior $id }
+            }
+            dict set held prior $prior
+        }
         if {[dict exists $HeldReactions $key]} { dict unset OpWired [dict get $HeldReactions $key rid] }
         if {$held eq ""} {
             if {![dict exists $HeldReactions $key]} return
@@ -18796,7 +18852,7 @@ tacky::type tacky_message {
         }
         set reaction [$self ParseReaction $chatJid $msgNode]
         if {$reaction ne ""} {
-            return [dict create verdict reaction timestamp $ts clock $clock {*}$reaction]
+            return [dict create verdict reaction timestamp $ts clock $clock ids $ids {*}$reaction]
         }
         set edit [$self ParseCorrection $chatJid $msgNode $ids $ts]
         if {[dict exists $edit drop]} {
@@ -19603,6 +19659,7 @@ tacky::type tacky_message {
     # message is present locally, emit a <Reactions> refreshing its aggregated
     # reactions. Shared by the live and every MAM dispatch path.
     method ApplyReactionVerdict {chatJid verdict} {
+        if {[dict get $verdict is_own] && [$self OlderThanHeld $chatJid $verdict]} return
         set targetTs [$messagestore applyReaction $chatJid \
             [dict get $verdict target_id] [dict get $verdict sender_id] \
             [dict get $verdict sender_label] [dict get $verdict is_own] \
@@ -19611,6 +19668,31 @@ tacky::type tacky_message {
             [dict getdef $verdict seal ""]]
         if {$targetTs eq ""} return
         $self EmitReactionPatch $chatJid $targetTs
+    }
+
+    # Whether our set $verdict is older than one that waits here or that the
+    # server has not acknowledged (HeldReactions): an earlier send of ours by
+    # its id, or one the server stamped before the held one was made. It does
+    # not replace it, now or when the archive is read again.
+    method OlderThanHeld {chatJid verdict} {
+        if {![dict size $HeldReactions]} { return 0 }
+        set target [dict get $verdict target_id]
+        set row [$messagestore refTargetTs $chatJid $target]
+        dict for {key held} $HeldReactions {
+            lassign $key chat id
+            if {$chat ne $chatJid || ($id ne $target
+                    && ($row eq "" || [$messagestore refTargetTs $chatJid $id] ne $row))} continue
+            set ts [dict getdef $verdict order_ts [dict get $verdict timestamp]]
+            set server [expr {[dict getdef $verdict clock server] ne "local"}]
+            set ours 0
+            foreach i [lrange [dict getdef $verdict ids {}] 1 2] {
+                if {$i ne "" && $i in [dict getdef $held prior {}]} { set ours 1 }
+            }
+            if {!$ours && (!$server || $ts >= [dict getdef $held at 0])} { return 0 }
+            if {$server} { $messagestore reactionPassed $chatJid $id $ts }
+            return 1
+        }
+        return 0
     }
 
     # The other ids a room's reactor set reactions on the same message
@@ -19664,6 +19746,17 @@ tacky::type tacky_message {
                 [dict get $verdict timestamp]]
         }
         set heldRow [$messagestore rowAt $chatJid $rowTs]
+        # Older than a correction of ours the server has not yet: a revision
+        # alone.
+        if {[dict getdef $verdict clock server] eq "server" && [dict get $heldRow own_id] ne ""} {
+            dict for {- op} $Ops {
+                if {[dict get $op kind] eq "edit" && [dict get $op chat] eq $chatJid
+                        && [dict get $op own] eq [dict get $heldRow own_id]
+                        && [dict get $verdict timestamp] < [dict get $op at]} {
+                    $messagestore editPassed $chatJid $rowTs [dict get $verdict timestamp]
+                }
+            }
+        }
         lassign [$self CorrectedMentions $chatJid $verdict $heldRow] mentions namesUs reply
         set quiet 1
         if {[$self QuickOnlyEdit $chatJid $rowTs $verdict $columns]} {

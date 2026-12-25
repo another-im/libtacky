@@ -152,6 +152,38 @@ proc ::oc::archived {stanza n} {
         }
     }
 }
+# The same, stamped $off seconds from now.
+proc ::oc::archivedAt {stanza n off} {
+    set r [archived $stanza $n]
+    set at [clock format [expr {[clock seconds] + $off}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+    j result -ns urn:xmpp:mam:2 -id arc-$n {
+        j forwarded -ns urn:xmpp:forward:0 {
+            j delay -ns urn:xmpp:delay -stamp $at
+            j #as-is [lindex [xsearch $r forwarded message] 0]
+        }
+    }
+}
+# Our set on his message, and the sets that went to $chat.
+proc ::oc::mySet {chat} { c message messagestore ownReactions $chat his1 $::oc::JUL }
+proc ::oc::setsSent {chat} {
+    set out {}
+    foreach s [wire $chat] {
+        foreach r [xsearch $s reactions] { lappend out [xsearch $r reaction -gather body] }
+    }
+    return $out
+}
+# Our thumb up acknowledged on line, then, off line, the one of $then put in
+# its place (none given: taken back): the thumb's stanza.
+proc ::oc::reactedThenOff {{then ""}} {
+    c message react -chat $::oc::BOB -id [id his] -emoji "\U1F44D"
+    update
+    set st [lindex [wire $::oc::BOB] end]
+    ack
+    down
+    c message react -chat $::oc::BOB -id [id his] -emoji "\U1F44D"
+    if {$then ne ""} { c message react -chat $::oc::BOB -id [id his] -emoji $then }
+    return $st
+}
 proc ::oc::changes {chat} {
     c message edit -chat $chat -id [id mine] -body "mine, corrected"
     c message react -chat $chat -id [id his] -emoji "\U1F44D"
@@ -440,5 +472,107 @@ test offline-changes-refused-after-a-restart \
         update
         list [lindex [::oc::bodies $::oc::BOB] 0] $::oc::refused [::oc::kept]
     } -result {mine service-unavailable 0}
+
+# -- what the archive brings back meanwhile ---------------------------------
+
+foreach {name what then off restart} {
+    taken-back "taken back" "" 0 1
+    changed "changed to another" "\U1F389" 0 1
+    stamped-ahead "taken back, the server's clock some seconds ahead (known by its id)" "" 4 1
+    no-restart "taken back, with no restart" "" 0 0
+} {
+    test offline-changes-a-reaction-$name-stands-against-its-archived-copy \
+        "our reaction off line $what: the archive's copy of the earlier one, past the chat's mark, does not put it back, and the change goes" \
+        {*}$oc_env -body [string map [list @THEN@ [list $then] @OFF@ $off @RESTART@ $restart] {
+            ::oc::plain
+            set st [::oc::reactedThenOff @THEN@]
+            if {@RESTART@} { ::oc::restart }
+            ::oc::up
+            set copy [::oc::archivedAt $st 1 @OFF@]
+            set at [clock scan [xsearch $copy forwarded delay -get @stamp] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+            ::oc::catchup [list $copy]
+            set out [list [::oc::setsSent $::oc::BOB] [::oc::mySet $::oc::BOB]]
+            ::oc::ack
+            # Nor when the archive is read again.
+            c message ApplyPatchVerdict $::oc::BOB [c message ReadPatch $::oc::BOB \
+                [dict replace $st attrs [dict replace [dict get $st attrs] from $::oc::JUL/balcony]] \
+                [expr {$at * 1000000}] {} server]
+            lappend out [::oc::mySet $::oc::BOB] [::oc::kept]
+        }] -result [list [list $then] $then $then 0]
+}
+
+test offline-changes-a-reaction-of-another-device \
+    {one another device of ours made after ours off line stands, one it made before does not} \
+    {*}$oc_env -body {
+        ::oc::plain
+        set out {}
+        foreach off {60 -30} {
+            ::oc::reactedThenOff
+            ::oc::restart
+            ::oc::up
+            ::oc::catchup [list [::oc::archivedAt [j message -type chat -to $::oc::BOB -id other$off {
+                j reactions -ns urn:xmpp:reactions:0 -id his1 { j reaction -body "\U1F389" }
+            }] $off $off]]
+            lappend out [::oc::setsSent $::oc::BOB] [::oc::mySet $::oc::BOB] [::oc::kept]
+            ::oc::ack
+            foreach e [::oc::mySet $::oc::BOB] { c message react -chat $::oc::BOB -id [::oc::id his] -emoji $e }
+            ::oc::ack
+            c.conn clear
+        }
+        set out
+    } -result [list {} "\U1F389" 0 {{}} {} 1]
+
+test offline-changes-a-correction-another-device-made-before \
+    {a correction another device of ours made before ours off line, and our own earlier one, do not take its place: ours goes and is shown} \
+    {*}$oc_env -body {
+        ::oc::plain
+        set own [dict get [lindex [c message messagestore rows $::oc::BOB] 0] own_id]
+        c message edit -chat $::oc::BOB -id [::oc::id mine] -body first
+        update
+        set st [lindex [::oc::wire $::oc::BOB] end]
+        ::oc::ack
+        ::oc::down
+        c message edit -chat $::oc::BOB -id [::oc::id first] -body ours
+        ::oc::restart
+        ::oc::up
+        ::oc::catchup [list [::oc::archivedAt $st 1 0] [::oc::archivedAt [j message -type chat -to $::oc::BOB -id other-dev {
+            j body -body theirs
+            j replace -ns urn:xmpp:message-correct:0 -id $own
+        }] 2 -10]]
+        list [::oc::sent] [lindex [::oc::bodies $::oc::BOB] 0]
+    } -result {ours<replace> ours}
+
+# -- behind a line that cannot leave ----------------------------------------
+
+test offline-changes-a-retraction-passes-a-line-with-no-keys \
+    {behind a line whose keys do not come a retraction made on line leaves after the time it has for its own, whatever waits between; the line stays} \
+    {*}$oc_env -body {
+        ::oc::sealed
+        c message send -chat $::oc::ROM -body other
+        ::oc::settle
+        ::oc::ack
+        ::oc::cold
+        # No answer to what is asked of the peer's devices.
+        c.conn configure -bound-jid $::oc::JUL/balcony
+        c.conn set_sm 1
+        c.conn fire_ready 0
+        update
+        for {set n 0} {$n < 8 && [set iq [tacky_account_query]] ne "" && ![tacky_mam_answered $iq]} {incr n} {
+            tacky_mam_answer $iq {} true ::c
+            update
+        }
+        c.conn clear
+        tacky::clock freeze
+        c message send -chat $::oc::ROM -body parked
+        c message edit -chat $::oc::ROM -id [::oc::id other] -body corrected
+        c message retract -chat $::oc::ROM -id [::oc::id mine]
+        update
+        set out [list [::oc::sent $::oc::ROM]]
+        tacky::clock advance 31000
+        update
+        lappend out [::oc::sent $::oc::ROM]
+        tacky::clock thaw
+        lappend out [dict get [lindex [c message messagestore pendingSends "" $::oc::ROM] 0] body]
+    } -result {{} <retract> parked}
 
 cleanupTests
