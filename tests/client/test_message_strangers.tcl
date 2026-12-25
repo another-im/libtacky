@@ -1200,6 +1200,90 @@ test strangers-yes-from-an-older-build-reads-the-newest-page \
             [llength [lmap r [$::_client message messagestore rows $EVE] { if {[dict get $r kind] ne "hole"} continue; set r }]]
     } -result {50 11 60 {} 1}
 
+# The rule that cannot be asked, or its setting read: nobody is let in by a
+# failure, a contact is still heard, and what was kept out is read later.
+proc st_broken {on} {
+    if {$on} {
+        oo::objdefine $::_client.roster method subscription {args} { error "disk I/O error" }
+    } else { oo::objdefine $::_client.roster deletemethod subscription }
+}
+
+test strangers-a-rule-that-fails-lets-nobody-in \
+    {the roster cannot be read: a line of somebody not known is not shown and not told as a stranger's, a call does not ring, a file offer, a sealed message, an invitation and a CAPTCHA are not taken, a request is asked about; a contact the roster named before is heard} \
+    {*}$st_common -body {
+        st_closed
+        st_roster_fetched
+        $::_client roster StoreItem [j item -jid ann@example.org -subscription both]
+        st_feed ann@example.org/pc {j body -body before}
+        set msg [j message -type chat -from eve@example.org/pc]
+        st_broken 1
+        try {
+            st_feed ann@example.org/pc {j body -body during}
+            st_feed eve@example.org/pc {j body -body hi}
+            set out [list [st_rows ann@example.org] [st_rows eve@example.org] [st_blocked]]
+            $::_client conn clear
+            st_propose eve@example.org/pc s1
+            lappend out [st_ringing_sent] [st_events <Incoming>] \
+                [tacky_stranger $::_client eve@example.org $msg 1] \
+                [$::_client omemo StrangerBlocked eve@example.org $msg] \
+                [$::_client muc StrangerFrom eve@example.org/pc $msg] \
+                [$::_client captcha StrangerBlocked eve@example.org/pc $msg] \
+                [tacky_stranger $::_client ann@example.org $msg 1 1]
+        } finally { st_broken 0 }
+        lappend out [$::_client message StrangerDropped list]
+    } -result {2 0 {} 0 0 1 1 1 1 0 eve@example.org}
+
+test strangers-what-a-failure-kept-out-is-read-after-the-next-walk \
+    {two lines of somebody we wrote to, dropped while the rule could not be asked, are read from the archive once it can} \
+    {*}$st_common -body {
+        st_closed
+        set ::st_archive {}
+        st_sign_in
+        $::_client message messagestore store [list [dict create timestamp 1000000 chat_jid $EVE \
+            from_jid $acc body mine own_id o1 server_id s0]]
+        st_broken 1
+        try { foreach n {1 2} { st_wrote $n } } finally { st_broken 0 }
+        set out [list [st_said $EVE] [$::_client message StrangerDropped list]]
+        $::_client message AskAdmitted
+        tacky_mam_serve $::st_archive
+        lappend out [st_said $EVE] [$::_client message StrangerDropped list]
+    } -result {mine eve@example.org {mine 1 2} {}}
+
+test strangers-a-contact-gone-from-the-roster-is-no-contact-by-memory \
+    {the memory of who is a contact, which a failure falls back on, goes with the roster's next word} \
+    {*}$st_common -body {
+        st_closed
+        st_roster_fetched
+        set msg [j message -type chat -from ann@example.org/pc]
+        set out {}
+        foreach sub {both none} {
+            $::_client roster StoreItem [j item -jid ann@example.org -subscription $sub]
+            lappend out [$::_client message StrangerBlocked ann@example.org $msg]
+            st_broken 1
+            try { lappend out [$::_client message StrangerBlocked ann@example.org $msg] } finally { st_broken 0 }
+        }
+        set out
+    } -result {0 0 1 1}
+
+test strangers-a-door-that-cannot-be-read-is-as-it-was \
+    {messages_from_strangers and calls_from_strangers unreadable: as each was read last, and shut when none was; the installation's open door does not stand in for an account's that cannot be read} \
+    {*}$st_common -body {
+        set msg [j message -type chat -from eve@example.org/pc]
+        set both {{} { list [$::_client message StrangerBlocked eve@example.org $::st_msg] [$::_client message CallStrangerBlocked eve@example.org $::st_msg] }}
+        set ::st_msg $msg
+        st_open
+        set out {}
+        foreach {messages calls} {"" "" 1 0 0 1} {
+            foreach {k v} [list messages_from_strangers $messages calls_from_strangers $calls] {
+                $::_client setting set -key $k -value $v
+            }
+            if {$messages ne ""} { apply $both }
+            oo::objdefine $::_client.setting method get {args} { error "disk I/O error" }
+            try { lappend out [apply $both] } finally { oo::objdefine $::_client.setting deletemethod get }
+        }
+        set out
+    } -result {{1 1} {0 1} {1 0}}
+
 # StrangerDropped under a flood (FL-REVIEW M4): the list is read from the
 # store once and written only when a JID joins it; a JID already held moves
 # to the newest end in memory, no write; at most StrangerDroppedPerHour new

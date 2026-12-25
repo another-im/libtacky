@@ -4316,7 +4316,10 @@ tacky::type tacky_message {
         # key exchange's reply, a heal) and captcha (a form to the host) --
         # ask StrangerBlocked first and hand what it drops here, sealed or
         # not, so the stranger is told exactly once and exactly so.
-        if {!$isOwn && [$self StrangerBlocked $fromBare $stanza]} {
+        if {!$isOwn && [set verdict [$self StrangerVerdict $fromBare $stanza]] ne "no"} {
+            # (Unsure: logged, and remembered to be read later; nobody was
+            # found to be a stranger, so none is told.)
+            if {$verdict eq "unsure"} return
             jlog debug "message from $fromBare dropped: no subscription and messages_from_strangers is off"
             set at [$self ServerDelay $stanza]
             $self StrangerDropped add $fromBare \
@@ -5074,28 +5077,68 @@ tacky::type tacky_message {
 
     # Whether the stranger rule drops a stanza from $fromBare (see OnMessage);
     # $answered 1 for one we would answer, a call or a file offer (IsStranger).
-    # The account's privacy choice `messages_from_strangers` (since 1.4.0,
-    # privacy.tcl: the account's value, else the installation's) is "0"
-    # unless set; "1" is the open door every client had before it.
+    # Never an error (StrangerVerdict).
     method StrangerBlocked {fromBare stanza {answered 0}} {
-        # A client with no backend behind it (a bare fixture) has no settings
-        # and so no rule; with one, an unset value reads as "0".
-        if {[catch {tacky_privacy_value $client messages_from_strangers} v]} { return 0 }
-        if {$v ne "" && $v ne "0"} { return 0 }
-        $self IsStranger $fromBare $stanza $answered
+        expr {[$self StrangerVerdict $fromBare $stanza $answered] ne "no"}
     }
 
-    # The stranger rule for a call propose (calls.tcl HandleJmiPropose): the
-    # account's privacy choice `calls_from_strangers` where it is set, and
-    # `messages_from_strangers` where it is not, so a host that never writes
-    # the call key keeps one door for both. Who is a stranger is the message
-    # rule's own judgement (IsStranger), so the two never disagree on that.
+    # The stranger rule for a call propose (calls.tcl HandleJmiPropose), by
+    # the calls' door. Who is a stranger is the message rule's own judgement,
+    # so the two never disagree on that.
     method CallStrangerBlocked {fromBare stanza} {
-        if {[catch {tacky_privacy_value $client calls_from_strangers} v]} { return 0 }
-        if {$v eq ""} { return [$self StrangerBlocked $fromBare $stanza 1] }
-        if {$v ne "0"} { return 0 }
-        $self IsStranger $fromBare $stanza 1
+        expr {[$self StrangerVerdict $fromBare $stanza 1 calls_from_strangers] ne "no"}
     }
+
+    # The rule's word on a stanza from $fromBare: `no` (it passes), `yes` (a
+    # stranger's, and the door $key is shut), or `unsure` where the rule
+    # could not be asked (the store failed, a module threw). Unsure is out:
+    # nothing rings, downloads, opens a session or shows an invitation for
+    # somebody nobody can vouch for. But a contact, as the roster last said
+    # here (RosterSaid), is let in; and anybody else is remembered as if the
+    # user had opened their chat (StrangerDropped keep), so that what they
+    # wrote is read from the archive once the rule says who they are.
+    method StrangerVerdict {fromBare stanza {answered 0} {key messages_from_strangers}} {
+        if {[$self StrangerDoor $key]} { return no }
+        if {![catch {$self IsStranger $fromBare $stanza $answered} stranger]} {
+            return [expr {$stranger ? "yes" : "no"}]
+        }
+        set known [dict exists $RosterSaid $fromBare]
+        jlog warn "stranger rule: whether $fromBare is a stranger could not be told,\
+            [expr {$known ? "a contact when last asked, let in" : "kept out until it can"}]: $stranger"
+        if {$known} { return no }
+        catch {
+            set at [$self ServerDelay $stanza]
+            $self StrangerDropped keep $fromBare \
+                [expr {$at eq "" ? [tacky::clock microseconds] : [$self FromServerClock $at]}]
+        }
+        return unsure
+    }
+
+    # Whether strangers are let in by the privacy choice $key
+    # (messages_from_strangers, since 1.4.0; calls_from_strangers, which
+    # unset follows it, so a host that never writes the call key keeps one
+    # door for both): the account's value, else the installation's; shut
+    # unless set to something else than "0". Where it cannot be read, what
+    # was read last here, else unset. A client with no backend behind it (a
+    # bare fixture) has no settings and so no rule.
+    method StrangerDoor {key} {
+        if {[catch {$client cget -owner} owner] || [info commands $owner] eq ""} { return 1 }
+        if {[catch {tacky_privacy_read $client $key} v]} {
+            set v [dict getdef $DoorSaid $key ""]
+            jlog warn "stranger rule: $key could not be read, taken as [expr {$v eq "" ? "unset" : "\"$v\", as last read"}]"
+        } else {
+            dict set DoorSaid $key $v
+        }
+        if {$v eq "" && $key eq "calls_from_strangers"} { return [$self StrangerDoor messages_from_strangers] }
+        expr {$v ne "" && $v ne "0"}
+    }
+
+    # key -> its value as StrangerDoor read it last.
+    variable DoorSaid {}
+    # The contacts among those the rule judged here, by the roster's word when
+    # it was last asked: bare JID -> 1, the newest RosterSaidMax.
+    variable RosterSaid {}
+    typevariable RosterSaidMax 1024
 
     # Whether $fromBare is a stranger to this account for $stanza, whatever
     # the settings say: what mod_block_strangers would not admit. $answered
@@ -5116,7 +5159,14 @@ tacky::type tacky_message {
         if {[catch {$client muc is_joined -jid $fromBare} joined] == 0 && $joined} { return 0 }
         # A room we are subscribed to (MUC/Sub) is as much ours as a joined one.
         if {[catch {$client muc Subscribed $fromBare} sub] == 0 && $sub} { return 0 }
-        if {[$client roster subscription -jid $fromBare] in {to from both}} { return 0 }
+        if {[$client roster subscription -jid $fromBare] in {to from both}} {
+            if {![dict exists $RosterSaid $fromBare]} {
+                dict set RosterSaid $fromBare 1
+                if {[dict size $RosterSaid] > $RosterSaidMax} { DropOldestKey RosterSaid }
+            }
+            return 0
+        }
+        dict unset RosterSaid $fromBare
         # A transport's user (XEP-0100), as mod_block_strangers's
         # allow_transports: the sender's domain is a bare domain JID in the
         # roster that we are subscribed to (to or both), so the user is
@@ -23323,6 +23373,23 @@ tacky::type tacky_message {
         }]
         return [lrange $out 0 63]
     }
+}
+
+# Whether the stranger rule of $client's message module keeps $fromBare's
+# $stanza out (StrangerBlocked), $answered 1 for one we would answer, $call 1
+# by the calls' door: what the modules ask that act on a stanza by themselves
+# before the message module has it (omemo, muc, calls, jinglefile, captcha,
+# roster, chatmail). It never raises, and what it cannot tell is out. A
+# client that has no such rule (a component's, a stand-in's) keeps nobody out.
+proc tacky_stranger {client fromBare stanza {answered 0} {call 0}} {
+    set ask [if {$call} {list CallStrangerBlocked $fromBare $stanza} else {
+        list StrangerBlocked $fromBare $stanza $answered}]
+    if {![catch {$client message {*}$ask} blocked opts]} { return [expr {$blocked eq "1"}] }
+    # (The rule itself answers whatever fails in it: an error here is a
+    # client's that does not know the question.)
+    if {[lrange [dict get $opts -errorcode] 0 1] in {{TCL LOOKUP} {TCL WRONGARGS}}} { return 0 }
+    jlog warn "stranger rule: not answered for $fromBare, kept out: $blocked"
+    return 1
 }
 
 # The bare JID, normalised, a held signal's chat or an omemo event's -jid

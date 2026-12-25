@@ -2358,7 +2358,7 @@ tacky::type tacky_chatmail {
     method KeptOut {addr} {
         set jid [$self ContactJid $addr]
         if {$jid eq ""} { return 0 }
-        expr {![catch {$client message StrangerBlocked $jid [j message -type chat -from $jid]} b] && $b}
+        tacky_stranger $client $jid [j message -type chat -from $jid]
     }
     method HintContact {addr payload} {
         if {[set d [$self Home]] ne ""} { $self Hint [JidOf $addr $d] $payload }

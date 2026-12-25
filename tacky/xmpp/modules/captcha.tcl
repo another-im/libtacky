@@ -527,9 +527,7 @@ tacky::type tacky_captcha {
     # "0" unless set, and what mod_block_strangers admits). A client without
     # the message module has no rule.
     method StrangerBlocked {from stanza} {
-        set bare [jid norm [jid bare $from]]
-        if {[catch {$client message StrangerBlocked $bare $stanza} blocked]} { return 0 }
-        return [expr {$blocked eq "1"}]
+        tacky_stranger $client [jid norm [jid bare $from]] $stanza
     }
 
     # Expired challenges go.

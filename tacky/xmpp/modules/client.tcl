@@ -2773,18 +2773,10 @@ tacky::type tacky_client {
         set cs $options(-call-store)
         if {$options(-tier) ne "full" || $cs eq "" || $options(-store-throwaway)} return
         set jid [jid bare $options(-jid)]
-        # No rule where the setting cannot be asked, as StrangerBlocked and
-        # CallStrangerBlocked.
-        set strangers 1
-        catch {
-            set v [tacky_privacy_value $self messages_from_strangers]
-            set strangers [expr {$v ne "" && $v ne "0"}]
-        }
-        set ring 1
-        catch {
-            set v [tacky_privacy_value $self calls_from_strangers]
-            set ring [expr {$v eq "" ? $strangers : $v ne "0"}]
-        }
+        # The doors as the message module has them: one that cannot be read
+        # is what it was, else shut.
+        set strangers [$message StrangerDoor messages_from_strangers]
+        set ring [$message StrangerDoor calls_from_strangers]
         set known {}
         set gateways {}
         set anyroom 0
