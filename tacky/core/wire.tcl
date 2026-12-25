@@ -691,7 +691,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         chats/unmute            {dict {muted bool mentions bool quiet bool bookmark_newer bool}}
         notify/forget           {dict {muted bool mentions bool quiet bool bookmark_newer bool}}
         push/support            {dict {apush bool tacky {list {dict {features list}}}}}
-        push/target_states      {list {dict {public bool definitive bool}}}
+        push/target_states      {list {dict {public bool sealedMentions bool definitive bool}}}
         push/decrypt_envelope   {dict {v int kind string account string chat string name string nick string count int id string archive_id string media {list string} mention bool silent bool quiet bool fetch bool any bool t int}}
         storage/info            {dict {autolock int autolockVerified bool slots list hardware list split bool mainSlots list mainHardware list foundPlaintext bool}}
         storage/export          {dict {bytes int accounts list entries {list {dict {size int}}}}}

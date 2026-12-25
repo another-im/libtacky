@@ -473,8 +473,8 @@ proc mute_mux_room {room channels} {
 }
 
 # A mention sealed inside an encrypted room is invisible to its server
-# (push.tcl, "Sealed mentions"): a target that asks has such a room pushed
-# whole, marked quiet, and is told to fetch rather than to show it.
+# (push.tcl, "Sealed mentions"): a target that asks is woken for it where the
+# server knows the flag, and is told to fetch rather than to show it.
 proc sealed_target {node args} {
     $::_client push set_target -serviceJid push.example.org -node $node \
         -options {pushModule exampleIOSprod apushEncryptionPublicKey KEY=} {*}$args
@@ -510,63 +510,6 @@ proc sealed_envelope {args} {
     dict getdef $s fetch -
 }
 
-test push-mute-sealed-mentions-only-for-the-target-that-asks \
-    {a mentions-only room under OMEMO goes on apushQuiet for a target declared with -sealedMentions 1, beside the quiet chat, and stays on apushMentionsOnly for one that did not ask; the clear room is mentions-only for both; no field names the option} \
-    {*}$mute_common -body {
-        sealed_rooms
-        sealed_target plain
-        sealed_target asks -sealedMentions 1
-        list [lsort [lindex [sealed_lists plain] 0]] [lindex [sealed_lists plain] 1] \
-            [lindex [sealed_lists asks] 0] [lsort [lindex [sealed_lists asks] 1]] \
-            [lsearch -all -inline -glob [dict keys [lindex [mute_enables] end 1]] *ealed*]
-    } -result {{{open@conf.example.com bob} {secret@conf.example.com bob}} alice@example.com {{open@conf.example.com bob}} {alice@example.com {secret@conf.example.com bob}} {}}
-
-test push-mute-sealed-mentions-follow-the-rooms-encryption \
-    {a room whose OMEMO is switched off, and on again, moves between the lists of the target that asked, once each; the target that did not ask is not enabled again} \
-    {*}$mute_common -body {
-        sealed_rooms
-        sealed_target plain
-        sealed_target asks -sealedMentions 1
-        foreach iq [$::_client conn get_written] { catch {$::_client conn feed [j iq -type result -id [xsearch $iq -get @id]]} }
-        set out {}
-        foreach on {0 1} {
-            $::_client conn clear
-            $::_client omemo set_enabled -jid secret@conf.example.com?join -value $on
-            mute_await 1 "the room's move"
-            mute_quiet
-            lappend out [lmap e [mute_enables] { lindex $e 0 }] [lsort [lindex [sealed_lists asks] 1]]
-            foreach iq [$::_client conn get_written] { catch {$::_client conn feed [j iq -type result -id [xsearch $iq -get @id]]} }
-        }
-        set out
-    } -result {asks alice@example.com asks {alice@example.com {secret@conf.example.com bob}}}
-
-test push-mute-sealed-mentions-envelope-says-fetch \
-    {decrypt_envelope answers fetch for a quiet push of the encrypted mentions-only room alone: not for a mention there, for the quiet contact, the clear room, or a call} \
-    {*}$mute_common -body {
-        sealed_rooms
-        sealed_target asks -sealedMentions 1
-        list [sealed_envelope chat {"secret@conf.example.com"} quiet true silent true] \
-            [sealed_envelope chat {"secret@conf.example.com"} mention true] \
-            [sealed_envelope chat {"alice@example.com"} quiet true silent true] \
-            [sealed_envelope chat {"open@conf.example.com"} quiet true] \
-            [sealed_envelope kind {"call"} chat {"secret@conf.example.com"}]
-    } -result {true - - - -}
-
-test push-mute-sealed-mentions-are-kept-and-taken-back \
-    {the option is stored with the target and goes with it on a fresh session; declared again without it, the room is mentions-only again; a value that is no boolean is refused} \
-    {*}$mute_common -body {
-        sealed_rooms
-        sealed_target asks -sealedMentions 1
-        $::_client conn clear
-        $::_client conn fire_ready 0
-        mute_await 1 "the fresh session's enable"
-        set kept [lsort [lindex [sealed_lists asks] 1]]
-        $::_client conn clear
-        sealed_target asks
-        list $kept [sealed_lists asks] [dict exists [lindex [$::_client push targets] 0] sealedMentions] \
-            [catch {sealed_target asks -sealedMentions maybe} err] $err
-    } -result {{alice@example.com {secret@conf.example.com bob}} {{{open@conf.example.com bob} {secret@conf.example.com bob}} alice@example.com} 0 1 {push set_target: -sealedMentions must be a boolean}}
-
 # The server that knows the flag for such rooms (https://ns.another.im/push/sealed/0).
 proc sealed_disco {features} {
     foreach iq [$::_client conn get_written] {
@@ -585,8 +528,30 @@ proc sealed_own {node} {
     return none
 }
 
+# A fresh session on a server naming FEATURES, its enables answered.
+proc sealed_session {features} {
+    $::_client conn fire_disconnect gone
+    $::_client conn clear
+    $::_client conn fire_ready 0
+    update
+    sealed_disco $features
+    sealed_answer
+    mute_quiet
+    sealed_answer
+}
+proc sealed_answer {} {
+    foreach iq [$::_client conn get_written] {
+        if {[llength [xsearch $iq enable]]} { catch {$::_client conn feed [j iq -type result -id [xsearch $iq -get @id]]} }
+    }
+    update
+}
+proc sealed_states {} {
+    lsort [lmap s [$::_client push target_states] { list [dict get $s node] [dict get $s state] [dict get $s sealedMentions] }]
+}
+set ::sealed_base {urn:xmpp:push:0 https://ns.another.im/push/apush/0}
+
 test push-mute-sealed-rooms-by-the-servers-flag \
-    {the account's server names push/sealed/0: the target that asked is enabled with apushSealed 1 and the encrypted room mentions-only beside the clear one, one without a device key and one that did not ask without the flag; the session after sends the same at once, one enable; a server that no longer names it gets the quiet list again} \
+    {the account's server names push/sealed/0: the target that asked is enabled with apushSealed 1, one without a device key and one that did not ask without it; the session after sends the same at once, one enable; a server that no longer names it gets no flag. The rooms are mentions-only and never quiet throughout, and target_states says where it is in force} \
     {*}$mute_common -body {
         # (the first session's question, answered before its frames are dropped)
         sealed_disco {urn:xmpp:push:0}
@@ -594,42 +559,54 @@ test push-mute-sealed-rooms-by-the-servers-flag \
         sealed_target plain
         sealed_target asks -sealedMentions 1
         $::_client push set_target -serviceJid push.example.org -node keyless -options {pushModule exampleIOSprod} -sealedMentions 1
-        set out {}
-        set base {urn:xmpp:push:0 https://ns.another.im/push/apush/0}
-        foreach features [list [concat $base https://ns.another.im/push/sealed/0] [concat $base https://ns.another.im/push/sealed/0] $base] {
-            $::_client conn fire_disconnect gone
-            $::_client conn clear
-            $::_client conn fire_ready 0
-            update
-            sealed_disco $features
-            foreach iq [$::_client conn get_written] { catch {$::_client conn feed [j iq -type result -id [xsearch $iq -get @id]]} }
-            mute_quiet
-            lappend out [llength [lsearch -all -index 0 [mute_enables] asks]] [sealed_own asks] [lsort [lindex [sealed_lists asks] 0]] [lsort [lindex [sealed_lists asks] 1]] [sealed_own plain] [sealed_own keyless]
+        set out [list [sealed_states]]
+        foreach features [list [concat $::sealed_base https://ns.another.im/push/sealed/0] [concat $::sealed_base https://ns.another.im/push/sealed/0] $::sealed_base] {
+            sealed_session $features
+            lappend out [llength [lsearch -all -index 0 [mute_enables] asks]] [lmap n {asks plain keyless} { sealed_own $n }] \
+                [lsort -unique [lmap n {asks plain keyless} { list [lsort [lindex [sealed_lists $n] 0]] [lindex [sealed_lists $n] 1] }]] \
+                [sealed_states]
         }
         set out
-    } -result {2 1 {{open@conf.example.com bob} {secret@conf.example.com bob}} alice@example.com - - 1 1 {{open@conf.example.com bob} {secret@conf.example.com bob}} alice@example.com - - 2 - {{open@conf.example.com bob}} {alice@example.com {secret@conf.example.com bob}} - -}
+    } -result {{{asks pending 0} {keyless pending 0} {plain pending 0}} 2 {1 - -} {{{{open@conf.example.com bob} {secret@conf.example.com bob}} alice@example.com}} {{asks registered 1} {keyless registered 0} {plain registered 0}} 1 {1 - -} {{{{open@conf.example.com bob} {secret@conf.example.com bob}} alice@example.com}} {{asks registered 1} {keyless registered 0} {plain registered 0}} 2 {- - -} {{{{open@conf.example.com bob} {secret@conf.example.com bob}} alice@example.com}} {{asks registered 0} {keyless registered 0} {plain registered 0}}}
 
-test push-mute-sealed-rooms-the-flag-is-not-for \
-    {the server knows the flag, but the target has no device key, or muc_legacy_mentions is on: the encrypted room goes on the quiet list, as on a server without the flag} \
+test push-mute-sealed-rooms-not-with-the-nick-in-the-words \
+    {muc_legacy_mentions on: no flag, as no sign speaks of a nick in the words; off again: the flag, at the enable the change sends} \
     {*}$mute_common -body {
         sealed_disco {urn:xmpp:push:0}
         sealed_rooms
         sealed_target asks -sealedMentions 1
-        $::_client push set_target -serviceJid push.example.org -node keyless -options {pushModule exampleIOSprod} -sealedMentions 1
         set out {}
-        foreach nick {"" 1} {
-            tacky setting set -key muc_legacy_mentions -value $nick
-            $::_client conn fire_disconnect gone
-            $::_client conn clear
-            $::_client conn fire_ready 0
-            update
-            sealed_disco {urn:xmpp:push:0 https://ns.another.im/push/apush/0 https://ns.another.im/push/sealed/0}
-            foreach iq [$::_client conn get_written] { catch {$::_client conn feed [j iq -type result -id [xsearch $iq -get @id]]} }
-            mute_quiet
-            foreach n {asks keyless} { lappend out [sealed_own $n] [expr {"secret@conf.example.com bob" in [lindex [sealed_lists $n] 1]}] }
-        }
+        set owner [$::_client cget -owner]
+        try {
+            foreach nick {"" 1 ""} {
+                $owner setting set -key muc_legacy_mentions -value $nick
+                sealed_session [concat $::sealed_base https://ns.another.im/push/sealed/0]
+                lappend out [sealed_own asks] [sealed_states]
+            }
+        } finally { $owner setting set -key muc_legacy_mentions -value "" }
         set out
-    } -result {1 0 - 1 - 1 - 1}
+    } -result {1 {{asks registered 1}} - {{asks registered 0}} 1 {{asks registered 1}}}
+
+test push-mute-sealed-mentions-are-kept-and-taken-back \
+    {the option is stored with the target; declared again without it the flag goes; a value that is no boolean is refused} \
+    {*}$mute_common -body {
+        sealed_disco {urn:xmpp:push:0}
+        sealed_rooms
+        sealed_target asks -sealedMentions 1
+        sealed_session [concat $::sealed_base https://ns.another.im/push/sealed/0]
+        set kept [sealed_own asks]
+        $::_client conn clear
+        sealed_target asks
+        list $kept [sealed_own asks] [dict exists [lindex [$::_client push targets] 0] sealedMentions] \
+            [catch {sealed_target asks -sealedMentions maybe} err] $err
+    } -result {1 - 0 1 {push set_target: -sealedMentions must be a boolean}}
+
+test push-mute-sealed-envelope-says-fetch \
+    {decrypt_envelope answers fetch for kind sealed alone: no message has it, quiet or not, and no call} \
+    {*}$mute_common -body {
+        list [sealed_envelope kind {"sealed"}] [sealed_envelope chat {"secret@conf.example.com"} quiet true silent true] \
+            [sealed_envelope kind {"call"} chat {"secret@conf.example.com"}]
+    } -result {true - -}
 
 test push-mute-sealed-wake-of-a-named-somebody-names-the-room \
     {the server's wake for a message whose sender says that it names somebody: any, the room and its name are passed on as they came, with fetch} \
