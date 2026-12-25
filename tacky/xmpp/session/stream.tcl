@@ -657,13 +657,15 @@ proc ::tacky::xmpp::session::stream::Refused {node} {
     return ""
 }
 
-# The stub of an iq's answer as an error answer to the same request.
+# The stub of an iq's answer as an error answer to the same request: of type
+# wait, nothing being known of what it said. A device list too large to read
+# is no empty one, on which a chat could go on without encryption.
 proc ::tacky::xmpp::session::stream::RefusedAnswer {node} {
     set ns [dict get $node ns]
     set inner [dict create ns urn:ietf:params:xml:ns:xmpp-stanzas body "" tail "" attrs {} children {}]
     dict set node attrs type error
-    dict set node children [list [dict create tag error ns $ns body "" tail "" attrs {type cancel} \
-        children [list [dict merge {tag not-acceptable} $inner] \
+    dict set node children [list [dict create tag error ns $ns body "" tail "" attrs {type wait} \
+        children [list [dict merge {tag resource-constraint} $inner] \
             [dict merge $inner {tag text body "the answer was too large to read"}]]]]
     return $node
 }

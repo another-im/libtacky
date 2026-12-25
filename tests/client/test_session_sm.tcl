@@ -1766,11 +1766,11 @@ test sm-skip-a-stub-of-an-answer-fails-the-request {a stub of an iq's answer rea
         if {[dict get $ev type] ne "stanza"} continue
         set n [dict get $ev node]
         list [dict get $ev h] [xsearch $n -get @id] [xsearch $n -get @type] [xsearch $n -get @from] \
-            [xsearch $n error * -gather tag]
+            [xsearch $n error * -gather tag] [xsearch $n error -get @type]
     }]
     in m3
     list $out [ev_h [rig::events]]
-} -result {{{1 q1 error you@example.test {not-acceptable text}}} 3}
+} -result {{{1 q1 error you@example.test {resource-constraint text} wait}} 3}
 
 test sm-skip-a-stub-behind-unhandled-stanzas-waits-for-them {a stub behind a stanza the host has not stored is not acked ahead of it; the host's handled of the stanza after the stub covers both} -body {
     set S [ready]
