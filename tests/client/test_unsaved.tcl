@@ -384,6 +384,16 @@ test unsaved-a-stamp-of-years-ago-asks-for-no-more-than-a-week-$what \
     }] -result $result
 }
 
+test unsaved-in-a-room-with-nothing-stored-the-next-join-asks-the-default \
+    {the store failed all a room without an archive ever said: the next join asks what a first one does, not less, and the start stays for the join after it} \
+    {*}$common -body {
+        ::un::roomUp
+        ::un::lose [list [::un::line one 9000]]
+        c conn fire_disconnect lost
+        ::un::roomUp
+        list [::un::asked] [llength [c message LostStart $::un::ROOM?join]]
+    } -result {{} 5}
+
 test unsaved-a-walk-under-way-does-not-take-the-start-away \
     {a burst lost while the account's walk runs: that walk, complete, leaves the start; the next one takes it} \
     {*}$common -body {

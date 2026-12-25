@@ -768,4 +768,34 @@ test chatmail-a-mail-whose-opener-fails-is-filed-and-opened-later {
     ::tacky_messagestore TakeFaults
     lappend out [dict get [::mf::last c [::mf::bobJid]] body]
 } -result {{Message not opened yet: something went wrong here} {second word}}
+
+test chatmail-a-stanza-whose-admission-fails-is-not-admitted {
+    whether a live stanza is let in cannot be asked, an error of ours in Admit: a message has its row, unopened, and is read once Admit works; a bare receipt is dropped, moves nothing and leaves no row, the fault logged; a store that failed is raised on (message.tcl AdmitFailed)
+} {*}$::mf::common -body {
+    ::mf::hello
+    set chat [::mf::bobJid]
+    set rows {{chat} { llength [c message messagestore rows $chat] }}
+    mock_rename ::tacky_chatmail Admit Admit.real
+    mock_proc ::tacky_chatmail Admit {args} { error $::admitSays }
+    set out {}
+    try {
+        set ::admitSays "a fault of ours"
+        e message send -chat [::mf::annJid] -body "second word"
+        catch {::mf::pump}
+        lappend out [dict get [::mf::last c $chat] body]
+        set n [apply $rows $chat]
+        set receipt [j message -from $chat -to [c cget -jid] -type chat -id r1 { j received -ns urn:xmpp:receipts -id x }]
+        lappend out [catch {c message OnMessage $receipt}] [expr {[apply $rows $chat] - $n}] \
+            [lsort -unique [lmap f [::tacky_messagestore TakeFaults] { dict get $f what }]]
+        set ::admitSays "database is locked"
+        lappend out [catch {c message OnMessage [j message -from $chat -to [c cget -jid] -type chat -id r2 { j body -body third }]} err opts] \
+            [::tacky_messagestore::StorageError $err $opts] [expr {[apply $rows $chat] - $n}]
+    } finally {
+        mock_rename ::tacky_chatmail Admit {}
+        mock_rename ::tacky_chatmail Admit.real Admit
+    }
+    c message ReadKeyWaits
+    ::tacky_messagestore TakeFaults
+    lappend out [dict get [::mf::last c $chat] body]
+} -result {{Message not opened yet: something went wrong here} 0 0 {{admitting a live message} {opening a live message}} 1 1 0 {second word}}
 cleanupTests

@@ -252,6 +252,65 @@ test sealed-settle-opens-what-the-walk-did-not-meet \
     } -result [list [list {sealed {} 1 s1} {sealed {} 1 s2} 2] {{} {opened text} 0 s1} {{} {opened text} 0 s2} \
         {0 0} {<Edited> <Edited>} 0]
 
+# BODY with the carriers failing to say whether the message $id is let in, with
+# the error $says.
+proc sealed_unadmitted {id says body} {
+    set ::_unadmitted [list o-$id $says]
+    mock_rename ::tacky_message Admitted Admitted.real
+    mock_proc ::tacky_message Admitted {chat node} {
+        if {[xsearch $node -get @id] eq [lindex $::_unadmitted 0]} { error [lindex $::_unadmitted 1] }
+        $self Admitted.real $chat $node
+    }
+    try { uplevel 1 $body } finally {
+        mock_rename ::tacky_message Admitted {}
+        mock_rename ::tacky_message Admitted.real Admitted
+    }
+}
+
+foreach {what says result} {
+    a-fault {a fault of ours} {{{} fault {}} {{archive result s2}}}
+    the-store {database is locked} {{} {}}
+} {
+test sealed-a-page-with-a-result-that-fails-$what \
+    {a page a host asked for, whether its second result is let in fails to be said: a fault of ours costs that one alone, the others are rows, a placeholder stands for it, the call is answered; a store that failed is the page's, and nothing of it is a fault} \
+    {*}$sealed_common -body [string map [list @SAYS@ [list $says]] {
+        sealed_connect
+        sealed_answer {} true
+        ::tacky_messagestore TakeFaults
+        set ::_page {}
+        sealed_unadmitted s2 @SAYS@ {
+            $::_client message goto -chat alice@example.com -date [ParseTimestamp 2024-01-01T00:00:00Z] -source remote \
+                -command {apply {{rows} { set ::_page [lmap m [dict get $rows messages] { dict getdef [dict getdef $m notice {}] type [expr {[dict exists $m fault] ? "fault" : ""}] }] }}}
+            catch { sealed_answer {{s1 2024-01-01T00:00:00Z plain} {s2 2024-01-01T00:01:00Z plain} {s3 2024-01-01T00:02:00Z plain}} true }
+        }
+        list $::_page [lmap f [::tacky_messagestore TakeFaults] { dict get $f what }]
+    }] -result $result
+}
+
+test sealed-settle-with-a-row-that-fails-ends-the-run \
+    {whether one of two sealed rows is let in fails to be said at the end of the run: it stays sealed, the other opens, the run ends and says so, the fault logged; the next run opens it} \
+    {*}$sealed_common -body {
+        sealed_anchor
+        sealed_peek {{s1 2024-01-01T00:00:00Z later} {s2 2024-01-01T00:01:00Z later}}
+        sealed_stop_short
+        set ::_done {}
+        tacky listen message <CatchupDone> {apply {{ev} { lappend ::_done [dict get $ev -jid] }}}
+        ::tacky_messagestore TakeFaults
+        set out {}
+        sealed_unadmitted s1 "a fault of ours" {
+            sealed_reconnect
+            sealed_answer {} false
+            sealed_answer {} true
+            update
+        }
+        lappend out [sealed_row s1] [sealed_row s2] [expr {"" in $::_done}] \
+            [lmap f [::tacky_messagestore TakeFaults] { dict get $f what }]
+        sealed_reconnect
+        sealed_answer {} false
+        sealed_answer {} true
+        lappend out [sealed_row s1]
+    } -result [list {sealed {} 1 s1} {{} {opened text} 0 s2} 1 {{sealed row s1}} {{} {opened text} 0 s1}]
+
 test sealed-paging-back-during-a-run-is-ahead-of-turn \
     {a page paged back into while the account run is in flight is read ahead of its turn (the walk reaches it in order later); once the run has settled it is read in order} \
     {*}$sealed_common -body {

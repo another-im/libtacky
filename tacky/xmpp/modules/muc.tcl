@@ -2896,10 +2896,12 @@ tacky::type tacky_muc {
         if {[$self ArchivesNow $roomJid]} { return {maxstanzas 0} }
         set newest ""
         catch {set newest [$client message messagestore maxTimestamp $roomJid?join]}
+        # (With nothing stored the room's default has all that was missed, and
+        # what is lost stays to be asked for by the join after it.)
+        if {![string is wide -strict $newest]} { return {} }
         # What the store failed to keep lies above this (message LostStart).
         set lost [$self LostSince $roomJid]
-        if {$lost ne "" && (![string is wide -strict $newest] || $lost < $newest)} { set newest $lost }
-        if {![string is wide -strict $newest]} { return {} }
+        if {$lost ne "" && $lost < $newest} { set newest $lost }
         set gone [expr {max(([tacky::clock microseconds] - $newest) / 1000000, 0)}]
         return [list seconds [expr {$gone + $RoomHistoryMarginS}]]
     }

@@ -4528,7 +4528,11 @@ tacky::type tacky_message {
                 }
             }
         }
-        set stanza [$self Admitted $chatJid $stanza]
+        # A carrier that failed to say has not admitted it (AdmitFailed).
+        if {[catch {$self Admitted $chatJid $stanza} got opts]} {
+            set got [$self AdmitFailed $stanza $got $opts]
+        }
+        set stanza $got
         if {$stanza eq ""} return
         # A marker or receipt is taken; a body beside it is a message all
         # the same, stored as the archive's copy of it is (ParseMarker).
@@ -6104,12 +6108,18 @@ tacky::type tacky_message {
         # parsed: nothing tells the two apart here, and nothing is lost by it; read
         # again it is a duplicate, and says that it could not be opened. The error
         # of one that is not sealed is no opener's.
+        # One whose carrier failed to say whether it is let in: AdmitFailed.
         if {[catch {$self Classify $chatJid $stanza $ts $ids $tsClock} verdict opts]} {
-            if {![HasTag $stanza {encrypted openpgp event mail}]} {
+            if {[lrange [dict getdef $opts -errorcode ""] 0 1] eq {ADMIT FAILED}} {
+                set LiveUndelayed 0
+                set stanza [$self AdmitFailed $stanza $verdict $opts]
+                if {$stanza eq ""} return
+            } elseif {[HasTag $stanza {encrypted openpgp event mail}]} {
+                set stanza [$self Unopened $stanza $verdict $opts]
+            } else {
                 set LiveUndelayed 0
                 return -options $opts $verdict
             }
-            set stanza [$self Unopened $stanza $verdict $opts]
             set verdict [$self Classify $chatJid $stanza $ts $ids $tsClock]
         }
         set LiveUndelayed 0
@@ -18930,26 +18940,49 @@ tacky::type tacky_message {
         set HistoryBack 1
         try {
             foreach resultNode [dict get $mamResult messages] {
-                set r [$self ParseResultNode $resultNode $chatJid 0 $gateway]
-                lappend parsed $r
-                if {[$self ApplyPatchVerdict $chatJid $r]} continue
-                switch [dict get $r verdict] {
-                    confirmed {
-                        $self HandleConfirmation $chatJid \
-                            [list [dict get $r reconciled]]
-                    }
-                    new { lappend toStore [dict get $r msg] }
-                    unreadable {
-                        if {![dict get $r seen]} { $self AbsorbRun $chatJid $r }
-                    }
-                    opened { $self ApplyOpened $chatJid $r }
-                }
+                # One that fails to be read is its own fault, as on a page of the
+                # catch-up: its writes go back, a placeholder stands for it,
+                # and the page goes on. The storage's error is the page's.
+                set before [list $parsed $toStore]
+                set code [catch {
+                    $messagestore transaction { $self IngestResult $chatJid $resultNode $gateway parsed toStore }
+                } err opts]
+                if {$code == 0} continue
+                if {$code != 1 || [$messagestore StorageError $err $opts]} { return -options $opts $err }
+                lassign $before parsed toStore
+                if {[catch {xsearch $resultNode -get @id} sid]} { set sid ? }
+                $messagestore Fault "archive result $sid" $err $opts
+                # (A gateway's ids are not our archive's.)
+                if {!$gateway} { $self FaultPlaceholder $resultNode $chatJid }
             }
         } finally {
             set HistoryBack 0
         }
         $self FlushRuns
         return [list $parsed $toStore]
+    }
+
+    # One result of it: read, applied, and added to what the caller stores.
+    method IngestResult {chatJid resultNode gateway parsedVar storeVar} {
+        upvar 1 $parsedVar parsed $storeVar toStore
+        set r [$self ParseResultNode $resultNode $chatJid 0 $gateway]
+        lappend parsed $r
+        if {[$self ApplyPatchVerdict $chatJid $r]} return
+        switch [dict get $r verdict] {
+            confirmed {
+                $self HandleConfirmation $chatJid \
+                    [list [dict get $r reconciled]]
+            }
+            new {
+                # (A direct file's announcement: onto its session's row, as live.)
+                set msg [dict get $r msg]
+                if {![$self MergeP2pAnnouncement $chatJid msg]} { lappend toStore $msg }
+            }
+            unreadable {
+                if {![dict get $r seen]} { $self AbsorbRun $chatJid $r }
+            }
+            opened { $self ApplyOpened $chatJid $r }
+        }
     }
 
     # Whether an archived message is read in its turn (`walk`: the walk's
@@ -19103,7 +19136,27 @@ tacky::type tacky_message {
         } else {
             dict set out omemo_unreadable crypto
         }
+        dict set out unopened 1
         return $out
+    }
+
+    # Whether a carrier lets the live STANZA in could not be asked: its Admit
+    # failed ($err, its options $opts). It is never read as admitted: what
+    # Admit leaves out is what is not to be believed. Filed unopened where a
+    # person would have seen something, and asked again with it (ReadKeyWaits);
+    # else "", a bare receipt, marker, reaction or timer: dropped, the fault
+    # logged. A store that failed is raised on (Unopened).
+    method AdmitFailed {stanza err opts} {
+        if {[$self ForAPerson $stanza] || [$messagestore StorageError $err $opts]} {
+            return [$self Unopened $stanza $err $opts]
+        }
+        $messagestore Fault "admitting a live message" $err $opts
+        return ""
+    }
+    # Whether a person would have seen something of STANZA: words, a mail, an
+    # envelope. An event is a subscribed room's message, or none (PEP).
+    method ForAPerson {stanza} {
+        expr {[HasTag $stanza {body encrypted openpgp mail}] || [$self MucsubArchived $stanza] ne ""}
     }
     typevariable UNOPENED_TEXT "Message not opened yet: something went wrong here"
     typevariable NEVER_OPENED_TEXT "Message could not be opened"
@@ -19286,10 +19339,21 @@ tacky::type tacky_message {
             set node [lindex [dict get $wrap children] 0]
             if {$node eq ""} continue
             set ids [list [dict get $row server_id] [dict get $row own_id] [dict get $row origin_id]]
-            set r [$self Classify $chatJid $node [dict get $row timestamp] $ids]
-            if {[dict get $r verdict] eq "opened" && [$self ApplyOpened $chatJid $r]} {
-                dict incr opened $chatJid
+            # One that fails to be read stays sealed for the next walk, and holds
+            # up neither the others nor the end of this one.
+            set shown 0
+            set code [catch {
+                $messagestore transaction {
+                    set r [$self Classify $chatJid $node [dict get $row timestamp] $ids]
+                    if {[dict get $r verdict] eq "opened"} { set shown [$self ApplyOpened $chatJid $r] }
+                }
+            } err opts]
+            if {$code == 0} {
+                if {$shown} { dict incr opened $chatJid }
+                continue
             }
+            if {$code != 1 || [$messagestore StorageError $err $opts]} { return -options $opts $err }
+            $messagestore Fault "sealed row [dict get $row server_id]" $err $opts
         }
         $self FlushRuns
         return $opened
@@ -20007,7 +20071,8 @@ tacky::type tacky_message {
     }
 
     method ClassifyNode {chatJid msgNode ts ids {clock server} {archivedOwn 0}} {
-        set msgNode [$self Admitted $chatJid $msgNode]
+        # (Unopened's own words need no carrier's leave.)
+        if {![dict exists $msgNode unopened]} { set msgNode [$self Admitted $chatJid $msgNode] }
         if {$msgNode eq ""} { return [dict create verdict drop timestamp $ts] }
         # Read off the stanza as it came, outside any encryption
         # (docs/protocol/hints-0.md).
@@ -22769,7 +22834,12 @@ tacky::type tacky_message {
     # $node as the carriers let it in ("Carriers" Admit).
     method Admitted {chatJid node} {
         foreach mod $Carriers {
-            set node [$client $mod Admit $chatJid $node]
+            if {[catch {$client $mod Admit $chatJid $node} got opts]} {
+                # (The store's own error stays what it is.)
+                if {![$messagestore StorageError $got $opts]} { dict set opts -errorcode {ADMIT FAILED} }
+                return -options $opts $got
+            }
+            set node $got
             if {$node eq ""} { return "" }
         }
         return $node
