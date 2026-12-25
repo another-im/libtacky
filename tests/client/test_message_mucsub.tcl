@@ -705,7 +705,7 @@ proc held_forget {} {
             if {[catch { $::_client {*}$who info vars $name } var] || $var eq ""} continue
             switch $name {
                 HeldCopies - HeldLost { set $var 0 }
-                HeldStart { set $var {"" 0} }
+                HeldStart { set $var "" }
                 default { array unset $var }
             }
         }
@@ -761,9 +761,10 @@ test message-mucsub-a-held-message-of-a-process-that-ended-is-walked-to \
     {the process ends while a message is held: its start was on disk already, and the next process's walk brings it} \
     {*}$held_common -body {
         held_live 1 held
+        # (Before the lines: their time would end the wait for the room.)
+        held_forget
         set out [list [held_bodies] [held_start]]
         held_lines 150
-        held_forget
         held_login
         lappend out [held_bodies] [held_start]
     } -result {{} 1 held 0}
@@ -809,3 +810,79 @@ test message-mucsub-a-start-that-stood-before-stays \
         sub_answer_info
         list [held_bodies] [expr {[lrange [$::_client message LostStart ""] 0 3] eq $was}]
     } -result {held 1}
+
+# A room's message that comes while the account's walk is out, and that the
+# walk's page, read before, does not hold.
+proc held_in_walk {id body} {
+    set st [held_event $id $body]
+    $::_client message OnSubscribedRoomMessage $::room [lindex [xsearch $st event items item message] 0]
+    update
+    tacky_mam_serve $::held_archive
+    held_archive $st
+}
+proc held_next {} {
+    tacky::clock advance 600000
+    $::_client conn fire_disconnect lost
+    tacky::clock advance 600000
+    $::_client conn fire_ready 0
+}
+# Whether the next walk goes on after the newest line stored.
+proc held_from_top {} {
+    set top [lindex [lsort -integer [lmap r [$::_client message messagestore rows alice@example.com] { dict get $r timestamp }]] end]
+    expr {[lindex [$::_client message CatchupAnchor] 2] == $top}
+}
+
+test message-mucsub-a-start-of-before-goes-though-rooms-speak-at-sign-in \
+    {a start stands from a loss before; at each sign-in a room's message is held while the walk is out, and is stored after its end: the first walk takes that start away, and no sign-in after it walks from there} \
+    {*}$held_common -body {
+        $::_client message KeepLostStarts [$::_client message LostStarts {} [tacky::clock microseconds]]
+        set old [lrange [$::_client message LostStart ""] 0 3]
+        set out {}
+        foreach id {1 2 3} {
+            held_lines 60
+            held_next
+            held_in_walk $id held$id
+            # The walk is over and the message still held: a start, not the old one.
+            lappend out [expr {[held_start] && [lrange [$::_client message LostStart ""] 0 3] ne $old}]
+            sub_answer_info
+            lappend out [held_start] [held_from_top]
+        }
+        lappend out [held_bodies]
+    } -result {1 0 1 1 0 1 1 0 1 {held1 held2 held3}}
+
+test message-mucsub-a-message-held-over-the-walks-end-is-walked-to \
+    {the walk that began from a start of before ends while a message is held, and the process ends then: the start noted in its place brings the message} \
+    {*}$held_common -body {
+        $::_client message KeepLostStarts [$::_client message LostStarts {} [tacky::clock microseconds]]
+        held_lines 60
+        held_next
+        held_in_walk 1 held
+        held_forget
+        set out [list [held_bodies] [held_start]]
+        held_lines 150
+        held_login
+        lappend out [held_bodies] [held_start] [held_from_top]
+    } -result {{} 1 held 0 1}
+
+foreach {what fails} {the-line 0 both 1} {
+test message-mucsub-a-loss-beside-a-held-message-$what \
+    {a contact's line the store fails while a room's message is held (and, for `both`, the held one too): the start stays for what was lost, one walk brings it, once, and the next starts from the top} \
+    {*}$held_common -body [string map [list @F@ $fails] {
+        held_live 1 held
+        set st [held_line 90]
+        held_archive $st
+        set ::held_fail 1
+        catch { $::_client conn feed $st }
+        update
+        set ::held_fail @F@
+        sub_answer_info
+        set ::held_fail 0
+        set out [list [held_bodies] [held_start]]
+        held_lines 150
+        held_login
+        lappend out [held_bodies] [held_start] [held_from_top] \
+            [llength [lsearch -all -exact [lmap r [$::_client message messagestore rows alice@example.com] { dict get $r body }] n90]]
+        held_login
+        lappend out [held_start] [held_from_top]
+    }] -result [list [if {$fails} {string cat ""} else {string cat held}] 1 held 0 1 1 0 1]
+}
