@@ -364,6 +364,16 @@ same id (the Olm library numbers the two kinds separately), and a claim
 service's record holds pool ids only. No client ever reads the pool to use
 a key from it.
 
+**No service any more.** Once an account has no claim service (its
+server's answer has no `#claim`, and the listed service the pool was for
+is no longer listed, or answers without the feature; a timeout or an error
+is no such answer), a device retracts its own pool items and those of the
+device ids it had before (§1.2), a few at a time, once, and publishes
+nothing meanwhile. It keeps the private halves as it keeps any published
+one-time key's, so a session begun with a key taken earlier still opens.
+When a service comes back, the device fills a fresh pool for it, with key
+ids it never used.
+
 **A server's claim** takes one item of the device's pool, retracts it and
 answers it, one claim at a time per account; with the pool empty it
 answers the fallback key (`fallback='1'`), with no such device

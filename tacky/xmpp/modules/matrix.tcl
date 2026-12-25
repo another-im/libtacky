@@ -108,12 +108,15 @@
 #   seq                   the newest inbox seq taken
 #   pool                  the one-time-key pool (megolm-0 4.1): {service
 #                         server|JID|"" asked 0|1 had JID|"" sent
-#                         {ms count ...} used {pub ...}}, the claim service
+#                         {ms count ...} used {pub ...} left 0|1}, the
+#                         claim service
 #                         last chosen, whether it (a listed one) ever
 #                         answered us, the listed one whose pool this is or
 #                         was until it is replaced, the keys published
 #                         in the last day, those a pre-key message used whose
-#                         item is not known to be gone
+#                         item is not known to be gone, and whether the
+#                         pool was taken off the node because no service
+#                         takes from it (PoolLeave)
 #   live                  {pub {ms asker} ...}: the one-time keys live claims
 #                         were answered with and no message used yet, of the
 #                         last day (megolm-0 4.2); asker a hash of the JID
@@ -220,6 +223,9 @@ namespace eval ::tacky::xmpp::client::matrix {
     # asked again this much later, a pool to be replaced (PoolReplace) that
     # was not retracted whole tried again.
     variable CLAIMED_RETRY_MS 600000
+    # How long after the start of a session the pool nobody takes from any
+    # more is looked at (PoolLeave): behind what the user waits for.
+    variable POOL_LEAVE_MS 20000
     # The claim service another domain lists: remembered a day, an hour
     # when there is none; a claim waits this long for the lookup, which
     # asks LISTED_ASKS entities at a time and the LISTED_MAX lowest at most.
@@ -6752,9 +6758,15 @@ tacky::type tacky_matrix {
             # A listed service has the pool from here on, whatever comes
             # after it, until the pool is replaced (PoolReplace).
             if {$svc ni {"" server} && [dict getdef $row had ""] eq ""} { dict set row had $svc }
+            if {$svc ne ""} { dict unset row left }
             $self Put pool $row
         }
-        if {$svc eq ""} return
+        if {$svc eq ""} {
+            if {![dict getdef $row left 0] && ([dict size $row] || [llength [$self A retired {}]])} {
+                set PoolTimer [tacky::clock after $::tacky::xmpp::client::matrix::POOL_LEAVE_MS [mymethod PoolLeave]]
+            }
+            return
+        }
         if {$svc eq "server"} { $self PoolCheck; return }
         $self AskClaimed
     }
@@ -7068,6 +7080,73 @@ tacky::type tacky_matrix {
         }
         $self PoolReplaced
         $self PoolCheck
+    }
+
+    # No service takes from our pool (TakeClaimService ""): it goes from the
+    # node, once, a few items at a time, and nothing is published until there
+    # is a service again. Only where that is certain: the server's domain says
+    # it has no claim, and the listed service the pool was for is not one that
+    # merely did not answer (search Unsaid). A link lost, or a retraction
+    # refused, on the way: the next session goes on with what the node still
+    # has. The private halves stay, as those of any published key.
+    method PoolLeave {} {
+        set PoolTimer ""
+        if {!$Live || $ClaimAt ne "" || !$ClaimChosen || [$self OwnDevice] eq ""} return
+        set had [dict getdef [$self Get pool] had ""]
+        if {$had ne "" && ([catch {$client search Unsaid $had} open] || $open)} return
+        ::tacky::disco::ask $client [jid domain [$client bare]] [mymethod OnLeaveDomain $PoolGen]
+    }
+
+    method OnLeaveDomain {gen stanza} {
+        if {$gen != $PoolGen || [xsearch $stanza -get @type] ne "result"
+                || $::tacky::xmpp::megolm::F_CLAIM in [xsearch $stanza query feature -gather @var]} return
+        $self Iq get [$client bare] [j pubsub -ns http://jabber.org/protocol/pubsub {
+            j items -node $::tacky::xmpp::megolm::NS_OTK
+        }] [mymethod OnLeavePool $gen]
+    }
+
+    method OnLeavePool {gen verdict answer} {
+        if {$gen != $PoolGen} return
+        set ids {}
+        if {$verdict eq "ok"} {
+            set mine [linsert [$self A retired {}] 0 [$self OwnDevice]]
+            foreach item [xsearch $answer pubsub items item] {
+                set id [xsearch $item -get @id]
+                if {[string range $id 0 [string first . $id]-1] in $mine} { lappend ids $id }
+            }
+        } elseif {[lindex $answer 0] ne "item-not-found"} {
+            return
+        }
+        if {[llength $ids]} { jlog inform "matrix: no claim service: [llength $ids] one-time key(s) taken off the node" }
+        $self LeaveNext $gen $ids
+    }
+
+    method LeaveNext {gen ids} {
+        set PoolTimer ""
+        if {$gen != $PoolGen || !$Live} return
+        if {![llength $ids]} {
+            # `had` and the used keys spoke of items that are gone.
+            set row [dict remove [$self Get pool] had used]
+            dict set row left 1
+            $self Put pool $row
+            return
+        }
+        set n $::tacky::xmpp::client::matrix::POOL_BATCH
+        set now [lrange $ids 0 $n-1]
+        set PoolLeft [llength $now]
+        set PoolOk 1
+        foreach id $now { $self PoolItemGone $id [mymethod OnLeft $gen [lrange $ids $n end]] }
+    }
+
+    method OnLeft {gen rest verdict answer} {
+        if {$gen != $PoolGen} return
+        if {$verdict ne "ok" && [lindex $answer 0] ne "item-not-found"} { set PoolOk $answer }
+        if {[incr PoolLeft -1] > 0} return
+        if {$PoolOk ne "1"} {
+            jlog inform "matrix: a one-time key was not taken off the node, tried again next session: [ErrorText $PoolOk]"
+            return
+        }
+        set PoolTimer [tacky::clock after $::tacky::xmpp::client::matrix::POOL_PAUSE_MS [mymethod LeaveNext $gen $rest]]
     }
 
     # The pool holds nothing the last service saw: it is this one's.

@@ -299,6 +299,133 @@ test claims-another-listed-service-gets-no-pool-the-last-one-had \
         list [::mgc::chosen c] [::mgc::common $was $now] [llength $now]
     } -result {gw.capulet.lit 0 50}
 
+# ---- no service any more -----------------------------------------------------------------
+
+# The time a session waits before it takes its pool away, and the pauses of
+# ROUNDS rounds.
+proc ::mgc::leave {{rounds 12}} {
+    tacky::clock advance 20001
+    ::mgx::pump
+    for {set i 0} {$i < $rounds} {incr i} { tacky::clock advance 3001; ::mgx::pump }
+}
+
+foreach was {server listed} {
+    test claims-the-pool-nobody-takes-from-goes-$was \
+        {the account had a claim service and has none now: the device takes its pool off the node, its old device id's too, five at a time with a pause, a sibling's items stay, nothing is published; once: the next session does not look; a session begun with a key given out before still opens} \
+        {*}[dict replace $::mgc::listed -cleanup "tacky::clock thaw -drop\n[dict get $::mgc::listed -cleanup]"] -body [string map [list %W $was] {
+            tacky::clock freeze
+            set ::mgx::ClaimService [expr {"%W" eq "server"}]
+            ::mgx::up c
+            set out [list [expr {[::mgc::chosen c] eq "server"}] [llength [::mgx::pool $::mgx::JULIET]]]
+            foreach old {AAAAAAAAAAAAAAAA BBBBBBBBBBBBBBBB} {
+                dict set ::mgx::Pep $::mgx::JULIET $::mgx::NS#otk $old.AAAAAAAAAAA [j item -id $old.AAAAAAAAAAA]
+            }
+            c matrix SetA retired AAAAAAAAAAAAAAAA
+            # A key given out while there was a service.
+            set given [lindex [::mgx::pool $::mgx::JULIET [::mgx::dev c]] 0]
+            set pub [::mgx::M jval [::mgx::M jparse [xsearch [dict get $::mgx::Pep $::mgx::JULIET $::mgx::NS#otk $given] key -get body]] key]
+            set ::mgx::ClaimService 0
+            dict set ::mgx::Listed capulet.lit {}
+            set ::tacky::xmpp::client::matrix::POOL_PAUSE_MS 3000
+            set ::mgx::Wire {}
+            ::mgx::reconnect c
+            lappend out [llength [::mgx::retracted c]]
+            tacky::clock advance 20001
+            ::mgx::pump
+            lappend out [llength [::mgx::retracted c]]
+            ::mgc::leave
+            lappend out [::mgx::pool $::mgx::JULIET] [llength [::mgx::published c]]
+            set b [::tacky::olm account new]
+            set s [::tacky::olm session outbound $b [dict get [c matrix own_keys] curve25519] $pub]
+            set m [::tacky::olm session encrypt $s hello]
+            set acc [::tacky::olm account from_bytes [[c store] module_get [c account_id] matrix olm_account]]
+            lappend out [dict get [::tacky::olm session inbound $acc [dict get [::tacky::olm account identity $b] curve25519] [dict get $m body]] plaintext]
+            set ::mgx::Wire {}
+            ::mgx::reconnect c
+            ::mgc::leave
+            lappend out [llength [lmap q [::mgx::wrote c pubsub] { if {[xsearch $q pubsub items -get @node] ne "$::mgx::NS#otk"} continue; set q }]]
+        }] -result [list [expr {$was eq "server"}] 50 0 5 BBBBBBBBBBBBBBBB.AAAAAAAAAAA 0 hello 0]
+}
+
+test claims-a-silent-service-is-not-gone \
+    {the listed service, or the server, does not answer or answers with an error at a connect: nothing of the pool is touched} \
+    {*}[dict replace $::mgc::listed -cleanup "tacky::clock thaw -drop\n[dict get $::mgc::listed -cleanup]"] -body {
+        tacky::clock freeze
+        ::mgx::up c
+        set out [llength [::mgx::pool $::mgx::JULIET]]
+        # Listed, and mute; listed, and unknown to the server that routes to it.
+        set ::mgx::Mute $::mgc::GW
+        ::mgx::reconnect c
+        tacky::clock advance 120000
+        ::mgx::pump
+        ::mgc::leave
+        lappend out [llength [::mgx::retracted c]] [::mgc::chosen c]
+        set ::mgx::Mute {}
+        set was $::mgx::Services
+        set ::mgx::Services [dict create]
+        rename ::mgx::iq ::mgx::realIq
+        proc ::mgx::iq {cl s} {
+            if {[xsearch $s -get @to] eq $::mgc::GW} { refuse $cl $s remote-server-not-found; return }
+            realIq $cl $s
+        }
+        ::mgx::reconnect c
+        ::mgc::leave
+        rename ::mgx::iq {}
+        rename ::mgx::realIq ::mgx::iq
+        lappend out [llength [::mgx::retracted c]]
+        # Its answer without the feature is an answer.
+        set ::mgx::Services [dict create $::mgc::GW urn:something:else]
+        ::mgx::reconnect c
+        ::mgc::leave
+        lappend out [llength [::mgx::pool $::mgx::JULIET]]
+    } -result {50 0 {} 0 0}
+
+test claims-the-pool-back-again-with-its-service \
+    {the pool gone, a service comes back: fifty keys anew, no id of the first pool among them; and gone again with it} \
+    {*}[dict replace $::mgc::listed -cleanup "tacky::clock thaw -drop\n[dict get $::mgc::listed -cleanup]"] -body {
+        tacky::clock freeze
+        ::mgx::up c
+        set was [::mgx::pool $::mgx::JULIET]
+        set listed [dict get $::mgx::Listed capulet.lit]
+        dict set ::mgx::Listed capulet.lit {}
+        ::mgx::reconnect c
+        ::mgc::leave
+        set out [llength [::mgx::pool $::mgx::JULIET]]
+        dict set ::mgx::Listed capulet.lit $listed
+        ::mgx::reconnect c
+        set now [::mgx::pool $::mgx::JULIET]
+        lappend out [::mgc::chosen c] [llength $now] [::mgc::common $was $now]
+        dict set ::mgx::Listed capulet.lit {}
+        ::mgx::reconnect c
+        ::mgc::leave
+        lappend out [llength [::mgx::pool $::mgx::JULIET]]
+    } -result {0 matrix.capulet.lit 50 0 0}
+
+test claims-the-link-lost-while-the-pool-goes \
+    {the link drops after two rounds, one of them unanswered: the next session goes on with what the node still has, to the end; a refused retraction leaves the rest to the next session too} \
+    {*}[dict replace $::mgc::listed -cleanup "tacky::clock thaw -drop\n[dict get $::mgc::listed -cleanup]"] -body {
+        tacky::clock freeze
+        ::mgx::up c
+        dict set ::mgx::Listed capulet.lit {}
+        set ::tacky::xmpp::client::matrix::POOL_PAUSE_MS 3000
+        ::mgx::reconnect c
+        tacky::clock advance 20001
+        ::mgx::pump
+        set out [llength [::mgx::pool $::mgx::JULIET]]
+        set ::mgx::Retracts hold
+        tacky::clock advance 3001
+        ::mgx::pump
+        ::mgx::relink c
+        set ::mgx::HeldRetracts {}
+        set ::mgx::Retracts refuse
+        ::mgc::leave 3
+        lappend out [llength [::mgx::pool $::mgx::JULIET]] [dict getdef [c matrix Get pool] left 0]
+        set ::mgx::Retracts ok
+        ::mgx::reconnect c
+        ::mgc::leave
+        lappend out [llength [::mgx::pool $::mgx::JULIET]] [dict getdef [c matrix Get pool] left 0]
+    } -result {45 45 0 0 1}
+
 # ---- <claimed/> ------------------------------------------------------------------------
 
 test claims-a-claimed-key-is-retracted \
