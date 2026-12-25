@@ -486,7 +486,9 @@ set ::rdy 0
 fileevent $r readable {set ::rdy 1}
 chan postevent $r read
 update
-check "a readable event mid-handshake there sends the ClientHello and waits for more" {$relay::sent > 0 && [dict get [tacky::core::net::tls::status $r] handshake] eq "pending"}
+# (Or is through already, where the server's answer was quicker than this
+# process on a loaded machine.)
+check "a readable event mid-handshake there sends the ClientHello and waits for more" {$relay::sent > 0 && [dict get [tacky::core::net::tls::status $r] handshake] in {pending done}}
 wait_for {[dict get [tacky::core::net::tls::status $r] handshake] eq "done" || [catch {chan postevent $r read}]} 5000
 check "and the events that follow finish the handshake" {[dict get [tacky::core::net::tls::status $r] handshake] eq "done"}
 catch {close $r}
@@ -924,7 +926,12 @@ http::register https 443 tacky::core::net::tls::socket
 # named a timeout instead of the certificate). Without one a synchronous
 # geturl that never opens its socket waits forever (an event
 # loop that never idled held the suite an hour).
-check "an untrusted root: a synchronous geturl raises it, named" {[string match {*invalid peer certificate*} [errmsg {http::geturl https://localhost:$port/hello -timeout 60000}]]}
+# On a loaded machine the refusal can be over before the http package first
+# writes, which then says "failed to use socket" in its own words (77 of
+# 1200 at a load of 100): refused all the same. The asynchronous one below
+# and the sockets above name the certificate.
+set m [errmsg {http::geturl https://localhost:$port/hello -timeout 60000}]
+check "an untrusted root: a synchronous geturl raises it" {[string match {*invalid peer certificate*} $m] || $m eq "failed to use socket"}
 set ::hdone ""
 set tok [http::geturl https://localhost:$port/hello -timeout 60000 -command {apply {{t} { set ::hdone $t }}}]
 wait_for {$::hdone ne ""} 65000
