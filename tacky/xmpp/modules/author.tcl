@@ -317,8 +317,9 @@ tacky::type tacky_author {
             }
             if {[dict exists $State $chatJid $fromJid]} continue
             if {$muc} {
-                set name [jid resource $fromJid]
-                if {$name eq ""} continue
+                # No JID names nobody, as in Build: a line of ours written to
+                # a room we have no nick in yet is filed under "room/".
+                if {[catch {jid resource $fromJid} name] || $name eq ""} continue
             } else {
                 set name [$self ResolveBareName $fromJid]
             }

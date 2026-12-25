@@ -4679,16 +4679,64 @@ test omemo-muc-a-subscriber-s-message-whose-opener-failed-is-opened-later \
         lappend out [::t::states] [dict size [c message KeyWaitTable]]
     } -result [list [list $::t::UNOPENED sealed] {{}} {{{from outside} {}} {{and again} {}}} 0]
 
-foreach {::items ::want} {1 {{{while away}} 0} 2 {run:1 1}} {
-    test omemo-muc-a-subscriber-s-message-in-the-room-s-archive-$::items \
-        "the room's archive copy of a subscriber's line, with the item the room puts there to say who wrote it ($::items of them): read by one, by two (the sender could have put one) not" \
-        {*}$::t::frozen -body [string map [list %N $::items] {
-            set h [::t::subscriberWrites $::t::P 1]
-            set s [::t::groupchat $h $::t::MERC merc occ-merc "while away" $::t::P "" [lrepeat %N \
-                [j x -ns http://jabber.org/protocol/muc#user { j item -jid $::t::MERC/phone }]]]
-            dict unset s attrs to
-            ::t::mamPageIds [list [xsearch $s stanza-id -get @id] $s] [::t::awayStamp]
-            ::t::settle
+# What the room's archive holds: the line $m, given to juliet's walk.
+proc ::t::fromArchive {m} {
+    dict unset m attrs to
+    mamPageIds [list [xsearch $m stanza-id -get @id] $m] [awayStamp]
+    settle
+}
+
+proc ::t::itemOf {jid} { j x -ns http://jabber.org/protocol/muc#user { j item -jid $jid } }
+
+# An item beside an archived line names its sender only where the room's list, or a presence, has the same for the nick.
+foreach {::how ::occ ::nick ::items ::subs ::want} {
+    agrees               occ-merc  merc {MERC}      {merc MERC}  {{{while away}} 0}
+    agrees-without-ids   {}        merc {MERC}      {merc MERC}  {{{while away}} 0}
+    names-another        occ-merc  merc {MERC}      {merc ROMEO} {run:1 1}
+    has-a-nick-of-nobody occ-merc  merc {MERC}      {jule JBARE} {run:1 1}
+    has-another-s-id     occ-romeo merc {MERC}      {merc MERC}  {{{[OMEMO] Message from a device the sender does not list}} 0}
+    names-one-with-another-id occ-new merc {ROMEO}  {merc ROMEO} {run:1 1}
+    has-an-occupant-s-nick {}      romeo {MERC}     {merc MERC}  {run:1 1}
+    is-one-of-two        occ-merc  merc {MERC MERC} {merc MERC}  {run:1 1}
+    is-not-there         occ-merc  merc {}          {merc MERC}  {run:1 1}
+} {
+    test omemo-muc-a-subscriber-s-message-in-the-room-s-archive-whose-item-$::how \
+        "the archive's copy of a subscriber's line: read where its one item and the room's own word for the nick (occupant-id '$::occ') name the same person" \
+        {*}$::t::frozen -body [string map [list %O [list $::occ] %W [expr {$::occ ne ""}] %N $::nick %I [list $::items] %S [list $::subs]] {
+            set h [::t::subscriberWrites $::t::P %W]
+            ::t::fromArchive [::t::groupchat $h $::t::MERC %N %O "while away" $::t::P "" \
+                [lmap v %I { ::t::itemOf [set ::t::$v]/phone }]]
+            ::t::subscribersAre [dict map {nick v} %S { set ::t::$v }]
             ::t::roomState
         }] -result $::want
 }
+
+test omemo-muc-a-subscriber-s-message-in-the-room-s-archive-of-a-room-that-keeps-its-list \
+    {the room refuses its list: the archived line that waited for it is counted, as one whose sender nobody named} \
+    {*}$::t::frozen -body {
+        set h [::t::subscriberWrites $::t::P 1]
+        ::t::fromArchive [::t::groupchat $h $::t::MERC merc occ-merc "while away" $::t::P "" [list [::t::itemOf $::t::MERC]]]
+        list [lindex [::t::states] end 1] [::t::subscribersAre refused] [::t::roomState] [dict size [c message KeyWaitTable]]
+    } -result {sealed 1 {run:1 1} 0}
+
+test omemo-muc-a-subscriber-s-message-in-the-room-s-archive-with-the-list-at-hand \
+    {the room's list is known already: the archived line whose item agrees is read at once, one under a new occupant-id of romeo, who has another, is nobody's; nothing is asked} \
+    {*}$::t::frozen -body {
+        set h [::t::subscriberWrites $::t::P 1]
+        c muc NoteSubscribers $::t::ROOM [list [dict create nick merc jid $::t::MERC] [dict create nick rom jid $::t::ROMEO]]
+        ::t::fromArchive [::t::groupchat $h $::t::MERC merc occ-merc "while away" $::t::P "" [list [::t::itemOf $::t::MERC]]]
+        set out [list [::t::roomState]]
+        set m [::t::groupchat $h $::t::MERC rom occ-new "not his" $::t::P "" [list [::t::itemOf $::t::ROMEO]]]
+        lappend out [c omemo RoomSender $::t::ROOM $m 1] [::t::subscribersAre {}]
+    } -result {{{{while away}} 0} {} 0}
+
+test omemo-muc-a-subscriber-s-message-in-the-room-s-archive-not-for-this-device \
+    {an archived line with no key for this device waits for nobody's name, and the room is not asked} \
+    {*}$::t::frozen -body {
+        set h [::t::subscriberWrites $::t::P 1]
+        set m [::t::groupchat $h $::t::MERC merc occ-merc "while away" $::t::P "" [list [::t::itemOf $::t::MERC]]]
+        set dev [c omemo device_id]
+        ::t::fromArchive [string map [list "rid $dev" "rid 4711"] $m]
+        list [::t::subscribersAre {}] [::t::roomState]
+    } -result {0 {run:1 1}}
+

@@ -84,8 +84,10 @@
 #   $E disco remove form FORM_TYPE ?-node NODE?
 #                                           the forms whose FORM_TYPE field
 #                                           names FORM_TYPE (since 1.2.0)
-#   $E disco alias NODE | unalias NODE      NODE answers disco#info as the
-#                                           entity itself does (caps' node#ver);
+#   $E disco alias NODE ?QUERY? | unalias NODE
+#                                           NODE answers disco#info as the
+#                                           entity itself does (caps' node#ver),
+#                                           or with QUERY, a kept <query/>;
 #                                           disco#items on it is item-not-found
 #   $E disco has NODE -> 1|0                whether NODE answers disco#info
 #   $E disco query ?-node NODE?             the <query/> disco#info answers for
@@ -171,7 +173,8 @@ tacky::type tacky_disco {
 
     # node -> {identities {..} features {..} forms {..} ?items {list L}|{cmd C}?}
     variable Nodes {}
-    # node -> 1: answers disco#info as the entity itself
+    # node -> how it answers disco#info: "" as the entity itself does now,
+    # else the <query/> kept for it
     variable Aliases {}
     # The entity callback, or "".
     variable Entity ""
@@ -636,9 +639,9 @@ tacky::type tacky_disco {
         $self Store $node $nd
     }
 
-    method alias {node} {
+    method alias {node {query ""}} {
         if {$node eq ""} { error "alias: NODE is required" }
-        dict set Aliases $node 1
+        dict set Aliases $node $query
     }
 
     method unalias {node} { dict unset Aliases $node }
@@ -652,6 +655,8 @@ tacky::type tacky_disco {
     method query {{opt ""} {node ""}} {
         if {$opt ne "" && $opt ne "-node"} { error "wrong # args: should be \"query ?-node NODE?\"" }
         if {![$self has $node]} { error "query: no node \"$node\"" }
+        set kept [dict getdef $Aliases $node ""]
+        if {$kept ne ""} { return $kept }
         if {$node eq "" || [dict exists $Aliases $node]} {
             set nd [$self Root]
         } else {

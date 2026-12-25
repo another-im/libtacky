@@ -140,6 +140,9 @@ tacky::type omemo_test_client {
         if {![dict exists $Subs $jid]} { error "omemo_test_client: no roster" }
         return [dict get $Subs $jid]
     }
+    # (No stream here: what waits for a stanza to be handled runs at once.)
+    method afterStanza {cmd} { uplevel #0 $cmd }
+    method asOne {cmd} { uplevel #0 $cmd }
     method message {cmd stanza} { lappend Delivered $stanza }
 
     # ---- the inbound side of client.tcl's dispatch, reduced ----

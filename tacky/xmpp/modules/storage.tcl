@@ -149,8 +149,8 @@
 # putting a passphrase on process argv). tacky_type's constructor gate (see
 # tacky/xmpp/client/client.tcl) checks that marker before ever calling CompleteUnlock, so the
 # actual migration always runs before any account has ever connected in that
-# process - DisconnectAllAccounts below should therefore be a no-op there,
-# and is load-bearing only for `lock`.
+# process. A host may also call `encrypt`, `split` and `decrypt` on a running
+# store: its clients go and their streams wait for the next (PauseClients).
 
 package require tacky::core::keyring
 package require sqlite3
@@ -1943,11 +1943,21 @@ tacky::type tacky_storage {
     # file, updates State, clears the pending marker, and finishes the boot
     # or reconnects - no restart needed. `plan` is what a split stages
     # (Stage); Migrate's result is returned.
-    method FinishMigration {direction secretKind secret newState {plan {}}} {
+    # The accounts' streams stay up meanwhile (PauseClients): Resume's
+    # clients take them, and after a failure they are closed.
+    method FinishMigration {args} {
+        try {
+            return [$self SwapStores {*}$args]
+        } finally {
+            $options(-owner) DropHandovers
+        }
+    }
+
+    method SwapStores {direction secretKind secret newState {plan {}}} {
         # Before anything is touched: the store is closed after a swap that
         # failed part-way, and a leftover manifest is not ours to restage.
         $self RefuseUnfinishedSwap
-        $options(-owner) DisconnectAllAccounts
+        $options(-owner) PauseClients
         if {$direction eq "decrypt"} {
             # The mark goes down before the swap, so a crash between the
             # swap and the keyrings' deletion below is told, at the next
@@ -2239,7 +2249,7 @@ tacky::type tacky_storage {
     variable StoreSeq 0
 
     # One account's store, opened with the key it is under right now.
-    # Only called with every client destroyed (DisconnectAllAccounts), so this
+    # Only called with every client destroyed (PauseClients), so this
     # is the file's one open handle. Refused in `call`: the key it is under
     # is not here, and opening it without one would read nothing, or create
     # a plaintext file where none was.
@@ -2379,7 +2389,7 @@ tacky::type tacky_storage {
         }
         # Nothing may hold a live file open across the swap: Windows refuses
         # a rename over an open file, and elsewhere the handle would stay on
-        # the old inode. The clients are gone (DisconnectAllAccounts); this
+        # the old inode. The clients are gone (PauseClients); this
         # is accounts.db's own handle, which ReopenDb opens again after.
         $self CloseStore
         # A swap that fails part-way (a rename Windows refused) is finished

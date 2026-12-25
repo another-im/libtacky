@@ -1483,4 +1483,50 @@ test guard-what-waits-is-asked-for-at-once-by-a-new-version-and-of-a-device-newl
         set out
     } -result {2 {8 8} {1 1} 1 {8 8} {1 1} {1 1}}
 
+test guard-a-late-key-judges-each-waiting-line-by-itself \
+    {two lines of one event id wait for its key: when it comes each is judged by itself, in either order} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+        foreach cl {c d e} { ::mgx::join $cl $::mgx::ROOM }
+        foreach cl {c d e} { $cl matrix set_encrypted -jid $::mgx::ROOM; ::mgx::pump }
+        ::mgx::holding { foreach b {one two} { d message send -chat $::mgx::ROOM?join -body $b; ::mgx::pump } } 1
+        foreach {n nick} {0 juliet-c 0 romeo-d 1 romeo-d 1 juliet-c} {
+            e conn feed [::mgx::withAttrs [lindex $::mgx::HeldEv $n] from $::mgx::ROOM/$nick to [::mgx::full e]]
+            ::mgx::pump
+        }
+        set out [lmap r [::mgx::rows e $::mgx::ROOM?join] { dict get $r unreadable }]
+        ::mgx::letGo
+        foreach r [::mgx::rows e $::mgx::ROOM?join] {
+            lappend out [jid resource [dict get $r from_jid]] [expr {[dict get $r unreadable] eq "" ? [dict get $r body] : [string match "*another sender*" [dict get $r body]]}]
+        }
+        set out
+    } -result {matrix_key matrix_key matrix_key matrix_key juliet-c 1 romeo-d one romeo-d two juliet-c 1}
+
+test guard-lines-of-one-id-are-looked-at-once-a-pass \
+    {four lines of one event id wait on, each judged; the pass over the lines no pending record names (Refile) judges each once more, not once for every other} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+        foreach cl {c d e} { ::mgx::join $cl $::mgx::ROOM }
+        foreach cl {c d e} { $cl matrix set_encrypted -jid $::mgx::ROOM; ::mgx::pump }
+        ::mgx::holding { d message send -chat $::mgx::ROOM?join -body one; ::mgx::pump } 1
+        foreach nick {n1 n2 n3 n4} {
+            e conn feed [::mgx::withAttrs [lindex $::mgx::HeldEv 0] from $::mgx::ROOM/$nick to [::mgx::full e]]
+            ::mgx::pump
+        }
+        set ::mgx::Judged 0
+        set count {apply {args { incr ::mgx::Judged }}}
+        mock_trace add ::tacky_matrix OpenRow enter $count
+        try {
+            ::mgx::letGo
+            set out $::mgx::Judged
+            e matrix Refile
+            after 200 {set ::mgx::_w 1}
+            vwait ::mgx::_w
+            lappend out [expr {$::mgx::Judged - $out}]
+        } finally { mock_trace remove ::tacky_matrix OpenRow enter $count }
+        lappend out [llength [lmap r [::mgx::rows e $::mgx::ROOM?join] { if {[dict get $r unreadable] eq ""} continue; set r }]]
+    } -result {4 4 4}
+
 cleanupTests

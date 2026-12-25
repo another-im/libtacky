@@ -57,11 +57,11 @@
 #   the unlock what the archive held is in at once, and the full client's
 #   walk finds it there. The cursor, `cursor` in accounts.db, is the
 #   archive id and stamp of the newest message the account has filed or
-#   sealed: a full client writes it at the end of each complete walk of
-#   its own and as the main tier closes (`put_cursor`), a call-tier client
-#   moves it on with each page it seals, in the same commit. With no cursor yet (no full client has run since
-#   this came) nothing is walked, and MAM brings it after the unlock as
-#   before.
+#   sealed: a full client writes it as it changes and as the main tier
+#   closes (client.tcl CallCursorNext), a call-tier client moves it on with
+#   each page it seals, in the same commit. With no cursor yet (no full
+#   client has run since this came) nothing is walked, and MAM brings it
+#   after the unlock as before.
 # - Beside the rows lie the cursor, the hints of the shut main tier and
 #   the record of what was told ("What the call tier is told" below), all
 #   under K1. What a device holding K1 alone can read there: one archive id
@@ -236,17 +236,15 @@ proc ::tacky::callinbox::cursor_op {callStore jid id ts} {
     ::tacky::core::storage::op_module_put_text $acc $MODULE cursor [list $id $ts]
 }
 
-# The cursor written now (a full client's, CLIENT's walk complete or its
-# tier closing): the newest message it filed, never one older than the
-# cursor kept, since a call-tier client may have sealed past it meanwhile.
-# Nothing when it has neither an id nor a stamp.
-proc ::tacky::callinbox::put_cursor {callStore jid id ts} {
-    if {$id eq "" && $ts eq ""} return
-    lassign [cursor $callStore $jid] _ kept
-    if {$kept ne "" && $ts ne "" && $ts < $kept} return
-    set op [cursor_op $callStore $jid $id $ts]
-    if {$op eq ""} return
-    $callStore commit [list $op]
+# Whether a full client writes ID and TS, the newest message it filed, for
+# the cursor (client.tcl CallCursorNext): never one older than the cursor
+# kept, since a call-tier client may have sealed past it meanwhile, and
+# nothing when it has neither an id nor a stamp.
+proc ::tacky::callinbox::newer_cursor {callStore jid id ts} {
+    if {$id eq "" && $ts eq ""} { return 0 }
+    set was [cursor $callStore $jid]
+    set kept [lindex $was 1]
+    expr {!($kept ne "" && $ts ne "" && $ts < $kept) && $was ne [list $id $ts]}
 }
 
 # A page of the account archive, its <result/> nodes as they came, as the
@@ -574,9 +572,12 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
 # day's unreadable run, no alert), and it cannot tell a room's message that
 # names us from the rest, so a host dropped every room notice (the push
 # review of 2026-12-22, M7 and M13). A full client therefore leaves its
-# call tier a few hints as the main tier closes (`put_hints`, client.tcl
-# CallInboxHints), in accounts.db beside the cursor, under the device key
-# (K1) as the host's own mute lists are:
+# call tier a few hints, as they change and as the main tier closes
+# (client.tcl CallKeepSoon, CallInboxHints), in accounts.db beside the cursor, under the device key
+# (K1) as the host's own mute lists are. One process at a time has a
+# profile: a locked one beside an open one is not provided for, and each
+# would write the hints and the record of what was told whole over the
+# other's. The hints:
 #
 #   v 2
 #   salt S          the hashes' key, random, the account's own
@@ -879,7 +880,8 @@ proc ::tacky::callinbox::wrote_to {stanza ownJid} {
 # brings what the open main tier had filed and told. So accounts.db keeps
 # the keys of the messages told, `told` = {floor F keys {K M ...}}, M 1
 # where it was told as a mention: written in the commit that seals the
-# message, after the host was told (client.tcl CallKeptOps), and by the closing full client with
+# message, after the host was told (client.tcl CallKeptOps), and by the
+# full client, as it files and as it closes, with
 # the 1:1 messages it filed since the cursor (client.tcl CallInboxHints).
 # K is `told_key`, the chat
 # with the archive id, or with the message's own id where it came with no
@@ -889,7 +891,7 @@ proc ::tacky::callinbox::wrote_to {stanza ownJid} {
 # client had more and had read the archive through.
 # `unreadable` in it, where there is one, names the chats told of a message
 # this device cannot read and not read since (`unreadable_mark`); the
-# closing full client writes the record without it.
+# full client writes the record without it.
 # `rung` in it, {K M ...}, is the part of them the call tier told of itself.
 # `read` in it, where there is one, lists those of the keys that a XEP-0490
 # read point known here named (`read_mark`): a new process knows no read

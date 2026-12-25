@@ -306,6 +306,26 @@ tacky::type tacky_client {
     # devices got or sent, which is the one to answer it (IsCarbon).
     variable CarbonKind ""
 
+    # What the call tier is left by this full client (CallKeepSoon), as it
+    # stands at every moment and not only at a lock: an app on a phone is
+    # killed far oftener than its main tier is closed. What changed since it
+    # was written, `filed` and `hints`; the timer that writes it; when it was
+    # written last; and the chats whose first message of ours was seen.
+    # Once in CALL_KEEP_MS at most, the first change at once.
+    typevariable CALL_KEEP_MS 5000
+    variable CallKeepWhat {}
+    variable CallKeepTimer ""
+    variable CallKeepLast ""
+    variable CallKeepOwn {}
+    # 1 while the account's archive is walked, whose end writes it all; and 1
+    # once this client saw such an end: before it the roster, the rooms and
+    # our device are half known, and what the last lock wrote is better.
+    variable CallKeepWalks 0
+    variable CallKeepKnown 0
+    # The rooms' lines the host was told of here, {chat server_id id} ->
+    # whether as a mention, the newest TOLD_MAX of them.
+    variable CallKeepRooms {}
+
     # What the call tier dropped (MessageChain): every message calls did not
     # take, and of those the ones with no <body/>, which a server's archive
     # need not keep. Said once, when the client goes (the destructor).
@@ -488,6 +508,9 @@ tacky::type tacky_client {
     # answer to the old client's request still on its way would be taken
     # by a request of this one made under the same id.
     variable AdoptIqCounter ""
+    # The caps vers the stream's previous clients said (caps.tcl said): a
+    # question for one of them still on its way is answered here.
+    variable AdoptSaid {}
 
     # The constructor's half of an adoption: HANDOVER is what HandOver
     # returned; the conn's callbacks are pointed here.
@@ -499,7 +522,8 @@ tacky::type tacky_client {
         set WireCaps [dict get $handover wirecaps]
         set WirePresence [dict get $handover wirepresence]
         set AdoptIqCounter [dict getdef $handover iqcounter ""]
-        set AckHeld [expr {[dict getdef $handover ackheld 0] ? 1 : 0}]
+        if {[dict getdef $handover ackheld 0]} { $self HoldAcks }
+        set AdoptSaid [dict getdef $handover said {}]
         set held ::tacky_client::Held($conn)
         if {[info exists $held]} {
             set AdoptHeld [set $held]
@@ -536,8 +560,8 @@ tacky::type tacky_client {
         if {[$conn state] eq "disconnected"} { return "" }
         $self CallsLeftUndecided
         if {[$self has muc]} {
-            foreach {room nick} [$muc Occupancies] {
-                catch {$conn write [j presence -to $room/$nick -type unavailable]}
+            foreach {room as} [$muc Occupancies] {
+                catch {$conn write [j presence -to $room/$as -type unavailable]}
             }
         }
         # Anything the conn delivers before the next client has it is held
@@ -560,8 +584,11 @@ tacky::type tacky_client {
         catch {$iq failAll "account handed over"}
         set conn ""
         set options(-enabled) 0
+        set said {}
+        if {[$self has caps]} { set said [$caps said] }
         return [dict create conn $c ledger $Ledger subs $LedgerSubs wirecaps $WireCaps \
-            wirepresence $WirePresence iqcounter [$iq counter] ackheld $AckHeld]
+            wirepresence $WirePresence iqcounter [$iq counter] ackheld $AckHeld \
+            said $said]
     }
 
     # Held, and not yet handled: the conn's count for it waits until the
@@ -917,6 +944,7 @@ tacky::type tacky_client {
 
         # Create modules
         $self InitModules
+        if {[$self has caps]} { $caps keepSaid $AdoptSaid }
 
         # Once per store: what earlier builds left of rooms' invites
         # (message.tcl TidyInvites). A failure leaves it for
@@ -1002,6 +1030,18 @@ tacky::type tacky_client {
             # The kept stream's full client asked for the roster, so its
             # pushes come here (CallRosterPush).
             $iq handler set jabber:iq:roster [mymethod CallRosterPush]
+        } elseif {$options(-tier) eq "full" && $options(-call-store) ne "" && !$options(-store-throwaway)} {
+            $bus subscribe $self message:<New> [mymethod CallKeepNew]
+            $bus subscribe $self notify:<Notify> [mymethod CallKeepTold]
+            $bus subscribe $self message:<CatchupStarted> [mymethod CallKeepWalking 1]
+            $bus subscribe $self message:<CatchupDone> [mymethod CallKeepWalked]
+            foreach event {<Disconnect> <Interrupted>} { $bus subscribe $self $event [mymethod CallKeepWalking 0 -jid ""] }
+            foreach event {roster:<Changed> bookmarks:<Changed> mucsub:<Changed> muc:<Joined> muc:<Left>
+                    omemo:<IdentityReady> chatmail:<Verified>} {
+                $bus subscribe $self $event [mymethod CallKeepSoon hints]
+            }
+            $bus subscribe $self muc:<NickChanged> [mymethod CallKeepNick]
+            $bus subscribe $self setting:<Changed> [mymethod CallKeepSetting]
         }
     }
 
@@ -1354,11 +1394,13 @@ tacky::type tacky_client {
     # chat's answer to its gateway (mtproto.tcl). Nothing when no burst is
     # held. A commit that failed rolled the burst back: nothing more is
     # acked on this stream (AckHeld) and this raises {TACKY store COMMIT}.
+    # (What a commit that did well ends, BurstFrom and the starts kept in it,
+    # is Durable's to forget, which comes after either.)
     method Settle {{who settle}} {
         if {![$store holding]} return
         if {[catch {$store settle} err]} {
             jlog error "$who: the burst's commit failed, not sent: $err"
-            $self RolledBack
+            $self BurstLost
             return -code error -errorcode {TACKY store COMMIT} \
                 "the store could not save the message: $err"
         }
@@ -1369,12 +1411,131 @@ tacky::type tacky_client {
     # what it wrote in the burst (OMEMO's ratchet sessions, an MTProto
     # secret chat's counters) reads the store again on <RolledBack>, else
     # the redelivery meets a ratchet already past it.
+    # A burst's commit failed. The stream goes on, and what is stored next
+    # lies above what was lost: killed then, or not resumed, the next walk
+    # of an archive would start above it, and nobody ask for it again. So
+    # where the walks have to start is kept (message LostStarts): at once
+    # where the store writes again already, else with the first burst that is
+    # committed, in the same commit as its rows.
+    method BurstLost {} {
+        # What was read of the store inside the burst went with it.
+        if {[dict size $LostInside]} {
+            set LostStarts $LostBefore
+            set LostFrom [dict merge $LostFrom $LostInside]
+            set LostInside {}
+        }
+        $self RolledBack
+        $self NoteLost [dict keys $BurstFrom]
+    }
+    # What came from FROMS (CameFrom) was not stored.
+    method NoteLost {froms} {
+        foreach from $froms { dict set LostFrom $from 1 }
+        if {$LostAt eq ""} { set LostAt $BurstAt }
+        set LostKept 0
+        $self KeepLost
+    }
+    method KeepLost {} {
+        if {[catch {
+            if {[dict size $LostFrom]} {
+                if {[$store holding]} {
+                    if {![dict size $LostInside]} { set LostBefore $LostStarts }
+                    set LostInside [dict merge $LostInside $LostFrom]
+                }
+                # The first loss is the lowest.
+                if {[catch {$message LostStarts [dict keys $LostFrom] $LostAt $LostLate} starts opts]} {
+                    set LostLate 1
+                    return -options $opts $starts
+                }
+                set LostStarts [dict merge $starts $LostStarts]
+                set LostFrom {}
+            }
+            $message KeepLostStarts $LostStarts
+        } err]} {
+            jlog warn "where the next walks start is not kept yet: $err" -obj $self
+            return
+        }
+        set LostKept 1
+        if {![$store holding]} { $self LostOver }
+    }
+    # It is on disk.
+    method LostOver {} {
+        set LostStarts {}
+        set LostInside {}
+        set LostLate 0
+        set LostAt ""
+        set LostKept 0
+    }
+    # {from ?stamp?} of $stanza: who sent it, and for a line of a room's history
+    # when the room had it, which is before it came here.
+    proc CameFrom {stanza} {
+        set from [dict getdef $stanza attrs from ""]
+        if {[dict getdef $stanza attrs type ""] ne "groupchat"} { return [list $from] }
+        foreach c [dict getdef $stanza children {}] {
+            if {[dict getdef $c tag ""] eq "delay" && [dict getdef $c attrs from ""] eq [jid bare $from]} {
+                return [list $from [dict getdef $c attrs stamp ""]]
+            }
+        }
+        list $from
+    }
+
+    # The senders of the burst's stanzas (CameFrom), and when it began, us.
+    variable BurstFrom {}
+    variable BurstAt 0
+    # Of the stanzas lost: their senders, until it is read where the walks
+    # start; those starts, until they are on disk (LostKept 1: written in the
+    # burst that is open); when the first was lost; and of what was read
+    # inside the open burst, the senders, and the starts as before it.
+    variable LostFrom {}
+    variable LostStarts {}
+    variable LostKept 0
+    variable LostAt ""
+    # The store could not be read at the loss: what is its newest row now may
+    # have come after (message LostStarts).
+    variable LostLate 0
+    variable LostInside {}
+    variable LostBefore {}
+
     method RolledBack {} {
-        set AckHeld 1
+        $self HoldAcks
+        $self ReadAgain
+    }
+    method ReadAgain {} {
         if {[catch {$bus publish <RolledBack>} err]} {
             jlog error "<RolledBack>: $err"
         }
     }
+
+    # Nothing more is acked on this stream (AckHeld). Nothing else ends it: the
+    # server would keep what comes from now on until the link drops or its
+    # queue is full, and what is missing here would be missing till then. So
+    # the stream is left and resumed once, after a wait in which a busy file is
+    # free again, and the server delivers from the last ack. Held again soon,
+    # the wait is twice the last, HELD_MAX_MS at most: a disk that stays full
+    # is no reason to dial all day.
+    method HoldAcks {} {
+        set AckHeld 1
+        if {$HeldTimer ne "" || ([info exists ::tacky::durable_by_host] && $::tacky::durable_by_host)} return
+        set calm [expr {[tacky::clock milliseconds] - $HeldAt > 3 * $HELD_MAX_MS}]
+        set HeldWait [expr {$calm ? $HELD_MS : min($HELD_MAX_MS, 2 * $HeldWait)}]
+        set HeldTimer [$self after $HeldWait [mymethod HeldOver]]
+    }
+    method HeldOver {} {
+        set HeldTimer ""
+        # (Not connected: the next stream begins from the last ack anyway.)
+        if {!$AckHeld || [$conn state] ne "connected"} return
+        set HeldAt [tacky::clock milliseconds]
+        jlog inform "the stream is resumed, for the server to deliver again what the store failed" -obj $self
+        if {[$self suspend]} { $self resume }
+    }
+    method AcksFree {} {
+        set AckHeld 0
+        if {$HeldTimer ne ""} { $self cancel $HeldTimer; set HeldTimer "" }
+    }
+    typevariable HELD_MS 10000
+    typevariable HELD_MAX_MS 600000
+    variable HeldTimer ""
+    variable HeldWait 0
+    variable HeldAt 0
 
     # Whether a burst's commit failed on this stream (AckHeld).
     method ackHeld {} { return $AckHeld }
@@ -1553,7 +1714,7 @@ tacky::type tacky_client {
             # modules' first ready (TakeOver). A new connection: the
             # session rewound its count to what was durable, so a hold on
             # the acks from the stream before it is over.
-            set AckHeld 0
+            $self AcksFree
             $self AdoptedReady
             return
         }
@@ -1570,7 +1731,7 @@ tacky::type tacky_client {
         }
         set options(-jid) [$self BoundJid]
         $self AnonymousReady
-        set AckHeld 0
+        $self AcksFree
         # XEP-0493: signed in, so a later refusal of the OAuth token may be
         # renewed again (account.tcl OAuthTokenRejected). A backend without
         # the account module (a test's) has nothing to tell.
@@ -2174,11 +2335,155 @@ tacky::type tacky_client {
     method OnStanza {stanza} {
         $self DurableSoon
         set InStanza 1
+        if {[dict get $stanza tag] ne "presence"} { dict set BurstFrom [CameFrom $stanza] 1 }
+        set AfterIt {}
+        catch {$store mark}
         try {
             $self HandleStanza $stanza
+        } on error {err opts} {
+            # (The error goes on, to be seen, as any other's.)
+            if {![info exists ::tacky::durable_by_host] || !$::tacky::durable_by_host} {
+                if {[::tacky_messagestore::StorageError $err $opts]} { $self StoreFailed $stanza $err $opts }
+            }
+            return -options $opts $err
         } finally {
             set InStanza 0
+            catch {$store unmark}
+            set cmds $AfterIt
+            set AfterIt {}
+            foreach cmd $cmds {
+                if {[catch {uplevel #0 $cmd} e]} { jlog error "after a stanza: $e" -obj $self }
+            }
         }
+    }
+
+    # CMD once the stanza being handled is, at once outside of one: a message of
+    # ours that answers it, whose write settles the burst (write). Said in the
+    # middle, it would commit half of the stanza, the step of its key without
+    # its row, and a store that failed after that could take nothing back.
+    # Not run for a stanza that comes again (StoreFailed).
+    variable AfterIt {}
+    method afterStanza {cmd} {
+        if {$InStanza} { lappend AfterIt $cmd } else { uplevel #0 $cmd }
+        return
+    }
+
+    # CMD as one stanza is handled, though it came before (a message held in
+    # the store and read now): what it writes is one commit, the burst's that
+    # is open or its own, and the answers it leaves (afterStanza) go after it.
+    # When the store fails it, all it wrote is taken back, the modules read
+    # the store again (<RolledBack>), and the error is the caller's.
+    method asOne {cmd} {
+        set own [expr {![$store holding]}]
+        if {[catch {
+            if {$own} { $store hold }
+            $store mark
+        } err opts]} {
+            # Nothing is begun, and an outer stanza's mark is not ours to go
+            # back to.
+            if {$own} { catch {$store settle} }
+            $self ReadAgain
+            return -options $opts $err
+        }
+        set was $InStanza
+        set before $AfterIt
+        set InStanza 1
+        set AfterIt {}
+        set failed 0
+        try {
+            uplevel #0 $cmd
+        } on error {err opts} {
+            set failed [::tacky_messagestore::StorageError $err $opts]
+            if {$failed} { $store back }
+            return -options $opts $err
+        } finally {
+            $store unmark
+            set InStanza $was
+            set after $AfterIt
+            set AfterIt $before
+            if {$own && [catch {$store settle} said] && !$failed} {
+                set failed 1
+                set commit $said
+            }
+            if {$failed} {
+                $self ReadAgain
+            } elseif {$was} {
+                lappend AfterIt {*}$after
+            } else {
+                foreach c $after {
+                    if {[catch {uplevel #0 $c} e]} { jlog error "after a stanza: $e" -obj $self }
+                }
+            }
+        }
+        if {[info exists commit]} { return -code error -errorcode {TACKY store COMMIT} $commit }
+        return
+    }
+
+    # The store failed while STANZA was handled (OnStanza), $err its words. An
+    # ack would have the server drop a stanza that is stored nowhere, so for a
+    # failure that passes (a locked file, a full disk) it goes as with a commit
+    # that failed: nothing more is acked on this stream (AckHeld), and the
+    # server delivers it again on the next. Its own writes are taken back
+    # first, the ratchet step of its key among them, or the second delivery
+    # would not open; the burst's others stay, and what came before is acked.
+    # A walk of a stream that is not resumed starts below it
+    # (NoteLost).
+    # The same stanza failing again, or a failure that does not pass (a
+    # corrupt file, a constraint), holds nothing: it would hold every later
+    # ack for ever. What it wrote is taken back as well: with its key's step
+    # kept, the stanza in the row it leaves could never be opened. It leaves a
+    # fault row where a person would have seen something (message UnsavedRow),
+    # and is let go.
+    # All of it stands on connection.tcl counting a stanza as handled once its
+    # handler has returned: the Durable here acks up to the one before.
+    # (An iq's answer delivered again finds its callback gone.)
+    method StoreFailed {stanza err opts} {
+        set key [UnsavedKey $stanza]
+        set passes [::tacky_messagestore::StoragePasses $err $opts]
+        set back [expr {![catch {$store back} b] && $b}]
+        # (An answer to a key exchange that was taken back is none.)
+        set AfterIt {}
+        if {!$passes || [dict exists $Unsaved $key]} {
+            if {$back} { $self ReadAgain }
+            if {![catch {$message UnsavedRow [$self AsHandled $stanza]} why whyOpts]} {
+                jlog error "the store failed a stanza[if {$passes} {string cat " twice"}], let go: $err" -obj $self
+                return
+            }
+            if {![::tacky_messagestore::StoragePasses $why $whyOpts]} {
+                jlog error "the store failed a stanza, let go without a row: $err; $why" -obj $self
+                return
+            }
+        }
+        jlog error "the store failed a stanza, nothing more acked on this stream: $err" -obj $self
+        dict set Unsaved $key 1
+        if {[dict size $Unsaved] > 200} { set Unsaved [dict create {*}[lrange $Unsaved end-399 end]] }
+        $self NoteLost [list [CameFrom $stanza]]
+        if {!$AckHeld} { $self Durable }
+        # (A commit that failed said it already.)
+        if {!$AckHeld || $back} { $self RolledBack }
+    }
+    # The stanzas that failed so once (UnsavedKey -> 1), the newest 200.
+    variable Unsaved {}
+
+    # What is the same of STANZA when it is delivered again: all but the stamp
+    # the server adds.
+    proc UnsavedKey {stanza} {
+        dict set stanza children [lmap c [dict getdef $stanza children {}] {
+            if {[dict getdef $c ns ""] eq "urn:xmpp:delay"} continue
+            set c
+        }]
+        list [dict getdef $stanza attrs id ""] [string length $stanza] [zlib crc32 [encoding convertto utf-8 $stanza]]
+    }
+
+    # STANZA as the message chain has it: a carbon's inner message, "" for
+    # what is no message.
+    method AsHandled {stanza} {
+        if {[dict get $stanza tag] ne "message"} { return "" }
+        set stanza [$self ingressAddresses $stanza 1]
+        if {$stanza eq ""} { return "" }
+        set inner [$self UnwrapCarbon $stanza]
+        if {$inner ne ""} { return $inner }
+        return $stanza
     }
 
     # OnStanza's handling of one stanza, without its part in the ack
@@ -2416,7 +2721,7 @@ tacky::type tacky_client {
             set CallHints [lindex $before 0]
             jlog error "call tier: a message was not kept, nothing more acked on this stream: $why" \
                 -obj $self
-            set AckHeld 1
+            $self HoldAcks
             return ""
         }
         if {$why ne ""} {
@@ -2761,15 +3066,18 @@ tacky::type tacky_client {
         expr {$subscription in {to from both} || $ask eq "subscribe" ? "known" : ""}
     }
 
-    # The hints a full client leaves its call tier as the main tier closes
-    # (callinbox.tcl hints; tacky_type DemoteClients): the stranger rule's
+    # The hints a full client leaves its call tier as they change and as the
+    # main tier closes (callinbox.tcl hints; CallKeepSoon, tacky_type
+    # DemoteClients): the stranger rule's
     # setting and who passes it, this device's OMEMO id, our nick and
     # occupant id in each room, and muc_legacy_mentions; and the messages it
     # filed since the walk's cursor, as told (callinbox.tcl told). What could
     # not be read opens the door it guards, never shuts it: a roster never
     # filed (the lock right after a new account's sign-in) or a failing read
     # would make a stranger of every contact.
-    method CallInboxHints {} {
+    # Written with the cursor NEXT (CallCursorNext) in one commit; raises
+    # where that fails.
+    method CallInboxHints {{next {}}} {
         set cs $options(-call-store)
         if {$options(-tier) ne "full" || $cs eq "" || $options(-store-throwaway)} return
         set jid [jid bare $options(-jid)]
@@ -2806,15 +3114,16 @@ tacky::type tacky_client {
                 dict set rooms [jid norm [dict get $bm jid]] [dict get $bm nick]
             }
             foreach r [$muc SubscribedRooms] { dict set rooms [jid norm $r] "" }
-            dict for {room nick} [$muc Occupancies] {
+            # ($as, for `nick` is this client's own module)
+            dict for {room as} [$muc Occupancies] {
                 if {[$muc IsHidden $room]} { dict unset rooms $room; continue }
-                dict set rooms $room $nick
+                dict set rooms $room $as
             }
-            dict for {room nick} $rooms {
-                if {$nick eq ""} { catch {set nick [$muc my_nick -jid $room]} }
+            dict for {room as} $rooms {
+                if {$as eq ""} { catch {set as [$muc my_nick -jid $room]} }
                 set o ""
                 catch {set o [$message MyOccupantIdFor $room]}
-                dict set rooms $room [dict create nick $nick occupant_id $o]
+                dict set rooms $room [dict create nick $as occupant_id $o]
             }
         } err]} {
             jlog warn "call inbox: the rooms were not read for the call tier's hints: $err" -obj $self
@@ -2839,7 +3148,7 @@ tacky::type tacky_client {
         catch {set unfiled [expr {[::tacky::callinbox::count $cs $jid] > 0}]}
         set salt ""
         catch {set salt [dict get $old salt]}
-        if {[catch {
+        try {
             # The domains whose users' calls a driver signals inside its own
             # encryption (calls.tcl SealedDomains).
             set sealed -
@@ -2851,44 +3160,61 @@ tacky::type tacky_client {
             } else {
                 set hints $carried
             }
-            if {[catch {$self CallFiledAsTold $jid [dict get $hints salt] $unfiled} told]} {
+            if {[catch {$self CallFiledAsTold $jid [dict get $hints salt] $unfiled $next} told]} {
                 jlog warn "call inbox: what was filed was not read for the call tier, its walk may tell it again: $told" -obj $self
                 set told [dict create floor "" keys {}]
             }
-            set ops [list [::tacky::callinbox::hints_op $cs $jid $hints] \
-                [::tacky::callinbox::told_op $cs $jid $told]]
+            set ops {}
+            if {[llength $next]} { lappend ops [::tacky::callinbox::cursor_op $cs $jid {*}$next] }
+            if {$hints ne $old} { lappend ops [::tacky::callinbox::hints_op $cs $jid $hints] }
+            if {$told ne [::tacky::callinbox::told $cs $jid]} { lappend ops [::tacky::callinbox::told_op $cs $jid $told] }
             set ops [lsearch -all -inline -not -exact $ops ""]
             if {[llength $ops]} { $cs commit $ops }
-        } err]} {
+        } on error {err opts} {
             jlog warn "call inbox: the call tier's hints were not written: $err" -obj $self
+            return -options $opts $err
         }
     }
 
     # The told record (callinbox.tcl) a full client starts its call tier
     # with: the 1:1 messages from others filed since the archive cursor less
     # the margin a walk from its stamp starts at, so that no walk tells what
-    # this client already had. With UNFILED the call tier's own record goes
-    # on under them. Where there are more than fit, the floor is the oldest
+    # this client already had. The keys kept go on under them, and with
+    # UNFILED the whole of the call tier's own record. Where there are more than fit, the floor is the oldest
     # that did; only a client whose walk read the archive through may say so
-    # of what it does not list.
-    method CallFiledAsTold {jid salt unfiled} {
+    # of what it does not list. NEXT is the cursor written with it.
+    method CallFiledAsTold {jid salt unfiled {next {}}} {
         set cs $options(-call-store)
         set told [dict create floor "" keys {}]
         set was [::tacky::callinbox::told $cs $jid]
-        if {$unfiled} { set told $was }
+        if {$unfiled} {
+            set told $was
+        } else {
+            # The lines of rooms an earlier process rang for are in no other
+            # place; what is told again below is the newest, TOLD_MAX in all.
+            dict set told keys [dict getdef $was keys {}]
+        }
         if {[dict exists $was rung]} { dict set told rung [dict get $was rung] }
-        lassign [::tacky::callinbox::cursor $cs $jid] _ since
+        lassign [if {[llength $next]} { string cat $next } else { ::tacky::callinbox::cursor $cs $jid }] _ since
         if {$since eq ""} { return $told }
         set points [lindex [$message readPointsKnown] 1]
         set max $::tacky::callinbox::TOLD_MAX
         set rows [$message messagestore receivedSince \
             [expr {$since - $CALL_WALK_MARGIN_US}] $max]
-        if {[llength $rows] >= 4 * $max && [$message walkComplete]} {
-            dict set told floor [lindex $rows 1]
+        # (and is not to read it again from below its newest row)
+        if {[llength $rows] >= 4 * $max && [$message walkComplete] && !$AckHeld} {
+            lassign [$message CatchupAnchor] - - stamp newest
+            if {$stamp ne "" && [lindex [lsort -integer [dict values $newest]] end] <= $stamp} {
+                dict set told floor [lindex $rows 1]
+            }
         }
         foreach {chat ts sid id} $rows {
             set told [::tacky::callinbox::told_add $told \
                 [::tacky::callinbox::told_key $salt $chat $sid $id] 0]
+        }
+        # The rooms' lines the host was told of (CallKeepTold).
+        dict for {line mention} $CallKeepRooms {
+            set told [::tacky::callinbox::told_add $told [::tacky::callinbox::told_key $salt {*}$line] $mention]
         }
         dict for {key sid} $points {
             set told [::tacky::callinbox::read_mark $told [::tacky::callinbox::told_key $salt $key $sid ""]]
@@ -3101,8 +3427,8 @@ tacky::type tacky_client {
             if {$id eq ""} { set id $last }
             set fwd [lindex [xsearch $node forwarded -ns urn:xmpp:forward:0] 0]
             set stamp [ParseTimestamp [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp]]
-            # On our clock, as the full tier writes the cursor (CallInboxCursor:
-            # a row's stamp) and put_cursor compares the two.
+            # On our clock, as the full tier writes the cursor (CallCursorNext:
+            # a row's stamp) and newer_cursor compares the two.
             catch {set stamp [$calls FromServerClock $stamp]}
             if {$stamp eq ""} { set stamp $ts }
             set ops [lsearch -all -inline -not -exact \
@@ -3200,19 +3526,164 @@ tacky::type tacky_client {
     # The call tier's cursor written from this full client: the newest
     # 1:1 message its store holds (message.tcl CatchupAnchor), when its
     # last account walk ended complete and none runs since (message.tcl
-    # walkComplete), so everything up to it is here. Called by that walk's
-    # end (SettleCatchup) and by tacky_type's DemoteClients as the main
-    # tier closes, for the live messages since.
+    # walkComplete), so everything up to it is here.
     method CallInboxCursor {} {
-        set cs $options(-call-store)
-        if {$options(-tier) ne "full" || $cs eq "" || $options(-store-throwaway)} return
-        if {[catch {$message walkComplete} complete] || !$complete} return
         if {[catch {
-            lassign [$message CatchupAnchor] _ sid ts
-            ::tacky::callinbox::put_cursor $cs [jid bare $options(-jid)] $sid $ts
+            set next [$self CallCursorNext]
+            if {[llength $next]} {
+                $options(-call-store) commit [list [::tacky::callinbox::cursor_op \
+                    $options(-call-store) [jid bare $options(-jid)] {*}$next]]
+            }
         } err]} {
             jlog warn "call inbox: the archive cursor was not written: $err" -obj $self
         }
+    }
+
+    # The one to write, {id stamp}, {} for none. Not where a message the server
+    # gave us is in no row: rolled back with its burst or not stored (AckHeld;
+    # the server gives it again on the next stream), or held while its
+    # sender's device list is read (omemo holdsUnlisted). A walk from past it
+    # would never bring it.
+    method CallCursorNext {} {
+        set cs $options(-call-store)
+        if {$options(-tier) ne "full" || $cs eq "" || $options(-store-throwaway)} return
+        if {$AckHeld || ![$message walkComplete] || [$omemo holdsUnlisted]} return
+        lassign [$message CatchupAnchor] _ sid ts
+        if {[::tacky::callinbox::newer_cursor $cs [jid bare $options(-jid)] $sid $ts]} { return [list $sid $ts] }
+    }
+
+    # A walk of the account's archive ended, read through or not (message.tcl
+    # SettleCatchup; not one the link cut): what it filed and what the
+    # sign-in taught is written once committed. From the first on the hints
+    # are known.
+    method CallInboxWalked {} {
+        if {$options(-tier) ne "full" || $options(-call-store) eq "" || $options(-store-throwaway)} return
+        set CallKeepWalks 0
+        set CallKeepKnown 1
+        $self CallKeepSoon hints
+        $self CallKeepSoon filed
+    }
+
+    # All the call tier starts from, as the main tier closes, in one commit
+    # (tacky_type DemoteClients). The cursor alone where the rest fails.
+    method CallInboxLeave {} {
+        set next {}
+        catch {set next [$self CallCursorNext]}
+        if {[catch {$self CallInboxHints $next}]} { $self CallInboxCursor }
+    }
+
+    # The call tier's cursor, its record of what was told and its hints,
+    # written by this full client as they change (CallInboxCursor,
+    # CallInboxTold, CallInboxHints): killed, it closes no main tier, and
+    # the next locked process would tell again what it had filed and told,
+    # and know nobody met since the last lock. WHAT is `filed` or `hints`.
+    method CallKeepSoon {what args} {
+        dict set CallKeepWhat $what 1
+        if {$CallKeepTimer ne ""} return
+        # At once is after the commit of what is at hand (Durable's idle).
+        set wait idle
+        if {$CallKeepLast ne ""} {
+            set left [expr {$CallKeepLast + $CALL_KEEP_MS - [tacky::clock milliseconds]}]
+            if {$left > 0} { set wait [expr {min($CALL_KEEP_MS, $left)}] }
+        }
+        set CallKeepTimer [$self after $wait [mymethod CallKeepNow]]
+    }
+
+    # A 1:1 message of another's is what the locked tier would tell again; a
+    # room's line, where it rang (CallKeepTold).
+    method CallKeepNew {args} {
+        set chat [dict getdef $args -jid ""]
+        if {[string match {*\?join} $chat]} return
+        if {[dict getdef [dict getdef $args -message {}] own_id ""] eq ""} {
+            $self CallKeepSoon filed
+        } elseif {![dict exists $CallKeepOwn $chat]} {
+            # Whoever we wrote to is no stranger (the hints' `known`).
+            dict set CallKeepOwn $chat 1
+            $self CallKeepSoon hints
+        }
+    }
+
+    # A room's line that rang: one the account's archive may keep too, as a
+    # followed room's event.
+    method CallKeepTold {args} {
+        set chat [dict getdef $args -jid ""]
+        if {![string match {*\?join} $chat] || [dict getdef $args -edited 0]} return
+        set line [list [string range $chat 0 end-5] [dict getdef $args -server_id ""] [dict getdef $args -id ""]]
+        dict set CallKeepRooms $line [string is true -strict [dict getdef $args -mention 0]]
+        set max $::tacky::callinbox::TOLD_MAX
+        if {[dict size $CallKeepRooms] > $max} { set CallKeepRooms [lrange $CallKeepRooms end-[expr {2 * $max - 1}] end] }
+        $self CallKeepSoon filed
+    }
+
+    method CallKeepWalking {on args} {
+        if {[dict getdef $args -jid ""] eq ""} { set CallKeepWalks $on }
+    }
+
+    # The end of the account's walk, one the link cut too (CallInboxWalked
+    # has the others); or a chat's, of what was filed outside of one (the
+    # locked tier's own rows, at the unlock).
+    method CallKeepWalked {args} {
+        if {[dict getdef $args -jid ""] eq ""} {
+            set CallKeepWalks 0
+        }
+        if {!$CallKeepWalks} { $self CallKeepSoon filed }
+    }
+
+    method CallKeepNick {args} {
+        if {[string is true -strict [dict getdef $args -self 0]]} { $self CallKeepSoon hints }
+    }
+
+    method CallKeepSetting {args} {
+        if {[dict getdef $args -key ""] in {messages_from_strangers calls_from_strangers muc_legacy_mentions}} {
+            $self CallKeepSoon hints
+        }
+    }
+
+    method CallKeepNow {} {
+        set CallKeepTimer ""
+        # Never of a row whose own commit is still to come.
+        if {[$store holding]} {
+            set CallKeepTimer [$self after $DURABLE_MS [mymethod CallKeepNow]]
+            return
+        }
+        set what $CallKeepWhat
+        # Hints wait for the first walk's end, whose event asks again.
+        if {!$CallKeepKnown} { dict unset what hints }
+        set CallKeepWhat [dict remove $CallKeepWhat {*}[dict keys $what]]
+        set CallKeepLast [tacky::clock milliseconds]
+        if {![dict size $what]} return
+        # All in one commit: a cursor without the record of what was told
+        # beside it would have the walk tell its margin again.
+        if {[catch {
+            set next [$self CallCursorNext]
+            if {[dict exists $what hints]} {
+                $self CallInboxHints $next
+            } else {
+                $self CallInboxTold $next
+            }
+        } err]} {
+            jlog warn "call inbox: what the call tier starts from was not written, it is tried again: $err" -obj $self
+            foreach w [dict keys $what] { $self CallKeepSoon $w }
+        }
+    }
+
+    # CallInboxHints' other part alone: the record of what was told, with the
+    # cursor NEXT (CallCursorNext) in its commit. Raises.
+    method CallInboxTold {{next {}}} {
+        set cs $options(-call-store)
+        set jid [jid bare $options(-jid)]
+        set salt [dict getdef [::tacky::callinbox::hints $cs $jid] salt ""]
+        set ops {}
+        if {[llength $next]} { lappend ops [::tacky::callinbox::cursor_op $cs $jid {*}$next] }
+        if {$salt ne ""} {
+            set told [$self CallFiledAsTold $jid $salt [expr {[::tacky::callinbox::count $cs $jid] > 0}] $next]
+            if {$told ne [::tacky::callinbox::told $cs $jid]} {
+                lappend ops [::tacky::callinbox::told_op $cs $jid $told]
+            }
+        }
+        # (no hints yet, whose salt its keys are made with: the cursor alone)
+        set ops [lsearch -all -inline -not -exact $ops ""]
+        if {[llength $ops]} { $cs commit $ops }
     }
 
     # The rows the call tier sealed for this account, opened and filed
@@ -3291,7 +3762,7 @@ tacky::type tacky_client {
                 $store settle
             } err]} {
                 jlog error "call inbox: the batch's commit failed, kept for the next connect: $err" -obj $self
-                $self RolledBack
+                $self BurstLost
                 return
             }
             ::tacky::callinbox::remove $cs $options(-jid) $keys
@@ -3403,7 +3874,9 @@ tacky::type tacky_client {
         incr DurableCount
         # The burst's writes share one commit, made before the durable that
         # acks them (tacky_store hold).
+        if {![$store holding]} { set BurstAt [tacky::clock microseconds] }
         $store hold
+        if {([dict size $LostStarts] || [dict size $LostFrom]) && !$LostKept} { $self KeepLost }
         if {$DurableAfter eq ""} {
             set DurableAfter [tacky::clock after idle [mymethod Durable]]
         }
@@ -3428,9 +3901,11 @@ tacky::type tacky_client {
         }
         if {[catch {$store settle} err]} {
             jlog error "durable: the burst's commit failed, nothing acked on this stream: $err"
-            $self RolledBack
+            $self BurstLost
             return
         }
+        set BurstFrom {}
+        if {$LostKept} { $self LostOver }
         if {$AckHeld} return
         if {[catch {$conn durable} err]} {
             jlog warn "durable: $err"

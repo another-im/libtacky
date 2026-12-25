@@ -527,6 +527,32 @@ test caps-foreign-node-is-item-not-found {disco#info for a node that is not our 
     lmap o $out { list [lindex $o 0] [lindex $o 1] [expr {[lindex $o 2] > 0}] }
 } -result {{error 1 0} {result 0 1} {result 0 1}}
 
+# What our disco#info answers for our caps node with the ver VER: "" for a
+# refusal, else whether the answer hashes to it.
+proc caps_answers {c ver} {
+    $c conn clear
+    $c conn feed [j iq -type get -from test.example.com -id v1 {
+        j query -ns http://jabber.org/protocol/disco#info -node [$c caps cget -node]#$ver
+    }]
+    set r [lindex [$c conn get_written] end]
+    if {[xsearch $r -get @type] ne "result"} { return "" }
+    expr {[::tacky_caps::HashDiscoQuery [lindex [xsearch $r query] 0]] eq $ver}
+}
+
+test caps-an-earlier-ver-answers-its-own-features {a ver this session said is answered with the features it hashes after they changed, and once it is ours again with ours; one never said is refused, and past the last eight the oldest is} {*}$caps_common -body {
+    set v0 [dict get [c.caps own] ver]
+    c.caps addFeature urn:example:one
+    set v1 [dict get [c.caps own] ver]
+    set out [list [caps_answers c $v0] [caps_answers c $v1] [caps_answers c AAAA]]
+    c.caps removeFeature urn:example:one
+    lappend out [expr {[dict get [c.caps own] ver] eq $v0}] [caps_answers c $v0] [caps_answers c $v1]
+    for {set i 0} {$i < 9} {incr i} {
+        c.caps addFeature urn:example:n$i
+        c.caps own
+    }
+    lappend out [caps_answers c $v1] [caps_answers c [dict get [c.caps own] ver]]
+} -result {1 1 {} 1 1 1 {} 1}
+
 # -- XEP-0199: pings are answered ---------------------------------------------
 
 test caps-ping-is-answered {a ping from anyone is answered with an empty result, and urn:xmpp:ping is advertised} {*}$caps_common -body {
@@ -734,6 +760,35 @@ test caps-softwareinfo-public-publishes-the-form {software_info_public 1 puts a 
         $told [expr {$ver1 ne $ver0}] [expr {$ver2 eq $ver0}] [caps_softwareinfo] \
         [string match "*<urn:xmpp:dataforms:softwareinfo<software<Tacky<software_version<*" $verString]
 } -result {urn:xmpp:dataforms:softwareinfo Tacky 1 0 Tacky 1 1 {} 1}
+
+test caps-an-earlier-ver-is-forgotten-in-time {a quarter of an hour after a feature was turned off the ver that told it is refused, each ver by its own time; ours of now is answered} {*}$caps_common -body {
+    tacky::clock freeze
+    try {
+        c.caps addFeature urn:example:one
+        set v1 [dict get [c.caps own] ver]
+        c.caps removeFeature urn:example:one
+        tacky::clock advance 600000
+        c.caps addFeature urn:example:two
+        set v2 [dict get [c.caps own] ver]
+        c.caps removeFeature urn:example:two
+        tacky::clock advance 299000
+        set out [list [caps_answers c $v1] [caps_answers c $v2]]
+        tacky::clock advance 2000
+        lappend out [caps_answers c $v1] [caps_answers c $v2]
+        tacky::clock advance 600000
+        lappend out [caps_answers c $v2] [caps_answers c [dict get [c.caps own] ver]]
+    } finally {
+        tacky::clock thaw
+    }
+} -result {1 1 {} 1 {} 1}
+
+test caps-an-earlier-ver-does-not-tell-the-software-taken-back {with software_info_public off again the ver that told the software is refused} {*}$caps_account -body {
+    tacky setting set -key software_info_public -value 1
+    set ver [xsearch [$::_client caps cNode] -get @ver]
+    set on [caps_answers $::_client $ver]
+    tacky setting set -key software_info_public -value ""
+    list $on [caps_answers $::_client $ver]
+} -result {1 {}}
 
 # -- XEP-0434 / XEP-0450: advertised with auto trust ------------------------------
 

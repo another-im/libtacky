@@ -542,4 +542,77 @@ test tierkeep-the-call-tier-keeps-the-show-set \
             [dict get [tacky presence own -acc $A] show]
     } -result {away {call away away away} full away away}
 
+# The first sign-in on a device, its store encrypted and split right after it
+# (the app does): one stream, and the server's question for the caps ver it
+# never met is answered on it, so its +notify events come at once. The client
+# name is this run's own, so no server knows the ver.
+namespace eval ::test::tierkeep {
+    variable events {}
+
+    proc onPep {cmd op} {
+        variable events
+        set ev [lindex $cmd end]
+        if {[dict get $ev type] ne "stanza"} return
+        lappend events {*}[xsearch [dict get $ev node] event items item -gather @id]
+    }
+
+    proc setupFirst {} {
+        variable cfg
+        variable events
+        set events {}
+        set cfg [file tempdir tacky-tierkeep]
+        file mkdir [file join $cfg data] [file join $cfg cache]
+        tacky_init -transient 0 -config-dir $cfg -data-dir [file join $cfg data] \
+            -cache-dir [file join $cfg cache] -media-backend remote \
+            -client-name "Tierkeep [clock microseconds]" {*}[server_args backend]
+        interp alias {} ::test::tierkeep::backend {} [set [info object namespace ::tacky]::Backend]
+        mock_trace add ::conn OnEvent enter ::test::tierkeep::onEvent
+        mock_trace add ::conn OnEvent enter ::test::tierkeep::onPep
+    }
+    proc cleanupFirst {} {
+        catch {mock_trace remove ::conn OnEvent enter ::test::tierkeep::onPep}
+        cleanup
+    }
+}
+
+test tierkeep-a-first-sign-in-encrypted-at-once-hears-pep \
+    {a store encrypted and split the moment its new account is connected keeps the stream: one ready, and what another device publishes right after comes as an event} \
+    -constraints withServer \
+    -setup ::test::tierkeep::setupFirst -cleanup ::test::tierkeep::cleanupFirst -body {
+        namespace upvar ::test::tierkeep A A HOST HOST events events bHandle bHandle
+        set bHandle ""
+        ::test::tierkeep::start
+        tacky account add -acc $A -password tierkeepapass -domain $HOST -username tierkeepa
+        tacky account enable -acc $A
+        wait_events [list [list conn <State> -acc $A -state connected]] 20000
+        ::test::tierkeep::backend storage encrypt -passphrase hunter2
+        ::test::tierkeep::backend storage split -passphrase hunter2 \
+            -mainKey [::tacky::core::keyring::random 32]
+        ::test::tierkeep::until {[[tacky client $A] conn state] eq "connected"} 20000
+        ::test::tierkeep::settle 3000
+        set readies [dict get [::test::tierkeep::stop] readies]
+        conn ::tk_b {*}[server_args] -host $HOST -username tierkeepa -password tierkeepapass \
+            -resource publisher -onready ::test::tierkeep::onBReady
+        set ::test::tierkeep::bReady 0
+        ::tk_b connect
+        wait_value ::test::tierkeep::bReady 1 20000
+        # ejabberd sends an event to the resources the publisher's session
+        # knows, those whose presence it had.
+        ::tk_b write [j presence]
+        ::test::tierkeep::settle 1500
+        set chat pep[clock microseconds]@example.local
+        ::tk_b write [j iq -type set -id pep1 {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j publish -node urn:xmpp:mds:displayed:0 {
+                    j item -id $chat {
+                        j displayed -ns urn:xmpp:mds:displayed:0 {
+                            j stanza-id -ns urn:xmpp:sid:0 -id 1 -by $A
+                        }
+                    }
+                }
+            }
+        }]
+        list [[tacky client $A] tier] $readies [::test::tierkeep::until {$chat in $events} 10000]
+    } -result {full 1 1}
+
 cleanupTests

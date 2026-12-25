@@ -3269,6 +3269,7 @@ tacky::type tacky_matrix {
         set RefileTimer ""
         if {!$Live || ![$self Enabled] || [catch {$client message messagestore matrixWaiting} rows]} return
         $self Put refiled 1
+        set Refiled {}
         $self RefileNext $rows
     }
     method RefileNext {rows} {
@@ -3281,8 +3282,14 @@ tacky::type tacky_matrix {
             }
         }
         set rows [lrange $rows $n end]
-        if {[llength $rows]} { set RefileTimer [tacky::clock after 20 [mymethod RefileNext $rows]] }
+        if {[llength $rows]} {
+            set RefileTimer [tacky::clock after 20 [mymethod RefileNext $rows]]
+        } else {
+            set Refiled {}
+        }
     }
+    # {chat id} of the pass under way: the lines of one id are judged together.
+    variable Refiled {}
     method RefileOne {chat ts} {
         set row [$client message messagestore rowAt $chat $ts]
         if {$row eq "" || [dict get $row unreadable] ne "matrix_key"} return
@@ -3303,7 +3310,8 @@ tacky::type tacky_matrix {
         if {$room eq ""} { set room [$self RoomOfSession $sid] }
         set id [dict get $f id]
         if {$id eq ""} { set id [dict get $row own_id] }
-        if {$id eq ""} return
+        if {$id eq "" || [dict exists $Refiled [list $chat $id]]} return
+        dict set Refiled [list $chat $id] 1
         $self WaitFor $room $sid $chat $id [dict get $b sender_key]
     }
 
@@ -6090,9 +6098,22 @@ tacky::type tacky_matrix {
     # (matrixHandled: kept, shown nowhere, <Removed>); so is one of an event
     # that is no row (a call's or a verification's, B13). Answers `early` for
     # one from before the first index of the key held.
+    # An id may have more than one placeholder: each is judged by itself.
     method DecryptInPlace {chat evid} {
-        set row [$client message messagestore rowByTarget $chat $evid]
-        if {$row eq "" || [dict get $row unreadable] ne "matrix_key"} return
+        set early ""
+        foreach row [$client message messagestore rowsByTarget $chat $evid] {
+            if {[dict get $row unreadable] ne "matrix_key"} continue
+            if {[catch {$self OpenRow $chat $evid $row} r]} {
+                jlog inform "matrix: a placeholder of $chat stays: $r"
+            } elseif {$r eq "early"} {
+                set early early
+            }
+        }
+        return $early
+    }
+    # One of them, ROW.
+    method OpenRow {chat evid row} {
+        set rowTs [dict get $row timestamp]
         set stanza [::tacky::core::xml::parse [dict get $row raw_xml]]
         set ev [EventNode $stanza]
         if {$ev eq ""} return
@@ -6112,7 +6133,7 @@ tacky::type tacky_matrix {
         set rec [$self Binding $rec0 [KeyOfEvent $rec0 $b $f]]
         set r [$self DecryptWith $rec $b $room]
         if {[dict get $r verdict] ne "ok"} {
-            $self PlaceholderText $chat $evid [dict get $r text]
+            $self RowText $chat $rowTs [dict get $r text]
             return [expr {[dict get $r code] eq "unknown_index" ? "early" : ""}]
         }
         # The checks of a live event (Refusal), which a late key must not
@@ -6120,21 +6141,20 @@ tacky::type tacky_matrix {
         lassign [$self Refusal $stanza $f $chat $room $rec [dict get $r index]] why text
         if {$why eq "sender" && [dict get $rec sender_key] ne [dict get $b sender_key]} {
             # Waiting again: the binding of the sender's own device may come.
-            $self PlaceholderText $chat $evid $text
+            $self RowText $chat $rowTs $text
             $self AddPending $room [dict get $b session_id] $chat $evid [dict get $b sender_key]
             return
         }
         if {$why ne ""} {
-            $self PlaceholderText $chat $evid [if {$why eq "replay"} {string cat "This message repeats an earlier one."} else {string cat $text}]
+            $self RowText $chat $rowTs [if {$why eq "replay"} {string cat "This message repeats an earlier one."} else {string cat $text}]
             return
         }
         if {![$self NativeIdOk $f [dict get $r plain]]} {
-            $self PlaceholderText $chat $evid "This message came under another id than its own."
+            $self RowText $chat $rowTs "This message came under another id than its own."
             return
         }
         if {[dict getdef $f native 0]} { $self NativeOpened $chat $room $f }
         $self NoteSeen $k [dict get $r index] [dict get $f id]
-        set rowTs [dict get $row timestamp]
         set fp [$self RowFp $rec $stanza $chat $f]
         set node [$self Plaintext $stanza $f $chat $room [dict get $r plain] $fp inplace]
         if {$node eq ""} {
@@ -6197,9 +6217,12 @@ tacky::type tacky_matrix {
 
     # A placeholder's body says why it stays unread.
     method PlaceholderText {chat evid text} {
-        set row [$client message messagestore rowByTarget $chat $evid]
-        if {$row eq "" || [dict get $row unreadable] ne "matrix_key"} return
-        set ts [$client message messagestore matrixPlaceholderText $chat [dict get $row timestamp] $text]
+        foreach row [$client message messagestore rowsByTarget $chat $evid] {
+            if {[dict get $row unreadable] eq "matrix_key"} { $self RowText $chat [dict get $row timestamp] $text }
+        }
+    }
+    method RowText {chat ts text} {
+        set ts [$client message messagestore matrixPlaceholderText $chat $ts $text]
         if {$ts ne ""} { $client message EmitMessagePatch $chat $ts }
     }
 

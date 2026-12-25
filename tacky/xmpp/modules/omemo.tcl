@@ -1462,9 +1462,18 @@ tacky::type tacky_omemo {
     variable ListAbsent {}
     # {jid profile} -> the live 1:1 messages held while the list is read
     # again because a key exchange came from a device it did not name
-    # (DispatchDecrypt): {stanza encNode relayed} each, in arrival order,
-    # read again once the list is in (ReplayUnlisted).
+    # (DispatchDecrypt): {stanza encNode relayed key} each, in arrival order,
+    # read again once the list is in (ReplayUnlisted). Each is kept in the
+    # store (module HELD_UNLISTED, under its key) from the burst that acks it
+    # until it is read, so one held as the app dies is read by the next
+    # process (LoadHeldUnlisted). One process has the account's store open for
+    # a stream, as the sessions in it demand: the call tier has no key to it.
+    # Should a second one all the same, a message whose row is gone was read
+    # by the other (ReadHeldUnlisted). In no backup (backup.tcl keeps the
+    # modules it names): it is sealed for this device's sessions.
     variable HeldUnlisted {}
+    typevariable HELD_UNLISTED omemo_held
+    variable HeldUnlistedSeq 0
     # {jid profile} -> the timer that bounds the wait (UNLISTED_HOLD_MS).
     variable HeldUnlistedTimer {}
     # {jid profile} -> ListReads as the last of them came.
@@ -2053,6 +2062,8 @@ tacky::type tacky_omemo {
         set EncryptedRooms {}
         # And what it noted as opened: it comes again, unapplied.
         set SignalsLoaded 0
+        # A held message of the burst goes, one read in it is held again.
+        $self LoadHeldUnlisted
         if {$Keys eq "" || $accountJid eq ""} return
         if {[catch {
             set bytes [$store module_get $accountId $::xmpp::client::omemo::MODULE ratchet]
@@ -2303,6 +2314,7 @@ tacky::type tacky_omemo {
             $self PublishBundle $p 1
             $self FetchDevicelist $accountJid $p
         }
+        $self LoadHeldUnlisted
     }
 
     # What rooms said they are was this module's to keep before it was
@@ -7044,11 +7056,22 @@ tacky::type tacky_omemo {
         if {$ReplayingUnlisted || $relayed} { return 0 }
         if {[dict get $r kind] ne "decrypt_error" || [dict get $r reason] ne "unlisted"} { return 0 }
         set p [dict get $r p]
+        # With when it came, for a process that reads it later. (An error of
+        # the store is the stanza's: it is not acked, and comes again.)
+        set at [tacky::clock microseconds]
+        set kept [format %020lld-%06d $at [incr HeldUnlistedSeq]]
+        $store commit [list [::tacky::core::storage::op_module_put_text $accountId $HELD_UNLISTED $kept \
+            [list $peerJid $p $at $stanza $encNode]]]
+        jlog debug "OMEMO $peerJid/[dict get $r dev] ($p): not on the list we hold; held while it is read again"
+        $self HoldForList $peerJid $p [list $stanza $encNode $relayed $kept]
+        return 1
+    }
+
+    method HoldForList {peerJid p held} {
         set key [list $peerJid $p]
         set first [expr {![dict exists $HeldUnlisted $key]}]
-        dict lappend HeldUnlisted $key [list $stanza $encNode $relayed]
+        dict lappend HeldUnlisted $key $held
         dict set HeldUnlistedReads $key [dict getdef $ListReads $key 0]
-        jlog debug "OMEMO $peerJid/[dict get $r dev] ($p): not on the list we hold; held while it is read again"
         if {$first} {
             dict set HeldUnlistedTimer $key [tacky::clock after $::xmpp::client::omemo::UNLISTED_HOLD_MS \
                 [mymethod ReplayUnlisted $peerJid $p]]
@@ -7056,8 +7079,80 @@ tacky::type tacky_omemo {
             # read lately (InboundListFetch) leaves it to the timer.
             $self InboundListFetch $peerJid $p [mymethod ReplayUnlisted $peerJid $p]
         }
-        return 1
     }
+
+    # The held messages as the store has them: those of a process that died,
+    # and after a burst rolled back. With no stream they wait there for the
+    # next.
+    method LoadHeldUnlisted {} {
+        if {[catch {$store module_prefix $accountId $HELD_UNLISTED ""} rows]} return
+        set was {}
+        dict for {- held} $HeldUnlisted { foreach h $held { dict set was [lindex $h 3] $h } }
+        dict for {- timer} $HeldUnlistedTimer { tacky::clock after cancel $timer }
+        set HeldUnlistedTimer {}
+        set HeldUnlisted {}
+        if {!$Connected} return
+        foreach {kept value} $rows {
+            if {[catch {
+                lassign [encoding convertfrom utf-8 $value] jid p at stanza encNode
+                dict get $stanza attrs
+                dict get $encNode children
+                if {$p ni $::xmpp::client::omemo::PROFILES || ![string is wide -strict $at]} { error "malformed" }
+            } err]} {
+                jlog warn "OMEMO: a held message in the store is not one, and goes: $err"
+                catch {$self DropHeldUnlisted $kept}
+                continue
+            }
+            if {[dict exists $was $kept]} {
+                set held [dict get $was $kept]
+            } else {
+                # Its time is when it came, or what our server wrote on it
+                # (message.tcl CopyStamp; no XML sets this key).
+                if {![llength [xsearch $stanza delay -ns urn:xmpp:delay]]} {
+                    catch {$client message ToServerClock $at} server
+                    if {[string is wide -strict $server]} { set at $server }
+                    dict set stanza room_stamp "[clock format [expr {$at / 1000000}] \
+                        -format %Y-%m-%dT%H:%M:%S -gmt 1].[format %06d [expr {$at % 1000000}]]Z"
+                }
+                set held [list $stanza $encNode 0 $kept]
+            }
+            $self HoldForList $jid $p $held
+        }
+    }
+
+    method DropHeldUnlisted {kept} {
+        $store commit [list [::tacky::core::storage::op_module_delete $accountId $HELD_UNLISTED $kept]]
+    }
+
+    # One held message read again: its key's step, its row and its going out
+    # of the store are one commit (client.tcl asOne), or none of them is.
+    method ReadHeldUnlisted {jid held} {
+        lassign $held stanza encNode relayed kept
+        if {[$store module_get_text $accountId $HELD_UNLISTED $kept] eq ""} return
+        if {[catch {$self DispatchDecrypt $stanza $encNode $jid $relayed} err opts]} {
+            if {[::tacky_messagestore::StorageError $err $opts]} { return -options $opts $err }
+            jlog error "OMEMO: a held message from $jid not read again: $err"
+        }
+        $self DropHeldUnlisted $kept
+    }
+
+    # The store failed one of them: it is as it was, and all that are left
+    # are held anew (<RolledBack>, LoadHeldUnlisted) and tried again when that
+    # wait is over, for as long as the store fails: nothing waits for it, no
+    # ack is held. A failure that does not pass lets it go, with a fault row.
+    method HeldFailed {jid held err opts} {
+        lassign $held stanza - - kept
+        jlog error "OMEMO: the store failed a held message from $jid: $err"
+        if {[::tacky_messagestore::StoragePasses $err $opts]} return
+        catch {$client message UnsavedRow $stanza}
+        if {[catch {$self DropHeldUnlisted $kept} err]} {
+            jlog error "OMEMO: and it was not taken out: $err"
+        }
+        $self LoadHeldUnlisted
+    }
+
+    # Whether any is held: handed over by the server, and in no row yet.
+    method holdsUnlisted {} { expr {[dict size $HeldUnlisted] > 0} }
 
     # The list a held message waited for is in, or could not be read (a
     # waiter's arguments, notify): every message held for it is read again,
@@ -7074,9 +7169,9 @@ tacky::type tacky_omemo {
         set ReplayingUnlisted 1
         try {
             foreach h $held {
-                lassign $h stanza encNode relayed
-                if {[catch {$self DispatchDecrypt $stanza $encNode $jid $relayed} err opts]} {
-                    jlog error "OMEMO: a held message from $jid not read again: $err"
+                if {[catch {$client asOne [mymethod ReadHeldUnlisted $jid $h]} err opts]} {
+                    $self HeldFailed $jid $h $err $opts
+                    return
                 }
             }
         } finally {
@@ -7119,6 +7214,14 @@ tacky::type tacky_omemo {
         dict set out omemo_waiting [dict create jid $jid \
             reads [dict getdef $ListReads [list $jid [dict get $r p]] 0]]
         dict set out omemo_wire [::tacky::core::xml::write $stanza]
+        return $out
+    }
+
+    # Waiting for the room to say who wrote it, $said being whom its own item
+    # names (message.tcl KeyWaitNamed).
+    method WaitingSender {stanza r said} {
+        set out [$self Waiting $stanza $r [xsearch $stanza -get @from]]
+        dict set out omemo_waiting said $said
         return $out
     }
 
@@ -7373,7 +7476,7 @@ tacky::type tacky_omemo {
             if {$isMam} {
                 $self Postpone PostponedBeats [list $peerJid $dev $p] $stored
             } else {
-                $self Heartbeat $peerJid $dev $p [expr {$stored == 2}]
+                $client afterStanza [mymethod Heartbeat $peerJid $dev $p [expr {$stored == 2}]]
             }
         }
         # A payload that failed its tag opened its key all the same: what the
@@ -7707,6 +7810,10 @@ tacky::type tacky_omemo {
             set r [$self Unshown $msgNode $r $room]
             set sender [dict get $r sender]
             if {[$self KeyWait $msgNode $r $sender $how]} { return [$self Waiting $msgNode $r $sender] }
+            if {$how eq "" && $sender eq "" && [dict getdef $r reason ""] eq "unknown_sender"
+                    && [set said [$self AskArchivedSender $room $msgNode $encNode]] ne ""} {
+                return [$self WaitingSender $msgNode $r $said]
+            }
             if {$how ne "" && [dict get $r kind] eq "decrypt_error"} {
                 $self TellFailed $r [if {$sender ne ""} {string cat $sender} else {xsearch $msgNode -get @from}] $room
             } else {
@@ -8680,19 +8787,24 @@ tacky::type tacky_omemo {
         }
         set j [$self ChannelItemSender $room $stanza]
         if {$j ne ""} { return $j }
-        # One who writes without being in the room (MUC/Sub): live by the
-        # room's list of its subscribers, from the room's archive by the one
-        # item it put there. A room's word is enough to look for the keys of
-        # whom it names and for nothing else (Unwrap's $relayed: no key is
-        # taken from the message), so a wrong one leaves it unread.
-        if {!$isMam} { return [$self SubscriberOf $room $nick] }
-        return [$self ArchivedItemSender $room $stanza]
+        # One who writes without being in the room (MUC/Sub): said now, by
+        # the room's list of its subscribers; from an archive, or the history
+        # a room replays, by the message's one item where the room says the
+        # same of its nick, which may have been another's then.
+        if {!$isMam && ![SaidBefore $stanza]} { return [$self SubscriberOf $room $nick] }
+        set j [$self ArchivedItem $room $stanza]
+        if {$j eq "" || [$self OtherOccupant $room $j $occId]
+                || [$self NickHolder $room $nick $occId] ne $j} { return "" }
+        return $j
     }
 
-    # The real bare JID in the muc#user <item/> of a message from the archive
-    # of a room that shows them (ejabberd puts it there for each), "" with
-    # none, or more than one: a sender could have written the other.
-    method ArchivedItemSender {room stanza} {
+    # Whether a live line is not of now: the history a join replays.
+    proc SaidBefore {stanza} { expr {[llength [xsearch $stanza delay -ns urn:xmpp:delay]] > 0} }
+
+    # The real bare JID in the muc#user <item/> of an archived message, "" with
+    # none, or more than one. ejabberd's archive puts it there; it counts
+    # only together with the room's own word (NickHolder).
+    method ArchivedItem {room stanza} {
         if {[llength [$self RoomReasons $room]]} { return "" }
         set items [xsearch $stanza x -ns http://jabber.org/protocol/muc#user item -gather @jid]
         if {[llength $items] != 1} { return "" }
@@ -8701,7 +8813,32 @@ tacky::type tacky_omemo {
         return $j
     }
 
-    # A live message whose sender the room has not named: whether the room is
+    # The real bare JID the room itself gives for $nick: its occupant's, by
+    # the presence (none where that has another occupant-id than $occId), else
+    # its subscriber's.
+    method NickHolder {room nick occId} {
+        if {[catch {$client muc occupant -jid $room -nick $nick} occ] || $occ eq ""} {
+            return [$self SubscriberOf $room $nick]
+        }
+        set held [dict getdef $occ occupant_id ""]
+        if {[dict getdef $occ jid ""] eq "" || ($occId ne "" && $held ne "" && $occId ne $held)} { return "" }
+        return [jid norm [jid bare [dict get $occ jid]]]
+    }
+
+    # Whether the room gave $real another occupant-id than $occId: each real
+    # JID has one of its own (XEP-0421).
+    method OtherOccupant {room real occId} {
+        if {$occId eq ""} { return 0 }
+        if {$real eq $accountJid} {
+            return [expr {![catch {$client muc my_occupant_id -jid $room} mine] && $mine ni [list "" $occId]}]
+        }
+        foreach {key j} [$store module_prefix $accountId $::xmpp::client::omemo::MUC_MODULE occ/$room/] {
+            if {$j eq $real && $key ne "occ/$room/$occId"} { return 1 }
+        }
+        return 0
+    }
+
+    # A message whose sender the room has not named: whether the room is
     # asked who is subscribed to it, the message waiting meanwhile under the
     # occupant's address (message.tcl KeyWaitNamed).
     method AskSender {room stanza} {
@@ -8712,6 +8849,23 @@ tacky::type tacky_omemo {
         # subscribers, so both are known when those are.
         if {[$self RoomMemberList $room] eq "none"} { catch {$client muc FetchMembers $room} }
         expr {![catch {$client muc AskSubscribers $room [jid resource $from] [mymethod SenderAsked $room $from]} asked] && $asked}
+    }
+
+    # AskSender for an archived or replayed message sealed for this device,
+    # and only one whose item the room's word may still bear out: whom it
+    # names, "" for one that does not wait.
+    method AskArchivedSender {room stanza encNode} {
+        set j [$self ArchivedItem $room $stanza]
+        if {$j eq "" || [catch {encFromNode $encNode $Device} enc] || ![$self KeyedForUs $enc]} { return "" }
+        set occId ""
+        if {![catch {$client muc TrustsOccupantId $room} vouched] && $vouched} {
+            set occId [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
+        }
+        set nick [jid resource [xsearch $stanza -get @from]]
+        if {[$self OtherOccupant $room $j $occId]
+                || ![catch {$client muc occupant -jid $room -nick $nick} occ] && $occ ne ""
+                || [$self SubscriberOf $room $nick] ne "" || ![$self AskSender $room $stanza]} { return "" }
+        return $j
     }
 
     method SenderAsked {room from} {
@@ -8796,8 +8950,13 @@ tacky::type tacky_omemo {
             return ""
         }
         if {[$self KeyWait $stanza $r $sender]} { return [$self Waiting $stanza $r $sender] }
-        if {$sender eq "" && [dict getdef $r reason ""] eq "unknown_sender" && [$self AskSender $room $stanza]} {
+        if {$sender eq "" && [dict getdef $r reason ""] eq "unknown_sender" && ![SaidBefore $stanza]
+                && [$self AskSender $room $stanza]} {
             return [$self Waiting $stanza $r [xsearch $stanza -get @from]]
+        }
+        if {$sender eq "" && [dict getdef $r reason ""] eq "unknown_sender" && [SaidBefore $stanza]
+                && [set said [$self AskArchivedSender $room $stanza $encNode]] ne ""} {
+            return [$self WaitingSender $stanza $r $said]
         }
         if {$kind eq "decrypt_error"} {
             $self TellFailed $r [if {$sender ne ""} {string cat $sender} else {xsearch $stanza -get @from}] $room

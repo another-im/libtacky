@@ -129,6 +129,16 @@ tacky::type tacky_caps {
     variable Aliases2 {}
     # The node#ver alias registered on the disco module, "" for none.
     variable Alias ""
+    # What this session said before that: node#ver -> {UNTIL QUERY}, the
+    # <query/> it hashes, the oldest first. A question for one of them may be
+    # on its way still (a server's own, for the +notify it reads there), and
+    # is answered with that ver's features: ours of now would not hash to it.
+    # Only for SAID_MS after it stopped being ours, so that a feature turned
+    # off is not told of for longer than such a question needs.
+    variable Said {}
+    variable SaidDue ""
+    typevariable SAID_MS 900000
+    typevariable SAID_MAX 8
 
     # ver hashes with a disco#info query in flight, ver -> the JID asked
     variable Resolving -array {}
@@ -249,10 +259,11 @@ tacky::type tacky_caps {
 
     destructor {
         tacky::clock after cancel $ResendDue
+        tacky::clock after cancel $SaidDue
         $self ForgetSlow
         catch {$client bus unsubscribe $self}
         if {$Alias ne ""} { catch {$client disco unalias $Alias} }
-        foreach a $Aliases2 { catch {$client disco unalias $a} }
+        foreach a [concat $Aliases2 [dict keys $Said]] { catch {$client disco unalias $a} }
     }
 
     # Whether caps 2.0 is spoken: the option, and the hash functions there.
@@ -326,25 +337,74 @@ tacky::type tacky_caps {
             $self PublishSoftwareInfo
         } else {
             $client disco remove form $NS_SOFTWAREINFO
+            # Taken back is taken back: no earlier ver tells it either.
+            foreach node [dict keys $Said] { $client disco unalias $node }
+            set Said {}
         }
     }
 
+    # The vers this client's stream has said, for the client that takes the
+    # stream over (client.tcl HandOver), as Said: the present one's time
+    # starts now, the earlier ones' goes on.
+    method said {} {
+        if {$Alias eq "" || $cachedQueryNode eq ""} { return $Said }
+        set until [expr {[tacky::clock milliseconds] + $SAID_MS}]
+        return [dict replace $Said $Alias [list $until $cachedQueryNode]]
+    }
+
+    # SAID's nodes answer with the <query/> kept for each until its time is
+    # up, but the one that is ours now.
+    method keepSaid {said} {
+        dict for {node kept} $said {
+            if {$node eq $Alias} continue
+            dict unset Said $node
+            dict set Said $node $kept
+            $client disco alias $node [lindex $kept 1]
+        }
+        foreach node [lrange [dict keys $Said] 0 end-$SAID_MAX] {
+            dict unset Said $node
+            $client disco unalias $node
+        }
+        $self ForgetSaid
+    }
+
+    method ForgetSaid {} {
+        tacky::clock after cancel $SaidDue
+        set SaidDue ""
+        set now [tacky::clock milliseconds]
+        set next ""
+        dict for {node kept} $Said {
+            set left [expr {[lindex $kept 0] - $now}]
+            if {$left <= 0} {
+                dict unset Said $node
+                $client disco unalias $node
+            } elseif {$next eq "" || $left < $next} {
+                set next $left
+            }
+        }
+        if {$next ne ""} { set SaidDue [tacky::clock after $next [mymethod ForgetSaid]] }
+    }
+
     # The entity's own answer changed: the ver is stale, and the old node#ver
-    # is no longer ours to describe. On a client our presence goes out again
-    # with the new ver (XEP-0115 §6.1), once for however many changes the
-    # turn makes (a setting that adds a form and a feature, a module
-    # turning on), so peers and the server's PEP (+notify) learn it. The
-    # rooms we are in
-    # hear of it from muc's own <DiscoChanged>.
+    # goes on answering what it hashes for a while (Said). On a client our
+    # presence goes out again with the new ver (XEP-0115 §6.1), once for
+    # however many changes the turn makes (a setting that adds a form and a
+    # feature, a module turning on), so peers and the server's PEP (+notify)
+    # learn it. The rooms we are in hear of it from muc's own <DiscoChanged>.
     variable ResendDue ""
 
     method OnDiscoChanged {node} {
         if {$node ne ""} return
+        set said [$self said]
         set cachedVer ""
         set cachedQueryNode ""
         set cachedHashSet {}
-        if {$Alias ne ""} {
-            catch {$client disco unalias $Alias}
+        if {[$client kind] eq "client"} {
+            set Alias ""
+            $self keepSaid $said
+        } elseif {$Alias ne ""} {
+            # A component's goes at once: no server asks one for its +notify.
+            $client disco unalias $Alias
             set Alias ""
         }
         foreach a $Aliases2 { catch {$client disco unalias $a} }
@@ -879,6 +939,7 @@ tacky::type tacky_caps {
         set node "$options(-node)#$ver"
         if {$Alias ne $node} {
             if {$Alias ne ""} { $client disco unalias $Alias }
+            dict unset Said $node
             $client disco alias $node
             set Alias $node
         }
