@@ -1149,6 +1149,14 @@ tacky::type tacky_account {
         return [::tacky::xmpp::proxy::route $url $tor $key $i2p]
     }
 
+    # The route's kind, for a device link: tor, i2p, proxy, or "" for none.
+    proc WayOf {row} {
+        foreach k {tor i2p} {
+            if {[string is true -strict [dict getdef $row $k 0]]} { return $k }
+        }
+        return [if {[dict getdef $row proxy ""] ne ""} {string cat proxy}]
+    }
+
     # The account's route, for transfer.tcl (TlsOverrides' neighbour): ""
     # for an account not here.
     method ProxyRoute {jid} {
@@ -1504,7 +1512,7 @@ tacky::type tacky_account {
     }
 
     # Ask the server for a token a second device can sign in with, and
-    # answer -command with {jid token ua mech ws uri}. A plain method with
+    # answer -command with {jid token ua mech ws way uri}. A plain method with
     # its own delivery, since the answer comes from a session's events, not
     # from the body: a synchronous error still reaches -onerror through
     # tacky_call, and an asynchronous one goes the way tackymethod's would.
@@ -1533,7 +1541,7 @@ tacky::type tacky_account {
         set ua [GenUserAgentId]
         set ws [dict get $row websocket_url]
         set link ${selfns}::link[incr LinkSeq]
-        set st [dict create jid $jid ua $ua ws $ws \
+        set st [dict create jid $jid ua $ua ws $ws way [WayOf $row] \
             command $opts(-command) onerror $opts(-onerror) timers {}]
         conn $link \
             -host [jid domain $jid] -username [jid username $jid] \
@@ -1572,7 +1580,7 @@ tacky::type tacky_account {
         if {![info exists Links($link)]} return
         set st $Links($link)
         set result [dict create jid [dict get $st jid] token $token \
-            ua [dict get $st ua] mech $mechanism ws [dict get $st ws] \
+            ua [dict get $st ua] mech $mechanism ws [dict get $st ws] way [dict get $st way] \
             omemo_device 0 omemo_fingerprint ""]
         # The OMEMO verification the link carries (omemolink.tcl): this
         # device's id and key, and a one-time secret, when it has an
@@ -2523,6 +2531,9 @@ tacky::type tacky_account {
     # base64 and carries + / = -- and decoded on the way in. `build` takes
     # a dict {jid token ua mech ?ws? ?omemo ofp osec?}; `parse` returns one,
     # with ws "" when absent, and errors on anything that is not such a link.
+    # way (since 1.5.0) is how the showing device reaches the server: tor, i2p
+    # or proxy, "" for directly. Its address and login are not in the link:
+    # they are that device's, and the new one asks its user.
     # omemo, ofp and osec are the OMEMO verification the link carries
     # (omemolink.tcl): the showing device's id, its identity key's
     # fingerprint (lowercase hex) and a one-time secret of 32 bytes
@@ -2531,7 +2542,7 @@ tacky::type tacky_account {
         switch -- $op {
             build {
                 set uri "xmpp:[::tacky::UriEncode [dict get $value jid]]?login"
-                foreach {key field} {token token ua ua mech mech ws ws omemo omemo ofp ofp osec osec} {
+                foreach {key field} {token token ua ua mech mech ws ws way way omemo omemo ofp ofp osec osec} {
                     if {![dict exists $value $field] || [dict get $value $field] eq ""} continue
                     append uri ";$key=[::tacky::UriEncode [dict get $value $field]]"
                 }
@@ -2549,10 +2560,10 @@ tacky::type tacky_account {
                 if {[catch {::tacky::LinkJid [dict get $u jid] 1} address] || ![jid valid-account $address]} {
                     error "the link names no account"
                 }
-                set out [dict create jid $address token "" ua "" mech "" ws "" \
+                set out [dict create jid $address token "" ua "" mech "" ws "" way "" \
                     omemo "" ofp "" osec ""]
                 dict for {k v} [dict get $u params] {
-                    if {$k in {token ua mech ws omemo ofp osec}} { dict set out $k $v }
+                    if {$k in {token ua mech ws way omemo ofp osec}} { dict set out $k $v }
                 }
                 set given [lmap k {omemo ofp osec} { expr {[dict get $out $k] ne ""} }]
                 if {"1" in $given} {
@@ -2569,6 +2580,9 @@ tacky::type tacky_account {
                     }
                     dict set out omemo [expr {$dev + 0}]
                     dict set out ofp $fp
+                }
+                if {![regexp {^[a-z0-9]{0,16}$} [dict get $out way]]} {
+                    error "the link's way is malformed"
                 }
                 foreach k {token ua mech} {
                     if {[dict get $out $k] eq ""} {
@@ -2606,8 +2620,8 @@ tacky::type tacky_account {
     #       trust-message (XEP-0434) keeps its encryption here, and its keys
     #       are omemo apply_trust_uri's to read from the link itself
     #
-    # -> {action jid domain username preauth ibr name params}, every key
-    # present; params {} for login, register and roster.
+    # -> {action jid domain username preauth ibr name way params}, every key
+    # present; params {} for login, register and roster, way "" but for login.
     # A login link's token is not repeated: add_from_uri reads it. Errors
     # on any other query type, on a link naming no server or account, and
     # on a token that is empty, longer than 1024 characters or carries a
@@ -2638,13 +2652,14 @@ tacky::type tacky_account {
         set action [dict get $u action]
         set params [dict get $u params]
         set out [dict create action $action jid "" domain "" username "" \
-            preauth "" ibr 0 name "" params {}]
+            preauth "" ibr 0 name "" way "" params {}]
         switch -- $action {
             login {
                 set p [LoginUri parse $uri]
                 dict set out jid [dict get $p jid]
                 dict set out domain [jid domain [dict get $p jid]]
                 dict set out username [jid username [dict get $p jid]]
+                dict set out way [dict get $p way]
                 return $out
             }
             register {

@@ -98,7 +98,7 @@ tacky_test link-uri-round-trip {parse returns what build was given, ws included 
         set without [dict remove $with ws]
         set a [::tacky_account::LoginUri parse [::tacky_account::LoginUri build $with]]
         set b [::tacky_account::LoginUri parse [::tacky_account::LoginUri build $without]]
-        list [expr {$a eq [dict merge $with {omemo "" ofp "" osec ""}]}] [dict get $b ws] [dict get $b token]
+        list [expr {$a eq [dict merge $with {way "" omemo "" ofp "" osec ""}]}] [dict get $b ws] [dict get $b token]
     } -result {1 {} ab+c/d=}
 
 # The OMEMO verification a link carries (omemolink.tcl): the showing
@@ -513,6 +513,31 @@ tacky_test link-device-yields-the-uri {the token event ends the session and answ
             [dict get [mocksession::config $h] -device-name] $::_link_error
     } -result {user@example.com T0k+en= 1 HT-SHA-256-NONE wss://example.com/ws 1 0 {} {} 1 1 {Ann's phone} {}}
 
+tacky_test link-device-names-the-way {an account that goes through Tor, I2P or a proxy says so in the answer and in the link, which parse_uri tells the new device; neither names the proxy, and the account the link makes takes no route by itself} \
+    {*}$link_common \
+    -body {
+        set out {}
+        foreach fields {
+            {-tor 1} {-tor 0 -i2p 1 -proxy socks5://bob:pr0xypw@10.9.8.7:4447} {-i2p 0} {-proxy ""}
+        } {
+            tacky account set -acc user@example.com {*}$fields
+            wait_call tacky account exists -acc user@example.com
+            set ::_link_result ""
+            set h [start_link]
+            drive_link_ready $h
+            mocksession::event $h {type fast_token token tok mechanism HT-SHA-256-NONE expiry {}}
+            wait_var ::_link_result
+            set uri [dict get $::_link_result uri]
+            lappend out [dict get $::_link_result way] \
+                [dict get [wait_call tacky account parse_uri -uri $uri] way] \
+                [regexp {bob|pr0xypw|10[.]9} $::_link_result]
+        }
+        wait_call tacky account add_from_uri -uri "xmpp:new@example.com?login;token=t;ua=u;mech=HT-SHA-256-NONE;way=tor"
+        set d [wait_call tacky account get -acc new@example.com]
+        lappend out [dict get $d enabled] [dict get $d tor] \
+            [catch {::tacky_account::LoginUri parse "xmpp:new@example.com?login;token=t;ua=u;mech=M;way=a%20b"} err] $err
+    } -result {tor tor 0 i2p i2p 0 proxy proxy 0 {} {} 0 0 0 1 {the link's way is malformed}}
+
 tacky_test link-device-leaves-the-account-alone {the linked token is the other device's: the row keeps no token and its own user-agent id} \
     {*}$link_common \
     -body {
@@ -747,12 +772,12 @@ tacky_test link-uri-parse-is-strict {a device link is read by the one RFC 5122 r
 tacky_test link-parse-uri-register-with-account {an XEP-0445 link naming its account: register, the JID normalised, its user name and domain, the token decoded} \
     -body {
         wait_call tacky account parse_uri -uri "xmpp:Juliet@Example.COM?register;preauth=YWJj%2B%2F%3D"
-    } -result {action register jid juliet@example.com domain example.com username juliet preauth YWJj+/= ibr 0 name {} params {}}
+    } -result {action register jid juliet@example.com domain example.com username juliet preauth YWJj+/= ibr 0 name {} way {} params {}}
 
 tacky_test link-parse-uri-register-server-only {an XEP-0445 link naming only its server: no JID or user name} \
     -body {
         wait_call tacky account parse_uri -uri "xmpp:Example.COM?register;preauth=tok#frag"
-    } -result {action register jid {} domain example.com username {} preauth tok ibr 0 name {} params {}}
+    } -result {action register jid {} domain example.com username {} preauth tok ibr 0 name {} way {} params {}}
 
 tacky_test link-parse-uri-register-without-token {a registration link without a token is a plain one (XEP-0147): preauth empty} \
     -body {
@@ -782,13 +807,13 @@ tacky_test link-parse-uri-roster-ibr {a XEP-0379 invitation with ibr=y says its 
         list [wait_call tacky account parse_uri -uri "xmpp:romeo@example.com?roster;preauth=T;ibr=y;name=Romeo%20M"] \
              [dict get [wait_call tacky account parse_uri -uri "xmpp:romeo@example.com?roster;preauth=T"] ibr] \
              [wait_call_error tacky account parse_uri -uri "xmpp:romeo@example.com?roster;ibr=y"]
-    } -result {{action roster jid romeo@example.com domain example.com username romeo preauth T ibr 1 name {Romeo M} params {}} 0 {the link offers registration without an invitation token}}
+    } -result {{action roster jid romeo@example.com domain example.com username romeo preauth T ibr 1 name {Romeo M} way {} params {}} 0 {the link offers registration without an invitation token}}
 
 tacky_test link-parse-uri-login-hides-the-token {a device link is login, and its FAST token is not repeated} \
     -body {
         wait_call tacky account parse_uri \
             -uri "xmpp:user@example.com?login;token=secret;ua=$::UA;mech=HT-SHA-256-NONE"
-    } -result {action login jid user@example.com domain example.com username user preauth {} ibr 0 name {} params {}}
+    } -result {action login jid user@example.com domain example.com username user preauth {} ibr 0 name {} way {} params {}}
 
 tacky_test link-parse-uri-other-query-types {since 1.2.0 the other query types of XEP-0147's registry are read: join names the room (bare) and its password, message its chat and body, subject and type (unknown keys dropped), invite the invitee bare, subscribe and vcard nothing more, trust-message its encryption} \
     -body {
@@ -798,8 +823,8 @@ tacky_test link-parse-uri-other-query-types {since 1.2.0 the other query types o
              [wait_call tacky account parse_uri -uri "xmpp:romeo@example.com?subscribe"] \
              [dict get [wait_call tacky account parse_uri -uri "xmpp:example.com?command;node=ping;action=execute"] params] \
              [dict get [wait_call tacky account parse_uri -uri "xmpp:romeo@example.com?trust-message;encryption=urn:xmpp:omemo:2;trust=00"] params]
-    } -result {{action join jid room@muc.example.com domain muc.example.com username room preauth {} ibr 0 name {} params {password {s e}}} {body {Wherefore
-art thou} subject Hi type chat} {jid romeo@example.com password p} {action subscribe jid romeo@example.com domain example.com username romeo preauth {} ibr 0 name {} params {}} {action execute node ping} {encryption urn:xmpp:omemo:2}}
+    } -result {{action join jid room@muc.example.com domain muc.example.com username room preauth {} ibr 0 name {} way {} params {password {s e}}} {body {Wherefore
+art thou} subject Hi type chat} {jid romeo@example.com password p} {action subscribe jid romeo@example.com domain example.com username romeo preauth {} ibr 0 name {} way {} params {}} {action execute node ping} {encryption urn:xmpp:omemo:2}}
 
 tacky_test link-parse-uri-refusals {a query type not in XEP-0147's registry, an address that is none, a control character outside a body, an invitee that is no address, and no xmpp: URI are refused} \
     -body {

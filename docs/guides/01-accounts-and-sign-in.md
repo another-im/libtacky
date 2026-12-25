@@ -40,7 +40,11 @@ asks what to do. Answer with `account trust_certificate`,
 
 1. On the signed-in device, `account link_device` returns an
    `xmpp:...?login` URI. Show it as a QR code.
-2. On the new device, `account add_from_uri` with that URI.
+2. On the new device, `account parse_uri` with that URI. If `way` is `tor`,
+   `i2p` or `proxy`, the first device does not reach the server directly:
+   ask the user whether this one should not either.
+3. `account add_from_uri` with the URI, `account set` with the route the
+   user chose, then `account enable`. The library sets no route by itself.
 
 No password is typed. If the link later stops working, `conn <AuthError>`
 has `relink` set to 1; link the device again.
