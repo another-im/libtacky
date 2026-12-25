@@ -998,7 +998,9 @@ namespace eval ::test::muc_rejoin {
             set sid [ringMe]
             whileDownFresh {}
             tacky calls accept -acc $ME -sid $sid
-            until {[callState $ME $sid] eq "active" && [callState $OWNER $sid] eq "active"} 40000 "both active"
+            if {[catch {until {[callState $ME $sid] eq "active" && [callState $OWNER $sid] eq "active"} 40000}]} {
+                error "not both active: [callState $ME $sid], [callState $OWNER $sid], ends $CallEnds"
+            }
             set before $CallEnds
             tacky calls hangup -acc $OWNER -sid $sid
             until {[llength $CallEnds] >= 2} 20000 "ended on both sides"
