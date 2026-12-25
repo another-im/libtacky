@@ -1813,6 +1813,36 @@ test omemo-client-the-store-fails-$what-and-it-reads-when-it-comes-again \
     }] -result {1 -1 {first second}}
 }
 
+# Let go of for good (StoreFailed's other end), the key's step is taken back
+# all the same: with the fault row out of the way, what it keeps still opens.
+foreach {what mode} {a-chain-message legacy an-omemo-2-message v2} {
+test omemo-client-the-store-lets-go-of-$what-and-its-key-is-not-spent \
+    {a failure that does not pass, its key used already: a fault row, acked, and the stanza it keeps can still be opened} \
+    {*}$::test::omemoclient::common -body [string map [list @MODE@ $mode] {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers @MODE@
+        ::test::omemoclient::romeoLearnsJuliet @MODE@
+        c conn feed [::test::omemoclient::romeoSends "zero" @MODE@]
+        ::test::omemoclient::settleClient
+        set m1 [::test::omemoclient::romeoSends "first" @MODE@]
+        mock_rename ::tacky_messagestore reconcile reconcile.real
+        mock_proc ::tacky_messagestore reconcile {args} { error "database disk image is malformed" }
+        catch {c conn feed $m1}
+        mock_rename ::tacky_messagestore reconcile {}
+        mock_rename ::tacky_messagestore reconcile.real reconcile
+        ::test::omemoclient::settleClient
+        set rows [c message messagestore rows $::test::omemoclient::ROMEO]
+        set out [list [c ackHeld] [llength [lmap r $rows {
+            if {[dict getdef [dict getdef $r notice {}] type ""] ne "fault" && ![dict exists $r fault]} continue
+            set r
+        }]] [lsearch [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO] first]]
+        [[c store] db] eval {DELETE FROM chat_message WHERE raw_xml <> '' AND body = ''}
+        c conn feed $m1
+        ::test::omemoclient::settleClient
+        lappend out [lindex [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO] end]
+    }] -cleanup {::tacky_messagestore TakeFaults} -result {0 1 -1 first}
+}
+
 test omemo-client-omemo-2-key-exchange-is-no-notice {a peer's OMEMO 2 key exchange is no notice} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::romeoUpAndSends v2 "hello"

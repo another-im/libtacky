@@ -2479,7 +2479,9 @@ tacky::type tacky_store {
     # it, which undoes what was written since and leaves the burst's other
     # writes. `back` answers 1 when it did, 0 when there is no mark any
     # more: a settle in between committed it, or SQLite rolled the whole
-    # burst back itself (a full disk), which the next settle hears.
+    # burst back itself (a full disk), which the next settle hears. (After
+    # that the next `mark` begins a transaction of its own, which `unmark`
+    # commits; the settle fails all the same, and the ack is held.)
     method mark {} {
         if {$Burst ne ""} { $db eval {SAVEPOINT tacky_stanza} }
         return

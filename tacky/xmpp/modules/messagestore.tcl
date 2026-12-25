@@ -7055,6 +7055,16 @@ tacky::type tacky_messagestore {
     }
     method StorageError {msg opts} { StorageError $msg $opts }
 
+    # Whether such a failure may be over at the next try (client.tcl
+    # StoreFailed): by the code where the store gives one, by SQLite's words
+    # else. A corrupt file or a constraint is there the next time too.
+    proc StoragePasses {msg opts} {
+        set ec [dict getdef $opts -errorcode NONE]
+        if {[lindex $ec 3] in {LOCKED CLOSED} && [lindex $ec 1] eq "tacky::core::storage"} { return 1 }
+        if {[lrange $ec 0 2] eq {TACKY store COMMIT}} { return 1 }
+        return [regexp {^(?:storage backend error: )?(?:database is locked|database table is locked|database or disk is full|disk I/O error|unable to open database file|attempt to write a readonly database|out of memory|locking protocol|database schema has changed|interrupted$)} $msg]
+    }
+
     # A fault met at $what (RowToDict, message.tcl CatchupPage): logged,
     # with the trace jlog redacts, and kept in Faults, once per $what for
     # this store. The caller goes on as a user's library does; whether a

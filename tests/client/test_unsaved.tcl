@@ -11,6 +11,8 @@ namespace eval ::un {
     # stanza-id -> {how often still, the store's words}
     variable Fail {}
     variable Said {}
+    # stanza-id -> the errorcode it fails with
+    variable Codes {}
 }
 set common [tacky_env -mock conn -account $acc -extra-setup {
     interp alias {} ::c {} $::_client
@@ -19,6 +21,7 @@ set common [tacky_env -mock conn -account $acc -extra-setup {
     c conn configure -bound-jid $::acc/res
     set ::un::Fail {}
     set ::un::Said {}
+    set ::un::Codes {}
     tacky listen message <New> {apply {{ev} { lappend ::un::Said new }}}
     tacky listen notify <Notify> {apply {{ev} { lappend ::un::Said alert }}}
     mock_rename ::tacky_messagestore reconcile reconcile.real
@@ -30,7 +33,7 @@ set common [tacky_env -mock conn -account $acc -extra-setup {
                 # (What the stanza wrote before it failed goes with it.)
                 [$::_client store] submit [list [::tacky::core::storage::op_module_put_text \
                     [$::_client account_id] unsaved half $sid]]
-                error $words
+                return -code error -errorcode [dict getdef $::un::Codes $sid NONE] $words
             }
         }
         $self reconcile.real $chat $sid {*}$args
@@ -148,8 +151,8 @@ test unsaved-one-that-fails-every-time-is-let-go \
         set before [c conn get_durables]
         ::un::feed [::un::msg s1 one [j delay -ns urn:xmpp:delay -stamp 2024-03-01T12:00:00Z]]
         ::un::commit
-        list [::un::rows] [c ackHeld] [expr {[c conn get_durables] - $before}]
-    } -result {fault 0 1}
+        list [::un::rows] [::un::half] [c ackHeld] [expr {[c conn get_durables] - $before}]
+    } -result {fault {} 0 1}
 
 test unsaved-a-corrupt-store-holds-nothing \
     {a failure that does not pass, a corrupt file, holds no ack at all: a fault row, and on} \
@@ -159,8 +162,8 @@ test unsaved-a-corrupt-store-holds-nothing \
         dict set ::un::Fail s1 [list 99 "database disk image is malformed"]
         ::un::feed [::un::msg s1 one] [::un::msg s2 two]
         ::un::commit
-        list [::un::rows] [c ackHeld] [expr {[c conn get_durables] - $before}]
-    } -result {{fault two} 0 1}
+        list [::un::rows] [::un::half] [c ackHeld] [expr {[c conn get_durables] - $before}]
+    } -result {{fault two} {} 0 1}
 
 test unsaved-an-error-of-ours-holds-nothing \
     {an ordinary error, not the store's: acked, as ever, no row} \
@@ -172,6 +175,90 @@ test unsaved-an-error-of-ours-holds-nothing \
         ::un::commit
         list [::un::rows] [c ackHeld] [expr {[c conn get_durables] - $before}]
     } -result {two 0 1}
+
+foreach {what words code} {
+    locked    "storage is locked"   {TACKY tacky::core::storage 11 LOCKED}
+    closed    "store is closed"     {TACKY tacky::core::storage 9 CLOSED}
+    unsettled "the store could not save the message: it" {TACKY store COMMIT}
+    worded    "whatever it says"    {TACKY tacky::core::storage 11 LOCKED}
+} {
+test unsaved-a-store-$what-is-one-that-passes \
+    {the store's own word for a failure that passes, by its code: held, no row} \
+    {*}$common -body [string map [list @WORDS@ [list $words] @CODE@ [list $code]] {
+        c conn fire_ready 1
+        dict set ::un::Fail s1 [list 1 @WORDS@]
+        dict set ::un::Codes s1 @CODE@
+        ::un::feed [::un::msg s1 one]
+        ::un::commit
+        list [::un::rows] [c ackHeld]
+    }] -result {{} 1}
+}
+
+test unsaved-an-event-of-a-contact-s-leaves-no-row \
+    {a contact's published item the store failed is no message: no row; a subscribed room's messages, which come as events, leave one in the room} \
+    {*}$common -body {
+        proc ::un::event {from node args} {
+            j message -from $from -to $::acc -type headline {
+                j event -ns http://jabber.org/protocol/pubsub#event { j items -node $node { j item -id i1 { foreach el $args { j #as-is $el } } } }
+            }
+        }
+        set room room@conf.example.com
+        set inner [j message -ns jabber:client -type groupchat -from $room/ann -id g1 { j body -body lost }]
+        set stranger [::un::event $room urn:xmpp:mucsub:nodes:messages $inner]
+        dict set stranger attrs type normal
+        c message UnsavedRow [::un::event $::un::BOB http://jabber.org/protocol/tune]
+        set pep [::un::event $::un::BOB http://jabber.org/protocol/tune]
+        dict set pep attrs type normal
+        c message UnsavedRow $pep
+        c message UnsavedRow $stranger
+        set out [list [::un::rows] [::un::rows $room] [::un::rows $room?join]]
+        mock_rename ::tacky_muc Subscribed Subscribed.real
+        mock_proc ::tacky_muc Subscribed {room args} { return 1 }
+        c message UnsavedRow $stranger
+        mock_rename ::tacky_muc Subscribed {}
+        mock_rename ::tacky_muc Subscribed.real Subscribed
+        lappend out [::un::rows $room] [::un::rows $room?join]
+    } -result {{} {} {} {} fault}
+
+test unsaved-a-held-stream-is-resumed-once-after-a-wait \
+    {nothing more is acked on it, so it is left and resumed after ten seconds, once; held again at once, after twice as long; the host's own reconnect first, and there is nothing left to do} \
+    {*}$common -body {
+        tacky::clock freeze
+        try {
+            c conn connect
+            c conn fire_ready 1
+            dict set ::un::Fail s1 [list 1 $::un::LOCKED]
+            ::un::feed [::un::msg s1 one] [::un::msg s2 two]
+            ::un::commit
+            set out {}
+            tacky::clock advance 9000
+            lappend out [c conn get_resumed]
+            tacky::clock advance 2000
+            lappend out [c conn get_resumed]
+            tacky::clock advance 3600000
+            lappend out [c conn get_resumed]
+            c conn fire_ready 1
+            ::un::feed [::un::msg s1 one] [::un::msg s2 two]
+            ::un::commit
+            lappend out [lsort [::un::rows]] [c ackHeld]
+            # The commits fail now, on every stream.
+            c RolledBack
+            tacky::clock advance 11000
+            lappend out [c conn get_resumed]
+            c conn fire_ready 1
+            c RolledBack
+            tacky::clock advance 11000
+            lappend out [c conn get_resumed]
+            tacky::clock advance 10000
+            lappend out [c conn get_resumed]
+            c conn fire_ready 1
+            c RolledBack
+            c conn fire_disconnect lost
+            c conn fire_ready 1
+            tacky::clock advance 3600000
+            lappend out [c conn get_resumed]
+        } finally { tacky::clock thaw }
+    } -result {0 1 1 {one two} 0 2 2 3 3}
 
 test unsaved-a-receipt-leaves-no-row \
     {what no person would have seen leaves no row when it is let go} \

@@ -499,7 +499,7 @@ tacky::type tacky_client {
         set WireCaps [dict get $handover wirecaps]
         set WirePresence [dict get $handover wirepresence]
         set AdoptIqCounter [dict getdef $handover iqcounter ""]
-        set AckHeld [expr {[dict getdef $handover ackheld 0] ? 1 : 0}]
+        if {[dict getdef $handover ackheld 0]} { $self HoldAcks }
         set held ::tacky_client::Held($conn)
         if {[info exists $held]} {
             set AdoptHeld [set $held]
@@ -1370,11 +1370,46 @@ tacky::type tacky_client {
     # secret chat's counters) reads the store again on <RolledBack>, else
     # the redelivery meets a ratchet already past it.
     method RolledBack {} {
-        set AckHeld 1
+        $self HoldAcks
+        $self ReadAgain
+    }
+    method ReadAgain {} {
         if {[catch {$bus publish <RolledBack>} err]} {
             jlog error "<RolledBack>: $err"
         }
     }
+
+    # Nothing more is acked on this stream (AckHeld). Nothing else ends it: the
+    # server would keep what comes from now on until the link drops or its
+    # queue is full, and what is missing here would be missing till then. So
+    # the stream is left and resumed once, after a wait in which a busy file is
+    # free again, and the server delivers from the last ack. Held again soon,
+    # the wait is twice the last, HELD_MAX_MS at most: a disk that stays full
+    # is no reason to dial all day.
+    method HoldAcks {} {
+        set AckHeld 1
+        if {$HeldTimer ne "" || ([info exists ::tacky::durable_by_host] && $::tacky::durable_by_host)} return
+        set calm [expr {[tacky::clock milliseconds] - $HeldAt > 3 * $HELD_MAX_MS}]
+        set HeldWait [expr {$calm ? $HELD_MS : min($HELD_MAX_MS, 2 * $HeldWait)}]
+        set HeldTimer [$self after $HeldWait [mymethod HeldOver]]
+    }
+    method HeldOver {} {
+        set HeldTimer ""
+        # (Not connected: the next stream begins from the last ack anyway.)
+        if {!$AckHeld || [$conn state] ne "connected"} return
+        set HeldAt [tacky::clock milliseconds]
+        jlog inform "the stream is resumed, for the server to deliver again what the store failed" -obj $self
+        if {[$self suspend]} { $self resume }
+    }
+    method AcksFree {} {
+        set AckHeld 0
+        if {$HeldTimer ne ""} { $self cancel $HeldTimer; set HeldTimer "" }
+    }
+    typevariable HELD_MS 10000
+    typevariable HELD_MAX_MS 600000
+    variable HeldTimer ""
+    variable HeldWait 0
+    variable HeldAt 0
 
     # Whether a burst's commit failed on this stream (AckHeld).
     method ackHeld {} { return $AckHeld }
@@ -1553,7 +1588,7 @@ tacky::type tacky_client {
             # modules' first ready (TakeOver). A new connection: the
             # session rewound its count to what was durable, so a hold on
             # the acks from the stream before it is over.
-            set AckHeld 0
+            $self AcksFree
             $self AdoptedReady
             return
         }
@@ -1570,7 +1605,7 @@ tacky::type tacky_client {
         }
         set options(-jid) [$self BoundJid]
         $self AnonymousReady
-        set AckHeld 0
+        $self AcksFree
         # XEP-0493: signed in, so a later refusal of the OAuth token may be
         # renewed again (account.tcl OAuthTokenRejected). A backend without
         # the account module (a test's) has nothing to tell.
@@ -2181,7 +2216,7 @@ tacky::type tacky_client {
         } on error {err opts} {
             # (The error goes on, to be seen, as any other's.)
             if {![info exists ::tacky::durable_by_host] || !$::tacky::durable_by_host} {
-                if {[::tacky_messagestore::StorageError $err $opts]} { $self StoreFailed $stanza $err }
+                if {[::tacky_messagestore::StorageError $err $opts]} { $self StoreFailed $stanza $err $opts }
             }
             return -options $opts $err
         } finally {
@@ -2217,26 +2252,33 @@ tacky::type tacky_client {
     # (message UnsavedBelow).
     # The same stanza failing again, or a failure that does not pass (a
     # corrupt file, a constraint), holds nothing: it would hold every later
-    # ack for ever. It leaves a fault row where a person would have seen
-    # something (message UnsavedRow), and is let go.
-    method StoreFailed {stanza err} {
+    # ack for ever. What it wrote is taken back as well: with its key's step
+    # kept, the stanza in the row it leaves could never be opened. It leaves a
+    # fault row where a person would have seen something (message UnsavedRow),
+    # and is let go.
+    # All of it stands on connection.tcl counting a stanza as handled once its
+    # handler has returned: the Durable here acks up to the one before.
+    # (An iq's answer delivered again finds its callback gone.)
+    method StoreFailed {stanza err opts} {
         set key [UnsavedKey $stanza]
-        set passes [regexp $PASSES $err]
+        set passes [::tacky_messagestore::StoragePasses $err $opts]
+        set back [expr {![catch {$store back} b] && $b}]
+        # (An answer to a key exchange that was taken back is none.)
+        set AfterIt {}
         if {!$passes || [dict exists $Unsaved $key]} {
-            if {![catch {$message UnsavedRow [$self AsHandled $stanza]} why]} {
+            if {$back} { $self ReadAgain }
+            if {![catch {$message UnsavedRow [$self AsHandled $stanza]} why whyOpts]} {
                 jlog error "the store failed a stanza[if {$passes} {string cat " twice"}], let go: $err" -obj $self
                 return
             }
-            if {![regexp $PASSES $why]} {
+            if {![::tacky_messagestore::StoragePasses $why $whyOpts]} {
                 jlog error "the store failed a stanza, let go without a row: $err; $why" -obj $self
                 return
             }
         }
         jlog error "the store failed a stanza, nothing more acked on this stream: $err" -obj $self
-        set AfterIt {}
         dict set Unsaved $key 1
-        if {[dict size $Unsaved] > 200} { set Unsaved [dict create {*}[lrange $Unsaved end-199 end]] }
-        set back [expr {![catch {$store back} b] && $b}]
+        if {[dict size $Unsaved] > 200} { set Unsaved [dict create {*}[lrange $Unsaved end-399 end]] }
         if {[catch {$message UnsavedBelow [$self AsHandled $stanza]} why]} {
             jlog warn "where the next walk starts was not kept: $why" -obj $self
         }
@@ -2246,8 +2288,6 @@ tacky::type tacky_client {
     }
     # The stanzas that failed so once (UnsavedKey -> 1), the newest 200.
     variable Unsaved {}
-    # A failure of the store that may be over at the next try.
-    typevariable PASSES {database (?:table )?is locked|database or disk is full|disk I/O error|unable to open database file|readonly database|out of memory|locking protocol|database schema has changed|interrupted$|store is closed|the store could not save}
 
     # What is the same of STANZA when it is delivered again: all but the stamp
     # the server adds.
@@ -2505,7 +2545,7 @@ tacky::type tacky_client {
             set CallHints [lindex $before 0]
             jlog error "call tier: a message was not kept, nothing more acked on this stream: $why" \
                 -obj $self
-            set AckHeld 1
+            $self HoldAcks
             return ""
         }
         if {$why ne ""} {

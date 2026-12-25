@@ -4180,13 +4180,18 @@ tacky::type tacky_message {
     # The live message $stanza, let go of without having been stored
     # (client.tcl StoreFailed): the row in its place, as an archive result's
     # that could not be filed, where a person would have seen something.
-    # Raises when the store fails that too.
+    # Raises when the store fails that too. (Not asked here: the rules the
+    # chain might have dropped it by. The row says only that something came.)
     method UnsavedRow {stanza} {
         if {$stanza eq "" || [xsearch $stanza -get @type] in {error headline}} return
-        if {![HasTag $stanza {body encrypted openpgp event mail}]} return
+        # An event is the room's we are subscribed to, or no message (PEP).
+        set copy [expr {[$self MucsubArchived $stanza] ne ""}]
+        if {!$copy && ![HasTag $stanza {body encrypted openpgp mail}]} return
         set from [xsearch $stanza -get @from]
         if {![jid valid $from]} return
-        if {[xsearch $stanza -get @type] eq "groupchat"} {
+        if {$copy} {
+            set chat [jid norm $from]?join
+        } elseif {[xsearch $stanza -get @type] eq "groupchat"} {
             if {![$self IsKnownRoom [jid norm [jid bare $from]]]} return
             set chat [jid norm [jid bare $from]]?join
         } else {
