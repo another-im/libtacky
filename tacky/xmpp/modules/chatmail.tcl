@@ -142,6 +142,10 @@ namespace eval ::tacky::xmpp::client::chatmail {
     # The past members of a group kept (who was removed when).
     variable FORMER_MAX 200
     variable MDNS_MAX 1000
+    # Strangers whose first mail the user was asked about (AskAbout), and how
+    # old an archived one may be to be asked about.
+    variable ASKED_MAX 500
+    variable ASK_DAYS 30
     # First mails that wait for the one with their file (Halves).
     variable HALVES_MAX 500
     # Mails that wait for their signer to be named a member: how many, the
@@ -234,6 +238,7 @@ tacky::type tacky_chatmail {
         foreach k [$self Keys gw/*] { dict set Gw [string range $k 3 end] 1 }
         $client bus subscribe $self <Ready> [mymethod OnReady]
         $client bus subscribe $self <Disconnect> [mymethod OnDown]
+        $client bus subscribe $self message:<Settled> [mymethod AskNow wait]
         $client bus subscribe $self search:<Services> [mymethod OnServices]
         $client bus subscribe $self ox:<State> [mymethod OnKeyState]
         $client message addCarrier chatmail
@@ -769,8 +774,49 @@ tacky::type tacky_chatmail {
         if {$is == ([$self Get contact/$addr] ne "")} return
         if {!$is} { $self Del contact/$addr; return }
         $self Put contact/$addr 1
+        $self Del ask/$addr
         # What was dropped while they were a stranger.
         if {[$client message StrangerDropped has $jid]} { $client message AskDropped $jid }
+    }
+
+    # A mail of a stranger's was dropped (since 1.5.0-rc2). The gateway asks
+    # nothing on a stranger's behalf, so the question is made here, of the
+    # first mail: a contact request as anybody's (roster StrangerAsks), once
+    # a sender -- refused, it is not asked again -- and once the sync that
+    # brought the mail is over, which may show that we wrote to them.
+    # ask/<addr> {state wait|open|done nick N}; an open one is told again at
+    # each sign-in, as a server repeats a request nobody answered.
+    method AskAbout {stanza} {
+        set addr [$self AddrOf [xsearch $stanza -get @from]]
+        if {$addr eq "" || [$self Get ask/$addr] ne ""} return
+        set n [llength [$self Keys ask/*]]
+        if {$n >= $::tacky::xmpp::client::chatmail::ASKED_MAX} {
+            jlog inform "chatmail: $n strangers asked about, a further one is not"
+            return
+        }
+        $self Put ask/$addr [dict create state wait nick [string range [string trim \
+            [xsearch $stanza nick -ns http://jabber.org/protocol/nick -get body]] 0 127]]
+        $self Later AskNow wait
+    }
+    method AskNow {state args} {
+        if {!$Live} return
+        foreach k [$self Keys ask/*] {
+            set a [$self Get $k]
+            if {[dict get $a state] ne $state} continue
+            set addr [string range $k 4 end]
+            set jid [$self ContactJid $addr]
+            if {$jid eq "" || ($state eq "wait" && [$client message Quiet $jid])} continue
+            # Written to, a contact by now, or strangers are let in.
+            if {![$self KeptOut $addr]} { $self Del $k; continue }
+            if {$state eq "wait"} { $self Put $k [dict replace $a state open] }
+            $client roster StrangerAsks $jid [dict get $a nick]
+        }
+    }
+    # The user refused BARE (roster deny).
+    method Refused {bare} {
+        set addr [$self AddrOf $bare]
+        if {$addr eq "" || [set a [$self Get ask/$addr]] eq ""} return
+        $self Put ask/$addr [dict replace $a state done]
     }
 
     # The JIDs of those a locked device may tell of (client.tcl
@@ -802,6 +848,7 @@ tacky::type tacky_chatmail {
         dict for {d v} $Gw { if {$v ne "1"} { dict unset Gw $d } }
         if {![catch {$client search services} svcs]} { catch {$self OnServices -services $svcs} }
         $self Prune
+        $self Later AskNow open
         $self Later ReadWaits
         $self Later RetryWaiting
         $self Later ReadOut
@@ -1302,7 +1349,13 @@ tacky::type tacky_chatmail {
                 # key says so.
                 # Or it is of a group of ours, which only the opened mail says.
                 if {[$self Joining] || [$self Listed] || [$self Fellow $mail]} {
+                    set OpenedGid ?
+                    set fellow [$self Fellow $mail]
                     $self TurnedIn $stanza [$self Open $stanza steps]
+                    # A member's that could not be read may be the group's.
+                    if {!$StepTaken && (!$fellow || $OpenedGid eq "")} { $self AskAbout $stanza }
+                } else {
+                    $self AskAbout $stanza
                 }
                 return $StepTaken
             }
@@ -1315,9 +1368,11 @@ tacky::type tacky_chatmail {
             if {!$own} { $self ClearStep $mail }
             return 1
         }
-        if {!$stranger} { $self LearnOuter $stanza $mail }
+        if {$stranger} { $self AskAbout $stanza } else { $self LearnOuter $stanza $mail }
         return 0
     }
+    # The group the mail opened last names, "" none, ? not opened.
+    variable OpenedGid ?
 
     # Whether MAIL's envelope names a member of a group of ours: the gateway
     # hands a group's mail over as its sender's own (mail-0.md section 4, it
@@ -1340,11 +1395,18 @@ tacky::type tacky_chatmail {
     # decryptForwarded has.
     method Admitted {stanza ts at} {
         set mail [MailNode $stanza]
-        if {$mail eq "" || ![$self FromGateway $stanza] || [$self OwnStanza $stanza] || ![$self IsEncrypted $mail]
-                || !([$self Fellow $mail] || [$self Listed [string tolower [xsearch $mail -get @from]]])} { return 0 }
+        if {$mail eq "" || ![$self FromGateway $stanza] || [$self OwnStanza $stanza]} { return 0 }
+        set recent [expr {$ts > [tacky::clock microseconds] - $::tacky::xmpp::client::chatmail::ASK_DAYS * 86400 * 1000000}]
+        set fellow [$self Fellow $mail]
+        if {![$self IsEncrypted $mail] || !($fellow || [$self Listed [string tolower [xsearch $mail -get @from]]])} {
+            if {$recent && !(![$self IsEncrypted $mail] && [IsClearStep $mail])} { $self AskAbout $stanza }
+            return 0
+        }
         set GroupTaken 0
+        set OpenedGid ?
         $self Open $stanza [list steps $ts {*}$at]
         set Turned ""
+        if {!$GroupTaken && $recent && (!$fellow || $OpenedGid eq "")} { $self AskAbout $stanza }
         return $GroupTaken
     }
     # Whether the stranger's mail just opened was filed as a group's or a
@@ -1781,6 +1843,7 @@ tacky::type tacky_chatmail {
         }
         set step [dict get $r securejoin step]
         set gid [dict getdef [dict get $r group] id ""]
+        set OpenedGid $gid
         # Whether the signer's key was known before this mail to speak for the
         # sender, everywhere or in this group (Speaks): what may change a
         # group or hand on keys.

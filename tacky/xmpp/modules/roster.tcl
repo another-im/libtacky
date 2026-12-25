@@ -856,6 +856,7 @@ tacky::type tacky_roster {
     method deny {args} {
         set jid [jid norm [dict get $args -jid]]
         unset -nocomplain AskedAt($jid)
+        if {[$client has chatmail]} { catch {$client chatmail Refused $jid} }
         $client write [j presence -type unsubscribed -to $jid]
     }
 
@@ -1020,6 +1021,13 @@ tacky::type tacky_roster {
         } else {
             $self TransportApprove $bare $nick $status
         }
+    }
+
+    # The first mail of a stranger's at a mail gateway (chatmail AskAbout):
+    # the gateway sends no request on their behalf, so theirs is this.
+    method StrangerAsks {bare nick} {
+        set MailSaid([jid domain $bare]) 1
+        $self Asked $bare subscribe $nick "" ""
     }
 
     # Whether DOMAIN said, when a request of a user of it was judged, that it

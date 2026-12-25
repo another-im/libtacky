@@ -120,8 +120,10 @@ address is `<mail from>`, never the nick).
   contact, since anybody can write a mail: with messages from strangers off
   libtacky shows a mail with this word, or one from somebody in the roster,
   written to first or met by an invitation, and drops the others until their
-  sender is let in. A contact request of such a sender is asked of the user,
-  whose `subscribed` is the acceptance.
+  sender is let in. The gateway sends no contact request and no roster push
+  for a stranger; libtacky asks the user itself, once, at a stranger's first
+  mail. The yes is a presence `subscribe` (and `subscribed`) to the sender's
+  address, which makes them a contact at the gateway.
 - `<to>`: one per recipient the envelope named (the gateway's own users and
   the others the mail was addressed to), lower-cased addr-specs.
 - `<header name='…'>value</header>`: the outer headers the device needs,

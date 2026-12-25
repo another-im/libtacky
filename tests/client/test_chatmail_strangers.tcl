@@ -169,4 +169,103 @@ test chatmail-the-locked-tier-has-the-same-rule {
         [{*}$told {dave\40example.com@tg.example.net} {}]
 } -result {{{carol\40example.com@delta.example.net}} 1 0 1 1 1}
 
+# What the app is asked about, and the request notices of the chat.
+proc ::st::asked {} {
+    list [lmap e $::_emitted {
+        if {[dict getdef $e -type ""] ne "subscribe" || ![dict exists $e -preauth]} continue
+        list [dict get $e -jid] [dict get $e -preauth] [dict get $e -nick]
+    }] [llength [lsearch -all [lmap r [c message messagestore rows [carol]] { dict getdef $r notice "" }] *subscription_request*]]
+}
+proc ::st::nick {st} { dict set st children [linsert [dict get $st children] end [j nick -ns http://jabber.org/protocol/nick -body Carol]]; return $st }
+
+test chatmail-a-stranger-s-first-mail-asks-once {
+    the gateway asks nothing for a stranger, so the first mail of theirs that is dropped does: one request, with their name, however many mails; told again at the next sign-in while nobody answered, and never after a refusal; nothing goes to them
+} {*}$::mf::common -body {
+    ::st::up
+    set ::_emitted {}
+    foreach t {one two three} { ::st::feed [::st::nick [::st::mail $t {}]] }
+    set out [list [::st::asked] [::st::bodies]]
+    set ::_emitted {}
+    c conn fire_ready 0
+    ::mf::pump
+    lappend out [llength [lindex [::st::asked] 0]] [lindex [::st::asked] 1]
+    set mails [llength [::mf::mails c]]
+    c roster deny -jid [::st::carol]
+    set ::_emitted {}
+    ::st::feed [::st::mail four {}]
+    c conn fire_ready 0
+    ::mf::pump
+    lappend out [::st::asked] [::st::bodies] [expr {[llength [::mf::mails c]] - $mails}]
+} -result {{{{{carol\40example.com@delta.example.net} 0 Carol}} 1} {} 0 1 {{} 1} {} 0}
+
+test chatmail-a-yes-to-a-stranger-lets-them-in {
+    the user accepts: subscribed and a subscribe of ours go out, their next mail is shown, no second question
+} {*}$::mf::common -body {
+    ::st::up
+    ::st::feed [::st::mail one {}]
+    c conn clear
+    c roster approve -jid [::st::carol]
+    set sent [lmap s [c conn get_written] { if {[dict get $s tag] ne "presence"} continue; list [xsearch $s -get @type] [xsearch $s -get @to] }]
+    c roster StoreItem [j item -jid [::st::carol] -subscription none -ask subscribe]
+    set ::_emitted {}
+    ::st::feed [::st::mail two {}]
+    list $sent [::st::bodies] [lindex [::st::asked] 0]
+} -result {{{subscribed {carol\40example.com@delta.example.net}} {subscribe {carol\40example.com@delta.example.net}}} two {}}
+
+# Bob makes a group of ann, carol and himself, their keys named.
+proc ::st::bobStarts {} {
+    set id start1@example.org
+    set msg [dict get [::tacky::xmpp::chatmail compose [dict create from {addr bob@example.org} \
+        to {ann@example.net carol@example.com} msgid $id text start group [dict create id abcdefghijk name Team]]] message]
+    set msg "Chat-Group-Member-Fpr: [c ox fingerprint] [dict get $::st::Key fpr]\r\n$msg"
+    set ct [::tacky::openpgp encrypt $msg -to [list [c ox public]] -sign [e ox secret]]
+    feed [j message -type chat -from [::mf::contact c bob@example.org] -to ann@example.net -id $id {
+        j mail -ns $::mf::NS -id $id -from bob@example.org -chat true -contact true {
+            j to -body ann@example.net
+            j encrypted -body [binary encode base64 $ct]
+        }
+        j body -body "Encrypted message from Delta Chat"
+    }]
+}
+
+test chatmail-a-member-s-group-mail-asks-nothing {
+    carol, a member of a group of ours but nobody's contact, writes in it: shown there and no question; her first mail to us alone is one
+} {*}$::mf::common -body {
+    ::st::up 1
+    set g [list group [dict create id abcdefghijk name Team] to {ann@example.net bob@example.org}]
+    ::mf::firstWord e c "hello"
+    c message send -chat [::mf::contact c bob@example.org] -body "hi bob"
+    ::mf::pump
+    ::st::bobStarts
+    c setting set -key messages_from_strangers -value 0
+    set ::_emitted {}
+    ::st::feed [::st::mail "in the group" {} $g]
+    set out [list [lindex [::st::asked] 0] [expr {"in the group" in [::st::bodies abcdefghijk@delta.example.net?join]}]]
+    ::st::feed [::st::mail "to ann" {}]
+    lappend out [llength [lindex [::st::asked] 0]]
+} -result {{} 1 1}
+
+test chatmail-archived-strangers-are-asked-about-after-the-sync {
+    a stranger's mails of the last 30 days from the archive: one question once the sync is over, none for an older one, none where the sync showed we wrote to them
+} {*}$::mf::common -body {
+    ::st::up
+    set now [tacky::clock microseconds]
+    set out {}
+    foreach {days wrote} {40 0 2 1 2 0} {
+        catch {c chatmail Del ask/carol@example.com}
+        set ::_emitted {}
+        oo::objdefine c.message method Quiet {jid} { return 1 }
+        c chatmail Admitted [::st::mail x {}] [expr {$now - $days * 86400 * 1000000}] [list [::st::carol] {a "" b} server]
+        ::mf::pump
+        set during [llength [lindex [::st::asked] 0]]
+        oo::objdefine c.message deletemethod Quiet
+        if {$wrote} { c roster StoreItem [j item -jid [::st::carol] -subscription none -ask subscribe] }
+        c bus publish message:<Settled>
+        ::mf::pump
+        lappend out $during [llength [lindex [::st::asked] 0]]
+        if {$wrote} { c roster StoreItem [j item -jid [::st::carol] -subscription none] }
+    }
+    set out
+} -result {0 0 0 0 0 1}
+
 ::tcltest::cleanupTests
