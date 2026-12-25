@@ -178,6 +178,8 @@ namespace eval ::test::strangers_int {
             set edited [await message <Edited> -acc $ALICE -jid $BOB {
                 bobWrites test-$tag "test $tag" tset-$tag
             }]
+            # What was held back comes from the archive, in its own time.
+            waitUntil {"unasked" in [aliceSees $tag]} 15000
             list [dict get $blocked -from] [dict get $blocked -reason] \
                 [expr {[::test::helpers::msgText [dict get $new -message]] eq "tset $tag"}] \
                 [expr {[::test::helpers::msgText [dict get $edited -message]] eq "test $tag"}] \
