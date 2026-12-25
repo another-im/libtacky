@@ -8992,7 +8992,7 @@ tacky::type tacky_message {
         if {$to eq "" || ![$self OpenpgpChosen $to]
                 || [$self MatrixRoutes [jid bare $to]] || [$self IsCarried [jid bare $to]]} { return 0 }
         foreach n [dict get $stanza children] {
-            if {[dict get $n tag] eq "openpgp"} { return 0 }
+            # What starts or ends an OTR session is no envelope yet.
             if {[dict get $n tag] eq "body" && [string match {\?OTR*} [dict getdef $n body ""]]} { return 0 }
         }
         ClearContent $stanza
@@ -13809,8 +13809,16 @@ tacky::type tacky_message {
             $self MarkOutgoingFailed $chatJid $oid encrypt
             return
         }
-        # Written before the user set the chat to OpenPGP: under that now.
+        # Written before the user set the chat to OpenPGP: under that now. Not
+        # with the link of a file that went up without encryption (as above).
         if {[$self NotOpenpgp $chatJid $encMode]} {
+            if {$encMode eq "" && $dbRow ne "" && [RowCarriesClearFile $dbRow]} {
+                jlog warn "RetrySend $chatJid oid=$oid: written in the clear, the chat is set to OpenPGP now, and\
+                    its file went up unencrypted; failed rather than sent"
+                $self MarkOutgoingFailed $chatJid $oid encrypt 0 \
+                    "this chat is set to OpenPGP now, and the file was uploaded without encryption: send it again"
+                return
+            }
             set encMode openpgp
             if {$dbRow ne ""} {
                 dict set dbRow encryption openpgp
@@ -14093,16 +14101,26 @@ tacky::type tacky_message {
     # (XEP-0478; the session refuses it with TOO_LARGE, nothing written)
     # would be refused again on every retry and every reconnect, so the row
     # fails with fail_reason too-large instead of staying pending.
+    variable ClearTried {}
     method WriteOrFail {chatJid oid stanza} {
         $self NoteSendTry $oid
         # Built in the clear before its MUX channel was known as encrypted
         # (it waited for the join): made again.
+        # Once: what comes back in the clear all the same fails with a word.
         if {[$self ClearIntoSealed $chatJid $stanza $oid]} {
             dict unset PmWaiting $oid
             $self ClearWired $oid
+            if {[dict exists $ClearTried $oid]} {
+                dict unset ClearTried $oid
+                jlog error "message: $chatJid oid=$oid: made again for an encrypted chat, and still not encrypted; not sent"
+                $self MarkOutgoingFailed $chatJid $oid encrypt 0 "not sent: the chat is encrypted, and this could not be"
+                return
+            }
+            dict set ClearTried $oid 1
             $self MadeAgain $chatJid $oid $stanza ""
             return
         }
+        dict unset ClearTried $oid
         # A room's private message, and since 1.3.0 a groupchat line, waits
         # until this client is in the room (PmHeld).
         if {[$self PmHeld $chatJid $oid $stanza]} return
@@ -21720,17 +21738,39 @@ tacky::type tacky_message {
         urn:xmpp:message-correct:0 urn:xmpp:eme:0
     }
 
-    # Whether the groupchat STANZA would be refused by a channel that takes
-    # no content in the clear: no OMEMO <encrypted/>, and words in its body
-    # (a retraction's fallback is none) or an element not on the list.
+    # The envelope STANZA, a <message/> of ours, carries its content in, "" for
+    # none: the one list of those we make. omemo (0.3's and 2's), openpgp
+    # (XEP-0373), event (a Megolm event, by itself or through a gateway), otr (a
+    # data message, or a piece of one).
+    typevariable ENVELOPES {
+        encrypted   {omemo   {eu.siacs.conversations.axolotl urn:xmpp:omemo:2}}
+        openpgp     {openpgp urn:xmpp:openpgp:0}
+        event       {megolm  https://ns.another.im/megolm/0}
+    }
+    proc EnvelopeOf {stanza} {
+        foreach n [dict get $stanza children] {
+            set tag [dict get $n tag]
+            if {[dict exists $ENVELOPES $tag]} {
+                lassign [dict get $ENVELOPES $tag] name spaces
+                if {[dict getdef $n ns ""] in $spaces
+                        && ($name ne "megolm" || [xsearch $n -get @type] eq "m.room.encrypted")} { return $name }
+            } elseif {$tag eq "body" && [regexp {^\?OTR(:[A-Za-z0-9+/=]+\.|\|[0-9A-Fa-f]{1,8}\|[0-9A-Fa-f]{1,8},[0-9]+,[0-9]+,[^,]*,)$} \
+                    [string trim [dict getdef $n body ""]]]} { return otr }
+        }
+        return ""
+    }
+
+    # Whether the message STANZA says something in the clear, which a channel
+    # that takes none would refuse: under no envelope (EnvelopeOf), and words in
+    # its body (a retraction's fallback is none) or an element not on the list.
     proc ClearContent {stanza} {
+        if {[EnvelopeOf $stanza] ne ""} { return 0 }
         set words 0
         set retract 0
         set other 0
         foreach n [dict get $stanza children] {
             set tag [dict get $n tag]
             set ns [dict getdef $n ns ""]
-            if {$tag eq "encrypted"} { return 0 }
             if {$ns in {"" jabber:client}} {
                 switch -- $tag {
                     body { if {[dict getdef $n body ""] ne ""} { set words 1 } }

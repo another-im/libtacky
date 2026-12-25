@@ -366,4 +366,92 @@ foreach how {clear v2 legacy openpgp} {
         }] -result {1 1}
 }
 
+# -- the chat's encryption changed while a row waited -------------------------------
+
+# A waiting row stamped ENC with a file at URL, the chat under OpenPGP by now, its
+# turn come: {status encryption fail_reason words} and how many went out.
+proc ::again::fileUnderOpenpgp {enc url} {
+    variable BOB; variable acc
+    set m $::_client
+    $m message messagestore store [list [dict create timestamp [tacky::clock microseconds] chat_jid $BOB \
+        from_jid $acc body $url server_id "" own_id waits-1 origin_id waits-1 encryption $enc server_status pending \
+        attachments [list [dict create url $url name a.png size 5 mime image/png type image path ""]]]]
+    $m message RetrySend [$m message messagestore rowByOwnId $BOB waits-1]
+    set r [$m message messagestore rowByOwnId $BOB waits-1]
+    list [lmap k {server_status encryption fail_reason fail_text} { dict get $r $k }] [llength [messages]]
+}
+foreach {what enc url result} [list \
+    up-in-the-clear "" https://up.example/a.png \
+        {{failed {} encrypt {this chat is set to OpenPGP now, and the file was uploaded without encryption: send it again}} 0} \
+    up-encrypted "" $::again::Keyed {{pending openpgp {} {}} 1} \
+    written-under-openpgp openpgp https://up.example/a.png {{pending openpgp {} {}} 1}] {
+    test send-again-a-file-in-a-chat-set-to-openpgp-since-$what \
+        "a file's message that waited until its chat was set to OpenPGP ($what): a link to an upload without encryption, written before, is not sent and the row says to send the file again; any other goes under OpenPGP" \
+        {*}$common -body [list ::again::under openpgp [list ::again::fileUnderOpenpgp $enc $url]] -result $result
+}
+
+test send-again-a-line-under-openpgp-after-the-chat-went-to-omemo \
+    {a line written under OpenPGP waits for keys, the user sets the chat to OMEMO, the keys come: it is sealed once and leaves once, as it was written} \
+    {*}$common -body {
+        ::again::under openpgp {
+            set row [::again::parked ""]
+            try {
+                set m $::_client
+                $m setting set -key openpgp.chat.$::again::BOB -value 0
+                $m omemo set_enabled -jid $::again::BOB -value 1
+                set ::again::NoKeys 0
+                set ::again::Given {}
+                $m message RetrySend [$m message messagestore rowByOwnId $::again::BOB [dict get $row own_id]]
+                set now [$m message messagestore rowByOwnId $::again::BOB [dict get $row own_id]]
+                list [dict get $row encryption] [llength $::again::Given] [llength [::again::messages]] \
+                    [lmap c [dict get [lindex [::again::messages] end] children] {
+                        if {[dict get $c tag] ni {encrypted openpgp}} continue; dict get $c tag }] \
+                    [dict get $now encryption] [dict get $now server_status]
+            } finally { ::again::unpark }
+        }
+    } -result {openpgp 1 1 openpgp openpgp pending}
+
+test send-again-a-line-the-gate-does-not-know-as-sealed-ends \
+    {the last gate and the row's making again do not call each other without end: a sealer that answers what is no envelope is asked once more, nothing is written, the row fails with a word} \
+    {*}$common -body {
+        ::again::under clear {
+            set m $::_client
+            tacky message send -acc $::again::acc -chat $::again::BOB -body hello
+            set stanza [lindex [::again::messages] end]
+            set oid [xsearch $stanza -get @id]
+            $m message ClearWired $oid
+            $m conn clear
+            mock_rename ::tacky_message EncryptsNow EncryptsNow.real
+            mock_proc ::tacky_message EncryptsNow {chat oid} { return 1 }
+            mock_rename ::tacky_message ClearIntoSealed ClearIntoSealed.real
+            mock_proc ::tacky_message ClearIntoSealed {chat stanza {oid ""}} { return 1 }
+            set ::again::Given {}
+            set ::again::Seals v2
+            try { catch {$m message WriteOrFail $::again::BOB $oid $stanza} e } finally {
+                foreach p {EncryptsNow ClearIntoSealed} {
+                    mock_rename ::tacky_message $p {}
+                    mock_rename ::tacky_message $p.real $p
+                }
+            }
+            set r [$m message messagestore rowByOwnId $::again::BOB $oid]
+            list [llength $::again::Given] [llength [::again::messages]] [dict get $r server_status] [dict get $r fail_reason]
+        }
+    } -result {1 0 failed encrypt}
+
+test send-again-the-gate-knows-every-envelope \
+    {what the last gate takes for sealed: OMEMO 0.3 and 2, OpenPGP, a Megolm event of either form, an OTR data message and a piece of one; not an element of those names from elsewhere, another event, nor words that begin like OTR} \
+    {*}$common -body {
+        lmap n [list \
+            [j encrypted -ns eu.siacs.conversations.axolotl] [j encrypted -ns urn:xmpp:omemo:2] \
+            [j openpgp -ns urn:xmpp:openpgp:0 -body x] \
+            [j event -ns https://ns.another.im/megolm/0 -type m.room.encrypted -body x] \
+            [j event -ns $::tacky::xmpp::client::matrix::NS -type m.room.encrypted -body x] \
+            [j body -body "?OTR:AAMDabc=."] [j body -body "?OTR|0000abcd|00001234,00001,00002,AAMD,"] \
+            [j encrypted -ns urn:x:else] [j openpgp -ns urn:x:else] \
+            [j event -ns https://ns.another.im/megolm/0 -type m.room.message -body x] \
+            [j body -body "?OTR: is what I use"] [j body -body hello]] {
+            ::tacky_message::ClearContent [j message -type chat -id g1 { j #as-is $n; j body -body words }]
+        }
+    } -result {0 0 0 0 0 0 0 1 1 1 1 1}
+
 cleanupTests
