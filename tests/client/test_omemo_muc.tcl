@@ -4616,40 +4616,68 @@ foreach {::how ::subs} {
         }] -result {0 0 0}
 }
 
+# A line $body of mercutio's, never in the room, as juliet's own MUC/Sub
+# subscription brings it.
+proc ::t::fromOutside {h body} {
+    variable ROOM
+    set m [groupchat $h $::t::MERC merc "" $body $::t::P]
+    c conn feed [j message -from $ROOM {
+        j event -ns http://jabber.org/protocol/pubsub#event { j items -node urn:xmpp:mucsub:nodes:messages { j item -id 1 { j #as-is $m } } }
+    }]
+    settle
+}
+
+# Juliet follows the private room without ever being in it, and reads
+# mercutio's first line: its members and its subscribers were asked. His device.
+proc ::t::followsAndReads {} {
+    variable ROOM; variable MERC; variable JBARE; variable P; variable PRIVATE
+    up
+    set h [device $MERC 21]
+    publish $MERC $P {21}
+    set ::t::MEMBERS [list $JBARE owner $MERC member]
+    c mucsub subscribe -jid $ROOM -nick juliet
+    foreach st [c conn get_written] {
+        if {[xsearch $st subscribe -ns urn:xmpp:mucsub:0] eq ""} continue
+        c conn feed [j iq -type result -from $ROOM -id [xsearch $st -get @id] { j #as-is [xsearch $st subscribe -ns urn:xmpp:mucsub:0 -get node] }]
+    }
+    settle
+    learnJuliet $h $P
+    fromOutside $h "from outside"
+    foreach st [c conn get_written] {
+        if {[dict get $st tag] ne "iq" || [xsearch $st -get @to] ne $ROOM
+                || [xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+        c conn feed [j iq -type result -from $ROOM -id [xsearch $st -get @id] {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text -name Lab
+                foreach f [concat $PRIVATE urn:xmpp:mucsub:0] { j feature -var $f }
+            }
+        }]
+    }
+    settle
+    subscribersAre [list merc $MERC juliet $JBARE]
+    settle
+    return $h
+}
+
 test omemo-muc-a-subscriber-s-message-read-by-a-subscriber {neither of them ever in the room: juliet follows it, mercutio writes there; its members and its subscribers are asked, and she reads it} \
     {*}$::t::frozen -body {
-        set ROOM $::t::ROOM
-        ::t::up
-        set h [::t::device $::t::MERC 21]
-        ::t::publish $::t::MERC $::t::P {21}
-        set ::t::MEMBERS [list $::t::JBARE owner $::t::MERC member]
-        c mucsub subscribe -jid $ROOM -nick juliet
-        foreach st [c conn get_written] {
-            if {[xsearch $st subscribe -ns urn:xmpp:mucsub:0] eq ""} continue
-            c conn feed [j iq -type result -from $ROOM -id [xsearch $st -get @id] { j #as-is [xsearch $st subscribe -ns urn:xmpp:mucsub:0 -get node] }]
-        }
-        ::t::settle
-        ::t::learnJuliet $h $::t::P
-        set m [::t::groupchat $h $::t::MERC merc "" "from outside" $::t::P]
-        c conn feed [j message -from $ROOM {
-            j event -ns http://jabber.org/protocol/pubsub#event { j items -node urn:xmpp:mucsub:nodes:messages { j item -id 1 { j #as-is $m } } }
-        }]
-        ::t::settle
-        foreach st [c conn get_written] {
-            if {[dict get $st tag] ne "iq" || [xsearch $st -get @to] ne $ROOM
-                    || [xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
-            c conn feed [j iq -type result -from $ROOM -id [xsearch $st -get @id] {
-                j query -ns http://jabber.org/protocol/disco#info {
-                    j identity -category conference -type text -name Lab
-                    foreach f [concat $::t::PRIVATE urn:xmpp:mucsub:0] { j feature -var $f }
-                }
-            }]
-        }
-        ::t::settle
-        ::t::subscribersAre [list merc $::t::MERC juliet $::t::JBARE]
-        ::t::settle
+        ::t::followsAndReads
         ::t::bodies
     } -result {{from outside}}
+
+test omemo-muc-a-subscriber-s-message-whose-opener-failed-is-opened-later \
+    {the same room, the opener of his next line raising: its row is kept with no name of its sender, whom no occupant list knows; read again once the opener works, he is found by the room's list as ever and it opens in place} \
+    {*}$::t::frozen -body {
+        set h [::t::followsAndReads]
+        mock_rename ::tacky_omemo DoDecrypt DoDecrypt.real
+        mock_proc ::tacky_omemo DoDecrypt {args} { error "a fault of ours" }
+        try { ::t::fromOutside $h "and again" } finally { ::t::openerWorks }
+        set out [list [lindex [::t::states] end] [lmap w [dict values [c message KeyWaitTable]] { dict get $w jid }]]
+        c message ReadKeyWaits
+        ::t::settle
+        ::tacky_messagestore TakeFaults
+        lappend out [::t::states] [dict size [c message KeyWaitTable]]
+    } -result [list [list $::t::UNOPENED sealed] {{}} {{{from outside} {}} {{and again} {}}} 0]
 
 foreach {::items ::want} {1 {{{while away}} 0} 2 {run:1 1}} {
     test omemo-muc-a-subscriber-s-message-in-the-room-s-archive-$::items \
