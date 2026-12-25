@@ -230,7 +230,7 @@ namespace eval ::test::megolm_keys {
     # rig's offline store is off (with_openfire.sh), so the bodiless
     # to-device room key never reaches a session that was away.
     test megolm-keys-fallback-offline {§4.3: mgb's first Megolm message to mga while mga is offline goes under mga's fallback key (no live claim possible), and mga reads it at its next sign-in} \
-        {*}$common -constraints {withServer megolm notOpenfire} -body {
+        {*}$common -constraints {withServer megolm notPlainOpenfire} -body {
             variable A
             variable B
             set dev [::mg::ownDevice $A]

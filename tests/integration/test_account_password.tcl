@@ -182,7 +182,7 @@ namespace eval ::test::account_password_int {
     # stream of its own signed in with the current password.
     test account-password-int-a-change-after-a-fast-sign-in \
         {signed in again by the FAST token (a reconnect, a restart), the change with the current password given goes through, and the new password signs in (#59)} \
-        -constraints {withServer notMongoose notOpenfire sasl2Rig} \
+        -constraints {withServer notMongoose notPlainOpenfire sasl2Rig} \
         -setup { ::test::account_password_int::setup } \
         -cleanup { ::test::account_password_int::cleanup } \
         -body {
@@ -198,7 +198,7 @@ namespace eval ::test::account_password_int {
 
     test account-password-int-a-wrong-current-password-after-a-fast-sign-in \
         {on ejabberd, after a FAST sign-in, a change with a wrong current password fails saying so, the account stays signed in, nothing is stored and the password is unchanged (#59)} \
-        -constraints {withServer notProsody notMongoose notOpenfire} \
+        -constraints {withServer notProsody notMongoose notPlainOpenfire} \
         -setup { ::test::account_password_int::setup } \
         -cleanup { ::test::account_password_int::cleanup } \
         -body {

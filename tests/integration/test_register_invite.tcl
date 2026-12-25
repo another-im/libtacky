@@ -4,7 +4,7 @@
 # ejabberd 26.09's mod_invites and Prosody 13's mod_invites_adhoc both run
 # the urn:xmpp:invite#* commands; the rigs let every user invite, and
 # ejabberd's lets every user set an account aside (Prosody keeps that to its
-# admins). Openfire has no XEP-0401 (`notOpenfire`): the commands answer
+# admins). Openfire has no XEP-0401 of its own (`notPlainOpenfire`; anotherim-server's image has it): the commands answer
 # item-not-found. Nor has MongooseIM 6.10.0: both commands answer
 # item-not-found there too (`notMongoose`); its create-account case below
 # passes only because any error does.
@@ -38,14 +38,14 @@ namespace eval ::test::register_invite_int {
     proc cleanup {} { catch {tacky destroy} }
 
     set common {
-        -constraints {withServer notOpenfire}
+        -constraints {withServer notPlainOpenfire}
         -setup { ::test::register_invite_int::setup }
         -cleanup { ::test::register_invite_int::cleanup }
     }
 
     test register-invite-int-a-contact-invitation \
         {register invite answers a roster invitation to romeo carrying a preauth token, which account parse_uri reads} \
-        {*}$common -constraints {withServer notOpenfire notMongoose} -body {
+        {*}$common -constraints {withServer notPlainOpenfire notMongoose} -body {
             variable ROMEO
             set uri [wait_call tacky register invite -acc $ROMEO]
             set p [tacky account parse_uri -uri $uri]
@@ -55,7 +55,7 @@ namespace eval ::test::register_invite_int {
 
     test register-invite-int-an-account-set-aside \
         {register create_account fills ejabberd's form (username, roster-subscription) and answers a register link for that user} \
-        {*}$common -constraints {withServer notProsody notOpenfire notMongoose} -body {
+        {*}$common -constraints {withServer notProsody notPlainOpenfire notMongoose} -body {
             variable ROMEO
             set name "inv[clock microseconds]"
             set uri [wait_call tacky register create_account -acc $ROMEO -username $name -roster 1]

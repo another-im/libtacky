@@ -606,7 +606,7 @@ namespace eval ::test::catchup_rooms {
 
     test catchup-rooms-every-room-whole \
         {five rooms with 120 lines each and a 1:1 backlog, all missed while away: every room and the 1:1 come back whole, in order, once each} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             setup 120 300
             comeBack
             verify
@@ -618,7 +618,7 @@ namespace eval ::test::catchup_rooms {
     # are what the client orders by.
     test catchup-rooms-walks-scheduled \
         {with five rooms to catch up: every room's newest page is answered before any room walk is asked, no room walk is asked before the account's run has ended, no more than two run at once, the newest room walks first, a room with fewer new lines than its page has no walk, and every room ends whole with no hole} \
-        {*}$common -constraints {withServer lane_O2 notOpenfire} -body {
+        {*}$common -constraints {withServer lane_O2 notPlainOpenfire} -body {
             variable Rooms
             setup {120 20 120 20 120} [expr {[pageSize] * 3}]
             comeBack
@@ -681,7 +681,7 @@ namespace eval ::test::catchup_rooms {
     # stanzas and 10 MB for five minutes away.
     test catchup-rooms-short-absence-costs-the-missed-rows \
         {five rooms with three new lines each and three 1:1 messages missed: the reconnect asks every archive from just below its anchor, walks nothing, replays no join history, and the rooms answer with about the missed rows and the anchors (under 40 results, under 60 KB of them); every room and the 1:1 end whole} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             setup 3 3
             comeBack
             set t [tally "short absence"]
@@ -850,7 +850,7 @@ namespace eval ::test::catchup_rooms {
     # the rejoin, which this case's wait does not cover.
     test catchup-rooms-drop-while-walking \
         {a drop while two room walks run and others wait: after the next stream every room and the 1:1 are whole, each message once, no hole in known history} \
-        {*}$common -constraints {withServer lane_O2 notOpenfire notMongoose} -body {
+        {*}$common -constraints {withServer lane_O2 notPlainOpenfire notMongoose} -body {
             variable Proxy
             variable ME
             setup {150 150 150 150 150} [expr {[pageSize] * 2}] 1
@@ -977,7 +977,7 @@ namespace eval ::test::catchup_rooms {
     # every line, each stored once, none missing, no hole left.
     test catchup-rooms-two-thousand-missed-lines-come-back \
         {a room that got 2000 lines while the account was away: on the next connect every line is stored once and in order, the room's <CatchupDone> counts add up to 2000, and no hole is left} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable Rooms
             setup {2000 0 0 0 0} 0
             comeBack

@@ -533,7 +533,7 @@ namespace eval ::test::muc_invite_int {
     # counts as a member the direct one (anotherim-js MucRoom.inviteAll).
     test muc-invite-int-member-inviter \
         {a member's mediated invite into a members-only room is refused and never reaches the invitee; the direct one reaches them, and the invitee, a member, joins} \
-        -constraints {withServer notProsody notMongoose notOpenfire} \
+        -constraints {withServer notProsody notMongoose notPlainOpenfire} \
         -setup {
             ::test::muc_invite_int::setup
             tacky account add -acc test@example.local -password testpass \

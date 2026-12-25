@@ -188,6 +188,8 @@ OFFLINE_QUOTA="${XMPP_OFFLINE_QUOTA:-102400}"
 export XMPP_SERVER="openfire"
 if [ -n "${OPENFIRE_IMAGE-}" ]; then
   export XMPP_OPENFIRE_OURS=1
+  # The image has no XEP-0065 proxy, on purpose.
+  unset XMPP_PROXY65_PORT
   # Guests (SASL ANONYMOUS on the domain itself), behind a proof of work.
   export XMPP_ANON_DOMAIN="$DOMAIN" XMPP_ANON_POW="${XMPP_ANON_POW:-1}"
 else

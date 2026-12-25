@@ -331,7 +331,7 @@ namespace eval ::test::message_int {
     # its form and answers a search by it), so the premise fails there.
     test message-int-search-remote-reports-unsupported \
         {an archive advertising no fulltext field fails the search saying so, not answering the whole archive} \
-        {*}$common -constraints {withServer notEjabberd notOpenfire} \
+        {*}$common -constraints {withServer notEjabberd notPlainOpenfire} \
         -body {
             sendAndReceive "another needle"
             historyWait -acc $ROMEO -chat $JULIET -limit 50
@@ -368,7 +368,7 @@ namespace eval ::test::message_int {
 
     test message-int-server-id-valid \
         {stored server_id is a valid MAM archive ID} \
-        {*}$common -constraints {withServer notOpenfire} \
+        {*}$common -constraints {withServer notPlainOpenfire} \
         -body {
             sendAndReceive "server id test"
 
@@ -568,7 +568,7 @@ namespace eval ::test::message_int {
 
     test message-int-forged-stanza-id-not-taken \
         {a stanza-id by Romeo that Juliet wrote is not the row's server_id} \
-        {*}$common -constraints {withServer notOpenfire} \
+        {*}$common -constraints {withServer notPlainOpenfire} \
         -body {
             # The <New> of this body, not another row of the chat (an
             # OMEMO session notice, a line an earlier suite left).

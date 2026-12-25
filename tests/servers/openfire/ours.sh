@@ -27,10 +27,6 @@ $([ -z "${XMPP_S2S_PEERS-}" ] || echo "$S2S_PROPS")
 # any component domain, with _lib.sh's secret
 xmpp.component.permission = blacklist
 xmpp.component.defaultSecret = ${XMPP_COMPONENT_SECRET}
-# off in the image: the XEP-0065 cases have it here
-xmpp.proxy.enabled = true
-xmpp.proxy.port = ${PROXY65_PORT_HOST}
-xmpp.proxy.externalip = 127.0.0.1
 # the server's admins (XEP-0157), as on the other rigs
 admin.authorizedJIDs = admin@${DOMAIN},romeo@${DOMAIN},stka@${DOMAIN}
 # who may make nodes at pubsub.<domain>: stka, the stickers' catalogue
@@ -64,7 +60,6 @@ ours_start() {
     -p "127.0.0.1:${HTTP_PORT_HOST}:5445" \
     -p "127.0.0.1:${UPLOAD_PORT_HOST}:5443" \
     -p "127.0.0.1:${COMPONENT_PORT_HOST}:5347" \
-    -p "127.0.0.1:${PROXY65_PORT_HOST}:${PROXY65_PORT_HOST}" \
     --tmpfs /var/lib/postgresql/data --memory 600m \
     -e POSTGRES_USER=openfire -e POSTGRES_DB=openfire -e POSTGRES_PASSWORD=rig \
     "$OURS_POSTGRES" -c fsync=off -c listen_addresses=127.0.0.1 >/dev/null
