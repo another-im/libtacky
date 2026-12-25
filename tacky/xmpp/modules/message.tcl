@@ -19865,12 +19865,15 @@ tacky::type tacky_message {
     # (room_unknown), sent again by the user when the room has said since:
     # stamped under the wait alone, in a room where OMEMO is not on, it
     # goes as the room's lines do; it would fail `encrypt` for good
-    # otherwise. Not one that carries an encrypted file's key.
+    # otherwise. Not one that carries an encrypted file's key, nor one
+    # written under the user's own switch (omemo HELD_ON): that is no wait's
+    # stamp, and `resend -plaintext 1` alone takes it off.
     method UnknownRetry {chatJid ts} {
         if {![IsRoomChatJid $chatJid] || [$self LobbyPending $chatJid]} return
         set raw [$messagestore rowAt $chatJid $ts]
         if {$raw eq "" || [dict getdef $raw fail_reason ""] ne "room_unknown"
                 || [dict getdef $raw encryption ""] ne "omemo" || [RowCarriesAesgcm $raw]
+                || [string first $::tacky_omemo::HELD_ON [dict getdef $raw fail_text ""]] >= 0
                 || [$self MustEncrypt $chatJid] || [catch {$client omemo IsEnabled $chatJid} on] || $on} return
         $messagestore setEncryption $chatJid $ts ""
         $client emit message <Status> -jid $chatJid -timestamp $ts \

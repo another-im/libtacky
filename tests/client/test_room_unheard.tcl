@@ -867,6 +867,65 @@ test room-unheard-switched-on-elsewhere-is-not-overruled-by-a-first-public-answe
             [dict get [c omemo chat_state -jid $::t::ROOM] reason]
     } -result {{0 {pending omemo {}} 0} failed omemo {{} {}} room_was_encrypted}
 
+test room-unheard-switched-on-by-hand-and-silent-fails-at-the-bound {OMEMO switched on by the user (here before, or on another device) in a room that lets us in and never says what it is: a line waits, the room asked again meanwhile, and fails room_unknown after CHANNEL_WAIT_MS of a live stream with words that name the switch; offline it waits however long; nothing leaves in the clear, also when the switch is turned off afterwards and the line retried} \
+    {*}$::t::common -body {
+        ::t::people; ::t::bookmarked
+        c setting set -key omemo.enabled.$::t::ROOM -value 1
+        tacky::clock freeze
+        try {
+            c message send -chat $::t::ROOM?join -body "XYZZY-line"
+            tacky::clock advance 600000
+            ::t::settle
+            set offline [::t::state XYZZY-line]
+            ::t::up
+            ::t::joinOut
+            ::t::joinIn
+            set asked [llength [::t::asked]]
+            c message send -chat $::t::ROOM?join -body "XYZZY-again"
+            ::t::settle
+            tacky::clock advance [expr {$::xmpp::client::omemo::CHANNEL_WAIT_MS - 1000}]
+            ::t::settle
+            set waiting [::t::state XYZZY-again]
+            set asked [expr {[llength [::t::asked]] > $asked}]
+            tacky::clock advance 2000
+            ::t::settle
+            set failed [list [::t::state XYZZY-line] [::t::state XYZZY-again]]
+            set words [dict get [::t::row XYZZY-again] fail_text]
+            c omemo set_enabled -jid $::t::ROOM -value 0
+            c message retry -chat $::t::ROOM?join -id [row_id_of c $::t::ROOM?join [dict get [::t::row XYZZY-line] timestamp]]
+            ::t::settle
+        } finally {
+            tacky::clock thaw -drop
+        }
+        list $offline $waiting $asked $failed [string match "*did not say what it is*switched on*" $words] \
+            [::t::state XYZZY-line] [::t::wire] [::t::sealed]
+    } -result {{pending omemo {}} {pending omemo {}} 1 {{failed omemo room_unknown} {failed omemo room_unknown}} 1 {failed omemo encrypt} {{} {}} 0}
+
+test room-unheard-switched-on-by-hand-goes-when-the-room-says {the same, and the room answers inside the wait that it is private: the line leaves under OMEMO; the wait does not count against a later one} \
+    {*}$::t::common -body {
+        ::t::people; ::t::bookmarked
+        c setting set -key omemo.enabled.$::t::ROOM -value 1
+        tacky::clock freeze
+        try {
+            ::t::up
+            ::t::joinOut
+            ::t::joinIn
+            c message send -chat $::t::ROOM?join -body "XYZZY-line"
+            ::t::settle
+            tacky::clock advance 12000
+            ::t::settle
+            ::t::plainSays $::t::PRIVATE
+            set sent [::t::sealed]
+            tacky::clock advance 60000
+            ::t::settle
+            c message send -chat $::t::ROOM?join -body "XYZZY-again"
+            ::t::settle
+        } finally {
+            tacky::clock thaw -drop
+        }
+        list $sent [::t::sealed] [::t::state XYZZY-line] [::t::state XYZZY-again] [::t::wire]
+    } -result {1 2 {pending omemo {}} {pending omemo {}} {{} {}}}
+
 test room-unheard-encrypted-here-before-is-not-overruled-by-a-first-public-answer {a room this account's store remembers as encrypted (omemo_muc encrypted/<room>, as a backup carries it) and nothing else: the line waits under OMEMO; the room says it is open: it fails, never in the clear} \
     {*}$::t::common -body {
         ::t::people; ::t::bookmarked

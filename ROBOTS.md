@@ -1219,7 +1219,10 @@ retries follow an error or the iq's 60 s. A marked row's stamp stays
 is shown `unknown` (messagestore RowToDict `encryption_shown`, written as
 `encryption` by tacky::core::wire alone; `<Status>` names what it goes
 under when judged). A row failed `room_unknown` is judged by the room at
-the user's retry (message UnknownRetry).
+the user's retry (message UnknownRetry). A room whose switch the user has on
+is not pending (the switch is before the rule), and one that never says what
+it is ends the same way, in PlanRoom, its words naming the switch; a row
+written so is not UnknownRetry's: it never goes in the clear by itself.
 
 **"Who reads the room is not known" is not "nobody" (2026-12-24, since
 1.5.0-rc1).** muc `MemberList` answers `presence` or `partial` (lists
