@@ -7032,7 +7032,7 @@ tacky::type tacky_message {
     # sticker still pending uploads its copy again.
     variable StickerFallbacks {}
     variable StickerPrep {}
-    # own_id -> 1 while a sent row waits on its XEP-0511 preview (linkmeta
+    # own_id -> the link while a sent row waits on its XEP-0511 preview (linkmeta
     # WaitFor, SEND_WAIT_MS at most): RowParts builds nothing of it until
     # LinkPreviewReady sends it. Memory-only: after a restart it goes
     # without waiting.
@@ -8667,7 +8667,7 @@ tacky::type tacky_message {
             $self RetrySend [dict create chat_jid $opts(-chat) body $opts(-body) \
                 own_id $oid encryption $encMode reply_id "" reply_to ""]
         } elseif {$linkLater ne ""} {
-            dict set LinkWaits $oid 1
+            dict set LinkWaits $oid $linkLater
             $client linkmeta WaitFor $linkLater [mymethod LinkPreviewReady $opts(-chat) $oid]
         }
         return $newTs
@@ -8681,6 +8681,7 @@ tacky::type tacky_message {
         dict unset LinkWaits $oid
         set row [$messagestore rowByOwnId $chatJid $oid]
         if {$row eq "" || [dict get $row server_status] ne "pending" || [$self IsWired $oid]} return
+        set lms [linkmeta::still_in $lms [dict get $row body]]
         if {[llength $lms]} {
             $messagestore setLinkMetadata $chatJid [dict get $row timestamp] $lms
             $self EmitMessagePatch $chatJid [dict get $row timestamp]
@@ -12588,10 +12589,11 @@ tacky::type tacky_message {
         if {[dict exists $LinkWaits $oid]} { return "" }
         if {$dbRow ne ""} {
             lappend extra {*}[MentionNodes [dict getdef $dbRow mentions ""] 0]
-            # Its XEP-0511 previews (linkmeta.tcl), as first attached.
+            # Its XEP-0511 previews (linkmeta.tcl), as first attached, but
+            # not of a link corrected away since.
             set lms [dict getdef $dbRow link_metadata ""]
             if {![catch {llength $lms}] && [llength $lms]} {
-                catch {lappend extra {*}[linkmeta::nodes $lms]}
+                catch {lappend extra {*}[linkmeta::nodes [linkmeta::still_in $lms [dict get $dbRow body]]]}
             }
             # A location share's <geoloc/> (send_location).
             if {[dict getdef $dbRow location ""] ne ""} {
@@ -14506,7 +14508,16 @@ tacky::type tacky_message {
         }
         set op [dict replace $op edit_ts $editTs before $before]
         if {$neverLeft} {
-            # It goes with its line.
+            # It goes with its line, whose preview goes with its link.
+            set own [dict get $row own_id]
+            set lms [dict getdef $rawRow link_metadata ""]
+            set keep [linkmeta::still_in $lms $newBody]
+            if {[llength $keep] != [llength $lms]} { $messagestore setLinkMetadata $chatJid $targetTs $keep }
+            if {[dict exists $LinkWaits $own]
+                    && ![llength [linkmeta::still_in [list [dict create url [dict get $LinkWaits $own]]] $newBody]]} {
+                dict unset LinkWaits $own
+                set waits 1
+            }
         } elseif {$waits} {
             $self PutOp $oid $op
             if {$keysOf ne ""} { dict set OpState $oid mode $keysOf }

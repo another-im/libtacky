@@ -225,6 +225,15 @@ proc linkmeta::in_body {url body} {
     return 0
 }
 
+# Those of $lms, previews of ours, whose link $body still has.
+proc linkmeta::still_in {lms body} {
+    lmap lm $lms {
+        set url [dict getdef $lm url ""]
+        if {![in_body $url $body] && [first_url $body] ne $url} continue
+        set lm
+    }
+}
+
 # A received description's LinkMetadata as it may be shown, or "" for none:
 # about an http(s) URL in the body, texts cleaned, the image a data: URI of
 # an image its bytes confirm, IMAGE_IN_MAX at most.
