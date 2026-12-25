@@ -541,3 +541,25 @@ test muc-ends-room-made-anew-before-its-destroy-is-answered \
         c.conn feed [::ms::presence me self 1]
         list $r [c muc is_joined -jid $::ms::ROOM] [llength [::ms::told Destroyed]]
     } -result {1 1 1}
+
+test muc-ends-room-made-anew-before-its-submit-is-answered \
+    {a room we made, left and made anew, each time with a submit: the answer to the first one is of the room before, and a line waits for the second's} \
+    {*}$::ms::env -body {
+        ::ms::in "" codes 201
+        c muc create_instant -jid $::ms::ROOM
+        c muc leave -jid $::ms::ROOM
+        c.conn feed [::ms::presence me self 1 type unavailable]
+        ::ms::in "" codes 201
+        c muc create_instant -jid $::ms::ROOM
+        set subs [::ms::asked set http://jabber.org/protocol/muc#owner]
+        set ::ms::answer {}
+        set r [list [llength $subs] [c muc LineGate $::ms::ROOM {lappend ::ms::answer ok} {lappend ::ms::answer}]]
+        foreach q $subs {
+            c.conn feed [j iq -type result -from $::ms::ROOM -id [xsearch $q -get @id]]
+            update
+            catch {::ms::says $::ms::OPEN}
+            update
+            lappend r $::ms::answer
+        }
+        set r
+    } -result {2 wait {} ok}
