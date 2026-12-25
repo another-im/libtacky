@@ -211,18 +211,28 @@ proc linkmeta::sniff {bytes} {
 proc linkmeta::in_body {url body} {
     set n [string length $url]
     set at 0
-    while {[set i [string first $url $body $at]] >= 0} {
+    # Past so many places where it is a part of something, it is no link here.
+    set looked 0
+    while {[incr looked] <= 512 && [set i [string first $url $body $at]] >= 0} {
         set before [expr {$i == 0 ? "" : [string index $body [expr {$i - 1}]]}]
         set after [string index $body [expr {$i + $n}]]
         if {($before eq "" || [string is space $before] || $before in {( < [ \{ \" ' « “ ‘})
                 && ($after eq "" || [string is space $after]
                     || ($after in {) > ] \} \" ' » ” ’ . , ! ? ; :}
-                        && [regexp {^[)>\]\}"'»”’.,!?;:]*(\s|$)} [string range $body [expr {$i + $n}] end]]))} {
+                        && [ClosedOff $body [expr {$i + $n}]]))} {
             return 1
         }
         set at [expr {$i + 1}]
     }
     return 0
+}
+
+# Whether nothing but closing marks stand in $body from $at to a space or
+# its end. Looked at in place: a link a body names thousands of times had its
+# rest copied for each.
+proc linkmeta::ClosedOff {body at} {
+    if {![regexp -indices -start $at {[^)>\]\}"'»”’.,!?;:]} $body m]} { return 1 }
+    string is space [string index $body [lindex $m 0]]
 }
 
 # Those of $lms, previews of ours, whose link $body still has.

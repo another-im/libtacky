@@ -2907,6 +2907,11 @@ test message-server-offset-ignores-the-noise-of-its-measurement \
 # interop#88 bug 5: an offset within the deadband of none, kept from an
 # earlier build, was held against every later measurement (settled to 0,
 # within the deadband of it) and never let go.
+test message-server-clock-set-back-in-between-proves-nothing {an answer read before it was asked, by our own clock, is not taken: no offset of its own, and none in place of the one in hand} -body {
+    list [::tacky_serverclock::settle_offset -900000000 "" -900000000] \
+        [::tacky_serverclock::settle_offset -900000000 60000000 -900000000]
+} -result {{} {}}
+
 test message-server-offset-held-within-the-deadband-gives-way \
     {a kept offset of 180 ms (within the deadband of none) gives way to this session's measurement of -74 ms: the offset is none, and so is the one stored; a kept one past the deadband still holds against noise} \
     {*}$msg_common \

@@ -142,9 +142,16 @@ namespace eval ::tacky::xmpp::client::chatmail {
     # The past members of a group kept (who was removed when).
     variable FORMER_MAX 200
     variable MDNS_MAX 1000
-    # Strangers whose first mail the user was asked about (AskAbout), and how
-    # old an archived one may be to be asked about.
+    # Strangers whose first mail the user was asked about (AskAbout): how many
+    # are remembered (the oldest go first), how many new ones are asked about
+    # in 24 hours, so a flood from many addresses is a handful of questions,
+    # and how old an archived mail may be to be asked about.
     variable ASKED_MAX 500
+    variable ASKED_PER_DAY 20
+    # What a domain that has not said yet what it is may say of its contacts
+    # (Early): how many are kept, and for how long.
+    variable EARLY_MAX 2000
+    variable EARLY_MS 30000
     variable ASK_DAYS 30
     # First mails that wait for the one with their file (Halves).
     variable HALVES_MAX 500
@@ -584,7 +591,8 @@ tacky::type tacky_chatmail {
     method IsGateway {domain} {
         if {$domain eq "" || [catch {jid norm $domain} d]} { return 0 }
         set v [dict getdef $Gw $d ""]
-        if {$v eq ""} { $self Disco $d }
+        # (The answer may be at hand: another module asked.)
+        if {$v eq ""} { $self Disco $d; set v [dict getdef $Gw $d ""] }
         expr {$v eq "1"}
     }
 
@@ -624,6 +632,8 @@ tacky::type tacky_chatmail {
             }
         }
         $self ChooseHome [lsort -unique $listed]
+        if {[llength [dict getdef $args -services {}]]} { set Served 1 }
+        $self SubscribesAgain
     }
 
     # -- the account's own gateway ----------------------------------------
@@ -697,6 +707,7 @@ tacky::type tacky_chatmail {
             $self Later OpenOld
         }
         if {!$is} { $self Del gw/$domain }
+        $self EarlyOver $domain
     }
 
     # Every domain known as a mail gateway, the account's own first.
@@ -766,17 +777,60 @@ tacky::type tacky_chatmail {
     # kept: the mail once opened, a receipt, a call are judged by the
     # address alone. An archived mail is judged by its own word and changes
     # nothing here.
+    # A server hands over what it kept at the sign-in before the domain has
+    # said what it is: the word of such a sender (Undecided) waits for that
+    # (Early, EarlyOver).
     method NoteContact {stanza mail} {
         set jid [Bare [xsearch $stanza -get @from]]
-        set addr [$self AddrOf $jid]
-        if {$addr eq ""} return
         set is [expr {[xsearch $mail -get @contact] in {true 1}}]
+        set addr [$self AddrOf $jid]
+        if {$addr eq ""} {
+            if {[$self Undecided $jid] && ($is || [dict exists $Early $jid])
+                    && ([dict size $Early] < $::tacky::xmpp::client::chatmail::EARLY_MAX || [dict exists $Early $jid])} {
+                dict set Early $jid $is
+                $self EarlySoon
+            }
+            return
+        }
+        $self ContactIs $jid $addr $is
+    }
+    method ContactIs {jid addr is} {
         if {$is == ([$self Get contact/$addr] ne "")} return
         if {!$is} { $self Del contact/$addr; return }
         $self Put contact/$addr 1
         $self Del ask/$addr
         # What was dropped while they were a stranger.
         if {[$client message StrangerDropped has $jid]} { $client message AskDropped $jid }
+    }
+
+    # bare JID -> 1|0, what was said of them before their domain was known.
+    variable Early {}
+    # Whether the server's services, or EARLY_MS without them, were seen in
+    # this session: which gateway is the account's own is known then, or
+    # that none is.
+    variable Served 0
+    variable EarlyTimer ""
+    method EarlySoon {} {
+        if {$EarlyTimer ne ""} return
+        set EarlyTimer [tacky::clock after $::tacky::xmpp::client::chatmail::EARLY_MS [mymethod EarlyEnd]]
+        lappend Afters $EarlyTimer
+    }
+    method EarlyEnd {} {
+        set EarlyTimer ""
+        set Served 1
+        set Early {}
+        $self SubscribesAgain
+    }
+    # DOMAIN said what it is: what waited for that is taken, or forgotten,
+    # and the requests are judged again.
+    method EarlyOver {domain} {
+        dict for {jid is} $Early {
+            if {[jid domain $jid] ne $domain} continue
+            dict unset Early $jid
+            set addr [$self AddrOf $jid]
+            if {$addr ne ""} { $self ContactIs $jid $addr $is }
+        }
+        $self SubscribesAgain
     }
 
     # A mail of a stranger's was dropped (since 1.5.0-rc2). The gateway asks
@@ -789,12 +843,18 @@ tacky::type tacky_chatmail {
     method AskAbout {stanza} {
         set addr [$self AddrOf [xsearch $stanza -get @from]]
         if {$addr eq "" || [$self Get ask/$addr] ne ""} return
-        set n [llength [$self Keys ask/*]]
-        if {$n >= $::tacky::xmpp::client::chatmail::ASKED_MAX} {
-            jlog inform "chatmail: $n strangers asked about, a further one is not"
+        # Past the day's share nothing is kept of them: their next mail, once
+        # there is room again, asks.
+        set now [tacky::clock seconds]
+        set ats [lsort -integer -index 0 [lmap k [$self Keys ask/*] { list [dict getdef [$self Get $k] at 0] $k }]]
+        set today 0
+        foreach a $ats { if {[lindex $a 0] > $now - 86400} { incr today } }
+        if {$today >= $::tacky::xmpp::client::chatmail::ASKED_PER_DAY} {
+            jlog debug "chatmail: $today strangers asked about in a day, $addr is not"
             return
         }
-        $self Put ask/$addr [dict create state wait nick [string range [string trim \
+        foreach a [lrange $ats 0 end-[expr {$::tacky::xmpp::client::chatmail::ASKED_MAX - 1}]] { $self Del [lindex $a 1] }
+        $self Put ask/$addr [dict create state wait at $now nick [string range [string trim \
             [xsearch $stanza nick -ns http://jabber.org/protocol/nick -get body]] 0 127]]
         $self Later AskNow wait
     }
@@ -861,6 +921,7 @@ tacky::type tacky_chatmail {
     }
     method OnDown {args} {
         set Live 0
+        set Served 0
         set OldMembers {}
         if {$OldQuery ne ""} { catch {$client mam cancel $OldQuery} }
         set OldQuery ""
@@ -1339,7 +1400,11 @@ tacky::type tacky_chatmail {
         if {$type eq "error" && $Call ne "" && [$self FromGateway $stanza]} { $Call Bounced $stanza }
         if {$type in {error groupchat}} { return 0 }
         set mail [MailNode $stanza]
-        if {$mail eq "" || ![$self FromGateway $stanza]} { return 0 }
+        if {$mail eq ""} { return 0 }
+        if {![$self FromGateway $stanza]} {
+            if {![$self OwnStanza $stanza]} { $self NoteContact $stanza $mail }
+            return 0
+        }
         set own [$self OwnStanza $stanza]
         if {!$own} { $self NoteContact $stanza $mail }
         # The stranger rule (message.tcl) comes first: a stranger's mail is
@@ -3475,12 +3540,20 @@ tacky::type tacky_chatmail {
     # CarrierSays): `approve` for a contact at the account's own gateway
     # whose key a finished SecureJoin of this account verified, either way
     # round (nothing else sets verified_key: not a code, not a step taken
-    # again, not a first mail); `wait` while such an exchange with them is
+    # again, not a first mail), or whom the gateway says is a contact
+    # (NoteContact: on the request itself, right after the account was linked
+    # to it and before the roster has it); `wait` while such an exchange with them is
     # under way; "" for anybody else, who is asked of the user as ever.
     method SubscribeWord {bare} {
         set addr [$self AddrOf $bare]
-        if {$addr eq "" || [catch {jid domain $bare} d] || $d ne [$self Home]} { return "" }
-        if {[dict get [$self Peer $addr] verified_key] ne ""} { return approve }
+        if {$addr eq ""} { return [expr {[dict getdef $Early $bare 0] ? "wait" : ""}] }
+        if {[catch {jid domain $bare} d]} { return "" }
+        if {$d ne [$self Home]} {
+            # Which gateway is our own may not be known yet either.
+            if {!$Served && [$self Home] eq "" && [$self Get contact/$addr] ne ""} { $self EarlySoon; return wait }
+            return ""
+        }
+        if {[dict get [$self Peer $addr] verified_key] ne "" || [$self Get contact/$addr] ne ""} { return approve }
         if {[$self Awaited $addr]} { return wait }
         return ""
     }

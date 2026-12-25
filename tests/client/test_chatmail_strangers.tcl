@@ -58,6 +58,14 @@ proc ::st::asks {from} {
     return $out
 }
 
+# What the app is asked about, and the request notices of the chat.
+proc ::st::asked {} {
+    list [lmap e $::_emitted {
+        if {[dict getdef $e -type ""] ne "subscribe" || ![dict exists $e -preauth]} continue
+        list [dict get $e -jid] [dict get $e -preauth] [dict get $e -nick]
+    }] [llength [lsearch -all [lmap r [c message messagestore rows [carol]] { dict getdef $r notice "" }] *subscription_request*]]
+}
+
 test chatmail-the-gateway-in-the-roster-lets-in-no-stranger {
     with strangers off and the gateway in the roster at both, a stranger's mail is dropped; one the gateway calls a contact's is shown, and the next without that word is not
 } {*}$::mf::common -body {
@@ -113,20 +121,92 @@ test chatmail-a-stranger-s-request-is-a-question {
     set out
 } -result {{0 {}} 1 {1 transport} 1 {1 transport} 1}
 
+test chatmail-a-contact-s-request-says-so-itself {
+    just linked, the gateway not in the roster yet, strangers off: the request the gateway marks as a contact's is approved unasked and their mail is shown; one without the mark, or with it from a domain that is no mail gateway, is a question
+} {*}$::mf::common -body {
+    ::st::up
+    c roster StoreItem [j item -jid delta.example.net -subscription remove]
+    set out {}
+    foreach {from mark} [list [::st::carol] {-contact true} {dave\40example.com@delta.example.net} {} {eve\40example.com@evil.example} {-contact true}] {
+        set ::_emitted {}
+        c conn feed [j presence -type subscribe -from $from { j mail -ns $::mf::NS {*}$mark }]
+        ::mf::pump
+        lappend out [lmap e $::_emitted {
+            if {[dict getdef $e -jid ""] ne $from || [dict getdef $e -type ""] ne "subscribe"} continue
+            dict get $e -preauth }]
+    }
+    ::st::feed [::st::mail hello {-contact true}]
+    lappend out [::st::bodies]
+} -result {1 0 0 hello}
+
+test chatmail-kept-requests-come-before-the-gateway-has-spoken {
+    at the sign-in the server hands over kept requests, and a first mail, before the domain has answered what it is: those the gateway marks as contacts' wait for that and are approved, the stranger's is a question, the marked mail is shown; where the domain never answers they are questions in the end
+} {*}$::mf::common -body {
+    c setting set -key messages_from_strangers -value 0
+    set out {}
+    set asks { lsort [lmap e $::_emitted { if {[dict getdef $e -type ""] ne "subscribe" || ![dict exists $e -preauth]} continue; list [string range [dict get $e -jid] 0 2] [dict get $e -preauth] }] }
+    set kept {
+        foreach {who mark} {ann1 {-contact true} bea1 {-contact true} str1 {}} {
+            c conn feed [j presence -type subscribe -from [::mf::contact c $who@example.com] { j mail -ns $::mf::NS {*}$mark }]
+        }
+    }
+    c roster StoreItem [j item -jid delta.example.net -subscription both]
+    set ::_emitted {}
+    c conn fire_ready 0
+    eval $kept
+    lappend out [eval $asks]
+    ::mf::pump
+    lappend out [eval $asks]
+    # The same with no gateway that answers.
+    foreach k [concat [c chatmail Keys gw/*] [c chatmail Keys contact/*] [c chatmail Keys home]] { c chatmail Del $k }
+    set [info object namespace c.chatmail]::Gw {}
+    set [info object namespace c.chatmail]::Served 0
+    set ::_emitted {}
+    foreach who {cat1 dan1} { c conn feed [j presence -type subscribe -from [::mf::contact c $who@example.com] { j mail -ns $::mf::NS -contact true }] }
+    lappend out [eval $asks]
+    c chatmail EarlyEnd
+    lappend out [eval $asks]
+} -result {{} {{ann 1} {bea 1} {str 0}} {} {{cat 0} {dan 0}}}
+
+test chatmail-a-plain-message-with-the-mark-stays-plain {
+    a message the gateway opened itself comes as an ordinary one with an empty <mail contact='true'/>: shown with strangers off, its correction and reaction taken, its sender a contact; the same without the mark is a stranger's
+} {*}$::mf::common -body {
+    ::st::up
+    set send [list apply {{id mark kids} {
+        ::st::feed [j message -type chat -from [::st::carol] -to ann@example.net -id $id {
+            foreach k $kids { j #as-is $k }
+            j origin-id -ns urn:xmpp:sid:0 -id $id
+            if {$mark} { j mail -ns $::mf::NS -contact true }
+        }]
+    }}]
+    {*}$send p0 0 [list [j body -body "not marked"]]
+    set out [list [::st::bodies] [lindex [::st::asked] 0]]
+    # A stranger's, with the element and no word: asked about, not shown.
+    set ::_emitted {}
+    ::st::feed [j message -type chat -from [::st::carol] -to ann@example.net -id q0 { j body -body "a stranger's"; j mail -ns $::mf::NS }]
+    lappend out [::st::bodies] [llength [lindex [::st::asked] 0]] [c chatmail Get peer/carol@example.com]
+    {*}$send p1 1 [list [j body -body "helo"]]
+    {*}$send p2 1 [list [j body -body "hello"] [j replace -ns urn:xmpp:message-correct:0 -id p1]]
+    {*}$send p3 1 [list [j reactions -ns urn:xmpp:reactions:0 -id p1 { j reaction -body \U1F44D }]]
+    set row [lindex [c message messagestore rows [::st::carol]] end]
+    lappend out [::st::bodies] [llength [dict get [lindex [c message messagestore get ids [::st::carol] [list [dict get $row timestamp]]] 0] reactions]] \
+        [c chatmail KeptOut carol@example.com]
+} -result {{} {} {} 1 {} hello 2 0}
+
 test chatmail-other-gateways-vouch-as-before {
     a gateway that is none of mail's (a Telegram one), before and after it said what it is, vouches for its users; so does one with a Matrix user's escaped address
 } {*}$::mf::common -body {
     ::st::up
     foreach d {tg.example.net mx.example.net} { c roster StoreItem [j item -jid $d -subscription both] }
     set out {}
-    foreach from [list 12345@tg.example.net {\40eve\3aexample.com@mx.example.net}] {
+    foreach from [list 12345@tg.example.net {\40eve\3aexample.com@mx.example.net} {bob\40host@tg.example.net}] {
         foreach t {before after} {
             ::st::feed [j message -type chat -from $from -id $t { j body -body $t }]
         }
         lappend out [::st::bodies $from]
     }
     set out
-} -result {{before after} {before after}}
+} -result {{before after} {before after} {before after}}
 
 test chatmail-strangers-in-the-archive-by-each-mail-s-word {
     archived mails are judged each by the gateway's word on it
@@ -169,13 +249,6 @@ test chatmail-the-locked-tier-has-the-same-rule {
         [{*}$told {dave\40example.com@tg.example.net} {}]
 } -result {{{carol\40example.com@delta.example.net}} 1 0 1 1 1}
 
-# What the app is asked about, and the request notices of the chat.
-proc ::st::asked {} {
-    list [lmap e $::_emitted {
-        if {[dict getdef $e -type ""] ne "subscribe" || ![dict exists $e -preauth]} continue
-        list [dict get $e -jid] [dict get $e -preauth] [dict get $e -nick]
-    }] [llength [lsearch -all [lmap r [c message messagestore rows [carol]] { dict getdef $r notice "" }] *subscription_request*]]
-}
 proc ::st::nick {st} { dict set st children [linsert [dict get $st children] end [j nick -ns http://jabber.org/protocol/nick -body Carol]]; return $st }
 
 test chatmail-a-stranger-s-first-mail-asks-once {
@@ -197,6 +270,28 @@ test chatmail-a-stranger-s-first-mail-asks-once {
     ::mf::pump
     lappend out [::st::asked] [::st::bodies] [expr {[llength [::mf::mails c]] - $mails}]
 } -result {{{{{carol\40example.com@delta.example.net} 0 Carol}} 1} {} 0 1 {{} 1} {} 0}
+
+test chatmail-a-flood-of-strangers-is-a-handful-of-questions {
+    forty strangers in one day are twenty questions; a day later one of those left out asks with their next mail; of those asked about no more than ASKED_MAX are remembered, the oldest forgotten first, and a full list keeps nobody new out
+} {*}$::mf::common -body {
+    ::st::up
+    set ask [list apply {{who} {
+        c chatmail AskAbout [j message -type chat -from [::mf::contact c $who@example.com] { j mail -ns $::mf::NS -from $who@example.com }]
+        ::mf::pump
+    }}]
+    set count { llength [lsearch -all [lmap e $::_emitted { dict getdef $e -type "" }] subscribe] }
+    set ::_emitted {}
+    for {set i 0} {$i < 40} {incr i} { {*}$ask s$i }
+    set out [list [eval $count] [llength [c chatmail Keys ask/*]]]
+    foreach k [c chatmail Keys ask/*] { c chatmail Put $k [dict replace [c chatmail Get $k] at [expr {[clock seconds] - 90000}]] }
+    set ::_emitted {}
+    {*}$ask s39
+    lappend out [eval $count]
+    for {set i 0} {$i < 500} {incr i} { c chatmail Put ask/old$i@example.com [dict create state done at [expr {1000 + $i}] nick ""] }
+    set ::_emitted {}
+    {*}$ask late
+    lappend out [eval $count] [llength [c chatmail Keys ask/*]] [llength [c chatmail Keys ask/late@example.com]] [llength [c chatmail Keys ask/old0@example.com]]
+} -result {20 20 1 1 500 1 0}
 
 test chatmail-a-yes-to-a-stranger-lets-them-in {
     the user accepts: subscribed and a subscribe of ours go out, their next mail is shown, no second question

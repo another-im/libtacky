@@ -222,8 +222,12 @@ tacky::type tacky_serverclock {
         # check our server's certificate has, but a server's broken
         # answer (a local time written as UTC): none.
         if {![plausible_offset $us]} { return "" }
+        # Our own clock was set back between the question and the answer:
+        # the answer proves nothing.
+        if {$slack < 0} { return "" }
         set band $::tacky_serverclock::OffsetDeadbandUs
-        set from [expr {[string is wide -strict $old] ? $old : 0}]
+        set from 0
+        if {[string is wide -strict $old]} { set from $old }
         if {abs($us - $from) <= $slack} {
             set us $from
         } else {
