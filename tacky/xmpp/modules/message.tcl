@@ -5070,11 +5070,17 @@ tacky::type tacky_message {
         }
         if {![$self TagLive $tag]} return
         if {$next eq ""} {
-            {*}$callback [dict get [$self GetLocal $chatJid $before $after $limit [lindex $ask 9]] messages]
+            set rows [dict get [$self GetLocal $chatJid $before $after $limit [lindex $ask 9]] messages]
+            if {[dict getdef $mamResult error_condition ""] eq "store-failed" && $onerror ne "" && ![llength $rows]} {
+                {*}$onerror [$self ArchiveErrorText store-failed]
+                return
+            }
+            {*}$callback $rows
             return
         }
         $client mam queryChat $chatJid -max $limit [expr {$direction eq "older" ? "-before" : "-after"}] $next \
-            -command [mymethod ReadPastWithheld $ask $direction [expr {$page + 1}]]
+            -command [$client mam answering [mymethod ReadPastWithheld $ask $direction [expr {$page + 1}]] \
+                [tacky_onerror $client message history $callback $onerror]]
     }
 
     # Whether a carrier ("Carriers") took a stranger's archived message for
@@ -5238,7 +5244,7 @@ tacky::type tacky_message {
         set q [if {$since eq ""} {list -max 50 -before ""} else {
             list -max [$self WalkMax $ForwardPageMax] -start [FormatTimestampISO [$self ToServerClock [expr {$since - $DroppedMarginUs}]]]
         }]
-        $client mam queryChat $jid {*}$q -command [mymethod OnDropped $jid $DroppedSeq $q 1 0]
+        $client mam queryChat $jid {*}$q -command [$client mam answering [mymethod OnDropped $jid $DroppedSeq $q 1 0] ""]
     }
 
     method OnDropped {jid run q page count mamResult} {
@@ -5267,7 +5273,7 @@ tacky::type tacky_message {
             set more 0
         } elseif {$more && $page < $DroppedPagesMax} {
             $client mam queryChat $jid {*}$q -after $last \
-                -command [mymethod OnDropped $jid $run $q [expr {$page + 1}] $count]
+                -command [$client mam answering [mymethod OnDropped $jid $run $q [expr {$page + 1}] $count] ""]
             return
         }
         dict unset DroppedAsking $jid
@@ -17274,6 +17280,7 @@ tacky::type tacky_message {
             service-unavailable     -
             feature-not-implemented { return "This server keeps no message archive" }
             forbidden               { return "You do not have access to that archive" }
+            store-failed            { return "The messages could not be saved on this device" }
             default                 { return "Couldn't reach the message archive" }
         }
     }
@@ -17931,11 +17938,15 @@ tacky::type tacky_message {
             }
         }
 
+        # The archive is asked from here on (mam `answering`).
+        set callback [$client mam telling $callback]
+        set last [tacky_onerror $client message history $callback $onerror]
+
         # Below what our own archive holds for a chat whose contact keeps
         # an archive of its own: the page is the contact's (gwhistory.tcl).
         if {$before ne "" && ![llength $localMessages] && !$bounded
                 && [GatewayScope $scope] && [$gwhistory beyondFloor $chatJid $before]} {
-            $gwhistory back $chatJid $before $limit $scope [mymethod TagLive $tag] $callback
+            $gwhistory back $chatJid $before $limit $scope [mymethod TagLive $tag] $callback $last
             return
         }
 
@@ -18031,9 +18042,9 @@ tacky::type tacky_message {
             lappend mamArgs -before $cursorId
         }
 
-        lappend mamArgs -command [mymethod RoomInfoFirst [mymethod OnFetch $chatJid $before $after \
+        lappend mamArgs -command [mymethod RoomInfoFirst [$client mam answering [mymethod OnFetch $chatJid $before $after \
             $limit $callback $onerror $tag $direction $wasBounded $cursorId \
-            $attempt $scope 1]]
+            $attempt $scope 1] [tacky_onerror $client message history $callback $onerror]]]
 
         $client mam queryChat $chatJid {*}$mamArgs
     }
@@ -18173,9 +18184,9 @@ tacky::type tacky_message {
             if {$nextCursor ne ""} {
                 set rsmFlag [expr {$direction eq "older" ? "-before" : "-after"}]
                 $client mam queryChat $chatJid -max $limit $rsmFlag $nextCursor \
-                    -command [mymethod RoomInfoFirst [mymethod OnFetch $chatJid $before $after $limit \
+                    -command [mymethod RoomInfoFirst [$client mam answering [mymethod OnFetch $chatJid $before $after $limit \
                         $callback $onerror $tag $direction $wasBounded "" \
-                        $attempt $scope [expr {$page + 1}]]]
+                        $attempt $scope [expr {$page + 1}]] [tacky_onerror $client message history $callback $onerror]]]
                 return
             }
         }
@@ -18198,7 +18209,8 @@ tacky::type tacky_message {
             if {$direction eq "older" && !$cancelled && [GatewayScope $scope]
                     && [$gwhistory ownFloor $chatJid $before]
                     && ![llength [dict get $local messages]]} {
-                $gwhistory back $chatJid $before $limit $scope [mymethod TagLive $tag] $callback
+                $gwhistory back $chatJid $before $limit $scope [mymethod TagLive $tag] $callback \
+                    [tacky_onerror $client message history $callback $onerror]
                 return
             }
         } else {
@@ -18372,8 +18384,9 @@ tacky::type tacky_message {
         # remote: fetch from server first, then get around
         $client mam queryChat $chatJid \
             -start [FormatTimestampISO [$self ToServerClock $date]] -max $limit \
-            -command [mymethod RoomInfoFirst [mymethod OnGoto $chatJid $date $limit $callback $onerror \
-                $tag $scopeOpt]]
+            -command [mymethod RoomInfoFirst [$client mam answering \
+                [mymethod OnGoto $chatJid $date $limit [$client mam telling $callback] $onerror $tag $scopeOpt] \
+                [tacky_onerror $client message goto $callback $onerror]]]
     }
 
     method OnGoto {chatJid date limit callback onerror tag scopeOpt mamResult} {
@@ -18458,6 +18471,7 @@ tacky::type tacky_message {
         set id [dict getdef $args -id ""]
         set command [dict getdef $args -command ""]
         set onerror [tacky_onerror $client message fetch $command [dict getdef $args -onerror ""]]
+        set command [$client mam telling $command]
         if {$chat eq "" || $id eq ""} {
             return -code error -errorcode {TACKY MESSAGE ARGS} "message fetch: -jid and -id are required"
         }
@@ -18474,7 +18488,7 @@ tacky::type tacky_message {
             }
         }
         $client mam queryChat $chat -ids [list $id] -max 1 \
-            -command [mymethod RoomInfoFirst [mymethod OnFetchById $chat $id $command]]
+            -command [mymethod RoomInfoFirst [$client mam answering [mymethod OnFetchById $chat $id $command] ""]]
         return
     }
 
@@ -18489,7 +18503,7 @@ tacky::type tacky_message {
         if {[dict exists $result error]} {
             if {[dict getdef $result error_condition {}] eq "feature-not-implemented"} {
                 if {[catch {$client mam queryChat $chat -after $id -max 1 \
-                        -command [mymethod OnFetchAfter $chat $id $command]}]} {
+                        -command [$client mam answering [mymethod OnFetchAfter $chat $id $command] ""]}]} {
                     $self FetchAnswer $chat $id $command
                 }
                 return
@@ -18507,7 +18521,7 @@ tacky::type tacky_message {
         set before [if {$next ne ""} {xsearch $next -get @id}]
         if {$next ne "" && ($before eq "" || $before eq $id)} { $self FetchAnswer $chat $id $command; return }
         if {[catch {$client mam queryChat $chat -before $before -max 1 \
-                -command [mymethod OnFetchPage $chat $id $command]}]} {
+                -command [$client mam answering [mymethod OnFetchPage $chat $id $command] ""]}]} {
             $self FetchAnswer $chat $id $command
         }
     }
@@ -18777,6 +18791,7 @@ tacky::type tacky_message {
             }
         }
 
+        set callback [$client mam telling $callback]
         switch -exact -- $source {
             local {
                 $self LocalSearch $chatJid $query $limit \
@@ -18789,11 +18804,11 @@ tacky::type tacky_message {
                     return
                 }
                 $self MamSearch $chatJid $query $limit "" $opts(-field) \
-                    [mymethod OnSearchBoth $chatJid $query $limit $tag $callback]
+                    [$client mam answering [mymethod OnSearchBoth $chatJid $query $limit $tag $callback] $onerror]
             }
             remote {
                 $self MamSearch $chatJid $query $limit $beforeId $opts(-field) \
-                    [mymethod OnSearch $chatJid $query $callback $onerror $tag]
+                    [$client mam answering [mymethod OnSearch $chatJid $query $callback $onerror $tag] $onerror]
             }
             default {
                 error "search: unknown -source \"$source\""

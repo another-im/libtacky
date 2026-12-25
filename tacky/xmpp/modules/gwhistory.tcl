@@ -187,7 +187,7 @@ tacky::type tacky_gwhistory {
     # brings is stored as history, and $callback hears the stored rows
     # before $before, as a page from our own archive would answer. $live is
     # a command answering whether the caller still waits (a tag cancelled).
-    method back {chat before limit scope live callback} {
+    method back {chat before limit scope live callback onerror} {
         set st [$self State $chat]
         if {[dict getdef $st back_done 0]} {
             $self Answer $chat $before $limit $scope $live $callback
@@ -205,17 +205,23 @@ tacky::type tacky_gwhistory {
             if {$endTs ne ""} { lappend q -end [FormatTimestampISO [expr {[$message ToServerClock $endTs] - 1}]] }
             lappend q -before ""
         }
-        $client mam query {*}$q \
-            -command [mymethod OnBack $chat $before $limit $scope $live $callback 1]
+        $client mam query {*}$q -command [$client mam answering \
+            [mymethod OnBack $chat $before $limit $scope $live $callback $onerror 1] $onerror]
     }
 
-    method OnBack {chat before limit scope live callback page res} {
+    method OnBack {chat before limit scope live callback onerror page res} {
         if {[dict exists $res error]} {
             # An id the archive no longer knows: the time bound next time.
             if {[dict getdef $res error_condition ""] eq "item-not-found"} {
                 $self Put $chat oldest_id ""
             }
             $self Refused $chat $res
+            # A page not saved is not the start of the chat.
+            if {[dict getdef $res error_condition ""] eq "store-failed" && $onerror ne "" && [{*}$live]
+                    && ![llength [dict get [$message GetLocal $chat $before "" $limit $scope] messages]]} {
+                {*}$onerror [$message ArchiveErrorText store-failed]
+                return
+            }
             $self Answer $chat $before $limit $scope $live $callback
             return
         }
@@ -234,8 +240,8 @@ tacky::type tacky_gwhistory {
                 && $first ne "" && $page < $MaxBackPages} {
             $client mam query -to $chat -max [expr {min(max($limit, 1), $MaxPage)}] \
                 -before $first \
-                -command [mymethod OnBack $chat $before $limit $scope $live $callback \
-                    [expr {$page + 1}]]
+                -command [$client mam answering [mymethod OnBack $chat $before $limit $scope $live $callback \
+                    $onerror [expr {$page + 1}]] $onerror]
             return
         }
         {*}$callback [dict get $local messages]
