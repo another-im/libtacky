@@ -453,4 +453,40 @@ test guard-matrix-a-service-that-is-no-gateway-by-its-identity-is-none \
         lmap d {feature.example ident.example mx.example} { c matrix IsMatrix bob%matrix.org@$d }
     } -result {0 0 1}
 
+# C with bob's chat known encrypted, and its account's gateway another domain
+# since; nothing says of bob's what it is. LINES 1: the chat known by its lines
+# alone.
+proc ::mxg::elsewhere {cl lines} {
+    $cl matrix SetA gw mx.moved
+    set [lindex [$cl matrix info vars Gw] 0] [dict create]
+    if {!$lines} return
+    foreach k [$cl matrix Keys room/*] { $cl matrix Del $k }
+    foreach v {JidRoom PlainKnown LinesKnown} {
+        set var [lindex [$cl matrix info vars $v] 0]
+        if {$var ne ""} { set $var [dict create] }
+    }
+}
+
+test guard-matrix-a-chat-known-encrypted-at-another-domain-than-the-gateways-stays-shut \
+    {bob's DM is known encrypted, by its room's row or by its lines alone, and its domain is not, or not yet, known as the account's gateway, online and in a process with no network: a line, a correction, a file and a reaction do not go in the clear, and the line says why} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set first [c message send -chat $::mxg::BOBJID -body "sealed one"]
+        ::mxg::pump
+        set ::mxg::Features 0
+        set out {}
+        foreach lines {0 1} {
+            ::mxg::elsewhere c $lines
+            lappend out [lindex [::mxg::nothingInClear c] end] [::mxg::inClear c]
+        }
+        lappend out [lsort -unique [lrange [::mxg::field c $::mxg::BOBJID server_status] 1 end]]
+        c conn fire_disconnect gone
+        c message send -chat $::mxg::BOBJID -body "offline"
+        ::mxg::pump
+        c conn fire_ready 0
+        ::mxg::pump
+        lappend out [::mxg::inClear c] [dict get [c message messagestore rowAt $::mxg::BOBJID $first] body] \
+            [llength [lsearch -all [lmap e [::mxg::events message <Status>] { dict getdef $e -error "" }] "*not sent in the clear*"]]
+    } -result {1 {} 1 {} failed {} {sealed one} 5}
+
 cleanupTests

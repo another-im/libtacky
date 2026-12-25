@@ -960,7 +960,7 @@ tacky::type tacky_matrix {
     # create encrypted (matrix_encrypt_dms).
     method Routes {chat} {
         if {![$self Enabled]} { return 0 }
-        if {![$self IsMatrix $chat]} { return [$self IsMegolm $chat] }
+        if {![$self IsMatrix $chat]} { return [expr {[$self IsMegolm $chat] || [$self SealedElsewhere $chat]}] }
         set b [Bare $chat]
         set room [dict getdef $JidRoom $b ""]
         if {$room ne ""} {
@@ -979,6 +979,18 @@ tacky::type tacky_matrix {
         if {[$self ChatWasEncrypted $b]} { return 1 }
         if {[string match {*\?join} $chat] || [RoomShaped $b]} { return 0 }
         return [$self EncryptDms]
+    }
+
+    # Whether CHAT, which is neither the gateway's nor a Megolm chat between
+    # XMPP accounts, is known here encrypted through a gateway: by its room's
+    # row, or by lines of it where its JID is one a gateway makes. The queue
+    # takes what is sent there, and refuses it (Plan).
+    method SealedElsewhere {chat} {
+        if {[catch {Bare $chat} b]} { return 0 }
+        set r [$self Get room/[dict getdef $JidRoom $b ""]]
+        if {$r ne ""} { return [expr {![string is true -strict [dict getdef $r native 0]] && [$self ChatWasEncrypted $b]}] }
+        if {![RoomShaped $b] && [JidMxid $b] eq ""} { return 0 }
+        $self ChatWasEncrypted $b
     }
 
     # Whether ROOM of the bare JID B is encrypted: its row says so, or, in a
@@ -4578,6 +4590,10 @@ tacky::type tacky_matrix {
     method Plan {chat job} {
         # A file still being encrypted and uploaded: the queue waits for it.
         if {[dict get $job kind] eq "file" && [dict get $job content] eq ""} return
+        if {![$self IsMatrix $chat] && ![$self IsMegolm $chat] && [$self SealedElsewhere $chat]} {
+            $self Done $chat $job "this encrypted chat went through a gateway that is not the account's; not sent in the clear"
+            return
+        }
         set room [dict getdef $JidRoom [Bare $chat] ""]
         # The room's members are asked again when the last <room-info/>
         # answer is five minutes old, or a MUC presence of the room came
