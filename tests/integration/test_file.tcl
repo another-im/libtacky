@@ -413,13 +413,12 @@ namespace eval ::test::file_int {
     # server percent-encodes it into the url, and the other side shows the
     # letters and opens the same bytes. (No space: ejabberd's slot names one
     # "_", the server's choice, not ours.)
-    # notMongoose: the PUT URL MongooseIM 6.10.0 signs for a name outside
-    # ASCII (its path percent-encoded, as every server writes it) is
-    # refused by its S3 store with 403, the signature's path not the one
-    # the store checks (rig, 2026-12-14); a name in ASCII goes through.
+    # MongooseIM (to 6.13.0) signs a name the url must escape twice escaped,
+    # and its S3 store refuses the PUT with 403: the file goes under a plain
+    # name there (file.tcl PlainNamePut), so its url does not name it.
     test file-int-unicode-name-survives \
         {a file sent with a Cyrillic -name reaches juliet under that name, its url naming it too, and opens to the same bytes} \
-        {*}$common -constraints {withServer httpsUpload notMongoose} -body {
+        {*}$common -constraints {withServer httpsUpload} -body {
             variable ROMEO
             variable JULIET
             set dir [file join [::tcltest::temporaryDirectory] file-int-uni-[pid]]
@@ -448,7 +447,9 @@ namespace eval ::test::file_int {
                 -onerror [list apply {{var m} { set $var $m }} $var]
             wait_var $var $::test::file_int::TIMEOUT
             set back [$acc file read -url $aurl]
-            list [expr {[dict get $a name] eq $name}] [expr {[attachment_url_name $aurl] eq $name}] \
+            list [expr {[dict get $a name] eq $name}] \
+                [expr {$::env(TACKY_SERVER) eq "mongoose" ? [regexp {^[0-9a-f]{16}\.png$} [attachment_url_name $aurl]]
+                    : [attachment_url_name $aurl] eq $name}] \
                 [string first _ [attachment_basename $aurl]] [set $var] \
                 [expr {$back eq [encoding convertto utf-8 $plain]}]
         } -result {1 1 -1 ok 1}

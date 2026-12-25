@@ -75,6 +75,24 @@ namespace eval ::test::eph_int {
         server_tacky_destroy
     }
 
+    # OMEMO on both ways between romeo and juliet, every device of the case
+    # on the lists the others hold: each case's devices are new, and what is
+    # sealed before a list has come is not sealed for the new device (seen
+    # on MongooseIM, whose publish of a list takes five round trips).
+    proc omemoBoth {} {
+        variable ROMEO
+        variable JULIET
+        variable B
+        set ro [tacky client $ROMEO]
+        set ju [tacky client $JULIET]
+        $ro omemo set_enabled -jid $JULIET -value 1
+        $ju omemo set_enabled -jid $ROMEO -value 1
+        foreach {c peer jid} [list $ro $ju $JULIET $ju $ro $ROMEO $B $ju $JULIET $ju $B $ROMEO $ro $B $ROMEO $B $ro $ROMEO] {
+            waitUntil {[$peer omemo device_id] ni {"" 0}
+                && [$peer omemo device_id] in [$c omemo device_list -jid $jid]} 40000
+        }
+    }
+
     proc row {c chat body} {
         foreach m [dict get [$c message messagestore get latest $chat] messages] {
             if {[::test::helpers::msgText $m] eq $body} { return $m }
@@ -176,8 +194,7 @@ namespace eval ::test::eph_int {
             variable JULIET
             variable TIMEOUT
             set ju [tacky client $JULIET]
-            [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 1
-            $ju omemo set_enabled -jid $ROMEO -value 1
+            omemoBoth
             tacky ephemeral set_timer -acc $ROMEO -jid $JULIET -seconds 600
             waitUntil {[timer $ju $ROMEO] == 600}
             set body "sealed and vanishing [clock milliseconds]"
@@ -210,8 +227,7 @@ namespace eval ::test::eph_int {
             variable TIMEOUT
             variable Wire
             set ju [tacky client $JULIET]
-            [tacky client $ROMEO] omemo set_enabled -jid $JULIET -value 1
-            $ju omemo set_enabled -jid $ROMEO -value 1
+            omemoBoth
             set Wire {}
             trace add execution ::tacky::xmpp::session::send enter ::test::eph_int::onSend
             try {
