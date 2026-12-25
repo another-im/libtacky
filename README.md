@@ -52,7 +52,8 @@ of it, with the Tcl reference and the guides under `docs/`. The handbook
 
 [docs/features.md](docs/features.md) has one row per specification with its
 status. Our own extensions (`https://ns.another.im/*`) are specified under
-[docs/protocol/](docs/protocol/README.md).
+[docs/protocol/](docs/protocol/README.md); [docs/out-of-standard.md](docs/out-of-standard.md)
+tells in plain words what we do outside the standards.
 
 | status | meaning | specifications |
 |---|---|---:|
