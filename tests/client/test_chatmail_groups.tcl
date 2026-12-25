@@ -176,6 +176,85 @@ test chatmail-a-refused-group-message-fails {
     set out
 } -result {pending pending failed 0 pending pending failed 0}
 
+# STANZA's ciphertext moved to URL, as the gateway hands over a large mail.
+proc ::cg::byUrl {stanza url} {
+    set ct [binary decode base64 [xsearch $stanza mail encrypted -get body]]
+    set ::mf::Blobs($url) $ct
+    dict set stanza children [lmap n [dict get $stanza children] {
+        if {[dict get $n tag] eq "mail"} {
+            dict set n children [lmap x [dict get $n children] {
+                if {[dict get $x tag] eq "encrypted"} { set x [j encrypted -url $url -size [string length $ct]] }
+                set x
+            }]
+        }
+        set n
+    }]
+    return $stanza
+}
+# The account's catch-up brings STANZAS, a page.
+proc ::cg::caught {args} {
+    set n 0
+    c message CatchupPage [dict create messages [lmap s $args {
+        j result -ns urn:xmpp:mam:2 -id arch[incr n]-[clock microseconds] {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp [rfc3339 [expr {[clock seconds] - 30 + $n}]]
+                j #as-is [dict replace $s ns jabber:client]
+            }
+        }
+    }]] ""
+    ::mf::pump
+}
+
+test chatmail-a-fellow-member-is-no-stranger-in-the-group {
+    with messages_from_strangers off, carol, whom we have never written to, is in a group bob made: what she writes in it is shown there, live, from the archive, large (by url, also when the first fetch fails) and with her receipt; her mail to us alone, one in the group signed by another key, and one of a group we are not in leave nothing
+} {*}$::mf::common -body {
+    ::cg::hello
+    c setting set -key messages_from_strangers -value 0
+    foreach who {carol mallory} { set ::cg::Fellows($who) [::tacky::openpgp keygen X carol@example.com] }
+    set to {ann@example.net carol@example.com}
+    ::cg::says $to [dict create text start] {} {} [list [c ox fingerprint] [dict get $::cg::Fellows(carol) fpr]]
+    set team [dict create id $::cg::Gid name Team]
+    # As core writes every mail: its own Autocrypt header inside.
+    set mail [list apply {{who group text {url ""}} {
+        set k [dict get $::cg::Fellows($who) secret]
+        set o [dict create to [expr {[llength $group] ? {ann@example.net bob@example.org} : {ann@example.net}}] text $text \
+            autocrypt [::tacky::xmpp::chatmail::autocrypt header carol@example.com [dict get $::cg::Fellows($who) public]]]
+        if {[llength $group]} { dict set o group $group }
+        set s [::cg::mail carol@example.com $k $o]
+        if {$url ne ""} { set s [::cg::byUrl $s $url] }
+        return $s
+    }}]
+    set U https://upload.example.org/get/
+    ::cg::feed c [{*}$mail carol $team live]
+    ::cg::feed c [{*}$mail carol {} "to you alone"]
+    ::cg::feed c [{*}$mail mallory $team forged]
+    ::cg::feed c [{*}$mail carol [dict create id zyxwvutsrqp name Other] elsewhere]
+    set out [list [::cg::bodies c $::cg::Room]]
+    ::cg::caught [{*}$mail carol $team archived] [{*}$mail carol {} "to you alone, archived"] [{*}$mail mallory $team "forged, archived"] \
+        [{*}$mail carol $team "archived, large" ${U}a]
+    lappend out [lsort [lmap b [::cg::bodies c $::cg::Room] { if {$b in {start live}} continue; set b }]]
+    ::cg::feed c [{*}$mail carol $team large ${U}b]
+    ::cg::feed c [{*}$mail carol {} "large, to you alone" ${U}c]
+    lappend out [lindex [::cg::bodies c $::cg::Room] end]
+    set ::mf::Status(${U}d) 500
+    ::cg::feed c [{*}$mail carol $team "large, later" ${U}d]
+    lappend out [lindex [::cg::bodies c $::cg::Room] end] [llength [c chatmail Keys wait/*]]
+    unset ::mf::Status(${U}d)
+    c conn fire_disconnect gone
+    c conn clear
+    ::mf::up c
+    lappend out [lindex [::cg::bodies c $::cg::Room] end] [llength [c chatmail Keys wait/*]]
+    # Her receipt for our line names the group by the message alone.
+    c message send -chat $::cg::Room -body "ours"
+    ::mf::pump
+    set row [lindex [::cg::rows c $::cg::Room] end]
+    ::cg::feed c [::cg::mail carol@example.com [dict get $::cg::Fellows(carol) secret] [dict create to {ann@example.net} autocrypt [::tacky::xmpp::chatmail::autocrypt header carol@example.com [dict get $::cg::Fellows(carol) public]] mdn_for [list [dict get $row own_id]]]]
+    lappend out [dict get [lindex [::cg::rows c $::cg::Room] end] remote_status]
+    lappend out [llength [c message messagestore rows [::mf::contact c carol@example.com]]] \
+        [llength [c message messagestore rows zyxwvutsrqp@delta.example.net?join]] \
+        [llength [lsort -unique [lmap r [::cg::rows c $::cg::Room] { dict get $r body }]]]/[llength [::cg::rows c $::cg::Room]]
+} -result {{start live} {archived {archived, large}} large large 1 {large, later} 0 read 0 0 7/7}
+
 test chatmail-a-removal-as-core-states-it {
     carol removed: the mail goes to her too, but To names who is left and Chat-Group-Past-Members her, removed later than she was added though both were in one second (chat.rs:3469-3490 MAX(add_timestamp+1, now)); the next mails go on saying so, for 60 days (mimefactory.rs:668)
 } {*}$::mf::common -body {
