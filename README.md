@@ -60,10 +60,10 @@ tells in plain words what we do outside the standards.
 
 | status | meaning | specifications |
 |---|---|---:|
-| 🔵 MOSTLY | implemented and tested, not checked by hand against other software | 167 |
-| 🟡 WIP | partly implemented or partly tested | 22 |
+| 🔵 MOSTLY | implemented and tested, not checked by hand against other software | 169 |
+| 🟡 WIP | partly implemented or partly tested | 19 |
 | 🔴 TODO | not implemented, at most reserved in the API | 0 |
-| 🟢 DONE | checked by hand; set by a maintainer | 20 |
+| 🟢 DONE | checked by hand; set by a maintainer | 21 |
 | ⛔ NOT SUPPORTED | deliberately not implemented | 2 |
 
 ## How it fits together
@@ -177,7 +177,7 @@ and server, the cases that run and those skipped, with the reason, and the
 cases no server runs. `make stats` regenerates it, from a
 `tests/servers/sharded.sh all` run with `RIG_LOGS=_build/shards`.
 
-Of the specifications, 20 are marked DONE: a maintainer has checked them by
+Of the specifications, 21 are marked DONE: a maintainer has checked them by
 hand. The others are tested by the suites above alone.
 
 <!-- stats:summary -->
