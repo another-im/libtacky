@@ -172,14 +172,18 @@ test chatmail-a-plain-message-with-the-mark-stays-plain {
         }]
     }}]
     {*}$send p0 0 [list [j body -body "not marked"]]
-    set out [list [::st::bodies]]
+    set out [list [::st::bodies] [lindex [::st::asked] 0]]
+    # A stranger's, with the element and no word: asked about, not shown.
+    set ::_emitted {}
+    ::st::feed [j message -type chat -from [::st::carol] -to ann@example.net -id q0 { j body -body "a stranger's"; j mail -ns $::mf::NS }]
+    lappend out [::st::bodies] [llength [lindex [::st::asked] 0]] [c chatmail Get peer/carol@example.com]
     {*}$send p1 1 [list [j body -body "helo"]]
     {*}$send p2 1 [list [j body -body "hello"] [j replace -ns urn:xmpp:message-correct:0 -id p1]]
     {*}$send p3 1 [list [j reactions -ns urn:xmpp:reactions:0 -id p1 { j reaction -body \U1F44D }]]
     set row [lindex [c message messagestore rows [::st::carol]] end]
     lappend out [::st::bodies] [llength [dict get [lindex [c message messagestore get ids [::st::carol] [list [dict get $row timestamp]]] 0] reactions]] \
         [c chatmail KeptOut carol@example.com]
-} -result {{} hello 2 0}
+} -result {{} {} {} 1 {} hello 2 0}
 
 test chatmail-other-gateways-vouch-as-before {
     a gateway that is none of mail's (a Telegram one), before and after it said what it is, vouches for its users; so does one with a Matrix user's escaped address
