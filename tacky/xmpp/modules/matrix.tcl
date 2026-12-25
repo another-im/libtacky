@@ -2319,7 +2319,7 @@ tacky::type tacky_matrix {
             $self Query [list $sender] [mymethod OnOlmQueried $sender $content $key]
             return [expr {$key ne "" ? "wait" : ""}]
         }
-        $self OpenOlm $sender $content $b $found
+        $self OpenOlm $sender $content $b $found $key
         return
     }
 
@@ -2333,13 +2333,13 @@ tacky::type tacky_matrix {
             $self AsideTrim
             return
         }
-        if {[catch {$self OlmQueried $sender $content} err]} {
+        if {[catch {$self OlmQueried $sender $content $key} err]} {
             jlog inform "matrix: an Olm message from $sender dropped: $err"
         }
         $self ItemDone $key $sender
     }
 
-    method OlmQueried {sender content} {
+    method OlmQueried {sender content key} {
         set id [::tacky::olm account identity $Acc]
         set b [::tacky::xmpp::matrix::olm_body $content [dict get $id curve25519]]
         set found [$self DeviceByCurve $sender [dict get $b sender_key]]
@@ -2347,10 +2347,11 @@ tacky::type tacky_matrix {
             jlog inform "matrix: an Olm message from an unknown device of $sender dropped"
             return
         }
-        $self OpenOlm $sender $content $b $found
+        $self OpenOlm $sender $content $b $found $key
     }
 
-    method OpenOlm {sender content b found} {
+    # KEY is its inbox/ row, "" for none.
+    method OpenOlm {sender content b found {key ""}} {
         lassign $found dev d
         set sk [dict get $b sender_key]
         set id [::tacky::olm account identity $Acc]
@@ -2404,7 +2405,9 @@ tacky::type tacky_matrix {
         }
         # The ratchet, and what the message brought, in one commit (rule 5): a
         # device that dies between two would have moved past a room key it
-        # does not have, its message in the inbox opening no more.
+        # does not have, its message in the inbox opening no more. That row
+        # goes with it: found again, it would read as a broken session.
+        if {$key ne "" && [$self Has $key]} { lappend ops [$self DelOp $key] }
         set Along $ops
         try {
             $self OlmSays $sender $dev $d $plain $id

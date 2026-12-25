@@ -1258,4 +1258,21 @@ test guard-a-forward-that-names-a-device-we-know-replaces-one-that-names-none \
         set out
     } -result {{} @romeo:montague.lit @romeo:montague.lit}
 
+test guard-a-to-device-message-leaves-the-inbox-with-what-it-brought \
+    {after the commit that files a room key nothing is left in the inbox on the disk: a death there has no message to open again, and no new session is made for it} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        set ::mgx::left {}
+        proc ::mgx::filed {cmd code res op} {
+            if {[lindex $cmd 1] ne "commit" || ![string match *megolm_in/* $cmd]} return
+            lappend ::mgx::left [llength [lsearch -all -glob [dict keys [[d store] module_prefix [d account_id] matrix]] inbox/*]]
+        }
+        trace add execution [d store] leave ::mgx::filed
+        try {
+            c message send -chat $::mgx::ROMEO -body "one"
+            ::mgx::pump
+        } finally { trace remove execution [d store] leave ::mgx::filed }
+        list [lindex $::mgx::left 0] [::mgx::bodies d $::mgx::JULIET]
+    } -result {0 one}
+
 cleanupTests
