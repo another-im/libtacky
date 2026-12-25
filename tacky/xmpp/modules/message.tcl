@@ -1669,13 +1669,12 @@ tacky::type tacky_message {
             if {!$closed} {
                 set holes [dict getdef $acc peekHoles {}]
                 dict for {jid aboveMin} $holes {
-                    if {[dict exists $mins $jid] || ($floor ne "" && [dict exists $newest $jid]
-                            && $floor <= [dict get $newest $jid])} {
+                    if {[dict exists $mins $jid] || [$self PeekReaches $jid $newest $floor $ids]} {
                         $messagestore hole remove $jid older $aboveMin
                         dict unset holes $jid
                     }
                 }
-                dict set acc peekHoles [dict merge $holes [$self PlacePeekHoles $newest $floor $mins]]
+                dict set acc peekHoles [dict merge $holes [$self PlacePeekHoles $newest $floor $mins $ids]]
                 $self WalkFrontier set [dict get $acc anchorJid] $anchorSid [dict get $acc anchorTs] \
                     [dict getdef $acc provenFrom ""]
             }
@@ -1689,6 +1688,7 @@ tacky::type tacky_message {
         }
         dict set acc peekCounts $peekCounts
         if {$floor ne ""} { dict set acc peekFloor $floor }
+        dict set acc peekIds [dict merge [dict getdef $acc peekIds {}] $ids]
         if {$closed} {
             dict set acc mode forward
             dict set acc floor [dict getdef $acc peekFloor ""]
@@ -1784,21 +1784,32 @@ tacky::type tacky_message {
 
     # An `older` hole below a chat's oldest row on the peek's page, for
     # each chat the page brought rows for whose archive below that row is
-    # unknown: the page's floor is above the chat's newest stored citizen
+    # unknown: the page does not reach the chat's newest stored citizen
     # (the gap between them was not on the page), or the chat had none. A
-    # chat the floor reaches down to was proven contiguous by the page
+    # chat the page reaches down to was proven contiguous by the page
     # itself, and its reconnect bracket swept with it. $newest is the
     # store's chat -> newest citizen stamp map read before the page was
     # filed (CatchupAnchor). Returns chat -> the stamp the hole was placed
     # below, for the walk's settle to take back (SettleCatchup).
-    method PlacePeekHoles {newest floor mins} {
+    method PlacePeekHoles {newest floor mins ids} {
         set placed [dict create]
         dict for {jid minTs} $mins {
-            if {[dict exists $newest $jid] && $floor ne "" && $floor <= [dict get $newest $jid]} continue
+            if {[$self PeekReaches $jid $newest $floor $ids]} continue
             $messagestore hole add $jid older $minTs
             dict set placed $jid $minTs
         }
         return $placed
+    }
+
+    # Whether the peek's page reaches $jid's newest citizen from before it
+    # ($newest): its floor is below that row's stamp, or, where they are the
+    # same, the row itself is on the page ($ids) -- a second may hold both it
+    # and what the page left out.
+    method PeekReaches {jid newest floor ids} {
+        if {$floor eq "" || ![dict exists $newest $jid]} { return 0 }
+        set ts [dict get $newest $jid]
+        if {$floor != $ts} { return [expr {$floor < $ts}] }
+        dict exists $ids [$messagestore cursorServerId $jid after $ts]
     }
 
     # The oldest stamp of a send still pending and not on this stream
@@ -2612,6 +2623,10 @@ tacky::type tacky_message {
             }
         }
 
+        if {$mode eq "forward" && ![dict getdef $acc peekMet 0]} {
+            dict set acc peekMet [MeetsPeek $mamResult [dict getdef $acc peekIds {}]]
+        }
+
         set sweepFloor ""
         if {[dict exists $acc sweepFloor]} { set sweepFloor [dict get $acc sweepFloor] }
         # A page stored moves the frontier past it (WalkFrontier), in the
@@ -2685,6 +2700,24 @@ tacky::type tacky_message {
             || [dict get $mamResult first] eq ""}]
     }
 
+    # Whether a forward walk's page brought one of the peek's results
+    # ($peekIds, archive id -> 1): the walk has read the archive up to the
+    # peek then, and the peek read it from there to its end. By the ids, as
+    # stamps say nothing certain of the archive's order: a second may hold
+    # more messages than a page, and a server may archive one behind another
+    # with an earlier stamp. Up to the page's `last` only: beside one past
+    # it another may have been left out (mam.tcl PageEdge).
+    proc MeetsPeek {mamResult peekIds} {
+        if {![dict size $peekIds]} { return 0 }
+        set last [dict getdef $mamResult last ""]
+        foreach m [dict get $mamResult messages] {
+            set id [xsearch $m -get @id]
+            if {[dict exists $peekIds $id]} { return 1 }
+            if {$id eq $last} break
+        }
+        return 0
+    }
+
     # What of a page of 50 a page of the first walk was: all of one, but for
     # one asked shorter ($asked, WalkMax) or whose edge the next page brings
     # again (mam.tcl PageEdge), each by the lines it went on.
@@ -2747,11 +2780,12 @@ tacky::type tacky_message {
         if {[$self HoldForGap $acc $complete $reason]} return
         set forward [expr {[$self CatchupMode $acc] eq "forward"}]
         set peekHoles [dict getdef $acc peekHoles {}]
-        # A walk that reached the peek's page is complete whatever the
-        # server said: the peek proved the archive from its floor to now.
-        if {$forward && !$complete && [dict getdef $acc peekFloor ""] ne ""
-                && [dict getdef $acc top ""] ne ""
-                && [dict get $acc top] >= [dict get $acc peekFloor]} {
+        # A walk that met the peek is complete whatever the server said: the
+        # peek read the archive from there to its end (MeetsPeek). Not where
+        # what followed the peek went unread (OnGap).
+        set gapUnread [dict getdef $acc gapUnread ""]
+        set met [dict getdef $acc peekMet 0]
+        if {$forward && !$complete && $met && $gapUnread eq ""} {
             set complete 1
             set reason ""
         }
@@ -2765,34 +2799,28 @@ tacky::type tacky_message {
                 # unknown until the next connect walks again. Not for a
                 # chat the peek bracketed: above its rows the archive is
                 # proven to now, and below them its hole stands.
-                $self PlaceReconnectHoles [dict keys $peekHoles] \
-                    [dict getdef $acc top ""] [dict getdef $acc peekFloor ""]
+                set top [dict getdef $acc top ""]
+                set peekFloor [dict getdef $acc peekFloor ""]
+                if {$gapUnread ne ""} {
+                    # Read up to the gap, which lies above every chat.
+                    if {$met || $gapUnread eq "read"} { $self SweepProvenHoles $acc }
+                    $self PlaceReconnectHoles {} $top
+                } elseif {$top ne "" && $peekFloor ne "" && $top >= $peekFloor} {
+                    # Its rows stand among the peek's by their stamps, and it
+                    # has not met the peek: its pages' sweeps may have taken
+                    # the peek's holes, and no stamp says which chat is
+                    # proven.
+                    $self KeepPeekHoles $peekHoles
+                    $self PlaceReconnectHoles [dict keys $peekHoles] $top
+                } else {
+                    $self PlaceReconnectHoles [dict keys $peekHoles] $top $peekFloor
+                }
             } else {
                 $self PlaceCatchupFloorHoles [dict get $acc mins]
                 $self BracketBelowFloor [dict get $acc mins] [dict get $acc floor]
             }
         } elseif {$forward} {
-            # The run's pages returned every archived row from where it
-            # started (the anchor, or the start bound) to its top, and the
-            # peek's page from its floor to now: a hole of any 1:1 chat
-            # above the start is a proven false positive. The bracket an
-            # earlier run left right after the anchor, even when nothing
-            # new arrived for that chat (no page swept it then); one a run
-            # that stopped short placed above its top for a chat whose own
-            # rows no page of this run brought (a page sweeps only the
-            # chats it has rows for, so no sweep reached it); and what the
-            # peek bracketed below its rows (a sweep stops short of a hole
-            # right at its floor). A run anchored at the frontier reaches
-            # down to where the walks before it, dropped, began proving
-            # (provenFrom): their pages proved their spans for every chat
-            # too, and nothing took their brackets back. The rooms bracket
-            # themselves. The chats are those with a row the archive gave
-            # (newestArchived's), all swept in one statement.
-            set from [dict getdef $acc sweepFloor ""]
-            if {$from eq ""} { set from [dict get $acc floor] }
-            set origin [dict getdef $acc provenFrom ""]
-            if {$origin ne "" && ($from eq "" || $origin < $from)} { set from $origin }
-            if {$from ne ""} { $messagestore hole removeAboveArchived $from }
+            $self SweepProvenHoles $acc
             if {[dict getdef $acc anchorTs ""] ne ""} { $self WalkFrontier clear }
         }
         if {$complete && [dict exists $acc run]
@@ -2832,6 +2860,40 @@ tacky::type tacky_message {
         }
     }
 
+    # The run's pages returned every archived row from where it
+    # started (the anchor, or the start bound) to its top, and the
+    # peek's page from its floor to now: a hole of any 1:1 chat
+    # above the start is a proven false positive. The bracket an
+    # earlier run left right after the anchor, even when nothing
+    # new arrived for that chat (no page swept it then); one a run
+    # that stopped short placed above its top for a chat whose own
+    # rows no page of this run brought (a page sweeps only the
+    # chats it has rows for, so no sweep reached it); and what the
+    # peek bracketed below its rows (a sweep stops short of a hole
+    # right at its floor). A run anchored at the frontier reaches
+    # down to where the walks before it, dropped, began proving
+    # (provenFrom): their pages proved their spans for every chat
+    # too, and nothing took their brackets back. The rooms bracket
+    # themselves. The chats are those with a row the archive gave
+    # (newestArchived's), all swept in one statement.
+    method SweepProvenHoles {acc} {
+        set from [dict getdef $acc sweepFloor ""]
+        if {$from eq ""} { set from [dict get $acc floor] }
+        set origin [dict getdef $acc provenFrom ""]
+        if {$origin ne "" && ($from eq "" || $origin < $from)} { set from $origin }
+        if {$from ne ""} { $messagestore hole removeAboveArchived $from }
+    }
+
+    # The peek's holes ($holes: chat -> the stamp each was placed below) in
+    # their places again. Where the rows stand too close for one (a second
+    # with rows on either side of what is missing), above the peek's row
+    # instead: a page asked from there back brings the span too.
+    method KeepPeekHoles {holes} {
+        dict for {jid above} $holes {
+            if {![$messagestore hole add $jid older $above]} { $messagestore hole add $jid newer $above }
+        }
+    }
+
     # A walk back that stopped short reached no chat whose newest row is
     # below where it stopped: the offline store's messages, say, which came
     # in while it ran. What the archive holds between such a row and the
@@ -2842,7 +2904,7 @@ tacky::type tacky_message {
         foreach {jid ts} [$messagestore newestArchived] {
             if {[string match {*\?join} $jid] || [dict exists $mins $jid]} continue
             if {[dict exists $ChatPeeked $jid]} continue
-            if {$ts < $floor} { $messagestore hole add $jid newer $ts }
+            if {$ts <= $floor} { $messagestore hole add $jid newer $ts }
         }
     }
 
@@ -6213,7 +6275,10 @@ tacky::type tacky_message {
             # frontier kept), so the next connect walks it.
             jlog warn "catch-up: the gap query after '$after' failed; settling short"
             set GapHeld ""
-            if {[$self CatchupMode $acc] eq "forward"} { set complete 0 }
+            if {[$self CatchupMode $acc] eq "forward"} {
+                dict set acc gapUnread [expr {$complete ? "read" : "short"}]
+                set complete 0
+            }
             $self SettleCatchup $acc $complete $reason
             return
         }

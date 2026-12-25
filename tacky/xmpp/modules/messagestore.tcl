@@ -337,28 +337,29 @@ tacky::type tacky_messagestore {
 
     # Insert a hole in the gap immediately $direction of $anchorTs.
     # direction is `older` | `newer`. At most one per gap; landing outside the
-    # gap (a packed run of stamps) means there is no gap to mark.
+    # gap (a packed run of stamps) means there is no gap to mark. 1 when the
+    # gap is marked now, 0 when there was no room.
     method "hole add" {jid direction anchorTs} {
         # No chat, no gap in it (NeedChat).
-        if {$jid eq ""} return
+        if {$jid eq ""} { return 0 }
         set anchor [Int $anchorTs]
         $db transaction {
             lassign [GapBounds $db $account $jid $direction $anchor] lo hi
             if {[Exists $db {SELECT 1 FROM chat_message
                     WHERE account_id=$account AND chat_jid=$jid AND kind='hole'
                       AND timestamp > $lo AND timestamp < $hi LIMIT 1}]} {
-                return
+                return 1
             }
             set step [expr {$direction eq "older" ? -1 : 1}]
             set ts [BumpTs $db $account $jid [expr {$anchor + $step}] $step]
             # Landing outside the gap would mark a gap that is not there;
             # nowhere to land means the two citizens came out of one
             # contiguous batch.
-            if {$ts <= $lo || $ts >= $hi} { return }
+            if {$ts <= $lo || $ts >= $hi} { return 0 }
             $db eval {INSERT INTO chat_message(account_id, timestamp, chat_jid, kind)
                 VALUES ($account, $ts, $jid, 'hole')}
         }
-        return
+        return 1
     }
 
     # Remove any hole(s) in the gap immediately $direction of $anchorTs.
