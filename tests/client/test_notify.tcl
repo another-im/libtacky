@@ -1084,7 +1084,7 @@ test notify-quiet-room-timed-mute-lapses-back-to-quiet {a quiet room muted for a
         set p [tacky notify get -acc $acc -chat $room]
         list $back [dict get $p muted] [dict get $p quiet] [dict get [$::_client notify ownLevel $room] level]
     } -result {quiet 0 1 quiet}
-# -- told once, over a restart (since 1.5.0-rc3) ---------------------------------
+# -- told once, over a restart (since 1.5-rc3) ---------------------------------
 #
 # A message told by a push the host showed (`notify told`), by the call tier or
 # by an earlier run rings no second time at a start; one never told rings once.

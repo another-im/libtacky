@@ -7138,7 +7138,7 @@ tacky::type tacky_muc {
         }
         if {$refetch && [info exists SubRooms($roomJid)]} {
             # One followed alone, open until now, waits as a joined one does
-            # (below; since 1.5.0-rc3).
+            # (below; since 1.5-rc3).
             if {![info exists Rooms($roomJid)]} { $self NoteChanged $roomJid }
             dict set SubRooms($roomJid) asked 0
             $self SubRoom $roomJid

@@ -70,7 +70,8 @@ NAME_RE = re.compile(r'^[a-z][A-Za-z0-9_]*$')
 METHOD_RE = re.compile(r'^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$')
 EVENT_RE = re.compile(r'^[A-Z][A-Za-z0-9]*$')
 TYPE_NAME_RE = re.compile(r'^[A-Z][A-Za-z0-9]*$')
-VERSION_RE = re.compile(r'^\d+\.\d+\.\d+(-[a-z0-9.]+)?$')
+# Three numbers through 1.5.0-rc2; since then 1.5-rc3, 1.5, 1.5-1.
+VERSION_RE = re.compile(r'^(\d+\.\d+\.\d+(-(alpha|beta|rc)\d+)?|\d+\.\d+(-((alpha|beta|rc)?\d+))?)$')
 
 METHOD_KEYS = {'kind', 'doc', 'since', 'args', 'reply', 'notes', 'internal'}
 EVENT_KEYS = {'doc', 'since', 'args', 'notes', 'dynamic', 'dead'}

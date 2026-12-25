@@ -52,7 +52,7 @@
 #                                         bookmark_newer B (since 1.5.0)
 #   notify set -chat J ?-muted B? ?-mentions B? ?-quiet B? ?-until ""|never|<epoch>?
 #   notify told -chat J -ids {ID ..}   -> how many were new: the host showed
-#                                         these messages itself (since 1.5.0-rc3)
+#                                         these messages itself (since 1.5-rc3)
 #   notify forget -chat J              -> `get`'s answer: the chat's own level,
 #                                         end and quiet setting gone, here and
 #                                         on the account's devices (since 1.5.0)

@@ -321,7 +321,7 @@ which one.
 
 ## Messages told once
 
-`notify <Notify>` tells of each message once (since 1.5.0-rc3). It does not
+`notify <Notify>` tells of each message once (since 1.5-rc3). It does not
 come again after a restart, nor for a message `notify <Sealed>` told of while
 the main tier was closed. The message stays unread and counted.
 
