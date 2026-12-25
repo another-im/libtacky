@@ -685,5 +685,33 @@ test calls-direct-start-on-our-other-device {our other device's direct call, tak
         d_rows
     } -result {{ended out}}
 
+test calls-direct-start-hung-up-inside-video-ended {a video call started directly is given up, in each of the ways there are, and the host hangs up when <VideoEnded> tells it: one end, nothing of the call left behind, no <retract/> of a call already retracted, and the next call can be placed} \
+    {*}$direct_env -body {
+        d_online $D_PC [list {*}$D_CALLS urn:xmpp:jingle:apps:rtp:video]
+        lmap how {proceed-elsewhere ring-over hangup reject refused fault} {
+            set sid [c.calls start -to $D_BARE -video 1]
+            d_wait 60
+            d_offer $sid
+            set ::d_initiate [d_last_iq session-initiate]
+            set video [dict get [calls_state] $sid vsend]
+            c.conn clear
+            set ::_emitted {}
+            c bus subscribe vended calls:<VideoEnded> [list apply {{sid args} { c.calls hangup -sid $sid }} $sid]
+            switch -- $how {
+                proceed-elsewhere { c.conn feed [calls_jmi_in proceed $sid $D_PHONE] }
+                ring-over { c.calls OnRingTimeout $sid }
+                hangup    { c.calls hangup -sid $sid }
+                reject    { c.conn feed [calls_jmi_in reject $sid $D_PC] }
+                refused   { d_ack service-unavailable }
+                fault     { d_jingle $sid session-terminate $D_PC [d_reason failed-application] }
+            }
+            c bus unsubscribe vended
+            set ends [llength [lsearch -all -regexp [d_events] {^<(Ended|Failed)>$}]]
+            set retracts [llength [lsearch -all -index 0 [d_sent] retract]]
+            set left [dict size [calls_state]]
+            list $how $video $ends $retracts $left
+        }
+    } -result {{proceed-elsewhere 1 1 1 0} {ring-over 1 1 1 0} {hangup 1 1 1 0} {reject 1 1 1 0} {refused 1 1 1 0} {fault 1 1 1 0}}
+
 mockrtc::uninstall
 cleanupTests

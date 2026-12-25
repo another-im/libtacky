@@ -708,7 +708,7 @@ tacky::type tacky_calls {
         dict for {sid call} $Calls {
             if {![dict get $call initiator] || [dict get $call state] ne "proposed"
                     || ![jid matches-bare [dict get $call peer] $bare]} continue
-            $self DropDirect $sid cancel
+            if {![$self DropDirect $sid cancel]} continue
             $self SendJmi $bare $sid [$self BuildJmiMessage $bare retract $sid 0 0 expired 1]
             $self Finish $sid unanswered tie-break
         }
@@ -1222,8 +1222,7 @@ tacky::type tacky_calls {
                 $self Finish $sid missed "rang out"
             }
             proposed {
-                $self DropDirect $sid expired
-                if {![dict exists $Calls $sid]} return
+                if {![$self DropDirect $sid expired]} return
                 set call [dict get $Calls $sid]
                 $self SendJmi [dict get $call peer] $sid [$self BuildJmiMessage [dict get $call peer] retract $sid 0]
                 $self Finish $sid unanswered "rang out"
@@ -2164,7 +2163,8 @@ tacky::type tacky_calls {
     # Free media + pc for one call. The backend owns the ordering its own
     # handles need; all this decides is whether the video half was ever up,
     # since <VideoEnded> is owed only then. Whether the call still stands: a
-    # host may end it inside that event, and then nothing is left to end.
+    # host may end it inside that event, and then nothing is left to end: the
+    # outcome is the host's.
     method TeardownMedia {sid} {
         if {![dict exists $Calls $sid]} { return 0 }
         set call [dict get $Calls $sid]
@@ -4214,12 +4214,14 @@ tacky::type tacky_calls {
     # as it was: its peer connection closed, the session, if its initiate
     # went out, ended with $reason ("" where the device has none to end).
     # What is the call's and not the session's stays.
+    # Whether the call still stands, as TeardownMedia says it.
     method DropDirect {sid reason} {
-        if {![dict exists $Calls $sid] || [dict get $Calls $sid direct] != 1} return
+        if {![dict exists $Calls $sid]} { return 0 }
+        if {[dict get $Calls $sid direct] != 1} { return 1 }
         if {[dict get $Calls $sid jingle] && $reason ne ""} {
             $self SendTerminate $sid [dict get $Calls $sid peer] $reason
         }
-        if {![$self TeardownMedia $sid]} return
+        if {![$self TeardownMedia $sid]} { return 0 }
         $self CancelInterrupted $sid
         $self CancelRestartWait $sid
         $self CancelMediaWatch $sid
@@ -4231,6 +4233,7 @@ tacky::type tacky_calls {
         }
         dict set again direct_try [expr {[dict get $call direct_try] + 1}]
         dict set Calls $sid $again
+        return 1
     }
 
     # The answer to direct start $try's session-initiate.
@@ -4244,18 +4247,17 @@ tacky::type tacky_calls {
             return
         }
         jlog inform "call $sid: $from refused the session started directly ([lindex [xsearch $stanza error * -gather tag] 0])"
-        $self DropDirect $sid ""
+        if {![$self DropDirect $sid ""]} return
         if {$proceed ne ""} { $self HandleJmiProceed $proceed $sid $from }
     }
 
     # A <proceed/> during a direct start: 1 when the call goes on from it as
     # from any, the direct start given up; 0 when it is the direct session
-    # that goes on, or waits for its ack.
+    # that goes on, or waits for its ack, or when the call is over by then.
     method DirectProceeds {sid stanza from} {
         set call [dict get $Calls $sid]
         if {$from ne [dict get $call peer] || ![dict get $call jingle]} {
-            $self DropDirect $sid cancel
-            return 1
+            return [$self DropDirect $sid cancel]
         }
         # Noted at once: its accept, or a fingerprint in a transport-info,
         # may come before the ack. Our nonce was not revealed in the
@@ -4397,7 +4399,7 @@ tacky::type tacky_calls {
         # that ran out there, which nobody declined.
         if {$state eq "proposed" && [dict get $call initiator]} {
             if {![$self JmiPeerMatches $sid $from]} return
-            $self DropDirect $sid cancel
+            if {![$self DropDirect $sid cancel]} return
             set child [xsearch $stanza reject -ns urn:xmpp:jingle-message:0 -get node]
             if {[xsearch $child tie-break -get node] ne ""} {
                 $self Finish $sid unanswered tie-break
@@ -6543,7 +6545,7 @@ tacky::type tacky_calls {
     }
 
     method RetractProposed {sid peer} {
-        $self DropDirect $sid cancel
+        if {![$self DropDirect $sid cancel]} return
         set peer [jid bare $peer]
         $self SendJmi $peer $sid [$self BuildJmiMessage $peer retract $sid 0]
         $self Finish $sid unanswered
