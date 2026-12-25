@@ -141,6 +141,7 @@
         "mime": {"type": "string", "required": true},
         "name": {"type": "string", "required": true},
         "name_unauthenticated": {"type": "bool", "doc": "Since 1.1.0-rc1. On a direct file received under JET: its name came in the session-initiate's <file/>, which crosses the server in clear and nothing authenticates, while the row is shown as encrypted. `mime` is then the name's own mapping, never the offered type. A host shows the name as the sender's unconfirmed word and previews or opens the file by its bytes, not by its name."},
+        "outside": {"type": "bool", "doc": "Since 1.5.0-rc2. On a file received under OMEMO 0.3: its name, size, media type, length or `animation` kind stood beside the ciphertext, where any server on the way can write them, while the row is shown as encrypted; `url` alone is the sender's sealed word. A host shows the name as unconfirmed. Absent otherwise."},
         "p2p": {"type": "bool", "doc": "JINGLE-FT.md §3.9: the file went, or is going, straight to the contact's device."},
         "p2p_from": {"type": "string", "doc": "Since 1.1.0-beta1. The full JID that offered a direct file, as its announcement's XEP-0447 <jinglepub/> source names it (on the sender's own row, ours)."},
         "p2p_sid": {"type": "string", "doc": "The Jingle session behind a direct file, and how it ended: `received`, `declined`, `cancelled`, `failed`, `expired`, or '' in flight or for a file elsewhere."},

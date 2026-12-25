@@ -1190,7 +1190,9 @@ namespace eval ::xmpp::client::omemo {
     # as an aesgcm:// URL, which the ratchet covers, and its metadata (name,
     # size, a voice note's <length/>) beside the ciphertext as XEP-0385
     # SIMS, which foreign readers ignore for the body. They describe the
-    # body's file and never bring one: legacyShare strips their <sources/>.
+    # body's file and never bring one, and whoever carries the message can
+    # write them: legacyShare leaves SHARE_FACTS and marks them `outside`
+    # (issue #160), and there is one share, beside an aesgcm:// body alone.
     # A direct file's announcement has only XEP-0358's bare <jinglepub/>
     # beside it, naming the session whose initiate made the receiver's row
     # (message.tcl MergeP2pAnnouncement, which takes it only from the
@@ -1206,6 +1208,13 @@ namespace eval ::xmpp::client::omemo {
     # the message pinned, which is all it shows the server. Since 1.3.10 a
     # XEP-0382 <spoiler/> with its hint (message.tcl ParseSpoiler): 0.3 has
     # nowhere else for it, and it veils the words, never adds to them.
+    #
+    # So a server can still, beside a 0.3 ciphertext, point the sealed words
+    # at another message, thread or pin (replace, reply, attach-to, thread,
+    # pin), veil them under a hint of its own (spoiler), and make a reaction
+    # or a retraction in the sender's name (LEGACY_PATCHES). Everything else
+    # that ends in a row (mentions, link previews, buttons, contact cards,
+    # places, polls, stickers, forwards, markup, OOB) is not in the table.
     variable LEGACY_OUTSIDE {
         urn:xmpp:message-correct:0            replace
         urn:xmpp:reply:0                      reply
@@ -1228,6 +1237,11 @@ namespace eval ::xmpp::client::omemo {
         urn:xmpp:reactions:0                  reactions
         urn:xmpp:message-retract:1            retract
     }
+
+    # What a share beside a 0.3 ciphertext may say of the body's file: what
+    # our own senders put there (message.tcl LegacySimsNode), <animation/>
+    # being the kind of a clip as <length/> is a note's.
+    variable SHARE_FACTS {name size media-type length animation}
 
     # XEP-0380's names for the methods a message may say it is encrypted with.
     variable EME_NAMES {
@@ -1307,15 +1321,38 @@ namespace eval ::xmpp::client::omemo {
         }
         return 1
     }
-    # A kept <file-sharing/>, or a SIMS <reference/>'s <media-sharing/>,
-    # without its <sources/>: the file is the body's.
+    # A <file-sharing/>, or a SIMS <reference/> with its <media-sharing/>,
+    # with nothing but its file's SHARE_FACTS, marked `outside`; "" when it
+    # has none. No attribute either: a <reference/> could be a mention too.
     proc legacyShare {node} {
-        dict set node children [lmap ch [dict get $node children] {
-            if {[dict get $ch tag] eq "sources"} continue
-            if {[dict get $ch tag] eq "media-sharing"} { set ch [legacyShare $ch] }
-            set ch
-        }]
+        variable SHARE_FACTS
+        set attrs {}
+        if {[dict get $node tag] eq "reference"} {
+            set attrs {type data}
+            set in [legacyShare [childOf $node media-sharing]]
+        } else {
+            set in [childOf $node file]
+            if {$in ne ""} {
+                dict set in attrs {}
+                dict set in children [lmap ch [dict get $in children] {
+                    if {[dict get $ch tag] ni $SHARE_FACTS} continue
+                    set ch
+                }]
+                if {![llength [dict get $in children]]} { set in "" }
+            }
+            dict set node outside 1
+        }
+        if {$in eq ""} { return "" }
+        dict set node attrs $attrs
+        dict set node children [list $in]
         return $node
+    }
+    # NODE's first child of that tag, or "".
+    proc childOf {node tag} {
+        foreach ch [dict get $node children] {
+            if {[dict get $ch tag] eq $tag} { return $ch }
+        }
+        return ""
     }
 }
 
@@ -7428,6 +7465,8 @@ tacky::type tacky_omemo {
             jlog debug "OMEMO $p: <[join $droppedIn {/> <}]/> inside the envelope ignored"
         }
         set droppedOut {}
+        # A share is read once, and only of a file the sealed body names.
+        set shareable [is_aesgcm_url [string trim $plaintext]]
         foreach c [dict get $origStanza children] {
             if {[dict get $c tag] in {encrypted body encryption}} continue
             # The envelope's own <ephemeral/> wins over one beside it.
@@ -7437,7 +7476,12 @@ tacky::type tacky_omemo {
             }
             if {[outsideOk $c $p [expr {$fp ne "" && $failed eq "" && !$sealed}]]} {
                 if {$p eq "legacy" && [dict get $c tag] in {file-sharing reference}} {
-                    set c [legacyShare $c]
+                    set c [if {$shareable} { legacyShare $c }]
+                    if {$c eq ""} {
+                        lappend droppedOut share
+                        continue
+                    }
+                    set shareable 0
                 }
                 if {[dict get $c tag] eq "fallback"} { dict set c outside 1 }
                 lappend children $c

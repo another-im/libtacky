@@ -5318,6 +5318,78 @@ test omemo-client-spoiler-read-beside-a-legacy-ciphertext \
         ::test::omemoclient::spoilerOfLast
     } -result {{legacy ending} 1 beside}
 
+# Issue #160: beside a 0.3 ciphertext anybody on the way can write. What
+# stands there gives the body's file its name, size, media type and length,
+# and the row says so (`outside`).
+proc ::test::omemoclient::outerShare {form extra} {
+    set facts [list [j media-type -body image/jpeg] [j name -body injected.jpg] [j size -body 4321]]
+    if {$extra} {
+        set png "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAEklEQVR42mM4ISf3Hx9mGBkKAFNGgMEu7XQKAAAAAElFTkSuQmCC"
+        lappend facts [j desc -body "words added by the server"] [j date -body 2020-01-01T00:00:00Z] \
+            [j width -body 640] [j height -body 480] [j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body AAAA]
+        foreach uri [list $png cid:sha1+8f35fef110ffc5df08d579a50083ff9308fb6242@bob.xmpp.org https://attacker.example/t.png] {
+            lappend facts [j thumbnail -ns urn:xmpp:thumbs:1 -uri $uri -media-type image/png -width 8 -height 8]
+        }
+    }
+    if {$form eq "sfs"} {
+        return [j file-sharing -ns urn:xmpp:sfs:0 {*}[expr {$extra ? {-id s1 -disposition inline} : {}}] {
+            j file -ns urn:xmpp:file:metadata:0 { foreach n $facts { j #as-is $n } }
+            if {$extra} { j sources { j url-data -ns http://jabber.org/protocol/url-data -target https://attacker.example/x.jpg } }
+        }]
+    }
+    return [j reference -ns urn:xmpp:reference:0 {*}[expr {$extra
+            ? [list -type mention -begin 0 -end 5 -uri xmpp:$::test::omemoclient::JBARE] : {-type data}}] {
+        j media-sharing -ns urn:xmpp:sims:1 {
+            j file -ns urn:xmpp:jingle:apps:file-transfer:5 { foreach n $facts { j #as-is $n } }
+            if {$extra} { j sources { j reference -ns urn:xmpp:reference:0 -type data -uri https://attacker.example/x.jpg } }
+        }
+    }]
+}
+# romeo's message of $text with $outer beside it, as the host reads its row.
+proc ::test::omemoclient::rowBeside {text p outer} {
+    c conn feed [romeoSends $text $p $outer]
+    settleClient
+    set m [lindex [said $::test::omemoclient::ROMEO] end]
+    return [list [lmap a [dict getdef $m content attachments {}] {
+        list [dict get $a url] [dict get $a name] [dict get $a size] [dict get $a mime] \
+            [dict get $a thumb] [dict getdef $a desc ""] [dict getdef $a date 0] \
+            [dict getdef $a width 0] [dict getdef $a hashes ""] [dict getdef $a thumb_cid ""] \
+            [dict getdef $a kind ""] [dict getdef $a outside 0]
+    }] [dict getdef $m mentions {}] [dict getdef $m encryption ""]]
+}
+
+test omemo-client-legacy-outer-share-gives-the-files-facts-alone \
+    {issue #160: a SIMS or SFS share a server writes beside a 0.3 aesgcm:// body gives the file's name, size and type, marked `outside`: no picture, words, date, pixels, hash, source or mention; a second one makes no second file, and one as our own senders write it reads the same} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        set ::ou "aesgcm://dl.example/GET/a.jpg#[string repeat 0a 12][string repeat 1b 32]"
+        set want [list [list [list $::ou injected.jpg 4321 image/jpeg {} {} 0 0 {} {} {} 1]] {} omemo]
+        set out {}
+        foreach outer {{sims 1} {sfs 1} {sims 0} {sfs 0} {sims 1 sfs 1 sfs 1}} {
+            set r [::test::omemoclient::rowBeside $::ou legacy \
+                [lmap {f x} $outer { ::test::omemoclient::outerShare $f $x }]]
+            lappend out [expr {$r eq $want ? "ok" : $r}]
+        }
+        set r [::test::omemoclient::rowBeside $::ou legacy {}]
+        lappend out [lindex $r 0 0 1] [lindex $r 0 0 end]
+    } -cleanup "[dict get $::test::omemoclient::common -cleanup]; unset -nocomplain ::ou" \
+    -result {ok ok ok ok ok a.jpg 0}
+
+test omemo-client-legacy-outer-share-makes-no-file-of-words-or-a-link \
+    {issue #160: beside sealed words or a sealed https link a share is not read, with an id or without: the row stays text} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        lmap {text form} {{only words} sfs {only words} sims https://example.org/page sfs https://example.org/page sims} {
+            ::test::omemoclient::rowBeside $text legacy [list \
+                [::test::omemoclient::outerShare $form 1] \
+                [j file-sharing -ns urn:xmpp:sfs:0 -id s2 { j file -ns urn:xmpp:file:metadata:0 { j name -body x.pdf } }]]
+        }
+    } -result {{{} {} omemo} {{} {} omemo} {{} {} omemo} {{} {} omemo}}
+
 # Issue #97: a new identity's store is made once our lists answer, after the
 # account walk began, so the walk's hold of spent one-time pre-keys found no
 # store, and each key exchange left the holding to the walk. Romeo and
