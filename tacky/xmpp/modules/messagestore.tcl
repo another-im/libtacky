@@ -848,7 +848,8 @@ tacky::type tacky_messagestore {
     # (Openfire archives again what met a closing session, "test tset" of
     # 2026-12-25) brought the first form back beside the corrected one. Where
     # none is kept (`preserve_history` off, a poll's tally) the id and the bound
-    # alone tell. Words changed here with no mark (one file of several deleted,
+    # alone tell, and another message under the id within the bound is taken
+    # for the copy, as with a sealed row. Words changed here with no mark (one file of several deleted,
     # dropFiles) are read off the stanza the row keeps. A copy with
     # no words (a file) says nothing of them, and the row may have a caption
     # since, its files another url: the id and the bound alone.
@@ -3583,14 +3584,14 @@ tacky::type tacky_messagestore {
         set sameId $::tacky_messagestore::SameIdUs
         set said [Said $body]
         foreach {at sid same changed} [$db eval {SELECT timestamp, server_id,
-                encryption != '' OR body=$body, edited_ts != 0 OR retracted != 0 FROM chat_message
+                encryption != '' OR body=$body OR $body='', edited_ts != 0 OR retracted != 0 FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND origin_id != '' AND origin_id=$originId AND from_jid=$fromJid
               AND own_id='' AND server_id != +$serverId
               AND ($ts = '' OR ABS(timestamp - $ts) <= $sameId)
             ORDER BY CASE WHEN $ts = '' THEN 0 ELSE server_id != '' END,
                 CASE WHEN $ts = '' THEN +timestamp ELSE ABS(timestamp - $ts) END}] {
-            # (As IsDuplicate has it for words changed since.)
+            # (As IsDuplicate has it, a copy with no words above too.)
             if {!$same} {
                 set same [One $db {SELECT instr(raw_xml, $said) > 0 FROM chat_message
                     WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$at}]
@@ -5988,7 +5989,8 @@ tacky::type tacky_messagestore {
                 WHERE account_id=$account AND chat_jid=$jid AND target_ts=$ts AND kind='original'}]
         }
         set raw [dict getdef $row raw_xml ""]
-        if {$raw ne "" && [string first [Said $body] $raw] < 0} { return "" }
+        # (A stanza kept with no words, a sealed one's, says nothing of them.)
+        if {[string first </body> $raw] >= 0 && [string first [Said $body] $raw] < 0} { return "" }
         return $body
     }
 

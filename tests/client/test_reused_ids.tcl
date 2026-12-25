@@ -258,6 +258,15 @@ test reused-id-deleted-by-an-older-store {a deletion that kept no hash of the wo
         list $r [llength [bodies]]
     } {0 1}]
 
+test reused-id-deleted-sealed {a deleted message whose kept stanza has no words (a sealed one's): its replay does not come back, another message under its id does show at once} \
+    {*}[timed $common {
+        file_rows [row timestamp [now] raw_xml "<message><encrypted/></message>"]
+        set id [dict get [lindex [dict get [$::_client message messagestore get latest alice@example.com] messages] 0] id]
+        $::_client message delete -chat alice@example.com -ids [list $id]
+        hours 1
+        list [file_rows [row timestamp [now]]] [file_rows [row timestamp [now] body two]]
+    } {{} two}]
+
 # -- a room that stamps no stanza-id ---------------------------------------------
 
 proc room_join {history} {
