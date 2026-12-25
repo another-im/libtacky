@@ -2925,6 +2925,81 @@ test message-server-offset-held-within-the-deadband-gives-way \
             [::tacky_serverclock::settle_offset 2000000 ""]
     } -result {180000 0 0 0 30000000 0 0}
 
+# An answer that took long says no more than a range: it was written anywhere
+# between the question and its reading (2026-12-25, on Openfire: written at
+# once, read 13.7 s later behind the offline store's flood; its middle made
+# 6.4 s of skew between two clocks that agreed, and what was filed after it
+# stood that much late). $offMs is the server's clock less ours as it is, and
+# $agoMs how long before the reading the answer was written, of a round trip
+# of 13.7 s.
+proc msg_slow_server_time {offMs agoMs} {
+    tacky::clock advance 13700
+    tacky_server_time [expr {$offMs - $agoMs}]
+}
+# A line alice wrote at $atUs by the server's clock, $offMs from ours,
+# held for us and handed over now.
+proc msg_held_line {body atUs offMs} {
+    $::_client conn feed [j message -from alice@example.com/phone -to $::acc/res -type chat {
+        j body -body $body
+        j delay -ns urn:xmpp:delay -from test.example.com -stamp [msg_stamp_us [expr {$atUs + $offMs * 1000}]]
+    }]
+}
+test message-server-offset-a-slow-answer-makes-no-skew \
+    {the server's clock is ours and its answer takes 13.7 s, written at once, in the middle or at the end: no offset, and lines handed over before and after it stand at their own times, in order} \
+    {*}$msg_common \
+    -body {
+        tacky::clock freeze
+        try {
+            set out {}
+            foreach ago {13700 6850 0} {
+                msg_ready
+                set at [expr {[tacky::clock microseconds] - 3000000}]
+                msg_held_line "one $ago" $at 0
+                msg_slow_server_time 0 $ago
+                msg_held_line "two $ago" [expr {$at + 1000000}] 0
+                lappend out [$::_client message VerdictOffset] \
+                    [expr {[dict get [msg_row [list body "two $ago"]] timestamp] - [dict get [msg_row [list body "one $ago"]] timestamp]}]
+            }
+            set out
+        } finally { tacky::clock thaw }
+    } -result {0 1000000 0 1000000 0 1000000}
+foreach {ago edge} {0 -286 10700 -297} {
+    test message-server-offset-a-slow-answer-moves-to-the-nearest-edge-$ago \
+        {the server's clock five minutes behind and a slow answer: the offset is the edge of what it proves nearest to none; a quick answer puts it right, 13.7 s off or 3 s (within the deadband); it stays while a slow answer allows it} \
+        {*}$msg_common \
+        -body [string map [list @AGO@ $ago] {
+            tacky::clock freeze
+            try {
+                set out {}
+                msg_ready
+                msg_slow_server_time -300000 @AGO@
+                lappend out [msg_offset_s]
+                msg_ready
+                tacky_server_time -300000
+                lappend out [msg_offset_s]
+                msg_ready
+                msg_slow_server_time -300000 @AGO@
+                lappend out [msg_offset_s]
+            } finally { tacky::clock thaw }
+        }] -result [list $edge -300 -300]
+}
+test message-server-offset-a-wrong-one-kept-gives-way-to-a-quick-answer \
+    {an offset of -6.4 s a former build made of a slow answer and kept: this session's quick answer lets it go, and the lines after it stand at the server's times} \
+    {*}$msg_common \
+    -body {
+        tacky_kept_server_offset -6434000
+        msg_ready
+        set held [$::_client message ServerOffset]
+        tacky_server_time 0
+        # In force once the stream's run is over.
+        msg_catchup [dict create complete 1 messages {}]
+        set at [expr {[tacky::clock microseconds] - 3000000}]
+        msg_held_line after $at 0
+        list $held [$::_client message ServerOffset] \
+            [expr {abs([dict get [msg_row {body after}] timestamp] - $at) < 1000}] \
+            [[$::_client store] module_get_text [$::_client account_id] message server_offset]
+    } -result {-6434000 0 1 0}
+
 test message-server-offset-measured-during-a-run-waits-for-its-end \
     {an answer that moves the offset while the account's archive run is out is held, the run's pages filed by the offset they began with, and goes in when the run ends} \
     {*}$msg_common \
