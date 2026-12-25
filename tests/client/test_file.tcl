@@ -322,6 +322,55 @@ test file-slot-parse {slot result yields put/get URLs and headers} {*}$file_env 
 
 # XEP-0363 §4.1 and §4.2 (review 2026-09-29 tcl L4, L5): both URLs are
 # https, and the client strips newlines from the header values.
+# delete_upload (xsf/xeps pull request 1584): FEATURES the service's, ANSWER the
+# iq's error condition or "" for a result.
+proc file_delete_try {features url answer} {
+    set f $::_client.file
+    $::_client conn fire_disconnect gone
+    $::_client conn configure -bound-jid user@test.example.com/r
+    $::_client conn fire_ready 0
+    $::_client conn clear
+    set ::_del ""
+    $::_client file delete_upload -url $url -command {apply {r { set ::_del [list ok $r] }}} -onerror {apply {e { set ::_del [list error $e] }}}
+    set sent {}
+    for {set i 0} {$i < 6 && $::_del eq ""} {incr i} {
+        set w [$::_client conn get_written]
+        $::_client conn clear
+        foreach st $w {
+            if {[dict get $st tag] ne "iq"} continue
+            set to [xsearch $st -get @to]; set id [xsearch $st -get @id]
+            set del [lindex [xsearch $st delete -ns urn:xmpp:http:upload:delete:0] 0]
+            if {$del ne ""} {
+                lappend sent $to [xsearch $st -get @type] [xsearch $del -get @url]
+                if {$answer eq ""} { set r [j iq -type result -id $id -from $to] } else {
+                    set r [j iq -type error -id $id -from $to { j error -type cancel {
+                        j $answer -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                        j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Not  yours"
+                    } }]
+                }
+            } elseif {[llength [xsearch $st query -ns http://jabber.org/protocol/disco#items]]} {
+                set r [j iq -type result -id $id -from $to { j query -ns http://jabber.org/protocol/disco#items { j item -jid upload.test.example.com } }]
+            } elseif {[llength [xsearch $st query -ns http://jabber.org/protocol/disco#info]]} {
+                set r [j iq -type result -id $id -from $to { j query -ns http://jabber.org/protocol/disco#info {
+                    if {$to eq "upload.test.example.com"} { foreach x $features { j feature -var $x } }
+                } }]
+            } else continue
+            $::_client conn feed $r
+        }
+        update
+    }
+    list $sent $::_del
+}
+
+test file-delete-upload {the account's service, where it says that it deletes, is asked with the https address without the key; gone already is done, a refusal has its words; a service that does not say so is asked nothing, and what is no upload's address neither} {*}$file_env -body {
+    set up urn:xmpp:http:upload:0
+    set both [list $up urn:xmpp:http:upload:delete:0]
+    set key aesgcm://dl.example/GET/x.png#00112233
+    list [file_delete_try $both $key ""] [file_delete_try $both https://dl.example/GET/x.png item-not-found] \
+        [file_delete_try $both $key forbidden] [file_delete_try $up $key ""] [file_delete_try {} $key ""] \
+        [file_delete_try $both http://dl.example/x ""] [file_delete_try $both https://dl.example/ ""]
+} -result {{{upload.test.example.com set https://dl.example/GET/x.png} {ok {}}} {{upload.test.example.com set https://dl.example/GET/x.png} {ok {}}} {{upload.test.example.com set https://dl.example/GET/x.png} {error {delete refused: forbidden: Not yours}}} {{} {error unsupported}} {{} {error unsupported}} {{} {error {not the address of an upload}}} {{} {error {not the address of an upload}}}}
+
 test file-slot-over-plain-http-is-no-slot {a slot whose put or get URL is not https yields no slot, and says why} {*}$file_env -body {
     lmap urls {{http://up.example/PUT https://dl.example/GET} {https://up.example/PUT http://dl.example/GET}
                {https://up.example/PUT ftp://dl.example/GET}} {
