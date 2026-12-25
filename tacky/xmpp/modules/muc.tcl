@@ -307,7 +307,8 @@ tacky::type tacky_muc {
     # the room's own occupant, waits on their disco#info (VetInvite), so a
     # burst asks each room once: {stanza S mucX X tell 0|1 archived R}, S
     # the live invitation ("" for none yet), R the newest archived result
-    # (ArchivedInvite, "" for none).
+    # (ArchivedInvite, "" for none). `ask` numbers the question whose answer
+    # counts, `lost` is 1 once it ended with no stream to carry it.
     variable InviteVetting -array {}
     # Rooms whose archived invitation is being filed now that they answered
     # as a conference (OnInviteVetted, ArchiveVetted).
@@ -626,6 +627,7 @@ tacky::type tacky_muc {
                 dict for {room v} $again { $self GuestRejoin $room {*}$v }
             }} $self $again]
         }
+        $self AskInvitingAgain 1
         array unset Abandoned *
         array unset AbsentAsked *
         # What a pending join heard of the room was the old session's (the
@@ -1075,6 +1077,7 @@ tacky::type tacky_muc {
         $self GapClosed
         # Our presence changed while the link was down.
         if {$OwnOwed} { $self OwnChanged }
+        $self AskInvitingAgain 0
         # A nick change written while the link was down has only now
         # reached the room: the self-ping's wait for its answer starts now.
         set now [tacky::clock milliseconds]
@@ -7073,10 +7076,25 @@ tacky::type tacky_muc {
             }
             return
         }
-        set InviteVetting($room) [dict create stanza $stanza mucX $mucX tell $tell archived ""]
+        set InviteVetting($room) [dict create stanza $stanza mucX $mucX tell $tell archived "" ask 0 lost 0]
+        $self AskInviting $room
+    }
+
+    method AskInviting {room} {
+        dict incr InviteVetting($room) ask
+        dict set InviteVetting($room) lost 0
         $client iq request -type get -to $room \
             -payload [j query -ns http://jabber.org/protocol/disco#info] \
-            -command [mymethod OnInviteVetted $room]
+            -command [mymethod OnInviteVetted $room [dict get $InviteVetting($room) ask] 0]
+    }
+
+    # A question the stream took with it is no answer of the room's: each is
+    # asked again on a fresh stream, and on a resumed one those that ended
+    # meanwhile.
+    method AskInvitingAgain {all} {
+        foreach room [array names InviteVetting] {
+            if {$all || [dict get $InviteVetting($room) lost]} { $self AskInviting $room }
+        }
     }
 
     # A room that hides itself from strangers (a private MUX one, inviting
@@ -7084,13 +7102,19 @@ tacky::type tacky_muc {
     # service is asked then, and the word of a conference service (or a MUX
     # one, whatever it calls itself) is enough, no user having an address
     # there.
-    method OnInviteVetted {room answer {service 0}} {
-        if {![info exists InviteVetting($room)]} return
+    method OnInviteVetted {room ask service answer} {
+        if {![info exists InviteVetting($room)] || [dict get $InviteVetting($room) ask] != $ask} return
+        if {[xsearch $answer -get @type] eq "error"
+                && [dict get [stanza_error $answer] condition] eq "remote-server-timeout"
+                && ([catch {$client conn connected_since} since] || $since == 0)} {
+            dict set InviteVetting($room) lost 1
+            return
+        }
         if {!$service && [xsearch $answer -get @type] eq "error"
                 && [dict get [stanza_error $answer] condition] eq "item-not-found"} {
             $client iq request -type get -to [jid domain $room] \
                 -payload [j query -ns http://jabber.org/protocol/disco#info] \
-                -command [list apply {{cb room answer} { {*}$cb $room $answer 1 }} [mymethod OnInviteVetted] $room]
+                -command [mymethod OnInviteVetted $room $ask 1]
             return
         }
         set v $InviteVetting($room)

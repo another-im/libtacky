@@ -769,3 +769,30 @@ test muc-strangers-invites-into-a-mux-room-left-are-used-up \
         $::_client bus publish mux:<Left> -acc user@test.example.com -room proj@mux.example.org -reason removed
         lmap r {proj@mux.example.org proj.voice@mux.example.org project@mux.example.org} { ms_states $r?join }
     } -result {accepted accepted {{}}}
+
+# -- The stream goes while the room is being asked ----------------------------
+
+set ms_bound [tacky_env -mock conn -account $acc -capture-emit 1 -bound-jid $acc/res \
+    -extra-setup {tacky::clock freeze}]
+
+foreach how {fresh disconnect resumed-late} {
+    test muc-strangers-invite-asked-over-a-lost-stream-$how \
+        "a contact's invitation whose room is being asked as the stream goes ($how) is asked of it again on the next one, and not told as a stranger's" \
+        {*}$ms_bound -body {
+            ms_closed
+            ms_friend friend@example.org
+            ms_invite new@muc.example.org friend@example.org/pc
+            $::_client conn clear
+            $::_client conn fire_state [expr {$how eq "disconnect" ? "offline" : "waiting"}]
+            if {$how eq "disconnect"} { $::_client conn fire_disconnect gone }
+            if {$how ne "fresh"} { tacky::clock advance 400000; update }
+            $::_client conn configure -bound-jid $::acc/res
+            $::_client conn fire_ready [expr {$how eq "resumed-late"}]
+            update
+            set asked [expr {[ms_info_query new@muc.example.org] ne ""}]
+            if {$asked} { ms_info_answer new@muc.example.org conference }
+            tacky::clock advance 400000
+            update
+            list $asked [ms_events <Invite>] [ms_blocked]
+        } -result {1 1 {}}
+}
