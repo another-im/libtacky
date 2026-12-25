@@ -14397,7 +14397,7 @@ tacky::type tacky_message {
         }
         set op [dict create chat $chatJid kind edit target $targetId \
             at [tacky::clock microseconds] since "" own [dict get $row own_id] edit_ts 0 before {} \
-            enc [expr {[$self LobbyPending $chatJid] && [dict exists [$self LobbyMarks] $chatJid] ? "" : $encMode}] \
+            enc [if {![$self LobbyPending $chatJid] || ![dict exists [$self LobbyMarks] $chatJid]} {string cat $encMode}] \
             quick $quickOnly args [list $wireBody $replyId $replyTo $cExtra $thread $threadParent $cMore]]
         # One that never left goes as it reads now, and needs no correction.
         set neverLeft [expr {[dict get $row server_status] eq "pending" && ![$self IsWired [dict get $row own_id]]
