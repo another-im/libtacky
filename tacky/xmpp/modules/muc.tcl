@@ -8993,7 +8993,7 @@ tacky::type tacky_muc {
         set opts(-onerror) [tacky_onerror $client muc join_by_link $opts(-command) $opts(-onerror)]
         set u [::tacky::muctoken::parse_uri $opts(-uri)]
         if {$u eq ""} { error "muc join_by_link: not an invite link (xmpp:room?join;password=TOKEN)" }
-        if {[catch {::tacky::LinkJid [dict get $u room]} room] || [jid resource $room] ne ""} {
+        if {[catch {::tacky::InvitedRoom [dict get $u room]} room] || [jid resource [dict get $u room]] ne ""} {
             error "muc join_by_link: the link names no room"
         }
         set nick $opts(-nick)
