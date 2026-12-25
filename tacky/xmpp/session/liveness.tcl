@@ -624,8 +624,13 @@ proc ::tacky::xmpp::session::liveness::Online {S on} {
         return 1
     }
     if {$state eq "offline"} { return 0 }
-    # A dial or a wait with no network under it: given up for `offline`,
-    # the session held, the hedge timer running.
+    HoldOffline $S
+    return 1
+}
+
+# A dial or a wait with no network under it: given up for `offline`, the
+# session held, the hedge timer running.
+proc ::tacky::xmpp::session::liveness::HoldOffline {S} {
     session::Abandon $S
     Set $S attempt 0
     P $S redial_now 0
@@ -636,6 +641,14 @@ proc ::tacky::xmpp::session::liveness::Online {S on} {
     P $S next_attempt [expr {$now + $hedge}]
     session::SetState $S offline
     session::Log $S info "no network, says the host: holding the session, a dial of our own in ${hedge}ms"
+}
+
+# Whether the host's own dial (`connect`) waits as an offline session does,
+# the host having said there is no network: a hedge, no lock. One that
+# waits already goes on with the hedge it has.
+proc ::tacky::xmpp::session::liveness::HoldDial {S} {
+    if {[G $S online]} { return 0 }
+    if {[Get $S state] ne "offline"} { HoldOffline $S }
     return 1
 }
 

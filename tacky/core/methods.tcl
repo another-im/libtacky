@@ -1097,6 +1097,7 @@ namespace eval ::tacky::core::wire {
         stickers/send {silent bool}
         storage/close_main {cancel bool}
         storage/export {passwords bool}
+        storage/import {enable bool}
         storage/set_autolock {seconds int}
         sync/list {deleted bool max int}
         tune/set {length int rating int}

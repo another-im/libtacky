@@ -329,15 +329,26 @@ or Tor cannot be reached on the new device, they stay offline and never
 connect directly. Two things to tell the user:
 
 - A backup written before 1.5.0 says nothing of a proxy, Tor or I2P, and the
-  library cannot know there was one: those accounts connect directly. Before
-  such a restore of an account that needs one, take the device offline, set
-  it with `account set`, then go online.
+  library cannot know there was one: those accounts connect directly, unless
+  they are restored with `enable` 0 (below).
 - A proxy's password is only in a `sealed` backup that holds the passwords.
   After any other the proxy refuses the account until the password is given
   again.
 
 The resource is restored as it was. If the old device is still signed in
 under it, one of the two gets another.
+
+To ask the user something first, or to set a proxy, Tor or I2P before the
+first connection, restore with `enable` 0 (since 1.5.0):
+
+1. `storage import` with `enable` 0. Every account is restored disabled, and
+   none connects. The reply's `enabled` lists the accounts that were enabled
+   in the backup.
+2. `account set` with the route, for each account that needs one.
+3. `account enable` for each account in that list.
+
+Do not use `conn set_online` for this. It says whether there is a network,
+and an account that waits for one still tries by itself after a minute.
 
 ### Two tiers
 
@@ -585,7 +596,7 @@ The encrypted store: lock screen, unlock, encryption on and off, PIN and device 
     storage destroy {}                                          -> string
     storage encrypt {deviceKey?: base64, key?: base64, passphrase?: string, pin?: string} -> string
     storage export {path: string, format?: BackupFormat, passphrase?: string, passwords?: bool} -> BackupSummary
-    storage import {passphrase: string, path: string, pin?: string} -> BackupSummary
+    storage import {passphrase: string, path: string, enable?: bool, pin?: string} -> BackupSummary
     storage info {}                                             -> StorageInfoReply
     storage inspect_backup {path: string}                       -> BackupInfo
     storage lock {}                                             -> string
@@ -604,7 +615,8 @@ The encrypted store: lock screen, unlock, encryption on and off, PIN and device 
 
     StorageCloseMainReply = {closed?: bool, pending?: string}
     BackupFormat = "sealed" | "plain"
-    BackupSummary = {accounts: [string], bytes: int, entries?: [BackupEntry], ...}
+    BackupSummary = {accounts: [string], bytes: int, enabled?: [string], entries?: [BackupEntry],
+                     ...}
     BackupEntry = {size?: int, ...}
     StorageInfoReply = {autolock?: int, autolockVerified?: bool, foundPlaintext?: bool,
                         hardware?: [string], lockedBy?: string, mainHardware?: [string],
@@ -620,7 +632,7 @@ The encrypted store: lock screen, unlock, encryption on and off, PIN and device 
 - `destroy`: Destroy the whole store and every key that opened it. Tcl: the `destroy_store` method (snit keeps `destroy` for itself).
 - `encrypt`: Turn encryption on with a passphrase, a PIN or a device key as the first slot. With `key` (since 1.0.0-beta7) the device slot is the first and only one: the store opens with 32 bytes the host keeps in the platform's key store (Android Keystore, Apple Keychain, an OS keyring), no passphrase at all, and losing them loses the data; a PIN may be added beside it once open (set_pin).
 - `export`: Write the install to a XEP-0227 backup file. What belongs to this device alone is left out; `import` lists it.
-- `import`: Restore a backup onto a fresh install (no accounts, not encrypted). The restored store is encrypted under `passphrase`, whether the file was sealed or plain. A restored install is a new device: messages, roster, bookmarks, settings and the trust in contacts' keys are back; the user-agent id, the FAST and OAuth tokens, the account's own OMEMO, Matrix and OpenPGP keys and sessions, secret chats, push registrations (the host calls `push enable` again) and the caches are not. The enabled accounts connect at once, the way they did: through their `proxy`, `tor` or `i2p` and with their `sasl2` (since 1.5.0; a backup written before says nothing of them, and its accounts connect directly). A proxy's password is only in a sealed backup with passwords.
+- `import`: Restore a backup onto a fresh install (no accounts, not encrypted). The restored store is encrypted under `passphrase`, whether the file was sealed or plain. A restored install is a new device: messages, roster, bookmarks, settings and the trust in contacts' keys are back; the user-agent id, the FAST and OAuth tokens, the account's own OMEMO, Matrix and OpenPGP keys and sessions, secret chats, push registrations (the host calls `push enable` again) and the caches are not. The enabled accounts connect at once, the way they did: through their `proxy`, `tor` or `i2p` and with their `sasl2` (since 1.5.0; a backup written before says nothing of them, and its accounts connect directly). To ask the user or set a route first, restore with `enable` 0. A proxy's password is only in a sealed backup with passwords.
 - `info`: What the lock screen needs before unlock: slots, autolock, hardware. Tcl: the `lock_info` method (snit keeps `info` for itself).
 - `inspect_backup`: What a backup file says about itself, before its passphrase.
 - `lock`: Lock the store: disconnect everything and drop the key.
@@ -639,7 +651,7 @@ The encrypted store: lock screen, unlock, encryption on and off, PIN and device 
 
 `BackupFormat`: Which file `storage export` writes.
 
-`BackupSummary`: A backup written or restored. `accounts`: The account JIDs it carries. `bytes`: The size of the file.
+`BackupSummary`: A backup written or restored. `accounts`: The account JIDs it carries. `bytes`: The size of the file. `enabled`: Of `storage import` (since 1.5.0): the JIDs of the accounts the backup had enabled, whatever `enable` made of them.
 
 `BackupEntry`: One store inside a backup.
 
@@ -962,7 +974,7 @@ The connection: the host's lifecycle words (suspend, resume, network, activity) 
 - `pull`: Re-emit the session's current state as the event named, for a host that attaches late.
 - `resume`: Come back from `suspend`: resume the held session, or bind afresh. Fanned out without -acc, like network_changed.
 - `set_active`: XEP-0352: whether the user is looking; remembered for accounts built later. The fan-out form (no -acc) is what every host sends; it is remembered for accounts built later. It is also what chats looking means by an active app, and becoming active reads the views chats view held meanwhile.
-- `set_online`: Whether the host has a network (LIVENESS.md §9); remembered for accounts built later. As set_active: fanned out without -acc and remembered.
+- `set_online`: Whether the host has a network (LIVENESS.md §9). The word holds for every account, also one added, enabled, restored or unlocked later (since 1.5.0 for its first connection too). It is a word about the network and does not keep an account offline: a session still tries by itself, every minute, every ten while the app is inactive, sooner while a session can be resumed, and at once on `network_changed`, since a system can say "no network" wrongly. An account that must not connect has to be disabled (`account disable`, `storage import` with `enable` 0). As set_active: fanned out without -acc and remembered.
 - `suspend`: The host is about to freeze: drop every socket without a footer and wait to be resumed. Fanned out without -acc, like network_changed.
 
 Internal, the modules' own plumbing rather than an API: `csi_supported`, `durable`, `features`, `inline`, `state`, `status`.
@@ -5249,7 +5261,10 @@ has `relink` set to 1; link the device again.
 
 - `account disable` disconnects and keeps the account.
 - `conn suspend` and `conn resume` are for an app going to the background.
-- `conn set_online` tells the sessions whether there is a network.
+- `conn set_online` tells the sessions whether there is a network. It does not
+  keep an account offline: without a network a session still tries every
+  minute, or every ten minutes while the app is inactive. An account that
+  must not connect has to be disabled.
 
 # Tcl reference
 
