@@ -28,12 +28,12 @@ cases no server runs. `make stats` regenerates it, from a
 <!-- stats:architecture -->
 | component | language | what it is | code | tests | coverage |
 |---|---|---|---:|---:|---|
-| **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 4,731 | 1,974 | 99.6 % procs |
+| **core** | Tcl | `tacky/core`: the wire API dispatch, the per-account store, the keyring layer | 4,743 | 1,974 | 99.6 % procs |
 |  | C | `ext/core`: the Tcl binding of tacky-core and the keyring; the SQLCipher crypto provider | 4,925 | 3,944 | 97.4 % lines |
 |  | Rust | `tacky-core`: DNS, TCP, TLS (rustls), WebSocket, the XML stream, the C ABI; `tacky-keyring`: the key vault | 16,857 | 9,084 | 98.1 % lines |
 | **crypto** | C | `ext/crypto`: the `tacky::crypto` binding | 782 | 611 | 97.7 % lines |
 |  | Rust | `tacky-crypto`: hashes, HMAC, HKDF, PBKDF2, AES, X25519 with a C ABI | 886 | 1,638 | 99.8 % lines |
-| **http** | Tcl | `tacky/http`: HTTP/1.1 client for uploads and downloads | 1,227 | 2,373 | 100.0 % procs |
+| **http** | Tcl | `tacky/http`: HTTP/1.1 client for uploads and downloads | 1,229 | 2,401 | 100.0 % procs |
 | **livekit** | C | `ext/livekit`: the `tacky::livekit` binding of the LiveKit client (and `tacky::matrixrtc` over it) | 1,189 | 272 | 95.8 % lines |
 |  | Rust | `tacky-livekit`: LiveKit's signalling, its frame end-to-end encryption and the outbound key policy, without I/O, with a C ABI | 3,277 | 1,704 | 98.0 % lines |
 | **media** | Tcl | `tacky/media`: the call media contract and its backends | 1,861 | 2,482 | 94.4 % procs |
@@ -49,9 +49,9 @@ cases no server runs. `make stats` regenerates it, from a
 |  | Rust | `tacky-openpgp`: OpenPGP over rPGP for XEP-0373 and XEP-0374, with a bound on what a hostile key or message costs, with a C ABI | 1,304 | 1,206 | 95.0 % lines |
 | **otr** | C | `ext/otr`: the `tacky::otr` binding; the protocol is tacky/xmpp's | 662 | 154 | 99.1 % lines |
 |  | Rust | `tacky-otr`: OTR version 3's DSA keys, AKE keys, data keys and SMP, with a C ABI | 1,537 | 1,115 | 99.6 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 148,001 | 279,742 | 98.7 % procs |
-| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 14,118 | 10,621 | -- |
-| **total** (without *everything else*) | Tcl 155,820 · C/C++ 28,385 · Rust 27,669 | | **211,874** | **327,880** | Tcl 98.6 % procs · Rust 98.5 % lines · C 97.3 % lines |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 151,700 | 292,043 | 98.7 % procs |
+| everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 14,118 | 10,680 | -- |
+| **total** (without *everything else*) | Tcl 159,533 · C/C++ 28,385 · Rust 27,669 | | **215,587** | **340,209** | Tcl 98.6 % procs · Rust 98.5 % lines · C 97.3 % lines |
 
 *code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-12-25 at commit `88232b2f1`.
 <!-- /stats:architecture -->
@@ -64,8 +64,8 @@ default `webrtc` build, and libwebrtc is not measured.
 <!-- stats:tests -->
 | suite family | files | cases |
 |---|---:|---:|
-| Tacky unit suites (tests/client, tests/http, tests/tcl) | 371 | 12776 |
-| Tacky integration suites (tests/integration, need a server) | 140 | 932 |
+| Tacky unit suites (tests/client, tests/http, tests/tcl) | 381 | 13216 |
+| Tacky integration suites (tests/integration, need a server) | 142 | 956 |
 | Rust: tacky-core | 67 | 530 |
 | Rust: tacky-keyring | 6 | 54 |
 | Rust: tacky-crypto | 10 | 74 |
@@ -78,7 +78,7 @@ default `webrtc` build, and libwebrtc is not measured.
 | Tcl extensions (ext/*) | 29 | 1726 |
 | C: tacky-media: libtackymedia, rtc-ma, rtc-mv (ctest programs) | 45 | 44 |
 | C++: tacky-media: webrtc (ctest programs) | 8 | 6 |
-| **total** | **736** | **16550** |
+| **total** | **748** | **17014** |
 <!-- /stats:tests -->
 
 `make docs` regenerates these numbers. Coverage comes from the last

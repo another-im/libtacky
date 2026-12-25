@@ -26,7 +26,9 @@ of it, with the Tcl reference and the guides under `docs/`. The handbook
 
 ## Features
 
-- One SQLCipher store per account, keys in a sealed keyring
+- One store per account, encrypted (SQLCipher, keys in a sealed keyring) once
+  the app calls `storage encrypt`; before that it is plain SQLite, passwords
+  included
 - A message is acknowledged only after it is stored
 - SASL2, Bind 2, FAST, SCRAM with channel binding
 - Stream management with resume, CSI, reconnects
@@ -79,7 +81,7 @@ tells in plain words what we do outside the standards.
  tacky/xmpp/client  one module per area (account, roster, message, muc, …)
    ├── tacky/xmpp/session   the XMPP session, in Tcl
    │     └── tacky::core    tacky-core (Rust): DNS, connect, TLS, XML
-   ├── tacky/core/storage   SQLCipher store per account
+   ├── tacky/core/storage   one store per account, SQLCipher once encrypted
    ├── tacky::core::keyring tacky-keyring (Rust): the key vault
    ├── tacky::omemo         tacky-omemo (Rust): the OMEMO ratchet
    ├── tacky::olm           tacky-olm (Rust, vodozemac): Olm and Megolm
@@ -132,7 +134,7 @@ Of the specifications, 21 are marked DONE: a maintainer has checked them by
 hand. The others are tested by the suites above alone.
 
 <!-- stats:summary -->
-211,874 lines of code, 327,880 lines of tests (44,301 of them integration suites), 16,550 test cases. Coverage: Tcl 98.6 % procs · Rust 98.5 % lines · C 97.3 % lines (`make coverage-all` on 2026-12-25 at commit `88232b2f1`).
+215,587 lines of code, 340,209 lines of tests (45,155 of them integration suites), 17,014 test cases. Coverage: Tcl 98.6 % procs · Rust 98.5 % lines · C 97.3 % lines (`make coverage-all` on 2026-12-25 at commit `88232b2f1`).
 <!-- /stats:summary -->
 
 ## Building

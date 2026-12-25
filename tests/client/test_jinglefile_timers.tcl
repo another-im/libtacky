@@ -280,6 +280,32 @@ test jinglefile-offer-without-a-file-is-bad-request \
     list [::fjt::refusal i-ft-nofile] [::fjt::sids d] [::fjt::updates d]
 } -result [list [list $::fjt::JFULL bad-request] {} {}]
 
+test jinglefile-offer-with-the-file-in-another-content-is-bad-request \
+    {a session-initiate whose first content has no file-transfer description, or none at all, is refused bad-request and starts nothing, whatever its second content offers} \
+    {*}$::fjt::common -body {
+    foreach {id first} {
+        ft-none  {j description -ns urn:example:other}
+        ft-empty {}
+    } {
+        d conn feed [j iq -type set -from $::fjt::JFULL -to $::fjt::RFULL -id i-$id {
+            j jingle -ns $::fjt::NS_JINGLE -action session-initiate -sid $id \
+                    -initiator $::fjt::JFULL {
+                j content -creator initiator -name other $first
+                j content -creator initiator -senders initiator -name file {
+                    j description -ns $::fjt::NS_FT {
+                        j file {
+                            j name -body notes.txt
+                            j size -body 100
+                        }
+                    }
+                    j transport -ns $::fjt::NS_IBB -block-size 4096 -sid ibb-$id
+                }
+            }
+        }]
+    }
+    list [::fjt::refusal i-ft-none] [::fjt::refusal i-ft-empty] [::fjt::sids d] [::fjt::updates d]
+} -result [list [list $::fjt::JFULL bad-request] [list $::fjt::JFULL bad-request] {} {}]
+
 test jinglefile-offer-with-a-bad-size-is-bad-request \
     {an offer whose size is not a number is refused bad-request} \
     {*}$::fjt::common -body {

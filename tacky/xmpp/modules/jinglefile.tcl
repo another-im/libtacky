@@ -1087,8 +1087,9 @@ tacky::type tacky_jinglefile {
             return
         }
         set content [lindex [xsearch $jingle content -gather node] 0]
-        set desc [xsearch $content description -ns $NS_FT -get node]
-        set fileNode [xsearch $desc file -get node]
+        # (another content of the offer may be the file's: that is no offer of ours)
+        set desc [if {$content ne ""} {xsearch $content description -ns $NS_FT -get node}]
+        set fileNode [if {$desc ne ""} {xsearch $desc file -get node}]
         if {$content eq "" || $desc eq "" || $fileNode eq ""} {
             $self IqError $stanza bad-request
             return

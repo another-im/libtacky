@@ -166,7 +166,12 @@ native part in one archive. Link the host with a C++ linker (`g++`,
 - `tacky_create` starts the backend on its own thread. `backend_args` is a
   NULL-terminated list of options, such as `"-transient", "0"` or
   `"-data-dir", path`. The default profile is throwaway; an app that keeps
-  its data passes `"-transient", "0"` and an `-app-name`.
+  its data passes `"-transient", "0"` and an `-app-name`, and turns the
+  store's encryption on ([Storage layout](#storage-layout)).
+- `-media-backend` is required: `webrtc`, `datachannel`, `host` (your app's
+  own stack), `remote` (a browser page's), or `auto`, the one of the first
+  two this build has. Where none opens, calls are off and the rest works;
+  `media status` says why.
 - `tacky_send` queues one JSON request. It copies the bytes and may be
   called from any thread.
 - `emit` receives one JSON reply or event on the backend's thread. Copy the
@@ -188,7 +193,7 @@ stdin and stdout. Each message is a byte count, a newline, then the UTF-8
 payload:
 
     msg='["account", "list", {}, 1]'
-    printf '%d\n%s' ${#msg} "$msg" | dist/tackyd-json; echo
+    printf '%d\n%s' ${#msg} "$msg" | dist/tackyd-json --media-backend auto; echo
 
 Options are passed as `--name value`, for example `--transient 0` or
 `--data-dir DIR`. Logs go to stderr or `--debug-file`, never to stdout. EOF,
@@ -271,14 +276,68 @@ Three directories, each overridable with `-config-dir`, `-data-dir` and
 | cache  | `$XDG_CACHE_HOME/libtacky/<app>`   | `~/Library/Caches/libtacky/<app>`              | `%LOCALAPPDATA%\libtacky\<app>\cache`  |
 
 - config: the account list.
-- data: one encrypted database per account and the downloaded files.
+- data: one database per account and the downloaded files.
 - cache: anything that can be rebuilt.
+
+**A new profile is not encrypted.** Until your app asks for it, the databases
+are plain SQLite: anyone who can read the files can read the messages, the
+OMEMO keys and the account's password (`accounts.db`). Turn encryption on at
+the first start, before the first `account add`, with one of a passphrase, a
+PIN or a 32-byte key (base64) kept in the platform's key store:
+
+    ["storage", "status", {}, 1]                            → "plaintext"
+    ["storage", "encrypt", {"key": "base64 of 32 bytes"}, 2]
+
+From then on every database is SQLCipher's, and each start finds `storage
+status` at `locked` until `storage unlock` with the same secret. A lost
+secret is lost data. `storage encrypt` works later too and converts what is
+there; the sessions reconnect. The throwaway profile (`-transient 1`, the
+default) keeps its databases in memory and has nothing to encrypt.
 
 To ask for the passphrase, the PIN or the device key again while the store
 is open, use `storage verify` (since 1.5.0): it fails as `storage unlock`
 does (`incorrect pin`) and changes nothing. The library keeps no count of
 wrong PINs, for `unlock` or `verify`. If your app limits them, count both
 together.
+
+### Backup and restore
+
+`storage export` writes the whole installation to one file: `sealed` under a
+passphrase, or `plain`, which anyone can read, passwords included unless
+`passwords` is 0. `storage import` restores either onto a fresh install (no
+accounts, not encrypted). The restored store is encrypted from the start:
+the `passphrase` given to `import` is its first secret, also for a plain
+file, and a `pin` can be added.
+
+A restored profile is a new device. It has the messages, contacts,
+bookmarks, settings and the trust given to contacts' keys. It does not have:
+
+- the user-agent id and the FAST token: new ones are made at the next
+  sign-in, with the password. An account that signed in without one (a FAST
+  token or OAuth alone), or whose backup left the passwords out, has to be
+  signed in again;
+- the OMEMO identity and sessions: it publishes a new device, and messages
+  sealed to the old one alone cannot be read;
+- the account's own Matrix and OpenPGP keys, and the secret chats;
+- push registrations: register again with `push enable`;
+- caches and downloaded files: fetched again when needed.
+
+The enabled accounts connect as soon as the restore is done, the way they did
+before (since 1.5.0): through the same `proxy`, Tor or I2P, to the same host,
+with the same `sasl2`, held to the sign-in they had reached. Where the proxy
+or Tor cannot be reached on the new device, they stay offline and never
+connect directly. Two things to tell the user:
+
+- A backup written before 1.5.0 says nothing of a proxy, Tor or I2P, and the
+  library cannot know there was one: those accounts connect directly. Before
+  such a restore of an account that needs one, take the device offline, set
+  it with `account set`, then go online.
+- A proxy's password is only in a `sealed` backup that holds the passwords.
+  After any other the proxy refuses the account until the password is given
+  again.
+
+The resource is restored as it was. If the old device is still signed in
+under it, one of the two gets another.
 
 ### Two tiers
 
@@ -560,8 +619,8 @@ The encrypted store: lock screen, unlock, encryption on and off, PIN and device 
 - `decrypt`: Answer a pending decrypt: write the store back out as plaintext.
 - `destroy`: Destroy the whole store and every key that opened it. Tcl: the `destroy_store` method (snit keeps `destroy` for itself).
 - `encrypt`: Turn encryption on with a passphrase, a PIN or a device key as the first slot. With `key` (since 1.0.0-beta7) the device slot is the first and only one: the store opens with 32 bytes the host keeps in the platform's key store (Android Keystore, Apple Keychain, an OS keyring), no passphrase at all, and losing them loses the data; a PIN may be added beside it once open (set_pin).
-- `export`: Write the install to a XEP-0227 backup file.
-- `import`: Restore a backup onto a fresh install.
+- `export`: Write the install to a XEP-0227 backup file. What belongs to this device alone is left out; `import` lists it.
+- `import`: Restore a backup onto a fresh install (no accounts, not encrypted). The restored store is encrypted under `passphrase`, whether the file was sealed or plain. A restored install is a new device: messages, roster, bookmarks, settings and the trust in contacts' keys are back; the user-agent id, the FAST and OAuth tokens, the account's own OMEMO, Matrix and OpenPGP keys and sessions, secret chats, push registrations (the host calls `push enable` again) and the caches are not. The enabled accounts connect at once, the way they did: through their `proxy`, `tor` or `i2p` and with their `sasl2` (since 1.5.0; a backup written before says nothing of them, and its accounts connect directly). A proxy's password is only in a sealed backup with passwords.
 - `info`: What the lock screen needs before unlock: slots, autolock, hardware. Tcl: the `lock_info` method (snit keeps `info` for itself).
 - `inspect_backup`: What a backup file says about itself, before its passphrase.
 - `lock`: Lock the store: disconnect everything and drop the key.
@@ -682,14 +741,14 @@ The account list: add, change, enable and remove accounts, and link a second dev
     ConversationsBackupInfo = {app: string, created: timestamp_s, exists: bool, jid: jid,
                                version: int, omemo_device?: int, ...}
     DeviceLink = {jid: jid, mech: string, omemo_device: int, omemo_fingerprint: string,
-                  token: string, ua: string, uri: string, ws: string}
+                  token: string, ua: string, uri: string, way: string, ws: string}
     OAuthBegin = {flow: string, oauth_pending: string, redirect_uri: string, state: string,
                   url: string}
     OutageStatus = {active: bool, addresses: [string], beginning: timestamp_s, error: string,
                     expected_end: timestamp_s, fetched_at: timestamp_s, message: string,
                     messages: {string: string}, planned: bool, url: string}
     XmppLink = {action: string, domain: string, ibr: bool, jid: string, name: string,
-                params: {string: string}, preauth: string, username: string}
+                params: {string: string}, preauth: string, username: string, way: string}
     ServerInfo = {connection: ServerConnection, domain: string, features: [string],
                   forms: [ServerForm], http_upload: ServerUpload, identities: [ServerIdentity],
                   our_caps: OwnCaps, push: ServerPush, xeps: [XepSupport],
@@ -711,7 +770,7 @@ The account list: add, change, enable and remove accounts, and link a second dev
     XmlConsoleLine = {bytes: int, dir: string, ts: timestamp_ms, xml: string}
 
 - `add`: Create the account, or update its fields when it exists; with -token, the linked-device form, and with -oauth_token the OAuth form (no password either way); since 1.3.0-rc1, with -anonymous 1, the anonymous form: a guest's account on the server's own domain, signed in with SASL ANONYMOUS (RFC 4505), kept in memory only and forgotten at `account remove`. A notify: a bad password comes back as `conn <AuthError>`, not as a reply.
-- `add_from_uri`: Add the account a device-link `xmpp:...?login` URI names, and answer its bare JID. For an account already on this device it links the device again (what `conn <AuthError>` with `relink` 1 asks for): the link's token, mechanism and user-agent id replace the account's, the old token's expiry, count and any invalidation asked for it are forgotten, the link's websocket endpoint is taken only when the account holds no password and no OAuth token, and an enabled account reconnects. Given an XEP-0445 invitation (`xmpp:[user@]domain?register;preauth=TOKEN`, since 1.0.0-beta2) it makes no account: the token is held for the domain, presented by the next `register connect` to it (with the user name the link names filled into the form) until a registration there succeeds, and the answer is the JID the link names, or the domain. `account parse_uri` says which a link is. Since 1.0.0-beta7 a login link may also carry the showing device's OMEMO device id, fingerprint and a one-time secret (`omemo`, `ofp`, `osec`, all three or none; a link with only some, or malformed ones, is refused): the account's client verifies that device once our server serves exactly that key for it, and proves its own key back to it (omemolink; omemo \<LinkVerified\>, or \<LinkVerifyFailed\> when the key differs).
+- `add_from_uri`: Add the account a device-link `xmpp:...?login` URI names, and answer its bare JID. For an account already on this device it links the device again (what `conn <AuthError>` with `relink` 1 asks for): the link's token, mechanism and user-agent id replace the account's, the old token's expiry, count and any invalidation asked for it are forgotten, the link's websocket endpoint is taken only when the account holds no password and no OAuth token, and an enabled account reconnects. Given an XEP-0445 invitation (`xmpp:[user@]domain?register;preauth=TOKEN`, since 1.0.0-beta2) it makes no account: the token is held for the domain, presented by the next `register connect` to it (with the user name the link names filled into the form) until a registration there succeeds, and the answer is the JID the link names, or the domain. `account parse_uri` says which a link is. Since 1.0.0-beta7 a login link may also carry the showing device's OMEMO device id, fingerprint and a one-time secret (`omemo`, `ofp`, `osec`, all three or none; a link with only some, or malformed ones, is refused): the account's client verifies that device once our server serves exactly that key for it, and proves its own key back to it (omemolink; omemo \<LinkVerified\>, or \<LinkVerifyFailed\> when the key differs). The account added is not connected until `account enable`, and then directly: where `account parse_uri` answers a `way`, ask the user and set the route first (since 1.5.0).
 - `certificates`: The certificates the user accepted for the account although they do not verify: one entry per host, its pin and/or its exception.
 - `change_password`: Change the account's password at the server (XEP-0077). A server that answers with its password-change form (3.3) is sent it filled, once, with the username, the current password and the new one; a form asking for anything else is an error naming it. Since 1.3.0-rc5 a change the server refuses with not-allowed on the account's stream (ejabberd's "Account must be authenticated with current password": a stream signed in with a FAST token, or resumed from one) goes once more over a short stream of its own signed in with the current password (no FAST, no stream management, closed at the answer); the account's own stream is not touched, and a current password the server turns down fails as "The current password is not correct". Since 1.5-rc3 the errorcode {TACKY ACCOUNT PASSWORD_NEEDED} says that the server wants the current password and none is known (a device linked by a token, whose `password` is empty): ask the user for it and call again with `old_password`. No server announces that it refuses, so the first call of a session is sent and its refusal gives the code; after it, until the next fresh session, a call without `old_password` fails so at once with nothing sent. A server that takes the change on such a session (a stock Prosody) makes it.
 - `check_password`: Whether the server takes a password for the account, before it replaces the saved one (`account set`). Signs in with it on a short stream of its own, by the account's endpoint, proxy, accepted certificates and sign-in rules, closed at the server's answer with nothing bound; the account's own stream is not touched. A refusal is an answer (`valid` 0); an error means it could not be found out: no network, a certificate not trusted, the server busy (temporary-auth-failure) or an offer the account's rules turn down. One sign-in, never repeated by itself, since servers lock accounts out over wrong passwords; as in any sign-in, a refused password that SASLprep changes is tried once more unprepared, so a server may count two attempts. An error after 30 s, or when the account is removed meanwhile. Nothing is stored, no FAST token is asked for and no device is registered.
@@ -726,7 +785,7 @@ The account list: add, change, enable and remove accounts, and link a second dev
 - `import_conversations_backup`: Import a Conversations backup (.ceb, written by Android's Conversations or a fork that keeps its format: Monocles, Cheogram, blabber.im; file versions 1 and 2): the account, made when it is not here with the backup's password; its chats' messages (text, and files by their URL, never the file itself), added beside what the account holds and never twice; and its OMEMO 0.3 device, the same device id and identity with its signed and one-time pre-keys, its sessions and its peers' keys with the trust the user gave them (since 1.4.0 a device of the account's own that the backup marks TRUSTED comes in undecided: Conversations' blind trust writes TRUSTED too, and here an own device is trusted only through a comparison; VERIFIED, a compared key, stays trusted), so the device goes on here and the sessions peers hold keep working. The backup is checked whole before anything changes. The account is taken off the network while its store is written and, with `enable` (the default), enabled after: the first connect publishes the device's bundle and device list. Conversations must not go on using the account on the old device: two devices with one id overwrite each other's bundle. Since 1.3.6 the reply comes when the import is over, which for years of history is minutes, not seconds: a host waits for it without a timeout of its own (anotherim-js lists it among its untimed requests). Meanwhile the import yields to the event loop between slices of rows, so the account's connections and the host's other requests are answered, and \<ConversationsImportProgress\> tells where it is. One import at a time: another asked meanwhile is refused (BUSY). An import that fails part of the way leaves the account's OMEMO rows as they were (they are written in one commit, just before the messages) and the messages stored so far in place, the account enabled again if it was; importing the same file again adds the rest, nothing twice. Errors (errorcode {TACKY CEB \<NAME\>}): BUSY, PASSWORD (the password does not open the file, or the file was altered: AES-GCM's tag does not verify), VERSION (a version this does not read), TRUNCATED, FORMAT, TOO_LARGE (256 MiB a file; since 1.4.2 the content is inflated and read a slice at a time, never held whole, up to 8 GiB inflated and 100 times the compressed bytes, a zip bomb refused as it inflates), ACCOUNT (the account row does not match the header or the password), OMEMO (key material that does not hold together), OMEMO_CONFLICT, IO. Not imported: the roster (not in the backup; the server's comes at the first connect), bookmarks (the server's), reactions, corrections' history, receipts beyond read state, calls, files' bytes, a session's skipped message keys and its older receiving chains (a message of an older ratchet chain still on its way when the backup was made does not open), trust of a peer key no session names, and a one-time pre-key whose id is also a signed pre-key's.
 - `inspect_conversations_backup`: What a Conversations backup (.ceb) says of itself before its password is asked for: the app that wrote it, the account, when, its version, and whether the account is here. A version this does not read is refused (errorcode {TACKY CEB VERSION}).
 - `invalidate_fast_token`: Have the next sign-in with the account's FAST token ask the server to invalidate it and issue a replacement (XEP-0484), for a token the user thinks leaked; an enabled account reconnects to do it at once. Answers whether there was a token. The replacement arrives as it does on any sign-in and is stored in place of the old token; a server that invalidates without issuing one leaves the account without a token, and a device with no password then has to be linked again.
-- `link_device`: Ask the server for a token a second device can sign in with (XEP-0484), answered as {jid token ua mech ws uri omemo_device omemo_fingerprint}. Signs in with the password or the OAuth token the account holds. Since 1.0.0-beta7, when this device has an OMEMO identity the URI also carries its device id, its identity key's fingerprint and a one-time secret (`;omemo=<id>;ofp=<hex>;osec=<base64url>`), and the two devices end up verified for each other's OMEMO identity once the new device signs in (omemolink; omemo \<LinkVerified\> on both). Since 1.3.0-rc9 a verified device may also be handed the account's encrypted history (module `history`; since 1.4.0 with no further question), so a link gives away the past as well as what comes: a host should ask for the device's own unlock (biometry, PIN, passphrase) before it shows one.
+- `link_device`: Ask the server for a token a second device can sign in with (XEP-0484), answered as {jid token ua mech ws way uri omemo_device omemo_fingerprint}. Signs in with the password or the OAuth token the account holds. Since 1.0.0-beta7, when this device has an OMEMO identity the URI also carries its device id, its identity key's fingerprint and a one-time secret (`;omemo=<id>;ofp=<hex>;osec=<base64url>`), and the two devices end up verified for each other's OMEMO identity once the new device signs in (omemolink; omemo \<LinkVerified\> on both). Since 1.3.0-rc9 a verified device may also be handed the account's encrypted history (module `history`; since 1.4.0 with no further question), so a link gives away the past as well as what comes: a host should ask for the device's own unlock (biometry, PIN, passphrase) before it shows one.
 - `list`: The bare JIDs of the configured accounts, or only the enabled ones. Send -enabled as the number 1, not JSON true: the filter compares an INTEGER column, and true reads as 0.
 - `oauth_begin`: Start an OAuth sign-in and answer the authorization URL for the host to open in a browser or a window of its own. On a server with XEP-0493 (Prosody's mod_http_oauth2): learn the authorization server from the XMPP server (OAUTHBEARER discovery, RFC 8414 metadata), register this client there when needed (RFC 7591), the code flow with a PKCE S256 challenge (RFC 7636) and a random state (`flow` code). On ejabberd, which offers its own X-OAUTH2 and no OAUTHBEARER (since 1.0.0-beta7): its page /oauth/authorization_token, the implicit grant with scope sasl_auth, a random state and the account's JID fixed on the page, so the user types only the password (`flow` implicit); the page is authorization_endpoint when given, else the first of the account's WebSocket origin, https://\<domain\> and https://\<domain\>:5443 that answers ejabberd's password form. The host brings the URL the browser came back to (or the code and state) to oauth_finish; one sign-in per account at a time, a new one replacing it. The account need not exist yet. Errors: the server offers neither OAUTHBEARER nor X-OAUTH2, the metadata cannot be read or lacks an endpoint, ejabberd's page was not found, client registration refused, timeout.
 - `oauth_finish`: Finish the OAuth sign-in oauth_begin started, from what the redirect brought back: `url`, the whole URL the browser came back to (since 1.0.0-beta7; its query and fragment are read, an `error` there fails the sign-in with the server's words), or the `code` and `state`. Checks the state; in the code flow exchanges the code (with the PKCE verifier) for the account's tokens, in ejabberd's implicit flow takes the bearer access token (its scope must hold sasl_auth); stores them (creating the account, with no password, when there is none) and signs in when the account is new or enabled. Answers the bare JID. Errors: no sign-in under way, the state does not match, the authorization server answered an error, a token that is not bearer or lacks sasl_auth, the token endpoint refused the code, an oauth_pending refused.
@@ -756,13 +815,13 @@ Internal, the modules' own plumbing rather than an API: `clear_fast_token`, `fas
 
 `ConversationsBackupInfo`: What a Conversations backup (.ceb, Android's Conversations and its forks) says of itself before its password: account inspect_conversations_backup. `app`: The app that wrote it, as it named itself (Conversations, Monocles, Cheogram, blabber.im ...). `created`: When it was written. `exists`: Whether the account is here already. `jid`: The account it holds; its password is the backup's. `omemo_device`: Since 1.4.1: the device id of the OMEMO identity the account has here, 0 for none (or no account here). Whether the backup carries another one is known only once the password opens it: a non-zero id says that an import may meet {TACKY CEB OMEMO_CONFLICT}, and a host offers `omemo` `keep` or `replace` beforehand. `version`: The file's version: 2 (JSON rows, what Conversations writes now) or 1 (SQL statements, older releases).
 
-`DeviceLink`: What `account link_device` answers: the URI to show as a QR code and its parts. `omemo_device`: Since 1.0.0-beta7: this device's OMEMO device id the URI carries for the verification, 0 when it carries none (no OMEMO identity here). `omemo_fingerprint`: Since 1.0.0-beta7: the fingerprint of this device's identity key the URI carries (lowercase hex, as OmemoTrust's), "" when none.
+`DeviceLink`: What `account link_device` answers: the URI to show as a QR code and its parts. `omemo_device`: Since 1.0.0-beta7: this device's OMEMO device id the URI carries for the verification, 0 when it carries none (no OMEMO identity here). `omemo_fingerprint`: Since 1.0.0-beta7: the fingerprint of this device's identity key the URI carries (lowercase hex, as OmemoTrust's), "" when none. `way`: Since 1.5.0: how this account reaches its server: `tor`, `i2p` or `proxy`, "" for directly. The URI carries the word, never the proxy's address or login. The new device connects directly unless its host sets a route: tell the user.
 
 `OAuthBegin`: What `account oauth_begin` answers: the authorization URL to open in a browser, the state its redirect must bring back, the flow and the redirect the URL names. `flow`: `code` (XEP-0493: a code and PKCE) or `implicit` (ejabberd: an access token in the redirect) (since 1.0.0-beta7). `oauth_pending`: The sign-in under way, opaque, for a host that may be restarted before the browser comes back (a page that goes to the authorization server in its own window): kept by the host and given back to oauth_finish as oauth_pending. It carries the PKCE verifier and the registered client's secret, so it is kept as a password is and dropped once the sign-in is over; never logged (since 1.2.16). `redirect_uri`: The redirect the URL names, which the host watches for (since 1.0.0-beta7).
 
 `OutageStatus`: What `account outage_status` answers (XEP-0455). `active`: The last status describes an outage. `addresses`: The status addresses the server listed, in its order; empty when it lists none. `beginning`: When it began or begins, 0 when unknown. `error`: Why the last fetch of this session read nothing (refused, not https, an HTTP status, not a JSON object); empty when it succeeded or none was made. `expected_end`: When it is expected to end, 0 when unknown. `fetched_at`: When it was read, 0 before any. `message`: The text in the user's language, chosen as `<ServiceOutage>` chooses it. `messages`: Every text of the document by its key (`default` or a BCP 47 tag). `planned`: It was planned. `url`: Where the last status was read from, empty before any.
 
-`XmppLink`: What `account parse_uri` answers: what an xmpp: link does, so the host knows which flow to start (since 1.0.0-beta2). `action`: `login`: a device sign-in link, for `account add_from_uri`; `register`: an in-band registration link (XEP-0445 when `preauth` is set, an invitation that opens a closed registration), for `register connect` at `domain` (or `account add_from_uri`, which holds the token for it); `roster`: a XEP-0379 contact invitation, for `roster accept_invite`. Since 1.2.0 also the other query types of XEP-0147's registry, read for the host to act on with the user: `message` (open a chat with `jid`, the body and subject in `params`), `join` (the room `jid`), `invite`, `subscribe`, `unsubscribe`, `remove`, `vcard`, `command`, `disco`, `pubsub`, `recvfile`, `sendfile`, `unregister`, and XEP-0434's `trust-message` (for `omemo apply_trust_uri` with the link itself). `domain`: The server the link is about: the account's, the one to register at, the inviter's. `ibr`: A `roster` invitation whose token also registers an account at the inviter's server (XEP-0445 3.2, `ibr=y`): someone without an account registers there with it first. `jid`: The account the link names (bare); "" for a registration link that names only its server. `name`: A `roster` invitation's display name for the inviter; "" otherwise. `params`: The query's parameters for the other XEP-0147 query types (since 1.2.0), each registered key the link carries as given (percent-decoded; others dropped): message body, from, id, subject, thread, type; join password; invite jid (bare), password; command action, node; disco node, request, type; pubsub action, node; recvfile mime-type, name, sid, size; trust-message encryption. Empty for login, register and roster, and for the types with no keys (subscribe, unsubscribe, remove, vcard, sendfile, unregister). `preauth`: The invitation token (XEP-0379, XEP-0445); "" when the link carries none. A login link's token is not repeated here. `username`: The local part of `jid`: for a registration link, the account the invitation is for, filled into the form's username.
+`XmppLink`: What `account parse_uri` answers: what an xmpp: link does, so the host knows which flow to start (since 1.0.0-beta2). `action`: `login`: a device sign-in link, for `account add_from_uri`; `register`: an in-band registration link (XEP-0445 when `preauth` is set, an invitation that opens a closed registration), for `register connect` at `domain` (or `account add_from_uri`, which holds the token for it); `roster`: a XEP-0379 contact invitation, for `roster accept_invite`. Since 1.2.0 also the other query types of XEP-0147's registry, read for the host to act on with the user: `message` (open a chat with `jid`, the body and subject in `params`), `join` (the room `jid`), `invite`, `subscribe`, `unsubscribe`, `remove`, `vcard`, `command`, `disco`, `pubsub`, `recvfile`, `sendfile`, `unregister`, and XEP-0434's `trust-message` (for `omemo apply_trust_uri` with the link itself). `domain`: The server the link is about: the account's, the one to register at, the inviter's. `ibr`: A `roster` invitation whose token also registers an account at the inviter's server (XEP-0445 3.2, `ibr=y`): someone without an account registers there with it first. `jid`: The account the link names (bare); "" for a registration link that names only its server. `name`: A `roster` invitation's display name for the inviter; "" otherwise. `params`: The query's parameters for the other XEP-0147 query types (since 1.2.0), each registered key the link carries as given (percent-decoded; others dropped): message body, from, id, subject, thread, type; join password; invite jid (bare), password; command action, node; disco node, request, type; pubsub action, node; recvfile mime-type, name, sid, size; trust-message encryption. Empty for login, register and roster, and for the types with no keys (subscribe, unsubscribe, remove, vcard, sendfile, unregister). `preauth`: The invitation token (XEP-0379, XEP-0445); "" when the link carries none. A login link's token is not repeated here. `username`: The local part of `jid`: for a registration link, the account the invitation is for, filled into the form's username. `way`: Since 1.5.0, of a `login` link: how the device that shows it reaches the server: `tor`, `i2p` or `proxy`, or a word of a later version. "" when directly, when that device is older and does not say, and for every other link. `add_from_uri` sets no route by it: ask the user, and set `tor`, `i2p` or `proxy` with `account set` before `account enable`.
 
 `ServerInfo`: What `account server_info` answers: the account's server as this session knows it. `connection`: The connection as negotiated; all empty while disconnected. `domain`: The account's domain. `features`: The server's disco#info features, sorted. `forms`: The XEP-0128 extended information of the server's disco#info, e.g. the XEP-0157 contact addresses (FORM_TYPE http://jabber.org/network/serverinfo). `http_upload`: XEP-0363 HTTP File Upload. `identities`: The server's disco#info identities, in its order. `our_caps`: What this client advertises (XEP-0115). `push`: XEP-0357 Push Notifications. `server_software`: The server's XEP-0092 answer; absent when it did not answer within 5 s, refused, or there is no connection. `xeps`: The checklist, in a fixed order.
 
@@ -5136,7 +5195,10 @@ Events:
 
 ### Startup
 
-1. Ask `storage status`.
+1. Ask `storage status`. At the first start it is `plaintext`: nothing is
+   encrypted, passwords included, until you send `storage encrypt` with a
+   key, a PIN or a passphrase. Do it before the first `account add`
+   ([using.md](../using.md#storage-layout)).
 2. If `locked`, show the lock screen and wait for `storage unlock` to
    succeed.
 3. Run `account list {enabled: 1}`. Open the main window if it returns
@@ -5171,7 +5233,11 @@ asks what to do. Answer with `account trust_certificate`,
 
 1. On the signed-in device, `account link_device` returns an
    `xmpp:...?login` URI. Show it as a QR code.
-2. On the new device, `account add_from_uri` with that URI.
+2. On the new device, `account parse_uri` with that URI. If `way` is `tor`,
+   `i2p` or `proxy`, the first device does not reach the server directly:
+   ask the user whether this one should not either.
+3. `account add_from_uri` with the URI, `account set` with the route the
+   user chose, then `account enable`. The library sets no route by itself.
 
 No password is typed. If the link later stops working, `conn <AuthError>`
 has `relink` set to 1; link the device again.

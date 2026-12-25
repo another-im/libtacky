@@ -34,7 +34,7 @@ The device link is an `xmpp:` URI with the `login` query type
 (`account.tcl:LoginUri`):
 
 ```
-xmpp:alice@example.org?login;token=<t>;ua=<ua>;mech=<mech>[;ws=<url>]
+xmpp:alice@example.org?login;token=<t>;ua=<ua>;mech=<mech>[;ws=<url>][;way=tor|i2p|proxy]
     [;omemo=<device id>;ofp=<fingerprint>;osec=<secret>]
 ```
 
