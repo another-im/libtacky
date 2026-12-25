@@ -1439,10 +1439,7 @@ tacky::type tacky_sync {
         set HeadUnverified [dict exists $Unverified head]
         if {$HeadUnread || $headless || $HeadUnverified} {
             # No head to go by: every bucket of the node, at once.
-            set Fetching [list *]
-            $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
-                j items -node $Node
-            }] -command [mymethod SignersIn $serial [mymethod OnBucketsRead $serial [list *]]]
+            $self FetchNode
             return
         }
         $self MergeHead $remote 1
@@ -1461,12 +1458,42 @@ tacky::type tacky_sync {
             $self ReadDone
             return
         }
+        if {[llength $want] > $FETCH_BATCH && $ReadTries < 2 && [$self OneAnswer $remote]} {
+            $self FetchNode
+            return
+        }
         for {set i 0} {$i < [llength $want]} {incr i $FETCH_BATCH} {
             set ids [lrange $want $i [expr {$i + $FETCH_BATCH - 1}]]
             $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
                 j items -node $Node { foreach id $ids { j item -id $id } }
             }] -command [mymethod SignersIn $serial [mymethod OnBucketsRead $serial $ids]]
         }
+    }
+
+    # The whole node in one request.
+    method FetchNode {} {
+        set Fetching [list *]
+        $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
+            j items -node $Node
+        }] -command [mymethod SignersIn $ReadSerial [mymethod OnBucketsRead $ReadSerial [list *]]]
+    }
+
+    # Whether the buckets the head LINES name surely fit one stanza (1 MiB,
+    # tacky-core MAX_STANZA_BYTES), sealed and with a key for each of our
+    # devices in every one. A device that has none of them then reads the
+    # node at once rather than FETCH_BATCH at a time: Prosody scans a node's
+    # list for each id it is asked for, a second for a store of 64 buckets
+    # and a tenth of that for all of them.
+    method OneAnswer {lines} {
+        set devs 8
+        catch { incr devs [llength [[$client omemo handle] trust_list -jid [$client bare]]] }
+        set bytes 0
+        dict for {bid l} $lines {
+            # An unverified bucket's line says nothing of its size.
+            set size [expr {[dict get $l sha] eq "" ? 16384 : [dict get $l size]}]
+            incr bytes [expr {$size * 4 / 3 + 800 + 150 * $devs}]
+        }
+        expr {$bytes <= $::tacky_sync::ONE_ANSWER_BYTES}
     }
 
     method Unopened {opts why what bid itemNode} {
@@ -2351,5 +2378,7 @@ namespace eval ::tacky_sync {
     # again, and how many reads a session makes before it is taken as
     # failed (ReadOverdue).
     variable READ_WAIT_MS 30000
+    # A tier estimated no larger than this is read in one answer (OneAnswer).
+    variable ONE_ANSWER_BYTES 786432
     variable READ_TRIES 3
 }

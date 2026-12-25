@@ -229,26 +229,33 @@ proc ::test::warm::reads {} {
     set out {}
     foreach st [$::_client conn get_written] {
         if {[xsearch $st pubsub items -get @node] eq "https://ns.another.im/sync/0"} {
-            lappend out [lsort [xsearch $st pubsub items item -get @id]]
+            lappend out [lsort [xsearch $st pubsub items item -gather @id]]
         }
     }
     return $out
 }
 
-# The open tier as device $o wrote it: one entry, {bucket id}.
-proc ::test::warm::store {o} {
+# The open tier as device $o wrote it: $keys, each `1`, its head saying each
+# bucket is $size long. The bucket ids.
+proc ::test::warm::store {o {keys one} {size 200}} {
     set node https://ns.another.im/sync/0
     set now [clock microseconds]
-    set bid [::tacky_sync::BidOf shared one]
-    set xml [::tacky::core::xml::write [j bucket -ns $node -id $bid {
-        j e -space shared -k one -ts $now -dev [dict get $o dev] -body 1
-    }]]
+    set dev [dict get $o dev]
+    set in {}
+    foreach k $keys { dict lappend in [::tacky_sync::BidOf shared $k] $k }
+    set lines {}
+    dict for {bid ks} $in {
+        set xml [::tacky::core::xml::write [j bucket -ns $node -id $bid {
+            foreach k $ks { j e -space shared -k $k -ts $now -dev $dev -body 1 }
+        }]]
+        dict set lines $bid [::tacky_sync::Sha $xml]
+        ::drafts_srv put $::acc $node $bid [::drafts_h::pteFromOther $::_client $o $node $bid $now $xml]
+    }
     set head [::tacky::core::xml::write [j head -ns $node -buckets 64 {
-        j b -id $bid -ts $now -dev [dict get $o dev] -sha [::tacky_sync::Sha $xml] -size 10
+        dict for {bid sha} $lines { j b -id $bid -ts $now -dev $dev -sha $sha -size $size }
     }]]
-    ::drafts_srv put $::acc $node $bid [::drafts_h::pteFromOther $::_client $o $node $bid $now $xml]
     ::drafts_srv put $::acc $node head [::drafts_h::pteFromOther $::_client $o $node head $now $head]
-    return $bid
+    return [dict keys $in]
 }
 
 test sync-waits-for-the-key-of-what-it-read {the store's head signed by a device of ours whose key is not in yet: that bundle is asked for, during the catch-up too, and the head read once it is here; not the whole node, twice} \
@@ -264,6 +271,39 @@ test sync-waits-for-the-key-of-what-it-read {the store's head signed by a device
         list [expr {[::test::warm::reads] eq [list head $bid]}] \
             [dict get [$::_client sync get -ns shared -key one] value]
     } -result {1 1}
+
+test sync-a-whole-store-is-one-request {a device that has none of a store's twenty-odd buckets reads the node in one request; a store too large for one answer, or whose one answer never came, eight buckets at a time} \
+    {*}$warm_env -body {
+        ::drafts_h::up $::_client $::acc laptop
+        set o [::drafts_h::other $::acc 777]
+        ::drafts_h::publishKey $::acc $o
+        for {set i 0} {$i < 30} {incr i} { lappend keys k$i }
+        set n [llength [::test::warm::store $o $keys 40000]]
+        set out {}
+        foreach size {40000 200} {
+            ::test::warm::store $o $keys $size
+            $::_client conn clear
+            $::_client conn fire_ready 0
+            ::drafts_h::settle $::acc
+            lappend out [lmap r [::test::warm::reads] { expr {$r eq "" ? "all" : [llength $r]} }]
+            lappend out [llength [dict get [$::_client sync list -ns shared] entries]]
+        }
+        # Again, the read's first answer lost: the second try is by eight.
+        ::test::warm::store $o $keys 200
+        $::_client conn clear
+        tacky::clock freeze
+        ::drafts_srv mute https://ns.another.im/sync/0
+        $::_client conn fire_ready 0
+        ::drafts_h::settle $::acc
+        ::drafts_srv unmute https://ns.another.im/sync/0
+        $::_client conn clear
+        tacky::clock advance $::tacky_sync::READ_WAIT_MS
+        ::drafts_h::settle $::acc
+        tacky::clock thaw -drop
+        lappend out [tcl::mathfunc::max {*}[lmap r [::test::warm::reads] { llength $r }]]
+        list [expr {[tcl::mathop::+ {*}[lrange [lindex $out 0] 1 end]] == $n}] \
+            [tcl::mathfunc::max {*}[lindex $out 0]] {*}[lrange $out 1 end]
+    } -result {1 8 30 {1 all} 30 8}
 
 test pte-reseal-one-pass-when-all-our-keys-are-in {devices of ours whose keys come after the catch-up: the account's sealed nodes are read for a pass once, when all of them are in, and an item is then sealed to each} \
     {*}$warm_env -body {
