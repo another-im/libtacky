@@ -58,6 +58,14 @@ proc ::st::asks {from} {
     return $out
 }
 
+# What the app is asked about, and the request notices of the chat.
+proc ::st::asked {} {
+    list [lmap e $::_emitted {
+        if {[dict getdef $e -type ""] ne "subscribe" || ![dict exists $e -preauth]} continue
+        list [dict get $e -jid] [dict get $e -preauth] [dict get $e -nick]
+    }] [llength [lsearch -all [lmap r [c message messagestore rows [carol]] { dict getdef $r notice "" }] *subscription_request*]]
+}
+
 test chatmail-the-gateway-in-the-roster-lets-in-no-stranger {
     with strangers off and the gateway in the roster at both, a stranger's mail is dropped; one the gateway calls a contact's is shown, and the next without that word is not
 } {*}$::mf::common -body {
@@ -241,13 +249,6 @@ test chatmail-the-locked-tier-has-the-same-rule {
         [{*}$told {dave\40example.com@tg.example.net} {}]
 } -result {{{carol\40example.com@delta.example.net}} 1 0 1 1 1}
 
-# What the app is asked about, and the request notices of the chat.
-proc ::st::asked {} {
-    list [lmap e $::_emitted {
-        if {[dict getdef $e -type ""] ne "subscribe" || ![dict exists $e -preauth]} continue
-        list [dict get $e -jid] [dict get $e -preauth] [dict get $e -nick]
-    }] [llength [lsearch -all [lmap r [c message messagestore rows [carol]] { dict getdef $r notice "" }] *subscription_request*]]
-}
 proc ::st::nick {st} { dict set st children [linsert [dict get $st children] end [j nick -ns http://jabber.org/protocol/nick -body Carol]]; return $st }
 
 test chatmail-a-stranger-s-first-mail-asks-once {
