@@ -33,14 +33,15 @@ Added
 - `push set_target` and `push set_public_target` take `-sealedMentions 1`
   (off unless asked): a mention inside an OMEMO or Megolm message is
   invisible to the server, so an encrypted room set to "mentions only" got no
-  push for one. With the option the device is woken for them. Where the
-  account's server names `https://ns.another.im/push/sealed/0` that is one
-  silent push for all such rooms, at most once in the server's window (the
-  flag `apushSealed` in the enable; a target with an
-  `apushEncryptionPublicKey`); elsewhere, and while `muc_legacy_mentions` is
-  on, every message of such a room is pushed marked quiet. `push decrypt_envelope` answers `fetch` true for both,
-  for the first with kind `sealed`: the host shows nothing for it, connects,
-  and lets `notify <Notify>` tell a mention.
+  push for one. With the option the device is woken for them where the
+  account's server names `https://ns.another.im/push/sealed/0`: one silent
+  push for all such rooms, at most once in the server's window (the flag
+  `apushSealed` in the enable; a target with an `apushEncryptionPublicKey`).
+  `push decrypt_envelope` answers `fetch` true for it, kind `sealed`: the host
+  shows nothing, connects, and lets `notify <Notify>` tell a mention. On other
+  servers, and while `muc_legacy_mentions` is on, such rooms stay without a
+  push, as before; `push target_states` says whether it is in force
+  (`sealedMentions`).
 - **An encrypted group message says beside the ciphertext whether it names
   somebody**: `<mention xmlns='https://ns.another.im/hints/0' any='1|0'/>`
   (docs/protocol/hints-0.md, 4.4), 1 for a mention of any kind or a reply, in
