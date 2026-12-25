@@ -42,6 +42,17 @@
 #                              with a password or an OAuth token behind it is
 #                              dropped and reported (fast_token_rejected).
 #                              Any other condition keeps the token.
+#   Unproven S                 the server took the token and did not prove it
+#                              knows it (no responder proof, as MongooseIM up
+#                              to 6.13.0, or a wrong one): that stream is not
+#                              signed in. With a password or an OAuth token
+#                              behind it the token is dropped and reported, and
+#                              the account's pin says `nofast` (sasl.tcl
+#                              PinNoFast): no token is presented or asked for
+#                              again until the pin is forgotten. The redial
+#                              signs in with the other credential, held to the
+#                              pin. As the account's only credential it ends
+#                              the sign-in, kept (sasl.tcl Success2).
 #
 # The `fast` key of the session's state holds {issued TOKEN presented TOKEN
 # requested MECH}, a TOKEN being a dict {token mechanism count expiry
@@ -202,7 +213,7 @@ proc ::tacky::xmpp::session::fast::Present {S mechs} {
     variable NONE
     set t [StoredOf [Get $S config]]
     Put $S presented ""
-    if {$t eq ""} { return "" }
+    if {$t eq "" || [Barred $S]} { return "" }
     set m [dict get $t mechanism]
     if {$m ni $mechs} { return "" }
     if {$m eq $NONE && ![NoneOk $S]} { return "" }
@@ -237,6 +248,10 @@ proc ::tacky::xmpp::session::fast::Request {S mechs} {
     variable NONE
     variable EXPR
     variable ENDP
+    if {[Barred $S]} {
+        Put $S requested ""
+        return ""
+    }
     set noneOk [NoneOk $S]
     set want [Opt [Get $S config] -fast-request-mechanism]
     set m ""
@@ -343,6 +358,22 @@ proc ::tacky::xmpp::session::fast::Drop {S token} {
     if {$stored ne "" && [dict get $stored token] eq $token} {
         StoreConfig $S ""
     }
+}
+
+# Whether the account's pin bars FAST (sasl.tcl PinNoFast).
+proc ::tacky::xmpp::session::fast::Barred {S} {
+    return [dict exists [sasl::PinNorm [Opt [Get $S config] -sasl-pin]] nofast]
+}
+
+# The server's answer to the token presented carried no valid proof, and the
+# account has another credential (the header).
+proc ::tacky::xmpp::session::fast::Unproven {S} {
+    set token [dict get [Dict $S] presented token]
+    sasl::PinNoFast $S
+    Put $S issued ""
+    session::Log $S warning "the server did not prove it knows the FAST token: signing in with the account's other credential, without FAST"
+    Drop $S $token
+    session::Emit $S [dict create type fast_token_rejected condition unproven token $token]
 }
 
 # XEP-0484 §3.4: the conditions that say the token is dead. Every other one

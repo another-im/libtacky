@@ -107,6 +107,111 @@ test ht-wrong-or-missing-responder-proof-refused {a <success/> with another toke
     set out
 } -result {auth_error {authentication failed: server signature rejected} 0 auth_error {authentication failed: server signature rejected} 0}
 
+test ht-unproven-token-gives-way-to-the-password {a <success/> to a token with no responder proof (MongooseIM's) or a wrong one, a password held: nothing is ready on that stream, the token is dropped and reported, and the dial that follows at once signs in by SCRAM, no token shown or asked for, at this one and at the next} -body {
+    set out {}
+    foreach data [list "" "<additional-data>[binary encode base64 [ht other-token Responder]]</additional-data>"] {
+        arig::new -fast-token secret-token -fast-token-mechanism HT-SHA-256-NONE -autoreconnect 1 -backoff {20}
+        arig::open
+        feats [sasl2 1]
+        lappend out [attr [lindex [out] 0] mechanism]
+        el "<success xmlns='$NS_SASL2'>$data<authorization-identifier>me@example.test/abc</authorization-identifier><bound xmlns='$NS_BIND2'/></success>"
+        lappend out [lmap e [without_used [notable]] {expr {[dict get $e type] eq "fast_token_rejected" ? [dict get $e condition] : [dict get $e type]}}] \
+            [st ready] [lindex [stored] 0]
+        set b [dict create exporter $::arig::EX end-point $::arig::EP]
+        set p [peer -offer-sasl2 1 -offer-fast 1 -tls 1 -bindings $b]
+        foreach again {0 1} {
+            if {$again} { $p drop }
+            lappend out [redial $p {} $b] [until {[st ready]}]
+            set d [lindex [peer_sasl2 $p] end]
+            lappend out [dict get $d mechanism] [dict get $d fast] [dict get $d request_token]
+        }
+        cut
+        $p destroy
+        set ::arig::Peer ""
+    }
+    set out
+} -result [lrepeat 2 HT-SHA-256-NONE {unproven conn_error} 0 {} {*}[lrepeat 2 1 1 SCRAM-SHA-256-PLUS 0 {}]]
+
+# The stream that took the token and proved nothing, as MongooseIM answers.
+proc unproven {args} {
+    arig::new -fast-token secret-token -fast-token-mechanism HT-SHA-256-NONE -autoreconnect 1 -backoff {20} {*}$args
+    arig::open
+    feats [sasl2 1 "" {SCRAM-SHA-256 PLAIN}]
+    out
+    el "<success xmlns='$::NS_SASL2'><authorization-identifier>me@example.test/abc</authorization-identifier><bound xmlns='$::NS_BIND2'/></success>"
+    return [dict get [lindex [of [events] sasl_pin] end] pin]
+}
+
+# The next dial, offered MECHS (and MORE beside them) with FAST: what it
+# writes, and the condition it ended with.
+proc offered_next {mechs {more ""} {bindings {}}} {
+    set old [arig::h]
+    events
+    for {set i 0} {$i < 100 && [mockstream::last] eq $old} {incr i} { mockstream::advance 250; arig::drain }
+    set h [arig::h]
+    dict for {t v} $bindings { mockstream::binding $h $t $v }
+    mockstream::opened $h [arig::link]
+    mockstream::header $h
+    arig::drain
+    mockstream::take $h
+    feats [sasl2 1 "" $mechs]$more
+    return [list [expr {$h ne $old}] [shape [out]] [lmap e [of [events] auth_error] {dict get $e condition}]]
+}
+
+test ht-unproven-is-kept-with-the-account {after an unproven token the pin the host stores says nofast, so a new session with that pin (the app started again) neither shows a token nor asks for one, though the server offers FAST; with the pin forgotten (reset, another endpoint) it asks again} -body {
+    set pin [unproven]
+    set out [list [dict get $pin nofast]]
+    foreach p [list $pin ""] {
+        arig::new -sasl-pin $p -fast-token old-token -fast-token-mechanism HT-SHA-256-NONE
+        arig::open
+        feats [sasl2 1 "" {SCRAM-SHA-256}]
+        lappend out [attr [lindex [out] 0] mechanism]
+        arig::new -sasl-pin $p
+        arig::open
+        feats [sasl2 1 "" {SCRAM-SHA-256}]
+        lappend out [attr [child [lindex [out] 0] request-token $NS_FAST] mechanism]
+    }
+    set out
+} -result {1 SCRAM-SHA-256 {} HT-SHA-256-NONE HT-SHA-256-NONE}
+
+test ht-unproven-session-is-closed {the stream given up over an unproven token is closed with the footer when the server bound a session on it (left open, the server holds it for a resume: online, taking the messages), cut when it resumed one, which the redial resumes again; the log's word on it is at a level the log has} -body {
+    set out {}
+    foreach inner [list "<bound xmlns='$NS_BIND2'/>" "<resumed xmlns='$NS_SM' previd='x' h='0'/>"] {
+        arig::new -fast-token secret-token -fast-token-mechanism HT-SHA-256-NONE -autoreconnect 1 -backoff {20}
+        arig::open
+        feats [sasl2 1 "" SCRAM-SHA-256]
+        events
+        set ::closes {}
+        set spy [list apply {{cmd op} { if {[lindex $cmd 1] eq "close"} { lappend ::closes [lindex $cmd 3] } }}]
+        trace add execution ::mockstream::Cmd enter $spy
+        el "<success xmlns='$NS_SASL2'><authorization-identifier>me@example.test/abc</authorization-identifier>$inner</success>"
+        set levels [lsort -unique [lmap e [of [events] log] {dict get $e level}]]
+        trace remove execution ::mockstream::Cmd enter $spy
+        lappend out $::closes \
+            [expr {"warning" in $levels}] [lsearch -all -inline -not -regexp $levels {^(verbose|debug|info|warning|error)$}]
+    }
+    set out
+} -result {1 1 {} 0 1 {}}
+
+test ht-unproven-redial-is-held-to-the-pin {who took the token and proved nothing may be somebody in the middle, so the redial is held to the pin: PLAIN alone ends it as a downgrade with nothing sent, for an account with no pin too; where channel-bound SCRAM was used, unbound SCRAM does as well, and -PLUS signs in; the token goes out on none of them} -body {
+    set plus {sasl2 1 mechanism plus cb tls-exporter ssdp 0}
+    set cb "<sasl-channel-binding xmlns='urn:xmpp:sasl-cb:0'><channel-binding type='tls-exporter'/></sasl-channel-binding>"
+    set out {}
+    unproven
+    lappend out [offered_next PLAIN]
+    unproven
+    lappend out [offered_next {SCRAM-SHA-256 PLAIN}]
+    foreach {mechs more} [list PLAIN "" {SCRAM-SHA-256 PLAIN} "" {SCRAM-SHA-256-PLUS SCRAM-SHA-256 PLAIN} $cb] {
+        arig::new -fast-token secret-token -fast-token-mechanism HT-SHA-256-EXPR -autoreconnect 1 -backoff {20} -sasl-pin $plus
+        arig::open {} [dict create exporter $::arig::EX]
+        feats [sasl2 1 "" {SCRAM-SHA-256-PLUS SCRAM-SHA-256 PLAIN}]$cb
+        set first [shape [out]]
+        el "<success xmlns='$::NS_SASL2'><authorization-identifier>me@example.test/abc</authorization-identifier><bound xmlns='$::NS_BIND2'/></success>"
+        lappend out $first [offered_next $mechs $more [dict create exporter $::arig::EX]]
+    }
+    set out
+} -result {{1 {} downgrade} {1 authenticate:SCRAM-SHA-256 {}} authenticate:HT-SHA-256-EXPR {1 {} downgrade} authenticate:HT-SHA-256-EXPR {1 {} downgrade} authenticate:HT-SHA-256-EXPR {1 authenticate:SCRAM-SHA-256-PLUS {}}}
+
 test ht-none-not-presented-in-the-clear {a -NONE token is not presented on a cleartext stream: the password is proved with SCRAM, and no unbound token is asked for (sasl2_stream.rs a_none_token_is_not_presented_on_a_cleartext_stream)} -body {
     arig::new -fast-token secret-token -fast-token-mechanism HT-SHA-256-NONE -allow-plain 1
     arig::open {encrypted 0 tls_version ""}

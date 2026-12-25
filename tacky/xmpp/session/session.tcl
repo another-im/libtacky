@@ -45,7 +45,7 @@ namespace eval ::tacky::xmpp::session {
     # account names (-url) or the browser's.
     # -sasl-pin dict (since 1.3.8): what the account signed in with before,
     # {sasl2 0|1 mechanism plain|scram|plus cb tls-exporter|tls-server-end-point
-    # ssdp 0|1}, "" for nothing yet; an offer below it ends the sign-in with
+    # ssdp 0|1 ?nofast 1?}, "" for nothing yet; an offer below it ends the sign-in with
     # the condition downgrade, and a sign-in that reached more emits
     # `sasl_pin` with the union (sasl.tcl's header).
     # -check-only 1 (since 1.5.0) signs in with the password and stops there:
@@ -249,8 +249,8 @@ proc ::tacky::xmpp::session::Settings {args} {
             }
             -sasl-pin {
                 if {[catch {dict size $val}] || [llength [dict keys $val]] != [llength [lsort -unique [dict keys $val]]]
-                        || [llength [lsearch -all -inline -not -regexp [dict keys $val] {^(sasl2|mechanism|cb|ssdp)$}]]} {
-                    Arg "-sasl-pin must be a dict of sasl2, mechanism, cb and ssdp"
+                        || [llength [lsearch -all -inline -not -regexp [dict keys $val] {^(sasl2|mechanism|cb|ssdp|nofast)$}]]} {
+                    Arg "-sasl-pin must be a dict of sasl2, mechanism, cb, ssdp and nofast"
                 }
                 if {[dict exists $val mechanism] && [dict get $val mechanism] ni {"" plain scram plus}} {
                     Arg "-sasl-pin: mechanism must be plain, scram, plus or \"\""
@@ -258,7 +258,7 @@ proc ::tacky::xmpp::session::Settings {args} {
                 if {[dict exists $val cb] && [dict get $val cb] ni {"" tls-exporter tls-server-end-point}} {
                     Arg "-sasl-pin: cb must be tls-exporter, tls-server-end-point or \"\""
                 }
-                foreach k {sasl2 ssdp} {
+                foreach k {sasl2 ssdp nofast} {
                     if {[dict exists $val $k] && ![string is boolean -strict [dict get $val $k]]} {
                         Arg "-sasl-pin: $k must be 0 or 1"
                     }

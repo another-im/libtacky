@@ -191,6 +191,9 @@
 # -PLUS still refuses PLAIN, and a PLAIN pin takes PLAIN), and SASL2, the
 # channel binding and h= are not asked (FALLBACK_SSDP); nothing a fallback
 # sign-in reaches is recorded, so it neither raises nor lowers the pin.
+# `nofast 1` in a pin (since 1.5-rc3, left out otherwise): the server took a
+# FAST token without the proof that it knows it (fast.tcl's Unproven), so no
+# token is shown to it or asked of it until the pin is forgotten.
 #
 # SASL2 is one round trip after TLS: the <authenticate/> carries the first
 # message, the <user-agent/>, Bind 2 with its inline requests (bind.tcl), the
@@ -235,6 +238,7 @@ namespace eval ::tacky::xmpp::session::sasl {
     variable NS_SASL2 urn:xmpp:sasl:2
     variable NS_SASL_CB urn:xmpp:sasl-cb:0
     variable NS_FAST urn:xmpp:fast:0
+    variable NS_BIND2 urn:xmpp:bind:0
     variable NS_SM urn:xmpp:sm:3
     variable NS_UPGRADE urn:xmpp:sasl:upgrade:0
     variable NS_SCRAM_UPGRADE urn:xmpp:scram-upgrade:0
@@ -807,6 +811,7 @@ proc ::tacky::xmpp::session::sasl::PinNorm {pin} {
     foreach k {sasl2 ssdp} {
         dict set out $k [expr {[string is true -strict [dict get $out $k]] ? 1 : 0}]
     }
+    if {[string is true -strict [dict getdef $pin nofast 0]]} { dict set out nofast 1 }
     return $out
 }
 
@@ -825,6 +830,7 @@ proc ::tacky::xmpp::session::sasl::PinMerge {a b} {
     if {[dict get $PIN_CB_RANK [dict get $b cb]] > [dict get $PIN_CB_RANK [dict get $a cb]]} {
         dict set out cb [dict get $b cb]
     }
+    if {[dict exists $b nofast]} { dict set out nofast 1 }
     return $out
 }
 
@@ -952,6 +958,18 @@ proc ::tacky::xmpp::session::sasl::PinRecord {S} {
     if {$new eq $old && [Cfg $S -sasl-pin] ne ""} return
     Dset $S config -sasl-pin $new
     session::Emit $S [dict create type sasl_pin pin $new]
+}
+
+# The server took the FAST token and did not prove it knows it: kept with
+# the pin (the header's `nofast`), so that neither this session nor the
+# account's next ones show or ask for a token there. Who answered may have
+# been anyone, so what signs in next is held to the pin; an account with
+# none is held to SCRAM (never PLAIN on the strength of this).
+proc ::tacky::xmpp::session::sasl::PinNoFast {S} {
+    set pin [PinMerge [Cfg $S -sasl-pin] {nofast 1}]
+    if {[dict get $pin mechanism] eq ""} { dict set pin mechanism scram }
+    Dset $S config -sasl-pin $pin
+    session::Emit $S [dict create type sasl_pin pin $pin]
 }
 
 # -- the start ---------------------------------------------------------------
@@ -2007,6 +2025,7 @@ proc ::tacky::xmpp::session::sasl::Success2 {S node} {
     variable NS_SASL2
     variable NS_FAST
     variable NS_SM
+    variable NS_BIND2
     if {[Take $S mech] eq ""} {
         Fail $S "authentication failed: no SASL2 exchange in progress"
         return
@@ -2019,7 +2038,24 @@ proc ::tacky::xmpp::session::sasl::Success2 {S node} {
     set ad [Child $node additional-data $NS_SASL2]
     if {$ad ne "" && [catch {Unb64 [dict get $ad body]} data]} { set data "" }
     if {![Take $S verified 0] && ![Proved $S $data]} {
-        Fail $S "authentication failed: server signature rejected"
+        set reason "authentication failed: server signature rejected"
+        if {[Take $S kind] eq "ht" && ([Cfg $S -password] ne "" || [OAuth $S] ne "")} {
+            # The token's stream is not signed in, but the account has its
+            # password (or OAuth token): the next dial, at once, signs in by
+            # that, held to the pin, with no token shown or asked for
+            # (fast.tcl's Unproven).
+            fast::Unproven $S
+            Put $S mech ""
+            liveness::P $S redial_now 1
+            # A session just bound is closed (the footer): left open, the
+            # server holds it for a resume that never comes, online to
+            # everybody and taking the account's messages. One resumed is
+            # the redial's to resume again.
+            if {[Child $node bound $NS_BIND2] ne ""} { Set $S polite_end 1 }
+            session::End $S transport $reason
+            return
+        }
+        Fail $S $reason
         return
     }
     Put $S mech ""
