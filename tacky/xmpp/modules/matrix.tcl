@@ -2574,6 +2574,7 @@ tacky::type tacky_matrix {
             $self Put $k $old
         }
         $Backup Noted $room $sid
+        $self NoteUnowned $new
         set p [$self Get pending/$room/$sid]
         $self Opened $room $sid
         # Our request is withdrawn once no line waits for the session: not
@@ -2853,6 +2854,10 @@ tacky::type tacky_matrix {
             }
             return
         }
+        if {$sender ne [$self OwnMxid] && $want eq "" && ![$self WroteWaiting $sender $p]} {
+            jlog inform "matrix: a withheld from $sender, who wrote no line that waits for the session, ignored"
+            return
+        }
         dict set p withheld [dict create code $code reason ""]
         $self Put $k $p
         set text [WithheldText $code ""]
@@ -2863,6 +2868,17 @@ tacky::type tacky_matrix {
             $client emit matrix <DecryptFailed> -jid $chat -reason withheld -code withheld \
                 -withheld $word -text $text
         }
+    }
+
+    # Whether a line that waits in the pending/ row P is MXID's: asked where
+    # its event named no sender key to know the session's sender by.
+    method WroteWaiting {mxid p} {
+        foreach e [dict getdef $p events {}] {
+            lassign $e chat evid
+            set row [$client message messagestore rowByTarget $chat $evid]
+            if {$row ne "" && [$self RowMxid $chat $row] eq $mxid} { return 1 }
+        }
+        return 0
     }
 
     method OnWithheldQueried {sender c ok} {
@@ -6064,7 +6080,8 @@ tacky::type tacky_matrix {
 
     # Whether a row's sending device is not trusted now (messagestore's
     # -sendertrustcmd for `encryption matrix`): blocked, or unverified on a
-    # user with a verified master key.
+    # user who is verified, by the master key or by a device (UserVerified):
+    # one a send would give no key to.
     method senderUntrusted {fromJid fp} {
         if {$fp eq ""} { return 0 }
         # The first device/ row (in key order) of that ed25519 key (Ed).
@@ -6072,15 +6089,37 @@ tacky::type tacky_matrix {
             set d [$self Get $k]
             if {[dict get $d trust] eq "blocked"} { return 1 }
             set mxid [join [lrange [split $k /] 1 end-1] /]
-            if {[dict get $d trust] ne "verified" && [dict getdef [$self Get user/$mxid] verified 0]} { return 1 }
-            return 0
+            if {[dict get $d trust] eq "verified" || $k eq "device/[$self OwnMxid]/[$self OwnDevice]"} { return 0 }
+            return [$self UserVerified $mxid]
         }
         # One its user's node lists no more, as it was last known.
         foreach k [dict keys [dict getdef $EdGone $fp {}]] {
             if {[dict getdef [$self Get $k] trust ""] eq "blocked"} { return 1 }
+            return 0
         }
-        return 0
+        # One only a forward names, of a device we never saw: until its user's
+        # node shows it, nothing but the forward says whose it is.
+        return [dict exists [$self Unowned] $fp]
     }
+
+    # The ed25519 keys (each -> 1) of the forwarded sessions filed with no
+    # owner known; reckoned when first asked, OnRoomKey adds to it.
+    method Unowned {} {
+        if {$UnownedEd ne "none"} { return $UnownedEd }
+        set UnownedEd [dict create]
+        foreach k [$self Keys megolm_in/*] {
+            set rec [$self Get $k]
+            foreach a [list $rec {*}[dict values [dict getdef $rec alts {}]]] { $self NoteUnowned $a }
+        }
+        return $UnownedEd
+    }
+    method NoteUnowned {rec} {
+        if {$UnownedEd ne "none" && [dict getdef $rec forwarded 0] && [dict getdef $rec mxid ""] eq ""
+                && ![dict getdef $rec backup 0]} {
+            dict set UnownedEd [dict get $rec ed25519] 1
+        }
+    }
+    variable UnownedEd none
 
     # =====================================================================
     # SAS verification (§3.4)

@@ -1140,4 +1140,39 @@ test guard-a-session-replaced-while-its-key-is-shared-is-shared-itself \
         list [llength [::mgx::wrote c event $::mgx::NS]] [lindex [::mgx::bodies d $::mgx::JULIET] end] [lindex [::mgx::bodies e $::mgx::ROMEO] end]
     } -result {1 one one}
 
+test guard-a-line-of-an-unverified-device-of-a-user-verified-by-a-device-is-marked \
+    {romeo reads juliet's two devices: none verified, neither line is marked; one of them verified by itself, no master key: the other's is; this device's own key is never marked} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        d matrix state -jid $::mgx::JULIET
+        ::mgx::pump
+        set marks { lmap cl {c e} { d matrix senderUntrusted $::mgx::JULIET [dict get [$cl matrix own_keys] ed25519] } }
+        set out [list [eval $marks]]
+        ::mgx::trusts d c verified
+        lappend out [eval $marks] [dict getdef [d matrix Get user/[::mgx::mxid c]] verified 0]
+        ::mgx::trusts c e verified
+        lappend out [c matrix senderUntrusted $::mgx::JULIET [dict get [c matrix own_keys] ed25519]]
+    } -result {{0 0} {0 1} 0 0}
+
+test guard-a-line-under-a-forward-of-an-unknown-device-is-marked-until-the-device-is-known \
+    {our verified device forwards a key whose device we never saw: its fingerprint counts as not trusted, also when reckoned anew; once a device of romeo's with that key is listed, as that device; a key nobody ever named is not marked} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        set room !r:x.lit
+        set fps {}
+        foreach n {1 2} { lappend fps [string repeat [lindex {x A B} $n] 43] }
+        lassign $fps ed other
+        set out [list [c matrix senderUntrusted $::mgx::ROMEO $ed]]
+        set g [::tacky::olm group new]
+        set in [::tacky::olm inbound new [::tacky::olm group session_key $g]]
+        c matrix OnForwardedKey [::mgx::mxid e] [::mgx::dev e] \
+            [dict create curve25519 X ed25519 Y trust verified] \
+            [::mgx::M forwarded_room_key $room [::tacky::olm group id $g] [::tacky::olm inbound export $in 0] [string repeat C 43] $ed]
+        lappend out [c matrix senderUntrusted $::mgx::ROMEO $ed]
+        set [c matrix info vars UnownedEd] none
+        lappend out [c matrix senderUntrusted $::mgx::ROMEO $ed] [c matrix senderUntrusted $::mgx::ROMEO $other]
+        c matrix Put device/@romeo:x/NEWDEV [dict create curve25519 [string repeat C 43] ed25519 $ed trust unverified]
+        lappend out [c matrix senderUntrusted $::mgx::ROMEO $ed]
+    } -result {0 1 1 0 0}
+
 cleanupTests

@@ -415,4 +415,30 @@ test guard-matrix-a-store-that-cannot-say-is-no-word-for-the-clear \
         lappend out [::mxg::inClear c]
     } -result {{} plain}
 
+test guard-matrix-a-withheld-for-a-line-with-no-sender-key-is-its-authors-alone \
+    {bob's event names no sender_key (Matrix deprecated it): eve, who knows the session's id, says the key was withheld: nothing changes; bob says so: the line says it} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set g [::mxg::peer::outbound BOBPHONEAA $room 0]
+        rename ::tacky::xmpp::matrix::megolm_event ::tacky::xmpp::matrix::megolm_event.real
+        proc ::tacky::xmpp::matrix::megolm_event {curve args} { megolm_event.real "" {*}$args }
+        try {
+            set ev [::mxg::peer::say BOBPHONEAA $room "held" {} 0]
+        } finally {
+            rename ::tacky::xmpp::matrix::megolm_event {}
+            rename ::tacky::xmpp::matrix::megolm_event.real ::tacky::xmpp::matrix::megolm_event
+        }
+        ::mxg::pump
+        set sid [::tacky::olm group id $g]
+        set out [list [dict get [c matrix Get pending/$room/$sid] sender_key]]
+        foreach who [list @eve:matrix.org $::mxg::BOB] {
+            ::mxg::toDevice [::mxg::devOf c] m.room_key.withheld $who \
+                [::mxg::M withheld $room $sid [dict get [::mxg::peer::id BOBPHONEAA] curve25519] m.blacklisted]
+            ::mxg::pump
+            lappend out [string match "*withheld*" [dict get [c message messagestore rowByTarget $::mxg::BOBJID $ev] body]]
+        }
+        set out
+    } -result {{} 0 1}
+
 cleanupTests
