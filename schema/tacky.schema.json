@@ -6491,7 +6491,7 @@
             "url": {"type": "string", "required": true, "doc": "The address the upload answered, https:// or aesgcm://. The part after the #, an encrypted file's key, never goes out."}
           },
           "reply": "string",
-          "notes": "The error is `unsupported`, before anything is asked, where the account's service does not announce the feature or there is none: the file then stays until the service drops it; `delete refused: CONDITION` with the service's words after it (`: TEXT`) when it refuses (only the account that uploaded a file may delete it); `not the address of an upload` for another address."
+          "notes": "The error is `unsupported`, before anything is asked, where the account's service does not announce the feature or there is none: the file then stays until the service drops it; `delete refused: CONDITION` with the service's words after it (`: TEXT`) when it refuses: `forbidden` for a file another account uploaded, and by many services also for one that is gone already, so that nobody learns whether a file exists (after a delete that went, take it for done); `not the address of an upload` for another address."
         },
         "describe": {
           "kind": "request",

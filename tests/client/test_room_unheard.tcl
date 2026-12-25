@@ -1291,3 +1291,242 @@ test room-unheard-resend-without-encryption-is-still-the-user-s {`resend -plaint
     } -result {{omemo 0} {{for nobody's keys}} {}}
 
 cleanupTests
+
+# -- an open room that may be a private one now ------------------------------------
+
+# In an open room this device knows; its configuration changes ($by: ours,
+# the submit out; theirs, a 104), and everything a host sends then leaves
+# nothing with content before the room has said what it is. The same words
+# go before it, for what points at a message. {wire while it says} {uploads
+# begun, slots given} and what is on the wire once it said $says.
+proc ::t::window {by says} {
+    variable PRIVATE; variable PUBLIC; variable ROOM
+    people
+    bookmarked
+    up
+    joinOut
+    plainSays $PUBLIC
+    joinIn
+    c message send -chat $ROOM?join -body "an open word"
+    settle
+    # The room shows it, so a change of it is a stanza of its own.
+    set s [lindex [toRoom] end]
+    c conn feed [j message -type groupchat -from $ROOM/juliet -id [xsearch $s -get @id] {
+        j body -body "an open word"
+        j origin-id -ns urn:xmpp:sid:0 -id [xsearch $s -get @id]
+        j stanza-id -ns urn:xmpp:sid:0 -id srv-1 -by $ROOM
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-juliet
+    }]
+    settle
+    c conn clear
+    set ::t::uploads {}
+    if {$by eq "ours"} {
+        c muc set_config -jid $ROOM -form {type submit fields {
+            {var muc#roomconfig_membersonly type boolean value 1} {var muc#roomconfig_whois type list-single value anyone}}}
+    } else {
+        c conn feed [j message -type groupchat -from $ROOM {
+            j x -ns http://jabber.org/protocol/muc#user { j status -code 104 }
+        }]
+    }
+    everything window
+    set out [list [wire] [llength $::t::uploads] [llength $::t::slots]]
+    if {$by eq "ours"} {
+        foreach st [c conn get_written] {
+            if {[xsearch $st query -ns http://jabber.org/protocol/muc#owner] eq ""} continue
+            c conn feed [j iq -type result -from $ROOM -id [xsearch $st -get @id]]
+        }
+    }
+    plainSays [expr {$says eq "private" ? $PRIVATE : $PUBLIC}]
+    settle
+    return $out
+}
+
+foreach by {ours theirs} {
+    test room-unheard-open-room-made-private-$by "an open room is made private (by: $by): from then until it has said what it is now, a line, a correction, a reaction, a retraction, a file, an album, a place, a poll, an app's update, a pin leave nothing with content and no upload begins; it says private: all go under OMEMO, the files up encrypted" \
+        {*}$::t::common -body {
+            set out [::t::window $by private]
+            list $out [::t::wire] [expr {[llength [::t::sealedIds]] >= 6}] \
+                [lsort -unique [lmap u $::t::uploads { string is true -strict [dict getdef $u -encrypt 0] }]] \
+                [expr {[llength $::t::uploads] > 0}]
+        } -result {{{{} {}} 0 0} {{} {}} 1 1 1}
+}
+
+test room-unheard-open-room-changed-and-still-open {the configuration of an open room changes (a 104) and it is open all the same: what was sent meanwhile goes in the clear, and no row fails for it} \
+    {*}$::t::common -body {
+        set out [::t::window theirs open]
+        list $out [llength [::t::sealedIds]] \
+            [expr {"XYZZY-line said window" in [::t::clearBodies]}] \
+            [lsort -unique [lmap u $::t::uploads {
+                if {[dict get $u -id] == -7} continue; string is true -strict [dict getdef $u -encrypt 0] }]] \
+            [lsort -unique [lmap r [::t::rows] { dict get $r encryption }]] \
+            [expr {"room_unknown" in [lmap r [::t::rows] { dict get $r fail_reason }]}]
+    } -result {{{{} {}} 0 0} 0 1 0 {{}} 0}
+
+# Every archive asked is empty: the chats' catch-ups are over.
+proc ::t::archivesOver {} {
+    set done {}
+    for {set i 0} {$i < 5} {incr i} {
+        foreach st [c conn get_written] {
+            set id [xsearch $st -get @id]
+            if {[xsearch $st query -ns urn:xmpp:mam:2] eq "" || $id in $done} continue
+            lappend done $id
+            c conn feed [j iq -type result -id $id -from [xsearch $st -get @to] {
+                j fin -ns urn:xmpp:mam:2 -complete true { j set -ns http://jabber.org/protocol/rsm { j count -body 0 } }
+            }]
+        }
+        settle
+    }
+}
+
+foreach {says how} {private sealed open clear} {
+    test room-unheard-change-of-a-sent-line-waits-$says "a line of ours stands in an open room; on a 104 it is corrected and reacted to, another is taken back: nothing of it leaves before the room has said; it says $says: each goes, $how, and a line written after them" \
+        {*}$::t::common -body {
+            set ROOM $::t::ROOM
+            ::t::people; ::t::bookmarked; ::t::up; ::t::joinOut; ::t::plainSays $::t::PUBLIC; ::t::joinIn
+            c conn feed [j message -type groupchat -from $ROOM { j subject }]
+            ::t::archivesOver
+            foreach b {one two} {
+                c message send -chat $ROOM?join -body "word $b"
+                ::t::settle
+                set id [xsearch [lindex [::t::toRoom] end] -get @id]
+                c conn feed [j message -type groupchat -from $ROOM/juliet -id $id {
+                    j body -body "word $b"
+                    j origin-id -ns urn:xmpp:sid:0 -id $id
+                    j stanza-id -ns urn:xmpp:sid:0 -id srv-$b -by $ROOM
+                    j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-juliet
+                }]
+                ::t::settle
+            }
+            c conn clear
+            c conn feed [j message -type groupchat -from $ROOM {
+                j x -ns http://jabber.org/protocol/muc#user { j status -code 104 }
+            }]
+            foreach {b do} {one {edit -body "XYZZY-edit"} one {react -emoji 👍} two retract} {
+                c message [lindex $do 0] -chat $ROOM?join {*}[lrange $do 1 end] \
+                    -id [row_id_of c $ROOM?join [dict get [lindex [::t::rows] [expr {$b eq "two"}]] timestamp]]
+            }
+            c message send -chat $ROOM?join -body "XYZZY-line"
+            ::t::settle
+            set held [llength [::t::toRoom]]
+            ::t::plainSays [set ::t::[expr {$says eq "private" ? "PRIVATE" : "PUBLIC"}]]
+            ::t::settle
+            list $held [lmap s [::t::toRoom] {
+                if {[llength [xsearch $s encrypted]]} { string cat sealed } else {
+                    lindex [lmap n [dict get $s children] {
+                        if {[dict get $n tag] ni {body replace reactions retract}} continue
+                        dict get $n tag }] 0 }
+            }]
+        } -result [list 0 [expr {$how eq "sealed" ? {sealed sealed sealed sealed} : {replace reactions retract body}}]]
+}
+
+# A file's upload already on its way when the room changes: $says, then its end.
+proc ::t::uploadCrosses {says early} {
+    variable PRIVATE; variable PUBLIC; variable ROOM
+    people; bookmarked; up; joinOut; plainSays $PUBLIC; joinIn
+    fileTo XYZZY-file.png
+    set u [lindex $::t::uploads end]
+    c conn feed [j message -type groupchat -from $ROOM {
+        j x -ns http://jabber.org/protocol/muc#user { j status -code 104 }
+    }]
+    set done [list {*}[dict get $u -command] https://up.example/XYZZY-file.png]
+    if {$early} { {*}$done; settle }
+    set held [list [string is true -strict [dict get $u -encrypt]] [lindex [wire] 0]]
+    plainSays [expr {$says eq "private" ? $PRIVATE : $PUBLIC}]
+    if {!$early} { {*}$done; settle }
+    set r [lindex [rows] end]
+    list {*}$held [dict get $r server_status] [dict get $r fail_reason] [clearBodies]
+}
+
+test room-unheard-upload-in-the-clear-crosses-the-change {a file going up in the clear when its open room changes, its upload over before the room has said; it says private: the link is told to nobody and the row fails} \
+    {*}$::t::common -body {
+        ::t::uploadCrosses private 1
+    } -result {0 {} failed upload {}}
+test room-unheard-upload-in-the-clear-ends-after-the-change {the same, the upload over once the room has said that it is private} \
+    {*}$::t::common -body { ::t::uploadCrosses private 0 } -result {0 {} failed upload {}}
+test room-unheard-upload-in-the-clear-of-a-room-still-open {the same, the room open all the same: the link goes} \
+    {*}$::t::common -body { ::t::uploadCrosses open 1 } -result {0 {} pending {} https://up.example/XYZZY-file.png}
+
+proc ::t::says104 {} {
+    variable ROOM
+    c conn feed [j message -type groupchat -from $ROOM {
+        j x -ns http://jabber.org/protocol/muc#user { j status -code 104 }
+    }]
+}
+proc ::t::inOpen {} {
+    people; bookmarked; up; joinOut; plainSays $::t::PUBLIC; joinIn
+}
+
+test room-unheard-album-crosses-the-change {an album whose first file is up in the clear when its open room changes: the second does not begin before the room has said, nor after it said private; the row fails, no link told} \
+    {*}$::t::common -body {
+        ::t::inOpen
+        set dir [file join /tmp room_unheard_c_[pid]]
+        file mkdir $dir
+        foreach n {1 2} { set f [open $dir/XYZZY-album-$n.png w]; puts -nonewline $f data$n; close $f }
+        try {
+            c message send_album -chat $::t::ROOM?join -files [list \
+                [dict create path $dir/XYZZY-album-1.png] [dict create path $dir/XYZZY-album-2.png]]
+            ::t::settle
+            ::t::says104
+            {*}[dict get [lindex $::t::uploads 0] -command] https://up.example/one.png
+            ::t::settle
+            set held [llength $::t::uploads]
+            ::t::plainSays $::t::PRIVATE
+        } finally { file delete -force $dir }
+        set r [lindex [::t::rows] end]
+        list $held [llength $::t::uploads] [dict get $r server_status] [dict get $r fail_reason] [llength [::t::toRoom]]
+    } -result {1 1 failed upload 0}
+
+test room-unheard-failed-upload-retried-in-a-room-private-now {a file whose upload in the clear failed in an open room, tried again once the room is private: it goes up encrypted, its row under OMEMO} \
+    {*}$::t::common -body {
+        ::t::inOpen
+        set dir [file join /tmp room_unheard_r_[pid]]
+        file mkdir $dir
+        set f [open $dir/XYZZY-file.png w]; puts -nonewline $f data; close $f
+        try {
+            c message send_file -chat $::t::ROOM?join -path $dir/XYZZY-file.png
+            ::t::settle
+            {*}[dict get [lindex $::t::uploads 0] -onerror] "the server is away"
+            ::t::says104
+            ::t::plainSays $::t::PRIVATE
+            set ts [dict get [lindex [::t::rows] end] timestamp]
+            c message retry_upload -chat $::t::ROOM?join -id [row_id_of c $::t::ROOM?join $ts]
+            ::t::settle
+        } finally { file delete -force $dir }
+        list [lmap u $::t::uploads { string is true -strict [dict get $u -encrypt] }] \
+            [dict get [lindex [::t::rows] end] encryption]
+    } -result {{0 1} omemo}
+
+test room-unheard-forwarded-file-crosses-the-change {a forwarded file's copy in the clear, on disk or up when its open room changes: nothing more of it goes before the room has said; private: the row fails, no link told and no copy put up} \
+    {*}$::t::common -body {
+        ::t::inOpen
+        set out {}
+        ::t::says104
+        foreach what {OnForwardFetched OnForwardUploaded} {
+            set oid fwd-$what
+            set ts [tacky::clock microseconds]
+            c message messagestore store [list [dict create timestamp $ts chat_jid $::t::ROOM?join \
+                from_jid $::t::JBARE from_resource balcony body "" server_id "" own_id $oid origin_id $oid \
+                attachments {{url {} name XYZZY-file.png mime image/png}} encryption "" server_status uploading]]
+            c message $what $::t::ROOM?join $oid $ts \
+                {url {} name XYZZY-file.png mime image/png} {} "" https://up.example/f.png
+            lappend out [dict get [c message messagestore rowByOwnId $::t::ROOM?join $oid] server_status]
+        }
+        ::t::plainSays $::t::PRIVATE
+        lappend out {*}[lmap r [::t::rows] { dict get $r server_status }] [llength $::t::uploads] [llength [::t::toRoom]]
+    } -result {uploading uploading failed failed 0 0}
+
+test room-unheard-clear-lobby-made-private-is-waited-for {a MUX room whose lobby is in the clear, open, known as such: its privacy decides on OMEMO as in any room, so on a 104 a line waits, and goes under OMEMO when the room says members-only with its addresses shown} \
+    {*}$::t::common -body {
+        set ::t::SVCMUX 1
+        ::t::people; ::t::bookmarked; ::t::up; ::t::joinOut; ::t::roomSays none $::t::PUBLIC; ::t::joinIn
+        set before [list [c mux EncryptionOf $::t::ROOM?join] [c mux ModePending $::t::ROOM?join]]
+        ::t::says104
+        c message send -chat $::t::ROOM?join -body "XYZZY-line"
+        ::t::fileTo XYZZY-file.png
+        ::t::settle
+        set held [list [c mux ModePending $::t::ROOM?join] [llength [::t::toRoom]] [llength $::t::uploads]]
+        ::t::roomSays none $::t::PRIVATE
+        ::t::settle
+        list $before $held [::t::sealed] [::t::clearBodies] \
+            [lmap u $::t::uploads { string is true -strict [dict get $u -encrypt] }]
+    } -result {{none 0} {1 0 0} 1 {} 1}

@@ -4,7 +4,9 @@ Every protocol extension of libtacky's own lives under `https://ns.another.im/*`
 is no `urn:libtacky:` any more). Each one is specified in a file of this
 directory, written from what the code sends and accepts, with the code's
 `file:proc` for each rule. Where a spec and the code disagree, the code is
-right and the spec is the bug.
+right and the spec is the bug. For people:
+[out-of-standard.md](../out-of-standard.md) says in plain words what each is
+for and what a client without it sees.
 
 The rule (ROBOTS.md, Rules): a new `https://ns.another.im/` namespace, or a new version of
 one, ships with its spec here and its row below in the same commit, and a

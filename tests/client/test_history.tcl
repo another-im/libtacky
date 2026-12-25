@@ -768,10 +768,10 @@ test history-holder-hands-on-what-it-was-handed {a row another device of ours ha
     {*}$h_env -body {
         set other [h_pair 777]
         $::_client message messagestore adoptAllTransferred [list [dict merge [::tacky_backup::EmptyRow] \
-            [h_msg 1000000 bob@example.com "handed twice"]]] 555
+            [h_msg 1000000 bob@example.com "handed twice"]]] 987654321
         set doc [h_page $other [h_query r1 $other [h_range bob@example.com -before ""]] r1]
         set text [::tacky::core::xml::write $doc]
-        list [llength [xsearch $doc result -ns $NS_MAM]] [string match "*handed twice*" $text] [string match "*555*" $text]
+        list [llength [xsearch $doc result -ns $NS_MAM]] [string match "*handed twice*" $text] [string match "*987654321*" $text]
     } -result {1 1 0}
 
 # -- the device that asks ----------------------------------------------------
