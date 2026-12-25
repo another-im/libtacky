@@ -3745,6 +3745,15 @@ tacky::type tacky_calls {
                 set age [expr {max(0, $age - $off)}]
             }
         }
+        # From a server's offline store, after the archive has brought the
+        # same call and its row is filed (ObserveSibling): over, and no
+        # second row, as ObserveArchive has it.
+        if {$driver eq "" && $age ne "" && [$client has message]
+                && ![catch {$client message CallLogged $from $sid} logged] && $logged} {
+            jlog debug "call propose $sid from $bare dropped: the call is in the history"
+            $self NoteSettled $sid
+            return
+        }
         # A driver's call rings for what its own protocol leaves of the
         # ring, which the driver judged by that protocol's own word of when
         # the call began (`driver_ring_ms` on what it feeds): none left is

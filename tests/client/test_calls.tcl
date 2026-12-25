@@ -1276,6 +1276,72 @@ test calls-a-finished-call-s-propose-again-does-not-ring {a propose for a call t
             [llength [c.conn get_written]]
     } -result {0 {} 0}
 
+# A server with an archive and an offline store (Openfire) brings a call
+# missed while away twice at the sign-in: by the archive's page and live, its
+# two stamps a few ms apart. $order is which comes first, $end the message
+# that ended the call: the caller's retract, or the proceed or reject of
+# another device of ours, which the archive alone has.
+proc calls_twice {sid order end age {at {}}} {
+    if {$at eq {}} { set at [expr {[clock milliseconds] - $age * 1000}] }
+    set stamp [list apply {{ms} {
+        return [clock format [expr {$ms / 1000}] -format %Y-%m-%dT%H:%M:%S -gmt 1][format .%03dZ [expr {$ms % 1000}]]
+    }}]
+    set propose [calls_propose_to_bare $sid $::PEER]
+    set last [if {$end eq "retract"} {calls_jmi_in retract $sid $::PEER} else {
+        j message -from user@test.example.com/other -to $::PEER -type chat { j $end -ns urn:xmpp:jingle-message:0 -id $sid }
+    }]
+    foreach way $order {
+        if {$way eq "archive"} {
+            c.calls ObserveArchive [lmap m [list $propose $last] ms {0 2000} {
+                j result -ns urn:xmpp:mam:2 -id a-$sid-$ms { j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp [{*}$stamp [expr {$at + $ms}]]
+                    j #as-is $m
+                } }
+            }]
+        } else {
+            foreach m [list $propose $last] ms {0 2000} {
+                if {$ms && $end ne "retract"} continue
+                dict lappend m children [j delay -ns urn:xmpp:delay -from test.example.com -stamp [{*}$stamp [expr {$at + $ms - 3}]]]
+                c.conn feed $m
+            }
+        }
+        after 100 {set ::calls_twice_t 1}
+        vwait ::calls_twice_t
+    }
+}
+proc calls_rows_of {sids} {
+    lmap sid $sids {
+        lmap m [dict get [c message messagestore get latest peer@example.com] messages] {
+            set k [dict getdef $m content {}]
+            if {[dict getdef $k sid ""] ne $sid} continue
+            dict get $k state
+        }
+    }
+}
+test calls-missed-by-the-archive-and-the-offline-store-is-one-row {a call missed while away, read in the archive and then handed over by the offline store, or the other way round: one row each, no ring; two calls 5 ms apart stay two} \
+    {*}$calls_env -body {
+        calls_twice tk-tw1 {archive live} retract 600
+        calls_twice tk-tw2 {live archive} retract 500
+        # Two of one caller, by the archive both and then live both.
+        set at [expr {[clock milliseconds] - 400000}]
+        foreach way {archive live} {
+            foreach {sid ms} {tk-tw3 0 tk-tw4 5} { calls_twice $sid $way retract 0 [expr {$at + $ms}] }
+        }
+        list [calls_rows_of {tk-tw1 tk-tw2 tk-tw3 tk-tw4}] [llength [lsearch -all -index 0 [calls_events] <Incoming>]]
+    } -result {{missed missed missed missed} 0}
+test calls-ended-on-another-device-and-again-from-the-offline-store-is-one-row {a call another device of ours took, or turned away, while this one was off: its row from the archive stays the one and as it was when the offline store hands the propose over} \
+    {*}$calls_env -body {
+        calls_twice tk-tw5 {archive live} proceed 600
+        calls_twice tk-tw6 {archive live} reject 500
+        list [calls_rows_of {tk-tw5 tk-tw6}] [llength [lsearch -all -index 0 [calls_events] <Incoming>]]
+    } -result {{other_device declined} 0}
+# Young enough to ring: the archive has said it is over (Settled).
+test calls-just-missed-by-the-archive-and-the-offline-store-is-one-row {the same with a call given up seconds ago: one row, no ring after the archive's word} \
+    {*}$calls_env -body {
+        calls_twice tk-tw7 {archive live} retract 10
+        list [calls_rows_of {tk-tw7}] [llength [lsearch -all -index 0 [calls_events] <Incoming>]]
+    } -result {missed 0}
+
 test calls-archive-a-call-taken-by-another-device-ends-without-ringing {the archive's propose and our other device's proceed end the call here as other_device at once: no <Incoming>, no <ringing/>, a row} \
     {*}$calls_env -body {
         c.conn clear
