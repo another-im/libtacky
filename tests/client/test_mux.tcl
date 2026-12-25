@@ -3628,6 +3628,28 @@ test mux-a-mention's-copy-read-before-the-rooms-are-known \
         lappend out [mention_told] [{*}$count]
     } -result {{} {0 0 0} {} {1 1 0}}
 
+foreach {name joined want} {in-the-room 1 {1 0} not-in-the-room 0 {0 0}} {
+    test mux-an-archived-line-read-before-the-channels-join-$name \
+        "a channel's archive read before we are in the channel ($name): a line that names us by our occupant id counts as a mention where the room has told us our nick and id, one that names another does not" \
+        {*}$m2_env -body [string map [list @JOINED@ $joined] {
+            mention_env
+            c mux KeepChannel $DEV [list room $ROOM kind text]
+            c muc KeepFeatures $DEV {urn:xmpp:sid:0 urn:xmpp:occupant-id:0 muc_nonanonymous}
+            if {@JOINED@} { dict set [c mux info vars Joined] $ROOM [dict create nick Bob occupant_id dd72603dXh3o] }
+            lmap {sid occ} {s-1 dd72603dXh3o s-2 other} {
+                set line [lindex [xsearch [mention_copy $DEV $sid] mentions forwarded message] 0]
+                dict set line children [lmap k [dict get $line children] {
+                    if {[dict get $k tag] eq "mention"} { dict set k attrs occupantid $occ }
+                    set k
+                }]
+                lassign [c message IngestMamBatch $DEV?join [dict create messages [list [j result -ns urn:xmpp:mam:2 -id $sid {
+                    j forwarded -ns urn:xmpp:forward:0 { j delay -ns urn:xmpp:delay -stamp 2026-12-24T17:00:00Z; j #as-is $line }
+                }]]]] _ msgs
+                dict get [lindex $msgs 0] mentions_me
+            }
+        }] -result $want
+}
+
 # Finding 105: an account whose archive holds nothing walks its first reading
 # again at every session. What the lost network kept from it is news.
 foreach {name what first page want} {

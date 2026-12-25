@@ -16636,7 +16636,14 @@ tacky::type tacky_message {
     # Our nick and our stable id in a groupchat: the XEP-0045 room we are
     # in by presence. "" when it does not know.
     method MyNickFor {roomJid} {
-        return [$client muc my_nick -jid $roomJid]
+        set nick [$client muc my_nick -jid $roomJid]
+        # A MUX channel we are not in: its room's, one for all its channels.
+        if {$nick eq "" && [$client has mux]
+                && ![catch {dict get [$client mux ChannelOf $roomJid] room} room] && $room ne $roomJid} {
+            catch {set nick [dict getdef [$client mux JoinedRoom $room] nick ""]}
+            if {$nick eq ""} { catch {set nick [$client muc my_nick -jid $room]} }
+        }
+        return $nick
     }
 
     # A MUX channel's is its room's, one for all its channels (the MUX
@@ -22653,7 +22660,9 @@ tacky::type tacky_message {
             } else {
                 set occ [dict getdef $m occupant_id ""]
                 set mjid [dict getdef $m jid ""]
-                if {[$self OccupantIsMine $room $occ]} {
+                # (in a MUX channel not joined yet, its room's word on our id)
+                if {[$self OccupantIsMine $room $occ] || ($occ ne "" && [$client has mux]
+                        && ![catch {$client mux OwnOccupantId $room} own] && $own eq $occ)} {
                     set named 1
                 } elseif {$mjid ne "" && ![catch {jid norm [jid bare $mjid]} b]
                         && $b eq $myBare && [jid resource $mjid] eq ""} {
