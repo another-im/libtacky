@@ -223,7 +223,8 @@ tacky::type tacky_serverclock {
         # answer (a local time written as UTC): none.
         if {![plausible_offset $us]} { return "" }
         set band $::tacky_serverclock::OffsetDeadbandUs
-        set from [expr {[string is wide -strict $old] ? $old : 0}]
+        set from 0
+        if {[string is wide -strict $old]} { set from $old }
         if {abs($us - $from) <= $slack} {
             set us $from
         } else {
