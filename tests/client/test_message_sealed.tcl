@@ -470,3 +470,38 @@ test sealed-search-counts-what-cannot-be-read \
         set run [$::_client message messagestore runOf alice@example.com [ParseTimestamp 2024-01-01T00:00:00Z]]
         list $hits [sealed_row s1] [expr {$run eq "" ? "" : [dict get $run run crypto]}]
     } -result {{} gone 1}
+
+# ---- the tail -----------------------------------------------------------------
+
+# Our own account's disco#info, asked since the connect, answered with
+# $features.
+proc sealed_features {features} {
+    foreach iq [$::_client conn get_written] {
+        if {[xsearch $iq query -ns http://jabber.org/protocol/disco#info] ne ""
+                && [xsearch $iq -get @to] in [list "" $::acc]} { set id [xsearch $iq -get @id] }
+    }
+    $::_client iq feed [j iq -type result -id $id -from $::acc {
+        j query -ns http://jabber.org/protocol/disco#info { foreach f $features { j feature -var $f } }
+    }]
+}
+
+foreach {way ask} {
+    search {$::_client message search -chat alice@example.com -query opened -source remote -command list}
+    goto   {$::_client message goto -chat alice@example.com -date [ParseTimestamp 2024-01-02T00:00:00Z] -source remote -command list}
+    fetch  {$::_client message fetch -jid alice@example.com -id s9 -command list
+            sealed_features {urn:xmpp:mam:2 urn:xmpp:mam:2#extended}}
+} {
+    test sealed-the-tail-is-told-when-a-$way-brings-the-newest \
+        "a remote $way whose answer holds the chat's newest message tells the chat's tail, as a page does" \
+        {*}$sealed_common -body [string map [list @ASK@ $ask] {
+            sealed_anchor
+            sealed_searchable
+            sealed_connect
+            sealed_stop_short
+            set ::_tails {}
+            tacky listen message <Tail> {apply {{ev} { lappend ::_tails [dict get $ev -timestamp] }}}
+            @ASK@
+            sealed_answer {{s9 2024-01-02T00:00:00Z plain}} true
+            expr {$::_tails eq [list [ParseTimestamp 2024-01-02T00:00:00Z]]}
+        }] -result 1
+}

@@ -18186,8 +18186,9 @@ tacky::type tacky_message {
         if {[$self PageWithheld $chatJid $mamResult]} { dict set mamResult messages {} }
         lassign [$self IngestMamBatch $chatJid $mamResult] parsed toStore
         if {[llength $toStore] > 0} {
-            $messagestore store $toStore
+            set stored [$messagestore store $toStore]
             $self FlushRuns
+            if {[llength [dict get $stored inserted]]} { $self EmitTail $chatJid }
         }
         set parsed [$self StoredSpan $chatJid $parsed]
         # The page is an island: contiguous within itself, unfetched on both
@@ -18225,8 +18226,9 @@ tacky::type tacky_message {
         if {![llength $keep] || [$self PageWithheld $chatJid [dict create messages $keep]]} return
         lassign [$self IngestMamBatch $chatJid [dict create messages $keep]] parsed toStore
         if {[llength $toStore]} {
-            $messagestore store $toStore
+            set stored [$messagestore store $toStore]
             $self FlushRuns
+            if {[llength [dict get $stored inserted]]} { $self EmitTail $chatJid }
         }
         set parsed [$self StoredSpan $chatJid $parsed]
         $self PlaceFarEdgeHole $chatJid $parsed older
@@ -18716,6 +18718,7 @@ tacky::type tacky_message {
                 $messagestore hole add $chatJid older $ts
                 $messagestore hole add $chatJid newer $ts
             }
+            if {[llength $inserted]} { $self EmitTail $chatJid }
         }
         concat {*}[lmap at [$self StoredSpan $chatJid $parsed] {
             $messagestore get ids $chatJid [list [dict get $at timestamp]]
