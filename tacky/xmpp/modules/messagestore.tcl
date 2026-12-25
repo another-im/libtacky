@@ -507,11 +507,11 @@ tacky::type tacky_messagestore {
                 set m [MessageRow $m]
                 lassign [IsDuplicate $db $account $jid $m $live] dupTs status
                 # A copy of a message the user deleted here (deleteRows) is
-                # known as a stored row is, and stored no more.
+                # known as a stored row is, and stored no more. It sweeps no
+                # hole: there is no row of it to say where the page ended.
                 if {$dupTs eq "" && [IsDeleted $db $account $jid \
                         [dict get $m server_id] [dict get $m own_id] [dict get $m origin_id] \
                         [dict get $m from_jid] [dict get $m from_resource] [dict getdef $m body ""]]} {
-                    set hadRealOverlap 1
                     continue
                 }
                 if {$dupTs ne ""} {
@@ -526,6 +526,12 @@ tacky::type tacky_messagestore {
                             timestamp $dupTs newtimestamp $newTs]
                     } else {
                         set hadRealOverlap 1
+                        # The archive's copy of a row stored live with no id
+                        # of its: it takes it, so paging has a place to go
+                        # on from.
+                        if {!$live && [dict get $m own_id] eq "" && [dict get $m server_id] ne ""} {
+                            $self nameRow $jid $dupTs [dict get $m server_id]
+                        }
                     }
                     continue
                 }
@@ -3211,6 +3217,12 @@ tacky::type tacky_messagestore {
         One $db {SELECT timestamp FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND server_id != '' AND server_id=$serverId ORDER BY +timestamp LIMIT 1}
+    }
+
+    # The stamp of the row that stands for the message $m (as `store` takes
+    # it), by any of its ids or its words, "" for none.
+    method copyOf {m} {
+        lindex [IsDuplicate $db $account [dict get $m chat_jid] [MessageRow $m]] 0
     }
 
     # Whether $ts of the chat is taken, by anything but the row the archive

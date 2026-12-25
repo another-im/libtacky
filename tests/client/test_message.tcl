@@ -14394,6 +14394,57 @@ test message-seams-are-read-a-few-at-a-time {twenty chats with a seam each: four
         list $out [expr {[msg_mam_query_count] - $n}] [msg_seams]
     } -result {4 20 {}}
 
+test message-page-of-copies-of-idless-rows-leaves-its-hole {a room whose service names no archive id on what it delivers: a page paged back into holds copies of the join's history alone, and the archive goes on below it: the hole stands under them, and what is there is asked for} \
+    {*}$msg_common -body {
+        set room room@muc.example.com
+        set stamp {sec { return 2024-01-01T10:00:[format %02d $sec]Z }}
+        # From an earlier join.
+        msg_store [list [msg_msg timestamp [ParseTimestamp [apply $stamp 0]] chat_jid $room?join \
+            from_jid $room/bob wire_id m1 body b1]]
+        msg_ready
+        msg_muc_join $room me
+        foreach {n sec} {4 40 5 50 6 59} {
+            $::_client conn feed [j message -type groupchat -from $room/bob -to user@test.example.com/res -id m$n {
+                j body -body b$n
+                j delay -ns urn:xmpp:delay -from $room -stamp [apply $stamp $sec]
+            }]
+        }
+        tacky_mam_until_quiet msg_last_mam_iq {apply {{iq} { tacky_mam_fail $iq }}}
+        # Unread below the history's newest, and below its oldest.
+        $::_client message messagestore hole add $room?join older [ParseTimestamp [apply $stamp 59]]
+        set out {}
+        foreach {before page} {59 {4 40 5 50 6 59} 40 {2 20 3 30}} {
+            $::_client message history -chat $room?join -limit 3 -before [ParseTimestamp [apply $stamp $before]] \
+                -command {set ::got}
+            set iq [msg_last_mam_iq]
+            if {[tacky_mam_answered $iq]} { lappend out nothing-asked; continue }
+            msg_mam_finish $iq [lmap {n sec} $page {
+                mam_result id r$n from $room/bob type groupchat origin_id m$n body b$n stamp [apply $stamp $sec]
+            }] false
+            lappend out [llength [$::_client message messagestore hole list $room?join]]
+        }
+        list $out [lsort [lmap r [$::_client message messagestore rows $room?join] {
+            if {[dict get $r kind] eq "hole"} continue
+            dict get $r body
+        }]]
+    } -result {{1 1} {b1 b2 b3 b4 b5 b6}}
+
+test message-archive-copy-names-an-idless-room-row {a room's archive brings a line the room delivered live with no archive id: the one row stays, and takes the id, so a page back goes on from it} \
+    {*}$msg_common -body {
+        set room room@muc.example.com
+        msg_ready
+        msg_muc_join $room me
+        $::_client conn feed [j message -type groupchat -from $room/bob -to user@test.example.com/res -id m1 {
+            j body -body one
+            j delay -ns urn:xmpp:delay -from $room -stamp 2024-01-01T10:00:00Z
+        }]
+        set before [lmap r [$::_client message messagestore rows $room?join] { dict get $r server_id }]
+        msg_room_peek $room [list [mam_result id r1 from $room/bob type groupchat origin_id m1 body one \
+            stamp 2024-01-01T10:00:00Z]] true
+        list $before [lmap r [$::_client message messagestore rows $room?join] {
+            list [dict get $r body] [dict get $r server_id] }]
+    } -result {{{}} {{one r1}}}
+
 test message-catchup-gap-not-asked-on-a-resumed-stream {a resumed stream's session stayed available at the server: its run settles on its own page, with no gap query} \
     {*}$msg_common -body {
         set ::tacky_message::GapCheck 1

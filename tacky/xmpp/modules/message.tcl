@@ -17674,6 +17674,9 @@ tacky::type tacky_message {
                 new {
                     set sid [dict getdef [dict get $r msg] server_id ""]
                     if {$sid ne ""} { set ts [$messagestore serverIdTs $chatJid $sid] }
+                    # A copy of a row stored with no archive id (a server
+                    # that names none on what it delivers) was not stored.
+                    if {$ts eq ""} { set ts [$messagestore copyOf [dict get $r msg]] }
                 }
             }
             if {$ts ne ""} { lappend out [dict create timestamp $ts] }
