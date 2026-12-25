@@ -40,6 +40,8 @@ proc cd_shape {chat} {
 # and keeps an archive, as muc.xmpp.org and ejabberd 26.09 do.
 proc cd_join {} {
     $::_client conn configure -bound-jid user@test.example.com/res
+    # On a live stream: a file sent with none waits for the next one.
+    if {[$::_client conn connected_since] == 0} { $::_client conn fire_ready 0; update }
     $::_client muc join -jid $::ROOM -nick me
     set q ""
     foreach st [$::_client conn get_written] {
