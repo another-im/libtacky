@@ -109,6 +109,9 @@ Changed
   the lookup of a node's children (`xsearch`), which every module makes many times a message, is done by the core extension now, 4 to 6
   times as fast. Drawing the chat list takes about half the time of 1.4.6.
 - A refused upload slot (`slot refused: CONDITION`) carries the service's words after it, so an app can say that the storage for files is full.
+- `message <EditRefused>` says what was refused in `change`: `edit`, `retract` or `reaction` (the last two are new). A host that shows its
+  own words for it reads `change` first.
+- `ox ensure` and `ox backup` answer {OX OFFLINE} whenever there is no connection, or it goes meanwhile, as `ox restore` does.
 
 Fixed
 - A device of the user's own that they had not verified could shut their
@@ -278,6 +281,14 @@ Fixed
   cost. A message names at most 64 files by XEP-0066, as by the other ways.
 - Adding somebody whose contact request waits approves it too. On a server without pre-approval (Openfire) it stayed unanswered, and the two
   were contacts one way only.
+- **On Openfire the first of the messages that came while you were away was not shown.** It was stored, but the server gives its offline copy
+  and its archive's times a millisecond or two apart, and the chat stopped at a gap in the history that was none. (Also in 1.5.0-rc1.)
+- **A retraction that could not leave no longer shows the message as taken back.** Where nobody can read the retraction (OpenPGP; OMEMO with
+  `retract_hint` off; Megolm) or the room does not take us, the message reads again as before and the host is told. In a Megolm chat a
+  message reads as retracted once the redaction went.
+- A reaction that was refused, or waited and could not leave, is put back with a word: `message <EditRefused>`.
+- A message built so that the connection ended each time it was read, and with it every sign-in, as the archive brings it back, is skipped
+  now like any other over the limits. A request whose answer is too large to read fails at once, as a passing fault. (Issue #157, a part.)
 
 Tests
 - The gate builds the default set too, as a third lane beside the two with
