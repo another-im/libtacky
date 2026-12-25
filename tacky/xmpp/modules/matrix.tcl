@@ -2574,6 +2574,7 @@ tacky::type tacky_matrix {
             $self Put $k $old
         }
         $Backup Noted $room $sid
+        $self NoteUnowned $new
         set p [$self Get pending/$room/$sid]
         $self Opened $room $sid
         # Our request is withdrawn once no line waits for the session: not
@@ -6094,9 +6095,31 @@ tacky::type tacky_matrix {
         # One its user's node lists no more, as it was last known.
         foreach k [dict keys [dict getdef $EdGone $fp {}]] {
             if {[dict getdef [$self Get $k] trust ""] eq "blocked"} { return 1 }
+            return 0
         }
-        return 0
+        # One only a forward names, of a device we never saw: until its user's
+        # node shows it, nothing but the forward says whose it is.
+        return [dict exists [$self Unowned] $fp]
     }
+
+    # The ed25519 keys (each -> 1) of the forwarded sessions filed with no
+    # owner known; reckoned when first asked, OnRoomKey adds to it.
+    method Unowned {} {
+        if {$UnownedEd ne "none"} { return $UnownedEd }
+        set UnownedEd [dict create]
+        foreach k [$self Keys megolm_in/*] {
+            set rec [$self Get $k]
+            foreach a [list $rec {*}[dict values [dict getdef $rec alts {}]]] { $self NoteUnowned $a }
+        }
+        return $UnownedEd
+    }
+    method NoteUnowned {rec} {
+        if {$UnownedEd ne "none" && [dict getdef $rec forwarded 0] && [dict getdef $rec mxid ""] eq ""
+                && ![dict getdef $rec backup 0]} {
+            dict set UnownedEd [dict get $rec ed25519] 1
+        }
+    }
+    variable UnownedEd none
 
     # =====================================================================
     # SAS verification (§3.4)
