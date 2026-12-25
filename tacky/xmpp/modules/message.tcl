@@ -10306,8 +10306,11 @@ tacky::type tacky_message {
         set SealedWaits {}
         foreach row [$messagestore attachSourcesPending] {
             set chatJid [dict get $row chat_jid]
-            if {$chatJid ni $chats || ![Encrypts [dict get $row encryption]]
-                    || [dict get $row server_status] eq "failed"} continue
+            # (One written in the clear before its chat was set to OpenPGP
+            # waits as a sealed one does, SourceWrite.)
+            set enc [dict get $row encryption]
+            if {$chatJid ni $chats || [dict get $row server_status] eq "failed"
+                    || !([Encrypts $enc] || [$self NotOpenpgp $chatJid $enc])} continue
             if {[IsRoomChatJid $chatJid]} {
                 # A room not joined: its join's catch-up sends them
                 # (FlushAttachTails).
@@ -10746,6 +10749,7 @@ tacky::type tacky_message {
             -timestamp $ts -server_status pending
         $self MarkWired $oid
         $self WriteOrFail $chatJid $oid $stanza
+        $self AfterWrite $chatJid $oid
     }
 
     # insert_p2p_offer -chat CHAT -from FULL -att DICT -encryption omemo|""
