@@ -198,3 +198,12 @@ foreach {how want} {
             list $::ms::answer [c muc IsKnown $::ms::ROOM]
         } -result [list [list [list error $want]] 0]
 }
+
+test muc-ends-an-occupant-of-an-invisible-nick-leaves \
+    {an occupant whose nick is nothing but what a server's mapping drops is no nick change of ours: they leave as anybody does} \
+    {*}$::ms::env -body {
+        ::ms::in
+        c.conn feed [::ms::presence \u200d]
+        c.conn feed [::ms::presence \u200d type unavailable]
+        list [llength [::ms::told Unavailable]] [llength [c muc occupants -jid $::ms::ROOM]]
+    } -result {1 1}

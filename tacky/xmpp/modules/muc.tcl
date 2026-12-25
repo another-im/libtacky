@@ -353,8 +353,9 @@ tacky::type tacky_muc {
     variable AcceptedInvites -array {}
     # Set by JoinHidden for the `join` it makes, which takes it.
     variable JoiningHidden 0
-    # Set by JoinIfExists for the `join` it makes, which takes it: the presence waits for the room's
-    # disco#info, and a room that says it does not exist is not joined.
+    # Set by JoinIfExists for the `join` it makes, which takes it: the
+    # presence waits for the room's disco#info, and a room that says it does
+    # not exist is not joined.
     variable JoiningExisting 0
     # room -> 1 once its <Destroyed> was told, until our own destroy_room's
     # answer (which tells it for a room that sent no <destroy/> presence)
@@ -2912,8 +2913,8 @@ tacky::type tacky_muc {
 
     # (Re)arm a pending join's timer from now, for what the join's clock
     # gives (JoinClock): JoinTimeoutMs live, iq's -offline-timeout offline,
-    # no timer held; longer where a CAPTCHA holds it longer (HoldJoin). A JoinIfExists join whose
-    # presence still waits for the room's disco#info (Rooms await) has no
+    # no timer held; longer where a CAPTCHA holds it longer (HoldJoin). A
+    # JoinIfExists join whose presence still waits for the room's disco#info (Rooms await) has no
     # timer either: the clock covers the join once its presence is written
     # or queued (OnRoomInfo arms it then), and the disco#info is timed by
     # iq's own clock, whose timeout answer sends the presence.
@@ -6189,8 +6190,10 @@ tacky::type tacky_muc {
     }
 
     # Whether two nicks are one as a server's resourceprep writes it: what it
-    # maps to nothing (an emoji's VS16 or ZWJ) out, the rest in NFKC.
+    # maps to nothing (an emoji's VS16 or ZWJ) out, the rest in NFKC. No nick
+    # ("") is none's.
     proc SameNick {a b} {
+        if {$a eq "" || $b eq ""} { return 0 }
         expr {$a eq $b || [::jid::Nfkc [::jid::NickMapped $a]] eq [::jid::Nfkc [::jid::NickMapped $b]]}
     }
 
