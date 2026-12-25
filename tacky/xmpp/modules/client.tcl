@@ -2856,6 +2856,10 @@ tacky::type tacky_client {
             set CallTold [::tacky::callinbox::rung_add $CallTold \
                 [::tacky::callinbox::told_key $salt [regsub {\?join$} $chat {}] [dict get $n server_id] [dict get $n id]] \
                 [expr {[dict get $n mention] || [dict get $n kind] eq "invite"}]]
+            if {[dict get $n server_id] eq ""} {
+                set CallTold [::tacky::callinbox::sent_add $CallTold \
+                    [::tacky::callinbox::told_key $salt [regsub {\?join$} $chat {}] "" [dict get $n id]]]
+            }
         }
         # One alert a chat until it is read; the rest are for the count.
         if {$unreadable ne ""} {
@@ -3222,7 +3226,9 @@ tacky::type tacky_client {
             # place; what is told again below is the newest, TOLD_MAX in all.
             dict set told keys [dict getdef $was keys {}]
         }
-        if {[dict exists $was rung]} { dict set told rung [dict get $was rung] }
+        foreach part {rung sent_at} {
+            if {[dict exists $was $part]} { dict set told $part [dict get $was $part] }
+        }
         lassign [if {[llength $next]} { string cat $next } else { ::tacky::callinbox::cursor $cs $jid }] _ since
         if {$since eq ""} { return $told }
         set points [lindex [$message readPointsKnown] 1]

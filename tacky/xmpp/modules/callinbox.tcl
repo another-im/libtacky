@@ -969,6 +969,20 @@ proc ::tacky::callinbox::rung_add {told key mention} {
     dict set told rung [lrange $rung end-[expr {2 * $TOLD_MAX - 1}] end]
 }
 
+# KEY, made of the sender's own id, was told now: `sent_at`, {KEY SECOND ...},
+# of keys in `rung`. A sender may use its id again; by the time the open
+# client knows the message told from a later one (notify.tcl SealedIs). A key
+# without one is of an older record.
+proc ::tacky::callinbox::sent_add {told key} {
+    if {$key eq ""} { return $told }
+    set at [dict create]
+    foreach {k second} [dict getdef $told sent_at {}] {
+        if {[dict exists $told rung $k]} { dict set at $k $second }
+    }
+    dict set at $key [expr {[tacky::clock microseconds] / 1000000}]
+    dict set told sent_at $at
+}
+
 # Whether an OMEMO message carries a key for DEVICE, in either element where
 # it has both (a chat of mixed devices): 1 for one that does, for any other
 # message, and where DEVICE is 0 (none known).

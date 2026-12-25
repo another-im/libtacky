@@ -7910,6 +7910,7 @@ tacky::type tacky_message {
     method MoveRow {chatJid storedTs ts {keep 0}} {
         set newTs [$messagestore relocate $chatJid $storedTs $ts]
         if {$newTs eq "" || $newTs == $storedTs} return
+        catch {$client notify RowMoved $chatJid $storedTs $newTs}
         if {$keep} { $self KeepUnread $chatJid $storedTs $newTs }
         $client emit message <Removed> -jid $chatJid -timestamp $storedTs \
             -id [$messagestore idAt $chatJid $newTs]
