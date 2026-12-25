@@ -356,6 +356,10 @@ USERS=(
   "atmbob4:atmbob4pass"
   "atmalice5:atmalice5pass"
   "atmbob5:atmbob5pass"
+  # test_push_wakes.tcl: the phone and who writes to it, no registration of
+  # another suite's on them.
+  "pushromeo:pushromeopass"
+  "pushjuliet:pushjulietpass"
 )
 if [ -n "${XMPP_USERS-}" ]; then
   read -ra USERS <<<"$XMPP_USERS"
