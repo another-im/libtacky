@@ -76,6 +76,12 @@ test catchup-fuzz-refused-pages-lose-nothing {with an archive of whole seconds t
     ::catchupFuzz::losses {35 68 92 120} {-sec 1 -fail 0.4}
 } -result {}
 
+# A first walk that ends inside a second of which the offline store brought a
+# message: the hole lay on the wrong side of it (message.tcl AddSeam).
+test catchup-fuzz-first-walk-cut-in-a-second-loses-nothing {the first walk's end inside a second with an offline copy: the seed that lost messages loses none} -body {
+    ::catchupFuzz::losses {210} {-sec 1 -fail 0.15}
+} -result {}
+
 # Openfire's archive: a page is `id past the cursor, ordered by the
 # millisecond, the first N`, so a page's end inside a burst left out a
 # message with a lower id than the last one's, and the walk after the last

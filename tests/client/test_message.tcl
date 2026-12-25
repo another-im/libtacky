@@ -14244,6 +14244,66 @@ test message-catchup-gap-refused-after-a-walk-is-walked-at-the-next-connect {the
             $walk [lindex [msg_next_walk_after] 1]
     } -result {p1 1 0 p1}
 
+# An archive of whole seconds: m1, m2, m3 of alice in one second. The server
+# hands m1 over from its offline store, the first walk ends at a page that
+# holds m3 and one of five seconds later, m4. The queries after that are
+# answered in turn: the ids of a page, `fails` for a refusal, `reconnect` for
+# a drop and a new stream first. {what the chat holds down to the first hole}
+# {{with before} of each query} {the seams left}.
+proc msg_first_walk_cut_in_a_second {answers} {
+    set saved $::tacky_message::MaxCatchupPages
+    set ::tacky_message::MaxCatchupPages 1
+    try {
+        lassign [lmap ago {3600 3595} {
+            clock format [expr {[clock seconds] - $ago}] -gmt 1 -format %Y-%m-%dT%H:%M:%SZ
+        }] stamp later
+        msg_ready
+        $::_client conn feed [j message -type chat -from alice@example.com/x -to user@test.example.com -id m1 {
+            j body -body m1
+            j delay -ns urn:xmpp:delay -from test.example.com -stamp $stamp
+            j stanza-id -ns urn:xmpp:sid:0 -by user@test.example.com -id m1
+        }]
+        msg_mam_finish [msg_last_mam_iq] [list \
+            [mam_result id m3 from alice@example.com/x type chat body m3 stamp $stamp] \
+            [mam_result id m4 from alice@example.com/x type chat body m4 stamp $later]] false
+        set asked {}
+        foreach answer $answers {
+            update
+            if {$answer eq "reconnect"} {
+                $::_client conn fire_interrupted "connection reset"
+                msg_ready
+                # The account's own run: nothing new.
+                tacky_mam_until_quiet msg_last_mam_iq {apply {{iq} {
+                    if {[mam_iq_field $iq with] ne ""} { return -level 2 }
+                    msg_mam_finish $iq {} true
+                }}}
+                continue
+            }
+            set iq [msg_last_mam_iq]
+            lappend asked [list [mam_iq_field $iq with] [mam_iq_rsm $iq before]]
+            if {$answer eq "fails"} { tacky_mam_fail $iq; continue }
+            msg_mam_finish $iq [lmap id $answer {
+                mam_result id $id from alice@example.com/x type chat body $id stamp $stamp
+            }] true
+        }
+        update
+        list [lsort [msg_alice_bodies]] $asked \
+            [llength [[$::_client store] module_prefix [$::_client account_id] message_seam]]
+    } finally {
+        set ::tacky_message::MaxCatchupPages $saved
+    }
+}
+
+test message-first-walk-cut-in-the-second-of-an-offline-copy {the first walk ends between two messages of one second, a third of which the offline store brought: no hole has its place among them, so what lies before the page's oldest is asked for by its archive id, and stored} \
+    {*}$msg_common -body {
+        msg_first_walk_cut_in_a_second {{m1 m2}}
+    } -result {{m1 m2 m3 m4} {{alice@example.com m3}} 0}
+
+test message-first-walk-cut-in-a-second-refused-is-asked-again {the same, that question refused: it is kept, and asked again after the next connect's run} \
+    {*}$msg_common -body {
+        msg_first_walk_cut_in_a_second {fails reconnect {m1 m2}}
+    } -result {{m1 m2 m3 m4} {{alice@example.com m3} {alice@example.com m3}} 0}
+
 test message-catchup-gap-not-asked-on-a-resumed-stream {a resumed stream's session stayed available at the server: its run settles on its own page, with no gap query} \
     {*}$msg_common -body {
         set ::tacky_message::GapCheck 1
