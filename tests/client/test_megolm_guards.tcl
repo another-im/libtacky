@@ -729,4 +729,35 @@ test guard-asking-is-bounded \
         lappend out [lsort -unique [eval $asked]]
     } -result {20 40 50 50 1 100 150 150 8}
 
+test guard-a-room-key-survives-a-death-while-it-is-taken \
+    {a device that dies at any commit of taking a room key has, started again, the key or its message still to open: the line is read} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        set id [d account_id]
+        set ::mgx::Snap {}
+        # The store as it stands before each commit from here on.
+        proc ::mgx::snap {cmd op} {
+            if {[lindex $cmd 1] ne "commit"} return
+            lappend ::mgx::Snap [[d store] module_prefix [d account_id] matrix]
+        }
+        trace add execution [d store] enter ::mgx::snap
+        c message send -chat $::mgx::ROMEO -body "one"
+        ::mgx::pump
+        trace remove execution [d store] enter ::mgx::snap
+        set lost 0
+        foreach rows $::mgx::Snap {
+            if {![dict exists $rows [lindex [lsearch -glob -inline [dict keys $rows] inbox/*] 0]]} continue
+            d destroy
+            tacky_client d -host montague.lit -port 5222 -username romeo -password pass -resource garden \
+                -owner ::mgx::owner -data-dir [file join $::mgx::dir d data] -cache-dir [file join $::mgx::dir d cache]
+            d conn configure -bound-jid [::mgx::full d]
+            [d store] commit [lmap {k v} $rows { ::tacky::core::storage::op_module_put $id matrix $k $v }]
+            d matrix Load
+            set ::mgx::Up {c e}
+            ::mgx::up d
+            if {![d matrix KeyCount megolm_in]} { incr lost }
+        }
+        list [expr {[llength $::mgx::Snap] > 2}] $lost
+    } -result {1 0}
+
 cleanupTests

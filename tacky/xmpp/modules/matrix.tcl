@@ -718,7 +718,16 @@ tacky::type tacky_matrix {
             }
         }
     }
-    method Put {key value} { $store commit [list [$self PutOp $key $value]] }
+    # (With what an Olm message moved, while it is being taken: Along.)
+    method Put {key value} {
+        set ops $Along
+        set Along {}
+        $store commit [list {*}$ops [$self PutOp $key $value]]
+    }
+    # The ops of the Olm message being taken, not yet committed: its ratchet,
+    # and the account whose one-time key it used (OpenOlm). The first row
+    # that is put takes them with it.
+    variable Along {}
     method Del {key} { $store commit [list [$self DelOp $key]] }
     method AccountOp {} {
         ::tacky::core::storage::op_module_put $accountId $::tacky::xmpp::client::matrix::MODULE \
@@ -2263,9 +2272,26 @@ tacky::type tacky_matrix {
             $self Unwedge $sender $dev $sk
             return
         }
-        $store commit $ops
-        $self PoolUsed $spent
-        $self PruneOlm $sk
+        # The ratchet, and what the message brought, in one commit (rule 5): a
+        # device that dies between two would have moved past a room key it
+        # does not have, its message in the inbox opening no more.
+        set Along $ops
+        try {
+            $self OlmSays $sender $dev $d $plain $id
+        } finally {
+            if {[llength $Along]} {
+                set ops $Along
+                set Along {}
+                $store commit $ops
+            }
+            $self PoolUsed $spent
+            $self PruneOlm $sk
+        }
+    }
+
+    # What the Olm message PLAIN of SENDER's device DEV (row D) says to us
+    # (ID our identity): the five checks, then its type's work.
+    method OlmSays {sender dev d plain id} {
         set p [::tacky::xmpp::matrix::olm_check [encoding convertfrom utf-8 $plain] $sender \
             [dict get $d ed25519] [$self OwnMxid] [dict get $id ed25519]]
         set etype [::tacky::xmpp::matrix::jval $p type]
