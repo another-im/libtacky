@@ -415,6 +415,10 @@ namespace eval ::xmpp::client::omemo {
     # since we fetched it, it spent after we fetched it, and still holds.
     # Less than the grace by a minute, for the message's own way there.
     variable BUNDLE_MAX_AGE_MS 240000
+    # While the lists and bundles of a room's members, or a JID's many
+    # bundles, come in, its trust list is told at most this often; when the
+    # last is in, at once (TellHeld).
+    variable TRUST_TELL_MS 250
     # Bundle fetches on the wire at once; the rest queue (FetchBundle). Asked
     # all together, an account's hundreds of devices answered past the
     # deadline and were left out of the send. The deadline runs from when a
@@ -1723,6 +1727,12 @@ tacky::type tacky_omemo {
     # the flush's `after idle`.
     variable RoomsDirty {}
     variable RoomsFlushToken ""
+    # The JIDs whose <TrustList> waits likewise, for bundles that came
+    # (TakeBundle), when each of either kind was last told (clock-ms), and
+    # whether RoomsFlushToken is the later look at what is held (HeldLook).
+    variable JidsDirty {}
+    variable TrustToldAt {}
+    variable HeldLook 0
     # room -> whether a gateway serves it, as its omemo_muc row says
     # (IsGatewayRoom); written through by SetRoomMemory, dropped on a
     # rollback.
@@ -1864,6 +1874,7 @@ tacky::type tacky_omemo {
         set NoSession {}
         # What waits for idle was of these keys (FlushRooms).
         set RoomsDirty {}
+        set JidsDirty {}
         if {$Keys ne ""} { catch {tacky::omemo::ratchet store free $Keys} }
         set Keys ""
         set Device 0
@@ -2422,6 +2433,9 @@ tacky::type tacky_omemo {
         set OwnCheckLeft {}
         foreach peerJid [dict keys $PrepareState] { $self AnswerPrepared $peerJid }
         $self StoreWatched
+        # What bundles brought is told of the lists they came for.
+        foreach jid [dict keys $JidsDirty] { $self FlushJid $jid }
+        set TrustToldAt {}
         if {$UnheardToken ne ""} {
             tacky::clock after cancel $UnheardToken
             $self StoreUnheard
@@ -4014,7 +4028,14 @@ tacky::type tacky_omemo {
         $self DropRefusal $jid $dev $p
         # A device seen for the first time got a trust row.
         if {[$self Fingerprint $jid $dev] ne $before} {
-            if {$OwnListHold && $jid eq $accountJid} { set OwnListHold 2 } else { $self EmitTrustList $jid 1 }
+            if {$OwnListHold && $jid eq $accountJid} {
+                set OwnListHold 2
+            } elseif {$jid eq $accountJid} {
+                $self EmitTrustList $jid 1
+            } else {
+                dict set JidsDirty $jid 1
+                $self FlushSoon
+            }
         }
         jlog debug "OMEMO bundle fetch $jid/$dev ($p): ok"
         return 1
@@ -4537,6 +4558,8 @@ tacky::type tacky_omemo {
     # the next connection.
     method ResolvedBundleFetch {jid} {
         if {[dict exists $BundlesOf $jid]} return
+        # What was held for these is told now (TellHeld).
+        if {$HeldLook && ([dict size $JidsDirty] || [dict size $RoomsDirty])} { $self FlushSoon }
         if {$jid eq $accountJid} {
             $client bus publish omemo:<SelfReady>
         } else {
@@ -5987,6 +6010,8 @@ tacky::type tacky_omemo {
     # room of M members brings M lists, which told one by one were M lists
     # of up to M members each. A key or trust that changed is told at once.
     method EmitTrustList {jid {defer 0}} {
+        dict unset JidsDirty $jid
+        dict set TrustToldAt $jid [tacky::clock milliseconds]
         $client emit omemo <TrustList> -jid $jid -trustList [$self trust_list -jid $jid]
         # A trust decision or a list moves the versions a send would use.
         $self RefreshChatState $jid
@@ -6006,14 +6031,59 @@ tacky::type tacky_omemo {
     # has its members' lists fetched first (OnMucMembers).
     method RoomChanged {room {warm 0}} {
         dict set RoomsDirty $room [expr {$warm || [dict getdef $RoomsDirty $room 0]}]
-        if {$RoomsFlushToken eq ""} {
-            set RoomsFlushToken [tacky::clock after idle [mymethod FlushRooms]]
+        $self FlushSoon
+    }
+
+    # What waits is looked at once at idle, or after $ms (what TellHeld
+    # held); an idle look comes before a later one.
+    method FlushSoon {{ms idle}} {
+        if {$RoomsFlushToken ne ""} {
+            if {$ms ne "idle" || !$HeldLook} return
+            tacky::clock after cancel $RoomsFlushToken
         }
+        set HeldLook [expr {$ms ne "idle"}]
+        set RoomsFlushToken [tacky::clock after $ms [mymethod FlushRooms]]
     }
 
     method FlushRooms {} {
         set RoomsFlushToken ""
-        foreach room [dict keys $RoomsDirty] { $self FlushRoom $room }
+        set wait 0
+        foreach jid [dict keys $JidsDirty] {
+            set held [$self TellHeld $jid [dict exists $BundlesOf $jid]]
+            if {!$held} { $self FlushJid $jid } elseif {$held > $wait} { set wait $held }
+        }
+        foreach room [dict keys $RoomsDirty] {
+            $self WarmRoom $room
+            set held [$self TellHeld $room [expr {![$self RoomSettled $room]}]]
+            if {!$held} { $self FlushRoom $room } elseif {$held > $wait} { set wait $held }
+        }
+        if {$wait} { $self FlushSoon $wait }
+    }
+
+    # How long (ms) the telling of $key's trust list is held: 0 when nothing
+    # of it is on its way ($coming), or it was not told in TRUST_TELL_MS.
+    method TellHeld {key coming} {
+        if {!$coming || ![dict exists $TrustToldAt $key]} { return 0 }
+        set gone [expr {[tacky::clock milliseconds] - [dict get $TrustToldAt $key]}]
+        set every $::xmpp::client::omemo::TRUST_TELL_MS
+        expr {$gone >= 0 && $gone < $every ? $every - $gone : 0}
+    }
+
+    # $jid's <TrustList>, if it waits.
+    method FlushJid {jid} {
+        if {![dict exists $JidsDirty $jid]} return
+        dict unset JidsDirty $jid
+        $self EmitTrustList $jid 1
+    }
+
+    # The lists of $room's members fetched, when it is marked for that.
+    method WarmRoom {room} {
+        if {![dict getdef $RoomsDirty $room 0]} return
+        dict set RoomsDirty $room 0
+        if {![dict exists $Rooms $room] || $Keys eq "" || [llength [$self RoomReasons $room]]} return
+        foreach jid [$self RoomMembers $room] {
+            if {[catch {$self WarmMember $jid} err]} { jlog warn "OMEMO $room: $jid's device lists not asked: $err" }
+        }
     }
 
     # $room's <TrustList> and status, if they wait for the idle flush: told
@@ -6022,15 +6092,13 @@ tacky::type tacky_omemo {
     # to; what changes meanwhile marks the room again.
     method FlushRoom {room} {
         if {![dict exists $RoomsDirty $room]} return
-        set warm [dict get $RoomsDirty $room]
+        $self WarmRoom $room
         dict unset RoomsDirty $room
         # Left meanwhile: nothing to tell (OnMucLeft drops it too).
         if {![dict exists $Rooms $room]} return
         if {[catch {
-            if {$warm && $Keys ne "" && ![llength [$self RoomReasons $room]]} {
-                foreach jid [$self RoomMembers $room] { $self WarmMember $jid }
-            }
             $client emit omemo <TrustList> -jid $room -trustList [$self trust_list -jid $room]
+            dict set TrustToldAt $room [tacky::clock milliseconds]
             $self EmitRoomStatus $room
         } err]} {
             jlog warn "OMEMO $room: its trust list and status not told: $err"
@@ -10221,10 +10289,16 @@ tacky::type tacky_omemo {
         if {[$self IsRoom $jid]} {
             set out [list]
             foreach m [$self RoomMembers [roomOf $jid]] {
-                lappend out {*}[$self trust_list -jid $m]
+                lappend out {*}[$self TrustRows $m]
             }
             return $out
         }
+        $self TrustRows $jid
+    }
+
+    # trust_list's rows of one JID, no room's.
+    method TrustRows {jid} {
+        set megolm [$self MayBindMegolm $jid]
         lmap row [$self Devices $jid] {
             set extra [$self ResourceOf [dict get $row device] $jid]
             dict create {*}$extra jid $jid \
@@ -10245,8 +10319,15 @@ tacky::type tacky_omemo {
                 last_active     [dict get $row last_active] \
                 verified        [expr {[dict get $row trust] eq "trusted"
                     && [$self Verified $jid [dict get $row device] [dict get $row fingerprint]]}] \
-                megolm_device   [$self MegolmDeviceOf $jid [dict get $row device]]
+                megolm_device   [if {$megolm} {$self MegolmDeviceOf $jid [dict get $row device]}]
         }
+    }
+
+    # Whether a device of $jid can have one bound at all (matrix.tcl), asked
+    # once for all of them.
+    method MayBindMegolm {jid} {
+        expr {![catch {$client has matrix} has] && $has
+            && ![catch {$client matrix MayBind $jid} may] && $may ne "0"}
     }
 
     # The Megolm device bound to OMEMO device $dev of $jid (megolm/0's

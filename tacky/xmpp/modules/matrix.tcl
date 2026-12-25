@@ -8024,12 +8024,20 @@ tacky::type tacky_matrix {
         $self SendOlm $devs io.element.call.encryption_keys $content $cmd
     }
 
+    # The user id of bare JID whose devices may be bound to its OMEMO
+    # devices, 0 when none can be: the same for all of them.
+    method MayBind {jid} {
+        if {![$self Enabled] || [catch {jid norm [jid bare $jid]} b]} { return 0 }
+        set m [$self MxidOfJid $b]
+        if {$m eq "" || [$self JidOf $m] ne $b} { return 0 }
+        return $m
+    }
+
     # The device of bare JID's account bound to its OMEMO device OD ("" for
     # none): for omemo.tcl's rows.
     method BoundMegolm {jid od} {
-        if {![$self Enabled] || [catch {jid norm [jid bare $jid]} b]} { return "" }
-        set m [$self MxidOfJid $b]
-        if {$m eq "" || [$self JidOf $m] ne $b} { return "" }
+        set m [$self MayBind $jid]
+        if {$m eq "0"} { return "" }
         foreach k [lsort [dict keys [dict getdef $Bind "$m $od" {}]]] {
             set dev [lindex [split $k /] end]
             if {[dict get [$self BindingOf $m $dev] bound]} { return $dev }

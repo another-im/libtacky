@@ -4378,3 +4378,73 @@ test omemo-muc-each-writer-counts-its-change {whatever a room's status or a chat
         }
         set out
     } -result {wrap 0 row 1 list 1 bundle 1 timeout 1 gone 1 made 1 forgot 1 load 1 end 1}
+
+# -- the trust list told once a batch -------------------------------------------------
+
+# The rows with a key in the last <TrustList> told of $jid, and how many were told.
+proc ::t::lastTold {jid} {
+    set told {}
+    foreach e [events <TrustList>] { if {[dict get $e -jid] eq $jid} { lappend told [dict get $e -trustList] } }
+    list [llength [lmap r [lindex $told end] { if {[dict get $r fingerprint] eq ""} continue; set r }]] [llength $told]
+}
+
+test omemo-muc-the-last-telling-after-a-join-has-everybody-s-keys {while the lists and bundles of a room of thirty come in, its trust list is told now and then, not at every one, and the last telling, with the status, has every member's keys} \
+    {*}$::t::common -body {
+        ::t::up
+        set ::t::MEMBERS [list $::t::JBARE owner]
+        set occ {}
+        for {set i 0} {$i < 30} {incr i} {
+            set j m$i@verona.lit
+            ::t::device $j 11; ::t::device $j 12
+            ::t::publish $j v2 {11 12}
+            lappend ::t::MEMBERS $j member
+            lappend occ [list n$i $j/x member occ-$i]
+        }
+        set ::xmpp::client::omemo::TRUST_TELL_MS 60000
+        try {
+            ::t::join $::t::PRIVATE $occ
+            ::t::settle; ::t::settle
+        } finally { set ::xmpp::client::omemo::TRUST_TELL_MS 250 }
+        lassign [::t::lastTold $::t::ROOM] keys told
+        set st [dict get [lindex [::t::events <RoomStatus>] end] -status]
+        list $keys [expr {$told <= 6}] [llength [dict get $st members]] \
+            [tcl::mathop::+ {*}[lmap m [dict get $st members] { dict get $m keys }]] \
+            [lsort -unique [lmap i {0 7 29} { ::t::lastTold m$i@verona.lit }]]
+    } -match glob -result {60 1 30 60 {{2 *}}}
+
+test omemo-muc-what-is-held-is-told-after-the-bound {a list held because more is on its way is told after TRUST_TELL_MS though that never comes; and with the connection's end if that is sooner} \
+    {*}$::t::common -body {
+        ::t::up
+        set j many@verona.lit
+        foreach d {1 2 3 4} { ::t::device $j $d }
+        ::t::publish $j v2 {1 2 3 4}
+        set node [::xmpp::client::omemo::bundlesNode v2]
+        # Two bundles answered at once, the others never.
+        set ::xmpp::client::omemo::TRUST_TELL_MS 200
+        try {
+            c omemo FetchBundle $j 3 v2
+            c omemo TakeBundle $j 1 v2 [::xmpp::client::omemo::bundleToNode [$::t::H($j,1) bundle v2]]
+            update idletasks; update
+            set first [::t::lastTold $j]
+            c omemo TakeBundle $j 2 v2 [::xmpp::client::omemo::bundleToNode [$::t::H($j,2) bundle v2]]
+            update
+            set held [::t::lastTold $j]
+            after 300 {set ::t::tick 1}; vwait ::t::tick
+            set after [::t::lastTold $j]
+            c omemo TakeBundle $j 4 v2 [::xmpp::client::omemo::bundleToNode [$::t::H($j,4) bundle v2]]
+            update
+            set again [::t::lastTold $j]
+            c omemo OnDisconnect
+            list $first $held $after $again [::t::lastTold $j]
+        } finally { set ::xmpp::client::omemo::TRUST_TELL_MS 250 }
+    } -result {{1 1} {1 1} {2 2} {2 2} {3 3}}
+
+test omemo-muc-a-room-s-rows-are-its-members-own {trust_list of a room is its members' trust_lists one after the other} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::say first
+        set each {}
+        foreach m [lsort [list $::t::ROMEO $::t::MERC]] { lappend each {*}[c omemo trust_list -jid $m] }
+        list [llength $each] [expr {[c omemo trust_list -jid $::t::ROOM] eq $each}] \
+            [expr {[c omemo trust_list -jid $::t::ROOM?join] eq $each}]
+    } -result {3 1 1}
