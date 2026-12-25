@@ -245,6 +245,62 @@ proc styling::row_blocks {text rawXml {unstyled 0}} {
     parse $text
 }
 
+# The RUNS of a line, which begins at AT of the text and is LEN long, with the
+# styles of the inline MARKS over them; neighbours that come to look alike are
+# one run. The styles change only where a mark begins or ends, so the line is
+# cut there and nothing is asked of each character.
+proc styling::MarkRuns {runs at len marks} {
+    set here {}
+    set cuts [list 0 $len]
+    foreach m $marks {
+        set b [expr {max(0, [dict get $m begin] - $at)}]
+        set e [expr {min($len, [dict get $m end] - $at)}]
+        if {$b >= $e} continue
+        lappend here [list $b $e [dict get $m styles]]
+        lappend cuts $b $e
+    }
+    set cuts [lsort -integer -unique $cuts]
+    # What the marks add from each cut to the next, in their order.
+    set adds {}
+    foreach c [lrange $cuts 0 end-1] {
+        set add {}
+        foreach m $here {
+            lassign $m b e styles
+            if {$c < $b || $c >= $e} continue
+            foreach s $styles { if {$s ni $add} { lappend add $s } }
+        }
+        lappend adds $add
+    }
+    set new {}
+    set text ""
+    set last {}
+    set i 0
+    set p 0
+    foreach r $runs {
+        set t [dict get $r text]
+        set n [string length $t]
+        set from 0
+        while {$from < $n} {
+            while {[lindex $cuts $i+1] <= $p && $i < [llength $adds] - 1} { incr i }
+            set to $n
+            if {$i < [llength $adds] - 1} { set to [expr {min($n, $from + [lindex $cuts $i+1] - $p)}] }
+            set styles [dict get $r styles]
+            foreach s [lindex $adds $i] { if {$s ni $styles} { lappend styles $s } }
+            set look [list $styles [dict get $r marker]]
+            if {$text ne "" && $look ne $last} {
+                lappend new [Run $text {*}$last]
+                set text ""
+            }
+            append text [string range $t $from [expr {$to - 1}]]
+            set last $look
+            incr p [expr {$to - $from}]
+            set from $to
+        }
+    }
+    if {$text ne ""} { lappend new [Run $text {*}$last] }
+    return $new
+}
+
 # XEP-0394 Message Markup read into the same tree (since 1.1.5; the desktop
 # sends it, from Ctrl+B and Ctrl+I, and renders both): `marks` are
 # content::parse_markup's, offsets in code points of `text`. Inline marks
@@ -274,30 +330,7 @@ proc styling::marked_blocks {text rawXml unstyled marks} {
     foreach block $base line $lines {
         set runs [dict get $block runs]
         if {[llength $inline] && [llength $runs]} {
-            set chars {}
-            foreach r $runs {
-                foreach ch [split [dict get $r text] ""] {
-                    lappend chars [list $ch [dict get $r styles] [dict get $r marker]]
-                }
-            }
-            set i 0
-            set new {}
-            foreach c $chars {
-                lassign $c ch styles marker
-                set p [expr {$at + $i}]
-                foreach m $inline {
-                    if {$p >= [dict get $m begin] && $p < [dict get $m end]} {
-                        foreach s [dict get $m styles] { if {$s ni $styles} { lappend styles $s } }
-                    }
-                }
-                if {[llength $new] && [lindex $new end 1] eq $styles && [lindex $new end 2] == $marker} {
-                    lset new end 0 "[lindex $new end 0]$ch"
-                } else {
-                    lappend new [list $ch $styles $marker]
-                }
-                incr i
-            }
-            set runs [lmap r $new { lassign $r t s k; Run $t $s $k }]
+            set runs [MarkRuns $runs $at [string length $line] $inline]
         }
         lappend out [dict create kind plain runs $runs]
         incr at [expr {[string length $line] + 1}]

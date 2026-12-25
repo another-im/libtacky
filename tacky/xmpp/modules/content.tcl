@@ -25,7 +25,8 @@
 #                                        preview tacky writes (a reply's quote,
 #                                        an alert); the whole text when the
 #                                        spans cannot be laid on it
-#   content::spans_fallback msgNode body start end
+#   content::spans_fallback msgNode body start end ?links?
+#   content::link_ends msgNode -> what spans_fallback holds a range against
 #                                     -> 1 when body's [start,end) is a hidden
 #                                        link's ` (href)`, the only fallback
 #                                        https://ns.another.im/spans/0 marks
@@ -191,6 +192,8 @@ proc content::duration_words {s} {
 
 namespace eval content {
     variable MAX_SPANS 64
+    # Elements looked at for them, read or not: a sender's list has no more.
+    variable MAX_LOOKED 512
     # What stands for a spoiler's words in a preview: one length for any, so
     # the preview does not tell how long they are either.
     variable SPOILER_COVER "\u2588\u2588\u2588"
@@ -242,11 +245,12 @@ proc content::cover_spoilers {text spans {aligned 1}} {
 proc content::parse_spans {msgNode body fbRanges} {
     variable NS_SPANS
     variable MAX_SPANS
+    variable MAX_LOOKED
     set node [lindex [xsearch $msgNode spans -ns $NS_SPANS] 0]
     if {$node eq ""} { return {} }
     set kept [string length [reply::strip_ranges $body $fbRanges]]
     set out {}
-    foreach child [dict getdef $node children {}] {
+    foreach child [lrange [dict getdef $node children {}] 0 $MAX_LOOKED-1] {
         set kind [dict get $child tag]
         if {$kind ni {link spoiler}} continue
         set start [xsearch $child -get @start]
@@ -283,22 +287,37 @@ proc content::LinkHref {link} {
 # (spans-0.md 3): exactly " (href)", right after a <link/> of the message's
 # spans that ends at start and whose href is one we keep. Any other range a
 # sender marks for this namespace would hide words every other client
-# shows, so it is not stripped.
-proc content::spans_fallback {msgNode body start end} {
-    variable NS_SPANS
+# shows, so it is not stripped. LINKS is link_ends of the message, for a
+# caller with many ranges.
+proc content::spans_fallback {msgNode body start end {links -}} {
     if {![::tacky::xmpp::isint $start] || ![::tacky::xmpp::isint $end]
             || $start < 1 || $end > [string length $body] || $end <= $start} { return 0 }
-    set node [lindex [xsearch $msgNode spans -ns $NS_SPANS] 0]
-    if {$node eq ""} { return 0 }
-    set text [string range $body $start [expr {$end - 1}]]
-    foreach child [dict getdef $node children {}] {
-        if {[dict get $child tag] ne "link"} continue
-        set e [xsearch $child -get @end]
-        if {![::tacky::xmpp::isint $e] || $e != $start} continue
-        set href [LinkHref $child]
-        if {$href ne "" && $text eq " ($href)"} { return 1 }
+    if {$links eq "-"} { set links [link_ends $msgNode] }
+    # " (" and ")" about an href of at most 2048.
+    if {$end - $start > 2051} { return 0 }
+    foreach href [dict getdef $links [expr {$start + 0}] {}] {
+        if {[string range $body $start [expr {$end - 1}]] eq " ($href)"} { return 1 }
     }
     return 0
+}
+
+# Where the message's hidden links end: END -> their hrefs, each once.
+proc content::link_ends {msgNode} {
+    variable NS_SPANS
+    variable MAX_LOOKED
+    set out [dict create]
+    set node [lindex [xsearch $msgNode spans -ns $NS_SPANS] 0]
+    if {$node eq ""} { return $out }
+    foreach child [lrange [dict getdef $node children {}] 0 $MAX_LOOKED-1] {
+        if {[dict get $child tag] ne "link"} continue
+        set e [xsearch $child -get @end]
+        if {![::tacky::xmpp::isint $e]} continue
+        set e [expr {$e + 0}]
+        set href [LinkHref $child]
+        if {$href eq "" || $href in [dict getdef $out $e {}]} continue
+        dict lappend out $e $href
+    }
+    return $out
 }
 
 # --- XEP-0394 Message Markup, read (content-spec.md §7.4) -----------------
@@ -327,11 +346,12 @@ proc content::parse_markup {msgNode body fbRanges} {
     variable NS_MARKUP
     variable MARKUP_STYLES
     variable MAX_SPANS
+    variable MAX_LOOKED
     set node [lindex [xsearch $msgNode markup -ns $NS_MARKUP] 0]
     if {$node eq ""} { return {} }
     set kept [string length [reply::strip_ranges $body $fbRanges]]
     set out {}
-    foreach child [dict getdef $node children {}] {
+    foreach child [lrange [dict getdef $node children {}] 0 $MAX_LOOKED-1] {
         set tag [dict get $child tag]
         if {$tag ni {span bcode bquote}} continue
         set start [markup_attr $child start]
@@ -345,7 +365,7 @@ proc content::parse_markup {msgNode body fbRanges} {
         if {$e > $kept} continue
         if {$tag eq "span"} {
             set styles {}
-            foreach t [dict getdef $child children {}] {
+            foreach t [lrange [dict getdef $child children {}] 0 15] {
                 set s [dict getdef $MARKUP_STYLES [dict get $t tag] ""]
                 if {$s ne "" && $s ni $styles} { lappend styles $s }
             }

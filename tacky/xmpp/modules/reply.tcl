@@ -69,18 +69,24 @@ proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
     if {$named > $MAX_SPANS} { return {} }
     # The one quote a reply has: another span from 0 is taken as sent.
     set quoted 0
+    # What the spans are held against, read once for them all.
+    set links -
+    set urls -
+    set ownQuote 0
     foreach fb $fallbacks {
         if {[xsearch $fb -get @for] ni $fors} continue
         set outside [dict exists $fb outside]
         set spans [expr {[xsearch $fb -get @for] eq "https://ns.another.im/spans/0"}]
         set oob [expr {[xsearch $fb -get @for] eq "jabber:x:oob"}]
+        if {$spans && $links eq "-"} { set links [content::link_ends $msgNode] }
+        if {$oob && $urls eq "-"} { set urls [reply::oob_urls $msgNode] }
         set bodies [xsearch $fb body]
         if {[llength $bodies] == 0} {
             # Only a childless <fallback/> covers the whole body: one that
             # names a <subject/> alone leaves the body as it is, and a spans
             # fallback naming no <body/> hides nothing.
             if {!$outside && !$spans && ![llength [dict get $fb children]]
-                    && (!$oob || [reply::oob_span $msgNode $body 0 $len])} {
+                    && (!$oob || [reply::oob_span $urls $body 0 $len])} {
                 lappend ranges [list 0 $len]
             }
             continue
@@ -92,15 +98,20 @@ proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
             if {$end eq ""}   { set end $len }
             if {![::tacky::xmpp::isint $start] || ![::tacky::xmpp::isint $end]
                     || $start < 0 || $end < 0} continue
-            if {$spans && ![content::spans_fallback $msgNode $body $start $end]} continue
+            if {$spans && ![content::spans_fallback $msgNode $body $start $end $links]} continue
             if {$start == 0 && !$quoted && [xsearch $fb -get @for] eq "urn:xmpp:reply:0"} {
                 set quoted 1
                 set end [reply::quote_end $body $end]
             }
             if {$end > $len} { set end $len }
             if {$start >= $end} continue
-            if {$oob && ![reply::oob_span $msgNode $body $start $end]} continue
-            if {$outside && ($start != 0 || ![reply::quote_lines [string range $body 0 [expr {$end - 1}]]])} continue
+            if {$oob && ![reply::oob_span $urls $body $start $end]} continue
+            # The server's word on the quote: the first that names one stands.
+            if {$outside} {
+                if {$start != 0 || $ownQuote} continue
+                set ownQuote 1
+                if {![reply::quote_lines [string range $body 0 [expr {$end - 1}]]]} continue
+            }
             lappend ranges [list $start $end]
         }
     }
@@ -117,15 +128,21 @@ proc reply::fallback_ranges {msgNode body {fors urn:xmpp:reply:0}} {
     return $merged
 }
 
-# Whether the span [start, end) of `body`, trimmed, is one of the urls of
-# the message's XEP-0066 <x xmlns='jabber:x:oob'/>.
-proc reply::oob_span {msgNode body start end} {
+# Whether the span [start, end) of `body`, trimmed, is one of `urls`
+# (oob_urls).
+proc reply::oob_span {urls body start end} {
     set text [string trim [string range $body $start [expr {$end - 1}]]]
-    if {$text eq ""} { return 0 }
-    foreach url [xsearch $msgNode x -ns jabber:x:oob url -gather body] {
-        if {[string trim $url] eq $text} { return 1 }
+    expr {$text ne "" && [dict exists $urls $text]}
+}
+
+# The urls of the message's XEP-0066 <x xmlns='jabber:x:oob'/>, trimmed, as a
+# dict's keys: as many as a share has files (share.tcl FILES_MAX).
+proc reply::oob_urls {msgNode} {
+    set out [dict create]
+    foreach url [lrange [xsearch $msgNode x -ns jabber:x:oob url -gather body] 0 63] {
+        dict set out [string trim $url] 1
     }
-    return 0
+    return $out
 }
 
 # Where a reply's quote ends in `body`, given the `end` its fallback names.
