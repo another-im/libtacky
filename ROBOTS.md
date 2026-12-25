@@ -862,7 +862,10 @@ The server's ack of a refused copy settles nothing (RefusedUnacked).
 bookmarks:<JoinOver> (the bus's alone) is the last word on a room and fails
 what waited, as leaving it does and RoomWaitMs (30 min), counted from the
 first connect that found the room out, over streams and restarts
-(RoomSince); at a connect the room's answer to the join comes first. Not held: a room
+(RoomSince); at a connect the room's answer to the join comes first, and
+before rows fail at the bound the room is asked once more out of turn, unless
+it refused us within the last minute (RoomAsks), as bookmarks' own joins are
+up to half an hour apart by then. Not held: a room
 that takes a line from outside (muc TakesFromOutside): MUC/Sub, and a MUX
 room whose member we are, whose service sends the sender nothing back, so
 the server's ack and the archive are all there is. A refusal for what the

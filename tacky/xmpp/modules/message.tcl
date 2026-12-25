@@ -11255,6 +11255,7 @@ tacky::type tacky_message {
             return
         }
         unset PendingRetry($roomJid)
+        dict unset RoomAsks $roomJid
         set waited [dict getdef $RoomWaits $roomJid ids {}]
         if {[dict exists $RoomWaits $roomJid]} {
             tacky::clock after cancel [dict get $RoomWaits $roomJid timer]
@@ -11311,6 +11312,12 @@ tacky::type tacky_message {
     # (a join's wait and its one retry).
     typevariable RoomChanceMs 60000
     typevariable RoomSilentMs 150000
+    # room -> {at answered}: when a join was last refused (answered 1), or one
+    # was asked out of turn before what waited RoomWaitMs fails (0;
+    # RoomWaitDue), as bookmarks' own are up to half an hour apart by then.
+    # One is asked, unless the room refused us within RoomChanceMs. Refused,
+    # the rows fail; not answered, after RoomSilentMs.
+    variable RoomAsks {}
     # own id -> 1: kept in the store with its since (RoomSince).
     variable RoomSinces {}
     # own id -> how many copies of a room's line went out in this process and
@@ -11704,6 +11711,7 @@ tacky::type tacky_message {
     method OnRoomRefused {args} {
         set room [jid norm [jid bare [dict get $args -jid]]]
         if {[$client muc InRoomNow $room] || ![dict exists $RoomWaits $room]} return
+        dict set RoomAsks $room [list [tacky::clock milliseconds] 1]
         if {[$client muc Meant $room]} {
             # Asked again by bookmarks, once this event is through: a row that
             # has waited long enough fails with it.
@@ -11727,14 +11735,17 @@ tacky::type tacky_message {
     method RoomWaitDue {room} {
         if {![dict exists $RoomWaits $room]} return
         set now [tacky::clock milliseconds]
-        set up [expr {$now - [dict get $RoomWaits $room at]}]
-        set refused [expr {![$client muc Meant $room]
-            || (![catch {$client bookmarks JoinWaits $room} waits] && $waits)}]
+        lassign [dict getdef $RoomAsks $room {0 1}] asked answered
+        set up [expr {$now - ($answered ? [dict get $RoomWaits $room at] : max($asked, [dict get $RoomWaits $room at]))}]
+        set meant [$client muc Meant $room]
+        set refused [expr {!$meant || ($answered && ![catch {$client bookmarks JoinWaits $room} waits] && $waits)}]
         set until ""
+        set ask 0
         if {[$client muc InRoomNow $room]} {
             # In it, its catch-up still running.
         } elseif {$up >= ($refused ? $RoomChanceMs : $RoomSilentMs)} {
             set until [expr {$now - $RoomWaitMs}]
+            set ask [expr {$meant && $answered && $now - $asked >= $RoomChanceMs}]
         } elseif {$refused} {
             set until [expr {$now - 2 * $RoomWaitMs}]
         }
@@ -11751,6 +11762,13 @@ tacky::type tacky_message {
             }
             return
         }
+        if {$ask} {
+            dict set RoomAsks $room [list $now 0]
+            $self RoomWaitArm $room
+            $client bookmarks JoinSoon $room
+            return
+        }
+        if {!$answered} { dict set RoomAsks $room [list $now 1] }
         set text [dict get $RoomWaits $room text]
         if {$text eq "" && ![catch {$client bookmarks ResolveMucError $room} condition] && $condition ne ""} {
             set text [$client bookmarks JoinErrorText $condition]
@@ -11815,6 +11833,7 @@ tacky::type tacky_message {
     method DropRoomWaits {} {
         dict for {room w} $RoomWaits { tacky::clock after cancel [dict get $w timer] }
         set RoomWaits {}
+        set RoomAsks {}
         dict for {room t} $HistoryWaits { tacky::clock after cancel $t }
         set HistoryWaits {}
         set HistoryFloor {}
