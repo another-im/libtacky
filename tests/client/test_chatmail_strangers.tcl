@@ -219,6 +219,54 @@ test chatmail-strangers-in-the-archive-by-each-mail-s-word {
     set out
 } -result {1 0}
 
+test chatmail-the-chat-of-a-stranger-opened-reads-nothing {
+    a page of the archive asked for one chat: all of it held back while each mail is a stranger's, read where one is a contact's
+} {*}$::mf::common -body {
+    ::st::up
+    set out {}
+    foreach attrs {{} {-contact true}} {
+        set page [dict create complete 1 messages [lmap t {one two} {
+            set m [::st::mail $t [if {$t eq "two"} {set attrs}]]
+            j result -ns urn:xmpp:mam:2 -id a$t { j forwarded -ns urn:xmpp:forward:0 { j delay -ns urn:xmpp:delay -stamp 2026-12-01T10:00:00Z; j #as-is $m } }
+        }]]
+        lappend out [c message PageWithheld [::st::carol] $page]
+    }
+    set out
+} -result {1 0}
+
+foreach {how yes} {
+    asked {c roster OnPush [j iq -type set -id p1 { j query -ns jabber:iq:roster { j item -jid [::st::carol] -subscription none -ask subscribe } }]}
+    contact {c chatmail ContactIs [::st::carol] carol@example.com 1}
+} {
+    foreach opened {0 1} {
+        test chatmail-a-yes-brings-what-was-held-back-$how-$opened "
+            mails dropped live[if {$opened} {string cat {, the chat opened between them}}]: after the yes ($how) all are there, opened, each once, in order
+        " {*}$::mf::common -body [string map [list @YES@ $yes @OPENED@ $opened] {
+            ::st::up
+            set arch {}
+            foreach t {one two three four} {
+                set us [tacky::clock microseconds]
+                set m [::st::mail $t {}]
+                lappend arch a$t $us $m
+                if {@OPENED@ && $t in {two four}} {
+                    ::mf::pump
+                    c message history -chat [::st::carol] -before "" -limit 50 -command list
+                    tacky_mam_serve $arch 100 c
+                }
+                ::st::feed [dict replace $m children [concat [dict get $m children] \
+                    [list [j stanza-id -ns urn:xmpp:sid:0 -id a$t -by ann@example.net]]]]
+                after 2
+            }
+            set before [::st::bodies]
+            c conn clear
+            @YES@
+            tacky_mam_serve $arch 100 c
+            ::mf::pump
+            list $before [::st::bodies] [c message StrangerDropped list]
+        }] -result {{} {one two three four} {}}
+    }
+}
+
 test chatmail-a-kept-out-stranger-gets-nothing-and-a-contact-does {
     who is kept out is told nothing of us (KeptOut); one the gateway calls a contact is no stranger to a receipt or a call either
 } {*}$::mf::common -body {

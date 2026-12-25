@@ -126,6 +126,11 @@ USERS=(
   # archives never hold a message of the first pair's cases.
   "strangerc:strangercpass"
   "strangerd:strangerdpass"
+  # Its cases of a stranger's chat opened, and of a yes after more words.
+  "strangere:strangerepass"
+  "strangerf:strangerfpass"
+  "strangerg:strangergpass"
+  "strangerh:strangerhpass"
   # test_omemo_flood.tcl: the account a contact floods with OMEMO key
   # exchanges, and that contact; on no other suite's roster or archive.
   "kexfloodv:kexfloodvpass"

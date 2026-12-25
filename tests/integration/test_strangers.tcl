@@ -267,4 +267,45 @@ namespace eval ::test::strangers_int {
             set ok [catch {waitUntil {"unasked" in [aliceSees $tag]} 30000}]
             list $open [aliceSees $tag]
         } -result {after {unasked after}}
+
+    # The request waits, the user looks into the chat, more is written, and
+    # the user says yes: by a word of theirs, or by the roster.
+    foreach {how a b yes said} {
+        word strangere strangerf { aliceWrites "who is it? $tag" } {{who is it?}}
+        roster strangerg strangerh { server_befriend $ALICE $BOB } {}
+    } {
+        test strangers-int-a-strangers-chat-opened-and-then-the-yes-$how \
+            "a stranger's words, dropped live, are not read from the archive by opening the chat, twice; the yes ($how) brings them all, in order" \
+            -setup [string map [list @A@ $a @B@ $b] {
+                namespace eval ::test::strangers_int {
+                    variable ALICE @A@@example.local
+                    variable BOB @B@@example.local
+                    setup
+                }
+            }] -cleanup {
+                namespace eval ::test::strangers_int {
+                    cleanup
+                    variable ALICE strangera@example.local
+                    variable BOB strangerb@example.local
+                }
+            } -constraints withServer -body [string map [list @YES@ $yes @N@ [expr {3 + [llength $said]}]] {
+                variable ALICE
+                variable BOB
+                set tag [clock milliseconds]
+                set open {}
+                foreach n {one two three} {
+                    await message <Blocked> -acc $ALICE { bobWrites $n-$tag "$n $tag" }
+                    if {$n eq "two"} continue
+                    flushBob
+                    set ::test::strangers_int::hist -
+                    tacky message history -acc $ALICE -chat $BOB -limit 50 \
+                        -command {set ::test::strangers_int::hist}
+                    waitUntil {$::test::strangers_int::hist ne "-"} 30000
+                    lappend open $::test::strangers_int::hist [aliceSees $tag]
+                }
+                @YES@
+                catch {waitUntil {[llength [aliceSees $tag]] >= @N@} 30000}
+                lappend open [aliceSees $tag]
+            }] -result [list {} {} {} {} [concat {one two three} $said]]
+    }
 }

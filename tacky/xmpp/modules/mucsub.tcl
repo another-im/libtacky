@@ -700,7 +700,7 @@ tacky::type tacky_mucsub {
         set service [jid domain $room]
         if {![$self IsOurService $service] && ![$self IsKnownMux $room]
                 && (![$client has mux] || [catch {$client mux MemberRoomFor $room} in] || $in eq "")} { return 0 }
-        set u [expr {[info exists Unknown($room)] ? $Unknown($room) : {at 0 asking 0 held {} over 0}}]
+        set u [if {[info exists Unknown($room)]} {set Unknown($room)} else {dict create at 0 asking 0 held {} over 0}]
         set now [tacky::clock seconds]
         if {![dict get $u asking] && $now - [dict get $u at] >= $UNKNOWN_ASK_SECS} {
             # One question a service: its answer lists every room.

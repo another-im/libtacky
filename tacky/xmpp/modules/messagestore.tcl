@@ -3195,6 +3195,11 @@ tacky::type tacky_messagestore {
         expr {[llength [Hinted eval $db {SELECT 1 FROM chat_message INDEXED BY chat_message_own_id
             WHERE account_id=$account AND chat_jid=$chatJid AND own_id != '' LIMIT 1}]] > 0}
     }
+    # Whether anybody's words are here: no hole, no notice, no call's line.
+    method hasSaid {chatJid} {
+        Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND notice='' AND call='' LIMIT 1}
+    }
 
     # The message a stanza-id names (XEP-0359), by the server_id it was
     # stored with alone: never an origin-id or an id of ours, which a

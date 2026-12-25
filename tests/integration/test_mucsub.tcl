@@ -332,6 +332,35 @@ namespace eval ::test::mucsub_int {
             list [count $JULIET "while away one"] [count $JULIET "while away two"]
         } -result {1 1}
 
+    # juliet's other device subscribed while this one was away: its rows do
+    # not name the room when it signs in, and the walk of her archive does not
+    # wait for the service's list.
+    test mucsub-int-a-subscription-made-while-away-loses-no-message \
+        {a room subscribed to from elsewhere while this device was off: what it said meanwhile is in its chat, once, after the sign-in} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable JULIET
+            variable CHAT
+            variable ROOM
+            subscribe
+            [tacky client $JULIET] mucsub Drop $ROOM
+            awaitEvent conn <State> -acc $JULIET -state disconnected {
+                tacky account disable -acc $JULIET
+            }
+            foreach body {"unheard one" "unheard two"} {
+                awaitEvent message <Confirmed> -acc $ROMEO -jid $CHAT {
+                    [tacky client $ROMEO] message send -chat $CHAT -body $body
+                }
+            }
+            awaitEvent message <CatchupDone> -acc $JULIET -jid "" {
+                tacky account enable -acc $JULIET
+            }
+            pollUntil {[count $JULIET "unheard one"] && [count $JULIET "unheard two"]} 30000
+            settle 3000
+            list [count $JULIET "unheard one"] [count $JULIET "unheard two"]
+        } -result {1 1}
+
     # romeo answers in a thread and corrects the answer, as a bot appends
     # its timing (the 1.4.0-rc6 report); answers the thread's id.
     proc romeoAnswersAndCorrects {} {

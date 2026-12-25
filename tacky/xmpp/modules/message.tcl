@@ -1284,7 +1284,10 @@ tacky::type tacky_message {
         }
         # The chats opened this run fill from their contacts' archives now
         # that ours has landed (gwhistory.tcl); not on a drop's settling.
-        if {$jid eq "" && $Live} { $gwhistory afterCatchup }
+        if {$jid eq "" && $Live} {
+            $gwhistory afterCatchup
+            $self AskAdmitted
+        }
         # The account's walk or a room's has ended: the next rooms in line
         # walk now.
         if {$jid eq "" || [dict exists $RoomWalking $jid]} {
@@ -2357,6 +2360,7 @@ tacky::type tacky_message {
     # one when this one left the chat with nothing to show and more is
     # there, else "".
     method FileChatPeek {chat page mamResult} {
+        if {[$self PageWithheld $chat $mamResult]} { return "" }
         set ChatPeeking 1
         try {
             lassign [$self IngestMamBatch $chat $mamResult] parsed toStore
@@ -3575,7 +3579,8 @@ tacky::type tacky_message {
                                 # them (a walk newest-first): kept until the run ends.
                                 if {!$replay} {
                                     $self HoldStranger $fromBare $resultNode
-                                    $self StrangerDropped add $fromBare
+                                    $self StrangerDropped add $fromBare \
+                                        [$self FromServerClock [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
                                 }
                             }
                             set rts [$self FromServerClock [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
@@ -3868,6 +3873,7 @@ tacky::type tacky_message {
         # A send from here on waits in the session's queue for the next
         # stream, which holds it whatever that stream offers.
         set Live 0
+        set DroppedAsking {}
         dict for {id st} $OpState { dict unset OpState $id deadline }
         $mds down
         $self NoteActivity 1
@@ -3991,7 +3997,9 @@ tacky::type tacky_message {
         # not, so the stranger is told exactly once and exactly so.
         if {!$isOwn && [$self StrangerBlocked $fromBare $stanza]} {
             jlog debug "message from $fromBare dropped: no subscription and messages_from_strangers is off"
-            $self StrangerDropped add $fromBare
+            set at [$self ServerDelay $stanza]
+            $self StrangerDropped add $fromBare \
+                [expr {$at eq "" ? [tacky::clock microseconds] : [$self FromServerClock $at]}]
             $client emit message <Blocked> -from $fromBare -reason stranger
             return
         }
@@ -4445,6 +4453,67 @@ tacky::type tacky_message {
         $self StrangerBlocked $fromBare $msgNode
     }
 
+    # Whether a page of our archive asked for the one-to-one chat $chatJid
+    # alone (the chat opened, a jump, a search, a message by its id) is a
+    # stranger's, by the walk's rule: nothing of it is filed then, and the
+    # JID is remembered (StrangerDropped), so that all of it is asked for
+    # once they are no stranger (AskDropped). Not where the page shows we
+    # wrote to them, says of one message that its sender is a contact (a mail
+    # gateway), or the chat has words here already: that chat is read as any.
+    variable PageAdmits {}
+    method PageWithheld {chatJid mamResult} {
+        set results [dict getdef $mamResult messages {}]
+        if {![llength $results] || [IsMucChatJid $chatJid] || [dict exists $PageAdmits $chatJid]
+                || [catch {jid norm [jid bare $chatJid]} bare]} { return 0 }
+        set me [jid norm [jid bare [$client cget -jid]]]
+        if {$bare eq $me || [$messagestore hasSaid $chatJid]} { return 0 }
+        set withheld 0
+        set since ""
+        set admit [dict exists [$self OwnRecipients $results $me] $bare]
+        if {!$admit} {
+            foreach r $results {
+                set msg [$client ingressAddresses [lindex [xsearch $r forwarded -ns urn:xmpp:forward:0 message] 0]]
+                if {$msg eq "" || [jid norm [jid bare [xsearch $msg -get @from]]] ne $bare} continue
+                set withheld [$self StrangerBlocked $bare $msg]
+                if {!$withheld} { set admit 1; break }
+                set at [$self FromServerClock [ParseTimestamp \
+                    [xsearch $r forwarded -ns urn:xmpp:forward:0 delay -ns urn:xmpp:delay -get @stamp]]]
+                if {$at ne "" && ($since eq "" || $at < $since)} { set since $at }
+            }
+        }
+        if {$admit} { dict set PageAdmits $chatJid 1 }
+        if {$withheld} {
+            jlog debug "MAM: a page of $chatJid held back: a stranger's, and messages_from_strangers is off"
+            $self StrangerDropped keep $bare $since
+        }
+        return $withheld
+    }
+
+    # A stranger's newest page was held back (OnFetch): whether an older one
+    # shows we wrote to them, MaxFillPages at most. If so the chat is read as
+    # it was asked for ($ask: QueryServer's arguments), else the answer is
+    # that there is nothing.
+    method ReadPastWithheld {ask direction page mamResult} {
+        lassign $ask chatJid before after limit callback onerror tag
+        if {[dict exists $mamResult error]} {
+            set next ""
+        } elseif {![$self PageWithheld $chatJid $mamResult]
+                && ([dict exists $PageAdmits $chatJid] || [$messagestore hasSaid $chatJid])} {
+            $self QueryServer {*}$ask
+            return
+        } else {
+            set next [if {[dict get $mamResult complete] || $page >= $MaxFillPages} {} else {
+                dict getdef $mamResult [expr {$direction eq "older" ? "first" : "last"}] ""}]
+        }
+        if {![$self TagLive $tag]} return
+        if {$next eq ""} {
+            {*}$callback [dict get [$self GetLocal $chatJid $before $after $limit [lindex $ask 9]] messages]
+            return
+        }
+        $client mam queryChat $chatJid -max $limit [expr {$direction eq "older" ? "-before" : "-after"}] $next \
+            -command [mymethod ReadPastWithheld $ask $direction [expr {$page + 1}]]
+    }
+
     # Whether a carrier ("Carriers") took a stranger's archived message for
     # one of a group of ours, and filed it there.
     method CarrierAdmitted {chatJid resultNode msgNode} {
@@ -4473,11 +4542,16 @@ tacky::type tacky_message {
     # list gives up the JID dropped least recently, and at most
     # StrangerDroppedPerHour new JIDs are taken in an hour, so a flood from
     # rotating JIDs cannot push out the one who wrote before it.
-    #   add J | remove J | has J -> 0/1 | list
-    method StrangerDropped {op {jid ""}} {
+    # One whose chat the user opened (`keep`, PageWithheld) is taken past the hour's.
+    #
+    # Beside each JID stands the stamp of the first of theirs dropped (our
+    # clock, us), from which AskDropped reads: under a key of its own
+    # (stranger_since), a JID an older build kept having none ("").
+    #   add J AT | keep J AT | remove J | has J -> 0/1 | since J -> AT | list
+    method StrangerDropped {op {jid ""} {at ""}} {
         set acc [$client account_id]
         if {!$StrangerRead} {
-            # In memory a dict, JID -> 1 in the list's order: a JID found
+            # In memory a dict, JID -> stamp in the list's order: a JID found
             # and moved to the newest end in place, where a list was
             # searched and built again for every dropped stanza. The store
             # keeps the list.
@@ -4485,16 +4559,23 @@ tacky::type tacky_message {
                 set stored {}
             }
             set StrangerList [dict create]
-            foreach j $stored { dict set StrangerList $j 1 }
+            if {[catch {[$client store] module_get_text $acc message stranger_since} since]
+                    || [catch {dict size $since}]} { set since {} }
+            foreach j $stored { dict set StrangerList $j [dict getdef $since $j ""] }
             set StrangerRead 1
         }
         switch $op {
             list { return [dict keys $StrangerList] }
             has { return [dict exists $StrangerList $jid] }
-            add {
+            since { return [dict getdef $StrangerList $jid ""] }
+            keep - add {
                 if {[dict exists $StrangerList $jid]} {
+                    set since [dict get $StrangerList $jid]
+                    set earlier [expr {$at ne "" && ($since eq "" ? $op eq "keep" : $at < $since)}]
                     dict unset StrangerList $jid
-                    dict set StrangerList $jid 1
+                    dict set StrangerList $jid [if {$earlier} {set at} else {set since}]
+                    if {!$earlier} return
+                    $self StrangerListKeep
                     return
                 }
                 set now [tacky::clock seconds]
@@ -4502,12 +4583,12 @@ tacky::type tacky_message {
                     if {$now - $t >= 3600} continue
                     set t
                 }]
-                if {[llength $StrangerTaken] >= $StrangerDroppedPerHour} {
+                if {$op eq "add" && [llength $StrangerTaken] >= $StrangerDroppedPerHour} {
                     jlog debug "stranger rule: $jid not remembered, $StrangerDroppedPerHour new JIDs taken this hour"
                     return
                 }
                 lappend StrangerTaken $now
-                dict set StrangerList $jid 1
+                dict set StrangerList $jid $at
                 while {[dict size $StrangerList] > $StrangerDroppedMax} {
                     DropOldestKey StrangerList
                 }
@@ -4517,8 +4598,13 @@ tacky::type tacky_message {
                 dict unset StrangerList $jid
             }
         }
-        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
-            $acc message stranger_dropped [dict keys $StrangerList]]]}
+        $self StrangerListKeep
+    }
+    method StrangerListKeep {} {
+        set acc [$client account_id]
+        catch {[$client store] commit [list \
+            [::tacky::core::storage::op_module_put_text $acc message stranger_dropped [dict keys $StrangerList]] \
+            [::tacky::core::storage::op_module_put_text $acc message stranger_since $StrangerList]]}
     }
 
     # roster <Changed>: a JID StrangerDropped holds, now a contact, has its
@@ -4536,11 +4622,29 @@ tacky::type tacky_message {
         }]
         foreach jid $jids {
             if {![$self StrangerDropped has $jid]} continue
-            if {[string first @ $jid] < 0} {
-                if {![$self KnownDomain $jid]} continue
-            } elseif {[catch {$client roster subscription -jid $jid} sub] || $sub ni {to from both}} continue
-            $self AskDropped $jid
+            if {[$self Admits $jid]} { $self AskDropped $jid }
         }
+    }
+
+    # Whether the user has said yes to $jid, whom the rule kept out: a
+    # contact, or asked to be one, or written to; a carrier's contact (a mail
+    # correspondent); a bare domain that is known now. Strangers let in
+    # altogether (messages_from_strangers) are no yes to one.
+    method Admits {jid} {
+        if {[string first @ $jid] < 0} { return [$self KnownDomain $jid] }
+        if {![catch {$client roster subscription -jid $jid} sub] && $sub in {to from both}} { return 1 }
+        if {![catch {$client roster askedFor $jid} asked] && $asked} { return 1 }
+        if {[$messagestore hasOwn $jid]} { return 1 }
+        foreach mod $Carriers {
+            if {![catch {$client $mod Vouches $jid} known] && $known} { return 1 }
+        }
+        return 0
+    }
+
+    # The account's walk is over: a yes given while there was no connection,
+    # before a restart, or whose answer never came.
+    method AskAdmitted {} {
+        foreach jid [$self StrangerDropped list] { if {[$self Admits $jid]} { $self AskDropped $jid } }
     }
 
     # Our server's list, a bookmark or a room join came: the same for the
@@ -4551,12 +4655,68 @@ tacky::type tacky_message {
         }
     }
 
+    # $jid is no stranger now: all the rule held back of theirs is read from
+    # our archive, from the first line it dropped (DroppedMarginUs before it:
+    # its stamp may be our clock's) up to now, oldest first, whatever the chat
+    # holds by then; rows here already are the archive's duplicates. With no
+    # such stamp, an older build's, the newest page. The JID stays in the list
+    # until the last page is filed, and what cannot be asked now is asked
+    # after the next walk (AskAdmitted).
+    typevariable DroppedMarginUs 120000000
+    typevariable DroppedPagesMax 40
+    # jid -> the run asking for them
+    variable DroppedAsking {}
+    variable DroppedSeq 0
     method AskDropped {jid} {
-        # Asked on a live stream only; held until then.
-        if {!$Live || $AccountArchive eq "0"} return
-        $self StrangerDropped remove $jid
+        if {!$Live || $AccountArchive eq "0" || [dict exists $DroppedAsking $jid]
+                || ![$self StrangerDropped has $jid]} return
         jlog debug "$jid is no stranger now: asking the archive for what the stranger rule dropped"
-        $self QueryServer $jid "" "" 50 list list "" 0 0
+        dict set DroppedAsking $jid [incr DroppedSeq]
+        set since [$self StrangerDropped since $jid]
+        set q [if {$since eq ""} {list -max 50 -before ""} else {
+            list -max $ForwardPageMax -start [FormatTimestampISO [$self ToServerClock [expr {$since - $DroppedMarginUs}]]]
+        }]
+        $client mam queryChat $jid {*}$q -command [mymethod OnDropped $jid $DroppedSeq $q 1 0]
+    }
+
+    method OnDropped {jid run q page count mamResult} {
+        if {[dict getdef $DroppedAsking $jid ""] ne $run} return
+        if {[dict exists $mamResult error]} {
+            dict unset DroppedAsking $jid
+            jlog inform "what the stranger rule dropped of $jid did not come\
+                ([dict getdef $mamResult error_condition ""]); asked again after the next walk"
+            return
+        }
+        lassign [$self IngestMamBatch $jid $mamResult] parsed toStore
+        if {[llength $toStore]} {
+            # (a page's first line at the stamp of the last page's end is its younger)
+            set toStore [$self MarkOlderThanStored $jid $mamResult $toStore [expr {$page > 1 ? 9223372036854775807 : ""}]]
+            set in [dict get [$messagestore store $toStore] inserted]
+            $self FlushRuns
+            incr count [llength $in]
+            if {[llength $in]} { $self EmitTail $jid }
+        }
+        set span [$self StoredSpan $jid $parsed]
+        $self SweepFetchedSpan $jid $span
+        set last [dict getdef $mamResult last ""]
+        set more [expr {![dict get $mamResult complete] && $last ne "" && [llength [dict get $mamResult messages]]}]
+        if {![dict exists $q -start]} {
+            if {$more} { $self PlaceFarEdgeHole $jid $span older }
+            set more 0
+        } elseif {$more && $page < $DroppedPagesMax} {
+            $client mam queryChat $jid {*}$q -after $last \
+                -command [mymethod OnDropped $jid $run $q [expr {$page + 1}] $count]
+            return
+        }
+        dict unset DroppedAsking $jid
+        $self StrangerDropped remove $jid
+        if {$more && [llength $span]} {
+            # The rest is asked for after the next walk.
+            $self PlaceFarEdgeHole $jid $span newer
+            $self StrangerDropped keep $jid [dict get [lindex $span end] timestamp]
+        }
+        catch {$mds resolve $jid}
+        if {$count} { $client emit message <CatchupDone> -jid $jid -count $count }
     }
 
     # Whether the stranger rule drops a stanza from $fromBare (see OnMessage);
@@ -16918,6 +17078,12 @@ tacky::type tacky_message {
             return
         }
 
+        if {[$self PageWithheld $chatJid $mamResult]} {
+            $self ReadPastWithheld [list $chatJid $before $after $limit $callback $onerror $tag \
+                $wasBounded $attempt $scope] $direction 1 $mamResult
+            return
+        }
+
         # Only `new` messages are stored; `parsed` keeps every verdict
         # (each carries a timestamp) so the hole ops below still span the
         # true archive range.
@@ -17181,6 +17347,7 @@ tacky::type tacky_message {
             return
         }
 
+        if {[$self PageWithheld $chatJid $mamResult]} { dict set mamResult messages {} }
         lassign [$self IngestMamBatch $chatJid $mamResult] parsed toStore
         if {[llength $toStore] > 0} {
             $messagestore store $toStore
@@ -17219,7 +17386,7 @@ tacky::type tacky_message {
                 if {$id ne "" && $id in $have} { lappend keep $r; break }
             }
         }
-        if {![llength $keep]} return
+        if {![llength $keep] || [$self PageWithheld $chatJid [dict create messages $keep]]} return
         lassign [$self IngestMamBatch $chatJid [dict create messages $keep]] parsed toStore
         if {[llength $toStore]} {
             $messagestore store $toStore
@@ -17700,6 +17867,7 @@ tacky::type tacky_message {
 
     method SearchIngest {chatJid mamResult} {
         set messages {}
+        if {[$self PageWithheld $chatJid $mamResult]} { return {} }
         foreach resultNode [dict get $mamResult messages] {
             set r [$self ParseResultNode $resultNode $chatJid]
             set verdict [dict get $r verdict]
@@ -20482,6 +20650,10 @@ tacky::type tacky_message {
                 [dict get $row wire_id]]
             # A caption: FoldCaption reads the whole row, as it was stored.
             set caption [expr {[dict get $row attach_to] ne "" && [dict get $row attached_ts] == 0}]
+            # Our word to a stranger is the yes to theirs.
+            if {[dict get $row own_id] ne "" && ![IsMucChatJid $chatJid] && [$self StrangerDropped has $chatJid]} {
+                tacky::clock after idle [list catch [mymethod AskDropped $chatJid]]
+            }
             if {$caption} { set row [$messagestore rowAt $chatJid $ts] }
             if {$patches} {
                 $self ApplyPendingPatches $chatJid $ts $ids 1
