@@ -128,6 +128,36 @@ test calls-group-leg-initiate-carries-muji {a group leg goes to the participant'
             [dict get [lindex [c.calls list] 0] group] [leg_event_names]
     } -result [list 0 $BOB session-initiate muji $ROOM $ROOM $BOB $ROOM {}]
 
+test calls-group-leg-of-a-gateways-user-shows-no-sas-of-ours {a leg's participant may be a gateway's user too: his domain is asked, whoever dials, and until it is told, or told a gateway, the leg shows no emoji of ours} \
+    {*}$leg_env -body {
+        set out {}
+        foreach {what how} {gateway out server out gateway in server in} {
+            calls_forget_domains
+            set ::_emitted {}
+            c.conn clear
+            if {$how eq "out"} { set sid [c.calls StartGroupSession -room $ROOM -peer $BOB] } else {
+                set ::accept_answer 0
+                c.conn feed [leg_initiate [set sid in-$what] $BOB $ROOM]
+            }
+            set domain [jid domain $BOB]
+            set id [calls_domain_question $domain]
+            leg_answer_extdisco
+            set pc [dict get [calls_state] $sid pc]
+            mockmedia::drive localDescription $pc [leg_offer_sdp] [expr {$how eq "out" ? "offer" : "answer"}]
+            if {$how eq "out"} {
+                c.conn feed [string map [list session-initiate session-accept] [dict replace [leg_initiate $sid $BOB $ROOM sa-$what]]]
+            }
+            set n {}
+            foreach step {before after} {
+                if {$step eq "after"} { calls_domain_answers $id $what $domain }
+                lappend n [llength [dict get [lindex [c.calls list] 0] sas_emoji]]
+            }
+            lappend out $n
+            c.calls hangup -sid $sid
+        }
+        set out
+    } -result {{0 0} {0 7} {0 0} {0 7}}
+
 test calls-group-leg-needs-a-full-jid {a group leg to a bare JID is refused} \
     {*}$leg_env -body {
         list [catch {c.calls StartGroupSession -room $ROOM -peer bob@example.com}] \

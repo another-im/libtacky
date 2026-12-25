@@ -336,7 +336,8 @@
 # can replace the SAS two people compare. No XEP defines this; ours.
 #
 # The call asks its peer's domain whether it is a gateway
-# as it is made (LearnGateway: disco ask, kept per domain), and a gateway's
+# as it is made (LearnGateway: disco ask, kept per domain; no emoji are
+# shown before the answer, nor where none comes), and a gateway's
 # call carries `gateway` (the identity's type, `telegram`) in <Security> and
 # `list`. Until the gateway's emoji come such a call has no SAS at all
 # (-sas, -sas_emoji and -sas_names empty): our seven cover only the leg to
@@ -951,6 +952,7 @@ tacky::type tacky_calls {
         dict set Calls $sid [$self NewCallDict $opts(-peer) 1 proceeded \
             [expr {$opts(-video) ? 1 : 0}] [jid norm [jid bare $opts(-room)]]]
         $self NoteLegDevice $sid $opts(-device)
+        $self LearnGateway $sid
         $self ArmSetupTimer $sid
         $client extdisco fetch -command [mymethod StartOutgoingMedia $sid]
         return $sid
@@ -2832,7 +2834,9 @@ tacky::type tacky_calls {
         # A gateway's user whose network's emoji have not come: none. Ours
         # cover only the leg to the gateway, which nobody on the other
         # network can compare.
-        if {[dict getdef $call gateway ""] ne ""} {
+        # Nor while nobody has said whether the peer is one: emoji that match
+        # on a call that is not end to end would say what is not so.
+        if {[dict getdef $call gateway ""] ne "" || ![$self GatewayTold $call]} {
             return [list sas {} sas_emoji {} sas_names {}]
         }
         set sas [dict get $call sas]
@@ -2860,22 +2864,9 @@ tacky::type tacky_calls {
             $self TakeGatewaySas $sid $emoji [expr {[dict get $GatewayDomain $domain] ne ""}]
             return
         }
-        if {[catch {$client disco Describe -jid $domain \
-                -command [mymethod GatewayInfo $sid $emoji $domain] \
-                -onerror [mymethod GatewayInfoFailed $sid $emoji $domain]}]} {
-            $self TakeGatewaySas $sid $emoji 0
-        }
-    }
-
-    method GatewayInfo {sid emoji domain info} {
-        set gw [calls_gateway_type [dict getdef $info identities {}]]
-        dict set GatewayDomain $domain $gw
-        $self NoteGateway $sid $gw
-        $self TakeGatewaySas $sid $emoji [expr {$gw ne ""}]
-    }
-
-    method GatewayInfoFailed {sid emoji domain args} {
-        $self TakeGatewaySas $sid $emoji 0
+        # Kept until the domain has said what it is (GatewayAsked).
+        dict set Calls $sid sas_offered $emoji
+        $self LearnGateway $sid
     }
 
     method TakeGatewaySas {sid emoji gw} {
@@ -2890,10 +2881,18 @@ tacky::type tacky_calls {
         $self EmitSecurity $sid
     }
 
+    # Whether it is known if the call's peer is a gateway's user. A driver's
+    # call ends its media at the peer, whatever carried the words.
+    method GatewayTold {call} {
+        expr {[dict get $call driver] ne ""
+            || [dict exists $GatewayDomain [jid domain [dict get $call peer]]]}
+    }
+
     # Whether the call's peer is a gateway's user (its domain's disco#info
-    # names an identity of category gateway), asked as the call is made and
-    # kept per domain in GatewayDomain: such a call shows no SAS of ours
-    # (SasFields), the gateway's network's emoji in its place.
+    # names an identity of category gateway), asked as the call is made, a
+    # group call's leg too and in either tier, and kept per domain in
+    # GatewayDomain: such a call shows no SAS of ours (SasFields), the
+    # gateway's network's emoji in its place.
     method LearnGateway {sid} {
         set domain [jid domain [dict get $Calls $sid peer]]
         if {$domain eq ""} return
@@ -2901,36 +2900,48 @@ tacky::type tacky_calls {
             $self NoteGateway $sid [dict get $GatewayDomain $domain]
             return
         }
-        if {![$client has disco]} return
-        if {[catch {$client disco ask $domain -command [mymethod GatewayAsked $sid $domain]} err]} {
+        if {[dict exists $Calls $sid gateway_asked]} return
+        dict set Calls $sid gateway_asked 1
+        if {[catch {::tacky::disco::ask $client $domain [mymethod GatewayAsked $sid $domain]} err]} {
             jlog debug "call $sid: $domain not asked whether it is a gateway: $err"
+            if {[dict exists $Calls $sid]} { dict unset Calls $sid gateway_asked }
         }
     }
 
     method GatewayAsked {sid domain stanza} {
+        if {[dict exists $Calls $sid]} { dict unset Calls $sid gateway_asked }
         if {[xsearch $stanza -get @type] ne "result"} {
-            # A refusal of type cancel is the entity's answer; a timeout is not kept.
-            if {[xsearch $stanza error -get @type] eq "cancel"} { dict set GatewayDomain $domain "" }
-            return
+            # A refusal of type cancel is the entity's answer; a timeout is
+            # none, and the call goes on with no emoji.
+            if {[xsearch $stanza error -get @type] ne "cancel"} return
+            set gw ""
+        } else {
+            set ids {}
+            foreach i [xsearch $stanza query -ns http://jabber.org/protocol/disco#info identity -gather node] {
+                lappend ids [dict create category [xsearch $i -get @category] type [xsearch $i -get @type]]
+            }
+            set gw [calls_gateway_type $ids]
         }
-        set ids {}
-        foreach i [xsearch $stanza query -ns http://jabber.org/protocol/disco#info identity -gather node] {
-            lappend ids [dict create category [xsearch $i -get @category] type [xsearch $i -get @type]]
-        }
-        set gw [calls_gateway_type $ids]
         dict set GatewayDomain $domain $gw
         $self NoteGateway $sid $gw
+        if {[dict exists $Calls $sid sas_offered]} {
+            set emoji [dict get $Calls $sid sas_offered]
+            dict unset Calls $sid sas_offered
+            $self TakeGatewaySas $sid $emoji [expr {$gw ne ""}]
+        }
     }
 
-    # The call's peer is (or, "", is not) a gateway of $gwtype: a <Security>
-    # already out is told again, without our SAS.
+    # The call's peer is a gateway of $gwtype, or, "", an account of its own:
+    # a <Security> already out is told again, with the SAS there is to show.
     method NoteGateway {sid gwtype} {
-        if {$gwtype eq "" || ![dict exists $Calls $sid]} return
+        if {![dict exists $Calls $sid]} return
         # A Matrix call's media ends at the Matrix user, not at the gateway.
         if {[dict get $Calls $sid driver] ne ""} return
-        if {[dict get $Calls $sid gateway] eq $gwtype} return
-        jlog inform "call $sid: the peer is a $gwtype gateway's user"
-        dict set Calls $sid gateway $gwtype
+        if {$gwtype ne ""} {
+            if {[dict get $Calls $sid gateway] eq $gwtype} return
+            jlog inform "call $sid: the peer is a $gwtype gateway's user"
+            dict set Calls $sid gateway $gwtype
+        }
         if {[llength [dict get $Calls $sid sas]] > 0 || [llength [dict getdef [dict get $Calls $sid] sas_gateway {}]]} {
             $self EmitSecurity $sid
         }
@@ -6428,6 +6439,7 @@ tacky::type tacky_calls {
         dict set Calls $sid [$self NewCallDict $from 0 proceeded \
             [expr {$answer ? 1 : 0}] [jid norm [jid bare $room]]]
         dict set Calls $sid video_remote $hasVideo
+        $self LearnGateway $sid
         # Sealed when both of us announced a device in the room (the file
         # header, "Group-call legs"); the fingerprint is opened next.
         if {![catch {$client groupcall PeerDevice -room $room -peer $from} dev]} {

@@ -59,3 +59,45 @@ proc calls_last_iq {} {
     }
     return ""
 }
+
+# The calls' question to $domain, whether it is a gateway: the id of the last
+# one written, "" for none.
+proc calls_domain_question {{domain example.com}} {
+    set id ""
+    foreach w [c.conn get_written] {
+        if {[dict get $w tag] eq "iq" && [xsearch $w -get @to] eq $domain
+                && [xsearch $w query -ns http://jabber.org/protocol/disco#info -get node] ne ""} {
+            set id [xsearch $w -get @id]
+        }
+    }
+    return $id
+}
+
+# Its answer to question $id: `gateway` (a Telegram one), `server`, or the
+# type of an error (cancel, wait).
+proc calls_domain_answers {id what {domain example.com}} {
+    if {$what in {gateway server}} {
+        c.conn feed [j iq -type result -from $domain -to user@test.example.com/res -id $id {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category $what -type [expr {$what eq "gateway" ? "telegram" : "im"}]
+            }
+        }]
+        return
+    }
+    c.conn feed [j iq -type error -from $domain -to user@test.example.com/res -id $id {
+        j error -type $what { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+}
+
+# $domains have said, earlier in the session, that they are no gateways: a
+# call with a contact there shows its SAS.
+proc calls_plain_domains {args} {
+    set v [lsearch -inline [c.calls info vars] *::GatewayDomain]
+    foreach domain $args { dict set $v $domain "" }
+}
+
+# No domain has said anything yet, whoever remembers (disco.tcl does too).
+proc calls_forget_domains {} {
+    set [lsearch -inline [c.calls info vars] *::GatewayDomain] {}
+    if {[c has disco]} { set [lsearch -inline [c.disco info vars] *::Answers] {} }
+}

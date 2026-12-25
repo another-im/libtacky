@@ -43,6 +43,7 @@ set ::test::gcomemo::env [tacky_env -mock conn -capture-emit 1 \
                   -username juliet -password pass -resource balcony
                   -owner ::tacky} \
     -extra-setup {
+        calls_plain_domains montague.lit example.com
         mockmedia::reset
         ::tacky::media open mock
         omemo_fake_server create srv
