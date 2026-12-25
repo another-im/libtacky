@@ -10,10 +10,10 @@
 # actual delivery to a Push Service is mod_apush/apushd's contract, tested
 # nowhere near this in-process suite.
 #
-# Not on MongooseIM (`notMongoose`): its mod_event_pusher lists
-# urn:xmpp:push:0 in the server's disco#info, not in the account's bare
-# JID's, where XEP-0357 §5 has a client look (and libtacky does), so the
-# client takes push for unsupported and enables nothing.
+# MongooseIM's mod_event_pusher lists urn:xmpp:push:0 in the server's
+# disco#info, not in the account's bare JID's, where XEP-0357 §5 has a client
+# look: libtacky asks the server too since 1.5-rc3 (push.tcl ProbeServer);
+# before, no account there had push.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -93,7 +93,7 @@ namespace eval ::test::push_int {
     }
 
     set common {
-        -constraints {withServer notMongoose}
+        -constraints {withServer}
         -setup { ::test::push_int::bringUp }
         -cleanup { ::test::push_int::cleanup }
     }

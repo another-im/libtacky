@@ -252,6 +252,38 @@ proc server_args {{for conn}} {
     return $args
 }
 
+# MongooseIM's GraphQL admin API, which its rig serves unprotected on the
+# loopback where ejabberd's has /api (with_mongooseim.sh): the answer's text,
+# an error when it is none or names errors.
+proc server_graphql {query} {
+    package require http
+    set port [expr {[info exists ::env(XMPP_HTTP_PORT)] && $::env(XMPP_HTTP_PORT) ne ""
+        ? $::env(XMPP_HTTP_PORT) : 5280}]
+    set tok [::http::geturl http://127.0.0.1:$port/api/graphql -type application/json -timeout 20000 \
+        -query [format {{"query":"%s"}} [string map {\" \\\"} $query]]]
+    try {
+        set code [::http::ncode $tok]
+        set body [::http::data $tok]
+    } finally {
+        ::http::cleanup $tok
+    }
+    if {$code != 200 || [string match {*"errors"*} $body]} {
+        error "GraphQL: HTTP $code: [string range $body 0 300]"
+    }
+    return $body
+}
+
+# Options for a bare `conn` whose case counts its dials or its states: on
+# MongooseIM a redial that shows the FAST token of the first sign-in is one
+# dial more (the server proves nothing, the password signs in on the next:
+# test_fast.tcl), so the token is not asked for there. Nothing elsewhere.
+proc server_no_fast {} {
+    if {[info exists ::env(TACKY_SERVER)] && $::env(TACKY_SERVER) eq "mongoose"} {
+        return {-sasl-pin {nofast 1}}
+    }
+    return {}
+}
+
 # Wait until account $acc of ::tacky sees account $peer's session -- the
 # one $peer's client is bound as -- with its caps resolved, and fail at
 # once, naming them, when it sees another session of $peer beside it. The
@@ -527,8 +559,8 @@ tacky::type TcpProxy {
         foreach s [list $clientSock $serverSock] {
             fconfigure $s -blocking 0 -buffering none -translation binary
         }
-        fileevent $clientSock readable [mymethod Fwd clientSock serverSock]
-        fileevent $serverSock readable [mymethod Fwd serverSock clientSock]
+        fileevent $clientSock readable [mymethod Fwd $clientSock $serverSock]
+        fileevent $serverSock readable [mymethod Fwd $serverSock $clientSock]
     }
 
     # The bytes read are passed on before an end of file closes both sides:
@@ -536,15 +568,27 @@ tacky::type TcpProxy {
     # and dropping them leaves the server a connection that merely broke,
     # which it keeps as a session to resume (XEP-0198) for minutes -- a
     # stale resource of the account that later suites see (2026-10-21).
-    method Fwd {fromVar toVar} {
-        set from [set $fromVar]
-        set to [set $toVar]
+    # Each connection has its own pair: a client that closes one and dials
+    # the next at once (an unproven FAST token, MongooseIM) has the old one
+    # still ending beside the new, and forwarding by the variables alone left
+    # it at its end of file for ever, readable, the event loop never idle.
+    method Fwd {from to} {
         if {[catch {set data [read $from]}]} {
-            $self kill
+            $self End $from $to
             return
         }
         if {$data ne ""} { catch {puts -nonewline $to $data; flush $to} }
-        if {[eof $from]} { $self kill }
+        if {[eof $from]} { $self End $from $to }
+    }
+
+    # One connection over: its two sockets closed.
+    method End {args} {
+        foreach s $args {
+            catch {fileevent $s readable {}}
+            catch {close $s}
+            if {$s eq $clientSock} { set clientSock "" }
+            if {$s eq $serverSock} { set serverSock "" }
+        }
     }
 
     # Spin the event loop until the connection through the proxy has ended

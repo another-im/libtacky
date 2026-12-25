@@ -67,8 +67,12 @@ namespace eval ::test::mx_int {
         variable G
         variable Bob
         catch {::tacky::olm account free [dict get $Bob acc]}
-        set G [dict create device "" keys "" fallback "" full "" room "" encrypted 0 seq 0 \
-            texts {} sent {} evseq 0 media {} blobs {} mxcs {} calls {} plain 0 reads {} redacts {}]
+        # From the clock: a fresh store reads the case before in the archive,
+        # and a <to-device/> or an event of an id it has read is a repeat
+        # (MongooseIM, which had the last case's answer archived by then).
+        set from [clock milliseconds]
+        set G [dict create device "" keys "" fallback "" full "" room "" encrypted 0 seq $from \
+            texts {} sent {} evseq $from media {} blobs {} mxcs {} calls {} plain 0 reads {} redacts {}]
         set ::test::mx_int::Fetched {}
         set acc [::tacky::olm account new]
         ::tacky::olm account generate_one_time_keys $acc 3

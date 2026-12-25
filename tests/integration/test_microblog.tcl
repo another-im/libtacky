@@ -184,12 +184,10 @@ namespace eval ::test::microblog_int {
 
     # Since 1.3.0: the microblog's metadata item, a post's place and its
     # XHTML, RSM paging with the <set/> echoed, the store answering while
-    # juliet is offline. notMongoose as the first case (+notify): juliet's
-    # store is filled by romeo's notifications. Openfire passes it (rig,
-    # 2026-12-14).
+    # juliet is offline (her store is filled by romeo's notifications).
     test microblog-int-metadata-place-xhtml-pages-and-the-store \
         {romeo's first post writes his microblog's metadata item, read by feed; posts with a place and XHTML read back as such; juliet pages the three by RSM with the <set/> echoed, each once, and offline reads them from her store} \
-        {*}$common -constraints {withServer notMongoose} -body {
+        {*}$common -constraints {withServer} -body {
             server_befriend $ROMEO $JULIET
             after 1500 { set ::test::microblog_int::settled 1 }
             vwait ::test::microblog_int::settled

@@ -17,7 +17,6 @@
 # what one would want). PUSH_WAKES_LOG=FILE appends a line a case with the
 # milliseconds, for a table.
 #
-# Not on MongooseIM: its push is the server's, not the account's (test_push).
 # protocols: omemo
 package require tcltest
 namespace import ::tcltest::*
@@ -71,12 +70,12 @@ namespace eval ::test::push_wakes {
     }
 
     set common {
-        -constraints {withServer notMongoose}
+        -constraints {withServer}
         -setup { ::test::push_wakes::setup }
         -cleanup { ::test::push_wakes::cleanup }
     }
 
-    proc needs {how} { list withServer notMongoose {*}[if {$how eq "gone"} {string cat kickRig}] }
+    proc needs {how} { list withServer {*}[if {$how eq "gone"} {string cat kickRig}] }
     foreach how {held gone out} {
         test push-wakes-clear-$how "a message in the clear, $how: one wake, the message there" {*}$common -constraints [needs $how] -body [string map [list %H $how] {
             set b [uniq clear]
@@ -206,7 +205,7 @@ namespace eval ::test::push_wakes {
         cell renewed held $JULIET [list $b2] { say $b2 }
     } -result [want registration-renewed 1]
 
-    test push-wakes-component-goes {the stand-in goes} -constraints {withServer notMongoose} -body {
+    test push-wakes-component-goes {the stand-in goes} -constraints {withServer} -body {
         variable C
         catch {tacky::xmpp::component destroy $C}
         set C ""
