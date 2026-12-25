@@ -4304,7 +4304,7 @@ tacky::type tacky_omemo {
     # (UnheardStale). A peer keeps them all when no other usable device of
     # its is left, so the rule never makes a send fail; our own account has
     # this device besides. Each is told once a connection.
-    method UnheardOf {jid devs verified {room ""}} {
+    method UnheardOf {jid devs verified {room ""} {blind ""} {guest ""}} {
         set out {}
         foreach dev $devs {
             if {$jid eq $accountJid && $dev == $Device} continue
@@ -4314,7 +4314,7 @@ tacky::type tacky_omemo {
         if {$jid ne $accountJid} {
             set kept 0
             foreach dev $devs {
-                if {$dev ni $out && [$self Usable $jid $dev $verified "" $room]} { set kept 1; break }
+                if {$dev ni $out && [$self Usable $jid $dev $verified $blind $room $guest]} { set kept 1; break }
             }
             if {!$kept} { return {} }
         }
@@ -4607,7 +4607,9 @@ tacky::type tacky_omemo {
     # a device of a peer, the rest are not trusted on sight. $blind: the
     # setting, when the caller read it already. $room: the room a send or
     # a status is for, "" for anything else (a chat, a sender's check).
-    method Usable {jid dev verified {blind ""} {room ""}} {
+    # $guest: IsGuestIn's answer for $jid there, which is the member's and
+    # not a device's, when the caller asked already.
+    method Usable {jid dev verified {blind ""} {room ""} {guest ""}} {
         switch -- [$self trustOf $jid $dev] {
             trusted { return 1 }
             untrusted - compromised { return 0 }
@@ -4617,7 +4619,7 @@ tacky::type tacky_omemo {
         # whatever blind trust says, so a guest never holds a channel up
         # (the OM round's G2). Only there: in a chat with them, a sender's
         # check or another room their devices are weighed as anyone's.
-        if {$room ne "" && [$self IsGuestIn $room $jid $verified]} { return 1 }
+        if {$room ne "" && ($guest eq "" ? [$self IsGuestIn $room $jid $verified] : $guest)} { return 1 }
         if {$blind eq ""} { set blind [$self blind_trust] }
         expr {$blind && !$verified}
     }
@@ -4955,6 +4957,7 @@ tacky::type tacky_omemo {
         set left {}
         set missingLists {}
         set missingBundles {}
+        set blind [$self blind_trust]
         foreach jid [linsert $peers end $accountJid] {
             set known 1
             foreach p $ps {
@@ -4965,6 +4968,7 @@ tacky::type tacky_omemo {
             }
             if {!$known} continue
             set verified [$self AnyVerified $jid]
+            set guest [expr {$room ne "" && [$self IsGuestIn $room $jid $verified]}]
             set devs {}
             foreach p $ps {
                 foreach dev [dict get $Lists [list $jid $p]] {
@@ -4993,7 +4997,7 @@ tacky::type tacky_omemo {
                 set order [concat [lmap q $ps { if {$q ni $used} continue; set q }] \
                     [lmap q $ps { if {$q in $used} continue; set q }]]
             }
-            set unheard [$self UnheardOf $jid $devs $verified $room]
+            set unheard [$self UnheardOf $jid $devs $verified $room $blind $guest]
             foreach dev $devs {
                 if {$jid eq $accountJid && $dev == $Device} continue
                 # The best profile it is listed under; past :2 to 0.3 only for
@@ -5031,7 +5035,7 @@ tacky::type tacky_omemo {
                     lappend left [list $jid $dev downgrade]
                     continue
                 }
-                if {![$self Usable $jid $dev $verified "" $room]} {
+                if {![$self Usable $jid $dev $verified $blind $room $guest]} {
                     # Kept in `left` with its trust, so a send that reaches
                     # no one says why (PlanWith): a key awaiting the user's
                     # decision is theirs to settle.
@@ -9016,18 +9020,19 @@ tacky::type tacky_omemo {
     # to, or an undecided one would hold a send up, or a key of theirs is
     # compromised.
     method MemberKeys {room member {blind ""}} {
+        set verified [$self AnyVerified $member]
+        set guest [$self IsGuestIn $room $member $verified]
         set k [dict create jid $member keys 0 trusted 0 undecided 0 \
-            untrusted 0 compromised 0 guest [$self IsGuestIn $room $member]]
+            untrusted 0 compromised 0 guest $guest]
         set usable 0
         set held 0
         if {$Keys ne ""} {
-            set verified [$self AnyVerified $member]
             foreach row [$self Devices $member] {
                 if {![dict get $row active] || [dict get $row fingerprint] eq ""} continue
                 set trust [dict get $row trust]
                 dict incr k keys
                 dict incr k $trust
-                if {[$self Usable $member [dict get $row device] $verified $blind $room]} {
+                if {[$self Usable $member [dict get $row device] $verified $blind $room $guest]} {
                     incr usable
                 } elseif {$trust eq "undecided"} {
                     incr held
@@ -10492,10 +10497,11 @@ tacky::type tacky_omemo {
         foreach peer $peers {
             if {$peer eq $accountJid} continue
             set verified [$self AnyVerified $peer]
+            set guest [expr {$room ne "" && [$self IsGuestIn $room $peer $verified]}]
             set v2 [dict getdef $Lists [list $peer v2] {}]
             set devs [lsort -unique [concat $v2 [dict getdef $Lists [list $peer legacy] {}]]]
             foreach dev $devs {
-                if {![$self Usable $peer $dev $verified $blind $room]} continue
+                if {![$self Usable $peer $dev $verified $blind $room $guest]} continue
                 if {$dev ni $v2} { dict set legacyJids $peer 1 }
                 set p [$self DeviceProfile $peer $dev $ps]
                 if {$p ne "" && $p ni $used} { lappend used $p }
