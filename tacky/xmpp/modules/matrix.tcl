@@ -2120,7 +2120,9 @@ tacky::type tacky_matrix {
             }
             lappend msgs [list $m $d $ev]
         }
-        if {[llength $ops]} { $store commit $ops }
+        # (An answer to an Olm message still being taken goes on the session it
+        # came on: what that moved is stored with it, not after it.)
+        if {[llength $ops]} { $store commit [list {*}$Along {*}$ops]; set Along {} }
         if {[llength $msgs]} { lappend failed {*}[$self ToDeviceNative m.room.encrypted $msgs] }
         set devs [lrange $devs $n end]
         if {[llength $devs]} {

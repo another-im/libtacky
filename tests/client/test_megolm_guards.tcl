@@ -729,6 +729,30 @@ test guard-asking-is-bounded \
         lappend out [lsort -unique [eval $asked]]
     } -result {20 40 50 50 1 100 150 150 8}
 
+test guard-an-answer-in-olm-leaves-the-newest-ratchet-in-the-store \
+    {a verified device of ours asks for a key inside Olm and is answered at once on the same Olm session: what the store keeps of the session is what stands after the answer, and a device started again from it still writes what the other opens} \
+    {*}$::mgx::common -body {
+        ::mgx::newDevice
+        ::mgx::trusts c e
+        ::mgx::trusts e c
+        ::mgx::settle
+        set stored {{cl} {
+            set out {}
+            foreach k [$cl matrix Keys olm/*] {
+                lappend out [expr {[encoding convertfrom utf-8 [[$cl store] module_get [$cl account_id] matrix $k]] eq [$cl matrix Get $k]}]
+            }
+            lsort -unique $out
+        }}
+        set out [list [apply $stored c]]
+        regexp {^megolm_in/([^/]*)/(.*)$} [lindex [c matrix Keys megolm_in/*] 0] -> room sid
+        set k [c matrix Get megolm_in/$room/$sid]
+        set req [::mgx::M room_key_request request r1 [::mgx::dev e] $room $sid [dict get $k sender_key]]
+        set ::mgx::Wire {}
+        e matrix SendOlm [list [::mgx::mxid c] [::mgx::dev c]] m.room_key_request $req ""
+        ::mgx::settle
+        lappend out [::mgx::kinds c] [apply $stored c]
+    } -result {1 m.room.encrypted 1}
+
 test guard-a-room-key-survives-a-death-while-it-is-taken \
     {a device that dies at any commit of taking a room key has, started again, the key or its message still to open: the line is read} \
     {*}$::mgx::common -body {
