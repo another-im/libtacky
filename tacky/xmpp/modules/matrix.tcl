@@ -5201,7 +5201,7 @@ tacky::type tacky_matrix {
             return [$self Placeholder $stanza $evid]
         }
         set rec0 $rec
-        set rec [$self Binding $rec0 [dict get $b sender_key]]
+        set rec [$self Binding $rec0 [KeyOfEvent $rec0 $b $f]]
         set r [$self DecryptWith $rec $b $room]
         if {[dict get $r verdict] ne "ok"} {
             if {[dict get $r code] eq "unknown_index"} {
@@ -5346,6 +5346,20 @@ tacky::type tacky_matrix {
         set a [dict getdef [dict getdef $rec alts {}] $senderKey ""]
         if {$a eq ""} { return $rec }
         dict merge $rec $a
+    }
+
+    # The sender key the event F of body B names; where it names none (Matrix
+    # has deprecated the field), that of the binding of the session REC which
+    # a device of F's sender brought, "" for none beside the first. Whose the
+    # event is stays Refusal's to judge.
+    proc KeyOfEvent {rec b f} {
+        set key [dict get $b sender_key]
+        set sender [dict get $f sender]
+        if {$key ne "" || $sender eq "" || [dict getdef $rec mxid ""] eq $sender} { return $key }
+        dict for {k a} [dict getdef $rec alts {}] {
+            if {[dict getdef $a mxid ""] eq $sender} { return $k }
+        }
+        return ""
     }
 
     # 1 for our own stanza (a carbon or the archive's copy of our send).
@@ -5613,7 +5627,7 @@ tacky::type tacky_matrix {
         set k megolm_in/$room/[dict get $b session_id]
         set rec0 [$self Get $k]
         if {$rec0 eq ""} return
-        set rec [$self Binding $rec0 [dict get $b sender_key]]
+        set rec [$self Binding $rec0 [KeyOfEvent $rec0 $b $f]]
         set r [$self DecryptWith $rec $b $room]
         if {[dict get $r verdict] ne "ok"} {
             $self PlaceholderText $chat $evid [dict get $r text]

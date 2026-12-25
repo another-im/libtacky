@@ -251,4 +251,44 @@ test guard-matrix-a-reaction-taken-back-before-its-id-is-told-goes-back \
         lappend out [llength [lsearch -all -index 0 $::mxg::Events redact]] [llength [lsearch -all -index 0 $::mxg::Events message]]
     } -result {1 1 {} 1 2}
 
+# A room key of G for ROOM from the account ACC of the user FROM, to c.
+proc ::mxg::keyFrom {acc g room from} {
+    set odev [::mxg::devOf c]
+    lassign [dict get [::mxg::peer::ours] $odev] curve ed
+    lassign [::mxg::claimOne $::mxg::ME $odev] kid ko
+    set h [::tacky::olm session outbound $acc $curve [::mxg::M jval $ko key]]
+    set me [::tacky::olm account identity $acc]
+    set plain [::mxg::M olm_wrap $from [dict get $me ed25519] $::mxg::ME $ed m.room_key \
+        [::mxg::M room_key $room [::tacky::olm group id $g] [::tacky::olm group session_key $g]]]
+    set enc [::tacky::olm session encrypt $h [encoding convertto utf-8 $plain]]
+    ::tacky::olm session free $h
+    ::mxg::toDevice $odev m.room.encrypted $from \
+        [::mxg::M olm_event [dict get $me curve25519] $curve [dict get $enc type] [dict get $enc body]]
+    ::mxg::pump
+}
+
+test guard-matrix-a-line-that-names-no-sender-key-is-read-under-its-senders-binding \
+    {mallory hands on bob's room key before it comes from bob: bob's line is read, with the sender_key Matrix has deprecated and without it} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "before"
+        ::mxg::pump
+        set macc [::tacky::olm account new]
+        dict set ::mxg::Devices @mallory:evil.org MALLORYDEV [::mxg::M device_keys $macc @mallory:evil.org MALLORYDEV]
+        set bacc $::mxg::peer::Acc(BOBPHONEAA)
+        set g [::tacky::olm group new]
+        ::mxg::keyFrom $macc $g $room @mallory:evil.org
+        ::mxg::keyFrom $bacc $g $room $::mxg::BOB
+        foreach {text strip} {with 0 without 1} {
+            set ct [::tacky::olm group encrypt $g [encoding convertto utf-8 [::mxg::M megolm_wrap $room m.room.message \
+                [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr $text]]]]]
+            set ev [::mxg::M megolm_event [dict get [::tacky::olm account identity $bacc] curve25519] BOBPHONEAA \
+                [::tacky::olm group id $g] $ct]
+            if {$strip} { set ev [::mxg::M jdel [::mxg::M jdel $ev sender_key] device_id] }
+            ::mxg::eventFrom $::mxg::BOBJID $room $::mxg::BOB m.room.encrypted $ev
+        }
+        ::mxg::bodies c $::mxg::BOBJID
+    } -result {before with without}
+
 cleanupTests
