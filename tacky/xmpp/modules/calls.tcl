@@ -3428,7 +3428,7 @@ tacky::type tacky_calls {
         if {[dict get $Calls $sid video_muted]} return
         $client emit calls <Warning> -sid $sid -reason $reason
         $self VideoLost $sid
-        $client groupcall LegCameraLost $sid
+        if {[$client has groupcall]} { $client groupcall LegCameraLost $sid }
     }
 
     # Whether the call's sender is attached and not muted.

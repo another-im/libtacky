@@ -329,6 +329,15 @@ test calltier-plain-beside-sealed-is-read-as-plain {a fingerprint sent both plai
 
 # A full client drops the same propose (test_message_strangers.tcl,
 # strangers-call-propose-is-blocked).
+test calltier-a-camera-that-does-not-open-is-a-warning {a native backend that opens no camera in a video call answered on the call tier, which has no group calls: our video off, a <Warning>, no error} \
+    {*}$tier_env -body {
+        c.conn feed [calls_jmi_in propose tk-cam $::PEER]
+        set call [c.calls NewCallDict $::PEER 0 active 1]
+        dict set [lindex [lsearch -all -inline [c.calls info vars] *::Calls] 0] tk-cam $call
+        list [catch {c.calls CameraLost tk-cam "no camera"} err] $err \
+            [dict get [calls_state] tk-cam video_muted] [lsearch -all -inline -index 0 [calls_events] <Warning>]
+    } -result {0 {} 1 {{<Warning> -sid tk-cam -reason {no camera}}}}
+
 test calltier-stranger-rings {with messages_from_strangers and calls_from_strangers off, a propose from someone not in any roster still rings: the roster is in the store that is shut} \
     {*}$tier_env -body {
         tacky setting set -key messages_from_strangers -value 0
