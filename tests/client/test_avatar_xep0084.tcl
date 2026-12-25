@@ -212,6 +212,8 @@ test avatar-publish-names-the-png-alone-when-the-data-node-keeps-one \
         set ask [av_last]
         av_config 1
         set meta [av_last]; av_ok
+        # The card read and written with the picture: the next one waits.
+        av_ok; av_ok
         c.conn clear
         c avatar publish -acc user@test.example.com -data $::av_jpg -type image/jpeg -png $::av_png
         set only [av_last]; av_ok

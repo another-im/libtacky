@@ -760,7 +760,7 @@ test avatar-publish-skips-vcard-mirror-when-supported \
 proc avatar_converting_server {{card {}}} {
     set seen {}
     set ::av_card $card
-    set ::av_meta ""
+    if {![llength $card]} { set ::av_meta "" }
     set photos [dict create]
     while 1 {
         set answers {}
@@ -793,8 +793,11 @@ proc avatar_converting_server {{card {}}} {
             } elseif {$card ne ""} {
                 set ::av_card [dict get $card children]
                 set b64 [xsearch $card PHOTO BINVAL -get body]
-                set ::av_meta ""
-                if {$b64 ne ""} { set ::av_meta [::sha1::sha1 -hex [binary decode base64 $b64]] }
+                set now ""
+                if {$b64 ne ""} { set now [::sha1::sha1 -hex [binary decode base64 $b64]] }
+                # Contacts are told of it, though a later write may mend it.
+                if {$now ne $::av_meta} { incr ::av_undone }
+                set ::av_meta $now
             } else continue
             lappend answers [j iq -type result -id $id]
         }
@@ -804,16 +807,29 @@ proc avatar_converting_server {{card {}}} {
     }
 }
 
-test avatar-and-nick-together-on-a-converting-server \
-    {a picture changed, or taken away, and a nickname in one breath on a server that writes the PHOTO itself: both hold, and the picture before does not come back} \
+foreach {name when known resumed} {
+    "" "" 1 0
+    -after-a-resume ", the stream resumed since its features were told" 1 1
+    -before-its-features-are-known ", which has not told its features yet" 0 0
+} {
+test avatar-and-nick-together-on-a-converting-server$name \
+    "a picture changed, or taken away, and a nickname in one breath on a server that writes the PHOTO itself$when: both hold, and the picture before does not come back, not for a moment either" \
     {*}$avatar_ready_common \
-    -body {
+    -body [string map [list KNOWN $known RESUMED $resumed] {
         set discoIq [avatar_disco_info_iq]
-        c.conn feed [discoinfo_result [xsearch $discoIq -get @id] \
-            user@test.example.com {urn:xmpp:pep-vcard-conversion:0}]
+        if {KNOWN} {
+            c.conn feed [discoinfo_result [xsearch $discoIq -get @id] \
+                user@test.example.com {urn:xmpp:pep-vcard-conversion:0}]
+        }
         update idletasks
+        if {RESUMED} {
+            c bus publish <Disconnect>
+            c bus publish <Resumed>
+            update
+        }
         set out {}
         set ::av_got {}
+        set ::av_undone 0
         set done {apply {{what args} { lappend ::av_got $what }}}
         c avatar publish -acc user@test.example.com -data first
         avatar_converting_server
@@ -831,8 +847,9 @@ test avatar-and-nick-together-on-a-converting-server \
             lappend out [expr {$::av_meta eq $want}] \
                 [xsearch [j x { foreach c_ $::av_card { j #as-is $c_ } }] NICKNAME -get body]
         }
-        list $out [lsort $::av_got]
-    } -result {{1 One 1 Two 1 Three} {disabled nick nick nick picture picture}}
+        list $out [lsort $::av_got] $::av_undone
+    }] -result {{1 One 1 Two 1 Three} {disabled nick nick nick picture picture} 0}
+}
 
 # -- sizes: ints the schema promises, a cap, and bytes nobody names --------
 
