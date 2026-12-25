@@ -4527,3 +4527,140 @@ test omemo-muc-a-room-s-rows-are-its-members-own {trust_list of a room is its me
         list [llength $each] [expr {[c omemo trust_list -jid $::t::ROOM] eq $each}] \
             [expr {[c omemo trust_list -jid $::t::ROOM?join] eq $each}]
     } -result {3 1 1}
+
+# -- A sender who is not in the room (MUC/Sub, since 1.5.0-rc3) ---------------
+#
+# A subscriber writes without a join: no presence ever told his address. The
+# room's list of its subscribers does, asked once such a message came.
+
+# Juliet in a private room of a service with MUC/Sub; mercutio, a member, has
+# never been in it. OCC 1: it stamps occupant ids. Mercutio's device.
+proc ::t::subscriberWrites {p occ} {
+    variable ROMEO; variable MERC; variable PRIVATE; variable JBARE
+    up
+    device $ROMEO 11; set h [device $MERC 21]
+    publish $ROMEO $p {11}; publish $MERC $p {21}
+    set ::t::MEMBERS [list $JBARE owner $ROMEO member $MERC member]
+    set f [concat $PRIVATE urn:xmpp:mucsub:0]
+    if {!$occ} { set f [lsearch -all -inline -not -exact $f urn:xmpp:occupant-id:0] }
+    join $f [list [list romeo $ROMEO/garden member [if {$occ} {string cat occ-romeo}]]]
+    subscribersAre {}
+    learnJuliet $h $p
+    return $h
+}
+
+# The room's answer to each question for its subscribers not answered yet:
+# {nick jid ...}, or `refused`. How many there were.
+proc ::t::subscribersAre {subs} {
+    variable ROOM; variable answered
+    set n 0
+    foreach st [c conn get_written] {
+        if {[dict get $st tag] ne "iq" || [xsearch $st subscriptions -ns urn:xmpp:mucsub:0] eq ""} continue
+        set id [xsearch $st -get @id]
+        if {[info exists answered($id)]} continue
+        set answered($id) 1
+        incr n
+        if {$subs eq "refused"} {
+            c conn feed [j iq -type error -from $ROOM -id $id {
+                j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+            continue
+        }
+        c conn feed [j iq -type result -from $ROOM -id $id {
+            j subscriptions -ns urn:xmpp:mucsub:0 {
+                foreach {nick jid} $subs { j subscription -nick $nick -jid $jid }
+            }
+        }]
+    }
+    settle
+    return $n
+}
+
+set ::t::frozen $::t::common
+dict append ::t::frozen -setup "\ntacky::clock freeze"
+
+foreach ::p $::xmpp::client::omemo::PROFILES {
+    foreach ::occ {0 1} {
+        test omemo-muc-a-subscriber-s-message-is-read-once-the-room-named-him-$::p-$::occ \
+            "a private room's line ($::p, occupant ids $::occ) from a member who is subscribed and never was in it waits while the room is asked for its subscribers, and is read; the next one within the minute at once" \
+            {*}$::t::frozen -body [string map [list %P $::p %O $::occ] {
+                set h [::t::subscriberWrites %P %O]
+                set occ [if {%O} {string cat occ-merc}]
+                c conn feed [::t::groupchat $h $::t::MERC merc $occ "from outside" %P]
+                ::t::settle
+                set out [list [lindex [::t::states] end 1] [::t::subscribersAre [list merc $::t::MERC romeo $::t::ROMEO]] [::t::bodies]]
+                c conn feed [::t::groupchat $h $::t::MERC merc $occ "and again" %P]
+                ::t::settle
+                lappend out [::t::bodies] [::t::subscribersAre {}]
+            }] -result {sealed 1 {{from outside}} {{from outside} {and again}} 0}
+    }
+}
+
+foreach {::how ::subs} {
+    refused refused
+    names-nobody {}
+    names-two {merc mercutio@verona.lit merc mallory@evil.lit}
+    names-another {merc mallory@evil.lit}
+} {
+    test omemo-muc-a-subscriber-s-message-stays-unread-when-the-room-$::how \
+        "the same, the room's answer no use ($::how): nothing is read under a guess, no text and no key of anybody's kept, and the message does not wait on" \
+        {*}$::t::frozen -body [string map [list %S $::subs] {
+            set h [::t::subscriberWrites $::t::P 0]
+            c conn feed [::t::groupchat $h $::t::MERC merc "" "from outside" $::t::P]
+            ::t::settle
+            ::t::subscribersAre {%S}
+            tacky::clock advance 20000
+            ::t::settle
+            list [string match "*from outside*" [::t::bodies]] [dict size [c message KeyWaitTable]] \
+                [llength [lsearch -all -inline [c omemo trust_list -jid mallory@evil.lit] *21*]]
+        }] -result {0 0 0}
+}
+
+test omemo-muc-a-subscriber-s-message-read-by-a-subscriber {neither of them ever in the room: juliet follows it, mercutio writes there; its members and its subscribers are asked, and she reads it} \
+    {*}$::t::frozen -body {
+        set ROOM $::t::ROOM
+        ::t::up
+        set h [::t::device $::t::MERC 21]
+        ::t::publish $::t::MERC $::t::P {21}
+        set ::t::MEMBERS [list $::t::JBARE owner $::t::MERC member]
+        c mucsub subscribe -jid $ROOM -nick juliet
+        foreach st [c conn get_written] {
+            if {[xsearch $st subscribe -ns urn:xmpp:mucsub:0] eq ""} continue
+            c conn feed [j iq -type result -from $ROOM -id [xsearch $st -get @id] { j #as-is [xsearch $st subscribe -ns urn:xmpp:mucsub:0 -get node] }]
+        }
+        ::t::settle
+        ::t::learnJuliet $h $::t::P
+        set m [::t::groupchat $h $::t::MERC merc "" "from outside" $::t::P]
+        c conn feed [j message -from $ROOM {
+            j event -ns http://jabber.org/protocol/pubsub#event { j items -node urn:xmpp:mucsub:nodes:messages { j item -id 1 { j #as-is $m } } }
+        }]
+        ::t::settle
+        foreach st [c conn get_written] {
+            if {[dict get $st tag] ne "iq" || [xsearch $st -get @to] ne $ROOM
+                    || [xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+            c conn feed [j iq -type result -from $ROOM -id [xsearch $st -get @id] {
+                j query -ns http://jabber.org/protocol/disco#info {
+                    j identity -category conference -type text -name Lab
+                    foreach f [concat $::t::PRIVATE urn:xmpp:mucsub:0] { j feature -var $f }
+                }
+            }]
+        }
+        ::t::settle
+        ::t::subscribersAre [list merc $::t::MERC juliet $::t::JBARE]
+        ::t::settle
+        ::t::bodies
+    } -result {{from outside}}
+
+foreach {::items ::want} {1 {{{while away}} 0} 2 {run:1 1}} {
+    test omemo-muc-a-subscriber-s-message-in-the-room-s-archive-$::items \
+        "the room's archive copy of a subscriber's line, with the item the room puts there to say who wrote it ($::items of them): read by one, by two (the sender could have put one) not" \
+        {*}$::t::frozen -body [string map [list %N $::items] {
+            set h [::t::subscriberWrites $::t::P 1]
+            set s [::t::groupchat $h $::t::MERC merc occ-merc "while away" $::t::P "" [lrepeat %N \
+                [j x -ns http://jabber.org/protocol/muc#user { j item -jid $::t::MERC/phone }]]]
+            dict unset s attrs to
+            ::t::mamPageIds [list [xsearch $s stanza-id -get @id] $s] [::t::awayStamp]
+            ::t::settle
+            ::t::roomState
+        }] -result $::want
+}

@@ -18980,6 +18980,20 @@ tacky::type tacky_message {
 
     method OnDeviceKeyed {args} { $self ReadKeyWaits [dict get $args -jid] }
 
+    # The room said who wrote what waits under the occupant's address $from
+    # (omemo AskSender): $real, whose device it waits for from now on, or ""
+    # for nobody it would name.
+    method KeyWaitNamed {from real} {
+        if {$real ne ""} {
+            dict for {key w} [$self KeyWaitTable] {
+                if {[dict get $w jid] ne $from} continue
+                $self DropKeyWait $key
+                $self KeepKeyWait {*}$key [dict replace $w jid $real]
+            }
+        }
+        $self ReadKeyWaits [if {$real ne ""} {string cat $real} else {string cat $from}]
+    }
+
     # What waits (of the sender $jid) read again, the oldest first: whatever
     # is still missing is asked for once more (omemo DoDecrypt). One that
     # waited KeyWaitS is read for the last time.
@@ -19002,9 +19016,15 @@ tacky::type tacky_message {
             set chatJid [lindex $key 0]
             set node [RawNode [dict get $row raw_xml]]
             if {$node eq ""} { $self DropKeyWait $key; continue }
-            if {[dict get $w jid] ne ""} { dict set node omemo_sender [dict get $w jid] }
+            # One whose sender the room was asked for and did not name in
+            # time (a restart, a lost link) has none, and waits no longer.
+            # One that waits for its opener names none: found as ever.
+            set named [expr {[jid resource [dict get $w jid]] eq ""}]
+            if {[dict get $w jid] ne ""} {
+                dict set node omemo_sender [if {$named} {dict get $w jid}]
+            }
             dict set node omemo_reads [dict getdef $w reads 0]
-            set KeyWaitHow [expr {[tacky::clock seconds] - [dict get $w since] >= $KeyWaitS ? "end" : "wait"}]
+            set KeyWaitHow [expr {!$named || [tacky::clock seconds] - [dict get $w since] >= $KeyWaitS ? "end" : "wait"}]
             try {
                 set r [$self Classify $chatJid $node $ts \
                     [list [dict get $row server_id] [dict get $row own_id] [dict get $row origin_id]]]

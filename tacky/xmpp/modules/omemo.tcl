@@ -8678,7 +8678,52 @@ tacky::type tacky_omemo {
             set known [$self OccupantJid $room $occId]
             if {$known ne ""} { return $known }
         }
-        return [$self ChannelItemSender $room $stanza]
+        set j [$self ChannelItemSender $room $stanza]
+        if {$j ne ""} { return $j }
+        # One who writes without being in the room (MUC/Sub): live by the
+        # room's list of its subscribers, from the room's archive by the one
+        # item it put there. A room's word is enough to look for the keys of
+        # whom it names and for nothing else (Unwrap's $relayed: no key is
+        # taken from the message), so a wrong one leaves it unread.
+        if {!$isMam} { return [$self SubscriberOf $room $nick] }
+        return [$self ArchivedItemSender $room $stanza]
+    }
+
+    # The real bare JID in the muc#user <item/> of a message from the archive
+    # of a room that shows them (ejabberd puts it there for each), "" with
+    # none, or more than one: a sender could have written the other.
+    method ArchivedItemSender {room stanza} {
+        if {[llength [$self RoomReasons $room]]} { return "" }
+        set items [xsearch $stanza x -ns http://jabber.org/protocol/muc#user item -gather @jid]
+        if {[llength $items] != 1} { return "" }
+        set j [lindex $items 0]
+        if {$j eq "" || [catch {jid norm [jid bare $j]} j] || ![jid valid $j]} { return "" }
+        return $j
+    }
+
+    # A live message whose sender the room has not named: whether the room is
+    # asked who is subscribed to it, the message waiting meanwhile under the
+    # occupant's address (message.tcl KeyWaitNamed).
+    method AskSender {room stanza} {
+        set from [xsearch $stanza -get @from]
+        if {[llength [$self RoomReasons $room]] || [jid resource $from] eq ""
+                || [catch {$client message KeyWaitRoom $from $stanza} ok] || !$ok} { return 0 }
+        # A room followed alone was not asked for its members: before its
+        # subscribers, so both are known when those are.
+        if {[$self RoomMemberList $room] eq "none"} { catch {$client muc FetchMembers $room} }
+        expr {![catch {$client muc AskSubscribers $room [jid resource $from] [mymethod SenderAsked $room $from]} asked] && $asked}
+    }
+
+    method SenderAsked {room from} {
+        $client message KeyWaitNamed $from [$self SubscriberOf $room [jid resource $from]]
+    }
+
+    # The member of $room, or our own account, that its list of subscribers
+    # has under $nick (muc SubscriberJid), "" for none.
+    method SubscriberOf {room nick} {
+        if {[catch {$client muc SubscriberJid $room $nick} j]
+                || ($j ne $accountJid && $j ni [$self RoomMembers $room])} { return "" }
+        return $j
     }
 
     # A MUX channel's archived or MUC/Sub copy of a message names its
@@ -8751,6 +8796,9 @@ tacky::type tacky_omemo {
             return ""
         }
         if {[$self KeyWait $stanza $r $sender]} { return [$self Waiting $stanza $r $sender] }
+        if {$sender eq "" && [dict getdef $r reason ""] eq "unknown_sender" && [$self AskSender $room $stanza]} {
+            return [$self Waiting $stanza $r [xsearch $stanza -get @from]]
+        }
         if {$kind eq "decrypt_error"} {
             $self TellFailed $r [if {$sender ne ""} {string cat $sender} else {xsearch $stanza -get @from}] $room
         }

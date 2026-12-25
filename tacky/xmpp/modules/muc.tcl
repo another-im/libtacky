@@ -406,6 +406,14 @@ tacky::type tacky_muc {
     # stay's occupants (SnapshotTake).
     variable Absent -array {}
     variable AbsentAsked -array {}
+    # room -> {at MS nicks {NICK JID ..}}: its MUC/Sub subscribers as it last
+    # listed them, JID "" for a nick listed twice or with no real JID;
+    # room -> {{nick cmd} ..} that wait for the list (AskSubscribers); and
+    # {room nick} -> when it may be asked again after a list without the
+    # nick, nick "" for a room that refused.
+    variable SubscriberNicks -array {}
+    variable SubscribersAsked -array {}
+    variable SubscribersMissed -array {}
     variable AbsentSaveDue -array {}
     # roomJid -> when (ms) its roster was last written, and how far apart two
     # writes of it are, each being the whole roster.
@@ -548,6 +556,8 @@ tacky::type tacky_muc {
             $self LeavesDrop $room
         }
         array unset AbsentAsked *
+        array unset SubscriberNicks *
+        array unset SubscribersMissed *
         array unset Rooms *
         array unset JoinCallbacks *
         # Answered once every module has let go of the stream.
@@ -650,6 +660,8 @@ tacky::type tacky_muc {
         $self AskInvitingAgain 1
         array unset Abandoned *
         array unset AbsentAsked *
+        array unset SubscriberNicks *
+        array unset SubscribersMissed *
         # What a pending join heard of the room was the old session's (the
         # occupants shown it, a stay of ours it saw, that it was there:
         # RoomWasThere): the join's answer on this one brings its own.
@@ -6071,6 +6083,7 @@ tacky::type tacky_muc {
     # subscriber by nick alone): the roster's subscriptions become its.
     method OnAbsentSubscribers {roomJid serial rows} {
         if {$serial != $StreamSerial} return
+        $self NoteSubscribers $roomJid $rows
         set changed 0
         set keep [dict create]
         foreach row $rows {
@@ -6086,6 +6099,82 @@ tacky::type tacky_muc {
             if {[$self AbsentPut $roomJid $fields 0]} { set changed 1 }
         }
         if {$changed} { $self PeopleChanged $roomJid }
+    }
+
+    # Who has written to $roomJid under $nick without being in it: the real
+    # bare JID of the one subscriber the room listed under that nick within
+    # SUBSCRIBERS_MS, "" when it named none, or an occupant has the nick.
+    # A nick changes hands, so an older list says nothing (AskSubscribers).
+    typevariable SUBSCRIBERS_MS 60000
+    # How soon the list is asked for again for a nick it did not have; where
+    # the room refused it, SUBSCRIBERS_MS on.
+    typevariable SUBSCRIBERS_AGAIN_MS 5000
+    method SubscriberJid {roomJid nick} {
+        set roomJid [jid norm $roomJid]
+        if {$nick eq "" || ![info exists SubscriberNicks($roomJid)]
+                || [tacky::clock milliseconds] - [dict get $SubscriberNicks($roomJid) at] > $SUBSCRIBERS_MS
+                || [$self occupant -jid $roomJid -nick $nick] ne ""} { return "" }
+        dict getdef [dict get $SubscriberNicks($roomJid) nicks] $nick ""
+    }
+
+    # Asks the room for its subscribers, for the one with $nick, unless it was
+    # asked for them a moment ago or has no MUC/Sub; $cmd runs once
+    # SubscriberJid knows what the room said, also when it said nothing.
+    # Answers whether $cmd will run. A list the room gave for another reason
+    # is no answer here: he may have subscribed since.
+    method AskSubscribers {roomJid nick cmd} {
+        set roomJid [jid norm $roomJid]
+        if {"urn:xmpp:mucsub:0" ni [dict get [$self InfoOf $roomJid] features]} { return 0 }
+        if {[info exists SubscribersAsked($roomJid)]} {
+            lappend SubscribersAsked($roomJid) [list $nick $cmd]
+            return 1
+        }
+        set now [tacky::clock milliseconds]
+        foreach key [list [list $roomJid ""] [list $roomJid $nick]] {
+            if {[info exists SubscribersMissed($key)] && $now < $SubscribersMissed($key)} { return 0 }
+        }
+        set SubscribersAsked($roomJid) [list [list $nick $cmd]]
+        if {[catch {
+            $self Mucsub subscribers -jid $roomJid \
+                -command [mymethod OnSubscribersAsked $roomJid $StreamSerial] \
+                -onerror [mymethod OnSubscribersAsked $roomJid $StreamSerial {}]
+        } err]} {
+            jlog debug "muc: the subscribers of $roomJid not asked: $err"
+            unset SubscribersAsked($roomJid)
+            return 0
+        }
+        return 1
+    }
+
+    method OnSubscribersAsked {roomJid serial rows {refused ""}} {
+        if {$refused eq ""} {
+            $self OnAbsentSubscribers $roomJid $serial $rows
+        } else {
+            jlog debug "muc: $roomJid keeps its subscribers: $refused"
+            set SubscribersMissed([list $roomJid ""]) [expr {[tacky::clock milliseconds] + $SUBSCRIBERS_MS}]
+        }
+        if {![info exists SubscribersAsked($roomJid)]} return
+        set waiting $SubscribersAsked($roomJid)
+        unset SubscribersAsked($roomJid)
+        foreach w $waiting {
+            lassign $w nick cmd
+            if {[$self SubscriberJid $roomJid $nick] eq ""} {
+                set SubscribersMissed([list $roomJid $nick]) [expr {[tacky::clock milliseconds] + $SUBSCRIBERS_AGAIN_MS}]
+            }
+            if {[catch $cmd err]} { jlog error "muc: $roomJid: $err" }
+        }
+    }
+
+    method NoteSubscribers {roomJid rows} {
+        set nicks [dict create]
+        foreach row $rows {
+            set nick [dict get $row nick]
+            set real [dict get $row jid]
+            if {$real ne "" && [catch {jid norm [jid bare $real]} real]} { set real "" }
+            if {[dict exists $nicks $nick] && [dict get $nicks $nick] ne $real} { set real "" }
+            dict set nicks $nick $real
+        }
+        set SubscriberNicks($roomJid) [dict create at [tacky::clock milliseconds] nicks $nicks]
     }
 
     # The room's subscribers node: someone subscribed or unsubscribed

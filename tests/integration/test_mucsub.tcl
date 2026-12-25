@@ -305,29 +305,100 @@ namespace eval ::test::mucsub_int {
                 [count $ROMEO "from outside"] [count $JULIET "from outside"]
         } -result {{from outside} 1 1}
 
+    # ejabberd 26.12 stamps occupant ids in every room. In one that stamps
+    # none a line from outside waits for the join: test_room_unheard.tcl.
+
+    # The room made private (members only, addresses shown), juliet its
+    # member and following it without a join.
+    proc privateFollowed {} {
+        variable ROMEO
+        variable JULIET
+        variable ROOM
+        call muc affiliation -acc $ROMEO -jid $ROOM -target $JULIET -affiliation member
+        set form [call muc get_config -acc $ROMEO -jid $ROOM]
+        call muc set_config -acc $ROMEO -jid $ROOM -form [::tacky::forms::apply $form \
+            {muc#roomconfig_membersonly 1 muc#roomconfig_whois anyone}]
+        subscribe
+        settle 3000
+    }
+
+    # {encryption status unreadable} of each row on $acc that says $body, or
+    # that could not be read.
+    proc sealedRows {acc body} {
+        variable CHAT
+        lmap r [[tacky client $acc] message messagestore rows $CHAT] {
+            if {[dict get $r notice] ne "" || ([dict get $r body] ne $body && [dict get $r unreadable] eq "")} continue
+            list [dict get $r encryption] [dict get $r server_status] [dict get $r unreadable]
+        }
+    }
+
     test mucsub-int-a-line-to-a-private-room-goes-encrypted \
-        {a private room (members only, addresses shown) juliet follows without a join: her line asks for its members, goes encrypted and romeo reads it; both rows say omemo} \
+        {a private room (members only, addresses shown) juliet follows without a join: her line asks for its members, goes encrypted, and romeo, whom no presence told who she is, reads it} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            variable CHAT
+            privateFollowed
+            [tacky client $JULIET] message send -chat $CHAT -body "sealed from outside"
+            pollUntil {[count $ROMEO "sealed from outside"]} 40000
+            list [sealedRows $JULIET "sealed from outside"] [sealedRows $ROMEO "sealed from outside"]
+        } -result {{{omemo {} {}}} {{omemo {} {}}}}
+
+    test mucsub-int-a-line-to-a-private-room-read-by-a-subscriber \
+        {the same, romeo out of the room and following it too: he reads her line} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            variable CHAT
+            variable ROOM
+            privateFollowed
+            awaitEvent mucsub <Subscribed> -acc $ROMEO -jid $ROOM {
+                call mucsub subscribe -acc $ROMEO -jid $ROOM -nick romeo
+            }
+            awaitEvent muc <Left> -acc $ROMEO -jid $ROOM { tacky muc leave -acc $ROMEO -jid $ROOM }
+            settle 2000
+            [tacky client $JULIET] message send -chat $CHAT -body "to a subscriber"
+            pollUntil {[count $ROMEO "to a subscriber"]} 40000
+            sealedRows $ROMEO "to a subscriber"
+        } -result {{omemo {} {}}}
+
+    test mucsub-int-a-line-to-a-private-room-by-occupants-who-follow-it \
+        {the same room, both in it and both following it, as an app does that follows every room it is in: a line each way, waits for nothing and is there once, read} \
         {*}$common \
         -body {
             variable ROMEO
             variable JULIET
-            variable ROOM
             variable CHAT
-            call muc affiliation -acc $ROMEO -jid $ROOM -target $JULIET -affiliation member
-            set form [call muc get_config -acc $ROMEO -jid $ROOM]
-            call muc set_config -acc $ROMEO -jid $ROOM -form [::tacky::forms::apply $form \
-                {muc#roomconfig_membersonly 1 muc#roomconfig_whois anyone}]
-            subscribe
-            settle 3000
-            [tacky client $JULIET] message send -chat $CHAT -body "sealed from outside"
-            pollUntil {[count $ROMEO "sealed from outside"]} 40000
-            lmap acc [list $JULIET $ROMEO] {
-                lmap r [[tacky client $acc] message messagestore rows $CHAT] {
-                    if {[dict get $r body] ne "sealed from outside"} continue
-                    list [dict get $r encryption] [expr {[dict get $r server_status] eq "failed"}]
-                }
+            variable ROOM
+            privateFollowed
+            awaitEvent mucsub <Subscribed> -acc $ROMEO -jid $ROOM {
+                call mucsub subscribe -acc $ROMEO -jid $ROOM -nick romeo
             }
-        } -result {{{omemo 0}} {{omemo 0}}}
+            joinRoom $JULIET juliet
+            [tacky client $JULIET] message send -chat $CHAT -body "from her"
+            [tacky client $ROMEO] message send -chat $CHAT -body "from him"
+            pollUntil {[count $ROMEO "from her"] && [count $JULIET "from him"]} 20000
+            settle 5000
+            lmap acc [list $JULIET $ROMEO] { list [sealedRows $acc "from her"] [sealedRows $acc "from him"] }
+        } -result {{{{omemo {} {}}} {{omemo {} {}}}} {{{omemo {} {}}} {{omemo {} {}}}}}
+
+    test mucsub-int-a-line-to-a-private-room-read-from-its-archive \
+        {the same, romeo away when she writes and in the room again after: he reads her line from the room's archive} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            variable CHAT
+            variable ROOM
+            privateFollowed
+            awaitEvent conn <State> -acc $ROMEO -state disconnected { tacky account disable -acc $ROMEO }
+            awaitEvent message <Confirmed> -acc $JULIET -jid $CHAT {
+                [tacky client $JULIET] message send -chat $CHAT -body "while he was away"
+            }
+            awaitEvent message <CatchupDone> -acc $ROMEO -jid "" { tacky account enable -acc $ROMEO }
+            joinRoom $ROMEO romeo
+            pollUntil {[count $ROMEO "while he was away"]} 40000
+            sealedRows $ROMEO "while he was away"
+        } -result {{omemo {} {}}}
 
     test mucsub-int-offline-subscriber-catches-up-once \
         {what the room said while the subscriber was offline lands in its room chat exactly once} \
