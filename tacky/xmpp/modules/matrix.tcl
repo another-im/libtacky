@@ -1764,7 +1764,10 @@ tacky::type tacky_matrix {
     # One <user/> of a <keys-query> answer into user/ and device/ rows. A
     # device whose Ed25519 key changed under its id is blocked (<KeyChanged>);
     # one seen first on a verified user is <NewDevice>.
-    method TakeUserKeys {u} {
+    # CHANGED 1: what the caller keeps beside the keys (a binding) did. The
+    # rooms' hosts hear <Members> only of a read that changed something: the
+    # nodes of all contacts are read at a sign-in.
+    method TakeUserKeys {u {changed 0}} {
         set mxid [xsearch $u -get @id]
         if {![regexp {^@[^:]+:.+$} $mxid]} return
         set text [xsearch $u -get body]
@@ -1836,6 +1839,10 @@ tacky::type tacky_matrix {
         dict set user stream_id [xsearch $u -get @stream_id]
         dict set user fetched_at [expr {$fresh ? $now : 0}]
         dict set user fresh $fresh
+        set was [$self Get user/$mxid]
+        foreach f {verified master self} {
+            if {[dict getdef $was $f -] ne [dict get $user $f]} { set changed 1 }
+        }
         lappend ops [$self PutOp user/$mxid $user]
         set seen {}
         set trustTold {}
@@ -1884,7 +1891,10 @@ tacky::type tacky_matrix {
                 dict set d trust unverified
                 dict set d verified_by ""
             }
-            lappend ops [$self PutOp device/$mxid/$dev $d]
+            if {$d ne [$self Get device/$mxid/$dev]} {
+                set changed 1
+                lappend ops [$self PutOp device/$mxid/$dev $d]
+            }
             if {$old ne "" && [dict get $old trust] ne [dict get $d trust]} {
                 lappend trustTold $dev [dict get $d trust]
             }
@@ -1898,6 +1908,7 @@ tacky::type tacky_matrix {
             set dev [lindex [split $k /] end]
             if {$dev ni $seen && !($mxid eq [$self OwnMxid] && $dev eq [$self OwnDevice])} {
                 set gone [$self Get $k]
+                set changed 1
                 lappend ops [$self DelOp $k] [$self PutOp devgone/$mxid/$dev [dict create \
                     ed25519 [dict get $gone ed25519] curve25519 [dict get $gone curve25519] \
                     trust [dict get $gone trust] verified_by [dict getdef $gone verified_by ""] \
@@ -1907,6 +1918,11 @@ tacky::type tacky_matrix {
         }
         $store commit $ops
         foreach {dev t} $trustTold { $client emit matrix <DeviceTrust> -mxid $mxid -device $dev -trust $t }
+        if {$changed} { $self MembersTold $mxid }
+    }
+
+    # The hosts of the rooms MXID is in: what they show of it changed.
+    method MembersTold {mxid} {
         foreach room [$self RoomsOf $mxid] {
             set jid [dict getdef [$self Get room/$room] jid ""]
             if {$jid ne ""} { $client emit matrix <Members> -jid $jid }
@@ -4722,7 +4738,8 @@ tacky::type tacky_matrix {
 
     # Our outbound session for the room, rotated when due (age, count, a
     # member or a device gone).
-    method Outbound {room} {
+    # STRICT: member -> UserVerified, where the caller has asked already.
+    method Outbound {room {strict {}}} {
         set r [$self Get room/$room]
         set o [$self Get megolm_out/$room]
         set now [tacky::clock milliseconds]
@@ -4736,10 +4753,10 @@ tacky::type tacky_matrix {
             # A device we shared with is gone, or is one its user's devices
             # the user verified leave out now (PlanSession would withhold it).
             if {$why eq ""} {
-                set strict [dict create]
                 dict for {rcpt how} [dict getdef $o shared {}] {
-                    if {![$self Has device/$rcpt]} { set why devices; break }
-                    if {$how ne "1" || [dict get [$self Get device/$rcpt] trust] eq "verified"} continue
+                    set d [$self Get device/$rcpt]
+                    if {$d eq ""} { set why devices; break }
+                    if {$how ne "1" || [dict get $d trust] eq "verified"} continue
                     set m [string range $rcpt 0 [string last / $rcpt]-1]
                     if {![dict exists $strict $m]} { dict set strict $m [$self UserVerified $m] }
                     if {[dict get $strict $m]} { set why unverified; break }
@@ -4772,20 +4789,28 @@ tacky::type tacky_matrix {
         set members [Members $r]
         set me [$self OwnMxid]
         if {$me ni $members} { lappend members $me }
-        set o [$self Outbound $room]
+        # Each member's devices listed once for the whole of it.
+        set listed [dict create]
+        set strictOf [dict create]
+        foreach m $members {
+            dict set listed $m [$self DevicesOf $m]
+            dict set strictOf $m [$self UserVerified $m [dict get $listed $m]]
+        }
+        set o [$self Outbound $room $strictOf]
         set shared [dict getdef $o shared {}]
         set targets {}
         set blocked {}
         set unverified {}
         set held [dict create]
+        set ours [$self OwnDevice]
         foreach m $members {
             set any 0
             # Once the user verified this member, their devices not verified
             # get no key (OMEMO's rule, omemo Usable): a new device the
             # member's server adds reads nothing until the user decides.
-            set strict [$self UserVerified $m]
-            foreach {dev d} [$self DevicesOf $m] {
-                if {$m eq $me && $dev eq [$self OwnDevice]} continue
+            set strict [dict get $strictOf $m]
+            foreach {dev d} [dict get $listed $m] {
+                if {$m eq $me && $dev eq $ours} continue
                 set any 1
                 set was [dict getdef $shared $m/$dev ""]
                 if {$was eq "1"} continue
@@ -7013,8 +7038,9 @@ tacky::type tacky_matrix {
         set n 0
         set me [$self OwnMxid]
         foreach m [Members [$self Get room/$room]] {
-            set strict [$self UserVerified $m]
-            foreach {dev d} [$self DevicesOf $m] {
+            set devs [$self DevicesOf $m]
+            set strict [$self UserVerified $m $devs]
+            foreach {dev d} $devs {
                 if {$m eq $me && $dev eq [$self OwnDevice]} continue
                 if {[dict get $d trust] eq "blocked" && [dict get $d verified_by] eq ""} { incr n }
                 if {$strict && [dict get $d trust] eq "unverified"} { incr n }
@@ -7027,13 +7053,16 @@ tacky::type tacky_matrix {
     # SAS, a chain, a bound OMEMO device, by hand). Our own user by another
     # device of ours verified alone: holding our own seeds is no decision of
     # the user's, as OMEMO's own devices stay trusted blind until the user
-    # verifies one of them (omemo Usable).
-    method UserVerified {mxid} {
+    # verifies one of them (omemo Usable). DEVS: DevicesOf's list, by a
+    # caller that has it.
+    method UserVerified {mxid {devs none}} {
         set me [$self OwnMxid]
         if {$mxid ne $me && [dict getdef [$self Get user/$mxid] verified 0]} { return 1 }
-        foreach {dev d} [$self DevicesOf $mxid] {
+        if {$devs eq "none"} { set devs [$self DevicesOf $mxid] }
+        foreach {dev d} $devs {
+            if {[dict get $d trust] ne "verified"} continue
             if {$mxid eq $me && $dev eq [$self OwnDevice]} continue
-            if {[dict get $d trust] eq "verified"} { return 1 }
+            return 1
         }
         return 0
     }
@@ -7385,7 +7414,7 @@ tacky::type tacky_matrix {
         if {[llength $ops]} { $store commit $ops }
         set obj [${J}::jput $obj device_keys $dks]
         set u [j user -id $mxid -fresh 1 -native 1 -body [${J}::jtext $obj]]
-        if {[catch {$self TakeUserKeys $u} err]} {
+        if {[catch {$self TakeUserKeys $u [expr {[llength $ops] > 0}]} err]} {
             jlog inform "matrix: the keys of $mxid were not taken: $err"
             {*}$cmd 0
             return
@@ -8829,6 +8858,12 @@ tacky::type tacky_matrix {
         list $od [dict getdef $v trust ""] [dict getdef $v verified 0]
     }
 
+    # The OMEMO key that device DEV's binding waited for was asked for.
+    method BindingHeard {mxid dev} {
+        $self BindingsOf $mxid
+        if {[$self Has device/$mxid/$dev] && [dict get [$self BindingOf $mxid $dev] bound]} { $self MembersTold $mxid }
+    }
+
     # Device DEV's binding checked both ways and, when it holds, one trust
     # decision made of the two: {omemo_device N bound 0|1}.
     method BindingOf {mxid dev} {
@@ -8845,7 +8880,7 @@ tacky::type tacky_matrix {
         if {$idkey eq ""} {
             # Its OMEMO key is not here: asked (at most once a minute), and
             # the binding judged again when it came.
-            catch {$client omemo VoiceVouch $jid $od "" "" [mymethod BindingsOf $mxid]}
+            catch {$client omemo VoiceVouch $jid $od "" "" [mymethod BindingHeard $mxid $dev]}
             return $unbound
         }
         if {[catch {

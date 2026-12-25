@@ -271,4 +271,40 @@ test bench-long-session {} {*}$::bench::common -body {
     }
 } -result {}
 
+# A sign-in: every contact's keys read again (each one's node is told), 100 of
+# them, each in 10 of 50 rooms of 20.
+test bench-sign-in {} {*}$::bench::common -body {
+    ::mgx::up c
+    set me [::mgx::mxid c]
+    set us {}
+    for {set i 0} {$i < 100} {incr i} { lappend us [::bench::megolm::member $i] }
+    for {set r 0} {$r < 50} {incr r} {
+        set members [dict create $me join]
+        for {set k 0} {$k < 20} {incr k} { dict set members [dict get [lindex $us [expr {($r * 20 + $k) % 100}]] devs a mx] join }
+        c matrix Put room/!r$r:x [dict create jid r$r@rooms.capulet.lit native 1 direct 0 encrypted 1 algorithm "" members $members]
+    }
+    set answers [lmap u $us {
+        set bare [dict get $u bare]
+        list [dict get $u devs a mx] $bare [j iq -type result -from $bare {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node $::mgx::NS { dict for {id item} [dict get $::mgx::Pep $bare $::mgx::NS] { j #as-is $item } }
+            }
+        }]
+    }]
+    foreach what {first unchanged} {
+        set ::_emitted {}
+        ::bench::megolm::measure "a contact's keys read, $what" 100 {
+            foreach a $answers { c matrix OnNativeItems {*}[lrange $a 0 1] list ok [lindex $a 2]; update }
+        }
+        puts stderr "bench:    <Members> told: [llength [::mgx::events matrix <Members>]]"
+    }
+    ::bench::megolm::measure "the walk for a contact's rooms" 100 {
+        foreach a $answers { c matrix RoomsOf [lindex $a 0] }
+    }
+    ::bench::megolm::measure "a room's members told to the host (20)" 50 {
+        for {set r 0} {$r < 50} {incr r} { c matrix members -jid r$r@rooms.capulet.lit }
+    }
+    c matrix KeyCount device
+} -result 201
+
 cleanupTests

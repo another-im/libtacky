@@ -1324,4 +1324,83 @@ test guard-the-lines-of-a-forward-that-named-nobodys-device-read-as-the-devices 
         lappend out [dict get [c matrix Get $k] first_index]
     } -result {{{Waiting for the key to this message.} {Waiting for the key to this message.}} {{zero 0} {one 1} {two 1}} {{zero 0} {one 0} {two 0}} 1}
 
+proc ::mgx::ownBound {} {
+    ::mgx::up {c e}
+    c matrix devices -mxid [::mgx::mxid c]
+    c matrix BindingsOf [::mgx::mxid c]
+    ::mgx::pump
+}
+
+test guard-the-members-are-told-of-a-read-that-changed-something \
+    {juliet reads romeo's keys: told once; read again as they are, nothing is told and no device's row written; its name, its signature or its binding held otherwise here, and a device here that the node has not: told each time, and after the last nothing again} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        set mx [::mgx::mxid d]
+        c matrix QueryNative $mx list
+        ::mgx::pump
+        set ::mgx::DevPuts 0
+        proc ::mgx::countPuts {cmd op} {
+            if {[lindex $cmd 1] eq "commit" && [string match "*device/@romeo*" $cmd]} { incr ::mgx::DevPuts }
+        }
+        set read { set ::_emitted {}; c matrix QueryNative $mx list; ::mgx::pump; llength [::mgx::events matrix <Members>] }
+        trace add execution [c store] enter ::mgx::countPuts
+        try { set out [list [eval $read] $::mgx::DevPuts] } finally { trace remove execution [c store] enter ::mgx::countPuts }
+        set own $::mgx::ROMEO
+        set was [dict get $::mgx::Pep $own $::mgx::NS]
+        set k device/$mx/[::mgx::dev d]
+        # As if the row here said otherwise than the node.
+        foreach {f v} {name Old signed_by_ssk 0} {
+            c matrix Put $k [dict replace [c matrix Get $k] $f $v]
+            lappend out [expr {[eval $read] > 0}]
+        }
+        c matrix Put devx/$mx/[::mgx::dev d] [dict create fallback "" omemo {device 1}]
+        lappend out [expr {[eval $read] > 0}]
+        c matrix Put device/$mx/OTHER [c matrix Get $k]
+        lappend out [expr {[eval $read] > 0}] [eval $read]
+    } -result {0 0 1 1 1 1 0}
+
+test guard-the-members-are-told-when-a-binding-is-vouched-for-late \
+    {the OMEMO key of juliet's other device is not here as its binding is judged: asked for; it came and the binding holds: told; it did not come: nothing told} \
+    {*}$::mgx::common -body {
+        ::mgx::ownBound
+        set mx [::mgx::mxid e]
+        c matrix Put room/!r:x [dict create jid $::mgx::ROMEO native 1 direct 1 encrypted 1 algorithm "" members [dict create $mx join]]
+        set ::mgx::Asked {}
+        mock_rename ::tacky_omemo MegolmIdentityOf MegolmIdentityOf.real
+        mock_proc ::tacky_omemo MegolmIdentityOf {args} { return "" }
+        mock_rename ::tacky_omemo VoiceVouch VoiceVouch.real
+        mock_proc ::tacky_omemo VoiceVouch {jid od data sig {cmd ""}} { if {$cmd ne ""} { lappend ::mgx::Asked $cmd } }
+        set out {}
+        try {
+            c matrix BindingOf $mx [::mgx::dev e]
+            set ::_emitted {}
+            {*}[lindex $::mgx::Asked 0]
+            lappend out [llength [::mgx::events matrix <Members>]]
+        } finally {
+            foreach m {MegolmIdentityOf VoiceVouch} { mock_rename ::tacky_omemo $m {}; mock_rename ::tacky_omemo $m.real $m }
+        }
+        {*}[lindex $::mgx::Asked 0]
+        lappend out [expr {[llength [::mgx::events matrix <Members>]] > 0}]
+    } -result {0 1}
+
+test guard-our-next-line-lists-a-members-devices-once \
+    {a line to a chat of two whose key is shared already: each member's devices are listed once} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        c message send -chat $::mgx::ROMEO -body "one"
+        ::mgx::pump
+        c matrix state -jid $::mgx::ROMEO
+        set ::mgx::Listed {}
+        mock_rename ::tacky_matrix DevicesOf DevicesOf.real
+        mock_proc ::tacky_matrix DevicesOf {mxid} {
+            if {$self eq "::c.matrix"} { lappend ::mgx::Listed $mxid }
+            $self DevicesOf.real $mxid
+        }
+        try {
+            c message send -chat $::mgx::ROMEO -body "two"
+            ::mgx::pump
+        } finally { mock_rename ::tacky_matrix DevicesOf {}; mock_rename ::tacky_matrix DevicesOf.real DevicesOf }
+        list [lsort $::mgx::Listed] [llength [::mgx::wrote c event $::mgx::NS]]
+    } -result {{@juliet:capulet.lit @romeo:montague.lit} 2}
+
 cleanupTests
