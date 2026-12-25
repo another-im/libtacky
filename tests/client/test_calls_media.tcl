@@ -1309,6 +1309,19 @@ test media-an-initiate-answered-late-ends-no-call {the peer took the call and it
         set out
     } -result {active {} {} active {} {}}
 
+test media-an-accept-refused-when-the-call-is-over-tells-nothing {hung up at once after our session-accept, which the peer then answers with an error: no <Warning> of a call that is no more} \
+    {*}$media_env -body {
+        media_callee tk-late
+        mockrtc::fire [media_pc tk-late] localDescription sdp [string map {actpass active} $::MEDIA_OFFER_SDP] sdpType answer
+        set id [media_iq_id session-accept]
+        c.calls hangup -sid tk-late
+        set ::_emitted {}
+        c.conn feed [j iq -type error -from $::MEDIA_PEER -to user@test.example.com/res -id $id {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        list [expr {$id ne ""}] [calls_events]
+    } -result {1 {}}
+
 test media-content-remove-of-the-last-content-ends-the-session \
     {removing the only content leaves a void session, which is terminated} \
     {*}$media_env -body {

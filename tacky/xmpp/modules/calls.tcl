@@ -3064,7 +3064,7 @@ tacky::type tacky_calls {
     }
 
     method OnAcceptAck {sid stanza} {
-        if {[xsearch $stanza -get @type] eq "error"} {
+        if {[xsearch $stanza -get @type] eq "error" && [dict exists $Calls $sid]} {
             $client emit calls <Warning> -sid $sid -reason "session-accept rejected"
         }
     }
