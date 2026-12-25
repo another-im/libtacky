@@ -2651,6 +2651,45 @@ test hints-a-lock-before-the-session-keeps-what-the-call-tier-learnt \
         list $rows [llength [closetest_events notify <Sealed>]]
     } -result {1 1}
 
+test closemain-an-old-read-is-no-news-to-a-new-process \
+    {a chat read here before the lock, its message filed since the cursor: neither the call tier of a process started since, which knows no read point, nor the next one takes that point for a read on another device, so the notice of a new message stays; a point naming a message told of since is one, told once, by either; one that names a message told of before others of this session is told with a time that leaves theirs} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [walktest_full_with_cursor]
+        readpts_answer $a [readpts_ask $a] [list bob@example.com b1 alice@example.com]
+        proc bobsays {c sid} {
+            $c conn feed [j message -from bob@example.com/p -to alice@example.com/res -type chat -id m$sid {
+                j body -body $sid
+                j stanza-id -ns urn:xmpp:sid:0 -id $sid -by alice@example.com
+            }]
+        }
+        bobsays $a b1
+        t storage close_main
+        set out {}
+        foreach {says at} {b2 b1  b3 b1  "" b3  "" b3} {
+            # The process killed: a client that was told nothing.
+            [t client alice@example.com] destroy
+            closetest_capture
+            set c [callstate_ready alice@example.com]
+            set iq [readpts_ask $c]
+            if {$says ne ""} { bobsays $c $says }
+            readpts_answer $c $iq [list bob@example.com $at alice@example.com]
+            lappend out [lmap e [closetest_events notify <Sealed>] { dict get $e -server_id }] \
+                [llength [closetest_events notify <SealedRead>]]
+        }
+        # In one session: b4 and b5 told, b4 read elsewhere.
+        closetest_capture
+        set iq [readpts_session $c]
+        bobsays $c b4
+        after 2
+        bobsays $c b5
+        readpts_answer $c $iq [list bob@example.com b4 alice@example.com]
+        lassign [lmap e [closetest_events notify <Sealed>] { dict get $e -timestamp }] t4 t5
+        set r [dict get [lindex [closetest_events notify <SealedRead>] 0] -timestamp]
+        lappend out [expr {$r >= $t4 && $r < $t5}]
+    } -cleanup "[dict get $tiers_env -cleanup]; catch {rename bobsays {}}" \
+    -result {b2 0 b3 0 {} 1 {} 0 1}
+
 test walk-tells-nothing-read-on-another-device \
     {the walk's page waits for the XEP-0490 node: up to the message a chat's read point names nothing is told but one <SealedRead>, what came after is; a point on a later page withdraws what the first told; our <displayed/> marker reads up to the message it names and no further} \
     {*}$tiers_env -body {

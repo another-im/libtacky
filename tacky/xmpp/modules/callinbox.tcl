@@ -890,6 +890,10 @@ proc ::tacky::callinbox::wrote_to {stanza ownJid} {
 # `unreadable` in it, where there is one, names the chats told of a message
 # this device cannot read and not read since (`unreadable_mark`); the
 # closing full client writes the record without it.
+# `read` in it, where there is one, lists those of the keys that a XEP-0490
+# read point known here named (`read_mark`): a new process knows no read
+# point, and took one naming a message told and read before for a read made
+# on another device just now, which withdrew a newer message's notice.
 
 namespace eval ::tacky::callinbox {
     variable TOLD_MAX 300
@@ -992,6 +996,23 @@ proc ::tacky::callinbox::unreadable_mark {told salt chat on} {
     if {$on} { set now [lrange [linsert $now end $h] end-[expr {$TOLD_MAX - 1}] end] }
     if {$now ne $was} { dict set told unreadable $now }
     return $told
+}
+
+# TOLD with KEY, a `told_key`, marked as one a read point known here names;
+# as it was for a message not in it. `read` holds no key TOLD has let go.
+proc ::tacky::callinbox::read_mark {told key} {
+    if {$key eq "" || ![dict exists $told keys $key]} { return $told }
+    set was [dict getdef $told read {}]
+    if {$key in $was} { return $told }
+    set now {}
+    foreach k $was { if {[dict exists $told keys $k]} { lappend now $k } }
+    dict set told read [lappend now $key]
+}
+
+# Whether the read point naming the message under KEY is news to a client
+# that knows no read point yet: a message told of, that none named before.
+proc ::tacky::callinbox::read_news {told key} {
+    expr {[dict exists $told keys $key] && $key ni [dict getdef $told read {}]}
 }
 
 # Whether the room's message from ROOM/SENDER is our own (ME what the hints
