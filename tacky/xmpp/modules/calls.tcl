@@ -1341,7 +1341,9 @@ tacky::type tacky_calls {
     # rejectCallFromProceed) and Dino have it, and <finish/>, for Monal takes no
     # <reject/> after a <proceed/>, and the other two do not know <finish/>.
     # 0 for any other call, and for one another device of ours took as well:
-    # a <reject/> could end it there.
+    # a <reject/> could end it there. Where that device's <proceed/> has not
+    # reached us yet the <reject/> does go: Conversations and we heed it from
+    # the device the caller went with alone, Dino from any of the account's.
     method GiveBack {sid reason finish} {
         set call [dict get $Calls $sid]
         if {[dict get $call initiator] || [dict get $call state] ne "proceeded" || [dict get $call jingle]
@@ -4532,12 +4534,12 @@ tacky::type tacky_calls {
         # Its <reason/> may say more: <busy/> a callee in another call
         # (outcome busy, since 1.3.0; declined before), <timeout/> a ring
         # that ran out there, which nobody declined.
-        # The device that took the call may give it back until it has our
-        # session (Conversations' callee does so; GiveBack).
+        # The device that took the call, and no other, may give it back until
+        # it has our session (Conversations' callee does so; GiveBack).
         set back [expr {$state in {proceeded new connecting} && [dict get $call initiator]
             && ![dict get $call accepted] && [dict get $call driver] eq "" && [dict get $call group] eq ""}]
         if {$back || ($state eq "proposed" && [dict get $call initiator])} {
-            if {![$self JmiPeerMatches $sid $from]} return
+            if {![$self [expr {$back ? "PeerMatches" : "JmiPeerMatches"}] $sid $from]} return
             if {$back} {
                 if {![$self TeardownMedia $sid]} return
             } elseif {![$self DropDirect $sid cancel]} return
@@ -4548,7 +4550,12 @@ tacky::type tacky_calls {
             }
             switch -- [lindex [xsearch $child reason * -get tag] 0] {
                 busy    { $self Finish $sid busy busy }
-                timeout { $self Finish $sid unanswered timeout }
+                timeout {
+                    # Taken there, and no session came in time: no ring that ran out.
+                    if {$back} {
+                        $self Finish $sid failed "the peer reported timeout" Failed
+                    } else { $self Finish $sid unanswered timeout }
+                }
                 default { $self Finish $sid declined }
             }
         }

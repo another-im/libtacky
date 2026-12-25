@@ -1102,7 +1102,7 @@ test calls-taken-and-given-back-before-the-session {a call of theirs taken here 
         closing decline success declined  late timeout connectivity-error failed
     } { list $how [list reject:$reject $::PEER finish:$finish $::PEER] $row }]
 
-test calls-callee-gives-the-call-back {our call, taken and given back before the callee had our session-initiate: its <reject/> ends it, as declined, busy or unanswered; another device's does not, nor one after the session was accepted} \
+test calls-callee-gives-the-call-back {our call, taken and given back before the callee had our session-initiate: its <reject/> ends it, as declined or busy, or as failed where it waited for the session in vain; another device's does not, nor one after the session was accepted} \
     {*}$calls_env -body {
         set out {}
         foreach {why from} {decline /phone busy /phone timeout /phone decline /tablet} {
@@ -1118,7 +1118,7 @@ test calls-callee-gives-the-call-back {our call, taken and given back before the
         foreach v [c.calls info vars] { if {[string match *::Calls $v]} { dict set $v $sid accepted 1 } }
         c.conn feed [calls_jmi_in reject $sid peer@example.com/phone decline]
         lappend out [dict exists [calls_state] $sid]
-    } -result {{decline /phone 0 declined} {busy /phone 0 busy} {timeout /phone 0 unanswered} {decline /tablet 1 unanswered} 1}
+    } -result {{decline /phone 0 declined} {busy /phone 0 busy} {timeout /phone 0 failed} {decline /tablet 1 unanswered} 1}
 
 # Both of our devices answered one call: the caller takes one (the review's
 # C-L7, 2026-11-07); the other is answered elsewhere, not missed nor failed.
