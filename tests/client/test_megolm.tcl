@@ -1556,3 +1556,145 @@ foreach {what chat from} [list a-chat $::mgx::ROMEO $::mgx::JULIET a-room $::mgx
             lappend out [::mgx::bodies d @FROM@]
         }] -result {{first {Message not opened yet: something went wrong here}} {first second}}
 }
+
+# ---- the archive's id of a line --------------------------------------------
+
+# $script with juliet's server keeping an archive: ::mgx::Kept, the lines
+# romeo's device wrote (the first is A1), each brought to c with the
+# archive's <stanza-id/> where ::mgx::Stamped is 1. ::mgx::Walk 1: the walk
+# is given them too, not only a question by its id; ::mgx::Named: the
+# questions by an id.
+proc ::mgx::archived {script} {
+    set ::mgx::Kept {}
+    set ::mgx::Stamped 0
+    set ::mgx::Walk 0
+    set ::mgx::Named {}
+    rename ::mgx::iq ::mgx::iqPlain
+    rename ::mgx::message ::mgx::messagePlain
+    proc ::mgx::iq {cl s} {
+        set info http://jabber.org/protocol/disco#info
+        if {$cl eq "c" && [xsearch $s query -ns urn:xmpp:mam:2] ne "" && [xsearch $s -get @type] eq "set"} {
+            set ids ""
+            foreach f [xsearch [lindex [xsearch $s query -ns urn:xmpp:mam:2] 0] x field] {
+                if {[xsearch $f -get @var] eq "ids"} { set ids [xsearch $f value -get body] }
+            }
+            if {$ids ne ""} { lappend ::mgx::Named $ids }
+            set n 0
+            set out {}
+            foreach {at m} $::mgx::Kept {
+                incr n
+                if {$ids eq "" ? !$::mgx::Walk : $ids ne "A$n"} continue
+                lappend out [j result -ns urn:xmpp:mam:2 -id A$n {
+                    j forwarded -ns urn:xmpp:forward:0 {
+                        j delay -ns urn:xmpp:delay -stamp [FormatTimestampISO $at]
+                        j #as-is $m
+                    }
+                }]
+            }
+            tacky_mam_answer $s $out true ::c
+        } elseif {[xsearch $s query -ns $info] ne "" && [xsearch $s -get @to] eq [bare $cl]} {
+            answer $cl $s result [j query -ns $info {
+                j identity -category pubsub -type pep
+                j identity -category account -type registered
+                foreach f {urn:xmpp:mam:2 urn:xmpp:mam:2#extended urn:xmpp:sid:0
+                        http://jabber.org/protocol/pubsub#publish-options
+                        http://jabber.org/protocol/pubsub#config-node-max} { j feature -var $f }
+            }]
+        } else {
+            iqPlain $cl $s
+        }
+    }
+    proc ::mgx::message {cl s} {
+        if {$cl ne "d" || [xsearch $s body] eq ""} { return [messagePlain $cl $s] }
+        set s [dict replace $s attrs [dict merge [dict get $s attrs] [dict create from [full d]]]]
+        lappend ::mgx::Kept [tacky::clock microseconds] $s
+        if {$::mgx::Stamped} {
+            dict lappend s children [j stanza-id -ns urn:xmpp:sid:0 -by $::mgx::JULIET \
+                -id A[expr {[llength $::mgx::Kept] / 2}]]
+        }
+        c conn feed $s
+    }
+    try {
+        uplevel 1 $script
+    } finally {
+        foreach p {iq message} {
+            rename ::mgx::$p {}
+            rename ::mgx::${p}Plain ::mgx::$p
+        }
+    }
+}
+# c's rows of romeo's chat as {body archive's-id}, and its unread count.
+proc ::mgx::named {} {
+    list [lmap r [rows c $::mgx::ROMEO] { list [dict get $r body] [dict get $r server_id] }] \
+        [dict get [c message messagestore unreadTally $::mgx::ROMEO] unread]
+}
+# Another device of juliet's has read up to the archive's $sid.
+proc ::mgx::readTo {sid} {
+    c conn feed [j message -from $::mgx::JULIET -to [full c] -type headline {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:mds:displayed:0 {
+                j item -id $::mgx::ROMEO {
+                    j displayed -ns urn:xmpp:mds:displayed:0 {
+                        j stanza-id -ns urn:xmpp:sid:0 -by $::mgx::JULIET -id $sid
+                    }
+                }
+            }
+        }
+    }]
+    pump
+}
+
+test megolm-a-read-mark-finds-a-line-with-no-archive-id \
+    {a line stored with no archive id, read on another device: the archive is asked for the one the mark names, the line takes it and is read, and nothing is asked again at the next start} \
+    {*}$::mgx::common -body {
+        ::mgx::archived {
+            ::mgx::up
+            ::mgx::on
+            ::mgx::on d
+            d message send -chat $::mgx::JULIET -body "here"
+            ::mgx::pump
+            set r [list [::mgx::named]]
+            ::mgx::readTo A1
+            lappend r [::mgx::named] $::mgx::Named
+            ::mgx::reconnect c
+            ::mgx::readTo A1
+            lappend r $::mgx::Named
+        }
+    } -result {{{{here {}}} 1} {{{here A1}} 0} A1 A1}
+
+test megolm-the-archives-copy-names-a-line \
+    {the archive's copy of a line stored with no archive id gives it its own, and one that has it keeps it: no row beside it, no id taken off} \
+    {*}$::mgx::common -body {
+        ::mgx::archived {
+            set ::mgx::Walk 1
+            set ::mgx::off {}
+            set probe {apply {{cmd op} { lappend ::mgx::off [lindex $cmd end] }}}
+            mock_trace add ::tacky_messagestore demote enter $probe
+            ::mgx::up
+            ::mgx::on
+            ::mgx::on d
+            d message send -chat $::mgx::JULIET -body "one"
+            ::mgx::pump
+            set ::mgx::Stamped 1
+            d message send -chat $::mgx::JULIET -body "two"
+            ::mgx::pump
+            set r [list [lindex [::mgx::named] 0]]
+            ::mgx::reconnect c
+            mock_trace remove ::tacky_messagestore demote enter $probe
+            lappend r [lindex [::mgx::named] 0] $::mgx::off
+        }
+    } -result {{{one {}} {two A2}} {{one A1} {two A2}} {}}
+
+test megolm-a-matrix-servers-event-id-is-no-stanzas \
+    {the stanza of a line from a Matrix gateway is known by its own id, never by its event's with the "$" off} \
+    {*}$::mgx::common -body {
+        ::mgx::up c
+        set at 1704067200000000
+        c message messagestore store [list [dict create timestamp $at chat_jid $::mgx::ROMEO \
+            from_jid $::mgx::ROMEO from_resource garden body "from a server" origin_id "\$abc" \
+            wire_id s1 encryption matrix]]
+        set S {c message messagestore adoptArchiveId $::mgx::ROMEO}
+        list [{*}[subst $S] A9 abc $::mgx::ROMEO "from a server" $at] \
+            [{*}[subst $S] A1 s1 $::mgx::ROMEO "from a server" $at] \
+            [dict get [c message messagestore knownArchiveId $::mgx::ROMEO A1] origin_id]
+    } -result {{} {1704067200000000 {}} s1}
