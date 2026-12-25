@@ -297,6 +297,10 @@ Fixed
 - Delta Chat: a member of a group whom you have no chat with no longer turns up as a contact with a request of his own, with messages from
   strangers off.
 
+Documentation
+- docs/out-of-standard.md: everything of ours that no XMPP standard describes, on one page for people: what it does, why, and what somebody
+  without it sees.
+
 Tests
 - The gate builds the default set too, as a third lane beside the two with
   every protocol.
