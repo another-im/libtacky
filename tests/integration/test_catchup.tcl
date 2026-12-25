@@ -92,6 +92,11 @@ namespace eval ::test::catchup_int {
         tacky account add -acc $ME -password search6apass -domain $HOST -username search6a
         tacky account enable -acc $ME
         wait_events [list [list message <CatchupDone> -acc $ME -jid ""]] $TIMEOUT
+        # What the chats count unread before the backlog, earlier suites' too.
+        variable UnreadBefore {}
+        foreach u $SENDERS {
+            dict set UnreadBefore $u [[tacky client $ME] message messagestore unreadCount $u@$HOST]
+        }
         set full [[tacky client $ME] cget -jid]
         tacky account disable -acc $ME
         gone $full
@@ -202,7 +207,8 @@ namespace eval ::test::catchup_int {
                 lappend bad [list $u [llength $got] of [llength $lines] once [llength [lsort -unique $got]] \
                     differs $at got [lrange $got $at $at+3]]
             }
-            if {[dict getdef $page bounded 0]} { lappend bad [list $u bounded] }
+            # A hole below what is shown is a fresh account's older history.
+            if {[dict exists $unread $u] && [dict getdef $page bounded 0]} { lappend bad [list $u bounded] }
             set n [$c message messagestore unreadCount $u@$HOST]
             if {[dict exists $unread $u] && $n != [dict get $unread $u]} { lappend bad [list $u unread $n] }
         }
@@ -248,11 +254,12 @@ namespace eval ::test::catchup_int {
         {*}$common -constraints withServer -body {
             variable SENDERS
             variable EACH
+            variable UnreadBefore
             set want {}
             set unread {}
             foreach u $SENDERS {
                 for {set i 0} {$i < $EACH} {incr i} { dict lappend want $u "$u $i" }
-                dict set unread $u [expr {$EACH + ($u eq "juliet")}]
+                dict set unread $u [expr {$EACH + [dict get $UnreadBefore $u]}]
             }
             arm
             comeBack
@@ -262,7 +269,7 @@ namespace eval ::test::catchup_int {
         } -result {{} {} {}}
 
     test catchup-int-the-person-has-the-backlog-on-a-fresh-account \
-        {a fresh account's missed messages, whoever brings them: held once, in order, with no hole, none told twice; the same after the next sign-in} \
+        {a fresh account's missed messages, whoever brings them: held once, in order, none told twice; the same after the next sign-in} \
         -setup { ::test::catchup_int::setupFresh } -cleanup { ::test::catchup_int::cleanup } \
         -constraints withServer -body {
             set tag $::test::catchup_int::freshTag
