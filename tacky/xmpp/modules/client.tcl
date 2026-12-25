@@ -1375,6 +1375,8 @@ tacky::type tacky_client {
     # chat's answer to its gateway (mtproto.tcl). Nothing when no burst is
     # held. A commit that failed rolled the burst back: nothing more is
     # acked on this stream (AckHeld) and this raises {TACKY store COMMIT}.
+    # (What a commit that did well ends, BurstFrom and the starts kept in it,
+    # is Durable's to forget, which comes after either.)
     method Settle {{who settle}} {
         if {![$store holding]} return
         if {[catch {$store settle} err]} {
@@ -1421,7 +1423,11 @@ tacky::type tacky_client {
                     set LostInside [dict merge $LostInside $LostFrom]
                 }
                 # The first loss is the lowest.
-                set LostStarts [dict merge [$message LostStarts [dict keys $LostFrom] $LostAt] $LostStarts]
+                if {[catch {$message LostStarts [dict keys $LostFrom] $LostAt $LostLate} starts opts]} {
+                    set LostLate 1
+                    return -options $opts $starts
+                }
+                set LostStarts [dict merge $starts $LostStarts]
                 set LostFrom {}
             }
             $message KeepLostStarts $LostStarts
@@ -1436,6 +1442,7 @@ tacky::type tacky_client {
     method LostOver {} {
         set LostStarts {}
         set LostInside {}
+        set LostLate 0
         set LostAt ""
         set LostKept 0
     }
@@ -1450,6 +1457,9 @@ tacky::type tacky_client {
     variable LostStarts {}
     variable LostKept 0
     variable LostAt ""
+    # The store could not be read at the loss: what is its newest row now may
+    # have come after (message LostStarts).
+    variable LostLate 0
     variable LostInside {}
     variable LostBefore {}
 

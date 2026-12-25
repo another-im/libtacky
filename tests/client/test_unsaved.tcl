@@ -216,6 +216,50 @@ test unsaved-two-lost-bursts-keep-the-lower-start \
         lappend out [::un::rows] [::un::mark]
     } -result {{zero two} s0 {zero two four seven} s4}
 
+test unsaved-a-start-read-late-lies-below-the-loss \
+    {the store cannot be read as a burst is lost, nor as the next one begins, which is stored; the start kept after that is before the loss, not at the row that came since, and the archive brings what was lost} \
+    {*}$common -body {
+        tacky::clock freeze
+        try {
+            set archive [list s0 [tacky::clock microseconds] [::un::msg s0 zero]]
+            c conn fire_ready 0
+            tacky_mam_serve $archive
+            tacky::clock advance 3600000
+            set lost [tacky::clock microseconds]
+            lappend archive s1 $lost [::un::msg s1 one]
+            mock_rename ::tacky_message CatchupAnchor CatchupAnchor.real
+            mock_proc ::tacky_message CatchupAnchor {} { error "database is locked" }
+            ::un::lose [list [::un::msg s1 one]]
+            for {set i 2} {$i < 150} {incr i} {
+                tacky::clock advance 10000
+                lappend archive s$i [tacky::clock microseconds] [::un::msg s$i n$i]
+            }
+            set msgs [lmap {id - m} $archive {set m}]
+            ::un::feed {*}[lrange $msgs 2 9]
+            ::un::commit
+            mock_rename ::tacky_message CatchupAnchor {}
+            mock_rename ::tacky_message CatchupAnchor.real CatchupAnchor
+            ::un::feed {*}[lrange $msgs 10 end]
+            ::un::commit
+            set out [list [expr {[lindex [c message LostStart ""] 2] < $lost}]]
+            c conn fire_disconnect lost
+            c conn fire_ready 0
+            tacky_mam_serve $archive
+            set rows [::un::rows]
+            lappend out [expr {"one" in $rows}] [llength $rows] [llength [lsort -unique $rows]] [::un::mark]
+        } finally { tacky::clock thaw }
+    } -result {1 1 150 150 {}}
+
+test unsaved-no-archive-forgets-the-start \
+    {an account that has no archive: the start goes with the connect that says so} \
+    {*}$common -body {
+        c conn fire_ready 1
+        ::un::lose [list [::un::msg s1 one]]
+        set out [list [llength [c message LostStart ""]]]
+        c message SettleNoArchive [dict create counts {} mins {} floor "" mode forward]
+        lappend out [c message LostStart ""]
+    } -result {5 {}}
+
 test unsaved-a-walk-under-way-does-not-take-the-start-away \
     {a burst lost while the account's walk runs: that walk, complete, leaves the start; the next one takes it} \
     {*}$common -body {

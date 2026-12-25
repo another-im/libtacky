@@ -1139,7 +1139,7 @@ tacky::type tacky_message {
             # Left for good as far as this client knows: the walk's
             # frontier goes with the line; a kick keeps it for the rejoin.
             $self RoomFrontier $chatJid clear
-            $self LostFound $chatJid [lindex [$self LostStart $chatJid] 4]
+            $self LostNowhere $chatJid
             return
         }
         set newestTs [lindex [$messagestore newestArchived $chatJid] 1]
@@ -3165,6 +3165,7 @@ tacky::type tacky_message {
         regsub {\?join$} $roomChatJid {} roomJid
         if {![catch {$client muc RoomInfoOf $roomJid} info] && [dict get $info fetched]
                 && ![dict get $info archived]} {
+            $self LostNowhere $roomChatJid
             $self CatchupSettled $roomChatJid 0 no-archive
             return
         }
@@ -3336,6 +3337,7 @@ tacky::type tacky_message {
             # No archive at all: no walk, and no hole it could never fill.
             if {[NoArchiveError $mamResult]} {
                 $self RoomFrontier $roomChatJid clear
+                $self LostNowhere $roomChatJid
                 $self CatchupSettled $roomChatJid 0 no-archive
                 $self PumpRoomWalks
                 return
@@ -4196,8 +4198,11 @@ tacky::type tacky_message {
     # one. CatchupAnchor answers it, so the call tier's cursor goes by it too.
 
     # Where the walks start now, for stanzas from FROMS that came at AT or
-    # later and are not stored: {chat start ...}, "" the account.
-    method LostStarts {froms at} {
+    # later and are not stored: {chat start ...}, "" the account. LATE: the
+    # store could not be read when they were lost, and has taken rows since. A
+    # row that came near AT or after it says nothing then, and the start is
+    # the time before AT.
+    method LostStarts {froms at {late 0}} {
         set serial [tacky::clock microseconds]
         set out {}
         foreach from [concat [list ""] $froms] {
@@ -4224,8 +4229,12 @@ tacky::type tacky_message {
                 }
             }
             # Nothing stored: from when it came.
-            if {$ts eq ""} { set ts [expr {max(0, $at - $AnchorMarginUs)}] }
-            if {$was eq ""} { set was $ts }
+            set before [expr {max(0, $at - $AnchorMarginUs)}]
+            if {$ts eq "" || ($late && $ts > $before)} {
+                set ts $before
+                set sid ""
+            }
+            if {$was eq "" || $was > $ts} { set was $ts }
             dict set out $chat [list $jid $sid $ts $was $serial]
         }
         return $out
@@ -4254,6 +4263,10 @@ tacky::type tacky_message {
                 || ![string is wide -strict $serial]} { return {} }
         return $text
     }
+
+    # No archive has it: nothing is read from the start any more. (A room's
+    # join has asked the room's history from it, muc ReadRoomHistory.)
+    method LostNowhere {chat} { $self LostFound $chat [lindex [$self LostStart $chat] 4] }
 
     # A walk that began from the start of $serial read the archive through.
     method LostFound {chat serial} {
@@ -15087,6 +15100,7 @@ tacky::type tacky_message {
         set AccountArchive 0
         dict set acc noArchive 1
         $self FirstWalkCursor clear
+        $self LostNowhere ""
         $self SettleCatchup $acc 0 no-archive
     }
 
