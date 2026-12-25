@@ -6334,8 +6334,8 @@ tacky::type tacky_muc {
                 unset Rooms($roomJid)
                 $self FollowedAgain $roomJid
             }
-            $self ForgetHidden $roomJid
             $self emit muc <Error> -jid $roomJid -error feature-not-implemented -stanza ""
+            $self ForgetHidden $roomJid
             # After the <Error>, which bookmarks reads as a join that failed.
             catch {$client bookmarks ForgetRoomState $roomJid}
             return

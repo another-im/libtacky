@@ -418,3 +418,20 @@ a@example.com b@example.com d@example.com
 a@example.com b@example.com d@example.com e@example.com
 a@example.com
 a@example.com b@example.com}
+
+test muc-ends-hidden-channel-with-requirements-is-the-buss-alone \
+    {a hidden room that refuses the join with <requires/> is told on the bus as hidden, never to the host} \
+    {*}$::ms::env -body {
+        foreach bus {muc mucHidden} {
+            c bus subscribe ::ends $bus:<Error> [list apply {{bus args} { lappend ::ms::answer $bus }} $bus]
+        }
+        set ::ms::answer {}
+        c muc JoinHidden -jid $::ms::ROOM -nick me -command list
+        c.conn feed [j presence -from $::ms::ROOM/me -type error {
+            j error -type cancel {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j requires -ns https://ns.another.im/mux/0
+            }
+        }]
+        list $::ms::answer [c muc IsHidden $::ms::ROOM]
+    } -result {mucHidden 0}
