@@ -3247,9 +3247,9 @@ proc ::test::omemoclient::ownPhone {} {
     return $J2
 }
 
-# A sent carbon of what J2 wrote to romeo: $content sealed in a :2
-# envelope (to romeo and to us), $outer beside it.
-proc ::test::omemoclient::phoneSends {J2 id content {outer {}}} {
+# What J2 wrote to romeo: $content sealed in a :2 envelope (to romeo and to
+# us), $outer beside it; phoneSends feeds its sent carbon.
+proc ::test::omemoclient::phoneStanza {J2 id content {outer {}}} {
     variable JBARE; variable ROMEO
     set pt [::tacky::core::xml::write [j envelope -ns urn:xmpp:sce:1 {
         j content { foreach n $content { j #as-is $n } }
@@ -3259,11 +3259,14 @@ proc ::test::omemoclient::phoneSends {J2 id content {outer {}}} {
         j from -jid $JBARE
     }]]
     set r [$J2 encrypt v2 [list $ROMEO] [encoding convertto utf-8 $pt]]
-    c conn feed [carbon sent [j message -from $JBARE/phone -to $ROMEO -type chat -id $id {
+    return [j message -from $JBARE/phone -to $ROMEO -type chat -id $id {
         j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
         j encryption -ns urn:xmpp:eme:0 -namespace urn:xmpp:omemo:2
         foreach n $outer { j #as-is $n }
-    }]]
+    }]
+}
+proc ::test::omemoclient::phoneSends {J2 id content {outer {}}} {
+    c conn feed [carbon sent [phoneStanza $J2 $id $content $outer]]
     settleClient
 }
 
@@ -4597,6 +4600,43 @@ test omemo-client-a-reaction-stays-clear-to-a-0.3-device {a chat on 0.3 alone, a
         lappend out [lmap s [::test::omemoclient::toRomeo] { ::test::omemoclient::tags $s }]
     } -result {{{origin-id reactions store}} {v2 legacy} {{origin-id reactions store}}}
 
+test omemo-client-a-sealed-reaction-changed-past-a-0.3-device {our reaction went out sealed, then romeo gets a device on OMEMO 0.3 alone: a change of it and taking it back go in one stanza, sealed for his OMEMO 2 devices, which refuse a clear one in place of a sealed, with the same set in the clear beside it for the other and no XEP-0380 hint; waiting for keys and a restart in between do not change that} \
+    {*}$::test::omemoclient::common -body {
+        set out {}
+        set id [::test::omemoclient::mango]
+        ::test::omemoclient::reactMango 👍
+        ::test::omemoclient::romeoDevice 4343
+        set dev $::test::omemoclient::RDEV
+        ::test::omemoclient::romeoLists [list $dev 4343] [list $dev]
+        foreach p {legacy v2} {
+            c omemo FetchDevicelist $::test::omemoclient::ROMEO $p [list apply {args {}}]
+        }
+        ::test::omemoclient::settleClient
+        ::test::omemoclient::sendRomeo "both"
+        c conn clear
+        set look {{id} { lmap s [::test::omemoclient::toRomeo] {
+            set in [::test::omemoclient::reactionIn [::test::omemoclient::v2Content $s]]
+            set beside [::test::omemoclient::reactionIn $s]
+            list [::test::omemoclient::tags $s] [expr {[lindex $in 0] eq $id && $in eq $beside}] [lindex $in 1]
+        } }}
+        ::test::omemoclient::reactMango 🎉
+        lappend out {*}[apply $look $id]
+        c conn clear
+        ::test::omemoclient::stubSeal TACKY_OMEMO_NOT_READY
+        try { ::test::omemoclient::reactMango 👍 🎉 } finally { ::test::omemoclient::unstubSeal }
+        set [c.message info vars HeldReactions] {}
+        c.message ReadHeldReactions
+        c message FlushHeldReactions
+        update
+        lappend out {*}[apply $look $id]
+        # A reaction to another message, none of ours sealed there: clear alone.
+        c conn clear
+        c message react -chat $::test::omemoclient::ROMEO -emoji 👍 \
+            -id [dict get [lindex [::test::omemoclient::said $::test::omemoclient::ROMEO] end] id]
+        update
+        lappend out [lmap s [::test::omemoclient::toRomeo] { ::test::omemoclient::tags $s }]
+    } -result {{{origin-id encrypted reactions store} 1 {👍 🎉}} {{origin-id encrypted reactions store} 1 {}} {{origin-id reactions store}}}
+
 test omemo-client-a-reaction-stays-clear-past-our-own-0.3-device {a peer on OMEMO 2 and our own other device on 0.3 alone: the reaction goes once, in the clear, which that device reads by carbon} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::mango
@@ -4698,14 +4738,14 @@ test omemo-client-a-waiting-reaction-survives-a-restart {a reaction still waitin
             lappend out [llength [::test::omemoclient::bodilessToRomeo]]
             set results {}
             if {$newer} {
+                set J2 [::test::omemoclient::ownPhone]
+                set theirs [::test::omemoclient::phoneStanza $J2 other [list [::test::omemoclient::reactionNode $id 🙈]]]
+                $J2 destroy
                 lappend results [j result -ns urn:xmpp:mam:2 -id arc-newer {
                     j forwarded -ns urn:xmpp:forward:0 {
                         j delay -ns urn:xmpp:delay -stamp [clock format [expr {[clock seconds] + 5}] \
                             -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
-                        j message -type chat -id other -from $::test::omemoclient::JBARE/phone \
-                                -to $::test::omemoclient::ROMEO {
-                            j #as-is [::test::omemoclient::reactionNode $id 🙈]
-                        }
+                        j #as-is $theirs
                     }
                 }]
             }
@@ -4834,26 +4874,122 @@ test omemo-client-a-sealed-reaction-opened-live-is-known-by-the-archives-id {rom
     } -result {drop 0 {👍 0}}
 
 # A device before 1.5.0 (or one in a chat a 0.3 device has joined) sends its
-# changes in the clear, so a clear set is taken after a sealed one, as a
-# clear timer is, and unlike a clear correction or retraction: refused, the
-# reaction taken back on the sender's older device would stay for good. The
-# server can write one, which changes an emoji and no word.
-test omemo-client-a-clear-reaction-after-a-sealed-one-is-taken {romeo's set sealed, then changed and taken back in the clear by a device that does not seal them: each replaces the one before, one set per person} \
+# reactions in the clear, and so can the server in anybody's name: a clear set
+# is taken where the person sealed none on the message, told as `unsealed`,
+# and never replaces a sealed one, whichever comes first (since 1.5.0-rc2).
+
+# romeo's clear set {emoji ...} on message $id: live, or with $at (seconds
+# from now) the archive's.
+proc ::test::omemoclient::clearSet {id emojis {at ""} {from ""}} {
+    variable ROMEO; variable JFULL; variable JBARE
+    if {$from eq ""} { set from $ROMEO/old }
+    set n [incr ::test::omemoclient::seq]
+    set to [expr {[jid bare $from] eq $JBARE ? $ROMEO : $JFULL}]
+    readSet [j message -from $from -to $to -type chat -id c$n {
+        j #as-is [reactionNode $id {*}$emojis]
+        j stanza-id -ns urn:xmpp:sid:0 -id csid-$n -by $JBARE
+        j store -ns urn:xmpp:hints
+    }] $at
+}
+proc ::test::omemoclient::sealedSet {id emojis {at ""}} {
+    readSet [romeoSendsBodiless [list [reactionNode $id {*}$emojis]]] $at
+}
+proc ::test::omemoclient::readSet {m at} {
+    variable ROMEO
+    if {$at eq ""} {
+        c conn feed $m
+    } else {
+        set v [c message ParseResultNode [j result -ns urn:xmpp:mam:2 -id [xsearch $m stanza-id -get @id] {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp [clock format [expr {[tacky::clock seconds] + $at}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+                j #as-is $m
+            }
+        }] $ROMEO]
+        c message ApplyPatchVerdict $ROMEO $v 1
+    }
+    settleClient
+}
+# {emoji unsealed} of each reaction on his mango.
+proc ::test::omemoclient::unsealedOnMango {} {
+    set out {}
+    dict for {e r} [dict getdef [lindex [said $::test::omemoclient::ROMEO] 0] reactions {}] {
+        lappend out $e [dict getdef $r unsealed -]
+    }
+    return $out
+}
+
+test omemo-client-a-clear-reaction-does-not-replace-a-sealed-one {romeo's set sealed; one in the clear in his name neither changes it nor takes it back, live or from the archive, and a sealed one still does} \
     {*}$::test::omemoclient::common -body {
         set id [::test::omemoclient::mango]
-        c conn feed [::test::omemoclient::romeoSendsBodiless [list [::test::omemoclient::reactionNode $id 👍]]]
-        ::test::omemoclient::settleClient
-        set out [list [::test::omemoclient::onMango]]
-        foreach set {🎉 {}} {
-            c conn feed [j message -from $::test::omemoclient::ROMEO/old -to $::test::omemoclient::JFULL -type chat -id c[incr ::test::omemoclient::seq] {
-                j #as-is [::test::omemoclient::reactionNode $id {*}$set]
-                j store -ns urn:xmpp:hints
-            }]
-            update
-            lappend out [::test::omemoclient::onMango]
-        }
-        set out
-    } -result {{👍 0} {🎉 0} {}}
+        ::test::omemoclient::sealedSet $id 👍
+        set out [list [::test::omemoclient::unsealedOnMango]]
+        ::test::omemoclient::clearSet $id 🙈
+        ::test::omemoclient::clearSet $id {}
+        ::test::omemoclient::clearSet $id 🙈 60
+        ::test::omemoclient::clearSet $id {} 120
+        lappend out [::test::omemoclient::unsealedOnMango]
+        ::test::omemoclient::sealedSet $id 🎉
+        lappend out [::test::omemoclient::unsealedOnMango]
+        ::test::omemoclient::sealedSet $id {}
+        ::test::omemoclient::clearSet $id 🙈
+        lappend out [::test::omemoclient::unsealedOnMango]
+    } -result {{👍 -} {👍 -} {🎉 -} {}}
+
+foreach {::test::omemoclient::name ::test::omemoclient::order} {
+    clear-live-then-sealed-live         {clear "" sealed ""}
+    sealed-live-then-clear-live         {sealed "" clear ""}
+    clear-live-then-sealed-archived     {clear "" sealed -3600}
+    sealed-archived-then-clear-live     {sealed -3600 clear ""}
+    clear-archived-then-older-sealed    {clear -60 sealed -3600}
+    sealed-archived-then-newer-clear    {sealed -3600 clear -60}
+} {
+    test omemo-client-the-sealed-reaction-stands-$::test::omemoclient::name \
+        "of a sealed and a clear set in romeo's name the sealed one stands ($::test::omemoclient::name)" \
+        {*}$::test::omemoclient::common -body {
+            set id [::test::omemoclient::mango]
+            foreach {kind at} $::test::omemoclient::order {
+                ::test::omemoclient::${kind}Set $id [dict get {clear 🙈 sealed 👍} $kind] $at
+            }
+            ::test::omemoclient::unsealedOnMango
+        } -result {👍 -}
+}
+unset ::test::omemoclient::name ::test::omemoclient::order
+
+test omemo-client-a-clear-reaction-of-an-older-device-is-taken-and-told {romeo's device seals none: his set in the clear on his OMEMO message is taken, changed and taken back, and told as unsealed, in <Reactions> too} \
+    {*}$::test::omemoclient::common -body {
+        set id [::test::omemoclient::mango]
+        ::test::omemoclient::clearSet $id 👍
+        set out [list [::test::omemoclient::unsealedOnMango]]
+        set ::_emitted {}
+        ::test::omemoclient::clearSet $id {👍 🎉}
+        lappend out [::test::omemoclient::unsealedOnMango] \
+            [llength [lmap e $::_emitted { if {[string first unsealed $e] < 0 || "<Reactions>" ni $e} continue; set e }]]
+        ::test::omemoclient::clearSet $id {}
+        lappend out [::test::omemoclient::unsealedOnMango]
+    } -result [list [list 👍 romeo@montague.lit] [list 👍 romeo@montague.lit 🎉 romeo@montague.lit] 1 {}]
+
+test omemo-client-a-clear-reaction-in-our-name-does-not-replace-ours {our reaction sent sealed: one in the clear from our own account, which the server can write, neither changes it nor takes it back; our own next one does} \
+    {*}$::test::omemoclient::common -body {
+        set id [::test::omemoclient::mango]
+        ::test::omemoclient::reactMango 👍
+        ::test::omemoclient::clearSet $id 🙈 60 $::test::omemoclient::JBARE/old
+        ::test::omemoclient::clearSet $id {} 120 $::test::omemoclient::JBARE/old
+        set out [list [::test::omemoclient::unsealedOnMango]]
+        ::test::omemoclient::reactMango 🎉
+        lappend out [::test::omemoclient::unsealedOnMango]
+        ::test::omemoclient::reactMango 👍 🎉
+        lappend out [::test::omemoclient::unsealedOnMango]
+    } -result {{👍 -} {👍 - 🎉 -} {}}
+
+test omemo-client-our-clear-reaction-is-told-and-our-older-device-may-change-it {romeo has a device on OMEMO 0.3 alone, so ours goes in the clear: it is told as unsealed, and our other device's clear one replaces it} \
+    {*}$::test::omemoclient::common -body {
+        set dev $::test::omemoclient::RDEV
+        set id [::test::omemoclient::mango [list $dev] {}]
+        ::test::omemoclient::reactMango 👍
+        set out [list [::test::omemoclient::unsealedOnMango]]
+        ::test::omemoclient::clearSet $id 🎉 60 $::test::omemoclient::JBARE/old
+        lappend out [::test::omemoclient::unsealedOnMango]
+    } -result [list [list 👍 juliet@capulet.lit] [list 🎉 juliet@capulet.lit]]
 
 test omemo-client-a-clear-reaction-beside-a-sealed-one-is-not-read {a <reactions/> a server puts beside an OMEMO 2 envelope that opens is not taken: the sealed one alone counts} \
     {*}$::test::omemoclient::common -body {

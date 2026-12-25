@@ -799,8 +799,11 @@ tacky::type tacky_muc {
     method ReplayPm {room node} {
         if {[$client has message]
                 && ![catch {$client message PmReplay $node} took] && $took} return
-        # One of no row (a reaction, a correction, a marker) to a room out
-        # for now waits on, for the next self-presence.
+        # A reaction, a correction or a retraction (no row): made again once
+        # the room's catch-up has not shown it.
+        if {[$client has message] && [$client message OpReplay $node]} return
+        # One of no row (a marker) to a room out for now waits on, for the
+        # next self-presence.
         if {[$client has message] && [$self WaitsOutside $room]} {
             $client message HoldRoomOp $room [xsearch $node -get @id] $node
             return
@@ -857,6 +860,8 @@ tacky::type tacky_muc {
                 jlog warn "$room: a held message not failed: $took"
             } elseif {$keep && !$took} {
                 $client message HoldRoomOp $room [xsearch $node -get @id] $node
+            } elseif {!$took} {
+                $client message ChangeFailed [xsearch $node -get @id] not-in-room $text
             }
         }
     }
@@ -5099,15 +5104,17 @@ tacky::type tacky_muc {
     # gave the id to somebody else: "" for the one it named first, a real
     # JID for a later holder, "?" where it came between the last message
     # known for the first one's and the change of hands as seen here, and
-    # may be either's. By the message's stamp, the archive's.
+    # may be either's. By the message's stamp: the archive's, or the
+    # room's own in the history of a join (message TrustedStamp), as any
+    # sender can put a <delay/> on a live message, in anybody's name. A
+    # message with neither is "?".
     method OccupantHeld {roomJid occId stanza} {
         set taken [$self TakenOccupant $roomJid $occId]
         if {$taken eq ""} { return "" }
         lassign $taken after holders
         set ts [dict getdef $stanza archived_at ""]
         if {$ts eq ""} {
-            set ts [ParseTimestamp [lindex [xsearch $stanza delay -ns urn:xmpp:delay -gather @stamp] 0]]
-            catch {set ts [$client message FromServerClock $ts]}
+            if {[catch {$client message TrustedStamp $roomJid?join $stanza} ts]} { set ts "" }
         }
         if {![string is wide -strict $ts]} { return "?" }
         if {$ts <= $after} { return "" }

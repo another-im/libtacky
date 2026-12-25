@@ -93,6 +93,28 @@ foreach start [dict keys $up_starts] {
         } -result {5 {{location {} {}} {text v2 {}} {omemo_session {} {}} {unreadable {} run}} 2 text}
 }
 
+test messagestore-upgrade-keeps-reactions-of-unknown-seal {a store from before reactions said who sealed them keeps its set, tells nothing of its seal, and a sealed one replaces it for good} \
+    -setup {
+        set path [file join $up_dir seal.db]
+        file delete -force $path
+        tacky_store create up_mk -path $path
+        set a [up_mk account_id juliet@example.com]
+        [up_mk db] eval {INSERT INTO chat_message (account_id, chat_jid, timestamp, body, server_id, encryption)
+                         VALUES ($a, 'bob@example.com', 7, 'old', 's1', 'omemo');
+                         INSERT INTO message_reaction (account_id, chat_jid, target_id, sender_id, sender_label, emojis, ts)
+                         VALUES ($a, 'bob@example.com', 's1', 'bob@example.com', 'bob', '👍', 9);
+                         ALTER TABLE message_reaction DROP COLUMN seal}
+        up_mk destroy
+        tacky_store create up_store -path $path
+        tacky_messagestore create up_ms -store up_store -account $a
+    } -cleanup up_close -body {
+        set b bob@example.com
+        set out [list [up_ms reactionsForMessage $b 7]]
+        up_ms applyReaction $b s1 $b bob 0 🎉 5 server {} $b
+        up_ms applyReaction $b s1 $b bob 0 🙈 99 server {} -
+        lappend out [up_ms reactionsForMessage $b 7]
+    } -result {{👍 {reactors bob mine 0}} {🎉 {reactors bob mine 0}}}
+
 test messagestore-upgrade-keeps-a-test-builds-versions {a v3 store whose rows got omemo_profiles in place keeps them through the v3 -> v4 step} \
     -setup {
         set path [file join $up_dir kept.db]

@@ -880,7 +880,10 @@ The server's ack of a refused copy settles nothing (RefusedUnacked).
 bookmarks:<JoinOver> (the bus's alone) is the last word on a room and fails
 what waited, as leaving it does and RoomWaitMs (30 min), counted from the
 first connect that found the room out, over streams and restarts
-(RoomSince); at a connect the room's answer to the join comes first. Not held: a room
+(RoomSince); at a connect the room's answer to the join comes first, and
+before rows fail at the bound the room is asked once more out of turn, unless
+it refused us within the last minute (RoomAsks), as bookmarks' own joins are
+up to half an hour apart by then. Not held: a room
 that takes a line from outside (muc TakesFromOutside): MUC/Sub, and a MUX
 room whose member we are, whose service sends the sender nothing back, so
 the server's ack and the archive are all there is. A refusal for what the
@@ -904,10 +907,28 @@ asks for the join at once (bookmarks JoinSoon, JoinAgainMs after the last
 failure at the soonest); a service that is not there is tried after 5 and
 15 s before JoinRetryMs, each wait spread by chance (JoinSpread). Waits for
 what only the join brings count from the join (muc OutForNow: omemo
-ChannelWait, matrix NativeWait). Reactions wait in HeldReactions,
-corrections and retractions in RoomOps, both in the store; a chat state is
+ChannelWait, matrix NativeWait). Corrections, retractions and reactions wait
+as below ("Changes that wait"); a chat state is
 not sent, a read marker waited already (RoomHeld). Unit: test_room_out.tcl,
 whose service counts what it took; rig: integration/test_mucservice.tcl.
+
+**Changes that wait (since 1.5.0-rc2).** A correction, a retraction or a
+reaction has no row to be pending, so each is kept by message.tcl until the
+server has it: corrections and retractions in `Ops` (module_state
+`message_ops`; rc1's `message_room_ops` is read once), reactions in
+HeldReactions (`reactions_held`). Kept is what the user did, built and sealed
+when it leaves. `OpWired` (memory) says which the session has; the rest wait.
+Over: SM's ack or, without SM, the write (ChangesDone); its id seen in the
+archive or a room (ChangesSeen); refused or never to be encrypted, undone
+(FailOp); the message deleted or taken back here (CancelChanges), or edited
+since by another device (TryEdit). FlushHeld sends lines and changes by time
+(LineBefore, ChangeBefore), after the chat's archive is read (Quiet) for what
+was made before this stream. A later correction or set replaces one that has
+not left (RecallOp: `conn withdraw` while there is no stream), and a chat put
+under encryption meanwhile takes the clear ones back so (RecallClear). A line
+never built (NeverBuilt) takes its correction in and is not sent once taken
+back. Matrix, Delta Chat, OTR and mtproto chats go by their modules, OpenPGP
+by this. Unit: test_offline_changes.tcl, test_room_out.tcl.
 
 **A room's history torn after an absence (the report of 2026-12-09, since
 1.3.8).** discuss@conference.another.im on a PC back after eight hours:
@@ -1234,7 +1255,16 @@ retries follow an error or the iq's 60 s. A marked row's stamp stays
 is shown `unknown` (messagestore RowToDict `encryption_shown`, written as
 `encryption` by tacky::core::wire alone; `<Status>` names what it goes
 under when judged). A row failed `room_unknown` is judged by the room at
-the user's retry (message UnknownRetry).
+the user's retry (message UnknownRetry). A room whose switch the user has on
+is not pending (the switch is before the rule), and one that never says what
+it is ends the same way, in PlanRoom, its words naming the switch; a row
+written so is not UnknownRetry's: it never goes in the clear by itself.
+
+**A room's bare address is no chat (since 1.5.0-rc2).** message
+`RefuseRoomAddress` refuses what is written to the bare JID of a known room
+(muc, bookmarks, MUC/Sub, mux `IsRoomHere`), `{TACKY_MESSAGE ROOM_ADDRESS}`,
+naming `<room>?join`. Not by the domain, which a gateway's people share, and
+never for a contact in the roster.
 
 **"Who reads the room is not known" is not "nobody" (2026-12-24, since
 1.5.0-rc1).** muc `MemberList` answers `presence` or `partial` (lists
@@ -1835,7 +1865,7 @@ says, which omemo.tcl LEGACY_OUTSIDE reads on the way in with a
 (LEGACY_PATCHES). Our own 0.3-only devices do not count for the :2-only
 form (since 1.2.8, interop#25 S14: they are left out of the envelope and
 apply the bare `<retract/>` by carbon). One whose keys are not there is
-held like a parked message (HeldRetractions, RetractionHoldMs) and then
+held like a parked message (TryRetraction, RetractionHoldMs live) and then
 goes as the bare `<retract/>`. The user: "keep it, but add a privacy
 setting which is on by default": the account setting `retract_hint`
 (unset or not `0`: on) keeps the bare `<retract id/>` beside the
@@ -1856,14 +1886,30 @@ No rig server names the feature: the sealed path is unit-tested only.
 reaction is sealed wherever everybody who has to read it has OMEMO 2, in
 rooms and MUX channels too. message.tcl SendReactions plans it as a
 message (`omemo encrypt_bodiless`) and asks no server; one device on 0.3
-alone, ours among them, sends it in the clear, once. It has no `<body/>`
+alone, ours among them, sends it in the clear, once -- unless our set on that
+message went sealed before (`message_reaction.seal`, HeldReactions' `sealed`):
+readers of that take no clear one in its place, so it goes sealed for the
+OMEMO 2 devices with the clear set beside it for the rest, one stanza without
+the XEP-0380 marker, as a shared pin does (ReactionForm). A reader that opens
+the envelope (1.4 too) drops what is beside it. It has no `<body/>`
 beside the envelope, as a sealed retraction or timer has none: mod_apush
 and callinbox.tcl count an OMEMO 2 message with a body as a new message.
-HeldReactions keeps what waits for keys, in the store. A clear reaction
-still replaces a sealed one: 1.4 and 1.5.0-beta1 send every room reaction
-in the clear, and refusing theirs would leave a reaction taken back on an
-older device standing for good. To be made strict, as SealedPatchOk is,
-once those versions are gone.
+HeldReactions keeps what waits for keys, in the store. What comes in the
+clear the server can have written, so (since 1.5.0-rc2, the owner: the
+forging ends) `message_reaction.seal` keeps who sealed each set (message.tcl
+SealedBy) and messagestore applyReaction lets a sealed set replace a clear
+one, never a clear one a sealed one, and a sealed one only one of the same
+JID, in whatever order they come. A clear one where that person sealed none
+on that message is still taken, since 1.4 and 1.5.0-beta1 send every room
+reaction so and any version does in a chat with a 0.3 device, and told in
+`Reaction.unsealed`. Neither a device list, disco#info nor caps lets a clear
+one past: the server writes or withholds all three. Nor does "this person
+seals in this chat" refuse the clear ones on other messages: it would lose
+those of their 1.4 device, of a chat a 0.3 device joined, and all from before
+their upgrade that a new device reads in the archive. The price, known: a
+sealed reaction changed or taken back later in the clear (on a 1.4 device,
+or in a chat whose encryption was switched off since) stands for those who
+read the sealed one.
 
 **The record of an own OMEMO send (2026-11-09, since 1.2.5, interop#9
 C41).** The stored readable record (`raw_xml`, the XML view) of a message

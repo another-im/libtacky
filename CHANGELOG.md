@@ -2,10 +2,11 @@
 
 ## 1.5.0-rc2 — 2026-12-25
 
-The second release candidate of 1.5: faults mended, one option for encrypted
-rooms, and a smaller default build. **A build now carries OMEMO alone unless
+The second release candidate of 1.5: faults mended, two of them of security,
+mentions in encrypted rooms that reach a sleeping phone, a bound on a
+message's size, and a smaller default build. **A build now carries OMEMO alone unless
 told otherwise** (the first entry): whoever builds libtacky and wants Matrix,
-OTR, LiveKit or OpenPGP names them. The feature freeze stands.
+OTR, LiveKit or OpenPGP names them.
 
 Breaking
 - **A build carries OMEMO alone unless told otherwise.** Up to
@@ -30,13 +31,66 @@ Breaking
 
 Added
 - `push set_target` and `push set_public_target` take `-sealedMentions 1`
-  (off unless asked): a mention inside an OMEMO 2 or Megolm message is
+  (off unless asked): a mention inside an OMEMO or Megolm message is
   invisible to the server, so an encrypted room set to "mentions only" got no
-  push for one. With the option every message of such a room is pushed marked
-  quiet, and `push decrypt_envelope` answers `fetch` true: the host shows
-  nothing for it, connects, and lets `notify <Notify>` tell a mention. The
-  server learns nothing it did not know. It costs a wake for each push, and a
-  locked phone is told nothing before it is unlocked.
+  push for one. With the option the device is woken for them. Where the
+  account's server names `https://ns.another.im/push/sealed/0` that is one
+  silent push for all such rooms, at most once in the server's window (the
+  flag `apushSealed` in the enable; a target with an
+  `apushEncryptionPublicKey`); elsewhere every message of such a room is
+  pushed marked quiet. `push decrypt_envelope` answers `fetch` true for both,
+  for the first with kind `sealed`: the host shows nothing for it, connects,
+  and lets `notify <Notify>` tell a mention.
+- **An encrypted group message says beside the ciphertext whether it names
+  somebody**: `<mention xmlns='https://ns.another.im/hints/0' any='1|0'/>`
+  (docs/protocol/hints-0.md, 4.4), 1 for a mention of any kind or a reply, in
+  OMEMO and in Megolm between XMPP accounts. A push service that knows it
+  need not wake every phone of such a room to find out, and wakes at once for
+  a 1. The servers learn that somebody is named, never who; in a room of a few
+  that may be as good as a name. Such a wake brings `any`, `chat`, `name`,
+  `id` and `t` in `push decrypt_envelope`, so a locked phone can say in which
+  room somebody was mentioned.
+- **A message has a size it is read up to: 256 KiB and 8192 elements**, live,
+  from the archive, as a carbon and in a room; what most servers take from a
+  client. A larger one is not dropped without a word: a notice stands in its
+  place, with the sender and the time, `encryption` `unreadable:too-large`;
+  draw it without a lock. The setting `message_max_kib` changes it (10 to
+  1024, 0 for the stream's own 1 MiB). docs/using.md, "Large messages". A
+  part of issue #157.
+- **A mention in a MUX channel you never opened arrives after an absence too.**
+  The service has the archive keep the copy it sends to whoever is named, and
+  the catch-up now files it in its channel at the time it was said, told as
+  `message <New>` with `mentions_me` 1, once however often it comes. Before,
+  only a push told of it. At a new device's first reading such copies are
+  history and are not told. It takes a MUX that marks the copy `<store/>`
+  (after 0.4.0-rc1).
+- **`mucservice`: a session can be let into a room without being shown its crowd.** `alone 1` in the member dict that a backend's `admit` answers has that session get its own occupant's presence and no other's, at the join and later; messages, reactions and chat states are not affected. It is each session's own, taken anew at every join. Without the key nothing on the wire differs. (tacky/xmpp/mucservice/README.md, "Alone")
+
+Security
+- **A build without Megolm sends nothing in the clear into a chat that was
+  encrypted with it.** On a store used by a full build and then opened by one
+  without `WITH_OLM=1` (the default since 1.5.0-rc2), such a chat was taken
+  for an ordinary one. Writing, files, corrections, reactions and forwards
+  there are refused with `{TACKY NOT_BUILT olm}` now, as in the other chats
+  whose encryption a build lacks. (1.3.0 to 1.5.0-rc1 built with `WITH_OLM=0`
+  have the fault.)
+- **A server can no longer change or take back an encrypted reaction in
+  somebody's name.** Since 1.5.0 a reaction goes inside the OMEMO 2
+  envelope, but one in the clear, which the server can write, still
+  replaced it. Now the store keeps who sealed each reaction: a clear one
+  never replaces or takes back a sealed one of the same person, ours
+  included, live or from the archive, in 1:1 chats, rooms and MUX
+  channels, whichever comes first; and a sealed one is replaced only by
+  one the same account sealed.
+- Where a person sealed none on a message, a clear reaction to it is
+  still taken, since clients before 1.5.0 and chats with an OMEMO 0.3
+  device send them so; the server can write such a one. It is told:
+  `Reaction.unsealed` names those of `reactors` whose reaction to an
+  encrypted message came (or, ours, went) in the clear. Left out when
+  there is none, and for reactions stored by an earlier version.
+- Known limit: a sealed reaction changed or taken back later in the clear (on
+  a device before 1.5.0-rc2, or in a chat whose encryption was switched off
+  since) stays as it was for those who read the sealed one.
 
 Fixed
 - A device of the user's own that they had not verified could shut their
@@ -134,6 +188,38 @@ Fixed
   when one very long line followed a short one.
 - A Delta Chat file whose message was taken back or deleted here before the
   file came leaves no bytes on the disk.
+- **A correction made with no connection in an encrypted chat waits, as a reaction or a retraction does.** It was refused at once ("could
+  not be encrypted: device list fetch in flight"). The message shows it at once; it leaves once, encrypted, when the keys are here, before
+  what was written after it. If nobody can read it then, or the user switched the encryption off meanwhile, the message goes back to what
+  it said, with `message <EditRefused>` (`-condition encrypt`).
+- **A correction, a reaction or a retraction made with no connection is not lost when the app ends before the next one.** It is kept, and
+  leaves once after the restart, in order with the messages before and after it, in 1:1 chats, rooms and channels, in the clear, under
+  OMEMO and under OpenPGP. It does not go again when the server's archive or the room has it already, goes encrypted when the chat is by
+  then, and does not go when the message was deleted here, taken back, or edited since on another device.
+- A message still waiting for its keys that is corrected goes as it reads now, without a correction, and one taken back does not go at all.
+- A retraction in an encrypted chat made with no connection waits for the connection; it went without encryption after 30 seconds.
+- **Our encrypted reaction can be changed and taken back after an OMEMO 0.3 device joined the chat.** The change went in the clear alone,
+  which those who had read the encrypted one refuse now. It goes in one message: encrypted for the OMEMO 2 devices, and beside it in the
+  clear for the 0.3 one, which can read it no other way.
+- **A `<delay/>` of the sender's own no longer passes the later holder of an occupant id off as the first.** Where a room gave somebody's
+  occupant id to another person, a live message with an old `<delay/>` was judged by it, and a correction, retraction or reaction took
+  effect on the first holder's messages. Only the archive's stamp and the room's own in the history of a join count now; any other such
+  message is nobody's known.
+- **A line in a room whose OMEMO switch is on and that never says what it is does not wait without end.** It fails `room_unknown` after 30 s
+  of a live connection, as in a room not heard before, and its `error` names the switch; the room is asked again meanwhile. Such a line is
+  never sent in the clear by a retry: `resend` with `plaintext` 1 alone does that.
+- **A room's service that comes back late still gets the lines that waited.** The joins made by themselves are 10 and 30 minutes apart
+  by then, so a line failed at its 30 minutes although the room would have taken us. The room is asked once more before that.
+- **A message to a room's bare address is refused with words that name its chat**, `room@service?join` (errorcode
+  `{TACKY_MESSAGE ROOM_ADDRESS}`): `send` and what sends through it, `send_file`, `send_album`, `forward`, `edit`, `react`. It was
+  planned as a person's chat and failed "no devices on ... device lists". Only an address known here as a room's is refused; people at a
+  gateway that also serves rooms, and roster contacts, are written to as before.
+- A new device (or one that was away while the account joined a room on
+  another) files the mentions in unopened MUX channels that it read in the
+  archive before it had heard of the room.
+- Reading and showing a message with very many marks, links or fallback spans
+  costs less, and the number looked at is bounded (512 elements; 64 are kept,
+  as before). Ordinary messages are read as they were. A part of issue #157.
 
 Tests
 - The gate builds the default set too, as a third lane beside the two with

@@ -566,3 +566,61 @@ test push-mute-sealed-mentions-are-kept-and-taken-back \
         list $kept [sealed_lists asks] [dict exists [lindex [$::_client push targets] 0] sealedMentions] \
             [catch {sealed_target asks -sealedMentions maybe} err] $err
     } -result {{alice@example.com {secret@conf.example.com bob}} {{{open@conf.example.com bob} {secret@conf.example.com bob}} alice@example.com} 0 1 {push set_target: -sealedMentions must be a boolean}}
+
+# The server that knows the flag for such rooms (https://ns.another.im/push/sealed/0).
+proc sealed_disco {features} {
+    foreach iq [$::_client conn get_written] {
+        if {![llength [xsearch $iq query -ns http://jabber.org/protocol/disco#info]]
+                || [xsearch $iq -get @to] ne [jid bare [$::_client cget -jid]]} continue
+        $::_client conn feed [j iq -type result -id [xsearch $iq -get @id] -from [xsearch $iq -get @to] {
+            j query -ns http://jabber.org/protocol/disco#info { foreach f $features { j feature -var $f } }
+        }]
+    }
+}
+proc sealed_own {node} {
+    foreach e [lreverse [mute_enables]] {
+        lassign $e n fields
+        if {$n eq $node} { return [mute_field $fields apushSealed] }
+    }
+    return none
+}
+
+test push-mute-sealed-rooms-by-the-servers-flag \
+    {the account's server names push/sealed/0: the target that asked is enabled with apushSealed 1 and the encrypted room mentions-only beside the clear one, one without a device key and one that did not ask without the flag; the session after sends the same at once, one enable; a server that no longer names it gets the quiet list again} \
+    {*}$mute_common -body {
+        # (the first session's question, answered before its frames are dropped)
+        sealed_disco {urn:xmpp:push:0}
+        sealed_rooms
+        sealed_target plain
+        sealed_target asks -sealedMentions 1
+        $::_client push set_target -serviceJid push.example.org -node keyless -options {pushModule exampleIOSprod} -sealedMentions 1
+        set out {}
+        set base {urn:xmpp:push:0 https://ns.another.im/push/apush/0}
+        foreach features [list [concat $base https://ns.another.im/push/sealed/0] [concat $base https://ns.another.im/push/sealed/0] $base] {
+            $::_client conn fire_disconnect gone
+            $::_client conn clear
+            $::_client conn fire_ready 0
+            update
+            sealed_disco $features
+            foreach iq [$::_client conn get_written] { catch {$::_client conn feed [j iq -type result -id [xsearch $iq -get @id]]} }
+            mute_quiet
+            lappend out [llength [lsearch -all -index 0 [mute_enables] asks]] [sealed_own asks] [lsort [lindex [sealed_lists asks] 0]] [lsort [lindex [sealed_lists asks] 1]] [sealed_own plain] [sealed_own keyless]
+        }
+        set out
+    } -result {2 1 {{open@conf.example.com bob} {secret@conf.example.com bob}} alice@example.com - - 1 1 {{open@conf.example.com bob} {secret@conf.example.com bob}} alice@example.com - - 2 - {{open@conf.example.com bob}} {alice@example.com {secret@conf.example.com bob}} - -}
+
+test push-mute-sealed-wake-of-a-named-somebody-names-the-room \
+    {the server's wake for a message whose sender says that it names somebody: any, the room and its name are passed on as they came, with fetch} \
+    {*}$mute_common -body {
+        set pub [binary decode base64 [$::_client push encryption_public_key_base64]]
+        set json {{"v":2,"kind":"sealed","account":"user@test.example.com","id":"m9","any":true,"t":1798160000000,"chat":"secret@conf.example.com","name":"Secret"}}
+        set s [$::_client push decryptEnvelope [tacky::crypto::box_seal apush-v2 $pub [encoding convertto utf-8 $json]]]
+        list [lmap k {kind any fetch chat name id} { dict get $s $k }]
+    } -result {{sealed true true secret@conf.example.com Secret m9}}
+
+test push-mute-sealed-wake-names-no-room \
+    {the envelope of the one wake for all such rooms, kind `sealed`, no chat: fetch, and nothing of a room; the field is the module's own to fill} \
+    {*}$mute_common -body {
+        list [sealed_envelope kind {"sealed"}] \
+            [catch {$::_client push set_target -serviceJid push.example.org -node n -options {pushModule m apushSealed x}} err] $err
+    } -result {true 1 {push set_target: -options must not set apushSealed (the push module fills it)}}

@@ -421,6 +421,35 @@ test ox-a-reply-an-edit-a-reaction-and-a-retraction-are-sealed {
     lappend out [xsearch $s retract -get node] [dict get [::oxf::last e ann@example.net] retracted]
 } -result {1 1 {} {a better answer} 2 {} urn:xmpp:openpgp:0 1 {} 1}
 
+test ox-a-correction-made-off-line-is-sealed-and-goes-once {
+    a correction and a retraction made with no connection in a chat under OpenPGP: shown at once, then once each inside the envelope, nothing of them in the clear
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    foreach b {one two} {
+        ::oxf::say c $b
+        # The server has it.
+        {*}[c conn cget -onacked] [list [::oxf::hand c e]]
+    }
+    foreach r [::oxf::rowsOf c bob@example.org] { lappend ids [dict get $r id] }
+    set ::oxf::Dropped {}
+    c conn fire_disconnect gone
+    update
+    c message edit -chat bob@example.org -id [lindex $ids 0] -body "one, better"
+    c message retract -chat bob@example.org -id [lindex $ids 1]
+    set out [list [lmap r [::oxf::rowsOf c bob@example.org] { dict get $r body }]]
+    c conn fire_ready 0
+    ::oxf::pump
+    set ::_client c
+    catch { tacky_mam_answer [tacky_account_query] {} true c }
+    ::oxf::pump
+    c message RetryPending "" 1
+    ::oxf::pump
+    lappend out [llength $::oxf::Dropped] [lmap d $::oxf::Dropped {
+        set s [lindex $d 1]
+        list [llength [xsearch $s openpgp]] [string match "*better*" [::tacky::core::xml::write $s]] [llength [xsearch $s replace]]
+    }]
+} -result {{{one, better} {}} 2 {{1 0 0} {1 0 0}}}
+
 test ox-a-forged-change-of-an-openpgp-row-does-nothing {
     a correction and a retraction of bob's message written by the server as him, in the clear or under OpenPGP with no signature or another key's: the row stays as it was
 } {*}$::oxf::common -body {
@@ -985,7 +1014,7 @@ test ox-an-envelope-seen-before-is-no-new-message {
     ::oxf::pump
     ::oxf::archived c bob@example.org $again arch-1
     ::oxf::archived c bob@example.org $s arch-2
-    set out [list [::oxf::words c bob@example.org]]
+    set out [list [lmap r [::oxf::rowsOf c bob@example.org] { dict get $r body }]]
     ::oxf::say e "pay him"
     ::oxf::hand e c
     lappend out [::oxf::words c bob@example.org]

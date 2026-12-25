@@ -8174,7 +8174,7 @@ test message-reaction-incoming-1to1 {a peer reaction aggregates onto the target 
             j reactions -ns urn:xmpp:reactions:0 -id $oid { j reaction -body 👍 }
         }]
         dict get [lindex [msg_store_latest alice@example.com] 0] reactions
-    } -result {👍 {reactors alice@example.com mine 0}}
+    } -result {👍 {reactors alice@example.com mine 0 unsealed alice@example.com}}
 
 test message-react-sends-reactions {react writes a <reactions> carrying the emoji and a store hint} \
     {*}$msg_common -body {
@@ -8223,7 +8223,7 @@ test message-reaction-from-mam {a reaction arriving via MAM catchup aggregates o
         }]
         msg_catchup [dict create messages [list $rn] complete 1]
         dict get [lindex [msg_store_latest alice@example.com] 0] reactions
-    } -result {👍 {reactors alice@example.com mine 0}}
+    } -result {👍 {reactors alice@example.com mine 0 unsealed alice@example.com}}
 
 test message-reaction-mam-parsed-has-timestamp \
     {a reaction in a scroll-back MAM page carries a timestamp so hole-sweep can span it} \
@@ -8275,6 +8275,7 @@ proc msg_archived_hello {id ago} {
 test message-reaction-removed-elsewhere-despite-skew \
     {a reaction removal from another device beats our own, though our clock stamped ours later} \
     {*}$msg_common -body {
+        $::_client omemo set_enabled -jid alice@example.com -value 0
         tacky message send -acc $acc -chat alice@example.com -body "hi"
         set own [lindex [msg_store_latest alice@example.com] end]
         set oid [dict get $own own_id]
@@ -8815,6 +8816,8 @@ test message-react-refused-reverts \
         tacky message send -acc $acc -chat alice@example.com -body "hi"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
         tacky message react -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -emoji 👍
+        # The server has the first one: it is what a refusal of the next goes back to.
+        {*}[$::_client conn cget -onacked] [lrange [$::_client conn get_written] end end]
         tacky message react -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -emoji 💯
         set rid [xsearch [lindex [$::_client conn get_written] end] -get @id]
         set before [dict keys [dict get [lindex [msg_store_latest alice@example.com] 0] reactions]]
@@ -9758,6 +9761,8 @@ test message-edit-refused-twice-edited-goes-back-to-the-first-edit \
         tacky message send -acc $acc -chat alice@example.com -body "a"
         set ts [dict get [lindex [msg_store_latest alice@example.com] 0] timestamp]
         tacky message edit -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -body "b"
+        # The server has the first one.
+        {*}[$::_client conn cget -onacked] [lrange [$::_client conn get_written] end end]
         after 2
         tacky message edit -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -body "c"
         set cid [xsearch [lindex [$::_client conn get_written] end] -get @id]

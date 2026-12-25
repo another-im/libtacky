@@ -226,6 +226,8 @@ tacky::type omemo_fake_server {
     method swallow {client} {
         foreach s [$client written] { set Answered([xsearch $s -get @id]) 1 }
     }
+    # A client started anew counts its request ids from the start again.
+    method forget_answered {} { array unset Answered }
     variable Held {}
     # Every set on $node (a publish, a retract, a delete) is answered with
     # the error $condition; and the owner deletes and retractions done, in

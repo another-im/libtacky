@@ -858,12 +858,13 @@ proc ::tacky_backup::WriteUser {store settings passwords {emit ""}} {
         lappend client [Node notify $NS_AIM [dict create chat $r(chat_jid) \
             muted [expr {$r(muted) ? "true" : "false"}] mentions [expr {$r(mentions) ? "true" : "false"}]]]
     }
-    $db eval {SELECT chat_jid, target_id, sender_id, sender_label, is_own, emojis, ts FROM message_reaction
+    $db eval {SELECT chat_jid, target_id, sender_id, sender_label, is_own, emojis, ts, seal FROM message_reaction
               WHERE account_id = $acc ORDER BY chat_jid, target_id, sender_id} r {
         if {$r(chat_jid) in $secret} continue
         set attrs [dict create chat $r(chat_jid) target $r(target_id) sender $r(sender_id) ts $r(ts)]
         if {$r(sender_label) ne ""} { dict set attrs label $r(sender_label) }
         if {$r(is_own)} { dict set attrs own true }
+        if {$r(seal) ne ""} { dict set attrs seal $r(seal) }
         lappend client [Node reaction $NS_AIM $attrs $r(emojis)]
     }
     # The ids of the messages the user deleted (message_deleted, since
@@ -2311,8 +2312,9 @@ proc ::tacky_backup::ImportClientChild {el} {
             set chat [Attr $el chat]; set target [Attr $el target]; set sender [Attr $el sender]
             set label [Attr $el label]; set own [BoolAttr $el own]; set emojis [Text $el]
             set ts [IntAttr $el ts 0]
-            $db eval {INSERT OR REPLACE INTO message_reaction(account_id, chat_jid, target_id, sender_id, sender_label, is_own, emojis, ts)
-                VALUES ($acc, $chat, $target, $sender, $label, $own, $emojis, $ts)}
+            set seal [Attr $el seal]
+            $db eval {INSERT OR REPLACE INTO message_reaction(account_id, chat_jid, target_id, sender_id, sender_label, is_own, emojis, ts, seal)
+                VALUES ($acc, $chat, $target, $sender, $label, $own, $emojis, $ts, $seal)}
         }
         vote {
             # A https://ns.another.im/poll/0 vote of an older backup: these are not

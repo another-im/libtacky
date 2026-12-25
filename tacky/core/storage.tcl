@@ -490,6 +490,10 @@ set ::tacky::core::storage::HISTORY_SQL {
         -- The clock ts is on and its mark (v3, PATCH_CLOCK_SQL).
         clock        TEXT    NOT NULL DEFAULT '',
         after_ts     INTEGER NOT NULL DEFAULT 0,
+        -- Who sealed the set (since 1.5.0-rc2, messagestore applyReaction):
+        -- the bare JID whose device did, `-` for one that came or went in
+        -- the clear, '' not known (an older version's, a Matrix event's).
+        seal         TEXT    NOT NULL DEFAULT '',
         PRIMARY KEY (account_id, chat_jid, target_id, sender_id)
     ) STRICT;
 
@@ -2179,6 +2183,9 @@ proc ::tacky::core::storage::Migrate {db path {progress ""}} {
             # A table made by a build before read_at (1.2.22) gains it in place.
             if {![HasColumn $db chat_reader read_at]} {
                 $db eval {ALTER TABLE chat_reader ADD COLUMN read_at INTEGER NOT NULL DEFAULT 0}
+            }
+            if {![HasColumn $db message_reaction seal]} {
+                $db eval {ALTER TABLE message_reaction ADD COLUMN seal TEXT NOT NULL DEFAULT ''}
             }
             # The rows a build through 1.3.0-rc10 filed under the empty chat
             # JID (messagestore NeedChat says how), moved out once, with

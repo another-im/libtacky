@@ -2,10 +2,10 @@
 
 | | |
 |---|---|
-| **Namespace** | `https://ns.another.im/hints/0` (the `<silent/>` and `<no-push/>` elements on a `<message/>`; the disco features `https://ns.another.im/hints/0` and `https://ns.another.im/hints/0#sealed-signals`) |
+| **Namespace** | `https://ns.another.im/hints/0` (the `<silent/>`, `<no-push/>` and `<mention/>` elements on a `<message/>`; the disco features `https://ns.another.im/hints/0` and `https://ns.another.im/hints/0#sealed-signals`) |
 | **Status** | Implemented (written and read by libtacky; read and named by anotherim-server's `mod_apush`) |
 | **Since** | v1.4.0 (replaces [silent-0.md](silent-0.md), [push-hint-0.md](push-hint-0.md) and [push-sealed-signals-0.md](push-sealed-signals-0.md)) |
-| **Code** | `tacky/xmpp/modules/message.tcl` (`SilentEl`, `IsSilent`, `OLD_HINTS`, `SEALED_SIGNALS_FEATURE`, `OnSealedSignalsInfo`, the album sources' `<no-push/>`), `tacky/xmpp/modules/content.tcl` (`content::no_push_node`), `tacky/xmpp/modules/otr.tcl` (`Wire`), `tacky/xmpp/modules/omemo.tcl` (`SERVER_SIDE`), `tacky/xmpp/modules/callinbox.tcl` (`<Sealed>`'s `silent`) |
+| **Code** | `tacky/xmpp/modules/message.tcl` (`SilentEl`, `IsSilent`, `OLD_HINTS`, `SEALED_SIGNALS_FEATURE`, `OnSealedSignalsInfo`, the album sources' `<no-push/>`), `tacky/xmpp/modules/content.tcl` (`content::no_push_node`, `content::mention_sign`), `tacky/xmpp/modules/otr.tcl` (`Wire`), `tacky/xmpp/modules/omemo.tcl` (`SERVER_SIDE`), `tacky/xmpp/modules/callinbox.tcl` (`<Sealed>`'s `silent`) |
 | **Disco feature** | `https://ns.another.im/hints/0`: a client or gateway that reads `<silent/>` (`message.tcl` constructor). `https://ns.another.im/hints/0#sealed-signals`: a server whose push service tells a sealed signal from a message (§4.3) |
 | **Depends on** | XEP-0334 (the hints it extends), XEP-0357 (the push), XEP-0384 and XEP-0420 (the sealed signals) |
 
@@ -19,17 +19,21 @@ how loudly to tell of it, in one namespace:
 - `<no-push/>`: archive and deliver the message, but send no push for it
   (an album's per-file source message, an encrypted caption, an OTR
   stanza): under encryption the push service cannot see what it is.
+- `<mention/>` (since 1.5.0): an encrypted group message says whether it
+  names somebody, so that a push service need not wake every member's phone
+  to find out.
 - `#sealed-signals`: a server says its push service tells a bodyless OMEMO 2
   message (a sealed receipt, marker or reaction) from a message, so a
   client may seal receipts and markers without a push for each.
 
-The two elements are written so that this can become an extension of
+The elements are written so that this can become an extension of
 XEP-0334 (Message Processing Hints): empty elements, direct children of the
 `<message/>`, always outside any encryption, each one ignorable on its
 own. A move to `urn:xmpp:hints` would change the namespace only.
 
 ## 2. Version history
 
+- v1.5.0: `<mention any='1|0'/>` (§4.4).
 - v1.4.0: first version. Merges `https://ns.another.im/silent/0`
   (v1.1.4), `https://ns.another.im/push-hint/0` (v1.1.5) and
   `https://ns.another.im/push/sealed-signals/0` (v1.2.4) with their
@@ -58,14 +62,17 @@ own. A move to `urn:xmpp:hints` would change the namespace only.
 </query>
 ```
 
-- Both elements are direct children of the `<message/>` and never inside an
+- The elements are direct children of the `<message/>` and never inside an
   encryption (an OMEMO 2 envelope, OTR). One inside is not read.
 - `<silent/>` has no attributes; any message type may carry it.
 - `<no-push/>`'s `kind` says why: `sources`, `caption`, `otr`, `own` (a
   room's copy of the sender's own message, written by a server),
   `live-location`, `vote`, `poll-results`. It is informative, except that
   a push service may treat `own` as push-hint-0 did.
-- Anything inside either element is ignored.
+- `<mention any='1'/>` or `<mention any='0'/>`: on a `type='groupchat'`
+  message whose content is encrypted (OMEMO 2, OMEMO 0.3, Megolm). `any` is
+  its only attribute.
+- Anything inside any of the elements is ignored.
 
 ## 4. Processing
 
@@ -107,6 +114,26 @@ own. A move to `urn:xmpp:hints` would change the namespace only.
 - A server whose push service does not count a bodyless OMEMO 2 payload as
   a message names `#sealed-signals` in its disco#info.
 
+### 4.4 The sign of a mention
+
+```xml
+<message to='room@muc.example.org' type='groupchat' id='b7'>
+  <encrypted xmlns='urn:xmpp:omemo:2'>…</encrypted>
+  <mention xmlns='https://ns.another.im/hints/0' any='1'/>
+  <store xmlns='urn:xmpp:hints'/>
+</message>
+```
+
+- Sender: on every encrypted group message with content. `any='1'` when it
+  marks a mention of whatever kind (a person, everybody, a role) or is a
+  reply; `any='0'` otherwise, and on a correction that adds no mention
+  (libtacky's never add one). None on a reaction, a retraction, a receipt or
+  a marker, and none in the clear, where the mention itself can be read.
+- Push service: `any='0'` needs no waking of a member who asked for mentions
+  alone; `any='1'`, or no sign at all, may be one of theirs, so the phone is
+  woken to look. The sign never makes a notification by itself.
+- Receiver: not read. Who is named is said inside the encryption alone.
+
 ## 5. Migration from the old names
 
 - Written since v1.4.0: only `https://ns.another.im/hints/0`.
@@ -125,8 +152,14 @@ own. A move to `urn:xmpp:hints` would change the namespace only.
 The elements are in the clear by design: the servers learn that a message
 was sent quietly or is not worth a push, which its size and timing mostly
 tell them anyway. Neither grants anything: a sender can only make its own
-message quieter, never louder. A server can strip or add them, as it can
-withhold or deliver the message.
+message quieter, never louder, or with `<mention any='1'/>` wake a phone that
+then finds nothing for it and stays quiet. A server can strip or add them, as
+it can withhold or deliver the message.
+
+`<mention/>` tells the servers, and whoever can read the room's archive
+there, that a message names somebody or answers one: in a room of a few that
+may be as good as a name. It also shows that the sender's client writes this
+extension.
 
 ## 7. Interoperability
 

@@ -833,6 +833,59 @@ test room-unheard-asked-at-once-when-the-room-lets-us-in {the room's disco#info 
         list $asked [::t::sealed] [::t::wire]
     } -result {1 1 {{} {}}}
 
+# -- a room's own address --------------------------------------------------------------
+
+test room-unheard-a-room-s-bare-address-is-refused-as-a-chat {what is written to the bare address of a room known by its bookmark, its membership, its record as a channel or what it said of itself is refused with words that name the chat, <room>?join, a line, a file, an album, a card, a forward, and an edit or a reaction in a chat that was kept under it; no row, no stanza. omemo chat_state of the bare address answers as the room's chat. A person at the same domain, a contact kept in the roster though a room's list names them, a room nothing here knows, and a private chat in the room go on as before} \
+    {*}$::t::common -body {
+        ::t::people; ::t::bookmarked; ::t::up
+        set dom [jid domain $::t::ROOM]
+        c mux SetMember member@$dom member
+        c mux KeepChannel channel@$dom [dict create room channel@$dom kind text] omemo
+        c mux KeepChannel person@$dom [dict create room other@$dom kind text] omemo
+        c conn feed [j iq -type set -id r1 -to $::t::JFULL {
+            j query -ns jabber:iq:roster { j item -jid person@$dom -subscription both }
+        }]
+        c muc KeepFeatures heard@$dom {http://jabber.org/protocol/muc muc_open}
+        set f [file join /tmp room_unheard_b_[pid].png]
+        set ch [open $f w]; puts -nonewline $ch data; close $ch
+        set out {}
+        try {
+            foreach room [list $::t::ROOM member@$dom channel@$dom heard@$dom] {
+                set said {}
+                foreach call {
+                    {c message send -chat $room -body XYZZY-line}
+                    {c message send_file -chat $room -path $f}
+                    {c message send_album -chat $room -files [list [dict create path $f] [dict create path $f]]}
+                    {c message send_contact -jid $room -name XYZZY-card -tel +15550100}
+                } {
+                    catch $call err eopts
+                    lappend said [string match "*$room is a room*$room?join*" $err] [dict getdef $eopts -errorcode ""]
+                }
+                lappend out [lsort -unique $said] [llength [c message messagestore rows $room]] \
+                    [expr {[c omemo chat_state -jid $room] eq [c omemo chat_state -jid $room?join]}]
+            }
+            foreach chat [list bob@$dom person@$dom unknown@$dom $::t::ROOM/romeo] {
+                lappend out [catch {c message send -chat $chat -body hello}] [llength [c message messagestore rows $chat]]
+            }
+            # A row an earlier version left in the bare address's chat, and a
+            # forward to it.
+            c message messagestore store [list [dict create timestamp [tacky::clock microseconds] chat_jid $::t::ROOM \
+                from_jid $::t::JBARE body old server_id "" own_id old1 origin_id old1 raw_xml "" server_status ""]]
+            set id [row_id_of c $::t::ROOM [dict get [lindex [c message messagestore rows $::t::ROOM] 0] timestamp]]
+            foreach call {
+                {c message edit -chat $::t::ROOM -id $id -body XYZZY-edit}
+                {c message react -chat $::t::ROOM -id $id -emoji 👍}
+                {c message forward -chat $::t::ROOM -id $id -to member@$dom}
+            } {
+                set err ""
+                catch $call err eopts
+                lappend out [dict getdef $eopts -errorcode ""]
+            }
+        } finally { file delete $f }
+        ::t::settle
+        lappend out [llength [::t::toRoom]] [llength $::t::uploads]
+    } -result [list {*}[lrepeat 4 {1 {TACKY_MESSAGE ROOM_ADDRESS}} 0 1] {*}[lrepeat 4 0 1] {*}[lrepeat 3 {TACKY_MESSAGE ROOM_ADDRESS}] 0 0]
+
 # -- the user's switch comes first -----------------------------------------------------
 
 test room-unheard-switched-off-by-the-user-goes-in-the-clear-at-once {the user's own switch for the chat is before the rule: OMEMO switched off in a room that has not said what it is, the line that waited goes in the clear and the next one too, the room still silent; a file goes up unencrypted} \
@@ -866,6 +919,65 @@ test room-unheard-switched-on-elsewhere-is-not-overruled-by-a-first-public-answe
         list $held [lindex [::t::state XYZZY-line] 0] [lindex [::t::state XYZZY-line] 1] [::t::wire] \
             [dict get [c omemo chat_state -jid $::t::ROOM] reason]
     } -result {{0 {pending omemo {}} 0} failed omemo {{} {}} room_was_encrypted}
+
+test room-unheard-switched-on-by-hand-and-silent-fails-at-the-bound {OMEMO switched on by the user (here before, or on another device) in a room that lets us in and never says what it is: a line waits, the room asked again meanwhile, and fails room_unknown after CHANNEL_WAIT_MS of a live stream with words that name the switch; offline it waits however long; nothing leaves in the clear, also when the switch is turned off afterwards and the line retried} \
+    {*}$::t::common -body {
+        ::t::people; ::t::bookmarked
+        c setting set -key omemo.enabled.$::t::ROOM -value 1
+        tacky::clock freeze
+        try {
+            c message send -chat $::t::ROOM?join -body "XYZZY-line"
+            tacky::clock advance 600000
+            ::t::settle
+            set offline [::t::state XYZZY-line]
+            ::t::up
+            ::t::joinOut
+            ::t::joinIn
+            set asked [llength [::t::asked]]
+            c message send -chat $::t::ROOM?join -body "XYZZY-again"
+            ::t::settle
+            tacky::clock advance [expr {$::xmpp::client::omemo::CHANNEL_WAIT_MS - 1000}]
+            ::t::settle
+            set waiting [::t::state XYZZY-again]
+            set asked [expr {[llength [::t::asked]] > $asked}]
+            tacky::clock advance 2000
+            ::t::settle
+            set failed [list [::t::state XYZZY-line] [::t::state XYZZY-again]]
+            set words [dict get [::t::row XYZZY-again] fail_text]
+            c omemo set_enabled -jid $::t::ROOM -value 0
+            c message retry -chat $::t::ROOM?join -id [row_id_of c $::t::ROOM?join [dict get [::t::row XYZZY-line] timestamp]]
+            ::t::settle
+        } finally {
+            tacky::clock thaw -drop
+        }
+        list $offline $waiting $asked $failed [string match "*did not say what it is*switched on*" $words] \
+            [::t::state XYZZY-line] [::t::wire] [::t::sealed]
+    } -result {{pending omemo {}} {pending omemo {}} 1 {{failed omemo room_unknown} {failed omemo room_unknown}} 1 {failed omemo encrypt} {{} {}} 0}
+
+test room-unheard-switched-on-by-hand-goes-when-the-room-says {the same, and the room answers inside the wait that it is private: the line leaves under OMEMO; the wait does not count against a later one} \
+    {*}$::t::common -body {
+        ::t::people; ::t::bookmarked
+        c setting set -key omemo.enabled.$::t::ROOM -value 1
+        tacky::clock freeze
+        try {
+            ::t::up
+            ::t::joinOut
+            ::t::joinIn
+            c message send -chat $::t::ROOM?join -body "XYZZY-line"
+            ::t::settle
+            tacky::clock advance 12000
+            ::t::settle
+            ::t::plainSays $::t::PRIVATE
+            set sent [::t::sealed]
+            tacky::clock advance 60000
+            ::t::settle
+            c message send -chat $::t::ROOM?join -body "XYZZY-again"
+            ::t::settle
+        } finally {
+            tacky::clock thaw -drop
+        }
+        list $sent [::t::sealed] [::t::state XYZZY-line] [::t::state XYZZY-again] [::t::wire]
+    } -result {1 2 {pending omemo {}} {pending omemo {}} {{} {}}}
 
 test room-unheard-encrypted-here-before-is-not-overruled-by-a-first-public-answer {a room this account's store remembers as encrypted (omemo_muc encrypted/<room>, as a backup carries it) and nothing else: the line waits under OMEMO; the room says it is open: it fails, never in the clear} \
     {*}$::t::common -body {
