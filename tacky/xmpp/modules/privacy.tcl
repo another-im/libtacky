@@ -102,6 +102,15 @@ proc tacky_privacy_value {client key} {
     [$client cget -owner] setting get -key $key
 }
 
+# The same value for a gate that must not take a failure for an answer: an
+# account whose store cannot be read raises, where tacky_privacy_value goes
+# on to the installation's (message.tcl StrangerDoor).
+proc tacky_privacy_read {client key} {
+    set v [$client setting get -key $key]
+    if {$v ne "" || [$client setting get -key sync_moved:$::tacky_privacy::TYPE] eq "1"} { return $v }
+    [$client cget -owner] setting get -key $key
+}
+
 # Where the value the gates use for privacy choice $key of $client's
 # account comes from: `account` (its own value), `installation` (the
 # account has none and has not joined the store: before its first read,

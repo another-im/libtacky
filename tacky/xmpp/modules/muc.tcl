@@ -7349,8 +7349,7 @@ tacky::type tacky_muc {
         if {![jid valid $from]} { return 1 }
         set bare [jid norm [jid bare $from]]
         if {[jid matches-bare $bare [$client cget -jid]]} { return 0 }
-        if {[catch {$client message StrangerBlocked $bare $stanza} blocked]} { return 0 }
-        return $blocked
+        tacky_stranger $client $bare $stanza
     }
 
     # A configuration change the room told with status codes (XEP-0045

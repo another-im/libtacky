@@ -4863,8 +4863,7 @@ tacky::type tacky_calls {
                     dict set Observed $sid filed 1
                     return
                 }
-                if {![catch {$client message CallStrangerBlocked [jid bare $from] $msg} blocked]
-                        && $blocked} {
+                if {[tacky_stranger $client [jid bare $from] $msg 1 1]} {
                     dict set Observed $sid filed 1
                     return
                 }
@@ -5183,8 +5182,7 @@ tacky::type tacky_calls {
             jlog inform "call invite $sid in the clear in the sealed chat $chat ignored"
             return
         }
-        if {![catch {$client message CallStrangerBlocked $chat \
-                [j message -type chat -from $peer]} blocked] && $blocked} {
+        if {[tacky_stranger $client $chat [j message -type chat -from $peer] 1 1]} {
             jlog debug "call invite $sid from $chat not rung: calls from strangers are off"
             return
         }
@@ -6587,9 +6585,20 @@ tacky::type tacky_calls {
         set from [xsearch $msg -get @from]
         if {![jid valid $from] || [jid matches-bare $from [$client cget -jid]]} { return 0 }
         if {![$client has message]} {
-            return [expr {![catch {$client CallStranger $from} blocked] && $blocked}]
+            return [$self HintsStranger $from]
         }
-        expr {![catch {$client message CallStrangerBlocked [jid bare $from] $msg} blocked] && $blocked}
+        tacky_stranger $client [jid bare $from] $msg 1 1
+    }
+
+    # The hints' word on a caller, in the call tier; where they cannot be
+    # read nobody rings, and the call leaves its trace for the unlock (Doubt).
+    method HintsStranger {from} {
+        if {[catch {$client CallStranger $from} blocked opts]} {
+            if {[lrange [dict get $opts -errorcode] 0 1] eq "TCL LOOKUP"} { return 0 }
+            jlog warn "call tier: whether $from is a stranger could not be told, not rung: $blocked"
+            return 1
+        }
+        return [expr {$blocked eq "1"}]
     }
 
     # Whether the call $msg proposes from $from is turned away: by the
@@ -6597,9 +6606,9 @@ tacky::type tacky_calls {
     # may lack (Doubt).
     method StrangerCall {from msg} {
         if {![$client has message]} {
-            return [expr {![catch {$client CallStranger $from} blocked] && $blocked}]
+            return [$self HintsStranger $from]
         }
-        expr {![catch {$client message CallStrangerBlocked [jid bare $from] $msg} blocked] && $blocked}
+        tacky_stranger $client [jid bare $from] $msg 1 1
     }
 
     # The call tier turned $from's call away, its propose $msg, rung since
