@@ -2486,6 +2486,15 @@ tacky::type tacky_muc {
         $self emit muc <Error> -jid $roomJid -error $condition -stanza $stanza
     }
 
+    # Whether anything says that a room we joined as existing was there
+    # before our presence: its disco#info answered, or somebody (another
+    # session of ours too) was in it. Openfire says 201 to whoever joins a
+    # room not configured yet, and giving that up destroys it: the room our
+    # other device had made a moment before (its bookmark came first).
+    method RoomWasThere {roomJid} {
+        expr {[dict get $Rooms($roomJid) info fetched] || [dict size [dict get $Rooms($roomJid) occupants]] > 0}
+    }
+
     # JoinIfExists' presence made the room (201): its disco#info did not
     # say that it was not there (no answer, a service still starting). The
     # room is given up as XEP-0045 10.1.3 has it, its first configuration
@@ -6144,8 +6153,12 @@ tacky::type tacky_muc {
         }
         if {201 in $codes && ![dict get $Rooms($roomJid) joined]
                 && [dict get $Rooms($roomJid) existing]} {
-            $self JoinMadeRoom $roomJid $nick $stanza
-            return
+            if {![$self RoomWasThere $roomJid]} {
+                $self JoinMadeRoom $roomJid $nick $stanza
+                return
+            }
+            # Not of our making: no <RoomCreated>, nothing to configure here.
+            set codes [lsearch -all -inline -not -exact $codes 201]
         }
         set occupant [$self ParseItem $mucX $nick $stanza]
         $self NoteGuestItem $roomJid $mucX
