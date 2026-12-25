@@ -11334,9 +11334,17 @@ tacky::type tacky_message {
         # ride inside the OMEMO body, never a cleartext OOB. RetrySend encrypts
         # it and parks the row pending if the session isn't ready yet.
         if {[Encrypts $encMode]} {
-            $messagestore markUploaded $chatJid $oid $url \
-                [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid $url $oid \
-                    $msgType $toJid $encMode $replyId $replyTo 0 "" "" [dict replace $att url $url] {} \
+            # A forward keeps its words, and its wrapper (RowParts).
+            set said $url
+            set wireBody $url
+            set extra {}
+            if {[dict getdef $ownRow forward ""] ne ""} {
+                if {[dict get $ownRow body] ne ""} { set said [dict get $ownRow body] }
+                lassign [$self ForwardWire [dict get $ownRow forward] $said [dict replace $att url $url] $encMode] wireBody extra
+            }
+            $messagestore markUploaded $chatJid $oid $said \
+                [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid $wireBody $oid \
+                    $msgType $toJid $encMode $replyId $replyTo 0 "" "" [dict replace $att url $url] $extra \
                     $thread $threadParent [SpoilerMore $ownRow]]] \
                 [ShareAttachments $att $url] $encMode
             # The row again, now with the url on its attachment: a host that
@@ -11346,8 +11354,13 @@ tacky::type tacky_message {
             $self EmitMessagePatch $chatJid $ts
             $client emit message <Status> -jid $chatJid \
                 -timestamp $ts -server_status pending
-            $self RetrySend [dict create chat_jid $chatJid body $url \
+            $self RetrySend [dict create chat_jid $chatJid body $said \
                 own_id $oid encryption $encMode reply_id $replyId reply_to $replyTo]
+            return
+        }
+        # A forward's file (a retried one's): the message is the forward.
+        if {[dict getdef $ownRow forward ""] ne ""} {
+            $self OnForwardUploaded $chatJid $oid $ts $att [dict get $ownRow forward] [dict get $ownRow body] $url
             return
         }
         # Plaintext share: the url is both the body and the XEP-0066 <x>.
