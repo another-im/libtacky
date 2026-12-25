@@ -3241,6 +3241,28 @@ test mux-a-converted-room-s-subscription-follows-its-alerts \
     } \
       -result {a mentions 1 b all 1 c all 1 d {} 1 e {} 1 f all 1 g all 1 h {} 1 i mentions 1 j all 1}
 
+test mux-a-converted-room-at-mentions-by-default-follows-its-alerts \
+    {a service whose default is mentions (MUX 0.4.0-rc2): a chat that alerted for everything, or an encrypted lobby, is set to all once; one at mentions, or silenced, is as it should be; mentions chosen, or by a rule, stay} \
+    {*}$m2_env -body {
+        set r {}
+        foreach {n policy enc sub} {
+            a {-muted 0} "" {-origin default} b {} omemo {-origin default} c {} "" {-origin default}
+            d {-muted 1 -mentions 0} "" {-origin default} e {-muted 0} "" {-origin explicit}
+            f {-muted 0} "" {-origin default -hat https://ns.another.im/mux/hat/1}
+        } {
+            set ::ROOM $n@$SVC
+            set ::seen {}
+            was_muc
+            if {[llength $policy]} { c notify set -chat $ROOM?join {*}$policy }
+            level_service -level mentions {*}$sub
+            converted $enc
+            standing $ROOM/me member
+            fake_run
+            lappend r $n [levels_set]
+        }
+        set r
+    } -result {a all b all c {} d {} e {} f {}}
+
 test mux-a-level-somebody-chose-is-left-alone \
     {explicit, even none; a rule's none with its hat; any level but none; a room that was a MUX one already; one never known as a MUC: nothing is set} \
     {*}$m2_env -body {
