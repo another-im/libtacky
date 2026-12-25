@@ -934,6 +934,8 @@ tacky::type tacky_matrix {
             # device's sends alone wrote into it in the clear.
             if {[llength [$self Keys megolm_in/$room/*]]} { return 1 }
         }
+        # Known by its lines alone (its room's row is not here).
+        if {[$self ChatWasEncrypted $b]} { return 1 }
         if {[string match {*\?join} $chat] || [RoomShaped $b]} { return 0 }
         return [$self EncryptDms]
     }
@@ -944,34 +946,35 @@ tacky::type tacky_matrix {
     # was read or written sealed outweighs a row that names none, whoever
     # wrote that. Lines that another encrypted room of B explains make this
     # one no encrypted room: a send into it is refused, not sealed to whom
-    # it names. The lines are looked for once a room, and again after a
-    # Megolm event of it (OpenMegolm).
+    # it names.
     method RoomSealed {room b} {
         set r [$self Get room/$room]
         if {[dict getdef $r encrypted 0]} { return 1 }
-        if {$r eq "" || [dict getdef $r native 0] || [dict exists $PlainKnown $room]} { return 0 }
+        if {$r eq "" || [dict getdef $r native 0] || [dict exists $PlainKnown $b]} { return 0 }
         foreach k [$self Keys room/*] {
             set o [$self Get $k]
             if {[dict getdef $o jid ""] eq $b && [dict getdef $o encrypted 0]} { return 0 }
         }
-        if {![$self LinesSealed $b]} {
-            dict set PlainKnown $room 1
-            return 0
-        }
+        if {![$self LinesSealed $b]} { return 0 }
         dict set r encrypted 1
         dict set r algorithm $::tacky::xmpp::client::matrix::MEGOLM
         $self Put room/$room $r
         return 1
     }
-    # room id -> 1: no sealed line of its chat is here (RoomSealed).
+    # bare JID -> 1: no sealed line of the chat is here (LinesSealed), until
+    # the next Megolm event of it, one that waits for its key too
+    # (OpenMegolm).
     variable PlainKnown {}
 
     # Whether the store holds a Megolm line of the bare JID B, read, waiting
     # for its key, or ours.
     method LinesSealed {b} {
+        if {[dict exists $PlainKnown $b]} { return 0 }
         foreach chat [list $b $b?join] {
-            if {![catch {$client message messagestore wasEncrypted $chat matrix} is] && $is} { return 1 }
+            if {[catch {$client message messagestore wasEncrypted $chat matrix} is]} { return 0 }
+            if {$is} { return 1 }
         }
+        dict set PlainKnown $b 1
         return 0
     }
 
@@ -5321,7 +5324,7 @@ tacky::type tacky_matrix {
                 }
             }
         }
-        dict unset PlainKnown $room
+        dict unset PlainKnown [Bare $chat]
         set k megolm_in/$room/$sid
         set rec [$self Get $k]
         if {$rec eq ""} {

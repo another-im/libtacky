@@ -312,4 +312,39 @@ test guard-matrix-a-blocked-device-gone-from-the-list-stays-untrusted \
         set out
     } -result {1 1 1 1}
 
+test guard-matrix-a-sealed-line-that-comes-after-the-gateways-word-counts \
+    {the gateway has named bob's room unencrypted, and a plain line went; then our other device's sealed line comes and waits for its key: from there on nothing of e's goes in the clear, also once the key has come} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]]
+        e message send -chat $::mxg::BOBJID -body "plain"
+        ::mxg::pump
+        set out [list [::mxg::inClear e] [e matrix Routes $::mxg::BOBJID]]
+        # c knows the room encrypted; its line, the key kept back.
+        lappend ::mxg::Hold e
+        dict set ::mxg::Rooms $room encrypted 1
+        c message send -chat $::mxg::BOBJID -body "sealed"
+        ::mxg::pump
+        dict set ::mxg::Rooms $room encrypted 0
+        lappend out [lindex [::mxg::field e $::mxg::BOBJID unreadable] end]
+        set ::mxg::Events {}
+        set ::mxg::Wire {}
+        lappend out [::mxg::nothingInClear e]
+        set ::mxg::Hold {}
+        ::mxg::release e
+        lappend out [::mxg::nothingInClear e]
+    } -result {plain 0 matrix_key {event 1} {event 1}}
+
+test guard-matrix-a-chat-known-by-its-lines-alone-stays-encrypted-over-a-restart \
+    {a store with a sealed line of bob's chat and of a room's, and no row that names their rooms: the chats are encrypted, with matrix_encrypt_dms off too; a chat with no such line is not} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        c message send -chat $::mxg::BOBJID -body "sealed one"
+        ::mxg::pump
+        [c cget -owner] setting set -key matrix_encrypt_dms -value 0
+        e matrix Del room/[::mxg::roomOfJid $::mxg::BOBJID]
+        set [lindex [e matrix info vars JidRoom] 0] [dict create]
+        list [e matrix Routes $::mxg::BOBJID] [::mxg::nothingInClear e] [e matrix Routes [::mxg::carolJid]]
+    } -result {1 {event 1} 0}
+
 cleanupTests
