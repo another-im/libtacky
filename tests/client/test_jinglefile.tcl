@@ -3675,6 +3675,42 @@ test jinglefile-a-replace-to-an-ibb-stream-another-session-holds {a transport-re
     list $held [if {$rc} {string cat $err}] [::ftt::said d] [::ftt::sids d]
 } -result {2 {} {result session-terminate/failed-transport} ft-one}
 
+test jinglefile-a-stalled-channel-goes-over-ibb {a data channel on which no byte moves any more is given up by the sender at the stall timer and moved to IBB, which carries the file: the receiver, whose own wait started with the same byte, is still there, and neither side's watch of the transfer ends it} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set wait $::tacky_jinglefile::STALL_TIMEOUT_MS
+    set window $::tacky::media::DATA_WINDOW
+    # A window short of the file, so the sender still holds bytes.
+    set ::tacky::media::DATA_WINDOW 32768
+    set ::tacky_jinglefile::STALL_TIMEOUT_MS 300
+    set watch $::tacky_file::TIMEOUT_MS
+    set ::tacky_file::TIMEOUT_MS 300
+    try {
+        set path [::ftt::write_file pic.png 100000]
+        set sid [::ftt::start_send $path]
+        ::ftt::accept_offer
+        mockrtc::fire [::ftt::pc d $sid] localDescription sdp [::ftt::sdp answer] sdpType answer
+        ::ftt::pump
+        ::ftt::opened [::ftt::pc d $sid]
+        ::ftt::opened [::ftt::dc c $sid]
+        update
+        # One chunk crosses: both sides' clocks run from it.
+        mockrtc::fire [::ftt::pc d $sid] dataMessage bytes [lindex [mockrtc::sent [::ftt::dc c $sid]] 0]
+        update
+        set state [dict get [::ftt::session c $sid] state]
+        after 400 {set ::ftt::waited 1}
+        vwait ::ftt::waited
+        ::ftt::until {[llength [::ftt::sids c]] == 0 && [llength [::ftt::sids d]] == 0} 400
+    } finally {
+        set ::tacky_jinglefile::STALL_TIMEOUT_MS $wait
+        set ::tacky_file::TIMEOUT_MS $watch
+        set ::tacky::media::DATA_WINDOW $window
+    }
+    list $state [llength [::ftt::jingles c transport-replace]] \
+        [lmap w {c d} { string cat [dict get [::ftt::last_update $w] -transport]/[dict get [::ftt::last_update $w] -state] }]
+} -result {active 1 {ibb/done ibb/done}}
+
 mockrtc::uninstall
 # The -encrypt of each direct send SCRIPT starts, in a chat that was in the clear
 # when its file was sent and is under OMEMO since.
