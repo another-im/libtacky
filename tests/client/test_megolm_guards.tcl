@@ -1124,4 +1124,20 @@ test guard-a-commit-that-fails-leaves-the-ratchet-to-the-next \
         list $::mgx::refused $same
     } -result {1 1}
 
+test guard-a-session-replaced-while-its-key-is-shared-is-shared-itself \
+    {the room's session is replaced by another when the key of the first has gone to one of two devices: the line goes once, under one that both have} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        c message send -chat $::mgx::ROMEO -body "zero"
+        ::mgx::pump
+        ::mgx::sliced {
+            ::mgx::halfShared "one"
+            set room [c matrix RoomOf $::mgx::ROMEO]
+            c matrix Put megolm_out/$room [dict replace [c matrix Get megolm_out/$room] members_changed 1]
+            c matrix Outbound $room
+            ::mgx::pump
+        }
+        list [llength [::mgx::wrote c event $::mgx::NS]] [lindex [::mgx::bodies d $::mgx::JULIET] end] [lindex [::mgx::bodies e $::mgx::ROMEO] end]
+    } -result {1 one one}
+
 cleanupTests

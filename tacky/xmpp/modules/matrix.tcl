@@ -4725,7 +4725,7 @@ tacky::type tacky_matrix {
             $self PlanEncrypt $chat $job $room {}
             return
         }
-        $self SendOlm $targets m.room_key $content [mymethod Via PlanShared $chat [$self Hold $job] $room $targets $PoolGen]
+        $self SendOlm $targets m.room_key $content [mymethod Via PlanShared $chat [$self Hold $job] $room $targets $PoolGen [dict get $o sid]]
     }
 
     # The room key went out: a device is marked as having it only when its
@@ -4734,10 +4734,16 @@ tacky::type tacky_matrix {
     # Sharing takes turns of the event loop: what changed meanwhile counts.
     # With the stream GEN gone, the job, still at the head, is planned anew
     # at the next connect; with a member or a device gone or left out since,
-    # the session is not the one to write under, and another is shared.
-    method PlanShared {chat job room targets gen unreached {failed {}}} {
+    # the session is not the one to write under, and another is shared. What
+    # was given out is the key of session SID: another in its place by now
+    # has been given to nobody.
+    method PlanShared {chat job room targets gen sid unreached {failed {}}} {
         if {$gen != $PoolGen || !$Live} return
         set o [$self Get megolm_out/$room]
+        if {[dict getdef $o sid ""] ne $sid} {
+            $self PlanSession $chat $job $room 1
+            return
+        }
         set shared [dict getdef $o shared {}]
         set miss [dict create]
         foreach {m d} [concat $unreached $failed] { dict set miss $m/$d 1 }
