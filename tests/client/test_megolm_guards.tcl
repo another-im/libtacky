@@ -1238,4 +1238,24 @@ test guard-a-gone-members-line-copied-under-another-nick-is-not-a-line-of-that-n
         lappend out [lindex [::mgx::said] end]
     } -result {{romeo-d one claimed:key 1} {mallory one claimed:key 1} {mallory two claimed:key 1} {romeo-d two claimed:key 1} {romeo-d three key 0} {mallory three claimed:key 1}}
 
+test guard-a-forward-that-names-a-device-we-know-replaces-one-that-names-none \
+    {our verified device forwards romeo's key with an Ed25519 key that is not his device's, then as it is: the second stands, and the first coming again changes nothing} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        c matrix state -jid $::mgx::ROMEO
+        ::mgx::pump
+        set room !r:x.lit
+        set g [::tacky::olm group new]
+        set in [::tacky::olm inbound new [::tacky::olm group session_key $g]]
+        set d [c matrix Get device/[::mgx::mxid d]/[::mgx::dev d]]
+        set mine [dict replace [c matrix Get device/[::mgx::mxid e]/[::mgx::dev e]] trust verified]
+        set out {}
+        foreach ed [list [string repeat B 43] [dict get $d ed25519] [string repeat B 43]] {
+            c matrix OnForwardedKey [::mgx::mxid e] [::mgx::dev e] $mine [::mgx::M forwarded_room_key $room \
+                [::tacky::olm group id $g] [::tacky::olm inbound export $in 0] [dict get $d curve25519] $ed]
+            lappend out [dict get [::mgx::sessionRow c $g $room] mxid]
+        }
+        set out
+    } -result {{} @romeo:montague.lit @romeo:montague.lit}
+
 cleanupTests

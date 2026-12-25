@@ -2595,7 +2595,9 @@ tacky::type tacky_matrix {
     # key from its sender gives way to its own at an earlier index alone.
     # With a forward among the two, the earlier one is taken only when it is
     # provably the same session (SameRatchet), and it brings its ratchet
-    # alone: whose the session is stays said by the sender's own key.
+    # alone: whose the session is stays said by the sender's own key. Of two
+    # forwards that name different Ed25519 keys for it, the one whose device
+    # we know by both its keys stands, the first where that tells nothing.
     method KeyOver {old new} {
         if {[dict get $new backup] || [dict getdef $old backup 0]} { return $new }
         set oldFwd [dict getdef $old forwarded 0]
@@ -2608,6 +2610,7 @@ tacky::type tacky_matrix {
             return $new
         }
         if {$newFwd} {
+            if {$oldFwd && !$sameEd && [dict getdef $old mxid ""] eq "" && [dict get $new mxid] ne ""} { return $new }
             if {$newAt >= $oldAt || !$sameEd || ![SameRatchet $new $old]} { return "" }
             return [dict replace $old pickle [dict get $new pickle] first_index $newAt]
         }
