@@ -1517,6 +1517,10 @@ proc walktest_run_complete {c} {
     walktest_answer $c $q {}
     set w [walktest_query $c]
     if {$w ne $q} { walktest_answer $c $w {} }
+    # The idle after it: what it filed is committed, and written for the call
+    # tier (tacky_client CallKeepNow).
+    $c Durable
+    $c CallKeepNow
 }
 
 # A full client of alice whose walk has run complete over one live message
@@ -4254,3 +4258,35 @@ test kill-no-cursor-past-a-message-held-for-its-senders-list \
         killtest_wait 400
         lappend out [lindex [walktest_cursor alice@example.com] 0]
     } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result {a0 s2}
+
+# The commits to accounts.db of the client $a from now on, in ::killtest_writes;
+# the first FAIL of them fail.
+proc killtest_count {a {fail 0}} {
+    set ::killtest_writes 0
+    set ::killtest_fail $fail
+    trace add execution [$a cget -call-store] enter {apply {{cmd op} {
+        if {[lindex $cmd 1] ne "commit"} return
+        incr ::killtest_writes
+        if {[incr ::killtest_fail -1] >= 0} { error "database is locked" }
+    }}}
+}
+
+test kill-what-is-written-is-one-commit-and-tried-again \
+    {a message told live is one commit for the locked tier, its cursor and its record; one that fails is made again} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set ::tacky_client::CALL_KEEP_MS 50
+        set a [walktest_full_with_cursor]
+        killtest_wait 150
+        walktest_run_complete $a
+        killtest_wait 300
+        set out {}
+        foreach {n fail} {1 0 2 1} {
+            killtest_count $a $fail
+            $a conn feed [killtest_live $n s$n]
+            killtest_wait 400
+            trace remove execution [$a cget -call-store] enter [lindex [trace info execution [$a cget -call-store]] 0 1]
+            lappend out $::killtest_writes [lindex [walktest_cursor alice@example.com] 0]
+        }
+        set out
+    } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result {1 s1 2 s2}
