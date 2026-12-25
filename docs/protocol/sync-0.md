@@ -337,9 +337,20 @@ Rules:
 - The readers of `roster` (its groups) and `whitelist` (its members) are
   set on the node when the host chooses them (`shared set_audience`), and
   after the publish that makes the node (a disco#info on it answered
-  `item-not-found` before), never by a later publish: they are kept per
-  device, so a device with an older choice would otherwise undo another
+  `item-not-found` before), never by a later publish: a device's choice is
+  its own, so one with an older choice would otherwise undo another
   device's (a member removed there added back).
+- Who reads is what the server says, not what a device remembers: a
+  device choosing the members of `whitelist` reads the affiliations of both
+  nodes, the items' and `#data` (XEP-0060 §8.9.1), and sets `none` for every
+  owner, publisher and member but the account itself that is not chosen,
+  whichever device let them in; for `roster` it replaces the whole list of
+  groups. The choice holds only once both nodes took it, and fails when
+  either's list cannot be read or changed (one node may have taken it by
+  then: choose again). A node that does not exist has no readers and gets
+  them when it is made. `shared audience` asks both nodes too and says
+  whose word it answers: `server`, or `device` where the server could not be
+  asked or has neither node, for this device's own last choice.
 - Reading: events are taken from a roster contact's or our own bare JID
   only. A contact's bytes are fetched only while the host shows the
   contact (`shared visible`), ours always, except those of our own keys

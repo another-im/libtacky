@@ -365,7 +365,7 @@ proc microblog::parse_entry {node} {
         dict set e author [string trim [xsearch $a name -get body]]
         set uri [string trim [xsearch $a uri -get body]]
         if {[string match xmpp:* $uri]} {
-            dict set e author_jid [::tacky::XmppUriPathJid [lindex [split [string range $uri 5 end] ?] 0]]
+            catch {dict set e author_jid [::tacky::LinkJid [::tacky::XmppUriPathJid [lindex [split [string range $uri 5 end] ?] 0]]]}
         }
     }
     foreach l [xsearch $node link -ns $NS_ATOM] {
@@ -452,7 +452,9 @@ proc microblog::parse_feed {node} {
     if {$a ne ""} {
         dict set f author [string trim [xsearch $a name -get body]]
         set uri [string trim [xsearch $a uri -get body]]
-        if {[string match xmpp:* $uri]} { dict set f author_jid [::tacky::XmppUriPathJid [string range $uri 5 end]] }
+        if {[string match xmpp:* $uri]} {
+            catch {dict set f author_jid [::tacky::LinkJid [::tacky::XmppUriPathJid [string range $uri 5 end]]]}
+        }
     }
     set s [lindex [xsearch $node link -ns $NS_ATOM @rel start] 0]
     if {$s ne ""} {
@@ -516,8 +518,8 @@ proc microblog::parse_item_uri {uri} {
     if {[catch {::tacky::XmppUri $uri} u]} { return "" }
     set p [dict get $u params]
     set node [dict getdef $p node ""]
-    if {[dict get $u jid] eq "" || $node eq ""} { return "" }
-    dict create jid [dict get $u jid] node $node item [dict getdef $p item ""]
+    if {$node eq "" || [catch {::tacky::LinkJid [dict get $u jid]} jid]} { return "" }
+    dict create jid $jid node $node item [dict getdef $p item ""]
 }
 
 tacky::type tacky_microblog {

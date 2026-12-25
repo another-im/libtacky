@@ -151,13 +151,47 @@ proc ::tacky::XmppUriPathJid {path} {
     return $jid
 }
 
+# The address a link, a QR code or an invitation names (percent-decoded), as
+# the prepared JID it is, or an error: these are a stranger's words shown to
+# the user, so they are held to `jid why` (PRECIS: no bidi override, nothing
+# invisible), as a typed address is, and not to `jid valid` alone, which is
+# for what a server let through. With BARE 1 the resource is let go first.
+# Refused too (RFC 5122 2.8.1, it must conform once decoded): a %3F after
+# the domain, which would read as Tacky's own ?query (jid.tcl), and a port
+# (5.2; RFC 7622 3.2 has a `:` only inside an IPv6 literal).
+proc ::tacky::LinkJid {raw {bare 0}} {
+    if {[jid valid $raw] && [jid query $raw] eq ""} {
+        if {$bare} { set raw [jid bare $raw] }
+        if {[jid why $raw] eq "" && ![catch {jid norm $raw} address] && [jid valid $address]} {
+            set domain [jid domain $address]
+            if {[string first : $domain] < 0 || [regexp {^\[[0-9A-Fa-f:.]+\]$} $domain]} {
+                return $address
+            }
+        }
+    }
+    error "not an address: \"$raw\""
+}
+
+# The room an invitation received names, prepared, or an error. Rooms are named
+# by servers that go by stringprep, whose names PRECIS may refuse (a heart, a
+# snowman): an invitation to one stands. Refused is what makes one address look
+# like another: an invisible or a direction-changing character.
+proc ::tacky::InvitedRoom {raw} {
+    if {![jid valid $raw] || [jid query $raw] ne "" || [catch {jid norm [jid bare $raw]} room] || ![jid valid $room]
+            || [string first : [jid domain $room]] >= 0
+            || [regexp {[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0]} $room]} {
+        error "not an address: \"$raw\""
+    }
+    return $room
+}
+
 # An RFC 5122 xmpp: URI, parsed the one way every reader here uses (roster
 # invitations, account.tcl's device links):
 #
 #   xmpp:[//authority/]path[?querytype[;key=value]*][#fragment]
 #
 # -> {authority A jid J action Q params {key value ...} fragment F}, each
-# part percent-decoded; jid is the path as it is (the caller normalises),
+# part percent-decoded; jid is the path as it is (LinkJid checks and prepares it),
 # action the query type, "" without a query. The scheme is case-blind; a
 # pair splits at its first =, so an unescaped base64 = stays in the value;
 # a pair without = is a key with an empty value; an empty pair is skipped.
@@ -1159,10 +1193,9 @@ tacky::type tacky_roster {
         if {[dict get $u action] ne "roster"} {
             error "not a roster invitation (query type is \"[dict get $u action]\", not roster)"
         }
-        set raw [dict get $u jid]
-        if {![jid valid $raw]} { error "the invitation names no account" }
-        set address [jid norm [jid bare $raw]]
-        if {![jid valid-account $address]} { error "the invitation names no account" }
+        if {[catch {::tacky::LinkJid [dict get $u jid] 1} address] || ![jid valid-account $address]} {
+            error "the invitation names no account"
+        }
         set params [dict get $u params]
         dict create jid $address token [dict getdef $params preauth ""] \
             name [dict getdef $params name ""] action roster

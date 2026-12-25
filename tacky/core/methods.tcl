@@ -985,7 +985,7 @@ namespace eval ::tacky::core::wire {
         groupcall/start {allow_clear bool video bool}
         groupcall/watch_stream {enabled bool}
         http/download {auto bool headers dict keep_partial bool max_bytes int resume bool sticker bool timeout_ms int}
-        http/request {headers dict timeout_ms int}
+        http/request {headers dict secret_body bool timeout_ms int}
         http/upload {headers dict timeout_ms int}
         jinglefile/set_transports {transports list}
         log/read {bytes int lines int}

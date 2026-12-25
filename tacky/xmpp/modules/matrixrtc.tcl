@@ -2133,7 +2133,8 @@ proc ::tacky::xmpp::client::matrixrtc::Cryptor {c self verb args} {
 # is the account's way out (Net): through its proxy when it has one (every
 # dial through it, the host named to it, so the public-only check, which
 # resolves here, is the proxy's to make), with its anchors and accepted
-# certificates. CMD hears tacky::http's done dict. A test replaces the
+# certificates. The body holds an OpenID token, so it is a secret one. CMD
+# hears tacky::http's done dict. A test replaces the
 # variable HttpPost.
 proc ::tacky::xmpp::client::matrixrtc::HttpPostReal {url body private net cmd} {
     variable HttpHandle
@@ -2144,7 +2145,7 @@ proc ::tacky::xmpp::client::matrixrtc::HttpPostReal {url body private net cmd} {
     }
     set id mxrtc[incr ::tacky::xmpp::client::matrixrtc::HttpSeq]
     set HttpCmds($id) $cmd
-    set spec [dict create id $id method POST url $url body $body type application/json \
+    set spec [dict create id $id method POST url $url body $body type application/json secret_body 1 \
         timeout_ms $::tacky::xmpp::client::matrixrtc::HTTP_TIMEOUT_MS \
         max_bytes $::tacky::xmpp::client::matrixrtc::HTTP_MAX \
         redirect_allowed ::tacky::xmpp::client::matrixrtc::NoRedirect]
@@ -2174,7 +2175,7 @@ proc ::tacky::xmpp::client::matrixrtc::NoRedirect {args} { return false }
 # hears the same {status N body TEXT ?error E?} as from HttpPostReal.
 proc ::tacky::xmpp::client::matrixrtc::HttpPostHost {owner acc url body private net cmd} {
     if {[catch {
-        $owner transfer request -method POST -url $url -body $body -type application/json \
+        $owner transfer request -method POST -url $url -body $body -type application/json -secret-body 1 \
             -timeout $::tacky::xmpp::client::matrixrtc::HTTP_TIMEOUT_MS \
             -max-bytes $::tacky::xmpp::client::matrixrtc::HTTP_MAX -acc $acc \
             -command [list ::tacky::xmpp::client::matrixrtc::HttpHostDone $url $cmd]

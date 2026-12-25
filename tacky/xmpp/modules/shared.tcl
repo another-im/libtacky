@@ -45,7 +45,10 @@ tacky::type tacky_shared {
     typevariable BASE https://ns.another.im/shared/0
     typevariable NS_DATA https://ns.another.im/shared/0#data
     typevariable NS_PUBSUB http://jabber.org/protocol/pubsub
+    typevariable NS_OWNER http://jabber.org/protocol/pubsub#owner
     typevariable AUDIENCES {open presence roster whitelist}
+    # The affiliations that let one read a whitelist node (XEP-0060 4.1).
+    typevariable READERS {owner publisher member}
     typevariable MODULE shared
     typevariable DATA_MODULE shared_data
     typevariable MAX_VALUE 16384
@@ -1029,16 +1032,105 @@ tacky::type tacky_shared {
         if {$command ne ""} { {*}$command "" }
     }
 
-    tackymethod audience {args} {
+    # Who reads an audience, by the server's word of both its nodes (source
+    # `server`). Where the server cannot be asked, does not say, or has
+    # neither node yet: this device's own choice (source `device`), which
+    # another device may have changed.
+    method audience {args} {
         set aud [dict getdef $args -audience ""]
         if {$aud ni {roster whitelist}} {
             return -code error -errorcode {TACKY SHARED BAD_AUDIENCE} "shared audience: -audience is roster or whitelist"
         }
-        set m [$self Meta audiences]
-        set a [dict getdef $m $aud {}]
-        dict create audience $aud groups [dict getdef $a groups {}] members [dict getdef $a members {}]
+        set command [dict getdef $args -command ""]
+        if {[catch {$client conn state} st] || $st ne "connected"} {
+            if {$command ne ""} { {*}$command [$self Chosen $aud device] }
+            return
+        }
+        set token [incr ::tacky_shared::Serial]
+        set ::tacky_shared::Pending($token) [dict create left 2 there 0 fail 0 said {}]
+        foreach node [list [Node $aud] [DataNode $aud]] {
+            $self ReadAudience $aud $node [mymethod OnAudienceSaid $token $aud $command]
+        }
+        return
     }
 
+    method OnAudienceSaid {token aud command state said} {
+        upvar #0 ::tacky_shared::Pending($token) p
+        switch -- $state {
+            there {
+                dict set p there 1
+                if {$aud eq "whitelist"} {
+                    set said [lmap {j aff} $said {
+                        if {$aff ni $READERS || [$self IsOwn $j]} continue
+                        if {[catch {jid norm $j} who]} { set who $j }
+                        string cat $who
+                    }]
+                }
+                dict lappend p said {*}$said
+            }
+            refused { dict set p fail 1 }
+        }
+        if {[dict incr p left -1; dict get $p left] > 0} return
+        set done $p
+        unset p
+        if {$command eq ""} return
+        if {[dict get $done fail] || ![dict get $done there]} {
+            {*}$command [$self Chosen $aud device]
+            return
+        }
+        {*}$command [dict merge [dict create audience $aud groups {} members {} source server] \
+            [dict create [Readers $aud] [lsort -unique [dict get $done said]]]]
+    }
+
+    # The field of an audience that names its readers.
+    proc Readers {aud} { if {$aud eq "roster"} { string cat groups } else { string cat members } }
+
+    # This device's own choice, as a SharedAudience.
+    method Chosen {aud source} {
+        set a [dict getdef [$self Meta audiences] $aud {}]
+        dict create audience $aud groups [dict getdef $a groups {}] members [dict getdef $a members {}] source $source
+    }
+
+    method IsOwn {j} {
+        expr {![catch {jid matches-bare $j [$self Own]} own] && $own}
+    }
+
+    # The server's word on who reads our $node, as {*}$done STATE SAID:
+    # there (SAID the affiliations, {jid affiliation ...}, or the roster
+    # groups), absent (no such node) or refused (SAID the condition).
+    method ReadAudience {aud node done} {
+        set what [expr {$aud eq "roster" ? "configure" : "affiliations"}]
+        $client iq request -type get -to [$self Own] \
+            -payload [j pubsub -ns $NS_OWNER { j $what -node $node }] \
+            -command [mymethod OnAudienceRead $what $done]
+    }
+
+    method OnAudienceRead {what done stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} {
+            set cond [Condition $stanza]
+            {*}$done [expr {$cond eq "item-not-found" ? "absent" : "refused"}] $cond
+            return
+        }
+        set n [lindex [xsearch $stanza pubsub $what] 0]
+        if {$what eq "configure" && $n ne ""} { set n [lindex [xsearch $n x -ns jabber:x:data] 0] }
+        if {$n eq ""} { {*}$done refused undefined-condition; return }
+        set said {}
+        if {$what eq "configure"} {
+            foreach f [dict get [::tacky::forms::parse $n] fields] {
+                if {[dict get $f var] eq "pubsub#roster_groups_allowed"} { set said [dict get $f value] }
+            }
+        } else {
+            foreach a [xsearch $n affiliation] {
+                lappend said [xsearch $a -get @jid] [xsearch $a -get @affiliation]
+            }
+        }
+        {*}$done there $said
+    }
+
+    # Answers once both nodes, the items' and the bytes', took the readers;
+    # an error when either's could not be read or changed. A node not there
+    # yet is no error: the publish that makes it gives it this choice
+    # (OnPublished, OnBlobPublished); a later publish never does.
     method set_audience {args} {
         $self Refuse "choose an audience"
         set command [dict getdef $args -command ""]
@@ -1053,69 +1145,114 @@ tacky::type tacky_shared {
         if {$aud eq "roster"} {
             dict set a groups [lsort -unique [dict getdef $args -groups {}]]
         } else {
-            dict set a members [lsort -unique [lmap j [dict getdef $args -members {}] {jid norm [jid bare $j]}]]
+            set members {}
+            foreach j [dict getdef $args -members {}] {
+                if {![jid valid $j]} { error "shared set_audience: not a JID: \"$j\"" }
+                # We own the node: a member's place would be less.
+                if {![$self IsOwn $j]} { lappend members [jid norm [jid bare $j]] }
+            }
+            dict set a members [lsort -unique $members]
         }
         dict set m $aud $a
         $self PutMeta audiences $m
         set token [incr ::tacky_shared::Serial]
-        set ::tacky_shared::Pending(aud$token) 2
-        set ::tacky_shared::Pending(audfail$token) ""
+        set ::tacky_shared::Pending($token) [dict create left 2 there 0 fail ""]
+        set done [mymethod OnAudiencePart $token $aud $a $command $onerror]
         foreach node [list [Node $aud] [DataNode $aud]] {
-            $self ApplyAudience $aud $node $before [mymethod OnAudiencePart $token $aud $command $onerror]
+            $self ReadAudience $aud $node [mymethod OnReadersRead $aud $node $a \
+                [dict getdef $before members {}] $done]
         }
         return
     }
 
-    # The audience's readers set on $node, {*}$done with "" or the error. A
-    # node not there yet is no error: the publish that makes it applies them
-    # (OnPublished, OnBlobPublished); a later publish never does.
-    method ApplyAudience {aud node before done} {
-        set own [$self Own]
-        set a [dict getdef [$self Meta audiences] $aud {}]
-        set ok [list apply {{done r} { {*}$done "" }} $done]
-        set ko [list apply {{done msg} {
-            if {[string match -nocase {*not found*} $msg] || [string match *item-not-found* $msg]} {
-                {*}$done ""
-            } else {
-                {*}$done $msg
+    # The server said who reads $node: everyone but us who may and is not
+    # chosen loses it, whichever device or client let them in. BEFORE, this
+    # device's last choice, goes too: a call still on its way may be adding
+    # them after the server spoke. The chosen are all written, for the same
+    # reason, but one who owns the node or publishes to it reads already.
+    method OnReadersRead {aud node a before done state said} {
+        if {$state eq "absent"} { {*}$done 0 ""; return }
+        if {$state eq "refused"} { {*}$done 1 $said; return }
+        if {$aud eq "roster"} { $self WriteReaders $aud $node $a {*}$done; return }
+        set chosen [lmap j [dict get $a members] { jid compared $j }]
+        set affs {}
+        set above {}
+        foreach j $before { dict set affs $j none }
+        foreach {j aff} $said {
+            if {$aff ni $READERS || [$self IsOwn $j]} continue
+            if {[catch {jid compared $j} who]} { set who $j }
+            if {$who ni $chosen} {
+                dict set affs $j none
+            } elseif {$aff ne "member"} {
+                lappend above $who
             }
-        }} $done]
+        }
+        foreach j [dict get $a members] {
+            if {[jid compared $j] in $above} { dict unset affs $j } else { dict set affs $j member }
+        }
+        $self WriteReaders $aud $node [dict create affs $affs] {*}$done
+    }
+
+    # The readers written to $node: a roster's `groups`, a whitelist's
+    # `affs`. {*}$args THERE COND: COND "" when the server took them.
+    method WriteReaders {aud node what args} {
+        set ok [list apply {{done r} { {*}$done 1 "" }} $args]
+        set ko [list apply {{done msg} {
+            set cond [dict getdef [::tacky::xmpp::refusal::current] condition $msg]
+            # Gone since: nobody reads it.
+            if {$cond eq "item-not-found"} { {*}$done 0 "" } else { {*}$done 1 $cond }
+        }} $args]
         if {$aud eq "roster"} {
-            $client pubsub set_configuration -jid $own -node $node \
-                -values [list pubsub#access_model roster pubsub#roster_groups_allowed [dict getdef $a groups {}]] \
+            $client pubsub set_configuration -jid [$self Own] -node $node \
+                -values [list pubsub#access_model roster pubsub#roster_groups_allowed [dict getdef $what groups {}]] \
                 -command $ok -onerror $ko
             return
         }
-        set affs {}
-        foreach j [dict getdef $before members {}] { dict set affs $j none }
-        foreach j [dict getdef $a members {}] { dict set affs $j member }
-        if {![dict size $affs]} { {*}$done ""; return }
-        $client pubsub set_affiliations -jid $own -node $node -affiliations $affs -command $ok -onerror $ko
+        set affs [dict get $what affs]
+        if {![dict size $affs]} { {*}$args 1 ""; return }
+        # Raises on an address the server lists that is none: not taken away.
+        if {[catch {
+            $client pubsub set_affiliations -jid [$self Own] -node $node -affiliations $affs -command $ok -onerror $ko
+        } err]} { {*}$args 1 $err }
     }
 
-    method OnAudiencePart {token aud command onerror err} {
-        if {$err ne "" && $::tacky_shared::Pending(audfail$token) eq ""} {
-            set ::tacky_shared::Pending(audfail$token) $err
-        }
-        if {[incr ::tacky_shared::Pending(aud$token) -1] > 0} return
-        set fail $::tacky_shared::Pending(audfail$token)
-        unset ::tacky_shared::Pending(aud$token) ::tacky_shared::Pending(audfail$token)
+    method OnAudiencePart {token aud a command onerror there cond} {
+        upvar #0 ::tacky_shared::Pending($token) p
+        if {$there} { dict set p there 1 }
+        if {$cond ne "" && [dict get $p fail] eq ""} { dict set p fail $cond }
+        if {[dict incr p left -1; dict get $p left] > 0} return
+        set done $p
+        unset p
+        set fail [dict get $done fail]
         if {$fail ne ""} {
-            if {$onerror ne ""} { {*}$onerror "shared set_audience: UNSUPPORTED: $fail" }
+            set code [list TACKY SHARED $fail]
+            set why "the server did not change who reads: $fail"
+            if {[$self Unsupported $fail]} {
+                set code {TACKY SHARED UNSUPPORTED}
+                set why "UNSUPPORTED: $why"
+            }
+            $self Failed $onerror $code "shared set_audience: $why"
             return
         }
-        if {$command ne ""} { {*}$command [$self audience -audience $aud] }
+        if {$command ne ""} {
+            {*}$command [dict merge [dict create audience $aud groups {} members {} \
+                source [expr {[dict get $done there] ? "server" : "device"}]] $a]
+        }
     }
 
     # After a publish that made a roster or whitelist node: its readers set
     # on it (a node the publish made has none yet; Probe).
     method AudienceAfterPublish {aud node} {
         if {$aud ni {roster whitelist}} return
-        $self ApplyAudience $aud $node {} [mymethod AudienceApplied $node]
+        set a [dict getdef [$self Meta audiences] $aud {}]
+        set affs {}
+        foreach j [dict getdef $a members {}] { if {![$self IsOwn $j]} { dict set affs $j member } }
+        $self WriteReaders $aud $node [dict merge $a [dict create affs $affs]] \
+            {*}[mymethod AudienceApplied $node]
     }
 
-    method AudienceApplied {node err} {
-        if {$err ne ""} { $client emit shared <Failed> -op audience -key $node -condition $err }
+    method AudienceApplied {node there cond} {
+        if {$cond ne ""} { $client emit shared <Failed> -op audience -key $node -condition $cond }
     }
 }
 

@@ -23022,7 +23022,9 @@ proc ParseInvite {msgNode} {
     } else {
         set confX [lindex [xsearch $msgNode x -ns jabber:x:conference] 0]
         if {$confX eq ""} { return "" }
-        set room [xsearch $confX -get @jid]
+        # The sender's word, no server's.
+        if {[jid resource [xsearch $confX -get @jid]] ne ""
+                || [catch {::tacky::InvitedRoom [xsearch $confX -get @jid]} room]} { return "" }
         set inviter $from
         set reason [xsearch $confX -get @reason]
         set password [xsearch $confX -get @password]
@@ -23061,8 +23063,8 @@ proc ParseCallInvite {msgNode} {
     # `voice` 1, joined through muxvoice (groupcall join).
     set ch [xsearch $inv voice -ns https://ns.another.im/mux/voice/0 -get @channel]
     if {$ch ne ""} {
-        if {![jid valid $ch] || [jid username $ch] eq "" || [jid resource $ch] ne ""} { return "" }
-        return [dict create kind call room [jid norm $ch] id [xsearch $inv -get @id] \
+        if {[jid resource $ch] ne "" || [catch {::tacky::InvitedRoom $ch} ch] || [jid username $ch] eq ""} { return "" }
+        return [dict create kind call room $ch id [xsearch $inv -get @id] \
             video $video voice 1]
     }
     set room [xsearch $inv muji -ns urn:xmpp:jingle:muji:0 -get @room]
@@ -23088,8 +23090,8 @@ proc ParseCallInvite {msgNode} {
         return [dict create kind call room "" id [xsearch $inv -get @id] \
             video $video sid $sid peer $peer jingle_jid [xsearch $jn -get @jid]]
     }
-    if {![jid valid $room] || [jid username $room] eq ""} { return "" }
-    dict create kind call room [jid norm [jid bare $room]] id [xsearch $inv -get @id] \
+    if {[catch {::tacky::InvitedRoom $room} room] || [jid username $room] eq ""} { return "" }
+    dict create kind call room $room id [xsearch $inv -get @id] \
         video $video
 }
 
