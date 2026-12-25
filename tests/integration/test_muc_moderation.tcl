@@ -152,6 +152,11 @@ namespace eval ::test::muc_moderation_int {
             variable A
             variable B
             variable ROOM
+            # A visitor is only kept from speaking where the room is moderated,
+            # which a new room of Openfire's is not.
+            lassign [call [c $A] muc get_config -jid $ROOM] ok form
+            call [c $A] muc set_config -jid $ROOM \
+                -form [::tacky::forms::apply $form {muc#roomconfig_moderatedroom 1}]
             set chat $ROOM?join
             set body "said with voice [clock microseconds]"
             set find [list apply {{acc chat body} {
