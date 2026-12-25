@@ -311,6 +311,7 @@ Fixed
   are in the roster, were written to first or came by an invitation. Anybody else's first mail is not shown but asks the user, once, as a
   contact request (`roster <Subscribe>` with `preauth` 0); after the yes what they wrote is there. Other gateways (Telegram) vouch for their users as before.
 - A message the server's archive holds twice no longer comes back beside its correction, or after it was taken back (seen on Openfire).
+- A slow answer to the question for the server's time no longer shifts the messages filed after it by some seconds, out of order.
 
 Documentation
 - docs/out-of-standard.md: everything of ours that no XMPP standard describes, on one page for people: what it does, why, and what somebody
