@@ -84,6 +84,11 @@ namespace eval styling {
     # Quotation nesting beyond this is text: each level re-parses the rest,
     # so ">" repeated N times would otherwise cost N passes over the body.
     variable MaxQuoteDepth 8
+    # text -> its blocks, of the last KEPT texts read: a message coming in
+    # is made a row some five times (told, listed, counted), and a chat
+    # shown again shows the same ones.
+    variable KEPT 64
+    variable Read [dict create]
 }
 
 # The whole body as blocks. `depth` is the quotation depth the text is at,
@@ -242,7 +247,13 @@ proc styling::row_blocks {text rawXml {unstyled 0}} {
     variable MaxBody
     if {$text eq "" || [string length $text] > $MaxBody || ![wants $text]} { return "" }
     if {$unstyled || [unstyled_hint $rawXml]} { return "" }
-    parse $text
+    variable Read
+    variable KEPT
+    if {[dict exists $Read $text]} { return [dict get $Read $text] }
+    if {[dict size $Read] >= $KEPT} { dict unset Read [lindex [dict keys $Read] 0] }
+    set blocks [parse $text]
+    dict set Read $text $blocks
+    return $blocks
 }
 
 # The RUNS of a line, which begins at AT of the text and is LEN long, with the

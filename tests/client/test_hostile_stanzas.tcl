@@ -225,3 +225,8 @@ test hostile-number-matrix-json {a Matrix event's JSON with a very long number i
     list [catch {::tacky::xmpp::matrix::jparse "{\"ts\":$::LONG}"}] \
         [::tacky::xmpp::matrix::jparse {{"a":1766570000123,"b":-1.5e3}}]
 } -result {1 {o {a {n 1766570000123} b {n -1.5e3}}}}
+test hostile-oob-files-are-bounded {a message naming very many files by XEP-0066 has 64 of them} -body {
+    set m [j message { for {set i 0} {$i < 100} {incr i} { j x -ns jabber:x:oob { j url -body https://e.example/$i.png } } }]
+    list [llength [ExtractAttachments $m ""]] [dict get [lindex [ExtractAttachments $m ""] 63] url]
+} -result {64 https://e.example/63.png}
+
