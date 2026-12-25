@@ -633,7 +633,7 @@ namespace eval ::test::avatar_int {
 
     # A picture (a new one each time) and a nickname asked for in one breath,
     # $first the first of them: what is not as asked once both are answered
-    # and the server has had a moment, {} when all is.
+    # and the server has had its time, {} when all is.
     proc togetherOnce {first n} {
         variable SAMPLE_PNG_RAW
         variable ROMEO
@@ -656,6 +656,14 @@ namespace eval ::test::avatar_int {
         {*}[dict get [dict remove $calls $first] [lindex [dict keys [dict remove $calls $first]] 0]]
         while {[set $var] < 2} { vwait $var }
         set w [namespace current]::_tick
+        # Where the server does not write the PHOTO we do, after the answer:
+        # a server that stalls a second is given the time.
+        set end [expr {[clock milliseconds] + 3000}]
+        while {[::sha1::sha1 -hex [binary decode base64 [vcardPhoto $JULIET $ROMEO]]] ne $hash
+               && [clock milliseconds] < $end} {
+            after 50 [list set $w 1]
+            vwait $w
+        }
         after 700 [list set $w 1]
         vwait $w
         tacky unlisten $tag
