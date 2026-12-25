@@ -7678,23 +7678,40 @@ tacky::type tacky_muc {
         return $notice
     }
 
+    # A room's message as it reads, itself when nothing seals it, "" for one
+    # with nothing to show.
+    method OpenRoomMessage {roomJid stanza} {
+        # A Matrix room's event (matrix.tcl).
+        if {[$client has matrix]} {
+            set stanza [$client matrix decryptRoom $roomJid $stanza]
+            if {$stanza eq ""} { return "" }
+        }
+        # A carrier's message (message.tcl "Carriers").
+        foreach mod [$client message carriers] {
+            set stanza [$client $mod decryptRoom $roomJid $stanza]
+            if {$stanza eq ""} { return "" }
+        }
+        # OMEMO (XEP-0384 §5.7): the message is read as its sender's, whom
+        # the room names; what is taken in is the plaintext, or nothing.
+        $client omemo decryptRoomMessage $roomJid $stanza
+    }
+
+    # Who $nick is, bare, where the room shows it; "" else.
+    method RealBare {roomJid nick} {
+        set real [$self RealJid $roomJid $nick]
+        if {$real ne ""} { jid norm [jid bare $real] }
+    }
+
     method OnGroupchatMessage {roomJid nick stanza} {
         if {![info exists Rooms($roomJid)]} { return }
         # A hidden room's traffic is none of the store's.
         if {[info exists Hidden($roomJid)]} return
-        # OMEMO (XEP-0384 §5.7): the message is read as its sender's, whom
-        # the room names; what is taken in is the plaintext, or nothing.
-        # A Matrix room's event (matrix.tcl): opened, or nothing.
-        if {[$client has matrix]} {
-            set stanza [$client matrix decryptRoom $roomJid $stanza]
-            if {$stanza eq ""} return
+        # Opened, or nothing; one whose opener fails is filed unopened
+        # (message Unopened).
+        if {[catch {$self OpenRoomMessage $roomJid $stanza} opened opts]} {
+            set opened [$client message Unopened $stanza $opened $opts [$self RealBare $roomJid $nick]]
         }
-        # A carrier's message (message.tcl "Carriers"): opened, or nothing.
-        foreach mod [$client message carriers] {
-            set stanza [$client $mod decryptRoom $roomJid $stanza]
-            if {$stanza eq ""} return
-        }
-        set stanza [$client omemo decryptRoomMessage $roomJid $stanza]
+        set stanza $opened
         if {$stanza eq ""} return
         # Only an occupant-id the room vouches for is one (TrustsOccupantId);
         # message.tcl's resolveSender reads it the same way.

@@ -1898,7 +1898,7 @@ tacky::type tacky_ox {
             }
             return 1
         }
-        set n [$self Open $stanza $at 1]
+        if {[catch {$self Open $stanza $at 1} n opts]} { set n [$client message Unopened $stanza $n $opts] }
         if {$n eq ""} { return 1 }
         if {[dict getdef $n unsigned 0] && [$self MayFetch $bare]} {
             $self Wait $bare $stanza $us

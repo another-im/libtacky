@@ -2395,6 +2395,61 @@ test omemo-muc-first-message-whose-key-never-comes {a day later the message is t
             [lmap e [::t::events <DecryptFailed>] { dict get $e -reason }] [dict size [c message KeyWaitTable]]
     } -result {1 1 no_key 0}
 
+# -- What opens a live message fails (message.tcl Unopened) ------------------
+#
+# An error in the opener, not a missing key: the message is filed unopened and
+# read again, as one that waits for a key is.
+
+set ::t::UNOPENED {Message not opened yet: something went wrong here}
+set ::t::NEVER {Message could not be opened}
+
+# A line of romeo's while DoDecrypt raises, once he is known here.
+proc ::t::openerFails {} {
+    set h [newcomer]
+    published
+    c conn feed [groupchat $h $::t::ROMEO romeo occ-romeo "first" $::t::P]
+    settle
+    mock_rename ::tacky_omemo DoDecrypt DoDecrypt.real
+    mock_proc ::tacky_omemo DoDecrypt {args} { error "a fault of ours" }
+    catch {c conn feed [groupchat $h $::t::ROMEO romeo occ-romeo "second" $::t::P]}
+    settle
+}
+proc ::t::openerWorks {} {
+    mock_rename ::tacky_omemo DoDecrypt {}
+    mock_rename ::tacky_omemo DoDecrypt.real DoDecrypt
+}
+
+test omemo-muc-a-message-whose-opener-fails-is-filed-and-opened-later \
+    {the opener of a room's live message raises: the message has its row, from its sender, unalerted, and says that it is not opened; the next try fails too and changes nothing; the one after reads it in place, with one alert, and nothing waits any more} \
+    {*}$::t::common -body {
+        ::t::openerFails
+        try {
+            set out [list [::t::states] [::t::alerts] [jid resource [dict get [lindex [::t::rows] end] from_jid]]]
+            c message ReadKeyWaits
+            lappend out [lindex [::t::states] end] [dict size [c message KeyWaitTable]]
+        } finally { ::t::openerWorks }
+        c message ReadKeyWaits
+        ::t::settle
+        lappend out [::t::states] [::t::alerts] [dict size [c message KeyWaitTable]] \
+            [expr {[llength [::tacky_messagestore TakeFaults]] > 0}]
+    } -result [list [list {first {}} [list $::t::UNOPENED sealed]] 1 romeo [list $::t::UNOPENED sealed] 1 \
+        {{first {}} {second {}}} 2 0 1]
+
+test omemo-muc-a-message-whose-opener-fails-for-good-keeps-its-row \
+    {the same, a day long, over a restart: the row says that it could not be opened, and is read no more} \
+    {*}$::t::common -body {
+        ::t::openerFails
+        try {
+            set [c.message info vars KeyWaits] ""
+            set key [lindex [c message KeyWaitTable] 0]
+            if {$key ne ""} { dict set [c.message info vars KeyWaits] $key since [expr {[tacky::clock seconds] - 86401}] }
+            c message ReadKeyWaits
+        } finally { ::t::openerWorks }
+        c message ReadKeyWaits
+        ::tacky_messagestore TakeFaults
+        list [::t::states] [dict size [c message KeyWaitTable]]
+    } -result [list [list {first {}} [list $::t::NEVER crypto]] 0]
+
 test omemo-muc-first-message-forged-gains-nothing-by-waiting {a message a room says romeo's device wrote, under another key, waits as his would; once his bundle is in it is refused: no words of it, the device pinned from the bundle, its real owner read} \
     {*}$::t::common -body {
         set h [::t::newcomer]

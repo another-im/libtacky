@@ -751,4 +751,21 @@ test chatmail-a-join-says-where-it-stands-and-why-it-failed {
     list $at [dict get $ev -step] [dict get $ev -reason] [dict get [c chatmail contact -jid [::mf::bobJid]] joining]
 } -result {requested failed expired {}}
 
+
+test chatmail-a-mail-whose-opener-fails-is-filed-and-opened-later {
+    the opener of a live encrypted mail raises (an error of ours, no missing key): the message has its row and says that it is not opened; once the opener works it is read in place (message.tcl Unopened)
+} {*}$::mf::common -body {
+    ::mf::hello
+    mock_rename ::tacky_chatmail Open Open.real
+    mock_proc ::tacky_chatmail Open {args} { error "a fault of ours" }
+    e message send -chat [::mf::annJid] -body "second word"
+    catch {::mf::pump}
+    mock_rename ::tacky_chatmail Open {}
+    mock_rename ::tacky_chatmail Open.real Open
+    ::mf::pump
+    set out [list [dict get [::mf::last c [::mf::bobJid]] body]]
+    c message ReadKeyWaits
+    ::tacky_messagestore TakeFaults
+    lappend out [dict get [::mf::last c [::mf::bobJid]] body]
+} -result {{Message not opened yet: something went wrong here} {second word}}
 cleanupTests
