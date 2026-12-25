@@ -3166,7 +3166,6 @@ tacky::type tacky_message {
         regsub {\?join$} $roomChatJid {} roomJid
         if {![catch {$client muc RoomInfoOf $roomJid} info] && [dict get $info fetched]
                 && ![dict get $info archived]} {
-            $self LostAsked $roomChatJid
             $self CatchupSettled $roomChatJid 0 no-archive
             return
         }
@@ -3338,7 +3337,6 @@ tacky::type tacky_message {
             # No archive at all: no walk, and no hole it could never fill.
             if {[NoArchiveError $mamResult]} {
                 $self RoomFrontier $roomChatJid clear
-                $self LostAsked $roomChatJid
                 $self CatchupSettled $roomChatJid 0 no-archive
                 $self PumpRoomWalks
                 return
@@ -4202,18 +4200,21 @@ tacky::type tacky_message {
     # later and are not stored: {chat start ...}, "" the account. LATE: the
     # store could not be read when they were lost, and has taken rows since. A
     # row that came near AT or after it says nothing then, and the start is
-    # the time before AT.
+    # the time before AT. A line of a room's history is as old as its stamp
+    # (client.tcl CameFrom): the start is before that, whatever is stored.
     method LostStarts {froms at {late 0}} {
         set serial [tacky::clock microseconds]
         set out {}
-        foreach from [concat [list ""] $froms] {
+        foreach came [lsort -index 0 [concat [list {{}}] $froms]] {
+            lassign $came from stamp
             set chat ""
             if {$from ne ""} {
                 if {[catch {jid norm [jid bare $from]} room] || ![$self IsKnownRoom $room]} continue
                 set chat $room?join
             }
-            if {[dict exists $out $chat]} continue
-            lassign [$self LostStart $chat] jid sid ts was
+            set old [expr {$stamp ne "" && ![catch {ParseTimestamp $stamp} us] && $us < $at}]
+            if {[dict exists $out $chat] && !$old} continue
+            lassign [if {[dict exists $out $chat]} {dict get $out $chat} else {$self LostStart $chat}] jid sid ts was
             if {$ts eq ""} {
                 if {$chat eq ""} {
                     lassign [$self CatchupAnchor] jid sid ts _ was
@@ -4230,8 +4231,8 @@ tacky::type tacky_message {
                 }
             }
             # Nothing stored: from when it came.
-            set before [expr {max(0, $at - $AnchorMarginUs)}]
-            if {$ts eq "" || ($late && $ts > $before)} {
+            set before [expr {max(0, ($old ? $us : $at) - $AnchorMarginUs)}]
+            if {$ts eq "" || ($late || $old) && $ts > $before} {
                 set ts $before
                 set sid ""
             }
@@ -4268,10 +4269,11 @@ tacky::type tacky_message {
     # No archive has it: nothing is read from the start any more.
     method LostNowhere {chat} { $self LostFound $chat [lindex [$self LostStart $chat] 4] }
 
-    # The same of a room we have joined: the join asked the room's history
-    # from the start (muc ReadRoomHistory), which is in with the room's
-    # subject (RoomHistoryOver). Until then the start stays, its serial below
-    # 0; a room that sends no subject is asked so at one join more.
+    # A join of the room asks its history from the start (muc join): that is in
+    # with the room's subject (RoomHistoryOver). Until then the start stays, its
+    # serial below 0, and what is lost meanwhile gives it a new one; a room
+    # that sends no subject is asked so at one join more. (A walk of the room
+    # touches none of it but by its own end.)
     method LostAsked {chat} {
         set start [$self LostStart $chat]
         if {![llength $start]} return
@@ -12811,6 +12813,7 @@ tacky::type tacky_message {
     }
 
     # The room's history is over (its subject), or nothing ended it in time.
+    # (Any subject line says so, one changed later or inside the history too.)
     method RoomHistoryOver {args} {
         if {[catch {jid norm [jid bare [dict get $args -jid]]} room]} return
         set asked [lindex [$self LostStart $room?join] 4]
