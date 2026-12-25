@@ -2,7 +2,10 @@
 
 ### Startup
 
-1. Ask `storage status`.
+1. Ask `storage status`. At the first start it is `plaintext`: nothing is
+   encrypted, passwords included, until you send `storage encrypt` with a
+   key, a PIN or a passphrase. Do it before the first `account add`
+   ([using.md](../using.md#storage-layout)).
 2. If `locked`, show the lock screen and wait for `storage unlock` to
    succeed.
 3. Run `account list {enabled: 1}`. Open the main window if it returns

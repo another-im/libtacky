@@ -14248,7 +14248,7 @@
         },
         "export": {
           "kind": "request",
-          "doc": "Write the install to a XEP-0227 backup file.",
+          "doc": "Write the install to a XEP-0227 backup file. What belongs to this device alone is left out; `import` lists it.",
           "since": "0.18.0-alpha1",
           "args": {
             "format": {"type": "BackupFormat", "required": false, "doc": "`sealed` (the default, under -passphrase) or `plain`."},
@@ -14260,10 +14260,10 @@
         },
         "import": {
           "kind": "request",
-          "doc": "Restore a backup onto a fresh install.",
+          "doc": "Restore a backup onto a fresh install (no accounts, not encrypted). The restored store is encrypted under `passphrase`, whether the file was sealed or plain. A restored install is a new device: messages, roster, bookmarks, settings and the trust in contacts' keys are back; the user-agent id, the FAST and OAuth tokens, the account's own OMEMO, Matrix and OpenPGP keys and sessions, secret chats, push registrations (the host calls `push enable` again) and the caches are not. The enabled accounts connect at once, the way they did: through their `proxy`, `tor` or `i2p` and with their `sasl2` (since 1.5.0; a backup written before says nothing of them, and its accounts connect directly). A proxy's password is only in a sealed backup with passwords.",
           "since": "0.18.0-alpha1",
           "args": {
-            "passphrase": {"type": "string", "required": true, "doc": "The backup's passphrase, which also encrypts the install."},
+            "passphrase": {"type": "string", "required": true, "doc": "The backup's passphrase, which also encrypts the install; for a plain file, the new install's own."},
             "path": {"type": "string", "required": true, "doc": "The backup file."},
             "pin": {"type": "string", "required": false, "doc": "A PIN slot to add."}
           },

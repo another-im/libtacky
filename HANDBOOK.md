@@ -166,7 +166,12 @@ native part in one archive. Link the host with a C++ linker (`g++`,
 - `tacky_create` starts the backend on its own thread. `backend_args` is a
   NULL-terminated list of options, such as `"-transient", "0"` or
   `"-data-dir", path`. The default profile is throwaway; an app that keeps
-  its data passes `"-transient", "0"` and an `-app-name`.
+  its data passes `"-transient", "0"` and an `-app-name`, and turns the
+  store's encryption on ([Storage layout](#storage-layout)).
+- `-media-backend` is required: `webrtc`, `datachannel`, `host` (your app's
+  own stack), `remote` (a browser page's), or `auto`, the one of the first
+  two this build has. Where none opens, calls are off and the rest works;
+  `media status` says why.
 - `tacky_send` queues one JSON request. It copies the bytes and may be
   called from any thread.
 - `emit` receives one JSON reply or event on the backend's thread. Copy the
@@ -188,7 +193,7 @@ stdin and stdout. Each message is a byte count, a newline, then the UTF-8
 payload:
 
     msg='["account", "list", {}, 1]'
-    printf '%d\n%s' ${#msg} "$msg" | dist/tackyd-json; echo
+    printf '%d\n%s' ${#msg} "$msg" | dist/tackyd-json --media-backend auto; echo
 
 Options are passed as `--name value`, for example `--transient 0` or
 `--data-dir DIR`. Logs go to stderr or `--debug-file`, never to stdout. EOF,
@@ -271,14 +276,68 @@ Three directories, each overridable with `-config-dir`, `-data-dir` and
 | cache  | `$XDG_CACHE_HOME/libtacky/<app>`   | `~/Library/Caches/libtacky/<app>`              | `%LOCALAPPDATA%\libtacky\<app>\cache`  |
 
 - config: the account list.
-- data: one encrypted database per account and the downloaded files.
+- data: one database per account and the downloaded files.
 - cache: anything that can be rebuilt.
+
+**A new profile is not encrypted.** Until your app asks for it, the databases
+are plain SQLite: anyone who can read the files can read the messages, the
+OMEMO keys and the account's password (`accounts.db`). Turn encryption on at
+the first start, before the first `account add`, with one of a passphrase, a
+PIN or a 32-byte key (base64) kept in the platform's key store:
+
+    ["storage", "status", {}, 1]                            → "plaintext"
+    ["storage", "encrypt", {"key": "base64 of 32 bytes"}, 2]
+
+From then on every database is SQLCipher's, and each start finds `storage
+status` at `locked` until `storage unlock` with the same secret. A lost
+secret is lost data. `storage encrypt` works later too and converts what is
+there; the sessions reconnect. The throwaway profile (`-transient 1`, the
+default) keeps its databases in memory and has nothing to encrypt.
 
 To ask for the passphrase, the PIN or the device key again while the store
 is open, use `storage verify` (since 1.5.0): it fails as `storage unlock`
 does (`incorrect pin`) and changes nothing. The library keeps no count of
 wrong PINs, for `unlock` or `verify`. If your app limits them, count both
 together.
+
+### Backup and restore
+
+`storage export` writes the whole installation to one file: `sealed` under a
+passphrase, or `plain`, which anyone can read, passwords included unless
+`passwords` is 0. `storage import` restores either onto a fresh install (no
+accounts, not encrypted). The restored store is encrypted from the start:
+the `passphrase` given to `import` is its first secret, also for a plain
+file, and a `pin` can be added.
+
+A restored profile is a new device. It has the messages, contacts,
+bookmarks, settings and the trust given to contacts' keys. It does not have:
+
+- the user-agent id and the FAST token: new ones are made at the next
+  sign-in, with the password. An account that signed in without one (a FAST
+  token or OAuth alone), or whose backup left the passwords out, has to be
+  signed in again;
+- the OMEMO identity and sessions: it publishes a new device, and messages
+  sealed to the old one alone cannot be read;
+- the account's own Matrix and OpenPGP keys, and the secret chats;
+- push registrations: register again with `push enable`;
+- caches and downloaded files: fetched again when needed.
+
+The enabled accounts connect as soon as the restore is done, the way they did
+before (since 1.5.0): through the same `proxy`, Tor or I2P, to the same host,
+with the same `sasl2`, held to the sign-in they had reached. Where the proxy
+or Tor cannot be reached on the new device, they stay offline and never
+connect directly. Two things to tell the user:
+
+- A backup written before 1.5.0 says nothing of a proxy, Tor or I2P, and the
+  library cannot know there was one: those accounts connect directly. Before
+  such a restore of an account that needs one, take the device offline, set
+  it with `account set`, then go online.
+- A proxy's password is only in a `sealed` backup that holds the passwords.
+  After any other the proxy refuses the account until the password is given
+  again.
+
+The resource is restored as it was. If the old device is still signed in
+under it, one of the two gets another.
 
 ### Two tiers
 
@@ -560,8 +619,8 @@ The encrypted store: lock screen, unlock, encryption on and off, PIN and device 
 - `decrypt`: Answer a pending decrypt: write the store back out as plaintext.
 - `destroy`: Destroy the whole store and every key that opened it. Tcl: the `destroy_store` method (snit keeps `destroy` for itself).
 - `encrypt`: Turn encryption on with a passphrase, a PIN or a device key as the first slot. With `key` (since 1.0.0-beta7) the device slot is the first and only one: the store opens with 32 bytes the host keeps in the platform's key store (Android Keystore, Apple Keychain, an OS keyring), no passphrase at all, and losing them loses the data; a PIN may be added beside it once open (set_pin).
-- `export`: Write the install to a XEP-0227 backup file.
-- `import`: Restore a backup onto a fresh install.
+- `export`: Write the install to a XEP-0227 backup file. What belongs to this device alone is left out; `import` lists it.
+- `import`: Restore a backup onto a fresh install (no accounts, not encrypted). The restored store is encrypted under `passphrase`, whether the file was sealed or plain. A restored install is a new device: messages, roster, bookmarks, settings and the trust in contacts' keys are back; the user-agent id, the FAST and OAuth tokens, the account's own OMEMO, Matrix and OpenPGP keys and sessions, secret chats, push registrations (the host calls `push enable` again) and the caches are not. The enabled accounts connect at once, the way they did: through their `proxy`, `tor` or `i2p` and with their `sasl2` (since 1.5.0; a backup written before says nothing of them, and its accounts connect directly). A proxy's password is only in a sealed backup with passwords.
 - `info`: What the lock screen needs before unlock: slots, autolock, hardware. Tcl: the `lock_info` method (snit keeps `info` for itself).
 - `inspect_backup`: What a backup file says about itself, before its passphrase.
 - `lock`: Lock the store: disconnect everything and drop the key.
@@ -5136,7 +5195,10 @@ Events:
 
 ### Startup
 
-1. Ask `storage status`.
+1. Ask `storage status`. At the first start it is `plaintext`: nothing is
+   encrypted, passwords included, until you send `storage encrypt` with a
+   key, a PIN or a passphrase. Do it before the first `account add`
+   ([using.md](../using.md#storage-layout)).
 2. If `locked`, show the lock screen and wait for `storage unlock` to
    succeed.
 3. Run `account list {enabled: 1}`. Open the main window if it returns
