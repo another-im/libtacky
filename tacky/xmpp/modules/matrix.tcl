@@ -4424,10 +4424,16 @@ tacky::type tacky_matrix {
         set why ""
         if {$o ne ""} {
             set why [::tacky::xmpp::matrix::needs_rotation $o $now $pms $pmsg]
-            # A device we shared with is gone.
+            # A device we shared with is gone, or is one its user's devices
+            # the user verified leave out now (PlanSession would withhold it).
             if {$why eq ""} {
-                foreach rcpt [dict keys [dict getdef $o shared {}]] {
+                set strict [dict create]
+                dict for {rcpt how} [dict getdef $o shared {}] {
                     if {![$self Has device/$rcpt]} { set why devices; break }
+                    if {$how ne "1" || [dict get [$self Get device/$rcpt] trust] eq "verified"} continue
+                    set m [string range $rcpt 0 [string last / $rcpt]-1]
+                    if {![dict exists $strict $m]} { dict set strict $m [$self UserVerified $m] }
+                    if {[dict get $strict $m]} { set why unverified; break }
                 }
             }
         }

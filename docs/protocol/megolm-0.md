@@ -715,7 +715,9 @@ gets `m.room_key.withheld` `m.blacklisted`, one with no usable key
   longer a member (the affiliation change's notice, or a member list read
   again that lacks them); a device we shared it with is gone from its
   user's node; the user blocks a device that has it (or the OMEMO device
-  it is bound to, §8.3); the session is
+  it is bound to, §8.3); a member becomes verified and a device of theirs
+  that is not has it, so nothing written after the verification is
+  readable to that device; the session is
   `rotation_period_ms` old (7 days) or has sent `rotation_period_msgs`
   (100) events. So someone who left reads nothing sent after the device
   learned of it; what a sender wrote before its device saw the leave is

@@ -836,4 +836,27 @@ test guard-a-reaction-taken-back-before-it-went-does-not-go \
         list [::mgx::reactionsOn c $::mgx::ROMEO] [::mgx::reactionsOn d $::mgx::JULIET]
     } -result {{{} {}} {{} {}}}
 
+test guard-a-first-verification-ends-the-session-the-others-hold \
+    {romeo wrote to both of juliet's devices, then verifies one: his next line is not readable to the one he did not verify} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        d message send -chat $::mgx::JULIET -body "to both"
+        ::mgx::pump
+        d matrix trust -mxid [::mgx::mxid c] -device [::mgx::dev c] -trust verified
+        ::mgx::pump
+        d message send -chat $::mgx::JULIET -body "to the verified one"
+        ::mgx::pump
+        set sid { dict get [d matrix Get megolm_out/[d matrix RoomOf $::mgx::JULIET]] sid }
+        set now [eval $sid]
+        d message send -chat $::mgx::JULIET -body "and another"
+        ::mgx::pump
+        set same [expr {[eval $sid] eq $now}]
+        # Verified too, the other reads what comes after, in the same session.
+        d matrix trust -mxid [::mgx::mxid e] -device [::mgx::dev e] -trust verified
+        d message send -chat $::mgx::JULIET -body "to both again"
+        ::mgx::pump
+        list [lrange [::mgx::bodies c $::mgx::ROMEO] end-2 end] [expr {"to the verified one" in [::mgx::bodies e $::mgx::ROMEO]}] \
+            $same [expr {[eval $sid] eq $now}] [lindex [::mgx::bodies e $::mgx::ROMEO] end]
+    } -result {{{to the verified one} {and another} {to both again}} 0 1 1 {to both again}}
+
 cleanupTests
