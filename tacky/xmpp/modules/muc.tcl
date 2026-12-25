@@ -694,6 +694,17 @@ tacky::type tacky_muc {
         if {[llength $actions]} {
             set RejoinTimer [tacky::clock after idle [mymethod Rejoin $StreamSerial $actions]]
         }
+        # A room asked what it is on the old session, whose answer went with
+        # it: asked again now, not when the request's clock runs out. A join
+        # that waits for it (JoinIfExists) stood still for that minute, as
+        # every autojoin room did after a server's clean restart (put out
+        # with 332, asked at once into the closing stream).
+        foreach roomJid [array names Rooms] {
+            if {[dict get $Rooms($roomJid) joined] || [dict get $Rooms($roomJid) leaving]
+                    || ![dict get $Rooms($roomJid) infoPending]} continue
+            dict set Rooms($roomJid) infoPending 0
+            $self FetchRoomInfo $roomJid
+        }
         set stale {}
         foreach roomJid [array names Rooms] {
             if {[dict get $Rooms($roomJid) joined]} {
@@ -1296,6 +1307,7 @@ tacky::type tacky_muc {
     # room says its configuration changed. Each answer is told as
     # <RoomInfo> and kept for room_info.
 
+    variable InfoAskSeq 0
     method FetchRoomInfo {roomJid} {
         if {![info exists Rooms($roomJid)]} return
         # A hidden room (JoinHidden) is tacky's own: nothing it says about
@@ -1303,14 +1315,17 @@ tacky::type tacky_muc {
         if {[info exists Hidden($roomJid)]} return
         if {[dict get $Rooms($roomJid) infoPending]} return
         dict set Rooms($roomJid) infoPending 1
+        dict set Rooms($roomJid) infoAsk [incr InfoAskSeq]
         $client iq request -type get -to $roomJid \
             -payload [j query -ns http://jabber.org/protocol/disco#info] \
-            -command [mymethod OnRoomInfo $roomJid [dict get $Rooms($roomJid) serial]]
+            -command [mymethod OnRoomInfo $roomJid [dict get $Rooms($roomJid) serial] $InfoAskSeq]
     }
 
-    method OnRoomInfo {roomJid serial stanza} {
+    method OnRoomInfo {roomJid serial ask stanza} {
+        # (one asked again on a new session: only that answer counts)
         if {![info exists Rooms($roomJid)]
-                || [dict get $Rooms($roomJid) serial] != $serial} return
+                || [dict get $Rooms($roomJid) serial] != $serial
+                || [dict getdef $Rooms($roomJid) infoAsk 0] != $ask} return
         dict set Rooms($roomJid) infoPending 0
         $self TakeRoomInfo $roomJid $stanza
         $self InfoSettled $roomJid $serial

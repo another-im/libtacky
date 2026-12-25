@@ -3280,6 +3280,40 @@ test muc-join-if-exists-clock-moves-arm-no-timer-before-the-presence \
         }
     } -result {{{} {} 1} ok {} 1}
 
+test muc-join-if-exists-asks-again-on-a-fresh-session \
+    {a join waiting for the room's disco#info when the session ends: the new session asks it again at once, the answer joins, and what comes late for the first question changes nothing} \
+    {*}$muc_common \
+    -body {
+        set room room@muc.example.com
+        set asks [list apply {{room} {
+            lmap st [c.conn get_written] {
+                if {[dict get $st tag] ne "iq" || [xsearch $st -get @to] ne $room
+                        || ![llength [xsearch $st query -ns http://jabber.org/protocol/disco#info]]
+                        || [xsearch $st query -get @node] ne ""} continue
+                xsearch $st -get @id
+            }
+        }} $room]
+        muc_join_if_exists_watched $room
+        set first [{*}$asks]
+        c.conn clear
+        c.conn fire_ready 0
+        update
+        set again [{*}$asks]
+        set out [list [llength $first] [llength $again] [muc_join_presences $room]]
+        c.conn feed [j iq -type error -id [lindex $first 0] -from $room {
+            j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        lappend out [muc_join_presences $room]
+        c.conn feed [j iq -type result -id [lindex $again 0] -from $room {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text
+                j feature -var http://jabber.org/protocol/muc
+            }
+        }]
+        c.conn feed [muc_presence from $room/me self 1]
+        lappend out [muc_join_presences $room] [c muc is_joined -jid $room]
+    } -result {1 1 0 0 1 1}
+
 # A 201 under a join of a room thought to exist: the room is given up (and
 # so destroyed, XEP-0045 10.1.3) only when nothing says that it was there.
 # HOW: what came before our own presence.
