@@ -441,6 +441,29 @@ test megolm-a-retraction-rides-inside-megolm \
             [llength [::mgx::wrote c redact]]
     } -result {0 1 1 1 1 1 0}
 
+test megolm-a-retraction-that-does-not-go-leaves-the-row \
+    {message retract whose event cannot go (or not yet): the row stands, told as <EditRefused>, and nothing says it was taken back} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        set ts [c message send -chat $::mgx::ROMEO -body "stays"]
+        ::mgx::pump
+        set ::_emitted {}
+        mock_rename ::tacky_matrix Plan Plan.real
+        mock_proc ::tacky_matrix Plan {chat job} { $self Done $chat $job "no way" }
+        try {
+            c message retract -chat $::mgx::ROMEO -id [row_id_of c $::mgx::ROMEO $ts]
+            ::mgx::pump
+        } finally {
+            mock_rename ::tacky_matrix Plan {}
+            mock_rename ::tacky_matrix Plan.real Plan
+        }
+        set row [lindex [::mgx::rows c $::mgx::ROMEO] 0]
+        list [dict get $row retracted] [dict get $row body] [lmap e [::mgx::events message <EditRefused>] {
+            list [dict get $e -change] [dict get $e -error]
+        }]
+    } -result {0 stays {{retract {no way}}}}
+
 test megolm-a-chat-once-megolm-never-goes-plain \
     {with romeo's devices gone from his node the send still is Megolm (to nobody of his), never a plain body} \
     {*}$::mgx::common -body {

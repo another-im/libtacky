@@ -3736,6 +3736,49 @@ tacky::type tacky_messagestore {
         return $out
     }
 
+    # What applyRetractAt takes from the row at $targetTs, for a retraction
+    # of ours that may never leave (message.tcl RevertRetraction); {} when it
+    # is one already.
+    method retractStateAt {chatJid targetTs} {
+        set targetTs [Int $targetTs]
+        $db eval {SELECT body, raw_xml, attachments, media, forward, mentions, link_metadata, quick
+            FROM chat_message WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
+              AND kind='message' AND retracted=0} r {
+            unset -nocomplain r(*)
+            return [array get r]
+        }
+        return {}
+    }
+
+    # The retraction of the row at $targetTs undone, to $before.
+    # Not one a moderator retracted. Answers $targetTs, or "".
+    method revertRetractAt {chatJid targetTs before} {
+        set targetTs [Int $targetTs]
+        set out ""
+        foreach c {body raw_xml attachments media forward mentions link_metadata quick} {
+            set v($c) [dict get $before $c]
+        }
+        $db transaction {
+            $db eval {UPDATE chat_message SET retracted=0, retract_reason='', body=$v(body), raw_xml=$v(raw_xml),
+                    attachments=$v(attachments), media=$v(media), forward=$v(forward), mentions=$v(mentions),
+                    link_metadata=$v(link_metadata), quick=$v(quick)
+                WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$targetTs
+                  AND kind='message' AND retracted=1 AND moderated_by=''}
+            if {[$db changes]} {
+                set out $targetTs
+                # It was never taken back: the history as before it.
+                $db eval {DELETE FROM message_revision WHERE account_id=$account AND chat_jid=$chatJid
+                    AND target_ts=$targetTs AND kind='retract'}
+                if {[$db onecolumn {SELECT count(*) FROM message_revision WHERE account_id=$account
+                        AND chat_jid=$chatJid AND target_ts=$targetTs}] == 1} {
+                    $db eval {DELETE FROM message_revision WHERE account_id=$account AND chat_jid=$chatJid
+                        AND target_ts=$targetTs}
+                }
+            }
+        }
+        return $out
+    }
+
     # --- Revisions --------------------------------------------------------
     # The installation setting `preserve_history` is the master switch
     # (since 1.1.3 on by default, unset is on). On, a message is never
