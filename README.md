@@ -6,6 +6,9 @@ through one JSON API. Tcl programs and gateways load its packages directly.
 
 Version 1.5-rc3. Licence GPL-3.0-only.
 
+Copyright (c) 2026 Another Foundation MTÜ. Code from other projects and
+contributors stays under its authors' own notices.
+
 ## What you get
 
 - `dist/libtacky.a`: the whole library, Tcl included, behind `embed/tacky.h`.
