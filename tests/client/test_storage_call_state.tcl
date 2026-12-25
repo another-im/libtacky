@@ -2960,27 +2960,28 @@ test hints-a-mention-told-first-as-a-room-message-is-told-as-a-mention \
     {the same room message by MUC/Sub (no mention of us it can see) and by the room's XEP-0452 notification: the mention is told once, after the plain notice or instead of it} \
     {*}$tiers_env -body {
         set room room@muc.example.com
-        set sub [j message -from $room -to alice@example.com {
-            j event -ns http://jabber.org/protocol/pubsub#event {
-                j items -node urn:xmpp:mucsub:nodes:messages {
-                    j item -id s-m1 {
-                        j message -from $room/Boss -type groupchat -id m1 {
-                            j body -body "ring ring"
-                            j stanza-id -ns urn:xmpp:sid:0 -by $room -id s-m1
+        set out {}
+        # (each round's message another: one told is not told again)
+        foreach order {0 1} {
+            set sub [j message -from $room -to alice@example.com {
+                j event -ns http://jabber.org/protocol/pubsub#event {
+                    j items -node urn:xmpp:mucsub:nodes:messages {
+                        j item -id s-m$order {
+                            j message -from $room/Boss -type groupchat -id m$order {
+                                j body -body "ring ring"
+                                j stanza-id -ns urn:xmpp:sid:0 -by $room -id s-m$order
+                            }
                         }
                     }
                 }
-            }
-        }]
-        set out {}
-        foreach order {0 1} {
+            }]
             closetest_open $K1 $K2
             set a [callstate_ready alice@example.com]
             [$a store] commit [list [$a bookmarks PutOp [list jid $room nick Ann autojoin 0]]]
             t storage close_main
             closetest_capture
             set c [callstate_ready alice@example.com]
-            set two [list $sub [told_mmn $room]]
+            set two [list $sub [told_mmn $room m$order]]
             foreach m [expr {$order ? [lreverse $two] : $two}] { $c conn feed $m }
             $c conn feed $sub
             lappend out [lmap e [closetest_events notify <Sealed>] { dict get $e -mention }]
@@ -4035,6 +4036,8 @@ test hints-before-the-first-bookmarks-any-room-may-be-ours \
     {locked before the bookmarks were ever read, any room's mention notice is told, a timeout or a passing error saying nothing; read once, empty, none there or refused for good, only a known room's} \
     {*}$tiers_env -body {
         set out {}
+        # (each round's message another: one told is not told again)
+        set n 0
         foreach answer {none {wait internal-server-error} {wait remote-server-timeout} {cancel undefined-condition}
                 {cancel item-not-found} {auth forbidden} {cancel service-unavailable} empty} {
             closetest_open $K1 $K2
@@ -4053,7 +4056,7 @@ test hints-before-the-first-bookmarks-any-room-may-be-ours \
             t storage close_main
             closetest_capture
             set c [callstate_ready alice@example.com]
-            $c conn feed [told_mmn some@muc.example.com]
+            $c conn feed [told_mmn some@muc.example.com n[incr n]]
             lappend out [llength [closetest_events notify <Sealed>]]
             t storage lock
             if {$answer ne "none"} {
@@ -4456,3 +4459,43 @@ test kill-told-live-after-an-unlock-is-not-told-again \
             [::tacky::callinbox::told $cs alice@example.com] keys \
             [::tacky::callinbox::told_key $salt peer@example.com s1 m1]]
     } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result {full s1 1}
+
+# A line of the followed room@muc.example.com, as the account's archive has it.
+proc killtest_line {n} {
+    j message -from room@muc.example.com -to alice@example.com {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node urn:xmpp:mucsub:nodes:messages {
+                j item -id R$n {
+                    j message -from room@muc.example.com/Bob -type groupchat -id r$n {
+                        j body -body "line $n"
+                        j stanza-id -ns urn:xmpp:sid:0 -by room@muc.example.com -id R$n
+                    }
+                }
+            }
+        }
+    }
+}
+
+test kill-a-rooms-line-an-earlier-process-rang-for-is-not-told-again \
+    {a line of a followed room rang for, the app killed, opened again, told of a message in a chat of two and killed again: the locked walk tells the room's next line and not that one} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set ::tacky_client::CALL_KEEP_MS 50
+        set a [walktest_full_with_cursor]
+        [$a store] commit [list [$a bookmarks PutOp [list jid room@muc.example.com nick Ann autojoin 0]]]
+        killtest_wait 150
+        walktest_run_complete $a
+        $a emit notify <Notify> -jid room@muc.example.com?join -timestamp 1 -server_id R1 -id r1 -mention 0
+        killtest_kill
+        t storage unlock -mainKey $K2
+        set f [walktest_full_with_cursor]
+        killtest_wait 150
+        $f conn feed [killtest_live 2 s2]
+        killtest_kill
+        set c [callstate_ready alice@example.com]
+        walktest_answer $c [walktest_query $c] [list \
+            e1 [told_stamp -2] [killtest_line 1] \
+            s2 [told_stamp -1] [walktest_msg peer@example.com/phone alice@example.com/res m2 "line 2"] \
+            e3 [told_stamp] [killtest_line 3]]
+        told_seq
+    } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result {{S room@muc.example.com R3}}
