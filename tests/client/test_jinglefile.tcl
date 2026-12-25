@@ -3626,6 +3626,55 @@ test jinglefile-remote-receive {with the page's pc, an offer is accepted and the
         [llength [::ftt::written_jingles session-terminate]]
 } -result {answer 1 offer 1 1 done p2p 1 p2p: 1 1}
 
+# ---- a replace that cannot be taken ------------------------------------------------
+
+# An IBB offer of 9 bytes from juliet, straight into romeo's conn.
+proc ::ftt::ibb_offer_in {sid} {
+    d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id i-$sid {
+        j jingle -ns $::ftt::NS_JINGLE -action session-initiate -sid $sid -initiator $::ftt::JFULL {
+            j content -creator initiator -senders initiator -name file {
+                j description -ns $::ftt::NS_FT { j file { j name -body n.txt; j size -body 9 } }
+                j transport -ns $::ftt::NS_IBB -block-size 4096 -sid ibb-$sid
+            }
+        }
+    }]
+    update
+}
+# What $who wrote since the last clear: each jingle's action and reason,
+# each other answer's type and error.
+proc ::ftt::said {who} {
+    set out {}
+    foreach st [$who conn get_written] {
+        set jg [xsearch $st jingle -ns $::ftt::NS_JINGLE -get node]
+        if {$jg ne ""} {
+            lappend out [string trimright [xsearch $jg -get @action]/[xsearch $jg reason * -get tag] /]
+        } elseif {[dict get $st tag] eq "iq" && [xsearch $st -get @type] in {result error}} {
+            lappend out [string trimright [xsearch $st -get @type]/[xsearch $st error * -get tag] /]
+        }
+    }
+    $who conn clear
+    return $out
+}
+
+test jinglefile-a-replace-to-an-ibb-stream-another-session-holds {a transport-replace naming the IBB sid of another session's stream ends its own session, told to the peer once, and leaves the other} \
+    {*}$::ftt::common -body {
+    ::ftt::contacts
+    foreach sid {ft-one ft-two} { ::ftt::ibb_offer_in $sid; tacky_tap_offers d; update }
+    set held [llength [::ftt::sids d]]
+    d conn clear
+    set rc [catch {
+        d conn feed [j iq -type set -from $::ftt::JFULL -to $::ftt::RFULL -id rep1 {
+            j jingle -ns $::ftt::NS_JINGLE -action transport-replace -sid ft-two -initiator $::ftt::JFULL {
+                j content -creator initiator -name file {
+                    j transport -ns $::ftt::NS_IBB -block-size 4096 -sid ibb-ft-one
+                }
+            }
+        }]
+        update
+    } err]
+    list $held [if {$rc} {string cat $err}] [::ftt::said d] [::ftt::sids d]
+} -result {2 {} {result session-terminate/failed-transport} ft-one}
+
 mockrtc::uninstall
 # The -encrypt of each direct send SCRIPT starts, in a chat that was in the clear
 # when its file was sent and is under OMEMO since.

@@ -2293,6 +2293,7 @@ tacky::type tacky_jinglefile {
         $self ArmConnectTimer $sid
         $client file p2pTransport [dict get $s transfer_id] ibb
         $self IbbStartReceiving $sid
+        if {![dict exists $Sessions $sid]} return
         $self SendTransportVerdict $sid transport-accept $ibb
     }
 

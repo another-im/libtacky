@@ -5708,3 +5708,44 @@ test file-url-hash-is-the-sha-1-of-its-utf-8 {the hash a file is kept under is t
         ""
     } { attachment_url_hash [subst -nocommands -novariables $u] }
 } -result {50dc946e86b05267b39be4a3a022b0bed9d052d3 427d51d2036f6f1a6179b80d06864a7c21ab2b64 73d03c052e1515e8368ed807ac6c8d980e62aad8 8124a18a527b0a1f3210cc5a831b20289e84205c da39a3ee5e6b4b0d3255bfef95601890afd80709}
+
+# --- an opened file that never reached its place ------------------------------
+
+# An OMEMO download keeping decrypted is opened beside its place and renamed
+# into it.
+test file-an-opened-copy-goes-when-it-cannot-be-put-in-place {keeping decrypted, an OMEMO download whose opened copy cannot be renamed into place fails and leaves neither the copy nor the .part} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        keep_decrypted 1
+        set enc [::tacky::omemo::media_encrypt "the words"]
+        set url [aesgcm_url https://up.test.example.com/s/a.png [dict get $enc iv] [dict get $enc key]]
+        set full [$::_client file AttachPath $url]
+        # A directory in the file's place, with one under each name the
+        # opened copy may have.
+        foreach copy {plain plain.part} { file mkdir [file join $full [file tail $full].$copy in-the-way] }
+        set id [$::_client file NewTransfer download $url]
+        foreach {k v} [list mediakey [dict get $enc key] mediaiv [dict get $enc iv] tmpfile $full.part] {
+            $::_client file SetTransfer $id $k $v
+        }
+        write_file_atomic $full.part [dict get $enc ct]
+        $::_client file OnDownloaded $id $full t1 {status ok code 200}
+        list [lindex [af_last] 0] [string match "at rest: *" [lindex [af_last] 1]] \
+            [lmap f [glob -directory [file dirname $full] *] { if {$f eq $full} continue; file tail $f }]
+    } -result {failed 1 {}}
+
+test file-an-opened-copy-a-crash-left-is-swept {an opened copy or a scratch file left beside the kept files by a process that died is deleted when the file module starts once it is old, today's name and the one up to 1.4.6 alike; a young one, a file whose own ending is .plain and a download's .part stay; none is taken for the file itself} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set url https://up.test.example.com/s/b.png
+        set full [$::_client file AttachPath $url]
+        set dir [file dirname $full]
+        set old [expr {[clock seconds] - $::tacky_file::STAGE_STALE_S - 60}]
+        foreach {name at} [list b.png.plain $old c.png.plain.part $old d.png.77-3.part $old f.png.plain.part.77-4.part $old \
+                e.plain $old g.png.part $old h.png.plain.part [clock seconds]] {
+            write_file_atomic [file join $dir $name] x
+            file mtime [file join $dir $name] $at
+        }
+        write_file_atomic $full.plain.part x
+        set taken [$::_client file CachedFile [$::_client file UrlHash $url]]
+        file delete $full.plain.part
+        $::_client file SweepStaged
+        list $taken [lsort [lmap f [glob -directory $dir *] { file tail $f }]]
+    } -result {{} {e.plain g.png.part h.png.plain.part}}
