@@ -616,12 +616,17 @@ tacky::type tacky_muc {
         array unset Abandoned *
         array unset AbsentAsked *
         # What a pending join heard of the room was the old session's (the
-        # occupants shown it, a stay of ours it saw): the join's answer on
-        # this one brings its own.
+        # occupants shown it, a stay of ours it saw, that it was there:
+        # RoomWasThere): the join's answer on this one brings its own.
         foreach roomJid [array names Rooms] {
             if {[dict get $Rooms($roomJid) joined]} continue
             $self TellFailedJoin $roomJid
             dict set Rooms($roomJid) occupants [dict create]
+            # (asked again below, as one whose answer is still out)
+            if {[dict get $Rooms($roomJid) info fetched]} {
+                dict set Rooms($roomJid) info fetched 0
+                dict set Rooms($roomJid) infoPending 1
+            }
             dict set Rooms($roomJid) told 0
             dict set Rooms($roomJid) stray ""
         }
