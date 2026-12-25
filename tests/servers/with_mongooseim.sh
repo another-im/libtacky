@@ -19,7 +19,7 @@
 # the Prosody and ejabberd ones (or another MongooseIM rig on other ports)
 # shares nothing with them.
 #
-# The image is MongooseIM 6.10.0 built from its source tag
+# The image is MongooseIM 6.13.0 built from its source tag
 # (tests/servers/mongooseim/Dockerfile: the releases after 6.6.0 are only on
 # Erlang Solutions' login-gated registry), tagged by what goes into it as the
 # OMEMO bot's image is, built on first use and cached.
@@ -33,7 +33,7 @@
 #   - XEP-0363 through mod_http_upload's one backend, S3: RustFS, its slots
 #     https on the loopback (XMPP_UPLOAD_PORT) with the rig's certificate,
 #     the bucket `upload` readable by anyone as the GET URLs need;
-#   - SASL2 and Bind 2 (mod_sasl2, mod_bind2; FAST is off, see below), SM,
+#   - SASL2, Bind 2 and FAST without its proof (see below), SM,
 #     CSI, carbons, blocking, vCard, roster versioning,
 #     XEP-0357 push (mod_event_pusher), XEP-0114 components;
 #   - none of XEP-0065 (no proxy65), XEP-0158 on registration, OAuth
@@ -44,9 +44,12 @@
 #     (test_catchup_rooms.tcl) or subscription pre-approval (test_roster.tcl).
 #
 # MongooseIM's own faults the suites ran into (2026-10-21, 6.10.0), each
-# where it bites: FAST without a responder proof (below, off); a MAM
+# where it bites (each still so at 6.13.0, 2026-12-25): FAST without a
+# responder proof, and a password refused unasked on the stream that refused
+# a token (test_fast.tcl; the client signs in again); a MAM
 # full-text field advertised by one name and read by another (below, off);
-# urn:xmpp:push:0 on the domain, not the account (test_push.tcl);
+# urn:xmpp:push:0 on the domain, not the account (test_push.tcl; the client
+# asks both since 1.5-rc3);
 # mod_pubsub_old refusing publish-options on every existing node (libtacky
 # publishes bare after configuring the node itself, pubsub.tcl) and
 # pushing every PEP item to all presence subscribers with +notify whatever
@@ -78,15 +81,20 @@
 # lost on a resume, above, is the room's unavailable presence (status
 # 110, "Shutdown by reason: resumed") right behind <resumed/>, so a
 # private message written as the resume is answered is refused
-# not-acceptable while the client rejoins (test_muc_rejoin), and a room's
-# catch-up a cut interrupted is never taken up again (test_catchup_gaps,
-# test_catchup_e2e). And (2026-12-14): a PUT URL for a file name outside
-# ASCII refused 403 by the S3 store (test_file); no subscription
+# not-acceptable while the client rejoins (test_muc_rejoin); a bookmarked
+# room is joined again, and its catch-up goes on (test_catchup_gaps,
+# test_catchup_e2e). And (2026-12-14): the S3 slot of a file name its url
+# must escape (a space, letters outside ASCII) signed with the name escaped
+# twice, so the store refuses the PUT with 403 (test_file; the client asks
+# for one under a plain name); no subscription
 # pre-approval (test_subscription_one_action expects none); a roster
 # name's newline turned into a space, as Prosody does (test_special_jids);
 # kickUserSession ending no session already held for resumption, so a
 # kicked account's next stream may resume and meet the rooms' unavailable
-# presence above (test_catchup_rooms' drop-while-walking).
+# presence above (test_catchup_rooms' drop-while-walking). And (2026-12-25):
+# what a session dropped without a close held unacknowledged goes to the
+# account's other sessions once its resume_timeout is up, as new stanzas
+# ("SM Storage"), PEP events of long ago among them.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -295,14 +303,17 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
 [modules.mod_adhoc]
 [modules.mod_disco]
   users_can_see_hidden_services = false
-# XEP-0388 SASL2 and XEP-0386 Bind 2. Not XEP-0484 FAST: mod_fast_auth_token
-# answers a token sign-in with no responder proof (the HT mechanism's
-# server message, draft-schmaus-kitten-sasl-ht §3.2; mod_fast_auth_token_
-# generic_mech's mech_step returns no server data), which the client rightly
-# refuses ("server signature rejected"), so with it on every sign-in after
-# the first of an account fails; test_fast.tcl is notMongoose for it.
+# XEP-0388 SASL2, XEP-0386 Bind 2 and XEP-0484 FAST. mod_fast_auth_token
+# takes a token and answers with no responder proof (the HT mechanism's
+# server message, draft-schmaus-kitten-sasl-ht §3.2;
+# mod_fast_auth_token_generic_mech's mech_step returns no server data), which
+# the client does not take for a sign-in: it signs in by the password at
+# once and asks this account's server for no token again (since 1.5-rc3;
+# before, the account was out). So a token alone signs nobody in here
+# (test_fast.tcl), and every other suite runs over that way in.
 [modules.mod_sasl2]
 [modules.mod_bind2]
+[modules.mod_fast_auth_token]
 [modules.mod_stream_management]
   # As ejabberd's max_ack_queue (5000): with MongooseIM's 100, a session the
   # server writes more than 100 stanzas into without an ack (deadlink-002's
@@ -449,6 +460,9 @@ fi
 
 lib_pull_image "$PG_IMAGE"
 
+# Nothing of it outlives the rig: no waiting for the disk, which on a
+# loaded machine made an iq's answer take seconds.
+
 "$CTR" run -d \
   --name "${PG_CONTAINER}" \
   -p "127.0.0.1:${PORT_HOST}:${PORT_HOST}" \
@@ -459,7 +473,7 @@ lib_pull_image "$PG_IMAGE"
   -e POSTGRES_DB="${PG_DB}" \
   -e POSTGRES_USER="${PG_USER}" \
   -e POSTGRES_PASSWORD="${PG_PASS}" \
-  "${PG_IMAGE}" >/dev/null
+  "${PG_IMAGE}" -c fsync=off -c synchronous_commit=off -c full_page_writes=off >/dev/null
 
 lib_wait_for_ready PostgreSQL 60 1 _pg_ready "$PG_CONTAINER"
 
