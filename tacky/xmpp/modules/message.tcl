@@ -13007,17 +13007,20 @@ tacky::type tacky_message {
                     -error $why
                 return
             }
-            if {$raw ne "" && [dict getdef [dict get $raw attach] form ""] in {album files}
-                    && [RowCarriesAesgcm $raw]} {
-                jlog warn "resend $chatJid oid=$oid: an encrypted album is not sent without encryption"
+            # So too a single file and a forwarded one (since 1.5.0-rc2):
+            # the body is the encrypted file's url with its key. (A carried
+            # chat's row goes by its carrier, sealed all the same.)
+            set album [expr {$raw ne "" && [dict getdef [dict get $raw attach] form ""] in {album files}}]
+            if {$raw ne "" && ($album || ![$self IsCarried $chatJid]) && [RowCarriesAesgcm $raw]} {
+                set why "an encrypted [expr {$album ? "album" : "file"}] is not sent without encryption"
+                jlog warn "resend $chatJid oid=$oid: $why"
                 # Kept as the row's `error` too, as the <Status> says it.
-                $messagestore setFailText $chatJid [dict get $raw timestamp] \
-                    "an encrypted album is not sent without encryption"
+                $messagestore setFailText $chatJid [dict get $raw timestamp] $why
                 $client emit message <Status> -jid $chatJid \
                     -timestamp [dict get $raw timestamp] \
                     -server_status [dict get $raw server_status] \
                     -fail_reason [dict getdef $raw fail_reason ""] \
-                    -error "an encrypted album is not sent without encryption"
+                    -error $why
                 return
             }
         }

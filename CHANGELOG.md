@@ -301,6 +301,9 @@ Fixed
 - A message written behind one that was taken back before it left went out only with the next one.
 - Delta Chat: with strangers off, reading a group sent a read receipt to a member we have no chat with, by a mail to him alone, and the
   gateway then made him a contact. He gets none now; people we know get theirs as before.
+- `message resend -plaintext 1` of a file that had gone up encrypted, a forwarded one too, sent its stored address, which carries the key,
+  without encryption. It is refused now, as an album's was: nothing is sent, the row stays and its `error` says why. To send such a file
+  without encryption, turn encryption off for the chat and send it anew.
 
 Documentation
 - docs/out-of-standard.md: everything of ours that no XMPP standard describes, on one page for people: what it does, why, and what somebody
