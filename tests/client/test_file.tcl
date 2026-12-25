@@ -5672,3 +5672,25 @@ test file-a-seal-cut-before-its-rename-is-finished {a process that ended once a 
         }
         set out
     } -result {0 {the picture two} plain=0 left=0 0 {the picture three} plain=1 left=0}
+
+test file-scratch-copies-are-each-accounts-own {with no memory-backed place for them, one account's end deletes its own plaintext copies and leaves another's; what a process before left is deleted at the first use} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set shm $::tacky_file::SHM
+        set ::tacky_file::SHM /nowhere
+        try {
+            tacky account add -acc bob@test.example.com
+            set b [tacky client bob@test.example.com]
+            set old [file join [$::_client cget -cache-dir] attachments plain]
+            seal_plant [file join $old left.pdf] x
+            set files {}
+            foreach c [list $::_client $b] {
+                set f [file join [$c file ScratchRoot] doc.pdf]
+                seal_plant $f x
+                lappend files $f
+            }
+            set out [list [file exists [file join $old left.pdf]] [lmap f $files { file exists $f }]]
+            $b destroy
+            lappend out [lmap f $files { file exists $f }]
+        } finally { set ::tacky_file::SHM $shm }
+        set out
+    } -result {0 {1 1} {1 0}}

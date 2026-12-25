@@ -312,6 +312,7 @@ tacky::type tacky_file {
         }
         if {$ScratchDir ne ""} {
             catch {file delete -force -- $ScratchDir}
+            set Scratches [lsearch -all -inline -exact -not $Scratches $ScratchDir]
         }
         foreach part [array names Partials] { catch {file delete -- $part} }
         # The decrypted buffers go with the module: a `storage lock` destroys
@@ -3038,15 +3039,20 @@ tacky::type tacky_file {
 
     # RAM-backed scratch location when available: /dev/shm is guaranteed
     # tmpfs on Linux; falls back to cache-dir elsewhere (Windows/macOS, or
-    # any /dev/shm-less sandbox). 0700 so no other local user can read it;
-    # destructor-cleaned so nothing outlives the session.
+    # any /dev/shm-less sandbox), a directory of each client's own there,
+    # since every account shares the cache dir. 0700 so no other local user
+    # can read it; destructor-cleaned so nothing outlives the session, and
+    # what a process that died left under the cache dir goes with the next
+    # one's first use.
     variable ScratchDir ""
+    typevariable SHM /dev/shm
+    # The directories this process has under the cache dir.
+    typevariable Scratches {}
 
     method ScratchRoot {} {
         if {$ScratchDir ne ""} { return $ScratchDir }
-        set shm /dev/shm
-        if {[file isdirectory $shm] && [file writable $shm]} {
-            set dir [file join $shm "tacky-attach-[pid]-[clock clicks]"]
+        if {[file isdirectory $SHM] && [file writable $SHM]} {
+            set dir [file join $SHM "tacky-attach-[pid]-[clock clicks]"]
             if {![catch {
                 file mkdir $dir
                 file attributes $dir -permissions 0700
@@ -3055,7 +3061,14 @@ tacky::type tacky_file {
                 return $ScratchDir
             }
         }
-        set ScratchDir [file join [$self Root -cache-dir] attachments plain]
+        set plain [file join [$self Root -cache-dir] attachments plain]
+        foreach f [glob -nocomplain -directory $plain -- *] {
+            if {$f ni $Scratches} { catch {file delete -force -- $f} }
+        }
+        set ScratchDir [file join $plain [pid]-[clock clicks]]
+        file mkdir $ScratchDir
+        lappend Scratches $ScratchDir
+        catch {file attributes $ScratchDir -permissions 0700}
         return $ScratchDir
     }
 
