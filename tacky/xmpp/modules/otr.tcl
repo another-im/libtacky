@@ -359,7 +359,7 @@ tacky::type tacky_otr {
         set SweepTimer ""
         dict for {jid c} $Chats {
             if {![catch {$client message messagestore archiveForeign $jid} n] && $n > 0} {
-                jlog info "OTR: $n rows that were not OTR's left the secret chat $jid"
+                jlog inform "OTR: $n rows that were not OTR's left the secret chat $jid"
                 catch {$client chatlist EmitEntry $jid}
             }
         }

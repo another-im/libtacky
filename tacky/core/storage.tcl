@@ -1864,7 +1864,7 @@ proc ::tacky::core::storage::BuildMissingIndexes {db progress batches} {
 proc ::tacky::core::storage::TellUpgrade {progress step done total} {
     if {$progress eq ""} return
     if {[catch {{*}$progress $step $done $total} msg]} {
-        catch {jlog warning "storage: the upgrade's progress callback failed: $msg"}
+        catch {jlog warn "storage: the upgrade's progress callback failed: $msg"}
     }
 }
 
