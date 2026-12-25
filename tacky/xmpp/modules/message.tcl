@@ -18985,8 +18985,11 @@ tacky::type tacky_message {
             if {[dict get $r verdict] eq "never" || ([dict getdef $w failed 0]
                     && [dict get $r verdict] in {drop opened}
                     && [dict get [dict getdef $r inner $r] verdict] eq "drop")} {
-                if {[$messagestore placeholderReason $chatJid $ts crypto $NEVER_OPENED_TEXT] ne ""} {
+                # Unread from now on, without an alert: somebody wrote, and
+                # nothing said so while it waited.
+                if {[$messagestore placeholderReason $chatJid $ts crypto $NEVER_OPENED_TEXT 1] ne ""} {
                     $self EmitMessagePatch $chatJid $ts
+                    $self EmitTail $chatJid
                 }
                 $self DropKeyWait $key
                 continue

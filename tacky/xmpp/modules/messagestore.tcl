@@ -4549,11 +4549,13 @@ tacky::type tacky_messagestore {
     # $reason (not_for_us or crypto) with its text $body: a copy that named
     # its sender could not be read either, and the row is then no longer
     # read again (Reopenable). $ts, or "" when the row is no such
-    # placeholder.
-    method placeholderReason {chatJid ts reason body} {
+    # placeholder. $unread 1: it counts as unread from now on, as one that came
+    # live does.
+    method placeholderReason {chatJid ts reason body {unread 0}} {
         if {$reason ni {not_for_us crypto}} { return "" }
         set ts [Int $ts]
-        $db eval {UPDATE chat_message SET unreadable=$reason, body=$body
+        $db eval {UPDATE chat_message SET unreadable=$reason, body=$body,
+                unreadable_live=CASE WHEN $unread THEN 1 ELSE unreadable_live END
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
               AND kind='message' AND unreadable IN ('unknown_sender', 'sealed')}
         expr {[$db changes] ? $ts : ""}
