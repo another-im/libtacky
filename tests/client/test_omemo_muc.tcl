@@ -4439,6 +4439,27 @@ test omemo-muc-what-is-held-is-told-after-the-bound {a list held because more is
         } finally { set ::xmpp::client::omemo::TRUST_TELL_MS 250 }
     } -result {{1 1} {1 1} {2 2} {2 2} {3 3}}
 
+test omemo-muc-a-change-of-members-is-told-at-once {who a room's members are is told in the turn it changed, though their lists are still on their way and the room was told just before; nothing more is told when they do not come} \
+    {*}$::t::common -body {
+        ::t::up
+        set ::t::MEMBERS [list $::t::JBARE owner]
+        ::t::join $::t::PRIVATE {}
+        # From here on nobody answers.
+        set told {{} { list [llength [::t::events <RoomStatus>]] [llength [lsearch -all -index 1 $::_emitted <PeopleChanged>]] }}
+        set out {}
+        foreach who {ann bob} {
+            set before [apply $told]
+            c conn feed [::t::presence $who $who@verona.lit/x member occ-$who]
+            update
+            set now [apply $told]
+            lappend out [expr {[lindex $now 0] - [lindex $before 0]}] [expr {[lindex $now 1] - [lindex $before 1]}] \
+                [expr {"$who@verona.lit" in [::t::memberJids]}]
+        }
+        set before [apply $told]
+        after 400 {set ::t::tick 1}; vwait ::t::tick
+        lappend out [expr {[apply $told] eq $before}]
+    } -result {1 1 1 1 1 1 1}
+
 test omemo-muc-a-room-s-rows-are-its-members-own {trust_list of a room is its members' trust_lists one after the other} \
     {*}$::t::common -body {
         ::t::privateRoom v2
