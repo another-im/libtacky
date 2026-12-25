@@ -3623,6 +3623,13 @@ tacky::type tacky_calls {
             set child [xsearch $stanza $action -ns $ns -get node]
             if {$child eq ""} continue
             set sid [xsearch $child -get @id]
+            # An error is an answer to a message of ours, and may bring it
+            # back whole (RFC 6120 8.3.1): nobody's word on any call.
+            if {[xsearch $stanza -get @type] eq "error"} {
+                $self JmiRefused $action $sid [xsearch $stanza -get @from] \
+                    [lindex [xsearch $stanza error * -gather tag] 0]
+                return 1
+            }
             # Behind the archive pages waiting for the roster (Deferred),
             # in the order it came.
             if {$RosterPending && ![dict exists $Calls $sid]
@@ -3643,11 +3650,6 @@ tacky::type tacky_calls {
             }
             if {[$self OtherWay $sid $stanza]} {
                 jlog inform "call $sid: a $action from $from that is not of the call's signalling ignored"
-                return 1
-            }
-            # Our <proceed/> back as an error, its caller gone or unknown there.
-            if {$action eq "proceed" && [xsearch $stanza -get @type] eq "error"} {
-                $self ProceedRefused $sid $from [lindex [xsearch $stanza error * -gather tag] 0]
                 return 1
             }
             $self DoubtOver $action $sid $from
@@ -3949,17 +3951,26 @@ tacky::type tacky_calls {
         }
     }
 
-    # The call we answered cannot come: told now, not when the setup watch
-    # runs out. Nothing of it goes back, there being nobody to hear it.
-    method ProceedRefused {sid from cond} {
+    # Our JMI message $action could not be delivered. A <propose/>, by the
+    # contact's server: the call we placed failed, unless a session started
+    # directly is on its way to a device. A <proceed/>: the caller is gone or
+    # knows no such call, told now and not when the setup watch runs out. The
+    # others end what is over here already. Nothing goes back.
+    method JmiRefused {action sid from cond} {
         if {![$self PeerMatches $sid $from]} return
         set call [dict get $Calls $sid]
-        if {[dict get $call initiator] || [dict get $call state] ne "proceeded" || [dict get $call jingle]} return
-        if {[dict getdef $call sibling_proceeded 0]} {
-            $self Finish $sid other_device
-            return
+        set state [dict get $call state]
+        if {$action eq "propose" && $state eq "proposed" && [dict get $call direct] == 0
+                && [jid resource $from] eq ""} {
+            $self Finish $sid failed "the call could not be placed ($cond)" Failed
+        } elseif {$action eq "proceed" && $state eq "proceeded"
+                && ![dict get $call initiator] && ![dict get $call jingle]} {
+            if {[dict getdef $call sibling_proceeded 0]} {
+                $self Finish $sid other_device
+                return
+            }
+            $self Finish $sid failed "the caller could not be answered ($cond)" Failed
         }
-        $self Finish $sid failed "the caller could not be answered ($cond)" Failed
     }
 
     # -- The direct start (since 1.5.0) -----------------------------------
@@ -4460,7 +4471,7 @@ tacky::type tacky_calls {
             set fwd [lindex [xsearch $node forwarded -ns urn:xmpp:forward:0] 0]
             if {$fwd eq ""} continue
             set msg [lindex [xsearch $fwd message] 0]
-            if {$msg eq "" || [xsearch $msg -get @type] eq "groupchat"} continue
+            if {$msg eq "" || [xsearch $msg -get @type] in {groupchat error}} continue
             # A catch-up's page is mostly not calls: the JMI child first,
             # before the stamp and the addresses are read.
             set jmi ""
@@ -6662,7 +6673,7 @@ tacky::type tacky_calls {
             set fwd [lindex [xsearch $node forwarded -ns urn:xmpp:forward:0] 0]
             if {$fwd eq ""} continue
             set msg [lindex [xsearch $fwd message] 0]
-            if {$msg eq "" || [xsearch $msg -get @type] eq "groupchat"} continue
+            if {$msg eq "" || [xsearch $msg -get @type] in {groupchat error}} continue
             if {[xsearch $msg propose -ns urn:xmpp:jingle-message:0 -get node] eq ""} continue
             set msg [$client ingressAddresses $msg]
             if {$msg ne "" && [$self NeedsRoster $msg]} { return 1 }

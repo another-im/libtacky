@@ -1377,6 +1377,44 @@ test calls-an-answer-nobody-takes-fails-at-once {our <proceed/> comes back as an
         list $still [calls_state] [dict get [lrange [lindex [calls_events] end] 1 end] -reason] [calls_logged peer@example.com]
     } -result {1 {} {the caller could not be answered (service-unavailable)} {{failed in 0 0 tk-ov4}}}
 
+# $msg back from $from as the error it met, what it carried in it.
+proc calls_returned {msg from {cond service-unavailable}} {
+    dict set msg attrs type error
+    dict set msg attrs from $from
+    dict set msg attrs to user@test.example.com/res
+    dict lappend msg children [j error -type cancel { j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas }]
+    return $msg
+}
+
+test calls-our-propose-returned-is-no-call {our <propose/> comes back as an error with its payload: the call failed, saying why, once; nothing rings here and nothing goes out; one from a device of the contact's or from anyone else ends nothing} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        set propose [calls_last_written]
+        c.conn clear
+        foreach from [list $::PEER mallory@evil.example] { c.conn feed [calls_returned $propose $from] }
+        set still [dict get [calls_state] $sid state]
+        foreach - {1 2} { c.conn feed [calls_returned $propose peer@example.com item-not-found] }
+        list $still [calls_state] [lmap w [c.conn get_written] { if {[calls_jmi_sent $w] eq ""} continue; calls_jmi_sent $w }] \
+            [calls_told] [dict get [lrange [lindex [calls_events] end] 1 end] -reason] \
+            [string map [list $sid SID] [calls_logged peer@example.com]]
+    } -result {proposed {} {} {{<Outgoing> {}} {<Failed> failed}} {the call could not be placed (item-not-found)} {{failed out 0 0 SID}}}
+
+test calls-a-returned-word-starts-and-ends-nothing {any JMI message back as an error, for a call that rings here, one we placed or one nobody has: no ring, no end, no answer, no row, live or in the archive} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-ret1 $::PEER]
+        set out {}
+        foreach action {propose proceed accept ringing reject retract finish} {
+            foreach sid [list tk-ret1 tk-none-$action] {
+                foreach from [list $::PEER peer@example.com user@test.example.com/other] {
+                    set m [calls_returned [calls_jmi_in $action $sid $from] $from]
+                    c.conn feed $m
+                    c.calls ObserveArchive [list [calls_archived $m 2]]
+                }
+            }
+        }
+        list [calls_told] [dict keys [calls_state]] [dict get [calls_state] tk-ret1 state] [calls_logged peer@example.com]
+    } -result {{{<Incoming> {}}} tk-ret1 ringing {}}
+
 test calls-our-propose-is-taken-back-on-a-new-stream {a call we were placing as the stream was replaced ends here, and the peer's devices are told to stop ringing} \
     {*}$calls_env -body {
         set sid [c.calls start -to peer@example.com]

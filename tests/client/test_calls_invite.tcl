@@ -265,3 +265,16 @@ test invite-rings-on-over-a-new-stream \
         c.calls accept -sid tk-jc
         list [inv_named <Ended>] [inv_answers] [dict get [calls_state] tk-jc state]
     } -result {{} {{accept invc tk-jc {}}} proceeded}
+
+test invite-returned-as-an-error-does-not-ring \
+    {an XEP-0482 invite, or an answer to one, inside an error is nobody's: no ring, no row, and one that rings here rings on} \
+    {*}$inv_env -body {
+        set back [list apply {{m} { dict set m attrs type error; dict lappend m children [j error -type cancel]; return $m }}]
+        c.conn feed [{*}$back [inv_invite inve tk-je]]
+        set none [list [inv_named <Incoming>] [inv_rows]]
+        c.conn feed [inv_invite invf tk-jf]
+        foreach tag {retract accept reject} {
+            c.conn feed [{*}$back [j message -type chat -from $::INV_PEER -to user@test.example.com/res { j $tag -ns $::NS_CI -id invf }]]
+        }
+        list $none [dict get [calls_state] tk-jf state] [inv_named <Ended>] [lindex [inv_rows] 0 3]
+    } -result {{{} {}} ringing {} pending}
