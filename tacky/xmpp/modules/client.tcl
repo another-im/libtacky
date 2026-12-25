@@ -1032,6 +1032,7 @@ tacky::type tacky_client {
             # from then on (callinbox.tcl bookmarked).
             $self caps addFeature urn:xmpp:bookmarks:1+notify
             $bus subscribe $self <Ready> [mymethod CallReadPointsAsk]
+            $bus subscribe $self calls:<Missed> [mymethod CallMissed]
             # The kept stream's full client asked for the roster, so its
             # pushes come here (CallRosterPush).
             $iq handler set jabber:iq:roster [mymethod CallRosterPush]
@@ -2869,6 +2870,29 @@ tacky::type tacky_client {
             {*}[if {$unreadable ne ""} {list -unreadable $unreadable -quiet $quiet}]
     }
 
+    # A call nobody here answered (calls.tcl NoteMissed), told as notify
+    # <MissedCall>, once over the processes and by the open client no more
+    # (notify.tcl OnMissedCall). The names and the mutes are in the shut tier:
+    # -nick is "", and both are the host's. The record is written after the
+    # host was told, as for a message, and at once.
+    method CallMissed {args} {
+        set opts [dict merge {-sid "" -from "" -video 0 -reason "" -timestamp ""} $args]
+        set chat [jid norm [dict get $opts -from]]
+        $self CallKept
+        set key [::tacky::callinbox::told_call [dict getdef $CallHints salt ""] $chat [dict get $opts -sid]]
+        if {[dict exists $CallTold keys $key] || [dict exists $CallTold rung $key]} return
+        $self emit notify <MissedCall> -jid $chat -timestamp [dict get $opts -timestamp] -nick "" \
+            -sid [dict get $opts -sid] -reason [dict get $opts -reason] -video [dict get $opts -video]
+        set before [list $CallHints $CallTold]
+        set CallTold [::tacky::callinbox::rung_add [::tacky::callinbox::told_add $CallTold $key 1] $key 1]
+        if {[catch {
+            set ops [$self CallKeptOps $before]
+            if {[llength $ops]} { $options(-call-store) commit $ops }
+        } err]} {
+            jlog warn "call tier: a missed call may be told again, that it was told is not kept: $err" -obj $self
+        }
+    }
+
     # What an archive page the walk seals tells (CallInboxWalk), in its
     # order, as a list of notify event and arguments: <Sealed> for each
     # message a person would be told of, with its ids (its archive id the
@@ -3216,6 +3240,9 @@ tacky::type tacky_client {
             set told [::tacky::callinbox::told_add $told \
                 [::tacky::callinbox::told_key $salt $chat $sid $id] 0]
         }
+        foreach {chat sid} [$message messagestore callsSince [expr {$since - $CALL_WALK_MARGIN_US}] $max] {
+            set told [::tacky::callinbox::told_add $told [::tacky::callinbox::told_call $salt $chat $sid] 1]
+        }
         # The rooms' lines the host was told of (CallKeepTold).
         dict for {line mention} $CallKeepRooms {
             set told [::tacky::callinbox::told_add $told [::tacky::callinbox::told_key $salt {*}$line] $mention]
@@ -3546,8 +3573,8 @@ tacky::type tacky_client {
     # The one to write, {id stamp}, {} for none. Not where a message the server
     # gave us is in no row: rolled back with its burst or not stored (AckHeld;
     # the server gives it again on the next stream), or held while its
-    # sender's device list is read (omemo holdsUnlisted). A walk from past it
-    # would never bring it.
+    # sender's device list is read (omemo holdsUnlisted): it will have a row in
+    # seconds, or wait in the store for the next stream when this one ends.
     method CallCursorNext {} {
         set cs $options(-call-store)
         if {$options(-tier) ne "full" || $cs eq "" || $options(-store-throwaway)} return

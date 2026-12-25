@@ -4489,6 +4489,157 @@ test kill-told-live-after-an-unlock-is-not-told-again \
             [::tacky::callinbox::told_key $salt peer@example.com s1 m1]]
     } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result {full s1 1}
 
+# -- Missed calls while the main tier is shut (notify <MissedCall>) --------------
+
+# What was told of missed calls: {sid reason nick, whether its time is that of
+# the SECS-old end}.
+proc missed_seq {{secs 0}} {
+    lmap e [closetest_events notify <MissedCall>] {
+        list [dict get $e -jid] [dict get $e -sid] [dict get $e -reason] [dict get $e -nick] \
+            [expr {abs([clock seconds] - $secs - [dict get $e -timestamp] / 1000000) <= 3}]
+    }
+}
+# The walk of $c, answered with one page; each of CALLS is {secs-ago action sid from to}.
+proc missed_walk {c calls {complete true} {id c}} {
+    set n 0
+    walktest_answer $c [walktest_query $c] [concat {*}[lmap r $calls {
+        lassign $r ago action sid from to
+        list $id[incr n] [told_stamp -$ago] [walktest_jmi $action $sid $from $to]
+    }]] $complete
+}
+proc missed_locked {} {
+    uplevel 1 {
+        closetest_open $K1 $K2
+        set a [walktest_full_with_cursor]
+        callstate_roster $a {peer@example.com both}
+        walktest_run_complete $a
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+    }
+}
+
+foreach {name ago reason} {young 5 retracted old 3600 retracted} {
+    test missed-a-call-the-locked-walk-brings-is-told-once-$name \
+        {locked, the walk brings a call its caller gave up: told with the caller, no name and the archive's time; not by the next process, whose walk brings it again, nor at the unlock} \
+        {*}$tiers_env -body {
+            missed_locked
+            set ago [set ::missed_ago]
+            set calls [list [list [expr {$ago + 3}] propose ms1 peer@example.com/phone alice@example.com] \
+                [list $ago retract ms1 peer@example.com/phone alice@example.com]]
+            missed_walk $c $calls
+            set out [list [missed_seq $ago]]
+            set out2 [lmap e [closetest_events calls <Ended>] { list [dict get $e -outcome] [dict get $e -peer] \
+                [expr {abs([clock seconds] - $ago - [dict get $e -timestamp] / 1000000) <= 3}] }]
+            killtest_kill
+            set c [callstate_ready alice@example.com]
+            missed_walk $c $calls true d
+            lappend out [missed_seq $ago]
+            closetest_capture
+            t storage unlock -mainKey $K2
+            set f [callstate_ready alice@example.com]
+            callstate_roster $f {peer@example.com both}
+            missed_walk $f $calls true e
+            lappend out [missed_seq $ago] [ringtest_calls $f] $out2
+        } -setup "[dict get $tiers_env -setup]\nset ::missed_ago $ago" \
+        -result [list [list [list peer@example.com ms1 $reason {} 1]] {} {} {{peer@example.com missed ms1}} \
+            [if {$name eq "young"} {list {missed peer@example.com 1}}]]
+}
+
+test missed-a-ring-the-caller-took-back-while-locked-is-told-once \
+    {locked, a call rings and its caller gives up: told; killed, the next process's walk brings the same call and tells nothing} \
+    {*}$tiers_env -body {
+        missed_locked
+        ringtest_propose $c ms2 peer@example.com/phone
+        ringtest_retract $c ms2 peer@example.com/phone
+        set out [list [missed_seq]]
+        killtest_kill
+        set c [callstate_ready alice@example.com]
+        missed_walk $c {{3 propose ms2 peer@example.com/phone alice@example.com} {1 retract ms2 peer@example.com/phone alice@example.com}}
+        lappend out [missed_seq]
+    } -result {{{peer@example.com ms2 retracted {} 1}} {}}
+
+test missed-what-the-locked-tier-told-the-unlock-does-not \
+    {locked, a call rings and its caller gives up: told; killed, the next process is unlocked at once and its own walk brings the same call within the ring: a row, and nothing told} \
+    {*}$tiers_env -body {
+        missed_locked
+        ringtest_propose $c ms5 peer@example.com/phone
+        ringtest_retract $c ms5 peer@example.com/phone
+        set out [list [lmap e [missed_seq] { lindex $e 1 }]]
+        killtest_kill
+        t storage unlock -mainKey $K2
+        set f [callstate_ready alice@example.com]
+        callstate_roster $f {peer@example.com both}
+        missed_walk $f {{3 propose ms5 peer@example.com/phone alice@example.com} {1 retract ms5 peer@example.com/phone alice@example.com}}
+        lappend out [missed_seq] [ringtest_calls $f]
+    } -result {ms5 {} {{peer@example.com missed ms5}}}
+
+test missed-what-the-open-client-told-the-locked-walk-does-not \
+    {open, a call rings and its caller gives up: told; the app killed, the locked walk brings the call and tells nothing} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [walktest_full_with_cursor]
+        callstate_roster $a {peer@example.com both}
+        walktest_run_complete $a
+        killtest_wait 150
+        closetest_capture
+        set ::tacky_client::CALL_KEEP_MS 50
+        ringtest_propose $a ms3 peer@example.com/phone
+        ringtest_retract $a ms3 peer@example.com/phone
+        set out [list [lmap e [missed_seq] { lindex $e 1 }]]
+        killtest_kill
+        set c [callstate_ready alice@example.com]
+        missed_walk $c {{3 propose ms3 peer@example.com/phone alice@example.com} {1 retract ms3 peer@example.com/phone alice@example.com}}
+        lappend out [missed_seq] [lmap e [closetest_events calls <Incoming>] { dict get $e -sid }]
+    } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result {ms3 {} {}}
+
+# Each: the walk's pages, of calls nobody is to hear of as missed.
+foreach {name pages} {
+    taken-elsewhere {{{9 propose P} {8 proceed L} {5 finish P}}}
+    taken-elsewhere-a-page-before {{{9 propose P} {8 proceed L}} {{5 retract P}}}
+    taken-directly-elsewhere {{{9 propose P}} {{5 finish P}}}
+    declined-elsewhere {{{9 propose P}} {{8 reject L} {7 retract P}}}
+    declined-here {{{9 propose P} {8 reject R}}}
+    taken-here-and-given-up {{{9 propose P} {8 proceed R} {7 retract P}}}
+    with-no-end-in-sight {{{9 propose P}}}
+    a-strangers {{{9 propose S} {5 retract S}}}
+    of-our-own {{{9 propose L} {5 retract L}}}
+    taken-back-from-one-device {{{9 propose P} {5 retract PL}}}
+} {
+    foreach {when base} {young 0 old 3600} {
+        if {$when eq "young" && $name eq "with-no-end-in-sight"} continue
+        test missed-no-$when-call-$name \
+            {locked, the walk brings a call answered or declined by a device of ours, one the archive has no end of, a stranger's, our own, or one taken back from another device alone: none is told as missed} \
+            {*}$tiers_env -setup "[dict get $tiers_env -setup]\nset ::missed_case [list [list $pages $base]]" -body {
+                closetest_open $K1 $K2
+                t setting set -key calls_from_strangers -value 0
+                set a [walktest_full_with_cursor]
+                callstate_roster $a {peer@example.com both}
+                walktest_run_complete $a
+                t storage close_main
+                closetest_capture
+                set c [callstate_ready alice@example.com]
+                lassign $::missed_case pages base
+                set at 0
+                foreach page $pages {
+                    missed_walk $c [lmap line $page {
+                        lassign $line ago action who
+                        lassign [dict get {
+                            P {peer@example.com/phone alice@example.com}
+                            PL {peer@example.com/phone alice@example.com/laptop}
+                            S {eve@example.net/x alice@example.com}
+                            L {alice@example.com/laptop peer@example.com/phone}
+                            R {alice@example.com/res peer@example.com/phone}
+                        } $who] from to
+                        list [expr {$base + $ago}] $action ms4 $from $to
+                    }] [expr {[incr at] == [llength $pages]}] p$at-
+                    if {$at == 1} { callstate_roster $c {peer@example.com both} }
+                }
+                missed_seq
+            } -result {}
+    }
+}
+
 # A line of the followed room@muc.example.com, as the account's archive has it.
 proc killtest_line {n} {
     j message -from room@muc.example.com -to alice@example.com {

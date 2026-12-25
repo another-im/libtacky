@@ -4196,12 +4196,16 @@ tacky::type tacky_message {
     # it knows by the serial: a later loss keeps the place and takes a new
     # one. CatchupAnchor answers it, so the call tier's cursor goes by it too.
 
+    # How far before a loss the stamp of a lost history line is believed.
+    typevariable LostLineFloorUs [expr {7 * 86400 * 1000000}]
+
     # Where the walks start now, for stanzas from FROMS that came at AT or
     # later and are not stored: {chat start ...}, "" the account. LATE: the
     # store could not be read when they were lost, and has taken rows since. A
     # row that came near AT or after it says nothing then, and the start is
     # the time before AT. A line of a room's history is as old as its stamp
-    # (client.tcl CameFrom): the start is before that, whatever is stored.
+    # (client.tcl CameFrom): the start is before that, whatever is stored, though
+    # not more than a week before AT unless the room's newest row is older.
     method LostStarts {froms at {late 0}} {
         set serial [tacky::clock microseconds]
         set out {}
@@ -4212,8 +4216,15 @@ tacky::type tacky_message {
                 if {[catch {jid norm [jid bare $from]} room] || ![$self IsKnownRoom $room]} continue
                 set chat $room?join
             }
-            set old [expr {$stamp ne "" && ![catch {ParseTimestamp $stamp} us] && $us < $at}]
+            set old [expr {$stamp ne "" && ![catch {ParseTimestamp $stamp} us] && $us ne "" && $us < $at}]
             if {[dict exists $out $chat] && !$old} continue
+            if {$old} {
+                # Not from years ago for one stamp's sake.
+                set floor [expr {$at - $LostLineFloorUs}]
+                set top [$messagestore maxTimestamp $chat]
+                if {[string is wide -strict $top] && $top < $floor} { set floor $top }
+                if {$us < $floor} { set us $floor }
+            }
             lassign [if {[dict exists $out $chat]} {dict get $out $chat} else {$self LostStart $chat}] jid sid ts was
             if {$ts eq ""} {
                 if {$chat eq ""} {

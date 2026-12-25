@@ -908,6 +908,12 @@ proc ::tacky::callinbox::told_key {salt chat serverId id} {
     return ""
 }
 
+# The key of the missed call SID from CHAT, in the same record.
+proc ::tacky::callinbox::told_call {salt chat sid} {
+    if {$sid eq ""} { return "" }
+    KeyedHash $salt missed "$chat\n$sid" 16
+}
+
 proc ::tacky::callinbox::told {callStore jid} {
     variable MODULE
     set none [dict create floor "" keys {}]
