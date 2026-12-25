@@ -1519,4 +1519,20 @@ test ox-an-album-s-sources-go-once-the-keys-came {
     list $waits {*}[::oxf::leaves c up.example $n]
 } -result {0 2 0 1}
 
+test ox-a-message-whose-opener-fails-is-filed-and-opened-later {
+    the opener of a live message raises (an error of ours, no missing key): the message has its row and says that it is not opened; once the opener works it is read in place (message.tcl Unopened)
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    ::oxf::say c "hello bob"
+    mock_rename ::tacky_ox Open Open.real
+    mock_proc ::tacky_ox Open {args} { error "a fault of ours" }
+    catch {::oxf::hand c e}
+    mock_rename ::tacky_ox Open {}
+    mock_rename ::tacky_ox Open.real Open
+    set out [list [::oxf::words e ann@example.net]]
+    e message ReadKeyWaits
+    ::tacky_messagestore TakeFaults
+    lappend out [::oxf::words e ann@example.net] [dict get [::oxf::last e ann@example.net] encryption]
+} -result {{{Message not opened yet: something went wrong here}} {{hello bob}} openpgp}
+
 cleanupTests

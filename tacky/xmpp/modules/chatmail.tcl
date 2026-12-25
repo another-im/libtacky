@@ -1442,7 +1442,7 @@ tacky::type tacky_chatmail {
                 }
                 return $StepTaken
             }
-            set node [$self Open $stanza live]
+            if {[catch {$self Open $stanza live} node opts]} { set node [$client message Unopened $stanza $node $opts] }
             if {$node ne ""} { $client message OnMessage $node }
             return 1
         }

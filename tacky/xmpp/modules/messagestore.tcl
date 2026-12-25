@@ -4544,7 +4544,8 @@ tacky::type tacky_messagestore {
         SettleRun $db $account $chatJid $runTs $lo $hi
     }
 
-    # The live `unknown_sender` placeholder at $ts made the placeholder of
+    # The live `unknown_sender` placeholder at $ts, or one that waited in vain
+    # to be opened (`sealed`, message.tcl ReadKeyWaits), made the placeholder of
     # $reason (not_for_us or crypto) with its text $body: a copy that named
     # its sender could not be read either, and the row is then no longer
     # read again (Reopenable). $ts, or "" when the row is no such
@@ -4554,7 +4555,7 @@ tacky::type tacky_messagestore {
         set ts [Int $ts]
         $db eval {UPDATE chat_message SET unreadable=$reason, body=$body
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
-              AND kind='message' AND unreadable='unknown_sender'}
+              AND kind='message' AND unreadable IN ('unknown_sender', 'sealed')}
         expr {[$db changes] ? $ts : ""}
     }
 
@@ -7026,7 +7027,8 @@ tacky::type tacky_messagestore {
 
     # Whether the error $msg (with its -options $opts) is the storage's
     # own rather than a fault of the code that met it: the store closed
-    # (core storage's errorcode), or SQLite's word for a busy or locked
+    # (core storage's errorcode), a burst whose commit failed and is rolled
+    # back (client.tcl Settle: the server delivers it again), or SQLite's word for a busy or locked
     # file (SQLITE_BUSY after busy_timeout: another connection, a `storage
     # export`, holding the write lock), a full disk, an I/O error, a
     # corrupt or unreadable file, memory, an interrupt. tclsqlite gives
@@ -7037,7 +7039,7 @@ tacky::type tacky_messagestore {
     # again once the file is writable.
     proc StorageError {msg opts} {
         set ec [dict getdef $opts -errorcode NONE]
-        if {[lrange $ec 0 1] eq {TACKY tacky::core::storage}} { return 1 }
+        if {[lrange $ec 0 1] in {{TACKY tacky::core::storage} {TACKY store}}} { return 1 }
         return [regexp {^(?:database is locked|database table is locked|database or disk is full|disk I/O error|database disk image is malformed|malformed database schema|file is not a database|unable to open database file|attempt to write a readonly database|out of memory|locking protocol|database schema has changed|interrupted$)} $msg]
     }
     method StorageError {msg opts} { StorageError $msg $opts }

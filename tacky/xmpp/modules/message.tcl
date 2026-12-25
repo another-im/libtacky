@@ -18861,9 +18861,36 @@ tacky::type tacky_message {
         if {[xsearch $stanza -get @id] eq "" && [dict getdef $stanza archive_id ""] eq ""
                 && ![llength [xsearch $stanza stanza-id -ns urn:xmpp:sid:0]]} { return 0 }
         set n 0
-        dict for {- w} [$self KeyWaitTable] { if {[dict get $w jid] eq $jid} { incr n } }
+        dict for {- w} [$self KeyWaitTable] { if {$jid ne "" && [dict get $w jid] eq $jid} { incr n } }
         expr {$n < $KeyWaitPerJid && [dict size $KeyWaits] < $KeyWaitMax}
     }
+
+    # What opens the live message STANZA failed ($err, its options $opts): not
+    # that it cannot be read here, which the opener says itself, but an error in
+    # it. Nothing of a message may be lost for that: in a room with no archive
+    # this copy is the only one. The node to file in its place: who sent it and
+    # its ids, words that say it is not opened, and the stanza as it came, which
+    # is read again as one that waits for a key is (ReadKeyWaits). $jid: who
+    # wrote it, where the room said. A store that failed is no opener's fault:
+    # raised on, as nothing could be filed either.
+    method Unopened {stanza err opts {jid ""}} {
+        if {[$messagestore StorageError $err $opts]} { return -options $opts $err }
+        $messagestore Fault "opening a live message" $err $opts
+        set kids [list [j body -body $UNOPENED_TEXT]]
+        foreach c [dict get $stanza children] {
+            if {[dict get $c tag] in {origin-id stanza-id occupant-id delay x thread}} { lappend kids $c }
+        }
+        set out [dict replace $stanza children $kids]
+        if {[$self KeyWaitRoom $jid $stanza]} {
+            dict set out omemo_waiting [dict create jid $jid reads 0 failed 1]
+            dict set out omemo_wire [::tacky::core::xml::write $stanza]
+        } else {
+            dict set out omemo_unreadable crypto
+        }
+        return $out
+    }
+    typevariable UNOPENED_TEXT "Message not opened yet: something went wrong here"
+    typevariable NEVER_OPENED_TEXT "Message could not be opened"
 
     method KeepKeyWait {chatJid id waiting} {
         set key [list $chatJid $id]
@@ -18937,14 +18964,32 @@ tacky::type tacky_message {
             set chatJid [lindex $key 0]
             set node [RawNode [dict get $row raw_xml]]
             if {$node eq ""} { $self DropKeyWait $key; continue }
-            dict set node omemo_sender [dict get $w jid]
+            if {[dict get $w jid] ne ""} { dict set node omemo_sender [dict get $w jid] }
             dict set node omemo_reads [dict getdef $w reads 0]
             set KeyWaitHow [expr {[tacky::clock seconds] - [dict get $w since] >= $KeyWaitS ? "end" : "wait"}]
             try {
                 set r [$self Classify $chatJid $node $ts \
                     [list [dict get $row server_id] [dict get $row own_id] [dict get $row origin_id]]]
+            } on error {err opts} {
+                # What opens it still fails (Unopened): it waits on, and at the
+                # end the row says so for good.
+                if {[$messagestore StorageError $err $opts]} { return -options $opts $err }
+                $messagestore Fault "opening a message that waited" $err $opts
+                set r [dict create verdict [expr {$KeyWaitHow eq "end" ? "never" : "wait"}]]
             } finally {
                 set KeyWaitHow ""
+            }
+            if {[dict get $r verdict] eq "wait"} continue
+            # One whose opener failed once, and which reads as nothing now: what
+            # was in it may be gone with that failure. Its row stays, and says so.
+            if {[dict get $r verdict] eq "never" || ([dict getdef $w failed 0]
+                    && [dict get $r verdict] in {drop opened}
+                    && [dict get [dict getdef $r inner $r] verdict] eq "drop")} {
+                if {[$messagestore placeholderReason $chatJid $ts crypto $NEVER_OPENED_TEXT] ne ""} {
+                    $self EmitMessagePatch $chatJid $ts
+                }
+                $self DropKeyWait $key
+                continue
             }
             # Still not known: the row's own copy, or, for a row with no
             # stanza-id to know it by (a room's private message), one more.

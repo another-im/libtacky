@@ -5270,7 +5270,7 @@ tacky::type tacky_matrix {
             jlog debug "matrix: an <event/> from [xsearch $stanza -get @from], no gateway of ours, left unopened"
             return 0
         }
-        set node [$self Open $stanza live]
+        if {[catch {$self Open $stanza live} node opts]} { set node [$client message Unopened $stanza $node $opts] }
         if {$node ne ""} { $client message OnMessage $node }
         return 1
     }

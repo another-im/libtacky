@@ -5506,3 +5506,25 @@ test omemo-client-the-first-catch-up-held-prekey-is-wiped-when-it-settles {issue
         ::test::omemoclient::samePrekeyFirstMessage $::test::omemoclient::RH(tyb) $tyb boo
         lappend r [::test::omemoclient::samePrekeyTexts $tyb]
     } -result {hello hi {{[OMEMO] Could not decrypt message}}}
+
+# What opens a live message fails (message.tcl Unopened): an error in the opener,
+# not a missing key.
+test omemo-client-a-message-whose-opener-fails-is-filed-and-opened-later \
+    {the opener of a contact's live message raises: the message has its row and says that it is not opened; once the opener works it is read in place} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::romeoLearnsJuliet v2
+        c conn feed [::test::omemoclient::romeoSends "first" v2]
+        ::test::omemoclient::settleClient
+        mock_rename ::tacky_omemo DoDecrypt DoDecrypt.real
+        mock_proc ::tacky_omemo DoDecrypt {args} { error "a fault of ours" }
+        catch {c conn feed [::test::omemoclient::romeoSends "second" v2]}
+        mock_rename ::tacky_omemo DoDecrypt {}
+        mock_rename ::tacky_omemo DoDecrypt.real DoDecrypt
+        ::test::omemoclient::settleClient
+        set out [list [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]]
+        c message ReadKeyWaits
+        ::tacky_messagestore TakeFaults
+        lappend out [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
+    } -result {{first {Message not opened yet: something went wrong here}} {first second}}

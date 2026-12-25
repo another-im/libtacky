@@ -1527,3 +1527,32 @@ test megolm-a-to-device-for-an-id-the-device-had-before-is-taken \
         ::mgx::pump
         list [expr {[d matrix OwnDevice] ne $was}] [::mgx::bodies d $::mgx::JULIET]
     } -result {1 {{to the id you had}}}
+
+# What opens a live event fails (message.tcl Unopened): an error in the opener,
+# not a missing key.
+foreach {what chat from} [list a-chat $::mgx::ROMEO $::mgx::JULIET a-room $::mgx::ROOM?join $::mgx::ROOM?join] {
+    test megolm-an-event-whose-opener-fails-is-filed-and-opened-later-in-$what \
+        "the opener of a live event raises: the message has its row, and says that it is not opened; once the opener works it is read in place ($what)" \
+        {*}$::mgx::common -body [string map [list @CHAT@ $chat @FROM@ $from] {
+            ::mgx::up
+            if {[string match *join @CHAT@]} {
+                ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+                foreach cl {c e d} { ::mgx::join $cl $::mgx::ROOM }
+                c matrix set_encrypted -jid $::mgx::ROOM
+                ::mgx::pump
+            } else { ::mgx::on }
+            c message send -chat @CHAT@ -body "first"
+            ::mgx::pump
+            mock_rename ::tacky_matrix Open Open.real
+            mock_proc ::tacky_matrix Open {args} { error "a fault of ours" }
+            c message send -chat @CHAT@ -body "second"
+            catch {::mgx::pump}
+            mock_rename ::tacky_matrix Open {}
+            mock_rename ::tacky_matrix Open.real Open
+            ::mgx::pump
+            set out [list [::mgx::bodies d @FROM@]]
+            d message ReadKeyWaits
+            ::tacky_messagestore TakeFaults
+            lappend out [::mgx::bodies d @FROM@]
+        }] -result {{first {Message not opened yet: something went wrong here}} {first second}}
+}

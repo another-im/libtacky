@@ -6984,8 +6984,11 @@ tacky::type tacky_omemo {
     # A live 1:1 message's <encrypted/> opened (DoDecrypt), and what it said
     # handed to tacky_message; a failure is told as <DecryptFailed> too.
     method DispatchDecrypt {stanza encNode peerJid {relayed 0}} {
-        set r [$self DoDecrypt $encNode $peerJid 0 [$self SentAt $peerJid $stanza] \
-            [$self ExpectedTo $stanza $peerJid] 0 [$self NoticeChatOf $stanza $peerJid] $relayed]
+        if {[catch {$self DoDecrypt $encNode $peerJid 0 [$self SentAt $peerJid $stanza] \
+                [$self ExpectedTo $stanza $peerJid] 0 [$self NoticeChatOf $stanza $peerJid] $relayed} r opts]} {
+            $client message OnMessage [$client message Unopened $stanza $r $opts $peerJid]
+            return
+        }
         if {$r eq ""} {
             jlog warn "OMEMO: malformed <encrypted/>; a placeholder in its place" -stanza $stanza
             set r [Malformed $encNode]
