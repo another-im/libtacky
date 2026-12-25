@@ -728,8 +728,13 @@ tacky::type tacky_file {
                 ::tacky::omemo::media_decrypt_file $opts(-key) $opts(-iv) $part
                 set sealed 1
             } else {
-                ::tacky::omemo::media_decrypt_file $opts(-key) $opts(-iv) $part $part.plain
-                file rename -force -- $part.plain $part
+                ::tacky::omemo::media_decrypt_file $opts(-key) $opts(-iv) $part $part.plain.part
+                try {
+                    file rename -force -- $part.plain.part $part
+                } on error {err opts} {
+                    catch {file delete -- $part.plain.part}
+                    return -options $opts $err
+                }
             }
             set digest [hash_file_digest sha-256 $part]
         }
@@ -2029,14 +2034,16 @@ tacky::type tacky_file {
         } elseif {$mediakey ne ""} {
             # Opened a piece at a time, never whole in memory: its tag
             # checked and its digests taken in one pass, the plaintext
-            # written beside the .part only when that is what is kept.
+            # written beside the .part only when that is what is kept (a
+            # .part too, so that one a crash leaves is no kept file:
+            # CachedFile, SweepStaged).
             set algos [lsort -unique [concat sha-256 [lmap pair $judging {
                 if {[lindex $pair 0] ni [hash_algos]} continue
                 lindex $pair 0
             }]]]
             if {[catch {::tacky::omemo::media_digest_file $mediakey \
                     [dict get $Transfers($id) mediaiv] $full.part \
-                    [if {$onTheFly} {string cat ""} else {string cat $full.plain}] $algos} digests]} {
+                    [if {$onTheFly} {string cat ""} else {string cat $full.plain.part}] $algos} digests]} {
                 $self Terminal $id failed "decrypt: $digests"
                 return
             }
@@ -2047,7 +2054,7 @@ tacky::type tacky_file {
         }
         $self NoteHashVerdict $url $judging $verdict
         if {$verdict eq "mismatch"} {
-            catch {file delete -- $full.plain}
+            catch {file delete -- $full.plain.part}
             $self Terminal $id failed "hash mismatch"
             return
         }
@@ -2056,7 +2063,7 @@ tacky::type tacky_file {
         if {[catch {
             if {$mediakey ne "" && !$onTheFly} {
                 # Keeping decrypted: a plain file from here on.
-                file rename -force -- $full.plain $full
+                file rename -force -- $full.plain.part $full
                 file delete -- $full.part
             } else {
                 # Kept exactly as downloaded -- for an OMEMO share that is
@@ -2071,6 +2078,7 @@ tacky::type tacky_file {
             $self RecordVerified [$self UrlHash [dict get $Transfers($id) url]] $verified
             $self RecordSha256 $url $sha
         } err]} {
+            catch {file delete -- $full.plain.part}
             $self Terminal $id failed "at rest: $err"
             return
         }
@@ -3134,16 +3142,24 @@ tacky::type tacky_file {
         return $path
     }
 
-    # Staged copies (StageData) a dead process left: deleted when older
-    # than STAGE_STALE_S, at most STAGE_SWEEP_MAX looked at, never an
-    # error (no cache dir yet is nothing to sweep).
+    # What a dead process left, deleted when older than STAGE_STALE_S, at
+    # most STAGE_SWEEP_MAX of a kind looked at, never an error (no directory
+    # yet is nothing to sweep): staged copies (StageData), and beside the
+    # kept files the scratch files of a write (PartFor) and the opened copy
+    # of a download that was not put in place yet (OnDownloaded; up to 1.4.6
+    # it was HASH.EXT.plain). They hold a file in the clear.
     method SweepStaged {} {
-        catch {
-            set dir [file join [$self Root -cache-dir] attachments upload]
-            set before [expr {[tacky::clock seconds] - $STAGE_STALE_S}]
-            foreach f [lrange [glob -nocomplain -types f -directory $dir *.data] 0 [expr {$STAGE_SWEEP_MAX - 1}]] {
-                if {![catch {file mtime $f} m] && $m < $before} {
-                    catch {file delete -- $f}
+        set before [expr {[tacky::clock seconds] - $STAGE_STALE_S}]
+        foreach {root sub names} {
+            -cache-dir upload *.data
+            -data-dir  ""     {*.*.plain *.plain.part *.[0-9]*-[0-9]*.part}
+        } {
+            catch {
+                set dir [file join [$self Root $root] attachments {*}$sub]
+                foreach f [lrange [glob -nocomplain -types f -directory $dir {*}$names] 0 $STAGE_SWEEP_MAX-1] {
+                    if {![catch {file mtime $f} m] && $m < $before} {
+                        catch {file delete -- $f}
+                    }
                 }
             }
         }
