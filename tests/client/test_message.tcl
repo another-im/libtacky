@@ -14304,6 +14304,96 @@ test message-first-walk-cut-in-a-second-refused-is-asked-again {the same, that q
         msg_first_walk_cut_in_a_second {fails reconnect {m1 m2}}
     } -result {{m1 m2 m3 m4} {{alice@example.com m3} {alice@example.com m3}} 0}
 
+# {chat -> its seams} as the store keeps them.
+proc msg_seams {} { [$::_client store] module_prefix [$::_client account_id] message_seam }
+
+# A connect whose archive has nothing new, its syncs over.
+proc msg_settled {} {
+    msg_ready
+    tacky_mam_until_quiet msg_last_mam_iq {apply {{iq} { msg_mam_finish $iq {} true }}}
+}
+
+test message-seam-refused-for-good-ends-as-a-hole {what the archive refuses at every sync is not asked for ever: after ten refusals a hole stands in the nearest free place, and nothing is asked any more} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp 100 chat_jid alice@example.com server_id s1 body one] \
+            [msg_msg timestamp 101 chat_jid alice@example.com server_id s2 body two] \
+            [msg_msg timestamp 102 chat_jid alice@example.com server_id s3 body three]]
+        msg_settled
+        $::_client message AddSeam alice@example.com older s2 101
+        set asked 0
+        for {set i 0} {$i < 15} {incr i} {
+            $::_client message SeamsSoon ""
+            update
+            set iq [msg_last_mam_iq]
+            if {[tacky_mam_answered $iq]} break
+            incr asked
+            tacky_mam_fail $iq forbidden auth
+        }
+        list $asked [msg_seams] [$::_client message messagestore hole list alice@example.com]
+    } -result {10 {} 103}
+
+test message-seam-of-an-id-the-archive-dropped-is-asked-by-its-stamp {the archive knows the seam's id no more: the span is asked by the stamp, once, and an archive with nothing there ends it} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp 1704103200000000 chat_jid alice@example.com server_id s2 body two]]
+        msg_settled
+        set n [msg_mam_query_count]
+        $::_client message AddSeam alice@example.com older s2 1704103200000000
+        update
+        tacky_mam_fail [msg_last_mam_iq] item-not-found cancel
+        set iq [msg_last_mam_iq]
+        set out [list [mam_iq_rsm $iq before] [mam_iq_field $iq end]]
+        msg_mam_finish $iq {} true
+        $::_client message SeamsSoon ""
+        update
+        lappend out [expr {[msg_mam_query_count] - $n}] [msg_seams]
+    } -result {{} 2024-01-01T10:00:01Z 2 {}}
+
+test message-seam-of-a-chat-that-is-gone-is-forgotten {the chat was deleted, or cleared, before its seam was read: nothing is asked, nothing kept} \
+    {*}$msg_common -body {
+        msg_settled
+        set n [msg_mam_query_count]
+        $::_client message AddSeam gone@example.com older s2 1704103200000000
+        update
+        list [expr {[msg_mam_query_count] - $n}] [msg_seams]
+    } -result {0 {}}
+
+test message-seam-of-a-room-waits-for-us-to-be-in-it {a room we left is not asked, whatever syncs come; its seam is kept for the next join} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp 1704103200000000 chat_jid room@muc.example.com?join \
+            from_jid room@muc.example.com/bob server_id r2 body two]]
+        msg_settled
+        set n [msg_mam_query_count]
+        $::_client message AddSeam room@muc.example.com?join older r2 1704103200000000
+        update
+        $::_client message SeamsSoon ""
+        update
+        list [expr {[msg_mam_query_count] - $n}] [llength [msg_seams]]
+    } -result {0 2}
+
+test message-seams-are-read-a-few-at-a-time {twenty chats with a seam each: four queries are out at once, the next as one is answered, each chat asked once} \
+    {*}$msg_common -body {
+        set rows {}
+        for {set i 0} {$i < 20} {incr i} {
+            lappend rows [msg_msg timestamp 1704103200000000 chat_jid c$i@example.com server_id s$i body x]
+        }
+        foreach r $rows { msg_store [list $r] }
+        msg_settled
+        set n [msg_mam_query_count]
+        for {set i 0} {$i < 20} {incr i} { $::_client message AddSeam c$i@example.com older s$i 1704103200000000 }
+        update
+        set out [expr {[msg_mam_query_count] - $n}]
+        for {set k 0} {$k < 40} {incr k} {
+            set open ""
+            foreach st [$::_client conn get_written] {
+                if {[xsearch $st query -ns urn:xmpp:mam:2] ne "" && [mam_iq_field $st with] ne ""
+                        && ![tacky_mam_answered $st]} { set open $st; break }
+            }
+            if {$open eq ""} break
+            msg_mam_finish $open {} true
+        }
+        list $out [expr {[msg_mam_query_count] - $n}] [msg_seams]
+    } -result {4 20 {}}
+
 test message-catchup-gap-not-asked-on-a-resumed-stream {a resumed stream's session stayed available at the server: its run settles on its own page, with no gap query} \
     {*}$msg_common -body {
         set ::tacky_message::GapCheck 1
