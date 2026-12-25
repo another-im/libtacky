@@ -7191,6 +7191,14 @@ tacky::type tacky_omemo {
         return $out
     }
 
+    # Waiting for the room to say who wrote it, $said being whom its own item
+    # names (message.tcl KeyWaitNamed).
+    method WaitingSender {stanza r said} {
+        set out [$self Waiting $stanza $r [xsearch $stanza -get @from]]
+        dict set out omemo_waiting said $said
+        return $out
+    }
+
     # A device a message waits for is known now, or its owner's list was
     # read: message.tcl reads what waits for it, once this is through.
     method KeyWaitOver {jid dev} {
@@ -7776,6 +7784,10 @@ tacky::type tacky_omemo {
             set r [$self Unshown $msgNode $r $room]
             set sender [dict get $r sender]
             if {[$self KeyWait $msgNode $r $sender $how]} { return [$self Waiting $msgNode $r $sender] }
+            if {$how eq "" && $sender eq "" && [dict getdef $r reason ""] eq "unknown_sender"
+                    && [set said [$self AskArchivedSender $room $msgNode $encNode]] ne ""} {
+                return [$self WaitingSender $msgNode $r $said]
+            }
             if {$how ne "" && [dict get $r kind] eq "decrypt_error"} {
                 $self TellFailed $r [if {$sender ne ""} {string cat $sender} else {xsearch $msgNode -get @from}] $room
             } else {
@@ -8749,19 +8761,24 @@ tacky::type tacky_omemo {
         }
         set j [$self ChannelItemSender $room $stanza]
         if {$j ne ""} { return $j }
-        # One who writes without being in the room (MUC/Sub): live by the
-        # room's list of its subscribers, from the room's archive by the one
-        # item it put there. A room's word is enough to look for the keys of
-        # whom it names and for nothing else (Unwrap's $relayed: no key is
-        # taken from the message), so a wrong one leaves it unread.
-        if {!$isMam} { return [$self SubscriberOf $room $nick] }
-        return [$self ArchivedItemSender $room $stanza]
+        # One who writes without being in the room (MUC/Sub): said now, by
+        # the room's list of its subscribers; from an archive, or the history
+        # a room replays, by the message's one item where the room says the
+        # same of its nick, which may have been another's then.
+        if {!$isMam && ![SaidBefore $stanza]} { return [$self SubscriberOf $room $nick] }
+        set j [$self ArchivedItem $room $stanza]
+        if {$j eq "" || [$self OtherOccupant $room $j $occId]
+                || [$self NickHolder $room $nick $occId] ne $j} { return "" }
+        return $j
     }
 
-    # The real bare JID in the muc#user <item/> of a message from the archive
-    # of a room that shows them (ejabberd puts it there for each), "" with
-    # none, or more than one: a sender could have written the other.
-    method ArchivedItemSender {room stanza} {
+    # Whether a live line is not of now: the history a join replays.
+    proc SaidBefore {stanza} { expr {[llength [xsearch $stanza delay -ns urn:xmpp:delay]] > 0} }
+
+    # The real bare JID in the muc#user <item/> of an archived message, "" with
+    # none, or more than one. ejabberd's archive puts it there; it counts
+    # only together with the room's own word (NickHolder).
+    method ArchivedItem {room stanza} {
         if {[llength [$self RoomReasons $room]]} { return "" }
         set items [xsearch $stanza x -ns http://jabber.org/protocol/muc#user item -gather @jid]
         if {[llength $items] != 1} { return "" }
@@ -8770,7 +8787,32 @@ tacky::type tacky_omemo {
         return $j
     }
 
-    # A live message whose sender the room has not named: whether the room is
+    # The real bare JID the room itself gives for $nick: its occupant's, by
+    # the presence (none where that has another occupant-id than $occId), else
+    # its subscriber's.
+    method NickHolder {room nick occId} {
+        if {[catch {$client muc occupant -jid $room -nick $nick} occ] || $occ eq ""} {
+            return [$self SubscriberOf $room $nick]
+        }
+        set held [dict getdef $occ occupant_id ""]
+        if {[dict getdef $occ jid ""] eq "" || ($occId ne "" && $held ne "" && $occId ne $held)} { return "" }
+        return [jid norm [jid bare [dict get $occ jid]]]
+    }
+
+    # Whether the room gave $real another occupant-id than $occId: each real
+    # JID has one of its own (XEP-0421).
+    method OtherOccupant {room real occId} {
+        if {$occId eq ""} { return 0 }
+        if {$real eq $accountJid} {
+            return [expr {![catch {$client muc my_occupant_id -jid $room} mine] && $mine ni [list "" $occId]}]
+        }
+        foreach {key j} [$store module_prefix $accountId $::xmpp::client::omemo::MUC_MODULE occ/$room/] {
+            if {$j eq $real && $key ne "occ/$room/$occId"} { return 1 }
+        }
+        return 0
+    }
+
+    # A message whose sender the room has not named: whether the room is
     # asked who is subscribed to it, the message waiting meanwhile under the
     # occupant's address (message.tcl KeyWaitNamed).
     method AskSender {room stanza} {
@@ -8781,6 +8823,23 @@ tacky::type tacky_omemo {
         # subscribers, so both are known when those are.
         if {[$self RoomMemberList $room] eq "none"} { catch {$client muc FetchMembers $room} }
         expr {![catch {$client muc AskSubscribers $room [jid resource $from] [mymethod SenderAsked $room $from]} asked] && $asked}
+    }
+
+    # AskSender for an archived or replayed message sealed for this device,
+    # and only one whose item the room's word may still bear out: whom it
+    # names, "" for one that does not wait.
+    method AskArchivedSender {room stanza encNode} {
+        set j [$self ArchivedItem $room $stanza]
+        if {$j eq "" || [catch {encFromNode $encNode $Device} enc] || ![$self KeyedForUs $enc]} { return "" }
+        set occId ""
+        if {![catch {$client muc TrustsOccupantId $room} vouched] && $vouched} {
+            set occId [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
+        }
+        set nick [jid resource [xsearch $stanza -get @from]]
+        if {[$self OtherOccupant $room $j $occId]
+                || ![catch {$client muc occupant -jid $room -nick $nick} occ] && $occ ne ""
+                || [$self SubscriberOf $room $nick] ne "" || ![$self AskSender $room $stanza]} { return "" }
+        return $j
     }
 
     method SenderAsked {room from} {
@@ -8865,8 +8924,13 @@ tacky::type tacky_omemo {
             return ""
         }
         if {[$self KeyWait $stanza $r $sender]} { return [$self Waiting $stanza $r $sender] }
-        if {$sender eq "" && [dict getdef $r reason ""] eq "unknown_sender" && [$self AskSender $room $stanza]} {
+        if {$sender eq "" && [dict getdef $r reason ""] eq "unknown_sender" && ![SaidBefore $stanza]
+                && [$self AskSender $room $stanza]} {
             return [$self Waiting $stanza $r [xsearch $stanza -get @from]]
+        }
+        if {$sender eq "" && [dict getdef $r reason ""] eq "unknown_sender" && [SaidBefore $stanza]
+                && [set said [$self AskArchivedSender $room $stanza $encNode]] ne ""} {
+            return [$self WaitingSender $stanza $r $said]
         }
         if {$kind eq "decrypt_error"} {
             $self TellFailed $r [if {$sender ne ""} {string cat $sender} else {xsearch $stanza -get @from}] $room

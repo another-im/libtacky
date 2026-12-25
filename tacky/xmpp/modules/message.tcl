@@ -19119,16 +19119,18 @@ tacky::type tacky_message {
 
     # The room said who wrote what waits under the occupant's address $from
     # (omemo AskSender): $real, whose device it waits for from now on, or ""
-    # for nobody it would name.
+    # for nobody it would name. One whose own item names another (`said`, an
+    # archived one) is nobody's.
     method KeyWaitNamed {from real} {
         if {$real ne ""} {
             dict for {key w} [$self KeyWaitTable] {
-                if {[dict get $w jid] ne $from} continue
+                if {[dict get $w jid] ne $from || [dict getdef $w said $real] ne $real} continue
                 $self DropKeyWait $key
                 $self KeepKeyWait {*}$key [dict replace $w jid $real]
             }
+            $self ReadKeyWaits $real
         }
-        $self ReadKeyWaits [if {$real ne ""} {string cat $real} else {string cat $from}]
+        $self ReadKeyWaits $from
     }
 
     # What waits (of the sender $jid) read again, the oldest first: whatever
