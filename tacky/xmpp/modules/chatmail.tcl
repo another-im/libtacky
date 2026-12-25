@@ -2077,15 +2077,19 @@ tacky::type tacky_chatmail {
             set at [::tacky::xmpp::chatmail::autocrypt Effective $date $now]
             set newer [expr {$at >= [dict getdef $st said_at 0]}]
             set name [string range [string trim [Clean [dict get $r from name]]] 0 255]
-            if {$newer && $name ne "" && $name ne [dict get $st name]} {
+            # Told to the gateway, they make a contact of whom they name: not of
+            # somebody the stranger rule keeps out, whom we know as a member
+            # of a group alone.
+            set known [expr {![$self KeptOut $sender]}]
+            if {$known && $newer && $name ne "" && $name ne [dict get $st name]} {
                 dict set st name $name
                 $self HintContact $sender [j name -ns $::tacky::xmpp::client::chatmail::NS -body $name]
             }
             set ua [dict get $r user_avatar]
-            if {$newer && $ua ne "" && [string length $ua] <= $::tacky::xmpp::client::chatmail::AVATAR_MAX} {
+            if {$known && $newer && $ua ne "" && [string length $ua] <= $::tacky::xmpp::client::chatmail::AVATAR_MAX} {
                 $self HintAvatar [$self ContactJid $sender] $ua
             }
-            if {$newer && ($name ne "" || $ua ne "")} { dict set st said_at $at }
+            if {$known && $newer && ($name ne "" || $ua ne "")} { dict set st said_at $at }
             if {$st ne $was} { lappend ops {*}[$self PeerOps $sender $st] }
             if {$proves} { lappend ops {*}[$self ProvenOps $sender $signer] }
         }
@@ -2159,6 +2163,12 @@ tacky::type tacky_chatmail {
         return image/jpeg
     }
 
+    # Whether the stranger rule keeps what ADDR writes to us alone out.
+    method KeptOut {addr} {
+        set jid [$self ContactJid $addr]
+        if {$jid eq ""} { return 0 }
+        expr {![catch {$client message StrangerBlocked $jid [j message -type chat -from $jid]} b] && $b}
+    }
     method HintContact {addr payload} {
         if {[set d [$self Home]] ne ""} { $self Hint [JidOf $addr $d] $payload }
     }

@@ -4205,7 +4205,7 @@ test omemo-muc-a-stranger-s-encrypted-message-in-a-public-room-holds-nothing {a 
     } -result {0 0 {still in the clear} 0}
 
 test omemo-muc-a-row-of-another-encryption-holds-no-room-to-omemo {a gateway's room whose history holds messages under another encryption (a Matrix gateway room's Megolm rows, ours among them) is no room OMEMO was used in: OMEMO is off there and a message goes as the room does} \
-    {*}$::t::common -body {
+    {*}$::t::common -constraints olmBuilt -body {
         set ::t::SERVICE {gateway matrix conference text}
         ::t::oldEncryptedRow matrix 1
         ::t::privateRoom v2
