@@ -2285,6 +2285,29 @@ test muxvoice-a-given-up-join-leaves-another-devices-place \
         set out
     } -result [list none {} other {} ours $VC]
 
+test muxvoice-answering-a-call-gives-up-a-join-still-asked \
+    {calls accept while the voice channel's disco#info or our <join/> is not answered yet: <Left> with the reason, the answer opens nothing, and a token given meanwhile is given back (issue #164)} \
+    {*}$vc_env -body {
+        set out {}
+        foreach at {info join} {
+            set ::seen {}
+            hold_joins
+            set info [dict get $::handlers info]
+            if {$at eq "info"} { on info {apply {{iq p} { set ::infoIq $iq; return hold }}} }
+            c groupcall start -chat $VC
+            pump
+            ring_in v3-$at
+            c calls accept -sid v3-$at
+            pump
+            if {$at eq "info"} { on info $info; Reply $::infoIq {error service-unavailable}; pump }
+            if {[llength $::held]} { answer_held }
+            lappend out $at [given_up] [proceed_sent v3-$at] [dict get [lindex [emitted <Left>] end] -reason]
+            c calls hangup -sid v3-$at
+        }
+        set out
+    } -result [list info {{} 0 0 1} 1 {another call was answered} \
+        join [list $VC 0 0 2] 1 {another call was answered}]
+
 test muxvoice-a-given-up-join-of-a-room-we-left-sends-nothing \
     {given up, then the room is left before the answer: no <leave/>} \
     {*}$vc_env -body {

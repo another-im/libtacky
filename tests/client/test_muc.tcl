@@ -6700,6 +6700,52 @@ test muc-made-by-presence-lines-go-after-a-refused-submit \
         set out
     } -result {{} one one {one two} {one two three} {one two three}}
 
+test muc-made-private-lines-wait-for-what-the-room-says \
+    {an open room we are in is made private, by us (a line while the submit is out, one in its answer's turn) or by another owner (a line on <ConfigChanged>): each waits for what the room says of itself, and never leaves as a body when that is private (the first is under OMEMO, waiting for the members' keys, the second behind it); when it is still open, or the submit is refused, it goes as it was written} \
+    {*}$muc_common \
+    -body {
+        muc_stream_up 0
+        set private {type submit fields {{var muc#roomconfig_membersonly type boolean value 1} {var muc#roomconfig_whois type list-single value anyone}}}
+        set out {}
+        set n 0
+        foreach {who says} {ours refused ours open ours private theirs open theirs private} {
+            set room r[incr n]@muc.example.com
+            muc_made $room
+            muc_says_104 $room
+            muc_info_answer $room {http://jabber.org/protocol/muc muc_open muc_semianonymous}
+            update
+            set waited 1
+            if {$who eq "ours"} {
+                c muc set_config -jid $room -form $private -onerror {apply {{e} {}}} \
+                    -command [list apply {{room r} { c message send -chat $room?join -body answered }} $room]
+                muc_line $room out
+                set waited [expr {[muc_line_bodies $room] eq ""}]
+                set id [xsearch [muc_owner_iq submit] -get @id]
+                if {$says eq "refused"} {
+                    c.conn feed [j iq -type error -from $room -id $id {
+                        j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas } }]
+                } else {
+                    c.conn feed [j iq -type result -from $room -id $id]
+                }
+            } else {
+                set tag [c bus subscribe ::t158 muc:<ConfigChanged> \
+                    [list apply {{room args} { c message send -chat $room?join -body told }} $room]]
+                muc_says_104 $room
+                c bus unsubscribe ::t158
+            }
+            update
+            if {$says ne "refused"} {
+                set waited [expr {$waited && [muc_line_bodies $room] eq ""}]
+                muc_info_answer $room [expr {$says eq "open" ? {http://jabber.org/protocol/muc muc_open muc_semianonymous}
+                    : {http://jabber.org/protocol/muc muc_membersonly muc_nonanonymous}}]
+                update
+            }
+            lappend out $who $says $waited [lmap b [muc_line_bodies $room] { if {$b eq "<sealed>"} continue; set b }] \
+                [lmap m [dict get [c message messagestore get latest $room?join] messages] { dict get $m encryption }]
+        }
+        set out
+    } -result {ours refused 1 out {{}} ours open 1 {out answered} {{} {}} ours private 1 {} {omemo {}} theirs open 1 told {{}} theirs private 1 {} omemo}
+
 test muc-made-by-presence-cancelled-is-left \
     {cancelling the first configuration of a room we made asks whether we are still in it, and a room gone by then is left; cancelling a later one asks nothing} \
     {*}$muc_common \

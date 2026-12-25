@@ -3492,8 +3492,8 @@ tacky::type tacky_muc {
     #           room is is not known yet: a room never seen before
     #           (SeenBefore) whose disco#info, asked by the join, is still
     #           out, since it may be a MUX room that takes nothing in the
-    #           clear (mux-0 6.4), or one we made whose configuration is
-    #           on its way (SubmitOut). iq's timeout bounds it, and an
+    #           clear (mux-0 6.4), or one whose configuration is on its
+    #           way (SubmitOut) or has changed (ConfigChanged). iq's timeout bounds it, and an
     #           error or no answer lets the line go (since 1.5.0-rc1)
     #   refuse  we are on our way out of the room
     #   hold    as PmGate's
@@ -4291,7 +4291,7 @@ tacky::type tacky_muc {
         array set opts $args
         set opts(-onerror) [tacky_onerror $client muc set_config $opts(-command) $opts(-onerror)]
 
-        $self SubmitOut [jid norm $opts(-jid)]
+        $self SubmitOut [jid norm $opts(-jid)] $opts(-form)
         $client iq request -type set -to $opts(-jid) \
             -command [mymethod OnOwnerResult [jid norm $opts(-jid)] $opts(-command) $opts(-onerror)] \
             -payload [j query -ns http://jabber.org/protocol/muc#owner {
@@ -7003,23 +7003,26 @@ tacky::type tacky_muc {
     # disco#info is asked again on its next event.
     method ConfigChanged {roomJid codes} {
         if {[llength $codes] == 0} return
-        $self emit muc <ConfigChanged> -jid $roomJid -codes $codes
         set refetch 0
         foreach c $codes {
             if {$c == 104 || ($c >= 170 && $c <= 174)} { set refetch 1 }
         }
-        if {!$refetch} return
-        if {[info exists SubRooms($roomJid)]} {
+        if {$refetch && [info exists SubRooms($roomJid)]} {
             dict set SubRooms($roomJid) asked 0
             $self SubRoom $roomJid
         }
-        if {[info exists Rooms($roomJid)]} {
+        if {$refetch && [info exists Rooms($roomJid)]} {
             if {104 in $codes} {
                 dict set Rooms($roomJid) locked 0
                 dict set Rooms($roomJid) avatarCheck 1
             }
+            # An open room may be a private one now: a line waits for what
+            # it says of itself (LineGate; since 1.5.0-rc2), one the host
+            # writes on the event too.
+            if {[llength [$self RoomReasons $roomJid]]} { dict set Rooms($roomJid) infoWait 1 }
             $self FetchRoomInfo $roomJid
         }
+        $self emit muc <ConfigChanged> -jid $roomJid -codes $codes
     }
 
     method OnSubjectMessage {roomJid nick subjectText} {
@@ -7499,12 +7502,34 @@ tacky::type tacky_muc {
     # what the room is, on a MUX service whether its lobby is encrypted
     # (mux-0 4.3): the lines written from here on wait for the answer and
     # the disco#info after it (LineGate). One sent before the 201 was read
-    # counts too: the service takes them in order.
-    method SubmitOut {roomJid} {
+    # counts too: the service takes them in order. A later submit counts
+    # when its FORM makes the room a private one (MakesPrivate): a line
+    # written then went out in the clear by what the room was before (since
+    # 1.5.0-rc2).
+    method SubmitOut {roomJid {form ""}} {
         if {![info exists Rooms($roomJid)] || [info exists Hidden($roomJid)]
-                || ([dict get $Rooms($roomJid) joined] && ![dict get $Rooms($roomJid) locked])} return
+                || ([dict get $Rooms($roomJid) joined] && ![dict get $Rooms($roomJid) locked]
+                    && ![$self MakesPrivate $roomJid $form])} return
         dict set Rooms($roomJid) submitOut 1
         dict set Rooms($roomJid) infoWait 1
+    }
+
+    # Whether the owner's FORM makes the room members-only with its
+    # addresses shown, which it is not by what it says now. A field the form
+    # does not name stays as the room has it.
+    method MakesPrivate {roomJid form} {
+        set was [$self PrivacyOf $roomJid]
+        set members [dict get $was members_only]
+        set shown [dict get $was non_anonymous]
+        if {$members && $shown} { return 0 }
+        foreach f [dict getdef $form fields {}] {
+            set v [dict getdef $f value ""]
+            switch -- [dict getdef $f var ""] {
+                muc#roomconfig_membersonly { set members [expr {[lindex $v 0] in {1 true}}] }
+                muc#roomconfig_whois { set shown [expr {[lindex $v 0] eq "anyone"}] }
+            }
+        }
+        expr {$members && $shown}
     }
 
     # A configuration or an instant creation went through: what the room
