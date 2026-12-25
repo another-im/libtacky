@@ -6664,6 +6664,15 @@ tacky::type tacky_messagestore {
             ORDER BY timestamp}
     }
 
+    # The own ids of $chatJid's sends that failed for $reason, written at
+    # $since or later.
+    method failedSince {chatJid reason since} {
+        set since [Int $since]
+        $db eval {SELECT own_id FROM chat_message WHERE account_id=$account AND chat_jid=$chatJid
+            AND timestamp >= $since AND kind='message' AND own_id != ''
+            AND server_status='failed' AND fail_reason=$reason}
+    }
+
     # The XEP-0511 previews of our own row at $ts (message.tcl
     # LinkPreviewReady: fetched after the row was stored).
     method setLinkMetadata {chatJid ts value} {

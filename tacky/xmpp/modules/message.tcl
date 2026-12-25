@@ -888,6 +888,7 @@ tacky::type tacky_message {
         }
         $client caps addFeature [dict get $OLD_HINTS silent]
         set WiredNow [dict create]
+        catch {$self WaitStampsRead}
         # An 'uploading' row from a previous run was never sent (PUT isn't
         # resumable); reconcile it to 'failed' so the user can retry.
         $messagestore failStaleUploads
@@ -21762,21 +21763,70 @@ tacky::type tacky_message {
 
     # A row of ours that failed because its room did not say what it is
     # (room_unknown), sent again by the user when the room has said since:
-    # stamped under the wait alone, in a room where OMEMO is not on, it
-    # goes as the room's lines do; it would fail `encrypt` for good
+    # stamped under the wait alone (WaitStamped), in a room where OMEMO is not
+    # on, it goes as the room's lines do; it would fail `encrypt` for good
     # otherwise. Not one that carries an encrypted file's key, nor one
-    # written under the user's own switch (omemo HELD_ON): that is no wait's
-    # stamp, and `resend -plaintext 1` alone takes it off.
+    # written under a rule of the chat's own: that is no wait's stamp, and
+    # `resend -plaintext 1` alone takes it off.
     method UnknownRetry {chatJid ts} {
         if {![IsRoomChatJid $chatJid] || [$self LobbyPending $chatJid]} return
+        $self LobbyRejudge $chatJid
         set raw [$messagestore rowAt $chatJid $ts]
         if {$raw eq "" || [dict getdef $raw fail_reason ""] ne "room_unknown"
                 || [dict getdef $raw encryption ""] ne "omemo" || [RowCarriesAesgcm $raw]
-                || [string first $::tacky_omemo::HELD_ON [dict getdef $raw fail_text ""]] >= 0
+                || ![$self WaitStamped $raw]
                 || [$self MustEncrypt $chatJid] || [catch {$client omemo IsEnabled $chatJid} on] || $on} return
         $messagestore setEncryption $chatJid $ts ""
         $client emit message <Status> -jid $chatJid -timestamp $ts \
             -server_status [dict get $raw server_status] -fail_reason room_unknown -encryption ""
+    }
+
+    # The failed rows whose `omemo` was the wait's stamp and nothing else's:
+    # own id -> 1, noted as their room says what it is and its mark goes
+    # (LobbyRejudge), in the store as well. "-" until read. `first` is when
+    # this account's store first knew of them, microseconds: a row older than
+    # that is an earlier version's, read as that version read it, by the
+    # words it failed with. Any other that is not noted is held to OMEMO; so
+    # is each while the store cannot be read.
+    variable WaitStamps -
+    typevariable WAIT_STAMPS message_wait_stamps
+    method WaitStampsRead {} {
+        if {$WaitStamps ne "-"} return
+        set acct [$client account_id]
+        set found [dict create]
+        foreach {k v} [[$client store] module_prefix $acct $WAIT_STAMPS] {
+            dict set found $k [encoding convertfrom utf-8 $v]
+        }
+        if {![dict exists $found first]} {
+            set now [tacky::clock microseconds]
+            [$client store] commit [list [::tacky::core::storage::op_module_put_text $acct $WAIT_STAMPS first $now]]
+            dict set found first $now
+        }
+        set WaitStamps $found
+    }
+    method WaitStamped {row} {
+        if {[catch {$self WaitStampsRead} err]} {
+            jlog error "message: whether a row was stamped by the wait alone is not known: $err"
+            return 0
+        }
+        if {[dict exists $WaitStamps [dict get $row own_id]]} { return 1 }
+        set first [dict get $WaitStamps first]
+        if {![string is entier -strict $first] || [dict get $row timestamp] >= $first} { return 0 }
+        expr {[string first $::tacky_omemo::HELD_ON [dict getdef $row fail_text ""]] < 0}
+    }
+    # $chatJid's rows that failed since $since, the wait's mark, are noted,
+    # unless the chat's own rule puts them under OMEMO.
+    method NoteWaitStamps {chatJid since} {
+        if {[catch {$client omemo RoomRule [string range $chatJid 0 end-5]} rule] || $rule} return
+        if {[catch {
+            $self WaitStampsRead
+            set ops {}
+            foreach oid [$messagestore failedSince $chatJid room_unknown $since] {
+                dict set WaitStamps $oid 1
+                lappend ops [::tacky::core::storage::op_module_put_text [$client account_id] $WAIT_STAMPS $oid 1]
+            }
+            if {[llength $ops]} { [$client store] commit $ops }
+        } err]} { jlog error "message: $chatJid: the rows stamped by the wait alone were not noted: $err" }
     }
 
     method LobbyMark {chatJid since} {
@@ -21870,6 +21920,7 @@ tacky::type tacky_message {
     method LobbyRejudge {chatJid} {
         set since [dict getdef [$self LobbyMarks] $chatJid ""]
         if {$since eq ""} return
+        $self NoteWaitStamps $chatJid $since
         $self LobbyMark $chatJid ""
         if {[$self MustEncrypt $chatJid] || [catch {$client omemo IsEnabled $chatJid} on] || $on} {
             # They stay under OMEMO: decided, and the host hears it (a row

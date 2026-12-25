@@ -1124,6 +1124,69 @@ test room-unheard-a-row-failed-at-the-bound-is-sent-again-by-what-the-room-is {a
         set out
     } -result {{failed omemo room_unknown} {{late public}} 0 {pending {} {}} {failed omemo room_unknown} {} 1 {pending omemo {}}}
 
+# A line written while the switch is on, failed because the room never said what
+# it is; then the room says it is open and the switch goes off: the user's plain
+# retry. MUX 1: on a service known as MUX, whose rooms are waited for by another
+# way, with other words. WORDS replaced meanwhile by a refused resend.
+proc ::t::heldThenOpen {mux refused} {
+    variable ROOM; variable PUBLIC
+    people; bookmarked
+    if {$mux} { c mux NoteService $ROOM }
+    c setting set -key omemo.enabled.$ROOM -value 1
+    up
+    tacky::clock freeze
+    try {
+        joinOut; joinIn
+        c message send -chat $ROOM?join -body "XYZZY-line"
+        settle
+        tacky::clock advance [expr {$::xmpp::client::omemo::CHANNEL_WAIT_MS + 1000}]
+        settle
+        set out [list [state XYZZY-line]]
+        set id [row_id_of c $ROOM?join [dict get [row XYZZY-line] timestamp]]
+        if {$refused} {
+            mock_rename ::tacky_message MustEncrypt MustEncrypt.real
+            mock_proc ::tacky_message MustEncrypt {chat} { return 1 }
+            c message resend -chat $ROOM?join -id $id -plaintext 1
+            mock_rename ::tacky_message MustEncrypt {}
+            mock_rename ::tacky_message MustEncrypt.real MustEncrypt
+        }
+        array unset ::t::answered *
+        set ::t::SVCMUX $mux
+        if {$mux} { roomSays none $PUBLIC } else { plainSays $PUBLIC }
+        settle
+        c omemo set_enabled -jid $ROOM -value 0
+        settle
+        c message retry -chat $ROOM?join -id $id
+        settle
+    } finally { tacky::clock thaw -drop }
+    lappend out [state XYZZY-line] [clearBodies]
+}
+foreach {what mux refused} {
+    said-by-the-room 0 0
+    waited-for-as-a-mux-room 1 0
+    refused-a-resend-since 0 1
+} {
+    test room-unheard-a-line-written-under-the-switch-stays-under-omemo-$what \
+        "a line written with OMEMO switched on by the user, failed room_unknown ($what); the room open by now, the switch off: the plain retry does not send it in the clear" \
+        {*}$::t::common -body [list ::t::heldThenOpen $mux $refused] \
+        -result {{failed omemo room_unknown} {failed omemo encrypt} {}}
+}
+
+test room-unheard-a-failed-line-of-an-earlier-version-is-read-by-its-words \
+    {rows that failed room_unknown before this version first saw the store: one whose words name the switch stays under OMEMO, one whose words do not goes as the open room's lines do} \
+    {*}$::t::common -body {
+        ::t::people; ::t::bookmarked; ::t::up; ::t::joinOut; ::t::plainSays $::t::PUBLIC; ::t::joinIn
+        set ts [expr {[tacky::clock microseconds] - 60000000}]
+        lmap {oid words} {old-1 "the room did not say, and encryption is switched on" old-2 "the room did not say"} {
+            c message messagestore store [list [dict create timestamp [incr ts] chat_jid $::t::ROOM?join \
+                from_jid $::t::JBARE from_resource balcony body "XYZZY-old $oid" server_id "" own_id $oid origin_id $oid \
+                encryption omemo server_status failed fail_reason room_unknown fail_text $words]]
+            c message retry -chat $::t::ROOM?join -id [row_id_of c $::t::ROOM?join $ts]
+            ::t::settle
+            dict get [c message messagestore rowByOwnId $::t::ROOM?join $oid] encryption
+        }
+    } -result {omemo {}}
+
 test room-unheard-chat-state-and-room-status-say-the-same-of-a-pending-room {a room whose features are kept (members-only, addresses shown) on a service known as MUX, its lobby's mode not said yet (a restored store, an update): pending. chat_state says mode_pending with peer_supports unknown and room_status has the reason unknown and is not eligible, both, by the bare address and by the chat's; a line waits. When the room has said, both say what it is} \
     {*}$::t::common -body {
         ::t::people; ::t::bookmarked

@@ -8786,7 +8786,8 @@ tacky::type tacky_omemo {
     }
 
     # In the words of a send that failed because a room whose switch is on
-    # did not say what it is: message.tcl UnknownRetry knows such a row by it.
+    # did not say what it is: message.tcl WaitStamped knows such a row of an
+    # earlier version by it.
     typevariable HELD_ON "switched on"
 
     # The plan of a room message under $ps, as PlanWith makes one for a chat,
