@@ -490,6 +490,29 @@ test mucsub-messages-event-reaches-the-message-module \
         list [llength $::ms_calls] $comp $hook $room [expr {$got eq $inner}]
     } -result [list 1 message OnSubscribedRoomMessage $ROOM 1]
 
+test mucsub-a-held-message-whose-start-cannot-be-kept-is-not-acked \
+    {a room's first message waits for its disco#info in memory, and the store takes no start for the next walk ("database is locked"): the event is not acked, so the server delivers it again} \
+    {*}$ms_common \
+    -body {
+        ms_subscribe $ROOM hag
+        ms_unstub
+        set out {}
+        mock_rename ::tacky_message KeepLostStarts KeepLostStarts.real
+        mock_proc ::tacky_message KeepLostStarts {starts} {
+            if {[incr ::ms_kept] == 1} { error "database is locked" }
+            $self KeepLostStarts.real $starts
+        }
+        set ::ms_kept 0
+        try {
+            lappend out [catch { c.conn feed [ms_event $ROOM messages [ms_groupchat $ROOM/secondwitch "Hello"]] } err] $err
+            update
+            lappend out [c ackHeld]
+        } finally {
+            mock_rename ::tacky_message KeepLostStarts {}
+            mock_rename ::tacky_message KeepLostStarts.real KeepLostStarts
+        }
+    } -result {1 {database is locked} 1}
+
 test mucsub-events-from-a-room-not-subscribed-are-dropped \
     {an event from a room we are not subscribed to, from an occupant's full JID, or relaying another room's message goes nowhere} \
     {*}$ms_common \

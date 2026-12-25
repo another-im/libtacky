@@ -660,3 +660,152 @@ test message-mucsub-a-1to1-page-of-the-rooms-bare-jid-files-none-of-its-traffic 
         list [lmap f [xsearch $iq query -ns urn:xmpp:mam:2 x field] { xsearch $f -get @var }] $::got \
             [llength [sub_rows $::room]] [llength [sub_rows $::room/bob]]
     } -result {{FORM_TYPE with} 0 0 0}
+
+# === held for the room's answer, and not stored ===
+
+# The room's event as the server sends and archives it, and a contact's line.
+proc held_event {id body} {
+    set st [sub_archived_event [sub_msg ann $body r$id -id g$id]]
+    dict set st attrs id e$id
+    dict lappend st children [j stanza-id -ns urn:xmpp:sid:0 -id s$id -by $::acc]
+    return $st
+}
+proc held_line {id} {
+    j message -type chat -id o$id -from alice@example.com/p -to $::acc {
+        j body -body n$id
+        j stanza-id -ns urn:xmpp:sid:0 -id s$id -by $::acc
+    }
+}
+proc held_archive {stanza} {
+    lappend ::held_archive [xsearch $stanza stanza-id -get @id] [tacky::clock microseconds] $stanza
+}
+proc held_live {id body} {
+    set st [held_event $id $body]
+    held_archive $st
+    $::_client message OnSubscribedRoomMessage $::room [lindex [xsearch $st event items item message] 0]
+    update
+}
+# $n lines of a contact's, ten seconds apart.
+proc held_lines {n} {
+    for {set i 0} {$i < $n} {incr i} {
+        tacky::clock advance 10000
+        set st [held_line [incr ::held_seq]]
+        held_archive $st
+        $::_client conn feed $st
+    }
+    update
+}
+proc held_start {} { expr {[$::_client message LostStart ""] ne ""} }
+proc held_bodies {} { lmap r [$::_client message messagestore rows $::room?join] { dict get $r body } }
+# What a new process on the same store does not have (the room's part of muc
+# has it where muc is in parts).
+proc held_forget {} {
+    foreach {who names} {{message} {HeldCopies HeldStart HeldLost} {muc} {SubHeld SubInfoPending} {muc followed} {SubHeld SubInfoPending}} {
+        foreach name $names {
+            if {[catch { $::_client {*}$who info vars $name } var] || $var eq ""} continue
+            switch $name {
+                HeldCopies - HeldLost { set $var 0 }
+                HeldStart { set $var {"" 0} }
+                default { array unset $var }
+            }
+        }
+    }
+}
+# The next login, its walk and the room's answer.
+proc held_login {} {
+    tacky::clock advance 600000
+    $::_client conn fire_disconnect lost
+    tacky::clock advance 600000
+    $::_client conn fire_ready 0
+    foreach _ {1 2 3} {
+        tacky_mam_serve $::held_archive
+        sub_answer_info
+        update
+    }
+}
+set held_common [dict merge $sub_common [dict create \
+    -setup [dict get $sub_common -setup]\n[string cat {
+        tacky::clock freeze
+        set ::held_archive {}
+        set ::held_seq 100
+        set ::held_fail 0
+        mock_rename ::tacky_messagestore store store.real
+        mock_proc ::tacky_messagestore store {args} {
+            if {$::held_fail > 0} { incr ::held_fail -1; error "database is locked" }
+            $self store.real {*}$args
+        }
+        held_archive [held_line 0]
+        sub_ready
+        tacky_mam_serve $::held_archive
+        tacky::clock advance 600000
+    }] \
+    -cleanup [string cat {
+        tacky::clock thaw -drop
+        mock_rename ::tacky_messagestore store {}
+        mock_rename ::tacky_messagestore store.real store
+    }]\n[dict get $sub_common -cleanup]]]
+
+test message-mucsub-a-held-message-the-store-failed-is-walked-to \
+    {the store locked as a held message is read, and more lines after it than the peek reads: the next login's walk starts below it, brings it once, and the start is gone} \
+    {*}$held_common -body {
+        held_live 1 held
+        set ::held_fail 1
+        sub_answer_info
+        set out [list [held_bodies] [held_start]]
+        held_lines 150
+        held_login
+        lappend out [held_bodies] [held_start]
+    } -result {{} 1 held 0}
+
+test message-mucsub-a-held-message-of-a-process-that-ended-is-walked-to \
+    {the process ends while a message is held: its start was on disk already, and the next process's walk brings it} \
+    {*}$held_common -body {
+        held_live 1 held
+        set out [list [held_bodies] [held_start]]
+        held_lines 150
+        held_forget
+        held_login
+        lappend out [held_bodies] [held_start]
+    } -result {{} 1 held 0}
+
+test message-mucsub-held-messages-stored-leave-no-start \
+    {held, read once the room answered, or as the stream dropped: no start is left for a walk} \
+    {*}$held_common -body {
+        held_live 1 one
+        held_live 2 two
+        set out [list [held_start]]
+        sub_answer_info
+        lappend out [held_bodies] [held_start]
+        # The room has answered: nothing is held, nothing written.
+        held_live 3 three
+        lappend out [held_start]
+        $::_client conn fire_disconnect lost
+        $::_client conn fire_ready 1
+        held_live 4 four
+        lappend out [held_start]
+        $::_client conn fire_disconnect lost
+        lappend out [held_bodies] [held_start]
+    } -result {1 {one two} 0 0 1 {one two three four} 0}
+
+test message-mucsub-one-of-two-held-that-fails-keeps-the-start \
+    {of two held the first is not stored, the second is: the start stays, and the walk brings the first, once} \
+    {*}$held_common -body {
+        held_live 1 one
+        held_live 2 two
+        set ::held_fail 1
+        sub_answer_info
+        set out [list [held_bodies] [held_start]]
+        held_lines 150
+        held_login
+        lappend out [lsort [held_bodies]] [held_start]
+    } -result {two 1 {one two} 0}
+
+test message-mucsub-a-start-that-stood-before-stays \
+    {a start was there for a loss before: messages held and stored after it do not take it away} \
+    {*}$held_common -body {
+        $::_client message KeepLostStarts [$::_client message LostStarts {} [tacky::clock microseconds]]
+        set was [lrange [$::_client message LostStart ""] 0 3]
+        held_live 1 held
+        sub_answer_info
+        list [held_bodies] [expr {[lrange [$::_client message LostStart ""] 0 3] eq $was}]
+    } -result {held 1}
