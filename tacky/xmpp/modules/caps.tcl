@@ -134,8 +134,12 @@ tacky::type tacky_caps {
     # on its way still (a server's own, for the +notify it reads there), and
     # is answered with that ver's features: ours of now would not hash to it.
     # Only for SAID_MS after it stopped being ours, so that a feature turned
-    # off is not told of for longer than such a question needs.
+    # off is not told of for longer than such a question needs. Wire, the
+    # node#ver of our presence on the stream, is ours to its contacts until a
+    # presence says another (a locked phone says none), and its time starts
+    # then (onWire).
     variable Said {}
+    variable Wire ""
     variable SaidDue ""
     typevariable SAID_MS 900000
     typevariable SAID_MAX 8
@@ -355,16 +359,40 @@ tacky::type tacky_caps {
     # SAID's nodes answer with the <query/> kept for each until its time is
     # up, but the one that is ours now.
     method keepSaid {said} {
+        if {$Wire eq ""} { set Wire [$self WireNode] }
         dict for {node kept} $said {
             if {$node eq $Alias} continue
             dict unset Said $node
             dict set Said $node $kept
             $client disco alias $node [lindex $kept 1]
         }
-        foreach node [lrange [dict keys $Said] 0 end-$SAID_MAX] {
+        set nodes [lsearch -all -inline -exact -not [dict keys $Said] $Wire]
+        foreach node [lrange $nodes 0 end-$SAID_MAX] {
             dict unset Said $node
             $client disco unalias $node
         }
+        $self ForgetSaid
+    }
+
+    # The node#ver our presence on the stream says, "" for none.
+    method WireNode {} {
+        if {[catch {$client wireCaps} wire]} { return "" }
+        foreach c $wire {
+            set attrs [dict get $c attrs]
+            if {[dict exists $attrs ver]} { return "[dict get $attrs node]#[dict get $attrs ver]" }
+        }
+        return ""
+    }
+
+    # A presence of ours went (client.tcl OwnOnWire).
+    method onWire {} {
+        set node [$self WireNode]
+        if {$node eq "" || $node eq $Wire} return
+        if {[dict exists $Said $Wire]} {
+            set until [expr {[tacky::clock milliseconds] + $SAID_MS}]
+            dict set Said $Wire [list $until [lindex [dict get $Said $Wire] 1]]
+        }
+        set Wire $node
         $self ForgetSaid
     }
 
@@ -374,6 +402,7 @@ tacky::type tacky_caps {
         set now [tacky::clock milliseconds]
         set next ""
         dict for {node kept} $Said {
+            if {$node eq $Wire} continue
             set left [expr {[lindex $kept 0] - $now}]
             if {$left <= 0} {
                 dict unset Said $node

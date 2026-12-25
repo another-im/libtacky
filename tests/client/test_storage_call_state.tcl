@@ -1891,6 +1891,35 @@ test keep-a-ver-given-up-keeps-its-time-over-the-tiers \
         }
     } -result {1 1 error}
 
+test keep-the-ver-on-the-wire-is-answered-while-it-is-there \
+    {locked for an hour, the ver our presence said is answered with the full client's features; the unlock's client has a feature less and says so, and from then the ver is answered for a quarter of an hour and refused after} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        $a caps addFeature urn:example:one
+        update idletasks
+        set ver [dict get [$a caps own] ver]
+        set full [keep_asked_caps $a $ver]
+        set out [expr {[lindex [keep_caps [$a conn get_written]] end] eq $ver}]
+        tacky::clock freeze
+        try {
+            t storage close_main
+            set c [t client alice@example.com]
+            tacky::clock advance 3600000
+            lappend out [expr {[keep_asked_caps $c $ver] == $full}]
+            $c conn clear
+            t storage unlock -mainKey $K2
+            set f [t client alice@example.com]
+            lappend out [expr {[lindex [keep_caps [$f conn get_written]] end] ni [list "" $ver]}]
+            tacky::clock advance 890000
+            lappend out [expr {[keep_asked_caps $f $ver] == $full}]
+            tacky::clock advance 11000
+            lappend out [keep_asked_caps $f $ver]
+        } finally {
+            tacky::clock thaw
+        }
+    } -result {1 1 1 1 error}
+
 test keep-encrypt-and-split-hand-the-stream-on \
     {turning encryption on and splitting the store under a signed-in account keep its stream: no dial, no close, no second presence, the ver it said answered; a call going on is ended with its stream, as before} \
     -setup {
