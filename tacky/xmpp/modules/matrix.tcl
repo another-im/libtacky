@@ -2542,8 +2542,9 @@ tacky::type tacky_matrix {
             return
         }
         # A vouched key over a backup's copy of the same binding: the rows
-        # opened under the copy are re-marked once it is filed (Remark).
-        set vouched 0
+        # opened under the copy are re-marked once it is filed (Remark), as
+        # are those of a forward that named a device nobody has.
+        set vouched ""
         if {$old eq ""} {
             $self Put $k [dict merge $new [dict create seen {} alts {}]]
         } elseif {[dict get $old sender_key] eq $senderKey} {
@@ -2552,7 +2553,7 @@ tacky::type tacky_matrix {
             if {$use eq ""} return
             $self Put $k [dict merge $use [dict create seen [dict getdef $old seen {}] \
                 alts [dict getdef $old alts {}]]]
-            set vouched [expr {!$backup && [dict getdef $old backup 0]}]
+            set vouched [Outvouched $old $use]
         } else {
             # The same session id from another device: every member that got
             # the sender's room key holds a valid copy of it, so the first
@@ -2575,7 +2576,7 @@ tacky::type tacky_matrix {
                 set use $new
             }
             jlog inform "matrix: a room key from $sender names a session another device brought; kept beside it"
-            set vouched [expr {!$backup && $a ne "" && [dict getdef $a backup 0]}]
+            if {$a ne ""} { set vouched [Outvouched $a $use] }
             dict set alts $senderKey $use
             dict set old alts $alts
             $self Put $k $old
@@ -2589,7 +2590,17 @@ tacky::type tacky_matrix {
         # it open: our verified devices' answer, a key they can vouch for,
         # replaces the copy (review13 R13-E2E-3).
         if {!$backup && ![$self Has pending/$room/$sid]} { $self Cancel $p }
-        if {$vouched} { $self Remark $room $k $senderKey }
+        if {$vouched ne ""} { $self Remark $room $k $senderKey $vouched }
+    }
+
+    # The sender_fp that rows opened under OLD bear and shed now that USE is
+    # the binding's record, "" where they keep it.
+    proc Outvouched {old use} {
+        if {[dict getdef $use backup 0] || [dict getdef $use mxid ""] eq ""} { return "" }
+        if {[dict getdef $old backup 0]} { return backup }
+        if {[dict getdef $old forwarded 0] && [dict getdef $old mxid ""] eq ""
+                && [dict get $old ed25519] ne [dict get $use ed25519]} { return [dict get $old ed25519] }
+        return ""
     }
 
     # The record that stands when the key NEW comes for the binding whose
@@ -2613,7 +2624,13 @@ tacky::type tacky_matrix {
             return $new
         }
         if {$newFwd} {
-            if {$oldFwd && !$sameEd && [dict getdef $old mxid ""] eq "" && [dict get $new mxid] ne ""} { return $new }
+            if {$oldFwd && !$sameEd && [dict getdef $old mxid ""] eq "" && [dict get $new mxid] ne ""} {
+                # (Its start stays the earlier of the two.)
+                if {$oldAt < $newAt && [SameRatchet $old $new]} {
+                    return [dict replace $new pickle [dict get $old pickle] first_index $oldAt]
+                }
+                return $new
+            }
             if {$newAt >= $oldAt || !$sameEd || ![SameRatchet $new $old]} { return "" }
             return [dict replace $old pickle [dict get $new pickle] first_index $newAt]
         }
@@ -2647,13 +2664,14 @@ tacky::type tacky_matrix {
     }
 
     # The rows opened under a backup's copy of the binding SENDERKEY of the
-    # session at K, now that a vouched key replaced the copy: their sender_fp
-    # `backup` becomes the sending device's (FpOf), for each event the
+    # session at K (or under a forward whose device nobody has), now that a
+    # vouched key replaced it: their sender_fp WAS (`backup`, or the key the
+    # forward named) becomes the sending device's (FpOf), for each event the
     # record saw whose row's author is the key's (Refusal's rule, which a
     # backup's copy, naming nobody, could not apply). Left as they are while
     # another binding of the session is still a backup's copy: the seen
     # events are the session's, not a binding's.
-    method Remark {room k senderKey} {
+    method Remark {room k senderKey was} {
         set rec [$self Get $k]
         if {$rec eq "" || [dict getdef $rec backup 0]} return
         dict for {- a} [dict getdef $rec alts {}] {
@@ -2670,9 +2688,9 @@ tacky::type tacky_matrix {
         dict for {- evid} [dict getdef $rec seen {}] {
             foreach chat $chats {
                 set row [$client message messagestore rowByTarget $chat $evid]
-                if {$row eq "" || [dict get $row sender_fp] ne "backup"} continue
-                if {$sm ne "" && [$self RowMxid $chat $row] ne $sm} continue
-                set ts [$client message messagestore matrixRemarked $chat [dict get $row timestamp] $fp]
+                if {$row eq "" || [dict get $row sender_fp] ne $was} continue
+                if {$sm ne "" && [$self RowAuthor $chat $row] ne $sm} continue
+                set ts [$client message messagestore matrixRemarked $chat [dict get $row timestamp] $fp $was]
                 if {$ts ne ""} {
                     incr n
                     $client message EmitMessagePatch $chat $ts
@@ -6126,6 +6144,18 @@ tacky::type tacky_matrix {
         JidMxid $fb
     }
 
+    # Who wrote a row whose sender_fp names no device: RowMxid at a gateway;
+    # between XMPP accounts by its JID, or by the one the room showed.
+    method RowAuthor {chat row} {
+        if {[$self IsMatrix $chat]} { return [$self RowMxid $chat $row] }
+        set real [dict get $row from_jid]
+        if {[string match {*\?join} $chat] || [RoomShaped [Bare $chat]]} {
+            set real [$self ShownAs $chat [RowNick $row] [dict getdef $row occupant_id ""]]
+        }
+        if {$real eq "" || [catch {jid norm [jid bare $real]} b]} { return "" }
+        $self MxidOfJid $b
+    }
+
     # Whether a row's sending device is not trusted now (messagestore's
     # -sendertrustcmd for `encryption matrix`): blocked, or unverified on a
     # user who is verified, by the master key or by a device (UserVerified):
@@ -6154,7 +6184,8 @@ tacky::type tacky_matrix {
     }
 
     # The ed25519 keys (each -> 1) of the forwarded sessions filed with no
-    # owner known: Load finds them, OnRoomKey adds to them.
+    # owner known: Load finds them, OnRoomKey adds to them. (None is taken
+    # out: one whose device is known since is asked of Ed first.)
     variable UnownedEd {}
     method NoteUnowned {rec} {
         if {[dict getdef $rec forwarded 0] && [dict getdef $rec mxid ""] eq ""
