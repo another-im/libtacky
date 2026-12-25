@@ -117,7 +117,9 @@ namespace in every tier) is:
 
 On `<Ready>` a device fetches `head` alone, then only the buckets whose
 `sha` differs from the copy it holds, by item id, at most 8 per request
-(XEP-0060 §6.5.8). With nothing changed a connect costs one small item.
+(XEP-0060 §6.5.8); when that is more than 8 of them and the `size`s the
+head gives say that the node fits one stanza, it may read every item at
+once instead. With nothing changed a connect costs one small item.
 A node with no `head` (its writer stopped between a bucket and the head),
 or a head this device cannot open, has every item read at once. A resumed
 stream (XEP-0198) reads nothing, unless it went down while the connect's

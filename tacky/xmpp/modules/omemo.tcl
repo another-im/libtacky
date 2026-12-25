@@ -420,6 +420,15 @@ namespace eval ::xmpp::client::omemo {
     # deadline and were left out of the send. The deadline runs from when a
     # fetch is sent.
     variable MAX_BUNDLE_FETCHES 8
+    # Our own :2 bundles still to fetch are asked for together, the node's
+    # newest OWN_NODE_MAX in one answer, from OWN_NODE_MIN of them on
+    # (FetchOwnNode). A bundle is some 7 kB, a stanza of over 1 MiB is not
+    # read (tacky-core MAX_STANZA_BYTES).
+    variable OWN_NODE_MIN 3
+    variable OWN_NODE_MAX 64
+    # The warm-up fetches wait for the account's catch-up (WarmBundles), at
+    # most this long from its start; 0 for not at all.
+    variable WARM_HOLD_MS 10000
     # Another device of ours whose bundle is gone is asked for again after
     # this long before it leaves our list (OwnBundleGone): it may have only
     # just listed itself.
@@ -1440,6 +1449,25 @@ tacky::type tacky_omemo {
     variable BundleUrgent {}
     variable BundleUrgentAt {}
     variable BundleSeq 0
+    # The lists whose warm-up fetches wait for the account's catch-up
+    # ({jid profile} -> 1), 1 once this catch-up has let them go, and the
+    # timer that does when it is long (WarmBundles, ReleaseWarm).
+    variable WarmHeld {}
+    # WarmKeys: {jid device} -> what runs once its key is in (WarmKey), and
+    # KeyThens those due at idle.
+    variable WarmKeys {}
+    variable KeyThens {}
+    variable KeyThenToken ""
+    variable WarmDue 0
+    variable WarmToken ""
+    # The deadline of each FetchOwnNode out: serial -> its timer.
+    variable NodeFetches {}
+    variable NodeSerial 0
+    # serial -> {left N cmd CMD}: who waits for own devices' keys (OwnKeys).
+    variable KeyAsks {}
+    variable KeyAskSerial 0
+    # 1 while FetchOwnNode's answer is taken, 2 once it changed our trust list.
+    variable OwnListHold 0
     # {jid device profile} -> the earliest clock-ms a heal may run again, kept
     # across reconnects (HEAL_WINDOW_MS).
     variable HealAt
@@ -1750,6 +1778,8 @@ tacky::type tacky_omemo {
             catch {$client pubsub unhandler [devicesNode $p]}
         }
         tacky::clock after cancel $RepublishToken
+        tacky::clock after cancel $WarmToken
+        tacky::clock after cancel $KeyThenToken
         tacky::clock after cancel $SpkForgetToken
         if {$SpentGraceToken ne ""} { tacky::clock after cancel $SpentGraceToken }
         if {$SpentNoteToken ne ""} { tacky::clock after cancel $SpentNoteToken }
@@ -1788,6 +1818,8 @@ tacky::type tacky_omemo {
     method CancelBundleTimers {} {
         dict for {key tok} $BundleTimers { tacky::clock after cancel $tok }
         set BundleTimers [dict create]
+        dict for {- tok} $NodeFetches { tacky::clock after cancel $tok }
+        set NodeFetches {}
         $self DropRetries PeerGone
         $self DropRetries OwnNew
     }
@@ -2350,6 +2382,9 @@ tacky::type tacky_omemo {
         }
         set RoomsDirty {}
         set BundlesOf {}
+        set WarmHeld {}
+        set WarmKeys {}
+        set KeyAsks {}
         set BundleQueue {}
         set BundleUrgent {}
         set BundleUrgentAt {}
@@ -2371,6 +2406,7 @@ tacky::type tacky_omemo {
         foreach p $::xmpp::client::omemo::PROFILES {
             $self FetchDevicelist $accountJid $p
         }
+        if {!$AccountWalk && ([dict size $WarmHeld] || [dict size $WarmKeys])} { $self ReleaseWarm }
     }
 
     # Whether a reply stamped $gen is from a connection before this one, which
@@ -2385,6 +2421,9 @@ tacky::type tacky_omemo {
     method OnCatchupStarted {args} {
         if {[dict getdef $args -jid ""] ne ""} return
         set AccountWalk 1
+        set WarmDue 0
+        tacky::clock after cancel $WarmToken
+        set WarmToken [tacky::clock after $::xmpp::client::omemo::WARM_HOLD_MS [mymethod ReleaseWarm]]
         $self HoldSpentPrekeys 1
     }
 
@@ -2414,6 +2453,7 @@ tacky::type tacky_omemo {
     method OnCatchupDone {args} {
         if {[dict getdef $args -jid ""] ne "" || !$AccountWalk} return
         set AccountWalk 0
+        $self ReleaseWarm
         # The walk's held pre-keys go; one a live key exchange spent before
         # keeps its own deadline (SpentGrace).
         $self ExpireSpent
@@ -3017,8 +3057,22 @@ tacky::type tacky_omemo {
     # it when it sends); our own are, under both. Our own known devices are
     # only checked to have a bundle still, once a day (CheckOwnBundles),
     # since a profile whose bundle is gone leaves that list (OwnBundleGone).
+    #
+    # Nothing waits for a warm-up, and the account's catch-up shares the
+    # stream with it: on a server that answers one request at a time the
+    # some 120 bundles of an account's sixty devices stood between the
+    # archive's pages (Prosody, 14 s to the end of a catch-up that takes
+    # two). So while the catch-up runs they wait for its end, WARM_HOLD_MS at most
+    # (ReleaseWarm). What does need a key meanwhile asks for it by itself:
+    # a send (Plan's missing_bundles), a message held for its sender's key
+    # (KeyWait), an item one of our devices signed (OwnKeys).
     method WarmBundles {jid p devices} {
+        if {[$self WarmHolds]} {
+            dict set WarmHeld [list $jid $p] 1
+            return
+        }
         set own [expr {$jid eq $accountJid}]
+        set fetch {}
         set known {}
         foreach dev $devices {
             if {$jid eq $accountJid && $dev == $Device} continue
@@ -3032,9 +3086,93 @@ tacky::type tacky_omemo {
                 lappend known $dev
                 continue
             }
-            $self FetchBundle $jid $dev $p
+            lappend fetch $dev
         }
+        if {$own && ![prof $p perDevice]} { set fetch [$self FetchOwnNode $p $fetch] }
+        foreach dev $fetch { $self FetchBundle $jid $dev $p }
         if {[llength $known]} { $self CheckOwnBundles $p $known }
+    }
+
+    # The account's catch-up is over, or has run WARM_HOLD_MS: the warm-ups
+    # it held go, our own devices' first. Our own keys are complete once
+    # they are answered (WarmingOwn), which <SelfReady> tells. With the
+    # stream down (a drop settles a catch-up too) they wait on for its
+    # resume: asked now, they would pass their deadline and count as failed.
+    method ReleaseWarm {} {
+        tacky::clock after cancel $WarmToken
+        set WarmToken ""
+        if {!$Connected || (![catch {$client conn state} state] && $state ne "connected")} return
+        set WarmDue 1
+        set held [dict keys $WarmHeld]
+        set WarmHeld {}
+        set own [lsearch -all -inline -exact -index 0 $held $accountJid]
+        foreach key [concat $own [lsearch -all -inline -not -exact -index 0 $held $accountJid]] {
+            lassign $key jid p
+            $self WarmBundles $jid $p [dict getdef $Lists $key {}]
+        }
+        set keys $WarmKeys
+        set WarmKeys {}
+        dict for {k then} $keys {
+            lassign $k jid dev
+            if {[dict getdef [$self Row $jid $dev] key ""] ne ""} {
+                # Come by itself meanwhile.
+                $self OnFetchedKey {} $then $jid $dev "" 1
+            } else {
+                $self WarmKey $jid $dev $then
+            }
+        }
+        if {[llength $own] && ![$self WarmingOwn]} { $client bus publish omemo:<SelfReady> }
+    }
+
+    # The key of $jid's device $dev, which nothing waits for (a Megolm device's
+    # OMEMO binding, matrix BindingOf): a warm-up as WarmBundles' are, under
+    # one profile, the other only when the first brings none. $then runs
+    # once at idle after keys came, however many did. A device the user
+    # refused before its key was in is asked for at once: the refusal is its
+    # row's, and its Megolm device's, when the key is here.
+    method WarmKey {jid dev then} {
+        if {[$self WarmHolds] && ![dict exists $PendingTrust [list $jid $dev]]} {
+            dict set WarmKeys [list $jid $dev] $then
+            return
+        }
+        set ps [$self ListedProfiles $jid $dev]
+        if {![llength $ps]} { set ps $::xmpp::client::omemo::PROFILES }
+        $self FetchKey $jid $dev $ps $then
+    }
+
+    method FetchKey {jid dev ps then} {
+        set rest [lassign $ps p]
+        $self FetchBundle $jid $dev $p [mymethod OnFetchedKey $rest $then]
+    }
+
+    method OnFetchedKey {rest then jid dev p ok} {
+        if {!$ok} {
+            if {[llength $rest]} { $self FetchKey $jid $dev $rest $then }
+            return
+        }
+        if {$then eq ""} return
+        if {$KeyThenToken eq ""} { set KeyThenToken [tacky::clock after idle [mymethod RunKeyThens]] }
+        dict set KeyThens $then 1
+    }
+
+    method RunKeyThens {} {
+        set KeyThenToken ""
+        set thens [dict keys $KeyThens]
+        set KeyThens {}
+        foreach then $thens { catch {{*}$then} }
+    }
+
+    # Whether the warm-ups wait for the account's catch-up now.
+    method WarmHolds {} {
+        expr {$AccountWalk && !$WarmDue && $::xmpp::client::omemo::WARM_HOLD_MS > 0}
+    }
+
+    # Whether keys of our own devices are still to come this connection:
+    # their fetches wait for the catch-up, or are out. <SelfReady> says when
+    # they are in.
+    method WarmingOwn {} {
+        expr {[dict exists $BundlesOf $accountJid]
+            || [lsearch -exact -index 0 [dict keys $WarmHeld] $accountJid] >= 0}
     }
 
     # Whether our other $devices, their keys known, still have a bundle under
@@ -3511,6 +3649,99 @@ tacky::type tacky_omemo {
         $self PumpBundleFetches
     }
 
+    # The :2 bundles of our own $devices, asked for with one request: they
+    # are the items of one node, of which the newest are taken, twice as many
+    # as our list names (a device retired leaves its bundle there). A device
+    # the answer leaves out, or all when there is no answer to go by, is
+    # fetched by itself (FetchBundle's queue), whose answer alone says a
+    # bundle is gone. Returns the devices left to fetch one by one from the
+    # start: all of them, when too few to be worth it.
+    method FetchOwnNode {p devices} {
+        set asked {}
+        foreach dev $devices {
+            if {![dict exists $BundleWaiters [list $accountJid $dev $p]]} { lappend asked $dev }
+        }
+        if {[llength $asked] < $::xmpp::client::omemo::OWN_NODE_MIN} { return $devices }
+        # Askers from here on wait for this answer.
+        foreach dev $asked {
+            dict set BundleWaiters [list $accountJid $dev $p] [list ""]
+            dict incr BundlesOf $accountJid
+        }
+        set n [expr {min(2 * [llength [dict getdef $Lists [list $accountJid $p] $devices]],
+            $::xmpp::client::omemo::OWN_NODE_MAX)}]
+        set serial [incr NodeSerial]
+        dict set NodeFetches $serial [tacky::clock after $::xmpp::client::omemo::BUNDLE_FETCH_TIMEOUT_MS \
+            [mymethod OnOwnNode $Generation $serial $p $asked ""]]
+        $self PepGet $accountJid [j pubsub -ns $::xmpp::client::omemo::NS_PUBSUB {
+            j items -node [bundlesNode $p] -max_items $n
+        }] [mymethod OnOwnNode $Generation $serial $p $asked]
+        return {}
+    }
+
+    # $stanza "" when the deadline came first.
+    method OnOwnNode {gen serial p devices stanza} {
+        if {![dict exists $NodeFetches $serial] || [$self Stale $gen "our $p bundles"]} return
+        tacky::clock after cancel [dict get $NodeFetches $serial]
+        dict unset NodeFetches $serial
+        if {$Keys eq ""} return
+        set left {}
+        # One trust list for them all, not one of all devices per bundle.
+        set OwnListHold 1
+        foreach dev $devices {
+            if {$stanza ne "" && [$self FindBundle $stanza $p $dev] ne ""} {
+                # One that raises must keep neither the others from being
+                # taken nor our trust list from being told ever after.
+                if {[catch {$self OnFetchedBundle $gen $accountJid $dev $p $stanza} err]} {
+                    jlog error "OMEMO bundle fetch $accountJid/$dev ($p): $err"
+                }
+            } else {
+                lappend left $dev
+            }
+        }
+        set told [expr {$OwnListHold == 2}]
+        set OwnListHold 0
+        if {$told} { $self EmitTrustList $accountJid 1 }
+        foreach dev $left { $self QueueBundle [list $accountJid $dev $p] 0 }
+        $self PumpBundleFetches
+    }
+
+    # {*}$cmd once the keys of those of our own $devices that have none here
+    # are in, or could not be had: at once when there is nothing to ask for.
+    # For what one of them signed (the sync store's items), at a sign-in the
+    # keys of all the others wait behind (WarmBundles).
+    method OwnKeys {devices cmd} {
+        set ask {}
+        if {$Keys ne "" && $accountJid ne ""} {
+            foreach dev [lsort -unique $devices] {
+                if {$dev eq "" || $dev == $Device || [dict getdef [$self Row $accountJid $dev] key ""] ne ""} continue
+                foreach p $::xmpp::client::omemo::PROFILES {
+                    if {$dev ni [dict getdef $Lists [list $accountJid $p] {}]
+                            || [dict getdef $Bundles [list $accountJid $dev $p] failed 0]
+                            || [$self RefusedRecently $accountJid $dev $p]} continue
+                    lappend ask $dev $p
+                    break
+                }
+            }
+        }
+        if {![llength $ask]} {
+            {*}$cmd
+            return
+        }
+        set serial [incr KeyAskSerial]
+        dict set KeyAsks $serial [dict create left [expr {[llength $ask] / 2}] cmd $cmd]
+        foreach {dev p} $ask {
+            $self FetchBundle $accountJid $dev $p [mymethod OwnKeyIn $serial] 1
+        }
+    }
+
+    method OwnKeyIn {serial jid dev p ok} {
+        if {![dict exists $KeyAsks $serial]} return
+        dict with KeyAsks $serial { incr left -1 }
+        if {$left > 0} return
+        dict unset KeyAsks $serial
+        {*}$cmd
+    }
+
     # $key into the bundle queue: at its front when $urgent, else at its end.
     method QueueBundle {key urgent} {
         if {$urgent} {
@@ -3713,7 +3944,9 @@ tacky::type tacky_omemo {
         dict unset RefusedBundles $k
         $self DropRefusal $jid $dev $p
         # A device seen for the first time got a trust row.
-        if {[$self Fingerprint $jid $dev] ne $before} { $self EmitTrustList $jid 1 }
+        if {[$self Fingerprint $jid $dev] ne $before} {
+            if {$OwnListHold && $jid eq $accountJid} { set OwnListHold 2 } else { $self EmitTrustList $jid 1 }
+        }
         jlog debug "OMEMO bundle fetch $jid/$dev ($p): ok"
         return 1
     }
@@ -5524,7 +5757,8 @@ tacky::type tacky_omemo {
     # (trusted, undecided, untrusted, compromised; "" for a device we hold
     # no key of) and verified 1 for a device the user checked (trusted, not
     # by blind trust). A device whose key we lack has its bundles asked
-    # ($then, with no arguments, hears when one came).
+    # ($then, with no arguments, hears when one came); with no $bytes only
+    # its key is wanted, and nothing waits for it (WarmKey).
     method VoiceVouch {jid dev bytes sig {then ""}} {
         if {!$HaveExtension || $Keys eq ""} {
             return [dict create verify unknown trust "" verified 0]
@@ -5534,6 +5768,10 @@ tacky::type tacky_omemo {
             set now [tacky::clock milliseconds]
             if {$jid ne $accountJid && $now - [dict getdef $VoiceAsked [list $jid $dev] -60000] >= 60000} {
                 dict set VoiceAsked [list $jid $dev] $now
+                if {$bytes eq ""} {
+                    $self WarmKey $jid $dev $then
+                    return [dict create verify unknown trust "" verified 0]
+                }
                 foreach p {v2 legacy} {
                     catch {$self FetchBundle $jid $dev $p \
                         [list apply {{then args} { if {$then ne ""} { catch {{*}$then} } }} $then]}

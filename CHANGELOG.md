@@ -37,8 +37,8 @@ Added
   account's server names `https://ns.another.im/push/sealed/0` that is one
   silent push for all such rooms, at most once in the server's window (the
   flag `apushSealed` in the enable; a target with an
-  `apushEncryptionPublicKey`); elsewhere every message of such a room is
-  pushed marked quiet. `push decrypt_envelope` answers `fetch` true for both,
+  `apushEncryptionPublicKey`); elsewhere, and while `muc_legacy_mentions` is
+  on, every message of such a room is pushed marked quiet. `push decrypt_envelope` answers `fetch` true for both,
   for the first with kind `sealed`: the host shows nothing for it, connects,
   and lets `notify <Notify>` tell a mention.
 - **An encrypted group message says beside the ciphertext whether it names
@@ -110,10 +110,19 @@ Fixed
   whole verified tier again. The devices are now found by an index, and the
   tier is read again only when the trust or the key of a refused signer
   changed. On an account of about forty devices the library's own work at a
-  sign-in fell to about a third; most of what is left is waiting for the
-  server.
-  So with dozens of own devices a sign-in to Prosody can still take ten
-  seconds and more: 14.9 s became 13.8, 9.7 became 7.1.
+  sign-in fell to about a third. What was left was waiting for the server,
+  and that is mended too (next entry): on a Prosody account with fifty devices
+  the first catch-up ends 2.1 to 2.6 s after the connection where it took 4.5
+  to 7.1, with about 100 requests before it in place of 226.
+- Signing in on an account with dozens of devices of its own was slow on a
+  server that answers one request at a time (Prosody): the keys of all of
+  them, under both OMEMO versions, those of a contact's devices, and the
+  synced data read again for each key that came stood in line before the
+  message archive. They are now asked for once the archive has been read, or
+  after ten seconds; our own OMEMO 2 keys come in one answer; and the synced
+  data is read once. A message sent meanwhile still waits for the keys it
+  needs and goes to every device. New devices may show their fingerprints a
+  few seconds later at a sign-in.
 - **A line written just after a room's service crashed and came back is no longer failed.** The room refuses it as from somebody outside
   while this device still thinks it is in; a gateway's and a MUX room's words for it were taken for a fault of the message itself. The
   line stays pending now, the room is asked at once whether it has us, and if not it is joined again and the line goes once. If it has
@@ -220,6 +229,11 @@ Fixed
 - Reading and showing a message with very many marks, links or fallback spans
   costs less, and the number looked at is bounded (512 elements; 64 are kept,
   as before). Ordinary messages are read as they were. A part of issue #157.
+- **A room converted to a MUX room keeps its alerts with MUX 0.4.0-rc2 too.**
+  That service answers `mentions` as the level nobody chose, where it was
+  `none`; the level the chat had here was then not carried over, and a room on
+  "all messages" fell to mentions. (1.5.0-rc1 has the fault with such a
+  service.)
 
 Tests
 - The gate builds the default set too, as a third lane beside the two with

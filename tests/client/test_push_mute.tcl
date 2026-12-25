@@ -609,6 +609,28 @@ test push-mute-sealed-rooms-by-the-servers-flag \
         set out
     } -result {2 1 {{open@conf.example.com bob} {secret@conf.example.com bob}} alice@example.com - - 1 1 {{open@conf.example.com bob} {secret@conf.example.com bob}} alice@example.com - - 2 - {{open@conf.example.com bob}} {alice@example.com {secret@conf.example.com bob}} - -}
 
+test push-mute-sealed-rooms-the-flag-is-not-for \
+    {the server knows the flag, but the target has no device key, or muc_legacy_mentions is on: the encrypted room goes on the quiet list, as on a server without the flag} \
+    {*}$mute_common -body {
+        sealed_disco {urn:xmpp:push:0}
+        sealed_rooms
+        sealed_target asks -sealedMentions 1
+        $::_client push set_target -serviceJid push.example.org -node keyless -options {pushModule exampleIOSprod} -sealedMentions 1
+        set out {}
+        foreach nick {"" 1} {
+            tacky setting set -key muc_legacy_mentions -value $nick
+            $::_client conn fire_disconnect gone
+            $::_client conn clear
+            $::_client conn fire_ready 0
+            update
+            sealed_disco {urn:xmpp:push:0 https://ns.another.im/push/apush/0 https://ns.another.im/push/sealed/0}
+            foreach iq [$::_client conn get_written] { catch {$::_client conn feed [j iq -type result -id [xsearch $iq -get @id]]} }
+            mute_quiet
+            foreach n {asks keyless} { lappend out [sealed_own $n] [expr {"secret@conf.example.com bob" in [lindex [sealed_lists $n] 1]}] }
+        }
+        set out
+    } -result {1 0 - 1 - 1 - 1}
+
 test push-mute-sealed-wake-of-a-named-somebody-names-the-room \
     {the server's wake for a message whose sender says that it names somebody: any, the room and its name are passed on as they came, with fetch} \
     {*}$mute_common -body {

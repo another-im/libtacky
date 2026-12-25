@@ -2211,9 +2211,15 @@ tacky::type tacky_client {
     }
 
     # A received <message/> as the setting message_max_kib lets it be read.
+    # The setting is read again only once some setting was written.
+    variable MaxKib {-1 256}
     method WithinSize {stanza} {
-        set kib [tacky_setting_get $self message_max_kib 256]
-        if {![string is integer -strict $kib]} { set kib 256 }
+        lassign $MaxKib epoch kib
+        if {$epoch != $::tacky_setting::Epoch} {
+            set kib [tacky_setting_get $self message_max_kib 256]
+            if {![string is integer -strict $kib]} { set kib 256 }
+            set MaxKib [list $::tacky_setting::Epoch $kib]
+        }
         set taken [::tacky::xmpp::msglimit::take $stanza $kib]
         if {$taken ne $stanza} { jlog inform "a message over the size read here ($kib KiB): kept as a notice" }
         return $taken
