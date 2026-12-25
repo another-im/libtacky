@@ -15,7 +15,9 @@ proc calls_events {} {
     set out {}
     foreach e $::_emitted {
         if {[lindex $e 0] ne "calls"} continue
-        lappend out [list [lindex $e 1] {*}[dict remove [lrange $e 2 end] -acc]]
+        # (whose call it was and when it ended: calls-an-end-says-whose-and-when)
+        lappend out [list [lindex $e 1] {*}[dict remove [lrange $e 2 end] -acc \
+            {*}[if {[lindex $e 1] in {<Ended> <Failed>}} {list -peer -timestamp}]]]
     }
     return $out
 }
