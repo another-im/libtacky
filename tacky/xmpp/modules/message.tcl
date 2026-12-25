@@ -3509,6 +3509,22 @@ tacky::type tacky_message {
                             }
                             continue
                         }
+                        # A mention's copy from a channel of a MUX room of ours, which the
+                        # service had the archive keep for whoever was away (mux.tcl
+                        # ArchivedMention): the message itself, filed in its channel
+                        # once the page is.
+                        if {$fixedChatJid eq "" && !$ownRow && !$roomCopy && [$client has mux]
+                                && ![catch {$client mux ArchivedMention $fromBare $msgNode [expr {$FirstWalkRun ne ""}]} took]
+                                && $took} {
+                            set rts [$self FromServerClock [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
+                            if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
+                                set archiveFloor $rts
+                            }
+                            if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
+                                set archiveTop $rts
+                            }
+                            continue
+                        }
                         # The stranger rule (OnMessage) holds for what the archive kept
                         # while we were away as much as for what arrives live: a
                         # stranger's message is not stored, not alerted on and, sealed,
@@ -5131,6 +5147,13 @@ tacky::type tacky_message {
         # TrustedStamp believes says so; a <delay/> is the sender's to
         # write, and any sender's would otherwise silence its own ring.
         dict set verdict delayed $delayed
+        # From a new device's first reading of the archive (mux.tcl
+        # ArchivedMention): history, in its place and told as nothing new.
+        if {[dict exists $stanza room_quiet] && [dict get $verdict verdict] eq "new"} {
+            $messagestore store [list [dict get $verdict msg]]
+            $self EmitTail $chatJid
+            return
+        }
         $self DispatchLive $chatJid $verdict
         # A message the server held for us (its offline store: a <delay/>
         # from our domain, whatever stamp it carries) is from the past:
@@ -5387,7 +5410,7 @@ tacky::type tacky_message {
                 [mymethod OnSubscribedRoomMessage $room $stanza 1]} held] && $held} {
             return
         }
-        set copy [dict filter $stanza key mentions_us room_stamp]
+        set copy [dict filter $stanza key mentions_us room_stamp room_quiet]
         set stanza [$client omemo decryptRoomMessage $room $stanza]
         if {$stanza eq ""} return
         # (what the copy said beside the message, which decrypting leaves out)
