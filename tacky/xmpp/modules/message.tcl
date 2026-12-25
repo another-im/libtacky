@@ -19019,7 +19019,7 @@ tacky::type tacky_message {
             # One whose sender the room was asked for and did not name in
             # time (a restart, a lost link) has none, and waits no longer.
             # One that waits for its opener names none: found as ever.
-            set named [expr {[jid resource [dict get $w jid]] eq ""}]
+            set named [expr {[dict get $w jid] eq "" || [jid resource [dict get $w jid]] eq ""}]
             if {[dict get $w jid] ne ""} {
                 dict set node omemo_sender [if {$named} {dict get $w jid}]
             }
