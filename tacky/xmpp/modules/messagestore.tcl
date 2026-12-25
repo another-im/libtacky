@@ -1743,13 +1743,15 @@ tacky::type tacky_messagestore {
     # row the receipt or marker names reached the peer whatever failed it
     # (a bounce our server sent although the peer had it): its failure is
     # cleared back to acked (server_status ''), and its dict carries
-    # `cleared 1`.
-    method markRemoteStatus {chatJid targetId status} {
+    # `cleared 1`. $from: no row stamped before it moves (message.tcl
+    # PmReaderFrom).
+    method markRemoteStatus {chatJid targetId status {from 0}} {
         if {$targetId eq ""} { return {} }
         set rows {}
         $db transaction {
             set targetTs [$self markerTargetTs $chatJid $targetId]
-            if {$targetTs eq ""} { return {} }
+            if {$targetTs eq "" || $targetTs < $from} { return {} }
+            set from [Int $from]
             set rank [RemoteRank $status]
             if {$status eq "read"} {
                 # Every send of ours up to the target, through the index of
@@ -1757,7 +1759,7 @@ tacky::type tacky_messagestore {
                 # statement has to spell for SQLite to take it).
                 set moved [$db eval {SELECT timestamp, remote_status, server_status FROM chat_message
                     WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND own_id != ''
-                      AND remote_status != 'read' AND timestamp BETWEEN 0 AND $targetTs
+                      AND remote_status != 'read' AND timestamp BETWEEN $from AND $targetTs
                     ORDER BY timestamp}]
             } else {
                 set moved [$db eval {SELECT timestamp, remote_status, server_status FROM chat_message
@@ -3220,6 +3222,22 @@ tacky::type tacky_messagestore {
         One $db {SELECT occupant_id FROM chat_message WHERE account_id=$account
             AND chat_jid=$chatJid AND kind='message' AND own_id='' AND occupant_id != ''
             ORDER BY timestamp DESC LIMIT 1}
+    }
+
+    # The newest message in the private chat $chatJid by an occupant other
+    # than $occ, below $ts: {timestamp occupantId}, or {}.
+    method newestOfOthers {chatJid occ ts} {
+        $db eval {SELECT timestamp, occupant_id FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND own_id='' AND timestamp < $ts
+            AND occupant_id != '' AND occupant_id != $occ
+            ORDER BY timestamp DESC LIMIT 1}
+    }
+
+    # The stamp of the other side's first message in $chatJid after $ts, "".
+    method oldestPeerAfter {chatJid ts} {
+        One $db {SELECT timestamp FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND kind='message' AND own_id='' AND timestamp > $ts
+            ORDER BY timestamp LIMIT 1}
     }
 
     # Whether the other side of $chatJid wrote any message in it.
