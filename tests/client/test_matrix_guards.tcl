@@ -347,4 +347,33 @@ test guard-matrix-a-chat-known-by-its-lines-alone-stays-encrypted-over-a-restart
         list [e matrix Routes $::mxg::BOBJID] [::mxg::nothingInClear e] [e matrix Routes [::mxg::carolJid]]
     } -result {1 {event 1} 0}
 
+test guard-matrix-what-is-refused-says-so \
+    {bob's encrypted DM is made anew without encryption: a line, a file, a correction and a reaction of ours do not go, and none waits in silence: the lines fail with the reason, the correction and the reaction are undone, and the host hears of each why} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set ts [c message send -chat $::mxg::BOBJID -body "sealed one"]
+        ::mxg::pump
+        set rid [row_id_of c $::mxg::BOBJID $ts]
+        dict unset ::mxg::Rooms [::mxg::roomOfJid $::mxg::BOBJID]
+        ::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]
+        c matrix RoomInfo $::mxg::BOBJID list
+        ::mxg::pump
+        set ::_emitted {}
+        set new [c message send -chat $::mxg::BOBJID -body "line"]
+        c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile a.bin 12345] -mime application/octet-stream
+        c message edit -chat $::mxg::BOBJID -id $rid -body "corrected"
+        c message react -chat $::mxg::BOBJID -id $rid -emoji 👍
+        ::mxg::pump
+        set row [c message messagestore rowAt $::mxg::BOBJID $ts]
+        set told [lsort [lmap e [::mxg::events message <EditRefused>] {
+            list [dict get $e -change] [expr {[dict get $e -timestamp] == $ts}] [string match "*not sent in the clear*" [dict get $e -error]]
+        }]]
+        list [lrange [::mxg::field c $::mxg::BOBJID server_status] 1 end] \
+            [llength [lsearch -all [lmap e [::mxg::events message <Status>] {
+                if {[dict get $e -server_status] ne "failed" || [dict get $e -timestamp] != $new} continue
+                dict getdef $e -error ""
+            }] "*not sent in the clear*"]] \
+            [dict get $row body] [c message messagestore reactionsForMessage $::mxg::BOBJID $ts] $told [c matrix KeyCount job]
+    } -result {{failed failed} 1 {sealed one} {} {{edit 1 1} {reaction 1 1}} 0}
+
 cleanupTests

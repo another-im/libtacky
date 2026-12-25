@@ -3394,6 +3394,7 @@ tacky::type tacky_matrix {
         set evid [$self EventOf $chat $row]
         set oid [tacky::clock microseconds]
         set stamp [dict create encryption matrix sender_fp ""]
+        set before [$client message messagestore editStateAt $chat [dict get $row timestamp]]
         # Those the new words still have, as message.tcl `edit` keeps them.
         set mentions [KeptMentions [dict get $row body] $opts(-body) [dict get $row mentions]]
         dict set stamp columns [dict create mentions $mentions]
@@ -3401,7 +3402,7 @@ tacky::type tacky_matrix {
             $opts(-body) "" $oid $stamp local]
         if {$targetTs ne ""} { $client message EmitMessagePatch $chat $targetTs }
         $self Enqueue $chat [dict create kind edit oid $oid body $opts(-body) target $evid \
-            target_oid [dict get $row own_id] mentions $mentions]
+            target_oid [dict get $row own_id] mentions $mentions before $before]
     }
 
     # message retract on a Matrix chat: <redact/> to the gateway, then the
@@ -3462,6 +3463,39 @@ tacky::type tacky_matrix {
         }
         set t [$client message Retract $chat $ts]
         if {$t ne ""} { $client message EmitRetracted $chat $t }
+    }
+
+    # The correction or the reaction JOB did not go: undone here, as
+    # message.tcl undoes one that is refused, and the host told why.
+    method ChangeRefused {chat job why} {
+        set ms [list $client message messagestore]
+        if {[dict get $job kind] eq "edit"} {
+            set change edit
+            set row [{*}$ms rowByOwnId $chat [dict get $job target_oid]]
+            if {$row eq ""} return
+            set ts [{*}$ms revertEditAt $chat [dict get $row timestamp] [dict get $job oid] \
+                [dict getdef $job before ""] [tacky::clock microseconds]]
+            if {$ts eq ""} return
+            $client message EmitMessagePatch $chat $ts
+        } elseif {[dict getdef $job react ""] ne ""} {
+            set change reaction
+            lassign [dict get $job react] target key
+            set row [{*}$ms rowByTarget $chat $target]
+            if {$row eq ""} return
+            set id [$client message ReferenceId $chat [dict get $row timestamp]]
+            set own [$client message OwnReactionSenderId $chat]
+            set set [{*}$ms ownReactions $chat $id $own]
+            if {$key ni $set} return
+            set ts [{*}$ms applyReaction $chat $id $own [$client message OwnReactionLabel $chat] 1 \
+                [lsearch -all -inline -not -exact $set $key] [tacky::clock microseconds] local {} "" 1]
+            if {$ts eq ""} return
+            $client message EmitReactionPatch $chat $ts
+        } else {
+            return
+        }
+        jlog inform "matrix: a change of ours in $chat did not go: $why"
+        $client emit message <EditRefused> -jid $chat -timestamp $ts -change $change \
+            -condition delivery -error $why
     }
 
     # The message at $ts was not taken back: the row stands, the host told.
@@ -4391,6 +4425,7 @@ tacky::type tacky_matrix {
         if {[$self Has job/[dict get $job oid]]} { $self Del job/[dict get $job oid] }
         # (A reaction that did not go needs no taking back.)
         if {$why ne "" && [dict getdef $job react ""] ne ""} { dict unset Unwanted [dict get $job react] }
+        if {$why ne ""} { $self ChangeRefused $chat $job $why }
         # (A file that failed behind the head leaves the head at its work.)
         if {$i == 0} { dict set SendBusy $chat 0 }
         if {$why ne "" && [dict get $job kind] in {message file location}} {
