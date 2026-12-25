@@ -1858,6 +1858,7 @@ tacky::type tacky_omemo {
         set Device 0
         # The spent pre-keys were these keys'.
         set Unpub {}
+        set SpentDue {}
         set SpentSince 0
     }
 
@@ -5187,9 +5188,6 @@ tacky::type tacky_omemo {
         dict create status ok enc [$self EmptyMessage $jid $dev $p]
     }
 
-    # What a read moved goes back (Unwrap): a key exchange's store and
-    # session from $kept, a plain message's chain from $sessBefore, which is
-    # all a plain message has ($kept is a key exchange's alone).
     # Whether identity key $key (pinOf) is pinned for a device of a bare
     # JID other than $jid.
     method KeyPinnedElsewhere {jid key} {
@@ -5214,6 +5212,16 @@ tacky::type tacky_omemo {
         return 0
     }
 
+    # Unwrap's answer, D its dict, for a message under an identity key that is
+    # pinned for another JID and that names no sender.
+    method Unattributed {d jid dev p key} {
+        jlog warn "OMEMO $p from $jid/$dev: under an identity key pinned for another JID, and it does not name its sender; refused"
+        return [dict replace $d status unattributed sender_fingerprint $key plaintext "" key "" is_key_transport 0]
+    }
+
+    # What a read moved goes back (Unwrap): a key exchange's store and
+    # session from $kept, a plain message's chain from $sessBefore, which is
+    # all a plain message has ($kept is a key exchange's alone).
     method UndoMove {jid dev p kept sessBefore} {
         if {$kept ne ""} {
             lassign $kept storeBytes sessBytes
@@ -5361,7 +5369,13 @@ tacky::type tacky_omemo {
                         return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
                             trust_changed $changed sender_fingerprint $key]
                     }
-                    if {$row ne "" && [dict get $row key] ne $key} {
+                    # Whose exchange it is comes before any change of the pin:
+                    # 0.3 never says, OMEMO 2 may inside (below, once read).
+                    set elsewhere [$self KeyPinnedElsewhere $jid $key]
+                    if {$elsewhere && $p eq "legacy" && !$relayed} {
+                        return [$self Unattributed $d $jid $dev $p $key]
+                    }
+                    if {!$elsewhere && $row ne "" && [dict get $row key] ne $key} {
                         if {![$self MayAutoAccept $jid $dev $key]} {
                             set changed [$self KeyChanged $jid $dev $key 1]
                             return [dict replace $d status untrusted sender_trust [$self trustOf $jid $dev] \
@@ -5453,6 +5467,36 @@ tacky::type tacky_omemo {
             }
             return [dict replace $d status sealed refused identity]
         }
+        set material [dict get $r key_material]
+        if {![dict getdef $enc has_payload [expr {[dict get $enc payload] ne ""}]]} {
+            dict set d is_key_transport 1
+            dict set d key $material
+        } elseif {[catch {tacky::omemo::ratchet payload open $material [dict get $enc iv] \
+                [dict get $enc payload] {*}$popt} pt]} {
+            dict set d status payload
+        } else {
+            dict set d plaintext $pt
+        }
+        # Whose it is, before anything of it is kept or a pin moves. XEP-0384's
+        # <from/> affix is a SHOULD, and an envelope without it opens (sce
+        # unwrap); but then nothing the ratchet vouches for names the sender,
+        # and it could be another's sent on under this JID (an unknown
+        # key-share). So where the identity key is pinned under another bare
+        # JID, what does not name its sender is refused, and nothing it moved
+        # stays: a key exchange that makes a session, or comes under another
+        # key than the pin; and of OMEMO 2, whose envelope can name the
+        # sender, any message. OMEMO 0.3 has no envelope: no such exchange of
+        # it is taken, a key transport neither (audit 2026-12-07 E2). An
+        # OMEMO 2 key transport carries nothing to read and is taken.
+        # A payload that does not open names nobody.
+        set makes [expr {$kex && ([lindex $kept 1] eq "" || $row eq "" || [dict get $row key] ne $key)}]
+        set mute [expr {$p eq "legacy" || [dict get $d status] ne "ok" ||
+            ![dict get $d is_key_transport] && ![EnvelopeNamesSender [dict get $d plaintext]]}]
+        if {!$relayed && $mute && ($makes || $p eq "v2" && [dict get $d status] eq "ok")
+                && [$self KeyPinnedElsewhere $jid $key]} {
+            $self UndoMove $jid $dev $p $kept $sessBefore
+            return [$self Unattributed $d $jid $dev $p $key]
+        }
         if {!$relayed && $row ne "" && [dict get $row key] ne $key
                 && [$self MayAutoAccept $jid $dev $key $sess $p]} {
             # Taken under blind trust: the old key's sessions went with it,
@@ -5507,37 +5551,6 @@ tacky::type tacky_omemo {
             if {[dict get $r used_prekey] && [tacky::omemo::ratchet store refill_prekeys $Keys]} {
                 dict set d bundle_changed 1
             }
-        }
-        set material [dict get $r key_material]
-        if {![dict getdef $enc has_payload [expr {[dict get $enc payload] ne ""}]]} {
-            dict set d is_key_transport 1
-            dict set d key $material
-        } elseif {[catch {tacky::omemo::ratchet payload open $material [dict get $enc iv] \
-                [dict get $enc payload] {*}$popt} pt]} {
-            dict set d status payload
-        } else {
-            dict set d plaintext $pt
-        }
-        # XEP-0384's <from/> affix is a SHOULD, and an envelope without it
-        # opens (sce unwrap); but then nothing the ratchet vouches for names
-        # the sender, and a key exchange that makes a session where there
-        # was none could be another's sent on under this JID (an unknown
-        # key-share: a server replays alice's first exchange to us as
-        # mallory's, and alice's text reads as mallory's). One whose
-        # identity key is pinned under another bare JID is refused, and
-        # nothing it moved stays; a message under a session there is, or a key
-        # exchange with <from/>, is read. OMEMO 0.3 has no envelope, so
-        # nothing in it ever names the sender: there every such key exchange
-        # is refused, a key transport too, which would pin alice's key under
-        # mallory all the same (audit 2026-12-07 E2).
-        if {$kex && [lindex $kept 1] eq "" && !$relayed
-                && [dict get $d status] eq "ok"
-                && [$self KeyPinnedElsewhere $jid $key]
-                && ($p eq "legacy" || (![dict getdef $d is_key_transport 0]
-                    && ![EnvelopeNamesSender [dict get $d plaintext]]))} {
-            $self UndoMove $jid $dev $p $kept $sessBefore
-            jlog warn "OMEMO $p from $jid/$dev: a key exchange [expr {$p eq "v2" ? "without <from/> " : ""}]under an identity key pinned for another JID; refused"
-            return [dict replace $d status unattributed sender_fingerprint $key]
         }
         if {[dict get $d status] eq "ok"} { set row [$self Active $row $when] }
         if {$row ne [$self Row $jid $dev]} {
@@ -6240,7 +6253,9 @@ tacky::type tacky_omemo {
     # {status S reason R device D ...}: not_for_us, untrusted, duplicate,
     # no_session, crypto (not healed for a key transport), not_ready, refused.
     method openKeyTransport {encNode peerJid} {
-        set peer [jid bare $peerJid]
+        # As a message's sender is spelled (message.tcl SenderOf): the rows
+        # are kept under the prepared JID.
+        set peer [jid norm [jid bare $peerJid]]
         if {$Keys eq ""} {
             return [dict create status not_ready \
                 reason "OMEMO account not initialised yet" device ""]
@@ -6333,7 +6348,9 @@ tacky::type tacky_omemo {
     # `content` is what else the envelope's <content/> held and `has_body`
     # whether it had a <body/> ({} and 1 under 0.3, whose payload is text).
     method decryptElement {encNode peerJid} {
-        set peer [jid bare $peerJid]
+        # As a message's sender is spelled (message.tcl SenderOf): the rows
+        # are kept under the prepared JID.
+        set peer [jid norm [jid bare $peerJid]]
         if {$Keys eq ""} {
             return [dict create status not_ready \
                 reason "OMEMO account not initialised yet" device ""]
@@ -6429,7 +6446,9 @@ tacky::type tacky_omemo {
     # reason R device D ...}: not_ready, refused (not an OMEMO 2 element, or
     # refused unread), or the decrypt_error's word.
     method decrypt_content {encNode peerJid} {
-        set peer [jid bare $peerJid]
+        # As a message's sender is spelled (message.tcl SenderOf): the rows
+        # are kept under the prepared JID.
+        set peer [jid norm [jid bare $peerJid]]
         if {[profileOf $encNode] ne "v2"} {
             return [dict create status refused reason "not an OMEMO 2 element" device ""]
         }
