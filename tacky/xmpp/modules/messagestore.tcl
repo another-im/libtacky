@@ -192,8 +192,14 @@ tacky::type tacky_messagestore {
                 moderated_by retract_reason reply_fallback id transferred_from
                 spoiler spoiler_hint unread_again}
     }
+    # A statement's text with its words put in, made once: the texts are
+    # the source's own, some hundreds.
+    typevariable SqlMade {}
     proc Sql {text} {
-        string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text
+        if {![dict exists $SqlMade $text]} {
+            dict set SqlMade $text [string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text]
+        }
+        dict get $SqlMade $text
     }
 
     # `IN_SCOPE` in a statement: whether a row of chat_message is in the
