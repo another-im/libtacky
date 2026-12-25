@@ -204,7 +204,12 @@ tacky::type tacky_jinglefile {
     # An active transfer with no byte moving for this long has stalled: a
     # peer gone quiet, a channel that stopped draining. It fails as a
     # transport that died, as a connect that never came does.
+    # The receiver waits STALL_SLACK_MS longer: the sender alone can move the
+    # file to the next transport, and both waits start with the same byte, so
+    # a receiver as quick as it ended the session the replace was on its way
+    # to. With a sender that is gone the receiver ends it then.
     typevariable STALL_TIMEOUT_MS   60000
+    typevariable STALL_SLACK_MS     30000
     # How long an offer waits for the user's Accept: the installation
     # setting `offer_timeout`, as a call rings (setting.tcl
     # tacky_offer_timeout_ms; 60 s unset). The sender gives up then
@@ -4181,14 +4186,18 @@ tacky::type tacky_jinglefile {
     # every byte that moves (Progress) re-arms it.
     method ArmStallTimer {sid} {
         $self CancelConnectTimer $sid
-        dict set Sessions $sid timer [tacky::clock after $STALL_TIMEOUT_MS [mymethod OnStall $sid]]
+        dict set Sessions $sid timer [tacky::clock after [$self StallMs $sid] [mymethod OnStall $sid]]
+    }
+
+    method StallMs {sid} {
+        expr {$STALL_TIMEOUT_MS + ([dict get $Sessions $sid direction] eq "recv" ? $STALL_SLACK_MS : 0)}
     }
 
     method OnStall {sid} {
         if {![dict exists $Sessions $sid]} return
         dict set Sessions $sid timer ""
         if {[dict get $Sessions $sid state] ne "active"} return
-        $self OnTransportFailed $sid "no byte moved for [expr {$STALL_TIMEOUT_MS / 1000}] s"
+        $self OnTransportFailed $sid "no byte moved for [expr {[$self StallMs $sid] / 1000}] s"
     }
 
     method OnConnectTimeout {sid} {

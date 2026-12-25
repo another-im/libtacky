@@ -31,7 +31,7 @@ namespace eval ::fjt {
     variable Wire   ;# who -> stanzas it wrote for the other, in order
     variable Drop {} ;# a command prefix; a stanza it returns 1 for is not carried
     variable Dirs
-    variable TIMERS {CONNECT_TIMEOUT_MS STALL_TIMEOUT_MS OFFER_TTL_MS OFFER_WAIT_MS DONE_GRACE_MS ROW_MEMORY_MS TERMINATE_WAIT_MS}
+    variable TIMERS {CONNECT_TIMEOUT_MS STALL_TIMEOUT_MS STALL_SLACK_MS OFFER_TTL_MS OFFER_WAIT_MS DONE_GRACE_MS ROW_MEMORY_MS TERMINATE_WAIT_MS}
     variable Saved
 }
 
@@ -505,7 +505,9 @@ test jinglefile-stalled-receive-fails \
     {*}$::fjt::common -body {
     ::fjt::contacts
     ::fjt::give_caps c $::fjt::RFULL [list $::fjt::NS_FT $::fjt::NS_DC]
-    set ::tacky_jinglefile::STALL_TIMEOUT_MS 40
+    # The sender's side is not to be the one that ends it.
+    set ::tacky_jinglefile::STALL_TIMEOUT_MS 60000
+    set ::tacky_jinglefile::STALL_SLACK_MS -59960
     set path [::fjt::write_file pic.png 20000]
     c message send_file -chat $::fjt::RBARE -path $path
     ::fjt::pump

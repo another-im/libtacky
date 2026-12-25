@@ -478,6 +478,11 @@ tacky::type tacky_file {
     method Watch {id} {
         catch {tacky::clock after cancel [dict get $Transfers($id) timer]}
         dict set Transfers($id) timer ""
+        # A direct transfer's clocks are its session's (jinglefile.tcl: every
+        # phase has one). As long as the session's stall timer, this one
+        # ended the session a moment after it had gone on to the next
+        # transport.
+        if {[dict get $Transfers($id) sid] ne ""} return
         # Waiting on an IQ with no stream to answer it: the IQ's offline
         # deadline bounds it, and the watch starts when the stream is back.
         if {[dict get $Transfers($id) phase] eq "xmpp" && ![$self StreamLive]} return
