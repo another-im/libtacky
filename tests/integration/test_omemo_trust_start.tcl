@@ -133,6 +133,16 @@ namespace eval ::test::omemo_trust_start_int {
         until { expr {$dev in [[tacky client $acc] pte_seal Covered]} } 0
     }
 
+    # $ms, for the trust messages, and until all $acc put into its synced
+    # store is on the server: a slow server refuses the first write (another
+    # device's came between), and what is not up is not there for A2.
+    # No longer than 20 s: what another device sealed without $acc's holds a
+    # write back for two minutes, and a case may be about that.
+    proc gone_up {acc ms} {
+        pause $ms
+        catch {until { expr {[[[tacky client $acc] sync tier verified] ready] && [[tacky client $acc] sync quiet]} } 0 20000}
+    }
+
     test omemo-trust-start-int-decided-elsewhere-not-asked \
         {a device verified on our other device while this one was away is not told as <NewDevice> by the pull at this device's start, and is trusted here by that start; one still undecided everywhere is told} \
         -constraints {withServer} \
@@ -154,7 +164,7 @@ namespace eval ::test::omemo_trust_start_int {
             tacky omemo set_blind_trust -acc $A -value 0
             prepare $A $B
             untilRow $A $B $devB
-            pause 2000
+            gone_up $A 2000
             cleanup
 
             # A2: verifies A1, and knows B's device and a second one, B2,
@@ -169,7 +179,7 @@ namespace eval ::test::omemo_trust_start_int {
             untilRow $A $A $devA1
             trustOwn $A $devA1
             set beforeA2 [row $A $B $devB]
-            pause 3000
+            gone_up $A 3000
             cleanup
 
             # A1: verifies A2, then B's device; the decision goes up sealed
@@ -181,7 +191,7 @@ namespace eval ::test::omemo_trust_start_int {
             trustOwn $A $devA2
             tacky omemo trust -acc $A -jid $B -device $devB -state trusted
             set onA1 [row $A $B $devB]
-            pause 4000
+            gone_up $A 4000
             cleanup
 
             # A2 cold: the pull at connected, as the app's.
@@ -246,7 +256,7 @@ namespace eval ::test::omemo_trust_start_int {
         up $A $user ${user}pass
         tacky omemo trust -acc $A -jid $B -device $dev {*}$args
         set here [row $A $B $dev]
-        pause 3000
+        gone_up $A 3000
         cleanup
         device $D2
         up $A $user ${user}pass
@@ -276,7 +286,7 @@ namespace eval ::test::omemo_trust_start_int {
             tacky omemo set_blind_trust -acc $A -value 0
             prepare $A $B
             untilRow $A $B $devB
-            pause 2000
+            gone_up $A 2000
             cleanup
             # A2: knows B's device and A1, verifies A1.
             device $D2
@@ -286,7 +296,7 @@ namespace eval ::test::omemo_trust_start_int {
             untilRow $A $B $devB
             untilRow $A $A $devA1
             trustOwn $A $devA1
-            pause 2000
+            gone_up $A 2000
             cleanup
             # A1 verifies A2, so A2's lists are read there too.
             device $D1
@@ -294,7 +304,7 @@ namespace eval ::test::omemo_trust_start_int {
             prepare $A $B
             untilRow $A $A $devA2
             trustOwn $A $devA2
-            pause 2000
+            gone_up $A 2000
             cleanup
             set out {}
             lappend out [step $A $B $D1 $D2 $devB {trusted 1} -state trusted]
@@ -324,7 +334,7 @@ namespace eval ::test::omemo_trust_start_int {
             tacky omemo set_blind_trust -acc $A -value 0
             prepare $A $B
             untilRow $A $B $devB
-            pause 2000
+            gone_up $A 2000
             cleanup
             # A2: knows B's device and A1, verifies A1.
             device $D2
@@ -335,7 +345,7 @@ namespace eval ::test::omemo_trust_start_int {
             untilRow $A $A $devA1
             trustOwn $A $devA1
             set before [row $A $B $devB]
-            pause 2000
+            gone_up $A 2000
             cleanup
             # A1 verifies A2, so its list is read there.
             device $D1
@@ -343,14 +353,14 @@ namespace eval ::test::omemo_trust_start_int {
             prepare $A $B
             untilRow $A $A $devA2
             trustOwn $A $devA2
-            pause 2000
+            gone_up $A 2000
             cleanup
             # A1 trusts B's device blind; A2 starts, its pull at connected.
             device $D1
             up $A trustba trustbapass
             tacky omemo trust -acc $A -jid $B -device $devB -state trusted -blind 1
             set onA1 [row $A $B $devB]
-            pause 3000
+            gone_up $A 3000
             cleanup
             device $D2
             set ::test::omemo_trust_start_int::asked {}
@@ -403,7 +413,7 @@ namespace eval ::test::omemo_trust_start_int {
             tacky omemo set_blind_trust -acc $A -value 0
             prepare $A $B
             untilRow $A $B $devB
-            pause 2000
+            gone_up $A 2000
             cleanup
             device $D2
             set devA2 [up $A trustva trustvapass]
@@ -412,7 +422,7 @@ namespace eval ::test::omemo_trust_start_int {
             untilRow $A $B $devB
             untilRow $A $A $devA1
             trustOwn $A $devA1
-            pause 2000
+            gone_up $A 2000
             cleanup
             device $D1
             up $A trustva trustvapass
@@ -421,12 +431,13 @@ namespace eval ::test::omemo_trust_start_int {
             trustOwn $A $devA2
             tacky omemo trust -acc $A -jid $B -device $devB -state trusted
             set onA1 [list [row $A $B $devB] [entryOn $A $B $devB]]
-            pause 3000
+            gone_up $A 3000
             cleanup
             device $D2
             up $A trustva trustvapass
             set there [untilIs $A $B $devB {trusted 1}]
-            set entry [entryOn $A $B $devB]
+            # A1's trust message (XEP-0450), from the archive, may be first.
+            set entry [until { entryOn $A $B $devB }]
             cleanup
             list $onA1 $there [expr {$entry eq [list dev $devA1 state trusted]}]
         } -match glob -result {{{trusted 1} {dev * state trusted}} {trusted 1} 1}
@@ -450,7 +461,7 @@ namespace eval ::test::omemo_trust_start_int {
             set devB [up $B trustub trustubpass]
             prepare $A $B
             untilRow $A $B $devB
-            pause 2000
+            gone_up $A 2000
             cleanup
             # A2 knows A1 and B's device; nobody decides about A1 there.
             device $D2
@@ -459,7 +470,7 @@ namespace eval ::test::omemo_trust_start_int {
             untilRow $A $B $devB
             untilRow $A $A $devA1
             set before [list [row $A $B $devB] [row $A $A $devA1]]
-            pause 2000
+            gone_up $A 2000
             cleanup
             device $D1
             up $A trustua trustuapass
@@ -467,7 +478,7 @@ namespace eval ::test::omemo_trust_start_int {
             untilRow $A $A $devA2
             tacky omemo trust -acc $A -jid $B -device $devB -state trusted
             set onA1 [row $A $B $devB]
-            pause 3000
+            gone_up $A 3000
             cleanup
             device $D2
             up $A trustua trustuapass
@@ -499,7 +510,7 @@ namespace eval ::test::omemo_trust_start_int {
             tacky omemo set_blind_trust -acc $A -value 0
             prepare $A $B
             untilRow $A $B $devB
-            pause 2000
+            gone_up $A 2000
             cleanup
             device $D2
             set devA2 [up $A trustma trustmapass]
@@ -534,7 +545,7 @@ namespace eval ::test::omemo_trust_start_int {
                 {apply {{st} { set ::test::omemo_trust_start_int::pub [xsearch $st -get @type] }}}
             wait_var ::test::omemo_trust_start_int::pub 30000
             set published $::test::omemo_trust_start_int::pub
-            pause 1000
+            gone_up $A 1000
             cleanup
             # A2's first start after the update.
             device $D2
