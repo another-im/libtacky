@@ -60,7 +60,9 @@ namespace eval ::test::catchup_int {
                 -command {apply {{st} {
                     set ::test::catchup_int::answer [xsearch $st -get @type]
                 }}}
-            wait_var ::test::catchup_int::answer $TIMEOUT
+            # Asked while the session closes, the question may go into it and
+            # never be answered (Openfire 5.1.2, 2026-12-25): asked again.
+            catch {wait_var ::test::catchup_int::answer 2000}
             if {$::test::catchup_int::answer eq "error"} return
             if {[clock milliseconds] > $deadline} { error "$full still answers" }
             after 200 {set ::test::catchup_int::tick 1}
