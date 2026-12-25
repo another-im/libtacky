@@ -110,3 +110,34 @@ test muc-ends-nick-change-never-answered \
         ::ms::pass 2000
         lappend r $::ms::answer [::ms::wrote]
     } -result {{} {} {{The room did not answer the nick change}} {presence me}}
+
+test muc-ends-captcha-hold-over-a-lost-link \
+    {a join a CAPTCHA holds keeps what is left of the challenge's time over a link lost and resumed} \
+    {*}$::ms::running -body {
+        c muc join -jid $::ms::ROOM -nick me
+        ::ms::says $::ms::OPEN
+        c muc HoldJoin $::ms::ROOM 600000
+        ::ms::pass 100000
+        ::ms::linkLost
+        ::ms::pass 150000
+        ::ms::up 1
+        c.conn clear
+        ::ms::pass 345000
+        set r [list [::ms::wrote] [c muc IsJoining $::ms::ROOM]]
+        ::ms::pass 10000
+        lappend r [::ms::wrote]
+    } -result {{} 1 {join me}}
+
+test muc-ends-captcha-hold-ends-with-its-stream \
+    {on a fresh stream the join is asked again, on the room's usual time: the challenge went with the stream it came on} \
+    {*}$::ms::running -body {
+        c muc join -jid $::ms::ROOM -nick me
+        ::ms::says $::ms::OPEN
+        c muc HoldJoin $::ms::ROOM 600000
+        ::ms::linkLost
+        c.conn clear
+        ::ms::up 0
+        set r [list [::ms::wrote]]
+        ::ms::pass 61000
+        lappend r [::ms::wrote]
+    } -result {{join me} {join me join me}}

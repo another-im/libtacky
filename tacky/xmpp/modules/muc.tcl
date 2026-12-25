@@ -210,6 +210,10 @@ tacky::type tacky_muc {
     # was armed, and for how long.
     variable JoinArmedAt -array {}
 
+    # roomJid -> until when (ms) a CAPTCHA before the user holds its join
+    # (HoldJoin), on the stream the challenge came on.
+    variable JoinHeldTo -array {}
+
     # How long a room has to answer a join.
     typevariable JoinTimeoutMs 60000
     # The most of a subscribed room's messages held for its disco#info
@@ -545,6 +549,7 @@ tacky::type tacky_muc {
         foreach t [array names JoinTimers] { tacky::clock after cancel $JoinTimers($t) }
         array unset JoinTimers *
         array unset JoinArmedAt *
+        array unset JoinHeldTo *
         # A subscribed room's subject outlives the stream (the service tells
         # it again only on a change); who is in it and what it does are
         # asked again.
@@ -638,6 +643,7 @@ tacky::type tacky_muc {
             dict set Rooms($roomJid) told 0
             dict set Rooms($roomJid) stray ""
         }
+        array unset JoinHeldTo *
         $self SetJoinClock live
         array unset ReservedNick *
         array unset ReservedAsked *
@@ -2885,28 +2891,29 @@ tacky::type tacky_muc {
             tacky::clock after cancel $JoinTimers($roomJid)
             unset JoinTimers($roomJid)
         }
-        unset -nocomplain JoinArmedAt($roomJid)
+        unset -nocomplain JoinArmedAt($roomJid) JoinHeldTo($roomJid)
     }
 
-    # (Re)arm a pending join's timer from now, for $ms or else what the
-    # join's clock gives (JoinClock): JoinTimeoutMs live, iq's
-    # -offline-timeout offline, no timer held. A JoinIfExists join whose
+    # (Re)arm a pending join's timer from now, for what the join's clock
+    # gives (JoinClock): JoinTimeoutMs live, iq's -offline-timeout offline,
+    # no timer held; longer where a CAPTCHA holds it longer (HoldJoin). A JoinIfExists join whose
     # presence still waits for the room's disco#info (Rooms await) has no
     # timer either: the clock covers the join once its presence is written
     # or queued (OnRoomInfo arms it then), and the disco#info is timed by
     # iq's own clock, whose timeout answer sends the presence.
-    method ArmJoinTimer {roomJid {ms ""}} {
+    method ArmJoinTimer {roomJid} {
         if {[info exists JoinTimers($roomJid)]} { tacky::clock after cancel $JoinTimers($roomJid) }
         set JoinTimers($roomJid) ""
         unset -nocomplain JoinArmedAt($roomJid)
         if {$JoinClock eq "held"} return
         if {[info exists Rooms($roomJid)] && [dict getdef $Rooms($roomJid) await 0]} return
-        if {$ms eq ""} {
-            set ms $JoinTimeoutMs
-            if {$JoinClock eq "offline"
-                    && [catch {$client iq cget -offline-timeout} ms]} {
-                set ms 120000
-            }
+        set ms $JoinTimeoutMs
+        if {$JoinClock eq "offline"
+                && [catch {$client iq cget -offline-timeout} ms]} {
+            set ms 120000
+        }
+        if {[info exists JoinHeldTo($roomJid)]} {
+            set ms [expr {max($ms, $JoinHeldTo($roomJid) - [tacky::clock milliseconds])}]
         }
         set JoinArmedAt($roomJid) [list [$self Mono] $ms]
         set JoinTimers($roomJid) [tacky::clock after $ms [mymethod JoinTimedOut $roomJid]]
@@ -2947,12 +2954,14 @@ tacky::type tacky_muc {
     method HoldJoin {roomJid ms} {
         if {![info exists JoinTimers($roomJid)]} return
         jlog debug "$roomJid: the join waits on a CAPTCHA"
-        $self ArmJoinTimer $roomJid $ms
+        set JoinHeldTo($roomJid) [expr {[tacky::clock milliseconds] + $ms}]
+        $self ArmJoinTimer $roomJid
     }
 
     # The challenge was answered or dropped: the join waits the usual
     # time for the room again.
     method ResumeJoin {roomJid} {
+        unset -nocomplain JoinHeldTo($roomJid)
         if {![info exists JoinTimers($roomJid)]} return
         $self ArmJoinTimer $roomJid
     }
@@ -2975,8 +2984,7 @@ tacky::type tacky_muc {
                 return
             }
         }
-        unset -nocomplain JoinTimers($roomJid)
-        unset -nocomplain JoinArmedAt($roomJid)
+        unset -nocomplain JoinTimers($roomJid) JoinArmedAt($roomJid) JoinHeldTo($roomJid)
         if {![info exists Rooms($roomJid)]
                 || [dict get $Rooms($roomJid) joined]} return
         set nick [dict get $Rooms($roomJid) nick]
