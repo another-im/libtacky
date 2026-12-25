@@ -417,6 +417,8 @@ tacky::type tacky_webxdc {
 
     destructor {
         catch {$client bus unsubscribe $self}
+        # A send that waits for keys (Deliver).
+        cancel_instance_timers $selfns
     }
 
     method Db {} { [$client store] db }
