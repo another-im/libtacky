@@ -13779,7 +13779,8 @@ tacky::type tacky_message {
         # clear before it was, or before its room had said what it is
         # (EncryptsNow). A file of such a row went up in the clear: its
         # link is not sent into a chat that encrypts, the row fails with a
-        # word and the user sends the file again.
+        # word and the user sends the file again. Not in the channel: the file
+        # is up already, and failing its line there brings nothing back.
         if {[dict getdef $msg plaintext 0]} { dict set PlainByUser $oid 1 } else { dict unset PlainByUser $oid }
         if {$encMode eq "" && ([$self MustEncrypt $chatJid] || [$self EncryptsNow $chatJid $oid])} {
             if {[$self MatrixRoutes $chatJid]} {
