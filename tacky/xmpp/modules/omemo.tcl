@@ -8862,6 +8862,13 @@ tacky::type tacky_omemo {
                 "whether a gateway serves $room is not known yet"
         }
         $self RoomEntry $room
+        # Those in a room know who wrote from outside it by the occupant id
+        # it stamps, or not at all: with none the line would reach them and
+        # be read by nobody. It goes once we are in.
+        if {$alone && (([catch {$client muc TrustsOccupantId $room} ids]) || !$ids)} {
+            $self ChannelWait $room "written from outside the room" \
+                "the people there could not read it; join the room to write"
+        }
         set list [$self RoomMemberList $room]
         if {$alone && [$client muc MembersStale $room]} { set list none }
         if {$list in {none pending}} {

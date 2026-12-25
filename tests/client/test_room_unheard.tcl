@@ -1582,6 +1582,32 @@ test room-unheard-line-to-a-followed-private-room {a private room followed over 
         lappend out [::t::wire] [expr {$::t::ROMEO in [apply $keyed]}]
     } -result {{{} {}} 1 omemo 1 {{} {}} 0}
 
+foreach joins {1 0} {
+    test room-unheard-line-to-a-followed-room-with-no-occupant-ids-$joins "the same room, stamping no occupant ids, where nobody could tell who wrote from outside: the line waits; it goes once we are in it (1), or fails and says to join (0), and never leaves before" \
+        {*}$::t::common -body [string map [list %J $joins] {
+            set ROOM $::t::ROOM
+            set was $::xmpp::client::omemo::CHANNEL_WAIT_MS
+            set ::xmpp::client::omemo::CHANNEL_WAIT_MS 600
+            try {
+                ::t::followed [lsearch -all -inline -not -exact $::t::PRIVATE urn:xmpp:occupant-id:0]
+                c conn clear
+                c message send -chat $ROOM?join -body "XYZZY-line"
+                ::t::settle; ::t::settle
+                set out [list [lindex [::t::state XYZZY-line] 0] [::t::sealed] [::t::wire]]
+                if {%J} {
+                    c muc join -jid $ROOM -nick juliet
+                    ::t::plainSays [lsearch -all -inline -not -exact $::t::PRIVATE urn:xmpp:occupant-id:0]
+                    ::t::joinIn
+                } else {
+                    after 900 {set ::t::waited 1}; vwait ::t::waited
+                }
+                ::t::settle; ::t::settle
+                lappend out [lindex [::t::state XYZZY-line] 0] [::t::sealed]
+                lappend out [string match "*join the room to write*" $::_emitted]
+            } finally { set ::xmpp::client::omemo::CHANNEL_WAIT_MS $was }
+        }] -result [list pending 0 {{} {}} {*}[if {$joins} {list pending 1 0} else {list failed 0 1}]]
+}
+
 test room-unheard-line-to-a-followed-room-that-keeps-its-lists {the same, the room refusing its lists to who is not in it: the line fails with the reason in time, never in the clear and not left waiting without a word} \
     {*}$::t::common -body {
         set ROOM $::t::ROOM
