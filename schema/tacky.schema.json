@@ -217,14 +217,24 @@
         "version": {"type": "int", "required": true}
       }
     },
+    "BackupRestored": {
+      "doc": "A backup restored (BackupSummary's fields, and `enabled`).",
+      "kind": "object",
+      "open": true,
+      "fields": {
+        "accounts": {"type": "list<string>", "required": true, "doc": "The account JIDs it carries."},
+        "bytes": {"type": "int", "required": true, "doc": "The size of the restored files."},
+        "enabled": {"type": "list<string>", "required": true, "doc": "Since 1.5.0. The accounts the backup had enabled, whatever `enable` made of them. Only this reply says it: with `enable` 0 every account is stored disabled."},
+        "entries": {"type": "list<BackupEntry>"}
+      }
+    },
     "BackupSummary": {
-      "doc": "A backup written or restored.",
+      "doc": "A backup written.",
       "kind": "object",
       "open": true,
       "fields": {
         "accounts": {"type": "list<string>", "required": true, "doc": "The account JIDs it carries."},
         "bytes": {"type": "int", "required": true, "doc": "The size of the file."},
-        "enabled": {"type": "list<string>", "doc": "Of `storage import` (since 1.5.0): the JIDs of the accounts the backup had enabled, whatever `enable` made of them."},
         "entries": {"type": "list<BackupEntry>"}
       }
     },
@@ -6164,7 +6174,7 @@
         },
         "set_online": {
           "kind": "notify",
-          "doc": "Whether the host has a network (LIVENESS.md §9). The word holds for every account, also one added, enabled, restored or unlocked later (since 1.5.0 for its first connection too). It is a word about the network and does not keep an account offline: a session still tries by itself, every minute, every ten while the app is inactive, sooner while a session can be resumed, and at once on `network_changed`, since a system can say \"no network\" wrongly. An account that must not connect has to be disabled (`account disable`, `storage import` with `enable` 0).",
+          "doc": "Whether the host has a network (LIVENESS.md §9). The word holds for every account, also one added, enabled, restored or unlocked later. It is a word about the network and holds back no connection the host asks for: an account that is added enabled, enabled, restored, resumed or unlocked connects at once whatever was said, and where that fails it waits as `offline`. While it waits it still tries by itself, since a system can say \"no network\" wrongly: after 5, 10, 20 and then every 60 seconds at first, later every minute, every ten while the app is inactive. An account that must not connect has to be disabled (`account disable`, `storage import` with `enable` 0).",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": false, "doc": "One account; every enabled account when left out."},
@@ -14266,12 +14276,12 @@
           "doc": "Restore a backup onto a fresh install (no accounts, not encrypted). The restored store is encrypted under `passphrase`, whether the file was sealed or plain. A restored install is a new device: messages, roster, bookmarks, settings and the trust in contacts' keys are back; the user-agent id, the FAST and OAuth tokens, the account's own OMEMO, Matrix and OpenPGP keys and sessions, secret chats, push registrations (the host calls `push enable` again) and the caches are not. The enabled accounts connect at once, the way they did: through their `proxy`, `tor` or `i2p` and with their `sasl2` (since 1.5.0; a backup written before says nothing of them, and its accounts connect directly). To ask the user or set a route first, restore with `enable` 0. A proxy's password is only in a sealed backup with passwords.",
           "since": "0.18.0-alpha1",
           "args": {
-            "enable": {"type": "bool", "required": false, "doc": "Since 1.5.0. Connect the accounts the backup had enabled; default 1. 0 restores every account disabled, and none connects before `account enable`; the reply's `enabled` names those the backup had enabled."},
+            "enable": {"type": "bool", "required": false, "doc": "Since 1.5.0. Connect the accounts the backup had enabled; default 1. 0 restores every account disabled, and none connects before `account enable`; the reply's `enabled` names those the backup had enabled, and nothing else does, so keep it until they are enabled."},
             "passphrase": {"type": "string", "required": true, "doc": "The backup's passphrase, which also encrypts the install; for a plain file, the new install's own."},
             "path": {"type": "string", "required": true, "doc": "The backup file."},
             "pin": {"type": "string", "required": false, "doc": "A PIN slot to add."}
           },
-          "reply": "BackupSummary"
+          "reply": "BackupRestored"
         },
         "info": {
           "kind": "request",

@@ -4,12 +4,12 @@ package require tacky::driver
 package require tacky::xmpp::client
 
 # What may make an account's first connection, counted by a listener in the
-# server's place. Two words hold it, and they differ:
+# server's place:
 #
-#   `conn set_online 0`  a word about the network. Every road's first dial
-#                        waits as an offline session does (session/liveness.tcl
-#                        OFFLINE_RETRY): until the host says there is one, or
-#                        for the hedge, a minute in front, ten away.
+#   `conn set_online 0`  a word about the network, which a system can say
+#                        wrongly: it holds back no dial the host asks for. One
+#                        that fails is tried again by the offline hold's short
+#                        steps (session/liveness.tcl OFFLINE_HOLD), away too.
 #   a disabled account   no road dials it before `account enable`, however
 #                        long: what `storage import -enable 0` restores.
 
@@ -24,8 +24,9 @@ proc ::tacky {args} {}
 
 proc fd_accept {sock args} {
     incr ::fd_hits
-    # Held open and never answered: one dial is one connection.
-    lappend ::fd_open $sock
+    # Held open and never answered, one dial is one connection; hung up on,
+    # the dial has failed.
+    if {$::fd_hangup} { close $sock } else { lappend ::fd_open $sock }
 }
 proc fd_install {} {
     set at [file join $::fd_root i[incr ::fd_n]]
@@ -63,6 +64,12 @@ proc fd_dialled {} {
     while {!$::fd_hits && [clock milliseconds] < $until} { fd_hits 20 }
     return [expr {$::fd_hits > 0}]
 }
+# The same for the first failure to be waited out: the session is offline.
+proc fd_failed {} {
+    set until [expr {[clock milliseconds] + 10000}]
+    while {[[t client $::fd_acc] conn state] ne "offline" && [clock milliseconds] < $until} { fd_hits 20 }
+    return [[t client $::fd_acc] conn state]
+}
 # The sessions' clock moved on, and every deadline looked at.
 proc fd_later {ms} {
     incr ::fd_shift $ms
@@ -72,6 +79,7 @@ proc fd_later {ms} {
 set fd_setup {
     set ::fd_root [file tempdir]
     set ::fd_n 0; set ::fd_hits 0; set ::fd_open {}; set ::fd_shift 0
+    set ::fd_hangup 0
     set fd_server [socket -server fd_accept -myaddr 127.0.0.1 0]
     set ::fd_port [lindex [fconfigure $fd_server -sockname] 2]
     rename ::tacky::xmpp::session::liveness::Now ::fd_now
@@ -176,49 +184,57 @@ foreach {road what} {
     call_tier    {the call tier's start}
     main_tier    {the main tier opened over the call tier}
 } {
-    test first-dial-no-network-$road "$what waits for the network the host said is missing, and dials when it is back" \
+    test first-dial-no-network-$road "$what dials at once though the host said there is no network; a dial that fails waits offline and goes again after five seconds" \
         -setup $fd_setup -cleanup $fd_cleanup -body {
+            set ::fd_hangup 1
             fd_road_$road
-            set out [list [fd_hits] [[t client $fd_acc] conn state]]
-            t conn set_online -online 1
+            set out [list [fd_dialled] [fd_failed]]
+            set ::fd_hits 0
+            fd_later 4000
+            lappend out [fd_hits]
+            fd_later 1500
             lappend out [fd_dialled]
-        } -result {0 offline 1}
+        } -result {1 offline 0 1}
 }
 
-test first-dial-no-network-hedge {the word is about the network, no lock: the first dial comes after a minute by itself, and after ten while the user is away} \
+test first-dial-failed-steps {an account that never connected, the user away and the host's word 0 (a process a push woke), tries again after 5, 10, 20 and 60 seconds, not after ten minutes} \
     -setup $fd_setup -cleanup $fd_cleanup -body {
-        fd_road_import
-        fd_later 59000
-        set out [fd_hits]
-        fd_later 1500
-        lappend out [fd_dialled]
-        t destroy
-        set ::fd_hits 0; set ::fd_shift 0
+        set ::fd_hangup 1
         fd_install
         t conn set_active -active 0
         t conn set_online -online 0
         t storage import -path [fd_backup] -passphrase pw
-        fd_later 540000
-        lappend out [fd_hits]
-        fd_later 61000
-        lappend out [fd_dialled]
-    } -result {0 1 0 1}
+        set out [list [fd_dialled] [fd_failed]]
+        foreach step {5000 10000 20000 60000 60000} {
+            set ::fd_hits 0
+            fd_later [expr {$step - 1000}]
+            lappend out [fd_hits 150]
+            fd_later 1200
+            lappend out [fd_dialled]
+            fd_failed
+        }
+        set out
+    } -result {1 offline 0 1 0 1 0 1 0 1 0 1}
 
-test first-dial-no-network-asked-again {a second connect while the first waits puts the hedge off no further} \
+test first-dial-asked-again {`account connect` while a failed first dial waits goes at once} \
     -setup $fd_setup -cleanup $fd_cleanup -body {
+        set ::fd_hangup 1
         fd_road_enable
-        fd_later 40000
+        set out [list [fd_dialled] [fd_failed]]
+        set ::fd_hits 0
         t account connect -acc $fd_acc
-        fd_later 21000
-        fd_dialled
-    } -result 1
+        lappend out [fd_dialled]
+    } -result {1 offline 1}
 
-test first-dial-network-changed {`conn network_changed` ends the wait of an enabled account, as it does an offline session's} \
+test first-dial-network-back {`conn set_online 1` ends the wait of a failed first dial} \
     -setup $fd_setup -cleanup $fd_cleanup -body {
+        set ::fd_hangup 1
         fd_road_import
-        t conn network_changed
-        fd_dialled
-    } -result 1
+        set out [list [fd_dialled] [fd_failed]]
+        set ::fd_hits 0
+        t conn set_online -online 1
+        lappend out [fd_dialled]
+    } -result {1 offline 1}
 
 # -- a disabled account -------------------------------------------------------------
 

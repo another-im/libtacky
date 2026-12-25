@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 717 methods, 267 events, 270 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 717 methods, 267 events, 271 types.
 
 ## Contents
 
@@ -343,12 +343,13 @@ first connection, restore with `enable` 0 (since 1.5.0):
 
 1. `storage import` with `enable` 0. Every account is restored disabled, and
    none connects. The reply's `enabled` lists the accounts that were enabled
-   in the backup.
+   in the backup. Nothing else says it, so store the list until step 3 is
+   done.
 2. `account set` with the route, for each account that needs one.
 3. `account enable` for each account in that list.
 
-Do not use `conn set_online` for this. It says whether there is a network,
-and an account that waits for one still tries by itself after a minute.
+Do not use `conn set_online` for this. It says whether there is a network and
+does not hold back an account's first connection.
 
 ### Two tiers
 
@@ -596,7 +597,7 @@ The encrypted store: lock screen, unlock, encryption on and off, PIN and device 
     storage destroy {}                                          -> string
     storage encrypt {deviceKey?: base64, key?: base64, passphrase?: string, pin?: string} -> string
     storage export {path: string, format?: BackupFormat, passphrase?: string, passwords?: bool} -> BackupSummary
-    storage import {passphrase: string, path: string, enable?: bool, pin?: string} -> BackupSummary
+    storage import {passphrase: string, path: string, enable?: bool, pin?: string} -> BackupRestored
     storage info {}                                             -> StorageInfoReply
     storage inspect_backup {path: string}                       -> BackupInfo
     storage lock {}                                             -> string
@@ -615,9 +616,10 @@ The encrypted store: lock screen, unlock, encryption on and off, PIN and device 
 
     StorageCloseMainReply = {closed?: bool, pending?: string}
     BackupFormat = "sealed" | "plain"
-    BackupSummary = {accounts: [string], bytes: int, enabled?: [string], entries?: [BackupEntry],
-                     ...}
+    BackupSummary = {accounts: [string], bytes: int, entries?: [BackupEntry], ...}
     BackupEntry = {size?: int, ...}
+    BackupRestored = {accounts: [string], bytes: int, enabled: [string], entries?: [BackupEntry],
+                      ...}
     StorageInfoReply = {autolock?: int, autolockVerified?: bool, foundPlaintext?: bool,
                         hardware?: [string], lockedBy?: string, mainHardware?: [string],
                         mainSlots?: [string], slots?: [string], split?: bool, tier?: string, ...}
@@ -651,9 +653,11 @@ The encrypted store: lock screen, unlock, encryption on and off, PIN and device 
 
 `BackupFormat`: Which file `storage export` writes.
 
-`BackupSummary`: A backup written or restored. `accounts`: The account JIDs it carries. `bytes`: The size of the file. `enabled`: Of `storage import` (since 1.5.0): the JIDs of the accounts the backup had enabled, whatever `enable` made of them.
+`BackupSummary`: A backup written. `accounts`: The account JIDs it carries. `bytes`: The size of the file.
 
 `BackupEntry`: One store inside a backup.
+
+`BackupRestored`: A backup restored (BackupSummary's fields, and `enabled`). `accounts`: The account JIDs it carries. `bytes`: The size of the restored files. `enabled`: Since 1.5.0. The accounts the backup had enabled, whatever `enable` made of them. Only this reply says it: with `enable` 0 every account is stored disabled.
 
 `StorageInfoReply`: A reply or event object; fields not listed arrive as strings. `autolockVerified`: Whether the last unlock found the autolock delay set with the key. False when it was edited in the keyring file, changed by a slot deleted from it, set while locked, or carried over from an older keyring. libtacky runs no timer: the host locks after `autolock` itself, and decides whether to trust an unvouched value (ask the user, lock sooner). True before any unlock in this process. `foundPlaintext`: Since 1.3.5; present, and true, only when this start found accounts.db opening with no key beside its keyring(s) though no decrypt left it so (a file restored or put there, or a decrypt of an older version cut short): the keyrings were moved aside, never deleted (`<name>.orphan-<microseconds>` beside them, so the keys stay recoverable), and the store opened plaintext; told as `storage <FoundPlaintext>` too. A host that keeps its stores encrypted encrypts again and tells the person. Gone again once the store is encrypted, restored or destroyed. `lockedBy`: Why the store is locked: `startup` (found locked at start), `manual` (the host's `lock`), "" while not locked. `mainHardware`: Since 1.0.4. The main keyring's slots that need the 32 bytes the device holds (K2); on a store not split, `hardware`. `mainSlots`: Since 1.0.4. The main keyring's slots; on a store not split, `slots`. `split`: Since 1.0.4. Whether the store is in two tiers: accounts.db (the call tier) and the per-account stores (the main tier, keyring data.keys) under keys of their own. `tier`: Since 1.0.4. What is open: `none` (plaintext or locked), `call` (accounts.db only) or `main` (everything; an unlocked store that is not split).
 
@@ -974,7 +978,7 @@ The connection: the host's lifecycle words (suspend, resume, network, activity) 
 - `pull`: Re-emit the session's current state as the event named, for a host that attaches late.
 - `resume`: Come back from `suspend`: resume the held session, or bind afresh. Fanned out without -acc, like network_changed.
 - `set_active`: XEP-0352: whether the user is looking; remembered for accounts built later. The fan-out form (no -acc) is what every host sends; it is remembered for accounts built later. It is also what chats looking means by an active app, and becoming active reads the views chats view held meanwhile.
-- `set_online`: Whether the host has a network (LIVENESS.md §9). The word holds for every account, also one added, enabled, restored or unlocked later (since 1.5.0 for its first connection too). It is a word about the network and does not keep an account offline: a session still tries by itself, every minute, every ten while the app is inactive, sooner while a session can be resumed, and at once on `network_changed`, since a system can say "no network" wrongly. An account that must not connect has to be disabled (`account disable`, `storage import` with `enable` 0). As set_active: fanned out without -acc and remembered.
+- `set_online`: Whether the host has a network (LIVENESS.md §9). The word holds for every account, also one added, enabled, restored or unlocked later. It is a word about the network and holds back no connection the host asks for: an account that is added enabled, enabled, restored, resumed or unlocked connects at once whatever was said, and where that fails it waits as `offline`. While it waits it still tries by itself, since a system can say "no network" wrongly: after 5, 10, 20 and then every 60 seconds at first, later every minute, every ten while the app is inactive. An account that must not connect has to be disabled (`account disable`, `storage import` with `enable` 0). As set_active: fanned out without -acc and remembered.
 - `suspend`: The host is about to freeze: drop every socket without a footer and wait to be resumed. Fanned out without -acc, like network_changed.
 
 Internal, the modules' own plumbing rather than an API: `csi_supported`, `durable`, `features`, `inline`, `state`, `status`.
@@ -5262,9 +5266,9 @@ has `relink` set to 1; link the device again.
 - `account disable` disconnects and keeps the account.
 - `conn suspend` and `conn resume` are for an app going to the background.
 - `conn set_online` tells the sessions whether there is a network. It does not
-  keep an account offline: without a network a session still tries every
-  minute, or every ten minutes while the app is inactive. An account that
-  must not connect has to be disabled.
+  keep an account offline: an account that is enabled, restored or resumed
+  tries to connect at once all the same. An account that must not connect has
+  to be disabled.
 
 # Tcl reference
 
