@@ -13,6 +13,17 @@ ejabberd's relative, runs apart (`make test-tacky-mongooseim`, or
 `tests/servers/sharded.sh mongooseim`) and informs the gate without failing
 it; its gaps are filled where that is cheap.
 
+The ejabberd rig runs ProcessOne's 26.12 with the modules of
+[anotherim-server](https://dev.another.im/another-im/anotherim-server)
+202612.1 (Client Access Management, Megolm's claim service), when that image
+is on the machine; `EJABBERD_SERVER_IMAGE=` leaves them out. An older
+release: `XMPP_IMAGE=ghcr.io/processone/ejabberd:26.09`.
+
+`XMPP_APUSH=1` starts anotherim-server's own image instead, ejabberd's or
+Prosody's, with its push module on: `test_push_ours.tcl` runs there alone, and
+`test_push_wakes.tcl` on any of them. `RIG_RESTARTS=_build/restarts` lets a
+suite have the server started again.
+
 The Matrix gateway suites (`test_matrix_gateway.tcl`,
 `test_matrix_key_backup.tcl`) run on every rig: each brings up a Matrix
 gateway (an XEP-0114 component) of its own on the server's component
