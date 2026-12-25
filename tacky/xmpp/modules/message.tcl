@@ -1290,7 +1290,7 @@ tacky::type tacky_message {
             $gwhistory afterCatchup
             $self AskAdmitted
         }
-        if {$Live && !$Restarting} { $self SeamsSoon }
+        if {$Live && !$Restarting} { $self SeamsSoon $jid }
         # The account's walk or a room's has ended: the next rooms in line
         # walk now.
         if {$jid eq "" || [dict exists $RoomWalking $jid]} {
@@ -2922,18 +2922,12 @@ tacky::type tacky_message {
     method PlaceCatchupFloorHoles {mins {firsts {}}} {
         dict for {jid minTs} $mins {
             set sid [dict getdef $firsts $jid ""]
-            if {$sid ne "" && [$self StampTaken $jid $minTs $sid]} {
+            if {$sid ne "" && [$messagestore stampTaken $jid $minTs $sid]} {
                 $self AddSeam $jid older $sid $minTs
             } else {
                 $self MarkEdge $jid older $minTs $sid
             }
         }
-    }
-
-    # Whether a row other than the one the archive calls $sid stands at $ts.
-    method StampTaken {jid ts sid} {
-        set at [$messagestore rowAt $jid $ts]
-        expr {$at ne "" && [dict getdef $at server_id ""] ne $sid}
     }
 
     # A hole $direction of the row of $jid at $ts, or, where the rows stand
@@ -2952,14 +2946,22 @@ tacky::type tacky_message {
     # place says nothing of what the archive holds between them. So it is
     # remembered by the archive's id, and read as soon as the chat's sync is
     # over, up to where a hole has its place or the archive ends. Kept in the
-    # store (module message_seam, chat -> {{direction id stamp} ...}) until
-    # then: what is refused or cut off is asked again after the next sync.
+    # store (module message_seam, chat -> {{direction id stamp ?refused?}
+    # ...}) until then: what is refused or cut off is asked again after the
+    # next sync. One refused SeamRefusedMax times ends as a hole in the
+    # nearest free place, which a page back asks for. A room's is asked while
+    # we are in it, and a chat's with the rows is gone with them.
     typevariable SEAMS message_seam
     typevariable SeamPagesMax 40
+    typevariable SeamRefusedMax 10
+    # The chats read at a time, and those waiting their turn.
+    typevariable SeamAtOnce 4
+    variable SeamQueue {}
     # chat -> the number of the reading in flight.
     variable SeamOut {}
     variable SeamSeq 0
     variable SeamIdle ""
+    variable SeamWant {}
 
     method Seams {jid} {
         if {[catch {[$client store] module_get_text [$client account_id] $SEAMS $jid} text]} { return {} }
@@ -2973,29 +2975,53 @@ tacky::type tacky_message {
     }
 
     method AddSeam {jid direction sid ts} {
-        set seam [list $direction $sid $ts]
         set seams [$self Seams $jid]
-        if {$seam ni $seams} { $self PutSeams $jid [lappend seams $seam] }
+        foreach seam $seams { if {[lrange $seam 0 2] eq [list $direction $sid $ts]} return }
+        $self PutSeams $jid [lappend seams [list $direction $sid $ts]]
         jlog debug "$jid: the archive is unread $direction of '$sid' and no hole fits there; asked for"
-        $self SeamsSoon
+        $self SeamsSoon $jid
     }
 
-    method SeamsSoon {} {
+    # Read the seams of $jid, or every chat's (""), once the event loop is
+    # idle: a sync has settled (CatchupSettled), or one was added.
+    method SeamsSoon {jid} {
+        dict set SeamWant $jid 1
         if {$SeamIdle eq ""} { set SeamIdle [tacky::clock after idle [mymethod ReadSeams]] }
     }
 
-    # Read the seams of every chat whose sync is over (CatchupSettled).
     method ReadSeams {} {
         set SeamIdle ""
+        set want $SeamWant
+        set SeamWant {}
         if {!$Live || $AccountArchive eq "0"} return
-        if {[catch {[$client store] module_prefix [$client account_id] $SEAMS} rows]} return
-        foreach {jid _} $rows {
-            if {[dict exists $SeamOut $jid] || [$self Quiet $jid]} continue
+        if {[dict exists $want ""]} {
+            if {[catch {[$client store] module_prefix [$client account_id] $SEAMS} rows]} return
+            set want $rows
+        }
+        dict for {jid _} $want {
+            if {![llength [$self Seams $jid]]} continue
+            if {![dict exists $SeamOut $jid] && $jid ni $SeamQueue} { lappend SeamQueue $jid }
+        }
+        $self PumpSeams
+    }
+
+    method PumpSeams {} {
+        while {[dict size $SeamOut] < $SeamAtOnce && [llength $SeamQueue]} {
+            set SeamQueue [lassign $SeamQueue jid]
+            # (one in the middle of a sync is asked at its end)
+            if {[$self Quiet $jid]} continue
+            if {[IsRoomChatJid $jid] && ![$client muc InRoomNow [RoomOfChat $jid]]} continue
             # (a chat deleted or cleared since: what it held is not brought back)
             if {![$messagestore hasChat $jid] || [$messagestore cleared $jid]} { $self PutSeams $jid {}; continue }
             dict set SeamOut $jid [incr SeamSeq]
             $self AskSeam $jid $SeamSeq 1 0
         }
+    }
+
+    # The reading of $jid's seams is over for now.
+    method SeamDone {jid} {
+        dict unset SeamOut $jid
+        $self PumpSeams
     }
 
     method AskSeam {jid run page count} {
@@ -3016,8 +3042,8 @@ tacky::type tacky_message {
     method OnSeam {jid run page count mamResult} {
         if {[dict getdef $SeamOut $jid ""] ne $run} return
         set seams [$self Seams $jid]
-        if {![llength $seams]} { dict unset SeamOut $jid; return }
-        lassign [lindex $seams 0] direction sid ts
+        if {![llength $seams]} { $self SeamDone $jid; return }
+        lassign [lindex $seams 0] direction sid ts refused
         if {[dict exists $mamResult error]} {
             if {[dict getdef $mamResult error_condition ""] eq "item-not-found" && $sid ne ""} {
                 # The archive dropped the row: by its stamp then.
@@ -3025,8 +3051,19 @@ tacky::type tacky_message {
                 $self AskSeam $jid $run $page $count
                 return
             }
-            if {[NoArchiveError $mamResult]} { $self PutSeams $jid {} }
-            dict unset SeamOut $jid
+            if {[NoArchiveError $mamResult]} {
+                set seams {}
+            } else {
+                set refused [expr {$refused eq "" ? 1 : $refused + 1}]
+                if {$refused >= $SeamRefusedMax} {
+                    $self HoleNear $jid $direction $sid $ts
+                    set seams [lrange $seams 1 end]
+                } else {
+                    lset seams 0 [list $direction $sid $ts $refused]
+                }
+            }
+            $self PutSeams $jid $seams
+            $self SeamDone $jid
             return
         }
         if {[$self PageWithheld $jid $mamResult]} { dict set mamResult messages {} }
@@ -3055,9 +3092,20 @@ tacky::type tacky_message {
                 return
             }
         }
-        dict unset SeamOut $jid
+        $self SeamDone $jid
         catch {$mds resolve $jid}
         if {$count} { $client emit message <CatchupDone> -jid $jid -count $count }
+    }
+
+    # A hole for a seam that cannot be read, in the first free place above
+    # its row for an `older` one, below it for a `newer` one: the page asked
+    # from there comes past what is missing.
+    method HoleNear {jid direction sid ts} {
+        lassign [expr {$direction eq "older" ? {1 newer} : {-1 older}}] step side
+        set at [$messagestore serverIdTs $jid $sid]
+        if {$at eq ""} { set at $ts }
+        while {[$messagestore rowAt $jid [expr {$at + $step}]] ne ""} { incr at $step }
+        $messagestore hole add $jid $side $at
     }
 
     # A hole at the far end of a seam's page, once that end lies in another
@@ -3070,7 +3118,7 @@ tacky::type tacky_message {
             if {$at eq ""} continue
             set us [$self FromServerClock [ParseTimestamp [xsearch $m forwarded -ns urn:xmpp:forward:0 \
                 delay -ns urn:xmpp:delay -get @stamp]]]
-            if {$us eq "" || abs($us - $ts) < 1000000 || [$self StampTaken $jid $us $id]} { return 0 }
+            if {$us eq "" || abs($us - $ts) < 1000000 || [$messagestore stampTaken $jid $us $id]} { return 0 }
             return [$messagestore hole add $jid $direction $at]
         }
         return 0
@@ -4146,6 +4194,7 @@ tacky::type tacky_message {
         set Live 0
         set DroppedAsking {}
         set SeamOut {}
+        set SeamQueue {}
         dict for {id st} $OpState { dict unset OpState $id deadline }
         $mds down
         $self NoteActivity 1

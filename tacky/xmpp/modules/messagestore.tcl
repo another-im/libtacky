@@ -3213,6 +3213,14 @@ tacky::type tacky_messagestore {
               AND server_id != '' AND server_id=$serverId ORDER BY +timestamp LIMIT 1}
     }
 
+    # Whether $ts of the chat is taken, by anything but the row the archive
+    # calls $serverId.
+    method stampTaken {chatJid ts serverId} {
+        set ts [Int $ts]
+        Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
+            AND chat_jid=$chatJid AND timestamp=$ts AND server_id != $serverId}
+    }
+
     # serverIdTs, or the stamp of a message a run counts by that id: where
     # another device of ours, which read it, says it is (mds.tcl).
     method readPointTs {chatJid serverId} {
