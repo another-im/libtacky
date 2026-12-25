@@ -32,6 +32,9 @@
 tacky::type tacky_setting {
     # tacky_setting_memo's: its depth, and {client key} -> {failed value}.
     typevariable MemoDepth 0
+    # Counts the writes, for a reader that keeps a value between stanzas
+    # (client.tcl WithinSize).
+    typevariable Epoch 0
     typevariable Memo {}
     option -store -default ""
     option -owner -default ""
@@ -176,6 +179,7 @@ tacky::type tacky_setting {
         # and a UI that writes a preference and immediately reads it back must
         # not see the old value.
         $options(-store) commit [list [$self PutOp $key $value]]
+        incr ::tacky_setting::Epoch
         $options(-owner) emit setting <Changed> -key $key -value $value {*}$args
         if {$options(-onchange) ne ""} {
             {*}$options(-onchange) $key $value
