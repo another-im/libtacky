@@ -78,6 +78,14 @@ tacky::type tacky_serverclock {
         return $v
     }
 
+    # How far the offset in hand may be off (settle_offset), kept beside it;
+    # 0 for one kept without.
+    method heldSlack {} {
+        if {[catch {[$client store] module_get_text [$client account_id] message server_offset_slack} v]
+                || ![string is wide -strict $v]} { return 0 }
+        return $v
+    }
+
     # Whether this session's own answer is in: the offset in hand is then
     # this stream's measurement and not an earlier session's, which a
     # clock set since would have outdated (calls.tcl's stale verdict
@@ -128,19 +136,22 @@ tacky::type tacky_serverclock {
     method learn {} {
         if {$Asked || ![$message IsLive]} return
         set Asked 1
-        if {[catch {$client caps time -command [mymethod OnAnswer] \
+        if {[catch {$client caps time -slack 1 -command [mymethod OnAnswer] \
                 -onerror [list apply {{e} {}}]}]} return
     }
 
     method OnAnswer {answer} {
         set held [$self offset]
-        set off [settle_offset [expr {[dict get $answer offset_ms] * 1000}] $held]
+        set slack [expr {[dict getdef $answer slack_ms 0] * 1000}]
+        set off [settle_offset [expr {[dict get $answer offset_ms] * 1000}] $held $slack [$self heldSlack]]
         if {$off eq ""} {
             jlog warn "XEP-0202: the server's time is [dict get $answer offset_ms] ms from ours; not believed"
             return
         }
+        if {$off eq $held} { set slack [expr {min($slack, [$self heldSlack])}] }
         catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
-            [$client account_id] message server_offset $off]]}
+            [$client account_id] message server_offset $off] [::tacky::core::storage::op_module_put_text \
+            [$client account_id] message server_offset_slack $slack]]}
         set cs ""
         catch {set cs [$client cget -call-store]}
         keep_call_store_offset $cs [$client cget -jid] $off
@@ -195,15 +206,33 @@ tacky::type tacky_serverclock {
     # interop#88 bug 5), and held against a measurement now settled to 0
     # it was never let go. It counts as 0, and a measurement within the
     # deadband of none replaces it.
-    proc settle_offset {us old} {
+    #
+    # $slack is how far the measurement may be off: half its round trip, for
+    # the server wrote the answer anywhere in it. One that waited behind a
+    # flood (Openfire's offline store at the sign-in: asked and written at
+    # once, read 13.7 s later) measured 6.4 s of skew between two clocks that
+    # agreed, and 330 rows were filed that much late (2026-12-25). So the
+    # answer is a range, $us give or take $slack: an offset in hand, else
+    # none, that lies within it stays, and one outside moves to its nearest
+    # edge, which is all the answer proves. $oldSlack is the one in hand's:
+    # one learnt from a slow answer is no agreement to keep within the
+    # deadband, and a closer answer replaces it.
+    proc settle_offset {us old {slack 0} {oldSlack 0}} {
         # Past OffsetMaxUs it is no clock skew a device that can still
         # check our server's certificate has, but a server's broken
         # answer (a local time written as UTC): none.
         if {![plausible_offset $us]} { return "" }
         set band $::tacky_serverclock::OffsetDeadbandUs
+        set from [expr {[string is wide -strict $old] ? $old : 0}]
+        if {abs($us - $from) <= $slack} {
+            set us $from
+        } else {
+            set us [expr {$us > $from ? $us - $slack : $us + $slack}]
+        }
         if {abs($us) < $band} { set us 0 }
         if {[string is wide -strict $old] && abs($old) < $band} { set old 0 }
-        if {[string is wide -strict $old] && abs($us - $old) < $band} { return $old }
+        if {[string is wide -strict $old] && abs($us - $old) < $band
+                && !($oldSlack >= $band && $slack < $oldSlack)} { return $old }
         return $us
     }
 

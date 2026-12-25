@@ -698,12 +698,12 @@ tacky::type tacky_caps {
     # without <time/>, or one whose utc or tzo is no XEP-0082 time reaches
     # -onerror as text.
     method time {args} {
-        set opts [dict merge [dict create -to "" -command "" -onerror ""] $args]
+        set opts [dict merge [dict create -to "" -command "" -onerror "" -slack 0] $args]
         dict set opts -onerror [tacky_onerror $client caps time \
                 [dict get $opts -command] [dict get $opts -onerror]]
         set iqArgs [list -type get -payload [j time -ns urn:xmpp:time] \
             -command [mymethod OnTime [dict get $opts -command] \
-                [dict get $opts -onerror] [tacky::clock milliseconds]]]
+                [dict get $opts -onerror] [dict get $opts -slack] [tacky::clock milliseconds]]]
         # Our server is asked by its domain (XEP-0202 §4 example 1): an iq
         # with no `to` is the account's own, which the server hands to the
         # account's sessions, not to its time module (ejabberd mod_time
@@ -714,7 +714,7 @@ tacky::type tacky_caps {
         $client iq request {*}$iqArgs
     }
 
-    method OnTime {callback onerror sent stanza} {
+    method OnTime {callback onerror slack sent stanza} {
         set received [tacky::clock milliseconds]
         if {[xsearch $stanza -get @type] eq "error"} {
             if {$onerror ne ""} {
@@ -738,7 +738,11 @@ tacky::type tacky_caps {
         }
         set offset [expr {$us / 1000 - ($sent + $received) / 2}]
         if {$callback ne ""} {
-            {*}$callback [dict create tzo $tzo utc $utc offset_ms $offset]
+            set answer [dict create tzo $tzo utc $utc offset_ms $offset]
+            # Half the round trip, up, for who corrects by it: the answer
+            # was written anywhere in it (serverclock settle_offset).
+            if {$slack} { dict set answer slack_ms [expr {($received - $sent + 1) / 2}] }
+            {*}$callback $answer
         }
     }
 
