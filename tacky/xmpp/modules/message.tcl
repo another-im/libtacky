@@ -3520,12 +3520,15 @@ tacky::type tacky_message {
                         if {$fixedChatJid eq "" && !$ownRow && !$roomCopy
                                 && ![dict exists $pageWrote $fromBare]
                                 && [$self ArchiveStrangerBlocked $fromBare $chatJid $msgNode]} {
-                            jlog debug "MAM: message from $fromBare dropped: no subscription and messages_from_strangers is off"
-                            # A page further down this run may hold our message to
-                            # them (a walk newest-first): kept until the run ends.
-                            if {!$replay} {
-                                $self HoldStranger $fromBare $resultNode
-                                $self StrangerDropped add $fromBare
+                            # A carrier may know it for one of a group of ours.
+                            if {![$self CarrierAdmitted $chatJid $resultNode $msgNode]} {
+                                jlog debug "MAM: message from $fromBare dropped: no subscription and messages_from_strangers is off"
+                                # A page further down this run may hold our message to
+                                # them (a walk newest-first): kept until the run ends.
+                                if {!$replay} {
+                                    $self HoldStranger $fromBare $resultNode
+                                    $self StrangerDropped add $fromBare
+                                }
                             }
                             set rts [$self FromServerClock [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
                             if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
@@ -4300,6 +4303,20 @@ tacky::type tacky_message {
         if {[IsRoomChatJid $chatJid]} { return 0 }
         if {[string match */* $chatJid] && [$self IsKnownRoom $fromBare]} { return 0 }
         $self StrangerBlocked $fromBare $msgNode
+    }
+
+    # Whether a carrier ("Carriers") took a stranger's archived message for
+    # one of a group of ours, and filed it there.
+    method CarrierAdmitted {chatJid resultNode msgNode} {
+        if {![llength $Carriers]} { return 0 }
+        set ts [$self FromServerClock [ParseTimestamp \
+            [xsearch $resultNode forwarded -ns urn:xmpp:forward:0 delay -ns urn:xmpp:delay -get @stamp]]]
+        if {$ts eq ""} { return 0 }
+        set ids [list [xsearch $resultNode -get @id] "" [xsearch $msgNode origin-id -ns urn:xmpp:sid:0 -get @id]]
+        foreach mod $Carriers {
+            if {![catch {$client $mod Admitted $msgNode $ts [list $chatJid $ids server]} took] && $took} { return 1 }
+        }
+        return 0
     }
 
     # The bare JIDs whose messages the stranger rule dropped, live or from
@@ -20135,6 +20152,8 @@ tacky::type tacky_message {
     #   Passes STANZA            1 for a <message/> of ours that may be
     #                            written to a chat of its own (client.tcl write)
     #   Vouches BARE             1 for a sender it knows (IsStranger)
+    #   Admitted NODE TS {CHAT IDS CLOCK}  1 when a stranger's archived message
+    #                            was one of a group's, and is filed there
     #   senderUntrusted FROM FP  1, 0, or "" when it is no signer of its own
     #
     # A chat it ever sealed (MarkCarried, kept in the store) takes nothing

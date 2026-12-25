@@ -471,3 +471,29 @@ test chatmail-read-says-how-long-a-cut-text-was {
 } -result {{2 0 1} {131072 0 1} {131072 131073 1} {131072 1048579 1} {2 0 1} {128031 528066} {131072 0 1} {524291 0 1}}
 
 cleanupTests
+
+# ---- in a browser worker --------------------------------------------------------
+
+test chatmail-large-mails-in-a-browser-worker {
+    under -transfer memory -transfer-sealed 1, where the page moves only ciphertext the library made or opens itself: a contact's mail by url is fetched and opened, our own over the inline limit is put up and written by url; the page is handed nothing in the clear
+} {*}[::mf::makeEnv {} {-transfer memory -transfer-sealed 1}] -body {
+    ::cf::hello
+    set bytes [string repeat "the letter's bytes " 4000]
+    set id [::cf::id]
+    ::cf::feed [::cf::stanza $id [::cf::mime $id "look" [list text/plain letter.txt $bytes]] bob https://upload.example.org/get/9/a.pgp]
+    set r [lindex [::cf::rows] end]
+    set out [list [dict get $r body] [dict get $r unreadable] [::cf::here $r] [lrange [::cf::file $r] 0 2]]
+    set ::_emitted {}
+    set ::mf::Handled {}
+    set path [makeFile "" big.txt]
+    set f [open $path wb]; puts -nonewline $f [::tacky::crypto::random 45000][::tacky::crypto::random 45000]; close $f
+    c message send_file -chat [::cf::bob] -path $path -name big.txt -mime application/octet-stream
+    ::mf::pump
+    set m [lindex [::mf::mails c] end]
+    set puts [lmap e $::_emitted {
+        if {[lindex $e 0] ne "file" || [lindex $e 1] ne "<Transfer>" || [dict get [lrange $e 2 end] -method] ne "PUT"} continue
+        lrange $e 2 end
+    }]
+    lappend out [llength $puts] [string match https://* [xsearch $m mail encrypted -get @url]] \
+        [string match *big.txt* $puts]
+} -result {look {} 1 {letter.txt text/plain 76000} 1 1 0}

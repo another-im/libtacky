@@ -365,10 +365,13 @@ proc ::mf::keys {} {
 
 proc ::mf::owner {args} { [info object namespace ::tacky]::backend {*}$args }
 
-proc ::mf::makeEnv {{setup {}}} {
+# BACKEND the backend's transfer options: the host's, or the browser worker's
+# shape ({-transfer memory -transfer-sealed 1}); `transfers` is the host's part
+# of either.
+proc ::mf::makeEnv {{setup {}} {backend {-transfer host}}} {
     set cdir [file join [::tcltest::temporaryDirectory] chatmail-c]
     file mkdir [file join $cdir data] [file join $cdir cache]
-    tacky_env -mock conn -capture-emit 1 -backend-args {-transfer host} \
+    tacky_env -mock conn -capture-emit 1 -backend-args $backend \
         -backend-client [list -host example.net -port 5222 -username ann -password pass -resource phone \
             -owner ::mf::owner -data-dir [file join $cdir data] -cache-dir [file join $cdir cache]] \
         -extra-setup [string cat {

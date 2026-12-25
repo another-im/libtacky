@@ -229,7 +229,15 @@ tacky::type tacky_http {
         return
     }
 
-    method download {args} {
+    method download {args} { $self Download 0 {*}$args }
+
+    # A download of ciphertext the library opens itself (chatmail.tcl's mail
+    # by url, whose key is in no url): a sealed transfer (transfer.tcl
+    # -sealed), which the browser worker's host moves where it moves no other
+    # file. Not a host's method, as file.tcl's UploadSealed is not.
+    method DownloadSealed {args} { $self Download 1 {*}$args }
+
+    method Download {sealed args} {
         array set o [$self Options download {-url "" -path "" -max_bytes 0 -headers {}
             -timeout_ms 0 -acc "" -auto 0 -from "" -occupant_id "" -sticker 0 -id ""
             -keep_partial 0 -resume 0} $args]
@@ -294,7 +302,7 @@ tacky::type tacky_http {
                 -keep [string is true $o(-keep_partial)] \
                 -method GET -url $o(-url) -file $dest -headers $o(-headers) \
                 -timeout [$self Deadline $o(-timeout_ms)] -max-bytes $max \
-                -acc $o(-acc) {*}$rule
+                -acc $o(-acc) -sealed $sealed {*}$rule
         } err opts]} {
             if {$scratch ne ""} { catch {file delete -- $scratch} }
             return -options $opts $err

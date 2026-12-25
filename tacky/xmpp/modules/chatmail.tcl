@@ -1259,7 +1259,10 @@ tacky::type tacky_chatmail {
                 set StepTaken 0
                 # Or it is a contact's, from an address we do not know: its
                 # key says so.
-                if {[$self Joining] || [$self Listed]} { $self TurnedIn $stanza [$self Open $stanza steps] }
+                # Or it is of a group of ours, which only the opened mail says.
+                if {[$self Joining] || [$self Listed] || [$self Fellow $mail]} {
+                    $self TurnedIn $stanza [$self Open $stanza steps]
+                }
                 return $StepTaken
             }
             set node [$self Open $stanza live]
@@ -1274,6 +1277,36 @@ tacky::type tacky_chatmail {
         if {!$stranger} { $self LearnOuter $stanza $mail }
         return 0
     }
+
+    # Whether MAIL's envelope names a member of a group of ours: the gateway
+    # hands a group's mail over as its sender's own (mail-0.md section 4, it
+    # cannot read which group it is of), and most members of a group are
+    # nobody's contacts. What is let in is judged by its signature, once
+    # opened (Open).
+    method Fellow {mail} {
+        set a [string tolower [xsearch $mail -get @from]]
+        if {$a eq "" || $a eq [$client bare]} { return 0 }
+        foreach k [dict keys $St group/*] {
+            set g [dict get $St $k]
+            if {[dict getdef $g by ""] eq "" && $a in [dict getdef $g members {}]} { return 1 }
+        }
+        return 0
+    }
+
+    # A stranger's archived STANZA (message.tcl, before it drops it): 1 when
+    # it was a group's mail and is filed there. TS and AT are what
+    # decryptForwarded has.
+    method Admitted {stanza ts at} {
+        set mail [MailNode $stanza]
+        if {$mail eq "" || ![$self FromGateway $stanza] || [$self OwnStanza $stanza]
+                || ![$self IsEncrypted $mail] || ![$self Fellow $mail]} { return 0 }
+        set GroupTaken 0
+        $self Open $stanza [list steps $ts {*}$at]
+        set Turned ""
+        return $GroupTaken
+    }
+    # Whether the stranger's mail just opened was filed in a group.
+    variable GroupTaken 0
 
     # Whether the stranger's mail just opened was a SecureJoin step.
     variable StepTaken 0
@@ -1412,7 +1445,9 @@ tacky::type tacky_chatmail {
         if {![string match -nocase https://* $url]} { return -code error "a ciphertext not on https" }
         # A step is small; a stranger has us fetch nothing, but from an
         # address a key we hold lists.
-        if {[lindex $ctx 0] eq "steps" && ![$self Listed [string tolower [xsearch $mail -get @from]]]} { return -code error "a stranger's ciphertext by url" }
+        # or a member of a group of ours.
+        if {[lindex $ctx 0] eq "steps" && ![$self Fellow $mail]
+                && ![$self Listed [string tolower [xsearch $mail -get @from]]]} { return -code error "a stranger's ciphertext by url" }
         set size [xsearch $enc -get @size]
         set max $::tacky::xmpp::client::chatmail::FETCH_MAX
         if {[string is entier -strict $size] && $size > $max} { return -code error "the message is too large" }
@@ -1437,7 +1472,7 @@ tacky::type tacky_chatmail {
             dict set FetchIds $url $id
             if {[catch {
                 file mkdir [file dirname $part]
-                [$client cget -owner] http download -id $id -url $url -max_bytes $max -path $part \
+                [$client cget -owner] http DownloadSealed -id $id -url $url -max_bytes $max -path $part \
                     {*}$acc -command [$self Cb OnFetched $url $part] -onerror [$self Cb OnFetchFailed $url $part]
             } err]} {
                 $self OnFetchFailed $url $part $err
@@ -1515,7 +1550,7 @@ tacky::type tacky_chatmail {
                 || [llength [dict keys $St wait/*]] >= $::tacky::xmpp::client::chatmail::WAITS_MAX} return
         set xml [::tacky::core::xml::write [dict replace $stanza ns [StanzaNs $stanza]]]
         if {[string length $xml] > 65536} return
-        $self Put wait/$id [dict create xml $xml kind [lindex $ctx 0]]
+        $self Put wait/$id [dict create xml $xml kind [lindex $ctx 0] ctx $ctx]
     }
     method WaitOver {stanza} { $self Del wait/[xsearch [MailNode $stanza] -get @id] }
 
@@ -1526,8 +1561,9 @@ tacky::type tacky_chatmail {
             if {[catch {::tacky::core::xml::parse [dict get $w xml]} stanza]} { $self Del $k; continue }
             set url [xsearch $stanza mail encrypted -get @url]
             if {[dict exists $Fetching $url]} continue
-            set node [$self Open $stanza [dict get $w kind]]
-            if {$node ne ""} { $self HandOn $stanza [dict get $w kind] $node }
+            set ctx [dict getdef $w ctx [dict get $w kind]]
+            set node [$self Open $stanza $ctx]
+            if {$node ne ""} { $self HandOn $stanza $ctx $node }
         }
     }
 
@@ -1540,6 +1576,9 @@ tacky::type tacky_chatmail {
         set gone [regexp {status 4(04|10)|too.?large|over|exceed} $why]
         foreach w [$self FetchOver $url $part] {
             lassign $w stanza ctx
+            # Of a stranger there is no row yet that could wait: the mail
+            # itself is kept (Wait) and fetched again at the next sign-in.
+            if {[lindex $ctx 0] eq "steps" && !$gone} continue
             set node [$self Unreadable $stanza "the message could not be fetched" [expr {!$gone}]]
             if {[lindex $ctx 0] eq "archive"} {
                 if {$gone} { $self HandOn $stanza $ctx $node }
@@ -1609,7 +1648,7 @@ tacky::type tacky_chatmail {
                 # On its way: an archived one's placeholder now, a live
                 # one's row when it is here.
                 if {$kind eq "archive"} { return [$self Unreadable $stanza "the message is being fetched" 1] }
-                if {$kind ne "steps"} { $self Wait $stanza $ctx }
+                if {$kind ne "steps" || [$self Fellow $mail]} { $self Wait $stanza $ctx }
                 return ""
             }
         }
@@ -1698,6 +1737,24 @@ tacky::type tacky_chatmail {
         # sender, everywhere or in this group (Speaks): what may change a
         # group or hand on keys.
         set known [expr {($own || $sender eq [$client bare]) ? $signer ne "" : !![$self Speaks $sender $signer $gid]}]
+        # A stranger's mail of a group of ours, signed by a member's key, is
+        # the group's and is let in there as anybody's in it; their mail to us
+        # alone is a stranger's still. A receipt names the group by the
+        # message it is for.
+        if {$kind eq "steps" && $signer ne ""} {
+            set of $gid
+            if {$of eq "" && [llength [dict get $r mdn_for]]} { set of [$self GroupOfOwn [lindex [dict get $r mdn_for] 0] $sender] }
+            if {$of ne ""} {
+                set g [$self Group $of]
+                if {$g ne "" && [dict getdef $g by ""] eq "" && $sender in [dict getdef $g members {}]
+                        && [$self Speaks $sender $signer $of]} {
+                    set kind [if {[llength $ctx] > 1} {string cat archive} else {string cat live}]
+                    set ctx [lreplace $ctx 0 0 $kind]
+                    set StepTaken 1
+                    set GroupTaken 1
+                }
+            }
+        }
         # Taught once, live or archived (rule 6); a stranger's mail for its
         # step alone.
         set fresh [expr {($signer ne "" || [dict get $o step_signer] ne "") && [$self Fresh [dict get $r msgid]]}]
@@ -4052,7 +4109,7 @@ tacky::type tacky_chatmail {
 
     method UploadMail {job to hdrs ct told avatar} {
         set tmp [$self Scratch "mail.pgp" $ct]
-        $client file upload -id [dict get $job msgid] -path $tmp -encrypt 0 \
+        $client file UploadSealed -id [dict get $job msgid] -path $tmp -encrypt 0 \
             -command [$self Cb OnUploaded $job $to $hdrs $tmp [string length $ct] $told $avatar] \
             -onerror [$self Cb OnUploadFailed $job $tmp]
     }
