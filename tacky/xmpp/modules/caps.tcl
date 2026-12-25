@@ -1,4 +1,3 @@
-package require sha1
 package require base64
 
 if 0 {
@@ -1051,7 +1050,7 @@ tacky::type tacky_caps {
     }
 
     proc HashDiscoQuery {queryNode} {
-        ::base64::encode [::sha1::sha1 -bin [encoding convertto utf-8 [VerificationString $queryNode]]]
+        ::base64::encode [::tacky::xmpp::sha1 [encoding convertto utf-8 [VerificationString $queryNode]]]
     }
 
     # The last caps ver each full JID named this session ({} at the end of

@@ -36,7 +36,6 @@
 #     color::prepare_jid $jid -> the text a JID is hashed as
 #     color::hsluv_to_rgb H S L -> {r g b}, doubles 0-1
 
-package require sha1
 
 namespace eval color {
     variable DEFAULT_SATURATION 100.0
@@ -58,7 +57,7 @@ namespace eval color {
 # §5.1: the first two bytes of the SHA-1 of the UTF-8 text, little-endian,
 # scaled to a full turn.
 proc color::angle {text} {
-    set digest [::sha1::sha1 -bin -- [encoding convertto utf-8 $text]]
+    set digest [::tacky::xmpp::sha1 [encoding convertto utf-8 $text]]
     binary scan $digest cucu b0 b1
     return [expr {($b1 * 256 + $b0) / 65536.0 * 360.0}]
 }

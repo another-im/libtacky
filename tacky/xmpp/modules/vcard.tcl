@@ -750,7 +750,6 @@ proc ::tacky::vcardmap::slim {vcard} {
     return $vcard
 }
 
-package require sha1
 
 tacky::type tacky_vcard {
 
@@ -1089,7 +1088,7 @@ tacky::type tacky_vcard {
         set b64 [string map {\n "" \r "" " " "" \t ""} \
             [xsearch $CachedVCard PHOTO BINVAL -get body]]
         if {$b64 ne "" && ![catch {binary decode base64 $b64} raw]} {
-            set hash [::sha1::sha1 -hex $raw]
+            set hash [::tacky::xmpp::sha1hex $raw]
         }
         catch {$client presence ownPhoto $hash}
     }
