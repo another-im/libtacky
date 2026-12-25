@@ -1298,4 +1298,30 @@ test guard-a-kept-change-of-a-line-that-is-gone-is-not-sent \
             [::mgx::reactionsOn d $::mgx::JULIET] [c matrix KeyCount job]
     } -result {3 {{one 0} {{} 1} {romeo's 0}} {{} {} {}} 0}
 
+test guard-the-lines-of-a-forward-that-named-nobodys-device-read-as-the-devices \
+    {our verified device forwards the session of romeo's lines with an Ed25519 key nobody has: they open and are marked; it forwards the session again from a later message on, as it is: they are his device's, not marked, and the session still starts where the first forward did} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        d message send -chat $::mgx::JULIET -body "zero"
+        ::mgx::pump
+        set k [lindex [c matrix Keys megolm_in/*] 0]
+        regexp {^megolm_in/([^/]+)/(.+)$} $k -> room sid
+        set rec [c matrix Get $k]
+        set h [::tacky::olm inbound from_bytes [binary decode base64 [dict get $rec pickle]]]
+        set mine [dict replace [c matrix Get device/[::mgx::mxid e]/[::mgx::dev e]] trust verified]
+        # Two lines that come with the session not here.
+        [c store] commit [list [c matrix DelOp $k]]
+        foreach b {one two} { d message send -chat $::mgx::JULIET -body $b; ::mgx::pump }
+        set out [list [lrange [::mgx::bodies c $::mgx::ROMEO] 1 end]]
+        foreach {ed at} [list [string repeat B 43] 1 [dict get $rec ed25519] 2] {
+            c matrix OnForwardedKey [::mgx::mxid e] [::mgx::dev e] $mine [::mgx::M forwarded_room_key $room $sid \
+                [::tacky::olm inbound export $h $at] [dict get $rec sender_key] $ed]
+            ::mgx::pump
+            lappend out [lmap r [::mgx::rows c $::mgx::ROMEO] {
+                list [dict get $r body] [c matrix senderUntrusted $::mgx::ROMEO [dict get $r sender_fp]]
+            }]
+        }
+        lappend out [dict get [c matrix Get $k] first_index]
+    } -result {{{Waiting for the key to this message.} {Waiting for the key to this message.}} {{zero 0} {one 1} {two 1}} {{zero 0} {one 0} {two 0}} 1}
+
 cleanupTests
