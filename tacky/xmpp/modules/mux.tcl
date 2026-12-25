@@ -201,7 +201,8 @@ if 0 {
             account's native join this process (kept for its rejoin), ""
         $client mux HoldsJoin $jid          -> 1 while $jid's room is asked,
             on a new connection, whether we are still a member: bookmarks
-            joins it by itself only once the room has answered (AutojoinOne)
+            joins it by itself only once the room has answered (AutojoinOne);
+            1 too from our mux leave of the room to its answer
         $client mux JoinedRoom $room        -> {nick N occupant_id ID} of our
             native join this session, {} for none
         $client mux RoomOf $jid             -> the room a channel belongs to
@@ -739,7 +740,8 @@ tacky::type tacky_mux {
     # Check told it first; then the room is no more in here.
     variable Ending {}
     # Rooms asked whether we are still a member (Check): room -> the
-    # question's number; Held: the channels whose autojoin waits for it.
+    # question's number; Held: the channels whose autojoin waits for it, or
+    # for the answer to a leave of ours (LeaveOut).
     variable Checking {}
     variable Held {}
     # What the lobby, or the room's headline (ToldEnd), said of an end of our
@@ -2423,6 +2425,7 @@ tacky::type tacky_mux {
         set told [dict getdef $Ending $room ""]
         dict unset Ending $room
         if {$told ne ""} { $self HeardEnd $room $told }
+        $self JoinHeld $room
         $self Refuse $onerror $text
     }
 
@@ -2485,14 +2488,17 @@ tacky::type tacky_mux {
             if {$caps ne ""} { j #as-is $caps }
         }]
         $client iq request -type set -to $room -payload $payload \
-            -command [mymethod OnJoinAnswer $room [dict get $o -command] [dict get $o -onerror]]
+            -command [mymethod OnJoinAnswer $room [$self LeaveOut $room] [dict get $o -command] [dict get $o -onerror]]
     }
 
     # A join's answer: <joined/>, or a refusal told in words to -onerror
     # and, with its conditions, as <JoinRefused> (a knock filed being
     # registration-required with the service's <approval-required/>).
-    method OnJoinAnswer {room command onerror stanza} {
+    # BEHIND 1: asked after a leave of ours (LeaveOut), which is over if the
+    # room takes us in, whether or not its answer ever came.
+    method OnJoinAnswer {room behind command onerror stanza} {
         if {[xsearch $stanza -get @type] eq "result"} {
+            if {$behind} { dict unset Ending $room }
             $self OnJoined $room $command $stanza
             return
         }
@@ -2616,6 +2622,11 @@ tacky::type tacky_mux {
             $self SetMember $room $was
         }
         if {$told ne ""} { $self HeardEnd $room $told }
+        # The room is still marked as being left: an answer that settles
+        # nothing, or a leave before this one that was never answered. The
+        # room says what we are.
+        if {$c ne "undefined-condition" && [$self MemberState $room] eq "leaving"} { $self Check $room }
+        $self JoinHeld $room
         $self Refuse $onerror [$self Words $stanza "The room kept us" \
             {not-allowed "The room's only owner may not leave it"}]
     }
@@ -3079,12 +3090,40 @@ tacky::type tacky_mux {
             }
             $self Ended $room $said $keep
         }
+        if {[llength $held]} { dict set Held $room $held }
+        $self JoinHeld $room
+    }
+
+    # Whether a leave of ours is out: unanswered on this stream, or marked
+    # by one before and not settled by the room's answer (CheckSettled). The
+    # service may have taken it, so a join of the lobby or a channel would be
+    # a new membership in an open room: none is made by itself.
+    method LeaveOut {room} {
+        expr {[dict exists $Ending $room] || [$self MemberState $room] eq "leaving"}
+    }
+
+    # The joins held for ROOM go out, unless a leave of it is still out.
+    method JoinHeld {room} {
+        if {[$self LeaveOut $room]} return
+        set held [dict getdef $Held $room {}]
+        dict unset Held $room
         foreach jid $held { if {![dict exists $Unsure $jid]} { $client bookmarks AutojoinOne $jid } }
     }
 
     method HoldsJoin {jid} {
         if {[dict exists $Unsure $jid]} { return 1 }
-        foreach room [dict keys $Checking] {
+        expr {[$self HeldBy [dict keys $Checking] $jid] || [$self HoldsLeft $jid]}
+    }
+
+    # 1 while the room $jid is, or belongs to, is being left (LeaveOut): the
+    # join waits for the answer.
+    method HoldsLeft {jid} {
+        set marked [lmap {room state} [array get Members] { if {$state ne "leaving"} continue; set room }]
+        $self HeldBy [concat [dict keys $Ending] $marked] $jid
+    }
+
+    method HeldBy {rooms jid} {
+        foreach room $rooms {
             if {![$self InRoom $room $jid]} continue
             if {$jid ni [dict getdef $Held $room {}]} { dict lappend Held $room $jid }
             return 1
@@ -3832,6 +3871,11 @@ tacky::type tacky_mux {
     }
 
     method LinkJoined {room nick command onerror joined} {
+        # Left since the native join went out: no presence behind the <leave/>.
+        if {[$self LeaveOut $room]} {
+            $self Refuse $onerror "The room was left"
+            return
+        }
         set n [dict get $joined nick]
         if {$n eq ""} { set n $nick }
         $client muc join -jid $room -nick $n \
