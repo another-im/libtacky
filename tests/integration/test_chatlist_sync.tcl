@@ -247,6 +247,7 @@ test chatlist-sync-int-two-lists-made-apart {two devices that do not hear each o
         rows $B $jids
         offB
         foreach j $b { $B chatlist pin -jid $j }
+        settle 50
         foreach j $a { [A] chatlist pin -jid $j }
         waitUntil {[[A] sync quiet]}
         settle 1500

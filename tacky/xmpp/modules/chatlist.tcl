@@ -45,7 +45,7 @@
 # pinned chat (docs/protocol/sync-0.md section 7.4):
 #   chatpin/<chat>  {"weight":N}
 # the order ascending weight, ties by key. A pin goes after the highest
-# weight there (+1024, or the clock's milliseconds where more), an unpin is a tombstone, and a move writes the moved
+# weight there (+1024, or the clock's microseconds where more), an unpin is a tombstone, and a move writes the moved
 # chat alone, midway between its new neighbours, while there is room
 # between them, else every pin again 1024 apart; so two devices pinning at
 # once both keep their pins. Another device's entry places its chat among
@@ -559,15 +559,16 @@ tacky::type tacky_chatlist {
     # chat -> the weight to write for each chat of $order (the synced pins,
     # in order) whose weight is missing or $moved: midway between the
     # weights of its neighbours, after the highest weight the store holds
-    # (+STEP) at the foot, or the clock's milliseconds where they are more
+    # (+STEP) at the foot, or the clock's microseconds where they are more
     # (pins made on two devices that did not hear each other then stand in
     # the order they were made, not one of each in turn), STEP before the
     # first at the head. When the
     # weights held are out of order or no room is left between two, every
     # chat of $order is numbered again, STEP apart.
     typevariable STEP 1024
-    # The clock a pin at the foot is weighed by, milliseconds.
-    typevariable PinClock {tacky::clock milliseconds}
+    # The clock a pin at the foot is weighed by, microseconds: ten pins made
+    # in a row run ahead of it by hundredths of a second, not by ten.
+    typevariable PinClock {tacky::clock microseconds}
     method PinWeights {T order moved} {
         set have {}
         set top ""
