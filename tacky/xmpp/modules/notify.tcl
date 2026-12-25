@@ -1020,7 +1020,8 @@ tacky::type tacky_notify {
             return [expr {$key eq $sid || $ts <= $at + [SameIdUs] && [$self ToldFirst $alert $key $at]}]
         }
         set jid [dict get $alert jid]
-        if {[$self Store rowAt $jid $row] ne "" && [$self Store rowAt $jid $ts] ne ""} { return 0 }
+        # (a row that moves takes its entry along: RowMoved)
+        if {[$self Store rowAt $jid $ts] ne ""} { return 0 }
         expr {abs($ts - $row) <= [SameIdUs]}
     }
 
@@ -1036,11 +1037,21 @@ tacky::type tacky_notify {
         return 1
     }
 
-    # The nick of the occupant ALERT's message is from, "" in a chat of two.
+    # The stamp of ALERT's row, "" where it is `rowless`, a notice's (muc.tcl
+    # TellMention): the row a join brings later may have another.
+    proc ToldRow {alert} {
+        if {[dict getdef $alert rowless 0]} { return "" }
+        dict get $alert ts
+    }
+
+    # The nick of the occupant ALERT's message is from, "" in a chat of two and
+    # where the alert does not say.
     proc ToldNick {alert} {
         if {[dict exists $alert nick]} { return [dict get $alert nick] }
         if {![string match {*\?join} [dict get $alert jid]]} { return "" }
-        jid resource [dict getdef $alert from ""]
+        set from [dict getdef $alert from ""]
+        if {![jid valid $from]} { return "" }
+        jid resource $from
     }
 
     # Whether the message ALERT is of was told: as naming us, where it does.
@@ -1056,14 +1067,14 @@ tacky::type tacky_notify {
             set entry [dict get $Told $chat\n$key]
             if {![$self ToldIs $entry $alert $key]} continue
             # Met: it is this message's from here on.
-            $self ToldPut $chat\n$key [lindex $entry 1] $sid [dict get $alert ts] [ToldNick $alert]
+            $self ToldPut $chat\n$key [lindex $entry 1] $sid [ToldRow $alert] [ToldNick $alert]
             $self ToldWriteSoon
             if {[lindex $entry 1] || !$mention} { return 1 }
         }
         if {![$self ToldBySealed $alert]} { return 0 }
         if {$id ne "" && $id ne $sid} {
             $self ToldTake $chat\n$id $alert
-            $self ToldPut $chat\n$id $mention $sid [dict get $alert ts] [ToldNick $alert]
+            $self ToldPut $chat\n$id $mention $sid [ToldRow $alert] [ToldNick $alert]
             $self ToldWriteSoon
         }
         return 1
@@ -1079,7 +1090,7 @@ tacky::type tacky_notify {
         if {![llength $keys]} { set keys [list @[dict get $alert ts]] }
         foreach key $keys {
             $self ToldTake $chat\n$key $alert
-            $self ToldPut $chat\n$key $mention $sid [dict get $alert ts] [ToldNick $alert]
+            $self ToldPut $chat\n$key $mention $sid [ToldRow $alert] [ToldNick $alert]
         }
         $self ToldWriteSoon
     }
@@ -1222,7 +1233,7 @@ tacky::type tacky_notify {
         dict set EditAlerted $key $now
         if {$opts(-unread)} {
             dict set EditTold $key 1
-            $self ToldAdd [dict create jid $jid ts $opts(-timestamp) mention $mention \
+            $self ToldAdd [dict create jid $jid ts $opts(-timestamp) mention $mention from [dict get $msg from_jid] \
                 id [dict getdef $msg origin_id ""] server_id [dict getdef $msg server_id ""]]
         }
         set body [if {[dict getdef $msg encryption ""] in {otr mtproto}} {
