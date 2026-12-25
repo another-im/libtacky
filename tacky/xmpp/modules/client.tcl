@@ -2908,8 +2908,8 @@ tacky::type tacky_client {
     # the margin a walk from its stamp starts at, so that no walk tells what
     # this client already had. With UNFILED the call tier's own record goes
     # on under them. Where there are more than fit, the floor is the oldest
-    # that did; NEXT is the cursor written with it. Only a client whose walk read the archive through may say so
-    # of what it does not list.
+    # that did; only a client whose walk read the archive through may say so
+    # of what it does not list. NEXT is the cursor written with it.
     method CallFiledAsTold {jid salt unfiled {next {}}} {
         set cs $options(-call-store)
         set told [dict create floor "" keys {}]
@@ -3247,9 +3247,7 @@ tacky::type tacky_client {
     # The call tier's cursor written from this full client: the newest
     # 1:1 message its store holds (message.tcl CatchupAnchor), when its
     # last account walk ended complete and none runs since (message.tcl
-    # walkComplete), so everything up to it is here. Called by that walk's
-    # end (SettleCatchup) and by tacky_type's DemoteClients as the main
-    # tier closes, for the live messages since.
+    # walkComplete), so everything up to it is here.
     method CallInboxCursor {} {
         if {[catch {
             set next [$self CallCursorNext]
