@@ -1201,6 +1201,9 @@ tacky::type tacky_type {
             # every client dials with them, not only one an `enable` or an
             # answer configured, so a pin outlives the process it was taken in.
             lappend extra -tls-overrides [$account TlsOverrides $jid]
+            # The resource the user chose, as the Bind 2 tag.
+            set chosen [$account ChosenResource $jid]
+            if {$chosen ne ""} { lappend extra -bind-tag $chosen }
             # The stream the account's previous client handed over.
             set adopted [dict exists $Handovers $jid]
             if {$adopted} {

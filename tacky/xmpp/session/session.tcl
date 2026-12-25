@@ -62,7 +62,7 @@ namespace eval ::tacky::xmpp::session {
         -ack-timeout 60000 -probe-grace 1000 -resume-timeout 5000
         -ping-interval 90000 -ping-to "" -allow-plain 0 -tls-ca-pem "" -tls-overrides {}
         -proxy ""
-        -user-agent-id "" -device-name "" -software ""
+        -user-agent-id "" -device-name "" -software "" -bind-tag ""
         -fast-token "" -fast-token-mechanism "" -fast-token-count ""
         -fast-token-expiry "" -fast-token-invalidate 0 -fast-request-mechanism ""
         -oauth-token "" -oauth-discover 0 -sm 1

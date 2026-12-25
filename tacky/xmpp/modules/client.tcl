@@ -165,6 +165,7 @@ tacky::type tacky_client {
     delegate option -sasl-pin to conn
     delegate option -device-name to conn
     delegate option -software to conn
+    delegate option -bind-tag to conn
     # What this client calls itself (backend's -client-name, e.g. "Example
     # (Qt)") and what kind of device it runs on (-client-form: pc, phone,
     # tablet or web). The caps module advertises them as the disco#info

@@ -110,6 +110,15 @@ test sasl2-device-and-software-named {-device-name and -software go into <user-a
         [body [child [child $a bind $NS_BIND2] tag $NS_BIND2]]
 } -result {anotherim {Ann's phone} anotherim}
 
+test sasl2-a-chosen-resource-is-the-bind-2-tag {-bind-tag, the resource the user chose (account set -resource), goes as the Bind 2 tag; <software/> stays the client's name} -body {
+    arig::new -software anotherim -bind-tag "my desk"
+    arig::open
+    arig::feats [sasl2 0]
+    set a [lindex [out] 0]
+    list [body [child [child $a user-agent $NS_SASL2] software $NS_SASL2]] \
+        [body [child [child $a bind $NS_BIND2] tag $NS_BIND2]]
+} -result {anotherim {my desk}}
+
 test sasl2-success-without-bound-continues-with-features {a <success/> that binds nothing is followed by the features on the same stream and the RFC 6120 bind, no header between (sasl2_stream.rs a_success_without_bound_continues_with_the_features_and_no_restart)} -body {
     arig::new
     arig::open

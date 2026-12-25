@@ -1053,6 +1053,12 @@ tacky::type tacky_account {
         }
         set id [$self Id $jid]
         $self ValidateFields $args $row
+        if {[dict exists $args -resource]} {
+            set name [$self CheckResource $jid [dict get $args -resource]]
+            set args [dict remove $args -resource]
+            # An enable in the same write dials with it.
+            $self SetResource $jid $name
+        }
 
         set changes {}
         set enable ""
@@ -1255,7 +1261,46 @@ tacky::type tacky_account {
         return
     }
 
-    # Stable per-account resource. With a -client-name it is that name
+    # The resource the user chose for the account (`set -resource`, since
+    # 1.5-rc3), "" for none: kept as text beside the row, so a version that
+    # does not know it opens the store and goes back to its own.
+    method ChosenResource {jid} {
+        if {[$self IsAnonymous $jid]} { return "" }
+        if {[catch {$options(-store) module_get_text [$self Id $jid] account resource} name]} { return "" }
+        return $name
+    }
+
+    # `set -resource`: NAME checked, kept and asked for from the next sign-in
+    # on; "" goes back to the installation's own. The session that is up
+    # keeps the one it has. Bind 2 lets the server make the resource from a
+    # tag, so there NAME is the tag and the server adds an end of its own.
+    typevariable RESOURCE_MAX 256
+    method CheckResource {jid name} {
+        if {$name eq ""} { return "" }
+        if {[string length [encoding convertto utf-8 $name]] > $RESOURCE_MAX
+                || ![jid valid "[jid bare $jid]/$name"]} {
+            return -code error -errorcode {TACKY ACCOUNT RESOURCE} \
+                "Invalid resource: 1 to $RESOURCE_MAX bytes a JID may carry after its slash"
+        }
+        return [jid resource [jid norm "[jid bare $jid]/$name"]]
+    }
+    method SetResource {jid name} {
+        set id [$self Id $jid]
+        if {$name eq [$self ChosenResource $jid]} return
+        if {$name eq ""} {
+            set op [::tacky::core::storage::op_module_delete $id account resource]
+            set res [expr {$options(-client-name) ne "" ? $options(-client-name) : [GenResource]}]
+        } else {
+            set op [::tacky::core::storage::op_module_put_text $id account resource $name]
+            set res $name
+        }
+        $options(-store) commit [list $op [::tacky::core::storage::op_account_settings $id -resource $res]]
+        set client [$self live_client -acc $jid]
+        if {$client ne ""} { $client configure -resource $res -bind-tag $name }
+    }
+
+    # Stable per-account resource: the user's own where there is one
+    # (ChosenResource). With a -client-name it is that name
     # verbatim ("Example (Qt)"); a stored resource from before the name,
     # or from another host's build, is replaced once. Without one it is
     # tacky.<hex>, generated and persisted on first use. Either kind is
@@ -1266,7 +1311,7 @@ tacky::type tacky_account {
         set res [dict get $row resource]
         # An anonymous account's is its own random one, kept in memory.
         if {[$self IsAnonymous $jid]} { return $res }
-        set want [$self ResourceFor $res]
+        set want [$self ResourceFor $res [$self ChosenResource $jid]]
         if {$want ne $res} {
             set res $want
             $options(-store) commit [list \
@@ -1283,7 +1328,7 @@ tacky::type tacky_account {
     tackymethod reroll_resource {args} {
         set jid [dict get $args -acc]
         set row [$self Require $jid]
-        set res [$self NextResource [dict get $row resource]]
+        set res [$self NextResource [dict get $row resource] [$self ChosenResource $jid]]
         if {[$self IsAnonymous $jid]} {
             set res [GenResource]
             dict set Anon([AnonKey $jid]) resource $res
@@ -1294,9 +1339,10 @@ tacky::type tacky_account {
         return $res
     }
 
-    # The resource this installation wants, given the stored one.
-    method ResourceFor {stored} {
-        set name $options(-client-name)
+    # The resource this installation wants, given the stored one and the
+    # user's own, CHOSEN.
+    method ResourceFor {stored {chosen ""}} {
+        set name [expr {$chosen ne "" ? $chosen : $options(-client-name)}]
         if {$name eq ""} {
             if {$stored ne ""} { return $stored }
             return [GenResource]
@@ -1305,8 +1351,8 @@ tacky::type tacky_account {
         return $name
     }
 
-    method NextResource {stored} {
-        set name $options(-client-name)
+    method NextResource {stored {chosen ""}} {
+        set name [expr {$chosen ne "" ? $chosen : $options(-client-name)}]
         if {$name eq ""} { return [GenResource] }
         if {[IsNumbered $name $stored]} {
             set n [string range $stored [expr {[string length $name] + 1}] end]

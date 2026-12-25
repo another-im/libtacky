@@ -238,6 +238,8 @@
 #                          tokens are issued per id, so it is never shared.
 #   -software text         The client's name: XEP-0388 <software/> and the
 #                          Bind 2 <tag/> (backend's -client-name).
+#   -bind-tag text         The Bind 2 <tag/> where the user chose a resource
+#                          (account.tcl), else "": -software.
 #   -lang tag              The user's language, a BCP 47 tag: xml:lang on the
 #                          stream header (RFC 6120 §4.7.4), so the server's
 #                          error texts come in it; "" for none. The client
@@ -652,6 +654,7 @@ tacky::type conn {
     # The client's name (backend's -client-name): <software/> in the SASL2
     # user agent and the Bind 2 tag. "" leaves the library's default.
     option -software -default ""
+    option -bind-tag -default "" -configuremethod SetLive
     # RFC 6120 §4.7.4: the user's language (a BCP 47 tag) as the stream
     # header's xml:lang; "" for none. Read at each connect.
     option -lang -default ""
@@ -955,6 +958,7 @@ tacky::type conn {
             -device-name [device_name $options(-device-name) [device_hidden $options(-proxy) \
                 $options(-host) $options(-connect-host) $options(-url)]] \
             -software $options(-software) \
+            -bind-tag $options(-bind-tag) \
             -fast-token $options(-fast-token) \
             -fast-token-mechanism $options(-fast-token-mechanism) \
             -fast-token-count $options(-fast-token-count) \

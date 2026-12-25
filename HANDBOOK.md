@@ -655,8 +655,9 @@ The account list: add, change, enable and remove accounts, and link a second dev
     account reset_sasl_pin {acc: jid}
     account server_info {acc: jid}                              -> ServerInfo
     account set {acc: jid, confirm_downgrade?: bool, domain?: string, host?: string, i2p?: bool,
-                 nick?: string, password?: string, port?: int|string, proxy?: string, sasl2?: bool,
-                 tls?: string, tor?: bool, username?: string, websocket_url?: string}
+                 nick?: string, password?: string, port?: int|string, proxy?: string,
+                 resource?: string, sasl2?: bool, tls?: string, tor?: bool, username?: string,
+                 websocket_url?: string}
     account trust_certificate {acc: jid, host: string, sha256: string, source?: string} -> CertificatePin
     account unregister {acc: jid}                               -> string
     account untrust_certificate {acc: jid, host: string}        -> string

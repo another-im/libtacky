@@ -56,6 +56,24 @@ namespace eval ::test::sasl2_switch_int {
                 [expr {[dict get $g sasl_floor] in {scram plus}}]
         } -result {1 1 1 1 1 1}
 
+    test sasl2-int-a-chosen-resource \
+        {account set -resource: over Bind 2 the server binds a resource made of the name chosen, over RFC 6120 SASL (sasl2 0) the name itself; empty, neither has it} \
+        {*}$common -constraints {withServer sasl2Rig} -body {
+            variable TEST
+            variable TIMEOUT
+            tacky account add -acc $TEST -password testpass -domain example.local -username test
+            set r {}
+            foreach {name opts} {desk7 {} desk7 {-sasl2 0 -confirm_downgrade 1} "" {}} {
+                tacky account set -acc $TEST -resource $name {*}$opts
+                tacky account enable -acc $TEST
+                wait_events [list [list conn <State> -acc $TEST -state connected]] $TIMEOUT
+                set res [jid resource [[tacky client $TEST] cget -jid]]
+                lappend r [dict get [link] bind2] [string match desk7* $res] [expr {$res eq "desk7"}]
+                tacky account disable -acc $TEST
+            }
+            set r
+        } -result {1 1 0 0 1 1 0 0 0}
+
     test sasl2-int-pinned-off-needs-the-confirmation \
         {an account whose pin says SASL2 was used is not turned off without confirm_downgrade (errorcode TACKY ACCOUNT DOWNGRADE, still signed in over SASL2); confirmed, it signs in over RFC 6120 SASL and its pin is recorded afresh without SASL2} \
         {*}$common -constraints {withServer sasl2Rig} -body {

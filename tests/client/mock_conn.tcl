@@ -68,6 +68,7 @@ tacky::type mock_conn {
     option -sm -default 1
     option -allow-plain -default 0
     option -software -default ""
+    option -bind-tag -default ""
     option -autoreconnect -default 0
     option -connect-timeout -default 20000
     # The liveness knobs and the interruption callback (session/liveness.tcl),

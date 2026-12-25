@@ -206,6 +206,33 @@ tacky_test account-reroll-numbers {a conflict rerolls to the name with a counter
         list $a $b $c
     } -result {{Example (Qt) 2} {Example (Qt) 3} {Example (Qt) 3}}
 
+tacky_test account-resource-chosen {`set -resource` is asked for instead of the client name, survives a reroll with a counter, and an empty one goes back; one no JID can carry is refused and changes nothing} \
+    {*}$named -modes direct \
+    -body {
+        set out {}
+        proc res {} { wait_call tacky account resource -acc user@example.com }
+        res
+        tacky account set -acc user@example.com -resource "my desk"
+        lappend out [res] [wait_call tacky account get -acc user@example.com -field resource]
+        lappend out [wait_call tacky account reroll_resource -acc user@example.com] [res]
+        foreach bad [list "a\u0007b" [string repeat x 257]] {
+            lappend out [catch {tacky account set -acc user@example.com -resource $bad}]
+        }
+        lappend out [res]
+        tacky account set -acc user@example.com -resource ""
+        lappend out [res]
+    } -cleanup { catch {rename res {}} } \
+    -result {{my desk} {my desk} {my desk 2} {my desk 2} 1 1 {my desk 2} {Example (Qt)}}
+
+tacky_test account-resource-chosen-without-a-client-name {without a client name an empty -resource goes back to a random one} \
+    {*}$common -modes direct \
+    -body {
+        tacky account set -acc user@example.com -resource desk
+        set a [wait_call tacky account resource -acc user@example.com]
+        tacky account set -acc user@example.com -resource ""
+        list $a [string match tacky.* [wait_call tacky account resource -acc user@example.com]]
+    } -result {desk 1}
+
 # Direct only: the row is written behind the API's back, which needs the
 # component in this interpreter.
 tacky_test account-resource-replaces-old-kind {a stored tacky.<hex> resource is replaced by the client name once} \
