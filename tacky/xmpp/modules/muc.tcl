@@ -1344,7 +1344,9 @@ tacky::type tacky_muc {
         if {![info exists Rooms($roomJid)]
                 || [dict get $Rooms($roomJid) serial] != $serial
                 || [dict get $Rooms($roomJid) submitOut]} return
+        set waited [dict get $Rooms($roomJid) infoWait]
         dict set Rooms($roomJid) infoWait 0
+        if {$waited} { $self TellHeard $roomJid }
         $self AskWaitersAgain $roomJid
     }
 
@@ -1773,11 +1775,26 @@ tacky::type tacky_muc {
     # hidden from those it does not know says, forbidden and the like a
     # room that will not tell us, and a timeout or our own server's word
     # for a service out of reach (remote-server-*) is silence.
+    #
+    # Nor does what it said before count while it may have changed
+    # (Restating; since 1.5.0-rc2).
     method Heard {roomJid} {
         if {[catch {jid norm $roomJid} roomJid]} { return 1 }
+        if {[$self Restating $roomJid]} { return 0 }
         if {[dict get [$self PrivacyOf $roomJid] known]} { return 1 }
         expr {[info exists Rooms($roomJid)] && [dict getdef $Rooms($roomJid) infoRefused 0]
             && [dict get $Rooms($roomJid) joined] && [dict getdef $Rooms($roomJid) stream -1] == $StreamSerial}
+    }
+
+    # Whether the room is saying anew what it is: a configuration that may
+    # make it private is on its way (SubmitOut) or was told (ConfigChanged),
+    # and its disco#info after that is not in (InfoSettled ends it, an error
+    # and a timeout too). LineGate's lines wait for that, and everything
+    # else with content does as for a room never heard: a correction, a
+    # reaction, a file's upload.
+    method Restating {roomJid} {
+        expr {[info exists Rooms($roomJid)] && [dict get $Rooms($roomJid) infoWait]
+            && ([dict get $Rooms($roomJid) infoPending] || [dict get $Rooms($roomJid) submitOut])}
     }
 
     # The room's disco#info came back as an error: kept when it is one of
@@ -3569,8 +3586,7 @@ tacky::type tacky_muc {
         if {[dict get $r joined] && [dict getdef $r stream -1] == $StreamSerial} {
             # Not where the user switched OMEMO off for the chat: their
             # word is before any rule, and the line goes at once.
-            if {[dict get $r infoWait]
-                    && ([dict get $r infoPending] || [dict get $r submitOut])
+            if {[$self Restating $roomJid]
                     && ([catch {$client omemo ExplicitChoice $roomJid} chosen] || $chosen ne "0")} {
                 lappend InfoWaiters($roomJid) $ask
                 return wait

@@ -9268,6 +9268,11 @@ tacky::type tacky_message {
             $self FailUpload $chatJid $oid $ts "the channel is encrypted; send the files again"
             return
         }
+        # Nor for a room encrypted since the album was made.
+        if {[dict getdef $row encryption ""] eq "" && [$self RoomEncryptsNow $chatJid $oid]} {
+            $self FailUpload $chatJid $oid $ts "the room is encrypted now; send the files again"
+            return
+        }
         set atts [dict getdef $row attachments {}]
         # A chat set to OpenPGP since: under that, unless a file is up in the
         # clear already.
@@ -10726,6 +10731,13 @@ tacky::type tacky_message {
             set encMode openpgp
             $self StampOpenpgp $chatJid $ts uploading
         }
+        # A room encrypted since the row was made (a retry): sealed.
+        if {$encMode eq "" && [$self RoomEncryptsNow $chatJid $oid]} {
+            set encMode omemo
+            $messagestore setEncryption $chatJid $ts omemo
+            $client emit message <Status> -jid $chatJid -timestamp $ts \
+                -server_status uploading -fail_reason "" -encryption omemo
+        }
         $client file upload -id $ts -path $path -name [dict getdef $att name ""] \
             -encrypt [$self UploadEncrypt $encMode $chatJid] \
             -hide [$self UploadHide $encMode $chatJid] \
@@ -10795,6 +10807,20 @@ tacky::type tacky_message {
         $self OnUploaded $chatJid $oid $ts $att $encMode $url $text
     }
 
+    # Whether a file in the clear for row $oid goes no further in $chatJid:
+    # its room may be a private one by now and has not said (AGAIN then
+    # runs once it has), or is encrypted since: the row fails, and nothing
+    # more of the file is told or put up.
+    method ClearShareStops {chatJid oid ts again} {
+        if {[$self LobbyPending $chatJid]} {
+            $self LobbyDefer $chatJid $again [mymethod FailUpload $chatJid $oid $ts] $ts
+            return 1
+        }
+        if {![$self MustEncrypt $chatJid] && ![$self RoomEncryptsNow $chatJid $oid]} { return 0 }
+        $self FailUpload $chatJid $oid $ts "the room is encrypted now; send the file again"
+        return 1
+    }
+
     method OnUploaded {chatJid oid ts att encMode url {text ""}} {
         if {$url eq ""} {
             $self FailUpload $chatJid $oid $ts $text
@@ -10804,12 +10830,8 @@ tacky::type tacky_message {
         # The row is gone (`delete`): nothing of it is sent.
         if {$ownRow eq ""} return
         $self RefuseSecret $chatJid "a file"
-        # Uploaded in the clear, and the chat known as an encrypted MUX
-        # channel since: its url goes nowhere.
-        if {![Encrypts $encMode] && [$self MustEncrypt $chatJid]} {
-            $self FailUpload $chatJid $oid $ts "the channel is encrypted; send the file again"
-            return
-        }
+        if {![Encrypts $encMode] && [$self ClearShareStops $chatJid $oid $ts \
+                [mymethod OnUploaded $chatJid $oid $ts $att $encMode $url $text]]} return
         # The same for a chat set to OpenPGP meanwhile; one that went up
         # encrypted goes on under it.
         if {[$self NotOpenpgp $chatJid $encMode]} {
@@ -12744,6 +12766,9 @@ tacky::type tacky_message {
         if {$dbRow ne "" && [string is true -strict [dict get $dbRow retracted]]} {
             jlog debug "RetrySend $chatJid oid=$oid: taken back, not sent"
             $self ConfirmOwnIds [list $oid]
+            # What waited behind it goes.
+            dict unset Held $oid
+            $self FlushHeld $chatJid
             return
         }
         # Behind an earlier send to the chat still held off the wire: it
@@ -14925,6 +14950,8 @@ tacky::type tacky_message {
     # share is -- the cache keeps it under its hash, and the url the
     # reader sees ends in the name. The copy goes once the upload ends.
     method OnForwardFetched {target oid ts att header origBody url args} {
+        if {[$self ClearShareStops $target $oid $ts \
+                [mymethod OnForwardFetched $target $oid $ts $att $header $origBody $url]]} return
         if {[catch {$client file plain_copy -url $url} plain] || ![file isfile $plain]} {
             set why [if {[info exists plain] && $plain ne ""} {string cat $plain} else {string cat "file is not on disk"}]
             $self OnForwardCopyFailed $target $oid $ts $why
@@ -14984,6 +15011,8 @@ tacky::type tacky_message {
             $self FailUpload $target $oid $ts "this chat is set to OpenPGP now; forward it again"
             return
         }
+        if {[$self ClearShareStops $target $oid $ts \
+                [mymethod OnForwardUploaded $target $oid $ts $att $header $origBody $url]]} return
         set share [dict replace $att url $url]
         lassign [$self DeriveAddressing $target] msgType toJid
         lassign [$self ForwardWire $header $origBody $share ""] wireBody extra
