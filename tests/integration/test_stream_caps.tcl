@@ -29,7 +29,7 @@ namespace eval ::test::streamcaps {
     variable ATTACKER xmlcapb
 
     # The servers whose rigs let the raw stream in: with SASL PLAIN, in the
-    # clear or under STARTTLS, or as nobody (ANONYMOUS).
+    # clear or under STARTTLS, or with SCRAM-SHA-1.
     ::tcltest::testConstraint rawStream \
         [expr {[info exists ::env(XMPP_SERVER)] && $::env(XMPP_SERVER) in {ejabberd prosody openfire}}]
 
@@ -128,16 +128,23 @@ namespace eval ::test::streamcaps {
             rawSend "<?xml version='1.0'?><stream:stream to='$HOST' version='1.0' xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams'>"
             if {![rawWait {<(stream:)?features}]} { error "attacker: no stream features under TLS" }
         }
-        # Our Openfire has SCRAM and ANONYMOUS alone: a nameless attacker there.
-        set anon [expr {![regexp {>PLAIN<} $rbuf] && [regexp {>ANONYMOUS<} $rbuf]}]
-        if {![regexp {>PLAIN<} $rbuf] && !$anon} { error "attacker: server offers neither SASL PLAIN nor ANONYMOUS: $rbuf" }
-        set auth [binary encode base64 "\x00$ATTACKER\x00${ATTACKER}pass"]
+        # Our Openfire has SCRAM and no PLAIN.
+        set plain [regexp {>PLAIN<} $rbuf]
+        if {!$plain && ![regexp {>SCRAM-SHA-1<} $rbuf]} { error "attacker: server offers neither SASL PLAIN nor SCRAM-SHA-1: $rbuf" }
+        set ns urn:ietf:params:xml:ns:xmpp-sasl
         set rbuf ""
-        rawSend [if {$anon} {
-            string cat "<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='ANONYMOUS'/>"
+        if {$plain} {
+            rawSend "<auth xmlns='$ns' mechanism='PLAIN'>[binary encode base64 "\x00$ATTACKER\x00${ATTACKER}pass"]</auth>"
         } else {
-            string cat "<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='PLAIN'>$auth</auth>"
-        }]
+            set scram ::tacky::xmpp::session::scram
+            set first [${scram}::ClientFirst sha-1 $ATTACKER [${scram}::Nonce] n]
+            rawSend "<auth xmlns='$ns' mechanism='SCRAM-SHA-1'>[binary encode base64 $first]</auth>"
+            if {![rawWait {<challenge[^>]*>([^<]+)<}]} { error "attacker: no SCRAM challenge: $rbuf" }
+            regexp {<challenge[^>]*>([^<]+)<} $rbuf -> challenge
+            set rbuf ""
+            lassign [${scram}::ClientFinal sha-1 ${ATTACKER}pass $first [binary decode base64 $challenge] ""] final
+            rawSend "<response xmlns='$ns'>[binary encode base64 $final]</response>"
+        }
         if {![rawWait {<success}]} { error "attacker: SASL failed: $rbuf" }
         # New stream over the authenticated connection, then resource bind.
         set rbuf ""
