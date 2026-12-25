@@ -22160,12 +22160,13 @@ tacky::type tacky_message {
     # A deferred upload of row OID goes on: by the row's stamp, which
     # falls to the clear with the room's (as LobbyRejudge's rows) when the
     # row was made while the mode was pending ($since, "" for one that was
-    # not).
+    # not) and stamped by that alone (WaitStamped).
     method LobbyUploadGo {chatJid oid ts since how args} {
         set row [$messagestore rowByOwnId $chatJid $oid]
         if {$row eq "" || [dict get $row server_status] ne "uploading"} return
         set enc [dict get $row encryption]
-        if {$enc eq "omemo" && $since ne "" && $ts >= $since && ![$self MustEncrypt $chatJid]
+        if {$enc eq "omemo" && $since ne "" && $ts >= $since && [$self WaitStamped $row]
+                && ![$self MustEncrypt $chatJid]
                 && ![catch {$client omemo IsEnabled $chatJid} on] && !$on} {
             # An album's form was chosen for an encrypted chat.
             if {$how eq "album"} {
