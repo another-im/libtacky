@@ -888,6 +888,7 @@ tacky::type tacky_message {
         }
         $client caps addFeature [dict get $OLD_HINTS silent]
         set WiredNow [dict create]
+        $self WaitStampsRead
         # An 'uploading' row from a previous run was never sent (PUT isn't
         # resumable); reconcile it to 'failed' so the user can retry.
         $messagestore failStaleUploads
@@ -9393,6 +9394,11 @@ tacky::type tacky_message {
             quick $quick]
         set msg [dict merge $msg [dict getdef $contentOpt columns {}]]
 
+        # Nothing built: the quote is kept apart until something is (RowQuote).
+        if {$stanza eq "" && $fbEnd > 0 && $sticker eq ""} {
+            $self KeepQuote $opts(-chat) $oid [string range $wireBody 0 [expr {$fbEnd - 1}]]
+        }
+        $self NoteWaitStamp $opts(-chat) $oid $encMode
         set result [$messagestore store [list $msg]]
         set inserted [dict get $result inserted]
         set newTs [lindex $inserted 0]
@@ -9699,6 +9705,7 @@ tacky::type tacky_message {
             thread $opts(-thread) thread_parent $opts(-thread_parent) \
             server_status uploading silent $silent \
             spoiler $spoiler spoiler_hint $spoilerHint]
+        $self NoteWaitStamp $chatJid $oid $encMode
         set inserted [dict get [$messagestore store [list $msg]] inserted]
         set ts [lindex $inserted 0]
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
@@ -9971,6 +9978,7 @@ tacky::type tacky_message {
             encryption [if {$envelope || $byFile} {set encMode}] attachments $atts attach $attach \
             thread $opts(-thread) thread_parent $opts(-thread_parent) \
             server_status uploading silent $silent]
+        $self NoteWaitStamp $chatJid $oid $encMode
         set inserted [dict get [$messagestore store [list $msg]] inserted]
         set ts [lindex $inserted 0]
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
@@ -10995,6 +11003,9 @@ tacky::type tacky_message {
         $self RefuseSecret $chatJid "a file"
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         lassign [RowThread $ownRow] thread threadParent
+        # A file sent as a reply (send_file -reply_to_id with no caption).
+        set replyId [dict get $ownRow reply_id]
+        set replyTo [dict get $ownRow reply_to]
         set share [dict replace $att url $url p2p 1 p2p_sid $sid p2p_to $peer \
             p2p_from [$client cget -jid]]
         set body [p2p_fallback_body [dict get $share name]]
@@ -11003,7 +11014,7 @@ tacky::type tacky_message {
         if {[Encrypts $encMode]} {
             $messagestore markUploaded $chatJid $oid $url \
                 [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid $body $oid \
-                    $msgType $toJid $encMode "" "" 0 "" "" $share {} $thread $threadParent \
+                    $msgType $toJid $encMode $replyId $replyTo 0 "" "" $share {} $thread $threadParent \
                     [SpoilerMore $ownRow]]] \
                 [list $share] $encMode
             # The row again, its attachment now under the p2p: url, as
@@ -11014,11 +11025,11 @@ tacky::type tacky_message {
             $client emit message <Status> -jid $chatJid \
                 -timestamp $ts -server_status pending
             $self RetrySend [dict create chat_jid $chatJid body $body \
-                own_id $oid encryption $encMode reply_id "" reply_to ""]
+                own_id $oid encryption $encMode reply_id $replyId reply_to $replyTo]
             return
         }
         set stanza [$self BuildMessageStanza wire $chatJid $body $oid \
-            $msgType $toJid "" "" "" 0 "" "" $share {} $thread $threadParent [SpoilerMore $ownRow]]
+            $msgType $toJid "" $replyId $replyTo 0 "" "" $share {} $thread $threadParent [SpoilerMore $ownRow]]
         $messagestore markUploaded $chatJid $oid $url [::tacky::core::xml::write $stanza] \
             [list $share] ""
         $self EmitMessagePatch $chatJid $ts
@@ -13471,13 +13482,89 @@ tacky::type tacky_message {
     # be uploaded first (PrepareStickerFallback sends the row once it has
     # answered). $msg's body and reply fields are the ones sent; $dbRow the
     # row they belong to ("" for none).
+    # The quote a reply of ours starts with, for readers without XEP-0461, is
+    # what the message it answers said when the reply was written, unless that
+    # message was taken back, deleted here or its time ran out since: its
+    # words do not go out again by us, and the reply names it alone. The row
+    # keeps the reply's words alone. A stanza once built has the quote (the
+    # row's raw_xml); of a reply for which none was built yet, parked for keys
+    # or behind an earlier line, it is kept here and in the store until one
+    # is: own id -> {chat quote}, "-" until read.
+    variable Quotes -
+    typevariable QUOTES message_quotes
+    method QuotesKept {} {
+        if {$Quotes ne "-"} { return $Quotes }
+        if {[catch {[$client store] module_prefix [$client account_id] $QUOTES} rows]} {
+            # Read again at the next call.
+            jlog warn "message: the quotes of replies not sent yet could not be read: $rows"
+            return {}
+        }
+        set Quotes [dict create]
+        foreach {oid v} $rows {
+            set v [encoding convertfrom utf-8 $v]
+            if {![catch {llength $v} n] && $n == 2} { dict set Quotes $oid $v }
+        }
+        $self TidyQuotes
+        return $Quotes
+    }
+    method KeepQuote {chatJid oid quote} {
+        set v [list $chatJid $quote]
+        $self QuotesKept
+        if {$Quotes ne "-"} { dict set Quotes $oid $v }
+        if {[catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                [$client account_id] $QUOTES $oid $v]]} err]} {
+            jlog warn "message: a reply's quote was not kept in the store: $err"
+        }
+    }
+    method DropQuote {oid} {
+        if {![dict exists [$self QuotesKept] $oid]} return
+        dict unset Quotes $oid
+        if {[catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
+                [$client account_id] $QUOTES $oid]]} err]} {
+            jlog warn "message: a reply's quote was not dropped from the store: $err"
+        }
+    }
+    # Those whose reply is gone, or has gone out, or answers what is no more.
+    method TidyQuotes {} {
+        if {![dict size [$self QuotesKept]]} return
+        dict for {oid v} $Quotes {
+            set row [$messagestore rowByOwnId [lindex $v 0] $oid]
+            if {$row eq ""} {
+                # Its private chat may have moved (MovePmChat).
+                if {[llength [$messagestore pendingChatsOf $oid]]} continue
+            } elseif {[dict get $row raw_xml] eq "" && ![string is true -strict [dict get $row retracted]]
+                    && [$self QuotedRow [lindex $v 0] $row] ne ""} continue
+            $self DropQuote $oid
+        }
+    }
+
+    # The message the reply $row answers, "" when it is here no more or was
+    # taken back.
+    method QuotedRow {chatJid row} {
+        set ts [$messagestore resolveReply $chatJid [dict get $row reply_id] [dict get $row reply_to]]
+        if {$ts eq ""} { return "" }
+        set target [$messagestore rowAt $chatJid $ts]
+        if {$target eq "" || [string is true -strict [dict get $target retracted]]} { return "" }
+        return $target
+    }
+
+    # That quote for the row $row as it goes out again under $encMode, or "".
+    # In the clear only when the message it answers is here and was in the
+    # clear itself: an encrypted one's words go nowhere without.
+    method RowQuote {chatJid row encMode} {
+        set quote [lindex [dict getdef [$self QuotesKept] [dict get $row own_id] {}] 1]
+        if {$quote eq ""} { set quote [QuoteOf [dict get $row raw_xml]] }
+        if {$quote eq ""} { return "" }
+        set target [$self QuotedRow $chatJid $row]
+        if {$target eq "" || $encMode eq "" && [dict get $target encryption] ne ""} { return "" }
+        return $quote
+    }
+
     method RowParts {chatJid msg dbRow encMode} {
         set body [dict get $msg body]
         set oid  [dict get $msg own_id]
-        # Preserve the reply linkage across retries. The textual quote
-        # fallback isn't reconstructed (the stored body is the clean,
-        # unquoted text), so fbEnd stays 0 - 0461-aware peers still see
-        # the <reply> reference.
+        # A reply names what it answers again, and starts with its quote
+        # again (RowQuote, below).
         set replyId [dict getdef $msg reply_id ""]
         set replyTo [dict getdef $msg reply_to ""]
         lassign [$self DeriveAddressing $chatJid] msgType toJid _ _
@@ -13497,6 +13584,11 @@ tacky::type tacky_message {
         if {$dbRow ne "" && [dict exists $dbRow attachments] && !$album && !$isSticker} {
             set share [lindex [dict get $dbRow attachments] 0]
             if {[dict size $share] > 0 && [dict get $share url] eq ""} { set share {} }
+        }
+        # A directly sent file's words say that it was offered; the row's own
+        # body is the session's name, which says nothing to anybody.
+        if {[dict size $share] > 0 && [dict getdef $share p2p 0] && [dict getdef $dbRow forward ""] eq ""} {
+            set body [p2p_fallback_body [dict getdef $share name ""]]
         }
         # A directly sent file has no url anyone can fetch: no OOB.
         if {[dict size $share] > 0 && $encMode eq "" && ![dict getdef $share p2p 0]} {
@@ -13529,18 +13621,31 @@ tacky::type tacky_message {
             lassign [$self ForwardWire [dict get $dbRow forward] $body $share $encMode] \
                 body extra
         }
+        # Not a file, a forward or a sticker: they answer by their <reply/>
+        # alone, as at the first send.
+        set fbEnd 0
+        if {$replyId ne "" && $dbRow ne "" && !$isSticker && ![dict size $share]
+                && [dict getdef $dbRow forward ""] eq ""} {
+            set quote [$self RowQuote $chatJid $dbRow $encMode]
+            set body $quote$body
+            set fbEnd [string length $quote]
+        }
         # The thread the row is in goes out again with it (XEP-0201), and
         # its mentions (XEP-0372, and XEP-0513 as ResolveMentions settled
-        # them at the send), which index the stored body the retry sends
-        # as it is.
+        # them at the send), which index the stored body: moved past the
+        # quote.
         lassign [RowThread $dbRow] thread threadParent
+        # A poll, and its close, is kept by the archives (polls.tcl send).
+        if {$dbRow ne "" && [dict getdef $dbRow poll ""] ne ""} {
+            dict set more outside [concat [dict getdef $more outside {}] [list [j store -ns urn:xmpp:hints]]]
+        }
         # A XEP-0382 spoiler stays one.
         set more [SpoilerMore $dbRow $more]
         # A row waiting on its link preview goes when it is there
         # (LinkPreviewReady).
         if {[dict exists $LinkWaits $oid]} { return "" }
         if {$dbRow ne ""} {
-            lappend extra {*}[MentionNodes [dict getdef $dbRow mentions ""] 0]
+            lappend extra {*}[MentionNodes [dict getdef $dbRow mentions ""] $fbEnd]
             # Its XEP-0511 previews (linkmeta.tcl), as first attached, but
             # not of a link corrected away since.
             set lms [dict getdef $dbRow link_metadata ""]
@@ -13587,7 +13692,7 @@ tacky::type tacky_message {
                 lappend extra {*}$qNodes
             }
         }
-        return [dict create body $body replyId $replyId replyTo $replyTo \
+        return [dict create body $body replyId $replyId replyTo $replyTo fbEnd $fbEnd \
             share $share oobUrl $oobUrl extra $extra thread $thread threadParent $threadParent \
             more $more]
     }
@@ -13772,7 +13877,7 @@ tacky::type tacky_message {
         try {
             set stanza [$self BuildMessageStanza wire \
                 $chatJid $body $oid $msgType $toJid $encMode \
-                $replyId $replyTo 0 "" $oobUrl $share $extra $thread $threadParent $more]
+                $replyId $replyTo $fbEnd "" $oobUrl $share $extra $thread $threadParent $more]
         } trap TACKY_OMEMO_NOT_READY {} {
             # Warming still in flight; the row stays pending and waits for
             # the next tick. Warming is bounded by omemo's own per-device
@@ -13793,8 +13898,9 @@ tacky::type tacky_message {
         # the wire ciphertext).
         set xml [::tacky::core::xml::write [$self BuildMessageStanza readable \
             $chatJid $body $oid $msgType $toJid $encMode \
-            $replyId $replyTo 0 "" $oobUrl $share $extra $thread $threadParent $more]]
+            $replyId $replyTo $fbEnd "" $oobUrl $share $extra $thread $threadParent $more]]
         $messagestore setRawXml $chatJid $oid $xml
+        $self DropQuote $oid
         # The versions it goes out in this time: a first send parked for keys
         # had none, and a device list may have changed since.
         # So may whom a room send leaves out (omemo_left_out).
@@ -13967,6 +14073,22 @@ tacky::type tacky_message {
         $self resend -chat $chatJid -id [dict get $row id]
     }
 
+    # The message $oid, whose $stanza may not go as it was built, is made again
+    # from its row: the row has its words and what it answers. The stanza's
+    # own body is no source for them: beside a ciphertext it is the text for
+    # readers without OMEMO, before a reply's words it has the quote. It is
+    # taken only where there is no row.
+    method MadeAgain {chatJid oid stanza encMode} {
+        set row [$messagestore rowByOwnId $chatJid $oid]
+        if {$row eq ""} {
+            set row [dict create chat_jid $chatJid own_id $oid encryption $encMode reply_id "" reply_to "" \
+                body [xsearch $stanza body -get body]]
+        }
+        # Never lower than what was built.
+        if {$encMode ne ""} { dict set row encryption $encMode }
+        $self RetrySend $row
+    }
+
     # Write an outgoing message's stanza. One over the server's stanza limit
     # (XEP-0478; the session refuses it with TOO_LARGE, nothing written)
     # would be refused again on every retry and every reconnect, so the row
@@ -13978,8 +14100,7 @@ tacky::type tacky_message {
         if {[$self ClearIntoSealed $chatJid $stanza $oid]} {
             dict unset PmWaiting $oid
             $self ClearWired $oid
-            $self RetrySend [dict create chat_jid $chatJid own_id $oid encryption "" reply_id "" reply_to "" \
-                body [xsearch $stanza body -get body]]
+            $self MadeAgain $chatJid $oid $stanza ""
             return
         }
         # A room's private message, and since 1.3.0 a groupchat line, waits
@@ -14038,8 +14159,7 @@ tacky::type tacky_message {
         dict set AloneTried $oid 1
         jlog inform "message: $chatJid oid=$oid: sealed for this account's devices alone while the room's\
             members were not known; made again"
-        $self RetrySend [dict create chat_jid $chatJid own_id $oid encryption omemo reply_id "" reply_to "" \
-            body [xsearch $stanza body -get body]]
+        $self MadeAgain $chatJid $oid $stanza omemo
         return 1
     }
 
@@ -14168,8 +14288,7 @@ tacky::type tacky_message {
             # under it.
             if {[$self LobbyPending $chatJid] || ![$self MustEncrypt $chatJid]} {
                 $self ClearWired $oid
-                $self RetrySend [dict create chat_jid $chatJid own_id $oid encryption "" reply_id "" reply_to "" \
-                    body [xsearch $node body -get body]]
+                $self MadeAgain $chatJid $oid $node ""
                 return 1
             }
             $self MarkOutgoingFailed $chatJid $oid encrypt 0 "the channel is encrypted now"
@@ -14815,6 +14934,7 @@ tacky::type tacky_message {
         set chatJid $opts(-chat)
         if {$chatJid ne ""} { set chatJid [jid norm $chatJid] }
         set n [$messagestore clearChat $chatJid]
+        $self TidyQuotes
         $gwhistory forget $chatJid
         $client emit message <Cleared> -jid $chatJid
         $client emit chatlist <Changed>
@@ -14865,6 +14985,7 @@ tacky::type tacky_message {
         }
         if {![llength $known]} { return 0 }
         set out [$messagestore deleteRows $chatJid $known]
+        $self TidyQuotes
         $self UncacheUrls [dict get $out urls]
         set gone [dict get $out ids]
         # A send of ours still on its way stops here: its upload or direct
@@ -15798,6 +15919,7 @@ tacky::type tacky_message {
                 encryption "" attachments [ShareAttachments $att ""] \
                 server_status uploading forward $header]
             $self FlushHeld $target
+            $self NoteWaitStamp $target $oid $encMode
             set inserted [dict get [$messagestore store [list $msg]] inserted]
             set ts [lindex $inserted 0]
             $self HandleInsertion $target $inserted 1
@@ -15861,6 +15983,7 @@ tacky::type tacky_message {
         if {[dict size $share] > 0} {
             dict set msg attachments [list $share]
         }
+        $self NoteWaitStamp $target $oid $encMode
         set inserted [dict get [$messagestore store [list $msg]] inserted]
         $self HandleInsertion $target $inserted 1
         if {$stanza eq "" && $status eq "pending"} {
@@ -21732,21 +21855,77 @@ tacky::type tacky_message {
 
     # A row of ours that failed because its room did not say what it is
     # (room_unknown), sent again by the user when the room has said since:
-    # stamped under the wait alone, in a room where OMEMO is not on, it
-    # goes as the room's lines do; it would fail `encrypt` for good
+    # stamped under the wait alone (WaitStamped), in a room where OMEMO is not
+    # on, it goes as the room's lines do; it would fail `encrypt` for good
     # otherwise. Not one that carries an encrypted file's key, nor one
-    # written under the user's own switch (omemo HELD_ON): that is no wait's
-    # stamp, and `resend -plaintext 1` alone takes it off.
+    # written under a rule of the chat's own: that is no wait's stamp, and
+    # `resend -plaintext 1` alone takes it off.
     method UnknownRetry {chatJid ts} {
         if {![IsRoomChatJid $chatJid] || [$self LobbyPending $chatJid]} return
+        $self LobbyRejudge $chatJid
         set raw [$messagestore rowAt $chatJid $ts]
         if {$raw eq "" || [dict getdef $raw fail_reason ""] ne "room_unknown"
                 || [dict getdef $raw encryption ""] ne "omemo" || [RowCarriesAesgcm $raw]
-                || [string first $::tacky_omemo::HELD_ON [dict getdef $raw fail_text ""]] >= 0
+                || ![$self WaitStamped $raw]
                 || [$self MustEncrypt $chatJid] || [catch {$client omemo IsEnabled $chatJid} on] || $on} return
         $messagestore setEncryption $chatJid $ts ""
         $client emit message <Status> -jid $chatJid -timestamp $ts \
             -server_status [dict get $raw server_status] -fail_reason room_unknown -encryption ""
+    }
+
+    # The rows whose `omemo` is the wait's stamp and nothing else's: own
+    # id -> 1, noted as each is written into a room that has not said what
+    # it is, while the chat's own rule (omemo RoomRule: the room's last word
+    # of itself, the user's switch) does not put it under OMEMO; in the store
+    # as well, one short key a row, which goes with the account. "-" until
+    # read. `first` is when this account's store first knew of them,
+    # microseconds: a row older than that is an earlier version's, read as
+    # that version read it, by the words it failed with. Any other that is
+    # not noted is held to OMEMO; so is each while the store cannot be read.
+    variable WaitStamps -
+    variable WaitStampsUp 0
+    typevariable WAIT_STAMPS message_wait_stamps
+    # 0 when they could not be read: logged, and read again at the next call.
+    method WaitStampsRead {} {
+        if {$WaitStamps ne "-"} { return 1 }
+        # Not the time of a later read: rows of ours may stand between.
+        if {!$WaitStampsUp} { set WaitStampsUp [tacky::clock microseconds] }
+        if {[catch {
+            set acct [$client account_id]
+            set found [dict create]
+            foreach {k v} [[$client store] module_prefix $acct $WAIT_STAMPS] {
+                dict set found $k [encoding convertfrom utf-8 $v]
+            }
+            if {![dict exists $found first]} {
+                [$client store] commit [list [::tacky::core::storage::op_module_put_text $acct $WAIT_STAMPS first $WaitStampsUp]]
+                dict set found first $WaitStampsUp
+            }
+        } err]} {
+            jlog error "message: which rows were stamped by the wait alone could not be read: $err"
+            return 0
+        }
+        set WaitStamps $found
+        return 1
+    }
+    method WaitStamped {row} {
+        if {![$self WaitStampsRead]} { return 0 }
+        if {[dict exists $WaitStamps [dict get $row own_id]]} { return 1 }
+        set first [dict get $WaitStamps first]
+        if {![string is entier -strict $first] || [dict get $row timestamp] >= $first} { return 0 }
+        expr {[string first $::tacky_omemo::HELD_ON [dict getdef $row fail_text ""]] < 0}
+    }
+    # The row $oid is about to be stored, written under $encMode as the chat
+    # is at this moment. An error asking the rule is no note.
+    method NoteWaitStamp {chatJid oid encMode} {
+        if {$encMode ne "omemo" || ![$self LobbyPending $chatJid]
+                || [catch {$client omemo RoomRule [string range $chatJid 0 end-5]} rule] || $rule} return
+        if {![$self WaitStampsRead]} return
+        if {[catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                [$client account_id] $WAIT_STAMPS $oid 1]]} err]} {
+            jlog error "message: $chatJid oid=$oid: that the wait alone stamped it was not noted: $err"
+            return
+        }
+        dict set WaitStamps $oid 1
     }
 
     method LobbyMark {chatJid since} {
@@ -21832,7 +22011,7 @@ tacky::type tacky_message {
     }
 
     # The room said what it is: its rows stamped omemo while it had not
-    # (never built, at or after the mark) go by the chat's rule now. An
+    # (never built, at or after the mark; WaitStamped) go by the chat's rule now. An
     # encrypted lobby keeps them; in a clear one where OMEMO is not on
     # (the room not eligible, or switched off) each is stamped in the
     # clear and told, except one that carries an encrypted file's key,
@@ -21855,6 +22034,12 @@ tacky::type tacky_message {
             set oid [dict get $row own_id]
             set ts [dict get $row timestamp]
             if {$ts < $since || ![NeverLeft $row] || [$self IsWired $oid]} continue
+            # Written while the chat's own rule put it under OMEMO: it stays.
+            if {![$self WaitStamped $row]} {
+                $client emit message <Status> -jid $chatJid -timestamp $ts \
+                    -server_status pending -fail_reason "" -encryption omemo
+                continue
+            }
             if {[RowCarriesAesgcm $row]} {
                 jlog warn "message: $chatJid oid=$oid: made for an encrypted room, the room is not, and\
                     the row carries an encrypted file's key; failed rather than sent in the clear"
@@ -22286,6 +22471,8 @@ tacky::type tacky_message {
     # GUI already holds the header it needs to redraw the placeholder. A
     # room's moderation (XEP-0425) adds who moderated it and why.
     method EmitRetracted {chatJid targetTs {moderatedBy ""} {reason ""}} {
+        # No reply of ours that waits quotes it any more.
+        $self TidyQuotes
         # A retracted caption takes its words off its media row, which stays.
         set at [dict getdef [$messagestore rowAt $chatJid $targetTs] attached_ts 0]
         if {$at ne "" && $at != 0} {
@@ -25969,6 +26156,23 @@ proc RawBody {xml} {
     set node [lindex [dict get $wrap children] 0]
     if {$node eq ""} { return "" }
     return [xsearch $node body -get body]
+}
+
+# The quote a stored reply of ours starts with (its record $xml), as the
+# XEP-0428 mark beside it measures it; "" for none.
+proc QuoteOf {xml} {
+    if {$xml eq "" || [catch {::tacky::core::xml::parse "<w xmlns='jabber:client'>$xml</w>"} wrap]} { return "" }
+    set node [lindex [dict get $wrap children] 0]
+    if {$node eq ""} { return "" }
+    set body [xsearch $node body -get body]
+    foreach f [xsearch $node fallback -ns urn:xmpp:fallback:0] {
+        if {[xsearch $f -get @for] ne "urn:xmpp:reply:0"} continue
+        set end [xsearch $f body -get @end]
+        if {![string is entier -strict $end] || $end < 1 || $end > [string length $body]
+                || [xsearch $f body -get @start] ne "0"} continue
+        return [string range $body 0 [expr {$end - 1}]]
+    }
+    return ""
 }
 
 # A message whose direct-file marker is not the sender's word (a legacy

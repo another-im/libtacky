@@ -534,6 +534,30 @@ test room-alone-a-line-sealed-for-us-alone-does-not-go-where-others-read {the la
             [lmap st $after { lsort -unique [xsearch $st encrypted header keys -gather @jid] }] [::t::wire]
     } -result [list 1 others 1 [list $::t::ROMEO] {{} {}}]
 
+test room-alone-a-line-made-again-says-its-own-words {the line made again at that gate is the row's: its words, not the ones that stand beside a ciphertext for readers without OMEMO, and the message it answers} \
+    {*}$::t::common -body {
+        ::t::people; ::t::up
+        set ::t::MEMBERS [list $::t::JBARE owner]
+        ::t::plainIn
+        c conn feed [::t::presence juliet $::t::JFULL owner occ-juliet 1]
+        ::t::settle
+        c message send -chat $::t::ROOM?join -body "XYZZY-line first"
+        ::t::settle
+        set alone [lindex [::t::toRoom] end]
+        c message messagestore store [list [dict create \
+            timestamp [expr {[tacky::clock microseconds] - 1000000}] chat_jid $::t::ROOM?join \
+            from_jid $::t::JBARE from_resource balcony body "XYZZY-line held" server_id "" own_id held-1 origin_id held-1 \
+            reply_id srv-his reply_to $::t::ROOM/romeo encryption omemo omemo_profiles "" server_status pending]]
+        c conn feed [::t::presence romeo $::t::ROMEO/garden member occ-romeo]
+        ::t::settle
+        dict set alone attrs id held-1
+        c message WriteOrFail $::t::ROOM?join held-1 $alone
+        ::t::settle
+        set raw [dict get [c message messagestore rowByOwnId $::t::ROOM?join held-1] raw_xml]
+        set said [lindex [dict get [::tacky::core::xml::parse "<w xmlns='jabber:client'>$raw</w>"] children] 0]
+        list [xsearch $said body -get body] [xsearch $said reply -get @id]
+    } -result {{XYZZY-line held} srv-his}
+
 test room-alone-private-room-with-one-list-of-three-shown {a private room that shows us one of its three affiliation lists, from inside: its members are those lists name and its presences show, and a line goes sealed for the member present; before the room has us the same refusal names nobody, and nothing is built} \
     {*}$::t::common -body {
         ::t::people; ::t::up
