@@ -843,6 +843,47 @@ tacky::type tacky_mam {
         return 1
     }
 
+    # === A page a call waits on ===
+    #
+    # The store may fail on a page (a locked file, a full disk): the error goes
+    # up, what the page wrote is taken back, and when the server delivers the
+    # answer again its query is gone. A walk is asked anew on the next stream; a
+    # host's call would wait for ever. So the -command of a query one waits on
+    # is `answering`: when the store fails it before the call was answered, it
+    # hears the page again as an error, `store-failed`, once the stanza is over
+    # and its writes are taken back; and when the store fails it then too,
+    # ONERROR hears the words.
+    # The call's own command goes through `telling`: what the host does with its
+    # answer is no failure of the page's, and is answered no second time.
+    variable Told 0
+    method answering {command onerror} { mymethod Answering $command $onerror }
+    method telling {command} { if {$command ne ""} { mymethod Tell $command } }
+
+    method Tell {command args} {
+        set Told 1
+        uplevel #0 [list {*}$command {*}$args]
+    }
+
+    method Answering {command onerror result} {
+        set was $Told
+        set Told 0
+        try {
+            uplevel #0 [list {*}$command $result]
+        } on error {err opts} {
+            if {!$Told && [::tacky_messagestore::StorageError $err $opts]} {
+                if {[dict getdef $result error_condition ""] ne "store-failed"} {
+                    $client after 0 [mymethod Answering $command $onerror [dict create messages {} \
+                        complete 0 first "" last "" error 1 error_condition store-failed]]
+                } elseif {$onerror ne ""} {
+                    $client after 0 [list {*}$onerror [$client message ArchiveErrorText store-failed]]
+                }
+            }
+            return -options $opts $err
+        } finally {
+            set Told $was
+        }
+    }
+
     # =================================================================
     # IQ Response (fin)
     # =================================================================
