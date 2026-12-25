@@ -561,13 +561,19 @@ lib_net_args() {
 lib_create_users() {
   local container_name="$1"
   local register_fn="$2"
+  local missing=""
 
   for entry in "${USERS[@]}"; do
     local username="${entry%%:*}"
     local password="${entry##*:}"
 
-    "$register_fn" "$container_name" "$username" "$DOMAIN" "$password" || true
+    # A crowded machine fails one now and then, and a suite then waits for a
+    # sign-in that cannot come: tried again, and said when it did not help.
+    "$register_fn" "$container_name" "$username" "$DOMAIN" "$password" \
+      || { sleep 1; "$register_fn" "$container_name" "$username" "$DOMAIN" "$password"; } \
+      || missing="${missing:+$missing }$username"
   done
+  if [ -n "$missing" ]; then echo "WARNING: not registered: $missing" >&2; fi
 }
 
 # Print a single-line ready banner.
