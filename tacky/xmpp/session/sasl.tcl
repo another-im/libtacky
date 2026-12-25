@@ -219,8 +219,9 @@
 #
 # The `sasl` key holds this file's state for the dial: mech kind sasl2 offer
 # offered cbtypes ssdp scram (hash clientfirst cb serversig) bearer (errored
-# status discovered) verified upgrades task done, the pin's pin_seen and
-# ssdp_seen, scram_iterations, and oauth_dead -- the OAuth
+# status discovered) verified upgrades task done, after_token (the FAST
+# token was refused on this stream), the pin's pin_seen and ssdp_seen,
+# scram_iterations, and oauth_dead -- the OAuth
 # token refused, kept across dials so that none presents it again. The
 # session's `scramkeys` key holds {hash salt iterations raw} -> {ClientKey
 # ServerKey} for the configured password, raw 1 for its unprepared bytes
@@ -1910,6 +1911,18 @@ proc ::tacky::xmpp::session::sasl::Failure2 {S node} {
         }
         return
     }
+    # The password refused behind a refused token before the server asked for
+    # its proof (no <challenge/>): MongooseIM (to 6.13.0) answers every further
+    # <authenticate/> of such a stream so. It has not looked at the password,
+    # so that is no verdict on it: asked once more on a stream of its own, at
+    # once, the token gone.
+    if {$kind eq "scram" && [Take $S after_token 0] && $cond eq "not-authorized"
+            && [dict getdef [Take $S scram] serversig ""] eq "" && [Cfg $S -autoreconnect]} {
+        Log $S "the password was refused behind the FAST token and unasked: signing in on a new stream"
+        liveness::P $S redial_now 1
+        session::End $S transport "authentication failed: $cond" $cond
+        return
+    }
     if {[RawRetry $S $kind $cond]} {
         Start2 $S [Take $S offer] 0
         return
@@ -1920,7 +1933,10 @@ proc ::tacky::xmpp::session::sasl::Failure2 {S node} {
             keep   { Refused $S $cond 0 }
             relink { Fail $S "authentication failed: $cond" $cond 1 }
             end    { Refused $S $cond 0 }
-            retry  { Start2 $S [Take $S offer] 0 }
+            retry  {
+                Put $S after_token 1
+                Start2 $S [Take $S offer] 0
+            }
         }
         return
     }

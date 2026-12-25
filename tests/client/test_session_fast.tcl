@@ -405,6 +405,32 @@ test life-refused-token-falls-back-on-the-same-stream {a token refused as dead w
         [lindex [stored] 0] [lindex [types] 0]
 } -result {authenticate:HT-SHA-256-NONE authenticate:PLAIN {} 1 fast_token_rejected not-authorized secret-token {} ready}
 
+test life-password-refused-unasked-behind-a-token-is-tried-again {a dead token refused and the password's SCRAM behind it refused on the same stream with no challenge (MongooseIM): no auth error, a new dial at once signs in with the password; refused there too it is the auth error; refused after a challenge, or with no token before it, it is final at once} -body {
+    set out {}
+    foreach case {signs-in refused asked no-token} {
+        arig::new -autoreconnect 1 -backoff {20} {*}[if {$case ne "no-token"} {list -fast-token dead -fast-token-mechanism HT-SHA-256-NONE}]
+        arig::open
+        feats [sasl2 1 "" SCRAM-SHA-256]
+        if {$case ne "no-token"} { el [failure2] }
+        set a [lindex [out] end]
+        if {$case eq "asked"} {
+            regexp {r=([^,]*)} [initial $a] - nonce
+            el "<challenge xmlns='$NS_SASL2'>[binary encode base64 "r=${nonce}srv,s=[binary encode base64 salt],i=4096"]</challenge>"
+        }
+        el [failure2]
+        lappend out $case [lmap e [without_used [notable]] {dict get $e type}]
+        if {$case in {signs-in refused}} {
+            set r [offered_next SCRAM-SHA-256]
+            if {$case eq "refused"} {
+                el [failure2]
+                lappend r [lmap e [notable] {dict get $e type}]
+            }
+            lappend out $r
+        }
+    }
+    set out
+} -result {signs-in {fast_token_rejected conn_error} {1 authenticate:SCRAM-SHA-256 {}} refused {fast_token_rejected conn_error} {1 authenticate:SCRAM-SHA-256 {} auth_error} asked {fast_token_rejected auth_error} no-token auth_error}
+
 test life-refused-sole-token-relinks-and-is-kept {a dead token that is the only credential: no rejection, an auth error with relink 1 and the condition, the token kept (sasl2_stream.rs a_refused_token_with_no_password_is_final; sasl2.rs a_refused_token_without_a_password_is_an_auth_error_that_asks_for_a_relink_and_keeps_it)} -body {
     arig::new -password "" -fast-token secret-token -fast-token-mechanism HT-SHA-256-NONE
     arig::open
