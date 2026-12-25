@@ -804,4 +804,20 @@ test guard-a-fallback-key-is-replaced-weekly-in-a-long-session \
         lappend out [c matrix A fb_prev_at]
     } -result {1 1 0 1 0}
 
+test guard-a-retraction-whose-key-comes-late-is-applied \
+    {juliet's retraction read before its room key waits; the key come, her message is retracted} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        set ts [c message send -chat $::mgx::ROMEO -body "take it back"]
+        ::mgx::pump
+        set k megolm_out/[c matrix RoomOf $::mgx::ROMEO]
+        c matrix Put $k [dict replace [c matrix Get $k] members_changed 1]
+        ::mgx::holding {
+            c message retract -chat $::mgx::ROMEO -id [row_id_of c $::mgx::ROMEO $ts]
+            ::mgx::pump
+        }
+        ::mgx::letGo
+        dict get [lindex [::mgx::rows d $::mgx::JULIET] 0] retracted
+    } -result 1
+
 cleanupTests

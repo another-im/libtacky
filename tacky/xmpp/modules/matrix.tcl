@@ -5375,7 +5375,8 @@ tacky::type tacky_matrix {
                 # A retraction between XMPP accounts rides inside Megolm
                 # (megolm-0 §6): its sender's own events only (MayRedact
                 # with a room that has no levels).
-                if {[dict getdef $f native 0] && $ctx ne "inplace"} {
+                # One whose key came late is applied then.
+                if {[dict getdef $f native 0]} {
                     dict set f redacts [::tacky::xmpp::matrix::jval $c redacts]
                     dict set f content ""
                     dict set f sender [$self MxidOfEd $senderEd]
