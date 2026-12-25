@@ -5619,3 +5619,92 @@ test file-sims-and-sfs-size-is-a-byte-count {a SIMS or SFS <size/> of -1, 2^64 o
     }
     set out
 } -result {{} {} {} {} {} {} 0 0 9223372036854775807 9223372036854775807 42 42}
+
+# --- a seal cut short -------------------------------------------------------
+
+# An encrypted Matrix file's {url plaintext}: the url carries no at-rest key,
+# so the file is sealed under one of its own (KeepMtproto).
+proc seal_share {name} {
+    set key [string repeat K 32]
+    set iv [string repeat I 16]
+    set plain "the picture $name"
+    set sha [::tacky::crypto::digest sha-256 [::tacky::crypto::aes_ctr $key $iv $plain]]
+    list mxc://m.example/$name#[binary encode hex $iv$key$sha] $plain
+}
+proc seal_plant {path bytes} {
+    file mkdir [file dirname $path]
+    set fh [open $path wb]; puts -nonewline $fh $bytes; close $fh
+}
+
+test file-a-seal-that-cannot-be-written-leaves-the-file-readable {a plaintext file whose sealing fails to be written (a full disk) keeps no key row: it stays as it is, and is sealed and read at the next access} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        lassign [seal_share one] url plain
+        set full [$::_client file AttachPath $url]
+        set hash [$::_client file UrlHash $url]
+        seal_plant $full $plain
+        rename write_file_atomic seal_wfa
+        proc write_file_atomic args { error "no space left on device" }
+        try {
+            set out [list [catch {$::_client file read -url $url}] [$::_client file AttachKeyRow $hash]]
+        } finally {
+            rename write_file_atomic {}
+            rename seal_wfa write_file_atomic
+        }
+        lappend out [catch {$::_client file read -url $url} got] $got \
+            sealed=[expr {[up_readb $full] ne $plain}]
+    } -result {1 {} 0 {the picture one} sealed=1}
+
+test file-a-seal-cut-before-its-rename-is-finished {a process that ended once a file's new key was recorded and before the sealed copy took its place: the next access, or the walk back to plaintext, finishes it} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set out {}
+        foreach name {two three} back {0 1} {
+            lassign [seal_share $name] url plain
+            set full [$::_client file AttachPath $url]
+            set hash [$::_client file UrlHash $url]
+            seal_plant $full $plain
+            set key [::tacky::crypto::random 32]
+            set iv [::tacky::crypto::random 12]
+            seal_plant $full.seal.part [::tacky::omemo::media_encrypt_with $key $iv $plain]
+            $::_client file StoreAttachKey $hash $iv $key
+            if {$back} { keep_decrypted 1; drain_sweeps $::_client }
+            lappend out [catch {$::_client file read -url $url} got] $got \
+                plain=[expr {[up_readb $full] eq $plain}] left=[file exists $full.seal.part]
+        }
+        set out
+    } -result {0 {the picture two} plain=0 left=0 0 {the picture three} plain=1 left=0}
+
+test file-scratch-copies-are-each-accounts-own {with no memory-backed place for them, one account's end deletes its own plaintext copies and leaves another's; what a process before left is deleted at the first use} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set shm $::tacky_file::SHM
+        set ::tacky_file::SHM /nowhere
+        try {
+            tacky account add -acc bob@test.example.com
+            set b [tacky client bob@test.example.com]
+            set old [file join [$::_client cget -cache-dir] attachments plain]
+            seal_plant [file join $old left.pdf] x
+            set files {}
+            foreach c [list $::_client $b] {
+                set f [file join [$c file ScratchRoot] doc.pdf]
+                seal_plant $f x
+                lappend files $f
+            }
+            set out [list [file exists [file join $old left.pdf]] [lmap f $files { file exists $f }]]
+            $b destroy
+            lappend out [lmap f $files { file exists $f }]
+        } finally { set ::tacky_file::SHM $shm }
+        set out
+    } -result {0 {1 1} {1 0}}
+
+# --- the name a kept file goes by --------------------------------------------
+
+# Written against the digest made in Tcl, the hashes another program's: a kept
+# file and its key are found by this name, so it may never change.
+test file-url-hash-is-the-sha-1-of-its-utf-8 {the hash a file is kept under is the SHA-1 of the UTF-8 of its url or path, whatever script it is in} -body {
+    lmap u {
+        "https://h/\u0438\u0437\u043e\u0431\u0440\u0430\u0436\u0435\u043d\u0438\u0435.png"
+        "https://up.example/x/a b?c=%D0%A4#\u00e9"
+        "aesgcm://h/\u0444\u043e\u0442\u043e \U0001f600.jpg#abababababababababababababababababababababababababababababababababababababababababababab"
+        "/home/user/\u0424\u043e\u0442\u043e/\u00e9t\u00e9.png"
+        ""
+    } { attachment_url_hash [subst -nocommands -novariables $u] }
+} -result {50dc946e86b05267b39be4a3a022b0bed9d052d3 427d51d2036f6f1a6179b80d06864a7c21ab2b64 73d03c052e1515e8368ed807ac6c8d980e62aad8 8124a18a527b0a1f3210cc5a831b20289e84205c da39a3ee5e6b4b0d3255bfef95601890afd80709}

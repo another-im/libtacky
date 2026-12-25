@@ -8617,10 +8617,17 @@ tacky::type tacky_message {
     method OnOpenpgpSwitchedOn {args} {
         set jid [dict get $args -jid]
         $self RecallClear $jid
+        $self RecallRows $jid
+    }
+    # The rows of $jid's chat that have not left and may not go as they were
+    # written, now that it is encrypted: again, as it is.
+    method RecallRows {jid} {
         foreach msg [$self PendingSends all] {
             set chatJid [dict get $msg chat_jid]
             set oid [dict get $msg own_id]
-            if {[SignalPeer $chatJid] ne $jid || ![$self NotOpenpgp $chatJid [dict get $msg encryption]]} continue
+            if {[SignalPeer $chatJid] ne [SignalPeer $jid]
+                    || (![$self NotOpenpgp $chatJid [dict get $msg encryption]]
+                        && ([dict get $msg encryption] ne "" || ![$self EncryptsNow $chatJid $oid]))} continue
             if {[$self IsWired $oid]} {
                 if {$Live || [catch {$client conn withdraw $oid $chatJid} n] || !$n} continue
                 $self ClearWired $oid
@@ -9652,9 +9659,9 @@ tacky::type tacky_message {
             $self FailUpload $chatJid $oid $ts "the channel is encrypted; send the files again"
             return
         }
-        # Nor for a room encrypted since the album was made.
-        if {[dict getdef $row encryption ""] eq "" && [$self RoomEncryptsNow $chatJid $oid]} {
-            $self FailUpload $chatJid $oid $ts "the room is encrypted now; send the files again"
+        # Nor for a chat encrypted since the album was made.
+        if {[dict getdef $row encryption ""] eq "" && [$self EncryptsNow $chatJid $oid]} {
+            $self FailUpload $chatJid $oid $ts "the chat is encrypted now; send the files again"
             return
         }
         set atts [dict getdef $row attachments {}]
@@ -10095,10 +10102,32 @@ tacky::type tacky_message {
             $self SourceFailed $chatJid $ts $id "a file of the album is not sent without encryption"
             return
         } else {
+            # A file that went up in the clear is told of in the clear while
+            # the chat takes that: not while its room has yet to say what it
+            # is, nor once the chat is encrypted.
+            set again [mymethod SourceAgain $chatJid $ts $src $silent]
+            set fail [mymethod SourceFailed $chatJid $ts $id]
+            if {[$self UploadAway $chatJid $again $fail]} return
+            if {[$self LobbyPending $chatJid]} {
+                $self LobbyDefer $chatJid $again $fail
+                return
+            }
+            if {[$self MustEncrypt $chatJid] || [$self EncryptsNow $chatJid \
+                    [if {$row ne ""} {dict get $row own_id}]]} {
+                jlog warn "album $chatJid: a file that went up unencrypted is not told of in an encrypted chat"
+                $self SourceFailed $chatJid $ts $id \
+                    "the chat is encrypted now, and the files were uploaded without encryption: send them again"
+                return
+            }
             set stanza [$self PlainSourceStanza $msgType $toJid $src]
         }
         if {$silent} { set stanza [WithSilent $stanza] }
         $self SourceOut $chatJid $ts $id $stanza
+    }
+
+    # A source that waited for its room, unless it went meanwhile.
+    method SourceAgain {chatJid ts src silent} {
+        if {![$self IsWired [dict get $src id]]} { $self SourceWrite $chatJid $ts $src $silent }
     }
 
     # The source message in the clear (the desktop's form).
@@ -10588,7 +10617,7 @@ tacky::type tacky_message {
         set target [$self DirectTarget $chatJid $size 1]
         set oid [dict get $row own_id]
         set ts [dict get $row timestamp]
-        set encMode [dict getdef $row encryption ""]
+        set encMode [$self SealRow $chatJid $oid $ts [dict getdef $row encryption ""] uploading]
         set why [dict getdef $row error ""]
         # A stopped upload sent direct now: should that fail, it is no
         # cancel of the user's any more (FailUpload).
@@ -10624,6 +10653,7 @@ tacky::type tacky_message {
         set share [dict replace $att url $url p2p 1 p2p_sid $sid p2p_to $peer \
             p2p_from [$client cget -jid]]
         set body [p2p_fallback_body [dict get $share name]]
+        set encMode [$self SealRow $chatJid $oid $ts $encMode pending]
         if {[$self NotOpenpgp $chatJid $encMode]} { set encMode openpgp }
         if {[Encrypts $encMode]} {
             $messagestore markUploaded $chatJid $oid $url \
@@ -11124,13 +11154,8 @@ tacky::type tacky_message {
             set encMode openpgp
             $self StampOpenpgp $chatJid $ts uploading
         }
-        # A room encrypted since the row was made (a retry): sealed.
-        if {$encMode eq "" && [$self RoomEncryptsNow $chatJid $oid]} {
-            set encMode omemo
-            $messagestore setEncryption $chatJid $ts omemo
-            $client emit message <Status> -jid $chatJid -timestamp $ts \
-                -server_status uploading -fail_reason "" -encryption omemo
-        }
+        # A chat encrypted since the row was made (a retry): sealed.
+        set encMode [$self SealRow $chatJid $oid $ts $encMode uploading]
         $client file upload -id $ts -path $path -name [dict getdef $att name ""] \
             -encrypt [$self UploadEncrypt $encMode $chatJid] \
             -hide [$self UploadHide $encMode $chatJid] \
@@ -11187,6 +11212,7 @@ tacky::type tacky_message {
             set why [if {$text ne ""} {string cat $text} else {string cat "the upload failed"}]
             if {[$self DirectFallback]} {
                 set target [$self DirectTarget $chatJid $size 1]
+                if {$target ne ""} { set encMode [$self SealRow $chatJid $oid $ts $encMode uploading] }
                 if {$target ne "" && [$client jinglefile send -id $ts -chat $chatJid -oid $oid \
                         -to $target -path $path -att $att \
                         -encrypt [Encrypts $encMode] \
@@ -11200,18 +11226,28 @@ tacky::type tacky_message {
         $self OnUploaded $chatJid $oid $ts $att $encMode $url $text
     }
 
-    # Whether a file in the clear for row $oid goes no further in $chatJid:
-    # its room may be a private one by now and has not said (AGAIN then
-    # runs once it has), or is encrypted since: the row fails, and nothing
-    # more of the file is told or put up.
-    method ClearShareStops {chatJid oid ts again} {
+    # Whether a file in the clear for row $oid goes no further in $chatJid.
+    # Its room may be a private one by now and has not said: AGAIN runs once
+    # it has. The chat is encrypted since: nothing more of the file is told or
+    # put up in the clear, and it goes up again, encrypted, from ATT's local
+    # file; the row fails where that is gone (or for a MUX channel).
+    method ClearShareStops {chatJid oid ts att again} {
         if {[$self UploadAway $chatJid $again [mymethod FailUpload $chatJid $oid $ts] $ts]} { return 1 }
         if {[$self LobbyPending $chatJid]} {
             $self LobbyDefer $chatJid $again [mymethod FailUpload $chatJid $oid $ts] $ts
             return 1
         }
-        if {![$self MustEncrypt $chatJid] && ![$self RoomEncryptsNow $chatJid $oid]} { return 0 }
-        $self FailUpload $chatJid $oid $ts "the room is encrypted now; send the file again"
+        if {[$self MustEncrypt $chatJid]} {
+            $self FailUpload $chatJid $oid $ts "the room is encrypted now; send the file again"
+            return 1
+        }
+        if {![$self EncryptsNow $chatJid $oid]} { return 0 }
+        set path [dict getdef $att path ""]
+        if {$path ne "" && [file isfile $path]} {
+            $self StartUpload $chatJid $oid $ts $path [dict remove $att url] ""
+        } else {
+            $self FailUpload $chatJid $oid $ts "the chat is encrypted now, and the file is not on this device: send it again"
+        }
         return 1
     }
 
@@ -11279,7 +11315,9 @@ tacky::type tacky_message {
         if {[$self SealedOnly stops $oid $chatJid $ts]} return
         $self SealedOnly clear $oid
         $self RefuseSecret $chatJid "a file"
-        if {![Encrypts $encMode] && [$self ClearShareStops $chatJid $oid $ts \
+        # One that went up encrypted (a host's) goes on so.
+        if {[is_media_key_url $url]} { set encMode [$self SealRow $chatJid $oid $ts $encMode uploading] }
+        if {![Encrypts $encMode] && [$self ClearShareStops $chatJid $oid $ts $att \
                 [mymethod OnUploaded $chatJid $oid $ts $att $encMode $url $text]]} return
         # The same for a chat set to OpenPGP meanwhile; one that went up
         # encrypted goes on under it.
@@ -11303,9 +11341,17 @@ tacky::type tacky_message {
         # ride inside the OMEMO body, never a cleartext OOB. RetrySend encrypts
         # it and parks the row pending if the session isn't ready yet.
         if {[Encrypts $encMode]} {
-            $messagestore markUploaded $chatJid $oid $url \
-                [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid $url $oid \
-                    $msgType $toJid $encMode $replyId $replyTo 0 "" "" [dict replace $att url $url] {} \
+            # A forward keeps its words, and its wrapper (RowParts).
+            set said $url
+            set wireBody $url
+            set extra {}
+            if {[dict getdef $ownRow forward ""] ne ""} {
+                if {[dict get $ownRow body] ne ""} { set said [dict get $ownRow body] }
+                lassign [$self ForwardWire [dict get $ownRow forward] $said [dict replace $att url $url] $encMode] wireBody extra
+            }
+            $messagestore markUploaded $chatJid $oid $said \
+                [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid $wireBody $oid \
+                    $msgType $toJid $encMode $replyId $replyTo 0 "" "" [dict replace $att url $url] $extra \
                     $thread $threadParent [SpoilerMore $ownRow]]] \
                 [ShareAttachments $att $url] $encMode
             # The row again, now with the url on its attachment: a host that
@@ -11315,8 +11361,13 @@ tacky::type tacky_message {
             $self EmitMessagePatch $chatJid $ts
             $client emit message <Status> -jid $chatJid \
                 -timestamp $ts -server_status pending
-            $self RetrySend [dict create chat_jid $chatJid body $url \
+            $self RetrySend [dict create chat_jid $chatJid body $said \
                 own_id $oid encryption $encMode reply_id $replyId reply_to $replyTo]
+            return
+        }
+        # A forward's file (a retried one's): the message is the forward.
+        if {[dict getdef $ownRow forward ""] ne ""} {
+            $self OnForwardUploaded $chatJid $oid $ts $att [dict get $ownRow forward] [dict get $ownRow body] $url
             return
         }
         # Plaintext share: the url is both the body and the XEP-0066 <x>.
@@ -11437,7 +11488,7 @@ tacky::type tacky_message {
         set att [dict remove $att url]
         set oid [dict get $row own_id]
         set ts [dict get $row timestamp]
-        set encMode [dict getdef $row encryption ""]
+        set encMode [$self SealRow $chatJid $oid $ts [dict getdef $row encryption ""] uploading]
         $messagestore markUploading $chatJid $oid
         # Kept on the stored row while the offer runs: a restart that cuts
         # it off leaves the file declined (failStaleUploads), not an upload.
@@ -12780,7 +12831,10 @@ tacky::type tacky_message {
         }
     }
     method OnOmemoEnabled {args} {
-        if {!$Live && [string is true -strict [dict get $args -value]]} { $self RecallClear [dict get $args -jid] }
+        if {![string is true -strict [dict get $args -value]]} return
+        set jid [dict get $args -jid]
+        if {!$Live} { $self RecallClear $jid }
+        $self RecallRows $jid
     }
 
     # The change $id can not go: undone, and over.
@@ -13258,22 +13312,22 @@ tacky::type tacky_message {
         # clear. The other way (written as encrypted, the channel in the
         # clear) it fails `encrypt` below: the user may send it again.
         #
-        # And a line for any room where OMEMO is on now, written in the
-        # clear before it was, or before the room had said what it is
-        # (RoomEncryptsNow). A file of such a row went up in the clear: its
-        # link is not sent into a room that encrypts, the row fails with a
+        # And a line for any chat where OMEMO is on now, written in the
+        # clear before it was, or before its room had said what it is
+        # (EncryptsNow). A file of such a row went up in the clear: its
+        # link is not sent into a chat that encrypts, the row fails with a
         # word and the user sends the file again.
         if {[dict getdef $msg plaintext 0]} { dict set PlainByUser $oid 1 } else { dict unset PlainByUser $oid }
-        if {$encMode eq "" && ([$self MustEncrypt $chatJid] || [$self RoomEncryptsNow $chatJid $oid])} {
+        if {$encMode eq "" && ([$self MustEncrypt $chatJid] || [$self EncryptsNow $chatJid $oid])} {
             if {[$self MatrixRoutes $chatJid]} {
                 $self MarkOutgoingFailed $chatJid $oid encrypt 0 "the channel is encrypted with Megolm"
                 return
             }
             if {$dbRow ne "" && ![$self MustEncrypt $chatJid] && [RowCarriesClearFile $dbRow]} {
-                jlog warn "RetrySend $chatJid oid=$oid: written in the clear, the room is encrypted now, and\
+                jlog warn "RetrySend $chatJid oid=$oid: written in the clear, the chat is encrypted now, and\
                     its file went up unencrypted; failed rather than sent"
                 $self MarkOutgoingFailed $chatJid $oid encrypt 0 \
-                    "the room is encrypted now, and the file was uploaded without encryption: send it again"
+                    "the chat is encrypted now, and the file was uploaded without encryption: send it again"
                 return
             }
             set encMode omemo
@@ -15464,7 +15518,7 @@ tacky::type tacky_message {
 
     # Our own file of a forward into the clear goes up.
     method ForwardUp {target oid ts path att header origBody} {
-        if {[$self ClearShareStops $target $oid $ts \
+        if {[$self ClearShareStops $target $oid $ts [dict replace $att path $path] \
                 [mymethod ForwardUp $target $oid $ts $path $att $header $origBody]]} return
         $client file upload -id $ts -path $path -name [dict getdef $att name ""] \
             -encrypt [$self UploadEncrypt "" $target] \
@@ -15479,7 +15533,7 @@ tacky::type tacky_message {
     # share is -- the cache keeps it under its hash, and the url the
     # reader sees ends in the name. The copy goes once the upload ends.
     method OnForwardFetched {target oid ts att header origBody url args} {
-        if {[$self ClearShareStops $target $oid $ts \
+        if {[$self ClearShareStops $target $oid $ts $att \
                 [mymethod OnForwardFetched $target $oid $ts $att $header $origBody $url]]} return
         if {[catch {$client file plain_copy -url $url} plain] || ![file isfile $plain]} {
             set why [if {[info exists plain] && $plain ne ""} {string cat $plain} else {string cat "file is not on disk"}]
@@ -15540,7 +15594,7 @@ tacky::type tacky_message {
             $self FailUpload $target $oid $ts "this chat is set to OpenPGP now; forward it again"
             return
         }
-        if {[$self ClearShareStops $target $oid $ts \
+        if {[$self ClearShareStops $target $oid $ts $att \
                 [mymethod OnForwardUploaded $target $oid $ts $att $header $origBody $url]]} return
         set share [dict replace $att url $url]
         lassign [$self DeriveAddressing $target] msgType toJid
@@ -21154,11 +21208,11 @@ tacky::type tacky_message {
     # channel refuses in the clear (ClearContent): an album's announcement,
     # a share, a place.
     #
-    # And one for a room where OMEMO is on now (RoomEncryptsNow; $oid the
+    # And one for a chat where OMEMO is on now (EncryptsNow; $oid the
     # row's own id): built in the clear before the room was known for what
     # it is, it is made again by what the room is when it leaves.
     method ClearIntoSealed {chatJid stanza {oid ""}} {
-        if {![$self MustEncrypt $chatJid] && ($oid eq "" || ![$self RoomEncryptsNow $chatJid $oid])} { return 0 }
+        if {![$self MustEncrypt $chatJid] && ($oid eq "" || ![$self EncryptsNow $chatJid $oid])} { return 0 }
         ClearContent $stanza
     }
 
@@ -21251,7 +21305,7 @@ tacky::type tacky_message {
         expr {[lindex [dict getdef $eopts -errorcode {}] 2] eq "UNKNOWN" ? "room_unknown" : "encrypt"}
     }
 
-    # Whether the room's lines go under OMEMO by what the room is now,
+    # Whether the chat's lines go under OMEMO by what the chat is now,
     # whatever a row's stamp says (since 1.5.0-rc1): a pending row is
     # judged when it leaves, never by what was believed when it was
     # written. A row an older version left in the clear, one written
@@ -21263,9 +21317,30 @@ tacky::type tacky_message {
     # the room says otherwise now (omemo HeldEncrypted, LobbyRejudge's
     # marks alone). An error asking is no permission.
     variable PlainByUser {}
-    method RoomEncryptsNow {chatJid oid} {
-        if {![IsRoomChatJid $chatJid] || [dict exists $PlainByUser $oid]} { return 0 }
-        expr {[catch {$client omemo IsEnabled $chatJid} on] || $on}
+    #
+    # Since 1.5-rc3 a one-to-one chat's lines too: once a chat is encrypted
+    # nothing of it leaves in the clear, whatever stamp the row has.
+    method EncryptsNow {chatJid oid} {
+        if {[dict exists $PlainByUser $oid]} { return 0 }
+        if {[IsRoomChatJid $chatJid]} { return [expr {[catch {$client omemo IsEnabled $chatJid} on] || $on}] }
+        # By the user's switch, or for a contact who has shown OMEMO; the
+        # default for one not known yet makes no old line an encrypted one.
+        expr {[catch {
+            expr {[$self OutgoingEncMode $chatJid [lindex [$self DeriveAddressing $chatJid] 0]] eq "omemo"
+                && ([$client omemo ExplicitChoice $chatJid] eq "1" || [$client omemo PeerSupport $chatJid] eq "yes")
+                && ![$self PlainByDefault $chatJid]}
+        } sealed] || $sealed}
+    }
+
+    # The mode what is left of the row OID goes under, written under
+    # ENCMODE: `omemo`, and the row stamped and told so, where it was in the
+    # clear and the chat is encrypted since.
+    method SealRow {chatJid oid ts encMode status} {
+        if {$encMode ne "" || ![$self EncryptsNow $chatJid $oid]} { return $encMode }
+        $messagestore setEncryption $chatJid $ts omemo
+        $client emit message <Status> -jid $chatJid -timestamp $ts \
+            -server_status $status -fail_reason "" -encryption omemo
+        return omemo
     }
 
     method LobbyMarks {} {
@@ -22582,6 +22657,9 @@ tacky::type tacky_message {
         set row [$messagestore rowAt $chatJid $ts]
         if {$row eq "" || [dict get $row own_id] eq ""} { error "no message of ours at $ts" }
         if {[dict get $row encryption] ne ""} { error "late sources are sent for a plaintext share only" }
+        if {[$self MustEncrypt $chatJid] || [$self EncryptsNow $chatJid [dict get $row own_id]]} {
+            error "late sources: the chat is encrypted now"
+        }
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         set sent 0
         set nodes {}

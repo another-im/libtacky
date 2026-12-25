@@ -1722,6 +1722,18 @@ test media-ice-restart-that-does-not-reconnect-fails {a restart with no connect 
             [xsearch [media_jingle_sent] reason connectivity-error -get tag]
     } -result {1 0 <Failed> {media path failed (ICE/DTLS)} connectivity-error}
 
+test media-the-setup-watch-ends-with-the-setup {a call that connected and is on its way back from a broken path as SETUP_TIMEOUT_MS from its proceed runs out goes on: the watch was for the setup} \
+    {*}$media_env -body {
+        set ::tacky_calls::SETUP_TIMEOUT_MS 300
+        try {
+            set sid [media_live_caller]
+            mockrtc::fire [media_pc $sid] connectionState state connected
+            mockrtc::fire [media_pc $sid] connectionState state connecting
+            after 450 {set ::media_setup_t 1}; vwait ::media_setup_t
+        } finally { set ::tacky_calls::SETUP_TIMEOUT_MS 60000 }
+        list [dict exists [calls_state] $sid] [lsearch -index 0 [calls_events] <Failed>]
+    } -result {1 -1}
+
 test media-ice-restart-not-started-by-the-callee {the callee leaves the restart to the caller: a failed path ends its call as before} \
     {*}$media_env -body {
         set sid tk-ir3
@@ -2018,6 +2030,22 @@ test media-finish-from-a-stranger-is-ignored {a <finish/> from anyone but the se
 # A peer whose media or negotiation broke ends the session naming the fault
 # (XEP-0166 §7.4, XEP-0353 §3.5), and the call fails on this side too
 # instead of reading as hung up or unanswered.
+
+test media-a-session-ended-while-it-rings-is-a-missed-call {the caller's session-terminate for a call that still rings here is a call missed, and told as one; not where it says the call was declined, nor for one we answered} \
+    {*}$media_env -body {
+        set ::missed {}
+        c bus subscribe _ calls:<Missed> {apply {{args} { lappend ::missed [dict get $args -sid] [dict get $args -reason] }}}
+        set out {}
+        foreach {sid why answered} {tk-mt1 success 0 tk-mt2 decline 0 tk-mt3 success 1} {
+            c.conn feed [calls_jmi_in propose $sid $::MEDIA_PEER]
+            if {$answered} { c.calls accept -sid $sid }
+            c.conn feed [j iq -type set -from $::MEDIA_PEER -to user@test.example.com/res -id t$sid {
+                j #as-is [jingle_terminate_payload $sid $why]
+            }]
+            lappend out [dict get [lrange [lindex [calls_events] end] 1 end] -outcome]
+        }
+        list $out $::missed
+    } -result {{missed declined missed} {tk-mt1 retracted}}
 
 # The peer ending $sid with a session-terminate whose <reason/> is $reason.
 proc media_terminate {sid reason} {

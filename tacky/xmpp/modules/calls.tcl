@@ -512,6 +512,9 @@ tacky::type tacky_calls {
     variable HeldProposes [dict create]
     variable HeldTimer ""
     typevariable HELD_PROPOSE_MS 3000
+    # sid -> {call C until MS timer T}: a call that rang here as its stream
+    # was replaced (CutRing), C as it was, its ring's end on our clock.
+    variable Cut [dict create]
     # From a fresh <Ready> until that session's roster fetch lands (roster
     # <Changed> -action clear, or <Unavailable>), or ROSTER_WAIT_MS: the
     # catch-up's archive pages (ObserveArchive) and the JMI messages of
@@ -1054,6 +1057,8 @@ tacky::type tacky_calls {
             $self SendJmi [dict get $call peer] $sid [$self BuildJmiMessage [dict get $call peer] finish $sid 0 0 $why]
         }
         $self Cleanup $sid
+        # A ring cut by a new stream may ring again: not over, no row yet.
+        if {[dict getdef $call cut 0]} return
         $self NoteSettled $sid
         # A group call's leg is one of many, and the call is groupcall's to
         # report: no row in the participant's chat.
@@ -1078,6 +1083,7 @@ tacky::type tacky_calls {
 
     # A finished call's sid, and the old ones forgotten (Settled).
     method NoteSettled {sid} {
+        $self Uncut $sid
         set now [tacky::clock microseconds]
         set keep [expr {2 * [$self RingMs] * 1000}]
         dict for {s at} $Settled {
@@ -1131,6 +1137,7 @@ tacky::type tacky_calls {
         if {$ms eq ""} { set ms [$self RingMs] }
         set t [dict getdef $Calls $sid ring_timer ""]
         if {$t ne ""} { tacky::clock after cancel $t }
+        dict set Calls $sid ring_until [expr {[tacky::clock milliseconds] + $ms}]
         dict set Calls $sid ring_timer \
             [tacky::clock after $ms [mymethod OnRingTimeout $sid]]
     }
@@ -1311,6 +1318,11 @@ tacky::type tacky_calls {
         set call [dict get $Calls $opts(-sid)]
         if {[dict get $call state] eq "proposed"} {
             $self RetractProposed $opts(-sid) [dict get $call peer]
+            return
+        }
+        # A ring has no session to end.
+        if {[dict get $call state] eq "ringing"} {
+            $self reject -sid $opts(-sid) -reason $opts(-reason)
             return
         }
         $self EndSession $opts(-sid) [dict get $call peer] $opts(-reason)
@@ -3074,6 +3086,13 @@ tacky::type tacky_calls {
             new        -
             connecting { return }
             active     {
+                # The setup is over, and its watch: a path that breaks later
+                # has its own (NoteInterrupted, ArmRestartWait).
+                set t [dict get $Calls $sid ring_timer]
+                if {$t ne ""} {
+                    tacky::clock after cancel $t
+                    dict set Calls $sid ring_timer ""
+                }
                 # Back up: on the new credentials, or on the old path by
                 # itself. A restart of ours still waiting for the peer's
                 # answer is let finish: a path that came back by itself in
@@ -3409,7 +3428,7 @@ tacky::type tacky_calls {
         if {[dict get $Calls $sid video_muted]} return
         $client emit calls <Warning> -sid $sid -reason $reason
         $self VideoLost $sid
-        $client groupcall LegCameraLost $sid
+        if {[$client has groupcall]} { $client groupcall LegCameraLost $sid }
     }
 
     # Whether the call's sender is attached and not muted.
@@ -3634,6 +3653,7 @@ tacky::type tacky_calls {
                 return 1
             }
             $self DoubtOver $action $sid $from
+            $self CutWord $action $sid $from
             # A sibling's own word on a call this device does not hold: its
             # outgoing propose, retract or finish, its proceed or reject of
             # a call that never rang here (ObserveSibling).
@@ -3836,7 +3856,13 @@ tacky::type tacky_calls {
         # send it too (the GUI can still mute the camera).
         dict set Calls $sid video_local $hasVideo
 
+        # Cut off by a new stream and here again: what is left of its ring.
+        if {[dict exists $Cut $sid]} {
+            set ringMs [expr {max(0, [dict get $Cut $sid until] - [tacky::clock milliseconds])}]
+        }
         $self ArmRingTimer $sid $ringMs
+
+        $self Uncut $sid
 
         # XEP-0353 §4: tell the initiator this device is alerting the user.
         $self SendJmi $from $sid [$self BuildJmiMessage $from ringing $sid 0]
@@ -6333,6 +6359,10 @@ tacky::type tacky_calls {
         if {$reason in {decline busy}} { set ifUnanswered declined }
         # A callee in another call: busy, for the caller (since 1.3.0).
         if {$reason eq "busy" && [dict get $Calls $sid initiator]} { set ifUnanswered busy }
+        set call [dict get $Calls $sid]
+        if {[dict get $call state] eq "ringing" && $ifUnanswered eq "missed"} {
+            $self NoteMissed $sid $from [dict get $call video_remote] retracted
+        }
         $self Finish $sid [$self Outcome $sid $ifUnanswered] $reason
     }
 
@@ -6481,9 +6511,22 @@ tacky::type tacky_calls {
     # A fresh (non-resumed) stream invalidates every sid we hold: nothing can
     # route back to a session that died with the old stream. Resumption never
     # lands here, and a plain disconnect is deliberately left alone - the
-    # media path is peer to peer and can outlive the outage.
+    # media path is peer to peer and can outlive the outage. What only rings
+    # is no session: ours is taken back at the peer's devices, theirs may
+    # ring on (CutRing).
     method OnFreshStream {args} {
         foreach sid [dict keys $Calls] {
+            if {![dict exists $Calls $sid]} continue
+            set call [dict get $Calls $sid]
+            if {[dict get $call state] eq "ringing"} {
+                $self CutRing $sid
+                continue
+            }
+            # A direct start's is Finish's to send.
+            if {[dict get $call state] eq "proposed" && [dict get $call direct] != 1} {
+                set peer [jid bare [dict get $call peer]]
+                $self SendJmi $peer $sid [$self BuildJmiMessage $peer retract $sid 0]
+            }
             $self TeardownMedia $sid
             $self Finish $sid [$self Outcome $sid failed] "stream lost"
         }
@@ -6491,6 +6534,70 @@ tacky::type tacky_calls {
         # tier's message module does it at its own <Ready>).
         if {![$client has message]} { $self LearnCallTierOffset }
         $self AwaitRoster
+    }
+
+    # $sid rings here and its stream was replaced: the ring stops (<Ended>),
+    # and the call is kept for what is left of it (Cut). Its propose from the
+    # archive, or handed over again, rings for that; a word that ends the
+    # call ends it (CutWord); with neither by the ring's end it was missed,
+    # and is told (CutOver). A driver's call and an XEP-0482 invite do not
+    # come a second time: they are missed now.
+    method CutRing {sid} {
+        set call [dict get $Calls $sid]
+        if {[dict get $call driver] ne "" || [dict exists $call invite]} {
+            $self NoteMissed $sid [dict get $call peer] [dict get $call video_remote] timeout
+            $self Finish $sid missed "stream lost"
+            return
+        }
+        set until [dict get $call ring_until]
+        set left [expr {max(0, $until - [tacky::clock milliseconds])}]
+        dict set Cut $sid [dict create call $call until $until \
+            timer [tacky::clock after $left [mymethod CutOver $sid]]]
+        dict set Calls $sid cut 1
+        $self Finish $sid failed "stream lost"
+    }
+
+    # $sid is no cut ring any more: it rings again, or is over.
+    method Uncut {sid} {
+        if {![dict exists $Cut $sid]} return
+        tacky::clock after cancel [dict get $Cut $sid timer]
+        dict unset Cut $sid
+    }
+
+    # The call of a cut ring held again, to be ended as one that rings.
+    method CutBack {sid} {
+        dict set Calls $sid [dict replace [dict get $Cut $sid call] ring_timer ""]
+        $self Uncut $sid
+    }
+
+    # A JMI message that ends a ring, live, for one that was cut: the
+    # caller's retract, or another device of ours that answered.
+    method CutWord {action sid from} {
+        if {![dict exists $Cut $sid] || [dict exists $Calls $sid] || ![jid valid $from]} return
+        set own [expr {[jid matches-bare $from [$client cget -jid]] && $from ne [$client cget -jid]}]
+        if {$own ? $action in {proceed accept reject} : ($action eq "retract"
+                && [jid matches-bare $from [dict get $Cut $sid call peer]])} { $self CutBack $sid }
+    }
+
+    # The cut ring's time is up. The archive may have said how the call
+    # ended without its propose (ArchivedEnds), or its row be written
+    # (FileObserved); else nobody answered it.
+    method CutOver {sid} {
+        if {![dict exists $Cut $sid] || [dict exists $Calls $sid]} return
+        set from [dict get $Cut $sid call peer]
+        set end [$self ArchivedEnd $sid $from [$client cget -jid]]
+        if {($end ne "" && [dict get $end outcome] eq "self") || ([$client has message]
+                && ![catch {$client message CallLogged $from $sid} logged] && $logged)} {
+            $self NoteSettled $sid
+            return
+        }
+        $self CutBack $sid
+        if {$end ne "" && [dict get $end outcome] ne "missed"} {
+            $self Finish $sid [dict get $end outcome] [dict get $end reason]
+            return
+        }
+        $self NoteMissed $sid $from [dict get $Calls $sid video_remote] timeout
+        $self Finish $sid missed "rang out"
     }
 
     # Whether a JMI message's propose would be turned away as a stranger's

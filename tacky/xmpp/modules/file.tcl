@@ -1,4 +1,3 @@
-package require sha1
 # XEP-0300's other hash functions (tacky::crypto::digest); a build without the
 # extension computes sha-256 alone, through ::tacky::omemo::sha256.
 catch {package require tacky::crypto}
@@ -312,6 +311,7 @@ tacky::type tacky_file {
         }
         if {$ScratchDir ne ""} {
             catch {file delete -force -- $ScratchDir}
+            set Scratches [lsearch -all -inline -exact -not $Scratches $ScratchDir]
         }
         foreach part [array names Partials] { catch {file delete -- $part} }
         # The decrypted buffers go with the module: a `storage lock` destroys
@@ -2359,6 +2359,7 @@ tacky::type tacky_file {
         if {![is_media_key_url $url] && ![string match -nocase mtproto:* $url]
                 && ![is_mxc_keyed_url $url]} return
         set hash [$self UrlHash $url]
+        $self FinishSeal $hash $full
         set row [$self AttachKeyRow $hash]
         if {[$self OnTheFly]} {
             if {$row eq {}} { $self Seal $hash $full $url }
@@ -2452,9 +2453,11 @@ tacky::type tacky_file {
     }
 
     # An MTProto secret chat's plaintext kept at $full as the mode says: on
-    # the fly sealed under AES-256-GCM with a fresh key and iv, recorded as
-    # its attachment_key first (a crash between leaves a row and no file,
-    # never a sealed file without its row); keeping decrypted, plaintext.
+    # the fly sealed under AES-256-GCM with a fresh key and iv; keeping
+    # decrypted, plaintext. The sealed bytes are written beside it first
+    # ($full.seal.part), then the key recorded, then the file put in place:
+    # a write that fails records nothing, and what a crash cut between the
+    # last two is finished at the file's next access (FinishSeal).
     method KeepMtproto {url full plain} {
         set hash [$self UrlHash $url]
         $self ReadCacheDrop $hash
@@ -2465,8 +2468,25 @@ tacky::type tacky_file {
         }
         set key [::tacky::crypto::random 32]
         set iv [::tacky::crypto::random 12]
+        write_file_atomic $full.seal.part [::tacky::omemo::media_encrypt_with $key $iv $plain]
         $self StoreAttachKey $hash $iv $key
-        write_file_atomic $full [::tacky::omemo::media_encrypt_with $key $iv $plain]
+        file rename -force -- $full.seal.part $full
+    }
+
+    # The seal of the file at $full (KeepMtproto) that ended between its key
+    # row and its rename: put in place now. With no row here the sealed copy
+    # is another account's to finish; a file another account has sealed
+    # since is taken with that account's row.
+    method FinishSeal {hash full} {
+        if {![file isfile $full.seal.part] || [$self AttachKeyRow $hash] eq {}} return
+        set theirs [if {[file isfile $full]} {$self SealedByAnother $hash [read_file $full] {}}]
+        if {$theirs ne {}} {
+            $self StoreAttachKey $hash {*}$theirs
+            file delete -- $full.seal.part
+        } else {
+            file rename -force -- $full.seal.part $full
+        }
+        $self ReadCacheDrop $hash
     }
 
     # Another account's key row for $hash that opens $data, or {}.
@@ -2683,6 +2703,9 @@ tacky::type tacky_file {
                 # or every start would walk it again (SealOnce).
                 if {$SweepMode eq "unseal"} { catch {$self DropAttachKey $hash} }
                 continue
+            }
+            if {[catch {$self FinishSeal $hash $full} err]} {
+                jlog inform "attachment seal: [log_redact $err]"
             }
             set row [$self AttachKeyRow $hash]
             if {$SweepMode eq "seal"} {
@@ -3015,15 +3038,20 @@ tacky::type tacky_file {
 
     # RAM-backed scratch location when available: /dev/shm is guaranteed
     # tmpfs on Linux; falls back to cache-dir elsewhere (Windows/macOS, or
-    # any /dev/shm-less sandbox). 0700 so no other local user can read it;
-    # destructor-cleaned so nothing outlives the session.
+    # any /dev/shm-less sandbox), a directory of each client's own there,
+    # since every account shares the cache dir. 0700 so no other local user
+    # can read it; destructor-cleaned so nothing outlives the session, and
+    # what a process that died left under the cache dir goes with the next
+    # one's first use.
     variable ScratchDir ""
+    typevariable SHM /dev/shm
+    # The directories this process has under the cache dir.
+    typevariable Scratches {}
 
     method ScratchRoot {} {
         if {$ScratchDir ne ""} { return $ScratchDir }
-        set shm /dev/shm
-        if {[file isdirectory $shm] && [file writable $shm]} {
-            set dir [file join $shm "tacky-attach-[pid]-[clock clicks]"]
+        if {[file isdirectory $SHM] && [file writable $SHM]} {
+            set dir [file join $SHM "tacky-attach-[pid]-[clock clicks]"]
             if {![catch {
                 file mkdir $dir
                 file attributes $dir -permissions 0700
@@ -3032,7 +3060,14 @@ tacky::type tacky_file {
                 return $ScratchDir
             }
         }
-        set ScratchDir [file join [$self Root -cache-dir] attachments plain]
+        set plain [file join [$self Root -cache-dir] attachments plain]
+        foreach f [glob -nocomplain -directory $plain -- *] {
+            if {$f ni $Scratches} { catch {file delete -force -- $f} }
+        }
+        set ScratchDir [file join $plain [pid]-[clock clicks]]
+        file mkdir $ScratchDir
+        lappend Scratches $ScratchDir
+        catch {file attributes $ScratchDir -permissions 0700}
         return $ScratchDir
     }
 
@@ -4242,7 +4277,7 @@ proc write_file_atomic {path bytes} {
 # attachment_key row for an OMEMO one - both tacky_file and the storage
 # migration engine need to land on the same hash for the same url.
 proc attachment_url_hash {url} {
-    return [sha1::sha1 [encoding convertto utf-8 $url]]
+    return [::tacky::xmpp::sha1hex [encoding convertto utf-8 $url]]
 }
 
 # --- XEP-0264 thumbnails, carried in the stanza ----------------------------

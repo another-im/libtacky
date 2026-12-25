@@ -783,6 +783,39 @@ test storage-attach-key-rows-of-dormant-accounts-come-from-their-stores \
             foo=[[t client foo@example.com] file AttachKeyRow h1]
     } -result {{bar@example.com {ivA keyA} baz@example.com {ivB keyB} foo@example.com {ivA keyA}} {bar@example.com {ivA keyA} baz@example.com {ivB keyB}} {} built=0 bar= baz=1 {foo=ivA keyA}}
 
+test storage-the-sweep-of-direct-transfers-spares-every-account {the first <Ready> of one account deletes what a crash left of direct transfers, and neither another account's receive under way nor a start another keeps, its client built or not} \
+    -setup {
+        storagetest_stub_tacky
+        lassign [storagetest_newdirs] cfg data cache
+        tacky_type create ::t -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        foreach jid {foo@example.com bar@example.com baz@example.com} { t account add -acc $jid }
+    } -cleanup {
+        catch {t destroy}
+        storagetest_unstub_tacky
+        file delete -force $cfg
+    } -body {
+        set dir [file join $cache attachments p2p]
+        file mkdir $dir
+        foreach n {crash.part staged.enc kept-bar.part kept-baz.part} { close [open [file join $dir $n] w] }
+        # bar receives a file and keeps the start of another; baz, whose
+        # client is not built, keeps one.
+        set bar [t client bar@example.com]
+        set var [$bar jinglefile info vars Sessions]
+        dict set $var s1 [$bar jinglefile NewSession s1 bob@example.com/r 0 recv]
+        set live [$bar jinglefile OpenPart s1]
+        $bar jinglefile StatePut p2p_partial k1 [file join $dir kept-bar.part]
+        tacky_store ::_kr -path [file join $data baz@example.com.aps]
+        ::_kr commit [list [::tacky::core::storage::op_module_put_text \
+            [::_kr account_id baz@example.com] p2p_partial k2 [file join $dir kept-baz.part]]]
+        ::_kr destroy
+        [t client foo@example.com] jinglefile OnFreshStream
+        list live=[file exists $live] [lsort [lmap f [glob -directory $dir *] {
+            if {$f eq $live} continue
+            file tail $f
+        }]] built=[expr {[info commands t.client(baz@example.com)] ne ""}]
+    } -result {live=1 {kept-bar.part kept-baz.part} built=0}
+
 test storage-attach-key-rows-of-a-dormant-account-without-a-store \
     {an account with no .aps on disk yet, or any account of a transient backend without a client, has no row to give} \
     -setup {

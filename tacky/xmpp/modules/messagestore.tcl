@@ -281,8 +281,9 @@ tacky::type tacky_messagestore {
         uplevel 1 [list $db $how $sql {*}$args]
     }
 
+    # Whether a statement has a row: it stops at the first.
     proc Exists {db sql} {
-        expr {[llength [uplevel 1 [list $db eval $sql]]] > 0}
+        uplevel 1 [list $db exists $sql]
     }
 
     # --- Holes ------------------------------------------------------
@@ -5834,10 +5835,12 @@ tacky::type tacky_messagestore {
         return $out
     }
 
-    # The newest invite of $kind in $chatJid, as {ts room}, or "".
+    # The newest invite of $kind in $chatJid, as {ts room}, or "": off the
+    # account's invites, as pendingInvite.
     method newestInvite {chatJid kind} {
         set found ""
-        $db eval {SELECT timestamp, invite_room, invite FROM chat_message
+        Hinted eval $db {SELECT timestamp, invite_room, invite FROM chat_message
+            INDEXED BY chat_message_invite_room
             WHERE account_id=$account AND chat_jid=$chatJid AND invite_room != ''
               AND kind='message' ORDER BY timestamp DESC} r {
             if {[dict getdef $r(invite) kind ""] ne $kind} continue
@@ -6292,13 +6295,18 @@ tacky::type tacky_messagestore {
     # that carries $id as the id its sender gave it (origin-id or id
     # attribute), or "": what a room's marker names in a room keeping no
     # archive (message.tcl ApplyRoomMarker). A message with a
-    # stanza-id is named by that alone.
+    # stanza-id is named by that alone. Each id by its own index
+    # (DirectTargetTs): the two in one condition walked the room.
     method unstampedIdTs {chatJid id} {
         if {$id eq ""} { return "" }
-        One $db {SELECT timestamp FROM chat_message
-            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
-              AND server_id = '' AND (origin_id = $id OR wire_id = $id)
-            ORDER BY timestamp LIMIT 1}
+        One $db {SELECT MIN(t) FROM (
+            SELECT MIN(+timestamp) AS t FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                  AND origin_id != '' AND origin_id=$id AND server_id=''
+            UNION ALL
+            SELECT MIN(+timestamp) AS t FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                  AND wire_id != '' AND wire_id=$id AND server_id='')}
     }
 
     # Newest real message timestamp for a chat, or "". One chat's MAX on
@@ -6695,12 +6703,19 @@ tacky::type tacky_messagestore {
     # ours alone.
     method wasEncrypted {chatJid {encryption ""} {own 0}} {
         if {$encryption eq ""} { unset encryption }
-        set own [expr {$own ? 1 : 0}]
-        expr {[One $db {SELECT COUNT(*) FROM (SELECT 1 FROM chat_message
+        # Ours off the index of our rows: with none encrypted, a room only
+        # read was walked whole.
+        if {$own} {
+            return [expr {[llength [Hinted eval $db {SELECT 1 FROM chat_message
+                INDEXED BY chat_message_own_id
+                WHERE account_id=$account AND chat_jid=$chatJid AND own_id != '' AND encryption <> ''
+                  AND ($encryption IS NULL OR encryption=$encryption)
+                  AND server_status NOT IN ('pending', 'uploading', 'failed') LIMIT 1}]] > 0}]
+        }
+        Exists $db {SELECT 1 FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND encryption <> ''
               AND ($encryption IS NULL OR encryption=$encryption)
-              AND ($own = 0 OR own_id <> '')
-              AND server_status NOT IN ('pending', 'uploading', 'failed') LIMIT 1)}] > 0}
+              AND server_status NOT IN ('pending', 'uploading', 'failed') LIMIT 1}
     }
 
     # Row count, for tests: every row, one chat, one kind.

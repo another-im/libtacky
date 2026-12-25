@@ -1,4 +1,3 @@
-package require sha1
 
 if 0 {
     tacky_avatar - manages XEP-0084 User Avatar support.
@@ -433,7 +432,7 @@ tacky::type tacky_avatar {
     # {data type bytes hash width height} of one image.
     proc Rendition {data mime width height} {
         dict create data $data type $mime bytes [string length $data] \
-            hash [::sha1::sha1 -hex $data] width $width height $height
+            hash [::tacky::xmpp::sha1hex $data] width $width height $height
     }
 
     # The <info/> of a rendition: id its SHA-1, bytes, type, and the size
@@ -629,7 +628,7 @@ tacky::type tacky_avatar {
             return ""
         }
 
-        set hash [::sha1::sha1 -hex $rawData]
+        set hash [::tacky::xmpp::sha1hex $rawData]
         set bytes [string length $rawData]
         set type_ $opts(-type)
         set width $opts(-width)
@@ -1252,7 +1251,7 @@ tacky::type tacky_avatar {
 
         set rawData [$self Decode $jid $base64Data]
         if {$rawData eq ""} return
-        set hash [::sha1::sha1 -hex $rawData]
+        set hash [::tacky::xmpp::sha1hex $rawData]
         if {$stale && $hash ne $want} { $self FetchVCard $jid }
 
         set bytes [string length $rawData]
@@ -1349,7 +1348,7 @@ tacky::type tacky_avatar {
         # stored copy serves every JID announcing that hash: bytes that are
         # not that image would replace it for all of them. Bytes that are
         # another rendition the metadata lists are that rendition's.
-        set got [::sha1::sha1 -hex $rawData]
+        set got [::tacky::xmpp::sha1hex $rawData]
         if {$got ne $hash} {
             if {!$byId && [$self Alternate $jid $got] ne ""} {
                 $self TakeRendition $jid $got $rawData
@@ -1502,7 +1501,7 @@ tacky::type tacky_avatar {
             return
         }
         set rawData [dict get $result data]
-        if {[::sha1::sha1 -hex $rawData] ne $hash} {
+        if {[::tacky::xmpp::sha1hex $rawData] ne $hash} {
             jlog error "Dropping avatar from '$jid' at [log_url $url]: not the image $hash"
             $self UrlFallback $jid $hash
             return
