@@ -1034,4 +1034,54 @@ test guard-a-line-whose-key-was-half-shared-as-the-stream-ended-goes-once \
             [lmap r [::mgx::rows c $::mgx::ROMEO] { dict get $r server_status }]
     } -result {1 {zero one} {zero one} {{} {}}}
 
+test guard-what-waits-for-a-read-under-way-is-all-kept \
+    {ten room keys of romeo's new device come while his keys are being read, the bound a sender being three: all are taken when the answer is in. Of our own other device's, set aside as our node could not be read, none is let go for the bound a sender} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        ::mgx::on d
+        set keep $::tacky::xmpp::client::matrix::ASIDE_USER
+        set ::tacky::xmpp::client::matrix::ASIDE_USER 3
+        set many {{from chat} {
+            for {set i 0} {$i < 10} {incr i} {
+                set k megolm_out/[$from matrix RoomOf $chat]
+                if {[$from matrix Has $k]} { $from matrix Put $k [dict replace [$from matrix Get $k] members_changed 1] }
+                $from message send -chat $chat -body "line $i"
+                ::mgx::pump
+            }
+        }}
+        try {
+            c matrix Del device/[::mgx::mxid d]/[::mgx::dev d]
+            lappend ::mgx::Mute $::mgx::ROMEO
+            apply $many d $::mgx::JULIET
+            set out [list [c matrix KeyCount inbox]]
+            set ::mgx::Mute {}
+            set q [lindex [lmap w $::mgx::Wire { lassign $w who s
+                if {$who ne "c" || [xsearch $s -get @to] ne $::mgx::ROMEO || [xsearch $s pubsub items -get @node] ne $::mgx::NS} continue
+                set s }] end]
+            ::mgx::iq c $q
+            ::mgx::pump
+            lappend out [c matrix KeyCount inbox] [llength [lsearch -all [::mgx::texts c $::mgx::ROMEO] "line*"]]
+            # Our own.
+            e matrix Del device/[::mgx::mxid c]/[::mgx::dev c]
+            dict set ::mgx::Forbid $::mgx::JULIET remote-server-timeout
+            apply $many c $::mgx::ROMEO
+            lappend out [expr {[e matrix KeyCount inbox] >= 10}]
+            set ::mgx::Forbid {}
+        } finally { set ::tacky::xmpp::client::matrix::ASIDE_USER $keep }
+        set out
+    } -result {10 0 10 1}
+
+test guard-a-read-that-fails-at-once-is-tried-again \
+    {a read of a sender's keys that fails before it is written (an account at no address): he is set aside with a next try, and not as one whose answer is on its way} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        d matrix Put inbox/00000000000000000099 [dict create tag to-device sender @nobody:nowhere.lit at [clock milliseconds] \
+            xml [::tacky::core::xml::write [j to-device -ns $::mgx::NS -type m.room.encrypted -sender @nobody:nowhere.lit \
+                -body [::mgx::M jtext [::mgx::M olm_event [string repeat A 43] [dict get [d matrix own_keys] curve25519] 0 AAAA]]]]]
+        d matrix Work
+        set st [dict get [set [lindex [d matrix info vars Aside] 0]] @nobody:nowhere.lit]
+        list [llength $st] [lindex $st 0]
+    } -result {2 1}
+
 cleanupTests

@@ -2098,7 +2098,9 @@ tacky::type tacky_matrix {
                     set r ""
                 }
                 if {$r eq "wait"} {
-                    dict set Aside [$self ItemSender $item] asked
+                    # (A read that failed at once has set it aside already.)
+                    set sender [$self ItemSender $item]
+                    if {![dict exists $Aside $sender]} { dict set Aside $sender asked }
                     continue
                 }
                 if {[$self Has $k]} { $self Del $k }
@@ -2149,9 +2151,11 @@ tacky::type tacky_matrix {
         }
     }
 
-    # What waits is bounded: ASIDE_KEEP_MS old at most, ASIDE_USER items a
-    # sender and ASIDE_MAX in all, the oldest let go first, and those of
-    # people we share nothing with before any other's.
+    # What waits for keys that could not be read is bounded: ASIDE_KEEP_MS
+    # old at most, ASIDE_USER items a sender (our own account's devices have
+    # no such bound) and ASIDE_MAX in all, the oldest let go first, and those
+    # of people we share nothing with before any other's. What waits for a
+    # read under way is let be: its answer is a moment off.
     method AsideTrim {} {
         if {![dict size $Aside]} {
             set AsideTries [dict create]
@@ -2160,12 +2164,15 @@ tacky::type tacky_matrix {
         set now [tacky::clock milliseconds]
         set by [dict create]
         set drop {}
+        set me [$self OwnMxid]
         foreach k [lreverse [$self Keys inbox/*]] {
             set item [$self Get $k]
             set sender [$self ItemSender $item]
+            if {[dict getdef $Aside $sender asked] eq "asked"} continue
             set at [dict getdef $item at ""]
             if {($at ne "" && $now - $at >= $::tacky::xmpp::client::matrix::ASIDE_KEEP_MS)
-                    || [llength [dict getdef $by $sender {}]] >= $::tacky::xmpp::client::matrix::ASIDE_USER} {
+                    || ($sender ne $me
+                        && [llength [dict getdef $by $sender {}]] >= $::tacky::xmpp::client::matrix::ASIDE_USER)} {
                 lappend drop $k
             } else {
                 dict lappend by $sender $k
