@@ -3525,10 +3525,11 @@ tacky::type tacky_message {
                             # ejabberd keeps the event itself there: the room's
                             # pubsub#event wrapper, from its bare JID, round the
                             # groupchat (MucsubArchived), filed as the groupchat is.
-                            if {[$self MucsubArchived $msgNode] ne ""} {
+                            set event [HasTag $msgNode event]
+                            if {$event && [$self MucsubArchived $msgNode] ne ""} {
                                 set chatJid [jid norm [xsearch $msgNode -get @from]]?join
                                 set roomCopy 1
-                            } elseif {!$replay && [$self HoldUnlisted $resultNode $msgNode]} {
+                            } elseif {$event && !$replay && [$self HoldUnlisted $resultNode $msgNode]} {
                                 set rts [$self FromServerClock [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
                                 if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
                                     set archiveFloor $rts
@@ -3574,7 +3575,7 @@ tacky::type tacky_message {
                         # a room alike. Taken there (once: a copy seen live changes
                         # nothing) and never a row, ahead of the stranger rule, which
                         # is about what is stored and shown, as the live chain has it.
-                        if {$fixedChatJid eq "" && !$roomCopy && [$client has matrix]
+                        if {$fixedChatJid eq "" && !$roomCopy && [HasTag $msgNode to-device] && [$client has matrix]
                                 && ![catch {$client matrix TakesArchived $msgNode} took] && $took} {
                             set rts [$self FromServerClock [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
                             if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
@@ -3589,7 +3590,7 @@ tacky::type tacky_message {
                         # service had the archive keep for whoever was away (mux.tcl
                         # ArchivedMention): the message itself, filed in its channel
                         # once the page is.
-                        if {$fixedChatJid eq "" && !$ownRow && !$roomCopy && [$client has mux]
+                        if {$fixedChatJid eq "" && !$ownRow && !$roomCopy && [HasTag $msgNode mentions] && [$client has mux]
                                 && ![catch {$client mux ArchivedMention $fromBare $msgNode [$self BeforeFirstUp \
                                     [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]} took]
                                 && $took} {
@@ -18316,7 +18317,7 @@ tacky::type tacky_message {
         }
         # megolm/0's to-device message in the account's archive (matrix.tcl
         # TakesArchived, as the catch-up's page loop has it): taken, no row.
-        if {!$roomCopy && !$gateway && ![IsRoomChatJid $chatJid] && [$client has matrix]
+        if {!$roomCopy && !$gateway && ![IsRoomChatJid $chatJid] && [HasTag $msgNode to-device] && [$client has matrix]
                 && ![catch {$client matrix TakesArchived $msgNode} took] && $took} {
             return [dict create verdict drop timestamp $ts]
         }
@@ -19042,10 +19043,13 @@ tacky::type tacky_message {
         # inside an OMEMO 2 envelope (section 5) wins there, as on the live
         # path, and one beside the ciphertext still counts (omemo.tcl
         # EITHER_SIDE).
-        set sealed [expr {[$client omemo FindEncrypted $msgNode] ne ""
+        # (every kind of seal is an element of the message's own; a new one's
+        # tag goes in here)
+        set sealed [expr {[HasTag $msgNode {encrypted openpgp event to-device mail}]
+            && ([$client omemo FindEncrypted $msgNode] ne ""
             || ([$client has ox] && [$client ox Sealed $msgNode])
             || ([$client has matrix] && [$client matrix Sealed $msgNode])
-            || [$self CarrierSeals $msgNode]}]
+            || [$self CarrierSeals $msgNode])}]
         set eph [ephemeral::parse $msgNode]
         if {$eph ne "" && !$sealed && [$client has ephemeral]} {
             $client ephemeral Observe $chatJid $msgNode $ts
@@ -21717,6 +21721,8 @@ tacky::type tacky_message {
     }
 
     method SecretArchived {msgNode} {
+        # Nearly none is: asked of the modules only where one may be.
+        if {[string first ?OTR [xsearch $msgNode body -get body]] < 0 && ![HasTag $msgNode notice]} { return 0 }
         if {![catch {$client otr claimsArchived $msgNode} s] && $s} { return 1 }
         expr {![catch {$client mtproto claimsArchived $msgNode} s] && $s}
     }
@@ -25472,6 +25478,13 @@ proc WithSilent {stanza} {
     if {[IsSilent $stanza]} { return $stanza }
     dict lappend stanza children [SilentEl]
     return $stanza
+}
+
+# Whether NODE has a child of one of TAGS, whatever its namespace: asked
+# before a module is, of every archived message, whether it is one of its.
+proc HasTag {node tags} {
+    foreach c [dict getdef $node children {}] { if {[dict get $c tag] in $tags} { return 1 } }
+    return 0
 }
 
 # Whether a message asks to be announced quietly: https://ns.another.im/hints/0's
