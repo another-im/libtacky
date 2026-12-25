@@ -498,4 +498,20 @@ test guard-a-line-waiting-for-keys-as-the-stream-ends-goes-once \
             [lmap r [::mgx::rows c $::mgx::ROMEO] { dict get $r server_status }]
     } -result {0 1 {zero line} {{} {}}}
 
+test guard-a-file-that-fails-does-not-send-the-line-before-it-twice \
+    {a line waits for romeo's keys, a file behind it fails to upload: the line goes once} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        c message send -chat $::mgx::ROMEO -body "zero"
+        ::mgx::pump
+        set k user/[::mgx::mxid d]
+        c matrix Put $k [dict replace [c matrix Get $k] fetched_at 0]
+        set ::mgx::Wire {}
+        c message send -chat $::mgx::ROMEO -body "line"
+        set fts [c message send_file -chat $::mgx::ROMEO -path [::mgx::mkfile f.bin 12345] -mime application/octet-stream]
+        c matrix FailFile $::mgx::ROMEO $fts "upload refused"
+        ::mgx::pump
+        llength [::mgx::wrote c event $::mgx::NS]
+    } -result 1
+
 cleanupTests

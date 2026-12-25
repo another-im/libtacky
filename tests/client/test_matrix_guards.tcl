@@ -206,4 +206,18 @@ test guard-matrix-another-room-of-no-encryption-takes-nothing \
             [lindex [::mxg::field c $::mxg::BOBJID server_status] 1]
     } -result {{event 1} 0 failed}
 
+test guard-matrix-a-file-that-fails-does-not-send-the-line-before-it-twice \
+    {a line waits for bob's keys, a file behind it fails to upload: bob reads the line once} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        c message send -chat $::mxg::BOBJID -body "zero"
+        ::mxg::pump
+        c matrix Put user/$::mxg::BOB [dict replace [c matrix Get user/$::mxg::BOB] fetched_at 0]
+        c message send -chat $::mxg::BOBJID -body "line"
+        set fts [c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile f.bin 12345] -mime application/octet-stream]
+        c matrix FailFile $::mxg::BOBJID $fts "upload refused"
+        ::mxg::pump
+        lmap g [::mxg::peer::read BOBPHONEAA] { ::mxg::M jval [lindex $g 1] body }
+    } -result {zero line}
+
 cleanupTests

@@ -3892,7 +3892,8 @@ tacky::type tacky_matrix {
         set q [dict getdef $SendQ $chat {}]
         set i [lsearch -exact $q $job]
         if {$i >= 0} { dict set SendQ $chat [lreplace $q $i $i] }
-        dict set SendBusy $chat 0
+        # (A file that failed behind the head leaves the head at its work.)
+        if {$i == 0} { dict set SendBusy $chat 0 }
         if {$why ne "" && [dict get $job kind] in {message file location}} {
             jlog inform "matrix: a message to $chat failed: $why"
             $client message MarkOutgoingFailed $chat [dict get $job oid] matrix 0 $why
