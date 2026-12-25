@@ -6359,6 +6359,10 @@ tacky::type tacky_calls {
         if {$reason in {decline busy}} { set ifUnanswered declined }
         # A callee in another call: busy, for the caller (since 1.3.0).
         if {$reason eq "busy" && [dict get $Calls $sid initiator]} { set ifUnanswered busy }
+        set call [dict get $Calls $sid]
+        if {[dict get $call state] eq "ringing" && $ifUnanswered eq "missed"} {
+            $self NoteMissed $sid $from [dict get $call video_remote] retracted
+        }
         $self Finish $sid [$self Outcome $sid $ifUnanswered] $reason
     }
 

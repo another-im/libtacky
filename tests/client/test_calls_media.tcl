@@ -2031,6 +2031,22 @@ test media-finish-from-a-stranger-is-ignored {a <finish/> from anyone but the se
 # (XEP-0166 §7.4, XEP-0353 §3.5), and the call fails on this side too
 # instead of reading as hung up or unanswered.
 
+test media-a-session-ended-while-it-rings-is-a-missed-call {the caller's session-terminate for a call that still rings here is a call missed, and told as one; not where it says the call was declined, nor for one we answered} \
+    {*}$media_env -body {
+        set ::missed {}
+        c bus subscribe _ calls:<Missed> {apply {{args} { lappend ::missed [dict get $args -sid] [dict get $args -reason] }}}
+        set out {}
+        foreach {sid why answered} {tk-mt1 success 0 tk-mt2 decline 0 tk-mt3 success 1} {
+            c.conn feed [calls_jmi_in propose $sid $::MEDIA_PEER]
+            if {$answered} { c.calls accept -sid $sid }
+            c.conn feed [j iq -type set -from $::MEDIA_PEER -to user@test.example.com/res -id t$sid {
+                j #as-is [jingle_terminate_payload $sid $why]
+            }]
+            lappend out [dict get [lrange [lindex [calls_events] end] 1 end] -outcome]
+        }
+        list $out $::missed
+    } -result {{missed declined missed} {tk-mt1 retracted}}
+
 # The peer ending $sid with a session-terminate whose <reason/> is $reason.
 proc media_terminate {sid reason} {
     c.conn feed [j iq -type set -from $::MEDIA_PEER -to user@test.example.com -id st-$sid {
