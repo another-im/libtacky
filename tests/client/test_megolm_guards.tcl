@@ -1427,4 +1427,60 @@ test guard-our-next-line-lists-a-members-devices-once \
         list [lsort $::mgx::Listed] [llength [::mgx::wrote c event $::mgx::NS]]
     } -result {{@juliet:capulet.lit @romeo:montague.lit} 2}
 
+test guard-what-waits-is-asked-for-at-once-by-a-new-version-and-of-a-device-newly-verified \
+    {two lines of romeo's wait on e and were asked for just now, eight times. A start of the same version asks for nothing; one of another asks for both, the newer line's first, and the start after it for nothing. Then a device verified as the process died, its word not told: the next start asks for both} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        ::mgx::trusts e c
+        ::mgx::pump
+        ::mgx::holding {
+            foreach b {one two} {
+                d message send -chat $::mgx::JULIET -body $b
+                ::mgx::pump
+                foreach k [d matrix Keys megolm_out/*] { d matrix Put $k [dict replace [d matrix Get $k] members_changed 1] }
+            }
+        }
+        set waits { lsort [e matrix Keys pending/*] }
+        set order {}
+        foreach r [::mgx::rows e $::mgx::ROMEO] { lappend order [dict get $r timestamp] }
+        # Both asked for a second ago for the last time.
+        set tired {{} {
+            foreach k [e matrix Keys pending/*] {
+                e matrix Put $k [dict replace [e matrix Get $k] requested_at [expr {[clock milliseconds] - 1000}] tries 8]
+            }
+            set [lindex [e matrix info vars KeyReqs] 0] {}
+        }}
+        set start {{} {
+            e conn fire_disconnect gone
+            set ::mgx::Wire {}
+            e conn fire_ready 0
+            ::mgx::pump
+            lmap k [e matrix Keys pending/*] { dict get [e matrix Get $k] tries }
+        }}
+        set out [list [llength [eval $waits]]]
+        apply $tired
+        lappend out [lsort [apply $start]]
+        set keep [info exists ::tacky::version]
+        if {$keep} { set was $::tacky::version }
+        mock_rename ::tacky_matrix Ask Ask.real
+        mock_proc ::tacky_matrix Ask {room sid} {
+            if {$self eq "::e.matrix"} { lappend ::mgx::AskedFor [$self WaitsSince pending/$room/$sid] }
+            $self Ask.real $room $sid
+        }
+        set ::mgx::AskedFor {}
+        try {
+            set ::tacky::version 99.1
+            lappend out [lsort [apply $start]] [expr {$::mgx::AskedFor eq [lreverse $order]}]
+            apply $tired
+            lappend out [lsort [apply $start]]
+            e matrix SetA asked_as [list 99.1 {}]
+            lappend out [lsort [apply $start]] [lsort [apply $start]]
+        } finally {
+            if {$keep} { set ::tacky::version $was } else { unset ::tacky::version }
+            mock_rename ::tacky_matrix Ask {}
+            mock_rename ::tacky_matrix Ask.real Ask
+        }
+        set out
+    } -result {2 {8 8} {1 1} 1 {8 8} {1 1} {1 1}}
+
 cleanupTests

@@ -2929,6 +2929,16 @@ tacky::type tacky_matrix {
         }
         $store commit $ops
     }
+    # The stamp of the newest message that waits in the pending/ row K.
+    method WaitsSince {k} {
+        set newest 0
+        foreach e [dict getdef [$self Get $k] events {}] {
+            set row [$client message messagestore rowByTarget {*}$e]
+            if {$row ne ""} { set newest [expr {max($newest, [dict get $row timestamp])}] }
+        }
+        return $newest
+    }
+
     # DEV withdrew its request ID.
     method AskedGone {dev id} {
         foreach k [$self Keys asked/$dev/*] {
@@ -2941,6 +2951,25 @@ tacky::type tacky_matrix {
     # asked for anew, of it too.
     method OwnVerified {dev since} {
         $self AnswerAsked $dev
+        $self AskAnew $since
+        $self AskDue
+    }
+
+    # What waits for a key and was asked for before SINCE is due at once, as
+    # if never asked for. With no SINCE (a session's start): when the library
+    # is another version than the one that asked, or a device of ours is
+    # verified now that was not asked, the account's row says which; a
+    # person opens a new version, or verifies a device, and looks just then.
+    method AskAnew {{since ""}} {
+        set now [list [::tacky_disco::SoftwareVersion] [lsort [$self KeyHolders]]]
+        lassign $now version holders
+        set as [$self A asked_as]
+        if {$as ne $now} { $self SetA asked_as $now }
+        if {$since eq ""} {
+            lassign $as before asked
+            if {$version eq $before && ![llength [lmap d $holders { if {$d in $asked} continue; set d }]]} return
+            set since [tacky::clock milliseconds]
+        }
         set ops {}
         foreach k [$self Keys pending/*] {
             set p [$self Get $k]
@@ -2949,7 +2978,6 @@ tacky::type tacky_matrix {
             lappend ops [$self PutOp $k [dict replace $p requested_at 0 tries 0]]
         }
         if {[llength $ops]} { $store commit $ops }
-        $self AskDue
     }
 
     # The next few kept requests of DEV answered, a pause between: the first
@@ -3154,8 +3182,9 @@ tacky::type tacky_matrix {
         return 1
     }
 
-    # The requests due go, those asked for longest ago (or never) first,
-    # while KEYREQ_PER_MIN lets them; the next minute's go with Tick.
+    # The requests due go, those never asked for first, the newest message's
+    # before an older one's, then those asked for longest ago, while
+    # KEYREQ_PER_MIN lets them; the next minute's go with Tick.
     method AskDue {} {
         if {!$Live || ![$self KeyCount pending] || ![llength [$self KeyHolders]]} return
         set now [tacky::clock milliseconds]
@@ -3164,9 +3193,15 @@ tacky::type tacky_matrix {
             set p [$self Get $k]
             if {[dict getdef $p tries 0] >= $::tacky::xmpp::client::matrix::KEYREQ_TRIES
                     || [$self AskAgainAt $p] > $now} continue
-            lappend due [list [dict getdef $p requested_at 0] $k]
+            lappend due [list [dict getdef $p requested_at 0] $k 0]
         }
-        foreach e [lsort -integer -index 0 $due] {
+        if {[llength $due] > 1} {
+            set due [lmap e $due {
+                lset e 2 [if {[lindex $e 0]} {string cat 0} else {$self WaitsSince [lindex $e 1]}]
+            }]
+            set due [lsort -integer -index 0 [lsort -integer -decreasing -index 2 $due]]
+        }
+        foreach e $due {
             regexp {^pending/([^/]*)/(.*)$} [lindex $e 1] -> room sid
             if {![$self Ask $room $sid]} return
         }
@@ -7415,6 +7450,7 @@ tacky::type tacky_matrix {
         # Our devices verified while no stream was up, or whose requests
         # were not all answered.
         foreach dev [$self KeyHolders] { if {[llength [$self Keys asked/$dev/*]]} { $self AnswerAsked $dev } }
+        $self AskAnew
         $self AskDue
         $self RefileSoon
         # What was written with no stream, in the chats that need no gateway

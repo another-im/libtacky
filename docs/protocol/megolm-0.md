@@ -657,9 +657,10 @@ client writes for that type (`m.room.message` and its msgtypes,
   only, and is answered only to one. The request of an own device not
   verified is answered `m.room_key.withheld` and kept (a thousand in all, a
   week long), and answered once the user has verified it, never before. A
-  device asks again when another of its account becomes verified to it, and
-  otherwise after ten minutes, twenty and so on, eight times, at most
-  twenty requests a minute. An event from before the first index of the key
+  device asks again when another of its account becomes verified to it, at
+  its first start as a new version, and otherwise after ten minutes, twenty
+  and so on, eight times, at most twenty requests a minute, for the newest
+  messages first. An event from before the first index of the key
   held goes on waiting: a verified own device's `m.forwarded_room_key` of an
   earlier index is taken when its ratchet, advanced to the index held, is
   the one held, and changes nothing else of what is known of the session.
