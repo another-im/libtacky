@@ -3703,7 +3703,8 @@ tacky::type tacky_file {
     # The answer to a slot request, as {putUrl getUrl headers ""}, or
     # {"" "" {} WHY} when there is none. WHY is what the host's error
     # reads (the schema's notes on `file slot`): `slot refused: CONDITION`
-    # with the stanza error's condition (`unknown` when it names none), and
+    # with the stanza error's condition (`unknown` when it names none) and
+    # the service's text after it (`: TEXT`) when it sent one, and
     # for XEP-0363 §5's <file-too-large/> the service's limit after it,
     # `slot refused: file-too-large max-file-size=N`, when it says one.
     method OnSlotResult {cmd stanza} {
@@ -3716,6 +3717,11 @@ tacky::type tacky_file {
                 if {[::tacky::xmpp::isint $max] && $max >= 0} {
                     append why " max-file-size=$max"
                 }
+            } else {
+                # The service's own words, on one line: what is full, and how
+                # full (a quota's <resource-constraint/>).
+                set text [string trim [regsub -all {\s+} [dict get [stanza_error $stanza] text] " "]]
+                if {$text ne ""} { append why ": [string range $text 0 255]" }
             }
             {*}$cmd [list "" "" {} $why]
             return
