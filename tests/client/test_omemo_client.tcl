@@ -1840,7 +1840,9 @@ test omemo-client-the-store-lets-go-of-$what-and-its-key-is-not-spent \
         c conn feed $m1
         ::test::omemoclient::settleClient
         lappend out [lindex [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO] end]
-    }] -cleanup {::tacky_messagestore TakeFaults} -result {0 1 -1 first}
+        ::tacky_messagestore TakeFaults
+        set out
+    }] -result {0 1 -1 first}
 }
 
 test omemo-client-omemo-2-key-exchange-is-no-notice {a peer's OMEMO 2 key exchange is no notice} \
