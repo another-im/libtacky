@@ -13415,7 +13415,9 @@ tacky::type tacky_message {
     # answered). $msg's body and reply fields are the ones sent; $dbRow the
     # row they belong to ("" for none).
     # The quote a reply of ours starts with, for readers without XEP-0461, is
-    # what the message it answers said when the reply was written. The row
+    # what the message it answers said when the reply was written, unless that
+    # message was taken back, deleted here or its time ran out since: its
+    # words do not go out again by us, and the reply names it alone. The row
     # keeps the reply's words alone. A stanza once built has the quote (the
     # row's raw_xml); of a reply for which none was built yet, parked for keys
     # or behind an earlier line, it is kept here and in the store until one
@@ -13452,16 +13454,28 @@ tacky::type tacky_message {
             jlog warn "message: a reply's quote was not dropped from the store: $err"
         }
     }
-    # Those whose reply is gone, or has gone out.
+    # Those whose reply is gone, or has gone out, or answers what is no more.
     method TidyQuotes {} {
+        if {![dict size [$self QuotesKept]]} return
         dict for {oid v} $Quotes {
             set row [$messagestore rowByOwnId [lindex $v 0] $oid]
             if {$row eq ""} {
                 # Its private chat may have moved (MovePmChat).
                 if {[llength [$messagestore pendingChatsOf $oid]]} continue
-            } elseif {[dict get $row raw_xml] eq "" && ![string is true -strict [dict get $row retracted]]} continue
+            } elseif {[dict get $row raw_xml] eq "" && ![string is true -strict [dict get $row retracted]]
+                    && [$self QuotedRow [lindex $v 0] $row] ne ""} continue
             $self DropQuote $oid
         }
+    }
+
+    # The message the reply $row answers, "" when it is here no more or was
+    # taken back.
+    method QuotedRow {chatJid row} {
+        set ts [$messagestore resolveReply $chatJid [dict get $row reply_id] [dict get $row reply_to]]
+        if {$ts eq ""} { return "" }
+        set target [$messagestore rowAt $chatJid $ts]
+        if {$target eq "" || [string is true -strict [dict get $target retracted]]} { return "" }
+        return $target
     }
 
     # That quote for the row $row as it goes out again under $encMode, or "".
@@ -13470,10 +13484,9 @@ tacky::type tacky_message {
     method RowQuote {chatJid row encMode} {
         set quote [lindex [dict getdef [$self QuotesKept] [dict get $row own_id] {}] 1]
         if {$quote eq ""} { set quote [QuoteOf [dict get $row raw_xml]] }
-        if {$quote eq "" || $encMode ne ""} { return $quote }
-        set ts [$messagestore resolveReply $chatJid [dict get $row reply_id] [dict get $row reply_to]]
-        set target [if {$ts ne ""} {$messagestore rowAt $chatJid $ts}]
-        if {$target eq "" || [dict get $target encryption] ne ""} { return "" }
+        if {$quote eq ""} { return "" }
+        set target [$self QuotedRow $chatJid $row]
+        if {$target eq "" || $encMode eq "" && [dict get $target encryption] ne ""} { return "" }
         return $quote
     }
 
@@ -14849,7 +14862,6 @@ tacky::type tacky_message {
         set chatJid $opts(-chat)
         if {$chatJid ne ""} { set chatJid [jid norm $chatJid] }
         set n [$messagestore clearChat $chatJid]
-        $self QuotesKept
         $self TidyQuotes
         $gwhistory forget $chatJid
         $client emit message <Cleared> -jid $chatJid
@@ -14901,7 +14913,6 @@ tacky::type tacky_message {
         }
         if {![llength $known]} { return 0 }
         set out [$messagestore deleteRows $chatJid $known]
-        $self QuotesKept
         $self TidyQuotes
         $self UncacheUrls [dict get $out urls]
         set gone [dict get $out ids]
@@ -22367,6 +22378,8 @@ tacky::type tacky_message {
     # GUI already holds the header it needs to redraw the placeholder. A
     # room's moderation (XEP-0425) adds who moderated it and why.
     method EmitRetracted {chatJid targetTs {moderatedBy ""} {reason ""}} {
+        # No reply of ours that waits quotes it any more.
+        $self TidyQuotes
         # A retracted caption takes its words off its media row, which stays.
         set at [dict getdef [$messagestore rowAt $chatJid $targetTs] attached_ts 0]
         if {$at ne "" && $at != 0} {

@@ -208,7 +208,12 @@ proc ::again::said {} {
 foreach {what do} {
     at-once {}
     after-a-restart { set [$::_client message info vars Quotes] - }
-    of-a-message-changed-since { $::_client message Retract $::again::BOB 5000000 }
+    of-a-message-changed-since {
+        $::_client conn feed [j message -type chat -from $::again::BOB/x -id e1 {
+            j body -body "other words"
+            j replace -ns urn:xmpp:message-correct:0 -id o1
+        }]
+    }
 } {
     test send-again-a-reply-parked-for-keys-has-its-quote-$what \
         "a reply that waited for keys goes with what it was written with ($what): the quote, its mark inside the envelope, what it answers; and the quote is kept no longer" \
@@ -224,6 +229,38 @@ foreach {what do} {
             }
             set out
         }] -result [list 0 1 [list "> his words\nanswer" 12 1] 0]
+}
+
+foreach {what do} {
+    taken-back {
+        $::_client conn feed [j message -type chat -from $::again::BOB/x -id r1 {
+            j retract -ns urn:xmpp:message-retract:1 -id o1
+            j body -body "/me retracted a previous message"
+        }]
+    }
+    deleted-here {
+        tacky message delete -acc $::again::acc -chat $::again::BOB -ids [list [row_id $::again::acc $::again::BOB 5000000]]
+    }
+    whose-time-ran-out {
+        $::_client message messagestore expireRow $::again::BOB 5000000
+        $::_client message EmitRetracted $::again::BOB 5000000
+    }
+} {
+    test send-again-a-reply-to-a-message-$what-quotes-nothing \
+        "a reply that waited for keys while the message it answers was $what: it goes and names that message, without its words, and the kept quote is dropped at once" \
+        {*}$common -body [string map [list @DO@ $do] {
+            ::again::under v2 {
+                ::again::parked ""
+                try {
+                    set out [::again::kept]
+                    @DO@
+                    lappend out [::again::kept]
+                    ::again::keysCome
+                    lappend out [::again::said]
+                } finally { ::again::unpark }
+            }
+            set out
+        }] -result {1 0 {answer {} 1}}
 }
 
 test send-again-a-parked-reply-sent-in-the-clear-tells-no-sealed-words \
