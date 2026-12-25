@@ -13914,6 +13914,20 @@ tacky::type tacky_message {
         $self resend -chat $chatJid -id [dict get $row id]
     }
 
+    # The message $oid, whose $stanza may not go as it was built, is made again
+    # from its row: the row has its words and what it answers. The stanza's
+    # own body is no source for them: beside a ciphertext it is the text for
+    # readers without OMEMO, before a reply's words it has the quote. It is
+    # taken only where there is no row.
+    method MadeAgain {chatJid oid stanza encMode} {
+        set row [$messagestore rowByOwnId $chatJid $oid]
+        if {$row eq ""} {
+            set row [dict create chat_jid $chatJid own_id $oid encryption $encMode reply_id "" reply_to "" \
+                body [xsearch $stanza body -get body]]
+        }
+        $self RetrySend $row
+    }
+
     # Write an outgoing message's stanza. One over the server's stanza limit
     # (XEP-0478; the session refuses it with TOO_LARGE, nothing written)
     # would be refused again on every retry and every reconnect, so the row
@@ -13925,8 +13939,7 @@ tacky::type tacky_message {
         if {[$self ClearIntoSealed $chatJid $stanza $oid]} {
             dict unset PmWaiting $oid
             $self ClearWired $oid
-            $self RetrySend [dict create chat_jid $chatJid own_id $oid encryption "" reply_id "" reply_to "" \
-                body [xsearch $stanza body -get body]]
+            $self MadeAgain $chatJid $oid $stanza ""
             return
         }
         # A room's private message, and since 1.3.0 a groupchat line, waits
@@ -13985,8 +13998,7 @@ tacky::type tacky_message {
         dict set AloneTried $oid 1
         jlog inform "message: $chatJid oid=$oid: sealed for this account's devices alone while the room's\
             members were not known; made again"
-        $self RetrySend [dict create chat_jid $chatJid own_id $oid encryption omemo reply_id "" reply_to "" \
-            body [xsearch $stanza body -get body]]
+        $self MadeAgain $chatJid $oid $stanza omemo
         return 1
     }
 
@@ -14115,8 +14127,7 @@ tacky::type tacky_message {
             # under it.
             if {[$self LobbyPending $chatJid] || ![$self MustEncrypt $chatJid]} {
                 $self ClearWired $oid
-                $self RetrySend [dict create chat_jid $chatJid own_id $oid encryption "" reply_id "" reply_to "" \
-                    body [xsearch $node body -get body]]
+                $self MadeAgain $chatJid $oid $node ""
                 return 1
             }
             $self MarkOutgoingFailed $chatJid $oid encrypt 0 "the channel is encrypted now"
