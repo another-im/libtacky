@@ -761,7 +761,7 @@ OMEMO keys of the devices a contact's Megolm devices are bound to
 only where that has none (`WarmKey`). An item of a sync tier only a verified
 device signs is left out by its signer's name, no key asked (sync.tcl Open).
 On an aged Prosody rig (50 own devices, 530 archived messages) a sign-in's
-catch-up was over after 2.4 s and 100 requests rather than 5.2 s and 226. The
+catch-up was over after 2.1 to 2.6 s and 100 requests, before it 4.5 to 7.1 s and 226. The
 unit harness has WARM_HOLD_MS 0: its server answers no archive query.
 
 **A destroyed room no longer reads as joined (2026-11-10, since 1.2.7,
