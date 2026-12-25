@@ -752,6 +752,44 @@ test bookmarks-remove-waits-for-the-publish-chain-of-the-room \
             [[c bookmarks S] module_get_text [c account_id] bookmarks pending]
     } -result {{} {{publish Room} {configure get} {configure set} retract} 0 {}}
 
+test bookmarks-chain-cut-by-the-accounts-end-stays-pending \
+    {the account disabled with the bookmark's publish at any step of a chain (conflict with precondition-not-met, as MongooseIM and Openfire answer any node that exists, ejabberd and Prosody one configured otherwise): the row stays and the write stays noted, whichever of the stream's end and the requests' comes first; before, the service's refusal of the options took the room back} \
+    {*}$bookmarks_common \
+    -body {
+        bma_on_pep
+        set out {}
+        set n 0
+        foreach first {gone failed} {
+            # The step cut: the node's form asked, the configuration sent, the
+            # publish again, and that one refused too, the bare publish.
+            foreach steps {1 2 3 4} {
+                set room r[incr n]@muc.example.com
+                c.conn clear
+                c bookmarks item -jid $room -name Room -onerror {apply {{m} {}}}
+                bma_answer error $::bma_precondition
+                if {$steps >= 2} {
+                    bma_answer error {
+                        j error -type cancel {
+                            j undefined-condition -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                        }
+                    }
+                }
+                if {$steps >= 3} { bma_answer result {} }
+                if {$steps >= 4} { bma_answer error $::bma_precondition }
+                c iq configure -refuse "account disabled"
+                if {$first eq "gone"} { c bus publish <Disconnect> }
+                c iq failAll "account disabled"
+                if {$first eq "failed"} { c bus publish <Disconnect> }
+                update
+                c iq configure -refuse ""
+                lappend out [expr {[bma_row $room] ne ""}] \
+                    [dict exists [[c bookmarks S] module_get_text [c account_id] bookmarks pending] $room]
+                bma_on_pep
+            }
+        }
+        set out
+    } -result [lrepeat 16 1]
+
 test bookmarks-a-second-publish-waits-for-the-chain-of-the-room \
     {a publish of a room whose publish chain is under way waits for the step on the wire, and the chain goes no further: the older publish cannot land after the newer one} \
     {*}$bookmarks_common \
