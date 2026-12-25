@@ -872,7 +872,7 @@ tacky::type tacky_calls {
     # ours lost a glare to the peer's call.
     method ForeignEnd {sid outcome {reason ""}} {
         if {![dict exists $Calls $sid]} return
-        $self TeardownMedia $sid
+        if {![$self TeardownMedia $sid]} return
         $self Finish $sid $outcome $reason
     }
 
@@ -1024,7 +1024,7 @@ tacky::type tacky_calls {
             $self SendTerminate $sid [dict get $call peer] \
                 [expr {$outcome eq "failed" ? "general-error" : "success"}]
         }
-        $self TeardownMedia $sid
+        if {![$self TeardownMedia $sid]} return
         set call [dict get $Calls $sid]
         set now [tacky::clock microseconds]
         set answered [dict get $call answered_ts]
@@ -1184,7 +1184,7 @@ tacky::type tacky_calls {
         set call [dict get $Calls $sid]
         if {[dict get $call driver] ne "" && [dict get $call initiator] && ![dict get $call accepted]} {
             $self SendTerminate $sid [dict get $call peer] expired
-            $self TeardownMedia $sid
+            if {![$self TeardownMedia $sid]} return
             $self Finish $sid unanswered "rang out"
             return
         }
@@ -1194,7 +1194,7 @@ tacky::type tacky_calls {
         # device.
         if {![dict get $call initiator] && [dict getdef $call sibling_proceeded 0]
                 && ![dict get $call jingle]} {
-            $self TeardownMedia $sid
+            if {![$self TeardownMedia $sid]} return
             $self Finish $sid other_device
             return
         }
@@ -1223,6 +1223,7 @@ tacky::type tacky_calls {
             }
             proposed {
                 $self DropDirect $sid expired
+                if {![dict exists $Calls $sid]} return
                 set call [dict get $Calls $sid]
                 $self SendJmi [dict get $call peer] $sid [$self BuildJmiMessage [dict get $call peer] retract $sid 0]
                 $self Finish $sid unanswered "rang out"
@@ -1333,7 +1334,7 @@ tacky::type tacky_calls {
     # stream's I/O thread's to send however long that takes.
     method EndSession {sid peer reason} {
         $self SendTerminate $sid $peer $reason
-        $self TeardownMedia $sid
+        if {![$self TeardownMedia $sid]} return
         # Hung up before it connected: we gave up on a callee who had not
         # picked up, or turned away a caller we had already told to proceed.
         set ifUnanswered [expr {[dict get $Calls $sid initiator] ? "unanswered" : "declined"}]
@@ -2162,16 +2163,14 @@ tacky::type tacky_calls {
 
     # Free media + pc for one call. The backend owns the ordering its own
     # handles need; all this decides is whether the video half was ever up,
-    # since <VideoEnded> is owed only then.
+    # since <VideoEnded> is owed only then. Whether the call still stands: a
+    # host may end it inside that event, and then nothing is left to end.
     method TeardownMedia {sid} {
-        if {![dict exists $Calls $sid]} return
+        if {![dict exists $Calls $sid]} { return 0 }
         set call [dict get $Calls $sid]
         set hadVideo [expr {[dict get $call vsend] || [dict get $call vrecv]}]
         if {[dict get $call pc] ne -1} {
             ::tacky::media closePeer [dict get $call pc]
-        }
-        if {$hadVideo} {
-            $client emit calls <VideoEnded> -sid $sid -mid $VIDEO_MID
         }
         dict set Calls $sid pc     -1
         dict set Calls $sid track  -1
@@ -2182,6 +2181,10 @@ tacky::type tacky_calls {
             dict set Calls $sid $key ""
         }
         dict set Calls $sid share 0
+        if {$hadVideo} {
+            $client emit calls <VideoEnded> -sid $sid -mid $VIDEO_MID
+        }
+        dict exists $Calls $sid
     }
 
     # =========================================================================
@@ -2978,7 +2981,7 @@ tacky::type tacky_calls {
             dict set SealFailed $sid 1
         }
         $self SendTerminate $sid [dict get $call peer] $jingleReason $text
-        $self TeardownMedia $sid
+        if {![$self TeardownMedia $sid]} return
         $self Finish $sid failed $reason Failed
     }
 
@@ -3069,7 +3072,7 @@ tacky::type tacky_calls {
                 jlog inform "call $sid: an error to our session-initiate after its session-accept ignored"
                 return
             }
-            $self TeardownMedia $sid
+            if {![$self TeardownMedia $sid]} return
             $self Finish $sid failed "session-initiate rejected" Failed
         }
     }
@@ -3160,7 +3163,7 @@ tacky::type tacky_calls {
                 if {[dict get $call jingle]} {
                     $self SendTerminate $sid [dict get $call peer] success
                 }
-                $self TeardownMedia $sid
+                if {![$self TeardownMedia $sid]} return
                 # The media path closed under us before it ever connected:
                 # that is a failure, whatever the backend calls it.
                 $self Finish $sid [$self Outcome $sid failed] "media path closed"
@@ -3174,7 +3177,7 @@ tacky::type tacky_calls {
         if {[dict get $call jingle]} {
             $self SendTerminate $sid [dict get $call peer] connectivity-error
         }
-        $self TeardownMedia $sid
+        if {![$self TeardownMedia $sid]} return
         $self Finish $sid failed $why Failed
     }
 
@@ -3546,7 +3549,7 @@ tacky::type tacky_calls {
                 # time out.
                 set peer [dict get $Calls $sid peer]
                 $self SendTerminate $sid $peer general-error
-                $self TeardownMedia $sid
+                if {![$self TeardownMedia $sid]} return
                 $self Finish $sid failed "remote offer rejected: $reason" Failed
                 return
             }
@@ -3613,7 +3616,7 @@ tacky::type tacky_calls {
             if {[dict get $call jingle]} {
                 $self SendTerminate $sid [dict get $call peer] general-error
             }
-            $self TeardownMedia $sid
+            if {![$self TeardownMedia $sid]} return
             $self Finish $sid failed $reason Failed
             return
         }
@@ -4216,7 +4219,7 @@ tacky::type tacky_calls {
         if {[dict get $Calls $sid jingle] && $reason ne ""} {
             $self SendTerminate $sid [dict get $Calls $sid peer] $reason
         }
-        $self TeardownMedia $sid
+        if {![$self TeardownMedia $sid]} return
         $self CancelInterrupted $sid
         $self CancelRestartWait $sid
         $self CancelMediaWatch $sid
@@ -4431,7 +4434,7 @@ tacky::type tacky_calls {
         if {![$self PeerMatches $sid $from]} return
         set call [dict get $Calls $sid]
         if {[dict get $call state] in {proposed ringing}} return
-        $self TeardownMedia $sid
+        if {![$self TeardownMedia $sid]} return
         set child [xsearch $stanza finish -ns urn:xmpp:jingle-message:0 -get node]
         set reason [lindex [xsearch $child reason * -get tag] 0]
         if {$reason in $FAULTS} {
@@ -5809,7 +5812,7 @@ tacky::type tacky_calls {
         if {$named ne "" && (![jid valid $named] || [jid norm $named] ne [jid norm $from])} {
             jlog warn "session-initiate from $from (sid=$sid) names initiator $named"
             $self IqError $stanza bad-request
-            $self TeardownMedia $sid
+            if {![$self TeardownMedia $sid]} return
             $self Finish $sid failed "session-initiate names another initiator" Failed
             return
         }
@@ -5853,7 +5856,7 @@ tacky::type tacky_calls {
         if {[catch {::jinglesdp::to_sdp $filtered -initiator 1} sdp]} {
             jlog warn "session-initiate from $from (sid=$sid) is malformed: $sdp"
             $self IqError $stanza bad-request
-            $self TeardownMedia $sid
+            if {![$self TeardownMedia $sid]} return
             $self Finish $sid failed "malformed session-initiate: $sdp" Failed
             return
         }
@@ -6397,7 +6400,7 @@ tacky::type tacky_calls {
         # The sender was checked before anything was acked (OnJingleIq).
         $self AckIq $stanza
         if {[$self DirectRefused $sid $jingle]} return
-        $self TeardownMedia $sid
+        if {![$self TeardownMedia $sid]} return
         # The peer's <reason/> child names why (XEP-0166 §7.4): one of
         # FAULTS fails the call; otherwise a peer that ends a call it never
         # let connect declined it if we called, and took its call back if
@@ -6586,7 +6589,7 @@ tacky::type tacky_calls {
                 set peer [jid bare [dict get $call peer]]
                 $self SendJmi $peer $sid [$self BuildJmiMessage $peer retract $sid 0]
             }
-            $self TeardownMedia $sid
+            if {![$self TeardownMedia $sid]} continue
             $self Finish $sid [$self Outcome $sid failed] "stream lost"
         }
         # The call tier measures the server's clock itself (the full

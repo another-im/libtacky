@@ -2326,4 +2326,30 @@ test video-two-the-page-and-a-one-video-peer {the same page with a peer that tak
         list [v2_page $sid] [v_sent] [dict get [c.calls status -sid $sid] screen_with_camera]
     } -result {{} {{description-info 1}} 0}
 
+test video-hung-up-inside-video-ended {a host that hangs up when <VideoEnded> tells it of the end, whoever ended the call and however: told once, one end, no record left behind, and the next call can be placed} \
+    {*}$native_env -body {
+        lmap how {hangup terminate finish failed closed stream} {
+            set sid [vn_call]
+            c.calls set_video -sid $sid -on 1
+            mockrtc::fire [vn_pc $sid] localDescription sdp $::VIDEO_OFFER sdpType offer
+            c.conn feed [v_action $sid content-accept [list [v_content initiator 1]]]
+            set ::_emitted {}
+            c bus subscribe vended calls:<VideoEnded> [list apply {{sid args} { c.calls hangup -sid $sid }} $sid]
+            switch -- $how {
+                hangup    { c.calls hangup -sid $sid }
+                terminate { c.conn feed [v_action $sid session-terminate [list [j reason { j success }]]] }
+                finish    { c.conn feed [calls_jmi_in finish $sid $::VPEER] }
+                failed    { c.calls MediaFailed $sid }
+                closed    { c.calls OnPcState $sid closed }
+                stream    { c.calls OnFreshStream }
+            }
+            c bus unsubscribe vended
+            set names [lmap e [calls_events] { lindex $e 0 }]
+            set left [calls_state]
+            set next [c.calls start -to $::VPEER]
+            c.calls hangup -sid $next
+            list $how [lsearch -all -inline $names <VideoEnded>] [llength [lsearch -all -regexp $names {^<(Ended|Failed)>$}]] $left
+        }
+    } -result {{hangup <VideoEnded> 1 {}} {terminate <VideoEnded> 1 {}} {finish <VideoEnded> 1 {}} {failed <VideoEnded> 1 {}} {closed <VideoEnded> 1 {}} {stream <VideoEnded> 1 {}}}
+
 cleanupTests
