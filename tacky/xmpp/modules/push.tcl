@@ -119,7 +119,9 @@ if 0 {
           envelope is of kind `sealed`: with `any` true it names the room
           (chat, name), else none. For a target with an
           apushEncryptionPublicKey alone, as only an envelope says it.
-        - it does not: the room goes on apushQuiet instead: every message
+        - it does not, or the target has no such key, or the installation
+          setting muc_legacy_mentions is on (our nick in the words counts,
+          of which no sign speaks): the room goes on apushQuiet instead: every message
           of it is pushed, marked quiet.
         decrypt_envelope answers `fetch` true for both. The host then shows
         nothing for the push, connects, and lets notify <Notify> tell a
@@ -1004,9 +1006,12 @@ tacky::type tacky_push {
         dict unset lists sealed
         dict unset lists flag
         if {![dict getdef $target sealedMentions 0]} { return $lists }
-        if {$flag} {
-            set opts [concat [dict get $target options] [dict getdef $target apushOptions {}]]
-            if {[dict getdef $opts apushEncryptionPublicKey ""] ne ""} { dict set lists wake 1 }
+        # The wake is an envelope, so for a target with a key; and with
+        # muc_legacy_mentions on (`nick`) our nick in the words is a mention,
+        # which a sender's <mention any='0'/> does not speak of.
+        set opts [concat [dict get $target options] [dict getdef $target apushOptions {}]]
+        if {$flag && ![dict getdef $lists nick 0] && [dict getdef $opts apushEncryptionPublicKey ""] ne ""} {
+            dict set lists wake 1
             return $lists
         }
         if {![llength $sealed]} { return $lists }
