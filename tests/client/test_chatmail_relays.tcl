@@ -248,6 +248,37 @@ test relays-a-contacts-group-mail-from-a-new-address-is-not-lost {
     lappend out [lsort [lmap r [c message messagestore rows $::rl::Room] { dict get $r body }]] [llength [c chatmail Keys held/*]]
 } -result {waiting 0 1 {add {me first} start} 0}
 
+foreach how {live archived} {
+    test relays-a-members-group-mail-from-the-keys-other-address-$how "
+        with strangers kept out dora, a member of bob's group at one address, writes in it from the other her key lists, $how: it is in the group, once, at its time
+    " {*}$::mf::common -body [string map [list @HOW@ $how] {
+        ::rl::known
+        set o [dict create from {addr bob@example.org} to [list ann@example.net $::rl::One] text start msgid g1@localhost \
+            group [dict create id $::rl::Gid name Team]]
+        set mime "Chat-Group-Member-Fpr: [c ox fingerprint] [::rl::fpr]\r\n[dict get [$::rl::C compose $o] message]"
+        ::rl::feed [::rl::stanza bob@example.org g1@localhost [::tacky::openpgp encrypt $mime -to [list [c ox public]] -sign [e ox secret]]]
+        c setting set -key messages_from_strangers -value 0
+        set team [dict create to {ann@example.net bob@example.org} group [dict create id $::rl::Gid name Team]]
+        ::rl::feed [::rl::mail $::rl::One [dict merge $team {text one}]]
+        set m [::rl::mail $::rl::Two [dict merge $team {text two}]]
+        set ago 0
+        if {"@HOW@" eq "live"} { ::rl::feed $m } else {
+            set ago 3600
+            c message CatchupPage [dict create messages [list [j result -ns urn:xmpp:mam:2 -id arch1 {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp [clock format [expr {[clock seconds] - $ago}] -format %Y-%m-%dT%H:%M:%SZ -timezone :UTC]
+                    j #as-is [dict replace $m ns jabber:client]
+                }
+            }]]] ""
+            ::mf::pump
+        }
+        set rows [c message messagestore rows $::rl::Room]
+        set two [lindex [lmap r $rows { if {[dict get $r body] ne "two"} continue; set r }] 0]
+        list [lsort [lmap r $rows { dict get $r body }]] \
+            [expr {abs([clock seconds] - $ago - [dict get $two timestamp] / 1000000) < 30}] [llength [::rl::bodies $::rl::Two]]
+    }] -result {{one start two} 1 0}
+}
+
 test relays-a-contact-let-in-once-lets-nobody-in {
     with strangers kept out a contact's large mail comes by url from an address her key lists: it is read, and what comes in the clear from that address after it is a stranger's still
 } {*}$::mf::common -body {

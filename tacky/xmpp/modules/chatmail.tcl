@@ -1294,18 +1294,20 @@ tacky::type tacky_chatmail {
     }
 
     # A stranger's archived STANZA (message.tcl, before it drops it): 1 when
-    # it was a group's mail and is filed there. TS and AT are what
+    # it was a group's mail, or a contact's from another address of their key,
+    # as OnMessage has it live, and is filed there. TS and AT are what
     # decryptForwarded has.
     method Admitted {stanza ts at} {
         set mail [MailNode $stanza]
-        if {$mail eq "" || ![$self FromGateway $stanza] || [$self OwnStanza $stanza]
-                || ![$self IsEncrypted $mail] || ![$self Fellow $mail]} { return 0 }
+        if {$mail eq "" || ![$self FromGateway $stanza] || [$self OwnStanza $stanza] || ![$self IsEncrypted $mail]
+                || !([$self Fellow $mail] || [$self Listed [string tolower [xsearch $mail -get @from]]])} { return 0 }
         set GroupTaken 0
         $self Open $stanza [list steps $ts {*}$at]
         set Turned ""
         return $GroupTaken
     }
-    # Whether the stranger's mail just opened was filed in a group.
+    # Whether the stranger's mail just opened was filed as a group's or a
+    # contact's.
     variable GroupTaken 0
 
     # Whether the stranger's mail just opened was a SecureJoin step.
@@ -1548,6 +1550,10 @@ tacky::type tacky_chatmail {
         set id [xsearch [MailNode $stanza] -get @id]
         if {$id eq "" || [dict exists $St wait/$id]
                 || [llength [dict keys $St wait/*]] >= $::tacky::xmpp::client::chatmail::WAITS_MAX} return
+        # A stranger's (a fellow member's) take a part of the room alone.
+        if {[lindex $ctx 0] eq "steps" && [llength [lsearch -all -inline -exact [lmap k [dict keys $St wait/*] {
+            dict get [dict get $St $k] kind
+        }] steps]] >= $::tacky::xmpp::client::chatmail::WAITS_MAX / 5} return
         set xml [::tacky::core::xml::write [dict replace $stanza ns [StanzaNs $stanza]]]
         if {[string length $xml] > 65536} return
         $self Put wait/$id [dict create xml $xml kind [lindex $ctx 0] ctx $ctx]
@@ -1724,9 +1730,10 @@ tacky::type tacky_chatmail {
             }
             set jid [JidOf $sender [jid domain [xsearch $stanza -get @from]]]
             if {$kind eq "steps" && $sender ne $envelope && ![$client message StrangerBlocked $jid $stanza]} {
-                set kind live
-                set ctx live
+                set kind [if {[llength $ctx] > 1} {string cat archive} else {string cat live}]
+                set ctx [lreplace $ctx 0 0 $kind]
                 set StepTaken 1
+                set GroupTaken 1
                 set Turned [jid norm [jid bare [xsearch $stanza -get @from]]]
             }
             if {$kind ne "steps" && $sender ne $envelope} { $client message MarkCarried $jid chatmail }
@@ -1778,7 +1785,12 @@ tacky::type tacky_chatmail {
             # and the group's bookkeeping below.
             if {$step ne "member-added"} { return "" }
         }
-        if {$kind eq "steps"} { return "" }
+        # Not taken, so not read either: whoever is let in later has the mail
+        # brought again (message.tcl AskDropped), and it teaches then.
+        if {$kind eq "steps"} {
+            if {$fresh} { dict unset Read [dict get $r msgid] }
+            return ""
+        }
         # A call's mail is the call driver's and makes no row (1:1 only: a
         # group has no calls). One it does not take is words in the chat.
         set what [string tolower [string trim [dict getdef [dict get $r headers] chat-content ""]]]
