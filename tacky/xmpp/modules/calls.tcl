@@ -1204,8 +1204,12 @@ tacky::type tacky_calls {
             $self Finish $sid other_device
             return
         }
-        $self FailCall $sid \
-            "no media path within [expr {$SETUP_TIMEOUT_MS / 1000}] s" timeout
+        set why "no media path within [expr {$SETUP_TIMEOUT_MS / 1000}] s"
+        if {[$self GiveBack $sid timeout connectivity-error]} {
+            $self Finish $sid failed $why Failed
+            return
+        }
+        $self FailCall $sid $why timeout
     }
 
     method OnRingTimeout {sid} {
@@ -1332,6 +1336,24 @@ tacky::type tacky_calls {
         $self EndSession $opts(-sid) [dict get $call peer] $opts(-reason)
     }
 
+    # A call of theirs we took and whose session has not come: there is none to
+    # terminate. The calling device is told <reject/>, as Conversations (2.19,
+    # rejectCallFromProceed) and Dino have it, and <finish/>, for Monal takes no
+    # <reject/> after a <proceed/>, and the other two do not know <finish/>.
+    # 0 for any other call, and for one another device of ours took as well:
+    # a <reject/> could end it there.
+    method GiveBack {sid reason finish} {
+        set call [dict get $Calls $sid]
+        if {[dict get $call initiator] || [dict get $call state] ne "proceeded" || [dict get $call jingle]
+                || [dict get $call driver] ne "" || [dict get $call group] ne "" || [dict exists $call invite]
+                || [dict getdef $call sibling_proceeded 0]} { return 0 }
+        set peer [dict get $call peer]
+        set why [expr {$reason in {busy timeout} ? $reason : "decline"}]
+        $self SendJmi $peer $sid [$self BuildJmiMessage $peer reject $sid 0 0 $why]
+        $self SendJmi $peer $sid [$self BuildJmiMessage $peer finish $sid 0 0 $finish]
+        return 1
+    }
+
     # End a session that reached Jingle: tell the peer, drop the media, and
     # report it gone. The peer first, here and wherever a call ends with a
     # session-terminate: closing the pc is a call into the media engine on
@@ -1339,6 +1361,10 @@ tacky::type tacky_calls {
     # device's stop among them), and the terminate written before it is the
     # stream's I/O thread's to send however long that takes.
     method EndSession {sid peer reason} {
+        if {[$self GiveBack $sid $reason success]} {
+            $self Finish $sid declined $reason
+            return
+        }
         $self SendTerminate $sid $peer $reason
         if {![$self TeardownMedia $sid]} return
         # Hung up before it connected: we gave up on a callee who had not
@@ -4506,9 +4532,15 @@ tacky::type tacky_calls {
         # Its <reason/> may say more: <busy/> a callee in another call
         # (outcome busy, since 1.3.0; declined before), <timeout/> a ring
         # that ran out there, which nobody declined.
-        if {$state eq "proposed" && [dict get $call initiator]} {
+        # The device that took the call may give it back until it has our
+        # session (Conversations' callee does so; GiveBack).
+        set back [expr {$state in {proceeded new connecting} && [dict get $call initiator]
+            && ![dict get $call accepted] && [dict get $call driver] eq "" && [dict get $call group] eq ""}]
+        if {$back || ($state eq "proposed" && [dict get $call initiator])} {
             if {![$self JmiPeerMatches $sid $from]} return
-            if {![$self DropDirect $sid cancel]} return
+            if {$back} {
+                if {![$self TeardownMedia $sid]} return
+            } elseif {![$self DropDirect $sid cancel]} return
             set child [xsearch $stanza reject -ns urn:xmpp:jingle-message:0 -get node]
             if {[xsearch $child tie-break -get node] ne ""} {
                 $self Finish $sid unanswered tie-break

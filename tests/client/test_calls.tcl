@@ -1052,6 +1052,22 @@ test calls-peer-busy-is-its-own-outcome {a callee in another call turns our prop
         list [lindex [calls_events] end] [calls_logged peer@example.com] [calls_state]
     } -match glob -result {{<Ended> -sid tk-* -outcome busy -direction out -duration_ms 0 -video 0} {{busy out 0 0 tk-*}} {}}
 
+# What is written about call $sid: ACTION:WHY of the message or the iq, and to
+# whom.
+proc calls_words {sid {written ""}} {
+    set out {}
+    if {$written eq ""} { set written [c.conn get_written] }
+    foreach w $written {
+        foreach node [dict get $w children] {
+            if {[xsearch $node -get @id] ne $sid && [xsearch $node -get @sid] ne $sid} continue
+            set what [dict get $node tag]
+            if {$what eq "jingle"} { set what [xsearch $node -get @action] }
+            lappend out $what:[lindex [xsearch $node reason * -get tag] 0] [xsearch $w -get @to]
+        }
+    }
+    return $out
+}
+
 test calls-answered-call-with-no-session-fails {a call we answered whose session-initiate never comes fails after the setup timeout, instead of staying proceeded} \
     {*}$calls_env -body {
         set ::tacky_calls::SETUP_TIMEOUT_MS 40
@@ -1059,11 +1075,50 @@ test calls-answered-call-with-no-session-fails {a call we answered whose session
             calls_accepted tk-setup1 $PEER
             set before [dict get [calls_state] tk-setup1 state]
             after 120 {set ::rang 1}; vwait ::rang
-            set term [xsearch [calls_last_written] jingle -get @action]
+            set term [calls_words tk-setup1]
             list $before [calls_logged peer@example.com] $term \
                 [dict exists [calls_state] tk-setup1]
         } finally { set ::tacky_calls::SETUP_TIMEOUT_MS 60000 }
-    } -result {proceeded {{failed in 0 0 tk-setup1}} session-terminate 0}
+    } -result {proceeded {{failed in 0 0 tk-setup1}} {reject:timeout peer@example.com/phone finish:connectivity-error peer@example.com/phone} 0}
+
+test calls-taken-and-given-back-before-the-session {a call of theirs taken here and hung up, turned away or closed before their session-initiate came: there is no session to terminate, so the calling device is told <reject/>, which Conversations and Dino end on, and <finish/>, which Monal does; so too when no session comes in time} \
+    {*}$calls_env -body {
+        lmap how {hangup reject busy closing late} {
+            set sid tk-back-$how
+            calls_accepted $sid $::PEER
+            c.conn clear
+            switch -- $how {
+                hangup  { c.calls hangup -sid $sid }
+                reject  { c.calls reject -sid $sid }
+                busy    { c.calls reject -sid $sid -reason busy }
+                closing { c.calls EndAll }
+                late    { c.calls OnSetupTimeout $sid }
+            }
+            set row [lsearch -inline [calls_logged peer@example.com] "* $sid"]
+            list $how [calls_words $sid] [lindex $row 0]
+        }
+    } -result [lmap {how reject finish row} {
+        hangup decline success declined  reject decline success declined  busy busy success declined
+        closing decline success declined  late timeout connectivity-error failed
+    } { list $how [list reject:$reject $::PEER finish:$finish $::PEER] $row }]
+
+test calls-callee-gives-the-call-back {our call, taken and given back before the callee had our session-initiate: its <reject/> ends it, as declined, busy or unanswered; another device's does not, nor one after the session was accepted} \
+    {*}$calls_env -body {
+        set out {}
+        foreach {why from} {decline /phone busy /phone timeout /phone decline /tablet} {
+            set sid [c.calls start -to peer@example.com]
+            c.conn feed [calls_jmi_in proceed $sid peer@example.com/phone]
+            c.conn feed [calls_jmi_in reject $sid peer@example.com$from $why]
+            set left [dict exists [calls_state] $sid]
+            if {$left} { c.calls hangup -sid $sid }
+            lappend out [list $why $from $left [lindex [lsearch -inline [calls_logged peer@example.com] "* $sid"] 0]]
+        }
+        set sid [c.calls start -to peer@example.com]
+        c.conn feed [calls_jmi_in proceed $sid peer@example.com/phone]
+        foreach v [c.calls info vars] { if {[string match *::Calls $v]} { dict set $v $sid accepted 1 } }
+        c.conn feed [calls_jmi_in reject $sid peer@example.com/phone decline]
+        lappend out [dict exists [calls_state] $sid]
+    } -result {{decline /phone 0 declined} {busy /phone 0 busy} {timeout /phone 0 unanswered} {decline /tablet 1 unanswered} 1}
 
 # Both of our devices answered one call: the caller takes one (the review's
 # C-L7, 2026-11-07); the other is answered elsewhere, not missed nor failed.
@@ -1221,19 +1276,24 @@ test calls-shutdown-declines-ringing {a call ringing at us is declined before th
         list $sent [lindex [calls_events] end] [calls_state]
     } -result {{{reject tk-sh1}} {<Ended> -sid tk-sh1 -outcome declined -direction in -duration_ms 0 -video 0} {}}
 
-test calls-shutdown-terminates-answered {a call we answered is terminated with <gone/> before the link closes} \
-    {*}$calls_env -body {
-        calls_accepted tk-sh2 $::PEER
-        c shutdown "account disabled"
-        set term ""
-        foreach w [c.conn get_written_before_close] {
-            if {[dict get $w tag] eq "iq" && [xsearch $w jingle -get @action] eq "session-terminate"} {
-                set term [list [xsearch $w jingle -get @sid] [lindex [xsearch $w jingle reason * -get tag] 0]]
+foreach {name session told} {
+    answered 1 {session-terminate:gone}
+    answered-with-no-session-yet 0 {reject:decline finish:success}
+} {
+    test calls-shutdown-terminates-$name {a call we answered is ended at the peer before the link closes: its session with <gone/>, and one whose session has not come given back} \
+        {*}$calls_env -body [string map [list @SESSION@ $session] {
+            calls_accepted tk-sh2 $::PEER
+            if {@SESSION@} {
+                foreach v [c.calls info vars] {
+                    if {[string match *::Calls $v]} { dict set $v tk-sh2 jingle 1; dict set $v tk-sh2 state new }
+                }
             }
-        }
-        list $term [llength [c.conn get_written]] [calls_state] [lindex [calls_events] end] \
-            [calls_logged peer@example.com]
-    } -result {{tk-sh2 gone} 1 {} {<Ended> -sid tk-sh2 -outcome declined -direction in -duration_ms 0 -video 0} {{declined in 0 0 tk-sh2}}}
+            c shutdown "account disabled"
+            set words [lmap {what to} [calls_words tk-sh2 [c.conn get_written_before_close]] { set what }]
+            list [lrange $words 0 [expr {@SESSION@ ? 0 : "end"}]] [calls_state] [lindex [calls_events] end] \
+                [calls_logged peer@example.com]
+        }] -result [list $told {} {<Ended> -sid tk-sh2 -outcome declined -direction in -duration_ms 0 -video 0} {{declined in 0 0 tk-sh2}}]
+}
 
 test calls-shutdown-once {shutdown is idempotent, and the destructor's own run finds nothing left to end} \
     {*}$calls_env -body {
@@ -1870,3 +1930,18 @@ test calls-archive-a-call-logged-here-is-not-logged-again {a call this device lo
             [calls_archived [calls_jmi_out retract $sid user@test.example.com/res peer@example.com] 2]]
         llength [calls_logged peer@example.com]
     } -result 1
+
+test calls-given-back-is-one-declined-row-elsewhere {a call given back before its session (<proceed/>, <reject/>, <finish/>), read from the archive by another device of the caller's, oldest or newest first: one row, declined} \
+    {*}$calls_env -body {
+        lmap order {oldest newest} {
+            set sid tk-gb-$order
+            set page [list \
+                [calls_archived [calls_jmi_out propose $sid user@test.example.com/desktop peer@example.com] 900] \
+                [calls_archived [calls_jmi_out proceed $sid $::PEER user@test.example.com/desktop] 896] \
+                [calls_archived [calls_jmi_in reject $sid $::PEER decline] 893] \
+                [calls_archived [calls_jmi_in finish $sid $::PEER success] 893]]
+            if {$order eq "newest"} { set page [lreverse $page] }
+            foreach one $page { c.calls ObserveArchive [list $one] }
+            lmap row [lsearch -all -inline [calls_logged peer@example.com] "* $sid"] { lrange $row 0 1 }
+        }
+    } -result {{{declined out}} {{declined out}}}
