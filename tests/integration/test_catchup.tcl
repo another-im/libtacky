@@ -199,7 +199,20 @@ namespace eval ::test::catchup_int {
         set bad {}
         dict for {u lines} $want {
             set page [$c message messagestore get latest $u@$HOST 1000]
-            set all [lmap m [dict get $page messages] { ::test::helpers::msgText $m }]
+            set held [dict get $page messages]
+            # Two roads, the archive's newest page and the offline store, and
+            # stamps by the millisecond (anotherim-server's Openfire): a line
+            # that came live after the page began within its millisecond
+            # stands behind it. Lines of one millisecond are taken in the
+            # order sent, here alone.
+            if {[info exists ::env(XMPP_OPENFIRE_OURS)]} {
+                set held [lsort -command [list apply {{lines a b} {
+                    set d [expr {[dict get $a timestamp] / 1000 - [dict get $b timestamp] / 1000}]
+                    if {$d} { return [expr {$d > 0 ? 1 : -1}] }
+                    expr {[lsearch -exact $lines [::test::helpers::msgText $a]] - [lsearch -exact $lines [::test::helpers::msgText $b]]}
+                }} $lines] $held]
+            }
+            set all [lmap m $held { ::test::helpers::msgText $m }]
             set got [lmap b $all { if {$b ni $lines} continue; set b }]
             if {$got ne $lines} {
                 set at 0

@@ -963,7 +963,7 @@ namespace eval ::test::active_chats {
 
     test active-chats-int-peeks-give-every-active-chat-its-row \
         {with the peeks (the default), a fresh store's first sign-in lists every chat of groups 2-4 with its newest message as the preview and the unread count its read point gives, in the seeding's order; group 1 has no history row; the rooms are there} \
-        -constraints {withServer notOpenfire notMongoose} \
+        -constraints {withServer notPlainOpenfire notMongoose} \
         -body {
             variable Seeded
             if {!$Seeded} { error "not seeded" }
