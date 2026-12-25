@@ -820,4 +820,20 @@ test guard-a-retraction-whose-key-comes-late-is-applied \
         dict get [lindex [::mgx::rows d $::mgx::JULIET] 0] retracted
     } -result 1
 
+test guard-a-reaction-taken-back-before-it-went-does-not-go \
+    {a reaction set and taken back while the first is still queued: romeo ends with none, as our own row says} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        set ts [c message send -chat $::mgx::ROMEO -body "one"]
+        ::mgx::pump
+        ::mgx::offline c
+        set rid [row_id_of c $::mgx::ROMEO $ts]
+        c message react -chat $::mgx::ROMEO -id $rid -emoji 👍
+        c message react -chat $::mgx::ROMEO -id $rid -emoji 👍
+        ::mgx::up c
+        c message send -chat $::mgx::ROMEO -body "two"
+        ::mgx::pump
+        list [::mgx::reactionsOn c $::mgx::ROMEO] [::mgx::reactionsOn d $::mgx::JULIET]
+    } -result {{{} {}} {{} {}}}
+
 cleanupTests

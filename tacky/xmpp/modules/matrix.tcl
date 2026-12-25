@@ -3459,8 +3459,8 @@ tacky::type tacky_matrix {
     # message.tcl SetReactions on an encrypted Matrix chat, our set on the
     # message at TARGETTS gone from OLD to NEW (already applied here): an
     # m.reaction for each emoji added, a redaction of our reaction event for
-    # each taken back (one not yet sent, or never known, has nothing to
-    # redact).
+    # each taken back (one not yet sent is not sent, one whose event id has
+    # not been told is redacted when it is: Unqueue).
     method React {chat targetTs old new} {
         set row [$client message messagestore rowAt $chat $targetTs]
         if {$row eq ""} return
@@ -3472,6 +3472,8 @@ tacky::type tacky_matrix {
         set mine [dict getdef [$self Get react/$target] [$self OwnMxid] {}]
         foreach k $new {
             if {$k in $old || [dict exists $mine $k]} continue
+            # Wanted again before the first has an id: that one stands.
+            if {[dict exists $Unwanted [list $target $k]]} { dict unset Unwanted [list $target $k]; continue }
             set c [::tacky::xmpp::matrix::jobj m.relates_to [::tacky::xmpp::matrix::jobj \
                 rel_type [::tacky::xmpp::matrix::jstr m.annotation] \
                 event_id [::tacky::xmpp::matrix::jstr $target] \
@@ -3486,25 +3488,55 @@ tacky::type tacky_matrix {
         foreach k $old {
             if {$k in $new} continue
             set evid [dict getdef $mine $k ""]
-            if {$evid eq ""} continue
-            if {![$self IsMatrix $chat]} {
-                if {[string index $evid 0] ne "\$"} { set evid [::tacky::xmpp::megolm::event_id $evid] }
-                $self NativeRedact $chat $evid
-                $self OnReactionRedacted $chat $evid ok ""
-                continue
-            }
-            if {[string index $evid 0] ne "\$"} {
-                # Our reaction another device sent, known here by its XMPP
-                # id only (the gateway's <sent/> did not reach this
-                # device): its event id asked first.
-                $self Iq get [$self OwnGateway] [j event-id -ns $::tacky::xmpp::client::matrix::NS -id $evid] \
-                    [mymethod OnReactionEventId $chat $evid]
-                continue
-            }
-            $self Iq set [Bare $chat] [j redact -ns $::tacky::xmpp::client::matrix::NS -event $evid] \
-                [mymethod OnReactionRedacted $chat $evid]
+            if {$evid eq ""} { $self Unqueue $chat $target $k; continue }
+            $self TakeBack $chat $evid
         }
     }
+
+    # Our reaction event EVID taken back.
+    method TakeBack {chat evid} {
+        if {![$self IsMatrix $chat]} {
+            if {[string index $evid 0] ne "\$"} { set evid [::tacky::xmpp::megolm::event_id $evid] }
+            $self NativeRedact $chat $evid
+            $self OnReactionRedacted $chat $evid ok ""
+            return
+        }
+        if {[string index $evid 0] ne "\$"} {
+            # Our reaction another device sent, known here by its XMPP
+            # id only (the gateway's <sent/> did not reach this
+            # device): its event id asked first.
+            $self Iq get [$self OwnGateway] [j event-id -ns $::tacky::xmpp::client::matrix::NS -id $evid] \
+                [mymethod OnReactionEventId $chat $evid]
+            return
+        }
+        $self Iq set [Bare $chat] [j redact -ns $::tacky::xmpp::client::matrix::NS -event $evid] \
+            [mymethod OnReactionRedacted $chat $evid]
+    }
+
+    # Our reaction KEY to TARGET, no event of which is known yet, taken back:
+    # out of the queue where it still waits, else once its event has an id
+    # (OwnReactionSent). 1 when there is one on its way.
+    method Unqueue {chat target key} {
+        set q [dict getdef $SendQ $chat {}]
+        set i -1
+        foreach job $q {
+            incr i
+            if {[dict getdef $job react ""] ne [list $target $key]} continue
+            if {$i > 0 || ![dict getdef $SendBusy $chat 0]} {
+                dict set SendQ $chat [lreplace $q $i $i]
+                return 0
+            }
+            dict set Unwanted [list $target $key] 1
+            return 1
+        }
+        dict for {oid o} $Outstanding {
+            if {[lindex $o 3] eq [list $target $key]} { dict set Unwanted [list $target $key] 1; return 1 }
+        }
+        return 0
+    }
+    # {target key} -> 1: a reaction of ours on its way that is not wanted any
+    # more.
+    variable Unwanted {}
 
     method OnReactionEventId {chat oid verdict answer} {
         set evid [if {$verdict eq "ok"} {xsearch $answer event-id -get @event}]
@@ -3523,6 +3555,10 @@ tacky::type tacky_matrix {
         lassign [$self Addressing $chat] mtype to
         set attrs [dict create from [$client cget -jid] to $to type $mtype]
         $self NoteReaction $target [$self OwnMxid] $key $evid $attrs {} jabber:client "" [Bare $chat]
+        if {[dict exists $Unwanted [list $target $key]]} {
+            dict unset Unwanted [list $target $key]
+            $self TakeBack $chat $evid
+        }
     }
 
     method OnReactionRedacted {chat evid verdict answer} {

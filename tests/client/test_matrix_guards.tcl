@@ -220,4 +220,35 @@ test guard-matrix-a-file-that-fails-does-not-send-the-line-before-it-twice \
         lmap g [::mxg::peer::read BOBPHONEAA] { ::mxg::M jval [lindex $g 1] body }
     } -result {zero line}
 
+test guard-matrix-a-reaction-taken-back-before-its-id-is-told-goes-back \
+    {a reaction set, taken back, set and taken back again before the gateway has said the event's id: bob is left with none, one reaction event went and it is redacted; set once more it stands} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set ts [c message send -chat $::mxg::BOBJID -body "one"]
+        ::mxg::pump
+        set rid [row_id_of c $::mxg::BOBJID $ts]
+        # The gateway's words kept back.
+        set mine { c message react -chat $::mxg::BOBJID -id $rid -emoji 👍 }
+        set ::mxg::Events {}
+        rename ::mxg::message ::mxg::message_real
+        set ::mxg::Later {}
+        proc ::mxg::message {cl s} { lappend ::mxg::Later [list $cl $s] }
+        eval $mine
+        ::mxg::pump
+        eval $mine
+        eval $mine
+        eval $mine
+        ::mxg::pump
+        rename ::mxg::message ""
+        rename ::mxg::message_real ::mxg::message
+        set went [llength $::mxg::Later]
+        foreach l $::mxg::Later { ::mxg::message {*}$l }
+        ::mxg::pump
+        set out [list $went [llength [lsearch -all -index 0 $::mxg::Events redact]] \
+            [dict keys [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]]]
+        eval $mine
+        ::mxg::pump
+        lappend out [llength [lsearch -all -index 0 $::mxg::Events redact]] [llength [lsearch -all -index 0 $::mxg::Events message]]
+    } -result {1 1 {} 1 2}
+
 cleanupTests
