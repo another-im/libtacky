@@ -373,10 +373,9 @@ tacky::type tacky_sync {
     variable ReadFailed 0
     variable FailedBids {}
     variable HeadUnread 0
-    # What the signatures of the read under way, or of the last one, were
-    # judged by (omemo TrustsOf), so that a trust list told with nothing new
-    # in it reads nothing again (Rejudge).
-    variable ReadTrusts {}
+    # bid -> what the item refused there was judged by (JudgedBy), so that a
+    # trust list told with nothing new in it reads nothing again (Rejudge).
+    variable Judged {}
     # When each was first found unreadable (ms; "head" for the head), kept
     # across sessions and restarts in the module state. Past
     # UNREAD_GRACE_MS it holds nothing back any more: the device that sealed
@@ -1084,7 +1083,6 @@ tacky::type tacky_sync {
         set SessionRead [expr {$session || $over || $RereadOver}]
         set RereadOver 0
         set Verified [$self VerifiedOwn]
-        set ReadTrusts [$self OwnTrusts]
         set Again {}
         if {!$session} {
             foreach bid [concat [dict keys $Unverified] [dict keys $UnreadBids]] {
@@ -1092,6 +1090,7 @@ tacky::type tacky_sync {
             }
         }
         set Unverified {}
+        set Judged {}
         set UnverifiedLines {}
         set HeadUnverified 0
         incr ReadSerial
@@ -1268,16 +1267,23 @@ tacky::type tacky_sync {
 
     # Whether another read may say something new of what the last one left
     # out. A refused item (Unverified) is judged by its signer's key and
-    # trust here: with neither changed since the read began it is refused
+    # trust here: with neither changed since it was refused it is refused
     # again, and the reads of it were the whole tier each time, one for every
     # trust list a sign-in tells. What waits for a key is read as ever.
     method Rejudge {} {
         if {[dict size $UnreadBids] || $HeadUnread} { return 1 }
         set now [$self OwnTrusts]
-        foreach dev [concat [list ""] [dict values $Unverified]] {
-            if {[dict getdef $now $dev ""] ne [dict getdef $ReadTrusts $dev ""]} { return 1 }
+        dict for {bid dev} $Unverified {
+            if {[$self JudgedBy $now $dev] ne [dict getdef $Judged $bid ""]} { return 1 }
         }
         return 0
+    }
+
+    # What an item signed by DEV is judged by, TRUSTS being OwnTrusts: blind
+    # trust and whether it holds, the device's own trust and key, and whether
+    # it is on our list at all.
+    method JudgedBy {trusts dev} {
+        list [dict getdef $trusts "" ""] [dict getdef $trusts $dev ""] [$self Listed $dev]
     }
 
     method OwnTrusts {} {
@@ -1447,6 +1453,7 @@ tacky::type tacky_sync {
         if {$code eq "REFUSED" || ($code eq "UNVERIFIED" && $Signer eq "verified")} {
             # Never merged; counts as absent (TakeBucket, OnHeadRead).
             dict set Unverified $bid [$self SignerOf $itemNode]
+            dict set Judged $bid [$self JudgedBy [$self OwnTrusts] [dict get $Unverified $bid]]
             # Not waiting to be sealed to us any more: nothing held back.
             if {$bid eq "head"} { set HeadUnread 0 } else { dict unset UnreadBids $bid }
             $self Readable $bid

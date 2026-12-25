@@ -74,8 +74,8 @@
 # unless our other device took it, which leaves no row here; a missed call
 # is told (calls:<Missed>) when its mail came within TELL_S, an older one
 # (a new device reading the archive) is its row in the chat alone.
-# Strangers: the chatmail module opens no stranger's mail at all
-# (messages_from_strangers); the call's own rule (calls_from_strangers) is
+# Strangers: the chatmail module hands on nothing a stranger writes to the
+# account alone (messages_from_strangers); the call's own rule (calls_from_strangers) is
 # the call module's, on the propose fed to it.
 # One call at a time, as for every call: another start meanwhile is answered
 # with an end (busy has no word here) and is a missed call.

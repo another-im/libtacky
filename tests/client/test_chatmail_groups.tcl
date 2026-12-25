@@ -255,6 +255,28 @@ test chatmail-a-fellow-member-is-no-stranger-in-the-group {
         [llength [lsort -unique [lmap r [::cg::rows c $::cg::Room] { dict get $r body }]]]/[llength [::cg::rows c $::cg::Room]]
 } -result {{start live} {archived {archived, large}} large large 1 {large, later} 0 read 0 0 7/7}
 
+test chatmail-what-was-dropped-teaches-when-it-comes-again {
+    with strangers kept out carol, a member of a group of ours, writes to us alone and starts a group of her own: dropped; let in later, the archive brings both again and they are taken whole: her key, by which we can answer, and the group with its members
+} {*}$::mf::common -body {
+    ::cg::hello
+    c setting set -key messages_from_strangers -value 0
+    set k [::tacky::openpgp keygen X carol@example.com]
+    set ac [::tacky::xmpp::chatmail::autocrypt header carol@example.com [dict get $k public]]
+    ::cg::says {ann@example.net carol@example.com} [dict create text start] {} {} [list [c ox fingerprint] [dict get $k fpr]]
+    set one [::cg::mail carol@example.com [dict get $k secret] [dict create to {ann@example.net} text "to you" autocrypt $ac]]
+    set two [::cg::mail carol@example.com [dict get $k secret] [dict create to {ann@example.net bob@example.org} \
+        text "new group" autocrypt $ac group {id zyxwvutsrqp name Other}]]
+    ::cg::feed c $one
+    ::cg::feed c $two
+    set carol [::mf::contact c carol@example.com]
+    set out [list [llength [c message messagestore rows $carol]]]
+    c setting set -key messages_from_strangers -value 1
+    ::cg::caught $one $two
+    lappend out [::cg::bodies c $carol] [expr {[dict get [c chatmail Peer carol@example.com] public_key] ne ""}] \
+        [::cg::fail { c message send -chat $carol -body "hello carol" }] \
+        [::cg::bodies c zyxwvutsrqp@delta.example.net?join] [::cg::members c zyxwvutsrqp]
+} -result {0 {{to you}} 1 ok {{new group}} {ann@example.net bob@example.org carol@example.com}}
+
 test chatmail-a-removal-as-core-states-it {
     carol removed: the mail goes to her too, but To names who is left and Chat-Group-Past-Members her, removed later than she was added though both were in one second (chat.rs:3469-3490 MAX(add_timestamp+1, now)); the next mails go on saying so, for 60 days (mimefactory.rs:668)
 } {*}$::mf::common -body {
