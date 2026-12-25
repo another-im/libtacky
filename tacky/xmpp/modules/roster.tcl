@@ -764,7 +764,8 @@ tacky::type tacky_roster {
     # stored with `type` first, which messagestore's tail reads: these date
     # and preview a chat (lastMessage), unlike other notices; never unread
     # or notified. Not for a JID without a localpart or a transport's user,
-    # whose gateway adds its contacts in hundreds. A request the server
+    # whose gateway adds its contacts in hundreds (but the request of a mail
+    # gateway's stranger, TransportJudged). A request the server
     # repeats at each login (RFC 6121 3.1.3) is one row: not stored again
     # while the newest is that request with the same line.
     method LastNotice {jid} {
@@ -773,7 +774,9 @@ tacky::type tacky_roster {
     }
 
     method Notice {jid kind args} {
-        if {[string first @ $jid] < 0 || [$self transportUser $jid]} return
+        if {[string first @ $jid] < 0} return
+        if {[$self transportUser $jid] && !($kind eq "subscription_request"
+                && [$self MailDomain [jid domain $jid]])} return
         set notice [dict create type $kind {*}$args]
         set msg [dict create timestamp [tacky::clock microseconds] chat_jid $jid \
             from_jid "" body "" server_status "" notice $notice]
@@ -963,7 +966,7 @@ tacky::type tacky_roster {
                 # when it is not, or does not answer.
                 set domain [string range $bare [expr {[string first @ $bare] + 1}] end]
                 $self IfGateway $domain \
-                    [mymethod TransportApprove $bare $nick $status] \
+                    [mymethod TransportJudged $bare $nick $status] \
                     [mymethod Asked $bare $type_ $nick $status ""]
                 return
             }
@@ -1008,6 +1011,21 @@ tacky::type tacky_roster {
         return ""
     }
 
+    # The same of a user of a mail gateway whom the stranger rule keeps out
+    # (message.tcl IsStranger; since 1.5.0-rc2) is a question as anybody's:
+    # approved unasked it would make a contact of whoever wrote us a mail.
+    method TransportJudged {bare nick status} {
+        if {![catch {$client message StrangerBlocked $bare [j message -type chat -from $bare]} b] && $b} {
+            $self Asked $bare subscribe $nick $status ""
+        } else {
+            $self TransportApprove $bare $nick $status
+        }
+    }
+
+    # Whether DOMAIN said, when a request of a user of it was judged, that it
+    # is a mail gateway (docs/protocol/mail-0.md).
+    method MailDomain {domain} { info exists MailSaid($domain) }
+
     # A subscribed gateway's user asks (OnSubscription, IfGateway said
     # yes): the gateway asks on its users' behalf, so approve, and ask back
     # unless we already have or asked for their presence, so it ends at both.
@@ -1027,6 +1045,8 @@ tacky::type tacky_roster {
     # module's shared one (disco ask), so the chats, rooms and modules
     # asking about one domain at a connect ask it once between them.
     variable Gateway -array {}
+    # The domains among them that are mail gateways (MailDomain).
+    variable MailSaid -array {}
     method IfGateway {domain yes no} {
         if {[info exists Gateway($domain)]} {
             {*}[expr {$Gateway($domain) ? $yes : $no}]
@@ -1045,6 +1065,7 @@ tacky::type tacky_roster {
                     identity -gather @category] {
                 if {$c eq "gateway"} { set gw 1; break }
             }
+            if {"https://ns.another.im/mail/0" in [xsearch $stanza query feature -gather @var]} { set MailSaid($domain) 1 }
         }
         set Gateway($domain) $gw
         {*}[expr {$gw ? $yes : $no}]

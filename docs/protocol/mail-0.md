@@ -114,6 +114,14 @@ address is `<mail from>`, never the nick).
   the gateway found one (`Chat-Group-ID`, or the `Gr.<id>.` Message-ID);
   `chat` `true` when `Chat-Version` was present; `classic` `true` for mail
   without it. Unknown attributes and children are ignored.
+- `contact='true'` on a `<mail>` to the device (since libtacky 1.5.0): the
+  sender is a contact of the user's. Left out for a stranger, or where the
+  gateway does not know. Being registered with the gateway makes nobody a
+  contact, since anybody can write a mail: with messages from strangers off
+  libtacky shows a mail with this word, or one from somebody in the roster,
+  written to first or met by an invitation, and drops the others until their
+  sender is let in. A contact request of such a sender is asked of the user,
+  whose `subscribed` is the acceptance.
 - `<to>`: one per recipient the envelope named (the gateway's own users and
   the others the mail was addressed to), lower-cased addr-specs.
 - `<header name='…'>value</header>`: the outer headers the device needs,

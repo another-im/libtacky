@@ -306,6 +306,10 @@ Fixed
   without encryption, turn encryption off for the chat and send it anew.
 - A call missed, answered on another device or declined there while this device was away no longer gets a second row, "missed", at the
   next sign-in on a server that keeps both an archive and offline messages (Openfire).
+- Delta Chat: "messages from strangers" and "calls from strangers", when off, now hold for people who write through the mail gateway. Until
+  now everybody was let in once the gateway itself was in the roster. A sender is let in when the gateway calls them a contact, or when they
+  are in the roster, were written to first or came by an invitation; anybody else's contact request is asked of the user, no longer approved
+  by itself. Other gateways (Telegram) vouch for their users as before.
 
 Documentation
 - docs/out-of-standard.md: everything of ours that no XMPP standard describes, on one page for people: what it does, why, and what somebody

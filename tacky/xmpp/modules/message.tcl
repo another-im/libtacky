@@ -4537,7 +4537,14 @@ tacky::type tacky_message {
         # is only subscribed to us (from) or not at all (none) vouches for
         # nobody (roster transportUser, which the subscription
         # auto-approval asks too).
-        if {[$client roster transportUser $fromBare]} { return 0 }
+        # A mail gateway (since 1.5.0-rc2) vouches for nobody by that:
+        # anybody in the world who can write a mail is its user. It says of
+        # each mail whether its sender is a contact of ours (<mail
+        # contact='true'/>, mail-0.md).
+        if {[$client roster transportUser $fromBare]} {
+            if {![$self MailGateway $fromBare $stanza]} { return 0 }
+            if {[xsearch $stanza mail -ns $NS_MAIL -get @contact] in {true 1}} { return 0 }
+        }
         # Someone this account has asked to subscribe to, whose answer is
         # still out: a roster item at none with ask="subscribe" (a host's
         # "Add contact" on a stranger's notice sends that request, and the
@@ -4561,6 +4568,32 @@ tacky::type tacky_message {
         if {[$client has mux] && [catch {$client mux ServiceTraffic $fromBare $stanza} st] == 0
                 && $st} { return 0 }
         return 1
+    }
+
+    typevariable NS_MAIL https://ns.another.im/mail/0
+
+    # Whether BARE is a user of a mail gateway (docs/protocol/mail-0.md):
+    # the stanza is a mail, or the domain said the feature, to the chatmail
+    # module, to the roster (a contact request) or in our server's list.
+    # One that has not answered yet is taken for one where BARE is a mail
+    # address (chatmail Undecided); a Matrix user's local part begins with
+    # its escaped @ and is none.
+    method MailGateway {bare {stanza ""}} {
+        if {$stanza ne "" && [xsearch $stanza mail -ns $NS_MAIL -get node] ne ""} { return 1 }
+        set domain [jid domain $bare]
+        if {![catch {$client roster MailDomain $domain} is] && $is} { return 1 }
+        if {[$client has chatmail]} {
+            if {![catch {$client chatmail IsGateway $domain} is] && $is} { return 1 }
+            if {![string match {\\40*} $bare]
+                    && ![catch {$client chatmail Undecided $bare} is] && $is} { return 1 }
+        }
+        if {[catch {$client search services} svcs]} { return 0 }
+        foreach svc $svcs {
+            if {[jid norm [dict get $svc jid]] eq $domain} {
+                return [expr {$NS_MAIL in [dict getdef $svc features {}]}]
+            }
+        }
+        return 0
     }
 
     # Whether the bare domain $domain is ours to hear: the account's own
