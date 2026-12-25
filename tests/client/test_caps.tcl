@@ -761,6 +761,27 @@ test caps-softwareinfo-public-publishes-the-form {software_info_public 1 puts a 
         [string match "*<urn:xmpp:dataforms:softwareinfo<software<Tacky<software_version<*" $verString]
 } -result {urn:xmpp:dataforms:softwareinfo Tacky 1 0 Tacky 1 1 {} 1}
 
+test caps-an-earlier-ver-is-forgotten-in-time {a quarter of an hour after a feature was turned off the ver that told it is refused, each ver by its own time; ours of now is answered} {*}$caps_common -body {
+    tacky::clock freeze
+    try {
+        c.caps addFeature urn:example:one
+        set v1 [dict get [c.caps own] ver]
+        c.caps removeFeature urn:example:one
+        tacky::clock advance 600000
+        c.caps addFeature urn:example:two
+        set v2 [dict get [c.caps own] ver]
+        c.caps removeFeature urn:example:two
+        tacky::clock advance 299000
+        set out [list [caps_answers c $v1] [caps_answers c $v2]]
+        tacky::clock advance 2000
+        lappend out [caps_answers c $v1] [caps_answers c $v2]
+        tacky::clock advance 600000
+        lappend out [caps_answers c $v2] [caps_answers c [dict get [c.caps own] ver]]
+    } finally {
+        tacky::clock thaw
+    }
+} -result {1 1 {} 1 {} 1}
+
 test caps-an-earlier-ver-does-not-tell-the-software-taken-back {with software_info_public off again the ver that told the software is refused} {*}$caps_account -body {
     tacky setting set -key software_info_public -value 1
     set ver [xsearch [$::_client caps cNode] -get @ver]
