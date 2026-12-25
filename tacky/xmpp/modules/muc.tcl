@@ -2017,7 +2017,7 @@ tacky::type tacky_muc {
             # A list asked on what the room said before is not taken.
             set changed [expr {[dict size [dict get $room members]] > 0}]
             dict set room members {}
-            if {$home eq "Rooms" && [dict get $room memberList] ne "none"} {
+            if {[dict getdef $room memberList none] ne "none"} {
                 dict set room memberList none
                 dict set room memberSerial [incr MemberSerial]
                 set changed 1

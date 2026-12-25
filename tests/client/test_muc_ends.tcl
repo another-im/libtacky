@@ -1,0 +1,35 @@
+# How a stay in a room, a join of one and what waits for either end where the
+# room, the link or the server does the unexpected (muc.tcl): each case here
+# was a fault once.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+source [file join [file dirname [info script]] muc_rig.tcl]
+
+# A MUX channel followed over MUC/Sub alone, its member lists asked as omemo
+# asks them (muc SubChannel).
+set ends_channel $::ms::subEnv
+dict append ends_channel -setup "\nset ::ms::was \[info class definition ::tacky_mux IsOmemoChannel\]\nmock_proc tacky_mux IsOmemoChannel {jid} { return 1 }"
+dict set ends_channel -cleanup "mock_proc tacky_mux IsOmemoChannel {*}\$::ms::was\n[dict get $ends_channel -cleanup]"
+
+test muc-ends-followed-channel-private-again-asks-its-readers \
+    {a channel followed alone that opens and closes again: its readers are not known until its lists are in again, never read as nobody} \
+    {*}$ends_channel -body {
+        c muc FollowChannel $::ms::ROOM
+        ::ms::says $::ms::PRIVATE
+        ::ms::lists {member {bob@example.com}}
+        set r [list [::ms::reads]]
+        c muc OnSubscribedConfig $::ms::ROOM [::ms::changed]
+        ::ms::says $::ms::OPEN
+        lappend r [::ms::reads]
+        c.conn clear
+        c muc OnSubscribedConfig $::ms::ROOM [::ms::changed]
+        ::ms::says $::ms::PRIVATE
+        lappend r "[::ms::reads] asked [::ms::listsAsked] others [c omemo RoomOthers $::ms::ROOM]"
+        ::ms::lists {member {carol@example.com}}
+        lappend r "[::ms::reads] others [c omemo RoomOthers $::ms::ROOM]"
+        join $r \n
+    } -result {{} heard 1 complete {bob@example.com member}
+{not_members_only anonymous} heard 1 none {}
+{} heard 1 pending {} asked 3 others unknown
+{} heard 1 complete {carol@example.com member} others others}
