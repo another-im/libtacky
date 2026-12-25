@@ -157,7 +157,7 @@ test streamcaps-depth-no-loop {an over-MAX_DEPTH message does not loop the victi
             # Past MAX_DEPTH (100): the victim's reader refuses the subtree.
             rawSend [poison poison1 110]
             # And past what the reader once would not skip (1024).
-            rawSend [poison poison1b 5000]
+            rawSend [poison poison1b 1100]
             # Give the loop time to manifest (redial + resume + replay).
             after 6000 {set ::test::streamcaps::waited 1}
             vwait ::test::streamcaps::waited
@@ -266,7 +266,7 @@ test streamcaps-archive-walk-goes-past {an over-cap message in the archive comes
             # reach the anchor and the forward walk reads the archive from
             # it, a row a page.
             rawSend [poison poison2 110]
-            rawSend [poison poison2b 5000]
+            rawSend [poison poison2b 1100]
             rawSend "<message to='$ME' id='after2' type='chat'><body>after2</body></message>"
             for {set i 0} {$i < 55} {incr i} {
                 rawSend "<message to='$ME' id='fill$i' type='chat'><body>fill $i</body></message>"
