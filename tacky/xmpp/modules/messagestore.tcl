@@ -2178,6 +2178,17 @@ tacky::type tacky_messagestore {
         return [list row $row urls $out]
     }
 
+    # The id a stored message's sender gave its stanza, as the wire has it:
+    # what a copy's origin-id (or @id) is held against. A Matrix or Megolm
+    # row's origin_id is its event's id, "$..." (matrix.tcl): the stanza's
+    # own is its wire_id, which every incoming one of a 1:1 has. It is never
+    # made by taking the "$" off: a Matrix server's event id is no stanza's,
+    # with it or without.
+    proc SentId {originId wireId} {
+        if {[string index $originId 0] eq "\$" && $wireId ne ""} { return $wireId }
+        return $originId
+    }
+
     # The wire ids a row dict goes by: its server_id, origin_id and own_id,
     # those it has, and the id attribute it came with where that is none of
     # them (wire_id, which a row dict does not carry: read while the row is
@@ -3508,18 +3519,19 @@ tacky::type tacky_messagestore {
     # catch-up's newest page stored, are duplicates that need nothing of
     # the payload. {timestamp T sealed S origin_id O from_jid F}, S 1 for
     # a placeholder still to be opened (sealedOpened, Reopenable), which
-    # its copy must be read for, O and F the row's, which say whether it is
-    # this copy's message at all; "" when no row of the chat has the id (then the copy
-    # goes the whole way, reconcile's lookups by its other ids included).
+    # its copy must be read for, O and F the row's (O as its stanza had it,
+    # SentId), which say whether it is this copy's message at all; "" when
+    # no row of the chat has the id (then the copy goes the whole way,
+    # reconcile's lookups by its other ids included).
     method knownArchiveId {chatJid serverId} {
         if {$serverId eq ""} { return "" }
         set out ""
-        $db eval {SELECT timestamp, unreadable, origin_id, from_jid FROM chat_message
+        $db eval {SELECT timestamp, unreadable, origin_id, wire_id, from_jid FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND server_id != '' AND server_id=$serverId
             ORDER BY +timestamp LIMIT 1} r {
             set out [list timestamp $r(timestamp) sealed [expr {$r(unreadable) in $Reopenable}] \
-                origin_id $r(origin_id) from_jid $r(from_jid)]
+                origin_id [SentId $r(origin_id) $r(wire_id)] from_jid $r(from_jid)]
         }
         return $out
     }
@@ -3545,14 +3557,17 @@ tacky::type tacky_messagestore {
     }
 
     # {origin_id from_jid} of the row of $chatJid holding the stanza-id
-    # $serverId, "" for none: whether a live copy naming that id is that
-    # message (message.tcl Classify).
+    # $serverId, the first as its stanza had it (SentId), "" for none:
+    # whether a live copy naming that id is that message (message.tcl
+    # Classify).
     method serverIdAuthor {chatJid serverId} {
         if {$serverId eq ""} { return "" }
-        $db eval {SELECT origin_id, from_jid FROM chat_message
+        lassign [$db eval {SELECT origin_id, wire_id, from_jid FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND server_id != '' AND server_id=$serverId
-            ORDER BY +timestamp LIMIT 1}
+            ORDER BY +timestamp LIMIT 1}] originId wireId from
+        if {$from eq ""} { return "" }
+        list [SentId $originId $wireId] $from
     }
 
     # The archive's copy of a message a peer sent, whose row holds another
@@ -3560,7 +3575,8 @@ tacky::type tacky_messagestore {
     # server that keeps a sender's forged element (Prosody) let through.
     # The archive's result id is its own word, so the row takes it, found
     # as IsDuplicate finds a copy without the id: by the sender's origin-id
-    # (or @id) from the same author, and the same words $body unless the
+    # (or @id; a Matrix or Megolm row's is its wire_id, SentId) from the
+    # same author, and the same words $body unless the
     # row is encrypted (the copy's are ciphertext then), or the words it
     # had before it was corrected or taken back: another message
     # that reused the id is no copy (the MAM fuzzer's r_repeated_messages).
@@ -3583,14 +3599,25 @@ tacky::type tacky_messagestore {
         set hit ""
         set sameId $::tacky_messagestore::SameIdUs
         set said [Said $body]
-        foreach {at sid same changed} [$db eval {SELECT timestamp, server_id,
-                encryption != '' OR body=$body OR $body='', edited_ts != 0 OR retracted != 0 FROM chat_message
-            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
-              AND origin_id != '' AND origin_id=$originId AND from_jid=$fromJid
-              AND own_id='' AND server_id != +$serverId
-              AND ($ts = '' OR ABS(timestamp - $ts) <= $sameId)
-            ORDER BY CASE WHEN $ts = '' THEN 0 ELSE server_id != '' END,
-                CASE WHEN $ts = '' THEN +timestamp ELSE ABS(timestamp - $ts) END}] {
+        # (A query for each id: one of both would walk the chat.)
+        foreach {at sid same changed} [concat \
+                [$db eval {SELECT timestamp, server_id,
+                        encryption != '' OR body=$body OR $body='', edited_ts != 0 OR retracted != 0 FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                      AND origin_id != '' AND origin_id=$originId AND from_jid=$fromJid
+                      AND own_id='' AND server_id != +$serverId
+                      AND ($ts = '' OR ABS(timestamp - $ts) <= $sameId)
+                    ORDER BY CASE WHEN $ts = '' THEN 0 ELSE server_id != '' END,
+                        CASE WHEN $ts = '' THEN +timestamp ELSE ABS(timestamp - $ts) END}] \
+                [$db eval {SELECT timestamp, server_id,
+                        encryption != '' OR body=$body OR $body='', edited_ts != 0 OR retracted != 0 FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                      AND wire_id != '' AND wire_id=$originId AND substr(origin_id, 1, 1)='$'
+                      AND from_jid=$fromJid
+                      AND own_id='' AND server_id != +$serverId
+                      AND ($ts = '' OR ABS(timestamp - $ts) <= $sameId)
+                    ORDER BY CASE WHEN $ts = '' THEN 0 ELSE server_id != '' END,
+                        CASE WHEN $ts = '' THEN +timestamp ELSE ABS(timestamp - $ts) END}]] {
             # (As IsDuplicate has it, a copy with no words above too.)
             if {!$same} {
                 set same [One $db {SELECT instr(raw_xml, $said) > 0 FROM chat_message
@@ -3701,11 +3728,11 @@ tacky::type tacky_messagestore {
     method rearchivedCandidates {chatJid serverId innerId fromJid ts originId body {scan 1}} {
         set out {}
         if {$innerId ne "" && $innerId ne $serverId} {
-            $db eval {SELECT timestamp, origin_id, from_jid, body FROM chat_message
+            $db eval {SELECT timestamp, origin_id, wire_id, from_jid, body FROM chat_message
                 WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
                   AND server_id != '' AND server_id=$innerId AND unreadable != 'sealed'
                 ORDER BY +timestamp LIMIT 1} r {
-                lappend out [list timestamp $r(timestamp) origin_id $r(origin_id) \
+                lappend out [list timestamp $r(timestamp) origin_id [SentId $r(origin_id) $r(wire_id)] \
                     from_jid $r(from_jid) body $r(body) raw_xml ""]
             }
             if {[llength $out]} { return $out }
@@ -3713,14 +3740,16 @@ tacky::type tacky_messagestore {
         if {!$scan || $serverId eq "" || $fromJid eq "" || ![string is entier -strict $ts]} { return {} }
         set lo [expr {$ts - 1000000}]
         set hi [expr {$ts + $RearchiveWindowUs}]
-        $db eval {SELECT timestamp, origin_id, from_jid, body, raw_xml FROM chat_message
+        $db eval {SELECT timestamp, origin_id, wire_id, from_jid, body, raw_xml FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND timestamp BETWEEN $lo AND $hi AND from_jid=$fromJid
               AND server_id != $serverId AND unreadable != 'sealed'
-              AND ((origin_id != '' AND origin_id=$originId) OR (body != '' AND body=$body))
+              AND ((origin_id != '' AND origin_id=$originId)
+                   OR (wire_id != '' AND wire_id=$originId AND substr(origin_id, 1, 1)='$')
+                   OR (body != '' AND body=$body))
               AND instr(raw_xml, $serverId) > 0
             ORDER BY timestamp} r {
-            lappend out [list timestamp $r(timestamp) origin_id $r(origin_id) \
+            lappend out [list timestamp $r(timestamp) origin_id [SentId $r(origin_id) $r(wire_id)] \
                 from_jid $r(from_jid) body $r(body) raw_xml $r(raw_xml)]
         }
         return $out
