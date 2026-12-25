@@ -207,7 +207,6 @@ tacky/xmpp/modules/message.tcl
     $heard
     $msgNode | $wireNode
     $perChatMax
-    $targetOwn
     $url
     $v
     == | $far | $edge
