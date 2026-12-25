@@ -1369,6 +1369,39 @@ test room-unheard-open-room-changed-and-still-open {the configuration of an open
             [expr {"room_unknown" in [lmap r [::t::rows] { dict get $r fail_reason }]}]
     } -result {{{{} {}} 0 0} 0 1 0 {{}} 0}
 
+foreach {says enc} {private 1 open 0} {
+    test room-unheard-followed-room-changes-$says "an open room followed over MUC/Sub alone, never joined here: on its 104 a line and a file wait until it has said what it is; it says $says: they go by that" \
+        {*}$::t::common -body {
+            set ROOM $::t::ROOM
+            ::t::people; ::t::up
+            c mucsub subscribe -jid $ROOM -nick juliet
+            foreach st [c conn get_written] {
+                if {[xsearch $st subscribe -ns urn:xmpp:mucsub:0] eq ""} continue
+                c conn feed [j iq -type result -from $ROOM -id [xsearch $st -get @id] { j #as-is [xsearch $st subscribe -ns urn:xmpp:mucsub:0 -get node] }]
+            }
+            set event {{node child} { c conn feed [j message -from $::t::ROOM {
+                j event -ns http://jabber.org/protocol/pubsub#event { j items -node urn:xmpp:mucsub:nodes:$node { j item -id 1 { j #as-is $child } } }
+            }] }}
+            apply $event messages [j message -type groupchat -from $ROOM/romeo -id r1 { j body -body "an open word" }]
+            ::t::settle; ::t::plainSays $::t::PUBLIC; ::t::settle
+            set before [c muc Heard $ROOM]
+            c conn clear
+            apply $event config [j message -type groupchat -from $ROOM {
+                j x -ns http://jabber.org/protocol/muc#user { j status -code 104 }
+            }]
+            set ::t::uploads {}
+            ::t::fileTo XYZZY-file.png
+            c message send -chat $ROOM?join -body "XYZZY-line"
+            ::t::settle
+            set held [list [::t::wire] [llength $::t::uploads] [c muc Restating $ROOM]]
+            ::t::plainSays [set ::t::[expr {$says eq "private" ? "PRIVATE" : "PUBLIC"}]]
+            ::t::settle; ::t::settle
+            list $before $held [c muc Restating $ROOM] \
+                [lmap u $::t::uploads { string is true -strict [dict getdef $u -encrypt 0] }] \
+                [expr {"XYZZY-line" in [::t::clearBodies]}]
+        } -result [list 1 {{{} {}} 0 1} 0 $enc [expr {!$enc}]]
+}
+
 # Every archive asked is empty: the chats' catch-ups are over.
 proc ::t::archivesOver {} {
     set done {}
