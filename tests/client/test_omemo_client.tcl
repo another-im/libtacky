@@ -5307,7 +5307,7 @@ test omemo-client-spoiler-beside-a-v2-ciphertext-is-not-read \
     } -result {{open words} - -}
 
 test omemo-client-spoiler-read-beside-a-legacy-ciphertext \
-    {a peer's 0.3 message with <spoiler/> beside the ciphertext is a spoiler row with its hint} \
+    {a peer's 0.3 message with <spoiler/> beside the ciphertext is a spoiler row, without the hint, which anybody on the way could write} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
         ::test::omemoclient::romeoOffers legacy
@@ -5316,7 +5316,7 @@ test omemo-client-spoiler-read-beside-a-legacy-ciphertext \
             [list [j spoiler -ns urn:xmpp:spoiler:0 -body "beside"]]]
         ::test::omemoclient::settleClient
         ::test::omemoclient::spoilerOfLast
-    } -result {{legacy ending} 1 beside}
+    } -result {{legacy ending} 1 {}}
 
 # Issue #160: beside a 0.3 ciphertext anybody on the way can write. What
 # stands there gives the body's file its name, size, media type and length,

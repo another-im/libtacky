@@ -1206,12 +1206,13 @@ namespace eval ::xmpp::client::omemo {
     # OMEMO 2 (message.tcl SealedPatchOk, issue #98). Since
     # 1.2.3 a shared pin's <pin/> (https://ns.another.im/pin/0, chats.tcl): the id of
     # the message pinned, which is all it shows the server. Since 1.3.10 a
-    # XEP-0382 <spoiler/> with its hint (message.tcl ParseSpoiler): 0.3 has
-    # nowhere else for it, and it veils the words, never adds to them.
+    # XEP-0382 <spoiler/> (message.tcl ParseSpoiler): 0.3 has nowhere else for
+    # it, and it veils the words; its hint is not read (since 1.5.0), as it
+    # would add some.
     #
     # So a server can still, beside a 0.3 ciphertext, point the sealed words
     # at another message, thread or pin (replace, reply, attach-to, thread,
-    # pin), veil them under a hint of its own (spoiler), and make a reaction
+    # pin), veil them (spoiler), and make a reaction
     # or a retraction in the sender's name (LEGACY_PATCHES). Everything else
     # that ends in a row (mentions, link previews, buttons, contact cards,
     # places, polls, stickers, forwards, markup, OOB) is not in the table.
@@ -1336,7 +1337,8 @@ namespace eval ::xmpp::client::omemo {
         set attrs {}
         if {[dict get $node tag] eq "reference"} {
             set attrs {type data}
-            set in [legacyShare [childOf $node media-sharing]]
+            set ms [childOf $node media-sharing]
+            set in [if {$ms ne ""} { legacyShare $ms }]
         } else {
             set in [childOf $node file]
             if {$in ne ""} {
@@ -7491,6 +7493,8 @@ tacky::type tacky_omemo {
                     set shareable 0
                 }
                 if {[dict get $c tag] eq "fallback"} { dict set c outside 1 }
+                # A veil, not its hint: words anybody on the way can write.
+                if {$p eq "legacy" && [dict get $c tag] eq "spoiler"} { dict set c body "" }
                 lappend children $c
             } else {
                 lappend droppedOut [dict get $c tag]
