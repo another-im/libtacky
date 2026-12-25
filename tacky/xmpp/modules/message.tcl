@@ -6401,7 +6401,8 @@ tacky::type tacky_message {
         # And what it says is waited for: before it the room vouches for no
         # occupant id, and a message read then keeps none for good.
         if {!$released && ![catch {$client muc HoldForSubRoomInfo $room \
-                [mymethod OnSubscribedRoomMessage $room $stanza 1]} held] && $held} {
+                [mymethod ReadHeldCopy $room $stanza]} held] && $held} {
+            $self HeldCopy
             return
         }
         set copy [dict filter $stanza key mentions_us room_stamp room_quiet room_archived]
@@ -6417,6 +6418,43 @@ tacky::type tacky_message {
         # becomes the chat's newest (PinRoomStart).
         $self PinRoomStart ${room}?join
         $self ingestLive ${room}?join $stanza [expr {$ownId ne ""}] $ownId
+    }
+
+    # A subscribed room's message held in memory (muc HoldForSubRoomInfo) is
+    # acked like any other: a store that fails as it is read, or a process that
+    # ends before, would leave it in our archive alone, below what is stored
+    # after it. So with the first one held the account's next walk is given its
+    # start (LostStarts), in the commit its ack waits for, and the start goes
+    # once all that were held are stored. One that was there before stays.
+    variable HeldCopies 0
+    # {serial ours} of that start, and whether one held was not stored.
+    variable HeldStart {"" 0}
+    variable HeldLost 0
+
+    method HeldCopy {} {
+        incr HeldCopies
+        lassign [$self LostStart ""] - - - - now
+        if {$now ne "" && $now eq [lindex $HeldStart 0]} return
+        set starts [$self LostStarts {} [tacky::clock microseconds]]
+        $self KeepLostStarts $starts
+        set HeldStart [list [lindex [dict get $starts ""] 4] [expr {$now eq ""}]]
+    }
+
+    method ReadHeldCopy {room stanza} {
+        set stored 0
+        try {
+            $client asOne [mymethod OnSubscribedRoomMessage $room $stanza 1]
+            set stored 1
+        } finally {
+            if {!$stored} { set HeldLost 1 }
+            if {[incr HeldCopies -1] <= 0} {
+                lassign $HeldStart serial ours
+                if {$ours && !$HeldLost} { $self LostFound "" $serial }
+                set HeldCopies 0
+                set HeldStart {"" 0}
+                set HeldLost 0
+            }
+        }
     }
 
     # The own id of a subscribed room's message when it is ours, else "".
@@ -17938,8 +17976,6 @@ tacky::type tacky_message {
             }
         }
 
-        # The archive is asked from here on (mam `answering`).
-        set callback [$client mam telling $callback]
         set last [tacky_onerror $client message history $callback $onerror]
 
         # Below what our own archive holds for a chat whose contact keeps
@@ -17965,8 +18001,9 @@ tacky::type tacky_message {
             return
         }
 
-        $self QueryServer $chatJid $before $after $limit $callback $onerror \
-            $tag $bounded 0 $scope
+        # The archive is asked from here on (mam `answering`).
+        $self QueryServer $chatJid $before $after $limit [$client mam telling $callback] \
+            [$client mam telling $onerror] $tag $bounded 0 $scope
     }
 
     # Whether the account has no session and dials none until the network
@@ -18385,7 +18422,7 @@ tacky::type tacky_message {
         $client mam queryChat $chatJid \
             -start [FormatTimestampISO [$self ToServerClock $date]] -max $limit \
             -command [mymethod RoomInfoFirst [$client mam answering \
-                [mymethod OnGoto $chatJid $date $limit [$client mam telling $callback] $onerror $tag $scopeOpt] \
+                [mymethod OnGoto $chatJid $date $limit [$client mam telling $callback] [$client mam telling $onerror] $tag $scopeOpt] \
                 [tacky_onerror $client message goto $callback $onerror]]]
     }
 
@@ -18791,7 +18828,6 @@ tacky::type tacky_message {
             }
         }
 
-        set callback [$client mam telling $callback]
         switch -exact -- $source {
             local {
                 $self LocalSearch $chatJid $query $limit \
@@ -18803,10 +18839,13 @@ tacky::type tacky_message {
                         $before $beforeChat $callback
                     return
                 }
+                set callback [$client mam telling $callback]
                 $self MamSearch $chatJid $query $limit "" $opts(-field) \
                     [$client mam answering [mymethod OnSearchBoth $chatJid $query $limit $tag $callback] $onerror]
             }
             remote {
+                set callback [$client mam telling $callback]
+                set onerror [$client mam telling $onerror]
                 $self MamSearch $chatJid $query $limit $beforeId $opts(-field) \
                     [$client mam answering [mymethod OnSearch $chatJid $query $callback $onerror $tag] $onerror]
             }
