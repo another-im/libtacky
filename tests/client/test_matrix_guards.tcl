@@ -291,4 +291,25 @@ test guard-matrix-a-line-that-names-no-sender-key-is-read-under-its-senders-bind
         ::mxg::bodies c $::mxg::BOBJID
     } -result {before with without}
 
+test guard-matrix-a-blocked-device-gone-from-the-list-stays-untrusted \
+    {the rows of a device the user blocked read untrusted after its user's node lists it no more} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "from the phone"
+        ::mxg::pump
+        set fp [dict get [::mxg::peer::id BOBPHONEAA] ed25519]
+        c matrix trust -mxid $::mxg::BOB -device BOBPHONEAA -trust blocked
+        set out [c matrix senderUntrusted $::mxg::BOBJID $fp]
+        dict unset ::mxg::Devices $::mxg::BOB BOBPHONEAA
+        c matrix NodeRefresh $::mxg::BOB
+        ::mxg::pump
+        lappend out [c matrix Has devgone/$::mxg::BOB/BOBPHONEAA] [c matrix senderUntrusted $::mxg::BOBJID $fp]
+        # And as read back from the store.
+        tacky_matrix c.matrix2 -client c
+        lappend out [c.matrix2 senderUntrusted $::mxg::BOBJID $fp]
+        c.matrix2 destroy
+        set out
+    } -result {1 1 1 1}
+
 cleanupTests

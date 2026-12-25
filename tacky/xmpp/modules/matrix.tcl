@@ -335,6 +335,7 @@ tacky::type tacky_matrix {
     #          id or session id holding a slash is found as a glob found it
     #          (`Keys NS/PREFIX/*`)
     #   Ed, Curve   a device/ row's ed25519 / curve25519 key -> {KEY 1}
+    #   EdGone      a devgone/ row's ed25519 key -> {KEY 1}
     #   Bind   the OMEMO device a devx/ row is bound to, as "MXID DEVICE" ->
     #          {KEY 1} (BoundMegolm: asked for every device of every trust
     #          list, and on an account of forty the scan over them all was
@@ -345,6 +346,7 @@ tacky::type tacky_matrix {
     variable Sub {}
     variable Ed {}
     variable Curve {}
+    variable EdGone {}
     variable Bind {}
     variable Sfx {}
     typevariable SubNs {device devgone devx olm megolm_in pending asked}
@@ -587,6 +589,8 @@ tacky::type tacky_matrix {
             if {$ns eq "device"} {
                 if {![catch {dict get $v ed25519} pub]} { dict lappend Ed $pub $k 1 }
                 if {![catch {dict get $v curve25519} pub]} { dict lappend Curve $pub $k 1 }
+            } elseif {$ns eq "devgone"} {
+                if {![catch {dict get $v ed25519} pub]} { dict lappend EdGone $pub $k 1 }
             } elseif {$ns eq "devx"} {
                 if {[set b [BindKey $k $v]] ne ""} { dict lappend Bind $b $k 1 }
             } elseif {$ns eq "megolm_in"} {
@@ -696,6 +700,10 @@ tacky::type tacky_matrix {
     method IndexDevice {key value on} {
         if {[string match devx/* $key]} {
             if {[set b [BindKey $key $value]] ne ""} { Mark Bind [list $b] $key $on }
+            return
+        }
+        if {[string match devgone/* $key]} {
+            if {![catch {dict get $value ed25519} pub]} { Mark EdGone [list $pub] $key $on }
             return
         }
         if {![string match device/* $key]} return
@@ -5823,6 +5831,10 @@ tacky::type tacky_matrix {
             set mxid [join [lrange [split $k /] 1 end-1] /]
             if {[dict get $d trust] ne "verified" && [dict getdef [$self Get user/$mxid] verified 0]} { return 1 }
             return 0
+        }
+        # One its user's node lists no more, as it was last known.
+        foreach k [dict keys [dict getdef $EdGone $fp {}]] {
+            if {[dict getdef [$self Get $k] trust ""] eq "blocked"} { return 1 }
         }
         return 0
     }
