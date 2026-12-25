@@ -1383,6 +1383,27 @@ tacky::type tacky_push {
             if {$muted != $had} { $self PersistMutedAt }
         }
         $self MuteChanged
+        if {$chat ne ""} { tacky::clock after idle [list catch [mymethod MuteLouder $chat]] }
+    }
+
+    # CHAT made louder than the server has it goes at once, not after the
+    # quiet spell: an app closed right after would leave it silent until the
+    # next connect. (At idle, the policy being stored by then.)
+    method MuteLouder {chat} {
+        if {$MuteTimer eq "" || !$Ready} return
+        set bare [jid norm [regsub {\?join$} $chat {}]]
+        set had 3
+        foreach {key rank} {muted 0 mentions 1 quiet 2} {
+            foreach lists [concat [dict values $Sent] [dict values $Pending]] {
+                foreach e [dict getdef $lists $key {}] {
+                    if {[lindex [split $e " "] 0] eq $bare} { set had [expr {min($had, $rank)}] }
+                }
+            }
+        }
+        set now [dict get {none 0 mentions 1 quiet 2 all 3} [dict get [$client notify ownLevel $chat] level]]
+        if {$now <= $had} return
+        tacky::clock after cancel $MuteTimer
+        $self MuteFire
     }
 
     method PersistMutedAt {} {
@@ -1492,6 +1513,13 @@ tacky::type tacky_push {
                 }
                 mentions {
                     if {!$room} continue
+                    # The field has no end to give. A room muted for a time,
+                    # mentions kept, that is louder after it stays off the
+                    # list, and this device leaves its pushes out meanwhile:
+                    # on it, the server would go on dropping them after the
+                    # end, until this device next connects.
+                    if {$future && ![catch {$client notify Standing $chat} after]
+                            && $after in {all quiet}} continue
                     set nick ""
                     catch {set nick [$client muc my_nick -jid $bare]}
                     if {$nick eq "" && [dict exists $nicks $bare]} {
