@@ -3055,7 +3055,10 @@ tacky::type tacky_muc {
         # That leave takes back whichever of our joins the room has.
         dict set Rooms($roomJid) joinIds {}
         dict set Rooms($roomJid) stray ""
+        set serial [dict get $Rooms($roomJid) serial]
         $self TellFailedJoin $roomJid
+        # (joined again by a listener of that: its callers wait for that one)
+        if {![info exists Rooms($roomJid)] || [dict get $Rooms($roomJid) serial] != $serial} return
         $self JoinResult $roomJid [dict create error remote-server-timeout]
         $self FailHeldPms $roomJid "The room did not answer"
         $self FailJoin $roomJid "The room did not answer"
@@ -6280,10 +6283,14 @@ tacky::type tacky_muc {
             jlog inform "muc: $roomJid refused the join as a channel with requirements; not joined"
             $self JoinResult $roomJid [dict create error $errorType]
             $self FailJoin $roomJid "A channel this client cannot join"
+            # (a listener of that may have joined it again: not this join)
+            set serial [dict get $Rooms($roomJid) serial]
             $self TellFailedJoin $roomJid
-            $self Abandon $roomJid
-            unset Rooms($roomJid)
-            $self FollowedAgain $roomJid
+            if {[info exists Rooms($roomJid)] && [dict get $Rooms($roomJid) serial] == $serial} {
+                $self Abandon $roomJid
+                unset Rooms($roomJid)
+                $self FollowedAgain $roomJid
+            }
             $self ForgetHidden $roomJid
             $self emit muc <Error> -jid $roomJid -error feature-not-implemented -stanza ""
             # After the <Error>, which bookmarks reads as a join that failed.
@@ -6359,10 +6366,14 @@ tacky::type tacky_muc {
 
         # Clean up room tracking if we never joined
         if {[info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]} {
+            # (a listener of that may have joined it again: not this join)
+            set serial [dict get $Rooms($roomJid) serial]
             $self TellFailedJoin $roomJid
-            $self Abandon $roomJid
-            unset Rooms($roomJid)
-            $self FollowedAgain $roomJid
+            if {[info exists Rooms($roomJid)] && [dict get $Rooms($roomJid) serial] == $serial} {
+                $self Abandon $roomJid
+                unset Rooms($roomJid)
+                $self FollowedAgain $roomJid
+            }
         }
 
         $self emit muc <Error> -jid $roomJid -error $errorType -stanza $stanza

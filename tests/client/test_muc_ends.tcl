@@ -328,3 +328,22 @@ test muc-ends-followed-channel-after-a-stay-asks-its-readers \
 {} heard 1 complete {user@test.example.com member carol@example.com member}
 {} heard 1 none {} others unknown
 {} heard 1 complete {carol@example.com member user@test.example.com member}}
+
+foreach how {refused unanswered} {
+    test muc-ends-join-from-the-end-of-one-$how \
+        "a join made by a listener of the <Left -failed> of one $how stands: that one's end does not take it away" \
+        {*}$::ms::running -body {
+            set ::ms::answer {}
+            c muc join -jid $::ms::ROOM -nick me
+            ::ms::says $::ms::OPEN
+            c.conn feed [::ms::presence bob]
+            c bus subscribe ::ends muc:<Left> {apply {{args} {
+                c bus unsubscribe ::ends
+                c muc join -jid $::ms::ROOM -nick two -command {lappend ::ms::answer}
+            }}}
+            if {$how eq "refused"} { ::ms::refuse conflict } else { ::ms::pass 121000 }
+            set r [c muc IsKnown $::ms::ROOM]
+            c.conn feed [::ms::presence two self 1]
+            list $r $::ms::answer
+        } -result {1 {{jid room@muc.example.com nick two}}}
+}
