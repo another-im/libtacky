@@ -9331,6 +9331,10 @@ tacky::type tacky_message {
             quick $quick]
         set msg [dict merge $msg [dict getdef $contentOpt columns {}]]
 
+        # Nothing built: the quote is kept apart until something is (RowQuote).
+        if {$stanza eq "" && $fbEnd > 0 && $sticker eq ""} {
+            $self KeepQuote $opts(-chat) $oid [string range $wireBody 0 [expr {$fbEnd - 1}]]
+        }
         set result [$messagestore store [list $msg]]
         set inserted [dict get $result inserted]
         set newTs [lindex $inserted 0]
@@ -13409,13 +13413,74 @@ tacky::type tacky_message {
     # be uploaded first (PrepareStickerFallback sends the row once it has
     # answered). $msg's body and reply fields are the ones sent; $dbRow the
     # row they belong to ("" for none).
+    # The quote a reply of ours starts with, for readers without XEP-0461, is
+    # what the message it answers said when the reply was written. The row
+    # keeps the reply's words alone. A stanza once built has the quote (the
+    # row's raw_xml); of a reply for which none was built yet, parked for keys
+    # or behind an earlier line, it is kept here and in the store until one
+    # is: own id -> {chat quote}, "-" until read.
+    variable Quotes -
+    typevariable QUOTES message_quotes
+    method QuotesKept {} {
+        if {$Quotes ne "-"} { return $Quotes }
+        set Quotes [dict create]
+        if {[catch {[$client store] module_prefix [$client account_id] $QUOTES} rows]} {
+            jlog warn "message: the quotes of replies not sent yet could not be read: $rows"
+            return $Quotes
+        }
+        foreach {oid v} $rows {
+            set v [encoding convertfrom utf-8 $v]
+            if {![catch {llength $v} n] && $n == 2} { dict set Quotes $oid $v }
+        }
+        $self TidyQuotes
+        return $Quotes
+    }
+    method KeepQuote {chatJid oid quote} {
+        $self QuotesKept
+        dict set Quotes $oid [list $chatJid $quote]
+        if {[catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                [$client account_id] $QUOTES $oid [dict get $Quotes $oid]]]} err]} {
+            jlog warn "message: a reply's quote was not kept in the store: $err"
+        }
+    }
+    method DropQuote {oid} {
+        if {![dict exists [$self QuotesKept] $oid]} return
+        dict unset Quotes $oid
+        if {[catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
+                [$client account_id] $QUOTES $oid]]} err]} {
+            jlog warn "message: a reply's quote was not dropped from the store: $err"
+        }
+    }
+    # Those whose reply is gone, or has gone out.
+    method TidyQuotes {} {
+        dict for {oid v} $Quotes {
+            set row [$messagestore rowByOwnId [lindex $v 0] $oid]
+            if {$row eq ""} {
+                # Its private chat may have moved (MovePmChat).
+                if {[llength [$messagestore pendingChatsOf $oid]]} continue
+            } elseif {[dict get $row raw_xml] eq "" && ![string is true -strict [dict get $row retracted]]} continue
+            $self DropQuote $oid
+        }
+    }
+
+    # That quote for the row $row as it goes out again under $encMode, or "".
+    # In the clear only when the message it answers is here and was in the
+    # clear itself: an encrypted one's words go nowhere without.
+    method RowQuote {chatJid row encMode} {
+        set quote [lindex [dict getdef [$self QuotesKept] [dict get $row own_id] {}] 1]
+        if {$quote eq ""} { set quote [QuoteOf [dict get $row raw_xml]] }
+        if {$quote eq "" || $encMode ne ""} { return $quote }
+        set ts [$messagestore resolveReply $chatJid [dict get $row reply_id] [dict get $row reply_to]]
+        set target [if {$ts ne ""} {$messagestore rowAt $chatJid $ts}]
+        if {$target eq "" || [dict get $target encryption] ne ""} { return "" }
+        return $quote
+    }
+
     method RowParts {chatJid msg dbRow encMode} {
         set body [dict get $msg body]
         set oid  [dict get $msg own_id]
-        # Preserve the reply linkage across retries. The textual quote
-        # fallback isn't reconstructed (the stored body is the clean,
-        # unquoted text), so fbEnd stays 0 - 0461-aware peers still see
-        # the <reply> reference.
+        # A reply names what it answers again, and starts with its quote
+        # again (RowQuote, below).
         set replyId [dict getdef $msg reply_id ""]
         set replyTo [dict getdef $msg reply_to ""]
         lassign [$self DeriveAddressing $chatJid] msgType toJid _ _
@@ -13472,10 +13537,19 @@ tacky::type tacky_message {
             lassign [$self ForwardWire [dict get $dbRow forward] $body $share $encMode] \
                 body extra
         }
+        # Not a file, a forward or a sticker: they answer by their <reply/>
+        # alone, as at the first send.
+        set fbEnd 0
+        if {$replyId ne "" && $dbRow ne "" && !$isSticker && ![dict size $share]
+                && [dict getdef $dbRow forward ""] eq ""} {
+            set quote [$self RowQuote $chatJid $dbRow $encMode]
+            set body $quote$body
+            set fbEnd [string length $quote]
+        }
         # The thread the row is in goes out again with it (XEP-0201), and
         # its mentions (XEP-0372, and XEP-0513 as ResolveMentions settled
-        # them at the send), which index the stored body the retry sends
-        # as it is.
+        # them at the send), which index the stored body: moved past the
+        # quote.
         lassign [RowThread $dbRow] thread threadParent
         # A poll, and its close, is kept by the archives (polls.tcl send).
         if {$dbRow ne "" && [dict getdef $dbRow poll ""] ne ""} {
@@ -13487,7 +13561,7 @@ tacky::type tacky_message {
         # (LinkPreviewReady).
         if {[dict exists $LinkWaits $oid]} { return "" }
         if {$dbRow ne ""} {
-            lappend extra {*}[MentionNodes [dict getdef $dbRow mentions ""] 0]
+            lappend extra {*}[MentionNodes [dict getdef $dbRow mentions ""] $fbEnd]
             # Its XEP-0511 previews (linkmeta.tcl), as first attached, but
             # not of a link corrected away since.
             set lms [dict getdef $dbRow link_metadata ""]
@@ -13534,7 +13608,7 @@ tacky::type tacky_message {
                 lappend extra {*}$qNodes
             }
         }
-        return [dict create body $body replyId $replyId replyTo $replyTo \
+        return [dict create body $body replyId $replyId replyTo $replyTo fbEnd $fbEnd \
             share $share oobUrl $oobUrl extra $extra thread $thread threadParent $threadParent \
             more $more]
     }
@@ -13719,7 +13793,7 @@ tacky::type tacky_message {
         try {
             set stanza [$self BuildMessageStanza wire \
                 $chatJid $body $oid $msgType $toJid $encMode \
-                $replyId $replyTo 0 "" $oobUrl $share $extra $thread $threadParent $more]
+                $replyId $replyTo $fbEnd "" $oobUrl $share $extra $thread $threadParent $more]
         } trap TACKY_OMEMO_NOT_READY {} {
             # Warming still in flight; the row stays pending and waits for
             # the next tick. Warming is bounded by omemo's own per-device
@@ -13740,8 +13814,9 @@ tacky::type tacky_message {
         # the wire ciphertext).
         set xml [::tacky::core::xml::write [$self BuildMessageStanza readable \
             $chatJid $body $oid $msgType $toJid $encMode \
-            $replyId $replyTo 0 "" $oobUrl $share $extra $thread $threadParent $more]]
+            $replyId $replyTo $fbEnd "" $oobUrl $share $extra $thread $threadParent $more]]
         $messagestore setRawXml $chatJid $oid $xml
+        $self DropQuote $oid
         # The versions it goes out in this time: a first send parked for keys
         # had none, and a device list may have changed since.
         # So may whom a room send leaves out (omemo_left_out).
@@ -14773,6 +14848,8 @@ tacky::type tacky_message {
         set chatJid $opts(-chat)
         if {$chatJid ne ""} { set chatJid [jid norm $chatJid] }
         set n [$messagestore clearChat $chatJid]
+        $self QuotesKept
+        $self TidyQuotes
         $gwhistory forget $chatJid
         $client emit message <Cleared> -jid $chatJid
         $client emit chatlist <Changed>
@@ -14823,6 +14900,8 @@ tacky::type tacky_message {
         }
         if {![llength $known]} { return 0 }
         set out [$messagestore deleteRows $chatJid $known]
+        $self QuotesKept
+        $self TidyQuotes
         $self UncacheUrls [dict get $out urls]
         set gone [dict get $out ids]
         # A send of ours still on its way stops here: its upload or direct
@@ -25903,6 +25982,23 @@ proc RawBody {xml} {
     set node [lindex [dict get $wrap children] 0]
     if {$node eq ""} { return "" }
     return [xsearch $node body -get body]
+}
+
+# The quote a stored reply of ours starts with (its record $xml), as the
+# XEP-0428 mark beside it measures it; "" for none.
+proc QuoteOf {xml} {
+    if {$xml eq "" || [catch {::tacky::core::xml::parse "<w xmlns='jabber:client'>$xml</w>"} wrap]} { return "" }
+    set node [lindex [dict get $wrap children] 0]
+    if {$node eq ""} { return "" }
+    set body [xsearch $node body -get body]
+    foreach f [xsearch $node fallback -ns urn:xmpp:fallback:0] {
+        if {[xsearch $f -get @for] ne "urn:xmpp:reply:0"} continue
+        set end [xsearch $f body -get @end]
+        if {![string is entier -strict $end] || $end < 1 || $end > [string length $body]
+                || [xsearch $f body -get @start] ne "0"} continue
+        return [string range $body 0 [expr {$end - 1}]]
+    }
+    return ""
 }
 
 # A message whose direct-file marker is not the sender's word (a legacy

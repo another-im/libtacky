@@ -3,8 +3,7 @@
 # (message.tcl RetrySend, RowParts) -- parked for keys, behind an earlier
 # line, after a lost stream, on the user's retry. Each kind, in the clear and
 # under each encryption: what goes inside it, what stands beside it, in which
-# order. One thing is left out of a second writing, a reply's quote for
-# readers without XEP-0461: the row keeps the words alone.
+# order.
 #
 # Nothing is encrypted here: the sealer (SealAs) is a stand-in that keeps what
 # it was given and answers the elements of the versions asked for.
@@ -161,17 +160,116 @@ proc ::again::differ {} {
     return $out
 }
 
-foreach {how reply} {
-    clear {beside}
-    v2 {body inside}
-    legacy {body inside beside}
-    {legacy v2} {body inside beside}
-    openpgp {body inside}
-} {
+foreach how {clear v2 legacy {legacy v2} openpgp} {
     test send-again-says-the-same-[join $how -] \
-        "each kind of message ($how), written at once and made again from its row: the same inside, the same beside, in one order; a reply's quote alone differs" \
-        {*}$common -body [list ::again::under $how { ::again::differ }] \
-        -result [list [list reply {*}$reply] [list reply-buttons {*}$reply]]
+        "each kind of message ($how), written at once and made again from its row: the same inside, the same beside, in one order" \
+        {*}$common -body [list ::again::under $how { ::again::differ }] -result {}
 }
+
+# -- a reply that could not leave at once ------------------------------------------
+
+# A message of bob's, sealed or not, and a reply to it that finds no keys.
+proc ::again::parked {enc} {
+    variable BOB; variable acc
+    set m $::_client
+    $m message messagestore store [list [dict create timestamp 5000000 chat_jid $BOB from_jid $BOB from_resource x \
+        body "his words" server_id s1 own_id "" origin_id o1 server_status "" encryption $enc]]
+    set ::again::NoKeys 1
+    mock_rename ::tacky_message SealAs SealAs.keys
+    mock_proc ::tacky_message SealAs {args} {
+        if {$::again::NoKeys} { return -code error -errorcode TACKY_OMEMO_NOT_READY "no keys yet" }
+        my SealAs.keys {*}$args
+    }
+    set ts [tacky message send -acc $acc -chat $BOB -body answer -reply_to_id [row_id $acc $BOB 5000000]]
+    $m message messagestore rowAt $BOB $ts
+}
+proc ::again::keysCome {} {
+    set ::again::NoKeys 0
+    $::_client message OnOmemoSessionReady -jid $::again::BOB
+}
+proc ::again::unpark {} {
+    mock_rename ::tacky_message SealAs {}
+    mock_rename ::tacky_message SealAs.keys SealAs
+}
+proc ::again::kept {} {
+    expr {[llength [[$::_client store] module_prefix [$::_client account_id] message_quotes]] / 2}
+}
+# What went out last: {words, the quote's length, what it answers}, inside or out.
+proc ::again::said {} {
+    lassign [shape [lindex [messages] end]] body inside beside
+    if {$inside eq ""} {
+        regexp {<body>(.*?)</body>} $beside - body
+        set body [string map {&gt; >} $body]
+        set inside $beside
+    }
+    list $body [lindex [regexp -inline {urn:xmpp:reply:0'><body end='([0-9]+)'} $inside] 1] [regexp {<reply [^>]*id='o1'} $inside]
+}
+
+foreach {what do} {
+    at-once {}
+    after-a-restart { set [$::_client message info vars Quotes] - }
+    of-a-message-changed-since { $::_client message Retract $::again::BOB 5000000 }
+} {
+    test send-again-a-reply-parked-for-keys-has-its-quote-$what \
+        "a reply that waited for keys goes with what it was written with ($what): the quote, its mark inside the envelope, what it answers; and the quote is kept no longer" \
+        {*}$common -body [string map [list @DO@ $do] {
+            ::again::under v2 {
+                ::again::parked omemo
+                try {
+                    set out [list [llength [::again::messages]] [::again::kept]]
+                    @DO@
+                    ::again::keysCome
+                    lappend out [::again::said] [::again::kept]
+                } finally { ::again::unpark }
+            }
+            set out
+        }] -result [list 0 1 [list "> his words\nanswer" 12 1] 0]
+}
+
+test send-again-a-parked-reply-sent-in-the-clear-tells-no-sealed-words \
+    {a reply to an encrypted message, parked for keys and then sent by the user without encryption: no word of what it answers} \
+    {*}$common -body {
+        ::again::under v2 {
+            set row [::again::parked omemo]
+            try {
+                $::_client conn clear
+                tacky message resend -acc $::again::acc -chat $::again::BOB -id [dict get $row id] -plaintext 1
+                ::again::said
+            } finally { ::again::unpark }
+        }
+    } -result {answer {} 1}
+
+test send-again-a-deleted-reply-keeps-no-quote {a parked reply deleted here: its quote is in the store no more} \
+    {*}$common -body {
+        ::again::under v2 {
+            set row [::again::parked omemo]
+            try {
+                set out [::again::kept]
+                tacky message delete -acc $::again::acc -chat $::again::BOB -ids [list [dict get $row id]]
+                lappend out [::again::kept]
+            } finally { ::again::unpark }
+        }
+        set out
+    } -result {1 0}
+
+test send-again-a-reply-built-in-the-clear-for-a-chat-encrypted-now \
+    {a reply built in the clear and stopped at the last gate, its chat under OMEMO by now: sealed, its quote and what it answers inside} \
+    {*}$common -body {
+        ::again::under clear {
+            $::_client message messagestore store [list [dict create timestamp 5000000 chat_jid $::again::BOB \
+                from_jid $::again::BOB from_resource x body "his words" server_id s1 own_id "" origin_id o1 server_status ""]]
+            tacky message send -acc $::again::acc -chat $::again::BOB -body answer \
+                -reply_to_id [row_id $::again::acc $::again::BOB 5000000]
+            set stanza [lindex [::again::messages] end]
+            set oid [xsearch $stanza -get @id]
+            $::_client message ClearWired $oid
+            $::_client conn clear
+            set ::again::Seals v2
+            $::_client omemo set_enabled -jid $::again::BOB -value 1
+            if {![llength [::again::messages]]} { $::_client message WriteOrFail $::again::BOB $oid $stanza }
+            list [::again::said] [llength [xsearch [lindex [::again::messages] end] reply]]
+        }
+    } -result {{{> his words
+answer} 12 1} 0}
 
 cleanupTests
