@@ -249,6 +249,15 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
     host = "_"
     path = "/ws-xmpp"
 
+  # The GraphQL admin API, as ejabberd's rig opens its /api: unprotected
+  # (no username and password), on the loopback alone, for the suites that
+  # end a session from the server's side (kickUserSession, where ejabberd
+  # has kick_session: test_catchup_rooms.tcl, test_catchup_history.tcl).
+  [[listen.http.handlers.mongoose_graphql_handler]]
+    host = "_"
+    path = "/api/graphql"
+    schema_endpoint = "admin"
+
 [[listen.http]]
   port = ${WS_PORT_HOST}
   transport.num_acceptors = 10
@@ -260,15 +269,6 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
   [[listen.http.handlers.mongoose_websocket_handler]]
     host = "_"
     path = "/ws"
-
-  # The GraphQL admin API, as ejabberd's rig opens its /api: unprotected
-  # (no username and password), on the loopback alone, for the suites that
-  # end a session from the server's side (kickUserSession, where ejabberd
-  # has kick_session: test_catchup_rooms.tcl, test_catchup_history.tcl).
-  [[listen.http.handlers.mongoose_graphql_handler]]
-    host = "_"
-    path = "/api/graphql"
-    schema_endpoint = "admin"
 
 # XEP-0114 (tacky/xmpp/component's suite): the one
 # component the rig accepts, with the secret _lib.sh exports. MongooseIM
