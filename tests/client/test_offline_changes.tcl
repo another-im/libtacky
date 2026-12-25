@@ -653,4 +653,59 @@ foreach {name keep restart words} {
         }] -result [list 1 $words {retract encrypt} {} 0 0]
 }
 
+# -- a refusal names one thing ------------------------------------------------
+# An error with an id of ours is asked of each thing it may name in turn
+# (message.tcl OnMessage): a change of ours first, the line last. What each
+# claims no other does.
+
+proc ::oc::refuse {from id} {
+    c.conn feed [j message -type error -from $from -id $id {
+        j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+    update
+}
+proc ::oc::statuses {chat} { lmap r [c message messagestore rows $chat] { dict get $r server_status } }
+
+foreach {kind how} {
+    edit { c message edit -chat $::oc::BOB -id [::oc::id mine] -body corrected }
+    retract { c message retract -chat $::oc::BOB -id [::oc::id mine] }
+    reaction { c message react -chat $::oc::BOB -id [::oc::id his] -emoji "\U1F44D" }
+} {
+    test offline-changes-a-refusal-of-a-$kind-fails-no-line \
+        "a refusal naming our $kind, acknowledged by our server: the change is put back and told once as <EditRefused>; no line of the chat fails for it, though the id names the line too once it changed it; one from another address, and the same again, change nothing" \
+        {*}$oc_env -body [string map [list @HOW@ $how] {
+            ::oc::plain
+            set ::oc::failed {}
+            tacky listen message <Status> {apply {{ev} {
+                if {[dict getdef $ev -server_status ""] eq "failed"} { lappend ::oc::failed [dict get $ev -fail_reason] }
+            }}}
+            @HOW@
+            update
+            set id [lindex [::oc::ids $::oc::BOB] end]
+            ::oc::ack
+            ::oc::refuse mallory@example.com $id
+            set out [list [llength $::oc::refused]]
+            ::oc::refuse $::oc::BOB $id
+            ::oc::refuse $::oc::BOB $id
+            lappend out $::oc::refused [::oc::bodies $::oc::BOB] [::oc::statuses $::oc::BOB] $::oc::failed \
+                [::oc::mySet $::oc::BOB] [::oc::kept]
+        }] -result {0 service-unavailable {mine his} {{} {}} {} {} 0}
+}
+
+test offline-changes-a-refusal-of-the-line-undoes-no-change \
+    {a refusal naming a line of ours that we corrected and reacted beside: the line fails with the server's condition, and neither the correction nor the reaction is put back or told as refused} \
+    {*}$oc_env -body {
+        ::oc::plain
+        c message send -chat $::oc::BOB -body second
+        update
+        set line [lindex [::oc::ids $::oc::BOB] end]
+        c message edit -chat $::oc::BOB -id [::oc::id second] -body "second, corrected"
+        c message react -chat $::oc::BOB -id [::oc::id his] -emoji "\U1F44D"
+        update
+        ::oc::ack
+        ::oc::refuse $::oc::BOB $line
+        list $::oc::refused [::oc::bodies $::oc::BOB] [::oc::statuses $::oc::BOB] [::oc::mySet $::oc::BOB] \
+            [dict get [lindex [c message messagestore rows $::oc::BOB] end] fail_reason]
+    } -result [list {} {mine his {second, corrected}} {{} {} failed} "\U1F44D" service-unavailable]
+
 cleanupTests
