@@ -684,6 +684,13 @@ tacky::type tacky_notify {
         if {$ts < [$self Floor]} return
         if {$ts <= [$self Watermark $opts(-jid)]} return
         if {[$client chats looking -jid $opts(-jid)]} return
+        # One from the past, the read points of our other devices still on
+        # their way: judged with its chat once they are here (ReleaseHeld).
+        if {[$self ReadPointsPending] && ![catch {$client message NewIsDelayed} late] && $late} {
+            dict set HeldChats $opts(-jid) 1
+            $self ArmHeld
+            return
+        }
         set alert [$self LiveAlert $opts(-jid) $opts(-message)]
         if {$alert ne ""} { $self Schedule $alert }
     }

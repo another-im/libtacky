@@ -963,6 +963,7 @@ tacky::type tacky_message {
         # none of it from before the previous session's last activity.
         set SessionStartUs [tacky::clock microseconds]
         set StreamUpUs $SessionStartUs
+        $self NoteFirstUp
         set DropUs ""
         set ResumeFloorUs ""
         # Not available at our bare JID until the initial presence, written
@@ -3550,7 +3551,8 @@ tacky::type tacky_message {
                         # ArchivedMention): the message itself, filed in its channel
                         # once the page is.
                         if {$fixedChatJid eq "" && !$ownRow && !$roomCopy && [$client has mux]
-                                && ![catch {$client mux ArchivedMention $fromBare $msgNode [expr {$FirstWalkRun ne ""}]} took]
+                                && ![catch {$client mux ArchivedMention $fromBare $msgNode [$self BeforeFirstUp \
+                                    [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]} took]
                                 && $took} {
                             set rts [$self FromServerClock [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
                             if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
@@ -4418,6 +4420,28 @@ tacky::type tacky_message {
         dict for {jid n} [lindex [$self CatchupPage $mamResult "" "" 0 "" 1] 0] {
             $client emit message <CatchupDone> -jid $jid -count $n
         }
+    }
+
+    # When the account's first session here came up (our clock, us; "" before
+    # it), kept in the store. What the archive's first reading brings from
+    # before that is history. The reading itself says nothing of it: one
+    # that found an empty archive is made again at every session, until there
+    # is a row to walk on from.
+    variable FirstUpUs ""
+    method NoteFirstUp {} {
+        if {$FirstUpUs ne ""} return
+        set acc [$client account_id]
+        catch {set FirstUpUs [[$client store] module_get_text $acc message first_up]}
+        if {[string is entier -strict $FirstUpUs]} return
+        set FirstUpUs [tacky::clock microseconds]
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text $acc message first_up $FirstUpUs]]}
+    }
+    # Whether an archived message stamped $stamp (the server's) is history of
+    # a device's first reading: told as nothing new.
+    method BeforeFirstUp {stamp} {
+        if {$FirstWalkRun eq ""} { return 0 }
+        set ts [$self FromServerClock [ParseTimestamp $stamp]]
+        expr {$ts eq "" || $FirstUpUs eq "" || $ts < $FirstUpUs}
     }
 
     # The held results of the senders $jids, in the order they came, and
@@ -5462,6 +5486,9 @@ tacky::type tacky_message {
         # TrustedStamp believes says so; a <delay/> is the sender's to
         # write, and any sender's would otherwise silence its own ring.
         dict set verdict delayed $delayed
+        # The copy of a mention (mux.tcl FileMention) of a message that came
+        # another way first, where nothing said whom it names.
+        if {[dict getdef $stanza mentions_us 0] && ![dict exists $stanza room_quiet]} { dict set verdict names_us 1 }
         # From a new device's first reading of the archive (mux.tcl
         # ArchivedMention): history, in its place and told as nothing new.
         if {[dict exists $stanza room_quiet] && [dict get $verdict verdict] eq "new"} {
@@ -6305,6 +6332,7 @@ tacky::type tacky_message {
                 if {[dict getdef $verdict sid_filled 0]} {
                     $self TellServerId $chatJid [dict get $verdict stored_ts]
                 }
+                if {[dict getdef $verdict names_us 0]} { $self NamedAfterAll $chatJid [dict get $verdict stored_ts] }
                 # The server's copy of a row stored at a wake (its
                 # <delay/> trusted: the flush, the resumed queue).
                 if {[dict getdef $verdict delayed 0]} { $self Relocate $chatJid $verdict }
@@ -6329,7 +6357,8 @@ tacky::type tacky_message {
                 if {[llength $confirmed] > 0} {
                     $self HandleConfirmation $chatJid $confirmed
                 } else {
-                    $self HandleInsertion $chatJid [dict get $result inserted]
+                    set NewDelayed [dict getdef $verdict delayed 0]
+                    try { $self HandleInsertion $chatJid [dict get $result inserted] } finally { set NewDelayed 0 }
                     $self NoteElsewhere $chatJid [dict get $result inserted]
                     # Someone else's group call invite, arriving now: a ring.
                     set inv [dict getdef $msg invite ""]
@@ -7272,6 +7301,25 @@ tacky::type tacky_message {
     # from HandleOwnMarker. Archive pages are history and say nothing
     # about now; and a carbon the server held (a resumed queue, the offline
     # flush) is from when its row is stamped, which notify weighs.
+    # The row at $ts, which came as naming nobody of us, does name us: counted
+    # so, and told once, by the rules of a new message (notify OnNew).
+    method NamedAfterAll {chatJid ts} {
+        set row [$messagestore rowAt $chatJid $ts]
+        if {$row eq "" || [dict get $row own_id] ne "" || [dict get $row retracted]
+                || ![$messagestore setMentionsMe $chatJid $ts 1]} return
+        $client emit message <OwnRead> -jid $chatJid \
+            -timestamp [dict get [$messagestore ownRead $chatJid] read_ts]
+        set msg [lindex [$messagestore get ids $chatJid [list $ts]] 0]
+        if {$msg eq ""} return
+        $self EmitTail $chatJid
+        $client notify OnNew -jid $chatJid -message $msg
+    }
+
+    # Whether the row being told as <New> is from the past (DispatchLive):
+    # notify holds its alert for the other devices' read points.
+    variable NewDelayed 0
+    method NewIsDelayed {} { return $NewDelayed }
+
     method NoteElsewhere {chatJid inserted} {
         if {[llength $inserted] == 0} return
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
