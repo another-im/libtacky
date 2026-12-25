@@ -6053,8 +6053,12 @@ tacky::type tacky_omemo {
             if {!$held} { $self FlushJid $jid } elseif {$held > $wait} { set wait $held }
         }
         foreach room [dict keys $RoomsDirty] {
+            # Who its members are is told at once, as muc tells its people:
+            # only what lists and bundles bring is held.
+            set members [dict get $RoomsDirty $room]
             $self WarmRoom $room
-            set held [$self TellHeld $room [expr {![$self RoomSettled $room]}]]
+            set held [expr {$members ? 0
+                : [$self TellHeld $room [expr {![$self RoomSettled $room]}]]}]
             if {!$held} { $self FlushRoom $room } elseif {$held > $wait} { set wait $held }
         }
         if {$wait} { $self FlushSoon $wait }
