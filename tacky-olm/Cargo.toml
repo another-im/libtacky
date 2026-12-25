@@ -6,7 +6,7 @@
 # trust and what is kept on disk are the caller's; this crate holds the
 # handles and turns base64 and bytes into calls on them.
 #
-# Licensing: this crate is GPL-3.0-or-later like the rest of the
+# Licensing: this crate is GPL-3.0-only like the rest of the
 # repository; vodozemac is Apache-2.0, which the GPL version 3 accepts one
 # way (Apache-2.0 code may be combined into a GPLv3 work, not the other
 # way round). NOTICE beside this file carries vodozemac's attribution, which
@@ -33,7 +33,7 @@ description = "Olm and Megolm (Matrix end-to-end encryption) over vodozemac, wit
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.91"
-license = "GPL-3.0-or-later"
+license = "GPL-3.0-only"
 repository = "https://dev.another.im/another-im/libtacky"
 
 [lib]

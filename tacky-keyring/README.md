@@ -87,4 +87,4 @@ A derived key and an opened plaintext come back in `zeroize::Zeroizing`
 
 ## License
 
-GPL-3.0 (the repository's LICENSE, at libtacky's root).
+GPL-3.0-only (the repository's LICENSE, at libtacky's root).

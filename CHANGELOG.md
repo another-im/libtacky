@@ -1,5 +1,11 @@
 # Changes
 
+## Unreleased
+
+Changed
+- The licence is GPL-3.0-only from here on, it was GPL-3.0-or-later. Versions
+  up to 1.5.0-rc2 stay under what they were released with.
+
 ## 1.5.0-rc2 — 2026-12-25
 
 The second release candidate of 1.5: faults mended, two of them of security,

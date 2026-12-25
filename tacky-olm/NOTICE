@@ -1,5 +1,5 @@
 tacky-olm
-Copyright the libtacky authors. GPL-3.0-or-later (see LICENSE at the
+Copyright the libtacky authors. GPL-3.0-only (see LICENSE at the
 repository's root).
 
 This crate is built on, and every build of libtacky that contains it

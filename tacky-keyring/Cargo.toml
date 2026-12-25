@@ -10,7 +10,7 @@ description = "The client's keyring: a store's data-encryption key wrapped once 
 version = "1.0.0-beta1"
 edition = "2024"
 rust-version = "1.91"
-license = "GPL-3.0-or-later"
+license = "GPL-3.0-only"
 repository = "https://dev.another.im/another-im/libtacky"
 readme = "README.md"
 

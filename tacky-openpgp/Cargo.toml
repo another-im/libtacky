@@ -18,7 +18,7 @@ description = "OpenPGP for XMPP (XEP-0373, XEP-0374) and Delta Chat's mail over 
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.91"
-license = "GPL-3.0-or-later"
+license = "GPL-3.0-only"
 repository = "https://dev.another.im/another-im/libtacky"
 
 [lib]

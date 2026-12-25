@@ -78,4 +78,4 @@ library is `libtacky_livekit.a`, built by `deps.mk`; the Tcl binding is
 `ext/livekit` (the package `tacky::livekit`, and `tacky::matrixrtc` over it
 for the MatrixRTC module).
 
-Licence: GPL-3.0-or-later, like the rest of the repository.
+Licence: GPL-3.0-only, like the rest of the repository.

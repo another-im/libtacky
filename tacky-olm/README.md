@@ -126,7 +126,7 @@ fixtures.
 
 ## Licence
 
-GPL-3.0-or-later, as the rest of the repository. vodozemac is Apache-2.0,
+GPL-3.0-only, as the rest of the repository. vodozemac is Apache-2.0,
 which the GPL version 3 accepts one way (Apache-2.0 code may be combined
 into a GPLv3 work); `NOTICE` beside this file carries its attribution, and
 every distribution of a build with this crate in it carries `NOTICE` too.

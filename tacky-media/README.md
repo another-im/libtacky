@@ -25,7 +25,7 @@ libwebrtc implementation in `webrtc/` was libtacky's Tcl extension
 Release 0.3.0 (tag `v0.3.0`; ABI 1.1). The C ABI
 is versioned apart, 1.1 (`TACKY_MEDIA_ABI_MAJOR.MINOR`, the soname's
 major): a program built against 1.y runs on any 1.z with z >= y, whatever
-the release. Licence GPL-3.0-or-later
+the release. Licence GPL-3.0-only
 (`LICENSE`). This directory was the another-rtc repository until 2026-10-07
 (libanother_rtc, `another_rtc.h`, the `another_rtc_` prefix) and fartc
 (fucking awesome rtc) before that: the name is what it sounded like, we
@@ -544,6 +544,6 @@ beforehand.
 
 ## License
 
-GPL-3.0-or-later; see `LICENSE`. libdatachannel is MPL-2.0, Opus BSD,
+GPL-3.0-only; see `LICENSE`. libdatachannel is MPL-2.0, Opus BSD,
 libvpx BSD, miniaudio public domain or MIT-0, and rtc-ma's vendored
 speexdsp jitter buffer BSD.

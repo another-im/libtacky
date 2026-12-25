@@ -43,7 +43,7 @@ PROJECT = {
     'shortdesc': 'An XMPP client library',
     'homepage': 'https://dev.another.im/another-im/libtacky',
     'bug-database': 'https://dev.another.im/another-im/libtacky/issues',
-    'license': 'https://spdx.org/licenses/GPL-3.0-or-later.html',
+    'license': 'https://spdx.org/licenses/GPL-3.0-only.html',
     'languages': ('Tcl', 'Rust', 'C', 'C++'),
     'os': ('Linux', 'Windows', 'macOS', 'iOS', 'Android', 'Web'),
     'category': 'https://linkmauve.fr/ns/xmpp-doap#category-library',

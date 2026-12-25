@@ -345,7 +345,7 @@ for licence in "MIT", "MIT OR Apache-2.0 AND ISC", "ISC AND (MIT OR Apache-2.0)"
         sys.exit(f"a crate declaring {licence} with no text passed")
 for licence in "Apache-2.0", "MIT OR Apache-2.0", "MIT/Apache-2.0":
     assert add(licence).texts == ["Apache text"], licence
-assert add("GPL-3.0-or-later", True).parts == []
+assert add("GPL-3.0-only", True).parts == []
 open(d + "/c/LICENSE-MIT", "w").write("Copyright C")
 assert add("MIT").texts == ["Copyright C"]
 EOF

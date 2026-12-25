@@ -164,4 +164,4 @@ and the same crate builds for the browser worker.
 
 ## License
 
-GPL-3.0 (the repository's LICENSE, at libtacky's root).
+GPL-3.0-only (the repository's LICENSE, at libtacky's root).
