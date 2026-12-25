@@ -1493,9 +1493,14 @@ tacky::type tacky_muc {
     # An open room's configuration changed: nothing it said before counts
     # until it has said what it is now. Not one that has never said, or
     # does no disco#info: nothing here took it for an open one by its word.
+    # Nor a gateway's room, or a guest's account: no OMEMO goes there, so
+    # there is nothing to wait for, and no bound of that wait (omemo
+    # ChannelWait) would end it.
     method NoteChanged {roomJid} {
         if {[info exists Hidden($roomJid)] || [$self RoomReasons $roomJid] in {{} unknown}
-                || [$self AlwaysClear $roomJid]} return
+                || [$self AlwaysClear $roomJid]
+                || (![catch {$client omemo GatewayMemory $roomJid} gw] && $gw eq "1")
+                || (![catch {$client anonymous} guest] && $guest eq "1")} return
         set Changed($roomJid) 1
         dict set Rooms($roomJid) infoTries 0
     }
@@ -1517,15 +1522,16 @@ tacky::type tacky_muc {
     # have changed meanwhile, and its join, which asks it, is still to come.
     # A line waits for that join (LineGate); a file's upload does by this
     # (message UploadAway). Not a room no join of ours is known for, nor
-    # one that takes our lines from outside.
+    # one that takes our lines from outside. With no stream at all the same:
+    # the next one's sign-in has it asked (message OnReady).
     method AwayOpen {roomJid} {
         if {[catch {jid norm [jid bare $roomJid]} roomJid] || $roomJid eq ""
-                || [catch {$client conn connected_since} since] || $since == 0
+                || [catch {$client conn connected_since} since]
                 || [info exists Hidden($roomJid)] || ![$self OnlyWasOpen $roomJid]} { return 0 }
         if {![catch {$client omemo ExplicitChoice $roomJid} v] && $v ne ""} { return 0 }
         if {[info exists Rooms($roomJid)]} {
             return [expr {[dict get $Rooms($roomJid) joined] && ![dict get $Rooms($roomJid) leaving]
-                && ($LinkGap || [dict getdef $Rooms($roomJid) stream -1] != $StreamSerial)}]
+                && ($LinkGap || $since == 0 || [dict getdef $Rooms($roomJid) stream -1] != $StreamSerial)}]
         }
         if {[$self TakesFromOutside $roomJid]} { return 0 }
         expr {[info exists PastStay($roomJid)]

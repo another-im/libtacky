@@ -998,6 +998,9 @@ tacky::type tacky_message {
         # message module is constructed before omemo, so its <Ready>
         # handler runs first).
         $self DoCatchup
+        # An upload asked for while there was no stream: its room is joined
+        # for it now, where nothing else does (UploadAway).
+        foreach chat [dict keys $LobbyDeferred] { $self LobbySoon $chat }
         # A server with no archive to walk opens no bracket: what was held
         # goes now.
         $self FlushQuiet
