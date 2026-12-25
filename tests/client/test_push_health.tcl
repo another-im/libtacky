@@ -98,6 +98,7 @@ proc public {args} {
 proc down {} { $::_client conn fire_interrupted "link lost" }
 proc resume {} { $::_client conn fire_ready 1; update idletasks }
 proc fresh {} { $::_client conn fire_ready 0; update idletasks }
+proc nodes {verb} { lmap e [iqs $verb] { lindex $e 0 } }
 proc wait_ms {ms} {
     set flag [testwait::Flag]
     after $ms [list set $flag 1]
@@ -360,6 +361,30 @@ test push-health-a-resume-sends-no-unchanged-enable \
         list [llength [iqs enable]] [last_command] $::got
     } -result {0 {} ok}
 
+test push-health-a-resume-renews-an-old-enable-on-another-server \
+    {an enable ten minutes old goes again with a resume where the account's server is without our push module (ejabberd's drops a registration unsaid when the push service fails once), once in ten minutes; where it has our module, and an enable younger than that, nothing} \
+    {*}$health -body {
+        tacky::clock freeze
+        try {
+            set out {}
+            foreach features {urn:xmpp:push:0 {urn:xmpp:push:0 https://ns.another.im/push/apush/0}} {
+                fresh
+                $::_client push set_target -serviceJid push.example.org -node tok-1
+                disco_answer $features
+                foreach e [iqs enable] { answer [lindex $e 1] }
+                foreach ms {60000 540001 60000} {
+                    down
+                    tacky::clock advance $ms
+                    $::_client conn clear
+                    resume
+                    lappend out [nodes enable]
+                    foreach e [iqs enable] { answer [lindex $e 1] }
+                }
+            }
+            set out
+        } finally { tacky::clock thaw }
+    } -result {{} tok-1 {} {} {} {}}
+
 test push-health-a-fresh-session-runs-the-register-command-again \
     {after a fresh session a public target declared again runs the command (a rotated key heals)} \
     {*}$health -body {
@@ -454,7 +479,6 @@ test push-health-no-tigase-filters-on-an-apush-target \
 # An outage as a real client has it: -autoreconnect 1, so <Interrupted> and
 # then <Resumed> or a fresh <Ready>, never a <Disconnect>.
 
-proc nodes {verb} { lmap e [iqs $verb] { lindex $e 0 } }
 proc told {} { lmap e $::events { lindex $e 0 } }
 proc state {node} {
     foreach t [$::_client push target_states] {
