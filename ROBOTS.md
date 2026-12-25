@@ -862,7 +862,10 @@ The server's ack of a refused copy settles nothing (RefusedUnacked).
 bookmarks:<JoinOver> (the bus's alone) is the last word on a room and fails
 what waited, as leaving it does and RoomWaitMs (30 min), counted from the
 first connect that found the room out, over streams and restarts
-(RoomSince); at a connect the room's answer to the join comes first. Not held: a room
+(RoomSince); at a connect the room's answer to the join comes first, and
+before rows fail at the bound the room is asked once more out of turn, unless
+it refused us within the last minute (RoomAsks), as bookmarks' own joins are
+up to half an hour apart by then. Not held: a room
 that takes a line from outside (muc TakesFromOutside): MUC/Sub, and a MUX
 room whose member we are, whose service sends the sender nothing back, so
 the server's ack and the archive are all there is. A refusal for what the
@@ -1216,7 +1219,16 @@ retries follow an error or the iq's 60 s. A marked row's stamp stays
 is shown `unknown` (messagestore RowToDict `encryption_shown`, written as
 `encryption` by tacky::core::wire alone; `<Status>` names what it goes
 under when judged). A row failed `room_unknown` is judged by the room at
-the user's retry (message UnknownRetry).
+the user's retry (message UnknownRetry). A room whose switch the user has on
+is not pending (the switch is before the rule), and one that never says what
+it is ends the same way, in PlanRoom, its words naming the switch; a row
+written so is not UnknownRetry's: it never goes in the clear by itself.
+
+**A room's bare address is no chat (since 1.5.0-rc2).** message
+`RefuseRoomAddress` refuses what is written to the bare JID of a known room
+(muc, bookmarks, MUC/Sub, mux `IsRoomHere`), `{TACKY_MESSAGE ROOM_ADDRESS}`,
+naming `<room>?join`. Not by the domain, which a gateway's people share, and
+never for a contact in the roster.
 
 **"Who reads the room is not known" is not "nobody" (2026-12-24, since
 1.5.0-rc1).** muc `MemberList` answers `presence` or `partial` (lists

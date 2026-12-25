@@ -7148,6 +7148,22 @@ tacky::type tacky_message {
     # Pages one history fill will walk while nothing displayable turns up.
     typevariable MaxFillPages 20
 
+    # A room's own address is no chat: a room's is <room>?join, and what is
+    # written to the bare JID would go as to a person, whose devices nobody
+    # finds. An error for the bare JID of a room known here (muc, bookmarks,
+    # MUC/Sub, mux), by $who. A gateway's domain holds rooms and people both,
+    # so only that address itself tells, and a contact in the roster is a
+    # person whatever a room's list says of them.
+    method RefuseRoomAddress {who chat} {
+        if {[IsRoomChatJid $chat] || [catch {jid norm $chat} bare] || $bare eq ""
+                || [jid username $bare] eq "" || [jid resource $bare] ne ""} return
+        if {![$self IsKnownRoom $bare]
+                && ([catch {$client has mux} m] || !$m || [catch {$client mux IsRoomHere $bare} is] || !$is)} return
+        if {![catch {$client roster itemOf $bare} item] && $item ne ""} return
+        return -code error -errorcode {TACKY_MESSAGE ROOM_ADDRESS} \
+            "$who: $bare is a room: its chat is $bare?join"
+    }
+
     # Compute (msgType, toJid, fromJid, fromRes) from a chat jid.
     # MUC chats use the `?join` suffix tacky uses internally for the
     # "self as room member" identity.
@@ -8372,6 +8388,7 @@ tacky::type tacky_message {
         if {$carrier ne ""} {
             return [$client $carrier Send {*}[ReplyTsOut [array get opts]]]
         }
+        $self RefuseRoomAddress send $opts(-chat)
         set checked [CheckMentions $opts(-body) $opts(-mentions)]
         if {[IsRoomChatJid $opts(-chat)]} {
             lassign [PlainNickMentions $opts(-body) $checked] opts(-body) checked
@@ -8850,6 +8867,7 @@ tacky::type tacky_message {
         if {$carrier ne ""} {
             return [$client $carrier SendFile {*}[ReplyTsOut [array get opts]]]
         }
+        $self RefuseRoomAddress send_file $chatJid
         if {$animation} { set opts(-kind) animation }
         $self RefuseSecret $chatJid "a file"
         # A file of no bytes is refused before any row: a host whose bridge
@@ -9015,6 +9033,7 @@ tacky::type tacky_message {
         set chatJid $opts(-chat)
         set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent)}]
         $self RefuseSecret $chatJid "an album"
+        $self RefuseRoomAddress send_album $chatJid
         set files $opts(-files)
         if {[llength $files] < 2} {
             error "send_album: an album is two files or more"
@@ -11278,6 +11297,7 @@ tacky::type tacky_message {
             return
         }
         unset PendingRetry($roomJid)
+        dict unset RoomAsks $roomJid
         set waited [dict getdef $RoomWaits $roomJid ids {}]
         if {[dict exists $RoomWaits $roomJid]} {
             tacky::clock after cancel [dict get $RoomWaits $roomJid timer]
@@ -11334,6 +11354,12 @@ tacky::type tacky_message {
     # (a join's wait and its one retry).
     typevariable RoomChanceMs 60000
     typevariable RoomSilentMs 150000
+    # room -> {at answered}: when a join was last refused (answered 1), or one
+    # was asked out of turn before what waited RoomWaitMs fails (0;
+    # RoomWaitDue), as bookmarks' own are up to half an hour apart by then.
+    # One is asked, unless the room refused us within RoomChanceMs. Refused,
+    # the rows fail; not answered, after RoomSilentMs.
+    variable RoomAsks {}
     # own id -> 1: kept in the store with its since (RoomSince).
     variable RoomSinces {}
     # own id -> how many copies of a room's line went out in this process and
@@ -11727,6 +11753,7 @@ tacky::type tacky_message {
     method OnRoomRefused {args} {
         set room [jid norm [jid bare [dict get $args -jid]]]
         if {[$client muc InRoomNow $room] || ![dict exists $RoomWaits $room]} return
+        dict set RoomAsks $room [list [tacky::clock milliseconds] 1]
         if {[$client muc Meant $room]} {
             # Asked again by bookmarks, once this event is through: a row that
             # has waited long enough fails with it.
@@ -11750,14 +11777,17 @@ tacky::type tacky_message {
     method RoomWaitDue {room} {
         if {![dict exists $RoomWaits $room]} return
         set now [tacky::clock milliseconds]
-        set up [expr {$now - [dict get $RoomWaits $room at]}]
-        set refused [expr {![$client muc Meant $room]
-            || (![catch {$client bookmarks JoinWaits $room} waits] && $waits)}]
+        lassign [dict getdef $RoomAsks $room {0 1}] asked answered
+        set up [expr {$now - ($answered ? [dict get $RoomWaits $room at] : max($asked, [dict get $RoomWaits $room at]))}]
+        set meant [$client muc Meant $room]
+        set refused [expr {!$meant || ($answered && ![catch {$client bookmarks JoinWaits $room} waits] && $waits)}]
         set until ""
+        set ask 0
         if {[$client muc InRoomNow $room]} {
             # In it, its catch-up still running.
         } elseif {$up >= ($refused ? $RoomChanceMs : $RoomSilentMs)} {
             set until [expr {$now - $RoomWaitMs}]
+            set ask [expr {$meant && $answered && $now - $asked >= $RoomChanceMs}]
         } elseif {$refused} {
             set until [expr {$now - 2 * $RoomWaitMs}]
         }
@@ -11774,6 +11804,13 @@ tacky::type tacky_message {
             }
             return
         }
+        if {$ask} {
+            dict set RoomAsks $room [list $now 0]
+            $self RoomWaitArm $room
+            $client bookmarks JoinSoon $room
+            return
+        }
+        if {!$answered} { dict set RoomAsks $room [list $now 1] }
         set text [dict get $RoomWaits $room text]
         if {$text eq "" && ![catch {$client bookmarks ResolveMucError $room} condition] && $condition ne ""} {
             set text [$client bookmarks JoinErrorText $condition]
@@ -11838,6 +11875,7 @@ tacky::type tacky_message {
     method DropRoomWaits {} {
         dict for {room w} $RoomWaits { tacky::clock after cancel [dict get $w timer] }
         set RoomWaits {}
+        set RoomAsks {}
         dict for {room t} $HistoryWaits { tacky::clock after cancel $t }
         set HistoryWaits {}
         set HistoryFloor {}
@@ -13616,6 +13654,7 @@ tacky::type tacky_message {
         set args [$self RowArgs $args]
         array set opts $args
         $self RefuseSecret $opts(-chat) "a reaction"
+        $self RefuseRoomAddress react $opts(-chat)
         if {![reaction_is_one_emoji $opts(-emoji)]} {
             error "react: \"$opts(-emoji)\" is not one emoji"
         }
@@ -13884,6 +13923,7 @@ tacky::type tacky_message {
         if {[$self MatrixRoutes $chatJid]} { return [$client matrix Edit {*}$args] }
         set carrier [$self CarrierOf $chatJid]
         if {$carrier ne ""} { return [$client $carrier Edit {*}$args] }
+        $self RefuseRoomAddress edit $chatJid
         set row [$self MessageRowAt $chatJid $opts(-timestamp)]
         if {$row eq ""} {
             return -code error -errorcode {TACKY_MESSAGE EDIT NO_MESSAGE} \
@@ -14078,6 +14118,7 @@ tacky::type tacky_message {
         } else {
             $self RefuseSecret $opts(-chat) "forwarding"
             $self RefuseSecret $opts(-to) "forwarding"
+            $self RefuseRoomAddress forward $opts(-to)
         }
         set row [$messagestore rowAt $opts(-chat) $opts(-timestamp)]
         if {$row eq ""} { error "no such message" }
@@ -19901,12 +19942,15 @@ tacky::type tacky_message {
     # (room_unknown), sent again by the user when the room has said since:
     # stamped under the wait alone, in a room where OMEMO is not on, it
     # goes as the room's lines do; it would fail `encrypt` for good
-    # otherwise. Not one that carries an encrypted file's key.
+    # otherwise. Not one that carries an encrypted file's key, nor one
+    # written under the user's own switch (omemo HELD_ON): that is no wait's
+    # stamp, and `resend -plaintext 1` alone takes it off.
     method UnknownRetry {chatJid ts} {
         if {![IsRoomChatJid $chatJid] || [$self LobbyPending $chatJid]} return
         set raw [$messagestore rowAt $chatJid $ts]
         if {$raw eq "" || [dict getdef $raw fail_reason ""] ne "room_unknown"
                 || [dict getdef $raw encryption ""] ne "omemo" || [RowCarriesAesgcm $raw]
+                || [string first $::tacky_omemo::HELD_ON [dict getdef $raw fail_text ""]] >= 0
                 || [$self MustEncrypt $chatJid] || [catch {$client omemo IsEnabled $chatJid} on] || $on} return
         $messagestore setEncryption $chatJid $ts ""
         $client emit message <Status> -jid $chatJid -timestamp $ts \

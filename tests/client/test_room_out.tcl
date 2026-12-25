@@ -484,6 +484,60 @@ test room-out-the-wait-has-a-bound \
         list $early $due $text [ro::took]
     } -result {{{one pending {}} {two pending {}}} {{one failed not-in-room} {two pending {}}} {Not in the room for 30 minutes: Room server unreachable} {one two three}}
 
+test room-out-the-service-back-late \
+    {the service back after 25 minutes, the next autojoin due long after: before the line fails at its bound the room is asked once, takes us, and the line goes} \
+    {*}$ro_env -body {
+        ro::enter
+        ro::restart away
+        ro::say late
+        ro::pass 1500000
+        set ::ro::st(svc) up
+        ro::pass 200000
+        set waits [ro::rows]
+        ro::pass 130000
+        list $waits [ro::took] [ro::rows]
+    } -result {{{late pending {}}} late {{late {} {}}}}
+
+test room-out-asked-once-before-the-bound \
+    {the service still away at the bound: one join more than the timers make, refused, and the lines fail with the reason; a service that does not answer that join has a connect's time for it; nothing asks again after} \
+    {*}$ro_env -body {
+        set r {}
+        foreach svc {away silent} {
+            ro::reset
+            ro::enter
+            ro::restart away
+            ro::say $svc
+            ro::say $svc-two
+            ro::pass 1500000
+            set ::ro::st(svc) $svc
+            set joins $::ro::st(joins)
+            ro::pass 310000
+            lappend r [expr {$::ro::st(joins) - $joins}] [lrange [lmap m [ro::rows] { lindex $m 1 }] end-1 end]
+            ro::pass 160000
+            lappend r [lrange [lmap m [ro::rows] { lindex $m 2 }] end-1 end]
+            set joins $::ro::st(joins)
+            ro::pass 600000
+            lappend r [expr {$::ro::st(joins) - $joins}] [ro::took]
+            c muc leave -jid $::ro::ROOM
+        }
+        set r
+    } -result {1 {failed failed} {not-in-room not-in-room} 0 {} 1 {pending pending} {not-in-room not-in-room} 0 {}}
+
+test room-out-left-is-not-asked-at-the-bound \
+    {a room the user left while a line waited: the line has failed, and no join goes out at its bound} \
+    {*}$ro_env -body {
+        ro::enter
+        ro::restart away
+        ro::say one
+        ro::pass 1500000
+        c muc leave -jid $::ro::ROOM
+        ro::run
+        set joins $::ro::st(joins)
+        set ::ro::st(svc) up
+        ro::pass 900000
+        list [ro::rows] [expr {$::ro::st(joins) - $joins}] [ro::took]
+    } -result {{{one failed not-in-room}} 0 {}}
+
 test room-out-the-bound-counts-over-short-streams \
     {the service away and the stream dropping every 10 minutes, or every 40 s: a line fails after 30 minutes all the same, or an hour, with the reason; one written later waits its own time} \
     {*}$ro_env -body {

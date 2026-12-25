@@ -467,3 +467,35 @@ test mod-an-archived-edit-before-the-id-was-seen-handed-on \
         mod_page [mod_archived mallory occ-r e1 "hers" -3600 m1]
         mod_shown "his, mended" "hers"
     } -result {1 1}
+
+# $nick's live correction of $target with a <delay/> of three hours ago
+# written by $by.
+proc mod_live_edit {nick occ id body target by} {
+    set stamp [clock format [expr {[clock seconds] - 10800}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+    $::_client conn feed [j message -type groupchat -id $id -from $::ROOM/$nick {
+        j body -body $body
+        j replace -ns urn:xmpp:message-correct:0 -id $target
+        j occupant-id -ns $::NS_OCC -id $occ
+        j stanza-id -ns urn:xmpp:sid:0 -id sid-$id -by $::ROOM
+        j delay -ns urn:xmpp:delay -from $by -stamp $stamp
+    }]
+}
+
+test mod-a-live-edit-with-an-old-delay-is-not-the-first-holders \
+    {the room gave Romeo's occupant id to Mallory: her live corrections of his message carry a <delay/> from before the change, in her own name, in a stranger's, or, no history being on its way, in the room's or our server's; none changes his message, each is a line of her own; one in the history the room replays at a join, by the room's stamp from before the change, is his} \
+    {*}$mod_common -body {
+        mod_join me occ-me $FEATURES $acc/res
+        $::_client conn feed [j message -type groupchat -from $ROOM { j subject -body "" }]
+        mod_presence romeo 0 occ-r romeo@example.net/x
+        mod_old m1 "his words"
+        mod_presence mallory 0 occ-r mallory@example.net/x
+        set out {}
+        foreach by [list mallory@example.net stranger@example.org $ROOM [jid domain $acc]] {
+            mod_live_edit mallory occ-r e[incr n] "hers $n" m1 $by
+            lappend out [mod_shown "his words" "hers $n"]
+        }
+        $::_client muc leave -jid $ROOM
+        mod_join me occ-me $FEATURES $acc/res
+        mod_live_edit romeo occ-r e9 "his, mended" m1 $ROOM
+        lappend out [mod_shown "his words" "his, mended"]
+    } -result {{1 1} {1 1} {1 1} {1 1} {0 1}}

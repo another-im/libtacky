@@ -7753,6 +7753,12 @@ tacky::type tacky_omemo {
                 "whether to go on encrypting in $room is the user's to choose first"
         }
         if {![$self ModePending $room]} return
+        $self AskWhatItIs $room
+        $self ChannelWait $room "whether $room is encrypted is not known yet" \
+            "the room did not say whether it is encrypted" UNKNOWN
+    }
+
+    method AskWhatItIs {room} {
         # Asked what it is: by the join that is out or made for the line
         # (muc AskRoom), else followed as a channel never joined is.
         # (muc knows itself whether there is a stream to ask on.)
@@ -7762,8 +7768,6 @@ tacky::type tacky_omemo {
             catch {$client muc FollowChannel $room}
         }
         $self ReAskSoon $room
-        $self ChannelWait $room "whether $room is encrypted is not known yet" \
-            "the room did not say whether it is encrypted" UNKNOWN
     }
 
     # While something waits to hear what $room is, the room is asked again
@@ -7779,7 +7783,7 @@ tacky::type tacky_omemo {
         dict set ReAsks $room [lmap ms $REASK_MS { tacky::clock after $ms [mymethod ReAsk $room] }]
     }
     method ReAsk {room} {
-        if {!$Connected || ![$self ModePending $room]} return
+        if {!$Connected || (![$self ModePending $room] && "unknown" ni [$self RoomReasons $room])} return
         catch {$client muc AskInfoAgain $room}
     }
 
@@ -8339,6 +8343,10 @@ tacky::type tacky_omemo {
         }
     }
 
+    # In the words of a send that failed because a room whose switch is on
+    # did not say what it is: message.tcl UnknownRetry knows such a row by it.
+    typevariable HELD_ON "switched on"
+
     # The plan of a room message under $ps, as PlanWith makes one for a chat,
     # or raise:
     #   TACKY_OMEMO_NOT_READY           the member list, a device list or a
@@ -8379,10 +8387,13 @@ tacky::type tacky_omemo {
         }
         if {[llength $reasons]} {
             if {[$self HeldEncrypted $room $reasons]} {
-                # Not known this time what it is: it says at the join.
+                # Not known this time what it is: it says at the join, and
+                # is waited for as one never heard is (ModeWait).
                 if {$reasons eq "unknown"} {
-                    return -code error -errorcode TACKY_OMEMO_NOT_READY \
-                        "$room has not said what it is yet"
+                    $self AskWhatItIs $room
+                    $self ChannelWait $room "$room has not said what it is yet" \
+                        "the room did not say what it is, and encryption is $HELD_ON for this\
+                         chat: switch it off to write there without" UNKNOWN
                 }
                 return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
                     "$room can no longer be encrypted ([join $reasons {, }]): not sent.\
@@ -8391,6 +8402,8 @@ tacky::type tacky_omemo {
             return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
                 "$room cannot use OMEMO ([join $reasons {, }])"
         }
+        # It has said what it is; a channel's wait goes on below.
+        if {![$self IsChannel $room]} { $self ChannelWaitDone $room }
         # Never encrypted before the room's service has said whether it is a
         # gateway (RoomGateway, asked when the room described itself).
         if {[$self GatewayMemory $room] eq ""} {
