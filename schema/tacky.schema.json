@@ -2752,7 +2752,8 @@
       "open": true,
       "fields": {
         "mine": {"type": "bool"},
-        "reactors": {"type": "list<string>"}
+        "reactors": {"type": "list<string>"},
+        "unsealed": {"type": "list<string>", "doc": "Since 1.5.0. Those of `reactors` whose reaction came (or, ours, went) in the clear on an end-to-end encrypted message (OMEMO, OpenPGP): the server can have written it, so show it as not vouched for. Honest ones are there too: a client before 1.5.0 sends them so, and any does where a device of the chat has OMEMO 0.3 alone. Such a one never replaces or takes back a sealed one. Left out when there is none, and for reactions stored before 1.5.0-rc2, of which it is not known."}
       }
     },
     "ReportReason": {

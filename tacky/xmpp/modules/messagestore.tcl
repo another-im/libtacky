@@ -2553,7 +2553,16 @@ tacky::type tacky_messagestore {
     # A reactor known by more ids than $senderId (a room that gave everybody
     # new occupant ids) has one set too: $same are the others, and our own
     # sets are ours by is_own, whatever id they went under.
-    method applyReaction {chatJid targetId senderId senderLabel isOwn emojis ts {clock server} {same {}}} {
+    #
+    # $seal is who sealed the set (the column's words): the JID whose device
+    # did, by its envelope, `-` for a clear one, "" not known. A clear one
+    # the server can write itself, so (since 1.5.0-rc2) whatever the order
+    # they come in a sealed set replaces a clear one, a clear one never a
+    # sealed one, and a sealed one only one the same JID sealed: a room says
+    # whose an occupant id is, an envelope who wrote it. Sets of one kind
+    # are weighed by their time. $here 1 is what the user does on this
+    # device, which replaces any.
+    method applyReaction {chatJid targetId senderId senderLabel isOwn emojis ts {clock server} {same {}} {seal ""} {here 0}} {
         if {$targetId eq "" || $senderId eq ""} { return "" }
         # Nor a reaction to one whose end has passed (L8).
         if {[$self expired $chatJid $targetId]} { return "" }
@@ -2572,9 +2581,16 @@ tacky::type tacky_messagestore {
             set senders [lsort -unique $senders]
             foreach id $ids {
                 foreach sender $senders {
-                    foreach {heldTs heldClock heldAfter} [$db eval {SELECT ts, clock, after_ts
+                    foreach {heldTs heldClock heldAfter heldSeal} [$db eval {SELECT ts, clock, after_ts, seal
                             FROM message_reaction WHERE account_id=$account
                             AND chat_jid=$chatJid AND target_id=$id AND sender_id=$sender}] {
+                        if {!$here} {
+                            if {[IsSealed $heldSeal] && $seal ne $heldSeal} {
+                                jlog inform "a reaction in $chatJid not taken: it is not sealed as the one it would replace"
+                                return ""
+                            }
+                            if {[IsSealed $seal] && ![IsSealed $heldSeal]} continue
+                        }
                         if {![PatchWins $ts $clock $heldTs $heldClock $heldAfter]} { return "" }
                     }
                 }
@@ -2587,9 +2603,9 @@ tacky::type tacky_messagestore {
                 }
             }
             $db eval {INSERT INTO message_reaction(account_id, chat_jid, target_id,
-                    sender_id, sender_label, is_own, emojis, ts, clock, after_ts)
+                    sender_id, sender_label, is_own, emojis, ts, clock, after_ts, seal)
                 VALUES ($account, $chatJid, $targetId, $senderId, $senderLabel, $isOwn, $emojis, $ts,
-                        $clock, $after)}
+                        $clock, $after, $seal)}
             if {$targetTs eq ""} {
                 CapOrphanReactions $db $account $chatJid $senderId \
                     $MaxOrphanReactionsPerSender $MaxOrphanReactions
@@ -2597,6 +2613,36 @@ tacky::type tacky_messagestore {
             set out $targetTs
         }
         return $out
+    }
+
+    # Whether a set's `seal` names who sealed it.
+    proc IsSealed {seal} { expr {$seal ni {"" -}} }
+
+    # Whether a set sealed by $seal at $ts goes before one by $heldSeal at
+    # $heldTs, both of one reactor and filed under two of a message's ids
+    # before it was stored: as applyReaction weighs them.
+    proc SetWins {seal ts heldSeal heldTs} {
+        if {[IsSealed $seal] ne [IsSealed $heldSeal]} { return [IsSealed $seal] }
+        expr {$ts > $heldTs}
+    }
+
+    # Who sealed our own set on a message (ownReactions), "" for none.
+    method ownReactionSeal {chatJid targetId ownSenderId} {
+        lindex [$self OwnSet $chatJid $targetId $ownSenderId] 1
+    }
+
+    # Our own set on a message went out in the clear after all (message.tcl
+    # SendReactions); its row's stamp where that is news, else "".
+    method ownReactionClear {chatJid targetId} {
+        set targetTs [RefTargetTs $db $account $chatJid $targetId]
+        set targetId [CanonicalId $db $account $chatJid $targetId]
+        set news 0
+        foreach id [TargetIds $db $account $chatJid $targetTs $targetId] {
+            $db eval {UPDATE message_reaction SET seal='-' WHERE account_id=$account
+                AND chat_jid=$chatJid AND target_id=$id AND is_own=1 AND seal != '-'}
+            incr news [$db changes]
+        }
+        if {$news} { return $targetTs }
     }
 
     # --- Polls (urn:fluux:poll:0, polls.tcl) ------------------------------
@@ -2724,15 +2770,23 @@ tacky::type tacky_messagestore {
     # Our own current set on a message, for toggling: the newest one we filed
     # under any of its ids, whatever id of ours it went under (is_own).
     method ownReactions {chatJid targetId ownSenderId} {
+        lindex [$self OwnSet $chatJid $targetId $ownSenderId] 0
+    }
+
+    # {emojis seal} of it, {} for none.
+    method OwnSet {chatJid targetId ownSenderId} {
         set targetTs [RefTargetTs $db $account $chatJid $targetId]
         set targetId [CanonicalId $db $account $chatJid $targetId]
-        set best ""
+        set best {}
         set bestTs ""
         foreach id [TargetIds $db $account $chatJid $targetTs $targetId] {
-            foreach {e t} [$db eval {SELECT emojis, ts FROM message_reaction WHERE account_id=$account
+            foreach {e t seal} [$db eval {SELECT emojis, ts, seal FROM message_reaction WHERE account_id=$account
                     AND chat_jid=$chatJid AND target_id=$id
                     AND (sender_id=$ownSenderId OR is_own=1)}] {
-                if {$bestTs eq "" || $t > $bestTs} { set best $e; set bestTs $t }
+                if {$bestTs eq "" || [SetWins $seal $t [lindex $best 1] $bestTs]} {
+                    set best [list $e $seal]
+                    set bestTs $t
+                }
             }
         }
         return $best
@@ -3799,12 +3853,15 @@ tacky::type tacky_messagestore {
     }
 
     # Per-emoji aggregation of reactions on a displayed message:
-    #   {emoji {reactors {Alice Bob} mine 0|1} ...}
+    #   {emoji {reactors {Alice Bob} mine 0|1 ?unsealed {Bob}?} ...}
+    # `unsealed`: those of them whose set came or went in the clear on a
+    # message read or sent encrypted, where the server may have written it.
     # Each reactor counts once, with its newest set: two sets it filed under
     # two of the message's ids before the message was stored (so before
     # applyReaction could tell they were one) are one reactor's.
     # Each reactor's newest set on the message at $ts, filed under any of
-    # its ids: {sender {label own emojis ts} ...}, the key the reactor's
+    # its ids, a sealed one before a clear one (SetWins):
+    # {sender {label own emojis ts seal} ...}, the key the reactor's
     # stable id (occupant id in a room, bare JID in a 1:1).
     method reactionSets {chatJid ts} {
         set ts [Int $ts]
@@ -3815,19 +3872,23 @@ tacky::type tacky_messagestore {
                 WHERE account_id=$account AND chat_jid=$chatJid}]} { return $latest }
         foreach id [TargetIds $db $account $chatJid $ts ""] {
             if {$id eq ""} continue
-            foreach {sender label own emojis rts} [$db eval {SELECT sender_id, sender_label, is_own,
-                    emojis, ts FROM message_reaction WHERE account_id=$account
+            foreach {sender label own emojis rts seal} [$db eval {SELECT sender_id, sender_label, is_own,
+                    emojis, ts, seal FROM message_reaction WHERE account_id=$account
                     AND chat_jid=$chatJid AND target_id=$id}] {
                 # Ours are one reactor's, whatever id they went under.
                 if {$own} {
                     if {$ours ne "" && $ours ne $sender} {
-                        if {[lindex [dict get $latest $ours] 3] >= $rts} continue
+                        lassign [lrange [dict get $latest $ours] 3 4] heldTs heldSeal
+                        if {![SetWins $seal $rts $heldSeal $heldTs]} continue
                         dict unset latest $ours
                     }
                     set ours $sender
                 }
-                if {[dict exists $latest $sender] && [lindex [dict get $latest $sender] 3] >= $rts} continue
-                dict set latest $sender [list $label $own $emojis $rts]
+                if {[dict exists $latest $sender]} {
+                    lassign [lrange [dict get $latest $sender] 3 4] heldTs heldSeal
+                    if {![SetWins $seal $rts $heldSeal $heldTs]} continue
+                }
+                dict set latest $sender [list $label $own $emojis $rts $seal]
             }
         }
         return $latest
@@ -3838,10 +3899,18 @@ tacky::type tacky_messagestore {
         array set reactors {}
         array set mine {}
         set latest [$self reactionSets $chatJid $ts]
+        array set unsealed {}
+        set encrypted ""
         # In the order the sets arrived, as the rows were read before.
         foreach {sender entry} [concat {*}[lsort -integer -index {1 3} [lmap {k v} $latest { list $k $v }]]] {
-            lassign $entry label own emojis
+            lassign $entry label own emojis - seal
+            if {$seal eq "-" && $encrypted eq ""} {
+                set at [Int $ts]
+                set encrypted [$db exists {SELECT 1 FROM chat_message WHERE account_id=$account
+                    AND chat_jid=$chatJid AND timestamp=$at AND encryption IN ('omemo', 'openpgp')}]
+            }
             foreach e $emojis {
+                if {$seal eq "-" && $encrypted} { lappend unsealed($e) $label }
                 if {![info exists reactors($e)]} {
                     set reactors($e) {}
                     set mine($e) 0
@@ -3854,6 +3923,7 @@ tacky::type tacky_messagestore {
         set agg [dict create]
         foreach e $order {
             dict set agg $e [dict create reactors $reactors($e) mine $mine($e)]
+            if {[info exists unsealed($e)]} { dict set agg $e unsealed $unsealed($e) }
         }
         return $agg
     }
@@ -7101,6 +7171,8 @@ tacky::type tacky_messagestore {
                 dict set reactions $e [dict create \
                     reactors [lsort -unique [concat [dict get $cur reactors] [dict get $r reactors]]] \
                     mine [expr {[dict get $cur mine] || [dict get $r mine]}]]
+                set clear [lsort -unique [concat [dict getdef $cur unsealed {}] [dict getdef $r unsealed {}]]]
+                if {[llength $clear]} { dict set reactions $e unsealed $clear }
             }
         }
         if {[dict size $reactions] > 0} {
@@ -7222,7 +7294,7 @@ proc EphemeralSpan {s} {
 
 # A poll as a host gets it (MessageContent.poll; polls.tcl,
 # poll-fluux-0.md): the stored poll of the row $row and the reactions on it
-# ($sets, messagestore reactionSets: reactor -> {label own emojis ts}),
+# ($sets, messagestore reactionSets: reactor -> {label own emojis ts seal}),
 # tallied by poll-fluux-0.md §7: a reactor votes for each option whose
 # emoji is in its set, on a single-answer poll for the last such option in
 # option order alone. The counts are the creator's once it closed the poll
