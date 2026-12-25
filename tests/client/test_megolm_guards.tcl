@@ -1177,4 +1177,125 @@ test guard-a-line-under-a-forward-of-an-unknown-device-is-marked-until-the-devic
         lappend out [c matrix senderUntrusted $::mgx::ROMEO $ed]
     } -result {0 1 1 0 0}
 
+# Romeo's lines BODIES, sent to a room he has left before juliet's second
+# device came: their stanzas in ::mgx::Log.
+proc ::mgx::archived {bodies} {
+    up
+    room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+    foreach cl {c d} { join $cl $::mgx::ROOM }
+    foreach cl {c d} { $cl matrix set_encrypted -jid $::mgx::ROOM; pump }
+    foreach b $bodies { d message send -chat $::mgx::ROOM?join -body $b; pump }
+    d muc leave -jid $::mgx::ROOM
+    pump
+    set ::mgx::Log [dict get $::mgx::Rooms $::mgx::ROOM log]
+    join e $::mgx::ROOM
+}
+# The stanza S to e as the room's archive has it: from NICK, with what its
+# sender wrote of his JID ("" for nothing).
+proc ::mgx::fromArchive {s nick jid} {
+    set kids [lmap k [dict get $s children] {
+        if {[dict get $k tag] in {stanza-id occupant-id}} continue
+        set k
+    }]
+    lappend kids [j stanza-id -ns urn:xmpp:sid:0 -id srv[incr ::mgx::StanzaSeq] -by $::mgx::ROOM] \
+        [j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-$nick]
+    if {$jid ne ""} { lappend kids [j x -ns http://jabber.org/protocol/muc#user { j item -jid $jid }] }
+    e conn feed [dict replace $s children $kids attrs [dict merge [dict get $s attrs] \
+        [dict create from $::mgx::ROOM/$nick to [full e]]]]
+    pump
+}
+# What e shows of the room: nick, words, sender_fp with romeo's key as `key`, untrusted.
+proc ::mgx::said {} {
+    set ed [dict get [d matrix own_keys] ed25519]
+    lmap r [rows e $::mgx::ROOM?join] {
+        list [jid resource [dict get $r from_jid]] [dict get $r body] [string map [list $ed key] [dict getdef $r sender_fp ""]] \
+            [e message SenderUntrusted [dict get $r from_jid] [dict get $r sender_fp]]
+    }
+}
+
+test guard-the-author-of-a-gone-members-room-line-is-the-sessions-owner-not-the-word-of-the-message \
+    {romeo writes in the room and leaves; juliet's second device reads the archive after, where only the <item jid> says who wrote, as he sent it (Openfire takes it out of nothing): his own word is held to the owner of the key that came over Olm, read and not marked; a line that names juliet instead, or nobody, is not read} \
+    {*}$::mgx::common -body {
+        ::mgx::archived {one two three}
+        foreach s $::mgx::Log jid [list $::mgx::ROMEO $::mgx::JULIET ""] { ::mgx::fromArchive $s romeo-d $jid }
+        ::mgx::said
+    } -result {{romeo-d one key 0}}
+
+test guard-a-gone-members-line-copied-under-another-nick-is-not-a-line-of-that-nick \
+    {romeo's genuine event again in the archive, as somebody else who has left since sent it, still naming romeo: both are marked, whichever is read first; a line that came twice under its own nick is not, nor is one of somebody the room shows} \
+    {*}$::mgx::common -body {
+        ::mgx::archived {one two three}
+        lassign $::mgx::Log one two three
+        ::mgx::fromArchive $one romeo-d $::mgx::ROMEO
+        ::mgx::fromArchive $one mallory $::mgx::ROMEO
+        ::mgx::fromArchive $two mallory $::mgx::ROMEO
+        ::mgx::fromArchive $two romeo-d $::mgx::ROMEO
+        ::mgx::fromArchive $three romeo-d $::mgx::ROMEO
+        ::mgx::fromArchive $three romeo-d $::mgx::ROMEO
+        set out [lrange [::mgx::said] 0 4]
+        ::mgx::join d $::mgx::ROOM
+        ::mgx::fromArchive $three mallory $::mgx::ROMEO
+        lappend out [lindex [::mgx::said] end]
+    } -result {{romeo-d one claimed:key 1} {mallory one claimed:key 1} {mallory two claimed:key 1} {romeo-d two claimed:key 1} {romeo-d three key 0} {mallory three claimed:key 1}}
+
+test guard-a-forward-that-names-a-device-we-know-replaces-one-that-names-none \
+    {our verified device forwards romeo's key with an Ed25519 key that is not his device's, then as it is: the second stands, and the first coming again changes nothing} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        c matrix state -jid $::mgx::ROMEO
+        ::mgx::pump
+        set room !r:x.lit
+        set g [::tacky::olm group new]
+        set in [::tacky::olm inbound new [::tacky::olm group session_key $g]]
+        set d [c matrix Get device/[::mgx::mxid d]/[::mgx::dev d]]
+        set mine [dict replace [c matrix Get device/[::mgx::mxid e]/[::mgx::dev e]] trust verified]
+        set out {}
+        foreach ed [list [string repeat B 43] [dict get $d ed25519] [string repeat B 43]] {
+            c matrix OnForwardedKey [::mgx::mxid e] [::mgx::dev e] $mine [::mgx::M forwarded_room_key $room \
+                [::tacky::olm group id $g] [::tacky::olm inbound export $in 0] [dict get $d curve25519] $ed]
+            lappend out [dict get [::mgx::sessionRow c $g $room] mxid]
+        }
+        set out
+    } -result {{} @romeo:montague.lit @romeo:montague.lit}
+
+test guard-a-to-device-message-leaves-the-inbox-with-what-it-brought \
+    {after the commit that files a room key nothing is left in the inbox on the disk: a death there has no message to open again, and no new session is made for it} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        set ::mgx::left {}
+        proc ::mgx::filed {cmd code res op} {
+            if {[lindex $cmd 1] ne "commit" || ![string match *megolm_in/* $cmd]} return
+            lappend ::mgx::left [llength [lsearch -all -glob [dict keys [[d store] module_prefix [d account_id] matrix]] inbox/*]]
+        }
+        trace add execution [d store] leave ::mgx::filed
+        try {
+            c message send -chat $::mgx::ROMEO -body "one"
+            ::mgx::pump
+        } finally { trace remove execution [d store] leave ::mgx::filed }
+        list [lindex $::mgx::left 0] [::mgx::bodies d $::mgx::JULIET]
+    } -result {0 one}
+
+test guard-a-kept-change-of-a-line-that-is-gone-is-not-sent \
+    {a correction and a reaction made with no stream, and a retraction; the chat is cleared and the process ends: the next one sends the retraction alone, and keeps nothing} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        foreach b {one two} { c message send -chat $::mgx::ROMEO -body $b; ::mgx::pump }
+        d message send -chat $::mgx::JULIET -body "romeo's"
+        ::mgx::pump
+        lassign [lmap r [::mgx::rows c $::mgx::ROMEO] { row_id_of c $::mgx::ROMEO [dict get $r timestamp] }] one two his
+        ::mgx::offline c
+        c message edit -chat $::mgx::ROMEO -id $one -body "changed"
+        c message react -chat $::mgx::ROMEO -id $his -emoji 👍
+        c message retract -chat $::mgx::ROMEO -id $two
+        c message clear_history -chat $::mgx::ROMEO
+        set out [c matrix KeyCount job]
+        foreach v {SendQ SendBusy} { set [lindex [c matrix info vars $v] 0] [dict create] }
+        foreach v {Ns Sub St} { set [lindex [c matrix info vars $v] 0] [dict create] }
+        c matrix Load
+        ::mgx::up c
+        ::mgx::settle
+        lappend out [lmap r [::mgx::rows d $::mgx::JULIET] { list [dict get $r body] [dict get $r retracted] }] \
+            [::mgx::reactionsOn d $::mgx::JULIET] [c matrix KeyCount job]
+    } -result {3 {{one 0} {{} 1} {romeo's 0}} {{} {} {}} 0}
+
 cleanupTests

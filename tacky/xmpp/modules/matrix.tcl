@@ -2319,7 +2319,7 @@ tacky::type tacky_matrix {
             $self Query [list $sender] [mymethod OnOlmQueried $sender $content $key]
             return [expr {$key ne "" ? "wait" : ""}]
         }
-        $self OpenOlm $sender $content $b $found
+        $self OpenOlm $sender $content $b $found $key
         return
     }
 
@@ -2333,13 +2333,13 @@ tacky::type tacky_matrix {
             $self AsideTrim
             return
         }
-        if {[catch {$self OlmQueried $sender $content} err]} {
+        if {[catch {$self OlmQueried $sender $content $key} err]} {
             jlog inform "matrix: an Olm message from $sender dropped: $err"
         }
         $self ItemDone $key $sender
     }
 
-    method OlmQueried {sender content} {
+    method OlmQueried {sender content key} {
         set id [::tacky::olm account identity $Acc]
         set b [::tacky::xmpp::matrix::olm_body $content [dict get $id curve25519]]
         set found [$self DeviceByCurve $sender [dict get $b sender_key]]
@@ -2347,10 +2347,11 @@ tacky::type tacky_matrix {
             jlog inform "matrix: an Olm message from an unknown device of $sender dropped"
             return
         }
-        $self OpenOlm $sender $content $b $found
+        $self OpenOlm $sender $content $b $found $key
     }
 
-    method OpenOlm {sender content b found} {
+    # KEY is its inbox/ row, "" for none.
+    method OpenOlm {sender content b found {key ""}} {
         lassign $found dev d
         set sk [dict get $b sender_key]
         set id [::tacky::olm account identity $Acc]
@@ -2404,7 +2405,9 @@ tacky::type tacky_matrix {
         }
         # The ratchet, and what the message brought, in one commit (rule 5): a
         # device that dies between two would have moved past a room key it
-        # does not have, its message in the inbox opening no more.
+        # does not have, its message in the inbox opening no more. That row
+        # goes with it: found again, it would read as a broken session.
+        if {$key ne "" && [$self Has $key]} { lappend ops [$self DelOp $key] }
         set Along $ops
         try {
             $self OlmSays $sender $dev $d $plain $id
@@ -2595,7 +2598,9 @@ tacky::type tacky_matrix {
     # key from its sender gives way to its own at an earlier index alone.
     # With a forward among the two, the earlier one is taken only when it is
     # provably the same session (SameRatchet), and it brings its ratchet
-    # alone: whose the session is stays said by the sender's own key.
+    # alone: whose the session is stays said by the sender's own key. Of two
+    # forwards that name different Ed25519 keys for it, the one whose device
+    # we know by both its keys stands, the first where that tells nothing.
     method KeyOver {old new} {
         if {[dict get $new backup] || [dict getdef $old backup 0]} { return $new }
         set oldFwd [dict getdef $old forwarded 0]
@@ -2608,6 +2613,7 @@ tacky::type tacky_matrix {
             return $new
         }
         if {$newFwd} {
+            if {$oldFwd && !$sameEd && [dict getdef $old mxid ""] eq "" && [dict get $new mxid] ne ""} { return $new }
             if {$newAt >= $oldAt || !$sameEd || ![SameRatchet $new $old]} { return "" }
             return [dict replace $old pickle [dict get $new pickle] first_index $newAt]
         }
@@ -2701,6 +2707,37 @@ tacky::type tacky_matrix {
         if {[dict getdef $rec backup 0]} { return backup }
         dict get $rec ed25519
     }
+
+    # FpOf for the line STANZA (facts F) of CHAT. The owner of the session's
+    # key is proven, and is whom the line names. Whose nick it stands under
+    # is the message's word alone where the room never showed us that
+    # occupant (NativeAuthor's last resort: Openfire's archive keeps what the
+    # sender wrote there), so a member could send another's genuine event
+    # again under his own nick. Where one event is a line of two nicks, both
+    # get `claimed:` before the key, but one the room showed.
+    method RowFp {rec stanza chat f} {
+        set fp [$self FpOf $rec]
+        if {$fp eq "backup" || ![dict getdef $f native 0]
+                || [xsearch $stanza -get @type] ne "groupchat" || [$self ShownJid $stanza $chat] ne ""} {
+            return $fp
+        }
+        set nick [jid resource [xsearch $stanza -get @from]]
+        set others [lmap row [$client message messagestore rowsByTarget $chat [dict get $f id]] {
+            if {[RowNick $row] eq $nick} continue
+            set row
+        }]
+        if {![llength $others]} { return $fp }
+        jlog inform "matrix: one event of $chat stands under $nick and under another nick"
+        foreach row $others {
+            if {[dict get $row sender_fp] ne $fp || [$self ShownAs $chat [RowNick $row] \
+                    [dict getdef $row occupant_id ""]] ne ""} continue
+            set ts [$client message messagestore matrixRemarked $chat [dict get $row timestamp] claimed:$fp $fp]
+            if {$ts ne ""} { $client message EmitMessagePatch $chat $ts }
+        }
+        return claimed:$fp
+    }
+    # The nick a room's row stands under.
+    proc RowNick {row} { jid resource [dict get $row from_jid] }
 
     method OnForwardedKey {sender dev d c} {
         # Only from an own device the user trusts (rule 4).
@@ -4434,6 +4471,12 @@ tacky::type tacky_matrix {
             set q [dict getdef $SendQ $c {}]
             if {[lsearch -exact [lmap j $q { dict get $j oid }] [dict get $job oid]] >= 0} continue
             set row [$self JobTarget $c $job]
+            # What it was to change is not here any more (deleted, the chat
+            # cleared or removed): it goes no more. A retraction does.
+            if {$row eq "" && ([dict get $job kind] eq "edit" || [dict getdef $job react ""] ne "")} {
+                $self Del $k
+                continue
+            }
             if {$row ne "" && [dict get $row own_id] ne "" && [dict get $row server_status] in {pending uploading}
                     && [lsearch -exact [lmap j $q { dict get $j oid }] [dict get $row own_id]] < 0} {
                 dict set held $c 1
@@ -5521,7 +5564,7 @@ tacky::type tacky_matrix {
                 }
             }
         }
-        $self Plaintext $stanza $f $chat $room [dict get $r plain] [$self FpOf $rec] $ctx
+        $self Plaintext $stanza $f $chat $room [dict get $r plain] [$self RowFp $rec $stanza $chat $f] $ctx
     }
 
     # Why a decrypted Megolm event may not stand as its stanza has it, as
@@ -5924,7 +5967,8 @@ tacky::type tacky_matrix {
         if {[dict getdef $f native 0]} { $self NativeOpened $chat $room $f }
         $self NoteSeen $k [dict get $r index] [dict get $f id]
         set rowTs [dict get $row timestamp]
-        set node [$self Plaintext $stanza $f $chat $room [dict get $r plain] [$self FpOf $rec] inplace]
+        set fp [$self RowFp $rec $stanza $chat $f]
+        set node [$self Plaintext $stanza $f $chat $room [dict get $r plain] $fp inplace]
         if {$node eq ""} {
             $self Handled $chat $rowTs
             return
@@ -5958,7 +6002,7 @@ tacky::type tacky_matrix {
             sticker [expr {[xsearch $node sticker -ns urn:xmpp:stickers:0 -get node] ne ""}] \
             mentions [$client message MessageMentions $chat $node $body {}]]
         set ts [$client message messagestore matrixOpened $chat $rowTs $body \
-            [$self FpOf $rec] [::tacky::core::xml::write $node] $replyId $columns]
+            $fp [::tacky::core::xml::write $node] $replyId $columns]
         if {$ts ne ""} {
             # A file's share: its attachment on the row too.
             set atts [ExtractSfsAttachments $node $body]
@@ -8627,6 +8671,20 @@ tacky::type tacky_matrix {
         {*}$cmd ok $id
     }
 
+    # The real JID the room itself showed for the occupant who wrote STANZA,
+    # "" for none.
+    method ShownJid {stanza chat} {
+        $self ShownAs $chat [jid resource [xsearch $stanza -get @from]] \
+            [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
+    }
+    method ShownAs {chat nick occ} {
+        set room [Bare $chat]
+        set real ""
+        if {$occ ne ""} { catch {set real [$client muc OccupantJid $room $occ]} }
+        if {$real eq ""} { catch {set real [$client muc RealJid $room $nick]} }
+        return $real
+    }
+
     # The user id of who wrote a native stanza: ours for our own copy, a 1:1
     # peer's by its JID, a room occupant's by the real JID the room shows
     # for it (in the stanza, among the occupants, or by its occupant id).
@@ -8642,12 +8700,8 @@ tacky::type tacky_matrix {
         # jid/> only after them (an archived message whose author left): it
         # is what the sender wrote unless the room strips it, and taken
         # first it let a member show another member's genuine event under
-        # its own nick (FR13 C6).
-        set room [Bare $chat]
-        set real ""
-        set occ [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
-        if {$occ ne ""} { catch {set real [$client muc OccupantJid $room $occ]} }
-        if {$real eq ""} { catch {set real [$client muc RealJid $room [jid resource $from]]} }
+        # its own nick (FR13 C6; what is left of that, RowFp).
+        set real [$self ShownJid $stanza $chat]
         if {$real eq ""} { set real [xsearch $stanza x -ns http://jabber.org/protocol/muc#user item -get @jid] }
         if {$real eq "" || [catch {jid norm [jid bare $real]} rb]} { return "" }
         $self MxidOfJid $rb
@@ -8896,7 +8950,9 @@ tacky::type tacky_matrix {
     method OnOmemoTrustEvent {args} { $self OnOmemoTrust [dict getdef $args -jid ""] }
 
     # The user id of the device whose Ed25519 key is ED ("" for none here).
+    # (A row's sender_fp may say it is only claimed, RowFp.)
     method MxidOfEd {ed} {
+        if {[string match claimed:* $ed]} { set ed [string range $ed 8 end] }
         foreach k [lrange [lsort [dict keys [dict getdef $Ed $ed {}]]] 0 0] {
             return [join [lrange [split $k /] 1 end-1] /]
         }

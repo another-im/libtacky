@@ -5126,13 +5126,14 @@ tacky::type tacky_messagestore {
 
     # A Matrix row opened under a key backup's copy of its session
     # (sender_fp `backup`) whose session a vouched key replaced: its
-    # sender_fp the sending device's now (matrix.tcl Remark). Answers its
-    # timestamp, "" for none.
-    method matrixRemarked {chatJid ts senderFp} {
+    # sender_fp the sending device's now (matrix.tcl Remark); or one under
+    # the sender_fp WAS that another occupant's line repeats (RowFp). Answers
+    # its timestamp, "" for none.
+    method matrixRemarked {chatJid ts senderFp {was backup}} {
         set ts [Int $ts]
         $db eval {UPDATE chat_message SET sender_fp=$senderFp
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
-              AND encryption='matrix' AND sender_fp='backup'}
+              AND encryption='matrix' AND sender_fp=$was}
         expr {[$db changes] ? $ts : ""}
     }
 
