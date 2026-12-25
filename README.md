@@ -20,7 +20,7 @@ Version 1.5-rc3. Licence GPL-3.0-only.
   tacky-media.
 
 The API is described once, in `schema/tacky.schema.json`: 74 modules, 716
-methods, 267 events, 270 types. **[HANDBOOK.md](HANDBOOK.md)** documents all
+methods, 267 events, 271 types. **[HANDBOOK.md](HANDBOOK.md)** documents all
 of it, with the Tcl reference and the guides under `docs/`. The handbook
 (`make handbook`) and the host bindings are generated from the schema.
 
@@ -134,7 +134,7 @@ Of the specifications, 21 are marked DONE: a maintainer has checked them by
 hand. The others are tested by the suites above alone.
 
 <!-- stats:summary -->
-215,913 lines of code, 341,711 lines of tests (45,253 of them integration suites), 17,088 test cases. Coverage: Tcl 98.6 % procs · Rust 98.5 % lines · C 97.3 % lines (`make coverage-all` on 2026-12-25 at commit `88232b2f1`).
+215,907 lines of code, 341,725 lines of tests (45,253 of them integration suites), 17,088 test cases. Coverage: Tcl 98.6 % procs · Rust 98.5 % lines · C 97.3 % lines (`make coverage-all` on 2026-12-25 at commit `88232b2f1`).
 <!-- /stats:summary -->
 
 ## Building

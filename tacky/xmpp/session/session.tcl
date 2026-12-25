@@ -342,8 +342,6 @@ proc ::tacky::xmpp::session::Settings {args} {
     return $cfg
 }
 
-# Returns whether it dials now: 0 when the host said there is no network
-# (`online`) and the dial waits for one (liveness.tcl HoldDial).
 proc ::tacky::xmpp::session::connect {S} {
     Check $S
     if {[Get $S config] eq ""} {
@@ -355,10 +353,9 @@ proc ::tacky::xmpp::session::connect {S} {
     Set $S auth_transient 0
     sasl::RawUnborne $S
     liveness::HostDial $S
-    set held [liveness::HoldDial $S]
-    if {!$held} { session::Dial $S }
+    session::Dial $S
     liveness::Settle $S
-    return [expr {!$held}]
+    return
 }
 
 proc ::tacky::xmpp::session::close {S} {

@@ -92,7 +92,10 @@ namespace eval ::tacky::xmpp::session::liveness {
     # word can be late by tens of seconds (an Android phone's "no network"
     # while the socket lived, its "network back" 17-21 s after the network
     # was), and a resume missed by a ten-minute hedge is a fresh bind and
-    # its whole catch-up later. Past the window the hedge is
+    # its whole catch-up later. A connection the host asked for (`connect`)
+    # that has not come up yet is tried by the same steps: a process a push
+    # woke must not wait ten minutes on a wrong word. Past the window
+    # (HOLD_WINDOW when nothing is held) the hedge is
     # the one above. A dial with no network under it fails at once.
     variable OFFLINE_HOLD {5000 10000 20000 60000}
     variable HOLD_WINDOW 300000
@@ -157,7 +160,7 @@ proc ::tacky::xmpp::session::liveness::Init {S} {
         redial_now 0 srtt "" probe "" probe_failed 0 ack_due "" ack_holds 0 resume_asked "" \
         last_read 0 last_sent 0 last_wall 0 last_mono 0 heard_wall 0 slept 0 ping_id "" pings 0 online 1 \
         timer "" timer_at "" hold_until "" hold_n 0 streak "" conflicts {} \
-        rerolled "" reroll 0]
+        rerolled "" reroll 0 asked 0]
 }
 
 # The deadlines of one connection, gone with it.
@@ -237,6 +240,7 @@ proc ::tacky::xmpp::session::liveness::Ready {S} {
         P $S streak ""
     }
     Set $S attempt 0
+    P $S asked 0
     HoldOver $S
 }
 
@@ -403,14 +407,15 @@ proc ::tacky::xmpp::session::liveness::OfflineRetry {S} {
 }
 
 # The next hedge dial of an offline hold, from now: OFFLINE_HOLD's next
-# entry while a resume id is held and the hold is inside the server's
-# resumption window (from the hold's start, whatever dials failed since),
+# entry while a resume id is held, or the host's own dial has not come up
+# yet (`asked`), and the hold is inside the server's resumption window
+# (from the hold's start, whatever dials failed since),
 # else OfflineRetry. Never later than OfflineRetry.
 proc ::tacky::xmpp::session::liveness::Hedge {S now} {
     variable OFFLINE_HOLD
     variable HOLD_WINDOW
     set long [OfflineRetry $S]
-    if {![sm::Resumable $S]} { return $long }
+    if {![sm::Resumable $S] && ![G $S asked]} { return $long }
     set until [G $S hold_until]
     if {$until eq ""} {
         set window [sm::Window $S]
@@ -524,12 +529,15 @@ proc ::tacky::xmpp::session::liveness::Ended {S kind {serr ""} {more 0}} {
     return [list redial $delay $atonce $attempt]
 }
 
-# The host dials (`connect`): the replaced streams counted toward giving up
-# (Ended) are forgotten.
+# The host dials (`connect`), at once, whatever it said of the network: the
+# replaced streams counted toward giving up (Ended) are forgotten, and an
+# offline hold's steps begin again (Hedge).
 proc ::tacky::xmpp::session::liveness::HostDial {S} {
     P $S conflicts {}
     P $S rerolled ""
     Set $S round 0
+    P $S asked 1
+    HoldOver $S
 }
 
 # Whether the end Ended just judged asks for another resource (taken once).
@@ -624,13 +632,8 @@ proc ::tacky::xmpp::session::liveness::Online {S on} {
         return 1
     }
     if {$state eq "offline"} { return 0 }
-    HoldOffline $S
-    return 1
-}
-
-# A dial or a wait with no network under it: given up for `offline`, the
-# session held, the hedge timer running.
-proc ::tacky::xmpp::session::liveness::HoldOffline {S} {
+    # A dial or a wait with no network under it: given up for `offline`,
+    # the session held, the hedge timer running.
     session::Abandon $S
     Set $S attempt 0
     P $S redial_now 0
@@ -641,14 +644,6 @@ proc ::tacky::xmpp::session::liveness::HoldOffline {S} {
     P $S next_attempt [expr {$now + $hedge}]
     session::SetState $S offline
     session::Log $S info "no network, says the host: holding the session, a dial of our own in ${hedge}ms"
-}
-
-# Whether the host's own dial (`connect`) waits as an offline session does,
-# the host having said there is no network: a hedge, no lock. One that
-# waits already goes on with the hedge it has.
-proc ::tacky::xmpp::session::liveness::HoldDial {S} {
-    if {[G $S online]} { return 0 }
-    if {[Get $S state] ne "offline"} { HoldOffline $S }
     return 1
 }
 

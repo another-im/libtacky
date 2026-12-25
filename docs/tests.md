@@ -49,9 +49,9 @@ cases no server runs. `make stats` regenerates it, from a
 |  | Rust | `tacky-openpgp`: OpenPGP over rPGP for XEP-0373 and XEP-0374, with a bound on what a hostile key or message costs, with a C ABI | 1,304 | 1,206 | 95.0 % lines |
 | **otr** | C | `ext/otr`: the `tacky::otr` binding; the protocol is tacky/xmpp's | 662 | 154 | 99.1 % lines |
 |  | Rust | `tacky-otr`: OTR version 3's DSA keys, AKE keys, data keys and SMP, with a C ABI | 1,537 | 1,115 | 99.6 % lines |
-| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 152,026 | 293,545 | 98.7 % procs |
+| **xmpp** | Tcl | `tacky/xmpp`: the session, the client modules, the XEP-0114 component, the in-process test driver | 152,020 | 293,559 | 98.7 % procs |
 | everything else | C, Tcl, Python, sh, make, CMake | embed/, examples/, tools/, test runner, build files; not in the total | 14,118 | 10,705 | -- |
-| **total** (without *everything else*) | Tcl 159,859 · C/C++ 28,385 · Rust 27,669 | | **215,913** | **341,711** | Tcl 98.6 % procs · Rust 98.5 % lines · C 97.3 % lines |
+| **total** (without *everything else*) | Tcl 159,853 · C/C++ 28,385 · Rust 27,669 | | **215,907** | **341,725** | Tcl 98.6 % procs · Rust 98.5 % lines · C 97.3 % lines |
 
 *code*: lines of code, no blanks, comments or generated files. *tests*: lines of test code for that part. The total leaves out *everything else*. *coverage*: Tcl counts procedures called, Rust and C count lines run, from the `make coverage-all` run on 2026-12-25 at commit `88232b2f1`.
 <!-- /stats:architecture -->

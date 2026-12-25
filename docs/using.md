@@ -193,12 +193,13 @@ first connection, restore with `enable` 0 (since 1.5.0):
 
 1. `storage import` with `enable` 0. Every account is restored disabled, and
    none connects. The reply's `enabled` lists the accounts that were enabled
-   in the backup.
+   in the backup. Nothing else says it, so store the list until step 3 is
+   done.
 2. `account set` with the route, for each account that needs one.
 3. `account enable` for each account in that list.
 
-Do not use `conn set_online` for this. It says whether there is a network,
-and an account that waits for one still tries by itself after a minute.
+Do not use `conn set_online` for this. It says whether there is a network and
+does not hold back an account's first connection.
 
 ### Two tiers
 

@@ -57,6 +57,6 @@ has `relink` set to 1; link the device again.
 - `account disable` disconnects and keeps the account.
 - `conn suspend` and `conn resume` are for an app going to the background.
 - `conn set_online` tells the sessions whether there is a network. It does not
-  keep an account offline: without a network a session still tries every
-  minute, or every ten minutes while the app is inactive. An account that
-  must not connect has to be disabled.
+  keep an account offline: an account that is enabled, restored or resumed
+  tries to connect at once all the same. An account that must not connect has
+  to be disabled.

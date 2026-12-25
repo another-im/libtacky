@@ -1546,7 +1546,7 @@ tacky::type tacky_type {
     #   conn set_online -online 0|1 ?-acc A?   whether the host has a network
     #                                   (session/liveness.tcl); remembered likewise.
     #                                   A word about the network, no lock: a
-    #                                   dial waits for it a minute (ten away);
+    #                                   first dial goes at once all the same;
     #                                   what must not dial is disabled
     #
     # Each replies with the number of accounts it did something to. While the
@@ -1617,7 +1617,7 @@ tacky::type tacky_type {
         if {$locked} { return 0 }
         set n 0
         # The word on the network is told to a disabled account's client too,
-        # if it is built: enabled later, it dials by it.
+        # if it is built: enabled later, its session knows it.
         set which [expr {$method eq "set_online" ? {} : {-enabled 1}}]
         foreach jid [$self account list {*}$which] {
             set client [$account live_client -acc $jid]
