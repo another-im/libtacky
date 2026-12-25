@@ -548,8 +548,8 @@ tacky::type tacky_client {
         if {[$conn state] eq "disconnected"} { return "" }
         $self CallsLeftUndecided
         if {[$self has muc]} {
-            foreach {room nick} [$muc Occupancies] {
-                catch {$conn write [j presence -to $room/$nick -type unavailable]}
+            foreach {room as} [$muc Occupancies] {
+                catch {$conn write [j presence -to $room/$as -type unavailable]}
             }
         }
         # Anything the conn delivers before the next client has it is held
@@ -2828,15 +2828,16 @@ tacky::type tacky_client {
                 dict set rooms [jid norm [dict get $bm jid]] [dict get $bm nick]
             }
             foreach r [$muc SubscribedRooms] { dict set rooms [jid norm $r] "" }
-            dict for {room nick} [$muc Occupancies] {
+            # ($as, for `nick` is this client's own module)
+            dict for {room as} [$muc Occupancies] {
                 if {[$muc IsHidden $room]} { dict unset rooms $room; continue }
-                dict set rooms $room $nick
+                dict set rooms $room $as
             }
-            dict for {room nick} $rooms {
-                if {$nick eq ""} { catch {set nick [$muc my_nick -jid $room]} }
+            dict for {room as} $rooms {
+                if {$as eq ""} { catch {set as [$muc my_nick -jid $room]} }
                 set o ""
                 catch {set o [$message MyOccupantIdFor $room]}
-                dict set rooms $room [dict create nick $nick occupant_id $o]
+                dict set rooms $room [dict create nick $as occupant_id $o]
             }
         } err]} {
             jlog warn "call inbox: the rooms were not read for the call tier's hints: $err" -obj $self

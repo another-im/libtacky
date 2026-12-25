@@ -4194,3 +4194,20 @@ test kill-an-unreadable-message-told-before-the-open-client-alerts-anew \
         lappend out [told_quiet]
     } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" \
     -result {{{not_for_us 0} {not_for_us 1}} {{not_for_us 0}}}
+
+test kill-the-open-client-still-knows-names-in-a-room \
+    {what the locked tier starts from written while we are in a room: the open client still names people} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [walktest_full_with_cursor]
+        $a muc join -jid room@muc.example.com -nick Ann
+        $a conn feed [j presence -from room@muc.example.com/Ann -to alice@example.com/res {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -affiliation member -role participant
+                j status -code 110
+            }
+        }]
+        set was [$a nick Name peer@example.com]
+        $a CallInboxHints
+        expr {[$a nick Name peer@example.com] eq $was}
+    } -result 1
