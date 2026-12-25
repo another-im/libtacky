@@ -87,6 +87,10 @@ namespace eval ::test::eph_int {
         set ju [tacky client $JULIET]
         $ro omemo set_enabled -jid $JULIET -value 1
         $ju omemo set_enabled -jid $ROMEO -value 1
+        # Asked for, not only waited for: Openfire sends our second device no
+        # list its contact published before, and a client reads one it lacks
+        # when it writes to the chat.
+        $B omemo prepare_chat -jid $JULIET
         foreach {c peer jid} [list $ro $ju $JULIET $ju $ro $ROMEO $B $ju $JULIET $ju $B $ROMEO $ro $B $ROMEO $B $ro $ROMEO] {
             waitUntil {[$peer omemo device_id] ni {"" 0}
                 && [$peer omemo device_id] in [$c omemo device_list -jid $jid]} 40000
