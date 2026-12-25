@@ -760,4 +760,48 @@ test guard-a-room-key-survives-a-death-while-it-is-taken \
         list [expr {[llength $::mgx::Snap] > 2}] $lost
     } -result {1 0}
 
+test guard-a-fallback-key-made-anew-is-published-before-the-old-one-goes \
+    {a live claim over the rate finds the fallback key a week old and makes another: a day later, the old one let go, what a peer seals to the key of our item still opens} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        c matrix SetA fb_at [expr {[clock milliseconds] - 8 * 86400000}]
+        set keep $::tacky::xmpp::client::matrix::CLAIM_PER_MIN
+        set ::tacky::xmpp::client::matrix::CLAIM_PER_MIN 0
+        try {
+            c conn feed [j iq -type get -id q1 -from $::mgx::ROMEO/garden -to [::mgx::full c] {
+                j claim -ns $::mgx::NS { j key -device [::mgx::dev c] }
+            }]
+            ::mgx::pump
+        } finally { set ::tacky::xmpp::client::matrix::CLAIM_PER_MIN $keep }
+        c matrix Tick [expr {[clock milliseconds] + 86400001}]
+        ::mgx::offline c
+        ::mgx::on d
+        d message send -chat $::mgx::JULIET -body "by the fallback key"
+        ::mgx::pump
+        ::mgx::up c
+        ::mgx::replay c
+        ::mgx::bodies c $::mgx::ROMEO
+    } -result {{by the fallback key}}
+
+test guard-a-fallback-key-is-replaced-weekly-in-a-long-session \
+    {a session that has lasted a week: the item gets another fallback key at the next tick; the old one is not let go while the server has not taken the item, and is a day after it has} \
+    {*}$::mgx::common -body {
+        ::mgx::up c
+        set item { xsearch [dict get $::mgx::Pep $::mgx::JULIET $::mgx::NS [::mgx::dev c]] device fallback -get body }
+        set old [eval $item]
+        c matrix SetA fb_at [expr {[clock milliseconds] - 8 * 86400000}]
+        dict set ::mgx::Forbid "" internal-server-error
+        dict set ::mgx::Forbid $::mgx::JULIET internal-server-error
+        c matrix Tick
+        ::mgx::pump
+        c matrix Tick [expr {[clock milliseconds] + 86400001}]
+        set out [list [expr {[eval $item] eq $old}] [expr {[c matrix A fb_prev_at] > 0}]]
+        set ::mgx::Forbid {}
+        c matrix PublishDevice
+        ::mgx::pump
+        lappend out [expr {[eval $item] eq $old}] [expr {[c matrix A fb_prev_at] > 0}]
+        c matrix Tick [expr {[clock milliseconds] + 86400001}]
+        lappend out [c matrix A fb_prev_at]
+    } -result {1 1 0 1 0}
+
 cleanupTests

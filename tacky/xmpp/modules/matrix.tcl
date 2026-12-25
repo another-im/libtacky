@@ -1531,9 +1531,14 @@ tacky::type tacky_matrix {
         }
         $self AsideDue $now
         $self AskDue
+        # A fallback key a week old is replaced in a long session too.
+        if {$Live && $Acc ne "" && [$self A fb_at 0] > 0
+                && $now - [$self A fb_at 0] >= $::tacky::xmpp::client::matrix::FALLBACK_ROTATE_MS} {
+            $self PublishDevice
+        }
         # The previous fallback key forgotten after a day.
         set at [$self A fb_prev_at 0]
-        if {$Acc ne "" && $at > 0 && $now - $at >= $::tacky::xmpp::client::matrix::FALLBACK_KEEP_MS} {
+        if {$Acc ne "" && $at > 0 && [$self A fallback_published 0] && $now - $at >= $::tacky::xmpp::client::matrix::FALLBACK_KEEP_MS} {
             catch {::tacky::olm account forget_fallback_key $Acc}
             set a [$self Get account]
             dict set a fb_prev_at 0
@@ -6739,6 +6744,8 @@ tacky::type tacky_matrix {
             dict set a fb_at $now
             dict set a fallback_published 0
             $self SaveAccount account $a
+            # Whoever asked for it, our item has it next.
+            $self Later PublishDevice
         }
         dict get $a fb_json
     }
@@ -6784,6 +6791,10 @@ tacky::type tacky_matrix {
         catch {::tacky::olm account mark_published $Acc}
         set a [$self Get account]
         dict set a pep_hash $hash
+        # The one replaced goes a day after its successor is on the node.
+        if {![dict getdef $a fallback_published 0] && [dict getdef $a fb_prev_at 0] > 0} {
+            dict set a fb_prev_at [tacky::clock milliseconds]
+        }
         dict set a fallback_published 1
         set old [dict getdef $a pep_retract ""]
         dict unset a pep_retract
