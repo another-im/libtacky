@@ -1764,7 +1764,10 @@ tacky::type tacky_matrix {
     # One <user/> of a <keys-query> answer into user/ and device/ rows. A
     # device whose Ed25519 key changed under its id is blocked (<KeyChanged>);
     # one seen first on a verified user is <NewDevice>.
-    method TakeUserKeys {u} {
+    # CHANGED 1: what the caller keeps beside the keys (a binding) did. The
+    # rooms' hosts hear <Members> only of a read that changed something: the
+    # nodes of all contacts are read at a sign-in.
+    method TakeUserKeys {u {changed 0}} {
         set mxid [xsearch $u -get @id]
         if {![regexp {^@[^:]+:.+$} $mxid]} return
         set text [xsearch $u -get body]
@@ -1836,6 +1839,10 @@ tacky::type tacky_matrix {
         dict set user stream_id [xsearch $u -get @stream_id]
         dict set user fetched_at [expr {$fresh ? $now : 0}]
         dict set user fresh $fresh
+        set was [$self Get user/$mxid]
+        foreach f {verified master self} {
+            if {[dict getdef $was $f -] ne [dict get $user $f]} { set changed 1 }
+        }
         lappend ops [$self PutOp user/$mxid $user]
         set seen {}
         set trustTold {}
@@ -1884,7 +1891,10 @@ tacky::type tacky_matrix {
                 dict set d trust unverified
                 dict set d verified_by ""
             }
-            lappend ops [$self PutOp device/$mxid/$dev $d]
+            if {$d ne [$self Get device/$mxid/$dev]} {
+                set changed 1
+                lappend ops [$self PutOp device/$mxid/$dev $d]
+            }
             if {$old ne "" && [dict get $old trust] ne [dict get $d trust]} {
                 lappend trustTold $dev [dict get $d trust]
             }
@@ -1898,6 +1908,7 @@ tacky::type tacky_matrix {
             set dev [lindex [split $k /] end]
             if {$dev ni $seen && !($mxid eq [$self OwnMxid] && $dev eq [$self OwnDevice])} {
                 set gone [$self Get $k]
+                set changed 1
                 lappend ops [$self DelOp $k] [$self PutOp devgone/$mxid/$dev [dict create \
                     ed25519 [dict get $gone ed25519] curve25519 [dict get $gone curve25519] \
                     trust [dict get $gone trust] verified_by [dict getdef $gone verified_by ""] \
@@ -1907,6 +1918,11 @@ tacky::type tacky_matrix {
         }
         $store commit $ops
         foreach {dev t} $trustTold { $client emit matrix <DeviceTrust> -mxid $mxid -device $dev -trust $t }
+        if {$changed} { $self MembersTold $mxid }
+    }
+
+    # The hosts of the rooms MXID is in: what they show of it changed.
+    method MembersTold {mxid} {
         foreach room [$self RoomsOf $mxid] {
             set jid [dict getdef [$self Get room/$room] jid ""]
             if {$jid ne ""} { $client emit matrix <Members> -jid $jid }
@@ -7385,7 +7401,7 @@ tacky::type tacky_matrix {
         if {[llength $ops]} { $store commit $ops }
         set obj [${J}::jput $obj device_keys $dks]
         set u [j user -id $mxid -fresh 1 -native 1 -body [${J}::jtext $obj]]
-        if {[catch {$self TakeUserKeys $u} err]} {
+        if {[catch {$self TakeUserKeys $u [expr {[llength $ops] > 0}]} err]} {
             jlog inform "matrix: the keys of $mxid were not taken: $err"
             {*}$cmd 0
             return
@@ -8829,6 +8845,12 @@ tacky::type tacky_matrix {
         list $od [dict getdef $v trust ""] [dict getdef $v verified 0]
     }
 
+    # The OMEMO key that device DEV's binding waited for was asked for.
+    method BindingHeard {mxid dev} {
+        $self BindingsOf $mxid
+        if {[$self Has device/$mxid/$dev] && [dict get [$self BindingOf $mxid $dev] bound]} { $self MembersTold $mxid }
+    }
+
     # Device DEV's binding checked both ways and, when it holds, one trust
     # decision made of the two: {omemo_device N bound 0|1}.
     method BindingOf {mxid dev} {
@@ -8845,7 +8867,7 @@ tacky::type tacky_matrix {
         if {$idkey eq ""} {
             # Its OMEMO key is not here: asked (at most once a minute), and
             # the binding judged again when it came.
-            catch {$client omemo VoiceVouch $jid $od "" "" [mymethod BindingsOf $mxid]}
+            catch {$client omemo VoiceVouch $jid $od "" "" [mymethod BindingHeard $mxid $dev]}
             return $unbound
         }
         if {[catch {
