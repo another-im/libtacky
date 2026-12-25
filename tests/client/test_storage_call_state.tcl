@@ -1861,6 +1861,43 @@ test keep-the-ver-on-the-wire-is-answered-in-either-tier \
             [expr {[keep_asked_caps [t client alice@example.com] $ver] == $full}]
     } -result {1 1 1}
 
+test keep-encrypt-and-split-hand-the-stream-on \
+    {turning encryption on and splitting the store under a signed-in account keep its stream: no dial, no close, no second presence, the ver it said answered; a call going on is ended with its stream, as before} \
+    -setup {
+        callstate_stub_tacky
+        mockconn::install
+        jlog configure -logproc {apply {{opts} {}}}
+        lassign [callstate_dirs] cfg data cache
+        tacky_type create ::t -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        set K2 [::tacky::core::keyring::random 32]
+        callstate_account alice@example.com
+    } -cleanup {
+        catch {t destroy}
+        mockconn::uninstall
+        catch {rename ::tacky {}}
+        jlog configure -logproc ""
+        file delete -force $cfg
+    } -body {
+        set a [callstate_ready alice@example.com]
+        set ver [dict get [$a caps own] ver]
+        set full [keep_asked_caps $a $ver]
+        $a conn clear
+        set connects [$a conn get_connects]
+        t storage encrypt -passphrase hunter2
+        t storage split -passphrase hunter2 -mainKey $K2
+        set b [t client alice@example.com]
+        set out [list [t storage state] [$b tier] [$b conn state] \
+            [expr {[$b conn get_connects] - $connects}] [$b conn get_closed] \
+            [keep_words [$b conn get_written]] [keep_asked_roster [$b conn get_written]] \
+            [expr {[keep_asked_caps $b $ver] == $full}]]
+        $b calls start -to carol@example.com
+        set bound [$b conn cget -bound-jid]
+        t storage decrypt
+        set d [t client alice@example.com]
+        lappend out [t storage state] $bound [$d conn cget -bound-jid]
+    } -result {unlocked full connected 0 0 {} 1 1 plaintext alice@example.com/res {}}
+
 test keep-a-stream-born-in-the-call-tier-says-its-caps-once \
     {a stream bound by a call-tier client gets one presence of the full client at the unlock, with the full caps, and no bind} \
     {*}$tiers_env -body {

@@ -853,14 +853,12 @@ tacky::type tacky_type {
         }
     }
 
-    # Called by storage encrypt/decrypt before migrating: a real client is
-    # destroyed outright, not just disconnected - its db handle has to
-    # actually close so WAL mode fully checkpoints and drops its -wal/-shm
-    # sidecar files, or they'd be left on disk still tied to the pre-
-    # migration (plaintext) page contents once the main file is swapped for
-    # the encrypted one, corrupting the next open. In practice this is
-    # always a no-op: migrations only ever run at the pre-boot gate, before
-    # any client has connected - kept as cheap insurance regardless.
+    # Called where the store closes (storage lock, destroy, import; PauseClients
+    # while one is swapped): a real client is destroyed outright, not just
+    # disconnected - its db handle has to actually close so WAL mode fully
+    # checkpoints and drops its -wal/-shm sidecar files, or they'd be left on
+    # disk still tied to the pre-migration (plaintext) page contents once the
+    # main file is swapped for the encrypted one, corrupting the next open.
     method DisconnectAllAccounts {} {
         # A promotion waiting on a call (PromoteClients) waits on a client
         # that goes now; the next unlock decides afresh.
@@ -874,6 +872,32 @@ tacky::type tacky_type {
             if {[info commands $client] ne ""} {
                 catch {$client destroy}
             }
+        }
+    }
+
+    # The same for a store that is back in a moment (storage encrypt, split
+    # and decrypt, which a host may run right after a sign-in): each stream is
+    # kept for the client that `connect` builds next (HandOverClient), where
+    # closing it dialled the account again and lost what the server had just
+    # asked on it. A call or a transfer going on ends with its stream, as
+    # DisconnectAllAccounts ends it. `connect` or DropHandovers follows.
+    method PauseClients {} {
+        if {[$self MainTierBusy] ne ""} {
+            $self DisconnectAllAccounts
+            return
+        }
+        $self DropPromotions
+        $self DropHandovers
+        if {$account eq ""} return
+        foreach jid [$self account list] {
+            set client $self.client($jid)
+            if {[info commands $client] eq ""} continue
+            # An anonymous account's store goes with its client.
+            if {![$account IsAnonymous $jid]} {
+                catch {$client Durable}
+                $self HandOverClient $jid $client
+            }
+            catch {$client destroy}
         }
     }
 
