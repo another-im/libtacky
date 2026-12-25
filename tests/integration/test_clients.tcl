@@ -14,8 +14,8 @@
 # signed in with the password (password-reset-required, the XEP's answer),
 # ejabberd's module revokes it all the same (its FAST tokens deleted, its
 # sessions ended, the client forgotten), and the revoke cases expect each
-# server's. MongooseIM has none. Openfire has none either
-# (`notOpenfire`).
+# server's. MongooseIM has none, nor has Openfire 5.1.2
+# (`notPlainOpenfire`: anotherim-server's image of it has it).
 #
 # The device asking is a `tacky` signed in with the password. The others
 # are bare `conn` sessions beside it, as another phone would be: one linked
@@ -154,8 +154,11 @@ namespace eval ::test::clients_int {
     proc entry {clients ua} {
         set h [::sha2::sha256 -bin "test\0example.local\0[::sha2::sha256 -bin $ua]"]
         set cam c[string map {+ - / _} [binary encode base64 [string range $h 0 8]]]
+        # Its Openfire plugin's: the agent itself, each of the three with a NUL.
+        set h [::sha2::sha256 -bin "test\0example.local\0$ua\0"]
+        set of c[string map {+ - / _} [binary encode base64 [string range $h 0 8]]]
         foreach c $clients {
-            if {[dict get $c id] in [list "client/$ua" $ua $cam]} { return $c }
+            if {[dict get $c id] in [list "client/$ua" $ua $cam $of]} { return $c }
         }
         return ""
     }
@@ -176,7 +179,7 @@ namespace eval ::test::clients_int {
 
     test clients-int-list-shows-both-devices \
         {clients list shows the asking device and a linked phone under their user-agent ids, connected, with their device names, by password and by fast} \
-        -constraints {withServer clientAccess notMongoose notOpenfire} \
+        -constraints {withServer clientAccess notMongoose notPlainOpenfire} \
         -setup { ::test::clients_int::bringUp } \
         -cleanup { ::test::clients_int::cleanup } \
         -body {
@@ -219,7 +222,7 @@ namespace eval ::test::clients_int {
 
     test clients-int-revoke-of-the-linked-phone-kills-its-token \
         {clients revoke of a linked phone that signed out: Prosody answers the password-reset-required error, since link_device's session signed in with the password under the phone's user-agent id and the server records the phone as password-authenticated; ejabberd's module answers success and forgets it; either way the phone's FAST token is revoked and its next sign-in is refused} \
-        -constraints {withServer clientAccess notMongoose notOpenfire} \
+        -constraints {withServer clientAccess notMongoose notPlainOpenfire} \
         -setup { ::test::clients_int::bringUp } \
         -cleanup { ::test::clients_int::cleanup } \
         -body {
@@ -237,7 +240,7 @@ namespace eval ::test::clients_int {
 
     test clients-int-revoke-of-a-password-session \
         {clients revoke of a device that signed in with the password and signed out: Prosody fails it with the password-reset-required answer; ejabberd's module answers success and forgets it, and the password still signs it in} \
-        -constraints {withServer clientAccess notMongoose notOpenfire} \
+        -constraints {withServer clientAccess notMongoose notPlainOpenfire} \
         -setup { ::test::clients_int::bringUp } \
         -cleanup { ::test::clients_int::cleanup } \
         -body {
@@ -257,7 +260,7 @@ namespace eval ::test::clients_int {
 
     test clients-int-list-marks-this-device \
         {clients list marks the asking device self (2 by its bound resource where the server lists sessions, 1 by its user agent elsewhere), the linked phone and every other row 0} \
-        -constraints {withServer clientAccess notMongoose notOpenfire} \
+        -constraints {withServer clientAccess notMongoose notPlainOpenfire} \
         -setup { ::test::clients_int::bringUp } \
         -cleanup { ::test::clients_int::cleanup } \
         -body {
@@ -274,7 +277,7 @@ namespace eval ::test::clients_int {
 
     test clients-int-revoke-of-this-device-is-refused \
         {clients revoke of the asking device's own id, without force, is refused in words and the device stays connected} \
-        -constraints {withServer clientAccess notMongoose notOpenfire} \
+        -constraints {withServer clientAccess notMongoose notPlainOpenfire} \
         -setup { ::test::clients_int::bringUp } \
         -cleanup { ::test::clients_int::cleanup } \
         -body {
@@ -288,7 +291,7 @@ namespace eval ::test::clients_int {
 
     test clients-int-revoke-of-an-unknown-client-fails \
         {clients revoke of an id the server never saw answers an error} \
-        -constraints {withServer clientAccess notMongoose notOpenfire} \
+        -constraints {withServer clientAccess notMongoose notPlainOpenfire} \
         -setup { ::test::clients_int::bringUp } \
         -cleanup { ::test::clients_int::cleanup } \
         -body {

@@ -151,7 +151,7 @@ namespace eval ::test::moodgeo_int {
     # the whitelist's <affiliation affiliation='member' jid='juliet@...'/>
     # reads back as affiliation='outcast' and juliet's fetch is refused
     # with <not-allowed/><closed-node/>.
-    test geoloc-int-the-allowed-reader-receives-and-no-one-else {a location reaches juliet, on the allowed list, live after her fetch, and never test, whose fetch is refused} {*}$common -constraints {withServer notMongoose notOpenfire} -body {
+    test geoloc-int-the-allowed-reader-receives-and-no-one-else {a location reaches juliet, on the allowed list, live after her fetch, and never test, whose fetch is refused} {*}$common -constraints {withServer notMongoose notPlainOpenfire} -body {
         variable ROMEO
         variable JULIET
         variable OTHER
@@ -171,7 +171,7 @@ namespace eval ::test::moodgeo_int {
             [lindex [fetch_location $OTHER] 0]
     } -result {1 45.4642 Milano 0 {} 45.5 0 error}
 
-    test geoloc-int-a-reader-taken-off-hears-and-reads-nothing-more {after set_allowed drops juliet, subscribed by her fetch, she hears no new location and her read is refused} {*}$common -constraints {withServer notMongoose notOpenfire} -body {
+    test geoloc-int-a-reader-taken-off-hears-and-reads-nothing-more {after set_allowed drops juliet, subscribed by her fetch, she hears no new location and her read is refused} {*}$common -constraints {withServer notMongoose notPlainOpenfire} -body {
         variable ROMEO
         variable JULIET
         call geoloc set_allowed -acc $ROMEO -jids [list $JULIET]
@@ -188,7 +188,7 @@ namespace eval ::test::moodgeo_int {
     # Interop C9: Prosody 13 pushes the owner its own node's <delete/>
     # event, before the delete's result, which read as a stop: the
     # location was forgotten and never published again.
-    test geoloc-int-a-reader-taken-off-leaves-the-sharing-going {taking one reader off deletes the node and publishes afresh: the location stays ours and the reader left on reads it} {*}$common -constraints {withServer notMongoose notOpenfire} -body {
+    test geoloc-int-a-reader-taken-off-leaves-the-sharing-going {taking one reader off deletes the node and publishes afresh: the location stays ours and the reader left on reads it} {*}$common -constraints {withServer notMongoose notPlainOpenfire} -body {
         variable ROMEO
         variable JULIET
         variable OTHER
@@ -207,7 +207,7 @@ namespace eval ::test::moodgeo_int {
     } -result {1 1 7.5 error}
 
     # Not on Openfire: member stored as outcast, see above.
-    test geoloc-int-stop-is-heard {romeo stopping his location is heard by juliet as inactive} {*}$common -constraints {withServer notOpenfire} -body {
+    test geoloc-int-stop-is-heard {romeo stopping his location is heard by juliet as inactive} {*}$common -constraints {withServer notPlainOpenfire} -body {
         variable ROMEO
         variable JULIET
         call geoloc set_allowed -acc $ROMEO -jids [list $JULIET]
@@ -223,7 +223,7 @@ namespace eval ::test::moodgeo_int {
     # to back, none awaited but the stop: the list changes' republish of the
     # location must not land after the stop. Not on MongooseIM or Openfire,
     # as the reader tests above.
-    test geoloc-int-stop-after-list-changes-is-the-last-word {a stop called right after two list changes is what juliet reads a while later, never the location it stopped} {*}$common -constraints {withServer notMongoose notOpenfire} -body {
+    test geoloc-int-stop-after-list-changes-is-the-last-word {a stop called right after two list changes is what juliet reads a while later, never the location it stopped} {*}$common -constraints {withServer notMongoose notPlainOpenfire} -body {
         variable ROMEO
         variable JULIET
         call geoloc set_allowed -acc $ROMEO -jids [list $JULIET]

@@ -328,7 +328,7 @@ namespace eval ::test::mds_int {
     # Not on Openfire: as above.
     test mds-int-chat-read-on-a-foreign-client-moves-a-and-b \
         {a Conversations-like client flagging a 1:1 chat (its options, the node reconfigured on precondition-not-met) moves A's and B's read points, and A's own next publish is still taken} \
-        {*}$common -constraints {withServer notOpenfire notMongoose} -body {
+        {*}$common -constraints {withServer notPlainOpenfire notMongoose} -body {
             variable ROMEO
             variable JULIET
             variable B
@@ -493,7 +493,7 @@ namespace eval ::test::mds_int {
     # answers result; the second publish is refused the same way).
     test mds-int-room-read-on-a-foreign-client-moves-a-and-b \
         {the foreign client flagging the room by the room's stanza-id moves A's and B's read points there} \
-        {*}$common -constraints {withServer notMongoose notOpenfire} -body {
+        {*}$common -constraints {withServer notMongoose notPlainOpenfire} -body {
             variable ROMEO
             variable ROOM
             variable B
@@ -532,7 +532,7 @@ namespace eval ::test::mds_int {
 
     test mds-int-dino-items-both-ways \
         {an item published as Dino publishes it moves A's and B's read points in a 1:1 and a room; ours carries the `by` Dino requires} \
-        {*}$common -constraints {withServer notOpenfire notMongoose} -body {
+        {*}$common -constraints {withServer notPlainOpenfire notMongoose} -body {
             variable ROMEO
             variable JULIET
             variable ROOM

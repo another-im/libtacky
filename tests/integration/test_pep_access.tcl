@@ -121,7 +121,7 @@ namespace eval ::test::pep_access_int {
     # its member stored as outcast (with_openfire.sh).
     test pep-access-int-a-whitelist-node-is-the-owners-until-a-member-is-named \
         {a whitelist node is refused to a contact until the owner names it a member, and to a stranger throughout} \
-        {*}$common -constraints {withServer notOpenfire} \
+        {*}$common -constraints {withServer notPlainOpenfire} \
         -body {
             variable A
             variable B

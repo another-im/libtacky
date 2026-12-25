@@ -182,7 +182,7 @@ namespace eval ::test::calls_elsewhere_int {
             list [rows $p $ROMEO $sid] [holds $p $sid]
         } -result {{{declined in other_device}} 0}
 
-    # notOpenfire: as above.
+    # notPlainOpenfire: as above.
     test calls-elsewhere-int-a-phone-off-the-stream-reads-the-callers-retract \
         {the phone off the stream, Romeo gives up before anyone answers; the phone's next session reads the propose and the retract and logs a missed call, ringing nothing} \
         {*}$common -constraints {withServer notPlainOpenfire} -body {
@@ -195,7 +195,7 @@ namespace eval ::test::calls_elsewhere_int {
             list [rows $p $ROMEO $sid] [holds $p $sid]
         } -result {{{missed in}} 0}
 
-    # notOpenfire: as above.
+    # notPlainOpenfire: as above.
     test calls-elsewhere-int-a-phone-off-the-stream-rings-a-call-still-ringing \
         {the phone off the stream when the call came, nobody has answered yet: its next session rings it from the archive, and the PC's decline then stops it} \
         {*}$common -constraints {withServer notPlainOpenfire} -body {
@@ -277,7 +277,7 @@ namespace eval ::test::calls_elsewhere_int {
             list [rows $p $ROMEO $sid] [holds $p $sid]
         } -result {{{unanswered out}} 0}
 
-    # notOpenfire: as above.
+    # notPlainOpenfire: as above.
     test calls-elsewhere-int-a-phone-off-the-stream-reads-the-pcs-declined-call \
         {the phone off the stream: the PC calls Romeo, Romeo declines; the phone's next session logs it declined, outgoing} \
         {*}$common -constraints {withServer notPlainOpenfire} -body {
@@ -290,7 +290,7 @@ namespace eval ::test::calls_elsewhere_int {
             rows $p $ROMEO $sid
         } -result {{declined out}}
 
-    # notOpenfire: as above.
+    # notPlainOpenfire: as above.
     test calls-elsewhere-int-a-phone-off-the-stream-reads-an-old-missed-call \
         {the phone off the stream longer than a ring: Romeo calls and gives up, the PC never answers; the phone's next session logs the missed call from the archive, ringing nothing} \
         {*}$common -constraints {withServer notPlainOpenfire} -body {
@@ -309,7 +309,7 @@ namespace eval ::test::calls_elsewhere_int {
             }
         } -result {{{missed in}} 0}
 
-    # notOpenfire: as above.
+    # notPlainOpenfire: as above.
     test calls-elsewhere-int-a-phone-off-the-stream-reads-an-old-call-the-pc-declined \
         {the phone off the stream longer than a ring: the PC declined Romeo's call; the phone's next session logs it as declined on another device} \
         {*}$common -constraints {withServer notPlainOpenfire} -body {
@@ -366,7 +366,7 @@ namespace eval ::test::calls_elsewhere_int {
         }
     }
 
-    # notOpenfire: as above.
+    # notPlainOpenfire: as above.
     test calls-elsewhere-int-callee-offline-rings-when-it-comes-back \
         {Juliet offline on every device when Romeo calls; she connects while he still rings: her session rings the call (<Incoming>), and her decline reaches Romeo} \
         {*}$offline -constraints {withServer notPlainOpenfire} -body {
@@ -382,7 +382,7 @@ namespace eval ::test::calls_elsewhere_int {
             list [holds [tacky client $JULIET] $sid] [rows [tacky client $JULIET] $ROMEO $sid]
         } -result {0 {{declined in}}}
 
-    # notOpenfire: as above.
+    # notPlainOpenfire: as above.
     # An offline store hands over the propose and its retract live, one after
     # the other: the ring begins and ends in one go there (calls.tcl
     # HandleJmiPropose: better than a call missed for a clock set wrong).
@@ -406,7 +406,7 @@ namespace eval ::test::calls_elsewhere_int {
                 $::test::calls_elsewhere_int::Missed
         } -match glob -result [list {{missed in}} 0 $flash "{* retracted}"]
 
-    # notOpenfire: as above.
+    # notPlainOpenfire: as above.
     test calls-elsewhere-int-callee-offline-past-the-ring-is-missed \
         {Juliet offline longer than a ring; Romeo's call rang out unanswered: her next session logs it missed (the row; no notify <MissedCall> for history older than a ring), ringing nothing} \
         {*}$offline -constraints {withServer notPlainOpenfire} -body {

@@ -380,7 +380,7 @@ namespace eval ::test::avatar_int {
     # converter (UserAvatarToVCardConvertor.itemsPublished) acts only on a
     # metadata item with an <info/>: the empty <metadata/> of a disabled
     # avatar leaves the vCard's PHOTO in place, and juliet still reads it.
-    test avatar-int-vcard-mirror "Romeo's PEP avatar is mirrored into vcard-temp and cleared with it" {*}$common -constraints {withServer notOpenfire} -body {
+    test avatar-int-vcard-mirror "Romeo's PEP avatar is mirrored into vcard-temp and cleared with it" {*}$common -constraints {withServer notPlainOpenfire} -body {
         variable SAMPLE_PNG_RAW
         variable SAMPLE_PNG_B64
         variable ROMEO

@@ -925,7 +925,7 @@ namespace eval ::test::active_chats {
 
     test active-chats-int-seed \
         {U's archive is seeded with 60+ one-to-one chats over 40 scaled days (9 too old, 46 roster chats in the window, 5 chats named only by the read points, the busy #82 chat last), two bookmarked rooms, while the device under test is away} \
-        -constraints {withServer notOpenfire notMongoose} \
+        -constraints {withServer notPlainOpenfire notMongoose} \
         -setup {
             server_tacky
         } -cleanup {
@@ -973,7 +973,7 @@ namespace eval ::test::active_chats {
 
     test active-chats-int-peeks-wait-for-the-first-page \
         {the first paint is not blocked: one account-archive answer precedes the first drawn 1:1 row, and no `with` query is written before the roster has answered and that first page was processed} \
-        -constraints {withServer notOpenfire notMongoose} \
+        -constraints {withServer notPlainOpenfire notMongoose} \
         -body {
             variable Res
             set m $Res(peeks,m)
@@ -985,7 +985,7 @@ namespace eval ::test::active_chats {
 
     test active-chats-int-peeks-ask-each-chat-once \
         {each chat with no row is asked once (an old one: one empty query), twice when its newest page held only markers and receipts; the busy chat, which the walk brought, not at all; the peeks end `done`} \
-        -constraints {withServer notOpenfire notMongoose} \
+        -constraints {withServer notPlainOpenfire notMongoose} \
         -body {
             variable Res
             variable Chats
@@ -1004,7 +1004,7 @@ namespace eval ::test::active_chats {
 
     test active-chats-int-a-second-sign-in-peeks-no-more \
         {a second sign-in on the same store writes no `with` query and the peeks stay done} \
-        -constraints {withServer notOpenfire notMongoose} \
+        -constraints {withServer notPlainOpenfire notMongoose} \
         -cleanup { ::test::active_chats::cleanupRun } \
         -body {
             variable U
@@ -1030,7 +1030,7 @@ namespace eval ::test::active_chats {
 
     test active-chats-int-baseline-misses-the-active-chats \
         {BASELINE, the peeks off (the walk alone, as before #82's fix) on a fresh store against the same archive: the 1,000 newest items are the busy chat's, and at least 45 of the 50 chats of groups 2-3 get no row, so assertion (a) fails} \
-        -constraints {withServer notOpenfire notMongoose} \
+        -constraints {withServer notPlainOpenfire notMongoose} \
         -cleanup { ::test::active_chats::cleanupRun } \
         -body {
             variable Seeded
@@ -1044,7 +1044,7 @@ namespace eval ::test::active_chats {
 
     test active-chats-int-first-paint-not-later-than-baseline \
         {the roster's answer and the first drawn 1:1 row come no later with the peeks than without them, within 1000 ms plus half the baseline's time (one sample each, a shared machine); the baseline has one account-archive answer before its first row too} \
-        -constraints {withServer notOpenfire notMongoose} \
+        -constraints {withServer notPlainOpenfire notMongoose} \
         -body {
             variable Res
             set p $Res(peeks,m)
@@ -1082,7 +1082,7 @@ namespace eval ::test::active_chats {
     # beside the two runs above (the choice of the walk's size, 2026-12-14).
     test active-chats-int-walk-size-variants \
         {the peeks with a smaller first walk, measured (printed): the chats of the window are listed whatever the walk's size; a stranger is found down to the walk's depth} \
-        -constraints {withServer notOpenfire notMongoose} \
+        -constraints {withServer notPlainOpenfire notMongoose} \
         -body {
             variable Res
             set lines [list [variantLine base] [variantLine peeks]]
@@ -1101,7 +1101,7 @@ namespace eval ::test::active_chats {
 
     test active-chats-int-numbers \
         {the numbers, baseline vs peeks (printed)} \
-        -constraints {withServer notOpenfire notMongoose} \
+        -constraints {withServer notPlainOpenfire notMongoose} \
         -body {
             puts [::test::active_chats::table]
             set f [expr {[info exists ::env(ACTIVE_CHATS_TABLE)] ? $::env(ACTIVE_CHATS_TABLE) : ""}]

@@ -138,7 +138,7 @@ namespace eval ::test::two_devices_int {
     # NOT), with the <private/> taken out of the copy.
     test two-devices-int-a-private-message-stays-on-its-device \
         {a message marked private and no-copy goes to the contact but is not carbon-copied to the other device} \
-        {*}$common -constraints {withServer notOpenfire} \
+        {*}$common -constraints {withServer notPlainOpenfire} \
         -body {
             variable ME
             variable PEER

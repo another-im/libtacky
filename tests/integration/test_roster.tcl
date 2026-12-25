@@ -82,7 +82,7 @@ namespace eval ::test::rosterver {
 
 test rosterver-bind2-get-carries-ver \
     {on a SASL2 + Bind 2 session the first roster get of a fresh store says ver="", and after a push the next session's get says the push's version} \
-    -constraints {withServer notOpenfire} \
+    -constraints {withServer notPlainOpenfire} \
     -setup ::test::rosterver::setup -cleanup ::test::rosterver::cleanup -body {
         namespace upvar ::test::rosterver A A HOST HOST gets gets
         set c [tacky client $A]

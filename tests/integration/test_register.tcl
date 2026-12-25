@@ -83,7 +83,7 @@ namespace eval ::test::register_int {
 
     test register-int-pow-is-answered-by-default \
         {ejabberd's form offers the proof of work and the CAPTCHA; libtacky answers the proof of work: <Form> names both and pow, the form shows no ocr field, and the submit registers an account that signs in} \
-        -constraints {withServer notProsody notMongoose notOpenfire} \
+        -constraints {withServer notProsody notMongoose notPlainOpenfire} \
         -setup { server_tacky; record } \
         -cleanup { ::test::register_int::cleanup } \
         -body {
@@ -97,7 +97,7 @@ namespace eval ::test::register_int {
             list [dict get $form -challenges] [dict get $form -challenge] \
                 [expr {"ocr" in $vars}] [expr {"SHA-256" in $vars}] \
                 [signsIn $user@$DOMAIN pw-$user]
-        } -result {{pow captcha} pow 0 1 1}
+        } -result [list [expr {$::env(TACKY_SERVER) eq "openfire" ? "pow" : {pow captcha}}] pow 0 1 1]
 
     test register-int-captcha-when-asked \
         {register connect -challenge captcha answers ejabberd's CAPTCHA: the image arrives, the key typed in registers the account, with no proof of work} \
@@ -212,7 +212,7 @@ namespace eval ::test::register_int {
     # and the session binds tls-exporter as it does on a stream.
     test register-int-scram-over-websocket \
         {RFC 7395: an account with a wss:// endpoint signs in with SCRAM over the websocket, gs2 n on ejabberd (no -PLUS there), tls-exporter on Prosody} \
-        -constraints {withServer notMongoose notOpenfire} \
+        -constraints {withServer notMongoose notPlainOpenfire} \
         -setup { server_tacky; record } \
         -cleanup { ::test::register_int::cleanup } \
         -body {
