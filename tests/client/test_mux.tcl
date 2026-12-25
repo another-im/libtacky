@@ -3519,4 +3519,51 @@ test mux-our-own-mention's-copy-does-not-name-us \
         mention_told
     } -result [list [list $DEV?join {Bob: yes} 0 s-1]]
 
+# A page of the account's archive with STANZAS, as a catch-up after an absence
+# files it; FIRST 1: a new device's first reading.
+proc mention_page {first args} {
+    set var [lindex [c message info vars FirstWalkRun] 0]
+    set was [set $var]
+    set $var [expr {$first ? "run" : ""}]
+    set n 0
+    c message CatchupPage [dict create messages [lmap st $args {
+        j result -ns urn:xmpp:mam:2 -id acc[incr n] {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp [mention_stamp [expr {[clock microseconds] - 60000000}]]
+                j #as-is $st
+            }
+        }
+    }]] ""
+    set $var $was
+    mention_run
+}
+
+test mux-a-mention's-copy-from-the-account's-archive \
+    {away while two mentions came, one in a channel this device has never heard of: the catch-up brings the copies the service had kept, each a <New> of its channel that names us, at the time it was said, the room asked once; the same copy live and in the next page is nothing; one from a channel of no room of ours is not taken} \
+    {*}$m2_env -body {
+        mention_env
+        c mux KeepChannel $DEV [list room $ROOM kind text]
+        set now [clock microseconds]
+        set at [expr {$now - 7200000000}]
+        lappend ::channels proj.new@$SVC
+        set one [mention_copy $DEV s-1 "" [mention_stamp $at]]
+        set two [mention_copy proj.new@$SVC s-2 "" [mention_stamp $at]]
+        mention_page 0 $one $two [mention_copy other.dev@$SVC s-3]
+        set out [list [lsort [mention_told]] [llength [dict getdef $::seen pubsub {}]]]
+        lappend out [expr {abs([dict get [mention_rows] s-1] - $at) < 2000000}]
+        c.conn feed $one
+        mention_page 0 $one $two
+        lappend out [mention_told] [dict keys [mention_rows]]
+    } -result [list [lsort [list [list $DEV?join {Bob: yes} 1 s-1] [list proj.new@$SVC?join {Bob: yes} 1 s-2]]] 1 1 {} s-1]
+
+test mux-a-mention's-copy-at-a-new-device's-first-reading \
+    {the copies of the last weeks at the first sign-in of a new device stand in their channel, naming us, and are told as nothing new} \
+    {*}$m2_env -body {
+        mention_env
+        c mux KeepChannel $DEV [list room $ROOM kind text]
+        mention_page 1 [mention_copy $DEV s-1 "" [mention_stamp [expr {[clock microseconds] - 86400000000}]]]
+        set row [lindex [c message messagestore rows $DEV?join] end]
+        list [mention_told] [dict keys [mention_rows]] [dict get $row body] [dict get $row mentions_me]
+    } -result {{} s-1 {Bob: yes} 1}
+
 cleanupTests

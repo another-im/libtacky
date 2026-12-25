@@ -2802,15 +2802,46 @@ tacky::type tacky_mux {
         set room [$self MemberRoomFor $jid]
         if {$room eq ""} { return 0 }
         set a [dict getdef $MentionAsked $room {at "" asking 0 timer "" held {}}]
-        if {[llength [dict get $a held]] >= $MENTION_HELD_MAX} {
-            jlog warn "mux: more than $MENTION_HELD_MAX mentions wait for $room's channels: one from $jid not filed"
-            $client muc TellMention $jid $n
+        # (an absence's worth comes from the archive at once)
+        set max [expr {[dict exists $n archived] ? 8 * $MENTION_HELD_MAX : $MENTION_HELD_MAX}]
+        if {[llength [dict get $a held]] >= $max} {
+            jlog warn "mux: more than $max mentions wait for $room's channels: one from $jid not filed"
+            if {![dict exists $n quiet]} { $client muc TellMention $jid $n }
             return 1
         }
         dict lappend a held [list $jid $n $own 0]
         dict set MentionAsked $room $a
         $self MentionNext $room
         return 1
+    }
+
+    # The same from the account's archive (message.tcl CatchupPage), where the
+    # service has it kept (<store/>) for whoever was away: no server hands out
+    # its offline store to a client that asks the archive first. 1 when it is
+    # taken: held until the page is filed (FileArchived), then as the live one
+    # is, by the stanza-id inside the same message. QUIET on a new device's
+    # first reading: history, no news.
+    variable ArchivedCopies {}
+    method ArchivedMention {jid stanza quiet} {
+        set n [::tacky::mucmention::parse $stanza]
+        if {$n eq "" || [jid norm [dict get $n room]] ne $jid} { return 0 }
+        set c [$self ChannelOf $jid]
+        set room [if {$c ne ""} {dict get $c room} else {$self MemberRoomFor $jid}]
+        if {$room eq "" || [$self MemberState $room] ne "member"} { return 0 }
+        dict set n archived 1
+        if {$quiet} { dict set n quiet 1 }
+        if {![llength $ArchivedCopies]} { tacky::clock after 0 [list catch [mymethod FileArchived]] }
+        lappend ArchivedCopies [list $jid $stanza $n]
+        return 1
+    }
+    method FileArchived {} {
+        set all $ArchivedCopies
+        set ArchivedCopies {}
+        foreach x $all {
+            if {[catch {$self MentionCopy {*}$x} err]} {
+                jlog error "mux: an archived mention was not filed: $err\n$::errorInfo"
+            }
+        }
     }
 
     # The copy N filed under its channel. The service has judged that it
@@ -2820,6 +2851,7 @@ tacky::type tacky_mux {
         set inner [dict get $n message]
         dict set inner mentions_us [expr {!$own}]
         dict set inner room_stamp [dict get $n stamp]
+        if {[dict exists $n quiet]} { dict set inner room_quiet 1 }
         $client message OnSubscribedRoomMessage $jid $inner
     }
 
@@ -2880,7 +2912,7 @@ tacky::type tacky_mux {
                 jlog inform "mux: a mention from $jid, which is no channel $room lists: dropped"
             } elseif {$tries} {
                 jlog inform "mux: a mention from $jid not filed: $room does not list its channels ($answer)"
-                $client muc TellMention $jid $copy
+                if {![dict exists $copy quiet]} { $client muc TellMention $jid $copy }
             } else {
                 lappend again [list $jid $copy $own 1]
             }

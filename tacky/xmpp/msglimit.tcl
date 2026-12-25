@@ -66,7 +66,7 @@ proc ::tacky::xmpp::msglimit::take {node kib} {
     # A message inside: it is the large one, the wrapper keeps its place.
     foreach path {
         {result forwarded message} {sent forwarded message} {received forwarded message}
-        {event items item message}
+        {event items item message} {mentions forwarded message}
     } {
         set in [Within $node $path $kib]
         if {$in ne ""} { return $in }
