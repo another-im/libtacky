@@ -441,4 +441,16 @@ test guard-matrix-a-withheld-for-a-line-with-no-sender-key-is-its-authors-alone 
         set out
     } -result {{} 0 1}
 
+test guard-matrix-a-service-that-is-no-gateway-by-its-identity-is-none \
+    {the server's walk lists a service with the protocol's feature and no gateway/matrix identity, and one with the identity and no feature: neither is a Matrix gateway, nor is a chat there one of its chats} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c matrix OnServices -services [list \
+            [dict create jid feature.example identities [list [dict create category component type generic]] features [list $::mxg::NS]] \
+            [dict create jid ident.example identities [list [dict create category gateway type matrix]] features {}] \
+            [dict create jid mx.example identities [list [dict create category gateway type matrix]] features [list $::mxg::NS]]]
+        ::mxg::pump
+        lmap d {feature.example ident.example mx.example} { c matrix IsMatrix bob%matrix.org@$d }
+    } -result {0 0 1}
+
 cleanupTests
