@@ -29,7 +29,8 @@
 # addresses of who is in it (megolm-0 5), and a homeserver learns nothing of
 # who writes to whom outside Matrix. What an older version put up stays: no
 # version is deleted or replaced for it, as another client of the user may
-# have its only keys there.
+# have its only keys there. The user who asks for a restore gets it back
+# too, when the backup holds more than the Matrix rooms gave (RestoreMore).
 #
 # On by default while Matrix E2EE is (matrix_e2e_enabled), as Element has
 # it (ROBOTS.md Decisions, "Matrix key backup"): a cross-signed device that
@@ -141,6 +142,10 @@ tacky::type tacky_matrixbackup {
     # The rooms a restore has still to fetch, and how many it took.
     variable RestoreQ {}
     variable Restored 0
+    # 1 for a restore the user asked for, 2 once it asks for the rooms of
+    # chats between XMPP accounts as well; how many sessions its answers had.
+    variable Asked 0
+    variable Fetched 0
     # 1 while a session from the backup is handed to the matrix module.
     variable Importing 0
     variable Afters {}
@@ -388,8 +393,8 @@ tacky::type tacky_matrixbackup {
             $store commit $ops
             if {$typed ne ""} { $matrix SecretsChanged }
             $self SetState ready
-            if {[$self B restored] ne $id} {
-                $self Restore
+            if {$typed ne "" || [$self B restored] ne $id} {
+                $self Restore [expr {$typed ne ""}]
             } else {
                 $self Later Pump
             }
@@ -661,8 +666,11 @@ tacky::type tacky_matrixbackup {
 
     # Every session of the rooms this device knows (its rooms and those its
     # placeholders wait in), but those between XMPP accounts, from the backup.
-    method Restore {} {
+    # ASKED 1: the user's word, not this device's own.
+    method Restore {{asked 0}} {
         if {$State ne "ready" || $Busy eq "restoring"} return
+        set Asked $asked
+        set Fetched 0
         set rooms {}
         foreach k [$matrix Keys room/*] { lappend rooms [string range $k 5 end] }
         foreach k [$matrix Keys pending/*] {
@@ -677,6 +685,11 @@ tacky::type tacky_matrixbackup {
     }
 
     method RestoreNext {{after ""}} {
+        if {![llength $RestoreQ] && $Asked == 1} {
+            set Asked 2
+            $self Iq get [j backup -ns $::tacky::xmpp::client::matrixbackup::NS { j version }] [mymethod RestoreMore]
+            return
+        }
         if {![llength $RestoreQ]} {
             set v [$self B version]
             $self SetB restored $v
@@ -695,6 +708,22 @@ tacky::type tacky_matrixbackup {
                 j keys -version $v -room $room -after $after
             }
         }] [mymethod OnRestoreKeys $room]
+    }
+
+    # The Matrix rooms are through. A version with more sessions than those
+    # may have some of chats between XMPP accounts, by an older version: only
+    # then are their rooms asked for, one by one, as the wire has no way to
+    # ask for a whole backup.
+    method RestoreMore {verdict answer} {
+        if {$Busy ne "restoring"} return
+        set count [xsearch $answer backup version -get @count]
+        if {$verdict eq "ok" && [string is entier -strict $count] && $count > $Fetched} {
+            foreach k [$matrix Keys room/*] {
+                set room [string range $k 5 end]
+                if {[$matrix XmppRoom $room]} { lappend RestoreQ $room }
+            }
+        }
+        $self RestoreNext
     }
 
     method OnRestoreKeys {room verdict answer} {
@@ -758,6 +787,7 @@ tacky::type tacky_matrixbackup {
         set last ""
         foreach sid [lsort [${M}::jkeys $sessions]] {
             set last $sid
+            incr Fetched
             if {[$self ImportOne $room $sid [${M}::jget $sessions $sid]]} { incr n }
         }
         list $n $last
@@ -968,7 +998,7 @@ tacky::type tacky_matrixbackup {
             return -code error -errorcode {MATRIX NOT_READY} "the account's key backup is not ready on this device"
         }
         if {$Busy eq "restoring"} { return "" }
-        $self Restore
+        $self Restore 1
         return ""
     }
 }

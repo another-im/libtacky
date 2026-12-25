@@ -597,4 +597,47 @@ test matrix-backup-what-an-older-version-put-up-stays-and-the-rest-of-it-restore
             [lsearch -all -inline [concat [::mxg::bk::iqs c] [::mxg::bk::iqs e]] {set delete}] [::mxg::bk::named e $native]
     } -result {{{before e had a key}} 1 1 {} 0}
 
+test matrix-backup-a-restore-the-user-asks-for-brings-xmpp-chats-back-too \
+    {an older version put romeo's session up beside bob's. e restores by itself: bob's alone, romeo's room named in nothing. The user asks for a restore: romeo's line that waited reads, and nothing of his is put up again. Where the backup holds no more than bob's, the same press names romeo's room in nothing} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        ::mxg::bk::upE
+        ::mxg::bk::sayToC $room "bob's"
+        lappend ::mxg::Deaf c
+        ::mxg::bk::seal c e
+        set native [::mxg::bk::xmppChat e]
+        set out [list [::mxg::bodies e $::mxg::BOBJID]]
+        e matrix backup_restore
+        ::mxg::pump
+        lappend out [::mxg::bk::named e $native]
+        # Romeo's session, as an older version sealed it, and his line.
+        set g [::tacky::olm group new]
+        set sid [::tacky::olm group id $g]
+        set id [dict create curve25519 [string repeat A 43] ed25519 [string repeat B 43]]
+        set h [::tacky::olm inbound new [::tacky::olm group session_key $g]]
+        set rec [dict create pickle [binary encode base64 [::tacky::olm inbound to_bytes $h]] sender_key [string repeat A 43] \
+            ed25519 [string repeat B 43] mxid "" device "" forwarded 0]
+        set bk [set [lindex [e matrix info vars Backup] 0]]
+        lassign [$bk KeyData $native $sid $rec [$bk B public]] first kbd
+        dict set ::mxg::BkKeys $::mxg::BkCur $native $sid $kbd
+        set ct [::tacky::olm group encrypt $g [encoding convertto utf-8 [::mxg::M megolm_wrap $native m.room.message \
+            [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr "romeo's"] net.process-one.xmpp-id [::mxg::M jstr r1]]]]]
+        e conn feed [j message -type chat -from romeo@montague.lit/x -to [::mxg::full e] -id r1 {
+            j event -ns $::mxg::NS -type m.room.encrypted -body [::mxg::M jtext [::mxg::M megolm_event [string repeat A 43] DEV $sid $ct]]
+            j origin-id -ns urn:xmpp:sid:0 -id r1
+        }]
+        ::mxg::pump
+        lappend out [lindex [::mxg::field e romeo@montague.lit unreadable] 0]
+        e conn fire_disconnect gone
+        e conn fire_ready 0
+        ::mxg::pump
+        lappend out [::mxg::bk::named e $native] [lindex [::mxg::field e romeo@montague.lit unreadable] 0]
+        set n [llength $::mxg::BkPuts]
+        e matrix backup_restore
+        ::mxg::pump
+        lappend out [::mxg::bodies e romeo@montague.lit] [lindex [::mxg::field e romeo@montague.lit sender_fp] 0] \
+            [expr {[llength $::mxg::BkPuts] - $n}] [dict get [e matrix backup_status] state]
+    } -result {bob's 0 matrix_key 0 matrix_key romeo's backup 0 ready}
+
 cleanupTests
