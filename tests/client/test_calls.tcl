@@ -1265,6 +1265,90 @@ proc calls_propose_to_bare {sid from} {
     return $m
 }
 
+test calls-a-ring-cut-by-a-new-stream-rings-again {a call ringing as its stream was replaced: the ring stops, the archive's propose rings it again, once, whichever else brings the propose, and turned down it is over, with one row} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-cut1 $::PEER]
+        c.conn fire_ready 0
+        set out [list [calls_state] [calls_logged peer@example.com]]
+        set page [list [calls_archived [calls_propose_to_bare tk-cut1 $::PEER] 3]]
+        c.calls ObserveArchive $page
+        lappend out [dict get [calls_state] tk-cut1 state]
+        c.calls ObserveArchive $page
+        c.conn feed [calls_jmi_in propose tk-cut1 $::PEER]
+        lappend out [lmap e [calls_events] { lindex $e 0 }]
+        c.calls reject -sid tk-cut1
+        c.calls ObserveArchive $page
+        c.conn feed [calls_jmi_in propose tk-cut1 $::PEER]
+        lappend out [calls_state] [llength [lsearch -all -index 0 [calls_events] <Incoming>]] [calls_logged peer@example.com]
+    } -result {{} {} ringing {<Incoming> <Ended> <Incoming>} {} 2 {{declined in 0 0 tk-cut1}}}
+
+test calls-a-ring-cut-by-a-new-stream-ends-by-the-word-that-came {the caller's retract, or our other device's proceed or reject, live or in the archive, ends a cut ring as it ends one that rings: missed and told, or another device's; a stranger's retract ends nothing} \
+    {*}$calls_env -body {
+        set ::missed {}
+        c bus subscribe _ calls:<Missed> {apply {{args} { lappend ::missed [dict get $args -sid] }}}
+        set out {}
+        foreach way {live archive} {
+            foreach {end who} [list retract $::PEER proceed user@test.example.com/other reject user@test.example.com/other] {
+                set sid $way-$end
+                c.conn feed [calls_jmi_in propose $sid $::PEER]
+                c.conn fire_ready 0
+                set word [j message -from $who -to [if {$end eq "retract"} {string cat user@test.example.com} else {string cat $::PEER}] -type chat {
+                    j $end -ns urn:xmpp:jingle-message:0 -id $sid
+                }]
+                if {$way eq "live"} { c.conn feed [calls_jmi_in retract $sid mallory@evil.example/x]; c.calls OnMessage $word }
+                if {$way eq "archive"} {
+                    c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare $sid $::PEER] 3] [calls_archived $word 1]]
+                }
+                lappend out [dict exists [calls_state] $sid] [dict get [lrange [lindex [calls_events] end] 1 end] -outcome]
+            }
+        }
+        list $out $::missed [lsort [lmap r [calls_logged peer@example.com] { list [lindex $r end] [lindex $r 0] }]] \
+            [llength [lsearch -all -index 0 [calls_events] <Incoming>]]
+    } -result {{0 missed 0 other_device 0 declined 0 missed 0 other_device 0 declined} {live-retract archive-retract} {{archive-proceed other_device} {archive-reject declined} {archive-retract missed} {live-proceed other_device} {live-reject declined} {live-retract missed}} 6}
+
+test calls-a-ring-cut-by-a-new-stream-comes-back-to-a-busy-device {another call rings by the time the archive brings the cut one: turned away busy, missed, told and filed once} \
+    {*}$calls_env -body {
+        set ::missed {}
+        c bus subscribe _ calls:<Missed> {apply {{args} { lappend ::missed [dict get $args -sid] [dict get $args -reason] }}}
+        set ::tacky_calls::RING_TIMEOUT_MS 200
+        try {
+            c.conn feed [calls_jmi_in propose tk-cut4 $::PEER]
+            c.conn fire_ready 0
+            c.conn feed [calls_jmi_in propose tk-cut5 other@example.com/x]
+            c.calls OnMessage [calls_propose_to_bare tk-cut4 $::PEER]
+            c.calls reject -sid tk-cut5
+            after 350 {set ::rang 1}; vwait ::rang
+        } finally { set ::tacky_calls::RING_TIMEOUT_MS "" }
+        list $::missed [calls_logged peer@example.com]
+    } -result {{tk-cut4 busy} {{missed in 0 0 tk-cut4}}}
+
+test calls-a-ring-cut-by-a-new-stream-and-nothing-after-is-missed {no archive brings the call back within its ring: missed, told and in the history} \
+    {*}$calls_env -body {
+        set ::missed {}
+        c bus subscribe _ calls:<Missed> {apply {{args} { lappend ::missed [dict get $args -sid] }}}
+        set ::tacky_calls::RING_TIMEOUT_MS 60
+        try {
+            c.conn feed [calls_jmi_in propose tk-cut3 $::PEER]
+            c.conn fire_ready 0
+            set early $::missed
+            after 150 {set ::rang 1}; vwait ::rang
+        } finally { set ::tacky_calls::RING_TIMEOUT_MS "" }
+        c.conn feed [calls_jmi_in propose tk-cut3 $::PEER]
+        list $early $::missed [calls_logged peer@example.com] [calls_state]
+    } -result {{} tk-cut3 {{missed in 0 0 tk-cut3}} {}}
+
+test calls-our-propose-is-taken-back-on-a-new-stream {a call we were placing as the stream was replaced ends here, and the peer's devices are told to stop ringing} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        c.conn clear
+        c.conn fire_ready 0
+        set sent {}
+        foreach w [c.conn get_written] {
+            if {[calls_jmi_sent $w] ne ""} { lappend sent [calls_jmi_sent $w] [xsearch $w -get @to] }
+        }
+        string map [list $sid SID] [list $sent [calls_state] [lindex [calls_events] end]]
+    } -result {{{retract SID} peer@example.com} {} {<Ended> -sid SID -outcome failed -direction out -duration_ms 0 -video 0}}
+
 test calls-a-finished-call-s-propose-again-does-not-ring {a propose for a call this device already finished (resent from a stream's queue) rings nothing and sends nothing} \
     {*}$calls_env -body {
         c.conn feed [calls_jmi_in propose tk-st9 $::PEER]

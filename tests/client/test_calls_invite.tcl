@@ -256,3 +256,13 @@ test invite-our-other-devices-reject-stops-the-ring \
         c.conn feed [inv_own_answer reject inv12 tk-j12]
         list [lrange [lindex [inv_named <Ended>] 0] 0 4] [dict exists [calls_state] tk-j12] [lindex [inv_rows] 0 3]
     } -result {{<Ended> -sid tk-j12 -outcome other_device} 0 declined}
+
+test invite-ringing-as-its-stream-is-replaced-is-missed \
+    {an invite does not come a second time: ringing as the stream was replaced it is missed at once, and told} \
+    {*}$inv_env -body {
+        set ::missed {}
+        c bus subscribe _ calls:<Missed> {apply {{args} { lappend ::missed [dict get $args -sid] }}}
+        c.conn feed [inv_invite invc tk-jc]
+        c.conn fire_ready 0
+        list [lrange [lindex [inv_named <Ended>] 0] 0 4] $::missed [dict exists [calls_state] tk-jc]
+    } -result {{<Ended> -sid tk-jc -outcome missed} tk-jc 0}
