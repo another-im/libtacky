@@ -23694,6 +23694,8 @@ proc ExtractAttachments {msgNode body} {
         if {[string trim $url] in $meetingUris} continue
         if {[is_remote_attachment_url $url]} {
             lappend atts [attachment_dict $url]
+            # As many as a share of any other kind has (share.tcl FILES_MAX).
+            if {[llength $atts] >= 64} break
         }
     }
     if {[llength $atts] == 0 && [is_aesgcm_url [string trim $body]]} {

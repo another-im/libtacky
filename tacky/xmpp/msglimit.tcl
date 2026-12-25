@@ -17,6 +17,8 @@
 #                            has it. A carbon's, an archive result's or a room
 #                            event's message is judged inside its wrapper,
 #                            which stays, so a walk of the archive goes on.
+#                            Any other pubsub event: over ELEMENTS alone,
+#                            and then no notice.
 #
 # KIB 0 is no bound here. One under 10 is taken for 10 (RFC 6120's floor).
 # The size counts names, values and text (bytes, or characters without the
@@ -70,10 +72,19 @@ proc ::tacky::xmpp::msglimit::over {node kib} {
 proc ::tacky::xmpp::msglimit::take {node kib} {
     set size [over $node $kib]
     if {!$size} { return $node }
+    # A node's news (XEP-0060) is nobody's message: a sticker pack or a
+    # large list is held to the count of elements alone, the stream's 1 MiB
+    # standing over it. A room's message in one (MUC/Sub) is a message.
+    if {[Event $node]} {
+        set in [Within $node {event items item message} $kib]
+        if {$in ne ""} { return $in }
+        if {![over $node 1048576]} { return $node }
+        return [Left $node]
+    }
     # A message inside: it is the large one, the wrapper keeps its place.
     foreach path {
         {result forwarded message} {sent forwarded message} {received forwarded message}
-        {event items item message} {mentions forwarded message}
+        {mentions forwarded message}
     } {
         set in [Within $node $path $kib]
         if {$in ne ""} { return $in }
@@ -101,6 +112,13 @@ proc ::tacky::xmpp::msglimit::Within {node path kib} {
     return ""
 }
 
+proc ::tacky::xmpp::msglimit::Event {node} {
+    foreach c [lrange [dict getdef $node children {}] 0 63] {
+        if {[dict get $c tag] eq "event" && [dict getdef $c ns ""] eq "http://jabber.org/protocol/pubsub#event"} { return 1 }
+    }
+    return 0
+}
+
 # The children of NODE that say who, when and which.
 proc ::tacky::xmpp::msglimit::Few {node} {
     variable KEPT
@@ -124,7 +142,7 @@ proc ::tacky::xmpp::msglimit::Left {node} {
     foreach c [lrange [dict getdef $node children {}] 0 255] {
         if {[dict get $c tag] in {body encrypted openpgp mail event}} { set said 1; break }
     }
-    if {[dict getdef [dict getdef $node attrs {}] type ""] in {error headline}} { set said 0 }
+    if {[dict getdef [dict getdef $node attrs {}] type ""] in {error headline} || [Event $node]} { set said 0 }
     if {$said} {
         lappend kids [dict create tag body attrs {} children {} \
             body "\[A message here was too large to be read.\]" tail {} ns jabber:client]
