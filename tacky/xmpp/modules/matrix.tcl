@@ -4479,9 +4479,9 @@ tacky::type tacky_matrix {
                 if {$m eq $me && $dev eq [$self OwnDevice]} continue
                 set any 1
                 set was [dict getdef $shared $m/$dev ""]
-                if {$was ni {"" unverified}} continue
+                if {$was eq "1"} continue
                 if {[dict get $d trust] eq "blocked"} {
-                    lappend blocked $m $dev
+                    if {$was ne "withheld"} { lappend blocked $m $dev }
                     continue
                 }
                 if {$strict && [dict get $d trust] ne "verified"} {
@@ -4490,7 +4490,7 @@ tacky::type tacky_matrix {
                     set d [$self Get device/$m/$dev]
                 }
                 if {$strict && [dict getdef $d trust ""] ne "verified"} {
-                    if {$was eq ""} {
+                    if {$was ne "unverified"} {
                         lappend unverified $m $dev
                         dict lappend held $m $dev
                     }
@@ -8664,13 +8664,21 @@ tacky::type tacky_matrix {
         dict set d trust $t
         dict set d verified_by [expr {$t eq "verified" ? "manual" : ($t eq "blocked" ? "user" : "")}]
         dict set d attention 0
+        set bound [$self BindingOf $mxid $dev]
         $self Put device/$mxid/$dev $d
         # A device blocked no longer reads what follows: the sessions it had
         # rotate.
         if {$t eq "blocked"} { $self DevicesChangedFor $mxid }
-        # The bound OMEMO device follows the user's word (megolm-0 §8.3).
+        # The bound OMEMO device follows the user's word (megolm-0 §8.3):
+        # what it was decided to be is taken back first, or its own verdict
+        # would undo the word given here.
+        if {[dict get $bound bound] && $t ne "blocked"} {
+            catch {$client omemo MegolmUndecided [$self JidOf $mxid] [dict get $bound omemo_device] \
+                [expr {$t eq "verified"}]}
+        }
         $self BindingOf $mxid $dev
-        $self TrustTold $mxid $dev $t
+        # Told as it stands: a device whose OMEMO key changed stays blocked.
+        $self TrustTold $mxid $dev [dict get [$self Get device/$mxid/$dev] trust]
         return
     }
 

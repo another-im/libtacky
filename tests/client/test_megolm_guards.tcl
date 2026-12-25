@@ -859,4 +859,49 @@ test guard-a-first-verification-ends-the-session-the-others-hold \
             $same [expr {[eval $sid] eq $now}] [lindex [::mgx::bodies e $::mgx::ROMEO] end]
     } -result {{{to the verified one} {and another} {to both again}} 0 1 1 {to both again}}
 
+test guard-the-users-word-on-a-bound-device-stands \
+    {a device bound to an OMEMO one: verified, not, blocked, not, blocked, verified by the user's hand: each time the row says his word, the OMEMO device goes with it, and the host is told what the row says} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c d}
+        d matrix state -jid $::mgx::JULIET
+        ::mgx::pump
+        set m [::mgx::mxid c]
+        set dev [::mgx::dev c]
+        lmap t {verified unverified blocked unverified blocked verified} {
+            set ::_emitted {}
+            d matrix trust -mxid $m -device $dev -trust $t
+            ::mgx::pump
+            set told [dict get [lindex [::mgx::events matrix <DeviceTrust>] end] -trust]
+            list [dict get [d matrix Get device/$m/$dev] trust] $told [dict get [d omemo Row $::mgx::JULIET [c omemo VoiceDevice]] trust]
+        }
+    } -result {{verified verified trusted} {unverified unverified undecided} {blocked blocked untrusted} {unverified unverified undecided} {blocked blocked untrusted} {verified verified trusted}}
+
+test guard-the-users-word-on-an-own-bound-device-stands \
+    {the same for a device of our own, whose OMEMO device a tap never trusts: let off a block it is not blocked, and a tap leaves the OMEMO device undecided} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c e}
+        c matrix BindingsOf [::mgx::mxid c]
+        ::mgx::pump
+        set m [::mgx::mxid e]
+        set dev [::mgx::dev e]
+        lmap t {blocked verified blocked unverified} {
+            c matrix trust -mxid $m -device $dev -trust $t
+            ::mgx::pump
+            list [dict get [c matrix Get device/$m/$dev] trust] [dict get [c omemo Row $::mgx::JULIET [e omemo VoiceDevice]] trust]
+        }
+    } -result {{blocked untrusted} {verified undecided} {blocked untrusted} {unverified undecided}}
+
+test guard-a-device-let-off-its-block-reads-the-next-line \
+    {romeo blocks juliet's device e, writes, and lets it off: his next line reaches it, in the session that runs} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        ::mgx::trusts d e blocked
+        d message send -chat $::mgx::JULIET -body "not for e"
+        ::mgx::pump
+        ::mgx::trusts d e unverified
+        d message send -chat $::mgx::JULIET -body "for e too"
+        ::mgx::pump
+        list [lindex [::mgx::bodies e $::mgx::ROMEO] end] [expr {"not for e" in [::mgx::bodies e $::mgx::ROMEO]}]
+    } -result {{for e too} 0}
+
 cleanupTests
