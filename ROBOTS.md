@@ -886,10 +886,28 @@ asks for the join at once (bookmarks JoinSoon, JoinAgainMs after the last
 failure at the soonest); a service that is not there is tried after 5 and
 15 s before JoinRetryMs, each wait spread by chance (JoinSpread). Waits for
 what only the join brings count from the join (muc OutForNow: omemo
-ChannelWait, matrix NativeWait). Reactions wait in HeldReactions,
-corrections and retractions in RoomOps, both in the store; a chat state is
+ChannelWait, matrix NativeWait). Corrections, retractions and reactions wait
+as below ("Changes that wait"); a chat state is
 not sent, a read marker waited already (RoomHeld). Unit: test_room_out.tcl,
 whose service counts what it took; rig: integration/test_mucservice.tcl.
+
+**Changes that wait (since 1.5.0-rc2).** A correction, a retraction or a
+reaction has no row to be pending, so each is kept by message.tcl until the
+server has it: corrections and retractions in `Ops` (module_state
+`message_ops`; rc1's `message_room_ops` is read once), reactions in
+HeldReactions (`reactions_held`). Kept is what the user did, built and sealed
+when it leaves. `OpWired` (memory) says which the session has; the rest wait.
+Over: SM's ack or, without SM, the write (ChangesDone); its id seen in the
+archive or a room (ChangesSeen); refused or never to be encrypted, undone
+(FailOp); the message deleted or taken back here (CancelChanges), or edited
+since by another device (TryEdit). FlushHeld sends lines and changes by time
+(LineBefore, ChangeBefore), after the chat's archive is read (Quiet) for what
+was made before this stream. A later correction or set replaces one that has
+not left (RecallOp: `conn withdraw` while there is no stream), and a chat put
+under encryption meanwhile takes the clear ones back so (RecallClear). A line
+never built (NeverBuilt) takes its correction in and is not sent once taken
+back. Matrix, Delta Chat, OTR and mtproto chats go by their modules, OpenPGP
+by this. Unit: test_offline_changes.tcl, test_room_out.tcl.
 
 **A room's history torn after an absence (the report of 2026-12-09, since
 1.3.8).** discuss@conference.another.im on a PC back after eight hours:
@@ -1817,7 +1835,7 @@ says, which omemo.tcl LEGACY_OUTSIDE reads on the way in with a
 (LEGACY_PATCHES). Our own 0.3-only devices do not count for the :2-only
 form (since 1.2.8, interop#25 S14: they are left out of the envelope and
 apply the bare `<retract/>` by carbon). One whose keys are not there is
-held like a parked message (HeldRetractions, RetractionHoldMs) and then
+held like a parked message (TryRetraction, RetractionHoldMs live) and then
 goes as the bare `<retract/>`. The user: "keep it, but add a privacy
 setting which is on by default": the account setting `retract_hint`
 (unset or not `0`: on) keeps the bare `<retract id/>` beside the

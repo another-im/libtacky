@@ -94,7 +94,9 @@ proc ro::iq {s to id} {
             j result -ns urn:xmpp:mam:2 -id $sid {
                 j forwarded -ns urn:xmpp:forward:0 {
                     j delay -ns urn:xmpp:delay -stamp [FormatTimestampISO $at]
-                    j message -type groupchat -from $from -id $oid { j body -body $body }
+                    j message -type groupchat -from $from -id $oid {
+                        if {[info exists st(kids,$sid)]} { foreach n $st(kids,$sid) { j #as-is $n } } else { j body -body $body }
+                    }
                 }
             }
         }]
@@ -165,6 +167,7 @@ proc ro::message {s to id} {
     set what [xsearch $s body -get body]
     foreach k {replace retract reactions} { if {[xsearch $s $k] ne ""} { append what " ($k)" } }
     set sid [take $ROOM/me $id $what]
+    if {[string match "* (*)" $what]} { set st(kids,$sid) [dict get $s children] }
     if {$st(in) && $st(echo) && [xsearch $s body] ne "" && [xsearch $s retract] eq ""} {
         c.conn feed [dict replace [j message -type groupchat -from $ROOM/me -id $id {
             foreach n [dict get $s children] { if {[dict get $n tag] ne "origin-id"} { j #as-is $n } }
@@ -1071,6 +1074,87 @@ test room-out-reaction-and-edit-undone \
         set mine [c message messagestore ownReactions $::ro::CHAT sid1 [c message OwnReactionSenderId $::ro::CHAT]]
         list $during [lmap r [ro::rows] { lindex $r 0 }] $::got $mine [ro::took]
     } -result {{a b2} {a b} Banned {} {a b}}
+
+# The client started again: another process on the same store.
+proc ro::newProcess {} {
+    c.conn fire_disconnect gone
+    variable st
+    set st(in) 0
+    c message DropRoomWaits
+    foreach v {RoomCopies RoomMarks RoomHas WiredNow PmWaiting Held Ops OpWired OpState HeldReactions EditSends ReactionSends} {
+        set [c message info vars $v] {}
+    }
+    c message ReadHeldReactions
+    c message ReadOps
+    c.conn clear
+    set st(at) 0
+}
+proc ro::changes {} {
+    c message react -chat $::ro::CHAT -id [rowId a] -emoji "\U1F44D"
+    c message edit -chat $::ro::CHAT -id [rowId b] -body b2
+    tacky::clock advance 1
+    c message send -chat $::ro::CHAT -body between
+    tacky::clock advance 1
+    c message retract -chat $::ro::CHAT -id [rowId c]
+}
+
+test room-out-changes-made-off-line-over-a-restart-of-the-client \
+    {a reaction, a correction and a retraction made with no connection, the app then ended: they leave once the next process is in the room and has read its archive, once, in the order made, the line between them in its place} \
+    {*}$ro_env -body {
+        ro::enter
+        foreach b {a b c} { ro::say $b }
+        c.conn fire_interrupted "connection reset by peer"
+        ro::changes
+        ro::newProcess
+        ro::signIn
+        ro::pass 60000
+        set first [lrange [ro::took] 3 end]
+        # Not acknowledged: the room's archive has them, and nothing goes again.
+        ro::newProcess
+        ro::signIn
+        ro::pass 60000
+        list $first [llength [ro::took]] [set [c message info vars Ops]] [set [c message info vars HeldReactions]] \
+            [lmap r [ro::rows] { lindex $r 0 }]
+    } -result {{{ (reactions)} {b2 (replace)} between {This message was retracted. (retract)}} 7 {} {} {a b2 {} between}}
+
+test room-out-changes-made-off-line-in-one-process \
+    {the same with the process living on: the old session's copies are not written to a room that has not let us in, each change goes once} \
+    {*}$ro_env -body {
+        ro::enter
+        foreach b {a b c} { ro::say $b }
+        c.conn fire_interrupted "connection reset by peer"
+        set ::ro::st(in) 0
+        # What the session holds is in its queue, not on a stream.
+        ro::changes
+        set held [lmap s [lrange [c.conn get_written] $::ro::st(at) end] {
+            if {[dict get $s tag] ne "message"} continue; set s }]
+        set ::ro::st(at) [llength [c.conn get_written]]
+        ro::up
+        foreach s $held { c.muc ReplayPm $::ro::ROOM $s }
+        c bookmarks AutojoinAll
+        ro::run
+        ro::pass 60000
+        lrange [ro::took] 3 end
+    } -result {{ (reactions)} {b2 (replace)} between {This message was retracted. (retract)}}
+
+test room-out-changes-of-an-earlier-version-are-read \
+    {what 1.5.0-rc1 kept of a room's corrections and retractions, stanzas under message_room_ops, goes once and leaves the store} \
+    {*}$ro_env -body {
+        ro::enter
+        foreach b {a b} { ro::say $b }
+        lassign [lmap r [c message messagestore rows $::ro::CHAT] { dict get $r own_id }] a b
+        set ops {}
+        foreach {id kid} [list old-1 [j replace -ns urn:xmpp:message-correct:0 -id $a] \
+                old-2 [j retract -ns urn:xmpp:message-retract:1 -id $b]] {
+            lappend ops [dict create id $id at [tacky::clock milliseconds] stanza \
+                [j message -to $::ro::ROOM -type groupchat -id $id { j body -body a2; j #as-is $kid }]]
+        }
+        [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] message_room_ops [list $::ro::ROOM] $ops]]
+        ro::newProcess
+        ro::signIn
+        ro::pass 60000
+        list [lrange [ro::took] 2 end] [llength [[c store] module_prefix [c account_id] message_room_ops ""]]
+    } -result {{{a2 (replace)} {This message was retracted. (retract)}} 0}
 
 test room-out-private-message-waits \
     {a private message to an occupant of a room out for now waits for the join too, and goes once} \

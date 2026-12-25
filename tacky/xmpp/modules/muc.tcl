@@ -799,8 +799,11 @@ tacky::type tacky_muc {
     method ReplayPm {room node} {
         if {[$client has message]
                 && ![catch {$client message PmReplay $node} took] && $took} return
-        # One of no row (a reaction, a correction, a marker) to a room out
-        # for now waits on, for the next self-presence.
+        # A reaction, a correction or a retraction (no row): made again once
+        # the room's catch-up has not shown it.
+        if {[$client has message] && [$client message OpReplay $node]} return
+        # One of no row (a marker) to a room out for now waits on, for the
+        # next self-presence.
         if {[$client has message] && [$self WaitsOutside $room]} {
             $client message HoldRoomOp $room [xsearch $node -get @id] $node
             return
@@ -857,6 +860,8 @@ tacky::type tacky_muc {
                 jlog warn "$room: a held message not failed: $took"
             } elseif {$keep && !$took} {
                 $client message HoldRoomOp $room [xsearch $node -get @id] $node
+            } elseif {!$took} {
+                $client message ChangeFailed [xsearch $node -get @id] not-in-room $text
             }
         }
     }
