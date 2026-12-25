@@ -753,6 +753,87 @@ test avatar-publish-skips-vcard-mirror-when-supported \
             }]] [xsearch $read -get @type] [expr {$photo eq [::sha1::sha1 -hex pngbytes]}]
     } -result {1 get 1}
 
+# A converting server: the metadata published becomes the card's PHOTO, and a
+# card written with a PHOTO becomes the metadata. It answers what was sent, in
+# order, each request by what it holds when it reads it; answers go back one
+# round later, as on a real link.
+proc avatar_converting_server {{card {}}} {
+    set seen {}
+    set ::av_card $card
+    set ::av_meta ""
+    set photos [dict create]
+    while 1 {
+        set answers {}
+        foreach iq [c.conn get_written] {
+            set id [xsearch $iq -get @id]
+            if {[dict get $iq tag] ne "iq" || $id in $seen || [xsearch $iq -get @type] ni {get set}} continue
+            lappend seen $id
+            set node [lindex [xsearch $iq pubsub publish -get @node] 0]
+            set card [lindex [xsearch $iq vCard -ns vcard-temp] 0]
+            if {$node eq "urn:xmpp:avatar:data"} {
+                dict set photos [xsearch $iq pubsub publish item -get @id] \
+                    [xsearch $iq pubsub publish item data -get body]
+            } elseif {$node eq "urn:xmpp:avatar:metadata"} {
+                set ::av_meta [xsearch $iq pubsub publish item metadata info -get @id]
+                set ::av_card [lmap c_ $::av_card {
+                    if {[dict get $c_ tag] eq "PHOTO"} continue
+                    set c_
+                }]
+                if {$::av_meta ne ""} {
+                    lappend ::av_card [j PHOTO {
+                        j TYPE -body image/png
+                        j BINVAL -body [dict get $photos $::av_meta]
+                    }]
+                }
+            } elseif {$card ne "" && [xsearch $iq -get @type] eq "get"} {
+                lappend answers [j iq -type result -id $id {
+                    j vCard -ns vcard-temp { foreach c_ $::av_card { j #as-is $c_ } }
+                }]
+                continue
+            } elseif {$card ne ""} {
+                set ::av_card [dict get $card children]
+                set b64 [xsearch $card PHOTO BINVAL -get body]
+                set ::av_meta ""
+                if {$b64 ne ""} { set ::av_meta [::sha1::sha1 -hex [binary decode base64 $b64]] }
+            } else continue
+            lappend answers [j iq -type result -id $id]
+        }
+        if {![llength $answers]} return
+        foreach a $answers { c.conn feed $a }
+        update
+    }
+}
+
+test avatar-and-nick-together-on-a-converting-server \
+    {a picture changed, or taken away, and a nickname in one breath on a server that writes the PHOTO itself: both hold, and the picture before does not come back} \
+    {*}$avatar_ready_common \
+    -body {
+        set discoIq [avatar_disco_info_iq]
+        c.conn feed [discoinfo_result [xsearch $discoIq -get @id] \
+            user@test.example.com {urn:xmpp:pep-vcard-conversion:0}]
+        update idletasks
+        set out {}
+        set ::av_got {}
+        set done {apply {{what args} { lappend ::av_got $what }}}
+        c avatar publish -acc user@test.example.com -data first
+        avatar_converting_server
+        foreach {picture nick} {second One {} Two third Three} {
+            c.conn clear
+            set held $::av_card
+            if {$picture ne ""} {
+                c avatar publish -acc user@test.example.com -data $picture -command [list {*}$done picture]
+            } else {
+                c avatar disable -command [list {*}$done disabled]
+            }
+            c vcard set_nick -nick $nick -command [list {*}$done nick]
+            avatar_converting_server $held
+            set want [expr {$picture eq "" ? {} : [::sha1::sha1 -hex $picture]}]
+            lappend out [expr {$::av_meta eq $want}] \
+                [xsearch [j x { foreach c_ $::av_card { j #as-is $c_ } }] NICKNAME -get body]
+        }
+        list $out [lsort $::av_got]
+    } -result {{1 One 1 Two 1 Three} {disabled nick nick nick picture picture}}
+
 # -- sizes: ints the schema promises, a cap, and bytes nobody names --------
 
 proc pep_metadata_sized {from hash bytes width height} {

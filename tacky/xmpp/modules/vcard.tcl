@@ -838,7 +838,10 @@ tacky::type tacky_vcard {
 
     # A write of our vcard-temp, begun once the ones before it are answered.
     # $do ends in Over exactly once, whatever comes of it; an error it raises
-    # before that goes to $onerror.
+    # before that goes to $onerror. Where the server writes the PHOTO
+    # from the avatar's metadata, that goes out in this line too (avatar.tcl):
+    # a change that had read the card before put the old picture back, and
+    # into PEP as well.
     method InLine {do onerror} {
         lappend TempQueue [list $do $onerror]
         $self NextTemp
