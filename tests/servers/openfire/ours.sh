@@ -29,6 +29,8 @@ xmpp.component.permission = blacklist
 xmpp.component.defaultSecret = ${XMPP_COMPONENT_SECRET}
 # the server's admins (XEP-0157), as on the other rigs
 admin.authorizedJIDs = admin@${DOMAIN},romeo@${DOMAIN},stka@${DOMAIN}
+# 100 MiB in the image; the suites' over-the-limit files are 11 MiB
+plugin.httpfileupload.maxFileSize = 10485760
 # only the admin makes nodes at pubsub.<domain> in the image: here anybody,
 # as on the other rigs (communities, the stickers' catalogue)
 xmpp.pubsub.create.anyone = true
