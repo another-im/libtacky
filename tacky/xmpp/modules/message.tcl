@@ -16117,7 +16117,16 @@ tacky::type tacky_message {
     }
 
     # Keep $held for the message $key ({chat target}), or forget it with "".
+    # `prior`: the ids our earlier sets on it went under (OlderThanHeld).
     method HoldReactions {key held} {
+        if {$held ne "" && ![dict exists $held prior]} {
+            set prior [dict getdef [dict getdef $HeldReactions $key {}] prior {}]
+            dict for {id r} $ReactionSends {
+                if {[list [dict get $r chat] [dict get $r target]] eq $key && $id ne [dict get $held rid]
+                        && $id ni $prior} { lappend prior $id }
+            }
+            dict set held prior $prior
+        }
         if {[dict exists $HeldReactions $key]} { dict unset OpWired [dict get $HeldReactions $key rid] }
         if {$held eq ""} {
             if {![dict exists $HeldReactions $key]} return
@@ -18796,7 +18805,7 @@ tacky::type tacky_message {
         }
         set reaction [$self ParseReaction $chatJid $msgNode]
         if {$reaction ne ""} {
-            return [dict create verdict reaction timestamp $ts clock $clock {*}$reaction]
+            return [dict create verdict reaction timestamp $ts clock $clock ids $ids {*}$reaction]
         }
         set edit [$self ParseCorrection $chatJid $msgNode $ids $ts]
         if {[dict exists $edit drop]} {
@@ -19603,6 +19612,7 @@ tacky::type tacky_message {
     # message is present locally, emit a <Reactions> refreshing its aggregated
     # reactions. Shared by the live and every MAM dispatch path.
     method ApplyReactionVerdict {chatJid verdict} {
+        if {[dict get $verdict is_own] && [$self OlderThanHeld $chatJid $verdict]} return
         set targetTs [$messagestore applyReaction $chatJid \
             [dict get $verdict target_id] [dict get $verdict sender_id] \
             [dict get $verdict sender_label] [dict get $verdict is_own] \
@@ -19611,6 +19621,31 @@ tacky::type tacky_message {
             [dict getdef $verdict seal ""]]
         if {$targetTs eq ""} return
         $self EmitReactionPatch $chatJid $targetTs
+    }
+
+    # Whether our set $verdict is older than one that waits here or that the
+    # server has not acknowledged (HeldReactions): an earlier send of ours by
+    # its id, or one the server stamped before the held one was made. It does
+    # not replace it, now or when the archive is read again.
+    method OlderThanHeld {chatJid verdict} {
+        if {![dict size $HeldReactions]} { return 0 }
+        set target [dict get $verdict target_id]
+        set row [$messagestore refTargetTs $chatJid $target]
+        dict for {key held} $HeldReactions {
+            lassign $key chat id
+            if {$chat ne $chatJid || ($id ne $target
+                    && ($row eq "" || [$messagestore refTargetTs $chatJid $id] ne $row))} continue
+            set ts [dict getdef $verdict order_ts [dict get $verdict timestamp]]
+            set server [expr {[dict getdef $verdict clock server] ne "local"}]
+            set ours 0
+            foreach i [lrange [dict getdef $verdict ids {}] 1 2] {
+                if {$i ne "" && $i in [dict getdef $held prior {}]} { set ours 1 }
+            }
+            if {!$ours && (!$server || $ts >= [dict getdef $held at 0])} { return 0 }
+            if {$server} { $messagestore reactionPassed $chatJid $id $ts }
+            return 1
+        }
+        return 0
     }
 
     # The other ids a room's reactor set reactions on the same message
@@ -19664,6 +19699,17 @@ tacky::type tacky_message {
                 [dict get $verdict timestamp]]
         }
         set heldRow [$messagestore rowAt $chatJid $rowTs]
+        # Older than a correction of ours the server has not yet: a revision
+        # alone.
+        if {[dict getdef $verdict clock server] eq "server" && [dict get $heldRow own_id] ne ""} {
+            dict for {- op} $Ops {
+                if {[dict get $op kind] eq "edit" && [dict get $op chat] eq $chatJid
+                        && [dict get $op own] eq [dict get $heldRow own_id]
+                        && [dict get $verdict timestamp] < [dict get $op at]} {
+                    $messagestore editPassed $chatJid $rowTs [dict get $verdict timestamp]
+                }
+            }
+        }
         lassign [$self CorrectedMentions $chatJid $verdict $heldRow] mentions namesUs reply
         set quiet 1
         if {[$self QuickOnlyEdit $chatJid $rowTs $verdict $columns]} {
