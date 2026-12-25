@@ -453,6 +453,36 @@ tacky::type tacky_messagestore {
         return
     }
 
+    # Where the store ends now, for demoteSince: {rowid id stamp rowid2},
+    # the newest message with an id, as authorsSince marks it, the time, and
+    # the newest row of chat_unreadable_msg.
+    method endMark {} {
+        lassign [$db eval {SELECT rowid, id FROM chat_message NOT INDEXED
+            WHERE id != '' ORDER BY rowid DESC LIMIT 1}] rowid id
+        if {$rowid eq ""} { set rowid 0 }
+        list $rowid $id [tacky::clock microseconds] \
+            [One $db {SELECT ifnull(MAX(rowid), 0) FROM chat_unreadable_msg}]
+    }
+
+    # Blank the server_id of every row stored since $mark (endMark): of
+    # $chatJid, or with "" of every chat that is no room. Once the marked
+    # row is gone its rowid may be given again, so rows stamped since are
+    # taken too.
+    method demoteSince {mark chatJid} {
+        lassign $mark since id at counted
+        foreach v {since at counted} { set $v [Int [set $v]] }
+        if {$since == 0 || [Exists $db {SELECT 1 FROM chat_message WHERE rowid=$since AND id=$id}]} {
+            set at 9223372036854775807
+        }
+        $db eval {UPDATE chat_message SET server_id='' WHERE account_id=$account
+            AND (rowid > $since OR timestamp >= $at) AND server_id != ''
+            AND CASE WHEN $chatJid = '' THEN substr(chat_jid, -5) != '?join' ELSE chat_jid=$chatJid END}
+        $db eval {UPDATE chat_unreadable_msg SET server_id='' WHERE account_id=$account
+            AND (rowid > $counted OR timestamp >= $at) AND server_id != ''
+            AND CASE WHEN $chatJid = '' THEN substr(chat_jid, -5) != '?join' ELSE chat_jid=$chatJid END}
+        return
+    }
+
     # --- Store ----------------------------------------------------------
 
     # Run $script in the caller's frame inside one transaction: every write

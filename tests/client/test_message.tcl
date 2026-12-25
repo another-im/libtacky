@@ -1459,25 +1459,101 @@ test message-live-stanza-id-taken-on-trust-is-taken-back \
         list $before [dict get [lindex [msg_store_latest alice@example.com] 0] server_id]
     } -result {forged {}}
 
+# Ids taken on trust, $n of them and at most $bound kept one by one, each a
+# message of alice's; msg_sids is what her chat's rows hold now.
+proc msg_trusted {from to} {
+    for {set n $from} {$n <= $to} {incr n} {
+        $::_client conn feed [j message -type chat -id m$n -from alice@example.com/phone {
+            j body -body "hi $n"
+            j stanza-id -ns urn:xmpp:sid:0 -id sid$n -by user@test.example.com
+        }]
+    }
+}
+proc msg_sids {} {
+    set out {}
+    foreach r [$::_client message messagestore rows alice@example.com] {
+        if {[dict get $r server_id] ne ""} { lappend out [dict get $r server_id] }
+    }
+    lsort -dictionary $out
+}
+
 test message-live-stanza-ids-taken-on-trust-are-all-taken-back \
-    {before the account's features are known MaxProvisionalSids ids are taken on trust; one more is not taken, so that when the features turn out to lack sid no row keeps one} \
+    {1,500 ids before the account's features are known are all taken, and none is left when the features turn out to lack sid and an archive; what stood before keeps its own} \
     {*}$msg_common \
     -body {
-        set saved $::tacky_message::MaxProvisionalSids
+        msg_store [list [msg_msg chat_jid alice@example.com body before server_id old timestamp 1000]]
+        msg_trusted 1 1500
+        set out [llength [msg_sids]]
+        msg_own_features {http://jabber.org/protocol/disco#info}
+        list $out [msg_sids]
+    } -result {1501 old}
+
+test message-live-stanza-ids-taken-on-trust-stay-with-a-yes \
+    {the same ids when the features have sid: all stay, and nothing is remembered of them} \
+    {*}$msg_common \
+    -body {
         set ::tacky_message::MaxProvisionalSids 2
         try {
-            foreach n {1 2 3} {
-                $::_client conn feed [j message -type chat -id m$n -from alice@example.com/phone {
-                    j body -body "hi $n"
-                    j stanza-id -ns urn:xmpp:sid:0 -id forged$n -by user@test.example.com
-                }]
-            }
-        } finally { set ::tacky_message::MaxProvisionalSids $saved }
-        set sids {{} { lmap r [msg_store_latest alice@example.com] { dict get $r server_id } }}
-        set out [list [lsort [apply $sids]]]
+            msg_trusted 1 5
+            msg_own_features {urn:xmpp:sid:0}
+            msg_own_features {http://jabber.org/protocol/disco#info}
+            msg_sids
+        } finally { set ::tacky_message::MaxProvisionalSids 1000 }
+    } -result {sid1 sid2 sid3 sid4 sid5}
+
+test message-live-stanza-ids-on-trust-outlive-a-drop \
+    {the stream goes before the features came: what it left is on trust still, and taken back when the next stream's answer is no} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body before server_id old timestamp 1000]]
+        msg_trusted 1 2
+        $::_client conn fire_disconnect gone
+        set out [list [msg_sids]]
         msg_own_features {http://jabber.org/protocol/disco#info}
+        lappend out [msg_sids]
+    } -result {{old sid1 sid2} old}
+
+test message-live-stanza-ids-on-trust-outlive-a-restart \
+    {the same over a restart, where no list is left: by the store's word on when they began; a delayed message among them too, and the last row before them gone meanwhile} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body before server_id old timestamp 1000]]
+        msg_store [list [msg_msg chat_jid bob@example.com body last server_id gone timestamp 2000]]
+        msg_trusted 1 2
+        $::_client conn feed [j message -type chat -id late -from alice@example.com/phone {
+            j body -body late
+            j stanza-id -ns urn:xmpp:sid:0 -id sid3 -by user@test.example.com
+            j delay -ns urn:xmpp:delay -from user@test.example.com -stamp 2024-01-01T10:00:00Z
+        }]
+        $::_client conn fire_disconnect gone
+        [[$::_client store] db] eval {DELETE FROM chat_message WHERE server_id='gone'}
+        # What a restart leaves.
+        foreach v {ProvisionalSids TrustSince} { set [lindex [$::_client message info vars $v] 0] {} }
+        set out [list [msg_sids]]
+        msg_own_features {http://jabber.org/protocol/disco#info}
+        lappend out [msg_sids]
+    } -result {{old sid1 sid2 sid3} old}
+
+test message-room-stanza-ids-on-trust-are-the-room-s-own-matter \
+    {our account's no takes back nothing of a room's, the room's own no does; another room's stay} \
+    {*}$msg_common \
+    -body {
+        foreach room {a b} {
+            msg_store [list [msg_msg chat_jid $room@muc.example.com?join from_jid $room@muc.example.com/x \
+                body one server_id old$room timestamp 1000]]
+        }
+        foreach room {a b} {
+            $::_client message ingestLive $room@muc.example.com?join [j message -type groupchat -id r$room -from $room@muc.example.com/x {
+                j body -body hi
+                j stanza-id -ns urn:xmpp:sid:0 -id sid$room -by $room@muc.example.com
+            }]
+        }
+        set sids {{} { lmap room {a b} { lmap r [$::_client message messagestore rows $room@muc.example.com?join] { dict get $r server_id } } }}
+        msg_own_features {http://jabber.org/protocol/disco#info}
+        set out [list [apply $sids]]
+        $::_client message OnMucRoomInfo -jid a@muc.example.com -info {fetched 1 features {http://jabber.org/protocol/muc}}
         lappend out [apply $sids]
-    } -result {{{} forged1 forged2} {{} {} {}}}
+    } -result {{{olda sida} {oldb sidb}} {{olda {}} {oldb sidb}}}
 
 test message-live-stanza-id-kept-when-the-disco-answer-says-nothing \
     {a disco#info result with no <query/> is no answer: the ids taken on trust stay} \
