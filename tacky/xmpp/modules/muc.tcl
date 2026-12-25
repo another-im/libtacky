@@ -508,7 +508,8 @@ tacky::type tacky_muc {
         # (GuestRejoin).
         if {![catch {$client anonymous} a] && $a} {
             foreach room [array names Rooms] {
-                if {![dict get $Rooms($room) joined] || [info exists Hidden($room)]} continue
+                if {![dict get $Rooms($room) joined] || [dict get $Rooms($room) leaving]
+                        || [info exists Hidden($room)]} continue
                 dict set GuestRooms $room [list [dict get $Rooms($room) nick] \
                     [lindex [dict getdef $Rooms($room) enter {}] 0]]
             }
@@ -1005,11 +1006,13 @@ tacky::type tacky_muc {
             if {[info exists Rooms($roomJid)]
                     && [dict get $Rooms($roomJid) serial] == $serial
                     && [dict get $Rooms($roomJid) joined]} {
-                if {$guest} {
+                # Left by us while the link was down: over, as we asked.
+                set left [dict get $Rooms($roomJid) leaving]
+                if {$guest && !$left} {
                     lappend again $roomJid [dict get $Rooms($roomJid) nick] \
                         [lindex [dict getdef $Rooms($roomJid) enter {}] 0]
                 }
-                $self SelfLeft $roomJid 1 {}
+                $self SelfLeft $roomJid [expr {!$left}] {}
             }
         }
         # An anonymous account has no bookmarks to rejoin by: the rooms it

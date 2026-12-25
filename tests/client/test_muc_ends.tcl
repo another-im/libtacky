@@ -33,3 +33,38 @@ test muc-ends-followed-channel-private-again-asks-its-readers \
 {not_members_only anonymous} heard 1 none {}
 {} heard 1 pending {} asked 3 others unknown
 {} heard 1 complete {carol@example.com member} others others}
+
+test muc-ends-left-with-the-link-down \
+    {a room left while the link was down is told as left by us at the fresh stream, and not joined again} \
+    {*}$::ms::env -body {
+        ::ms::bookmark 1
+        ::ms::says $::ms::OPEN
+        c.conn feed [::ms::presence me self 1]
+        ::ms::linkLost
+        c muc leave -jid $::ms::ROOM
+        set ::ms::events {}
+        c.conn clear
+        ::ms::up 0
+        list [::ms::told {Left Joining} -involuntary] [::ms::wrote] [c muc IsKnown $::ms::ROOM]
+    } -result {{{Left 0}} {} 0}
+
+set ends_guest [tacky_env -mock conn -backend-client {
+    -host test.example.com -port 5222 -username user -password pass -resource res -anonymous 1
+} -bound-jid user@test.example.com/res -extra-setup {tacky::clock freeze; ::ms::watch}]
+
+foreach how {fresh disconnect} {
+    test muc-ends-guest-left-then-$how "a room a guest left is not joined again on the next stream ($how); one they were in is" \
+        {*}$ends_guest -body {
+            ::ms::in
+            c muc join -jid other@muc.example.com -nick me
+            c.conn feed [j presence -from other@muc.example.com/me {
+                j x -ns http://jabber.org/protocol/muc#user { j item -role participant; j status -code 110 }
+            }]
+            if {$how eq "fresh"} { ::ms::linkLost }
+            c muc leave -jid $::ms::ROOM
+            if {$how eq "disconnect"} { c.conn fire_disconnect gone; update }
+            c.conn clear
+            ::ms::up 0
+            list [::ms::wrote] [c muc IsKnown $::ms::ROOM] [c muc IsJoining other@muc.example.com]
+        } -result {{} 0 1}
+}
