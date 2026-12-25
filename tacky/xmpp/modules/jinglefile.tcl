@@ -3932,21 +3932,37 @@ tacky::type tacky_jinglefile {
     # send's staged .enc (and the .part of its atomic write). Teardown
     # deletes them, but a process that died mid-transfer never ran it.
     # Swept once, at the first <Ready>, sparing what a live session holds
-    # and the starts kept for a resume (p2p_partial, MaybeKeepPartial).
+    # and the starts kept for a resume (p2p_partial, MaybeKeepPartial): this
+    # account's and every other's, which share the directory (backend
+    # p2pHeld). With an account whose files cannot be told, none is deleted.
     method SweepP2pCache {} {
         if {[catch {file join [$client file Root -cache-dir] attachments p2p} dir]} return
         if {![file isdirectory $dir]} return
-        set keep {}
-        dict for {sid s} $Sessions {
-            foreach k {part wirepath} {
-                if {[dict get $s $k] ne ""} { lappend keep [file normalize [dict get $s $k]] }
-            }
+        set files [glob -nocomplain -directory $dir -types f -- *.part *.enc]
+        if {![llength $files]} return
+        set keep [$self HeldFiles]
+        set backend [$client cget -owner]
+        if {$backend ne "" && [catch {lappend keep {*}[$backend p2pHeld [$client AccountKey]]} err]} {
+            jlog inform "direct transfers: what a crash left is not swept: $err"
+            return
         }
-        dict for {k p} [$self StateList p2p_partial] { lappend keep [file normalize $p] }
-        foreach f [glob -nocomplain -directory $dir -types f -- *.part *.enc] {
+        foreach f $files {
             if {[file normalize $f] in $keep} continue
             catch {file delete -- $f}
         }
+    }
+
+    # The files under attachments/p2p this account holds: its sessions' and
+    # the starts it kept.
+    method HeldFiles {} {
+        set held {}
+        dict for {sid s} $Sessions {
+            foreach k {part wirepath} {
+                if {[dict get $s $k] ne ""} { lappend held [file normalize [dict get $s $k]] }
+            }
+        }
+        dict for {k p} [$self StateList p2p_partial] { lappend held [file normalize $p] }
+        return $held
     }
 
     method Teardown {sid} {

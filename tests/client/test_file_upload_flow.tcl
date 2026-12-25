@@ -183,6 +183,26 @@ test file-upload-refused-put-fails-with-its-status \
         list [upf_last] [expr {$::upf_res eq ""}]
     } -result {{failed {PUT status=ok code=413}} 1}
 
+test file-upload-put-refused-over-an-escaped-name-goes-under-a-plain-one \
+    {a 403 to the PUT of a file whose name its url had to escape (letters outside ASCII, a space: MongooseIM's slots) asks for one more slot, 16 random digits and the extension, and the file goes there; a second 403 fails it, as the first does under a name with nothing to escape} \
+    {*}$upf_env -body {
+        set out {}
+        foreach {name codes} [list "\u0444\u043e\u0442\u043e 1.png" {403 201} "a b.png" {403 403} pic.png 403] {
+            set n [llength [upf_events <Transfer>]]
+            set ::upf_res NONE
+            upf_upload [upf_file pic.png 2048] -name $name
+            catch {upf_serve_disco}
+            set asked {}
+            foreach code $codes {
+                lappend asked [regsub {^[0-9a-f]{16}\.png$} [xsearch [upf_request urn:xmpp:http:upload:0] request -get @filename] RANDOM.png]
+                upf_serve_slot
+                tacky file transfer_done -id [dict get [lindex [upf_events <Transfer>] end] -id] -status $code -error ""
+            }
+            lappend out $asked [expr {[llength [upf_events <Transfer>]] - $n}] [lindex [upf_last] 0]
+        }
+        set out
+    } -result [list [list "\u0444\u043e\u0442\u043e 1.png" RANDOM.png] 2 done [list "a b.png" RANDOM.png] 2 failed pic.png 1 failed]
+
 test file-upload-broken-put-fails-with-the-transport-error \
     {a PUT that never got an answer fails the upload with the transport's reason} \
     {*}$upf_env -body {

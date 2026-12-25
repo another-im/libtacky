@@ -24,7 +24,7 @@
 #                                               of STORE's cids) with, "" when it names none
 #
 # The functions: sha1, the one XEP-0231 names and the one cid writes, is
-# tcllib's (package sha1, every build's), and the XEP-0300 ones
+# sha1.tcl's (every build's), and the XEP-0300 ones
 # tacky::crypto::digest computes (sha-256, sha-512, sha3-256, sha3-512,
 # blake2b-256, blake2b-512) in
 # its place. A store serves what was put in it, the newest first kept: past
@@ -46,16 +46,15 @@ namespace eval ::tacky::bob {
 }
 
 # The raw digest of BYTES under a cid's function name. sha1, the one
-# XEP-0231 itself names, is tcllib's: every build has it, with or without
-# the native extension, so a plain cid never needs tacky::crypto. The
+# XEP-0231 itself names, every build has, with or without the native
+# extension (sha1.tcl), so a plain cid never needs tacky::crypto. The
 # XEP-0300 functions (sha-256 and up) are tacky::crypto::digest's alone,
 # loaded on first use so the package loads without the extension.
 proc ::tacky::bob::Digest {algo bytes} {
     variable Algos
     if {![dict exists $Algos $algo]} { error "a cid in $algo, which cannot be checked" }
     if {$algo eq "sha1"} {
-        package require sha1
-        return [::sha1::sha1 -bin -- $bytes]
+        return [::tacky::xmpp::sha1 $bytes]
     }
     package require tacky::crypto
     return [::tacky::crypto::digest [dict get $Algos $algo] $bytes]

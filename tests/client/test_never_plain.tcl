@@ -345,4 +345,119 @@ test never-plain-tiny-thumb-retry {retry_upload of a failed file keeps thumb-png
         }
     } -result {{width height thumbnail} {{1 image/png 3 3}}}
 
+test never-plain-retry-in-a-chat-encrypted-since {retry_upload of a file that failed in the clear, the chat under OMEMO since: it goes up encrypted} \
+    {*}$common -body {
+    $::_client omemo set_enabled -jid bob@example.com -value 0
+    set path [np_file r.png]
+    np_stub_uploads
+    try {
+        tacky message send_file -acc $acc -chat bob@example.com -path $path
+        {*}[dict get [lindex $::uploads 0] -onerror] "HTTP 500"
+        set row [np_row bob@example.com]
+        $::_client omemo set_enabled -jid bob@example.com -value 1
+        tacky message retry_upload -acc $acc -chat bob@example.com -id [dict get $row id]
+        lmap u $::uploads { dict get $u -encrypt }
+    } finally { np_unstub_uploads; file delete -force [file dirname $path] }
+} -result {0 1}
+
+test never-plain-forward-retried-is-still-a-forward {a forward whose upload into the clear failed, retried: the message carries the forward} \
+    {*}$common -body {
+    $::_client omemo set_enabled -jid bob@example.com -value 0
+    set path [np_file f.png]
+    $::_client message messagestore store [list [dict create timestamp 5000000 chat_jid carol@example.com \
+      from_jid $acc body "aesgcm://up.example/f.png#$::np_key" server_id s own_id o1 origin_id o1 encryption omemo server_status "" \
+      attachments [list [dict create url "aesgcm://up.example/f.png#$::np_key" name f.png path $path size 4 mime image/png]]]]
+    np_stub_uploads
+    try {
+        $::_client conn clear
+        tacky message forward -acc $acc -chat carol@example.com -id [row_id $acc carol@example.com 5000000] -to bob@example.com
+        {*}[dict get [lindex $::uploads 0] -onerror] "HTTP 500"
+        tacky message retry_upload -acc $acc -chat bob@example.com -id [dict get [np_row bob@example.com] id]
+        {*}[dict get [lindex $::uploads end] -command] https://up.example/f.png
+        set m [lindex [np_messages] end]
+        list [xsearch $m body -get body] [llength [xsearch $m forwarded]]
+    } finally { np_unstub_uploads; file delete -force [file dirname $path] }
+} -result {https://up.example/f.png 1}
+
+foreach {here words} {1 {} 0 {the chat is encrypted now*}} {
+    test never-plain-switched-while-the-file-goes-up-$here "OMEMO switched on while a file goes up in the clear: its link is told to nobody; the file goes up again, encrypted, where it is still on the device ($here), else the row fails and says why" \
+        {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        set path [np_file s.png]
+        np_stub_uploads
+        try {
+            tacky message send_file -acc $acc -chat bob@example.com -path $path
+            $::_client omemo set_enabled -jid bob@example.com -value 1
+            if {!$here} { file delete $path }
+            $::_client conn clear
+            {*}[dict get [lindex $::uploads 0] -command] https://up.example/s.png
+            set row [np_row bob@example.com]
+            list [lmap u $::uploads { dict get $u -encrypt }] [llength [np_messages]] [dict get $row server_status] \
+                [string match $words [dict getdef $row error ""]]
+        } finally { np_unstub_uploads; file delete -force [file dirname $path] }
+    } -result [list [if {$here} {list 0 1} else {list 0}] 0 [expr {$here ? "uploading" : "failed"}] 1]
+}
+
+test never-plain-switched-off-stays-off {a file that failed in a chat in the clear, sent again there: in the clear, as the user has the chat} \
+    {*}$common -body {
+    $::_client omemo set_enabled -jid bob@example.com -value 1
+    $::_client omemo set_enabled -jid bob@example.com -value 0
+    set path [np_file o.png]
+    np_stub_uploads
+    try {
+        tacky message send_file -acc $acc -chat bob@example.com -path $path
+        {*}[dict get [lindex $::uploads 0] -onerror] "HTTP 500"
+        tacky message retry_upload -acc $acc -chat bob@example.com -id [dict get [np_row bob@example.com] id]
+        lmap u $::uploads { dict get $u -encrypt }
+    } finally { np_unstub_uploads; file delete -force [file dirname $path] }
+} -result {0 0}
+
+test never-plain-forward-into-a-chat-encrypted-since {a forward whose upload into the clear failed, retried in a chat under OMEMO since: it goes up encrypted, and its row keeps the original's words and header} \
+    {*}$common -body {
+    $::_client omemo set_enabled -jid bob@example.com -value 0
+    set path [np_file g.png]
+    $::_client message messagestore store [list [dict create timestamp 5000000 chat_jid carol@example.com \
+      from_jid $acc body "look at this" server_id s own_id o1 origin_id o1 encryption omemo server_status "" \
+      attachments [list [dict create url "aesgcm://up.example/g.png#$::np_key" name g.png path $path size 4 mime image/png]]]]
+    np_stub_uploads
+    try {
+        tacky message forward -acc $acc -chat carol@example.com -id [row_id $acc carol@example.com 5000000] -to bob@example.com
+        {*}[dict get [lindex $::uploads 0] -onerror] "HTTP 500"
+        $::_client omemo set_enabled -jid bob@example.com -value 1
+        $::_client conn clear
+        tacky message retry_upload -acc $acc -chat bob@example.com -id [dict get [np_row bob@example.com] id]
+        {*}[dict get [lindex $::uploads end] -command] "aesgcm://up.example/g2.png#$::np_key"
+        set raw [lindex [$::_client message messagestore rows bob@example.com] end]
+        list [lmap u $::uploads { dict get $u -encrypt }] [llength [np_messages]] [dict get $raw body] \
+            [expr {[dict get $raw forward] ne ""}] [dict get $raw encryption]
+    } finally { np_unstub_uploads; file delete -force [file dirname $path] }
+} -result {{0 1} 0 {look at this} 1 omemo}
+
+foreach {on enc} {1 omemo 0 {}} {
+    test never-plain-a-line-written-before-the-switch-$on "a line written in the clear that has not left; the chat is put under OMEMO ($on): it goes as the chat does now" \
+        {*}$common -body {
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        $::_client message messagestore store [list [dict create timestamp 6000000 chat_jid bob@example.com \
+          from_jid $acc body "an early word" server_id "" own_id w1 origin_id w1 encryption "" server_status pending]]
+        $::_client omemo set_enabled -jid bob@example.com -value $on
+        $::_client conn clear
+        $::_client message RetrySend {chat_jid bob@example.com own_id w1 body "an early word" encryption ""}
+        list [dict get [lindex [$::_client message messagestore rows bob@example.com] end] encryption] \
+            [lmap m [np_messages] { xsearch $m body -get body }]
+    } -result [list $enc [if {!$on} {list "an early word"}]]
+}
+
+test never-plain-a-line-queued-offline-before-the-switch {a line typed in the clear with no stream, which the session holds; the chat is put under OMEMO: it comes off the session's queue and waits to go encrypted} \
+    {*}$common -body {
+    $::_client omemo set_enabled -jid bob@example.com -value 0
+    $::_client conn clear
+    tacky message send -acc $acc -chat bob@example.com -body "typed offline"
+    set oid [xsearch [lindex [np_messages] end] -get @id]
+    $::_client conn clear
+    $::_client omemo set_enabled -jid bob@example.com -value 1
+    update
+    list [expr {[list $oid bob@example.com] in [$::_client.conn get_withdrawn]}] \
+        [dict get [lindex [$::_client message messagestore rows bob@example.com] end] encryption] [llength [np_messages]]
+} -result {1 omemo 0}
+
 cleanupTests

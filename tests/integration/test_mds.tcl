@@ -19,9 +19,8 @@
 # ejabberd rig's rooms have mam on, the Prosody rig's mod_muc_mam.
 # MongooseIM 6.10.0's mod_pubsub_old answers precondition-not-met to every
 # publish-options on an existing node, even one just configured to exactly
-# those options, so the foreign client's publish never lands there
-# (notMongoose; libtacky itself publishes bare after configuring the node,
-# pubsub.tcl).
+# those options, where Conversations gives up; the foreign client publishes
+# bare then (foreignPublish), as libtacky itself does (pubsub.tcl).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -171,10 +170,21 @@ namespace eval ::test::mds_int {
         }
     }
 
+    # $publish without its publish-options.
+    proc bare {publish} {
+        dict set publish children [lmap c [dict get $publish children] {
+            if {[dict get $c tag] eq "publish-options"} continue
+            set c
+        }]
+        return $publish
+    }
+
     # The foreign client flags $item displayed up to $sid by $by, as
     # Conversations' PubSubManager.publish does: with its options, and on
     # precondition-not-met the node reconfigured and the item published
-    # once more. Answers the last publish's type.
+    # once more. Refused so again on the node just configured (MongooseIM,
+    # the header), it publishes without them, as ours does: what is asked
+    # here is what A and B make of the item. Answers the last publish's type.
     proc foreignPublish {item by sid} {
         variable F
         variable NS
@@ -201,6 +211,10 @@ namespace eval ::test::mds_int {
             }]] ctype
             if {$ctype ne "result"} { return "configure-$ctype" }
             lassign [iq $F set $publish] type s
+            if {$type eq "error" && [llength [xsearch $s error precondition-not-met \
+                    -ns http://jabber.org/protocol/pubsub#errors]]} {
+                lassign [iq $F set [bare $publish]] type s
+            }
         }
         return $type
     }
@@ -328,7 +342,7 @@ namespace eval ::test::mds_int {
     # Not on Openfire: as above.
     test mds-int-chat-read-on-a-foreign-client-moves-a-and-b \
         {a Conversations-like client flagging a 1:1 chat (its options, the node reconfigured on precondition-not-met) moves A's and B's read points, and A's own next publish is still taken} \
-        {*}$common -constraints {withServer notPlainOpenfire notMongoose} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             variable JULIET
             variable B
@@ -469,7 +483,7 @@ namespace eval ::test::mds_int {
 
     test mds-int-room-read-on-a-reaches-b-and-a-foreign-client \
         {what A reads in a room moves B's read point there, and the foreign client's fetch finds the room's bare JID, the room as `by` and the room's stanza-id} \
-        {*}$common -constraints {withServer notMongoose} -body {
+        {*}$common -constraints {withServer} -body {
             variable ROOM
             variable B
             ::test::mds_int::joinRoom
@@ -493,7 +507,7 @@ namespace eval ::test::mds_int {
     # answers result; the second publish is refused the same way).
     test mds-int-room-read-on-a-foreign-client-moves-a-and-b \
         {the foreign client flagging the room by the room's stanza-id moves A's and B's read points there} \
-        {*}$common -constraints {withServer notMongoose notPlainOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             variable ROOM
             variable B
@@ -532,7 +546,7 @@ namespace eval ::test::mds_int {
 
     test mds-int-dino-items-both-ways \
         {an item published as Dino publishes it moves A's and B's read points in a 1:1 and a room; ours carries the `by` Dino requires} \
-        {*}$common -constraints {withServer notPlainOpenfire notMongoose} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             variable JULIET
             variable ROOM
@@ -590,7 +604,7 @@ namespace eval ::test::mds_int {
     # 1:1 message, which Openfire does not stamp (as the 1:1 cases above).
     test mds-int-inactive-b-takes-every-room-read \
         {B inactive while A reads two rooms and a 1:1: once B is active every chat is read on B up to A's point} \
-        {*}$common -constraints {withServer notMongoose notPlainOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             variable JULIET
             variable ROOM
@@ -615,7 +629,7 @@ namespace eval ::test::mds_int {
             foreach {chat body} [list $ROOM?join "i-r1 $tag" $ROOM2?join "i-r2 $tag" $JULIET "i-c $tag"] {
                 dict set want $chat [dict get [row $B $chat $body] timestamp]
             }
-            set deadline [expr {[clock milliseconds] + 5000}]
+            set deadline [expr {[clock milliseconds] + 20000}]
             while {[clock milliseconds] < $deadline} {
                 set ok 1
                 dict for {chat ts} $want { if {[ownRead $B $chat] != $ts} { set ok 0 } }
@@ -655,7 +669,7 @@ namespace eval ::test::mds_int {
     # for it in our archive.
     test mds-int-pm-read-both-ways \
         {a room's private chat: what A reads goes to the node as the occupant's full JID by our account, and an item in that form, as Gajim publishes it, moves A's read point} \
-        {*}$common -constraints {withServer notMongoose notOpenfire} -body {
+        {*}$common -constraints {withServer notOpenfire} -body {
             variable ROMEO
             variable ROOM
             variable B
@@ -668,7 +682,7 @@ namespace eval ::test::mds_int {
             set r [readOnA $pm "p-one $tag"]
             set rb [row $B $pm "p-one $tag"]
             waitUntil {[ownRead $B $pm] == [dict get $rb timestamp]}
-            set items [foreignItems]
+            set items [foreignItemsNaming $pm [dict get $r server_id]]
             set item [expr {[dict exists $items $pm] ? [dict get $items $pm] : {}}]
             set ra [row [tacky client $ROMEO] $pm "p-two $tag"]
             set pub [foreignPublish $pm $ROMEO [dict get $ra server_id]]

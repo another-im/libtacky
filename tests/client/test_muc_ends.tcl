@@ -207,3 +207,257 @@ test muc-ends-an-occupant-of-an-invisible-nick-leaves \
         c.conn feed [::ms::presence \u200d type unavailable]
         list [llength [::ms::told Unavailable]] [llength [c muc occupants -jid $::ms::ROOM]]
     } -result {1 1}
+
+test muc-ends-hidden-join-superseded \
+    {a second join of a hidden room over the first, or a host's own, answers the first's caller {error superseded}, and the second's as it ends} \
+    {*}$::ms::env -body {
+        set ::ms::answer {}
+        c muc JoinHidden -jid $::ms::ROOM -nick a1 -command {lappend ::ms::answer one}
+        c muc JoinHidden -jid $::ms::ROOM -nick b2 -command {lappend ::ms::answer two}
+        c.conn feed [::ms::presence b2 self 1]
+        set r [list $::ms::answer]
+        set ::ms::answer {}
+        c muc JoinHidden -jid call@muc.example.com -nick a1 -command {lappend ::ms::answer one}
+        catch { c muc join -jid call@muc.example.com -nick me }
+        lappend r $::ms::answer [c muc IsHidden call@muc.example.com]
+    } -result {{one {error superseded} two {jid room@muc.example.com nick b2 created 0}} {one {error superseded}} 0}
+
+test muc-ends-hidden-join-with-a-bad-nick-leaves-the-one-before \
+    {a hidden join refused before it is written (its nick is none) is answered itself, and the one that is out goes on} \
+    {*}$::ms::env -body {
+        set ::ms::answer {}
+        c muc JoinHidden -jid $::ms::ROOM -nick a1 -command {lappend ::ms::answer one}
+        c muc JoinHidden -jid $::ms::ROOM -nick "" -command {lappend ::ms::answer two}
+        c.conn feed [::ms::presence a1 self 1]
+        set ::ms::answer
+    } -result {two {error jid-malformed} one {jid room@muc.example.com nick a1 created 0}}
+
+foreach how {leave destroy disconnect} {
+    test muc-ends-hidden-room-joined-again-from-its-end-$how \
+        "a hidden room joined again by a listener of its end ($how): the old join is told superseded, never that the new one ended" \
+        {*}$::ms::env -body {
+            set ::ms::answer {}
+            c muc JoinHidden -jid $::ms::ROOM -nick a1 -command {lappend ::ms::answer}
+            foreach ev {<Left> <Destroyed>} {
+                c bus subscribe ::ends mucHidden:$ev {apply {{args} {
+                    c bus unsubscribe ::ends
+                    c muc JoinHidden -jid $::ms::ROOM -nick b2 -command {lappend ::ms::answer}
+                }}}
+            }
+            switch $how {
+                leave {
+                    c muc leave -jid $::ms::ROOM
+                    c.conn feed [::ms::presence a1 self 1 type unavailable]
+                }
+                destroy {
+                    c.conn feed [j presence -type unavailable -from $::ms::ROOM/a1 {
+                        j x -ns http://jabber.org/protocol/muc#user { j destroy; j status -code 110 }
+                    }]
+                }
+                disconnect {
+                    c.conn fire_disconnect gone
+                    c muc JoinHidden -jid $::ms::ROOM -nick b2 -command {lappend ::ms::answer}
+                }
+            }
+            update
+            set r [list $::ms::answer]
+            c.conn feed [::ms::presence b2 self 1]
+            lappend r [lindex $::ms::answer end]
+        } -result {{{error superseded}} {jid room@muc.example.com nick b2 created 0}}
+}
+
+foreach {how args want} {
+    leave {} {{Left me 0}}
+    destroy {} {{Destroyed - -}}
+} {
+    test muc-ends-join-under-a-rewritten-nick-$how \
+        "a join out under a nick the server writes its own way, no id echoed, ends with the room's word to that nick ($how), not with its clock" \
+        {*}$::ms::env -body {
+            c muc join -jid $::ms::ROOM -nick "\uFF21nna"
+            ::ms::says $::ms::OPEN
+            if {$how eq "leave"} { c muc leave -jid $::ms::ROOM }
+            c.conn feed [j presence -type unavailable -from $::ms::ROOM/Anna {
+                j x -ns http://jabber.org/protocol/muc#user {
+                    j item -role none -affiliation none
+                    if {$how eq "destroy"} { j destroy }
+                    j status -code 110
+                }
+            }]
+            list [c muc IsKnown $::ms::ROOM] [lmap e [::ms::told {Left Destroyed}] { lindex $e 0 }]
+        } -result [list 0 [lindex $want 0 0]]
+}
+
+test muc-ends-an-occupant-of-a-like-nick-leaves \
+    {in a room we are in, another occupant whose nick is ours but for its letters' form (no 110) leaves alone} \
+    {*}$::ms::env -body {
+        c muc join -jid $::ms::ROOM -nick Anna
+        ::ms::says $::ms::OPEN
+        c.conn feed [::ms::presence \uFF21nna]
+        c.conn feed [::ms::presence Anna self 1]
+        c.conn feed [::ms::presence \uFF21nna type unavailable]
+        list [c muc is_joined -jid $::ms::ROOM] [llength [::ms::told Unavailable]]
+    } -result {1 1}
+
+# The room's own notice that $real has $affil now.
+proc ::ms::affiliated {real affil} {
+    variable ROOM
+    j message -from $ROOM { j x -ns http://jabber.org/protocol/muc#user { j item -affiliation $affil -jid $real } }
+}
+
+test muc-ends-followed-channel-after-a-stay-asks-its-readers \
+    {a channel followed alone, then joined, its members changed meanwhile, then left: the list from before the stay is not read again, nobody is taken for known} \
+    {*}$ends_channel -body {
+        c muc FollowChannel $::ms::ROOM
+        ::ms::says $::ms::PRIVATE
+        ::ms::lists {member {bob@example.com}}
+        set r [list [::ms::reads]]
+        ::ms::in $::ms::PRIVATE affil member jid $::ms::ME
+        ::ms::lists {member {bob@example.com user@test.example.com}}
+        c.conn feed [::ms::affiliated bob@example.com none]
+        c.conn feed [::ms::affiliated carol@example.com member]
+        lappend r [::ms::reads]
+        c muc leave -jid $::ms::ROOM
+        c.conn feed [::ms::presence me self 1 type unavailable]
+        lappend r "[::ms::reads] others [c omemo RoomOthers $::ms::ROOM]"
+        c.conn clear
+        c muc FollowChannel $::ms::ROOM
+        ::ms::lists {member {carol@example.com user@test.example.com}}
+        lappend r [::ms::reads]
+        join $r \n
+    } -result {{} heard 1 complete {bob@example.com member}
+{} heard 1 complete {user@test.example.com member carol@example.com member}
+{} heard 1 none {} others unknown
+{} heard 1 complete {carol@example.com member user@test.example.com member}}
+
+foreach how {refused unanswered} {
+    test muc-ends-join-from-the-end-of-one-$how \
+        "a join made by a listener of the <Left -failed> of one $how stands: that one's end does not take it away" \
+        {*}$::ms::running -body {
+            set ::ms::answer {}
+            c muc join -jid $::ms::ROOM -nick me
+            ::ms::says $::ms::OPEN
+            c.conn feed [::ms::presence bob]
+            c bus subscribe ::ends muc:<Left> {apply {{args} {
+                c bus unsubscribe ::ends
+                c muc join -jid $::ms::ROOM -nick two -command {lappend ::ms::answer}
+            }}}
+            if {$how eq "refused"} { ::ms::refuse conflict } else { ::ms::pass 121000 }
+            set r [c muc IsKnown $::ms::ROOM]
+            c.conn feed [::ms::presence two self 1]
+            list $r $::ms::answer
+        } -result {1 {{jid room@muc.example.com nick two}}}
+}
+
+test muc-ends-somebody-back-ends-the-leaves-that-were-theirs \
+    {a leave in its grace ends with whoever comes back by nick, real JID or occupant id; every other one stays, and none is left behind} \
+    {*}$::ms::env -body {
+        ::ms::in $::ms::PRIVATE affil owner jid $::ms::ME
+        foreach {nick real occ} {a a@example.com/1 oa a2 a@example.com/2 oa b b@example.com/1 ob d d@example.com/1 od e e@example.com/1 oe} {
+            c.conn feed [::ms::presence $nick affil member jid $real occ $occ]
+        }
+        foreach {nick real occ} {a a@example.com/1 oa a2 a@example.com/2 oa b b@example.com/1 ob d d@example.com/1 od e e@example.com/1 oe} {
+            c.conn feed [::ms::presence $nick affil member jid $real occ $occ type unavailable]
+        }
+        update
+        c bus subscribe ::ms muc:<PeopleChanged> {::ms::note PeopleChanged}
+        # a's JID under another nick, b's id alone, d's nick alone
+        c.conn feed [::ms::presence new affil member jid a@example.com/3 occ ox]
+        c.conn feed [::ms::presence other affil member occ ob]
+        c.conn feed [::ms::presence d affil member]
+        update
+        set r [lsort [lmap p [dict get [c muc people -jid $::ms::ROOM] people] {
+            if {![dict get $p present]} continue
+            dict get $p nick
+        }]]
+        set ::ms::events {}
+        ::ms::pass 6000
+        list $r [llength [::ms::told PeopleChanged]] [info exists [lindex [c.muc info vars LeavingBy] 0](room@muc.example.com)]
+    } -result {{d e me new other} 1 0}
+
+set ends_store /tmp/muc-ends-[pid].aps
+set ends_key [::tacky::crypto::random 32]
+proc ends_client {name} {
+    tacky_client $name -host test.example.com -username user -password pass -resource res \
+        -store-path $::ends_store -rawkey $::ends_key
+}
+
+test muc-ends-the-roster-of-the-absent-is-written-once-a-second \
+    {the first change of a room's roster is written with its turn, those of the next second together; what is due is written at once as the stream or the client ends} \
+    {*}$::ms::env -body {
+        proc ::ms::stored {{of c}} {
+            set text [[$of store] module_get_text [$of account_id] muc_people $::ms::ROOM]
+            lsort [dict keys $text]
+        }
+        proc ::ms::belongs {who {of c}} {
+            $of muc AbsentPut $::ms::ROOM [dict create jid $who@example.com affiliation member]
+            update
+        }
+        ::ms::belongs a
+        set r [list [::ms::stored]]
+        ::ms::belongs b
+        ::ms::belongs d
+        lappend r [::ms::stored]
+        ::ms::pass 1000
+        lappend r [::ms::stored]
+        ::ms::belongs e
+        c.conn fire_disconnect gone
+        lappend r [::ms::stored]
+        # The client closed before the second is over, opened again.
+        ends_client ::ends1
+        foreach who {a b} { ::ms::belongs $who ::ends1 }
+        lappend r [::ms::stored ::ends1]
+        ::ends1 destroy
+        ends_client ::ends2
+        lappend r [::ms::stored ::ends2]
+        ::ends2 destroy
+        join $r \n
+    } -cleanup "[dict get $::ms::env -cleanup]\nforeach f \[glob -nocomplain \$::ends_store*\] { file delete \$f }" \
+    -result {a@example.com
+a@example.com
+a@example.com b@example.com d@example.com
+a@example.com b@example.com d@example.com e@example.com
+a@example.com
+a@example.com b@example.com}
+
+test muc-ends-hidden-channel-with-requirements-is-the-buss-alone \
+    {a hidden room that refuses the join with <requires/> is told on the bus as hidden, never to the host} \
+    {*}$::ms::env -body {
+        foreach bus {muc mucHidden} {
+            c bus subscribe ::ends $bus:<Error> [list apply {{bus args} { lappend ::ms::answer $bus }} $bus]
+        }
+        set ::ms::answer {}
+        c muc JoinHidden -jid $::ms::ROOM -nick me -command list
+        c.conn feed [j presence -from $::ms::ROOM/me -type error {
+            j error -type cancel {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j requires -ns https://ns.another.im/mux/0
+            }
+        }]
+        list $::ms::answer [c muc IsHidden $::ms::ROOM]
+    } -result {mucHidden 0}
+
+test muc-ends-invitation-refused-joins-by-the-bookmark-there-was \
+    {an accepted invitation refused for good gives back the bookmark there was, and the join that one asks for, made inside the refusal, stands} \
+    {*}$::ms::env -body {
+        c bookmarks item -jid $::ms::ROOM -autojoin 1 -nick me -password old -onerror list
+        ::ms::says $::ms::OPEN
+        ::ms::refuse not-authorized auth
+        c message ingestLive $::ms::ROOM?join [j message -from $::ms::ROOM -id i1 {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j invite -from friend@example.com
+                j password -body fresh
+            }
+        }]
+        set row [lindex [dict get [c message messagestore get latest $::ms::ROOM?join] messages] end]
+        c muc accept_invite -chat $::ms::ROOM?join -id [dict get $row id]
+        ::ms::says $::ms::OPEN
+        set r [c muc IsJoining $::ms::ROOM]
+        c.conn clear
+        ::ms::refuse forbidden auth
+        set pw {}
+        foreach st [c.conn get_written] {
+            if {[dict get $st tag] ne "presence"} continue
+            lappend pw [xsearch $st x -ns http://jabber.org/protocol/muc password -get body]
+        }
+        list $r [dict get [c bookmarks Row $::ms::ROOM] password] $pw [c muc IsKnown $::ms::ROOM] [c muc IsJoining $::ms::ROOM]
+    } -result {1 old old 1 1}

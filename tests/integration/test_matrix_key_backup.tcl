@@ -58,7 +58,11 @@ namespace eval ::test::mxb_int {
         variable B
         variable Bob
         catch {::tacky::olm account free [dict get $Bob acc]}
-        set G [dict create device "" keys "" fallback "" seq 0 evseq 0 \
+        # From the clock: a fresh store reads the case before in the archive,
+        # and a <to-device/> or an event of an id it has read is a repeat
+        # (MongooseIM, which had the last case's answer archived by then).
+        set from [clock milliseconds]
+        set G [dict create device "" keys "" fallback "" seq $from evseq $from \
             room "!dm[clock clicks]:matrix.org"]
         set B [dict create on 1 versions {} cur "" keys {} seq 0 etag 0]
         set acc [::tacky::olm account new]

@@ -1190,15 +1190,14 @@ namespace eval ::test::catchup_e2e {
         roomCheck [c $A] $room [concat $heard $said]
     }
 
-    # notMongoose: MongooseIM 6.10.0 sends a resumed stream its own room's
-    # unavailable presence (status 110) behind <resumed/> (the old
-    # stream's process ends "resumed" and the room takes it for the
-    # occupant leaving, as test_muc_rejoin.tcl found), so the room's
-    # catch-up a cut interrupts is never taken up again in a room the
-    # account is no longer in.
+    # MongooseIM (to 6.13.0) sends a resumed stream its own room's
+    # unavailable presence (status 110) behind <resumed/> (the old stream's
+    # process ends "resumed" and the room takes it for the occupant
+    # leaving): the bookmark joins the room again at each resume, and its
+    # catch-up is taken up where the cut left it.
     test catchup-e2e-room-link-cut-thrice-resumed \
         {back after a room said 70 messages, the link cut three times during the room's catch-up, each resumed: every message once, no hole} \
-        {*}$common -constraints {withServer notMongoose} -body {
+        {*}$common -constraints {withServer} -body {
             roomAway cuts
         } -result {0 0 0}
 

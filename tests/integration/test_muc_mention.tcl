@@ -144,7 +144,7 @@ namespace eval ::test::muc_mention_int {
     # and 0.1.1's markup), and reads back as one mention.
     test muc-mention-int-an-all-with-a-span-goes-in-both-forms \
         {romeo, the room's owner, mentions everyone over "@all": the stanza juliet stores carries the 0.1.0 <mention mentions='...#channel'/> and the 0.1.1 markup, and her row has one mention, of her} \
-        -constraints {withServer notPlainOpenfire notMongoose} \
+        -constraints {withServer notPlainOpenfire} \
         -setup { ::test::muc_mention_int::setup } \
         -cleanup { ::test::muc_mention_int::cleanup } -body {
             variable ROMEO
@@ -180,7 +180,7 @@ namespace eval ::test::muc_mention_int {
     # -quiet 1 but for the mention.
     test muc-mention-int-explicit-mentions-legacy-and-a-quiet-room \
         {in the room at its default only a marked mention of juliet alerts; with muc_legacy_mentions her nick in the text does too, never in a link; quiet, every message alerts quietly and a mention loudly} \
-        -constraints {withServer notPlainOpenfire notMongoose} \
+        -constraints {withServer notPlainOpenfire} \
         -setup { ::test::muc_mention_int::setup } \
         -cleanup { ::test::muc_mention_int::cleanup } -body {
             variable ROMEO

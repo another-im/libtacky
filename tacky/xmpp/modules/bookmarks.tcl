@@ -222,6 +222,7 @@ tacky::type tacky_bookmarks {
             [mymethod OnNotification]
         $client caps addFeature urn:xmpp:bookmarks:1+notify
         $client bus subscribe $self <Ready> [mymethod OnReady]
+        $client bus subscribe $self <Resumed> [mymethod OnResumed]
         $client bus subscribe $self muc:<Joining> [mymethod OnMucJoining]
         $client bus subscribe $self muc:<Joined> [mymethod OnMucJoined]
         $client bus subscribe $self muc:<Error> [mymethod OnMucError]
@@ -244,6 +245,14 @@ tacky::type tacky_bookmarks {
         tacky::clock after cancel $DroppedToken
         $self CancelJoinRetries
     }
+
+    # MongooseIM (to 6.13.0) tells the rooms of a stream it resumes that the
+    # old one ended, and each puts us out behind <resumed/>. So the spacing
+    # of the rejoins starts over with a resume, as with a fresh stream: on a
+    # network that drops twice within a minute every room was left until the
+    # minute was up. A resume is no answer of a room's, and one costs a room
+    # one join at most.
+    method OnResumed {args} { set mucRejoined {} }
 
     # PEP last time: fetched now. Otherwise once the account's disco#info
     # has said where the list is kept (OnOwnInfo).

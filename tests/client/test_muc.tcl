@@ -3811,6 +3811,27 @@ proc muc_join_presences {room nick} {
     return $n
 }
 
+test muc-resumed-stream-rejoins-a-room-that-put-us-out-again \
+    {a room that puts us out behind each resume (MongooseIM: 110 and no other code) is joined again at once each time; put out once more with no resume between, the rejoin waits for its spacing} \
+    {*}$muc_common \
+    -body {
+        c bookmarks item -jid room@muc.example.com -autojoin 1 -nick me
+        muc_join room@muc.example.com me
+        muc_burst room@muc.example.com {a} me
+        set out {}
+        foreach resumed {1 1 0} {
+            c.conn clear
+            if {$resumed} { muc_stream_up 1 }
+            c.conn feed [muc_presence from room@muc.example.com/me \
+                type unavailable self 1 codes {}]
+            # (an error where nothing was asked of the room)
+            catch {muc_room_there room@muc.example.com}
+            lappend out [muc_join_presences room@muc.example.com me]
+            muc_burst room@muc.example.com {a} me
+        }
+        set out
+    } -result {1 1 0}
+
 test muc-fresh-stream-rejoins-a-room-rejoined-before \
     {a room the last session already rejoined once is rejoined on the fresh stream too} \
     {*}$muc_common \

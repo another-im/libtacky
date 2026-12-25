@@ -474,7 +474,7 @@ namespace eval ::test::calls_elsewhere_int {
     # propose read beside it must not be judged on the roster as it was.
     test calls-elsewhere-int-callee-offline-a-contact-added-while-off-rings \
         {strangers off; while Juliet is offline the server makes her and Romeo mutual contacts and Romeo calls; she connects while he still rings: her session rings the call} \
-        {*}$offline -constraints {withServer notProsody notMongoose notOpenfire} -body {
+        {*}$offline -constraints {withServer notProsody notOpenfire} -body {
             variable ROMEO
             variable JULIET
             server_unfriend $ROMEO $JULIET
@@ -482,9 +482,13 @@ namespace eval ::test::calls_elsewhere_int {
             julietOff
             # ejabberd master's API (v4) names the contact contactuser and
             # contacthost; 26.09's names the owner localuser and localhost
-            foreach {u p} {juliet romeo romeo juliet} {
-                if {[catch {api add_rosteritem [format {{"user":"%s","host":"example.local","contactuser":"%s","contacthost":"example.local","nick":"%s","groups":[],"subs":"both"}} $u $p $p]}]} {
-                    api add_rosteritem [format {{"localuser":"%s","localhost":"example.local","user":"%s","host":"example.local","nick":"%s","groups":[],"subs":"both"}} $u $p $p]
+            if {$::env(TACKY_SERVER) eq "mongoose"} {
+                server_graphql {mutation { roster { setMutualSubscription(userA: "juliet@example.local", userB: "romeo@example.local", action: CONNECT) } }}
+            } else {
+                foreach {u p} {juliet romeo romeo juliet} {
+                    if {[catch {api add_rosteritem [format {{"user":"%s","host":"example.local","contactuser":"%s","contacthost":"example.local","nick":"%s","groups":[],"subs":"both"}} $u $p $p]}]} {
+                        api add_rosteritem [format {{"localuser":"%s","localhost":"example.local","user":"%s","host":"example.local","nick":"%s","groups":[],"subs":"both"}} $u $p $p]
+                    }
                 }
             }
             set sid [tacky calls start -acc $ROMEO -to $JULIET]

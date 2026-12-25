@@ -832,6 +832,20 @@ namespace eval ::test::catchup_rooms {
             list $::test::catchup_rooms::modded $cursors $opened [expr {$got eq $want}]
         } -result {ok 1 0 1}
 
+    # Whether the account is in every room, its archive read through: no
+    # sync of it running or in line, no walk left unfinished.
+    proc inAndRead {} {
+        variable ME
+        variable Rooms
+        set c [tacky client $ME]
+        foreach room $Rooms {
+            set chat $room?join
+            if {![$c muc is_joined -jid $room] || [$c message Syncing $chat] || [$c message RoomSyncing $chat]
+                    || [$c message RoomFrontier $chat get] ne ""} { return 0 }
+        }
+        return 1
+    }
+
     # The link killed while room walks run and others wait: the next
     # stream brings every room to its end, each message once, in order.
     # Waits for lane O2's per-room walk frontier: without it the walk the
@@ -840,17 +854,16 @@ namespace eval ::test::catchup_rooms {
     # has moved past the lines the cut walk never brought.
     # Not on Openfire (the header), whose stream, besides, resumes here:
     # `kick` is ejabberd's mod_http_api, and nothing ends the session.
-    # Nor on MongooseIM 6.10.0, where the next stream resumes as often as
-    # not (its kickUserSession ends no session the server already holds
-    # for resumption once the cut link closed: 4 runs in 6 resumed,
-    # 2026-12-14), and it then puts the account out of every room with the
-    # room's own unavailable presence (110, "Shutdown by reason: resumed")
-    # behind <resumed/>, as in test_catchup_gaps.tcl: the walks still in
-    # line go with the rooms, and the rooms are whole again only after
-    # the rejoin, which this case's wait does not cover.
+    # On MongooseIM (to 6.13.0) the next stream resumes as often as not (its
+    # kickUserSession ends no session the server already holds for
+    # resumption once the cut link closed), and it then puts the account out
+    # of every room with the room's own unavailable presence (110, "Shutdown
+    # by reason: resumed") behind <resumed/>, as in test_catchup_gaps.tcl:
+    # the walks still in line go with the rooms, so the rooms are waited for
+    # once more, joined again by their bookmarks and read through.
     test catchup-rooms-drop-while-walking \
         {a drop while two room walks run and others wait: after the next stream every room and the 1:1 are whole, each message once, no hole in known history} \
-        {*}$common -constraints {withServer lane_O2 notPlainOpenfire notMongoose} -body {
+        {*}$common -constraints {withServer lane_O2 notPlainOpenfire} -body {
             variable Proxy
             variable ME
             setup {150 150 150 150 150} [expr {[pageSize] * 2}] 1
@@ -880,6 +893,9 @@ namespace eval ::test::catchup_rooms {
                 # the waits).
                 waitUntil {!$::test::catchup_rooms::ResetAtStream}
                 await
+                if {$::env(TACKY_SERVER) eq "mongoose"} {
+                    waitUntil {[::test::catchup_rooms::inAndRead]} 60000
+                }
             } finally {
                 trace remove variable ::test::catchup_rooms::Wire write [lindex [trace info variable ::test::catchup_rooms::Wire] 0 1]
                 disarm

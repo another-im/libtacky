@@ -257,12 +257,24 @@ test invite-our-other-devices-reject-stops-the-ring \
         list [lrange [lindex [inv_named <Ended>] 0] 0 4] [dict exists [calls_state] tk-j12] [lindex [inv_rows] 0 3]
     } -result {{<Ended> -sid tk-j12 -outcome other_device} 0 declined}
 
-test invite-ringing-as-its-stream-is-replaced-is-missed \
-    {an invite does not come a second time: ringing as the stream was replaced it is missed at once, and told} \
+test invite-rings-on-over-a-new-stream \
+    {an invite ringing as the stream was replaced rings on: accepted on the new one its <accept/> goes out} \
     {*}$inv_env -body {
-        set ::missed {}
-        c bus subscribe _ calls:<Missed> {apply {{args} { lappend ::missed [dict get $args -sid] }}}
         c.conn feed [inv_invite invc tk-jc]
         c.conn fire_ready 0
-        list [lrange [lindex [inv_named <Ended>] 0] 0 4] $::missed [dict exists [calls_state] tk-jc]
-    } -result {{<Ended> -sid tk-jc -outcome missed} tk-jc 0}
+        c.calls accept -sid tk-jc
+        list [inv_named <Ended>] [inv_answers] [dict get [calls_state] tk-jc state]
+    } -result {{} {{accept invc tk-jc {}}} proceeded}
+
+test invite-returned-as-an-error-does-not-ring \
+    {an XEP-0482 invite, or an answer to one, inside an error is nobody's: no ring, no row, and one that rings here rings on} \
+    {*}$inv_env -body {
+        set back [list apply {{m} { dict set m attrs type error; dict lappend m children [j error -type cancel]; return $m }}]
+        c.conn feed [{*}$back [inv_invite inve tk-je]]
+        set none [list [inv_named <Incoming>] [inv_rows]]
+        c.conn feed [inv_invite invf tk-jf]
+        foreach tag {retract accept reject} {
+            c.conn feed [{*}$back [j message -type chat -from $::INV_PEER -to user@test.example.com/res { j $tag -ns $::NS_CI -id invf }]]
+        }
+        list $none [dict get [calls_state] tk-jf state] [inv_named <Ended>] [lindex [inv_rows] 0 3]
+    } -result {{{} {}} ringing {} pending}

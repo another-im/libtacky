@@ -46,8 +46,6 @@
 # senders write (a query `with` one of them counts 0, rig 2026-12-14), so
 # there is no archive to catch up from either; a seeding by real accounts
 # would be another suite.
-# Not on MongooseIM either: it refuses the other device's publish to the
-# XEP-0490 node as the seeding writes it (with its publish-options).
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -571,21 +569,30 @@ namespace eval ::test::active_chats {
         }
     }
 
+    # With its options, and where a server refuses them on the node they
+    # made (MongooseIM's mod_pubsub_old, on every node that exists) without,
+    # as libtacky publishes there.
     proc mdsPublish {chat sid} {
         variable U
         variable MDS_OPTIONS
-        twinIq set [j pubsub -ns http://jabber.org/protocol/pubsub {
-            j publish -node urn:xmpp:mds:displayed:0 {
-                j item -id $chat {
-                    j displayed -ns urn:xmpp:mds:displayed:0 {
-                        j stanza-id -ns urn:xmpp:sid:0 -by $U -id $sid
-                    }
+        set publish [j publish -node urn:xmpp:mds:displayed:0 {
+            j item -id $chat {
+                j displayed -ns urn:xmpp:mds:displayed:0 {
+                    j stanza-id -ns urn:xmpp:sid:0 -by $U -id $sid
                 }
             }
-            j publish-options {
-                j #as-is [form submit http://jabber.org/protocol/pubsub#publish-options $MDS_OPTIONS]
-            }
         }]
+        if {[catch {
+            twinIq set [j pubsub -ns http://jabber.org/protocol/pubsub {
+                j #as-is $publish
+                j publish-options {
+                    j #as-is [form submit http://jabber.org/protocol/pubsub#publish-options $MDS_OPTIONS]
+                }
+            }]
+        } s]} {
+            set s [twinIq set [j pubsub -ns http://jabber.org/protocol/pubsub { j #as-is $publish }]]
+        }
+        return $s
     }
 
     # -- a sign-in of the device under test, recorded -------------------------------
@@ -925,7 +932,7 @@ namespace eval ::test::active_chats {
 
     test active-chats-int-seed \
         {U's archive is seeded with 60+ one-to-one chats over 40 scaled days (9 too old, 46 roster chats in the window, 5 chats named only by the read points, the busy #82 chat last), two bookmarked rooms, while the device under test is away} \
-        -constraints {withServer notPlainOpenfire notMongoose} \
+        -constraints {withServer notPlainOpenfire} \
         -setup {
             server_tacky
         } -cleanup {
@@ -963,7 +970,7 @@ namespace eval ::test::active_chats {
 
     test active-chats-int-peeks-give-every-active-chat-its-row \
         {with the peeks (the default), a fresh store's first sign-in lists every chat of groups 2-4 with its newest message as the preview and the unread count its read point gives, in the seeding's order; group 1 has no history row; the rooms are there} \
-        -constraints {withServer notPlainOpenfire notMongoose} \
+        -constraints {withServer notPlainOpenfire} \
         -body {
             variable Seeded
             if {!$Seeded} { error "not seeded" }
@@ -973,7 +980,7 @@ namespace eval ::test::active_chats {
 
     test active-chats-int-peeks-wait-for-the-first-page \
         {the first paint is not blocked: one account-archive answer precedes the first drawn 1:1 row, and no `with` query is written before the roster has answered and that first page was processed} \
-        -constraints {withServer notPlainOpenfire notMongoose} \
+        -constraints {withServer notPlainOpenfire} \
         -body {
             variable Res
             set m $Res(peeks,m)
@@ -985,7 +992,7 @@ namespace eval ::test::active_chats {
 
     test active-chats-int-peeks-ask-each-chat-once \
         {each chat with no row is asked once (an old one: one empty query), twice when its newest page held only markers and receipts; the busy chat, which the walk brought, not at all; the peeks end `done`} \
-        -constraints {withServer notPlainOpenfire notMongoose} \
+        -constraints {withServer notPlainOpenfire} \
         -body {
             variable Res
             variable Chats
@@ -1004,7 +1011,7 @@ namespace eval ::test::active_chats {
 
     test active-chats-int-a-second-sign-in-peeks-no-more \
         {a second sign-in on the same store writes no `with` query and the peeks stay done} \
-        -constraints {withServer notPlainOpenfire notMongoose} \
+        -constraints {withServer notPlainOpenfire} \
         -cleanup { ::test::active_chats::cleanupRun } \
         -body {
             variable U
@@ -1030,7 +1037,7 @@ namespace eval ::test::active_chats {
 
     test active-chats-int-baseline-misses-the-active-chats \
         {BASELINE, the peeks off (the walk alone, as before #82's fix) on a fresh store against the same archive: the 1,000 newest items are the busy chat's, and at least 45 of the 50 chats of groups 2-3 get no row, so assertion (a) fails} \
-        -constraints {withServer notPlainOpenfire notMongoose} \
+        -constraints {withServer notPlainOpenfire} \
         -cleanup { ::test::active_chats::cleanupRun } \
         -body {
             variable Seeded
@@ -1044,7 +1051,7 @@ namespace eval ::test::active_chats {
 
     test active-chats-int-first-paint-not-later-than-baseline \
         {the roster's answer and the first drawn 1:1 row come no later with the peeks than without them, within 1000 ms plus half the baseline's time (one sample each, a shared machine); the baseline has one account-archive answer before its first row too} \
-        -constraints {withServer notPlainOpenfire notMongoose} \
+        -constraints {withServer notPlainOpenfire} \
         -body {
             variable Res
             set p $Res(peeks,m)
@@ -1082,7 +1089,7 @@ namespace eval ::test::active_chats {
     # beside the two runs above (the choice of the walk's size, 2026-12-14).
     test active-chats-int-walk-size-variants \
         {the peeks with a smaller first walk, measured (printed): the chats of the window are listed whatever the walk's size; a stranger is found down to the walk's depth} \
-        -constraints {withServer notPlainOpenfire notMongoose} \
+        -constraints {withServer notPlainOpenfire} \
         -body {
             variable Res
             set lines [list [variantLine base] [variantLine peeks]]
@@ -1101,7 +1108,7 @@ namespace eval ::test::active_chats {
 
     test active-chats-int-numbers \
         {the numbers, baseline vs peeks (printed)} \
-        -constraints {withServer notPlainOpenfire notMongoose} \
+        -constraints {withServer notPlainOpenfire} \
         -body {
             puts [::test::active_chats::table]
             set f [expr {[info exists ::env(ACTIVE_CHATS_TABLE)] ? $::env(ACTIVE_CHATS_TABLE) : ""}]

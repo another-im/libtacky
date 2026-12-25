@@ -1566,6 +1566,31 @@ proc ::t::inOpen {} {
     people; bookmarked; up; joinOut; plainSays $::t::PUBLIC; joinIn
 }
 
+test room-unheard-album-sources-of-a-room-private-now {an album announced in an open room, the room private before its reflection: no link of its files is told in the clear, the row fails with a word} \
+    {*}$::t::common -body {
+    ::t::inOpen
+    c conn clear
+    set h [binary encode base64 [string repeat A 32]]
+    c message send_album -chat $::t::ROOM?join -files [list \
+        [dict create url https://up.example/one.png name one.png size 1 mime image/png hash $h] \
+        [dict create url https://up.example/two.png name two.png size 1 mime image/png hash $h]]
+    ::t::settle
+    set a [lindex [::t::toRoom] end]
+    ::t::says104
+    ::t::plainSays $::t::PRIVATE
+    ::t::settle
+    c conn clear
+    set id [xsearch $a -get @id]
+    c conn feed [j message -type groupchat -from $::t::ROOM/juliet -id $id {
+        j body -body [xsearch $a body -get body]
+        j origin-id -ns urn:xmpp:sid:0 -id $id
+        j stanza-id -ns urn:xmpp:sid:0 -id srv-a -by $::t::ROOM
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-juliet
+    }]
+    ::t::settle
+    list [::t::clearBodies] [dict get [lindex [::t::rows] 0] server_status]
+} -result {{} failed}
+
 test room-unheard-album-crosses-the-change {an album whose first file is up in the clear when its open room changes: the second does not begin before the room has said, nor after it said private; the row fails, no link told} \
     {*}$::t::common -body {
         ::t::inOpen

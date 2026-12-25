@@ -915,6 +915,7 @@ tacky::type tacky_message {
         if {$KeyWaitTimer ne ""} { tacky::clock after cancel $KeyWaitTimer }
         if {$GapTimer ne ""} { catch {tacky::clock after cancel $GapTimer} }
         catch {tacky::clock after cancel $ChatPeekIdle}
+        catch {tacky::clock after cancel $SeamIdle}
         if {$ChatPeekTimer ne ""} { catch {tacky::clock after cancel $ChatPeekTimer} }
         catch {tacky::clock after cancel $CaptionLook}
         foreach id [dict values $ThreadsDue] { catch {tacky::clock after cancel $id} }
@@ -1289,6 +1290,7 @@ tacky::type tacky_message {
             $gwhistory afterCatchup
             $self AskAdmitted
         }
+        if {$Live && !$Restarting} { $self SeamsSoon }
         # The account's walk or a room's has ended: the next rooms in line
         # walk now.
         if {$jid eq "" || [dict exists $RoomWalking $jid]} {
@@ -1669,13 +1671,12 @@ tacky::type tacky_message {
             if {!$closed} {
                 set holes [dict getdef $acc peekHoles {}]
                 dict for {jid aboveMin} $holes {
-                    if {[dict exists $mins $jid] || ($floor ne "" && [dict exists $newest $jid]
-                            && $floor <= [dict get $newest $jid])} {
+                    if {[dict exists $mins $jid] || [$self PeekReaches $jid $newest $floor $ids]} {
                         $messagestore hole remove $jid older $aboveMin
                         dict unset holes $jid
                     }
                 }
-                dict set acc peekHoles [dict merge $holes [$self PlacePeekHoles $newest $floor $mins]]
+                dict set acc peekHoles [dict merge $holes [$self PlacePeekHoles $newest $floor $mins $ids]]
                 $self WalkFrontier set [dict get $acc anchorJid] $anchorSid [dict get $acc anchorTs] \
                     [dict getdef $acc provenFrom ""]
             }
@@ -1689,6 +1690,7 @@ tacky::type tacky_message {
         }
         dict set acc peekCounts $peekCounts
         if {$floor ne ""} { dict set acc peekFloor $floor }
+        dict set acc peekIds [dict merge [dict getdef $acc peekIds {}] $ids]
         if {$closed} {
             dict set acc mode forward
             dict set acc floor [dict getdef $acc peekFloor ""]
@@ -1784,21 +1786,32 @@ tacky::type tacky_message {
 
     # An `older` hole below a chat's oldest row on the peek's page, for
     # each chat the page brought rows for whose archive below that row is
-    # unknown: the page's floor is above the chat's newest stored citizen
+    # unknown: the page does not reach the chat's newest stored citizen
     # (the gap between them was not on the page), or the chat had none. A
-    # chat the floor reaches down to was proven contiguous by the page
+    # chat the page reaches down to was proven contiguous by the page
     # itself, and its reconnect bracket swept with it. $newest is the
     # store's chat -> newest citizen stamp map read before the page was
     # filed (CatchupAnchor). Returns chat -> the stamp the hole was placed
     # below, for the walk's settle to take back (SettleCatchup).
-    method PlacePeekHoles {newest floor mins} {
+    method PlacePeekHoles {newest floor mins ids} {
         set placed [dict create]
         dict for {jid minTs} $mins {
-            if {[dict exists $newest $jid] && $floor ne "" && $floor <= [dict get $newest $jid]} continue
+            if {[$self PeekReaches $jid $newest $floor $ids]} continue
             $messagestore hole add $jid older $minTs
             dict set placed $jid $minTs
         }
         return $placed
+    }
+
+    # Whether the peek's page reaches $jid's newest citizen from before it
+    # ($newest): its floor is below that row's stamp, or, where they are the
+    # same, the row itself is on the page ($ids) -- a second may hold both it
+    # and what the page left out.
+    method PeekReaches {jid newest floor ids} {
+        if {$floor eq "" || ![dict exists $newest $jid]} { return 0 }
+        set ts [dict get $newest $jid]
+        if {$floor != $ts} { return [expr {$floor < $ts}] }
+        dict exists $ids [$messagestore cursorServerId $jid after $ts]
     }
 
     # The oldest stamp of a send still pending and not on this stream
@@ -2612,6 +2625,10 @@ tacky::type tacky_message {
             }
         }
 
+        if {$mode eq "forward" && ![dict getdef $acc peekMet 0]} {
+            dict set acc peekMet [MeetsPeek $mamResult [dict getdef $acc peekIds {}]]
+        }
+
         set sweepFloor ""
         if {[dict exists $acc sweepFloor]} { set sweepFloor [dict get $acc sweepFloor] }
         # A page stored moves the frontier past it (WalkFrontier), in the
@@ -2685,6 +2702,24 @@ tacky::type tacky_message {
             || [dict get $mamResult first] eq ""}]
     }
 
+    # Whether a forward walk's page brought one of the peek's results
+    # ($peekIds, archive id -> 1): the walk has read the archive up to the
+    # peek then, and the peek read it from there to its end. By the ids, as
+    # stamps say nothing certain of the archive's order: a second may hold
+    # more messages than a page, and a server may archive one behind another
+    # with an earlier stamp. Up to the page's `last` only: beside one past
+    # it another may have been left out (mam.tcl PageEdge).
+    proc MeetsPeek {mamResult peekIds} {
+        if {![dict size $peekIds]} { return 0 }
+        set last [dict getdef $mamResult last ""]
+        foreach m [dict get $mamResult messages] {
+            set id [xsearch $m -get @id]
+            if {[dict exists $peekIds $id]} { return 1 }
+            if {$id eq $last} break
+        }
+        return 0
+    }
+
     # What of a page of 50 a page of the first walk was: all of one, but for
     # one asked shorter ($asked, WalkMax) or whose edge the next page brings
     # again (mam.tcl PageEdge), each by the lines it went on.
@@ -2717,7 +2752,9 @@ tacky::type tacky_message {
     }
 
     method MergeCatchupPage {acc pageResult} {
-        lassign $pageResult pageCounts pageFloor pageMin pageTop
+        lassign $pageResult pageCounts pageFloor pageMin pageTop - pageFirst
+        # (a walk back: the later page is the older)
+        dict set acc firsts [dict merge [dict getdef $acc firsts {}] $pageFirst]
         set counts [dict get $acc counts]
         dict for {jid n} $pageCounts {
             dict incr counts $jid $n
@@ -2747,11 +2784,12 @@ tacky::type tacky_message {
         if {[$self HoldForGap $acc $complete $reason]} return
         set forward [expr {[$self CatchupMode $acc] eq "forward"}]
         set peekHoles [dict getdef $acc peekHoles {}]
-        # A walk that reached the peek's page is complete whatever the
-        # server said: the peek proved the archive from its floor to now.
-        if {$forward && !$complete && [dict getdef $acc peekFloor ""] ne ""
-                && [dict getdef $acc top ""] ne ""
-                && [dict get $acc top] >= [dict get $acc peekFloor]} {
+        # A walk that met the peek is complete whatever the server said: the
+        # peek read the archive from there to its end (MeetsPeek). Not where
+        # what followed the peek went unread (OnGap).
+        set gapUnread [dict getdef $acc gapUnread ""]
+        set met [dict getdef $acc peekMet 0]
+        if {$forward && !$complete && $met && $gapUnread eq ""} {
             set complete 1
             set reason ""
         }
@@ -2765,34 +2803,28 @@ tacky::type tacky_message {
                 # unknown until the next connect walks again. Not for a
                 # chat the peek bracketed: above its rows the archive is
                 # proven to now, and below them its hole stands.
-                $self PlaceReconnectHoles [dict keys $peekHoles] \
-                    [dict getdef $acc top ""] [dict getdef $acc peekFloor ""]
+                set top [dict getdef $acc top ""]
+                set peekFloor [dict getdef $acc peekFloor ""]
+                if {$gapUnread ne ""} {
+                    # Read up to the gap, which lies above every chat.
+                    if {$met || $gapUnread eq "read"} { $self SweepProvenHoles $acc }
+                    $self PlaceReconnectHoles {} $top
+                } elseif {$top ne "" && $peekFloor ne "" && $top >= $peekFloor} {
+                    # Its rows stand among the peek's by their stamps, and it
+                    # has not met the peek: its pages' sweeps may have taken
+                    # the peek's holes, and no stamp says which chat is
+                    # proven.
+                    $self KeepPeekHoles $peekHoles
+                    $self PlaceReconnectHoles [dict keys $peekHoles] $top
+                } else {
+                    $self PlaceReconnectHoles [dict keys $peekHoles] $top $peekFloor
+                }
             } else {
-                $self PlaceCatchupFloorHoles [dict get $acc mins]
+                $self PlaceCatchupFloorHoles [dict get $acc mins] [dict getdef $acc firsts {}]
                 $self BracketBelowFloor [dict get $acc mins] [dict get $acc floor]
             }
         } elseif {$forward} {
-            # The run's pages returned every archived row from where it
-            # started (the anchor, or the start bound) to its top, and the
-            # peek's page from its floor to now: a hole of any 1:1 chat
-            # above the start is a proven false positive. The bracket an
-            # earlier run left right after the anchor, even when nothing
-            # new arrived for that chat (no page swept it then); one a run
-            # that stopped short placed above its top for a chat whose own
-            # rows no page of this run brought (a page sweeps only the
-            # chats it has rows for, so no sweep reached it); and what the
-            # peek bracketed below its rows (a sweep stops short of a hole
-            # right at its floor). A run anchored at the frontier reaches
-            # down to where the walks before it, dropped, began proving
-            # (provenFrom): their pages proved their spans for every chat
-            # too, and nothing took their brackets back. The rooms bracket
-            # themselves. The chats are those with a row the archive gave
-            # (newestArchived's), all swept in one statement.
-            set from [dict getdef $acc sweepFloor ""]
-            if {$from eq ""} { set from [dict get $acc floor] }
-            set origin [dict getdef $acc provenFrom ""]
-            if {$origin ne "" && ($from eq "" || $origin < $from)} { set from $origin }
-            if {$from ne ""} { $messagestore hole removeAboveArchived $from }
+            $self SweepProvenHoles $acc
             if {[dict getdef $acc anchorTs ""] ne ""} { $self WalkFrontier clear }
         }
         if {$complete && [dict exists $acc run]
@@ -2832,6 +2864,40 @@ tacky::type tacky_message {
         }
     }
 
+    # The run's pages returned every archived row from where it
+    # started (the anchor, or the start bound) to its top, and the
+    # peek's page from its floor to now: a hole of any 1:1 chat
+    # above the start is a proven false positive. The bracket an
+    # earlier run left right after the anchor, even when nothing
+    # new arrived for that chat (no page swept it then); one a run
+    # that stopped short placed above its top for a chat whose own
+    # rows no page of this run brought (a page sweeps only the
+    # chats it has rows for, so no sweep reached it); and what the
+    # peek bracketed below its rows (a sweep stops short of a hole
+    # right at its floor). A run anchored at the frontier reaches
+    # down to where the walks before it, dropped, began proving
+    # (provenFrom): their pages proved their spans for every chat
+    # too, and nothing took their brackets back. The rooms bracket
+    # themselves. The chats are those with a row the archive gave
+    # (newestArchived's), all swept in one statement.
+    method SweepProvenHoles {acc} {
+        set from [dict getdef $acc sweepFloor ""]
+        if {$from eq ""} { set from [dict get $acc floor] }
+        set origin [dict getdef $acc provenFrom ""]
+        if {$origin ne "" && ($from eq "" || $origin < $from)} { set from $origin }
+        if {$from ne ""} { $messagestore hole removeAboveArchived $from }
+    }
+
+    # The peek's holes ($holes: chat -> the stamp each was placed below) in
+    # their places again. Where the rows stand too close for one (a second
+    # with rows on either side of what is missing), above the peek's row
+    # instead: a page asked from there back brings the span too.
+    method KeepPeekHoles {holes} {
+        dict for {jid above} $holes {
+            if {![$messagestore hole add $jid older $above]} { $messagestore hole add $jid newer $above }
+        }
+    }
+
     # A walk back that stopped short reached no chat whose newest row is
     # below where it stopped: the offline store's messages, say, which came
     # in while it ran. What the archive holds between such a row and the
@@ -2842,17 +2908,172 @@ tacky::type tacky_message {
         foreach {jid ts} [$messagestore newestArchived] {
             if {[string match {*\?join} $jid] || [dict exists $mins $jid]} continue
             if {[dict exists $ChatPeeked $jid]} continue
-            if {$ts < $floor} { $messagestore hole add $jid newer $ts }
+            if {$ts <= $floor} { $self MarkEdge $jid newer $ts }
         }
     }
 
     # Bound the older edge of what a run that stopped short actually fetched.
     # Belongs to the run, not a page: an intermediate page's oldest sits inside
-    # the range the next page goes on to prove contiguous.
-    method PlaceCatchupFloorHoles {mins} {
+    # the range the next page goes on to prove contiguous. $firsts: chat ->
+    # the archive id of its oldest row there. Where another row stands at
+    # that row's stamp (an archive of whole seconds, a copy of the offline
+    # store in the same second), the row went elsewhere and a hole by the
+    # stamp would lie on the wrong side of the other one: a seam then.
+    method PlaceCatchupFloorHoles {mins {firsts {}}} {
         dict for {jid minTs} $mins {
-            $messagestore hole add $jid older $minTs
+            set sid [dict getdef $firsts $jid ""]
+            if {$sid ne "" && [$self StampTaken $jid $minTs $sid]} {
+                $self AddSeam $jid older $sid $minTs
+            } else {
+                $self MarkEdge $jid older $minTs $sid
+            }
         }
+    }
+
+    # Whether a row other than the one the archive calls $sid stands at $ts.
+    method StampTaken {jid ts sid} {
+        set at [$messagestore rowAt $jid $ts]
+        expr {$at ne "" && [dict getdef $at server_id ""] ne $sid}
+    }
+
+    # A hole $direction of the row of $jid at $ts, or, where the rows stand
+    # too close for one, a seam there. $sid: the row's archive id, if known.
+    method MarkEdge {jid direction ts {sid ""}} {
+        if {[$messagestore hole add $jid $direction $ts]} return
+        if {$sid eq ""} { set sid [dict getdef [$messagestore rowAt $jid $ts] server_id ""] }
+        $self AddSeam $jid $direction $sid $ts
+    }
+
+    # ---- seams ---------------------------------------------------------
+    #
+    # A place where the archive goes on unread and no hole can say so: the
+    # rows on either side have one stamp, or stamps with nothing between. A
+    # hole is a place among the rows, and among rows of one second that
+    # place says nothing of what the archive holds between them. So it is
+    # remembered by the archive's id, and read as soon as the chat's sync is
+    # over, up to where a hole has its place or the archive ends. Kept in the
+    # store (module message_seam, chat -> {{direction id stamp} ...}) until
+    # then: what is refused or cut off is asked again after the next sync.
+    typevariable SEAMS message_seam
+    typevariable SeamPagesMax 40
+    # chat -> the number of the reading in flight.
+    variable SeamOut {}
+    variable SeamSeq 0
+    variable SeamIdle ""
+
+    method Seams {jid} {
+        if {[catch {[$client store] module_get_text [$client account_id] $SEAMS $jid} text]} { return {} }
+        return $text
+    }
+    method PutSeams {jid seams} {
+        set acc [$client account_id]
+        set op [expr {[llength $seams] ? [::tacky::core::storage::op_module_put_text $acc $SEAMS $jid $seams]
+            : [::tacky::core::storage::op_module_delete $acc $SEAMS $jid]}]
+        if {[catch {[$client store] commit [list $op]} err]} { jlog warn "a seam of $jid not kept: $err" }
+    }
+
+    method AddSeam {jid direction sid ts} {
+        set seam [list $direction $sid $ts]
+        set seams [$self Seams $jid]
+        if {$seam ni $seams} { $self PutSeams $jid [lappend seams $seam] }
+        jlog debug "$jid: the archive is unread $direction of '$sid' and no hole fits there; asked for"
+        $self SeamsSoon
+    }
+
+    method SeamsSoon {} {
+        if {$SeamIdle eq ""} { set SeamIdle [tacky::clock after idle [mymethod ReadSeams]] }
+    }
+
+    # Read the seams of every chat whose sync is over (CatchupSettled).
+    method ReadSeams {} {
+        set SeamIdle ""
+        if {!$Live || $AccountArchive eq "0"} return
+        if {[catch {[$client store] module_prefix [$client account_id] $SEAMS} rows]} return
+        foreach {jid _} $rows {
+            if {[dict exists $SeamOut $jid] || [$self Quiet $jid]} continue
+            # (a chat deleted or cleared since: what it held is not brought back)
+            if {![$messagestore hasChat $jid] || [$messagestore cleared $jid]} { $self PutSeams $jid {}; continue }
+            dict set SeamOut $jid [incr SeamSeq]
+            $self AskSeam $jid $SeamSeq 1 0
+        }
+    }
+
+    method AskSeam {jid run page count} {
+        lassign [lindex [$self Seams $jid] 0] direction sid ts
+        set older [expr {$direction eq "older"}]
+        set q [list -max [$self WalkMax $ForwardPageMax]]
+        if {$sid ne ""} {
+            lappend q [expr {$older ? "-before" : "-after"}] $sid
+        } elseif {$older} {
+            lappend q -end [FormatTimestampISO [$self ToServerClock [expr {$ts + 1000000}]]] -before ""
+        } else {
+            lappend q -start [FormatTimestampISO [$self ToServerClock [expr {$ts - 1000000}]]]
+        }
+        $client mam queryChat $jid {*}$q \
+            -command [mymethod RoomInfoFirst [mymethod OnSeam $jid $run $page $count]]
+    }
+
+    method OnSeam {jid run page count mamResult} {
+        if {[dict getdef $SeamOut $jid ""] ne $run} return
+        set seams [$self Seams $jid]
+        if {![llength $seams]} { dict unset SeamOut $jid; return }
+        lassign [lindex $seams 0] direction sid ts
+        if {[dict exists $mamResult error]} {
+            if {[dict getdef $mamResult error_condition ""] eq "item-not-found" && $sid ne ""} {
+                # The archive dropped the row: by its stamp then.
+                $self PutSeams $jid [lreplace $seams 0 0 [list $direction "" $ts]]
+                $self AskSeam $jid $run $page $count
+                return
+            }
+            if {[NoArchiveError $mamResult]} { $self PutSeams $jid {} }
+            dict unset SeamOut $jid
+            return
+        }
+        if {[$self PageWithheld $jid $mamResult]} { dict set mamResult messages {} }
+        lassign [$self IngestMamBatch $jid $mamResult] _ toStore
+        if {[llength $toStore]} {
+            set toStore [$self MarkOlderThanStored $jid $mamResult $toStore ""]
+            set in [dict get [$messagestore store $toStore] inserted]
+            $self FlushRuns
+            incr count [llength $in]
+            if {[llength $in]} { $self EmitTail $jid }
+        }
+        set messages [dict get $mamResult messages]
+        set edge [dict getdef $mamResult [expr {$direction eq "older" ? "first" : "last"}] ""]
+        if {![dict get $mamResult complete] && [llength $messages] && $edge ne "" && $edge ne $sid
+                && ![$self CloseSeam $jid $direction $ts $messages]} {
+            # The same second still, or no room yet: on from this page's end.
+            $self PutSeams $jid [lreplace $seams 0 0 [list $direction $edge $ts]]
+            if {$page < $SeamPagesMax} {
+                $self AskSeam $jid $run [expr {$page + 1}] $count
+                return
+            }
+        } else {
+            $self PutSeams $jid [lrange $seams 1 end]
+            if {[llength $seams] > 1} {
+                $self AskSeam $jid $run 1 $count
+                return
+            }
+        }
+        dict unset SeamOut $jid
+        catch {$mds resolve $jid}
+        if {$count} { $client emit message <CatchupDone> -jid $jid -count $count }
+    }
+
+    # A hole at the far end of a seam's page, once that end lies in another
+    # second than the seam ($ts) and has room for one: 1 then.
+    method CloseSeam {jid direction ts messages} {
+        if {$direction eq "newer"} { set messages [lreverse $messages] }
+        foreach m $messages {
+            set id [xsearch $m -get @id]
+            set at [$messagestore serverIdTs $jid $id]
+            if {$at eq ""} continue
+            set us [$self FromServerClock [ParseTimestamp [xsearch $m forwarded -ns urn:xmpp:forward:0 \
+                delay -ns urn:xmpp:delay -get @stamp]]]
+            if {$us eq "" || abs($us - $ts) < 1000000 || [$self StampTaken $jid $us $id]} { return 0 }
+            return [$messagestore hole add $jid $direction $at]
+        }
+        return 0
     }
 
     # Sync a joined room's own archive - the account archive holds no
@@ -3054,7 +3275,7 @@ tacky::type tacky_message {
         $messagestore transaction {
             set PeekLive 1
             try {
-                lassign [$self CatchupPage $mamResult $roomChatJid "" 1] perChatCount floor mins
+                lassign [$self CatchupPage $mamResult $roomChatJid "" 1] perChatCount floor mins - - firsts
             } finally {
                 set PeekLive 0
             }
@@ -3073,7 +3294,7 @@ tacky::type tacky_message {
                 set gap [expr {![dict get $mamResult complete] && $floor ne ""}]
             }
             if {$gap} {
-                $self PlaceCatchupFloorHoles $mins
+                $self PlaceCatchupFloorHoles $mins $firsts
                 $self RoomFrontier $roomChatJid set $start
             } else {
                 $self RoomFrontier $roomChatJid clear
@@ -3191,9 +3412,9 @@ tacky::type tacky_message {
             $self CatchupSettled $roomChatJid 0 [expr {[NoArchiveError $mamResult] ? "no-archive" : ""}]
             return
         }
-        lassign [$self CatchupPage $mamResult $roomChatJid "" 1] perChatCount _ mins
+        lassign [$self CatchupPage $mamResult $roomChatJid "" 1] perChatCount _ mins _ _ firsts
         if {![dict get $mamResult complete]} {
-            $self PlaceCatchupFloorHoles $mins
+            $self PlaceCatchupFloorHoles $mins $firsts
         }
         set n [expr {[dict exists $perChatCount $roomChatJid]
             ? [dict get $perChatCount $roomChatJid] : 0}]
@@ -3391,7 +3612,9 @@ tacky::type tacky_message {
     # own, the peek's rows against the walk's is the one place a newer
     # row is stored before an older one with the same stamp.
     #
-    # Returns {perChatCount archiveFloor perChatMin archiveTop peerRows},
+    # Returns {perChatCount archiveFloor perChatMin archiveTop peerRows
+    # perChatFirst}, perChatFirst the archive id of each chat's first row on
+    # the page,
     # peerRows how many rows of a peer's the page put on screen: stored
     # now, or found stored and readable (a page the peek saw at the last
     # connect); not our own, not one kept sealed. What the peek goes on
@@ -3426,6 +3649,7 @@ tacky::type tacky_message {
         set archiveTop ""
         # Per-chat min/max input timestamps.
         set perChatMin [dict create]
+        set perChatFirst [dict create]
         set perChatMax [dict create]
         # The subscribed rooms' chats the page brought messages for
         # (MUC/Sub): told their tail, never swept or bracketed, as below.
@@ -3449,7 +3673,7 @@ tacky::type tacky_message {
                 # (seenSids apart: kept in the list, it would be copied whole
                 # at each result.)
                 set gathered [list $archiveFloor $archiveTop $perChatMin \
-                    $perChatMax $roomCopies $carriedNicks $perChatCount $peerRows]
+                    $perChatMax $roomCopies $carriedNicks $perChatCount $peerRows $perChatFirst]
                 set newSid ""
                 # One savepoint a result (messagestore transaction nests):
                 # a result that fails to be filed is a bug in the filing,
@@ -3678,6 +3902,9 @@ tacky::type tacky_message {
                                     set hi [expr {max($at, $msgTs)}]
                                 }
                             }
+                            if {![dict exists $perChatFirst $chatJid]} {
+                                dict set perChatFirst $chatJid $resultSid
+                            }
                             if {![dict exists $perChatMin $chatJid]
                                 || $lo < [dict get $perChatMin $chatJid]} {
                                 dict set perChatMin $chatJid $lo
@@ -3764,7 +3991,7 @@ tacky::type tacky_message {
                 if {$code == 1} {
                     if {$newSid ne ""} { dict unset seenSids $newSid }
                     lassign $gathered archiveFloor archiveTop perChatMin \
-                        perChatMax roomCopies carriedNicks perChatCount peerRows
+                        perChatMax roomCopies carriedNicks perChatCount peerRows perChatFirst
                     if {[catch {xsearch $resultNode -get @id} sid]} { set sid ? }
                     $messagestore Fault "archive result $sid" $err $opts
                     $self FaultPlaceholder $resultNode $chatJid
@@ -3840,7 +4067,7 @@ tacky::type tacky_message {
         }
         set n [llength [dict get $mamResult messages]]
         if {!$replay && $n >= 5} { set LineUs [expr {max(0, [tacky::clock microseconds] - $began) / $n}] }
-        return [list $perChatCount $archiveFloor $perChatMin $archiveTop $peerRows]
+        return [list $perChatCount $archiveFloor $perChatMin $archiveTop $peerRows $perChatFirst]
     }
 
     # A result CatchupPage could not file (a fault, messagestore Fault)
@@ -3918,6 +4145,7 @@ tacky::type tacky_message {
         # stream, which holds it whatever that stream offers.
         set Live 0
         set DroppedAsking {}
+        set SeamOut {}
         dict for {id st} $OpState { dict unset OpState $id deadline }
         $mds down
         $self NoteActivity 1
@@ -6213,7 +6441,10 @@ tacky::type tacky_message {
             # frontier kept), so the next connect walks it.
             jlog warn "catch-up: the gap query after '$after' failed; settling short"
             set GapHeld ""
-            if {[$self CatchupMode $acc] eq "forward"} { set complete 0 }
+            if {[$self CatchupMode $acc] eq "forward"} {
+                dict set acc gapUnread [expr {$complete ? "read" : "short"}]
+                set complete 0
+            }
             $self SettleCatchup $acc $complete $reason
             return
         }
@@ -8617,10 +8848,17 @@ tacky::type tacky_message {
     method OnOpenpgpSwitchedOn {args} {
         set jid [dict get $args -jid]
         $self RecallClear $jid
+        $self RecallRows $jid
+    }
+    # The rows of $jid's chat that have not left and may not go as they were
+    # written, now that it is encrypted: again, as it is.
+    method RecallRows {jid} {
         foreach msg [$self PendingSends all] {
             set chatJid [dict get $msg chat_jid]
             set oid [dict get $msg own_id]
-            if {[SignalPeer $chatJid] ne $jid || ![$self NotOpenpgp $chatJid [dict get $msg encryption]]} continue
+            if {[SignalPeer $chatJid] ne [SignalPeer $jid]
+                    || (![$self NotOpenpgp $chatJid [dict get $msg encryption]]
+                        && ([dict get $msg encryption] ne "" || ![$self EncryptsNow $chatJid $oid]))} continue
             if {[$self IsWired $oid]} {
                 if {$Live || [catch {$client conn withdraw $oid $chatJid} n] || !$n} continue
                 $self ClearWired $oid
@@ -9652,9 +9890,9 @@ tacky::type tacky_message {
             $self FailUpload $chatJid $oid $ts "the channel is encrypted; send the files again"
             return
         }
-        # Nor for a room encrypted since the album was made.
-        if {[dict getdef $row encryption ""] eq "" && [$self RoomEncryptsNow $chatJid $oid]} {
-            $self FailUpload $chatJid $oid $ts "the room is encrypted now; send the files again"
+        # Nor for a chat encrypted since the album was made.
+        if {[dict getdef $row encryption ""] eq "" && [$self EncryptsNow $chatJid $oid]} {
+            $self FailUpload $chatJid $oid $ts "the chat is encrypted now; send the files again"
             return
         }
         set atts [dict getdef $row attachments {}]
@@ -9691,7 +9929,7 @@ tacky::type tacky_message {
             }
             incr i
         }
-        $self SealedOnly clear $oid
+        if {[$self SealedOnly passes $oid $chatJid $ts [dict getdef $row encryption ""]]} return
         $self AlbumSend $chatJid $oid $ts
     }
 
@@ -10095,10 +10333,32 @@ tacky::type tacky_message {
             $self SourceFailed $chatJid $ts $id "a file of the album is not sent without encryption"
             return
         } else {
+            # A file that went up in the clear is told of in the clear while
+            # the chat takes that: not while its room has yet to say what it
+            # is, nor once the chat is encrypted.
+            set again [mymethod SourceAgain $chatJid $ts $src $silent]
+            set fail [mymethod SourceFailed $chatJid $ts $id]
+            if {[$self UploadAway $chatJid $again $fail]} return
+            if {[$self LobbyPending $chatJid]} {
+                $self LobbyDefer $chatJid $again $fail
+                return
+            }
+            if {[$self MustEncrypt $chatJid] || [$self EncryptsNow $chatJid \
+                    [if {$row ne ""} {dict get $row own_id}]]} {
+                jlog warn "album $chatJid: a file that went up unencrypted is not told of in an encrypted chat"
+                $self SourceFailed $chatJid $ts $id \
+                    "the chat is encrypted now, and the files were uploaded without encryption: send them again"
+                return
+            }
             set stanza [$self PlainSourceStanza $msgType $toJid $src]
         }
         if {$silent} { set stanza [WithSilent $stanza] }
         $self SourceOut $chatJid $ts $id $stanza
+    }
+
+    # A source that waited for its room, unless it went meanwhile.
+    method SourceAgain {chatJid ts src silent} {
+        if {![$self IsWired [dict get $src id]]} { $self SourceWrite $chatJid $ts $src $silent }
     }
 
     # The source message in the clear (the desktop's form).
@@ -10212,8 +10472,11 @@ tacky::type tacky_message {
         set SealedWaits {}
         foreach row [$messagestore attachSourcesPending] {
             set chatJid [dict get $row chat_jid]
-            if {$chatJid ni $chats || ![Encrypts [dict get $row encryption]]
-                    || [dict get $row server_status] eq "failed"} continue
+            # (One written in the clear before its chat was set to OpenPGP
+            # waits as a sealed one does, SourceWrite.)
+            set enc [dict get $row encryption]
+            if {$chatJid ni $chats || [dict get $row server_status] eq "failed"
+                    || !([Encrypts $enc] || [$self NotOpenpgp $chatJid $enc])} continue
             if {[IsRoomChatJid $chatJid]} {
                 # A room not joined: its join's catch-up sends them
                 # (FlushAttachTails).
@@ -10588,7 +10851,7 @@ tacky::type tacky_message {
         set target [$self DirectTarget $chatJid $size 1]
         set oid [dict get $row own_id]
         set ts [dict get $row timestamp]
-        set encMode [dict getdef $row encryption ""]
+        set encMode [$self SealRow $chatJid $oid $ts [dict getdef $row encryption ""] uploading]
         set why [dict getdef $row error ""]
         # A stopped upload sent direct now: should that fail, it is no
         # cancel of the user's any more (FailUpload).
@@ -10624,6 +10887,7 @@ tacky::type tacky_message {
         set share [dict replace $att url $url p2p 1 p2p_sid $sid p2p_to $peer \
             p2p_from [$client cget -jid]]
         set body [p2p_fallback_body [dict get $share name]]
+        set encMode [$self SealRow $chatJid $oid $ts $encMode pending]
         if {[$self NotOpenpgp $chatJid $encMode]} { set encMode openpgp }
         if {[Encrypts $encMode]} {
             $messagestore markUploaded $chatJid $oid $url \
@@ -10651,6 +10915,7 @@ tacky::type tacky_message {
             -timestamp $ts -server_status pending
         $self MarkWired $oid
         $self WriteOrFail $chatJid $oid $stanza
+        $self AfterWrite $chatJid $oid
     }
 
     # insert_p2p_offer -chat CHAT -from FULL -att DICT -encryption omemo|""
@@ -11124,13 +11389,8 @@ tacky::type tacky_message {
             set encMode openpgp
             $self StampOpenpgp $chatJid $ts uploading
         }
-        # A room encrypted since the row was made (a retry): sealed.
-        if {$encMode eq "" && [$self RoomEncryptsNow $chatJid $oid]} {
-            set encMode omemo
-            $messagestore setEncryption $chatJid $ts omemo
-            $client emit message <Status> -jid $chatJid -timestamp $ts \
-                -server_status uploading -fail_reason "" -encryption omemo
-        }
+        # A chat encrypted since the row was made (a retry): sealed.
+        set encMode [$self SealRow $chatJid $oid $ts $encMode uploading]
         $client file upload -id $ts -path $path -name [dict getdef $att name ""] \
             -encrypt [$self UploadEncrypt $encMode $chatJid] \
             -hide [$self UploadHide $encMode $chatJid] \
@@ -11187,6 +11447,7 @@ tacky::type tacky_message {
             set why [if {$text ne ""} {string cat $text} else {string cat "the upload failed"}]
             if {[$self DirectFallback]} {
                 set target [$self DirectTarget $chatJid $size 1]
+                if {$target ne ""} { set encMode [$self SealRow $chatJid $oid $ts $encMode uploading] }
                 if {$target ne "" && [$client jinglefile send -id $ts -chat $chatJid -oid $oid \
                         -to $target -path $path -att $att \
                         -encrypt [Encrypts $encMode] \
@@ -11200,18 +11461,28 @@ tacky::type tacky_message {
         $self OnUploaded $chatJid $oid $ts $att $encMode $url $text
     }
 
-    # Whether a file in the clear for row $oid goes no further in $chatJid:
-    # its room may be a private one by now and has not said (AGAIN then
-    # runs once it has), or is encrypted since: the row fails, and nothing
-    # more of the file is told or put up.
-    method ClearShareStops {chatJid oid ts again} {
+    # Whether a file in the clear for row $oid goes no further in $chatJid.
+    # Its room may be a private one by now and has not said: AGAIN runs once
+    # it has. The chat is encrypted since: nothing more of the file is told or
+    # put up in the clear, and it goes up again, encrypted, from ATT's local
+    # file; the row fails where that is gone (or for a MUX channel).
+    method ClearShareStops {chatJid oid ts att again} {
         if {[$self UploadAway $chatJid $again [mymethod FailUpload $chatJid $oid $ts] $ts]} { return 1 }
         if {[$self LobbyPending $chatJid]} {
             $self LobbyDefer $chatJid $again [mymethod FailUpload $chatJid $oid $ts] $ts
             return 1
         }
-        if {![$self MustEncrypt $chatJid] && ![$self RoomEncryptsNow $chatJid $oid]} { return 0 }
-        $self FailUpload $chatJid $oid $ts "the room is encrypted now; send the file again"
+        if {[$self MustEncrypt $chatJid]} {
+            $self FailUpload $chatJid $oid $ts "the room is encrypted now; send the file again"
+            return 1
+        }
+        if {![$self EncryptsNow $chatJid $oid]} { return 0 }
+        set path [dict getdef $att path ""]
+        if {$path ne "" && [file isfile $path]} {
+            $self StartUpload $chatJid $oid $ts $path [dict remove $att url] ""
+        } else {
+            $self FailUpload $chatJid $oid $ts "the chat is encrypted now, and the file is not on this device: send it again"
+        }
         return 1
     }
 
@@ -11234,8 +11505,10 @@ tacky::type tacky_message {
     # as well (a retry after a restart is held to it). What went on is
     # encrypted by its row's stamp and never sent in the clear.
     #   mark OID CHAT | clear OID | stops OID CHAT TS -> 1: the row failed
+    #   passes OID CHAT TS ENCMODE -> the last look: the mark goes, or 1 and
+    #   the row failed where it would go in the clear
     variable SealedOnlyRows -
-    method SealedOnly {op oid {chatJid ""} {ts ""}} {
+    method SealedOnly {op oid {chatJid ""} {ts ""} {encMode ""}} {
         set acc [$client account_id]
         if {$SealedOnlyRows eq "-"} {
             set SealedOnlyRows [dict create]
@@ -11265,6 +11538,15 @@ tacky::type tacky_message {
                 $self FailUpload $chatJid $oid $ts "the chat is not encrypted: nothing was sent"
                 return 1
             }
+            passes {
+                if {![dict exists $SealedOnlyRows $oid]} { return 0 }
+                if {![Encrypts $encMode]} {
+                    $self FailUpload $chatJid $oid $ts "the chat is not encrypted: nothing was sent"
+                    return 1
+                }
+                $self SealedOnly clear $oid
+                return 0
+            }
         }
     }
 
@@ -11277,9 +11559,10 @@ tacky::type tacky_message {
         # The row is gone (`delete`): nothing of it is sent.
         if {$ownRow eq ""} return
         if {[$self SealedOnly stops $oid $chatJid $ts]} return
-        $self SealedOnly clear $oid
         $self RefuseSecret $chatJid "a file"
-        if {![Encrypts $encMode] && [$self ClearShareStops $chatJid $oid $ts \
+        # One that went up encrypted (a host's) goes on so.
+        if {[is_media_key_url $url]} { set encMode [$self SealRow $chatJid $oid $ts $encMode uploading] }
+        if {![Encrypts $encMode] && [$self ClearShareStops $chatJid $oid $ts $att \
                 [mymethod OnUploaded $chatJid $oid $ts $att $encMode $url $text]]} return
         # The same for a chat set to OpenPGP meanwhile; one that went up
         # encrypted goes on under it.
@@ -11290,6 +11573,8 @@ tacky::type tacky_message {
             }
             set encMode openpgp
         }
+        # Only now: what waited above comes here again and is asked again.
+        if {[$self SealedOnly passes $oid $chatJid $ts $encMode]} return
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         lassign [RowThread $ownRow] thread threadParent
         # Kept on the row: a forward tells it once the host has let its copy
@@ -11303,9 +11588,17 @@ tacky::type tacky_message {
         # ride inside the OMEMO body, never a cleartext OOB. RetrySend encrypts
         # it and parks the row pending if the session isn't ready yet.
         if {[Encrypts $encMode]} {
-            $messagestore markUploaded $chatJid $oid $url \
-                [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid $url $oid \
-                    $msgType $toJid $encMode $replyId $replyTo 0 "" "" [dict replace $att url $url] {} \
+            # A forward keeps its words, and its wrapper (RowParts).
+            set said $url
+            set wireBody $url
+            set extra {}
+            if {[dict getdef $ownRow forward ""] ne ""} {
+                if {[dict get $ownRow body] ne ""} { set said [dict get $ownRow body] }
+                lassign [$self ForwardWire [dict get $ownRow forward] $said [dict replace $att url $url] $encMode] wireBody extra
+            }
+            $messagestore markUploaded $chatJid $oid $said \
+                [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid $wireBody $oid \
+                    $msgType $toJid $encMode $replyId $replyTo 0 "" "" [dict replace $att url $url] $extra \
                     $thread $threadParent [SpoilerMore $ownRow]]] \
                 [ShareAttachments $att $url] $encMode
             # The row again, now with the url on its attachment: a host that
@@ -11315,8 +11608,13 @@ tacky::type tacky_message {
             $self EmitMessagePatch $chatJid $ts
             $client emit message <Status> -jid $chatJid \
                 -timestamp $ts -server_status pending
-            $self RetrySend [dict create chat_jid $chatJid body $url \
+            $self RetrySend [dict create chat_jid $chatJid body $said \
                 own_id $oid encryption $encMode reply_id $replyId reply_to $replyTo]
+            return
+        }
+        # A forward's file (a retried one's): the message is the forward.
+        if {[dict getdef $ownRow forward ""] ne ""} {
+            $self OnForwardUploaded $chatJid $oid $ts $att [dict get $ownRow forward] [dict get $ownRow body] $url
             return
         }
         # Plaintext share: the url is both the body and the XEP-0066 <x>.
@@ -11437,7 +11735,7 @@ tacky::type tacky_message {
         set att [dict remove $att url]
         set oid [dict get $row own_id]
         set ts [dict get $row timestamp]
-        set encMode [dict getdef $row encryption ""]
+        set encMode [$self SealRow $chatJid $oid $ts [dict getdef $row encryption ""] uploading]
         $messagestore markUploading $chatJid $oid
         # Kept on the stored row while the offer runs: a restart that cuts
         # it off leaves the file declined (failStaleUploads), not an upload.
@@ -12780,7 +13078,10 @@ tacky::type tacky_message {
         }
     }
     method OnOmemoEnabled {args} {
-        if {!$Live && [string is true -strict [dict get $args -value]]} { $self RecallClear [dict get $args -jid] }
+        if {![string is true -strict [dict get $args -value]]} return
+        set jid [dict get $args -jid]
+        if {!$Live} { $self RecallClear $jid }
+        $self RecallRows $jid
     }
 
     # The change $id can not go: undone, and over.
@@ -13258,22 +13559,22 @@ tacky::type tacky_message {
         # clear. The other way (written as encrypted, the channel in the
         # clear) it fails `encrypt` below: the user may send it again.
         #
-        # And a line for any room where OMEMO is on now, written in the
-        # clear before it was, or before the room had said what it is
-        # (RoomEncryptsNow). A file of such a row went up in the clear: its
-        # link is not sent into a room that encrypts, the row fails with a
+        # And a line for any chat where OMEMO is on now, written in the
+        # clear before it was, or before its room had said what it is
+        # (EncryptsNow). A file of such a row went up in the clear: its
+        # link is not sent into a chat that encrypts, the row fails with a
         # word and the user sends the file again.
         if {[dict getdef $msg plaintext 0]} { dict set PlainByUser $oid 1 } else { dict unset PlainByUser $oid }
-        if {$encMode eq "" && ([$self MustEncrypt $chatJid] || [$self RoomEncryptsNow $chatJid $oid])} {
+        if {$encMode eq "" && ([$self MustEncrypt $chatJid] || [$self EncryptsNow $chatJid $oid])} {
             if {[$self MatrixRoutes $chatJid]} {
                 $self MarkOutgoingFailed $chatJid $oid encrypt 0 "the channel is encrypted with Megolm"
                 return
             }
             if {$dbRow ne "" && ![$self MustEncrypt $chatJid] && [RowCarriesClearFile $dbRow]} {
-                jlog warn "RetrySend $chatJid oid=$oid: written in the clear, the room is encrypted now, and\
+                jlog warn "RetrySend $chatJid oid=$oid: written in the clear, the chat is encrypted now, and\
                     its file went up unencrypted; failed rather than sent"
                 $self MarkOutgoingFailed $chatJid $oid encrypt 0 \
-                    "the room is encrypted now, and the file was uploaded without encryption: send it again"
+                    "the chat is encrypted now, and the file was uploaded without encryption: send it again"
                 return
             }
             set encMode omemo
@@ -15464,7 +15765,7 @@ tacky::type tacky_message {
 
     # Our own file of a forward into the clear goes up.
     method ForwardUp {target oid ts path att header origBody} {
-        if {[$self ClearShareStops $target $oid $ts \
+        if {[$self ClearShareStops $target $oid $ts [dict replace $att path $path] \
                 [mymethod ForwardUp $target $oid $ts $path $att $header $origBody]]} return
         $client file upload -id $ts -path $path -name [dict getdef $att name ""] \
             -encrypt [$self UploadEncrypt "" $target] \
@@ -15479,7 +15780,7 @@ tacky::type tacky_message {
     # share is -- the cache keeps it under its hash, and the url the
     # reader sees ends in the name. The copy goes once the upload ends.
     method OnForwardFetched {target oid ts att header origBody url args} {
-        if {[$self ClearShareStops $target $oid $ts \
+        if {[$self ClearShareStops $target $oid $ts $att \
                 [mymethod OnForwardFetched $target $oid $ts $att $header $origBody $url]]} return
         if {[catch {$client file plain_copy -url $url} plain] || ![file isfile $plain]} {
             set why [if {[info exists plain] && $plain ne ""} {string cat $plain} else {string cat "file is not on disk"}]
@@ -15540,7 +15841,7 @@ tacky::type tacky_message {
             $self FailUpload $target $oid $ts "this chat is set to OpenPGP now; forward it again"
             return
         }
-        if {[$self ClearShareStops $target $oid $ts \
+        if {[$self ClearShareStops $target $oid $ts $att \
                 [mymethod OnForwardUploaded $target $oid $ts $att $header $origBody $url]]} return
         set share [dict replace $att url $url]
         lassign [$self DeriveAddressing $target] msgType toJid
@@ -17374,9 +17675,9 @@ tacky::type tacky_message {
         if {[llength $messages] == 0} return
         set tsList [lmap m $messages {dict get $m timestamp}]
         if {$direction eq "older"} {
-            $messagestore hole add $chatJid older [tcl::mathfunc::min {*}$tsList]
+            $self MarkEdge $chatJid older [tcl::mathfunc::min {*}$tsList]
         } else {
-            $messagestore hole add $chatJid newer [tcl::mathfunc::max {*}$tsList]
+            $self MarkEdge $chatJid newer [tcl::mathfunc::max {*}$tsList]
         }
     }
 
@@ -21154,11 +21455,11 @@ tacky::type tacky_message {
     # channel refuses in the clear (ClearContent): an album's announcement,
     # a share, a place.
     #
-    # And one for a room where OMEMO is on now (RoomEncryptsNow; $oid the
+    # And one for a chat where OMEMO is on now (EncryptsNow; $oid the
     # row's own id): built in the clear before the room was known for what
     # it is, it is made again by what the room is when it leaves.
     method ClearIntoSealed {chatJid stanza {oid ""}} {
-        if {![$self MustEncrypt $chatJid] && ($oid eq "" || ![$self RoomEncryptsNow $chatJid $oid])} { return 0 }
+        if {![$self MustEncrypt $chatJid] && ($oid eq "" || ![$self EncryptsNow $chatJid $oid])} { return 0 }
         ClearContent $stanza
     }
 
@@ -21251,7 +21552,7 @@ tacky::type tacky_message {
         expr {[lindex [dict getdef $eopts -errorcode {}] 2] eq "UNKNOWN" ? "room_unknown" : "encrypt"}
     }
 
-    # Whether the room's lines go under OMEMO by what the room is now,
+    # Whether the chat's lines go under OMEMO by what the chat is now,
     # whatever a row's stamp says (since 1.5.0-rc1): a pending row is
     # judged when it leaves, never by what was believed when it was
     # written. A row an older version left in the clear, one written
@@ -21263,9 +21564,30 @@ tacky::type tacky_message {
     # the room says otherwise now (omemo HeldEncrypted, LobbyRejudge's
     # marks alone). An error asking is no permission.
     variable PlainByUser {}
-    method RoomEncryptsNow {chatJid oid} {
-        if {![IsRoomChatJid $chatJid] || [dict exists $PlainByUser $oid]} { return 0 }
-        expr {[catch {$client omemo IsEnabled $chatJid} on] || $on}
+    #
+    # Since 1.5-rc3 a one-to-one chat's lines too: once a chat is encrypted
+    # nothing of it leaves in the clear, whatever stamp the row has.
+    method EncryptsNow {chatJid oid} {
+        if {[dict exists $PlainByUser $oid]} { return 0 }
+        if {[IsRoomChatJid $chatJid]} { return [expr {[catch {$client omemo IsEnabled $chatJid} on] || $on}] }
+        # By the user's switch, or for a contact who has shown OMEMO; the
+        # default for one not known yet makes no old line an encrypted one.
+        expr {[catch {
+            expr {[$self OutgoingEncMode $chatJid [lindex [$self DeriveAddressing $chatJid] 0]] eq "omemo"
+                && ([$client omemo ExplicitChoice $chatJid] eq "1" || [$client omemo PeerSupport $chatJid] eq "yes")
+                && ![$self PlainByDefault $chatJid]}
+        } sealed] || $sealed}
+    }
+
+    # The mode what is left of the row OID goes under, written under
+    # ENCMODE: `omemo`, and the row stamped and told so, where it was in the
+    # clear and the chat is encrypted since.
+    method SealRow {chatJid oid ts encMode status} {
+        if {$encMode ne "" || ![$self EncryptsNow $chatJid $oid]} { return $encMode }
+        $messagestore setEncryption $chatJid $ts omemo
+        $client emit message <Status> -jid $chatJid -timestamp $ts \
+            -server_status $status -fail_reason "" -encryption omemo
+        return omemo
     }
 
     method LobbyMarks {} {
@@ -22582,6 +22904,9 @@ tacky::type tacky_message {
         set row [$messagestore rowAt $chatJid $ts]
         if {$row eq "" || [dict get $row own_id] eq ""} { error "no message of ours at $ts" }
         if {[dict get $row encryption] ne ""} { error "late sources are sent for a plaintext share only" }
+        if {[$self MustEncrypt $chatJid] || [$self EncryptsNow $chatJid [dict get $row own_id]]} {
+            error "late sources: the chat is encrypted now"
+        }
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         set sent 0
         set nodes {}

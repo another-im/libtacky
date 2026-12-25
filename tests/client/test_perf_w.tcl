@@ -96,6 +96,68 @@ proc pw_reopened {sql query} {
     }
 }
 
+# A yes or no of a chat stops at the first row that answers it.
+
+test perf-w-a-yes-or-no-stops-at-the-first-row \
+    {whether a chat holds an archived row, one of ours, or more than invitations costs the same for a chat of 3,000 such rows as for one of 30} \
+    {*}$pw_common -body {
+        set chats {}
+        foreach n {30 3000} {
+            pw_fill room$n@muc.example.com $n {own_id own%i}
+            lappend chats room$n@muc.example.com
+        }
+        set out {}
+        foreach ask {{hasArchived CHAT} {ownBetween CHAT 0 9000000000} {onlySelfInvites CHAT}
+                {onlyDeclinedInvites CHAT}} {
+            set cost [lmap c $chats { pw_ops [pw_db] { set got [store {*}[string map [list CHAT $c] $ask]] } }]
+            lappend out [lindex $ask 0] [list $got \
+                [expr {[lindex $cost 1] <= [lindex $cost 0] + 10 ? "flat" : $cost}]]
+        }
+        set out
+    } -result {hasArchived {1 flat} ownBetween {1 flat} onlySelfInvites {0 flat} onlyDeclinedInvites {0 flat}}
+
+test perf-w-a-room-marker-for-an-id-not-held-reads-no-room \
+    {the message with no stanza-id a room's marker names is looked up by its ids: the same cost in a room of 3,000 rows as of 30, the oldest of those that carry the id, never one the room gave a stanza-id} \
+    {*}$pw_common -body {
+        set room room@muc.example.com?join
+        set cost [pw_flat {pw_fill $room $n {} [expr {$n * 10000000}]} {
+            store unstampedIdTs $room nosuch
+        }]
+        pw_fill $room 1 {server_id {} origin_id x1 wire_id w1} 900
+        pw_fill $room 1 {server_id {} origin_id x2 wire_id x1} 800
+        pw_fill $room 1 {server_id named origin_id x1} 700
+        list $cost [store unstampedIdTs $room x1] [store unstampedIdTs $room w1] \
+            [store unstampedIdTs $room x2] [store unstampedIdTs $room nosuch]
+    } -result {flat 800 900 800 {}}
+
+test perf-w-the-newest-invite-is-read-off-the-invites \
+    {the newest call invite of a chat is found among the account's invites: the same cost in a chat of 3,000 messages as of 30; of another kind, or in another chat, it is none} \
+    {*}$pw_common -body {
+        set bob bob@example.com
+        set call {kind call room c1@muc.example.com}
+        pw_fill $bob 2 [list invite $call invite_room c1@muc.example.com invite_id i%i] 100
+        pw_fill $bob 1 {invite {kind room room r1@muc.example.com} invite_room r1@muc.example.com} 50000
+        pw_fill eve@example.com 1 [list invite $call invite_room c1@muc.example.com] 90000
+        set got x
+        list [pw_flat {pw_fill $bob $n {} [expr {$n * 10000000}]} { set got [store newestInvite $bob call] }] $got \
+            [store newestInvite $bob room] [store newestInvite $bob other] [store newestInvite none@example.com call]
+    } -result {flat {1100 c1@muc.example.com} {50000 r1@muc.example.com} {} {}}
+
+test perf-w-whether-we-wrote-encrypted-reads-our-rows \
+    {whether a message of ours went out encrypted in a room is read off our own rows: the same cost in a room of 3,000 rows as of 30; one that waits, one of another encryption and another's do not count} \
+    {*}$pw_common -body {
+        set room room@muc.example.com?join
+        pw_fill $room 1 {own_id w1 encryption omemo server_status pending} 100
+        pw_fill $room 1 {own_id w2 encryption matrix} 200
+        pw_fill $room 1 {encryption omemo} 300
+        set out [list [pw_flat {pw_fill $room $n {} [expr {$n * 10000000}]} {
+            set got [store wasEncrypted $room omemo 1]
+        }] $got]
+        lappend out [store wasEncrypted $room "" 1] [store wasEncrypted $room omemo] [store wasEncrypted $room otr]
+        pw_fill $room 1 {own_id w3 encryption omemo} 400
+        lappend out [store wasEncrypted $room omemo 1]
+    } -result {flat 0 1 1 0 1}
+
 # W01 settleRuns
 
 test perf-w-settle-runs-reads-the-runs-not-the-account \

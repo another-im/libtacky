@@ -1513,6 +1513,18 @@ test groupcall-hosted-join-not-member {a hosted call we are not let into ends th
     } -result [list [list <Left> -jid call@muc.example.com \
         -reason "you are not on this call's guest list"] {}]
 
+test groupcall-hosted-join-superseded-is-no-end \
+    {a hosted call's join told that a later join of its room stands does not end the call that is being joined} \
+    {*}$groupcall_env -body {
+        c.groupcall join -allow_clear 1 -jid call@muc.example.com
+        c.groupcall OnHostedJoined call@muc.example.com 0 {error superseded}
+        set to [gc_last_join]
+        c.conn feed [gc_presence [jid resource $to] -room call@muc.example.com -self 1 \
+            -jid user@test.example.com/res]
+        list [lsearch -inline [gc_events] {<Left>*}] [c muc IsHidden call@muc.example.com] \
+            [expr {[xsearch [gc_muji_written] preparing -get node] ne ""}]
+    } -result {{} 1 1}
+
 test groupcall-hosted-join-refused-feature-not-implemented {a call room whose service refuses the MUC join (feature-not-implemented, as a MUX voice channel's): the join ends with <Left> and <StartFailed>, saying why} \
     {*}$groupcall_env -body {
         c.groupcall join -allow_clear 1 -jid call@muc.example.com -chat bob@example.com

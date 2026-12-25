@@ -566,6 +566,28 @@ tacky::type tacky_push {
         if {$Ready} { $self Probe -fresh 1 }
     }
 
+    # The account does not name XEP-0357 (§5 has a client look there):
+    # MongooseIM's mod_event_pusher names it on the server's own address
+    # alone and takes the enable all the same, so the server is asked too
+    # before push is unsupported. Until it answers, what is known stays.
+    method ProbeServer {} {
+        ::tacky::disco::ask $client [jid domain [$client cget -jid]] [mymethod OnServerDisco]
+    }
+
+    method OnServerDisco {stanza} {
+        if {![$self Up]} return
+        if {[xsearch $stanza -get @type] ne "result"} {
+            set condition [dict get [stanza_error $stanza] condition]
+            if {$condition in {feature-not-implemented service-unavailable item-not-found}} {
+                set Support unsupported
+            }
+            return
+        }
+        set vars {}
+        xsearch $stanza query feature -script f { lappend vars [xsearch $f -get @var] }
+        set Support [expr {$NS in $vars ? "supported" : "unsupported"}]
+    }
+
     method OnDiscoResult {stanza} {
         if {[xsearch $stanza -get @type] ne "result"} {
             # Only a positive "no such feature" answer downgrades us to
@@ -573,7 +595,7 @@ tacky::type tacky_push {
             # enable/disable free to try anyway (axc_push_probe_complete).
             set condition [dict get [stanza_error $stanza] condition]
             if {$condition in {feature-not-implemented service-unavailable item-not-found}} {
-                set Support unsupported
+                $self ProbeServer
             }
             if {![$self Up] || $ApushSure} return
             # The apush fields stay on the device without a positive answer.
@@ -598,7 +620,7 @@ tacky::type tacky_push {
             if {$var_ eq $APUSH_FEATURE} { set apush 1 }
             if {$var_ eq $SEALED_FEATURE} { set sealed 1 }
         }
-        set Support [expr {$found ? "supported" : "unsupported"}]
+        if {$found} { set Support supported } else { $self ProbeServer }
         set Filters $filters
         set ApushSure 1
         set SealedKnown $sealed

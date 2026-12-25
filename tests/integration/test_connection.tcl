@@ -294,7 +294,7 @@ namespace eval ::test::StreamErrorReplay {
     test stream-error-no-replay-loop {a stanza with a forged 'from' that draws a stream error is written once: one stream error at most, one reconnect after it, and the account connected again with nothing left to replay} -constraints withServer -setup {
         reset
         conn sec {*}[server_args] -host $HOST -username test -password testpass \
-            -resource serr -autoreconnect 1 -backoff {1000 2000 4000} \
+            -resource serr {*}[server_no_fast] -autoreconnect 1 -backoff {1000 2000 4000} \
             -onready [namespace code onReady] -emit [namespace code onEmit] \
             -onrefused [namespace code onRefused] -ondebugstanza [namespace code onDebug]
     } -cleanup {

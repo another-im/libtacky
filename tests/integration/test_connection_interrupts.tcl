@@ -309,6 +309,7 @@ namespace eval ::test::AutoReconnect {
                 -port $proxyPort \
                 -username $USER \
                 -password $PASS \
+                {*}[server_no_fast] \
                 -autoreconnect 1 \
                 -emit [namespace code onEmit] \
                 -onready [namespace code onReady] \

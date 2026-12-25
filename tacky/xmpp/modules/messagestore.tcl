@@ -171,6 +171,7 @@ tacky::type tacky_messagestore {
         }
         set account [Int $options(-account)]
         set db [$store db]
+        KeepTallies $db
     }
 
     # --- SQL helpers ------------------------------------------------------
@@ -191,8 +192,14 @@ tacky::type tacky_messagestore {
                 moderated_by retract_reason reply_fallback id transferred_from
                 spoiler spoiler_hint unread_again}
     }
+    # A statement's text with its words put in, made once: the texts are
+    # the source's own, some hundreds.
+    typevariable SqlMade {}
     proc Sql {text} {
-        string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text
+        if {![dict exists $SqlMade $text]} {
+            dict set SqlMade $text [string map [list COLS [join [Cols] ", "] IN_SCOPE [ScopeSql]] $text]
+        }
+        dict get $SqlMade $text
     }
 
     # `IN_SCOPE` in a statement: whether a row of chat_message is in the
@@ -242,16 +249,15 @@ tacky::type tacky_messagestore {
         RowDicts [uplevel 1 [list Hinted eval $db [Sql $sql]]]
     }
 
-    proc RowDicts {vals} {
-        set cols [Cols]
-        set n [llength $cols]
-        set rows {}
-        for {set i 0} {$i < [llength $vals]} {incr i $n} {
-            set d {}
-            foreach c $cols v [lrange $vals $i [expr {$i + $n - 1}]] { dict set d $c $v }
-            lappend rows $d
-        }
-        return $rows
+    # The dicts are made in one `dict create` that names every column,
+    # written from Cols (the typeconstructor below): a set at a time cost a
+    # third more, on every row of every page.
+    typeconstructor {
+        set body {set rows {}}
+        append body "\nforeach [list [Cols]] \$vals {\n    lappend rows \[dict create"
+        foreach c [Cols] { append body " $c \$$c" }
+        append body "\]\n}\nreturn \$rows"
+        proc ::tacky_messagestore::RowDicts {vals} $body
     }
 
     # The first column of the first row, or "" when there is none (or it is
@@ -281,8 +287,9 @@ tacky::type tacky_messagestore {
         uplevel 1 [list $db $how $sql {*}$args]
     }
 
+    # Whether a statement has a row: it stops at the first.
     proc Exists {db sql} {
-        expr {[llength [uplevel 1 [list $db eval $sql]]] > 0}
+        uplevel 1 [list $db exists $sql]
     }
 
     # --- Holes ------------------------------------------------------
@@ -337,28 +344,29 @@ tacky::type tacky_messagestore {
 
     # Insert a hole in the gap immediately $direction of $anchorTs.
     # direction is `older` | `newer`. At most one per gap; landing outside the
-    # gap (a packed run of stamps) means there is no gap to mark.
+    # gap (a packed run of stamps) means there is no gap to mark. 1 when the
+    # gap is marked now, 0 when there was no room.
     method "hole add" {jid direction anchorTs} {
         # No chat, no gap in it (NeedChat).
-        if {$jid eq ""} return
+        if {$jid eq ""} { return 0 }
         set anchor [Int $anchorTs]
         $db transaction {
             lassign [GapBounds $db $account $jid $direction $anchor] lo hi
             if {[Exists $db {SELECT 1 FROM chat_message
                     WHERE account_id=$account AND chat_jid=$jid AND kind='hole'
                       AND timestamp > $lo AND timestamp < $hi LIMIT 1}]} {
-                return
+                return 1
             }
             set step [expr {$direction eq "older" ? -1 : 1}]
             set ts [BumpTs $db $account $jid [expr {$anchor + $step}] $step]
             # Landing outside the gap would mark a gap that is not there;
             # nowhere to land means the two citizens came out of one
             # contiguous batch.
-            if {$ts <= $lo || $ts >= $hi} { return }
+            if {$ts <= $lo || $ts >= $hi} { return 0 }
             $db eval {INSERT INTO chat_message(account_id, timestamp, chat_jid, kind)
                 VALUES ($account, $ts, $jid, 'hole')}
         }
-        return
+        return 1
     }
 
     # Remove any hole(s) in the gap immediately $direction of $anchorTs.
@@ -457,6 +465,9 @@ tacky::type tacky_messagestore {
     # to the sqlite3 command's own `transaction` does.
     method transaction {script} {
         set code [catch {$db transaction [list uplevel 1 $script]} r o]
+        # Rows told by <Inserted> inside it are not there: who keeps what
+        # it was told reads the store again.
+        if {$code == 1 && $options(-client) ne ""} { $options(-client) bus publish messagestore:<TakenBack> }
         if {$code == 2} { dict incr o -level }
         return -options $o $r
     }
@@ -945,16 +956,16 @@ tacky::type tacky_messagestore {
         set hole [One $db {SELECT MAX(timestamp) FROM chat_message WHERE account_id=$account
             AND chat_jid=$jid AND kind='hole' AND timestamp < $cursor}]
         if {$hole eq ""} {
-            set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
+            set rows [lreverse [Rows $db {SELECT COLS FROM chat_message
                 WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND attached_ts=0 AND timestamp < $cursor
                   AND IN_SCOPE
-                ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
+                ORDER BY timestamp DESC LIMIT $limit}]]
             return [list $rows 0]
         }
-        set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
+        set rows [lreverse [Rows $db {SELECT COLS FROM chat_message
             WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND attached_ts=0
               AND timestamp < $cursor AND timestamp > $hole AND IN_SCOPE
-            ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
+            ORDER BY timestamp DESC LIMIT $limit}]]
         return [list $rows [expr {[llength $rows] < $limit ? 1 : 0}]]
     }
 
@@ -1005,15 +1016,15 @@ tacky::type tacky_messagestore {
         set anyHole [Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
             AND chat_jid=$jid AND kind='hole'}]
         if {$trunc eq ""} {
-            set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
+            set rows [lreverse [Rows $db {SELECT COLS FROM chat_message
                 WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND attached_ts=0
                   AND IN_SCOPE
-                ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
+                ORDER BY timestamp DESC LIMIT $limit}]]
         } else {
-            set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
+            set rows [lreverse [Rows $db {SELECT COLS FROM chat_message
                 WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND attached_ts=0 AND timestamp > $trunc
                   AND IN_SCOPE
-                ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
+                ORDER BY timestamp DESC LIMIT $limit}]]
         }
         $self Page [list $rows [expr {$anyHole && [llength $rows] < $limit ? 1 : 0}]]
     }
@@ -1029,10 +1040,10 @@ tacky::type tacky_messagestore {
         set limit [Int $limit]
         set scope [ThreadScope {*}$args]
         if {[llength $scope]} { set thread [lindex $scope 0] }
-        set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
+        set rows [lreverse [Rows $db {SELECT COLS FROM chat_message
             WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND attached_ts=0
               AND IN_SCOPE
-            ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
+            ORDER BY timestamp DESC LIMIT $limit}]]
         if {![llength $rows]} { return [dict create messages {} bounded 0] }
         set latest [dict get [lindex $rows end] timestamp]
         set holed [Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
@@ -1284,7 +1295,7 @@ tacky::type tacky_messagestore {
     # {rows bounded} -> {messages $dicts bounded $b}.
     method Page {page} {
         lassign $page rows bounded
-        dict create messages [lmap row $rows { $self RowToDict $row }] \
+        dict create messages [$self Dressed $rows] \
             bounded [expr {$bounded ? 1 : 0}]
     }
 
@@ -1370,7 +1381,7 @@ tacky::type tacky_messagestore {
         set target [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
             AND chat_jid=$jid AND kind='message' AND attached_ts=0 AND timestamp=$anchor}]
         dict create \
-            messages [lmap row [list {*}$before {*}$target {*}$after] { $self RowToDict $row }] \
+            messages [$self Dressed [list {*}$before {*}$target {*}$after]] \
             anchor $anchor \
             bounded_before [expr {$boundedBefore ? 1 : 0}] \
             bounded_after  [expr {$boundedAfter ? 1 : 0}]
@@ -1379,15 +1390,13 @@ tacky::type tacky_messagestore {
     # Fetch rows by exact timestamps.
     method "get ids" {jid timestamps} {
         if {![llength $timestamps]} { return {} }
-        set out {}
+        set rows {}
         foreach t $timestamps {
             set ts [Int $t]
-            foreach row [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
-                    AND chat_jid=$jid AND kind='message' AND attached_ts=0 AND timestamp=$ts}] {
-                lappend out [$self RowToDict $row]
-            }
+            lappend rows {*}[Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
+                    AND chat_jid=$jid AND kind='message' AND attached_ts=0 AND timestamp=$ts}]
         }
-        return $out
+        $self Dressed $rows
     }
 
     # Resolve an XEP-0461 reply target to its stored timestamp, or "". A
@@ -1518,6 +1527,14 @@ tacky::type tacky_messagestore {
     proc MediaKinds {attachments body} {
         if {[llength [info commands ::media_kinds]] == 0} { return "" }
         return [::media_kinds $attachments $body]
+    }
+
+    # The `media` of a row from elsewhere (a backup's document, another
+    # device): what it says, or derived when it says nothing of the files it
+    # has, "" when they cannot be read.
+    proc MediaOf {media attachments body} {
+        if {$media ne "" || $attachments eq "" || [catch {MediaKinds $attachments $body} kinds]} { return $media }
+        return $kinds
     }
 
     # A failed upload names itself (fail_reason `upload`), and keeps the
@@ -2199,9 +2216,94 @@ tacky::type tacky_messagestore {
         return $out
     }
 
+    # The tallies unreadTally counted, kept on the connection (TEMP: in
+    # memory, gone with it, nothing of it in the store) and right through
+    # every write whoever makes it: a message that counts moves its chat's
+    # by one; any other change a tally may hang on -- a row's columns the
+    # count reads, a row gone or moved, the read point, a thread's own, what
+    # a run counts -- drops the chat's, and the next question counts anew. A
+    # transaction rolled back takes its changes here back with it. Counting
+    # at each message of a room of 40,000 unread took 76 ms a message. One
+    # that found fewer than TallyKeptFrom is not kept: it is counted sooner
+    # than written down.
+    #
+    # A trigger sees its own connection alone. One process holds a profile
+    # (client.tcl, the profile lock), and in it an account's messages are
+    # written over its client's connection; but a store opened beside that,
+    # by a host or an older build, is not kept out by SQLite: another
+    # connection's commit changes data_version, and every tally goes.
+    typevariable TallyKeptFrom 100
+    variable TallyVersion ""
+    proc KeepTallies {db} {
+        $db eval {CREATE TEMP TABLE IF NOT EXISTS unread_tally (
+            account_id INTEGER NOT NULL, chat_jid TEXT NOT NULL, read_ts INTEGER NOT NULL,
+            unread INTEGER NOT NULL, mentions INTEGER NOT NULL, again INTEGER NOT NULL,
+            PRIMARY KEY (account_id, chat_jid)) WITHOUT ROWID}
+        # A new row that counts, by unreadTally's conditions.
+        $db eval [string map [list THREAD_READ [ThreadReadSql new]] {
+            CREATE TEMP TRIGGER IF NOT EXISTS unread_tally_new AFTER INSERT ON main.chat_message
+            WHEN new.kind='message' AND new.attached_ts=0 AND new.call='' AND new.own_id=''
+                AND new.retracted=0 AND new.unreadable='' AND new.notice='' AND new.transferred_from=0
+                AND new.unread_again='' BEGIN
+                UPDATE unread_tally SET unread = unread + 1, mentions = mentions + new.mentions_me
+                    WHERE account_id = new.account_id AND chat_jid = new.chat_jid
+                      AND new.timestamp > read_ts AND THREAD_READ;
+            END}]
+        foreach {name event drop} {
+            odd {INSERT ON main.chat_message
+                WHEN new.unreadable_live != 0 OR new.unread_again != ''} new
+            changed {UPDATE OF account_id, chat_jid, timestamp, kind, attached_ts, call, own_id, retracted,
+                unreadable, unreadable_live, notice, transferred_from, mentions_me, thread, unread_again
+                ON main.chat_message} {old new}
+            gone {DELETE ON main.chat_message WHEN old.kind='message'} old
+            read {INSERT ON main.chat_own_read} new
+            reread {UPDATE ON main.chat_own_read} {old new}
+            unread {DELETE ON main.chat_own_read} old
+            counted {INSERT ON main.chat_unreadable_msg WHEN new.live != 0} new
+            recounted {UPDATE ON main.chat_unreadable_msg} {old new}
+            uncounted {DELETE ON main.chat_unreadable_msg WHEN old.live != 0} old
+        } {
+            set body ""
+            foreach row $drop {
+                append body "DELETE FROM unread_tally WHERE account_id = $row.account_id AND chat_jid = $row.chat_jid; "
+            }
+            $db eval "CREATE TEMP TRIGGER IF NOT EXISTS unread_tally_$name AFTER $event BEGIN $body END"
+        }
+        # A thread read alone, whose key names its chat and the thread.
+        foreach {name event row} {thread INSERT new rethread UPDATE new unthread DELETE old} {
+            $db eval "CREATE TEMP TRIGGER IF NOT EXISTS unread_tally_$name AFTER $event ON main.module_state
+                WHEN $row.module = 'thread_read' BEGIN
+                DELETE FROM unread_tally WHERE account_id = $row.account_id
+                    AND chat_jid = substr($row.key, 1, instr($row.key, char(10)) - 1); END"
+        }
+    }
+
+    # {unread N mentions M again A} of a chat: the one kept (KeepTallies),
+    # else counted.
+    method unreadTally {chatJid} {
+        set version [$db onecolumn {PRAGMA data_version}]
+        if {$version ne $TallyVersion} {
+            set TallyVersion $version
+            if {[$db exists {SELECT 1 FROM unread_tally}]} { $db eval {DELETE FROM unread_tally} }
+        }
+        set kept [$db eval {SELECT unread, mentions, again FROM unread_tally
+            WHERE account_id=$account AND chat_jid=$chatJid}]
+        if {[llength $kept]} {
+            lassign $kept unread mentions again
+            return [list unread $unread mentions $mentions again $again]
+        }
+        set tally [$self CountUnread $chatJid]
+        dict with tally {}
+        if {$unread < $TallyKeptFrom} { return $tally }
+        $db eval {INSERT OR REPLACE INTO unread_tally (account_id, chat_jid, read_ts, unread, mentions, again)
+            VALUES ($account, $chatJid, COALESCE((SELECT read_ts FROM chat_own_read
+                WHERE account_id=$account AND chat_jid=$chatJid), 0), $unread, $mentions, $again)}
+        return $tally
+    }
+
     # A handed-over row is not counted, as unreadTail does not alert for
     # it: the badge and the alerts agree.
-    method unreadTally {chatJid} {
+    method CountUnread {chatJid} {
         lassign [$db eval [string map [list THREAD_READ [ThreadReadSql chat_message]] {SELECT COUNT(*), COALESCE(SUM(mentions_me=1),0) FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message' AND attached_ts=0 AND call=''
               AND own_id='' AND retracted=0 AND unreadable='' AND notice='' AND transferred_from=0
@@ -4657,6 +4759,7 @@ tacky::type tacky_messagestore {
             }
             set stored [BumpTs $db $account $jid $ts 1]
             dict set row timestamp $stored
+            dict set row media [MediaOf [dict get $row media] [dict get $row attachments] [dict get $row body]]
             set newId [::tacky::core::storage::new_message_id $db]
             set cols $::tacky_backup::RowColumns
             set names {}
@@ -5843,10 +5946,12 @@ tacky::type tacky_messagestore {
         return $out
     }
 
-    # The newest invite of $kind in $chatJid, as {ts room}, or "".
+    # The newest invite of $kind in $chatJid, as {ts room}, or "": off the
+    # account's invites, as pendingInvite.
     method newestInvite {chatJid kind} {
         set found ""
-        $db eval {SELECT timestamp, invite_room, invite FROM chat_message
+        Hinted eval $db {SELECT timestamp, invite_room, invite FROM chat_message
+            INDEXED BY chat_message_invite_room
             WHERE account_id=$account AND chat_jid=$chatJid AND invite_room != ''
               AND kind='message' ORDER BY timestamp DESC} r {
             if {[dict getdef $r(invite) kind ""] ne $kind} continue
@@ -6089,7 +6194,9 @@ tacky::type tacky_messagestore {
             append sql { AND timestamp < $beforeTs}
         }
         append sql { ORDER BY timestamp DESC LIMIT $limit}
-        lmap row [Rows $db $sql] { $self RowToDict $row }
+        set rows [Rows $db $sql]
+        if {$chatJid ne ""} { return [$self Dressed $rows] }
+        lmap row $rows { $self RowToDict $row }
     }
 
     # kind -> count over the rows mediaRows pages, every kind present (0
@@ -6301,13 +6408,18 @@ tacky::type tacky_messagestore {
     # that carries $id as the id its sender gave it (origin-id or id
     # attribute), or "": what a room's marker names in a room keeping no
     # archive (message.tcl ApplyRoomMarker). A message with a
-    # stanza-id is named by that alone.
+    # stanza-id is named by that alone. Each id by its own index
+    # (DirectTargetTs): the two in one condition walked the room.
     method unstampedIdTs {chatJid id} {
         if {$id eq ""} { return "" }
-        One $db {SELECT timestamp FROM chat_message
-            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
-              AND server_id = '' AND (origin_id = $id OR wire_id = $id)
-            ORDER BY timestamp LIMIT 1}
+        One $db {SELECT MIN(t) FROM (
+            SELECT MIN(+timestamp) AS t FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                  AND origin_id != '' AND origin_id=$id AND server_id=''
+            UNION ALL
+            SELECT MIN(+timestamp) AS t FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                  AND wire_id != '' AND wire_id=$id AND server_id='')}
     }
 
     # Newest real message timestamp for a chat, or "". One chat's MAX on
@@ -6704,18 +6816,81 @@ tacky::type tacky_messagestore {
     # ours alone.
     method wasEncrypted {chatJid {encryption ""} {own 0}} {
         if {$encryption eq ""} { unset encryption }
-        set own [expr {$own ? 1 : 0}]
-        expr {[One $db {SELECT COUNT(*) FROM (SELECT 1 FROM chat_message
+        # Ours off the index of our rows: with none encrypted, a room only
+        # read was walked whole.
+        if {$own} {
+            return [expr {[llength [Hinted eval $db {SELECT 1 FROM chat_message
+                INDEXED BY chat_message_own_id
+                WHERE account_id=$account AND chat_jid=$chatJid AND own_id != '' AND encryption <> ''
+                  AND ($encryption IS NULL OR encryption=$encryption)
+                  AND server_status NOT IN ('pending', 'uploading', 'failed') LIMIT 1}]] > 0}]
+        }
+        Exists $db {SELECT 1 FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND encryption <> ''
               AND ($encryption IS NULL OR encryption=$encryption)
-              AND ($own = 0 OR own_id <> '')
-              AND server_status NOT IN ('pending', 'uploading', 'failed') LIMIT 1)}] > 0}
+              AND server_status NOT IN ('pending', 'uploading', 'failed') LIMIT 1}
     }
 
     # Row count, for tests: every row, one chat, one kind.
     method count {{chatJid ""} {kind ""}} {
         One $db {SELECT COUNT(*) FROM chat_message WHERE account_id=$account
             AND ($chatJid = '' OR chat_jid=$chatJid) AND ($kind = '' OR kind=$kind)}
+    }
+
+    # The rows of one chat as message dicts, what they ask of the store
+    # asked once for all of them (PageFacts).
+    method Dressed {rows} {
+        set facts [if {[llength $rows] > 1} {$self PageFacts $rows}]
+        lmap row $rows { $self RowToDict $row $facts }
+    }
+
+    # What RowToDictFull would ask for each of $rows, all of one chat, one
+    # by one:
+    #   reacted   the stamps of those that have a reaction, under an id of
+    #             their own or of a correction: a row not named has none
+    #             (one named may have none that counts: it asks)
+    #   captions  stamp -> its caption's row (captionOf)
+    #   roots     thread -> {stamp id} of its root, {} for none
+    # A key that is absent is not known, and the row asks.
+    method PageFacts {rows} {
+        set jid [dict get [lindex $rows 0] chat_jid]
+        set stamps {}
+        set files 0
+        set roots {}
+        foreach row $rows {
+            lappend stamps [dict get $row timestamp]
+            if {[dict get $row attachments] ne ""} { set files 1 }
+            set thread [dict get $row thread]
+            if {$thread ne "" && ![dict exists $roots $thread]} {
+                set ts [$self threadRoot $jid $thread]
+                dict set roots $thread [if {$ts ne ""} {list $ts [$self idAt $jid $ts]}]
+            }
+        }
+        set stamps "\[[join $stamps ,]\]"
+        set facts [dict create roots $roots reacted {}]
+        if {[$db exists {SELECT 1 FROM message_reaction WHERE account_id=$account AND chat_jid=$jid}]} {
+            foreach ts [$db eval {SELECT m.timestamp FROM json_each($stamps) j CROSS JOIN chat_message m
+                    WHERE m.account_id=$account AND m.chat_jid=$jid AND m.timestamp=j.value
+                      AND (EXISTS (SELECT 1 FROM message_reaction r WHERE r.account_id=$account AND r.chat_jid=$jid
+                              AND r.target_id IN (m.server_id, m.origin_id, m.own_id, m.wire_id))
+                        OR EXISTS (SELECT 1 FROM message_alias a CROSS JOIN message_reaction r
+                              WHERE a.account_id=$account AND a.chat_jid=$jid
+                                AND a.target_id IN (m.server_id, m.origin_id, m.own_id)
+                                AND r.account_id=$account AND r.chat_jid=$jid AND r.target_id=a.alias_id))}] {
+                dict set facts reacted $ts 1
+            }
+        }
+        dict set facts captions {}
+        if {$files} {
+            # The newest last, so it stands.
+            foreach cap [HintedRows $db {SELECT COLS FROM chat_message INDEXED BY chat_message_attached
+                    WHERE account_id=$account AND chat_jid=$jid
+                      AND attached_ts IN (SELECT value FROM json_each($stamps)) AND attached_ts != 0
+                      AND kind='message' AND retracted=0 ORDER BY +timestamp}] {
+                dict set facts captions [dict get $cap attached_ts] $cap
+            }
+        }
+        return $facts
     }
 
     # Single enrichment point for stored rows -> message dicts. All get methods
@@ -6733,14 +6908,16 @@ tacky::type tacky_messagestore {
     # read as a fault then would be drawn and cached by the host as one.
     # They raise, and the host reads the page
     # again.
-    method RowToDict {row} {
+    #
+    # $facts: what is known already of the row's page (PageFacts).
+    method RowToDict {row {facts {}}} {
         # The row an archive result that could not be filed left in its
         # place (message.tcl FaultPlaceholder).
         set n [dict getdef $row notice ""]
         if {$n ne "" && ![catch {dict get $n type} nt] && $nt eq "fault"} {
             return [FaultRow $row filed]
         }
-        if {[catch {$self RowToDictFull $row} d opts]} {
+        if {[catch {$self RowToDictFull $row $facts} d opts]} {
             if {[StorageError $d $opts]} { return -options $opts $d }
             $self Fault "row [dict getdef $row id ?] of [dict getdef $row chat_jid ?]" \
                 $d $opts
@@ -6834,7 +7011,7 @@ tacky::type tacky_messagestore {
     # The text a fault row (FaultRow) shows when it has none of its own to.
     proc FaultText {} { return "This message could not be displayed." }
 
-    method RowToDictFull {row} {
+    method RowToDictFull {row {facts {}}} {
         # `body` is the text as it was sent, directives and all: XEP-0393 §8
         # says the directives stay on screen, and the search's match offsets
         # index this same string. The tree the clients draw (`styled`,
@@ -6894,7 +7071,11 @@ tacky::type tacky_messagestore {
         # when the row has none of its own.
         set capRow ""
         if {[llength [dict getdef $d attachments {}]] > 0 && ![dict get $d retracted]} {
-            set capRow [$self captionOf [dict get $d chat_jid] [dict get $d timestamp]]
+            set capRow [if {[dict exists $facts captions]} {
+                dict getdef $facts captions [dict get $d timestamp] ""
+            } else {
+                $self captionOf [dict get $d chat_jid] [dict get $d timestamp]
+            }]
         }
         if {$capRow ne ""} {
             dict set d caption_ts [dict get $capRow timestamp]
@@ -6987,10 +7168,15 @@ tacky::type tacky_messagestore {
         # timeline as well (ScopeSql), and a host scoping a live row by its
         # thread reads it there.
         if {[dict getdef $d thread ""] ne ""} {
-            set rootTs [$self threadRoot [dict get $d chat_jid] [dict get $d thread]]
+            if {[dict exists $facts roots [dict get $d thread]]} {
+                lassign [dict get $facts roots [dict get $d thread]] rootTs rootId
+            } else {
+                set rootTs [$self threadRoot [dict get $d chat_jid] [dict get $d thread]]
+                set rootId [if {$rootTs ne ""} {$self idAt [dict get $d chat_jid] $rootTs}]
+            }
             if {$rootTs ne ""} {
                 dict set d thread_root_ts $rootTs
-                dict set d thread_root_id [$self idAt [dict get $d chat_jid] $rootTs]
+                dict set d thread_root_id $rootId
             }
         }
         # A forward is a message with a header, like a reply: who wrote the
@@ -7263,8 +7449,9 @@ tacky::type tacky_messagestore {
                     || [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]])} {
             dict set d untrusted_sender 1
         }
-        set reactions [$self reactionsForMessage \
-            [dict get $d chat_jid] [dict get $d timestamp]]
+        set reactions [if {![dict exists $facts reacted] || [dict exists $facts reacted [dict get $d timestamp]]} {
+            $self reactionsForMessage [dict get $d chat_jid] [dict get $d timestamp]
+        }]
         # Reactions someone gave the caption's own id (a client that shows
         # it as a text) are the media row's.
         if {$capRow ne ""} {

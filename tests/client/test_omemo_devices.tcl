@@ -1819,10 +1819,36 @@ test omemo-unheard-counts-are-kept-across-restarts {the count of messages a devi
         ::test::omdev::romeoWith {4243}
         ::test::omdev::romeoKeys
         ::test::omdev::romeoKeys
-        update
+        c disconnect
         set row [c omemo Text omemo unheard]
         dict get $row [list $::test::omdev::ROMEO 4243] n
     } -result 2
+
+test omemo-unheard-counts-are-there-after-a-close-at-once {counts written since the last store are kept when the client closes at once; while it runs they are stored at most once in UNHEARD_STORE_MS, but a device heard from is off them in the store at idle} \
+    {*}$unheard -body {
+        ::test::omdev::up
+        ::test::omdev::romeoWith {4243}
+        ::test::omdev::romeoKeys
+        update
+        set n {{} { foreach d {4242 4243} { lappend out [dict getdef [c omemo Text omemo unheard] [list $::test::omdev::ROMEO $d] n 0] }; set out }}
+        c disconnect
+        ::test::omdev::up
+        set base [lindex [apply $n] 1]
+        ::test::omdev::romeoKeys
+        ::test::omdev::romeoKeys
+        update
+        set running [expr {[lindex [apply $n] 1] - $base}]
+        # The store outlives the client that wrote to it.
+        omemo_test_client create c2 -jid $::test::omdev::JULIET -store [c store]
+        c2 omemo NoteWritten $::test::omdev::ROMEO 5151
+        c2 omemo NoteWritten $::test::omdev::ROMEO 5151
+        c2.omemo destroy
+        set closed [dict getdef [c omemo Text omemo unheard] [list $::test::omdev::ROMEO 5151] n 0]
+        c2 destroy
+        c omemo NoteHeard $::test::omdev::ROMEO 4242
+        update
+        list $running $closed [apply $n]
+    } -match glob -result {0 2 {0 *}}
 
 # Which resource each of our devices was last seen sending from (the
 # coordinator, 2026-11-20: a session in the host's own profile shows its

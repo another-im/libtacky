@@ -18,8 +18,9 @@ package require http
 ::tcltest::testConstraint apushRig [expr {[info exists ::env(XMPP_APUSH)] && $::env(XMPP_APUSH) eq "1"}]
 # The launcher starts the server again when asked (RIG_RESTARTS, a folder).
 ::tcltest::testConstraint restartRig [expr {[info exists ::env(RIG_RESTARTS)] && $::env(RIG_RESTARTS) ne ""}]
-# No rig of Openfire's can end a held session for us.
-::tcltest::testConstraint kickRig [expr {![info exists ::env(TACKY_SERVER)] || $::env(TACKY_SERVER) ne "openfire"}]
+# No rig of Openfire's can end a held session for us, and MongooseIM's
+# kickUserSession ends none it holds for a resume (test_catchup_rooms).
+::tcltest::testConstraint kickRig [expr {![info exists ::env(TACKY_SERVER)] || $::env(TACKY_SERVER) ni {openfire mongoose}}]
 
 namespace eval ::test::push_wakes {
 

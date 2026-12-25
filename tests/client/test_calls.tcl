@@ -742,12 +742,16 @@ test calls-pc-disconnect-then-hangup-is-quiet {a call that ends inside the grace
 
 # -- Stream reset --
 
-test calls-fresh-stream-ends-calls {a new session invalidates every sid we held} \
+test calls-fresh-stream-ends-calls {a new session ends the calls that have one, answered here or under way; one that only rings rings on, and the host hears nothing of it} \
     {*}$calls_env -body {
-        c.conn feed [calls_jmi_in propose tk-in12 $::PEER]
+        calls_accepted tk-in11 $::PEER
         c.conn fire_ready 0
-        list [calls_state] [lindex [calls_events] end]
-    } -result {{} {<Ended> -sid tk-in12 -outcome failed -direction in -duration_ms 0 -video 0}}
+        set answered [list [calls_state] [lindex [calls_events] end]]
+        c.conn feed [calls_jmi_in propose tk-in12 $::PEER]
+        set n [llength [calls_events]]
+        c.conn fire_ready 0
+        list $answered [dict get [calls_state] tk-in12 state] [lrange [calls_events] $n end]
+    } -result {{{} {<Ended> -sid tk-in11 -outcome failed -direction in -duration_ms 0 -video 0}} ringing {}}
 
 test calls-resumed-stream-keeps-calls {resumption keeps the session, so calls survive} \
     {*}$calls_env -body {
@@ -792,12 +796,15 @@ test calls-list-drops-ended {a call that ended is gone, so a snapshot never carr
         c.calls list
     } -result {}
 
-test calls-list-drops-on-fresh-stream {a new session leaves nothing to re-seed from} \
+test calls-list-drops-on-fresh-stream {a new session leaves of the list what rings} \
     {*}$calls_env -body {
+        calls_accepted tk-in20 $::PEER
+        c.conn fire_ready 0
+        set out [list [c.calls list]]
         c.conn feed [calls_jmi_in propose tk-in21 $::PEER]
         c.conn fire_ready 0
-        c.calls list
-    } -result {}
+        lappend out [lmap row [c.calls list] { list [dict get $row sid] [dict get $row state] }]
+    } -result {{} {{tk-in21 ringing}}}
 
 test calls-list-two-calls {calling out while rung at is allowed, and each call keeps its own direction} \
     {*}$calls_env -body {
@@ -1265,77 +1272,148 @@ proc calls_propose_to_bare {sid from} {
     return $m
 }
 
-test calls-a-ring-cut-by-a-new-stream-rings-again {a call ringing as its stream was replaced: the ring stops, the archive's propose rings it again, once, whichever else brings the propose, and turned down it is over, with one row} \
-    {*}$calls_env -body {
-        c.conn feed [calls_jmi_in propose tk-cut1 $::PEER]
-        c.conn fire_ready 0
-        set out [list [calls_state] [calls_logged peer@example.com]]
-        set page [list [calls_archived [calls_propose_to_bare tk-cut1 $::PEER] 3]]
-        c.calls ObserveArchive $page
-        lappend out [dict get [calls_state] tk-cut1 state]
-        c.calls ObserveArchive $page
-        c.conn feed [calls_jmi_in propose tk-cut1 $::PEER]
-        lappend out [lmap e [calls_events] { lindex $e 0 }]
-        c.calls reject -sid tk-cut1
-        c.calls ObserveArchive $page
-        c.conn feed [calls_jmi_in propose tk-cut1 $::PEER]
-        lappend out [calls_state] [llength [lsearch -all -index 0 [calls_events] <Incoming>]] [calls_logged peer@example.com]
-    } -result {{} {} ringing {<Incoming> <Ended> <Incoming>} {} 2 {{declined in 0 0 tk-cut1}}}
+# A call that rings as its stream is replaced (a phone changing networks).
+proc calls_ring_over {sid} {
+    c.conn feed [calls_jmi_in propose $sid $::PEER]
+    c.conn fire_ready 0
+    c.conn clear
+}
+proc calls_told {} {
+    lmap e [calls_events] { list [lindex $e 0] [dict getdef [lrange $e 1 end] -outcome ""] }
+}
 
-test calls-a-ring-cut-by-a-new-stream-ends-by-the-word-that-came {the caller's retract, or our other device's proceed or reject, live or in the archive, ends a cut ring as it ends one that rings: missed and told, or another device's; a stranger's retract ends nothing} \
+test calls-a-ring-over-a-new-stream-is-one-ring {its propose from the archive, handed over again, or both, rings nothing new; turned down it is over, with one row} \
+    {*}$calls_env -body {
+        calls_ring_over tk-ov1
+        set page [list [calls_archived [calls_propose_to_bare tk-ov1 $::PEER] 3]]
+        c.calls ObserveArchive $page
+        c.conn feed [calls_jmi_in propose tk-ov1 $::PEER]
+        c.calls ObserveArchive $page
+        set out [list [calls_told] [dict get [calls_state] tk-ov1 state]]
+        c.calls reject -sid tk-ov1
+        set sent [calls_jmi_sent [calls_last_written]]
+        c.calls ObserveArchive $page
+        c.conn feed [calls_jmi_in propose tk-ov1 $::PEER]
+        lappend out $sent [calls_told] [calls_logged peer@example.com]
+    } -result {{{<Incoming> {}}} ringing {reject tk-ov1} {{<Incoming> {}} {<Ended> declined}} {{declined in 0 0 tk-ov1}}}
+
+test calls-a-ring-over-a-new-stream-is-answered-from-it {accepted on the new stream, under the resource it has: the <proceed/> goes there, and the caller's session-initiate is taken} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-ov2 $::PEER]
+        c.conn configure -bound-jid user@test.example.com/other
+        c.conn fire_ready 0
+        c.conn clear
+        c.calls accept -sid tk-ov2
+        set sent [list [calls_jmi_sent [calls_last_written]] [xsearch [calls_last_written] -get @to]]
+        c.conn feed [j iq -type set -from $::PEER -to user@test.example.com/other -id ov2 {
+            j jingle -ns urn:xmpp:jingle:1 -action session-initiate -sid tk-ov2 {
+                j content -creator initiator -name audio {
+                    j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio {
+                        j payload-type -id 111 -name opus -clockrate 48000 -channels 2
+                    }
+                    j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag abc -pwd xyzxyzxyzxyz {
+                        j fingerprint -ns urn:xmpp:jingle:apps:dtls:0 -hash sha-256 -setup actpass -body AA:BB
+                    }
+                }
+            }
+        }]
+        set answer ""
+        foreach w [c.conn get_written] { if {[xsearch $w -get @id] eq "ov2"} { set answer [xsearch $w -get @type] } }
+        list $sent $answer [calls_told]
+    } -result {{{proceed tk-ov2} peer@example.com/phone} result {{<Incoming> {}}}}
+
+test calls-a-ring-over-a-new-stream-ends-once {the caller's retract or our other device's proceed or reject, live or from the archive, and the archive's finish: ended once by that word, <Missed> told once and only for the retract, one row each; a stranger's retract ends nothing} \
     {*}$calls_env -body {
         set ::missed {}
         c bus subscribe _ calls:<Missed> {apply {{args} { lappend ::missed [dict get $args -sid] }}}
+        set other user@test.example.com/other
         set out {}
-        foreach way {live archive} {
-            foreach {end who} [list retract $::PEER proceed user@test.example.com/other reject user@test.example.com/other] {
-                set sid $way-$end
-                c.conn feed [calls_jmi_in propose $sid $::PEER]
-                c.conn fire_ready 0
-                set word [j message -from $who -to [if {$end eq "retract"} {string cat user@test.example.com} else {string cat $::PEER}] -type chat {
-                    j $end -ns urn:xmpp:jingle-message:0 -id $sid
-                }]
-                if {$way eq "live"} { c.conn feed [calls_jmi_in retract $sid mallory@evil.example/x]; c.calls OnMessage $word }
-                if {$way eq "archive"} {
-                    c.calls ObserveArchive [list [calls_archived [calls_propose_to_bare $sid $::PEER] 3] [calls_archived $word 1]]
-                }
-                lappend out [dict exists [calls_state] $sid] [dict get [lrange [lindex [calls_events] end] 1 end] -outcome]
-            }
+        foreach {way end who} [list live retract $::PEER live proceed $other live reject $other \
+                archive retract $::PEER archive proceed $other archive reject $other archive finish $::PEER] {
+            set sid $way-$end
+            calls_ring_over $sid
+            set n [llength [calls_told]]
+            c.conn feed [calls_jmi_in retract $sid mallory@evil.example/x]
+            set word [j message -from $who -to [if {$who eq $::PEER} {string cat user@test.example.com} else {string cat $::PEER}] -type chat {
+                j $end -ns urn:xmpp:jingle-message:0 -id $sid
+            }]
+            set page [list [calls_archived [calls_propose_to_bare $sid $::PEER] 3] [calls_archived $word 1]]
+            if {$way eq "live"} { c.calls OnMessage $word }
+            c.calls ObserveArchive $page
+            c.calls ObserveArchive $page
+            lappend out [lrange [calls_told] $n end] [dict exists [calls_state] $sid]
         }
-        list $out $::missed [lsort [lmap r [calls_logged peer@example.com] { list [lindex $r end] [lindex $r 0] }]] \
-            [llength [lsearch -all -index 0 [calls_events] <Incoming>]]
-    } -result {{0 missed 0 other_device 0 declined 0 missed 0 other_device 0 declined} {live-retract archive-retract} {{archive-proceed other_device} {archive-reject declined} {archive-retract missed} {live-proceed other_device} {live-reject declined} {live-retract missed}} 6}
+        list $out $::missed [lsort [lmap r [calls_logged peer@example.com] { list [lindex $r end] [lindex $r 0] }]]
+    } -result {{{{<Ended> missed}} 0 {{<Ended> other_device}} 0 {{<Ended> declined}} 0 {{<Ended> missed}} 0 {{<Ended> other_device}} 0 {{<Ended> declined}} 0 {{<Ended> other_device}} 0} {live-retract archive-retract} {{archive-finish other_device} {archive-proceed other_device} {archive-reject declined} {archive-retract missed} {live-proceed other_device} {live-reject declined} {live-retract missed}}}
 
-test calls-a-ring-cut-by-a-new-stream-comes-back-to-a-busy-device {another call rings by the time the archive brings the cut one: turned away busy, missed, told and filed once} \
+test calls-a-ring-over-a-new-stream-runs-out-at-its-time {nothing comes after it: missed when the ring that began on the old stream is over, not a ring later, told and filed once} \
     {*}$calls_env -body {
         set ::missed {}
-        c bus subscribe _ calls:<Missed> {apply {{args} { lappend ::missed [dict get $args -sid] [dict get $args -reason] }}}
+        c bus subscribe _ calls:<Missed> {apply {{args} { lappend ::missed [dict get $args -reason] }}}
         set ::tacky_calls::RING_TIMEOUT_MS 200
         try {
-            c.conn feed [calls_jmi_in propose tk-cut4 $::PEER]
-            c.conn fire_ready 0
-            c.conn feed [calls_jmi_in propose tk-cut5 other@example.com/x]
-            c.calls OnMessage [calls_propose_to_bare tk-cut4 $::PEER]
-            c.calls reject -sid tk-cut5
-            after 350 {set ::rang 1}; vwait ::rang
-        } finally { set ::tacky_calls::RING_TIMEOUT_MS "" }
-        list $::missed [calls_logged peer@example.com]
-    } -result {{tk-cut4 busy} {{missed in 0 0 tk-cut4}}}
-
-test calls-a-ring-cut-by-a-new-stream-and-nothing-after-is-missed {no archive brings the call back within its ring: missed, told and in the history} \
-    {*}$calls_env -body {
-        set ::missed {}
-        c bus subscribe _ calls:<Missed> {apply {{args} { lappend ::missed [dict get $args -sid] }}}
-        set ::tacky_calls::RING_TIMEOUT_MS 60
-        try {
-            c.conn feed [calls_jmi_in propose tk-cut3 $::PEER]
+            c.conn feed [calls_jmi_in propose tk-ov3 $::PEER]
+            after 120 {set ::rang 1}; vwait ::rang
             c.conn fire_ready 0
             set early $::missed
-            after 150 {set ::rang 1}; vwait ::rang
+            after 140 {set ::rang 1}; vwait ::rang
         } finally { set ::tacky_calls::RING_TIMEOUT_MS "" }
-        c.conn feed [calls_jmi_in propose tk-cut3 $::PEER]
-        list $early $::missed [calls_logged peer@example.com] [calls_state]
-    } -result {{} tk-cut3 {{missed in 0 0 tk-cut3}} {}}
+        list $early $::missed [calls_told] [calls_logged peer@example.com]
+    } -result {{} timeout {{<Incoming> {}} {<Ended> missed}} {{missed in 0 0 tk-ov3}}}
+
+test calls-an-answer-nobody-takes-fails-at-once {our <proceed/> comes back as an error: the call failed, saying why, not a minute later; an error from anyone else, or once the session came, ends nothing} \
+    {*}$calls_env -body {
+        calls_ring_over tk-ov4
+        c.calls accept -sid tk-ov4
+        set bounce [list apply {{from} {
+            set m [calls_jmi_in proceed tk-ov4 $from]
+            dict set m attrs type error
+            dict lappend m children [j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }]
+            return $m
+        }}]
+        c.conn feed [{*}$bounce mallory@evil.example/x]
+        set still [dict exists [calls_state] tk-ov4]
+        c.conn feed [{*}$bounce $::PEER]
+        list $still [calls_state] [dict get [lrange [lindex [calls_events] end] 1 end] -reason] [calls_logged peer@example.com]
+    } -result {1 {} {the caller could not be answered (service-unavailable)} {{failed in 0 0 tk-ov4}}}
+
+# $msg back from $from as the error it met, what it carried in it.
+proc calls_returned {msg from {cond service-unavailable}} {
+    dict set msg attrs type error
+    dict set msg attrs from $from
+    dict set msg attrs to user@test.example.com/res
+    dict lappend msg children [j error -type cancel { j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas }]
+    return $msg
+}
+
+test calls-our-propose-returned-is-no-call {our <propose/> comes back as an error with its payload: the call failed, saying why, once; nothing rings here and nothing goes out; one from a device of the contact's or from anyone else ends nothing} \
+    {*}$calls_env -body {
+        set sid [c.calls start -to peer@example.com]
+        set propose [calls_last_written]
+        c.conn clear
+        foreach from [list $::PEER mallory@evil.example] { c.conn feed [calls_returned $propose $from] }
+        set still [dict get [calls_state] $sid state]
+        foreach - {1 2} { c.conn feed [calls_returned $propose peer@example.com item-not-found] }
+        list $still [calls_state] [lmap w [c.conn get_written] { if {[calls_jmi_sent $w] eq ""} continue; calls_jmi_sent $w }] \
+            [calls_told] [dict get [lrange [lindex [calls_events] end] 1 end] -reason] \
+            [string map [list $sid SID] [calls_logged peer@example.com]]
+    } -result {proposed {} {} {{<Outgoing> {}} {<Failed> failed}} {the call could not be placed (item-not-found)} {{failed out 0 0 SID}}}
+
+test calls-a-returned-word-starts-and-ends-nothing {any JMI message back as an error, for a call that rings here, one we placed or one nobody has: no ring, no end, no answer, no row, live or in the archive} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-ret1 $::PEER]
+        set out {}
+        foreach action {propose proceed accept ringing reject retract finish} {
+            foreach sid [list tk-ret1 tk-none-$action] {
+                foreach from [list $::PEER peer@example.com user@test.example.com/other] {
+                    set m [calls_returned [calls_jmi_in $action $sid $from] $from]
+                    c.conn feed $m
+                    c.calls ObserveArchive [list [calls_archived $m 2]]
+                }
+            }
+        }
+        list [calls_told] [dict keys [calls_state]] [dict get [calls_state] tk-ret1 state] [calls_logged peer@example.com]
+    } -result {{{<Incoming> {}}} tk-ret1 ringing {}}
 
 test calls-our-propose-is-taken-back-on-a-new-stream {a call we were placing as the stream was replaced ends here, and the peer's devices are told to stop ringing} \
     {*}$calls_env -body {

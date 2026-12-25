@@ -753,6 +753,35 @@ foreach what {file album} {
     }
 }
 
+test album-sealed-only-file-held-after-a-wait \
+    {require_encryption (file): it is up in the clear and waits for the chat to say what it is; OMEMO is switched off meanwhile: asked again it fails and nothing is written} \
+    {*}$common -body {
+        sealed_env {
+            $::_client omemo set_enabled -jid bob@example.com -value 1
+            set out [list [sealed_send file $dir -require_encryption 1]]
+            set row [lindex [album_rows bob@example.com] 0]
+            set ::held {}
+            mock_rename ::tacky_message ClearShareStops ClearShareStops.real
+            mock_proc ::tacky_message ClearShareStops {chatJid oid ts att again} {
+                if {$::held ne {}} { return 0 }
+                set ::held $again
+                return 1
+            }
+            try {
+                $::_client message OnUploaded bob@example.com [dict get $row own_id] [dict get $row timestamp] \
+                    [dict create path $dir/one.jpg name one.jpg mime image/jpeg size 4] "" https://up.example/GET/plain.jpg
+                lappend out [expr {$::held ne {}}]
+                $::_client omemo set_enabled -jid bob@example.com -value 0
+                {*}$::held
+                lappend out [dict get [lindex [album_rows bob@example.com] 0] server_status] [sealed_leaks]
+            } finally {
+                mock_rename ::tacky_message ClearShareStops {}
+                mock_rename ::tacky_message ClearShareStops.real ClearShareStops
+            }
+        }
+        set out
+    } -result {{} 1 failed {0 0}}
+
 test album-sealed-only-off-is-as-before \
     {without the option a link with a key goes into a chat in the clear as it always did, and one asked for with 0 too} \
     {*}$common -body {
