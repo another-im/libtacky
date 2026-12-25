@@ -4354,7 +4354,11 @@ tacky::type tacky_message {
                 }
             }
         }
-        set stanza [$self Admitted $chatJid $stanza]
+        # A carrier that failed to say has not admitted it (AdmitFailed).
+        if {[catch {$self Admitted $chatJid $stanza} got opts]} {
+            set got [$self AdmitFailed $stanza $got $opts]
+        }
+        set stanza $got
         if {$stanza eq ""} return
         # A marker or receipt is taken; a body beside it is a message all
         # the same, stored as the archive's copy of it is (ParseMarker).
@@ -5930,12 +5934,18 @@ tacky::type tacky_message {
         # parsed: nothing tells the two apart here, and nothing is lost by it; read
         # again it is a duplicate, and says that it could not be opened. The error
         # of one that is not sealed is no opener's.
+        # One whose carrier failed to say whether it is let in: AdmitFailed.
         if {[catch {$self Classify $chatJid $stanza $ts $ids $tsClock} verdict opts]} {
-            if {![HasTag $stanza {encrypted openpgp event mail}]} {
+            if {[lrange [dict getdef $opts -errorcode ""] 0 1] eq {ADMIT FAILED}} {
+                set LiveUndelayed 0
+                set stanza [$self AdmitFailed $stanza $verdict $opts]
+                if {$stanza eq ""} return
+            } elseif {[HasTag $stanza {encrypted openpgp event mail}]} {
+                set stanza [$self Unopened $stanza $verdict $opts]
+            } else {
                 set LiveUndelayed 0
                 return -options $opts $verdict
             }
-            set stanza [$self Unopened $stanza $verdict $opts]
             set verdict [$self Classify $chatJid $stanza $ts $ids $tsClock]
         }
         set LiveUndelayed 0
@@ -18925,7 +18935,27 @@ tacky::type tacky_message {
         } else {
             dict set out omemo_unreadable crypto
         }
+        dict set out unopened 1
         return $out
+    }
+
+    # Whether a carrier lets the live STANZA in could not be asked: its Admit
+    # failed ($err, its options $opts). It is never read as admitted: what
+    # Admit leaves out is what is not to be believed. Filed unopened where a
+    # person would have seen something, and asked again with it (ReadKeyWaits);
+    # else "", a bare receipt, marker, reaction or timer: dropped, the fault
+    # logged. A store that failed is raised on (Unopened).
+    method AdmitFailed {stanza err opts} {
+        if {[$self ForAPerson $stanza] || [$messagestore StorageError $err $opts]} {
+            return [$self Unopened $stanza $err $opts]
+        }
+        $messagestore Fault "admitting a live message" $err $opts
+        return ""
+    }
+    # Whether a person would have seen something of STANZA: words, a mail, an
+    # envelope. An event is a subscribed room's message, or none (PEP).
+    method ForAPerson {stanza} {
+        expr {[HasTag $stanza {body encrypted openpgp mail}] || [$self MucsubArchived $stanza] ne ""}
     }
     typevariable UNOPENED_TEXT "Message not opened yet: something went wrong here"
     typevariable NEVER_OPENED_TEXT "Message could not be opened"
@@ -19827,7 +19857,8 @@ tacky::type tacky_message {
     }
 
     method ClassifyNode {chatJid msgNode ts ids {clock server} {archivedOwn 0}} {
-        set msgNode [$self Admitted $chatJid $msgNode]
+        # (Unopened's own words need no carrier's leave.)
+        if {![dict exists $msgNode unopened]} { set msgNode [$self Admitted $chatJid $msgNode] }
         if {$msgNode eq ""} { return [dict create verdict drop timestamp $ts] }
         # Read off the stanza as it came, outside any encryption
         # (docs/protocol/hints-0.md).
@@ -22589,7 +22620,12 @@ tacky::type tacky_message {
     # $node as the carriers let it in ("Carriers" Admit).
     method Admitted {chatJid node} {
         foreach mod $Carriers {
-            set node [$client $mod Admit $chatJid $node]
+            if {[catch {$client $mod Admit $chatJid $node} got opts]} {
+                # (The store's own error stays what it is.)
+                if {![$messagestore StorageError $got $opts]} { dict set opts -errorcode {ADMIT FAILED} }
+                return -options $opts $got
+            }
+            set node $got
             if {$node eq ""} { return "" }
         }
         return $node
