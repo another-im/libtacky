@@ -10610,7 +10610,7 @@ tacky::type tacky_message {
         set target [$self DirectTarget $chatJid $size 1]
         set oid [dict get $row own_id]
         set ts [dict get $row timestamp]
-        set encMode [dict getdef $row encryption ""]
+        set encMode [$self SealRow $chatJid $oid $ts [dict getdef $row encryption ""] uploading]
         set why [dict getdef $row error ""]
         # A stopped upload sent direct now: should that fail, it is no
         # cancel of the user's any more (FailUpload).
@@ -10646,6 +10646,7 @@ tacky::type tacky_message {
         set share [dict replace $att url $url p2p 1 p2p_sid $sid p2p_to $peer \
             p2p_from [$client cget -jid]]
         set body [p2p_fallback_body [dict get $share name]]
+        set encMode [$self SealRow $chatJid $oid $ts $encMode pending]
         if {[$self NotOpenpgp $chatJid $encMode]} { set encMode openpgp }
         if {[Encrypts $encMode]} {
             $messagestore markUploaded $chatJid $oid $url \
@@ -11204,6 +11205,7 @@ tacky::type tacky_message {
             set why [if {$text ne ""} {string cat $text} else {string cat "the upload failed"}]
             if {[$self DirectFallback]} {
                 set target [$self DirectTarget $chatJid $size 1]
+                if {$target ne ""} { set encMode [$self SealRow $chatJid $oid $ts $encMode uploading] }
                 if {$target ne "" && [$client jinglefile send -id $ts -chat $chatJid -oid $oid \
                         -to $target -path $path -att $att \
                         -encrypt [Encrypts $encMode] \
@@ -11466,7 +11468,7 @@ tacky::type tacky_message {
         set att [dict remove $att url]
         set oid [dict get $row own_id]
         set ts [dict get $row timestamp]
-        set encMode [dict getdef $row encryption ""]
+        set encMode [$self SealRow $chatJid $oid $ts [dict getdef $row encryption ""] uploading]
         $messagestore markUploading $chatJid $oid
         # Kept on the stored row while the offer runs: a restart that cuts
         # it off leaves the file declined (failStaleUploads), not an upload.
