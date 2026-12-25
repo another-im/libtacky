@@ -747,11 +747,51 @@ tacky::type tacky_chatmail {
     method Passes {stanza} { expr {[MailNode $stanza] ne ""} }
 
     # A contact whose key SecureJoin verified is no stranger (IsStranger),
-    # though no roster names them yet.
+    # though no roster names them yet; nor one the gateway says is ours
+    # (NoteContact).
     method Vouches {bare} {
         if {$Turned ne "" && $bare eq $Turned} { return 1 }
         set addr [$self AddrOf $bare]
-        expr {$addr ne "" && [dict getdef [$self Get peer/$addr] verified_key ""] ne ""}
+        expr {$addr ne "" && ([dict getdef [$self Get peer/$addr] verified_key ""] ne ""
+            || [$self Get contact/$addr] ne "")}
+    }
+
+    # What the gateway says of a live mail's sender (<mail contact='true'/>,
+    # since 1.5.0-rc2: nothing for a stranger, and from an older gateway),
+    # kept: the mail once opened, a receipt, a call are judged by the
+    # address alone. An archived mail is judged by its own word and changes
+    # nothing here.
+    method NoteContact {stanza mail} {
+        set jid [Bare [xsearch $stanza -get @from]]
+        set addr [$self AddrOf $jid]
+        if {$addr eq ""} return
+        set is [expr {[xsearch $mail -get @contact] in {true 1}}]
+        if {$is == ([$self Get contact/$addr] ne "")} return
+        if {!$is} { $self Del contact/$addr; return }
+        $self Put contact/$addr 1
+        # What was dropped while they were a stranger.
+        if {[$client message StrangerDropped has $jid]} { $client message AskDropped $jid }
+    }
+
+    # The JIDs of those a locked device may tell of (client.tcl
+    # CallInboxHints): the contacts Vouches knows, and the members of our
+    # groups, whose mail comes as theirs and names no group outside.
+    method Familiar {} {
+        set home [$self Home]
+        if {$home eq ""} { return {} }
+        set out {}
+        foreach k [$self Keys contact/*] { lappend out [string range $k 8 end] }
+        foreach k [$self Keys peer/*] {
+            if {[dict getdef [$self Get $k] verified_key ""] ne ""} { lappend out [string range $k 5 end] }
+        }
+        foreach k [$self Keys group/*] {
+            set g [$self Get $k]
+            if {[dict getdef $g by ""] eq ""} { lappend out {*}[dict getdef $g members {}] }
+        }
+        lmap a [lsort -unique $out] {
+            if {$a eq [$client bare]} continue
+            JidOf $a $home
+        }
     }
 
     # ================================================================ session
@@ -1249,6 +1289,7 @@ tacky::type tacky_chatmail {
         set mail [MailNode $stanza]
         if {$mail eq "" || ![$self FromGateway $stanza]} { return 0 }
         set own [$self OwnStanza $stanza]
+        if {!$own} { $self NoteContact $stanza $mail }
         # The stranger rule (message.tcl) comes first: a stranger's mail is
         # its to drop, and teaches nothing. Only who answers a code of ours
         # (or was asked by one of theirs) is heard, and only for the steps.
