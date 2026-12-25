@@ -946,16 +946,16 @@ tacky::type tacky_messagestore {
         set hole [One $db {SELECT MAX(timestamp) FROM chat_message WHERE account_id=$account
             AND chat_jid=$jid AND kind='hole' AND timestamp < $cursor}]
         if {$hole eq ""} {
-            set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
+            set rows [lreverse [Rows $db {SELECT COLS FROM chat_message
                 WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND attached_ts=0 AND timestamp < $cursor
                   AND IN_SCOPE
-                ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
+                ORDER BY timestamp DESC LIMIT $limit}]]
             return [list $rows 0]
         }
-        set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
+        set rows [lreverse [Rows $db {SELECT COLS FROM chat_message
             WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND attached_ts=0
               AND timestamp < $cursor AND timestamp > $hole AND IN_SCOPE
-            ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
+            ORDER BY timestamp DESC LIMIT $limit}]]
         return [list $rows [expr {[llength $rows] < $limit ? 1 : 0}]]
     }
 
@@ -1006,15 +1006,15 @@ tacky::type tacky_messagestore {
         set anyHole [Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
             AND chat_jid=$jid AND kind='hole'}]
         if {$trunc eq ""} {
-            set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
+            set rows [lreverse [Rows $db {SELECT COLS FROM chat_message
                 WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND attached_ts=0
                   AND IN_SCOPE
-                ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
+                ORDER BY timestamp DESC LIMIT $limit}]]
         } else {
-            set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
+            set rows [lreverse [Rows $db {SELECT COLS FROM chat_message
                 WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND attached_ts=0 AND timestamp > $trunc
                   AND IN_SCOPE
-                ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
+                ORDER BY timestamp DESC LIMIT $limit}]]
         }
         $self Page [list $rows [expr {$anyHole && [llength $rows] < $limit ? 1 : 0}]]
     }
@@ -1030,10 +1030,10 @@ tacky::type tacky_messagestore {
         set limit [Int $limit]
         set scope [ThreadScope {*}$args]
         if {[llength $scope]} { set thread [lindex $scope 0] }
-        set rows [Rows $db {SELECT * FROM (SELECT COLS FROM chat_message
+        set rows [lreverse [Rows $db {SELECT COLS FROM chat_message
             WHERE account_id=$account AND chat_jid=$jid AND kind='message' AND attached_ts=0
               AND IN_SCOPE
-            ORDER BY timestamp DESC LIMIT $limit) ORDER BY timestamp ASC}]
+            ORDER BY timestamp DESC LIMIT $limit}]]
         if {![llength $rows]} { return [dict create messages {} bounded 0] }
         set latest [dict get [lindex $rows end] timestamp]
         set holed [Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account
