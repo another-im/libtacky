@@ -3566,4 +3566,19 @@ test mux-a-mention's-copy-at-a-new-device's-first-reading \
         list [mention_told] [dict keys [mention_rows]] [dict get $row body] [dict get $row mentions_me]
     } -result {{} s-1 {Bob: yes} 1}
 
+test mux-a-mention's-copy-read-before-the-rooms-are-known \
+    {a new device reads the archive before it has heard of any room: the copies wait beside, and as the account's membership of the room is learnt they are filed in their channels, known or asked for, told as nothing new; one from a room that never proves ours is filed nowhere} \
+    {*}$m2_env -body {
+        mention_env
+        c mux SetMember $ROOM ""
+        lappend ::channels proj.new@$SVC
+        set at [mention_stamp [expr {[clock microseconds] - 86400000000}]]
+        mention_page 1 [mention_copy $DEV s-1 "" $at] [mention_copy proj.new@$SVC s-2 "" $at] [mention_copy other.dev@$SVC s-3 "" $at]
+        set count {apply {{} { lmap ch [list $::DEV proj.new@$::SVC other.dev@$::SVC] { llength [c message messagestore rows $ch?join] } }}}
+        set out [list [mention_told] [{*}$count]]
+        c mux NoteMember $ROOM
+        mention_run
+        lappend out [mention_told] [{*}$count]
+    } -result {{} {0 0 0} {} {1 1 0}}
+
 cleanupTests
