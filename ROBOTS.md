@@ -756,6 +756,12 @@ their signers' keys are in (sync.tcl SignersIn, omemo `OwnKeys`). Our own
 :2 bundles still to fetch are then one request for the node's newest
 (FetchOwnNode, `max_items`), those it leaves out one by one; the seal's
 new-recipient pass waits for all of them (`WarmingOwn`, <SelfReady>). The
+OMEMO keys of the devices a contact's Megolm devices are bound to
+(matrix.tcl BindingOf) are warm-ups too, asked under one version, the other
+only where that has none (`WarmKey`). An item of a sync tier only a verified
+device signs is left out by its signer's name, no key asked (sync.tcl Open).
+On an aged Prosody rig (50 own devices, 530 archived messages) a sign-in's
+catch-up was over after 2.4 s and 100 requests rather than 5.2 s and 226. The
 unit harness has WARM_HOLD_MS 0: its server answers no archive query.
 
 **A destroyed room no longer reads as joined (2026-11-10, since 1.2.7,

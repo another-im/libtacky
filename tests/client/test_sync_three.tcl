@@ -345,7 +345,8 @@ test sync-three-a-refused-item-is-judged-by-what-it-was-refused-by \
         # As b sealed it, before another device seals it anew.
         ::three::up b
         ::three::put b verified $k B
-        set item [::three_pep item $jid https://ns.another.im/sync/0#verified $bid]
+        set payload [::three_pep item $jid https://ns.another.im/sync/0#verified $bid]
+        set item [j item -id $bid { j #as-is $payload }]
         foreach who {a c} { ::three::up $who }
         set T [::c sync tier verified]
         # c verified, which ends blind trust, and b's item refused then.
@@ -357,6 +358,15 @@ test sync-three-a-refused-item-is-judged-by-what-it-was-refused-by \
         lappend out blind-again [$T Rejudge]
         ::c omemo SetTrust -jid $jid -device [::three::dev c] -state trusted
         lappend out as-it-was [$T Rejudge]
+        # The verdict of this moment, whatever a read said meanwhile.
+        $T Unopened {-errorcode {PTE REFUSED}} why "bucket $bid" $bid $item
         ::c omemo SetTrust -jid $jid -device [::three::dev b] -state untrusted
         lappend out declined [$T Rejudge]
-    } -result {as-it-was 0 blind-again 1 as-it-was 0 declined 1}
+        # Left out only as b is not verified: declined is no more verified
+        # than undecided, and verified is worth the read.
+        $T Unopened {-errorcode {PTE UNVERIFIED}} why "bucket $bid" $bid $item
+        ::c omemo SetTrust -jid $jid -device [::three::dev b] -state undecided
+        lappend out unverified [$T Rejudge]
+        ::c omemo SetTrust -jid $jid -device [::three::dev b] -state trusted
+        lappend out verified [$T Rejudge]
+    } -result {as-it-was 0 blind-again 1 as-it-was 0 declined 1 unverified 0 verified 1}

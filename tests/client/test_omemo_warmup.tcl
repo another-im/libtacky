@@ -91,7 +91,7 @@ proc ::test::warm::signIn {} {
     settle
 }
 
-test omemo-warmup-waits-for-the-catch-up {the bundles of our own devices and of a contact's are not asked for while the account's catch-up runs; at its end they are, our :2 ones with one request for as many as our list names} \
+test omemo-warmup-waits-for-the-catch-up {the bundles of our own devices and of a contact's are not asked for while the account's catch-up runs; at its end they are, our :2 ones with one request for twice as many as our list names} \
     {*}$common -body {
         ::test::warm::devices $::test::warm::JBARE {801 802 803 804}
         ::test::warm::devices $::test::warm::ROMEO {901}
@@ -106,7 +106,7 @@ test omemo-warmup-waits-for-the-catch-up {the bundles of our own devices and of 
         ::test::warm::settle
         list $during [::test::warm::asked] [llength [lsearch -all -inline -not -exact \
             [lmap r [c omemo trust_list -jid $::test::warm::JBARE] {dict get $r fingerprint}] ""]]
-    } -result {{{}} {{legacy 801} {legacy 802} {legacy 803} {legacy 804} {node 5} {v2 901}} 5}
+    } -result {{{}} {{legacy 801} {legacy 802} {legacy 803} {legacy 804} {node 10} {v2 901}} 5}
 
 test omemo-warmup-one-trust-list-for-the-node {the four keys our :2 node brings are told in one <TrustList> of ours, not one each} \
     {*}$common -body {
@@ -153,7 +153,7 @@ test omemo-warmup-a-lost-node-answer {the node's read never answered: its deadli
         tacky::clock advance $::xmpp::client::omemo::BUNDLE_FETCH_TIMEOUT_MS
         ::test::warm::settle
         list $before [lsearch -all -inline -not -index 0 -exact [::test::warm::asked] legacy]
-    } -result {{{node 4}} {{node 4} {v2 801} {v2 802} {v2 803}}}
+    } -result {{{node 8}} {{node 8} {v2 801} {v2 802} {v2 803}}}
 
 test omemo-warmup-a-long-catch-up-is-not-waited-out {a catch-up longer than WARM_HOLD_MS: the bundles are asked for then, and its end asks for none again} \
     {*}$common -body {
@@ -204,6 +204,25 @@ test omemo-warmup-waits-out-a-drop {a catch-up a drop settles asks for nothing o
         ::test::warm::settle
         list $down [llength [::test::warm::asked]]
     } -result {{} 4}
+
+test omemo-warmup-a-bound-device-is-asked-once {the OMEMO key of a contact's device that something of its is bound to (a Megolm device's binding) waits for the catch-up, is asked for under one version, the other only when that has none, and whoever wanted several hears once for those that came together; a device the user refused is asked for at once} \
+    {*}$common -body {
+        ::test::warm::devices $::test::warm::ROMEO {901 902 903 904} {{v2 903}}
+        ::test::warm::signIn
+        foreach p {legacy v2} { c omemo FetchDevicelist $::test::warm::ROMEO $p }
+        ::test::warm::settle
+        c omemo SetTrust -jid $::test::warm::ROMEO -device 904 -state untrusted
+        ::test::warm::settle
+        set refused [::test::warm::asked]
+        c clear
+        set ::warm_heard 0
+        foreach dev {901 902 903} { c omemo VoiceVouch $::test::warm::ROMEO $dev "" "" {incr ::warm_heard} }
+        ::test::warm::settle
+        set during [::test::warm::asked]
+        c bus publish message:<CatchupDone> -jid "" -count 0
+        ::test::warm::settle
+        list $refused $during [::test::warm::asked] $::warm_heard
+    } -result {{{legacy 904} {v2 904}} {} {{legacy 903} {v2 901} {v2 902} {v2 903}} 2}
 
 # ---- the sync store and the seal --------------------------------------------
 

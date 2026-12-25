@@ -1453,6 +1453,10 @@ tacky::type tacky_omemo {
     # ({jid profile} -> 1), 1 once this catch-up has let them go, and the
     # timer that does when it is long (WarmBundles, ReleaseWarm).
     variable WarmHeld {}
+    # WarmKeys: {jid device} -> what runs once its key is in (WarmKey), and
+    # KeyThens those due at idle.
+    variable WarmKeys {}
+    variable KeyThens {}
     variable WarmDue 0
     variable WarmToken ""
     # The deadline of each FetchOwnNode out: serial -> its timer.
@@ -2377,6 +2381,7 @@ tacky::type tacky_omemo {
         set RoomsDirty {}
         set BundlesOf {}
         set WarmHeld {}
+        set WarmKeys {}
         set KeyAsks {}
         set BundleQueue {}
         set BundleUrgent {}
@@ -2399,7 +2404,7 @@ tacky::type tacky_omemo {
         foreach p $::xmpp::client::omemo::PROFILES {
             $self FetchDevicelist $accountJid $p
         }
-        if {!$AccountWalk && [dict size $WarmHeld]} { $self ReleaseWarm }
+        if {!$AccountWalk && ([dict size $WarmHeld] || [dict size $WarmKeys])} { $self ReleaseWarm }
     }
 
     # Whether a reply stamped $gen is from a connection before this one, which
@@ -3060,7 +3065,7 @@ tacky::type tacky_omemo {
     # a send (Plan's missing_bundles), a message held for its sender's key
     # (KeyWait), an item one of our devices signed (OwnKeys).
     method WarmBundles {jid p devices} {
-        if {$AccountWalk && !$WarmDue && $::xmpp::client::omemo::WARM_HOLD_MS > 0} {
+        if {[$self WarmHolds]} {
             dict set WarmHeld [list $jid $p] 1
             return
         }
@@ -3103,7 +3108,60 @@ tacky::type tacky_omemo {
             lassign $key jid p
             $self WarmBundles $jid $p [dict getdef $Lists $key {}]
         }
+        set keys $WarmKeys
+        set WarmKeys {}
+        dict for {k then} $keys {
+            lassign $k jid dev
+            if {[dict getdef [$self Row $jid $dev] key ""] ne ""} {
+                # Come by itself meanwhile.
+                $self OnFetchedKey {} $then $jid $dev "" 1
+            } else {
+                $self WarmKey $jid $dev $then
+            }
+        }
         if {[llength $own] && ![$self WarmingOwn]} { $client bus publish omemo:<SelfReady> }
+    }
+
+    # The key of $jid's device $dev, which nothing waits for (a Megolm device's
+    # OMEMO binding, matrix BindingOf): a warm-up as WarmBundles' are, under
+    # one profile, the other only when the first brings none. $then runs
+    # once at idle after keys came, however many did. A device the user
+    # refused before its key was in is asked for at once: the refusal is its
+    # row's, and its Megolm device's, when the key is here.
+    method WarmKey {jid dev then} {
+        if {[$self WarmHolds] && ![dict exists $PendingTrust [list $jid $dev]]} {
+            dict set WarmKeys [list $jid $dev] $then
+            return
+        }
+        set ps [$self ListedProfiles $jid $dev]
+        if {![llength $ps]} { set ps $::xmpp::client::omemo::PROFILES }
+        $self FetchKey $jid $dev $ps $then
+    }
+
+    method FetchKey {jid dev ps then} {
+        set rest [lassign $ps p]
+        $self FetchBundle $jid $dev $p [mymethod OnFetchedKey $rest $then]
+    }
+
+    method OnFetchedKey {rest then jid dev p ok} {
+        if {!$ok} {
+            if {[llength $rest]} { $self FetchKey $jid $dev $rest $then }
+            return
+        }
+        if {$then eq ""} return
+        if {![dict size $KeyThens]} { tacky::clock after idle [mymethod RunKeyThens] }
+        dict set KeyThens $then 1
+    }
+
+    method RunKeyThens {} {
+        set thens [dict keys $KeyThens]
+        set KeyThens {}
+        foreach then $thens { catch {{*}$then} }
+    }
+
+    # Whether the warm-ups wait for the account's catch-up now.
+    method WarmHolds {} {
+        expr {$AccountWalk && !$WarmDue && $::xmpp::client::omemo::WARM_HOLD_MS > 0}
     }
 
     # Whether keys of our own devices are still to come this connection:
@@ -3589,8 +3647,8 @@ tacky::type tacky_omemo {
     }
 
     # The :2 bundles of our own $devices, asked for with one request: they
-    # are the items of one node, of which the newest are taken, as many as
-    # our list names. A device the answer leaves out, or all when there is no
+    # are the items of one node, of which the newest are taken, twice as many
+    # as our list names (a device retired leaves its bundle there). A device the answer leaves out, or all when there is no
     # answer to go by, is fetched by itself (FetchBundle's queue), whose
     # answer alone says a bundle is gone. The devices left to fetch one by
     # one from the start: all of too few to be worth it.
@@ -3605,7 +3663,7 @@ tacky::type tacky_omemo {
             dict set BundleWaiters [list $accountJid $dev $p] [list ""]
             dict incr BundlesOf $accountJid
         }
-        set n [expr {min([llength [dict getdef $Lists [list $accountJid $p] $devices]],
+        set n [expr {min(2 * [llength [dict getdef $Lists [list $accountJid $p] $devices]],
             $::xmpp::client::omemo::OWN_NODE_MAX)}]
         set serial [incr NodeSerial]
         dict set NodeFetches $serial [tacky::clock after $::xmpp::client::omemo::BUNDLE_FETCH_TIMEOUT_MS \
@@ -5691,7 +5749,8 @@ tacky::type tacky_omemo {
     # (trusted, undecided, untrusted, compromised; "" for a device we hold
     # no key of) and verified 1 for a device the user checked (trusted, not
     # by blind trust). A device whose key we lack has its bundles asked
-    # ($then, with no arguments, hears when one came).
+    # ($then, with no arguments, hears when one came); with no $bytes only
+    # its key is wanted, and nothing waits for it (WarmKey).
     method VoiceVouch {jid dev bytes sig {then ""}} {
         if {!$HaveExtension || $Keys eq ""} {
             return [dict create verify unknown trust "" verified 0]
@@ -5701,6 +5760,10 @@ tacky::type tacky_omemo {
             set now [tacky::clock milliseconds]
             if {$jid ne $accountJid && $now - [dict getdef $VoiceAsked [list $jid $dev] -60000] >= 60000} {
                 dict set VoiceAsked [list $jid $dev] $now
+                if {$bytes eq ""} {
+                    $self WarmKey $jid $dev $then
+                    return [dict create verify unknown trust "" verified 0]
+                }
                 foreach p {v2 legacy} {
                     catch {$self FetchBundle $jid $dev $p \
                         [list apply {{then args} { if {$then ne ""} { catch {{*}$then} } }} $then]}
