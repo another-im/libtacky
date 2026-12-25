@@ -229,7 +229,7 @@ proc ::st::bobStarts {} {
 }
 
 test chatmail-a-member-s-group-mail-asks-nothing {
-    carol, a member of a group of ours but nobody's contact, writes in it: shown there and no question; her first mail to us alone is one
+    carol, a member of a group of ours but nobody's contact, writes in it: shown there and no question; her first mail to us alone is one, and so is one that starts a group of her own
 } {*}$::mf::common -body {
     ::st::up 1
     set g [list group [dict create id abcdefghijk name Team] to {ann@example.net bob@example.org}]
@@ -243,7 +243,11 @@ test chatmail-a-member-s-group-mail-asks-nothing {
     set out [list [lindex [::st::asked] 0] [expr {"in the group" in [::st::bodies abcdefghijk@delta.example.net?join]}]]
     ::st::feed [::st::mail "to ann" {}]
     lappend out [llength [lindex [::st::asked] 0]]
-} -result {{} 1 1}
+    c chatmail Del ask/carol@example.com
+    set ::_emitted {}
+    ::st::feed [::st::mail "a new group" {} {group {id zyxwvutsrqp name Other}}]
+    lappend out [llength [lindex [::st::asked] 0]]
+} -result {{} 1 1 1}
 
 test chatmail-archived-strangers-are-asked-about-after-the-sync {
     a stranger's mails of the last 30 days from the archive: one question once the sync is over, none for an older one, none where the sync showed we wrote to them

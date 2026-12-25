@@ -227,7 +227,7 @@ test relays-what-the-host-is-told-of-addresses {
 } -result {{dora@one.example dora@two.example} new@x.example}
 
 test relays-a-contacts-group-mail-from-a-new-address-is-not-lost {
-    with strangers kept out a contact writes to a group from an address never heard of, before the mail that adds her: it waits as a row, and is in the group once she is a member; the same from somebody else leaves nothing
+    with strangers kept out a contact writes to a group from an address never heard of, before the mail that adds her: it waits as a row, and is in the group once she is a member; the same from somebody else leaves the question about them alone
 } {*}$::mf::common -body {
     ::rl::known
     ::rl::says $::rl::One hi
@@ -246,7 +246,7 @@ test relays-a-contacts-group-mail-from-a-new-address-is-not-lost {
         [llength [c message messagestore rows [::mf::contact c other@else.example]]] [llength [c chatmail Keys held/*]]]
     {*}$bobs [dict merge $o [dict create to [list ann@example.net $::rl::One] text add member_added $::rl::One msgid g2@localhost date [clock seconds]]]
     lappend out [lsort [lmap r [c message messagestore rows $::rl::Room] { dict get $r body }]] [llength [c chatmail Keys held/*]]
-} -result {waiting 0 1 {add {me first} start} 0}
+} -result {waiting 1 1 {add {me first} start} 0}
 
 foreach how {live archived} {
     test relays-a-members-group-mail-from-the-keys-other-address-$how "

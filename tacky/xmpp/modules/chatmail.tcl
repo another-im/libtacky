@@ -812,6 +812,11 @@ tacky::type tacky_chatmail {
             $client roster StrangerAsks $jid [dict get $a nick]
         }
     }
+    # Whether the stranger's mail just opened is their own word to us, not
+    # one in a group of ours: a member's that could not be read may be that.
+    method Theirs {fellow} {
+        expr {!$fellow || ($OpenedGid ne "?" && ($OpenedGid eq "" || [$self Group $OpenedGid] eq ""))}
+    }
     # The user refused BARE (roster deny).
     method Refused {bare} {
         set addr [$self AddrOf $bare]
@@ -1352,8 +1357,7 @@ tacky::type tacky_chatmail {
                     set OpenedGid ?
                     set fellow [$self Fellow $mail]
                     $self TurnedIn $stanza [$self Open $stanza steps]
-                    # A member's that could not be read may be the group's.
-                    if {!$StepTaken && (!$fellow || $OpenedGid eq "")} { $self AskAbout $stanza }
+                    if {!$StepTaken && [$self Theirs $fellow]} { $self AskAbout $stanza }
                 } else {
                     $self AskAbout $stanza
                 }
@@ -1406,7 +1410,7 @@ tacky::type tacky_chatmail {
         set OpenedGid ?
         $self Open $stanza [list steps $ts {*}$at]
         set Turned ""
-        if {!$GroupTaken && $recent && (!$fellow || $OpenedGid eq "")} { $self AskAbout $stanza }
+        if {!$GroupTaken && $recent && [$self Theirs $fellow]} { $self AskAbout $stanza }
         return $GroupTaken
     }
     # Whether the stranger's mail just opened was filed as a group's or a
