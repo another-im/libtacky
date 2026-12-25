@@ -838,7 +838,7 @@ tacky::type tacky_vcard {
 
     # A write of our vcard-temp, begun once the ones before it are answered.
     # $do ends in Over exactly once, whatever comes of it; an error it raises
-    # before that goes to $onerror. The avatar's metadata goes out in this
+    # before that goes to $onerror. The avatar's publish goes out in this
     # line too (avatar.tcl): where the server writes the PHOTO from it, a
     # change that had read the card before put the old picture back, and into
     # PEP as well.

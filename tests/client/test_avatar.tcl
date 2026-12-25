@@ -779,10 +779,11 @@ proc avatar_converting_server {{card {}}} {
                     if {[dict get $c_ tag] eq "PHOTO"} continue
                     set c_
                 }]
+                if {$::av_meta ne "" && ![dict exists $photos $::av_meta]} { incr ::av_undone }
                 if {$::av_meta ne ""} {
                     lappend ::av_card [j PHOTO {
                         j TYPE -body image/png
-                        j BINVAL -body [dict get $photos $::av_meta]
+                        j BINVAL -body [dict getdef $photos $::av_meta ""]
                     }]
                 }
             } elseif {$card ne "" && [xsearch $iq -get @type] eq "get"} {
@@ -798,6 +799,9 @@ proc avatar_converting_server {{card {}}} {
                 # Contacts are told of it, though a later write may mend it.
                 if {$now ne $::av_meta} { incr ::av_undone }
                 set ::av_meta $now
+                # Prosody empties the avatar's nodes at a card set and
+                # publishes the card's own PHOTO: any other data is gone.
+                set photos [if {$now ne ""} {dict create $now $b64}]
             } else continue
             lappend answers [j iq -type result -id $id]
         }
@@ -806,6 +810,45 @@ proc avatar_converting_server {{card {}}} {
         update
     }
 }
+
+test avatar-publish-that-fails-lets-the-nickname-go \
+    {a nickname set while a picture's upload, or its taking away, is on its way waits for it, and goes out and is answered when that is refused, never answered, or cut off by the end of the stream} \
+    {*}$avatar_ready_common \
+    -body {
+        set out {}
+        set ::av_meta ""
+        set done {apply {{what args} { lappend ::av_got $what }}}
+        c iq configure -default-timeout 50 -offline-timeout 60
+        foreach what {picture none} {
+            foreach how {refused unanswered cut} {
+                set ::av_got {}
+                set ::av_undone 0
+                c.conn clear
+                if {$what eq "picture"} {
+                    c avatar publish -acc user@test.example.com -data new -command [list {*}$done yes] -onerror [list {*}$done no]
+                } else {
+                    c avatar disable -command [list {*}$done yes] -onerror [list {*}$done no]
+                }
+                c vcard set_nick -nick $how -command [list {*}$done nick] -onerror [list {*}$done nonick]
+                set sent [lsearch -all -inline -glob [c.conn get_written] *iq*]
+                lappend out [llength $sent]
+                c.conn clear
+                switch $how {
+                    refused { c.conn feed [j iq -type error -id [xsearch [lindex $sent 0] -get @id] { j error -type wait { j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas } }] }
+                    cut { c iq live 0; c bus publish <Disconnect> }
+                }
+                set end [expr {[clock milliseconds] + 3000}]
+                while {"nick" ni $::av_got && [clock milliseconds] < $end} {
+                    after 5 { set ::av_tick 1 }
+                    vwait ::av_tick
+                    avatar_converting_server [list [j x]]
+                }
+                if {$how eq "cut"} { c iq live 1 }
+                lappend out $::av_got
+            }
+        }
+        set out
+    } -result [lrepeat 6 1 {no nick}]
 
 foreach {name when known resumed} {
     "" "" 1 0

@@ -633,7 +633,7 @@ namespace eval ::test::avatar_int {
 
     # A picture (a new one each time) and a nickname asked for in one breath,
     # $first the first of them: what is not as asked once both are answered
-    # and the server has had a moment, {} when all is.
+    # and the server has had its time, {} when all is.
     proc togetherOnce {first n} {
         variable SAMPLE_PNG_RAW
         variable ROMEO
@@ -647,18 +647,30 @@ namespace eval ::test::avatar_int {
         set calls [list \
             picture [list tacky avatar publish -acc $ROMEO -data $png -type image/png -command $done -onerror $done] \
             nick [list [tacky client $ROMEO] vcard set_nick -nick $nick -command $done -onerror $done]]
-        # Every picture juliet is told of meanwhile.
+        # Every picture juliet is told of meanwhile, and the one she has.
         variable Told {}
+        set held [xsearch [lindex [pepItems $JULIET $ROMEO urn:xmpp:avatar:metadata] 0] metadata info -get @id]
         set tag [tacky listen avatar <Update> -acc $JULIET -jid $ROMEO \
             {apply {{ev} { lappend ::test::avatar_int::Told [dict get $ev -hash] }}}]
         {*}[dict get $calls $first]
         {*}[dict get [dict remove $calls $first] [lindex [dict keys [dict remove $calls $first]] 0]]
         while {[set $var] < 2} { vwait $var }
         set w [namespace current]::_tick
+        # Where the server does not write the PHOTO we do, after the answer:
+        # a server that stalls a second is given the time.
+        set end [expr {[clock milliseconds] + 3000}]
+        while {[::sha1::sha1 -hex [binary decode base64 [vcardPhoto $JULIET $ROMEO]]] ne $hash
+               && [clock milliseconds] < $end} {
+            after 50 [list set $w 1]
+            vwait $w
+        }
         after 700 [list set $w 1]
         vwait $w
         tacky unlisten $tag
         set out {}
+        # Prosody publishes the card's PHOTO anew at every card set: the
+        # picture she has may be told again before the new one, never after.
+        while {[llength $Told] && [lindex $Told 0] eq $held} { set Told [lrange $Told 1 end] }
         if {[lsort -unique $Told] ne [list $hash]} { lappend out "$first $n: told of [llength $Told] pictures" }
         set item [lindex [pepItems $JULIET $ROMEO urn:xmpp:avatar:metadata] 0]
         if {$item eq "" || [xsearch $item metadata info -get @id] ne $hash} { lappend out "$first $n: metadata" }

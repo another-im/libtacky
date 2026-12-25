@@ -409,7 +409,15 @@ tacky::type tacky_avatar {
         set publishCtx [list acc $acc renditions $renditions png $png \
             order [lreverse $renditions]]
         $client emit avatar <Progress> -acc $acc -message "Uploading avatar data..."
-        $self PublishData $publishCtx 0 $opts(-tag) $opts(-command) $opts(-onerror)
+        # The whole of it in one turn of the line our card's changes wait in
+        # (vcard.tcl InLine): Prosody (mod_vcard_legacy) answers a card set
+        # by emptying both avatar nodes and publishing the PHOTO in the
+        # card, so a nickname set between our data and our metadata took the
+        # new picture's data away. One waiting as the stream ends goes out
+        # on the next.
+        $client vcard InLine \
+            [mymethod PublishData $publishCtx 0 $opts(-tag) $opts(-command) $opts(-onerror)] \
+            [mymethod Answer $opts(-tag) $opts(-onerror)]
     }
 
     # The access model our profile visibility gives the avatar's nodes
@@ -453,13 +461,14 @@ tacky::type tacky_avatar {
         set base64Data [binary encode base64 -maxlen 0 [dict get $r data]]
         $client pubsub publishItem urn:xmpp:avatar:data [j item -id [dict get $r hash] {
             j data -ns urn:xmpp:avatar:data -body $base64Data
-        }] $fields [mymethod OnDataPublished $publishCtx $i $tag $command $onerror]
+        }] $fields [list $client vcard Step \
+            [mymethod OnDataPublished $publishCtx $i $tag $command $onerror] [mymethod Answer $tag $onerror]]
     }
 
     method OnDataPublished {publishCtx i tag command onerror stanza} {
         set type_ [xsearch $stanza -get @type]
         if {$type_ eq "error"} {
-            $self Answer $tag $onerror \
+            $client vcard Over [mymethod Answer $tag $onerror] \
                 [stanza_error_text $stanza -or "Avatar data publish failed"]
             return
         }
@@ -477,7 +486,8 @@ tacky::type tacky_avatar {
             $client iq request -type get \
                 -payload [j pubsub -ns http://jabber.org/protocol/pubsub#owner {
                     j configure -node urn:xmpp:avatar:data
-                }] -command [mymethod OnDataKept $publishCtx $tag $command $onerror]
+                }] -command [list $client vcard Step \
+                    [mymethod OnDataKept $publishCtx $tag $command $onerror] [mymethod Answer $tag $onerror]]
             return
         }
         $self PublishMetadata $publishCtx $tag $command $onerror
@@ -513,21 +523,8 @@ tacky::type tacky_avatar {
         expr {[$client pubsub ownFeature $PEP_VCARD_CONVERSION_FEATURE] eq "supported"}
     }
 
-    # Our metadata sent by {*}$send DONE, in line with the changes of our
-    # card (vcard.tcl InLine). Of two pictures asked one after the other the
-    # one whose data is up last is the avatar. One waiting as the stream ends
-    # goes out on the next.
-    method Send {send done tag onerror} {
-        $client vcard InLine [list {*}$send [list $client vcard Over $done]] \
-            [mymethod Answer $tag $onerror]
-    }
-
+    # Ends the turn of the line that `publish` took.
     method PublishMetadata {publishCtx tag command onerror} {
-        $self Send [mymethod SendMetadata $publishCtx] \
-            [mymethod OnPublishComplete $publishCtx $tag $command $onerror] $tag $onerror
-    }
-
-    method SendMetadata {publishCtx done} {
         set renditions [dict get $publishCtx renditions]
         set acc [dict get $publishCtx acc]
         $client emit avatar <Progress> -acc $acc -message "Updating metadata..."
@@ -537,7 +534,8 @@ tacky::type tacky_avatar {
                 j metadata -ns urn:xmpp:avatar:metadata {
                     foreach r $renditions { j info {*}[InfoAttrs $r] }
                 }
-            }] [$self AccessFields] $done
+            }] [$self AccessFields] [list $client vcard Over \
+                [mymethod OnPublishComplete $publishCtx $tag $command $onerror]]
     }
 
     method OnPublishComplete {publishCtx tag command onerror stanza} {
@@ -581,14 +579,14 @@ tacky::type tacky_avatar {
     # The completion handler is unconditional: it drops the local copy.
     method StartDisable {optList} {
         array set opts $optList
-        $self Send [mymethod SendDisable] \
-            [mymethod OnDisableComplete $opts(-tag) $opts(-command) $opts(-onerror)] $opts(-tag) $opts(-onerror)
+        $client vcard InLine [mymethod SendDisable $opts(-tag) $opts(-command) $opts(-onerror)] \
+            [mymethod Answer $opts(-tag) $opts(-onerror)]
     }
 
-    method SendDisable {done} {
+    method SendDisable {tag command onerror} {
         $client pubsub publishItem urn:xmpp:avatar:metadata [j item {
             j metadata -ns urn:xmpp:avatar:metadata
-        }] {} $done
+        }] {} [list $client vcard Over [mymethod OnDisableComplete $tag $command $onerror]]
     }
 
     method OnDisableComplete {tag command onerror stanza} {

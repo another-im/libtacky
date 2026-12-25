@@ -141,6 +141,8 @@ test avatar-publish-of-two-renditions-asks-the-data-node-to-keep-both \
         set d2 [av_last]; av_ok
         av_ok
         set meta [av_last]; av_ok
+        # The card read and written with the picture: the next one waits.
+        av_ok; av_ok
         c.conn clear
         c avatar publish -acc user@test.example.com -data $::av_png
         set p1 [av_last]
