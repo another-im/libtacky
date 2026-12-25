@@ -25,7 +25,9 @@ namespace eval ::test::push_int {
     variable HOST "example.local"
     variable TIMEOUT 10000
     variable ROMEO "romeo@example.local"
-    variable SERVICE_JID "push.example.local"
+    # Somebody else's push service: anotherim-server's own, push.<domain>,
+    # takes its apps' registrations alone.
+    variable SERVICE_JID "push.example.org"
 
     # tacky_push's disco#info runs on <Ready>, independently of message.tcl's
     # catchup -- bringUp's wait_events already covers the latter, so poll for

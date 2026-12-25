@@ -274,6 +274,8 @@ puts $f {
         # (with_openfire.sh, OPENFIRE_IMAGE).
         ::tcltest::testConstraint notPlainOpenfire [expr {[::tcltest::testConstraint notOpenfire]
             || ([info exists ::env(XMPP_OPENFIRE_OURS)] && $::env(XMPP_OPENFIRE_OURS) eq "1")}]
+        ::tcltest::testConstraint notOurOpenfire [expr {![info exists ::env(XMPP_OPENFIRE_OURS)]
+            || $::env(XMPP_OPENFIRE_OURS) ne "1"}]
     }
     # Procedure coverage (tests/cov.tcl), when TACKY_COVER names a directory.
     if {$::env(TACKY_COVER_SCRIPT) ne ""} { source $::env(TACKY_COVER_SCRIPT) }

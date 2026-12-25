@@ -33,6 +33,8 @@ xmpp.proxy.port = ${PROXY65_PORT_HOST}
 xmpp.proxy.externalip = 127.0.0.1
 # the server's admins (XEP-0157), as on the other rigs
 admin.authorizedJIDs = admin@${DOMAIN},romeo@${DOMAIN},stka@${DOMAIN}
+# who may make nodes at pubsub.<domain>: stka, the stickers' catalogue
+xmpp.pubsub.sysadmin.jid = admin@${DOMAIN},stka@${DOMAIN}
 log.debug.enabled = ${OPENFIRE_DEBUG:-false}
 PROPS
   if [ -n "${XMPP_OFFLINE-}" ]; then

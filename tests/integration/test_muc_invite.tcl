@@ -532,7 +532,7 @@ namespace eval ::test::muc_invite_int {
     # reaches them with no refusal. The app sends someone the room already
     # counts as a member the direct one (anotherim-js MucRoom.inviteAll).
     test muc-invite-int-member-inviter \
-        {a member's mediated invite into a members-only room is refused with not-allowed and never reaches the invitee; the direct one reaches them, and the invitee, a member, joins} \
+        {a member's mediated invite into a members-only room is refused and never reaches the invitee; the direct one reaches them, and the invitee, a member, joins} \
         -constraints {withServer notProsody notMongoose notOpenfire} \
         -setup {
             ::test::muc_invite_int::setup
@@ -576,7 +576,8 @@ namespace eval ::test::muc_invite_int {
             awaitEvent muc <Joined> -acc $ROMEO -jid $room {
                 [tacky client $ROMEO] muc join -jid $room -nick romeo
             }
-            list [dict get $refused -to] [dict get $refused -error] $viaRoom \
+            # XEP-0045 7.8.2 says <forbidden/>, ejabberd <not-allowed/>.
+            list [dict get $refused -to] [expr {[dict get $refused -error] in {not-allowed forbidden}}] $viaRoom \
                 [[tacky client $ROMEO] muc is_joined -jid $room]
-        } -result {romeo@example.local not-allowed 0 1}
+        } -result {romeo@example.local 1 0 1}
 }

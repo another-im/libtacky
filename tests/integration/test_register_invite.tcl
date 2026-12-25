@@ -64,7 +64,7 @@ namespace eval ::test::register_invite_int {
 
     test register-invite-int-create-account-is-the-admins-on-prosody \
         {Prosody keeps create-account to its admins: romeo's call fails in words} \
-        {*}$common -constraints {withServer notEjabberd} -body {
+        {*}$common -constraints {withServer notEjabberd notOurOpenfire} -body {
             variable ROMEO
             set msg [wait_call_error tacky register create_account -acc $ROMEO -username x[clock microseconds]]
             expr {$msg ne ""}

@@ -196,12 +196,6 @@ namespace eval ::test::catchup_int {
             set page [$c message messagestore get latest $u@$HOST 1000]
             set all [lmap m [dict get $page messages] { ::test::helpers::msgText $m }]
             set got [lmap b $all { if {$b ni $lines} continue; set b }]
-            # Our Openfire's offline store gives lines of one millisecond in
-            # no fixed order (its fault, RFC 6120 10.1): there each once.
-            if {[info exists ::env(XMPP_OPENFIRE_OURS)]} {
-                set got [lsort -dictionary $got]
-                set lines [lsort -dictionary $lines]
-            }
             if {$got ne $lines} {
                 set at 0
                 while {[lindex $got $at] eq [lindex $lines $at]} { incr at }
@@ -243,6 +237,12 @@ namespace eval ::test::catchup_int {
         comeBack
     }
 
+    # A server with an offline store of its own (anotherim-server's Openfire)
+    # hands what was missed over live, at the presence, and the walk stores
+    # none of it: the cases that count the walk's rows are for the others,
+    # the two here for every one.
+    ::tcltest::testConstraint walkBringsAll [expr {![info exists ::env(XMPP_OPENFIRE_OURS)]}]
+
     test catchup-int-the-person-has-the-backlog \
         {the 600 missed messages, whoever brings them (the walk, or the server's offline store live): each chat holds its 200, once, in order, with no hole and counted unread, no line told twice; the same after the next sign-in} \
         {*}$common -constraints withServer -body {
@@ -277,7 +277,7 @@ namespace eval ::test::catchup_int {
 
     test catchup-int-backlog-comes-back-whole-and-in-order \
         {a backlog of 600 messages from three contacts, sent while the account was away, is stored whole by the forward walk, each chat in the order it was sent} \
-        {*}$common -constraints withServer -body {
+        {*}$common -constraints {withServer walkBringsAll} -body {
             variable ME
             variable HOST
             variable SENDERS
@@ -314,7 +314,7 @@ namespace eval ::test::catchup_int {
         } -cleanup {
             ::test::catchup_int::cleanup
             set ::tacky_message::FirstWalkWaitMs 3000
-        } -constraints withServer -body {
+        } -constraints {withServer walkBringsAll} -body {
             lindex [comeBack] 0
         } -result 600
 
@@ -332,7 +332,7 @@ namespace eval ::test::catchup_int {
             ::test::catchup_int::setupFresh
         } -cleanup {
             ::test::catchup_int::cleanup
-        } -constraints withServer -body {
+        } -constraints {withServer walkBringsAll} -body {
             variable ME
             variable HOST
             set c [tacky client $ME]
@@ -432,7 +432,7 @@ namespace eval ::test::catchup_int {
         } -cleanup {
             ::test::catchup_int::cleanup
             set ::tacky_message::ReorderMarginUs $::test::catchup_int::margin
-        } -constraints {withServer notProsody} -body {
+        } -constraints {withServer notProsody walkBringsAll} -body {
             lassign [comeBack] count pages
             # Openfire's, stamped by the millisecond, are followed from
             # further inside each (mam.tcl PageEdge): in a burst, twice the
