@@ -1880,6 +1880,25 @@ test mux-a-second-leave-refused-asks-what-we-are \
         list [leave_wire $n] [c mux MemberState $ROOM]
     } -result {{leave permissions join:proj.dev join:proj} member}
 
+test mux-a-join-waiting-for-the-room-does-not-go-out-behind-the-leave \
+    {a channel's autojoin whose presence waits for the disco#info when the user leaves the room: the answer sends no presence, and a refused leave joins the channel} \
+    {*}$m2_env -body {
+        set out {}
+        foreach answer {result {error not-allowed}} {
+            end_setup
+            end_perms member
+            on leave [list apply {{a iq p} { set a }} $answer]
+            set n [llength [c.conn get_written]]
+            c bookmarks AutojoinOne $DEV
+            c mux leave -room $ROOM
+            run_but {leave}
+            lappend out [leave_wire $n] [c muc IsJoining $DEV]
+            fake_run
+            lappend out [leave_wire $n]
+        }
+        set out
+    } -result {leave 0 leave leave 0 {leave join:proj.dev}}
+
 test mux-a-join-asked-after-a-lost-leave-is-a-membership \
     {the leave's answer never comes and the user joins the room again: taken in, we are a member and nothing is held any more} \
     {*}$m2_env -body {
@@ -1901,6 +1920,23 @@ test mux-a-link's-join-answered-after-the-leave-enters-no-lobby \
         fake_run
         list $::told [leave_wire $n] [c mux MemberState $ROOM]
     } -result {{{The room was left}} leave {}}
+
+test mux-an-invite's-join-answered-after-the-leave-bookmarks-nothing \
+    {the native join of an accepted invite (to the room, to its channel) answered once the room was left again: no bookmark with autojoin and no presence behind the <leave/>} \
+    {*}$m2_env -body {
+        set out {}
+        foreach accept {{AcceptMuxRoom $ROOM $ROOM tok} {AcceptChannelInvite $DEV $DEV tok $ROOM {}}} {
+            end_setup
+            on leave {apply {{iq p} { ok }}}
+            foreach jid [list $ROOM $DEV] { c bookmarks remove -jid $jid -leave 0 }
+            set n [llength [c.conn get_written]]
+            c muc {*}[subst $accept]
+            c mux leave -room $ROOM
+            run_but {leave}
+            lappend out [leave_wire $n] [end_marks]
+        }
+        set out
+    } -result {leave {proj.notes project} leave {proj.notes project}}
 
 test mux-still-a-member-joins-after-the-answer \
     {at a new stream a room that still has us is asked once, its channels join by their bookmarks once it answered, and nothing is told} \

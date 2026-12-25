@@ -811,7 +811,8 @@ tacky::type tacky_muc {
                     lassign $action - room joinSerial node
                     if {[info exists Rooms($room)] && ![dict get $Rooms($room) joined]
                             && ![dict get $Rooms($room) leaving]
-                            && [dict get $Rooms($room) serial] == $joinSerial} {
+                            && [dict get $Rooms($room) serial] == $joinSerial
+                            && ![$self LeftWithMux $room]} {
                         $client write $node
                     }
                 }
@@ -827,7 +828,8 @@ tacky::type tacky_muc {
                     lassign $action - room joinSerial
                     if {[info exists Rooms($room)] && ![dict get $Rooms($room) joined]
                             && ![dict get $Rooms($room) leaving]
-                            && [dict get $Rooms($room) serial] == $joinSerial} {
+                            && [dict get $Rooms($room) serial] == $joinSerial
+                            && ![$self LeftWithMux $room]} {
                         jlog debug "$room: a join acked on the old stream written again"
                         $self ArmJoinTimer $room
                         $self SendJoinPresence $room
@@ -1500,6 +1502,7 @@ tacky::type tacky_muc {
                 $self EndLeftJoin $roomJid
                 return
             }
+            if {[$self LeftWithMux $roomJid]} return
             if {[xsearch $stanza -get @type] eq "error"
                     && [dict get [stanza_error $stanza] condition] in {item-not-found gone}} {
                 $self JoinGone $roomJid $stanza
@@ -2865,6 +2868,7 @@ tacky::type tacky_muc {
         set reserved [if {[info exists ReservedNick($roomJid)]} {string cat $ReservedNick($roomJid)}]
         if {$reserved eq "" || [dict getdef $Rooms($roomJid) reservedTried 0]
                 || [dict get $Rooms($roomJid) nick] eq $reserved} { return 0 }
+        if {[$self LeftWithMux $roomJid]} { return 1 }
         jlog inform "$roomJid: the join's nick was refused ($condition);\
             entering under our reserved nick"
         dict set Rooms($roomJid) reservedTried 1
@@ -3091,6 +3095,7 @@ tacky::type tacky_muc {
         # gone, loses one queued for it (the rigs, test_muc_server_joins) --
         # and a join presence repeated is at worst a resynchronisation.
         if {![dict get $Rooms($roomJid) retried] && [dict exists $Rooms($roomJid) enter]} {
+            if {[$self LeftWithMux $roomJid]} return
             jlog inform "$roomJid: no answer to the join ($JoinClock clock); asking again"
             dict set Rooms($roomJid) retried 1
             $self SendJoinPresence $roomJid
@@ -4300,6 +4305,7 @@ tacky::type tacky_muc {
         $client mux join -room $room -token $password \
             -subscriptions [if {$password eq ""} {list $room all}] \
             -command [list apply {{client jid r} {
+                if {[$client mux HoldsLeft $jid]} return
                 $client bookmarks item -jid $jid -autojoin 1 -password ""
             }} $client $jid] \
             -onerror [mymethod AcceptInviteRefused $room]
@@ -4340,6 +4346,8 @@ tacky::type tacky_muc {
     # requirements (an MLS or Megolm channel of a 1.3 beta) not at all, any
     # other as a room (its bookmark with autojoin).
     method AcceptedRoomOf {c r joined} {
+        # (left again meanwhile: nothing joins behind the <leave/>)
+        if {[$client mux LeaveOut $r]} return
         catch {$client bookmarks item -jid $r -autojoin 1 -password ""}
         if {[catch {$client mux channels -room $r \
                 -command [mymethod AcceptedChannelListed $c] \
@@ -4354,6 +4362,7 @@ tacky::type tacky_muc {
             jlog inform "muc: the invite to $c: a channel with requirements this client lacks; not joined"
             return
         }
+        if {[$client mux HoldsLeft $c]} return
         catch {$client bookmarks item -jid $c -autojoin 1 -password ""}
     }
 
@@ -8875,6 +8884,18 @@ tacky::type tacky_muc {
                 || ![dict get $Rooms($roomJid) told]} return
         $self emit muc <Left> -jid $roomJid -nick [dict get $Rooms($roomJid) nick] \
             -involuntary 1 -codes {} -failed 1
+    }
+
+    # A join of the library's own (JoinIfExists) not taken yet, of a MUX room
+    # or channel whose room we are leaving by now (mux leave): its presence
+    # behind the <leave/> would make us a member again. It ends as one left;
+    # mux joins the room anew should the leave be refused. 1 when it ended.
+    method LeftWithMux {roomJid} {
+        if {![dict get $Rooms($roomJid) existing] || ![$client has mux]
+                || ![$client mux HoldsLeft $roomJid]} { return 0 }
+        jlog inform "$roomJid: its MUX room is being left; the join is not sent"
+        $self EndLeftJoin $roomJid
+        return 1
     }
 
     # A join we left that the room will not answer (it never had us, or the
