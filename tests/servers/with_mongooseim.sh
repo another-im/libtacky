@@ -145,6 +145,35 @@ lib_check_ports XMPP_PORT="$PORT_HOST" XMPP_HTTP_PORT="$HTTP_PORT_HOST" \
   XMPP_WS_PORT="$WS_PORT_HOST"
 
 export XMPP_SERVER="mongoose"
+
+# XMPP_PUSH_RULES=1: push by rules (MongooseIM 6.9 and later) in place of the
+# default plugin. Theirs are the manual's for a message, and one more for a
+# call (XEP-0353's <propose/>), which wakes nobody without it. unack_msg is a
+# message to a session that lost its link and is held for a resume.
+PUSH_RULES=""
+if [ "${XMPP_PUSH_RULES:-0}" = 1 ]; then
+  PUSH_RULES='
+  [[modules.mod_event_pusher.push.rules]]
+    conditions = [{ hint = "no_store" }]
+    action = "skip"
+  [[modules.mod_event_pusher.push.rules]]
+    conditions = [
+      { event = "msg", body = "non_empty", user_status = "offline" },
+      { event = "msg", body = "non_empty", user_status = "online", client_state = "inactive" },
+      { event = "unack_msg", body = "non_empty" }
+    ]
+    action = "push"
+    content = "message"
+  [[modules.mod_event_pusher.push.rules]]
+    conditions = [
+      { event = "msg", jingle = true, user_status = "offline" },
+      { event = "msg", jingle = true, user_status = "online", client_state = "inactive" },
+      { event = "unack_msg", jingle = true }
+    ]
+    action = "push"
+    content = "jingle"
+'
+fi
 export XMPP_SERVER_CONTAINER="$CONTAINER_NAME"
 
 # ─── Callbacks ───────────────────────────────────────────────────────────────
@@ -249,6 +278,15 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
     host = "_"
     path = "/ws-xmpp"
 
+  # The GraphQL admin API, as ejabberd's rig opens its /api: unprotected
+  # (no username and password), on the loopback alone, for the suites that
+  # end a session from the server's side (kickUserSession, where ejabberd
+  # has kick_session: test_catchup_rooms.tcl, test_catchup_history.tcl).
+  [[listen.http.handlers.mongoose_graphql_handler]]
+    host = "_"
+    path = "/api/graphql"
+    schema_endpoint = "admin"
+
 [[listen.http]]
   port = ${WS_PORT_HOST}
   transport.num_acceptors = 10
@@ -260,15 +298,6 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
   [[listen.http.handlers.mongoose_websocket_handler]]
     host = "_"
     path = "/ws"
-
-  # The GraphQL admin API, as ejabberd's rig opens its /api: unprotected
-  # (no username and password), on the loopback alone, for the suites that
-  # end a session from the server's side (kickUserSession, where ejabberd
-  # has kick_session: test_catchup_rooms.tcl, test_catchup_history.tcl).
-  [[listen.http.handlers.mongoose_graphql_handler]]
-    host = "_"
-    path = "/api/graphql"
-    schema_endpoint = "admin"
 
 # XEP-0114 (tacky/xmpp/component's suite): the one
 # component the rig accepts, with the secret _lib.sh exports. MongooseIM
@@ -364,16 +393,17 @@ cat > "${TEST_DIR}/conf/mongooseim.toml" <<EOF
   host = "pubsub.@HOST@"
   # Not "push": a <subscriptions/> asks every plugin and node_push has no
   # retrieve-subscriptions, so every such ask was answered
-  # feature-not-implemented (test_pubsub_generic.tcl); no suite pushes
-  # (test_push.tcl is notMongoose).
+  # feature-not-implemented (test_pubsub_generic.tcl). It is for an app
+  # server hosted here; the suites bring their own, a component.
   plugins = ["flat", "pep"]
   max_items_node = 1000
   last_item_cache = "mnesia"
-# XEP-0357, enabled though no suite gets to use it: the feature is in the
-# server's disco#info, not the account's, where clients look (test_push.tcl
-# is notMongoose).
+# XEP-0357 (test_push*.tcl). The feature is in the server's disco#info, not
+# the account's. Whom it wakes for is the default plugin's choice, or the
+# rules' (XMPP_PUSH_RULES, above).
 [modules.mod_event_pusher.push]
   backend = "mnesia"
+${PUSH_RULES}
 [modules.mod_mam]
   backend = "rdbms"
   # Archive each message as it is routed: the default writer batches them

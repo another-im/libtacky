@@ -201,6 +201,7 @@ namespace eval ::test::muc_rejoin {
     }
 
     variable HoldResume 0
+    variable OnDial ""
     proc OnConsole {dir xml args} {
         variable Console
         variable HoldResume
@@ -214,12 +215,13 @@ namespace eval ::test::muc_rejoin {
     }
     proc releaseOnDial {n} {
         variable proxy
+        variable OnDial
         if {$proxy eq ""} return
         if {[$proxy conns] > $n} {
             $proxy release
             return
         }
-        after 5 [list ::test::muc_rejoin::releaseOnDial $n]
+        set OnDial [after 5 [list ::test::muc_rejoin::releaseOnDial $n]]
     }
 
     # The resume after the next drop answers too late: a fresh session.
@@ -258,6 +260,10 @@ namespace eval ::test::muc_rejoin {
         catch {$proxy drain 2000}
         catch {$proxy destroy}
         set proxy ""
+        # Not for the next case's proxy, whose hold it would lift.
+        variable OnDial
+        variable HoldResume 0
+        after cancel $OnDial
     }
 
     # A persistent room mucjoinb makes and stays in; its local part is
@@ -448,7 +454,10 @@ namespace eval ::test::muc_rejoin {
             sleep 500
             stallNextResume
             $proxy kill
-            until {[[c $ME] conn state] eq "connected"} 30000
+            $proxy mode s2c pass
+            $proxy mode c2s pass
+            until {[[c $ME] conn state] ne "connected"} 15000 "the link down"
+            until {[[c $ME] conn state] eq "connected"} 30000 "a fresh session"
             unstall
             list [settle [list $keep $r]] [timeouts]
         } -result {{} {}}
@@ -895,7 +904,9 @@ namespace eval ::test::muc_rejoin {
             until {[joined [list $r]] && [ownerSees $r me]} 30000 "in"
             whileDownFresh { [c $ME] muc leave -jid $r }
             set out [settle [list $keep]]
-            until {![ownerSees $r me]} 30000 "out for the others"
+            # Where the server keeps the session given up (MongooseIM does),
+            # he is in the room by it until it ends: a minute on that rig.
+            until {![ownerSees $r me]} 75000 "out for the others"
             sleep 2000
             lappend out [joined [list $r]] [ownerSees $r me]
             [c $ME] muc join -jid $r -nick me

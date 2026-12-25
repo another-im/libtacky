@@ -38,6 +38,12 @@ namespace eval ::test::push_wakes {
     #   Prosody wakes for typing in either state, and a held session twice for
     #     a call: at once and a second later.
     #   Openfire wakes for no call.
+    #   MongooseIM 6.13.0 (its default push plugin) counts a held session as
+    #     online: it wakes for one only when the app had said it was in the
+    #     background (XEP-0352), or once the server ends it (resume_timeout,
+    #     600 s unless set). And it wakes for nothing with no body: no call.
+    #     Its push rules, which an admin may set instead, do both (pushRules).
+    #     It forgets a registration whose publish came back refused.
     variable Known
     array set Known {
         {ejabberd room-gone}      {woken 0 lost 0 twice 0}
@@ -53,6 +59,17 @@ namespace eval ::test::push_wakes {
         {openfire room-out}       {woken 0 lost 0 twice 0}
         {openfire call-held}      {woken 0 lost 0 twice 0}
         {openfire call-out}       {woken 0 lost 0 twice 0}
+        {mongoose clear-held}         {woken 0 lost 0 twice 0}
+        {mongoose burst-held}         {woken 0 lost 0 twice 0}
+        {mongoose room-held}          {woken 0 lost 0 twice 0}
+        {mongoose call-held}          {woken 0 lost 0 twice 0}
+        {mongoose omemo-legacy-held}  {woken 0 lost 0 twice 0}
+        {mongoose omemo-modern-held}  {woken 0 lost 0 twice 0}
+        {mongoose read-held}          {woken 0 lost 0 twice 0}
+        {mongoose room-out}           {woken 0 lost 0 twice 0}
+        {mongoose call-out}           {woken 0 lost 0 twice 0}
+        {mongoose service-away}       {woken 0 lost 0 twice 0}
+        {mongoose service-fails}      {woken 1 lost 0 twice 0}
     }
     proc want {case n} {
         variable Known
@@ -63,6 +80,18 @@ namespace eval ::test::push_wakes {
         if {[apush] && $case in {room-gone room-out}} { return {woken 0 lost 0 twice 0} }
         if {[apush] && $case in {service-away service-fails}} { return {woken many lost 0 twice 0} }
         if {[apush]} { set k ours }
+        # MongooseIM by rules: a held session is woken at once and a call
+        # wakes, by its <propose/> alone. A session that is both, in the
+        # background and held, is woken for each: no rule can tell them apart
+        # (unack_msg has no client_state).
+        if {[::tcltest::testConstraint pushRules]} {
+            return [list woken [switch $case {
+                room-out - service-away { string cat 0 }
+                call-held - call-out - service-fails { string cat 1 }
+                clear-background - omemo-modern-background { string cat 2 }
+                default { set n }
+            }] lost 0 twice 0]
+        }
         if {[info exists ::env(XMPP_OPENFIRE_OURS)] && $::env(XMPP_OPENFIRE_OURS) eq "1"} { set k ours }
         expr {[info exists Known($k)] ? $Known($k) : [list woken $n lost 0 twice 0]}
     }
@@ -116,6 +145,23 @@ namespace eval ::test::push_wakes {
             }] -result [want omemo-$mode-$how 1]
         }
     }
+    foreach mode {clear omemo-modern} {
+        test push-wakes-$mode-background "the app in the background, said to the server (XEP-0352), and its link lost: a message wakes, $mode" {*}$common \
+            -constraints {withServer mongooseRig} -body [string map [list %M $mode] {
+                if {"%M" ne "clear"} { omemo modern }
+                set b [uniq background]
+                cell %M background $JULIET [list $b] { say $b }
+            }] -result [want $mode-background 1]
+    }
+    test push-wakes-held-to-its-end "the link lost with the app open, a message, and nobody back before the server ends the held session: woken then, the message there once" {*}$common \
+        -constraints {withServer mongooseRig} -body {
+            variable Publishes
+            set b [uniq expired]
+            dict remove [cell expired held $JULIET [list $b] {
+                say $b
+                waitFor {[llength $Publishes] > 0} 90000
+            }] late
+        } -result [want held-to-its-end 1]
     # With mod_apush a chat he was in on another device is held back for two
     # minutes: test_push_ours.tcl reads there.
     ::tcltest::testConstraint noApush [expr {![apush]}]
@@ -154,11 +200,14 @@ namespace eval ::test::push_wakes {
             cell room-followed gone $room?join [list $b] { tacky message send -acc $JULIET -chat $room?join -body $b }
         } -result [want room-followed-gone 1]
 
+    # A link lost with the session held, as a wake is to follow it: on
+    # MongooseIM with the app in the background (Known).
+    proc lost {} { if {[::tcltest::testConstraint mongooseRig] && ![::tcltest::testConstraint pushRules]} { return background }; return held }
     test push-wakes-new-token "the phone's token changed: the new node is woken, the old one is not" {*}$common -body {
         register_phone phone2 -replaces phone1
         settle 1000
         set b [uniq token]
-        cell token held $JULIET [list $b] { say $b } phone2
+        cell token [lost] $JULIET [list $b] { say $b } phone2
     } -result [want new-token 1]
 
     test push-wakes-service-away "the push service away for a message and back for the next: the next wakes, nothing is lost" {*}$common -body {
@@ -166,7 +215,7 @@ namespace eval ::test::push_wakes {
         set b1 [uniq away]
         set b2 [uniq again]
         # (`late` counts from the first message.)
-        oneAtLeast [dict remove [cell service-away held $JULIET [list $b1 $b2] {
+        oneAtLeast [dict remove [cell service-away [lost] $JULIET [list $b1 $b2] {
             tacky::xmpp::component close $C
             settle 1500
             say $b1
@@ -181,7 +230,7 @@ namespace eval ::test::push_wakes {
         variable Answer
         set b1 [uniq failed]
         set b2 [uniq next]
-        oneAtLeast [cell service-fails held $JULIET [list $b1 $b2] {
+        oneAtLeast [cell service-fails [lost] $JULIET [list $b1 $b2] {
             set Answer internal-server-error
             say $b1
             settle 3000
@@ -193,7 +242,7 @@ namespace eval ::test::push_wakes {
     test push-wakes-registration-renewed "a publish failed and the server may have dropped the registration unsaid: the session, resumed ten minutes and more after its enable, is woken again" {*}$common -body {
         variable Answer
         set b1 [uniq failed]
-        cell renewed-before held $JULIET [list $b1] {
+        cell renewed-before [lost] $JULIET [list $b1] {
             set Answer internal-server-error
             say $b1
             settle 2000
@@ -204,11 +253,11 @@ namespace eval ::test::push_wakes {
         try {
             [romeo] conn suspend
             waitFor {[[romeo] conn state] eq "suspended"}
-            back held
+            back [lost]
             settle 2000
         } finally { set ::tacky_push::RENEW_MS $was }
         set b2 [uniq renewed]
-        cell renewed held $JULIET [list $b2] { say $b2 }
+        cell renewed [lost] $JULIET [list $b2] { say $b2 }
     } -result [want registration-renewed 1]
 
     test push-wakes-component-goes {the stand-in goes} -constraints {withServer} -body {

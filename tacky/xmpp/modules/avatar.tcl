@@ -160,6 +160,7 @@ tacky::type tacky_avatar {
         # would put its picture on its first message's chat row.
         $client pubsub handler urn:xmpp:avatar:metadata -contacts \
             [mymethod OnMetadataNotification]
+        $client pubsub old urn:xmpp:avatar:metadata ask
         set Styles [$client profileStyles]
         if {$Styles} { $client caps addFeature urn:xmpp:avatar:metadata+notify }
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]

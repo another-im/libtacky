@@ -769,6 +769,12 @@ tacky::type tacky_vcard {
     # publish, included).
     variable V4Queue {}
     variable V4Busy 0
+    # The writes of our vcard-temp likewise (InLine): each reads the card and
+    # writes it back whole, and a second one that read it before the first
+    # had written put it back without the first one's change (a picture and a
+    # name set together, and the picture gone).
+    variable TempQueue {}
+    variable TempBusy 0
     # bare JID -> the XEP-0153 photo hash its presence last carried
     # (PhotoHash), at most MaxHashes of them.
     variable PhotoHashes {}
@@ -804,6 +810,7 @@ tacky::type tacky_vcard {
         # A stranger's card is not taken from an event (pubsub.tcl
         # -contacts); `get` asks anyone's.
         $client pubsub handler $NODE4 -contacts [mymethod OnV4Event]
+        $client pubsub old $NODE4 ask
         $client caps addFeature ${NODE4}+notify
         # XEP-0292 7: the vCard4 namespace itself too.
         $client caps addFeature urn:ietf:params:xml:ns:vcard-4.0
@@ -828,6 +835,34 @@ tacky::type tacky_vcard {
         set V4Queue {}
     }
 
+    # A write of our vcard-temp, begun once the ones before it are answered.
+    # $do ends in Over exactly once, whatever comes of it.
+    method InLine {do} {
+        lappend TempQueue $do
+        $self NextTemp
+    }
+
+    method NextTemp {} {
+        if {$TempBusy || ![llength $TempQueue]} return
+        set TempQueue [lassign $TempQueue do]
+        set TempBusy 1
+        {*}$do
+    }
+
+    method Over {next args} {
+        set TempBusy 0
+        try {
+            if {$next ne ""} { {*}$next {*}$args }
+        } finally {
+            $self NextTemp
+        }
+    }
+
+    # A change to the card as the server holds it, in line: $do makes it.
+    method Change {do onerror without} {
+        $self InLine [mymethod Fetch $do [mymethod Over $onerror] [mymethod Over $without]]
+    }
+
     # Return cached nickname.
     tackymethod nick {args} {
         if {$CachedVCard eq "" && $TempOff} { return [dict get [$self Fields [$client bare]] nickname] }
@@ -841,7 +876,7 @@ tacky::type tacky_vcard {
         array set opts {-command "" -onerror ""}
         array set opts $args
         set opts(-onerror) [tacky_onerror $client vcard set_nick $opts(-command) $opts(-onerror)]
-        $self Fetch [mymethod DoSetNick $opts(-nick) $opts(-command) $opts(-onerror)] \
+        $self Change [mymethod DoSetNick $opts(-nick) $opts(-command) $opts(-onerror)] \
             $opts(-onerror) [mymethod NickWithoutTemp $opts(-nick) $opts(-command) $opts(-onerror)]
     }
 
@@ -864,7 +899,7 @@ tacky::type tacky_vcard {
 
         $client iq request -type set \
             -payload $CachedVCard \
-            -command [mymethod OnNickResult $nick $command $onerror]
+            -command [mymethod Over [mymethod OnNickResult $nick $command $onerror]]
     }
 
     # The older writers where the server offers no vcard-temp (issue #153):
@@ -974,7 +1009,7 @@ tacky::type tacky_vcard {
         foreach field [concat email tel [dict keys $TextFields]] {
             if {[dict exists $args -$field]} { dict set given $field [dict get $args -$field] }
         }
-        $self Fetch [mymethod DoSetFields $given $opts(-command) $opts(-onerror)] \
+        $self Change [mymethod DoSetFields $given $opts(-command) $opts(-onerror)] \
             $opts(-onerror) [mymethod FieldsWithoutTemp $given $opts(-command) $opts(-onerror)]
     }
 
@@ -993,7 +1028,7 @@ tacky::type tacky_vcard {
         dict set CachedVCard children $children
         $client iq request -type set \
             -payload $CachedVCard \
-            -command [mymethod OnFieldsResult $given $command $onerror]
+            -command [mymethod Over [mymethod OnFieldsResult $given $command $onerror]]
     }
 
     # EMAIL/TEL: one element per value, in the order given; an element whose
@@ -1099,7 +1134,7 @@ tacky::type tacky_vcard {
         set opts(-onerror) [tacky_onerror $client vcard set_name $opts(-command) $opts(-onerror)]
         set fields [dict create fn $opts(-fn) given $opts(-given) \
             family $opts(-family) nickname $opts(-nickname)]
-        $self Fetch [mymethod DoSetName $fields $opts(-command) $opts(-onerror)] \
+        $self Change [mymethod DoSetName $fields $opts(-command) $opts(-onerror)] \
             $opts(-onerror) [mymethod NameWithoutTemp $fields $opts(-command) $opts(-onerror)]
     }
 
@@ -1131,7 +1166,7 @@ tacky::type tacky_vcard {
         dict set CachedVCard children $newChildren
         $client iq request -type set \
             -payload $CachedVCard \
-            -command [mymethod OnNameResult $fields $command $onerror]
+            -command [mymethod Over [mymethod OnNameResult $fields $command $onerror]]
     }
 
     method OnNameResult {fields command onerror stanza} {
@@ -1188,7 +1223,7 @@ tacky::type tacky_vcard {
         array set opts $args
         set opts(-onerror) [tacky_onerror $client vcard set_photo $opts(-command) $opts(-onerror)]
         set do [list $opts(-type) $opts(-data) $opts(-command) $opts(-onerror)]
-        $self Fetch [mymethod DoSetPhoto {*}$do] $opts(-onerror) [Answering $opts(-command) ""]
+        $self Change [mymethod DoSetPhoto {*}$do] $opts(-onerror) [Answering $opts(-command) ""]
     }
 
     method reread {} {
@@ -1223,7 +1258,7 @@ tacky::type tacky_vcard {
 
         $client iq request -type set \
             -payload $CachedVCard \
-            -command [mymethod OnPhotoResult $command $onerror]
+            -command [mymethod Over [mymethod OnPhotoResult $command $onerror]]
     }
 
     method OnPhotoResult {command onerror stanza} {
@@ -1871,24 +1906,29 @@ tacky::type tacky_vcard {
             $self AnswerOwn $command
             return
         }
+        $self InLine [mymethod WriteTemp $changes $access $command $onerror]
+    }
+
+    method WriteTemp {changes access command onerror} {
         if {$CachedVCard eq ""} {
             # Dropped since (another write refused, the link lost): never
             # written from nothing over a card not read.
-            set next [mymethod SetTemp $changes $access $command $onerror]
-            $self Fetch $next $onerror $next
+            $self Fetch [mymethod WriteTemp $changes $access $command $onerror] [mymethod Over $onerror] \
+                [mymethod Over [mymethod SetTemp $changes $access $command $onerror]]
             return
         }
         if {[$client pubsub ownFeature $CONVERSION] eq "supported"} {
-            $self Fetch [mymethod SetTempConverted $changes $access $command $onerror] $onerror
+            $self Fetch [mymethod SetTempConverted $changes $access $command $onerror] \
+                [mymethod Over $onerror]
             return
         }
         set card [::tacky::vcardmap::applyTemp $CachedVCard $changes $access]
         if {$card eq $CachedVCard} {
-            $self AnswerOwn $command
+            $self Over [mymethod AnswerOwn $command]
             return
         }
         $client iq request -type set -payload $card \
-            -command [mymethod OnSetTemp $card $command $onerror]
+            -command [mymethod Over [mymethod OnSetTemp $card $command $onerror]]
     }
 
     # The name of $changes written to our vcard-temp, just read again, on a
@@ -1918,12 +1958,12 @@ tacky::type tacky_vcard {
             set converted 0
         }
         if {$converted} {
-            $self AnswerOwn $command
+            $self Over [mymethod AnswerOwn $command]
             return
         }
         set card [::tacky::vcardmap::applyTemp $CachedVCard $names $access]
         $client iq request -type set -payload $card \
-            -command [mymethod OnSetTemp $card $command $onerror]
+            -command [mymethod Over [mymethod OnSetTemp $card $command $onerror]]
     }
 
     method OnSetTemp {card command onerror stanza} {

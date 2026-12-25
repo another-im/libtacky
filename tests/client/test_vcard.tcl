@@ -242,6 +242,53 @@ test vcard-refused-nick-publish-forgets-the-claim {a refused set_nick leaves no 
         list [c vcard nick] [dict get [c vcard get] fetched]
     } -result {{} 0}
 
+# The server of the case below: every vcard-temp iq not yet answered, in the
+# order written, over $::vc_held; a set of $::vc_refuse's nickname is refused.
+proc vc_serve {} {
+    set seen {}
+    while 1 {
+        set iqs [lmap iq [c.conn get_written] {
+            if {[xsearch $iq vCard -ns vcard-temp] eq "" || [xsearch $iq -get @id] in $seen} continue
+            set iq
+        }]
+        if {![llength $iqs]} return
+        # All of them read before any is answered, as on a real link.
+        foreach iq $iqs {
+            lappend seen [xsearch $iq -get @id]
+            if {[xsearch $iq -get @type] eq "get"} {
+                lappend answers [own_vcard_result $iq $::vc_held]
+            } elseif {[xsearch $iq vCard NICKNAME -get body] eq $::vc_refuse} {
+                lappend answers [j iq -type error -id [xsearch $iq -get @id] {
+                    j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                }]
+            } else {
+                set ::vc_held [dict get [xsearch $iq vCard -get node] children]
+                lappend answers [j iq -type result -id [xsearch $iq -get @id]]
+            }
+        }
+        foreach a $answers { c.conn feed $a }
+        set answers {}
+        update
+    }
+}
+
+test vcard-changes-at-once-keep-each-other \
+    {a picture, a nickname and a name asked for at once are all on the server's card at the end, and one refused between them costs the others nothing} \
+    {*}$vcard_common \
+    -body {
+        set ::vc_held {}
+        set ::vc_refuse Bad
+        set ::got {}
+        set ok {apply {{what r} { lappend ::got $what }}}
+        c.conn clear
+        c vcard set_photo -type image/png -data png -command [list {*}$ok photo]
+        c vcard set_nick -nick Bad -command [list {*}$ok bad] -onerror [list {*}$ok refused]
+        c vcard set_fields -org Montague -command [list {*}$ok org]
+        c vcard set_nick -nick Romeo -command [list {*}$ok nick]
+        vc_serve
+        list $::got [lsort [lmap c_ $::vc_held {dict get $c_ tag}]]
+    } -result {{photo refused org nick} {NICKNAME ORG PHOTO}}
+
 test vcard-photo-and-nick-changes-answer-a-wire-request-once \
     {set_nick, set_photo and clear_photo answer a token's one-argument -command or -onerror, as a host's request needs} \
     {*}$vcard_common \

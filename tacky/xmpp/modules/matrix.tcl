@@ -497,6 +497,7 @@ tacky::type tacky_matrix {
         $client iq handler get $::tacky::xmpp::client::matrix::NSM [mymethod OnNativeIq]
         $client pubsub handler $::tacky::xmpp::client::matrix::NSM -allowed [mymethod NotifyFrom] \
             [mymethod OnNodeEvent]
+        $client pubsub old $::tacky::xmpp::client::matrix::NSM hand
         $client bus subscribe $self muc:<MembersChanged> [mymethod OnMucMembers]
         $client bus subscribe $self muc:<RoomInfo> [mymethod OnMucRoomInfo]
         $client bus subscribe $self pubsub:<OwnInfo> [mymethod OnOwnInfo]
