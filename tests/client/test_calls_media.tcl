@@ -1722,6 +1722,18 @@ test media-ice-restart-that-does-not-reconnect-fails {a restart with no connect 
             [xsearch [media_jingle_sent] reason connectivity-error -get tag]
     } -result {1 0 <Failed> {media path failed (ICE/DTLS)} connectivity-error}
 
+test media-the-setup-watch-ends-with-the-setup {a call that connected and is on its way back from a broken path as SETUP_TIMEOUT_MS from its proceed runs out goes on: the watch was for the setup} \
+    {*}$media_env -body {
+        set ::tacky_calls::SETUP_TIMEOUT_MS 300
+        try {
+            set sid [media_live_caller]
+            mockrtc::fire [media_pc $sid] connectionState state connected
+            mockrtc::fire [media_pc $sid] connectionState state connecting
+            after 450 {set ::media_setup_t 1}; vwait ::media_setup_t
+        } finally { set ::tacky_calls::SETUP_TIMEOUT_MS 60000 }
+        list [dict exists [calls_state] $sid] [lsearch -index 0 [calls_events] <Failed>]
+    } -result {1 -1}
+
 test media-ice-restart-not-started-by-the-callee {the callee leaves the restart to the caller: a failed path ends its call as before} \
     {*}$media_env -body {
         set sid tk-ir3

@@ -3081,6 +3081,13 @@ tacky::type tacky_calls {
             new        -
             connecting { return }
             active     {
+                # The setup is over, and its watch: a path that breaks later
+                # has its own (NoteInterrupted, ArmRestartWait).
+                set t [dict get $Calls $sid ring_timer]
+                if {$t ne ""} {
+                    tacky::clock after cancel $t
+                    dict set Calls $sid ring_timer ""
+                }
                 # Back up: on the new credentials, or on the old path by
                 # itself. A restart of ours still waiting for the peer's
                 # answer is let finish: a path that came back by itself in
