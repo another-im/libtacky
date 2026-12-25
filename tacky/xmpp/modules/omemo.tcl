@@ -8046,6 +8046,12 @@ tacky::type tacky_omemo {
                 "whether to go on encrypting in $room is the user's to choose first"
         }
         if {![$self ModePending $room]} return
+        # Asked already by the join we are back with, which its one answer
+        # ends: no bound that fails what waits (muc RejoinAsks).
+        if {![catch {$client muc RejoinAsks $room} once] && $once} {
+            return -code error -errorcode TACKY_OMEMO_NOT_READY \
+                "$room has not said yet whether it is as open as it was"
+        }
         $self AskWhatItIs $room
         $self ChannelWait $room "whether $room is encrypted is not known yet" \
             "the room did not say whether it is encrypted" UNKNOWN

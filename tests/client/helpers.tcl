@@ -15,6 +15,19 @@ package require tacky::testhelpers::mock
 # name a message since 1.3.0 removed `-timestamp`. row_id_of asks a client
 # command directly.
 proc row_id {acc chat ts} { row_id_of [tacky client $acc] $chat $ts }
+
+# $room, joined by $client and known as open, answers the disco#info it was
+# asked with an error: it says no more than it did before. Until the answer
+# what has content waits (muc RejoinAsks).
+proc room_asked_over {client room} {
+    foreach st [$client conn get_written] {
+        if {[dict get $st tag] ne "iq" || [xsearch $st -get @to] ne $room
+                || [xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+        $client conn feed [j iq -type error -from $room -id [xsearch $st -get @id] {
+            j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+    }
+}
 proc row_id_of {client chat ts} { $client message messagestore idAt $chat $ts }
 
 # OTR's long-term DSA key, from a pool: a process makes its first eight for

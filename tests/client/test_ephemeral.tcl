@@ -385,6 +385,7 @@ proc eph_join_room {{bobRole moderator} {bobAffil member}} {
             j status -code 110
         }
     }]
+    room_asked_over $::_client room@muc.example.com
     update
 }
 proc eph_room_msg {id from timer {body ""}} {

@@ -1033,6 +1033,8 @@ tacky::type tacky_message {
             set RoomWalksHeld 0
         }
         $self DoCatchup
+        # An upload asked for before the stream had said that it resumed.
+        foreach chat [dict keys $LobbyDeferred] { $self LobbySoon $chat }
         $self ResumeRoomSyncs
         $self FlushQuiet
     }
@@ -9149,6 +9151,12 @@ tacky::type tacky_message {
         }
         lassign [$self DeriveAddressing $chatJid] msgType toJid fromJid fromRes
         set encMode [$self OutgoingEncMode $chatJid $msgType]
+        # Back in an open room that is only asked whether it still is one
+        # (muc RejoinAsks): the album takes an open room's form, and waits;
+        # it fails with a word should the room be private now (AlbumNext).
+        if {$encMode eq "omemo" && [IsRoomChatJid $chatJid]
+                && ![catch {$client muc RejoinAsks [RoomOfChat $chatJid]} once] && $once
+                && ![catch {$client omemo RoomRule [RoomOfChat $chatJid]} rule] && !$rule} { set encMode "" }
         set caption [string trim [XmlText $opts(-caption)]]
         set mentions [CaptionMentions $opts(-caption) $caption $opts(-mentions)]
         # Every file's SHA-256, now: a path is read here (its copy may be gone
@@ -9294,6 +9302,8 @@ tacky::type tacky_message {
                 [mymethod FailUpload $chatJid $oid $ts] $ts
             return
         }
+        if {[dict getdef $row encryption ""] eq "" && [$self UploadAway $chatJid \
+                [mymethod LobbyUploadGo $chatJid $oid $ts "" album] [mymethod FailUpload $chatJid $oid $ts] $ts]} return
         if {[dict getdef $row encryption ""] ne "omemo" && [$self MustEncrypt $chatJid]} {
             $self FailUpload $chatJid $oid $ts "the channel is encrypted; send the files again"
             return
@@ -10544,6 +10554,8 @@ tacky::type tacky_message {
                 [list $client file SlotFailed $opts(-onerror)]
             return
         }
+        if {[$self UploadAway $chatJid [mymethod LobbyAgain upload_slot $args $opts(-onerror)] \
+                [list $client file SlotFailed $opts(-onerror)]]} return
         lassign [$self DeriveAddressing $chatJid] msgType
         set encMode [$self OutgoingEncMode $chatJid $msgType]
         # No slot for a file in the clear where nothing goes in the clear
@@ -10685,6 +10697,8 @@ tacky::type tacky_message {
                 [list $client file SlotFailed $opts(-onerror)] $opts(-id)
             return
         }
+        if {[$self UploadAway $chatJid [mymethod LobbyAgain upload_file $args $opts(-onerror)] \
+                [list $client file SlotFailed $opts(-onerror)] $opts(-id)]} return
         lassign [$self DeriveAddressing $chatJid] msgType
         set encMode [$self OutgoingEncMode $chatJid $msgType]
         set encrypt [$self UploadEncrypt $encMode $chatJid]
@@ -10753,6 +10767,9 @@ tacky::type tacky_message {
                 [mymethod FailUpload $chatJid $oid $ts] $ts
             return
         }
+        if {$encMode eq "" && [$self UploadAway $chatJid \
+                [mymethod LobbyUploadGo $chatJid $oid $ts "" file $path $att $direct] \
+                [mymethod FailUpload $chatJid $oid $ts] $ts]} return
         if {$encMode ne "omemo" && [$self MustEncrypt $chatJid]} {
             $self FailUpload $chatJid $oid $ts "the channel is encrypted; send the file again"
             return
@@ -10842,6 +10859,7 @@ tacky::type tacky_message {
     # runs once it has), or is encrypted since: the row fails, and nothing
     # more of the file is told or put up.
     method ClearShareStops {chatJid oid ts again} {
+        if {[$self UploadAway $chatJid $again [mymethod FailUpload $chatJid $oid $ts] $ts]} { return 1 }
         if {[$self LobbyPending $chatJid]} {
             $self LobbyDefer $chatJid $again [mymethod FailUpload $chatJid $oid $ts] $ts
             return 1
@@ -11867,6 +11885,9 @@ tacky::type tacky_message {
     # last word on what waited for it.
     method OnRoomRefused {args} {
         set room [jid norm [jid bare [dict get $args -jid]]]
+        if {![$client muc InRoomNow $room] && ![$client muc Meant $room]} {
+            $self AwayOver $room [$client bookmarks JoinErrorText [dict get $args -error]]
+        }
         if {[$client muc InRoomNow $room] || ![dict exists $RoomWaits $room]} return
         dict set RoomAsks $room [list [tacky::clock milliseconds] 1]
         if {[$client muc Meant $room]} {
@@ -11884,6 +11905,7 @@ tacky::type tacky_message {
         set room [dict get $args -jid]
         set text [dict getdef $RoomWaits $room text ""]
         if {$text eq ""} { set text [dict get $args -text] }
+        $self AwayOver $room $text
         $self RoomWaitsOver $room $text [dict get $args -condition]
     }
 
@@ -14902,14 +14924,8 @@ tacky::type tacky_message {
             # Later sends to the chat wait for it (Held), as it would for
             # an earlier one held: it goes when its file is up.
             $self Hold $target $oid $ts
-            set done [mymethod OnForwardUploaded $target $oid $ts $att $header $origBody]
             if {$path ne ""} {
-                $client file upload -id $ts -path $path -name [dict getdef $att name ""] \
-                    -encrypt [$self UploadEncrypt "" $target] \
-                    -hide [$self UploadHideNow $target] \
-                    -peer [$self UploadPeer $target ""] \
-                    -command $done \
-                    -onerror [mymethod OnForwardUploadError $target $oid $ts ""]
+                $self ForwardUp $target $oid $ts $path $att $header $origBody
                 return $ts
             }
             set url [dict get $share url]
@@ -14976,6 +14992,18 @@ tacky::type tacky_message {
         }
         # The forwarded row's stamp, as send answers its own.
         return [lindex $inserted 0]
+    }
+
+    # Our own file of a forward into the clear goes up.
+    method ForwardUp {target oid ts path att header origBody} {
+        if {[$self ClearShareStops $target $oid $ts \
+                [mymethod ForwardUp $target $oid $ts $path $att $header $origBody]]} return
+        $client file upload -id $ts -path $path -name [dict getdef $att name ""] \
+            -encrypt [$self UploadEncrypt "" $target] \
+            -hide [$self UploadHideNow $target] \
+            -peer [$self UploadPeer $target ""] \
+            -command [mymethod OnForwardUploaded $target $oid $ts $att $header $origBody] \
+            -onerror [mymethod OnForwardUploadError $target $oid $ts ""]
     }
 
     # The share of a forward into the clear is on disk (it was, or its
@@ -20943,6 +20971,36 @@ tacky::type tacky_message {
                 reply_id [dict get $row reply_id] reply_to [dict get $row reply_to] \
                 timestamp [dict get $row timestamp] \
                 omemo_profiles [dict get $row omemo_profiles]]
+        }
+    }
+
+    # An upload for an open room we are out of for now (muc AwayOpen), which
+    # may be a private one by the time it has us: 1, and GO runs once its
+    # join has asked it (RoomSaid) or the stream turned out to have kept us
+    # in it; FAIL when the join is refused for good (AwayOver). As LobbyDefer
+    # otherwise.
+    method UploadAway {chatJid go fail {id ""}} {
+        if {![IsRoomChatJid $chatJid]} { return 0 }
+        set room [RoomOfChat $chatJid]
+        if {[catch {$client muc AwayOpen $room} away] || !$away} { return 0 }
+        dict lappend LobbyDeferred $chatJid [list $go $fail $id]
+        catch {$client muc AskRoom $room}
+        return 1
+    }
+
+    # muc: $room has said what it is, as far as it will.
+    method RoomSaid {room} {
+        if {[dict exists $LobbyDeferred $room?join]} { $self LobbySoon $room?join }
+    }
+
+    # No join of $room is to come: what waited for one fails.
+    method AwayOver {room text} {
+        if {![dict exists $LobbyDeferred $room?join]
+                || [catch {$client muc OnlyWasOpen $room} open] || !$open} return
+        set items [dict get $LobbyDeferred $room?join]
+        dict unset LobbyDeferred $room?join
+        foreach it $items {
+            if {[catch {{*}[lindex $it 1] $text} err]} { jlog error "message: $room: $err" }
         }
     }
 

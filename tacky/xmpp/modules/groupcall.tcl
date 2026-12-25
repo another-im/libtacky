@@ -2936,7 +2936,10 @@ tacky::type tacky_groupcall {
             }
         }
         if {$how eq "wait"} {
-            tacky::clock after $SEAL_RETRY_MS [mymethod Post $chat $nodes $msgType $spec [incr tries]]
+            # Back in a room whose join's answer is slow: not counted (muc
+            # RejoinAsks).
+            if {[catch {$client muc RejoinAsks $chat} once] || !$once} { incr tries }
+            tacky::clock after $SEAL_RETRY_MS [mymethod Post $chat $nodes $msgType $spec $tries]
             return
         }
         set id [dict get $spec id]

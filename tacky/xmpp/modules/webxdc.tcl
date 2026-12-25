@@ -517,7 +517,10 @@ tacky::type tacky_webxdc {
                 return
             }
             if {$how eq "wait"} {
-                tacky::clock after $SEAL_RETRY_MS [mymethod Deliver $chat wait $to $msgType $id $content $outside [incr tries]]
+                # Back in a room whose join's answer is slow: not counted
+                # past the first (muc RejoinAsks).
+                if {$tries == 0 || [catch {$client muc RejoinAsks $to} once] || !$once} { incr tries }
+                tacky::clock after $SEAL_RETRY_MS [mymethod Deliver $chat wait $to $msgType $id $content $outside $tries]
                 return
             }
         }

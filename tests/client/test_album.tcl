@@ -62,6 +62,8 @@ proc album_join {room nick} {
             j status -code 110
         }
     }]
+    if {[llength [uplevel 1 {info locals features}]]} return
+    room_asked_over $::_client $room
 }
 
 # A room whose disco#info answers $features once joined.

@@ -1190,18 +1190,25 @@ test room-unheard-public-room-first-line-is-no-slower {a public room joined for 
         list $before $joining $atOnce
     } -result {0 {{while joining}} {{while joining} {once in}}}
 
-test room-unheard-a-room-heard-before-waits-for-nothing {a room whose features this device kept from before (or a restored store did) is not pending at any time: a public one takes the line in the clear at the join as before, with no disco#info answer this time} \
+test room-unheard-a-room-heard-before-waits-for-nothing {a room whose features this device kept from before (or a restored store did): a private one is not pending at any time; an open one is while the join's one question is out (it may have changed while we were away), and takes the line in the clear in the turn of the answer, an error too} \
     {*}$::t::common -body {
         ::t::people; ::t::bookmarked
         c muc KeepFeatures $::t::ROOM $::t::PUBLIC
-        set off [c mux ModePending $::t::ROOM?join]
+        set out [c mux ModePending $::t::ROOM?join]
         ::t::up
         ::t::joinOut
         c message send -chat $::t::ROOM?join -body "kept words"
         ::t::joinIn
-        list $off [c mux ModePending $::t::ROOM?join] [::t::clearBodies] \
+        lappend out [c mux ModePending $::t::ROOM?join] [::t::clearBodies]
+        ::t::roomRefuses remote-server-timeout wait
+        lappend out [c mux ModePending $::t::ROOM?join] [::t::clearBodies] \
             [dict get [c omemo chat_state -jid $::t::ROOM] reason]
-    } -result {0 0 {{kept words}} room_not_eligible}
+        c muc CleanupRoom $::t::ROOM
+        c muc KeepFeatures $::t::ROOM $::t::PRIVATE
+        lappend out [c mux ModePending $::t::ROOM?join]
+        ::t::joinOut
+        lappend out [c mux ModePending $::t::ROOM?join]
+    } -result {0 1 {} 0 {{kept words}} room_not_eligible 0 0}
 
 # -- a row is judged when it leaves ---------------------------------------------------------
 
@@ -1223,7 +1230,7 @@ test room-unheard-row-left-in-the-clear-by-an-older-version-leaves-encrypted {a 
         list $held [::t::sealed] [::t::state XYZZY-old] [::t::wire] [lindex $told 0]
     } -result {{0 {pending {} {}}} 1 {pending omemo {}} {{} {}} pending}
 
-test room-unheard-row-written-for-a-room-known-as-public-leaves-by-what-the-room-is-then {a room this device knew as open, private now: a line written before the join is stamped in the clear by what was kept and waits for the join; the room says at the join that it is members-only and shows every address: the line is judged when it leaves, and leaves under OMEMO} \
+test room-unheard-row-written-for-a-room-known-as-public-leaves-by-what-the-room-is-then {a room this device knew as open, private now: a line written before the join waits for the join, held as one of a room that has not said; the room says at the join that it is members-only and shows every address: the line is judged when it leaves, and leaves under OMEMO} \
     {*}$::t::common -body {
         ::t::people; ::t::bookmarked
         c muc KeepFeatures $::t::ROOM $::t::PUBLIC
@@ -1235,7 +1242,7 @@ test room-unheard-row-written-for-a-room-known-as-public-leaves-by-what-the-room
         ::t::plainSays $::t::PRIVATE
         ::t::joinIn
         list $held [::t::sealed] [::t::state XYZZY-line] [::t::wire]
-    } -result {{0 {pending {} {}}} 1 {pending omemo {}} {{} {}}}
+    } -result {{0 {pending omemo {}}} 1 {pending omemo {}} {{} {}}}
 
 test room-unheard-old-session-s-clear-line-is-made-again {a line the old session wrote in the clear, handed back on a fresh stream, for a room that is private by what it says now: not written again as it was, made again under OMEMO} \
     {*}$::t::common -body {
@@ -1530,3 +1537,183 @@ test room-unheard-clear-lobby-made-private-is-waited-for {a MUX room whose lobby
         list $before $held [::t::sealed] [::t::clearBodies] \
             [lmap u $::t::uploads { string is true -strict [dict get $u -encrypt] }]
     } -result {{none 0} {1 0 0} 1 {} 1}
+
+# -- no word of the room is no "still open" ------------------------------------------
+
+foreach condition {remote-server-timeout forbidden item-not-found service-unavailable} {
+    test room-unheard-changed-room-answers-$condition "an open room changes (104) and its disco#info is answered $condition: that settles nothing; the line, the correction and the file stay, the room is asked again, and what it says then decides. Silent to the end of the wait, the line fails room_unknown; never in the clear" \
+        {*}$::t::common -body {
+            set out {}
+            tacky::clock freeze
+            try {
+                ::t::inOpen
+                ::t::says104
+                c message send -chat $::t::ROOM?join -body "XYZZY-line"
+                ::t::fileTo XYZZY-file.png
+                ::t::roomRefuses $condition
+                lappend out [::t::clearBodies] [llength $::t::uploads] [llength [::t::asked]]
+                tacky::clock advance 5100
+                ::t::settle
+                lappend out [llength [::t::asked]]
+                ::t::plainSays $::t::PRIVATE
+                lappend out [::t::sealed] [lmap u $::t::uploads { dict get $u -encrypt }]
+                # Private now: open again, changed again, and no word at all.
+                ::t::says104
+                ::t::plainSays $::t::PUBLIC
+                ::t::says104
+                c message send -chat $::t::ROOM?join -body "XYZZY-again"
+                for {set i 0} {$i < 32} {incr i} { ::t::roomRefuses $condition; tacky::clock advance 1000; ::t::settle }
+                lappend out [lindex [::t::state XYZZY-again] 0] [lindex [::t::state XYZZY-again] 2] [::t::clearBodies]
+            } finally { tacky::clock thaw -drop }
+            set out
+        } -result {{} 0 0 1 1 1 failed room_unknown {}}
+}
+
+test room-unheard-changed-room-switched-off-goes-in-the-clear {the user's switch comes first: OMEMO off for the chat, the open room changed and answering an error: the line goes at once} \
+    {*}$::t::common -body {
+        ::t::inOpen
+        c omemo set_enabled -jid $::t::ROOM -value 0
+        ::t::says104
+        c message send -chat $::t::ROOM?join -body "my word"
+        ::t::settle
+        set out [list [::t::clearBodies]]
+        ::t::roomRefuses forbidden
+        lappend out [::t::clearBodies]
+    } -result {{{my word}} {{my word}}}
+
+test room-unheard-changed-room-that-does-no-disco-goes-in-the-clear {a room that has us and says that it does no disco#info was never private here: a 104 of it holds a line for the one answer, and the same error lets it go} \
+    {*}$::t::common -body {
+        ::t::people; ::t::bookmarked; ::t::up; ::t::joinOut; ::t::joinIn
+        ::t::roomRefuses service-unavailable
+        c message send -chat $::t::ROOM?join -body "word one"
+        ::t::settle
+        ::t::says104
+        c message send -chat $::t::ROOM?join -body "word two"
+        ::t::settle
+        ::t::roomRefuses service-unavailable
+        ::t::clearBodies
+    } -result {{word one} {word two}}
+
+# -- back after a lost session --------------------------------------------------------
+
+# The stream lost and a fresh one, the room not joined yet.
+proc ::t::again2 {} {
+    c conn fire_disconnect "the link is gone"
+    settle
+    c conn clear
+    set ::t::uploads {}
+    array unset ::t::answered *
+    up
+}
+
+foreach {when} {before after} {
+    test room-unheard-open-room-made-private-while-away-$when "an open room is made private while we have no session; back, a file is sent before the join is out, a line with it, the room answering $when it lets us in: nothing in the clear, no upload before its answer; both go under OMEMO" \
+        {*}$::t::common -body {
+            ::t::inOpen
+            ::t::again2
+            ::t::fileTo XYZZY-file.png
+            set out [llength $::t::uploads]
+            ::t::joinOut
+            c message send -chat $::t::ROOM?join -body "XYZZY-line"
+            ::t::settle
+            if {$when eq "after"} { ::t::joinIn }
+            lappend out [llength $::t::uploads] [llength [::t::toRoom]]
+            ::t::plainSays $::t::PRIVATE
+            if {$when eq "before"} { ::t::joinIn }
+            ::t::settle
+            lappend out [lmap u $::t::uploads { dict get $u -encrypt }] [::t::clearBodies] [lindex [::t::state XYZZY-line] 1]
+        } -result {0 0 0 1 {} omemo}
+}
+
+test room-unheard-open-room-after-a-reconnect {an ordinary open room after a reconnect: its line and file go in the turn its one answer is in, not before; the server slow for 50 s fails nothing and is asked once; no answer at all, they go by what the room was} \
+    {*}$::t::common -body {
+        set out {}
+        tacky::clock freeze
+        try {
+            ::t::inOpen
+            foreach how {answer slow never} {
+                ::t::again2
+                ::t::joinOut
+                ::t::joinIn
+                c message send -chat $::t::ROOM?join -body "word $how"
+                ::t::fileTo XYZZY-file.png
+                if {$how ne "answer"} { for {set i 0} {$i < 50} {incr i} { tacky::clock advance 1000; ::t::settle } }
+                lappend out $how [llength [::t::toRoom]] [llength $::t::uploads] [llength [::t::asked]] [lindex [::t::state "word $how"] 0]
+                if {$how eq "never"} { tacky::clock advance 11000; ::t::settle } else { ::t::plainSays $::t::PUBLIC }
+                lappend out [::t::clearBodies] [lmap u $::t::uploads { string is true -strict [dict get $u -encrypt] }]
+            }
+        } finally { tacky::clock thaw -drop }
+        set out
+    } -result {answer 0 0 1 pending {{word answer}} 0 slow 0 0 1 pending {{word slow}} 0 never 0 0 1 pending {{word never}} 0}
+
+test room-unheard-changed-room-then-a-lost-link {a 104, and the link is lost before the answer: back in the room, an error of it settles nothing either} \
+    {*}$::t::common -body {
+        ::t::inOpen
+        ::t::says104
+        ::t::again2
+        ::t::joinOut
+        ::t::roomRefuses remote-server-timeout wait
+        ::t::joinIn
+        c message send -chat $::t::ROOM?join -body "XYZZY-line"
+        ::t::settle
+        ::t::roomRefuses remote-server-timeout wait
+        set out [list [::t::clearBodies] [lindex [::t::state XYZZY-line] 0] [c muc Restating $::t::ROOM]]
+        c muc AskInfoAgain $::t::ROOM
+        ::t::plainSays $::t::PRIVATE
+        lappend out [::t::sealed] [::t::clearBodies]
+    } -result {{} pending 1 1 {}}
+
+test room-unheard-file-for-a-room-that-will-not-have-us-back {a file for an open room we were in, sent before the join is out; the room refuses us for good: its row fails with a word, nothing went up} \
+    {*}$::t::common -body {
+        ::t::inOpen
+        ::t::again2
+        ::t::fileTo XYZZY-file.png
+        ::t::joinOut
+        ::t::roomRefuses item-not-found
+        c conn feed [j presence -type error -from $::t::ROOM/juliet {
+            j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        ::t::settle
+        set r [lindex [::t::rows] end]
+        list [llength $::t::uploads] [dict get $r server_status] [dict get $r fail_reason]
+    } -result {0 failed upload}
+
+test room-unheard-rejoined-room-that-hides-from-outside {an open room was made private and unlisted while we were away: the join's question from outside is answered item-not-found, which is no "as open as before"; a line in the turn of <Joined> waits for the answer it gives us inside} \
+    {*}$::t::common -body {
+        ::t::inOpen
+        ::t::again2
+        ::t::joinOut
+        ::t::roomRefuses item-not-found
+        c bus subscribe ::t::inside muc:<Joined> {apply {{args} { c message send -chat $::t::ROOM?join -body "XYZZY-line" }}}
+        ::t::joinIn
+        c bus unsubscribe ::t::inside
+        set out [list [llength [::t::toRoom]]]
+        ::t::plainSays $::t::PRIVATE
+        lappend out [::t::sealed] [::t::clearBodies]
+    } -result {0 1 {}}
+
+test room-unheard-album-after-a-reconnect {an album sent while a rejoined open room is asked what it is: still open, it goes as an open room's album, one row, its files up in the clear after the answer; private now, it fails with a word and nothing went up} \
+    {*}$::t::common -body {
+        set out {}
+        set dir [file join /tmp room_unheard_g_[pid]]
+        file mkdir $dir
+        foreach n {1 2} { set f [open $dir/XYZZY-album-$n.png w]; puts -nonewline $f data$n; close $f }
+        try {
+            ::t::inOpen
+            foreach says {PUBLIC PRIVATE} {
+                ::t::again2
+                ::t::joinOut
+                ::t::joinIn
+                set n [llength [::t::rows]]
+                c message send_album -chat $::t::ROOM?join -files [list \
+                    [dict create path $dir/XYZZY-album-1.png] [dict create path $dir/XYZZY-album-2.png]]
+                ::t::settle
+                set held [llength $::t::uploads]
+                ::t::plainSays [set ::t::$says]
+                lappend out $held [expr {[llength [::t::rows]] - $n}] \
+                    [lmap u $::t::uploads { string is true -strict [dict get $u -encrypt] }] \
+                    [dict get [lindex [::t::rows] end] server_status]
+            }
+        } finally { file delete -force $dir }
+        set out
+    } -result {0 1 0 uploading 0 1 {} failed}

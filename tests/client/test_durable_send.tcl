@@ -121,6 +121,7 @@ proc ds_muc_join {room nick} {
     c muc KeepFeatures $room {muc_open}
     c muc join -jid $room -nick $nick
     c.conn feed [ds_muc_presence from $room/$nick]
+    room_asked_over c $room
 }
 
 # Answer the room's archive walk the join started with an empty, complete

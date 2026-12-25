@@ -97,6 +97,7 @@ proc gc_room {args} {
     c muc join -jid $::ROOM -nick me
     foreach pres $args { c.conn feed $pres }
     c.conn feed [gc_presence me -self 1 -jid user@test.example.com/res]
+    room_asked_over c $::ROOM
     c.conn clear
     set ::_emitted {}
 }
@@ -366,11 +367,11 @@ test groupcall-message-to-a-room-being-entered-waits {a call message for a group
         # (A room heard before: gc_room.)
         c muc KeepFeatures $ROOM {muc_open}
         c muc join -jid $ROOM -nick me
-        c.conn clear
         c.groupcall SendToChat $ROOM [j invite -ns urn:xmpp:call-invites:0 -id inv9]
         gc_wait 100
         set early [lmap w [gc_written_to $ROOM] { if {[dict get $w tag] ne "message"} continue; xsearch $w -get @type }]
         c.conn feed [gc_presence me -self 1 -jid user@test.example.com/res]
+        room_asked_over c $ROOM
         gc_wait 100
         set late [lmap w [gc_written_to $ROOM] { if {[dict get $w tag] ne "message"} continue; xsearch $w -get @type }]
         list $early $late
