@@ -3050,8 +3050,14 @@ tacky::type tacky_calls {
         return
     }
 
+    # An error after the peer's session-accept, our own timeout for a peer that
+    # never answered the initiate among them, ends nothing: the call is on.
     method OnInitiateAck {sid stanza} {
         if {[xsearch $stanza -get @type] eq "error"} {
+            if {[dict exists $Calls $sid] && [dict get $Calls $sid accepted]} {
+                jlog inform "call $sid: an error to our session-initiate after its session-accept ignored"
+                return
+            }
             $self TeardownMedia $sid
             $self Finish $sid failed "session-initiate rejected" Failed
         }
