@@ -188,7 +188,7 @@ namespace eval ::test::blocking_int {
     # next message to the session that blocked her.
     test blocking-int-block-then-message-is-not-delivered \
         {once romeo blocks juliet, her message to him never arrives; a control message before proves the path} \
-        {*}$common -constraints {withServer notOpenfire} \
+        {*}$common -constraints {withServer notPlainOpenfire} \
         -body {
             variable ROMEO
             variable JULIET

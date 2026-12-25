@@ -307,7 +307,7 @@ namespace eval ::test::mds_int {
     # id the node's item names.
     test mds-int-chat-read-on-a-reaches-b-and-a-foreign-client \
         {what A reads in a 1:1 chat moves B's read point, and a Conversations-like client fetching the node finds the chat's bare JID, our bare JID as `by` and the archive's stanza-id of that message, in a whitelist node} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             variable JULIET
             variable B
@@ -447,7 +447,7 @@ namespace eval ::test::mds_int {
     # Not on Openfire: as above.
     test mds-int-a-reply-on-a-reads-the-chat-for-b-and-a-foreign-client \
         {a reply sent on A publishes the contact's message above it as the read point, which B takes; the reply's carbon does not move B past it} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             variable JULIET
             variable B
@@ -590,7 +590,7 @@ namespace eval ::test::mds_int {
     # 1:1 message, which Openfire does not stamp (as the 1:1 cases above).
     test mds-int-inactive-b-takes-every-room-read \
         {B inactive while A reads two rooms and a 1:1: once B is active every chat is read on B up to A's point} \
-        {*}$common -constraints {withServer notMongoose notOpenfire} -body {
+        {*}$common -constraints {withServer notMongoose notPlainOpenfire} -body {
             variable ROMEO
             variable JULIET
             variable ROOM

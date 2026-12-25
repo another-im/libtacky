@@ -29,8 +29,9 @@ xmpp.component.permission = blacklist
 xmpp.component.defaultSecret = ${XMPP_COMPONENT_SECRET}
 # the server's admins (XEP-0157), as on the other rigs
 admin.authorizedJIDs = admin@${DOMAIN},romeo@${DOMAIN},stka@${DOMAIN}
-# who may make nodes at pubsub.<domain>: stka, the stickers' catalogue
-xmpp.pubsub.sysadmin.jid = admin@${DOMAIN},stka@${DOMAIN}
+# only the admin makes nodes at pubsub.<domain> in the image: here anybody,
+# as on the other rigs (communities, the stickers' catalogue)
+xmpp.pubsub.create.anyone = true
 log.debug.enabled = ${OPENFIRE_DEBUG:-false}
 PROPS
   if [ -n "${XMPP_OFFLINE-}" ]; then

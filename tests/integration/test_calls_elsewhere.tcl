@@ -171,7 +171,7 @@ namespace eval ::test::calls_elsewhere_int {
     # XEP-0353 message never reaches a session that was away.
     test calls-elsewhere-int-a-phone-off-the-stream-reads-the-pcs-answer-from-the-archive \
         {the phone off the stream when the call came (the propose went to the PC alone), the PC declines; the phone's next session reads both from the archive and ends the call as declined on another device without ringing} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             variable JULIET
             set sid [call]
@@ -185,7 +185,7 @@ namespace eval ::test::calls_elsewhere_int {
     # notOpenfire: as above.
     test calls-elsewhere-int-a-phone-off-the-stream-reads-the-callers-retract \
         {the phone off the stream, Romeo gives up before anyone answers; the phone's next session reads the propose and the retract and logs a missed call, ringing nothing} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             set sid [call]
             tacky calls hangup -acc $ROMEO -sid $sid
@@ -198,7 +198,7 @@ namespace eval ::test::calls_elsewhere_int {
     # notOpenfire: as above.
     test calls-elsewhere-int-a-phone-off-the-stream-rings-a-call-still-ringing \
         {the phone off the stream when the call came, nobody has answered yet: its next session rings it from the archive, and the PC's decline then stops it} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             variable JULIET
             set sid [call]
@@ -266,7 +266,7 @@ namespace eval ::test::calls_elsewhere_int {
     # notOpenfire: as above.
     test calls-elsewhere-int-a-phone-off-the-stream-reads-the-pcs-cancelled-call \
         {the phone off the stream: the PC calls Romeo and gives up; the phone's next session logs the cancelled outgoing call from the archive} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             variable JULIET
             set sid [callOut]
@@ -280,7 +280,7 @@ namespace eval ::test::calls_elsewhere_int {
     # notOpenfire: as above.
     test calls-elsewhere-int-a-phone-off-the-stream-reads-the-pcs-declined-call \
         {the phone off the stream: the PC calls Romeo, Romeo declines; the phone's next session logs it declined, outgoing} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             set sid [callOut]
             tacky calls reject -acc $ROMEO -sid $sid
@@ -293,7 +293,7 @@ namespace eval ::test::calls_elsewhere_int {
     # notOpenfire: as above.
     test calls-elsewhere-int-a-phone-off-the-stream-reads-an-old-missed-call \
         {the phone off the stream longer than a ring: Romeo calls and gives up, the PC never answers; the phone's next session logs the missed call from the archive, ringing nothing} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             set ring $::tacky_calls::RING_TIMEOUT_MS
             set ::tacky_calls::RING_TIMEOUT_MS 2000
@@ -312,7 +312,7 @@ namespace eval ::test::calls_elsewhere_int {
     # notOpenfire: as above.
     test calls-elsewhere-int-a-phone-off-the-stream-reads-an-old-call-the-pc-declined \
         {the phone off the stream longer than a ring: the PC declined Romeo's call; the phone's next session logs it as declined on another device} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             variable JULIET
             set ring $::tacky_calls::RING_TIMEOUT_MS
@@ -369,7 +369,7 @@ namespace eval ::test::calls_elsewhere_int {
     # notOpenfire: as above.
     test calls-elsewhere-int-callee-offline-rings-when-it-comes-back \
         {Juliet offline on every device when Romeo calls; she connects while he still rings: her session rings the call (<Incoming>), and her decline reaches Romeo} \
-        {*}$offline -constraints {withServer notOpenfire} -body {
+        {*}$offline -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             variable JULIET
             julietOff
@@ -383,9 +383,13 @@ namespace eval ::test::calls_elsewhere_int {
         } -result {0 {{declined in}}}
 
     # notOpenfire: as above.
+    # An offline store hands over the propose and its retract live, one after
+    # the other: the ring begins and ends in one go there (calls.tcl
+    # HandleJmiPropose: better than a call missed for a clock set wrong).
+    set flash [expr {[info exists ::env(XMPP_OPENFIRE_OURS)] ? 1 : 0}]
     test calls-elsewhere-int-callee-offline-caller-gave-up-is-missed \
         {Juliet offline on every device when Romeo calls and hangs up; her next session logs a missed call (row and notify <MissedCall> retracted), ringing nothing} \
-        {*}$offline -constraints {withServer notOpenfire} -body {
+        {*}$offline -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             variable JULIET
             julietOff
@@ -400,12 +404,12 @@ namespace eval ::test::calls_elsewhere_int {
             list [rows $j $ROMEO $sid] [holds $j $sid] \
                 [expr {$::test::calls_elsewhere_int::IncomingSid eq $sid}] \
                 $::test::calls_elsewhere_int::Missed
-        } -match glob -result [list {{missed in}} 0 0 "{* retracted}"]
+        } -match glob -result [list {{missed in}} 0 $flash "{* retracted}"]
 
     # notOpenfire: as above.
     test calls-elsewhere-int-callee-offline-past-the-ring-is-missed \
         {Juliet offline longer than a ring; Romeo's call rang out unanswered: her next session logs it missed (the row; no notify <MissedCall> for history older than a ring), ringing nothing} \
-        {*}$offline -constraints {withServer notOpenfire} -body {
+        {*}$offline -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             variable JULIET
             set ring $::tacky_calls::RING_TIMEOUT_MS
@@ -450,7 +454,7 @@ namespace eval ::test::calls_elsewhere_int {
     # notOpenfire: as above.
     test calls-elsewhere-int-callee-offline-a-contact-rings-with-strangers-off \
         {strangers off, Romeo and Juliet mutual contacts: Juliet offline when Romeo calls, she connects while he still rings: her session rings the call} \
-        {*}$offline -constraints {withServer notOpenfire} -body {
+        {*}$offline -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             variable JULIET
             server_befriend $ROMEO $JULIET
