@@ -5566,7 +5566,8 @@ tacky::type tacky_message {
             }
         }
         if {$tier eq ""} { return 0 }
-        foreach row [$messagestore markRemoteStatus $chatJid $targetId $tier] {
+        set from [$self PmReaderFrom $chatJid $targetId {*}[$self PmReader $chatJid $stanza]]
+        foreach row [$messagestore markRemoteStatus $chatJid $targetId $tier $from] {
             $client emit message <Status> -jid $chatJid \
                 -timestamp [dict get $row timestamp] {*}[StatusMoved $row]
         }
@@ -5575,6 +5576,43 @@ tacky::type tacky_message {
             $self PeerRead $chatJid $targetId [expr {$at eq "" ? [tacky::clock microseconds] : $at}] 0
         }
         return 1
+    }
+
+    # Who sent a marker in a room's private chat: {occupantId since}, since
+    # when they have held the nick (live only), or {} for another chat and
+    # for a room that vouches for nobody.
+    method PmReader {chatJid stanza} {
+        if {![IsMucChatJid $chatJid] || [IsRoomChatJid $chatJid]} { return {} }
+        set occ [$self OccupantIdOf $stanza]
+        if {$occ eq ""} { return {} }
+        set from [xsearch $stanza -get @from]
+        list $occ [$self LiveNickSender [jid bare $chatJid] [jid resource $from] $stanza 1]
+    }
+
+    # The stamp from which on ours in a room's private chat, up to the one
+    # $targetId names, were sent to the occupant $occ, whose marker covers
+    # those alone: a nick is left and taken again, and what went to its
+    # holder before is not read by the next. 0, all of them, while nobody
+    # else wrote in the chat before that one. Else since
+    # $occ came under the nick or first wrote there after the other did,
+    # the earlier; neither known, none is theirs.
+    method PmReaderFrom {chatJid targetId {occ ""} {since ""}} {
+        if {$occ eq ""} { return 0 }
+        set target [$messagestore markerTargetTs $chatJid $targetId]
+        if {$target eq ""} { return 0 }
+        set room [jid bare $chatJid]
+        set before [$messagestore newestOfOthers $chatJid $occ $target]
+        while {[llength $before] && [$client muc SameOccupant $room $occ [lindex $before 1]]} {
+            set before [$messagestore newestOfOthers $chatJid $occ [lindex $before 0]]
+        }
+        if {![llength $before]} { return 0 }
+        set other [lindex $before 0]
+        set known [lmap at [list $since [$messagestore oldestPeerAfter $chatJid $other]] {
+            if {$at eq ""} continue
+            set at
+        }]
+        if {![llength $known]} { return 9223372036854775807 }
+        expr {max($other + 1, [tcl::mathfunc::min {*}$known])}
     }
 
     # A 1:1 chat's peer is
@@ -5630,7 +5668,10 @@ tacky::type tacky_message {
         set from [xsearch $msgNode -get @from]
         set own [expr {$from ne "" && [jid valid $from]
             && [jid norm [jid bare $from]] eq [jid norm [jid bare [$client cget -jid]]]}]
-        dict create verdict marker timestamp $ts tier $tier target_id $targetId own $own
+        set r [dict create verdict marker timestamp $ts tier $tier target_id $targetId own $own]
+        set reader [if {!$own} {$self PmReader $chatJid $msgNode}]
+        if {[llength $reader]} { dict set r pm_reader $reader }
+        return $r
     }
 
     # An occupant's XEP-0333 `displayed` marker in a room, as a `marker`
@@ -5758,7 +5799,8 @@ tacky::type tacky_message {
             }
             return
         }
-        foreach row [$messagestore markRemoteStatus $chatJid $targetId [dict get $r tier]] {
+        set from [$self PmReaderFrom $chatJid $targetId {*}[dict getdef $r pm_reader {}]]
+        foreach row [$messagestore markRemoteStatus $chatJid $targetId [dict get $r tier] $from] {
             if {$hold} {
                 set ts [dict get $row timestamp]
                 set was [expr {[dict exists $SyncStatus $chatJid $ts]
