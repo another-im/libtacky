@@ -13809,8 +13809,16 @@ tacky::type tacky_message {
             $self MarkOutgoingFailed $chatJid $oid encrypt
             return
         }
-        # Written before the user set the chat to OpenPGP: under that now.
+        # Written before the user set the chat to OpenPGP: under that now. Not
+        # with the link of a file that went up without encryption (as above).
         if {[$self NotOpenpgp $chatJid $encMode]} {
+            if {$encMode eq "" && $dbRow ne "" && [RowCarriesClearFile $dbRow]} {
+                jlog warn "RetrySend $chatJid oid=$oid: written in the clear, the chat is set to OpenPGP now, and\
+                    its file went up unencrypted; failed rather than sent"
+                $self MarkOutgoingFailed $chatJid $oid encrypt 0 \
+                    "this chat is set to OpenPGP now, and the file was uploaded without encryption: send it again"
+                return
+            }
             set encMode openpgp
             if {$dbRow ne ""} {
                 dict set dbRow encryption openpgp

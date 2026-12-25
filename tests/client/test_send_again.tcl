@@ -366,4 +366,28 @@ foreach how {clear v2 legacy openpgp} {
         }] -result {1 1}
 }
 
+# -- the chat's encryption changed while a row waited -------------------------------
+
+# A waiting row stamped ENC with a file at URL, the chat under OpenPGP by now, its
+# turn come: {status encryption fail_reason words} and how many went out.
+proc ::again::fileUnderOpenpgp {enc url} {
+    variable BOB; variable acc
+    set m $::_client
+    $m message messagestore store [list [dict create timestamp [tacky::clock microseconds] chat_jid $BOB \
+        from_jid $acc body $url server_id "" own_id waits-1 origin_id waits-1 encryption $enc server_status pending \
+        attachments [list [dict create url $url name a.png size 5 mime image/png type image path ""]]]]
+    $m message RetrySend [$m message messagestore rowByOwnId $BOB waits-1]
+    set r [$m message messagestore rowByOwnId $BOB waits-1]
+    list [lmap k {server_status encryption fail_reason fail_text} { dict get $r $k }] [llength [messages]]
+}
+foreach {what enc url result} [list \
+    up-in-the-clear "" https://up.example/a.png \
+        {{failed {} encrypt {this chat is set to OpenPGP now, and the file was uploaded without encryption: send it again}} 0} \
+    up-encrypted "" $::again::Keyed {{pending openpgp {} {}} 1} \
+    written-under-openpgp openpgp https://up.example/a.png {{pending openpgp {} {}} 1}] {
+    test send-again-a-file-in-a-chat-set-to-openpgp-since-$what \
+        "a file's message that waited until its chat was set to OpenPGP ($what): a link to an upload without encryption, written before, is not sent and the row says to send the file again; any other goes under OpenPGP" \
+        {*}$common -body [list ::again::under openpgp [list ::again::fileUnderOpenpgp $enc $url]] -result $result
+}
+
 cleanupTests
