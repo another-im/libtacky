@@ -317,6 +317,14 @@ tacky::type tacky_client {
     variable CallKeepTimer ""
     variable CallKeepLast ""
     variable CallKeepOwn {}
+    # 1 while the account's archive is walked, whose end writes it all; and 1
+    # once this client saw such an end: before it the roster, the rooms and
+    # our device are half known, and what the last lock wrote is better.
+    variable CallKeepWalks 0
+    variable CallKeepKnown 0
+    # The rooms' lines the host was told of here, {chat server_id id} ->
+    # whether as a mention, the newest TOLD_MAX of them.
+    variable CallKeepRooms {}
 
     # What the call tier dropped (MessageChain): every message calls did not
     # take, and of those the ones with no <body/>, which a server's archive
@@ -1016,7 +1024,10 @@ tacky::type tacky_client {
             $iq handler set jabber:iq:roster [mymethod CallRosterPush]
         } elseif {$options(-tier) eq "full" && $options(-call-store) ne "" && !$options(-store-throwaway)} {
             $bus subscribe $self message:<New> [mymethod CallKeepNew]
+            $bus subscribe $self notify:<Notify> [mymethod CallKeepTold]
+            $bus subscribe $self message:<CatchupStarted> [mymethod CallKeepWalking 1]
             $bus subscribe $self message:<CatchupDone> [mymethod CallKeepWalked]
+            foreach event {<Disconnect> <Interrupted>} { $bus subscribe $self $event [mymethod CallKeepWalking 0 -jid ""] }
             foreach event {roster:<Changed> bookmarks:<Changed> mucsub:<Changed> muc:<Joined> muc:<Left>
                     omemo:<IdentityReady> chatmail:<Verified>} {
                 $bus subscribe $self $event [mymethod CallKeepSoon hints]
@@ -2922,6 +2933,10 @@ tacky::type tacky_client {
             set told [::tacky::callinbox::told_add $told \
                 [::tacky::callinbox::told_key $salt $chat $sid $id] 0]
         }
+        # The rooms' lines the host was told of (CallKeepTold).
+        dict for {line mention} $CallKeepRooms {
+            set told [::tacky::callinbox::told_add $told [::tacky::callinbox::told_key $salt {*}$line] $mention]
+        }
         dict for {key sid} $points {
             set told [::tacky::callinbox::read_mark $told [::tacky::callinbox::told_key $salt $key $sid ""]]
         }
@@ -3260,6 +3275,18 @@ tacky::type tacky_client {
         if {[::tacky::callinbox::newer_cursor $cs [jid bare $options(-jid)] $sid $ts]} { return [list $sid $ts] }
     }
 
+    # A walk of the account's archive ended, read through or not (message.tcl
+    # SettleCatchup; not one the link cut): what it filed and what the
+    # sign-in taught is written once committed. From the first on the hints
+    # are known.
+    method CallInboxWalked {} {
+        if {$options(-tier) ne "full" || $options(-call-store) eq "" || $options(-store-throwaway)} return
+        set CallKeepWalks 0
+        set CallKeepKnown 1
+        $self CallKeepSoon hints
+        $self CallKeepSoon filed
+    }
+
     # All the call tier starts from, as the main tier closes, in one commit
     # (tacky_type DemoteClients). The cursor alone where the rest fails.
     method CallInboxLeave {} {
@@ -3285,24 +3312,44 @@ tacky::type tacky_client {
         set CallKeepTimer [$self after $wait [mymethod CallKeepNow]]
     }
 
+    # A 1:1 message of another's is what the locked tier would tell again; a
+    # room's line, where it rang (CallKeepTold).
     method CallKeepNew {args} {
-        $self CallKeepSoon filed
-        # Whoever we wrote to is no stranger (the hints' `known`).
-        set row [dict getdef $args -message {}]
-        if {[dict getdef $row own_id ""] ne ""} {
-            set chat [dict getdef $args -jid ""]
-            if {![dict exists $CallKeepOwn $chat]} {
-                dict set CallKeepOwn $chat 1
-                $self CallKeepSoon hints
-            }
+        set chat [dict getdef $args -jid ""]
+        if {[string match {*\?join} $chat]} return
+        if {[dict getdef [dict getdef $args -message {}] own_id ""] eq ""} {
+            $self CallKeepSoon filed
+        } elseif {![dict exists $CallKeepOwn $chat]} {
+            # Whoever we wrote to is no stranger (the hints' `known`).
+            dict set CallKeepOwn $chat 1
+            $self CallKeepSoon hints
         }
     }
 
-    # A walk's end: what it filed, and at the account's, with every module's
-    # first answers in, what the sign-in taught.
-    method CallKeepWalked {args} {
+    # A room's line that rang: one the account's archive may keep too, as a
+    # followed room's event.
+    method CallKeepTold {args} {
+        set chat [dict getdef $args -jid ""]
+        if {![string match {*\?join} $chat] || [dict getdef $args -edited 0]} return
+        set line [list [string range $chat 0 end-5] [dict getdef $args -server_id ""] [dict getdef $args -id ""]]
+        dict set CallKeepRooms $line [string is true -strict [dict getdef $args -mention 0]]
+        set max $::tacky::callinbox::TOLD_MAX
+        if {[dict size $CallKeepRooms] > $max} { set CallKeepRooms [lrange $CallKeepRooms end-[expr {2 * $max - 1}] end] }
         $self CallKeepSoon filed
-        if {[dict getdef $args -jid ""] eq ""} { $self CallKeepSoon hints }
+    }
+
+    method CallKeepWalking {on args} {
+        if {[dict getdef $args -jid ""] eq ""} { set CallKeepWalks $on }
+    }
+
+    # The end of the account's walk, one the link cut too (CallInboxWalked
+    # has the others); or a chat's, of what was filed outside of one (the
+    # locked tier's own rows, at the unlock).
+    method CallKeepWalked {args} {
+        if {[dict getdef $args -jid ""] eq ""} {
+            set CallKeepWalks 0
+        }
+        if {!$CallKeepWalks} { $self CallKeepSoon filed }
     }
 
     method CallKeepNick {args} {
@@ -3323,6 +3370,8 @@ tacky::type tacky_client {
             return
         }
         set what $CallKeepWhat
+        # Hints wait for the first walk's end, whose event asks again.
+        if {!$CallKeepKnown} { dict unset what hints }
         set CallKeepWhat [dict remove $CallKeepWhat {*}[dict keys $what]]
         set CallKeepLast [tacky::clock milliseconds]
         if {![dict size $what]} return

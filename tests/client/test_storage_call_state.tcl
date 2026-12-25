@@ -4129,9 +4129,10 @@ test kill-whom-we-met-while-open-is-known-to-the-locked-tier \
     {*}$tiers_env -body {
         closetest_open $K1 $K2
         set ::tacky_client::CALL_KEEP_MS 50
-        set a [callstate_ready alice@example.com]
+        set a [walktest_full_with_cursor]
         callstate_roster $a
         killtest_wait 150
+        walktest_run_complete $a
         t setting set -key messages_from_strangers -value 0
         keep_roster_push $a friend@example.com
         $a message send -chat written@example.com -body hello
@@ -4290,3 +4291,76 @@ test kill-what-is-written-is-one-commit-and-tried-again \
         }
         set out
     } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result {1 s1 2 s2}
+
+test kill-a-rooms-line-that-rang-is-told \
+    {a room's line the host was told of is in the record the locked tier starts from, by the room's bare JID; one it was not told of asks for no write} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set ::tacky_client::CALL_KEEP_MS 50
+        set a [walktest_full_with_cursor]
+        killtest_wait 150
+        walktest_run_complete $a
+        killtest_wait 300
+        killtest_count $a
+        $a emit message <New> -jid room@muc.example.com?join -message {own_id {}}
+        killtest_wait 300
+        set out $::killtest_writes
+        $a emit notify <Notify> -jid room@muc.example.com?join -timestamp 1 -server_id R1 -id r1 -mention 1
+        killtest_wait 300
+        set cs [$a cget -call-store]
+        set salt [dict get [::tacky::callinbox::hints $cs alice@example.com] salt]
+        lappend out $::killtest_writes [dict getdef [::tacky::callinbox::told $cs alice@example.com] keys \
+            [::tacky::callinbox::told_key $salt room@muc.example.com R1 r1] none]
+    } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result {0 1 1}
+
+test kill-hints-wait-for-the-first-walks-end \
+    {a contact pushed before the session's archive was read asks for no hints; the walk's end writes them} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set ::tacky_client::CALL_KEEP_MS 50
+        set a [callstate_ready alice@example.com]
+        set cs [$a cget -call-store]
+        keep_roster_push $a friend@example.com
+        killtest_wait 400
+        set out [llength [::tacky::callinbox::hints $cs alice@example.com]]
+        walktest_full_with_cursor
+        killtest_wait 150
+        walktest_run_complete $a
+        killtest_wait 400
+        lappend out [expr {[llength [::tacky::callinbox::hints $cs alice@example.com]] > 0}]
+    } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result {0 1}
+
+test kill-hints-do-not-take-a-cut-walk-for-the-end \
+    {the link drops with the first walk under way: what the last lock wrote still stands} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set ::tacky_client::CALL_KEEP_MS 50
+        set a [callstate_ready alice@example.com]
+        keep_roster_push $a friend@example.com
+        $a OnInterrupted ""
+        killtest_wait 400
+        llength [::tacky::callinbox::hints [$a cget -call-store] alice@example.com]
+    } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result 0
+
+test kill-told-live-after-an-unlock-is-not-told-again \
+    {locked and unlocked on the kept stream, a message told live, then the app killed: the locked walk does not tell it again} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set ::tacky_client::CALL_KEEP_MS 50
+        set a [walktest_full_with_cursor]
+        killtest_wait 150
+        walktest_run_complete $a
+        killtest_wait 200
+        t storage close_main
+        t storage unlock -mainKey $K2
+        set f [t client alice@example.com]
+        $f conn feed [killtest_live 1 s1]
+        killtest_wait 200
+        walktest_run_complete $f
+        killtest_wait 400
+        set cs [$f cget -call-store]
+        set salt [dict get [::tacky::callinbox::hints $cs alice@example.com] salt]
+        list [$f tier] [lindex [walktest_cursor alice@example.com] 0] [dict exists \
+            [::tacky::callinbox::told $cs alice@example.com] keys \
+            [::tacky::callinbox::told_key $salt peer@example.com s1 m1]]
+    } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result {full s1 1}
