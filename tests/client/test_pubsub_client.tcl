@@ -330,6 +330,15 @@ test pubsub-client-the-questions-go-out-eight-at-a-time \
         lappend counts [llength [pc_asked]] [llength [lsort -unique [pc_asked]]]
     } -result {8 9 20 20}
 
+test pubsub-client-an-old-event-of-a-node-read-whole \
+    {a node its module reads whole (the shared items): a contact's old event asks for it, our own does not} \
+    {*}$old_env -body {
+        $::_client pubsub old urn:x:one contacts
+        pc_old $ROMEO urn:x:one $BEFORE [pc_item urn:x:one old]
+        pc_old $ME urn:x:one $BEFORE [pc_item urn:x:one old]
+        list $::pc_seen [pc_asked]
+    } -result {{} {{romeo@test.example.com urn:x:one}}}
+
 test pubsub-client-an-old-event-a-module-reads-anyway \
     {a node whose module wants old events too (a blog, megolm's keys) gets them} \
     {*}$old_env -body {

@@ -74,6 +74,9 @@
 #                                     session has had no word of it from
 #                                     that publisher (our own account or a
 #                                     contact). Each node of `keeps` is one
+#     $client pubsub old $node contacts   the same, a contact's alone: a node
+#                                     its module reads whole on any event,
+#                                     and our own at each <Ready>
 #     $client pubsub old $node hand   the handler gets it all the same: it
 #                                     reads the node itself (megolm), or an
 #                                     item is news whenever it comes (a blog)
@@ -449,7 +452,8 @@ tacky::type tacky_pubsub {
         set old [expr {[info exists Old($node)] ? $Old($node) : ""}]
         if {$old ne "hand" && [$self ForSessionBefore [xsearch $out -get @to]]} {
             jlog debug "Passing over a $node event of '$from' for a session of before"
-            if {$old eq "ask" && ![info exists Seen($node,$pub)] && [$self IsContact $from]
+            if {$old in {ask contacts} && ![info exists Seen($node,$pub)] && [$self IsContact $from]
+                    && !($old eq "contacts" && [jid fromMe $from [$client cget -jid]])
                     && ![dict exists $Asks [list $node $pub]]} {
                 dict set Asks [list $node $pub] 0
                 $self AskLater

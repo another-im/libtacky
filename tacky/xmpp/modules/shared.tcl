@@ -109,6 +109,7 @@ tacky::type tacky_shared {
         set Styles [$client profileStyles]
         foreach aud $AUDIENCES {
             $client pubsub handler $BASE/$aud -contacts [mymethod OnEvent $aud]
+            $client pubsub old $BASE/$aud contacts
             if {$Styles} { $client caps addFeature $BASE/$aud+notify }
         }
         $client bus subscribe $self <Ready> [mymethod OnReady]
