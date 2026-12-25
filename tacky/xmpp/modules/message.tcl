@@ -18981,6 +18981,7 @@ tacky::type tacky_message {
             new {
                 # (A direct file's announcement: onto its session's row, as live.)
                 set msg [dict get $r msg]
+                if {$gateway} { dict set msg contact_archive 1 }
                 if {![$self MergeP2pAnnouncement $chatJid msg]} { lappend toStore $msg }
             }
             unreadable {
@@ -19580,7 +19581,7 @@ tacky::type tacky_message {
                     && ![IsMucChatJid $chatJid]} {
                 set fromJid [NormalizeAuthorJid $chatJid [xsearch $msgNode -get @from]]
                 set moved [$messagestore adoptArchiveId $chatJid $serverId [lindex $ids 2] $fromJid \
-                    [xsearch $msgNode body -get body]]
+                    [xsearch $msgNode body -get body] $ts]
                 if {$moved ne "" && [lindex $moved 1] eq ""} {
                     jlog debug "MAM: $chatJid's row from $fromJid, stored live with no stanza-id, takes the archive's '$serverId'"
                 } elseif {$moved ne ""} {
@@ -19737,7 +19738,7 @@ tacky::type tacky_message {
         set inner ""
         foreach node [xsearch $msgNode stanza-id -ns urn:xmpp:sid:0] {
             set by [xsearch $node -get @by]
-            if {$by ne "" && [jid matches-bare $by $me]} { set inner [xsearch $node -get @id] }
+            if {[jid valid $by] && [jid matches-bare $by $me]} { set inner [xsearch $node -get @id] }
         }
         set from [xsearch $msgNode -get @from]
         if {$from eq "" || ![jid valid $from]} { return "" }
@@ -19765,7 +19766,7 @@ tacky::type tacky_message {
                 if {$node eq ""} continue
                 set names 0
                 foreach sid [xsearch $node stanza-id -ns urn:xmpp:sid:0] {
-                    if {[xsearch $sid -get @id] eq $serverId
+                    if {[xsearch $sid -get @id] eq $serverId && [jid valid [xsearch $sid -get @by]]
                             && [jid matches-bare [xsearch $sid -get @by] $me]} { set names 1 }
                 }
                 if {!$names} continue
@@ -19835,7 +19836,7 @@ tacky::type tacky_message {
     method RoomCopyOwnOrHold {chatJid stanza} {
         regsub {\?join$} $chatJid {} room
         foreach sid [xsearch $stanza stanza-id -ns urn:xmpp:sid:0] {
-            if {[jid matches-bare [xsearch $sid -get @by] $room]} {
+            if {[jid valid [xsearch $sid -get @by]] && [jid matches-bare [xsearch $sid -get @by] $room]} {
                 $self ArchivedOwnOrHold $chatJid [xsearch $sid -get @id] $stanza
                 return
             }
@@ -23047,7 +23048,7 @@ tacky::type tacky_message {
         set ids {}
         foreach node [xsearch $msgNode stanza-id -ns urn:xmpp:sid:0] {
             set by [xsearch $node -get @by]
-            if {$by ne "" && [jid matches-bare $by $owner]} {
+            if {[jid valid $by] && [jid matches-bare $by $owner]} {
                 lappend ids [xsearch $node -get @id]
             }
         }
@@ -25455,7 +25456,7 @@ proc CanonicalStanza {node me} {
                 if {[string tolower [xsearch $c -get @from]] eq $domain} continue
             }
             {urn:xmpp:sid:0 stanza-id} {
-                if {[jid matches-bare [xsearch $c -get @by] $me]} continue
+                if {[jid valid [xsearch $c -get @by]] && [jid matches-bare [xsearch $c -get @by] $me]} continue
             }
         }
         set c

@@ -121,6 +121,10 @@ tacky::type tacky_messagestore {
     # stamp has to keep its order in. A millisecond, against the clocks'
     # five minutes a later copy is forgiven (message.tcl ResumeSkewUs).
     typevariable BelowRunUs 1000
+    # How far apart two messages under one id of the sender's may be stamped
+    # and be one: twelve hours, the longest night offline a server keeps an
+    # unacked stanza through, or a sender an unacked send.
+    typevariable SameIdUs 43200000000
     # The placeholders a later copy of their message is read for
     # (reconcile's and knownArchiveId's `sealed`, sealedOpened): `sealed`,
     # the peek's, and `unknown_sender`, a room's message from a sender the
@@ -553,14 +557,17 @@ tacky::type tacky_messagestore {
                 # The caller's word that this copy came live (message.tcl
                 # ingestLive), which bounds what words alone may match.
                 set live [dict getdef $m live 0]
+                # Its word that the copy is a contact's own archive's.
+                set foreign [dict getdef $m contact_archive 0]
                 set m [MessageRow $m]
-                lassign [IsDuplicate $db $account $jid $m $live] dupTs status
+                lassign [IsDuplicate $db $account $jid $m $live $foreign] dupTs status
                 # A copy of a message the user deleted here (deleteRows) is
                 # known as a stored row is, and stored no more. Alone it
                 # sweeps no hole: no row would say where the page ended.
                 if {$dupTs eq "" && [IsDeleted $db $account $jid \
                         [dict get $m server_id] [dict get $m own_id] [dict get $m origin_id] \
-                        [dict get $m from_jid] [dict get $m from_resource] [dict getdef $m body ""]]} {
+                        [dict get $m from_jid] [dict get $m from_resource] [dict getdef $m body ""] \
+                        [dict get $m timestamp]]} {
                     set hadDeleted 1
                     continue
                 }
@@ -817,21 +824,38 @@ tacky::type tacky_messagestore {
     # The body keeps two devices' counter ids ("1" and "1") two messages; in
     # a room the resource is the occupant's nick and stays part of the key.
     # So does one device's: an origin-id (or @id) that names a row with
-    # another stanza-id by the archive and other words is a second message
+    # other words is a second message
     # that reused the id -- a counter-based client after a restart, a bot
     # numbering its posts from 1 again -- and is no copy (the MAM
-    # fuzzer's r_repeated_messages). The same words under
+    # fuzzer's r_repeated_messages), whether or not the archive names
+    # either: Openfire's live 1:1 has no stanza-id. So is one with the same
+    # words more than SameIdUs from the row ("disk 80 %", again under 1, a day
+    # later); within it, it is taken for the replay of a lost link, which a
+    # server hands over with no <delay/>. The same words under
     # another stanza-id stay a copy: a sender's forged stanza-id on the
     # live one that the archive's then replaced (adoptArchiveId). A stored
-    # encrypted row is matched without its words, as adoptArchiveId does:
-    # its body is what its decrypt gave and the copy's what the copy's
+    # encrypted row is matched without its words where it or the copy could
+    # not be read (`unreadable`), its words then being ours: nothing but the
+    # id and the bound tells the two apart, so another sealed message under
+    # the id within the bound is taken for the copy. Two that were opened are
+    # told apart by their words as any others are, but for an archive's copy
+    # where both have an archive id: placeholders were once stored unmarked.
+    # The row's body is what its decrypt gave and the copy's what the copy's
     # gave, a placeholder when the copy's key was spent live, and the copy
     # under another archive id would be a second, unreadable row. A row
     # corrected or taken back since is known by the words it had first
     # (message_revision `original`): an archive that holds a message twice
     # (Openfire archives again what met a closing session, "test tset" of
-    # 2026-12-25) brought the first form back beside the corrected one. With
-    # `preserve_history` off no first form is kept to know it by.
+    # 2026-12-25) brought the first form back beside the corrected one. Where
+    # none is kept (`preserve_history` off, a poll's tally) the id and the bound
+    # alone tell. Words changed here with no mark (one file of several deleted,
+    # dropFiles) are read off the stanza the row keeps. A copy with
+    # no words (a file) says nothing of them, and the row may have a caption
+    # since, its files another url: the id and the bound alone.
+    #
+    # $foreign 1: a contact's own archive (a gateway's) gave the copy. It may
+    # word a message otherwise than it did live, and gives its ids once: the
+    # words are not asked for.
     #
     # $live 1: the copy came live and nothing says the server held it, or it
     # is a 1:1's, whose copies message.tcl has told apart already
@@ -840,7 +864,7 @@ tacky::type tacky_messagestore {
     # twice within a second, and the second was lost. Its words then match
     # only a send of ours still pending, a room's row from the room's
     # archive, or a row that names the same id.
-    proc IsDuplicate {db account jid m {live 0}} {
+    proc IsDuplicate {db account jid m {live 0} {foreign 0}} {
         set server_id [dict get $m server_id]
         set own_id [dict get $m own_id]
         set origin_id [dict get $m origin_id]
@@ -848,6 +872,10 @@ tacky::type tacky_messagestore {
         set from_resource [dict get $m from_resource]
         set anyResource [expr {![string match {*\?join} $jid]}]
         set body [dict get $m body]
+        set unread [dict getdef $m unreadable ""]
+        set said [Said $body]
+        set from [expr {[dict get $m timestamp] - $::tacky_messagestore::SameIdUs}]
+        set to [expr {[dict get $m timestamp] + $::tacky_messagestore::SameIdUs}]
         if {$server_id ne "" || $own_id ne "" || $origin_id ne ""} {
             # The earliest row matching any of the ids, one indexed lookup
             # per id (DirectTargetTs says why).
@@ -871,13 +899,24 @@ tacky::type tacky_messagestore {
                                        WHERE r.account_id=$account AND r.chat_jid=$jid
                                          AND r.target_ts=chat_message.timestamp
                                          AND r.kind='original' AND r.body=$body))))
-                          AND (server_id='' OR $server_id='' OR server_id=$server_id
-                               OR encryption != '' OR body=$body
+                          AND (server_status='pending' OR timestamp BETWEEN $from AND $to)
+                          AND ($foreign OR body=$body
+                               OR $body=''
+                               OR instr(raw_xml, $said) > 0
+                               OR (edited_ts != 0 OR retracted != 0)
+                                   AND NOT EXISTS (SELECT 1 FROM message_revision r
+                                       WHERE r.account_id=$account AND r.chat_jid=$jid
+                                         AND r.target_ts=chat_message.timestamp
+                                         AND r.kind='original')
+                               OR encryption != '' AND (unreadable != '' OR $unread != ''
+                                   OR NOT $live AND server_id != '' AND $server_id != '')
                                OR (edited_ts != 0 OR retracted != 0)
                                    AND EXISTS (SELECT 1 FROM message_revision r
                                        WHERE r.account_id=$account AND r.chat_jid=$jid
                                          AND r.target_ts=chat_message.timestamp
-                                         AND r.kind='original' AND (r.encryption != '' OR r.body=$body)))
+                                         AND r.kind='original' AND (r.body=$body
+                                             OR r.encryption != '' AND ($unread != ''
+                                                 OR NOT $live AND server_id != '' AND $server_id != ''))))
                         ORDER BY +timestamp LIMIT 1}]] {
                 if {$hit eq "" || $ts < [lindex $hit 0]} { set hit [list $ts $status] }
             }
@@ -3532,22 +3571,38 @@ tacky::type tacky_messagestore {
     # message, only its archive has one, and an XEP-0490 item naming it
     # resolves to nothing here otherwise (#104). The row's
     # {timestamp old_id}, old_id "" for such a row, or "".
-    method adoptArchiveId {chatJid serverId originId fromJid {body ""}} {
+    # $ts, the archive's stamp on our clock: only a row within SameIdUs of
+    # it, one with no archive id before one with another, then the nearest --
+    # the id may name two messages with one text.
+    method adoptArchiveId {chatJid serverId originId fromJid {body ""} {ts ""}} {
         if {$serverId eq "" || $originId eq ""} { return "" }
         # By the ids alone, a row or two, and the words here: the words'
         # terms in the query had it read ten times as long, for every
         # archived message.
         set hit ""
-        foreach {ts sid same changed} [$db eval {SELECT timestamp, server_id,
+        set sameId $::tacky_messagestore::SameIdUs
+        set said [Said $body]
+        foreach {at sid same changed} [$db eval {SELECT timestamp, server_id,
                 encryption != '' OR body=$body, edited_ts != 0 OR retracted != 0 FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND origin_id != '' AND origin_id=$originId AND from_jid=$fromJid
               AND own_id='' AND server_id != +$serverId
-            ORDER BY +timestamp}] {
-            if {$same || ($changed && [$db exists {SELECT 1 FROM message_revision
-                    WHERE account_id=$account AND chat_jid=$chatJid AND target_ts=$ts
-                      AND kind='original' AND (encryption != '' OR body=$body)}])} {
-                set hit [list $ts $sid]
+              AND ($ts = '' OR ABS(timestamp - $ts) <= $sameId)
+            ORDER BY CASE WHEN $ts = '' THEN 0 ELSE server_id != '' END,
+                CASE WHEN $ts = '' THEN +timestamp ELSE ABS(timestamp - $ts) END}] {
+            # (As IsDuplicate has it for words changed since.)
+            if {!$same} {
+                set same [One $db {SELECT instr(raw_xml, $said) > 0 FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$at}]
+            }
+            if {!$same && $changed} {
+                set first [$db eval {SELECT encryption != '' OR body=$body FROM message_revision
+                    WHERE account_id=$account AND chat_jid=$chatJid AND target_ts=$at
+                      AND kind='original'}]
+                set same [expr {![llength $first] || 1 in $first}]
+            }
+            if {$same} {
+                set hit [list $at $sid]
                 break
             }
         }
@@ -4817,7 +4872,7 @@ tacky::type tacky_messagestore {
         set stored ""
         $db transaction {
             if {[IsDeleted $db $account $jid $serverId [dict get $row own_id] $originId \
-                    $from [dict get $row from_resource] [dict get $row body]]} { return "" }
+                    $from [dict get $row from_resource] [dict get $row body] $ts]} { return "" }
             # The placeholder a live copy this device could not read left,
             # found by the id's partial index (`!= ''` stated; without it
             # each row handed over walked the chat, twice).
@@ -5808,7 +5863,7 @@ tacky::type tacky_messagestore {
                     if {$kind eq "origin"} {
                         set fj [dict get $row from_jid]
                         set fr [dict get $row from_resource]
-                        set bh [BodyHash [dict getdef $row body ""]]
+                        set bh [BodyHash [FirstWords $db $account $row]]
                     }
                     $db eval {INSERT OR IGNORE INTO message_deleted
                         (account_id, chat_jid, wire_id, kind, from_jid, from_resource, deleted_at, body_hash)
@@ -5889,11 +5944,14 @@ tacky::type tacky_messagestore {
     # else slip past this check and be stored again. In a room the
     # resource is the occupant and stays part of
     # the key.
-    method isDeleted {chatJid serverId ownId originId {fromJid ""} {fromResource ""} {body ""}} {
-        IsDeleted $db $account $chatJid $serverId $ownId $originId $fromJid $fromResource $body
+    # An origin-id is the sender's to use again: a message stamped after the
+    # deletion is the deleted one only with the words it came with (or where
+    # they are not known), and only within SameIdUs of it (a replay); $ts "" asks nothing of the time.
+    method isDeleted {chatJid serverId ownId originId {fromJid ""} {fromResource ""} {body ""} {ts ""}} {
+        IsDeleted $db $account $chatJid $serverId $ownId $originId $fromJid $fromResource $body $ts
     }
 
-    proc IsDeleted {db account jid serverId ownId originId fromJid fromResource {body ""}} {
+    proc IsDeleted {db account jid serverId ownId originId fromJid fromResource {body ""} {ts ""}} {
         foreach {kind wid} [list server $serverId own $ownId] {
             if {$wid ne "" && [$db exists {SELECT 1 FROM message_deleted
                     WHERE account_id=$account AND chat_jid=$jid AND wire_id=$wid
@@ -5901,12 +5959,37 @@ tacky::type tacky_messagestore {
         }
         if {$originId eq "" || $fromJid eq ""} { return 0 }
         set anyResource [expr {![string match {*\?join} $jid]}]
-        set bh [if {$anyResource} {BodyHash $body}]
+        set hash [BodyHash $body]
+        set bh [if {$anyResource} {string cat $hash}]
+        set ts [if {$ts ne ""} {Int $ts} else {expr {0}}]
+        set replay [expr {$ts - $::tacky_messagestore::SameIdUs}]
         $db exists {SELECT 1 FROM message_deleted
             WHERE account_id=$account AND chat_jid=$jid AND wire_id=$originId
               AND kind='origin' AND from_jid=$fromJid
               AND (from_resource=$fromResource
-                   OR ($bh != '' AND body_hash=$bh))}
+                   OR ($bh != '' AND body_hash=$bh))
+              AND (deleted_at >= $ts OR (body_hash IN ('', $hash) AND deleted_at >= $replay))}
+    }
+
+    # BODY as the raw_xml of a row that came with it holds it.
+    proc Said {body} {
+        set x [::tacky::core::xml::write [j body -body $body]]
+        string range $x [string first > $x] end
+    }
+
+    # The words the row dict ROW came with, "" where they are not known any
+    # more: a correction, a retraction or a file taken off since.
+    proc FirstWords {db account row} {
+        set jid [dict get $row chat_jid]
+        set ts [Int [dict get $row timestamp]]
+        set body [dict getdef $row body ""]
+        if {[dict getdef $row edited_ts 0] != 0 || [dict getdef $row retracted 0] != 0} {
+            return [One $db {SELECT body FROM message_revision
+                WHERE account_id=$account AND chat_jid=$jid AND target_ts=$ts AND kind='original'}]
+        }
+        set raw [dict getdef $row raw_xml ""]
+        if {$raw ne "" && [string first [Said $body] $raw] < 0} { return "" }
+        return $body
     }
 
     # The sha-256 of a body in hex, as message_deleted keeps it; "" for none.
