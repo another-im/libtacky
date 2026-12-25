@@ -27,7 +27,10 @@ set sealed_common [tacky_env -mock conn -account $acc -extra-setup {
     # past the ratchet's bound is; `crypto` is sealed ahead of its turn and
     # unreadable in order; `nothing` is a key transport, nothing to show.
     # Each call's mode is recorded.
+    # `once` opens one time in order, its key then used, and has nothing to
+    # show when read again; ahead of its turn it is sealed as `later` is.
     set ::_modes {}
+    set ::_read {}
     mock_rename ::tacky_omemo decryptForwarded decryptForwarded.real
     mock_proc ::tacky_omemo decryptForwarded {msgNode {ts ""} {mode 0}} {
         set enc [lindex [xsearch $msgNode encrypted] 0]
@@ -39,6 +42,13 @@ set sealed_common [tacky_env -mock conn -account $acc -extra-setup {
             plain { return [$self SynthesisePlain $msgNode "opened text" "" legacy] }
             later {
                 if {$peek} { return [$self SynthesisePlain $msgNode "" "" legacy {} "1001 keys" 1] }
+                return [$self SynthesisePlain $msgNode "opened text" "" legacy]
+            }
+            once {
+                if {$peek} { return [$self SynthesisePlain $msgNode "" "" legacy {} "1001 keys" 1] }
+                set id [xsearch $msgNode -get @id]
+                if {$id in $::_read} { return [$self SynthesiseBodyless $msgNode legacy] }
+                lappend ::_read $id
                 return [$self SynthesisePlain $msgNode "opened text" "" legacy]
             }
             crypto {
@@ -387,3 +397,76 @@ test sealed-room-walk-settles-what-it-did-not-meet \
         tacky_mam_answer $walk {} true
         list $peeked [sealed_room_rows] [llength [$::_client message messagestore sealedRows]]
     } -result {{0 2} {{r0 {} anchor} {r1 {} {opened text}}} 0}
+
+# ---- a remote search ----------------------------------------------------------
+
+# The archive's search form names a fulltext field.
+proc sealed_searchable {} {
+    $::_client mam discover_fields
+    set id [xsearch [lindex [$::_client conn get_written] end] -get @id]
+    $::_client iq feed [j iq -type result -id $id {
+        j query -ns urn:xmpp:mam:2 { j x -ns jabber:x:data -type form { j field -var withtext } }
+    }]
+}
+
+# A remote search of alice's chat answered with $results: its hits, each
+# {unreadable body}.
+proc sealed_search {results} {
+    set ::_hits none
+    $::_client message search -chat alice@example.com -query encrypted -source remote \
+        -command {apply {{r} {
+            set ::_hits [lmap m [dict get $r messages] {
+                list [dict getdef $m unreadable {}] [dict get [dict get $m content] body]
+            }]
+        }}}
+    sealed_answer $results true
+    return $::_hits
+}
+
+test sealed-search-reads-no-row-out-of-its-turn \
+    {a remote search finds a message the catch-up's peek left sealed, before the walk comes to it: the hit is the placeholder, read ahead of its turn, and the walk opens the row} \
+    {*}$sealed_common -body {
+        sealed_anchor
+        sealed_searchable
+        sealed_peek {{s1 2024-01-01T00:00:00Z once}}
+        set walk [sealed_iq]
+        set out [list [sealed_search {{s1 2024-01-01T00:00:00Z once}}] $::_modes [lindex [sealed_row s1] 0]]
+        sealed_answer {{s1 2024-01-01T00:00:00Z once}} true $walk
+        lappend out [lrange [sealed_row s1] 0 1]
+    } -result {{{sealed {}}} {peek peek} sealed {{} {opened text}}}
+
+test sealed-search-files-no-later-message-as-read-in-turn \
+    {a remote search during a catch-up finds a message not stored yet: it is stored sealed, and the walk opens it} \
+    {*}$sealed_common -body {
+        sealed_anchor
+        sealed_searchable
+        sealed_peek {{s2 2024-01-02T00:00:00Z plain}}
+        set walk [sealed_iq]
+        set out [list [sealed_search {{s1 2024-01-01T00:00:00Z once}}]]
+        sealed_answer {{s1 2024-01-01T00:00:00Z once} {s2 2024-01-02T00:00:00Z plain}} true $walk
+        lappend out [lrange [sealed_row s1] 0 1]
+    } -result {{{sealed {}}} {{} {opened text}}}
+
+test sealed-search-opens-a-row-no-run-is-to-read \
+    {with no catch-up under way a remote search that opens a sealed row puts its words on the row, and answers with it} \
+    {*}$sealed_common -body {
+        sealed_anchor
+        sealed_searchable
+        sealed_peek {{s1 2024-01-01T00:00:00Z once}}
+        sealed_stop_short
+        set was [lindex [sealed_row s1] 0]
+        set ::_events {}
+        list $was [sealed_search {{s1 2024-01-01T00:00:00Z once}}] [lrange [sealed_row s1] 0 1] [lindex $::_events 0 0]
+    } -result {sealed {{{} {opened text}}} {{} {opened text}} <Edited>}
+
+test sealed-search-counts-what-cannot-be-read \
+    {a hit of a remote search this device cannot read, no catch-up under way, joins its day's run as one of a page does, and is no hit} \
+    {*}$sealed_common -body {
+        sealed_anchor
+        sealed_searchable
+        sealed_connect
+        sealed_stop_short
+        set hits [sealed_search {{s1 2024-01-01T00:00:00Z crypto}}]
+        set run [$::_client message messagestore runOf alice@example.com [ParseTimestamp 2024-01-01T00:00:00Z]]
+        list $hits [sealed_row s1] [expr {$run eq "" ? "" : [dict get $run run crypto]}]
+    } -result {{} gone 1}
