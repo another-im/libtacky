@@ -1358,7 +1358,7 @@ tacky::type tacky_client {
         if {![$store holding]} return
         if {[catch {$store settle} err]} {
             jlog error "$who: the burst's commit failed, not sent: $err"
-            $self RolledBack
+            $self BurstLost
             return -code error -errorcode {TACKY store COMMIT} \
                 "the store could not save the message: $err"
         }
@@ -1369,6 +1369,69 @@ tacky::type tacky_client {
     # what it wrote in the burst (OMEMO's ratchet sessions, an MTProto
     # secret chat's counters) reads the store again on <RolledBack>, else
     # the redelivery meets a ratchet already past it.
+    # A burst's commit failed. The stream goes on, and what is stored next
+    # lies above what was lost: killed then, or not resumed, the next walk
+    # of an archive would start above it, and nobody ask for it again. So
+    # where the walks have to start is kept (message LostStarts): at once
+    # where the store writes again already, else with the first burst that is
+    # committed, in the same commit as its rows.
+    method BurstLost {} {
+        # What was read of the store inside the burst went with it.
+        if {[dict size $LostInside]} {
+            set LostStarts $LostBefore
+            set LostFrom [dict merge $LostFrom $LostInside]
+            set LostInside {}
+        }
+        $self RolledBack
+        $self NoteLost [dict keys $BurstFrom]
+    }
+    # What came from FROMS was not stored.
+    method NoteLost {froms} {
+        foreach from $froms { dict set LostFrom $from 1 }
+        if {$LostAt eq ""} { set LostAt $BurstAt }
+        set LostKept 0
+        $self KeepLost
+    }
+    method KeepLost {} {
+        if {[catch {
+            if {[dict size $LostFrom]} {
+                if {[$store holding]} {
+                    if {![dict size $LostInside]} { set LostBefore $LostStarts }
+                    set LostInside [dict merge $LostInside $LostFrom]
+                }
+                # The first loss is the lowest.
+                set LostStarts [dict merge [$message LostStarts [dict keys $LostFrom] $LostAt] $LostStarts]
+                set LostFrom {}
+            }
+            $message KeepLostStarts $LostStarts
+        } err]} {
+            jlog warn "where the next walks start is not kept yet: $err" -obj $self
+            return
+        }
+        set LostKept 1
+        if {![$store holding]} { $self LostOver }
+    }
+    # It is on disk.
+    method LostOver {} {
+        set LostStarts {}
+        set LostInside {}
+        set LostAt ""
+        set LostKept 0
+    }
+    # The senders of the burst's stanzas, and when it began, us.
+    variable BurstFrom {}
+    variable BurstAt 0
+    # Of the stanzas lost: their senders, until it is read where the walks
+    # start; those starts, until they are on disk (LostKept 1: written in the
+    # burst that is open); when the first was lost; and of what was read
+    # inside the open burst, the senders, and the starts as before it.
+    variable LostFrom {}
+    variable LostStarts {}
+    variable LostKept 0
+    variable LostAt ""
+    variable LostInside {}
+    variable LostBefore {}
+
     method RolledBack {} {
         $self HoldAcks
         $self ReadAgain
@@ -2209,6 +2272,7 @@ tacky::type tacky_client {
     method OnStanza {stanza} {
         $self DurableSoon
         set InStanza 1
+        if {[dict get $stanza tag] ne "presence"} { dict set BurstFrom [dict getdef $stanza attrs from ""] 1 }
         set AfterIt {}
         catch {$store mark}
         try {
@@ -2249,7 +2313,7 @@ tacky::type tacky_client {
     # first, the ratchet step of its key among them, or the second delivery
     # would not open; the burst's others stay, and what came before is acked.
     # A walk of a stream that is not resumed starts below it
-    # (message UnsavedBelow).
+    # (NoteLost).
     # The same stanza failing again, or a failure that does not pass (a
     # corrupt file, a constraint), holds nothing: it would hold every later
     # ack for ever. What it wrote is taken back as well: with its key's step
@@ -2279,9 +2343,7 @@ tacky::type tacky_client {
         jlog error "the store failed a stanza, nothing more acked on this stream: $err" -obj $self
         dict set Unsaved $key 1
         if {[dict size $Unsaved] > 200} { set Unsaved [dict create {*}[lrange $Unsaved end-399 end]] }
-        if {[catch {$message UnsavedBelow [$self AsHandled $stanza]} why]} {
-            jlog warn "where the next walk starts was not kept: $why" -obj $self
-        }
+        $self NoteLost [list [dict getdef $stanza attrs from ""]]
         if {!$AckHeld} { $self Durable }
         # (A commit that failed said it already.)
         if {!$AckHeld || $back} { $self RolledBack }
@@ -3420,7 +3482,7 @@ tacky::type tacky_client {
                 $store settle
             } err]} {
                 jlog error "call inbox: the batch's commit failed, kept for the next connect: $err" -obj $self
-                $self RolledBack
+                $self BurstLost
                 return
             }
             ::tacky::callinbox::remove $cs $options(-jid) $keys
@@ -3532,7 +3594,9 @@ tacky::type tacky_client {
         incr DurableCount
         # The burst's writes share one commit, made before the durable that
         # acks them (tacky_store hold).
+        if {![$store holding]} { set BurstAt [tacky::clock microseconds] }
         $store hold
+        if {([dict size $LostStarts] || [dict size $LostFrom]) && !$LostKept} { $self KeepLost }
         if {$DurableAfter eq ""} {
             set DurableAfter [tacky::clock after idle [mymethod Durable]]
         }
@@ -3557,9 +3621,11 @@ tacky::type tacky_client {
         }
         if {[catch {$store settle} err]} {
             jlog error "durable: the burst's commit failed, nothing acked on this stream: $err"
-            $self RolledBack
+            $self BurstLost
             return
         }
+        set BurstFrom {}
+        if {$LostKept} { $self LostOver }
         if {$AckHeld} return
         if {[catch {$conn durable} err]} {
             jlog warn "durable: $err"

@@ -135,9 +135,118 @@ test unsaved-a-room-s-next-walk-starts-below-it \
         set room room@conf.example.com
         c message messagestore store [list [dict create timestamp 1709294400000000 chat_jid $room?join from_jid $room \
             from_resource ann body hi server_id r1 own_id "" origin_id "" raw_xml "" server_status ""]]
-        c message UnsavedBelow [j message -type groupchat -from $room/ann { j body -body lost }]
-        c message RoomFrontier $room?join get
+        c bookmarks StoreItem $room [j item -id $room { j conference -ns urn:xmpp:bookmarks:1 -name R }]
+        c message KeepLostStarts [c message LostStarts [list $room/ann] 0]
+        c message messagestore store [list [dict create timestamp 1709294500000000 chat_jid $room?join from_jid $room \
+            from_resource ann body later server_id r3 own_id "" origin_id "" raw_xml "" server_status ""]]
+        c message MucWalkStart $room?join
     } -result {mode after value r1 sweepFloor 1709294400000000}
+
+# A whole burst whose commit fails: MSGS, then the commit.
+proc ::un::lose {msgs} {
+    set db [[c store] db]
+    ::un::feed {*}$msgs
+    set ::un::refused 1
+    $db commit_hook {expr {[incr ::un::refused -1] >= 0}}
+    ::un::commit
+    $db commit_hook {}
+}
+proc ::un::mark {{chat ""}} { lindex [c message LostStart $chat] 1 }
+
+foreach {what again} {at-once 0 with-the-next-burst 1} {
+test unsaved-a-lost-burst-is-read-from-the-archive-$what \
+    {a burst's commit fails, a later message is stored, and the stream is not resumed: the walk starts below the burst, each is one row, and the start is forgotten once it is read} \
+    {*}$common -body [string map [list @AGAIN@ $again] {
+        tacky::clock freeze
+        try {
+            set archive [list s0 [tacky::clock microseconds] [::un::msg s0 n0]]
+            c conn fire_ready 0
+            tacky_mam_serve $archive
+            for {set i 1} {$i < 150} {incr i} {
+                tacky::clock advance 10000
+                lappend archive s$i [tacky::clock microseconds] [::un::msg s$i n$i]
+            }
+            set msgs [lmap {id - m} $archive {set m}]
+            if {@AGAIN@} {
+                # The store refuses the start as well, until the next burst.
+                set db [[c store] db]
+                ::un::feed {*}[lrange $msgs 1 2]
+                $db commit_hook {expr 1}
+                ::un::commit
+                $db commit_hook {}
+                set out [list [::un::mark]]
+            } else {
+                ::un::lose [lrange $msgs 1 2]
+                set out [list [::un::mark]]
+            }
+            foreach m [lrange $msgs 3 end] { ::un::feed $m }
+            ::un::commit
+            lappend out [::un::mark] [llength [::un::rows]]
+            c conn fire_disconnect lost
+            tacky::clock advance 1000
+            c conn fire_ready 0
+            tacky_mam_serve $archive
+            set rows [::un::rows]
+            lappend out [llength $rows] [llength [lsort -unique $rows]] [::un::mark]
+        } finally { tacky::clock thaw }
+    }] -result [list [expr {$again ? "" : "s0"}] s0 148 150 150 {}]
+}
+
+test unsaved-two-lost-bursts-keep-the-lower-start \
+    {a burst is lost, a later one stored, another lost: the start stays below the first; one stanza the store failed inside a burst that is lost then does not count the burst's own rows} \
+    {*}$common -body {
+        c conn fire_ready 0
+        tacky_mam_serve [list s0 [tacky::clock microseconds] [::un::msg s0 zero]]
+        ::un::lose [list [::un::msg s1 one]]
+        ::un::feed [::un::msg s2 two]
+        ::un::commit
+        ::un::lose [list [::un::msg s3 three]]
+        set out [list [::un::rows] [::un::mark]]
+        c message LostFound "" [lindex [c message LostStart ""] 4]
+        ::un::feed [::un::msg s4 four]
+        ::un::commit
+        dict set ::un::Fail s6 [list 1 $::un::LOCKED]
+        set db [[c store] db]
+        $db commit_hook {expr 1}
+        ::un::feed [::un::msg s5 five] [::un::msg s6 six]
+        ::un::commit
+        $db commit_hook {}
+        ::un::feed [::un::msg s7 seven]
+        ::un::commit
+        lappend out [::un::rows] [::un::mark]
+    } -result {{zero two} s0 {zero two four seven} s4}
+
+test unsaved-a-walk-under-way-does-not-take-the-start-away \
+    {a burst lost while the account's walk runs: that walk, complete, leaves the start; the next one takes it} \
+    {*}$common -body {
+        set archive [list s0 [tacky::clock microseconds] [::un::msg s0 zero]]
+        c conn fire_ready 0
+        tacky_mam_serve $archive
+        c conn fire_disconnect lost
+        c conn fire_ready 0
+        update
+        ::un::lose [list [::un::msg s1 one]]
+        ::un::feed [::un::msg s2 two]
+        ::un::commit
+        tacky_mam_serve $archive
+        set out [list [::un::mark]]
+        lappend archive s1 [tacky::clock microseconds] [::un::msg s1 one] s2 [tacky::clock microseconds] [::un::msg s2 two]
+        c conn fire_disconnect lost
+        c conn fire_ready 0
+        tacky_mam_serve $archive
+        lappend out [lsort [::un::rows]] [::un::mark]
+    } -result {s0 {one two zero} {}}
+
+test unsaved-an-empty-store-keeps-when-it-was \
+    {the first burst of an account with no row is lost: the start is the time before it} \
+    {*}$common -body {
+        c conn fire_ready 1
+        ::un::lose [list [::un::msg s1 one]]
+        ::un::feed [::un::msg s2 two]
+        ::un::commit
+        lassign [c message CatchupAnchor] - sid ts
+        list $sid [expr {$ts < [tacky::clock microseconds] - 299000000}]
+    } -result {{} 1}
 
 test unsaved-one-that-fails-every-time-is-let-go \
     {the same message fails on its second delivery too: a fault row stands for it and it is acked, so nothing is held up for ever} \

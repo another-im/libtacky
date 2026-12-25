@@ -16375,6 +16375,46 @@ test message-room-drop-mid-walk-resumes-from-the-frontier \
             [lsort [lmap m [msg_store_latest r1@muc.example.com?join 10] {dict get $m content body}]]
     } -result {c1 c1 w2 w2 {} 0 {new old one two}}
 
+test message-room-lost-burst-is-walked-from-below-it \
+    {the commit of a burst with a room's message fails, a later one is stored, and the stream is not resumed: the room's walk starts after the row below the burst, and its complete end forgets the start} \
+    {*}$msg_common -body {
+        msg_room_with_cursor r1@muc.example.com c1
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join r1@muc.example.com me
+        msg_room_peek r1@muc.example.com {} 1
+        set mark {{} {lindex [$::_client message LostStart r1@muc.example.com?join] 1}}
+        set live {{id body} {
+            $::_client conn feed [j message -type groupchat -from r1@muc.example.com/bob -to user@example.com -id o-$id {
+                j body -body $body
+                j stanza-id -ns urn:xmpp:sid:0 -id $id -by r1@muc.example.com
+            }]
+        }}
+        update
+        set db [[$::_client store] db]
+        apply $live l1 lost
+        set ::refused 1
+        $db commit_hook {expr {[incr ::refused -1] >= 0}}
+        update
+        $db commit_hook {}
+        apply $live l2 later
+        update
+        set out [list [apply $mark]]
+        $::_client conn fire_disconnect gone
+        msg_ready
+        msg_mam_finish [msg_last_account_iq] {} true
+        msg_muc_join r1@muc.example.com me
+        msg_room_last_peek r1@muc.example.com [list [mam_result id l2 from r1@muc.example.com/bob \
+            type groupchat body later stamp 2024-01-01T11:00:00Z]]
+        set walk [msg_room_last_iq r1@muc.example.com 0]
+        lappend out [mam_iq_rsm $walk after] [apply $mark]
+        set qid [xsearch $walk query -ns urn:xmpp:mam:2 -get @queryid]
+        msg_mam_finish $walk [list \
+            [mam_result id l1 queryid $qid from r1@muc.example.com/bob type groupchat body lost stamp 2024-01-01T10:59:00Z] \
+            [mam_result id l2 queryid $qid from r1@muc.example.com/bob type groupchat body later stamp 2024-01-01T11:00:00Z]] true
+        lappend out [apply $mark] [lsort [lmap m [msg_store_latest r1@muc.example.com?join 10] {dict get $m content body}]]
+    } -result {c1 c1 c1 {} {later lost old}}
+
 test message-room-restart-between-the-peek-and-its-walk-walks-from-the-cursor \
     {a room whose walk waited in line when the link dropped (the account's run in flight) walks from the stored cursor at the next join, not from the peek's rows it stored} \
     {*}$msg_common -body {
