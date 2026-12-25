@@ -136,6 +136,9 @@ overwrite change reaches the member with the refresh's presence). Since
 its affiliation is none (a guest with an invitation): it joins, reads the
 archive and stays when the room is made members-only; without the key such
 a join is registration-required whatever `admit` said.
+`alone 1` (since 1.5.0), read in `admit`'s answer only, is about the
+session that joins and not the member: it is shown its own occupant's
+presence and no other's ("Alone" below).
 `avatar_hash` is the member's photo as XEP-0153 names it (the hex SHA-1
 of its vCard's PHOTO): its presence to every session carries
 `<x xmlns='vcard-temp:x:update'><photo>HASH</photo></x>`, an empty
@@ -327,6 +330,37 @@ synchronous command that returns the list.
   `-audience` its CONTEXT names the asking session, and the host leaves out for it what
   `-audience` does not send it live, or the messages come back as
   duplicates with the next join or catch-up.
+
+## Alone
+
+Since 1.5.0 `admit` may answer with `alone 1` in the member dict: this
+session is shown its own occupant's presence and nobody else's. It is for a
+client that reads a room's members another way (by pages, say) and joins
+many large rooms, for which the presences of a join are the greater part of
+the traffic. The key is each session's own: another session of the same
+member, or anybody else's, that was let in without it is told of everybody
+as ever, and where no session has it nothing on the wire differs.
+
+- A session let in alone gets, at its join, its own presence with 110, the
+  history and the subject. Later it gets what happens to its own occupant, by
+  whichever session of the member's or by the backend: a new show or right,
+  a nick change (303, then the new presence), a kick, a ban, the end of the
+  room. Of the others it gets no join, no change and no leave, nor the
+  presence that otherwise comes before the first message of an occupant not
+  shown yet.
+- Everything else is as for every session: groupchats, reactions, chat states
+  and private messages, both ways. A message from `room/nick` may be from an
+  occupant it was never shown: its `<occupant-id/>` and `<nick/>` say who that
+  is.
+- The room itself knows its occupants as ever, `occupants` is asked for, and
+  the others see the session's occupant as they see any.
+- Each join takes the answer it gets, a resync (a join again from a joined
+  session) too: let in without the key the second time, the session is sent
+  every occupant; let in with it, only its own presence. What a client was
+  shown before that is no more kept up, as the join's answer is the whole
+  of what it is shown.
+- It saves traffic and is not access control: the members can still be asked
+  for (muc#admin), and messages name their authors.
 
 ## The sender's real address
 
