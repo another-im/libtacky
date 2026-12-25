@@ -207,3 +207,61 @@ test muc-ends-an-occupant-of-an-invisible-nick-leaves \
         c.conn feed [::ms::presence \u200d type unavailable]
         list [llength [::ms::told Unavailable]] [llength [c muc occupants -jid $::ms::ROOM]]
     } -result {1 1}
+
+test muc-ends-hidden-join-superseded \
+    {a second join of a hidden room over the first, or a host's own, answers the first's caller {error superseded}, and the second's as it ends} \
+    {*}$::ms::env -body {
+        set ::ms::answer {}
+        c muc JoinHidden -jid $::ms::ROOM -nick a1 -command {lappend ::ms::answer one}
+        c muc JoinHidden -jid $::ms::ROOM -nick b2 -command {lappend ::ms::answer two}
+        c.conn feed [::ms::presence b2 self 1]
+        set r [list $::ms::answer]
+        set ::ms::answer {}
+        c muc JoinHidden -jid call@muc.example.com -nick a1 -command {lappend ::ms::answer one}
+        catch { c muc join -jid call@muc.example.com -nick me }
+        lappend r $::ms::answer [c muc IsHidden call@muc.example.com]
+    } -result {{one {error superseded} two {jid room@muc.example.com nick b2 created 0}} {one {error superseded}} 0}
+
+test muc-ends-hidden-join-with-a-bad-nick-leaves-the-one-before \
+    {a hidden join refused before it is written (its nick is none) is answered itself, and the one that is out goes on} \
+    {*}$::ms::env -body {
+        set ::ms::answer {}
+        c muc JoinHidden -jid $::ms::ROOM -nick a1 -command {lappend ::ms::answer one}
+        c muc JoinHidden -jid $::ms::ROOM -nick "" -command {lappend ::ms::answer two}
+        c.conn feed [::ms::presence a1 self 1]
+        set ::ms::answer
+    } -result {two {error jid-malformed} one {jid room@muc.example.com nick a1 created 0}}
+
+foreach how {leave destroy disconnect} {
+    test muc-ends-hidden-room-joined-again-from-its-end-$how \
+        "a hidden room joined again by a listener of its end ($how): the old join is told superseded, never that the new one ended" \
+        {*}$::ms::env -body {
+            set ::ms::answer {}
+            c muc JoinHidden -jid $::ms::ROOM -nick a1 -command {lappend ::ms::answer}
+            foreach ev {<Left> <Destroyed>} {
+                c bus subscribe ::ends mucHidden:$ev {apply {{args} {
+                    c bus unsubscribe ::ends
+                    c muc JoinHidden -jid $::ms::ROOM -nick b2 -command {lappend ::ms::answer}
+                }}}
+            }
+            switch $how {
+                leave {
+                    c muc leave -jid $::ms::ROOM
+                    c.conn feed [::ms::presence a1 self 1 type unavailable]
+                }
+                destroy {
+                    c.conn feed [j presence -type unavailable -from $::ms::ROOM/a1 {
+                        j x -ns http://jabber.org/protocol/muc#user { j destroy; j status -code 110 }
+                    }]
+                }
+                disconnect {
+                    c.conn fire_disconnect gone
+                    c muc JoinHidden -jid $::ms::ROOM -nick b2 -command {lappend ::ms::answer}
+                }
+            }
+            update
+            set r [list $::ms::answer]
+            c.conn feed [::ms::presence b2 self 1]
+            lappend r [lindex $::ms::answer end]
+        } -result {{{error superseded}} {jid room@muc.example.com nick b2 created 0}}
+}

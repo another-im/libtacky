@@ -102,7 +102,8 @@
 #     ;# {jid J nick N created 0|1} once in (created: the service made the
 #     ;# room for us, status 201), or {error condition} for a refusal,
 #     ;# {error left|removed|destroyed|disconnected} for a join that
-#     ;# ended before the room had us
+#     ;# ended before the room had us, {error superseded} for one another
+#     ;# join of the room has taken the place of (nothing ended)
 #     ;# ({error conflict} at once for a room we are in or joining as
 #     ;# ourselves)
 #   $client muc CreateRoom -jid $room -nick $nick ?-config {var value ..}? -command $cb -onerror $ecb
@@ -543,9 +544,11 @@ tacky::type tacky_muc {
         array unset JoinCallbacks *
         # Answered once every module has let go of the stream.
         foreach room [array names JoinResults] {
-            tacky::clock after idle [list apply {{cmd} {
-                if {[catch {{*}$cmd {error disconnected}} err]} { jlog debug "muc: a hidden join's caller: $err" }
-            }} $JoinResults($room)]
+            tacky::clock after idle [list apply {{self room cmd} {
+                if {[catch {$self EndJoinResult $room $cmd disconnected} err]} {
+                    jlog debug "muc: a hidden join's caller: $err"
+                }
+            }} $self $room $JoinResults($room)]
         }
         array unset JoinResults *
         array unset Hidden *
@@ -2610,6 +2613,7 @@ tacky::type tacky_muc {
             set kept [dict get $Rooms($opts(-jid)) occupants]
             set keptTold [dict get $Rooms($opts(-jid)) told]
         }
+        set waiting [$self TakeJoinResult $opts(-jid)]
         $self Abandon $opts(-jid)
         unset -nocomplain DestroyTold($opts(-jid))
         $self CancelJoinTimer $opts(-jid)
@@ -2619,7 +2623,6 @@ tacky::type tacky_muc {
             set HiddenEver($opts(-jid)) 1
         } else {
             unset -nocomplain Hidden($opts(-jid))
-            unset -nocomplain JoinResults($opts(-jid))
         }
         set Rooms($opts(-jid)) [dict create \
             nick $opts(-nick) myOccupantId "" subject "" joined 0 \
@@ -2665,6 +2668,7 @@ tacky::type tacky_muc {
         $self emit muc <Joining> -jid $opts(-jid)
         # Lines that waited in the stay this join replaced.
         $self AskWaitersAgain $opts(-jid)
+        $self EndJoinResult $opts(-jid) $waiting superseded
     }
 
     # A join made by the library itself, not asked by the user: bookmarks'
@@ -3385,6 +3389,7 @@ tacky::type tacky_muc {
         array set opts {-command ""}
         array set opts $args
         set room [jid norm $opts(-jid)]
+        set before [if {[info exists Rooms($room)]} {dict get $Rooms($room) serial}]
         set JoiningHidden 1
         try {
             $self join {*}[dict remove $args -command]
@@ -3397,7 +3402,9 @@ tacky::type tacky_muc {
         } finally {
             set JoiningHidden 0
         }
-        if {[info exists Rooms($room)] && $opts(-command) ne ""} {
+        # (refused before it was made, it leaves the one that is out alone)
+        if {[info exists Rooms($room)] && [dict get $Rooms($room) serial] ne $before
+                && $opts(-command) ne ""} {
             set JoinResults($room) $opts(-command)
         } elseif {$opts(-command) ne ""} {
             {*}$opts(-command) [dict create error jid-malformed]
@@ -3418,8 +3425,12 @@ tacky::type tacky_muc {
         return $cmd
     }
 
-    proc EndJoinResult {cmd why} {
-        if {$cmd ne ""} { {*}$cmd [dict create error $why] }
+    # A room joined again meanwhile, by a listener of that event, is not to
+    # be taken for ended.
+    method EndJoinResult {roomJid cmd why} {
+        if {$cmd eq ""} return
+        if {[info exists Rooms($roomJid)]} { set why superseded }
+        {*}$cmd [dict create error $why]
     }
 
     # Answer a JoinHidden caller once.
@@ -4612,7 +4623,7 @@ tacky::type tacky_muc {
         set DestroyTold($roomJid) 1
         $self emit muc <Destroyed> -jid $roomJid -altRoom $altRoom -reason $reason
         $self ForgetHidden $roomJid
-        EndJoinResult $waiting destroyed
+        $self EndJoinResult $roomJid $waiting destroyed
         $self RoomGone $roomJid destroyed
     }
 
@@ -8674,7 +8685,7 @@ tacky::type tacky_muc {
         $self emit muc <Left> -jid $roomJid -nick $myNick \
             -involuntary $involuntary -codes $codes
         $self ForgetHidden $roomJid
-        EndJoinResult $waiting [expr {$involuntary ? "removed" : "left"}]
+        $self EndJoinResult $roomJid $waiting [expr {$involuntary ? "removed" : "left"}]
     }
 
     # A hidden room we are out of, its last events told, is hidden no
