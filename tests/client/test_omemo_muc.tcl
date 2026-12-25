@@ -1968,6 +1968,77 @@ test omemo-muc-a-sealed-reaction-is-applied {members' sealed reactions land on t
         lappend out [::t::onMango] [llength [::t::rows]]
     } -result {{👍 {romeo mercutio} 🎉 romeo} {👍 mercutio} {👍 mercutio} 1}
 
+# $nick's clear set on $id as occupant $occ; $at as the archive's, seconds
+# from now.
+proc ::t::clearSet {id nick occ emojis {at ""}} {
+    variable ROOM; variable JFULL
+    set n [incr ::t::seq]
+    set m [j message -from $ROOM/$nick -to $JFULL -type groupchat -id g$n {
+        j #as-is [reactionNode $id {*}$emojis]
+        j store -ns urn:xmpp:hints
+        j stanza-id -ns urn:xmpp:sid:0 -id rs$n -by $ROOM
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+    }]
+    if {$at eq ""} {
+        c conn feed $m
+    } else {
+        dict unset m attrs to
+        set v [c message ParseResultNode [j result -ns urn:xmpp:mam:2 -id rs$n {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp [clock format [expr {[clock seconds] + $at}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+                j #as-is $m
+            }
+        }] $ROOM?join]
+        c message ApplyPatchVerdict $ROOM?join $v 1
+    }
+    settle
+}
+# {emoji {reactors} {unsealed}} ... on the mango.
+proc ::t::sealsOnMango {} {
+    variable ROOM
+    set out {}
+    dict for {e r} [c message messagestore reactionsForMessage $ROOM?join [dict get [lindex [rows] 0] timestamp]] {
+        lappend out $e [dict get $r reactors] [dict getdef $r unsealed -]
+    }
+    return $out
+}
+
+foreach ::t::where {room channel} {
+    test omemo-muc-a-clear-reaction-does-not-replace-a-sealed-one-in-a-$::t::where "in a $::t::where a clear set under romeo's occupant id, live or archived, neither changes nor takes back the one his device sealed; mercutio, whose device seals none, reacts in the clear, changes it, and it is told as unsealed" \
+        {*}$::t::common -body {
+            if {$::t::where eq "room"} { ::t::privateRoom v2 } else { ::t::channelRoom }
+            set id [::t::mango]
+            c conn feed [::t::presence mercutio $::t::MERC/x admin occ-merc]
+            c conn feed [::t::bodiless $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo [list [::t::reactionNode $id 👍]]]
+            ::t::settle
+            foreach at {"" 60} {
+                ::t::clearSet $id romeo occ-romeo 🙈 $at
+                ::t::clearSet $id romeo occ-romeo {} $at
+            }
+            set out [list [::t::sealsOnMango]]
+            ::t::clearSet $id mercutio occ-merc 👍
+            lappend out [::t::sealsOnMango]
+            ::t::clearSet $id mercutio occ-merc 🎉
+            lappend out [::t::sealsOnMango]
+        } -result {{👍 romeo -} {👍 {romeo mercutio} mercutio} {👍 romeo - 🎉 mercutio mercutio}}
+}
+unset ::t::where
+
+test omemo-muc-another-occupant-id-is-no-way-round-a-sealed-reaction {a room that gives romeo a second occupant id and pairs his JID with it: a clear set under it neither replaces nor takes back his sealed one; under an id it pairs with nobody it is another reactor's, told as unsealed} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        set id [::t::mango]
+        c conn feed [::t::bodiless $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo [list [::t::reactionNode $id 👍]]]
+        ::t::settle
+        c conn feed [::t::presence romeo $::t::ROMEO/garden member occ-new]
+        ::t::settle
+        ::t::clearSet $id romeo occ-new 🙈
+        ::t::clearSet $id romeo occ-new {}
+        set out [list [::t::sealsOnMango]]
+        ::t::clearSet $id romeo occ-none 🙈
+        lappend out [::t::sealsOnMango]
+    } -result {{👍 romeo -} {👍 romeo - 🙈 romeo romeo}}
+
 test omemo-muc-a-sealed-reaction-from-the-archive {a room's sealed reaction read first from its archive is applied and is no row; one opened live, its chain left since, is nothing to show in the catch-up's peek, where it was a sealed placeholder in the chat until the walk came} \
     {*}$::t::common -body {
         ::t::privateRoom v2

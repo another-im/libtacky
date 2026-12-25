@@ -160,8 +160,8 @@ Verona', 1)}
     $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, server_id, attachments, forward)
         VALUES ($a, 'romeo@montague.net', 6000000, 'romeo@montague.net', 'a picture', 'srv-6',
                 '{url https://x/y.png type image name y.png}', 'name Mercutio from mercutio@montague.net date 1700000000 peer {} id {}')}
-    $db eval {INSERT INTO message_reaction(account_id, chat_jid, target_id, sender_id, sender_label, is_own, emojis, ts)
-        VALUES ($a, 'romeo@montague.net', 'srv-1', 'foo@example.com', '', 1, '❤️ 👍', 1234)}
+    $db eval {INSERT INTO message_reaction(account_id, chat_jid, target_id, sender_id, sender_label, is_own, emojis, ts, seal)
+        VALUES ($a, 'romeo@montague.net', 'srv-1', 'foo@example.com', '', 1, '❤️ 👍', 1234, 'foo@example.com')}
     $db eval {INSERT INTO chat_own_read(account_id, chat_jid, read_ts, read_id) VALUES ($a, 'romeo@montague.net', 4000000, 'srv-2')}
     $db eval {INSERT INTO chat_notify(account_id, chat_jid, muted, mentions) VALUES ($a, 'play@rooms.example.com?join', 1, 1)}
     $s destroy
@@ -473,7 +473,7 @@ test backup-format-restores-as-a-new-device \
             lappend results attachments=[$db onecolumn {SELECT attachments FROM chat_message WHERE server_id = 'srv-6'}]
             lappend results forward=[string match *Mercutio* [$db onecolumn {SELECT forward FROM chat_message WHERE server_id = 'srv-6'}]]
             lappend results raw=[string match *origin-id* [$db onecolumn {SELECT raw_xml FROM chat_message WHERE server_id = 'srv-1'}]]
-            lappend results reaction=[$db onecolumn {SELECT emojis FROM message_reaction WHERE target_id = 'srv-1'}]
+            lappend results reaction=[$db eval {SELECT emojis, seal FROM message_reaction WHERE target_id = 'srv-1'}]
             lappend results read=[$db onecolumn {SELECT read_ts FROM chat_own_read WHERE chat_jid = 'romeo@montague.net'}]
             lappend results muted=[$db onecolumn {SELECT muted FROM chat_notify WHERE chat_jid = 'play@rooms.example.com?join'}]
         }
@@ -502,7 +502,7 @@ test backup-format-restores-as-a-new-device \
         statuses=pending read omemo orchard \
         {room=play@rooms.example.com?join play@rooms.example.com/Romeo room-2 room-1} thread1= \
         {attachments={url https://x/y.png type image name y.png}} forward=1 raw=1 \
-        {reaction=❤️ 👍} read=4000000 muted=1 again=1]
+        {reaction={❤️ 👍} foo@example.com} read=4000000 muted=1 again=1]
 
 test backup-format-the-sync-store-travels-to-go-up-again \
     {the sync store's buckets (drafts, pins, workspaces since 1.3) are in the document without what the device read of the node, a secret chat's entry left out, and restore as entries written here and not yet published (u 1, the bucket dirty, nothing seen), so the new device sends them up; the store's head and clock stay behind} \
