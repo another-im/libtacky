@@ -407,6 +407,10 @@ tacky::type tacky_muc {
     variable Absent -array {}
     variable AbsentAsked -array {}
     variable AbsentSaveDue -array {}
+    # roomJid -> when (ms) its roster was last written, and how far apart two
+    # writes of it are, each being the whole roster.
+    variable AbsentSavedAt -array {}
+    typevariable AbsentSaveMs 1000
     variable PeopleFetchDue -array {}
     variable Leaving -array {}
     # roomJid -> j:REALJID or o:OCCUPANTID -> {nick 1 ..}: whose leaves those
@@ -499,7 +503,7 @@ tacky::type tacky_muc {
         catch {$client bus unsubscribe $self}
         foreach t [array names JoinTimers] { tacky::clock after cancel $JoinTimers($t) }
         foreach r [array names PeopleDue] { tacky::clock after cancel $PeopleDue($r) }
-        foreach r [array names AbsentSaveDue] { tacky::clock after cancel $AbsentSaveDue($r) }
+        $self AbsentFlush
         foreach r [array names PeopleFetchDue] { tacky::clock after cancel $PeopleFetchDue($r) }
         foreach r [array names Leaving] { $self LeavesDrop $r }
         foreach r [array names Snapshot] { tacky::clock after cancel [dict get $Snapshot($r) timer] }
@@ -518,6 +522,7 @@ tacky::type tacky_muc {
 
     method OnDisconnect {args} {
         incr StreamSerial
+        $self AbsentFlush
         # An anonymous account has no bookmarks to come back by: the rooms
         # it is in are kept to join again at the next fresh stream
         # (GuestRejoin).
@@ -5721,15 +5726,36 @@ tacky::type tacky_muc {
         return $changed
     }
 
-    # The roster written to the store once the turn is over.
-    method AbsentSave {roomJid} {
-        if {[info exists AbsentSaveDue($roomJid)]} return
-        set AbsentSaveDue($roomJid) [tacky::clock after idle [mymethod AbsentWrite $roomJid]]
+    # The roster written to the store once the turn is over, but no sooner
+    # than AbsentSaveMs after its last write: a crowd that goes one by one is
+    # not a write each. With $now 1 as soon as the turn is over all the same:
+    # what must not stay in the store (AbsentHideJids).
+    method AbsentSave {roomJid {now 0}} {
+        if {[info exists AbsentSaveDue($roomJid)]} {
+            if {!$now} return
+            tacky::clock after cancel $AbsentSaveDue($roomJid)
+        }
+        set wait 0
+        if {!$now && [info exists AbsentSavedAt($roomJid)]} {
+            set wait [expr {$AbsentSavedAt($roomJid) + $AbsentSaveMs - [tacky::clock milliseconds]}]
+        }
+        # (longer than that: the clock was set back)
+        if {$wait <= 0 || $wait > $AbsentSaveMs} { set wait idle }
+        set AbsentSaveDue($roomJid) [tacky::clock after $wait [mymethod AbsentWrite $roomJid]]
+    }
+
+    # What is due is written now: the stream or the client ends.
+    method AbsentFlush {} {
+        foreach roomJid [array names AbsentSaveDue] {
+            tacky::clock after cancel $AbsentSaveDue($roomJid)
+            $self AbsentWrite $roomJid
+        }
     }
 
     method AbsentWrite {roomJid} {
         unset -nocomplain AbsentSaveDue($roomJid)
         if {![info exists Absent($roomJid)]} return
+        set AbsentSavedAt($roomJid) [tacky::clock milliseconds]
         catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
             [$client account_id] muc_people $roomJid $Absent($roomJid)]]}
     }
@@ -5743,7 +5769,8 @@ tacky::type tacky_muc {
             tacky::clock after cancel $AbsentSaveDue($roomJid)
             unset AbsentSaveDue($roomJid)
         }
-        unset -nocomplain Absent($roomJid) AbsentAsked($roomJid) SendersCache($roomJid)
+        unset -nocomplain Absent($roomJid) AbsentAsked($roomJid) SendersCache($roomJid) \
+            AbsentSavedAt($roomJid)
         catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
             [$client account_id] muc_people $roomJid]]}
     }
@@ -5781,7 +5808,7 @@ tacky::type tacky_muc {
         }
         if {!$changed} { return 0 }
         set Absent($roomJid) $out
-        $self AbsentSave $roomJid
+        $self AbsentSave $roomJid 1
         return 1
     }
 

@@ -373,3 +373,48 @@ test muc-ends-somebody-back-ends-the-leaves-that-were-theirs \
         ::ms::pass 6000
         list $r [llength [::ms::told PeopleChanged]] [info exists [lindex [c.muc info vars LeavingBy] 0](room@muc.example.com)]
     } -result {{d e me new other} 1 0}
+
+set ends_store /tmp/muc-ends-[pid].aps
+set ends_key [::tacky::crypto::random 32]
+proc ends_client {name} {
+    tacky_client $name -host test.example.com -username user -password pass -resource res \
+        -store-path $::ends_store -rawkey $::ends_key
+}
+
+test muc-ends-the-roster-of-the-absent-is-written-once-a-second \
+    {the first change of a room's roster is written with its turn, those of the next second together; what is due is written at once as the stream or the client ends} \
+    {*}$::ms::env -body {
+        proc ::ms::stored {{of c}} {
+            set text [[$of store] module_get_text [$of account_id] muc_people $::ms::ROOM]
+            lsort [dict keys $text]
+        }
+        proc ::ms::belongs {who {of c}} {
+            $of muc AbsentPut $::ms::ROOM [dict create jid $who@example.com affiliation member]
+            update
+        }
+        ::ms::belongs a
+        set r [list [::ms::stored]]
+        ::ms::belongs b
+        ::ms::belongs d
+        lappend r [::ms::stored]
+        ::ms::pass 1000
+        lappend r [::ms::stored]
+        ::ms::belongs e
+        c.conn fire_disconnect gone
+        lappend r [::ms::stored]
+        # The client closed before the second is over, opened again.
+        ends_client ::ends1
+        foreach who {a b} { ::ms::belongs $who ::ends1 }
+        lappend r [::ms::stored ::ends1]
+        ::ends1 destroy
+        ends_client ::ends2
+        lappend r [::ms::stored ::ends2]
+        ::ends2 destroy
+        join $r \n
+    } -cleanup "[dict get $::ms::env -cleanup]\nforeach f \[glob -nocomplain \$::ends_store*\] { file delete \$f }" \
+    -result {a@example.com
+a@example.com
+a@example.com b@example.com d@example.com
+a@example.com b@example.com d@example.com e@example.com
+a@example.com
+a@example.com b@example.com}
