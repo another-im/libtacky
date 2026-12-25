@@ -646,4 +646,109 @@ test mucservice-history-hears-who-asks {with -context 1 and -audience the backen
     set out
 } -result {{{purpose join from romeo@example.test/a} {purpose mam from juliet@example.test/b}} {4 4} {4 4}}
 
+# -- a session let in alone ------------------------------------------------------------
+
+# The memory backend, whose admit says `alone` for the sessions in ::alone
+# (dict FULLJID -> value; the key left out for one that is not there).
+proc aloneBackend {inner method args} {
+    if {$method ne "admit"} { tailcall {*}$inner $method {*}$args }
+    set full [lindex $args 1]
+    set cb [lindex $args end]
+    {*}$inner admit {*}[lrange $args 0 end-1] [list apply {{full cb res} {
+        if {[dict get $res ok] && [dict exists $::alone $full]} { dict set res value alone [dict get $::alone $full] }
+        {*}$cb $res
+    }} $full $cb]
+}
+
+# up with the sessions ALONE (a dict) let in so, juliet in the room before.
+proc upAlone {alone args} {
+    set ::alone $alone
+    up {*}$args
+    tacky::xmpp::mucservice unserve $::H
+    tacky::xmpp::mucservice serve $::H [list aloneBackend [tacky::xmpp::mucservice::mem backend $::M]] {*}$args
+    enter $::JULIET Juliet
+}
+set PHONE romeo@example.test/p
+
+# {type nick codes} of each presence in NODES to FULL.
+proc seen {nodes full} {
+    lmap n [to $nodes $full] {
+        if {[dict get $n tag] ne "presence"} continue
+        list [attr $n type] [string range [attr $n from] [string length $::R1/] end] [codes $n]
+    }
+}
+
+test mucservice-alone-a-join-shows-the-session-itself-and-the-subject {a session whose admit says `alone 1` gets, at its join, its own presence with 110 and the subject, and no other occupant's; the others see it come, and what is written goes both ways} {*}$common -body {
+    upAlone [dict create $ROMEO 1]
+    set j [enter $ROMEO Romeo]
+    set a [say $JULIET hello c1]
+    set b [say $ROMEO hi c2]
+    list [brief [to $j $ROMEO]] [seen $j $JULIET] [lmap l [list $a $b] { lsort [lmap n $l { list [attr $n from] [attr $n to] } ] }] \
+        [expr {[oid [lindex [to $a $ROMEO] 0]] eq [tacky::xmpp::mucservice occupant_id $::H $R1 juliet@example.test]}]
+} -result {{{presence {} r1@muc.example.test/Romeo romeo@example.test/a 110} {message groupchat r1@muc.example.test romeo@example.test/a subject}} {{{} Romeo {}}} {{{r1@muc.example.test/Juliet juliet@example.test/b} {r1@muc.example.test/Juliet romeo@example.test/a}} {{r1@muc.example.test/Romeo juliet@example.test/b} {r1@muc.example.test/Romeo romeo@example.test/a}}} 1}
+
+test mucservice-alone-nobody-elses-comings-and-goings-are-told-it {of the others a session let in alone hears nothing: a join, a show, a nick change, a leave, a kick, an occupant shown by the backend for its message and evicted again; a session let in as ever hears them all} {*}$common -body {
+    upAlone [dict create $ROMEO 1] -max-occupants 1
+    enter $ROMEO Romeo
+    set other nurse@example.test/n
+    set all [enter $other Nurse]
+    xml "<presence from='$other' to='$R1/Nurse'><show>away</show></presence>"
+    lappend all {*}[gather]
+    xml "<presence from='$other' to='$R1/Nanny'/>"
+    lappend all {*}[gather]
+    xml "<presence from='$other' to='$R1/Nanny' type='unavailable'/>"
+    lappend all {*}[gather]
+    enter $other Nurse
+    tacky::xmpp::mucservice notify $::H occupant_changed $R1 nurse@example.test "" -codes 307
+    lappend all {*}[gather]
+    foreach m {far1 far2} {
+        tacky::xmpp::mucservice::mem member $::M $R1 $m@example.test member -nick $m
+        tacky::xmpp::mucservice notify $::H message $R1 $m@example.test [j message -id $m { j body -body $m }]
+        lappend all {*}[gather]
+    }
+    list [seen $all $ROMEO] [seen $all $JULIET] [lmap n [to $all $ROMEO] { xsearch $n body -get body }]
+} -result {{} {{{} Nurse {}} {{} Nurse {}} {unavailable Nurse 303} {{} Nanny {}} {unavailable Nanny {}} {unavailable Nurse 307} {{} far1 {}} {{} far2 {}} {unavailable far1 {}}} {far1 far2}}
+
+test mucservice-alone-is-the-sessions-and-its-own-occupant-reaches-it {two sessions of one member, one let in alone: the other is shown everybody; a show and a nick change by the other and a kick of the member reach both, each with 110} {*}$common -body {
+    upAlone [dict create $ROMEO 1]
+    enter $ROMEO Romeo
+    set j [enter $PHONE Romeo]
+    xml "<presence from='$PHONE' to='$R1/Romeo'><show>away</show></presence>"
+    set show [gather]
+    xml "<presence from='$PHONE' to='$R1/Montague'/>"
+    set nick [gather]
+    tacky::xmpp::mucservice notify $::H occupant_changed $R1 romeo@example.test "" -codes 307
+    set kick [gather]
+    list [seen $j $PHONE] [seen $j $ROMEO] [seen $show $ROMEO] [seen $nick $ROMEO] [seen $kick $ROMEO] \
+        [expr {[seen $nick $ROMEO] eq [seen $nick $PHONE] && [seen $kick $ROMEO] eq [seen $kick $PHONE]}] \
+        [tacky::xmpp::mucservice sessions $::H $R1]
+} -result {{{{} Juliet {}} {{} Romeo 110}} {} {{{} Romeo 110}} {{unavailable Romeo {110 303}} {{} Montague 110}} {{unavailable Montague {110 307}}} 1 juliet@example.test/b}
+
+test mucservice-alone-a-resync-takes-the-new-answer-both-ways {a join again from a joined session is answered as admit says then: without the key it is sent the occupants it was not shown and hears of them from then on, with it itself alone and no more of the others; a leave and a new join likewise} {*}$common -body {
+    upAlone [dict create $ROMEO 1]
+    set out [list [seen [enter $ROMEO Romeo] $ROMEO]]
+    set changed [list apply {{} {
+        xml "<presence from='$::JULIET' to='$::R1/Juliet'><show>away</show></presence>"
+        seen [gather] $::ROMEO
+    }}]
+    set ::alone {}
+    lappend out [seen [enter $ROMEO Romeo] $ROMEO] [{*}$changed]
+    set ::alone [dict create $ROMEO 1]
+    lappend out [seen [enter $ROMEO Romeo] $ROMEO] [{*}$changed]
+    xml "<presence from='$ROMEO' to='$R1/Romeo' type='unavailable'/>"
+    lappend out [seen [gather] $ROMEO]
+    set ::alone {}
+    lappend out [seen [enter $ROMEO Romeo] $ROMEO]
+} -result {{{{} Romeo 110}} {{{} Juliet {}} {{} Romeo 110}} {{{} Juliet {}}} {{{} Romeo 110}} {} {{unavailable Romeo 110}} {{{} Juliet {}} {{} Romeo 110}}}
+
+test mucservice-alone-a-false-or-senseless-value-is-none {`alone` that is no true boolean is as left out, to the byte} {*}$common -body {
+    set out {}
+    foreach v {- 0 no "" banana {1 2}} {
+        upAlone [if {$v eq "-"} {list} else {dict create $ROMEO $v}] -occupant-key [string repeat k 32]
+        lappend out [enter $ROMEO Romeo]
+        cleanup
+    }
+    list [llength [lsort -unique $out]] [seen [lindex $out 0] $ROMEO]
+} -result {1 {{{} Juliet {}} {{} Romeo 110}}}
+
 cleanupTests

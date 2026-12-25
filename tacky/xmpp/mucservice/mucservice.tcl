@@ -39,7 +39,9 @@
 #       `{*}CMD ROOM STANZA SESSIONS CB`, which of the room's SESSIONS (full
 #       JIDs) get a groupchat, answered as the backend answers ({ok 1 value
 #       {FULLJID ..}}; `sync` makes a synchronous one): against duplicates,
-#       no access control, for on an error every session gets it (README.md)
+#       no access control, for on an error every session gets it (README.md);
+#       `admit` may let a session in with `alone 1`: that session is shown
+#       its own occupant's presence and no other's (README.md, "Alone")
 #   tacky::xmpp::mucservice unserve H
 #       the handlers and routes as they were before serve; every room's state
 #       forgotten (nothing sent), the tasks under way ended
