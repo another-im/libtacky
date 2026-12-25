@@ -95,7 +95,6 @@ tacky::type tacky_avatar {
     typevariable MaxPendingVCard 512
 
     variable client
-    variable ServerConvertsVCard 0
     # The installation's profile_styles (ProfileStyles): 0 leaves every
     # avatar but ours alone.
     variable Styles 1
@@ -165,7 +164,6 @@ tacky::type tacky_avatar {
         if {$Styles} { $client caps addFeature urn:xmpp:avatar:metadata+notify }
         $client bus subscribe $self <Disconnect> [mymethod OnDisconnect]
         $client bus subscribe $self <Ready> [mymethod OnReady]
-        $client bus subscribe $self pubsub:<OwnInfo> [mymethod OnOwnInfo]
         $client bus subscribe $self muc:<Unavailable> [mymethod OnOccupantGone]
         $client bus subscribe $self muc:<NickChanged> [mymethod OnOccupantNick]
         $client bus subscribe $self muc:<Left> [mymethod OnRoomLeft]
@@ -287,16 +285,7 @@ tacky::type tacky_avatar {
         set UrlQueue {}
         $self ProbesDropped
         $self CancelVCardRetries
-        set ServerConvertsVCard 0
         array unset ActiveTags
-    }
-
-    # XEP-0398 support is per-account (the server acts for our own bare
-    # JID), so it is read off the account's own disco#info on every fresh
-    # session -- the one pubsub.tcl asks for every module -- rather than
-    # cached across accounts or across a server change.
-    method OnOwnInfo {args} {
-        set ServerConvertsVCard [expr {$PEP_VCARD_CONVERSION_FEATURE in [dict get $args -features]}]
     }
 
     destructor {
@@ -517,10 +506,18 @@ tacky::type tacky_avatar {
         $self PublishMetadata $publishCtx $tag $command $onerror
     }
 
-    # Our metadata sent by {*}$send DONE. Where the server writes the card's
-    # PHOTO from it, in line with the changes of our card (vcard.tcl InLine).
+    # Whether our server writes the card's PHOTO from the metadata itself.
+    # Asked each time: a resumed stream knows it without being told again.
+    # Not known yet, we write the PHOTO, the picture the server has too.
+    method Converts {} {
+        expr {[$client pubsub ownFeature $PEP_VCARD_CONVERSION_FEATURE] eq "supported"}
+    }
+
+    # Our metadata sent by {*}$send DONE, in line with the changes of our
+    # card (vcard.tcl InLine). Of two pictures asked one after the other the
+    # one whose data is up last is the avatar. One waiting as the stream ends
+    # goes out on the next.
     method Send {send done tag onerror} {
-        if {!$ServerConvertsVCard} { return [{*}$send $done] }
         $client vcard InLine [list {*}$send [list $client vcard Over $done]] \
             [mymethod Answer $tag $onerror]
     }
@@ -559,7 +556,7 @@ tacky::type tacky_avatar {
         $self Cache $jid $hash $rawData image/png [dict get $png bytes] \
             [dict get $png width] [dict get $png height] pubsub
         $client emit avatar <Update> -jid $jid -hash $hash
-        if {!$ServerConvertsVCard} {
+        if {![$self Converts]} {
             $client vcard set_photo -type image/png -data $rawData
         } else {
             # The server has written the PHOTO: our copy and presence follow.
@@ -601,7 +598,7 @@ tacky::type tacky_avatar {
             return
         }
         $self Forget [$client bare]
-        if {!$ServerConvertsVCard} {
+        if {![$self Converts]} {
             $client vcard clear_photo
         } else {
             $client vcard reread

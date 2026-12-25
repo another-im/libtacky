@@ -71,13 +71,21 @@ namespace eval ::test::avatar_int {
         wait_var $pubVar 5000
     }
 
-    proc setup {} {
+    # Romeo's link, when it goes through one that can be cut.
+    variable proxy ""
+    proc setup {{proxied 0}} {
+        variable proxy
         variable ROMEO
         variable JULIET
         variable HOST
 
         server_tacky
-        tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo
+        set port {}
+        if {$proxied} {
+            set proxy [ResumeProxy [namespace current]::link [server_address] $::test::server::PORT]
+            set port [list -port [$proxy port]]
+        }
+        tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo {*}$port
         tacky account add -acc $JULIET -password julietpass -domain $HOST -username juliet
 
         # Armed before the accounts connect. From the second test on the
@@ -114,6 +122,9 @@ namespace eval ::test::avatar_int {
         }
 
         catch {tacky destroy}
+        variable proxy
+        catch {$proxy destroy}
+        set proxy ""
     }
 
     set common {
@@ -652,6 +663,38 @@ namespace eval ::test::avatar_int {
         publishSample
         set out {}
         for {set n 0} {$n < $::test::avatar_int::TOGETHER} {incr n} {
+            lappend out {*}[togetherOnce picture $n] {*}[togetherOnce nick $n]
+        }
+        set out
+    } -result {}
+
+    # Romeo's link cut and his session resumed (XEP-0198); how many resumes
+    # his client told of since.
+    proc cutAndResume {} {
+        variable ROMEO
+        variable proxy
+        variable Resumes
+        set before $Resumes
+        $proxy kill
+        set deadline [expr {[clock milliseconds] + 20000}]
+        while {$Resumes == $before && [clock milliseconds] < $deadline} {
+            set w [namespace current]::_tick
+            after 50 [list set $w 1]
+            vwait $w
+        }
+        expr {$Resumes - $before}
+    }
+    variable Resumes 0
+
+    test avatar-int-picture-and-nick-after-a-resume {as avatar-int-picture-and-nick-together, romeo's session dropped and resumed before each pair} \
+        -constraints withServer -setup { ::test::avatar_int::setup 1 } -cleanup { ::test::avatar_int::cleanup } -body {
+        set c [tacky client $::test::avatar_int::ROMEO]
+        $c conn configure -backoff {50 100 200 400}
+        $c bus subscribe ::test::avatar_int::resumes <Resumed> {apply {{args} { incr ::test::avatar_int::Resumes }}}
+        publishSample
+        set out {}
+        for {set n 0} {$n < $::test::avatar_int::TOGETHER} {incr n} {
+            if {[cutAndResume] != 1} { lappend out "$n: not resumed" }
             lappend out {*}[togetherOnce picture $n] {*}[togetherOnce nick $n]
         }
         set out
