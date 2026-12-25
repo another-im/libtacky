@@ -5528,3 +5528,39 @@ test omemo-client-a-message-whose-opener-fails-is-filed-and-opened-later \
         ::tacky_messagestore TakeFaults
         lappend out [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
     } -result {{first {Message not opened yet: something went wrong here}} {first second}}
+
+test omemo-client-a-message-not-opened-shows-nothing-that-stood-beside-it \
+    {the opener raises for a message with an OOB url, a room's invitation and a thread in the clear beside its ciphertext: the row that says it is not opened has none of them} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers v2
+        ::test::omemoclient::romeoLearnsJuliet v2
+        mock_rename ::tacky_omemo DoDecrypt DoDecrypt.real
+        mock_proc ::tacky_omemo DoDecrypt {args} { error "a fault of ours" }
+        catch {c conn feed [::test::omemoclient::romeoSends "words" v2 [list \
+            [j x -ns jabber:x:oob { j url -body https://up.example/x.png }] \
+            [j x -ns jabber:x:conference -jid lure@conference.example.org] \
+            [j thread -body T1]]]}
+        mock_rename ::tacky_omemo DoDecrypt {}
+        mock_rename ::tacky_omemo DoDecrypt.real DoDecrypt
+        ::tacky_messagestore TakeFaults
+        set r [lindex [c message messagestore rows $::test::omemoclient::ROMEO] end]
+        list [dict get $r body] [dict get $r attachments] [dict get $r invite] [dict get $r thread]
+    } -result {{Message not opened yet: something went wrong here} {} {} {}}
+
+test omemo-client-one-sender-takes-no-more-than-their-places \
+    {the places to wait are counted by sender, who is known by the address the message came from where nothing else says it: past theirs, a message's row says at once that it could not be opened, and another sender's still waits} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::up
+        set took {}
+        for {set i 0} {$i < 21} {incr i} {
+            set n [c message Unopened [j message -from mallory@example.org/a$i -type chat -id m$i { j body -body x }] fault {}]
+            if {[dict exists $n omemo_waiting]} {
+                c message KeepKeyWait mallory@example.org m$i [dict get $n omemo_waiting]
+            }
+            lappend took [dict exists $n omemo_waiting]
+        }
+        set other [c message Unopened [j message -from tybalt@example.org/b -type chat -id t1 { j body -body x }] fault {}]
+        ::tacky_messagestore TakeFaults
+        list [lrange $took 18 end] [xsearch $n body -get body] [dict exists $other omemo_waiting]
+    } -result {{1 1 0} {Message could not be opened} 1}

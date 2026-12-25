@@ -5925,7 +5925,19 @@ tacky::type tacky_message {
         set held [llength [xsearch $stanza delay -ns urn:xmpp:delay]]
         set delayed [expr {$trusted ne "" && ![$self CopyLive $stanza $trusted]}]
         set LiveUndelayed [expr {!$held && !($delayed && [dict exists $stanza room_stamp])}]
-        set verdict [$self Classify $chatJid $stanza $ts $ids $tsClock]
+        # One that comes sealed is opened in there, and is filed unopened where
+        # that fails (Unopened). So is one that fails once it was opened, as it is
+        # parsed: nothing tells the two apart here, and nothing is lost by it; read
+        # again it is a duplicate, and says that it could not be opened. The error
+        # of one that is not sealed is no opener's.
+        if {[catch {$self Classify $chatJid $stanza $ts $ids $tsClock} verdict opts]} {
+            if {![HasTag $stanza {encrypted openpgp event mail}]} {
+                set LiveUndelayed 0
+                return -options $opts $verdict
+            }
+            set stanza [$self Unopened $stanza $verdict $opts]
+            set verdict [$self Classify $chatJid $stanza $ts $ids $tsClock]
+        }
         set LiveUndelayed 0
         if {[dict get $verdict verdict] eq "new"} {
             set verdict [$self LiveCopyOf $chatJid $stanza $verdict $isOwn]
@@ -6203,7 +6215,10 @@ tacky::type tacky_message {
             return
         }
         set copy [dict filter $stanza key mentions_us room_stamp room_quiet room_archived]
-        set stanza [$client omemo decryptRoomMessage $room $stanza]
+        if {[catch {$client omemo decryptRoomMessage $room $stanza} opened opts]} {
+            set opened [$self Unopened $stanza $opened $opts]
+        }
+        set stanza $opened
         if {$stanza eq ""} return
         # (what the copy said beside the message, which decrypting leaves out)
         set stanza [dict merge $stanza $copy]
@@ -18864,11 +18879,12 @@ tacky::type tacky_message {
     }
 
     # Whether one more message of $jid's may wait, and could be found again.
+    # An entry's `by` is who it is counted for where that is not its `jid`.
     method KeyWaitRoom {jid stanza} {
         if {[xsearch $stanza -get @id] eq "" && [dict getdef $stanza archive_id ""] eq ""
                 && ![llength [xsearch $stanza stanza-id -ns urn:xmpp:sid:0]]} { return 0 }
         set n 0
-        dict for {- w} [$self KeyWaitTable] { if {$jid ne "" && [dict get $w jid] eq $jid} { incr n } }
+        dict for {- w} [$self KeyWaitTable] { if {[dict getdef $w by [dict get $w jid]] eq $jid} { incr n } }
         expr {$n < $KeyWaitPerJid && [dict size $KeyWaits] < $KeyWaitMax}
     }
 
@@ -18877,19 +18893,34 @@ tacky::type tacky_message {
     # it. Nothing of a message may be lost for that: in a room with no archive
     # this copy is the only one. The node to file in its place: who sent it and
     # its ids, words that say it is not opened, and the stanza as it came, which
-    # is read again as one that waits for a key is (ReadKeyWaits). $jid: who
-    # wrote it, where the room said. A store that failed is no opener's fault:
+    # is read again as one that waits for a key is (ReadKeyWaits). Nothing else
+    # that stood beside the ciphertext: an opener takes no content from there,
+    # where anybody on the way may write. $jid: who wrote it, where the room
+    # said; the places to wait are counted by the stanza's sender else. A store that failed is no opener's fault:
     # raised on, as nothing could be filed either.
     method Unopened {stanza err opts {jid ""}} {
         if {[$messagestore StorageError $err $opts]} { return -options $opts $err }
         $messagestore Fault "opening a live message" $err $opts
-        set kids [list [j body -body $UNOPENED_TEXT]]
+        set by $jid
+        if {$by eq "" && ![catch {jid norm [xsearch $stanza -get @from]} from] && $from ne ""} {
+            set by [if {[$self IsKnownRoom [jid bare $from]]} {string cat $from} else {jid bare $from}]
+        }
+        set waits [$self KeyWaitRoom $by $stanza]
+        set kids [list [j body -body [if {$waits} {string cat $UNOPENED_TEXT} else {string cat $NEVER_OPENED_TEXT}]]]
         foreach c [dict get $stanza children] {
-            if {[dict get $c tag] in {origin-id stanza-id occupant-id delay x thread}} { lappend kids $c }
+            switch [list [dict get $c tag] [dict getdef $c ns ""]] {
+                {origin-id urn:xmpp:sid:0} - {stanza-id urn:xmpp:sid:0} -
+                {occupant-id urn:xmpp:occupant-id:0} - {delay urn:xmpp:delay} { lappend kids $c }
+                {x http://jabber.org/protocol/muc#user} {
+                    # Whose it is, by the room; never an invitation.
+                    dict set c children [lmap n [dict get $c children] { if {[dict get $n tag] ne "item"} continue; set n }]
+                    lappend kids $c
+                }
+            }
         }
         set out [dict replace $stanza children $kids]
-        if {[$self KeyWaitRoom $jid $stanza]} {
-            dict set out omemo_waiting [dict create jid $jid reads 0 failed 1]
+        if {$waits} {
+            dict set out omemo_waiting [dict create jid $jid reads 0 failed 1 by $by]
             dict set out omemo_wire [::tacky::core::xml::write $stanza]
         } else {
             dict set out omemo_unreadable crypto
@@ -18992,8 +19023,11 @@ tacky::type tacky_message {
             if {[dict get $r verdict] eq "never" || ([dict getdef $w failed 0]
                     && [dict get $r verdict] in {drop opened}
                     && [dict get [dict getdef $r inner $r] verdict] eq "drop")} {
-                if {[$messagestore placeholderReason $chatJid $ts crypto $NEVER_OPENED_TEXT] ne ""} {
+                # Unread from now on, without an alert: somebody wrote, and
+                # nothing said so while it waited.
+                if {[$messagestore placeholderReason $chatJid $ts crypto $NEVER_OPENED_TEXT 1] ne ""} {
                     $self EmitMessagePatch $chatJid $ts
+                    $self EmitTail $chatJid
                 }
                 $self DropKeyWait $key
                 continue

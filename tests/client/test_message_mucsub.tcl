@@ -427,6 +427,41 @@ test message-mucsub-a-row-read-before-the-room-vouched-takes-its-authors-correct
         list [list $occ] [sub_thread T]
     } -result {{{}} {{yes, it is (39s)} forged}}
 
+# What opens a subscribed room's message fails, an error in it and no missing
+# key (message.tcl Unopened): on the way in (decryptRoomMessage), or as the
+# message is read (decryptForwarded), where whatever OMEMO is not asked of first
+# is opened.
+foreach {where fails} {on-the-way-in decryptRoomMessage as-it-is-read decryptForwarded} {
+    test message-mucsub-a-message-whose-opener-fails-is-filed-$where \
+        "a sealed message of a subscribed room whose opener raises ($where) has its row, says that it is not opened, and is read in place once the opener works" \
+        {*}$sub_common -body [string map [list @FAILS@ $fails] {
+            sub_ready
+            foreach m {decryptRoomMessage decryptForwarded} {
+                mock_rename ::tacky_omemo $m $m.real
+                set asIs [expr {$m eq "@FAILS@" ? {error "a fault of ours"} : {return $stanza}}]
+                if {$m eq "decryptRoomMessage"} {
+                    mock_proc ::tacky_omemo $m {room stanza} $asIs
+                } else {
+                    mock_proc ::tacky_omemo $m {stanza args} "if {\[llength \[xsearch \$stanza encrypted\]\]} {$asIs}; return \$stanza"
+                }
+            }
+            try {
+                set msg [sub_msg nurse "" sid-sealed]
+                dict lappend msg children [j encrypted -ns eu.siacs.conversations.axolotl { j header -sid 7 }] [j body -body OMEMO]
+                catch {sub_deliver $msg}
+                update
+                set out [list [lmap r [$::_client message messagestore rows ${::room}?join] { list [dict get $r body] [dict get $r unreadable] }]]
+            } finally {
+                foreach m {decryptRoomMessage decryptForwarded} {
+                    mock_rename ::tacky_omemo $m {}
+                    mock_rename ::tacky_omemo $m.real $m
+                }
+            }
+            ::tacky_messagestore TakeFaults
+            set out
+        }] -result {{{{Message not opened yet: something went wrong here} sealed}}}
+}
+
 test message-mucsub-a-decline-is-no-stranger-when-subscribed \
     {the stranger rule lets a subscribed room through as it does a joined one} \
     {*}$sub_common -body {

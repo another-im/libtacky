@@ -2436,19 +2436,22 @@ test omemo-muc-a-message-whose-opener-fails-is-filed-and-opened-later \
         {{first {}} {second {}}} 2 0 1]
 
 test omemo-muc-a-message-whose-opener-fails-for-good-keeps-its-row \
-    {the same, a day long, over a restart: the row says that it could not be opened, and is read no more} \
+    {the same, a day long, over a restart: the row says that it could not be opened, counts as unread from then on, once and without an alert, and is read no more} \
     {*}$::t::common -body {
         ::t::openerFails
         try {
             set [c.message info vars KeyWaits] ""
             set key [lindex [c message KeyWaitTable] 0]
             if {$key ne ""} { dict set [c.message info vars KeyWaits] $key since [expr {[tacky::clock seconds] - 86401}] }
+            set unread {{} { c message messagestore unreadCount $::t::ROOM?join }}
+            set out [list [apply $unread] [::t::alerts]]
             c message ReadKeyWaits
+            lappend out [apply $unread] [::t::alerts]
         } finally { ::t::openerWorks }
         c message ReadKeyWaits
         ::tacky_messagestore TakeFaults
-        list [::t::states] [dict size [c message KeyWaitTable]]
-    } -result [list [list {first {}} [list $::t::NEVER crypto]] 0]
+        lappend out [apply $unread] [::t::states] [dict size [c message KeyWaitTable]]
+    } -result [list 1 1 2 1 2 [list {first {}} [list $::t::NEVER crypto]] 0]
 
 test omemo-muc-first-message-forged-gains-nothing-by-waiting {a message a room says romeo's device wrote, under another key, waits as his would; once his bundle is in it is refused: no words of it, the device pinned from the bundle, its real owner read} \
     {*}$::t::common -body {
