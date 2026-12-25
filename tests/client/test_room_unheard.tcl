@@ -1369,6 +1369,76 @@ test room-unheard-open-room-changed-and-still-open {the configuration of an open
             [expr {"room_unknown" in [lmap r [::t::rows] { dict get $r fail_reason }]}]
     } -result {{{{} {}} 0 0} 0 1 0 {{}} 0}
 
+# romeo's room followed over MUC/Sub alone, never joined here, saying it is
+# private. Its events, and the answers to our questions but its lists.
+proc ::t::followed {features} {
+    variable ROOM
+    people; up
+    c mucsub subscribe -jid $ROOM -nick juliet
+    foreach st [c conn get_written] {
+        if {[xsearch $st subscribe -ns urn:xmpp:mucsub:0] eq ""} continue
+        c conn feed [j iq -type result -from $ROOM -id [xsearch $st -get @id] { j #as-is [xsearch $st subscribe -ns urn:xmpp:mucsub:0 -get node] }]
+    }
+    set word [j message -type groupchat -from $ROOM/romeo -id r1 { j body -body "a word" }]
+    c conn feed [j message -from $ROOM {
+        j event -ns http://jabber.org/protocol/pubsub#event { j items -node urn:xmpp:mucsub:nodes:messages { j item -id 1 { j #as-is $word } } }
+    }]
+    settle; plainSays $features; settle
+}
+
+test room-unheard-line-to-a-followed-private-room {a private room followed over MUC/Sub alone: a line there asks who is on its lists and goes to them, encrypted; a member taken off since gets no key of the next one} \
+    {*}$::t::common -body {
+        set ROOM $::t::ROOM
+        ::t::followed $::t::PRIVATE
+        c conn clear
+        c message send -chat $ROOM?join -body "XYZZY-line"
+        ::t::settle; ::t::settle
+        set out [list [::t::wire] [::t::sealed] [lindex [::t::state XYZZY-line] 1]]
+        set keyed {{} { lsort -unique [lmap k [xsearch [lindex [::t::toRoom] end] encrypted header keys] { xsearch $k -get @jid }] }}
+        lappend out [expr {$::t::ROMEO in [apply $keyed]}]
+        set ::t::MEMBERS [list $::t::JBARE owner]
+        set was $::tacky_muc::MEMBERS_AGAIN_MS
+        set ::tacky_muc::MEMBERS_AGAIN_MS 0
+        c conn clear
+        c message send -chat $ROOM?join -body "XYZZY-again"
+        set ::tacky_muc::MEMBERS_AGAIN_MS $was
+        ::t::settle; ::t::settle
+        lappend out [::t::wire] [expr {$::t::ROMEO in [apply $keyed]}]
+    } -result {{{} {}} 1 omemo 1 {{} {}} 0}
+
+test room-unheard-line-to-a-followed-room-that-keeps-its-lists {the same, the room refusing its lists to who is not in it: the line fails with the reason in time, never in the clear and not left waiting without a word} \
+    {*}$::t::common -body {
+        set ROOM $::t::ROOM
+        set was $::xmpp::client::omemo::CHANNEL_WAIT_MS
+        set ::xmpp::client::omemo::CHANNEL_WAIT_MS 300
+        rename ::t::answerAdmin ::t::answerAdmin.real
+        proc ::t::answerAdmin {} {
+            set n 0
+            foreach s [c conn get_written] {
+                set id [xsearch $s -get @id]
+                if {[info exists ::t::answered($id)] || [xsearch $s query -ns http://jabber.org/protocol/muc#admin] eq ""} continue
+                set ::t::answered($id) 1
+                incr n
+                c conn feed [j iq -type error -id $id -from $::t::ROOM { j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas } }]
+            }
+            return $n
+        }
+        try {
+            ::t::followed $::t::PRIVATE
+            c conn clear
+            c message send -chat $ROOM?join -body "XYZZY-line"
+            ::t::settle
+            set out [list [lindex [::t::state XYZZY-line] 0]]
+            after 600 {set ::t::waited 1}; vwait ::t::waited
+            ::t::settle
+            lappend out {*}[::t::state XYZZY-line] [::t::wire]
+        } finally {
+            rename ::t::answerAdmin {}
+            rename ::t::answerAdmin.real ::t::answerAdmin
+            set ::xmpp::client::omemo::CHANNEL_WAIT_MS $was
+        }
+    } -match glob -result {pending failed omemo * {{} {}}}
+
 foreach {says enc} {private 1 open 0} {
     test room-unheard-followed-room-changes-$says "an open room followed over MUC/Sub alone, never joined here: on its 104 a line and a file wait until it has said what it is; it says $says: they go by that" \
         {*}$::t::common -body {

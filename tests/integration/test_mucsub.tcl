@@ -305,6 +305,30 @@ namespace eval ::test::mucsub_int {
                 [count $ROMEO "from outside"] [count $JULIET "from outside"]
         } -result {{from outside} 1 1}
 
+    test mucsub-int-a-line-to-a-private-room-goes-encrypted \
+        {a private room (members only, addresses shown) juliet follows without a join: her line asks for its members, goes encrypted and romeo reads it; both rows say omemo} \
+        {*}$common \
+        -body {
+            variable ROMEO
+            variable JULIET
+            variable ROOM
+            variable CHAT
+            call muc affiliation -acc $ROMEO -jid $ROOM -target $JULIET -affiliation member
+            set form [call muc get_config -acc $ROMEO -jid $ROOM]
+            call muc set_config -acc $ROMEO -jid $ROOM -form [::tacky::forms::apply $form \
+                {muc#roomconfig_membersonly 1 muc#roomconfig_whois anyone}]
+            subscribe
+            settle 3000
+            [tacky client $JULIET] message send -chat $CHAT -body "sealed from outside"
+            pollUntil {[count $ROMEO "sealed from outside"]} 40000
+            lmap acc [list $JULIET $ROMEO] {
+                lmap r [[tacky client $acc] message messagestore rows $CHAT] {
+                    if {[dict get $r body] ne "sealed from outside"} continue
+                    list [dict get $r encryption] [expr {[dict get $r server_status] eq "failed"}]
+                }
+            }
+        } -result {{{omemo 0}} {{omemo 0}}}
+
     test mucsub-int-offline-subscriber-catches-up-once \
         {what the room said while the subscriber was offline lands in its room chat exactly once} \
         {*}$common \

@@ -8720,8 +8720,11 @@ tacky::type tacky_omemo {
             return -code error -errorcode {TACKY_OMEMO_TERMINAL ROOM} \
                 "$room cannot use OMEMO ([join $reasons {, }])"
         }
+        # An ordinary room followed alone (muc FollowedAlone): its list is
+        # asked for a send, and the wait for it has an end as a channel's.
+        if {[catch {$client muc FollowedAlone $room} alone]} { set alone 0 }
         # It has said what it is; a channel's wait goes on below.
-        if {![$self IsChannel $room]} { $self ChannelWaitDone $room }
+        if {!$alone && ![$self IsChannel $room]} { $self ChannelWaitDone $room }
         # Never encrypted before the room's service has said whether it is a
         # gateway (RoomGateway, asked when the room described itself).
         if {[$self GatewayMemory $room] eq ""} {
@@ -8733,15 +8736,20 @@ tacky::type tacky_omemo {
         }
         $self RoomEntry $room
         set list [$self RoomMemberList $room]
+        if {$alone && [$client muc MembersStale $room]} { set list none }
         if {$list in {none pending}} {
-            # Asked of a room we are in, and of a MUX channel followed over
-            # MUC/Sub alone (muc FetchMembers takes either).
+            # Asked of a room we are in, and of one followed over MUC/Sub
+            # alone (muc FetchMembers takes either).
             if {$list eq "none"} {
                 if {![catch {$client muc is_joined -jid $room} joined] && $joined} {
                     catch {$client muc FetchMembers $room}
-                } elseif {[$self IsChannel $room]} {
+                } elseif {$alone || [$self IsChannel $room]} {
                     catch {$client muc FollowChannel $room}
                 }
+            }
+            if {$alone} {
+                $self ChannelWait $room "the member list of $room is not in yet" \
+                    "the room did not say who reads it"
             }
             if {[$self IsChannel $room]} {
                 $self ChannelWait $room "the member list of $room is not in yet"

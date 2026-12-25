@@ -64,6 +64,10 @@ export XMPP_COMPONENT_PORT="$COMPONENT_PORT_HOST"
 export XMPP_COMPONENT_SECRET="tacky-component-secret"
 # The component's domain: XMPP_COMPONENT_DOMAIN, else component.<domain>
 # (Openfire keeps that one for itself; with_openfire.sh names another).
+# XMPP_APUSH=1 (with_ejabberd.sh, with_prosody.sh): anotherim-server's image with
+# its mod_apush on, and the component as the App Server that module takes for
+# the server's own (integration/test_push_ours.tcl).
+if [ "${XMPP_APUSH-}" = 1 ]; then XMPP_COMPONENT_DOMAIN="${XMPP_COMPONENT_DOMAIN:-push.${DOMAIN}}"; export XMPP_APUSH; fi
 COMPONENT_DOMAIN="${XMPP_COMPONENT_DOMAIN:-component.${DOMAIN}}"
 export XMPP_COMPONENT_DOMAIN="$COMPONENT_DOMAIN"
 
@@ -557,13 +561,19 @@ lib_net_args() {
 lib_create_users() {
   local container_name="$1"
   local register_fn="$2"
+  local missing=""
 
   for entry in "${USERS[@]}"; do
     local username="${entry%%:*}"
     local password="${entry##*:}"
 
-    "$register_fn" "$container_name" "$username" "$DOMAIN" "$password" || true
+    # A crowded machine fails one now and then, and a suite then waits for a
+    # sign-in that cannot come: tried again, and said when it did not help.
+    "$register_fn" "$container_name" "$username" "$DOMAIN" "$password" \
+      || { sleep 1; "$register_fn" "$container_name" "$username" "$DOMAIN" "$password"; } \
+      || missing="${missing:+$missing }$username"
   done
+  if [ -n "$missing" ]; then echo "WARNING: not registered: $missing" >&2; fi
 }
 
 # Print a single-line ready banner.
@@ -575,6 +585,26 @@ lib_banner() {
 }
 
 # Run the user's command with proper exit-code handling.
+# RIG_RESTARTS=DIR, a folder under the checkout's _build that the suites see:
+# a file DIR/req has the server's container started again, in order, its data
+# kept (on disk then, not in memory), and DIR/ack says when it answers.
+lib_restarts() {
+  local container="$1" ready="$2" dir="$root_dir/$RIG_RESTARTS"
+  mkdir -p "$dir"; rm -f "$dir/req" "$dir/ack"
+  (
+    while "$CTR" container inspect "$container" >/dev/null 2>&1; do
+      if [ -e "$dir/req" ]; then
+        rm -f "$dir/req"
+        "$CTR" restart -t 20 "$container" >/dev/null 2>&1
+        for _ in $(seq 60); do "$ready" && break; sleep 0.5; done
+        touch "$dir/ack"
+      fi
+      sleep 0.3
+    done
+  ) &
+}
+root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+
 lib_run_command() {
   if [ "$#" -eq 0 ]; then
     echo ">>> No command provided. Container will be torn down now."

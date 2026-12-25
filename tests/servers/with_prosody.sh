@@ -99,7 +99,20 @@ source "${SCRIPT_DIR}/_lib.sh"
 # ─── Server config ───────────────────────────────────────────────────────────
 
 DISPLAY_NAME="Prosody"
-IMAGE="docker.io/prosodyim/prosody:13.0"
+IMAGE="${PROSODY_IMAGE:-docker.io/prosodyim/prosody:13.0}"
+# XMPP_APUSH=1 (_lib.sh): anotherim-server's own Prosody, started with the
+# rig's configuration in place of its own, and its mod_apush.
+START=()
+APUSH_MODULE=""
+APUSH_CONFIG=""
+APUSH_PATH=""
+if [ "${XMPP_APUSH-}" = 1 ]; then
+  IMAGE="${PROSODY_IMAGE:-dev.another.im/another-im/anotherim-server-prosody:202612.1}"
+  START=(--entrypoint /usr/bin/prosody)
+  APUSH_MODULE='"apush";'
+  APUSH_PATH='"/usr/local/lib/prosody/modules"; '
+  APUSH_CONFIG='push_max_hibernation_timeout = 86400'
+fi
 MAX_WAIT=20
 INTERVAL=1
 # The container is named after the rig's client port as well as this
@@ -278,7 +291,7 @@ modules_enabled = {
   -- others (ejabberd's rig has mod_carbons on; test_omemo2_interop.tcl's
   -- second device reads its carbons, 2026-10-10).
   "carbons";
-  "cloud_notify"; "vcard_legacy";
+  "cloud_notify"; "vcard_legacy"; ${APUSH_MODULE}
   ${SM_MODULE}
   ${CSI_MODULE}
   -- Sign-in (see the header): SASL2, Bind 2, FAST, SM inline, tokens,
@@ -298,7 +311,8 @@ modules_enabled = {
 }
 allow_user_invites = true
 allow_contact_invites = true
-plugin_paths = { "/opt/rig-modules"; "/opt/prosody-modules" }
+${APUSH_CONFIG}
+plugin_paths = { ${APUSH_PATH}"/opt/rig-modules"; "/opt/prosody-modules" }
 c2s_ports = { ${PORT_HOST} }
 ${S2S_CONFIG}
 
@@ -433,6 +447,10 @@ if ! lib_pull_image "$IMAGE"; then
   echo ">>> The pull failed; running the local ${IMAGE}"
 fi
 
+DATA_MOUNT=(--tmpfs /rig-data:rw,mode=1777)
+if [ -n "${RIG_RESTARTS-}" ]; then
+  DATA_MOUNT=(--mount type=volume,dst=/rig-data)
+fi
 # The host's network, or inside tests/servers/with_pod.sh the rig's pod,
 # where a suite may cut the calls' UDP (lib_net_args), as ejabberd's.
 "$CTR" run -d \
@@ -442,10 +460,13 @@ fi
   -v "${TEST_DIR}/certs":/etc/prosody/certs:ro \
   -v "${MODULES_DIR}":/opt/prosody-modules:ro \
   -v "${SCRIPT_DIR}/prosody":/opt/rig-modules:ro \
-  --tmpfs /rig-data:rw,mode=1777 \
-  "${IMAGE}" >/dev/null
+  "${DATA_MOUNT[@]}" \
+  ${START[@]+"${START[@]}"} \
+  "${IMAGE}" ${START[@]+-F} >/dev/null
+if [ -n "${RIG_RESTARTS-}" ]; then "$CTR" exec --user 0 "${CONTAINER_NAME}" chmod 1777 /rig-data; fi
 
 lib_wait_for_ready "$DISPLAY_NAME" "$MAX_WAIT" "$INTERVAL" _check_ready "$CONTAINER_NAME"
 lib_create_users "$CONTAINER_NAME" _register_user
+if [ -n "${RIG_RESTARTS-}" ]; then lib_restarts "$CONTAINER_NAME" _check_ready; fi
 lib_banner "$DISPLAY_NAME"
 lib_run_command "$@"

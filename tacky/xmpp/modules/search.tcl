@@ -94,6 +94,10 @@ tacky::type tacky_search {
     variable InFlight 0
     variable Found {}
     variable Gen 0
+    # Of the last walk: whether the server gave its whole list, and the
+    # entities on it that did not say what they are (Unsaid).
+    variable Whole 0
+    variable Silent {}
     # {whole 0|1 jids {...}}: the domains (normalised) disco#items named
     # last, and whether a whole list ever came; "" until read (ReadListed).
     variable Listed ""
@@ -196,6 +200,8 @@ tacky::type tacky_search {
         set Found {}
         set Pending {}
         set InFlight 0
+        set Whole 0
+        set Silent {}
         incr Gen
         set domain [jid domain [$client cget -jid]]
         # Every page of the domain's listing (disco collect follows XEP-0059).
@@ -210,6 +216,7 @@ tacky::type tacky_search {
 
     method OnItems {gen items whole} {
         if {$gen != $Gen} return
+        set Whole $whole
         $self NoteListed $items $whole
         set Pending {}
         set i 0
@@ -269,9 +276,17 @@ tacky::type tacky_search {
             dict set Found $idx [dict create jid $ij name $name \
                 category $category type $type_ features $features \
                 identities $identities]
+        } else {
+            if {[catch {jid norm $ij} j]} { set j $ij }
+            lappend Silent $j
         }
         $self InfoNext
     }
+
+    # Whether the last walk leaves it open that the server lists $jid, or
+    # what $jid is: the list was cut short or not given, or $jid is on it and
+    # answered with an error or not at all.
+    method Unsaid {jid} { expr {!$Whole || $jid in $Silent} }
 
     # The discovered service with this JID, or "".
     method Service {ij} {

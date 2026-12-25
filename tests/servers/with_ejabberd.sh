@@ -36,7 +36,7 @@
 #
 # What stays skipped here, and why (2026-11-07, 15 cases with
 # anotherim-server's image on the machine, 24 without it):
-#   - true lacks of 26.09: OAUTHBEARER, RFC 8414/7591 (test_oauth.tcl,
+#   - true lacks of 26.12: OAUTHBEARER, RFC 8414/7591 (test_oauth.tcl,
 #     seven cases); XEP-0452 MUC mention notifications (test_muc_mention.tcl).
 #   - another server's answer, ejabberd's own case running beside it:
 #     an archive without fulltext search (message-int-search-remote-reports-
@@ -60,12 +60,15 @@ source "${SCRIPT_DIR}/_lib.sh"
 # ─── Server config ───────────────────────────────────────────────────────────
 
 DISPLAY_NAME="ejabberd"
-# Pinned to the release the rig is meant to test (26.09: the :latest this
-# machine pulled on 2026-09-29, image 48aa9d77d535, labelled 26.09, which
-# the component probe of 2026-10-07 ran against), so a new image cannot
-# change the ejabberd_service option syntax or a refusal under the suites
-# unnoticed. Move it on purpose.
-IMAGE="${XMPP_IMAGE:-ghcr.io/processone/ejabberd:26.09}"
+# Pinned to the release the rig is meant to test (26.12 since 2026-12-25;
+# 26.09 before: XMPP_IMAGE=ghcr.io/processone/ejabberd:26.09), so a new image
+# cannot change the ejabberd_service option syntax or a refusal under the
+# suites unnoticed. Move it on purpose, and with it OURS, the release of
+# anotherim-server built on it, whose modules the rig takes (below).
+OURS=dev.another.im/another-im/anotherim-server:202612.1
+IMAGE="${XMPP_IMAGE:-ghcr.io/processone/ejabberd:26.12}"
+# mod_apush is in no release of ProcessOne's: the whole image is ours then.
+if [ "${XMPP_APUSH-}" = 1 ]; then IMAGE="${XMPP_IMAGE:-$OURS}"; fi
 # The image's ebin, where the beams below are mounted: the release's
 # directory names its version (ProcessOne's 26.09 image
 # /opt/ejabberd-26.09/lib/ejabberd-26.9.0/ebin, anotherim-server's on
@@ -272,9 +275,9 @@ if [ "${XMPP_COMPONENT_PRIVILEGE:-0}" = "1" ]; then
 fi
 
 # anotherim-server's own modules (2026-11-07): its image (EJABBERD_SERVER_IMAGE,
-# dev.another.im/another-im/anotherim-server:latest by default) carries the
+# OURS above by default) carries the
 # beams of the modules it adds to the release, built against this same
-# 26.09. When that image is on this machine (it is never pulled here) and
+# 26.12. When that image is on this machine (it is never pulled here) and
 # EJABBERD_MOD_CLIENT_ACCESS does not name a beam
 # already, the rig copies them out of it into its own directory and turns
 # them on, so a whole run tests what production runs: mod_client_access, XEP-0494 on
@@ -285,7 +288,7 @@ fi
 # anotherim-server image carries them, built against its own ejabberd;
 # another image's are skipped when it has none): beams built against one
 # release never go over another's.
-SERVER_IMAGE="${EJABBERD_SERVER_IMAGE-${XMPP_IMAGE:-dev.another.im/another-im/anotherim-server:latest}}"
+SERVER_IMAGE="${EJABBERD_SERVER_IMAGE-${XMPP_IMAGE:-$OURS}}"
 RIG_EBIN=$(image_ebin "$IMAGE")
 [ -n "$RIG_EBIN" ] || { echo "with_ejabberd.sh: no /opt/ejabberd-*/lib/ejabberd-*/ebin in $IMAGE" >&2; exit 1; }
 if [ -n "$SERVER_IMAGE" ] && [ -z "${EJABBERD_MOD_CLIENT_ACCESS-}" ] \
@@ -306,6 +309,15 @@ if [ -n "$SERVER_IMAGE" ] && [ -z "${EJABBERD_MOD_CLIENT_ACCESS-}" ] \
   else
     echo "WARNING: could not copy the modules out of ${SERVER_IMAGE}; the release's modules alone" >&2
   fi
+fi
+
+# XMPP_APUSH=1 (_lib.sh): mod_apush with its defaults, and what it stands on
+# in anotherim-server's ejabberd.yml.
+APUSH_YAML=""
+if [ "${XMPP_APUSH-}" = 1 ]; then
+  APUSH_YAML="  mod_push_keepalive:
+    resume_timeout: 24 hours
+  mod_apush: {}"
 fi
 
 # XMPP_ANON_POW=N: the proof of work an anonymous login solves first
@@ -645,6 +657,7 @@ ${OCCUPANT_ID_YAML}
   # XEP-0357: a real server to confirm
   # tacky_push's disco#info + enable/disable against, not just fakepeer.
   mod_push: {}
+${APUSH_YAML}
   mod_pubsub:
     plugins:
       - flat
@@ -714,7 +727,7 @@ lib_pull_image "$IMAGE"
 # podman copies what the image has there into the tmpfs; docker
 # does not, so there it stays on disk.
 DATABASE_MOUNT=()
-case $("$CTR" --version 2>/dev/null) in
+[ -n "${RIG_RESTARTS-}" ] || case $("$CTR" --version 2>/dev/null) in
   *[Pp]odman*) DATABASE_MOUNT=(--tmpfs /opt/ejabberd/database:rw,mode=1777) ;;
 esac
 "$CTR" run -d \
@@ -758,5 +771,6 @@ if [ -z "$XMPP_OAUTH_TOKEN" ]; then
   echo "WARNING: ejabberdctl oauth_issue_token gave no token; the X-OAUTH2 test will fail" >&2
 fi
 
+if [ -n "${RIG_RESTARTS-}" ]; then lib_restarts "$CONTAINER_NAME" _check_ready; fi
 lib_banner "$DISPLAY_NAME"
 lib_run_command "$@"

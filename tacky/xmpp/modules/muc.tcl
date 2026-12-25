@@ -2104,6 +2104,23 @@ tacky::type tacky_muc {
               && ![catch {$client mux IsOmemoChannel $roomJid} c] && $c}
     }
 
+    # Any other room followed over MUC/Sub alone. A line goes there without
+    # a join, so an encrypted one needs the room's lists the same way (since
+    # 1.5.0-rc3: before, nothing asked for them, and the line waited for
+    # days); a room that keeps them from us fails it (omemo PlanRoom).
+    # Whoever is taken off a list while nobody of ours is in the room is not
+    # told to us for certain, so a list MEMBERS_AGAIN_MS old is asked again
+    # before a send.
+    method FollowedAlone {roomJid} {
+        expr {[$self MembersHome $roomJid] eq "SubRooms" && ![$self SubChannel $roomJid]
+              && [$self Subscribed $roomJid]}
+    }
+    method MembersStale {roomJid} {
+        if {[catch {jid norm $roomJid} roomJid] || ![$self FollowedAlone $roomJid]} { return 0 }
+        expr {[dict getdef $SubRooms($roomJid) memberList none] eq "complete"
+            && [tacky::clock milliseconds] - [dict getdef $SubRooms($roomJid) membersAskedAt -1000000000] >= $MEMBERS_AGAIN_MS}
+    }
+
     # A MUX channel we write to with no XEP-0045 join (the native join's
     # subscription alone: interop IO-2): followed as a MUC/Sub room, its
     # disco#info asked (then its member lists, NoteRoomFeatures), or its
@@ -2119,7 +2136,7 @@ tacky::type tacky_muc {
     }
 
     # The owner, admin and member lists, asked together (`members`): of a
-    # room we are in, or of a MUX channel we follow over MUC/Sub alone.
+    # room we are in, or of one we follow over MUC/Sub alone.
     #
     # Never of a room that does not have us yet (a join that is out): the
     # lists are a member's to read from inside, a stranger is refused, and
@@ -2130,7 +2147,8 @@ tacky::type tacky_muc {
     typevariable MEMBERS_AGAIN_MS 10000
     method FetchMembers {roomJid} {
         set home [$self MembersHome $roomJid]
-        if {$home ne "Rooms" && ![$self SubChannel $roomJid]} return
+        set alone [$self FollowedAlone $roomJid]
+        if {$home ne "Rooms" && !$alone && ![$self SubChannel $roomJid]} return
         if {$home eq "Rooms" && ![$self InNow $roomJid]} return
         upvar 0 ${home}($roomJid) room
         if {[dict getdef $room memberList none] eq "pending"} return
@@ -2138,6 +2156,8 @@ tacky::type tacky_muc {
         if {$home ne "Rooms" && [dict getdef $room memberList none] in {presence partial}
                 && $now - [dict getdef $room membersAskedAt -1000000000] < $MEMBERS_AGAIN_MS} return
         dict set room membersAskedAt $now
+        # Whom the new list does not name is out of it.
+        if {$alone} { dict set room members {} }
         set serial [incr MemberSerial]
         dict set room memberList pending
         dict set room memberSerial $serial
