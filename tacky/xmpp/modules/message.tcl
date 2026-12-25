@@ -6411,7 +6411,7 @@ tacky::type tacky_message {
         # And what it says is waited for: before it the room vouches for no
         # occupant id, and a message read then keeps none for good.
         if {!$released && ![catch {$client muc HoldForSubRoomInfo $room \
-                [mymethod ReadHeldCopy $room $stanza]} held] && $held} {
+                [mymethod ReadHeld [mymethod OnSubscribedRoomMessage $room $stanza 1]]} held] && $held} {
             $self HeldCopy
             return
         }
@@ -6430,8 +6430,8 @@ tacky::type tacky_message {
         $self ingestLive ${room}?join $stanza [expr {$ownId ne ""}] $ownId
     }
 
-    # A subscribed room's message held in memory (muc HoldForSubRoomInfo) is
-    # acked like any other: a store that fails as it is read, or a process that
+    # A subscribed room's message held in memory (muc HoldForSubRoomInfo,
+    # mucsub OnUnknown) is acked like any other: a store that fails as it is read, or a process that
     # ends before, would leave it in our archive alone, below what is stored
     # after it. So with the first one held the account's next walk is given its
     # start (LostStarts), in the commit its ack waits for, and the start goes
@@ -6460,20 +6460,25 @@ tacky::type tacky_message {
         set HeldStart [lindex [dict get $starts ""] 4]
     }
 
-    method ReadHeldCopy {room stanza} {
+    # CMD reads one that was held.
+    method ReadHeld {cmd} {
         set stored 0
         try {
-            $client asOne [mymethod OnSubscribedRoomMessage $room $stanza 1]
+            $client asOne $cmd
             set stored 1
         } finally {
-            if {!$stored} { set HeldLost 1 }
-            if {[incr HeldCopies -1] <= 0} {
-                if {!$HeldLost} { $self LostFound "" $HeldStart }
-                set HeldCopies 0
-                set HeldStart ""
-                set HeldLost 0
-            }
+            $self HeldOver 1 $stored
         }
+    }
+
+    # N of them are held no more; DONE 0 when the archive's copies are wanted.
+    method HeldOver {n done} {
+        if {!$done} { set HeldLost 1 }
+        if {[incr HeldCopies -$n] > 0} return
+        if {!$HeldLost} { $self LostFound "" $HeldStart }
+        set HeldCopies 0
+        set HeldStart ""
+        set HeldLost 0
     }
 
     # The own id of a subscribed room's message when it is ours, else "".

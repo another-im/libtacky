@@ -668,10 +668,12 @@ tacky::type tacky_mucsub {
             set Unknown($room) [dict create at 0 asking 0 held {} over 0]
         }
         set u $Unknown($room)
+        set held 0
         if {![dict get $u asking]
                 && [tacky::clock seconds] - [dict get $u at] < $UNKNOWN_ASK_SECS} { return 0 }
         if {[llength [dict get $u held]] < $UNKNOWN_HELD_MAX} {
             dict lappend u held $stanza
+            set held 1
         } else {
             # Past the cap the event is lost: said once when it starts, and
             # counted for the service's answer.
@@ -688,6 +690,8 @@ tacky::type tacky_mucsub {
                 -command [mymethod OnUnknownListed $room $service]
         }
         set Unknown($room) $u
+        # (It raises when the store fails, and the event comes again.)
+        if {$held} { $client message HeldCopy }
         return 1
     }
 
@@ -744,7 +748,8 @@ tacky::type tacky_mucsub {
         }
         if {[xsearch $stanza -get @type] ne "result"} {
             jlog warn "mucsub: $service did not list our subscriptions:\
-                [dict get [stanza_error $stanza] condition]; [llength $held] event(s) of $room dropped"
+                [dict get [stanza_error $stanza] condition]; [llength $held] event(s) of $room left to the archive"
+            $client message HeldOver [llength $held] 0
             return
         }
         set rows {}
@@ -754,14 +759,23 @@ tacky::type tacky_mucsub {
                     || ![string equal -nocase [jid domain $r] $service]} continue
             lappend rows $row
         }
-        $self Replace [list [jid norm $service] $rows]
+        if {[catch {$self Replace [list [jid norm $service] $rows]} err opts]} {
+            $client message HeldOver [llength $held] 0
+            return -options $opts $err
+        }
         if {![$self subscribed -jid $room]} {
+            $client message HeldOver [llength $held] 1
             jlog warn "mucsub: $service does not list $room among our subscriptions;\
                 [llength $held] event(s) of it dropped"
             return
         }
         unset Unknown($room)
-        foreach st $held { $self OnMessage $st }
+        if {$over} { $client message HeldOver 0 0 }
+        foreach st $held {
+            if {[catch {$client message ReadHeld [mymethod OnMessage $st]} err]} {
+                jlog warn "mucsub: a held event of $room: $err"
+            }
+        }
     }
 
     method OnEvent {room name inner} {
