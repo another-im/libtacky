@@ -525,3 +525,19 @@ foreach {name how want} {
             lappend r [c muc IsKnown $::ms::ROOM]
         } -result $want
 }
+
+test muc-ends-room-made-anew-before-its-destroy-is-answered \
+    {a room we destroyed and joined again on its <Destroyed>, before the answer to our destroy: that answer is of the room before} \
+    {*}$::ms::env -body {
+        ::ms::in
+        c muc destroy_room -jid $::ms::ROOM -command list
+        set q [lindex [::ms::asked set http://jabber.org/protocol/muc#owner] end]
+        c.conn feed [j presence -type unavailable -from $::ms::ROOM/me {
+            j x -ns http://jabber.org/protocol/muc#user { j destroy; j status -code 110 }
+        }]
+        c muc join -jid $::ms::ROOM -nick me
+        c.conn feed [j iq -type result -from $::ms::ROOM -id [xsearch $q -get @id]]
+        set r [c muc IsJoining $::ms::ROOM]
+        c.conn feed [::ms::presence me self 1]
+        list $r [c muc is_joined -jid $::ms::ROOM] [llength [::ms::told Destroyed]]
+    } -result {1 1 1}

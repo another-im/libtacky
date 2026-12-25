@@ -4599,6 +4599,9 @@ tacky::type tacky_muc {
             set destroyAttrs [list -jid $opts(-altRoom)]
         }
 
+        # The join we have the room by, for an answer that comes after another.
+        set before ""
+        catch {set before [dict get $Rooms([jid norm $opts(-jid)]) serial]}
         # OnActionResult, like every muc#owner and muc#admin change: a
         # destroy the server refuses comes back as an <iq type='error'>, and
         # handing that to -command reports the room as destroyed.
@@ -4606,7 +4609,7 @@ tacky::type tacky_muc {
         # an action token as the action having gone through, and only an
         # error reply raises actionFailed.
         $client iq request -type set -to $opts(-jid) \
-            -command [mymethod OnDestroyResult [jid norm $opts(-jid)] $opts(-altRoom) \
+            -command [mymethod OnDestroyResult [jid norm $opts(-jid)] $before $opts(-altRoom) \
                 $opts(-reason) $opts(-command) $opts(-onerror)] \
             -payload [j query -ns http://jabber.org/protocol/muc#owner {
                 j destroy {*}$destroyAttrs {
@@ -4626,9 +4629,13 @@ tacky::type tacky_muc {
     # every destroy is told once and the room is left either way (and
     # bookmarks clears the room's autojoin on it, so a sign-in does not
     # create the room again).
-    method OnDestroyResult {roomJid altRoom reason command onerror stanza} {
+    #
+    # A room joined again meanwhile (on the <Destroyed> its presence told) is
+    # another one, made anew: that join stands.
+    method OnDestroyResult {roomJid before altRoom reason command onerror stanza} {
         if {[xsearch $stanza -get @type] ne "error"} {
-            if {[info exists Rooms($roomJid)] || ![info exists DestroyTold($roomJid)]} {
+            if {[info exists Rooms($roomJid)]
+                    ? [dict get $Rooms($roomJid) serial] eq $before : ![info exists DestroyTold($roomJid)]} {
                 $self RoomDestroyed $roomJid $altRoom $reason
             }
             unset -nocomplain DestroyTold($roomJid)
