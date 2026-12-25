@@ -296,6 +296,9 @@ Fixed
 - A chat unmuted, or made louder, just before the app is closed is told to the server at once, not two seconds later.
 - Delta Chat: a member of a group whom you have no chat with no longer turns up as a contact with a request of his own, with messages from
   strangers off.
+- While an open room is being made private (our `muc set_config`, or another owner's change) and has not yet said what it is now, a correction, a reaction or a retraction left unencrypted and a file or an album was uploaded unencrypted. All of it now waits for the room's answer, as messages do, and goes by it; `omemo chat_state` says `mode_pending` meanwhile. A file already uploaded in the clear by then fails, its link sent to nobody; tried again, it goes up encrypted. 1.5.0-rc1 has the fault too. (#158)
+- After a reconnect that could not resume, a room whose join was still out is asked again whether it exists; an answer from the ended session could make us keep a room our own join had just created.
+- A message written behind one that was taken back before it left went out only with the next one.
 
 Documentation
 - docs/out-of-standard.md: everything of ours that no XMPP standard describes, on one page for people: what it does, why, and what somebody
