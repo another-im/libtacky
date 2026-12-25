@@ -493,6 +493,8 @@ tacky::type tacky_calls {
     # whether its disco#info named it a gateway.
     typevariable NS_GW_SAS https://ns.another.im/jingle/gateway-sas/0
     variable GatewayDomain [dict create]
+    # Those asked in vain, asked anew at the next call.
+    variable GatewayUntold [dict create]
     # sid -> microseconds: a call this device finished (Finish), kept for
     # two rings, so that its propose coming again -- a stream-management
     # queue the server resends at a timeout, the archive's copy
@@ -2902,7 +2904,8 @@ tacky::type tacky_calls {
         }
         if {[dict exists $Calls $sid gateway_asked]} return
         dict set Calls $sid gateway_asked 1
-        if {[catch {::tacky::disco::ask $client $domain [mymethod GatewayAsked $sid $domain]} err]} {
+        if {[catch {::tacky::disco::ask $client $domain [mymethod GatewayAsked $sid $domain] \
+                -fresh [dict exists $GatewayUntold $domain]} err]} {
             jlog debug "call $sid: $domain not asked whether it is a gateway: $err"
             if {[dict exists $Calls $sid]} { dict unset Calls $sid gateway_asked }
         }
@@ -2911,9 +2914,14 @@ tacky::type tacky_calls {
     method GatewayAsked {sid domain stanza} {
         if {[dict exists $Calls $sid]} { dict unset Calls $sid gateway_asked }
         if {[xsearch $stanza -get @type] ne "result"} {
-            # A refusal of type cancel is the entity's answer; a timeout is
-            # none, and the call goes on with no emoji.
-            if {[xsearch $stanza error -get @type] ne "cancel"} return
+            # A refusal is the domain's answer. A timeout is none, nor is
+            # an error said in its name (its server cannot be reached: type
+            # cancel too): the call goes on with no emoji, and the next one
+            # asks again, whatever disco keeps.
+            if {![calls_domain_refused $stanza]} {
+                dict set GatewayUntold $domain 1
+                return
+            }
             set gw ""
         } else {
             set ids {}
@@ -2923,6 +2931,7 @@ tacky::type tacky_calls {
             set gw [calls_gateway_type $ids]
         }
         dict set GatewayDomain $domain $gw
+        dict unset GatewayUntold $domain
         $self NoteGateway $sid $gw
         if {[dict exists $Calls $sid sas_offered]} {
             set emoji [dict get $Calls $sid sas_offered]
@@ -8124,6 +8133,17 @@ proc calls_gateway_type {identities} {
         return [if {$type eq ""} {string cat gateway} else {string cat $type}]
     }
     return ""
+}
+
+# Whether the error $stanza is a domain's own word that it answers no
+# disco#info, not another's that it could not be asked.
+proc calls_domain_refused {stanza} {
+    foreach condition {service-unavailable feature-not-implemented item-not-found not-allowed} {
+        if {[llength [xsearch $stanza error $condition]]} {
+            return [expr {[xsearch $stanza error -get @type] eq "cancel"}]
+        }
+    }
+    return 0
 }
 
 # The restart transports $more (content name -> ice-udp transport) over

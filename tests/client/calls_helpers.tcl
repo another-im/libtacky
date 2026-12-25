@@ -73,8 +73,9 @@ proc calls_domain_question {{domain example.com}} {
     return $id
 }
 
-# Its answer to question $id: `gateway` (a Telegram one), `server`, or the
-# type of an error (cancel, wait).
+# Its answer to question $id: `gateway` (a Telegram one), `server`, or an
+# error, its type (cancel, wait) and, where it is not service-unavailable,
+# its condition.
 proc calls_domain_answers {id what {domain example.com}} {
     if {$what in {gateway server}} {
         c.conn feed [j iq -type result -from $domain -to user@test.example.com/res -id $id {
@@ -85,7 +86,7 @@ proc calls_domain_answers {id what {domain example.com}} {
         return
     }
     c.conn feed [j iq -type error -from $domain -to user@test.example.com/res -id $id {
-        j error -type $what { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        j error -type [lindex $what 0] { j [expr {[llength $what] > 1 ? [lindex $what 1] : "service-unavailable"}] -ns urn:ietf:params:xml:ns:xmpp-stanzas }
     }]
 }
 

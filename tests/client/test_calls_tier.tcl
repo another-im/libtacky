@@ -326,6 +326,29 @@ test calltier-no-sas-while-nobody-says-what-the-peer-is {the caller's domain has
         }
     } -result {{0 0 {} 0 {}} {0 0 {} 0 {}} {7 7 {} 7 {}} {7 7 {} 7 {}}}
 
+test calltier-a-domain-that-did-not-answer-is-asked-at-the-next-call {its server away, whoever says so, or no answer in time: the call has no emoji, the next one asks the domain again and has them; a domain that answered is not asked again} \
+    {*}$tier_env -body {
+        set n 0
+        lmap what {timeout wait {cancel remote-server-not-found} {wait remote-server-timeout} {cancel internal-server-error} {cancel undefined-condition} {cancel feature-not-implemented} server} {
+            calls_forget_domains
+            set out {}
+            foreach then [list $what server] {
+                set id [tier_answered [set sid tk-r[incr n]]]
+                lappend out [expr {$id ne ""}]
+                if {$id ne "" && $then eq "timeout"} {
+                    foreach iq ::c.iq {
+                        foreach key [array names [lsearch -inline [$iq info vars] *::Pending]] {
+                            if {[string match *$id* $key]} { $iq OnTimeout $key }
+                        }
+                    }
+                } elseif {$id ne ""} { calls_domain_answers $id $then }
+                lappend out [lindex [tier_shown] 0]
+                c.conn feed [tier_terminate $sid $::PEER]
+            }
+            set out
+        }
+    } -result {{1 0 1 7} {1 0 1 7} {1 0 1 7} {1 0 1 7} {1 0 1 7} {1 0 1 7} {1 7 0 7} {1 7 0 7}}
+
 test calltier-live-count-counts-every-call-not-over {live_count is 1 while a call rings and is answered, and 0 once it is over} \
     {*}$tier_env -body {
         set out [c calls live_count]
