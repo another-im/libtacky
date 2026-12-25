@@ -3298,6 +3298,8 @@ tacky::type tacky_message {
     # ours, stored at arrival (a live row, an offline one whose stamp the
     # floor refused), and the hole beside it may mark what the page never
     # reached.
+    # How far apart one server's stamps of one message may lie.
+    typevariable StampsApartUs 1000000
     method PageSweepEdge {jid far edge} {
         if {$far eq "" || $far == $edge} { return $edge }
         lassign [lsort -integer [list $far $edge]] lo hi
@@ -3594,13 +3596,28 @@ tacky::type tacky_message {
                                 $self PinRoomStart $chatJid $msgTs
                             }
                         } else {
+                            # A message here already bounds the page where
+                            # its row stands too, when that is about the
+                            # same time: a server may stamp its offline copy
+                            # and its archive's a millisecond apart
+                            # (Openfire), and the hole beside the row, just
+                            # outside the archive's stamps, would hide it.
+                            set lo $msgTs
+                            set hi $msgTs
+                            if {$verdict eq "duplicate"} {
+                                set at [dict getdef $r stored_ts ""]
+                                if {$at ne "" && abs($at - $msgTs) <= $StampsApartUs} {
+                                    set lo [expr {min($at, $msgTs)}]
+                                    set hi [expr {max($at, $msgTs)}]
+                                }
+                            }
                             if {![dict exists $perChatMin $chatJid]
-                                || $msgTs < [dict get $perChatMin $chatJid]} {
-                                dict set perChatMin $chatJid $msgTs
+                                || $lo < [dict get $perChatMin $chatJid]} {
+                                dict set perChatMin $chatJid $lo
                             }
                             if {![dict exists $perChatMax $chatJid]
-                                || $msgTs > [dict get $perChatMax $chatJid]} {
-                                dict set perChatMax $chatJid $msgTs
+                                || $hi > [dict get $perChatMax $chatJid]} {
+                                dict set perChatMax $chatJid $hi
                             }
                         }
 
@@ -3697,7 +3714,7 @@ tacky::type tacky_message {
             set now [tacky::clock microseconds]
             dict for {jid maxTs} [expr {$replay ? {} : $perChatMax}] {
                 set minTs [dict get $perChatMin $jid]
-                set sweepFrom [$self PageSweepEdge $jid $archiveFloor $minTs]
+                set sweepFrom [expr {min($minTs, [$self PageSweepEdge $jid $archiveFloor $minTs])}]
                 if {$sweepFloor ne "" && $sweepFloor < $sweepFrom} {
                     set sweepFrom $sweepFloor
                 }
