@@ -14022,6 +14022,8 @@ tacky::type tacky_message {
             set row [dict create chat_jid $chatJid own_id $oid encryption $encMode reply_id "" reply_to "" \
                 body [xsearch $stanza body -get body]]
         }
+        # Never lower than what was built.
+        if {$encMode ne ""} { dict set row encryption $encMode }
         $self RetrySend $row
     }
 
