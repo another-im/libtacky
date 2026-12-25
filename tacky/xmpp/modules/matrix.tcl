@@ -881,8 +881,9 @@ tacky::type tacky_matrix {
     # Whether ROOM is known to be one between XMPP accounts, of which the key
     # backup says nothing to a homeserver: its row says so, or, with no row
     # yet (its first key comes before its first line), its id is the one
-    # megolm-0 §5 gives the chat with SENDER, who brought the key, or a room
-    # we are in. Any other counts as a Matrix one.
+    # megolm-0 §5 gives the chat with SENDER, who brought the key, a room we
+    # are in, or, for a key of our own devices', the chat with a contact or
+    # another whose address we know. Any other counts as a Matrix one.
     method XmppRoom {room {sender ""}} {
         set r [$self Get room/$room]
         if {$r ne ""} { return [string is true -strict [dict getdef $r native 0]] }
@@ -897,9 +898,28 @@ tacky::type tacky_matrix {
                 if {![$self IsMatrix $rj] && [::tacky::xmpp::megolm::room_id [Bare $rj]] eq $room} { set is 1; break }
             }
         }
+        if {!$is && $jid eq ""} { set is [dict exists [$self ChatIds] $room] }
         if {$is} { dict set XmppIds $room 1 }
         return $is
     }
+    # The room ids of the 1:1 chats with every contact and every address a
+    # jid/ row names, each -> 1; reckoned again when there are others.
+    method ChatIds {} {
+        set jids {}
+        catch { foreach it [$client roster get] { lappend jids [dict getdef $it jid ""] } }
+        foreach k [$self Keys jid/*] { lappend jids [$self Get $k] }
+        lassign $ChatIdsOf of ids
+        if {$of eq $jids} { return $ids }
+        set me [$client bare]
+        set ids [dict create]
+        foreach jid [lsort -unique $jids] {
+            if {[catch {Bare $jid} b] || [string first @ $b] < 0 || $b eq $me || [$self IsMatrix $b]} continue
+            dict set ids [::tacky::xmpp::megolm::dm_room_id $me $b] 1
+        }
+        set ChatIdsOf [list $jids $ids]
+        return $ids
+    }
+    variable ChatIdsOf {}
     # Room ids found to be XMPP rooms' with no row of theirs here -> 1.
     variable XmppIds {}
 

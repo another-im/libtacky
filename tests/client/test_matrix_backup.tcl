@@ -640,4 +640,26 @@ test matrix-backup-a-restore-the-user-asks-for-brings-xmpp-chats-back-too \
             [expr {[llength $::mxg::BkPuts] - $n}] [dict get [e matrix backup_status] state]
     } -result {bob's 0 matrix_key 0 matrix_key romeo's backup 0 ready}
 
+test matrix-backup-our-own-devices-key-of-an-xmpp-chat-stays-out-before-its-chat-is-known \
+    {our other device's room key for its chat with romeo, a contact, comes before any line of that chat, and so does a forward whose owner we do not know: neither goes up, nor is the room named; our other device's key for bob's DM does} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        [c store] commit [list [::tacky::core::storage::op_roster_put [c account_id] romeo@montague.lit -subscription both -name Romeo]]
+        set native [::tacky::xmpp::megolm::dm_room_id juliet@capulet.lit romeo@montague.lit]
+        set id [dict create curve25519 [string repeat A 43] ed25519 [string repeat B 43]]
+        set room [::mxg::dm]
+        foreach {where fwd} [list $native 0 $native 1 $room 0] {
+            set g [::tacky::olm group new]
+            set sid [::tacky::olm group id $g]
+            set key [::mxg::M room_key $where $sid [::tacky::olm group session_key $g]]
+            if {$fwd} {
+                set in [::tacky::olm inbound new [::tacky::olm group session_key $g]]
+                set key [::mxg::M forwarded_room_key $where $sid [::tacky::olm inbound export $in 0] [string repeat A 43] [string repeat B 43]]
+            }
+            c matrix OnRoomKey $::mxg::ME OTHERDEV $id $key $fwd
+        }
+        ::mxg::pump
+        list [c matrix KeyCount megolm_in] [::mxg::bk::sessions] [::mxg::bk::named c $native]
+    } -result {3 1 0}
+
 cleanupTests
