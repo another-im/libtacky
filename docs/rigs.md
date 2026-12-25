@@ -65,7 +65,7 @@ resolve).
 | test_catchup_history.tcl | 20 | 13 / 0 / 7 | 13 / 0 / 7 | 13 / 0 / 7 | 13 / 1 / 6 | 13 / 0 / 7 |
 | test_catchup_rooms.tcl | 8 | 1 / 2 / 5 | 2 / 0 / 6 | 1 / 3 / 4 | 1 / 2 / 5 | 2 / 0 / 6 |
 | test_chat_unread.tcl | 1 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
-| test_chatlist_sync.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
+| test_chatlist_sync.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_chatstates.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_clients.tcl | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 6 / 0 | 0 / 0 / 6 | 0 / 0 / 6 |
 | test_clock_skew.tcl | 3 | 2 / 0 / 1 | 2 / 0 / 1 | 2 / 0 / 1 | 2 / 0 / 1 | 2 / 0 / 1 |
@@ -91,6 +91,7 @@ resolve).
 | test_identify.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_interop_dino.tcl | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 0 / 8 |
 | test_interop_movim.tcl | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 |
+| test_interop_qxmpp.tcl | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 |
 | test_jinglefile_jet2.tcl | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 |
 | test_jinglefile_p2p.tcl | 7 | 2 / 0 / 5 | 2 / 0 / 5 | 2 / 0 / 5 | 2 / 0 / 5 | 2 / 0 / 5 |
 | test_jinglefile_s5b.tcl | 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 0 / 3 | 0 / 1 / 2 | 0 / 0 / 3 |
@@ -100,7 +101,7 @@ resolve).
 | test_megolm_dm.tcl | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 |
 | test_megolm_keys.tcl | 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 | 0 / 0 / 10 |
 | test_megolm_mux.tcl | 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 | 0 / 0 / 11 |
-| test_megolm_room.tcl | 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 | 0 / 0 / 5 |
+| test_megolm_room.tcl | 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 | 0 / 0 / 6 |
 | test_megolm_todevice.tcl | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 |
 | test_megolm_trust.tcl | 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 | 0 / 0 / 9 |
 | test_megolm_voice.tcl | 13 | 0 / 0 / 13 | 0 / 0 / 13 | 0 / 0 / 13 | 0 / 0 / 13 | 0 / 0 / 13 |
@@ -117,7 +118,7 @@ resolve).
 | test_muc_invite.tcl | 11 | 9 / 2 / 0 | 9 / 1 / 1 | 9 / 2 / 0 | 8 / 2 / 1 | 10 / 0 / 1 |
 | test_muc_membership.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_muc_mention.tcl | 4 | 1 / 0 / 3 | 0 / 1 / 3 | 0 / 4 / 0 | 0 / 1 / 3 | 1 / 0 / 3 |
-| test_muc_moderation.tcl | 10 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 | 10 / 0 / 0 |
+| test_muc_moderation.tcl | 11 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 | 11 / 0 / 0 |
 | test_muc_own_nick.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 4 / 2 / 0 | 5 / 1 / 0 | 6 / 0 / 0 |
 | test_muc_own_presence.tcl | 2 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 | 2 / 0 / 0 |
 | test_muc_pm_nick.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 2 / 1 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
@@ -127,7 +128,7 @@ resolve).
 | test_muc_server_joins.tcl | 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 | 0 / 0 / 15 |
 | test_muc_threads.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 2 / 1 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_mucservice.tcl | 7 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 | 7 / 0 / 0 |
-| test_mucsub.tcl | 17 | 0 / 17 / 0 | 17 / 0 / 0 | 0 / 17 / 0 | 0 / 17 / 0 | 17 / 0 / 0 |
+| test_mucsub.tcl | 18 | 0 / 18 / 0 | 18 / 0 / 0 | 0 / 18 / 0 | 0 / 18 / 0 | 18 / 0 / 0 |
 | test_mute_sync.tcl | 6 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 | 6 / 0 / 0 |
 | test_mux_create.tcl | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 |
 | test_mux_leave.tcl | 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 | 0 / 0 / 4 |
@@ -164,14 +165,14 @@ resolve).
 | test_room_first_line.tcl | 8 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 | 8 / 0 / 0 |
 | test_room_resume.tcl | 1 | 0 / 1 / 0 | 1 / 0 / 0 | 0 / 1 / 0 | 0 / 1 / 0 | 1 / 0 / 0 |
 | test_roster.tcl | 2 | 1 / 0 / 1 | 1 / 0 / 1 | 0 / 1 / 1 | 0 / 1 / 1 | 1 / 0 / 1 |
-| test_sasl2_switch.tcl | 6 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 | 1 / 0 / 5 |
+| test_sasl2_switch.tcl | 7 | 1 / 0 / 6 | 1 / 0 / 6 | 1 / 0 / 6 | 1 / 0 / 6 | 1 / 0 / 6 |
 | test_selfchat.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_shared_pins.tcl | 6 | 4 / 0 / 2 | 4 / 0 / 2 | 4 / 0 / 2 | 4 / 0 / 2 | 4 / 0 / 2 |
 | test_sm_window.tcl | 2 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 | 1 / 0 / 1 |
 | test_spaces.tcl | 3 | 1 / 2 / 0 | 3 / 0 / 0 | 1 / 2 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_special_jids.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_stickers.tcl | 8 | 0 / 0 / 8 | 0 / 0 / 8 | 0 / 1 / 7 | 0 / 1 / 7 | 0 / 0 / 8 |
-| test_strangers.tcl | 4 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 | 4 / 0 / 0 |
+| test_strangers.tcl | 5 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 | 5 / 0 / 0 |
 | test_stream_caps.tcl | 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 | 0 / 0 / 2 |
 | test_subscription_one_action.tcl | 1 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 | 1 / 0 / 0 |
 | test_sync_store.tcl | 6 | 5 / 0 / 1 | 5 / 0 / 1 | 5 / 0 / 1 | 5 / 0 / 1 | 5 / 0 / 1 |
@@ -181,7 +182,7 @@ resolve).
 | test_verify.tcl | 3 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 | 3 / 0 / 0 |
 | test_wake_unread.tcl | 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 | 0 / 0 / 7 |
 | test_webxdc.tcl | 5 | 1 / 0 / 4 | 1 / 0 / 4 | 1 / 0 / 4 | 1 / 0 / 4 | 1 / 0 / 4 |
-| **total** | **905** | **445 / 51 / 409** | **468 / 14 / 423** | **398 / 141 / 366** | **426 / 68 / 411** | **479 / 0 / 426** |
+| **total** | **919** | **450 / 52 / 417** | **474 / 14 / 431** | **403 / 142 / 374** | **431 / 69 / 419** | **485 / 0 / 434** |
 
 Dead cases, marked off every server: none.
 <!-- /stats:rigs -->

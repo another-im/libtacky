@@ -2665,7 +2665,7 @@ and `methods.tcl`), `docs.py` (the handbook), `tclref.py` (its Tcl
 reference, from the package file headers: the package table, the static
 parse of the public commands, the header check) and `bindings.py` (TS,
 Swift, Rust);
-`stats.py` (the README's tables, REPORT.md); `doap.py`; `cov-union.py`;
+`stats.py` (the README's figures, docs/tests.md's tables, REPORT.md); `doap.py`; `cov-union.py`;
 `check-core-header.py`. There are no tests of the tools: check-api and the
 `--check` modes are the guard, and `make test-api-rust` (in floor-test) for
 the Rust bindings, compiled and driven by tools/api/rust's tests. `docs/` is for people: short sections,

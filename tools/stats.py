@@ -7,7 +7,8 @@ only.
         COV_DIR/REPORT.md from what the coverage targets leave there (and
         print it): coverage.mk's coverage-all-report runs this.
     python3 tools/stats.py --readme [--cov COV_DIR] [--rig-logs DIR] [--check] [ROOT]
-        rewrite README.md's generated sections, each between its markers:
+        rewrite the generated sections of README.md (summary) and
+        docs/tests.md (the others), each between its markers:
           <!-- stats:architecture --> ... <!-- /stats:architecture -->
           <!-- stats:summary -->   ... <!-- /stats:summary -->
           <!-- stats:tests -->     ... <!-- /stats:tests -->
@@ -15,9 +16,9 @@ only.
         and test lines, and its coverage; summary one line of the totals;
         tests the test cases defined, per suite family. Without --cov the
         coverage column, its run and the summary's coverage are read back
-        from the README's architecture table and written again: they are
+        from docs/tests.md's architecture table and written again: they are
         the record of the last full run, which `make docs` does not repeat.
-        --check writes nothing and fails when the file would change.
+        --check writes nothing and fails when a file would change.
         docs/rigs.md's matrix of the integration suites per server comes
         with them (tools/rig-matrix.py; --rig-logs is its --logs, the
         logs of a tests/servers/sharded.sh run).
@@ -775,32 +776,43 @@ def rig_matrix():
     return mod
 
 
-def readme(root, cov, check, path=None, rig_logs=None):
-    path = path or os.path.join(root, 'README.md')
-    with open(path, encoding='utf-8') as f:
-        old = f.read()
-    new = splice(old, 'tests', tests_markdown(root))
+def readme(root, cov, check, rig_logs=None):
+    """The figures' sections of README.md (summary) and docs/tests.md (the
+    components with their coverage, the cases)."""
+    paths = [os.path.join(root, 'README.md'), os.path.join(root, 'docs', 'tests.md')]
+    old = {}
+    for path in paths:
+        with open(path, encoding='utf-8') as f:
+            old[path] = f.read()
     if cov:
         cells = coverage_cells(component_coverage(cov, root))
         run = run_stamp(cov)
     else:
         # The coverage column is the record of the last full run, which
         # `make docs` does not repeat: read it back and write it again.
-        cells, run = old_coverage(section(old, 'architecture') or '')
+        cells, run = old_coverage(section(old[paths[1]], 'architecture') or '')
     table, code, tests, integration = architecture(root, cells, run)
-    new = splice(new, 'architecture', table)
     cases = sum(row[2] for row in count_tests(root))
-    new = splice(new, 'summary', summary_line(code, tests, integration, cases, cells.get('**total**', '--'), run))
+    bodies = {
+        'tests': tests_markdown(root),
+        'architecture': table,
+        'summary': summary_line(code, tests, integration, cases, cells.get('**total**', '--'), run),
+    }
     rigs = rig_matrix().update(root, rig_logs, check)
-    if check:
-        if new != old:
+    stale = 0
+    for path in paths:
+        new = old[path]
+        for name, body in bodies.items():
+            new = splice(new, name, body)
+        if new == old[path]:
+            continue
+        if check:
             print('%s: the stats sections are stale: run `make docs`' % path, file=sys.stderr)
-            return 1
-        return rigs
-    if new != old:
+            stale = 1
+            continue
         with open(path, 'w', encoding='utf-8') as f:
             f.write(new)
-    return rigs
+    return stale or rigs
 
 
 def main(argv):

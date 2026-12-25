@@ -9627,7 +9627,7 @@ Never edit these by hand; `make docs` rewrites them all.
 
 - `tacky/core/methods.tcl`
 - `tacky-core/include/tacky_ffi.h`
-- the README's tables
+- the README's figures and docs/tests.md's tables
 - `schema/tacky.doap`
 - the handbook, `HANDBOOK.md` (`make handbook`), committed so the README
   can link it. Its Tcl reference part comes from the file headers of the
