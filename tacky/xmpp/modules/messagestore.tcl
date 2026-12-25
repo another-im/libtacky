@@ -4544,20 +4544,20 @@ tacky::type tacky_messagestore {
         SettleRun $db $account $chatJid $runTs $lo $hi
     }
 
-    # The live `unknown_sender` placeholder at $ts, or one that waited in vain
-    # to be opened (`sealed`, message.tcl ReadKeyWaits), made the placeholder of
+    # The live `unknown_sender` placeholder at $ts made the placeholder of
     # $reason (not_for_us or crypto) with its text $body: a copy that named
     # its sender could not be read either, and the row is then no longer
     # read again (Reopenable). $ts, or "" when the row is no such
-    # placeholder. $unread 1: it counts as unread from now on, as one that came
-    # live does.
+    # placeholder. $unread 1: one that waited in vain to be opened (`sealed`,
+    # message.tcl ReadKeyWaits) too, and it counts as unread from now on, as one
+    # that came live does. Without it a sealed row is the walk's, and left alone.
     method placeholderReason {chatJid ts reason body {unread 0}} {
         if {$reason ni {not_for_us crypto}} { return "" }
         set ts [Int $ts]
         $db eval {UPDATE chat_message SET unreadable=$reason, body=$body,
                 unreadable_live=CASE WHEN $unread THEN 1 ELSE unreadable_live END
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
-              AND kind='message' AND unreadable IN ('unknown_sender', 'sealed')}
+              AND kind='message' AND (unreadable='unknown_sender' OR ($unread AND unreadable='sealed'))}
         expr {[$db changes] ? $ts : ""}
     }
 

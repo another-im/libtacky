@@ -5911,7 +5911,10 @@ tacky::type tacky_message {
         set delayed [expr {$trusted ne "" && ![$self CopyLive $stanza $trusted]}]
         set LiveUndelayed [expr {!$held && !($delayed && [dict exists $stanza room_stamp])}]
         # One that comes sealed is opened in there, and is filed unopened where
-        # that fails (Unopened); any other's error is no opener's.
+        # that fails (Unopened). So is one that fails once it was opened, as it is
+        # parsed: nothing tells the two apart here, and nothing is lost by it; read
+        # again it is a duplicate, and says that it could not be opened. The error
+        # of one that is not sealed is no opener's.
         if {[catch {$self Classify $chatJid $stanza $ts $ids $tsClock} verdict opts]} {
             if {![HasTag $stanza {encrypted openpgp event mail}]} {
                 set LiveUndelayed 0
@@ -18869,11 +18872,12 @@ tacky::type tacky_message {
     }
 
     # Whether one more message of $jid's may wait, and could be found again.
+    # An entry's `by` is who it is counted for where that is not its `jid`.
     method KeyWaitRoom {jid stanza} {
         if {[xsearch $stanza -get @id] eq "" && [dict getdef $stanza archive_id ""] eq ""
                 && ![llength [xsearch $stanza stanza-id -ns urn:xmpp:sid:0]]} { return 0 }
         set n 0
-        dict for {- w} [$self KeyWaitTable] { if {$jid ne "" && [dict get $w jid] eq $jid} { incr n } }
+        dict for {- w} [$self KeyWaitTable] { if {[dict getdef $w by [dict get $w jid]] eq $jid} { incr n } }
         expr {$n < $KeyWaitPerJid && [dict size $KeyWaits] < $KeyWaitMax}
     }
 
@@ -18882,19 +18886,34 @@ tacky::type tacky_message {
     # it. Nothing of a message may be lost for that: in a room with no archive
     # this copy is the only one. The node to file in its place: who sent it and
     # its ids, words that say it is not opened, and the stanza as it came, which
-    # is read again as one that waits for a key is (ReadKeyWaits). $jid: who
-    # wrote it, where the room said. A store that failed is no opener's fault:
+    # is read again as one that waits for a key is (ReadKeyWaits). Nothing else
+    # that stood beside the ciphertext: an opener takes no content from there,
+    # where anybody on the way may write. $jid: who wrote it, where the room
+    # said; the places to wait are counted by the stanza's sender else. A store that failed is no opener's fault:
     # raised on, as nothing could be filed either.
     method Unopened {stanza err opts {jid ""}} {
         if {[$messagestore StorageError $err $opts]} { return -options $opts $err }
         $messagestore Fault "opening a live message" $err $opts
-        set kids [list [j body -body $UNOPENED_TEXT]]
+        set by $jid
+        if {$by eq "" && ![catch {jid norm [xsearch $stanza -get @from]} from] && $from ne ""} {
+            set by [if {[$self IsKnownRoom [jid bare $from]]} {string cat $from} else {jid bare $from}]
+        }
+        set waits [$self KeyWaitRoom $by $stanza]
+        set kids [list [j body -body [if {$waits} {string cat $UNOPENED_TEXT} else {string cat $NEVER_OPENED_TEXT}]]]
         foreach c [dict get $stanza children] {
-            if {[dict get $c tag] in {origin-id stanza-id occupant-id delay x thread}} { lappend kids $c }
+            switch [list [dict get $c tag] [dict getdef $c ns ""]] {
+                {origin-id urn:xmpp:sid:0} - {stanza-id urn:xmpp:sid:0} -
+                {occupant-id urn:xmpp:occupant-id:0} - {delay urn:xmpp:delay} { lappend kids $c }
+                {x http://jabber.org/protocol/muc#user} {
+                    # Whose it is, by the room; never an invitation.
+                    dict set c children [lmap n [dict get $c children] { if {[dict get $n tag] ne "item"} continue; set n }]
+                    lappend kids $c
+                }
+            }
         }
         set out [dict replace $stanza children $kids]
-        if {[$self KeyWaitRoom $jid $stanza]} {
-            dict set out omemo_waiting [dict create jid $jid reads 0 failed 1]
+        if {$waits} {
+            dict set out omemo_waiting [dict create jid $jid reads 0 failed 1 by $by]
             dict set out omemo_wire [::tacky::core::xml::write $stanza]
         } else {
             dict set out omemo_unreadable crypto
