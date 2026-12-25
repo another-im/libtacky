@@ -574,7 +574,10 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
 # review of 2026-12-22, M7 and M13). A full client therefore leaves its
 # call tier a few hints, as they change and as the main tier closes
 # (client.tcl CallKeepSoon, CallInboxHints), in accounts.db beside the cursor, under the device key
-# (K1) as the host's own mute lists are:
+# (K1) as the host's own mute lists are. One process at a time has a
+# profile: a locked one beside an open one is not provided for, and each
+# would write the hints and the record of what was told whole over the
+# other's. The hints:
 #
 #   v 2
 #   salt S          the hashes' key, random, the account's own
