@@ -4790,10 +4790,21 @@ tacky::type tacky_message {
     # (CatchupPage), and a room's PM passes when the room is one we know
     # (bookmarked, joined, joining or subscribed), joined or not yet at
     # catch-up time; the rest as live (StrangerBlocked).
+    # An archived stanza of type error is judged as any line (AsALine).
     method ArchiveStrangerBlocked {fromBare chatJid msgNode} {
         if {[IsRoomChatJid $chatJid]} { return 0 }
         if {[string match */* $chatJid] && [$self IsKnownRoom $fromBare]} { return 0 }
-        $self StrangerBlocked $fromBare $msgNode
+        $self StrangerBlocked $fromBare [AsALine $msgNode]
+    }
+
+    # An archived stanza as the stranger rule reads it. The rule lets a live
+    # stanza of type error pass, the bounce of one of ours; an archive that
+    # keeps such stanzas does not say whose they answer, and one a stranger
+    # sent is no word for the rest they wrote. Who bounces a line of ours is
+    # somebody we wrote to, and passes for that.
+    proc AsALine {msgNode} {
+        if {[xsearch $msgNode -get @type] eq "error"} { dict set msgNode attrs type normal }
+        return $msgNode
     }
 
     # Whether a page of our archive asked for the one-to-one chat $chatJid
@@ -4817,7 +4828,7 @@ tacky::type tacky_message {
             foreach r $results {
                 set msg [$client ingressAddresses [lindex [xsearch $r forwarded -ns urn:xmpp:forward:0 message] 0]]
                 if {$msg eq "" || [jid norm [jid bare [xsearch $msg -get @from]]] ne $bare} continue
-                set withheld [$self StrangerBlocked $bare $msg]
+                set withheld [$self StrangerBlocked $bare [AsALine $msg]]
                 if {!$withheld} { set admit 1; break }
                 set at [$self FromServerClock [ParseTimestamp \
                     [xsearch $r forwarded -ns urn:xmpp:forward:0 delay -ns urn:xmpp:delay -get @stamp]]]

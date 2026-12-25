@@ -1118,6 +1118,49 @@ foreach {name what steps} {
     }
 }
 
+test strangers-an-archived-error-of-theirs-is-no-yes \
+    {a stranger's chat opened, its page holding a stanza of type error from them among their lines: the page is held back as without it, and they stay remembered} \
+    {*}$st_common -body {
+        st_closed
+        set ::st_archive {}
+        st_sign_in
+        foreach n {1 2} { st_wrote $n }
+        lappend ::st_archive err1 [tacky::clock microseconds] \
+            [j message -type error -from $::EVE/pc -to $::acc -id err1 {
+                j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+        after 2
+        st_wrote 3
+        st_look
+        list [st_said $::EVE] [expr {$::EVE in [$::_client message StrangerDropped list]}]
+    } -result {{} 1}
+
+test strangers-an-archived-error-of-theirs-is-not-filed \
+    {catch-up stores no archived stanza of type error with a body from a stranger, and remembers them; one from somebody we wrote to passes the rule as their other lines do} \
+    {*}$st_common -body {
+        st_closed
+        proc st_error {id from} {
+            set r [st_mam_at $id $from $::acc "read me" 2024-01-01T00:02:00Z]
+            dict set r children [lmap f [dict get $r children] {
+                dict set f children [lmap m [dict get $f children] {
+                    if {[dict get $m tag] eq "message"} { dict set m attrs type error }
+                    set m
+                }]
+                set f
+            }]
+        }
+        set theirs [st_error e1 eve@example.org/pc]
+        set known [st_error e2 bob@example.org/pc]
+        tacky_catchup_run [dict create complete 1 messages [list $theirs \
+            [st_mam_at e3 $::acc/phone bob@example.org "hi bob" 2024-01-01T00:01:00Z]]]
+        list [llength [$::_client message messagestore rows eve@example.org]] [$::_client message StrangerDropped list] \
+            [lmap r [list $theirs $known] {
+                set m [xsearch $r forwarded -ns urn:xmpp:forward:0 message -get node]
+                set b [jid bare [xsearch $m -get @from]]
+                $::_client message ArchiveStrangerBlocked $b $b $m
+            }]
+    } -result {0 eve@example.org {1 0}}
+
 test strangers-yes-from-an-older-build-reads-the-newest-page \
     {a JID kept with no stamp: the newest page is asked, a hole under it when there is more} \
     {*}$st_common -body {
