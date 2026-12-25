@@ -2656,6 +2656,7 @@ tacky::type tacky_mux {
         [$client store] commit [list [expr {$state eq ""
             ? [::tacky::core::storage::op_module_delete $acct mux_member $room]
             : [::tacky::core::storage::op_module_put_text $acct mux_member $room $state]}]]
+        if {$state eq "member" && [llength $EarlyCopies]} { $self EarlyMentions $room }
     }
 
     # The service said we are a member of the room $jid is, or belongs to.
@@ -2820,19 +2821,44 @@ tacky::type tacky_mux {
     # its offline store to a client that asks the archive first. 1 when it is
     # taken: held until the page is filed (FileArchived), then as the live one
     # is, by the stanza-id inside the same message. QUIET on a new device's
-    # first reading: history, no news.
+    # first reading: history, no news. A device reads the archive before it has
+    # heard which rooms the account is in (a new one of every room, any of one
+    # joined elsewhere meanwhile): a copy from what may be a channel of one is
+    # kept beside, EARLY_MAX at most, and looked at again as each membership
+    # is learnt (SetMember).
     variable ArchivedCopies {}
+    variable EarlyCopies {}
+    typevariable EARLY_MAX 256
     method ArchivedMention {jid stanza quiet} {
         set n [::tacky::mucmention::parse $stanza]
         if {$n eq "" || [jid norm [dict get $n room]] ne $jid} { return 0 }
-        set c [$self ChannelOf $jid]
-        set room [if {$c ne ""} {dict get $c room} else {$self MemberRoomFor $jid}]
-        if {$room eq "" || [$self MemberState $room] ne "member"} { return 0 }
         dict set n archived 1
         if {$quiet} { dict set n quiet 1 }
-        if {![llength $ArchivedCopies]} { tacky::clock after 0 [list catch [mymethod FileArchived]] }
-        lappend ArchivedCopies [list $jid $stanza $n]
+        set c [$self ChannelOf $jid]
+        set room [if {$c ne ""} {dict get $c room} else {$self MemberRoomFor $jid}]
+        if {$room eq "" || [$self MemberState $room] ne "member"} {
+            if {[string first . [jid username $jid]] > 0 && ![$self IsGuest] && [llength $EarlyCopies] < $EARLY_MAX} {
+                lappend EarlyCopies [list $jid $stanza $n]
+            }
+            return 0
+        }
+        $self FileSoon [list $jid $stanza $n]
         return 1
+    }
+    method FileSoon {copy} {
+        if {![llength $ArchivedCopies]} { tacky::clock after 0 [list catch [mymethod FileArchived]] }
+        lappend ArchivedCopies $copy
+    }
+    # ROOM is one of ours now: the copies kept beside that are of it.
+    method EarlyMentions {room} {
+        set keep {}
+        foreach x $EarlyCopies {
+            set jid [lindex $x 0]
+            set c [$self ChannelOf $jid]
+            set of [if {$c ne ""} {dict get $c room} else {$self MemberRoomFor $jid}]
+            if {$of eq $room} { $self FileSoon $x } else { lappend keep $x }
+        }
+        set EarlyCopies $keep
     }
     method FileArchived {} {
         set all $ArchivedCopies
