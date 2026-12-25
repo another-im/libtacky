@@ -1457,6 +1457,7 @@ tacky::type tacky_omemo {
     # KeyThens those due at idle.
     variable WarmKeys {}
     variable KeyThens {}
+    variable KeyThenToken ""
     variable WarmDue 0
     variable WarmToken ""
     # The deadline of each FetchOwnNode out: serial -> its timer.
@@ -1778,6 +1779,7 @@ tacky::type tacky_omemo {
         }
         tacky::clock after cancel $RepublishToken
         tacky::clock after cancel $WarmToken
+        tacky::clock after cancel $KeyThenToken
         tacky::clock after cancel $SpkForgetToken
         if {$SpentGraceToken ne ""} { tacky::clock after cancel $SpentGraceToken }
         if {$SpentNoteToken ne ""} { tacky::clock after cancel $SpentNoteToken }
@@ -3149,11 +3151,12 @@ tacky::type tacky_omemo {
             return
         }
         if {$then eq ""} return
-        if {![dict size $KeyThens]} { tacky::clock after idle [mymethod RunKeyThens] }
+        if {$KeyThenToken eq ""} { set KeyThenToken [tacky::clock after idle [mymethod RunKeyThens]] }
         dict set KeyThens $then 1
     }
 
     method RunKeyThens {} {
+        set KeyThenToken ""
         set thens [dict keys $KeyThens]
         set KeyThens {}
         foreach then $thens { catch {{*}$then} }
@@ -3648,10 +3651,11 @@ tacky::type tacky_omemo {
 
     # The :2 bundles of our own $devices, asked for with one request: they
     # are the items of one node, of which the newest are taken, twice as many
-    # as our list names (a device retired leaves its bundle there). A device the answer leaves out, or all when there is no
-    # answer to go by, is fetched by itself (FetchBundle's queue), whose
-    # answer alone says a bundle is gone. The devices left to fetch one by
-    # one from the start: all of too few to be worth it.
+    # as our list names (a device retired leaves its bundle there). A device
+    # the answer leaves out, or all when there is no answer to go by, is
+    # fetched by itself (FetchBundle's queue), whose answer alone says a
+    # bundle is gone. Returns the devices left to fetch one by one from the
+    # start: all of them, when too few to be worth it.
     method FetchOwnNode {p devices} {
         set asked {}
         foreach dev $devices {
@@ -3685,7 +3689,11 @@ tacky::type tacky_omemo {
         set OwnListHold 1
         foreach dev $devices {
             if {$stanza ne "" && [$self FindBundle $stanza $p $dev] ne ""} {
-                $self OnFetchedBundle $gen $accountJid $dev $p $stanza
+                # One that raises must keep neither the others from being
+                # taken nor our trust list from being told ever after.
+                if {[catch {$self OnFetchedBundle $gen $accountJid $dev $p $stanza} err]} {
+                    jlog error "OMEMO bundle fetch $accountJid/$dev ($p): $err"
+                }
             } else {
                 lappend left $dev
             }
