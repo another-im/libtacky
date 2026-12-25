@@ -2436,3 +2436,15 @@ test messagestore-matrix-hide-takes-a-placeholder-off-the-chat \
             [llength [store get ids alice@example.com {2000}]] [dict get [store rowAt alice@example.com 2000] server_id] \
             [dict get [store rowByTarget alice@example.com ev2] timestamp]
     } -result {{2 2000} 2000 {} {} 1000 1000 1 1 1000 1000 {alice@example.com 1000} {} {} 1000 0 ev2 2000}
+test messagestore-a-page-of-deleted-copies-leaves-the-hole {the archive's page holds copies of messages deleted here alone: no row would say where it ended, so the hole inside it stands and what is below is asked for} \
+    {*}$ms_common -body {
+        ms_batch [list [ms_msg timestamp 1000000 server_id s1 origin_id o1] \
+            [ms_msg timestamp 2000000 server_id s2 origin_id o2 body two] \
+            [ms_msg timestamp 9000000 server_id s9 origin_id o9 body nine]]
+        store hole add alice@example.com older 2000000
+        store deleteRows alice@example.com [list [store idAt alice@example.com 1000000] [store idAt alice@example.com 2000000]]
+        set r [ms_batch [list [ms_msg timestamp 1000000 server_id s1 origin_id o1] \
+            [ms_msg timestamp 2000000 server_id s2 origin_id o2 body two]]]
+        list [dict get $r inserted] [ms_count hole] [ms_count message]
+    } -result {{} 1 1}
+

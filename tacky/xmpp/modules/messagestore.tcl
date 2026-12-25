@@ -540,6 +540,7 @@ tacky::type tacky_messagestore {
                 if {$batchMax eq "" || $t > $batchMax} { set batchMax $t }
             }
             set hadRealOverlap 0
+            set hadDeleted 0
             set prevTs -1
             set expiring 0
             set threaded 0
@@ -555,11 +556,12 @@ tacky::type tacky_messagestore {
                 set m [MessageRow $m]
                 lassign [IsDuplicate $db $account $jid $m $live] dupTs status
                 # A copy of a message the user deleted here (deleteRows) is
-                # known as a stored row is, and stored no more. It sweeps no
-                # hole: there is no row of it to say where the page ended.
+                # known as a stored row is, and stored no more. Alone it
+                # sweeps no hole: no row would say where the page ended.
                 if {$dupTs eq "" && [IsDeleted $db $account $jid \
                         [dict get $m server_id] [dict get $m own_id] [dict get $m origin_id] \
                         [dict get $m from_jid] [dict get $m from_resource] [dict getdef $m body ""]]} {
+                    set hadDeleted 1
                     continue
                 }
                 if {$dupTs ne ""} {
@@ -663,7 +665,7 @@ tacky::type tacky_messagestore {
                         [dict get $m from_jid]
                 }
             }
-            if {$hadRealOverlap} {
+            if {$hadRealOverlap || ($hadDeleted && [llength $inserted])} {
                 $db eval {DELETE FROM chat_message WHERE account_id=$account AND chat_jid=$jid
                     AND kind='hole' AND timestamp > $batchMin AND timestamp < $batchMax}
             }
