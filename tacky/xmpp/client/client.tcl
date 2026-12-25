@@ -807,6 +807,32 @@ tacky::type tacky_type {
         }
     }
 
+    # The files under attachments/p2p the accounts but $except hold
+    # (jinglefile.tcl SweepP2pCache): a built client's own word, else the
+    # starts its store on disk names. An error when one cannot be read.
+    method p2pHeld {{except ""}} {
+        set out {}
+        if {$account eq ""} { return {} }
+        foreach jid [$self account list] {
+            if {$jid eq $except} continue
+            set client $self.client($jid)
+            if {[info commands $client] ne "" && [$client has jinglefile]} {
+                lappend out {*}[$client jinglefile HeldFiles]
+                continue
+            }
+            if {$options(-transient) || ![file exists [$storage AccountStorePath $jid]]} continue
+            set s [$storage OpenAccountStore $jid]
+            try {
+                foreach {key path} [$s module_prefix [$s account_id $jid] p2p_partial] {
+                    lappend out [file normalize [encoding convertfrom utf-8 $path]]
+                }
+            } finally {
+                $s destroy
+            }
+        }
+        return $out
+    }
+
     # The key row text of an account that has no client built, read
     # (`get`) or deleted (`drop`) through its store on disk, opened for the
     # call and closed after. "" for a transient backend, whose clients keep
