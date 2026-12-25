@@ -211,7 +211,9 @@ proc linkmeta::sniff {bytes} {
 proc linkmeta::in_body {url body} {
     set n [string length $url]
     set at 0
-    while {[set i [string first $url $body $at]] >= 0} {
+    # Past so many places where it is a part of something, it is no link here.
+    set looked 0
+    while {[incr looked] <= 512 && [set i [string first $url $body $at]] >= 0} {
         set before [expr {$i == 0 ? "" : [string index $body [expr {$i - 1}]]}]
         set after [string index $body [expr {$i + $n}]]
         if {($before eq "" || [string is space $before] || $before in {( < [ \{ \" ' « “ ‘})
