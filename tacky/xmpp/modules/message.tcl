@@ -1139,6 +1139,7 @@ tacky::type tacky_message {
             # Left for good as far as this client knows: the walk's
             # frontier goes with the line; a kick keeps it for the rejoin.
             $self RoomFrontier $chatJid clear
+            $self LostFound $chatJid [lindex [$self LostStart $chatJid] 4]
             return
         }
         set newestTs [lindex [$messagestore newestArchived $chatJid] 1]
@@ -1369,6 +1370,12 @@ tacky::type tacky_message {
             return [list "" "" "" {} ""]
         }
         lassign [$self WalkFrontier get] fJid fSid fTs fFrom
+        # What was lost lies above this (LostStarts).
+        lassign [$self LostStart ""] lJid lSid lTs lFrom
+        if {$lTs ne "" && $lTs <= $bestTs && ($fSid eq "" || $lTs <= $fTs)} {
+            if {$fFrom ne "" && $fFrom < $lFrom} { set lFrom $fFrom }
+            return [list $lJid $lSid $lTs $newest $lFrom]
+        }
         if {$fSid ne "" && $fTs ne "" && $fTs <= $bestTs} {
             return [list $fJid $fSid $fTs $newest $fFrom]
         }
@@ -1542,7 +1549,7 @@ tacky::type tacky_message {
         set acc [dict create counts {} mins {} floor "" top "" mode peek \
             anchorJid $anchorJid anchorSid $anchorSid anchorTs $anchorTs \
             sweepFloor $anchorTs newest $newest provenFrom $provenFrom \
-            run [dict get $CatchupInFlight ""]]
+            run [dict get $CatchupInFlight ""] lost [lindex [$self LostStart ""] 4]]
         # A send of ours still pending (written to the last run's stream,
         # never acked) may sit in the archive before the anchor: the peer's
         # answer to it can be the newest row. The walk then starts before
@@ -2834,6 +2841,7 @@ tacky::type tacky_message {
         } elseif {$forward} {
             $self SweepProvenHoles $acc
             if {[dict getdef $acc anchorTs ""] ne ""} { $self WalkFrontier clear }
+            $self LostFound "" [dict getdef $acc lost ""]
         }
         if {$complete && [dict exists $acc run]
                 && [$self CatchupCurrent "" [dict get $acc run]]} {
@@ -3180,6 +3188,8 @@ tacky::type tacky_message {
         if {[dict get $start mode] eq "after"} {
             dict set start probes [$self ProbeIds $roomChatJid [dict get $start sweepFloor]]
         }
+        set lost [lindex [$self LostStart $roomChatJid] 4]
+        if {$lost ne ""} { dict set start lost $lost }
         dict set RoomWalkStart $roomChatJid $start
         # Kept before anything lands: the join's history, or a peek a drop
         # cuts off, stores rows above the start, and the next stream's
@@ -3223,6 +3233,15 @@ tacky::type tacky_message {
         # walk has yet to read. One above the room's newest is stale (the
         # rows it stood on are gone) and forgotten.
         set frontier [$self RoomFrontier $roomChatJid get]
+        # What was lost of the room lies above this (LostStarts).
+        lassign [$self LostStart $roomChatJid] _ lSid lTs
+        if {$lTs ne "" && ($frontier eq "" || $lTs <= [dict get $frontier sweepFloor])} {
+            set frontier [if {$lSid ne ""} {
+                dict create mode after value $lSid sweepFloor $lTs
+            } else {
+                dict create mode start value [$self ServerBound $lTs] sweepFloor $lTs
+            }]
+        }
         set anchorTs $newestTs
         if {$frontier ne ""} {
             if {$newestTs ne "" && [dict get $frontier sweepFloor] <= $newestTs} {
@@ -3361,6 +3380,7 @@ tacky::type tacky_message {
                 $self RoomFrontier $roomChatJid set $start
             } else {
                 $self RoomFrontier $roomChatJid clear
+                $self LostFound $roomChatJid [dict getdef $start lost ""]
             }
         }
         set n [dict getdef $perChatCount $roomChatJid 0]
@@ -3608,6 +3628,7 @@ tacky::type tacky_message {
             $messagestore hole removeBetween $roomChatJid $walkFloor 9223372036854775807
         }
         $self RoomFrontier $roomChatJid clear
+        $self LostFound $roomChatJid [dict getdef [dict getdef $RoomWalking $roomChatJid {}] lost ""]
         $self CatchupSettled $roomChatJid $count
     }
 
@@ -4160,6 +4181,121 @@ tacky::type tacky_message {
             if {[$messagestore StorageError $err $opts]} { return -options $opts $err }
             $messagestore Fault "placeholder of archive result [xsearch $resultNode -get @id]" $err $opts
         }
+    }
+
+    # --- below what was lost ------------------------------------------------
+    #
+    # Stanzas that came and were not stored, the store having failed (client.tcl
+    # BurstLost, StoreFailed), come again on the resumed stream; else only the
+    # archive has them, below what was stored after them. Where a walk has to
+    # start for them is kept in the store (module_state message/lost_from, a
+    # room's lost_from/CHAT) as {jid id stamp from serial}: the archive id to
+    # go on after, or none, by the stamp then. Apart from the walks' own
+    # frontiers, which a walk under way moves on past a page of its own that
+    # was lost. It stands until a walk that began from it ends complete, which
+    # it knows by the serial: a later loss keeps the place and takes a new
+    # one. CatchupAnchor answers it, so the call tier's cursor goes by it too.
+
+    # Where the walks start now, for stanzas from FROMS that came at AT or
+    # later and are not stored: {chat start ...}, "" the account.
+    method LostStarts {froms at} {
+        set serial [tacky::clock microseconds]
+        set out {}
+        foreach from [concat [list ""] $froms] {
+            set chat ""
+            if {$from ne ""} {
+                if {[catch {jid norm [jid bare $from]} room] || ![$self IsKnownRoom $room]} continue
+                set chat $room?join
+            }
+            if {[dict exists $out $chat]} continue
+            lassign [$self LostStart $chat] jid sid ts was
+            if {$ts eq ""} {
+                if {$chat eq ""} {
+                    lassign [$self CatchupAnchor] jid sid ts _ was
+                } else {
+                    set jid $chat
+                    set start [$self RoomFrontier $chat get]
+                    if {$start ne ""} {
+                        set sid [if {[dict get $start mode] eq "after"} {dict get $start value}]
+                        set ts [dict get $start sweepFloor]
+                    } elseif {[set top [lindex [$messagestore newestArchived $chat] 1]] ne ""} {
+                        lassign [$self StoredCursorBelow [list $chat] $top] _ sid ts
+                        if {$ts eq ""} { set ts $top }
+                    }
+                }
+            }
+            # Nothing stored: from when it came.
+            if {$ts eq ""} { set ts [expr {max(0, $at - $AnchorMarginUs)}] }
+            if {$was eq ""} { set was $ts }
+            dict set out $chat [list $jid $sid $ts $was $serial]
+        }
+        return $out
+    }
+
+    # STARTS written; raises when the store does not take them. A room we are
+    # in is asked again on the resumed stream, as the account is.
+    method KeepLostStarts {starts} {
+        set acc [$client account_id]
+        set ops {}
+        dict for {chat start} $starts {
+            lappend ops [::tacky::core::storage::op_module_put_text $acc message [LostKey $chat] $start]
+        }
+        if {[llength $ops]} { [$client store] commit $ops }
+        dict for {chat _} $starts { if {$chat ne ""} { dict set RoomsCut $chat 1 } }
+    }
+
+    proc LostKey {chat} { string cat lost_from [if {$chat ne ""} {string cat / $chat}] }
+
+    # What is kept of $chat ("" the account): {jid id stamp from serial} or {}.
+    method LostStart {chat} {
+        if {[catch {[$client store] module_get_text [$client account_id] message [LostKey $chat]} text]
+                || [catch {llength $text} n] || $n != 5} { return {} }
+        lassign $text - - ts from serial
+        if {![string is wide -strict $ts] || ![string is wide -strict $from]
+                || ![string is wide -strict $serial]} { return {} }
+        return $text
+    }
+
+    # A walk that began from the start of $serial read the archive through.
+    method LostFound {chat serial} {
+        if {$serial eq "" || [lindex [$self LostStart $chat] 4] ne $serial} return
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
+            [$client account_id] message [LostKey $chat]]]}
+    }
+
+    # The live message $stanza, let go of without having been stored
+    # (client.tcl StoreFailed): the row in its place, as an archive result's
+    # that could not be filed, where a person would have seen something.
+    # Raises when the store fails that too. (Not asked here: the rules the
+    # chain might have dropped it by. The row says only that something came.)
+    method UnsavedRow {stanza} {
+        if {$stanza eq "" || [xsearch $stanza -get @type] in {error headline}} return
+        # An event is the room's we are subscribed to, or no message (PEP).
+        set copy [expr {[$self MucsubArchived $stanza] ne ""}]
+        if {!$copy && ![HasTag $stanza {body encrypted openpgp mail}]} return
+        set from [xsearch $stanza -get @from]
+        if {![jid valid $from]} return
+        if {$copy} {
+            set chat [jid norm $from]?join
+        } elseif {[xsearch $stanza -get @type] eq "groupchat"} {
+            if {![$self IsKnownRoom [jid norm [jid bare $from]]]} return
+            set chat [jid norm [jid bare $from]]?join
+        } else {
+            set peer [if {[jid fromMe $from [$client cget -jid]]} {xsearch $stanza -get @to} else {string cat $from}]
+            if {$peer eq ""} return
+            set chat [$self PeerChat $peer $stanza]
+        }
+        lassign [$self ExtractEnvelopeIds $stanza $chat] sid own origin
+        if {[$messagestore holdsAnyId $chat [list $sid $origin]]} return
+        set at [ParseTimestamp [xsearch $stanza delay -ns urn:xmpp:delay -get @stamp]]
+        if {$at eq ""} { set at [$self ToServerClock [tacky::clock microseconds]] }
+        $self FaultPlaceholder [j result -ns urn:xmpp:mam:2 -id $sid {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp [clock format [expr {$at / 1000000}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+                j #as-is $stanza
+            }
+        }] $chat
+        $self EmitTail $chat
     }
 
     # A row the peek stored sealed (unreadable `sealed`), opened in order

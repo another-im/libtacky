@@ -1503,4 +1503,30 @@ test guard-a-late-key-judges-each-waiting-line-by-itself \
         set out
     } -result {matrix_key matrix_key matrix_key matrix_key juliet-c 1 romeo-d one romeo-d two juliet-c 1}
 
+test guard-lines-of-one-id-are-looked-at-once-a-pass \
+    {four lines of one event id wait on, each judged; the pass over the lines no pending record names (Refile) judges each once more, not once for every other} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+        foreach cl {c d e} { ::mgx::join $cl $::mgx::ROOM }
+        foreach cl {c d e} { $cl matrix set_encrypted -jid $::mgx::ROOM; ::mgx::pump }
+        ::mgx::holding { d message send -chat $::mgx::ROOM?join -body one; ::mgx::pump } 1
+        foreach nick {n1 n2 n3 n4} {
+            e conn feed [::mgx::withAttrs [lindex $::mgx::HeldEv 0] from $::mgx::ROOM/$nick to [::mgx::full e]]
+            ::mgx::pump
+        }
+        set ::mgx::Judged 0
+        set count {apply {args { incr ::mgx::Judged }}}
+        mock_trace add ::tacky_matrix OpenRow enter $count
+        try {
+            ::mgx::letGo
+            set out $::mgx::Judged
+            e matrix Refile
+            after 200 {set ::mgx::_w 1}
+            vwait ::mgx::_w
+            lappend out [expr {$::mgx::Judged - $out}]
+        } finally { mock_trace remove ::tacky_matrix OpenRow enter $count }
+        lappend out [llength [lmap r [::mgx::rows e $::mgx::ROOM?join] { if {[dict get $r unreadable] eq ""} continue; set r }]]
+    } -result {4 4 4}
+
 cleanupTests

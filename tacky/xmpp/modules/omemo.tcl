@@ -1462,9 +1462,14 @@ tacky::type tacky_omemo {
     variable ListAbsent {}
     # {jid profile} -> the live 1:1 messages held while the list is read
     # again because a key exchange came from a device it did not name
-    # (DispatchDecrypt): {stanza encNode relayed} each, in arrival order,
-    # read again once the list is in (ReplayUnlisted).
+    # (DispatchDecrypt): {stanza encNode relayed key} each, in arrival order,
+    # read again once the list is in (ReplayUnlisted). Each is kept in the
+    # store (module HELD_UNLISTED, under its key) from the burst that acks it
+    # until it is read, so one held as the app dies is read by the next
+    # process (LoadHeldUnlisted).
     variable HeldUnlisted {}
+    typevariable HELD_UNLISTED omemo_held
+    variable HeldUnlistedSeq 0
     # {jid profile} -> the timer that bounds the wait (UNLISTED_HOLD_MS).
     variable HeldUnlistedTimer {}
     # {jid profile} -> ListReads as the last of them came.
@@ -2053,6 +2058,8 @@ tacky::type tacky_omemo {
         set EncryptedRooms {}
         # And what it noted as opened: it comes again, unapplied.
         set SignalsLoaded 0
+        # A held message of the burst goes, one read in it is held again.
+        $self LoadHeldUnlisted
         if {$Keys eq "" || $accountJid eq ""} return
         if {[catch {
             set bytes [$store module_get $accountId $::xmpp::client::omemo::MODULE ratchet]
@@ -2303,6 +2310,7 @@ tacky::type tacky_omemo {
             $self PublishBundle $p 1
             $self FetchDevicelist $accountJid $p
         }
+        $self LoadHeldUnlisted
     }
 
     # What rooms said they are was this module's to keep before it was
@@ -7045,10 +7053,22 @@ tacky::type tacky_omemo {
         if {[dict get $r kind] ne "decrypt_error" || [dict get $r reason] ne "unlisted"} { return 0 }
         set p [dict get $r p]
         set key [list $peerJid $p]
-        set first [expr {![dict exists $HeldUnlisted $key]}]
-        dict lappend HeldUnlisted $key [list $stanza $encNode $relayed]
-        dict set HeldUnlistedReads $key [dict getdef $ListReads $key 0]
+        # With when it came, for a process that reads it later. (An error of
+        # the store is the stanza's: it is not acked, and comes again.)
+        set at [tacky::clock microseconds]
+        set kept [format %020lld-%06d $at [incr HeldUnlistedSeq]]
+        $store commit [list [::tacky::core::storage::op_module_put_text $accountId $HELD_UNLISTED $kept \
+            [list $peerJid $p $at $stanza $encNode]]]
         jlog debug "OMEMO $peerJid/[dict get $r dev] ($p): not on the list we hold; held while it is read again"
+        $self HoldForList $peerJid $p [list $stanza $encNode $relayed $kept]
+        return 1
+    }
+
+    method HoldForList {peerJid p held} {
+        set key [list $peerJid $p]
+        set first [expr {![dict exists $HeldUnlisted $key]}]
+        dict lappend HeldUnlisted $key $held
+        dict set HeldUnlistedReads $key [dict getdef $ListReads $key 0]
         if {$first} {
             dict set HeldUnlistedTimer $key [tacky::clock after $::xmpp::client::omemo::UNLISTED_HOLD_MS \
                 [mymethod ReplayUnlisted $peerJid $p]]
@@ -7056,7 +7076,49 @@ tacky::type tacky_omemo {
             # read lately (InboundListFetch) leaves it to the timer.
             $self InboundListFetch $peerJid $p [mymethod ReplayUnlisted $peerJid $p]
         }
-        return 1
+    }
+
+    # The held messages as the store has them: those of a process that died,
+    # and after a burst rolled back. With no stream they wait for the next.
+    method LoadHeldUnlisted {} {
+        if {!$Connected || [catch {$store module_prefix $accountId $HELD_UNLISTED ""} rows]} return
+        set was {}
+        dict for {- held} $HeldUnlisted { foreach h $held { dict set was [lindex $h 3] $h } }
+        dict for {- timer} $HeldUnlistedTimer { tacky::clock after cancel $timer }
+        set HeldUnlistedTimer {}
+        set HeldUnlisted {}
+        foreach {kept value} $rows {
+            if {[catch {
+                lassign [encoding convertfrom utf-8 $value] jid p at stanza encNode
+                dict get $stanza attrs
+                dict get $encNode children
+                if {$p ni $::xmpp::client::omemo::PROFILES || ![string is wide -strict $at]} { error "malformed" }
+            } err]} {
+                jlog warn "OMEMO: a held message in the store is not one, and goes: $err"
+                $self DropHeldUnlisted $kept
+                continue
+            }
+            if {[dict exists $was $kept]} {
+                set held [dict get $was $kept]
+            } else {
+                # Its time is when it came, or what our server wrote on it
+                # (message.tcl CopyStamp; no XML sets this key).
+                if {![llength [xsearch $stanza delay -ns urn:xmpp:delay]]} {
+                    catch {$client message ToServerClock $at} server
+                    if {[string is wide -strict $server]} { set at $server }
+                    dict set stanza room_stamp "[clock format [expr {$at / 1000000}] \
+                        -format %Y-%m-%dT%H:%M:%S -gmt 1].[format %06d [expr {$at % 1000000}]]Z"
+                }
+                set held [list $stanza $encNode 0 $kept]
+            }
+            $self HoldForList $jid $p $held
+        }
+    }
+
+    method DropHeldUnlisted {kept} {
+        if {[catch {$store commit [list [::tacky::core::storage::op_module_delete $accountId $HELD_UNLISTED $kept]]} err]} {
+            jlog warn "OMEMO: a held message not taken out of the store: $err"
+        }
     }
 
     # Whether any is held: handed over by the server, and in no row yet.
@@ -7077,10 +7139,14 @@ tacky::type tacky_omemo {
         set ReplayingUnlisted 1
         try {
             foreach h $held {
-                lassign $h stanza encNode relayed
+                lassign $h stanza encNode relayed kept
                 if {[catch {$self DispatchDecrypt $stanza $encNode $jid $relayed} err opts]} {
                     jlog error "OMEMO: a held message from $jid not read again: $err"
+                    # The store's failure: kept there for the next connect.
+                    if {[::tacky_messagestore::StorageError $err $opts]
+                            && [::tacky_messagestore::StoragePasses $err $opts]} continue
                 }
+                $self DropHeldUnlisted $kept
             }
         } finally {
             set ReplayingUnlisted 0
@@ -7376,7 +7442,7 @@ tacky::type tacky_omemo {
             if {$isMam} {
                 $self Postpone PostponedBeats [list $peerJid $dev $p] $stored
             } else {
-                $self Heartbeat $peerJid $dev $p [expr {$stored == 2}]
+                $client afterStanza [mymethod Heartbeat $peerJid $dev $p [expr {$stored == 2}]]
             }
         }
         # A payload that failed its tag opened its key all the same: what the

@@ -3269,6 +3269,7 @@ tacky::type tacky_matrix {
         set RefileTimer ""
         if {!$Live || ![$self Enabled] || [catch {$client message messagestore matrixWaiting} rows]} return
         $self Put refiled 1
+        set Refiled {}
         $self RefileNext $rows
     }
     method RefileNext {rows} {
@@ -3281,8 +3282,14 @@ tacky::type tacky_matrix {
             }
         }
         set rows [lrange $rows $n end]
-        if {[llength $rows]} { set RefileTimer [tacky::clock after 20 [mymethod RefileNext $rows]] }
+        if {[llength $rows]} {
+            set RefileTimer [tacky::clock after 20 [mymethod RefileNext $rows]]
+        } else {
+            set Refiled {}
+        }
     }
+    # {chat id} of the pass under way: the lines of one id are judged together.
+    variable Refiled {}
     method RefileOne {chat ts} {
         set row [$client message messagestore rowAt $chat $ts]
         if {$row eq "" || [dict get $row unreadable] ne "matrix_key"} return
@@ -3303,7 +3310,8 @@ tacky::type tacky_matrix {
         if {$room eq ""} { set room [$self RoomOfSession $sid] }
         set id [dict get $f id]
         if {$id eq ""} { set id [dict get $row own_id] }
-        if {$id eq ""} return
+        if {$id eq "" || [dict exists $Refiled [list $chat $id]]} return
+        dict set Refiled [list $chat $id] 1
         $self WaitFor $room $sid $chat $id [dict get $b sender_key]
     }
 

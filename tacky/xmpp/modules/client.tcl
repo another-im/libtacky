@@ -519,7 +519,7 @@ tacky::type tacky_client {
         set WireCaps [dict get $handover wirecaps]
         set WirePresence [dict get $handover wirepresence]
         set AdoptIqCounter [dict getdef $handover iqcounter ""]
-        set AckHeld [expr {[dict getdef $handover ackheld 0] ? 1 : 0}]
+        if {[dict getdef $handover ackheld 0]} { $self HoldAcks }
         set held ::tacky_client::Held($conn)
         if {[info exists $held]} {
             set AdoptHeld [set $held]
@@ -1390,7 +1390,7 @@ tacky::type tacky_client {
         if {![$store holding]} return
         if {[catch {$store settle} err]} {
             jlog error "$who: the burst's commit failed, not sent: $err"
-            $self RolledBack
+            $self BurstLost
             return -code error -errorcode {TACKY store COMMIT} \
                 "the store could not save the message: $err"
         }
@@ -1401,12 +1401,110 @@ tacky::type tacky_client {
     # what it wrote in the burst (OMEMO's ratchet sessions, an MTProto
     # secret chat's counters) reads the store again on <RolledBack>, else
     # the redelivery meets a ratchet already past it.
+    # A burst's commit failed. The stream goes on, and what is stored next
+    # lies above what was lost: killed then, or not resumed, the next walk
+    # of an archive would start above it, and nobody ask for it again. So
+    # where the walks have to start is kept (message LostStarts): at once
+    # where the store writes again already, else with the first burst that is
+    # committed, in the same commit as its rows.
+    method BurstLost {} {
+        # What was read of the store inside the burst went with it.
+        if {[dict size $LostInside]} {
+            set LostStarts $LostBefore
+            set LostFrom [dict merge $LostFrom $LostInside]
+            set LostInside {}
+        }
+        $self RolledBack
+        $self NoteLost [dict keys $BurstFrom]
+    }
+    # What came from FROMS was not stored.
+    method NoteLost {froms} {
+        foreach from $froms { dict set LostFrom $from 1 }
+        if {$LostAt eq ""} { set LostAt $BurstAt }
+        set LostKept 0
+        $self KeepLost
+    }
+    method KeepLost {} {
+        if {[catch {
+            if {[dict size $LostFrom]} {
+                if {[$store holding]} {
+                    if {![dict size $LostInside]} { set LostBefore $LostStarts }
+                    set LostInside [dict merge $LostInside $LostFrom]
+                }
+                # The first loss is the lowest.
+                set LostStarts [dict merge [$message LostStarts [dict keys $LostFrom] $LostAt] $LostStarts]
+                set LostFrom {}
+            }
+            $message KeepLostStarts $LostStarts
+        } err]} {
+            jlog warn "where the next walks start is not kept yet: $err" -obj $self
+            return
+        }
+        set LostKept 1
+        if {![$store holding]} { $self LostOver }
+    }
+    # It is on disk.
+    method LostOver {} {
+        set LostStarts {}
+        set LostInside {}
+        set LostAt ""
+        set LostKept 0
+    }
+    # The senders of the burst's stanzas, and when it began, us.
+    variable BurstFrom {}
+    variable BurstAt 0
+    # Of the stanzas lost: their senders, until it is read where the walks
+    # start; those starts, until they are on disk (LostKept 1: written in the
+    # burst that is open); when the first was lost; and of what was read
+    # inside the open burst, the senders, and the starts as before it.
+    variable LostFrom {}
+    variable LostStarts {}
+    variable LostKept 0
+    variable LostAt ""
+    variable LostInside {}
+    variable LostBefore {}
+
     method RolledBack {} {
-        set AckHeld 1
+        $self HoldAcks
+        $self ReadAgain
+    }
+    method ReadAgain {} {
         if {[catch {$bus publish <RolledBack>} err]} {
             jlog error "<RolledBack>: $err"
         }
     }
+
+    # Nothing more is acked on this stream (AckHeld). Nothing else ends it: the
+    # server would keep what comes from now on until the link drops or its
+    # queue is full, and what is missing here would be missing till then. So
+    # the stream is left and resumed once, after a wait in which a busy file is
+    # free again, and the server delivers from the last ack. Held again soon,
+    # the wait is twice the last, HELD_MAX_MS at most: a disk that stays full
+    # is no reason to dial all day.
+    method HoldAcks {} {
+        set AckHeld 1
+        if {$HeldTimer ne "" || ([info exists ::tacky::durable_by_host] && $::tacky::durable_by_host)} return
+        set calm [expr {[tacky::clock milliseconds] - $HeldAt > 3 * $HELD_MAX_MS}]
+        set HeldWait [expr {$calm ? $HELD_MS : min($HELD_MAX_MS, 2 * $HeldWait)}]
+        set HeldTimer [$self after $HeldWait [mymethod HeldOver]]
+    }
+    method HeldOver {} {
+        set HeldTimer ""
+        # (Not connected: the next stream begins from the last ack anyway.)
+        if {!$AckHeld || [$conn state] ne "connected"} return
+        set HeldAt [tacky::clock milliseconds]
+        jlog inform "the stream is resumed, for the server to deliver again what the store failed" -obj $self
+        if {[$self suspend]} { $self resume }
+    }
+    method AcksFree {} {
+        set AckHeld 0
+        if {$HeldTimer ne ""} { $self cancel $HeldTimer; set HeldTimer "" }
+    }
+    typevariable HELD_MS 10000
+    typevariable HELD_MAX_MS 600000
+    variable HeldTimer ""
+    variable HeldWait 0
+    variable HeldAt 0
 
     # Whether a burst's commit failed on this stream (AckHeld).
     method ackHeld {} { return $AckHeld }
@@ -1585,7 +1683,7 @@ tacky::type tacky_client {
             # modules' first ready (TakeOver). A new connection: the
             # session rewound its count to what was durable, so a hold on
             # the acks from the stream before it is over.
-            set AckHeld 0
+            $self AcksFree
             $self AdoptedReady
             return
         }
@@ -1602,7 +1700,7 @@ tacky::type tacky_client {
         }
         set options(-jid) [$self BoundJid]
         $self AnonymousReady
-        set AckHeld 0
+        $self AcksFree
         # XEP-0493: signed in, so a later refusal of the OAuth token may be
         # renewed again (account.tcl OAuthTokenRejected). A backend without
         # the account module (a test's) has nothing to tell.
@@ -2206,11 +2304,104 @@ tacky::type tacky_client {
     method OnStanza {stanza} {
         $self DurableSoon
         set InStanza 1
+        if {[dict get $stanza tag] ne "presence"} { dict set BurstFrom [dict getdef $stanza attrs from ""] 1 }
+        set AfterIt {}
+        catch {$store mark}
         try {
             $self HandleStanza $stanza
+        } on error {err opts} {
+            # (The error goes on, to be seen, as any other's.)
+            if {![info exists ::tacky::durable_by_host] || !$::tacky::durable_by_host} {
+                if {[::tacky_messagestore::StorageError $err $opts]} { $self StoreFailed $stanza $err $opts }
+            }
+            return -options $opts $err
         } finally {
             set InStanza 0
+            catch {$store unmark}
+            set cmds $AfterIt
+            set AfterIt {}
+            foreach cmd $cmds {
+                if {[catch {uplevel #0 $cmd} e]} { jlog error "after a stanza: $e" -obj $self }
+            }
         }
+    }
+
+    # CMD once the stanza being handled is, at once outside of one: a message of
+    # ours that answers it, whose write settles the burst (write). Said in the
+    # middle, it would commit half of the stanza, the step of its key without
+    # its row, and a store that failed after that could take nothing back.
+    # Not run for a stanza that comes again (StoreFailed).
+    variable AfterIt {}
+    method afterStanza {cmd} {
+        if {$InStanza} { lappend AfterIt $cmd } else { uplevel #0 $cmd }
+        return
+    }
+
+    # The store failed while STANZA was handled (OnStanza), $err its words. An
+    # ack would have the server drop a stanza that is stored nowhere, so for a
+    # failure that passes (a locked file, a full disk) it goes as with a commit
+    # that failed: nothing more is acked on this stream (AckHeld), and the
+    # server delivers it again on the next. Its own writes are taken back
+    # first, the ratchet step of its key among them, or the second delivery
+    # would not open; the burst's others stay, and what came before is acked.
+    # A walk of a stream that is not resumed starts below it
+    # (NoteLost).
+    # The same stanza failing again, or a failure that does not pass (a
+    # corrupt file, a constraint), holds nothing: it would hold every later
+    # ack for ever. What it wrote is taken back as well: with its key's step
+    # kept, the stanza in the row it leaves could never be opened. It leaves a
+    # fault row where a person would have seen something (message UnsavedRow),
+    # and is let go.
+    # All of it stands on connection.tcl counting a stanza as handled once its
+    # handler has returned: the Durable here acks up to the one before.
+    # (An iq's answer delivered again finds its callback gone.)
+    method StoreFailed {stanza err opts} {
+        set key [UnsavedKey $stanza]
+        set passes [::tacky_messagestore::StoragePasses $err $opts]
+        set back [expr {![catch {$store back} b] && $b}]
+        # (An answer to a key exchange that was taken back is none.)
+        set AfterIt {}
+        if {!$passes || [dict exists $Unsaved $key]} {
+            if {$back} { $self ReadAgain }
+            if {![catch {$message UnsavedRow [$self AsHandled $stanza]} why whyOpts]} {
+                jlog error "the store failed a stanza[if {$passes} {string cat " twice"}], let go: $err" -obj $self
+                return
+            }
+            if {![::tacky_messagestore::StoragePasses $why $whyOpts]} {
+                jlog error "the store failed a stanza, let go without a row: $err; $why" -obj $self
+                return
+            }
+        }
+        jlog error "the store failed a stanza, nothing more acked on this stream: $err" -obj $self
+        dict set Unsaved $key 1
+        if {[dict size $Unsaved] > 200} { set Unsaved [dict create {*}[lrange $Unsaved end-399 end]] }
+        $self NoteLost [list [dict getdef $stanza attrs from ""]]
+        if {!$AckHeld} { $self Durable }
+        # (A commit that failed said it already.)
+        if {!$AckHeld || $back} { $self RolledBack }
+    }
+    # The stanzas that failed so once (UnsavedKey -> 1), the newest 200.
+    variable Unsaved {}
+
+    # What is the same of STANZA when it is delivered again: all but the stamp
+    # the server adds.
+    proc UnsavedKey {stanza} {
+        dict set stanza children [lmap c [dict getdef $stanza children {}] {
+            if {[dict getdef $c ns ""] eq "urn:xmpp:delay"} continue
+            set c
+        }]
+        list [dict getdef $stanza attrs id ""] [string length $stanza] [zlib crc32 [encoding convertto utf-8 $stanza]]
+    }
+
+    # STANZA as the message chain has it: a carbon's inner message, "" for
+    # what is no message.
+    method AsHandled {stanza} {
+        if {[dict get $stanza tag] ne "message"} { return "" }
+        set stanza [$self ingressAddresses $stanza 1]
+        if {$stanza eq ""} { return "" }
+        set inner [$self UnwrapCarbon $stanza]
+        if {$inner ne ""} { return $inner }
+        return $stanza
     }
 
     # OnStanza's handling of one stanza, without its part in the ack
@@ -2448,7 +2639,7 @@ tacky::type tacky_client {
             set CallHints [lindex $before 0]
             jlog error "call tier: a message was not kept, nothing more acked on this stream: $why" \
                 -obj $self
-            set AckHeld 1
+            $self HoldAcks
             return ""
         }
         if {$why ne ""} {
@@ -3483,7 +3674,7 @@ tacky::type tacky_client {
                 $store settle
             } err]} {
                 jlog error "call inbox: the batch's commit failed, kept for the next connect: $err" -obj $self
-                $self RolledBack
+                $self BurstLost
                 return
             }
             ::tacky::callinbox::remove $cs $options(-jid) $keys
@@ -3595,7 +3786,9 @@ tacky::type tacky_client {
         incr DurableCount
         # The burst's writes share one commit, made before the durable that
         # acks them (tacky_store hold).
+        if {![$store holding]} { set BurstAt [tacky::clock microseconds] }
         $store hold
+        if {([dict size $LostStarts] || [dict size $LostFrom]) && !$LostKept} { $self KeepLost }
         if {$DurableAfter eq ""} {
             set DurableAfter [tacky::clock after idle [mymethod Durable]]
         }
@@ -3620,9 +3813,11 @@ tacky::type tacky_client {
         }
         if {[catch {$store settle} err]} {
             jlog error "durable: the burst's commit failed, nothing acked on this stream: $err"
-            $self RolledBack
+            $self BurstLost
             return
         }
+        set BurstFrom {}
+        if {$LostKept} { $self LostOver }
         if {$AckHeld} return
         if {[catch {$conn durable} err]} {
             jlog warn "durable: $err"
