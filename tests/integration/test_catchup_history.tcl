@@ -29,6 +29,9 @@ package require http
 
 namespace eval ::test::catchup_hist {
 
+    # What was missed comes by the walk alone; anotherim-server's Openfire
+    # has an offline store besides, live at the presence (test_catchup.tcl).
+    ::tcltest::testConstraint walkBringsAll [expr {![info exists ::env(XMPP_OPENFIRE_OURS)]}]
     variable HOST example.local
     variable TIMEOUT 60000
     variable ME catchupa@example.local
@@ -634,8 +637,19 @@ namespace eval ::test::catchup_hist {
         set problems {}
         foreach chat [lsort [array names Sent]] {
             set rows [tagged $chat]
-            set bodies [lmap m $rows { ::test::helpers::msgText $m }]
             set want $Sent($chat)
+            # Our Openfire stamps by the millisecond and hands what was
+            # missed over by two roads, the archive and its offline store:
+            # lines of one millisecond that came by both have no order to
+            # tell, and are taken in the order they were sent.
+            if {[info exists ::env(XMPP_OPENFIRE_OURS)]} {
+                set rows [lsort -command [list apply {{want a b} {
+                    set d [expr {[dict get $a timestamp] / 1000 - [dict get $b timestamp] / 1000}]
+                    if {$d} { return [expr {$d > 0 ? 1 : -1}] }
+                    expr {[lsearch -exact $want [::test::helpers::msgText $a]] - [lsearch -exact $want [::test::helpers::msgText $b]]}
+                }} $want] $rows]
+            }
+            set bodies [lmap m $rows { ::test::helpers::msgText $m }]
             if {$bodies ne $want} {
                 set i 0
                 while {$i < [llength $want] && [lindex $bodies $i] eq [lindex $want $i]} { incr i }
@@ -739,7 +753,7 @@ namespace eval ::test::catchup_hist {
     # total; no message alerts twice.
     test catchup-hist-first-draw-after-one-page \
         {after an absence with 600 messages in 10 chats, the first <Tail> and a chat's <CatchupDone> come after one archive page, before the walk's first query, with that chat's newest message stored; the run ends pages later with the archive whole and nothing alerted twice} \
-        {*}$common -constraints {withServer lane_F1} -body {
+        {*}$common -constraints {withServer lane_F1 walkBringsAll} -body {
             set senders [start 10]
             fill [concat {*}[lmap u $senders { list $u 60 plain }]]
             arm
@@ -771,7 +785,7 @@ namespace eval ::test::catchup_hist {
     # The time the read took goes to stderr; nothing is asserted about it.
     test catchup-hist-open-chat-draws-its-stored-rows-under-the-run \
         {at the first chat's <CatchupDone> of a 600-message absence, the chat's newest page is answered at once, without an archive query, with the anchor stored before the absence beside the page's rows; the run then ends whole} \
-        {*}$common -constraints {withServer lane_F1} -body {
+        {*}$common -constraints {withServer lane_F1 walkBringsAll} -body {
             set senders [start 10]
             # Round by round: catchup0's newest line is then among the
             # account archive's newest page, the peek's, whatever the
@@ -823,7 +837,7 @@ namespace eval ::test::catchup_hist {
     # not the anchor's.
     test catchup-hist-peek-closes-the-gap \
         {an absence of fewer messages than the peek's page takes the peek and the gap query after its newest row once our presence is back, no walk from the anchor, and the store ends whole} \
-        {*}$common -constraints {withServer lane_F1 notOpenfire} -body {
+        {*}$common -constraints {withServer lane_F1 notOpenfire walkBringsAll} -body {
             set senders [start 3]
             fill [concat {*}[lmap u $senders { list $u 10 plain }]]
             arm
@@ -1055,7 +1069,7 @@ namespace eval ::test::catchup_hist {
         : $::tacky_message::PeekPageMax + 1100}]
     test catchup-hist-omemo-gap-beyond-the-skip-bound \
         {an OMEMO gap from one device past the skip bound: the first draw shows the newest as sealed placeholders, and after the walk every message has its text, none unreadable} \
-        {*}$common -constraints {withServer lane_F2} -body {
+        {*}$common -constraints {withServer lane_F2 walkBringsAll} -body {
             variable BEYOND
             start 1 {catchup0} 0 {} 1
             fill [list catchup0 $BEYOND omemo]

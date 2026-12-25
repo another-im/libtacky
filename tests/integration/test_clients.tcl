@@ -204,7 +204,9 @@ namespace eval ::test::clients_int {
         }
         list $status [string match "*signed in with the account's password*" $msg]
     }
-    proc server_cam {} { expr {[info exists ::env(XMPP_SERVER)] && $::env(XMPP_SERVER) eq "ejabberd"} }
+    # ejabberd (anotherim-server's module) and that image's Openfire list
+    # sessions, under ids of their own.
+    proc server_cam {} { expr {([info exists ::env(XMPP_SERVER)] && $::env(XMPP_SERVER) eq "ejabberd") || [info exists ::env(XMPP_OPENFIRE_OURS)]} }
     # The id the server lists the agent $ua under.
     proc clientId {ua} {
         variable TEST
