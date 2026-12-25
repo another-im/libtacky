@@ -14324,6 +14324,64 @@ test message-first-walk-cut-in-a-second-refused-is-asked-again {the same, that q
         msg_first_walk_cut_in_a_second {fails reconnect {m1 m2}}
     } -result {{m1 m2 m3 m4} {{alice@example.com m3} {alice@example.com m3}} 0}
 
+# A walk's place in the archive is an id, never a stamp alone: whatever the
+# store's newest rows are, the anchor is a row the archive named, or there is
+# none and the run is a first walk.
+foreach {name what rows want} {
+    ours-not-confirmed {a send of ours the server never acked}
+    {{chat_jid bob@example.com own_id o1 from_jid user@test.example.com server_status pending}}
+    {alice@example.com s1 1000000}
+
+    live-with-no-id {messages of a server that names no id on what it delivers}
+    {{chat_jid bob@example.com} {chat_jid alice@example.com}}
+    {alice@example.com s1 1000000}
+
+    a-secret-chat {a secret chat's rows, which no archive holds}
+    {{chat_jid bob@example.com/phone encryption otr}}
+    {alice@example.com s1 1000000}
+
+    dropped-by-the-archive {a row whose id the archive said it does not know}
+    {{chat_jid bob@example.com server_id gone}}
+    {alice@example.com s1 1000000}
+} {
+    test message-catchup-anchor-below-$name "the store's newest rows are $what: the walk goes on from the newest row the archive named" \
+        {*}$msg_common -body [string map [list @ROWS@ [list $rows]] {
+            msg_store [list [msg_msg timestamp 1000000 chat_jid alice@example.com server_id s1 body one]]
+            set ts 2000000
+            foreach row @ROWS@ { msg_store [list [msg_msg timestamp [incr ts 1000000] body x {*}$row]] }
+            $::_client message messagestore demote bob@example.com gone
+            lrange [$::_client message CatchupAnchor] 0 2
+        }] -result $want
+}
+
+test message-catchup-no-row-the-archive-named-is-a-first-walk {a store of rows with no archive id at all, live ones and ours not confirmed: there is no anchor, and the run is a first walk, whose own place is kept} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp 1000000 chat_jid alice@example.com body one]]
+        msg_store [list [msg_msg timestamp 2000000 chat_jid bob@example.com body two own_id o1 \
+            from_jid user@test.example.com server_status pending]]
+        set anchor [$::_client message CatchupAnchor]
+        msg_ready
+        list $anchor [tacky_is_first_walk [msg_last_mam_iq]] \
+            [llength [$::_client message FirstWalkCursor get]] [$::_client message WalkFrontier get]
+    } -result {{{} {} {} {} {}} 1 3 {}}
+
+test message-catchup-cut-under-an-idless-newest-row-goes-on-from-the-anchor {the newest row has no archive id; the link is cut between the peek and the walk's end: the next connect's walk goes on after the last row the archive named} \
+    {*}$msg_common -body {
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T10:00:00Z] \
+            chat_jid alice@example.com server_id s0 body anchor]]
+        msg_store [list [msg_msg timestamp [ParseTimestamp 2024-01-01T10:05:05Z] \
+            chat_jid alice@example.com body live]]
+        msg_ready
+        msg_mam_finish [msg_last_mam_iq] [list \
+            [mam_result id p1 from alice@example.com/x type chat body p1 stamp 2024-01-01T10:05:05Z]] false
+        set asked [mam_iq_rsm [msg_last_mam_iq] after]
+        [$::_client store] commit [list \
+            [::tacky::core::storage::op_module_put_text [$::_client account_id] message link_heard \
+                [ParseTimestamp 2024-01-01T10:06:05Z]] \
+            [::tacky::core::storage::op_module_put_text [$::_client account_id] message server_offset 0]]
+        list $asked [lindex [msg_next_walk_after] 1]
+    } -result {s0 s0}
+
 # {chat -> its seams} as the store keeps them.
 proc msg_seams {} { [$::_client store] module_prefix [$::_client account_id] message_seam }
 
@@ -14413,6 +14471,85 @@ test message-seams-are-read-a-few-at-a-time {twenty chats with a seam each: four
         }
         list $out [expr {[msg_mam_query_count] - $n}] [msg_seams]
     } -result {4 20 {}}
+
+test message-page-of-copies-of-idless-rows-leaves-its-hole {a room whose service names no archive id on what it delivers: a page paged back into holds copies of the join's history alone, and the archive goes on below it: the hole stands under them, and what is there is asked for} \
+    {*}$msg_common -body {
+        set room room@muc.example.com
+        set stamp {sec { return 2024-01-01T10:00:[format %02d $sec]Z }}
+        # From an earlier join.
+        msg_store [list [msg_msg timestamp [ParseTimestamp [apply $stamp 0]] chat_jid $room?join \
+            from_jid $room/bob wire_id m1 body b1]]
+        msg_ready
+        msg_muc_join $room me
+        foreach {n sec} {4 40 5 50 6 59} {
+            $::_client conn feed [j message -type groupchat -from $room/bob -to user@test.example.com/res -id m$n {
+                j body -body b$n
+                j delay -ns urn:xmpp:delay -from $room -stamp [apply $stamp $sec]
+            }]
+        }
+        tacky_mam_until_quiet msg_last_mam_iq {apply {{iq} { tacky_mam_fail $iq }}}
+        # Unread below the history's newest, and below its oldest.
+        $::_client message messagestore hole add $room?join older [ParseTimestamp [apply $stamp 59]]
+        set out {}
+        foreach {before page} {59 {4 40 5 50 6 59} 40 {2 20 3 30}} {
+            $::_client message history -chat $room?join -limit 3 -before [ParseTimestamp [apply $stamp $before]] \
+                -command {set ::got}
+            set iq [msg_last_mam_iq]
+            if {[tacky_mam_answered $iq]} { lappend out nothing-asked; continue }
+            msg_mam_finish $iq [lmap {n sec} $page {
+                mam_result id r$n from $room/bob type groupchat origin_id m$n body b$n stamp [apply $stamp $sec]
+            }] false
+            lappend out [llength [$::_client message messagestore hole list $room?join]]
+        }
+        list $out [lsort [lmap r [$::_client message messagestore rows $room?join] {
+            if {[dict get $r kind] eq "hole"} continue
+            dict get $r body
+        }]]
+    } -result {{1 1} {b1 b2 b3 b4 b5 b6}}
+
+test message-archive-copy-names-an-idless-room-row {a room's archive brings a line the room delivered live with no archive id: the one row stays, and takes the id, so a page back goes on from it} \
+    {*}$msg_common -body {
+        set room room@muc.example.com
+        msg_ready
+        msg_muc_join $room me
+        $::_client conn feed [j message -type groupchat -from $room/bob -to user@test.example.com/res -id m1 {
+            j body -body one
+            j delay -ns urn:xmpp:delay -from $room -stamp 2024-01-01T10:00:00Z
+        }]
+        set before [lmap r [$::_client message messagestore rows $room?join] { dict get $r server_id }]
+        msg_room_peek $room [list [mam_result id r1 from $room/bob type groupchat origin_id m1 body one \
+            stamp 2024-01-01T10:00:00Z]] true
+        list $before [lmap r [$::_client message messagestore rows $room?join] {
+            list [dict get $r body] [dict get $r server_id] }]
+    } -result {{{}} {{one r1}}}
+
+test message-first-walk-short-of-a-chat-marks-both-sides-of-its-rows {a first walk that stopped short above a chat's rows, which came by the offline store with no archive id: what the archive holds after the newest of them and between them is marked, and a page back asks for it} \
+    {*}$msg_common -body {
+        set saved $::tacky_message::MaxCatchupPages
+        set ::tacky_message::MaxCatchupPages 1
+        try {
+            set now [clock seconds]
+            set at {ago { clock format [expr {$::now - $ago}] -gmt 1 -format %Y-%m-%dT%H:%M:%SZ }}
+            set ::now $now
+            msg_ready
+            foreach {n ago} {1 7000 5 5000} {
+                $::_client conn feed [j message -type chat -from alice@example.com/x -to user@test.example.com -id m$n {
+                    j body -body m$n
+                    j delay -ns urn:xmpp:delay -from test.example.com -stamp [apply $at $ago]
+                }]
+            }
+            msg_mam_finish [msg_last_mam_iq] [list \
+                [mam_result id b9 from bob@example.com/x type chat body b9 stamp [apply $at 1000]]] false
+            update
+            set rows [lmap r [$::_client message messagestore rows alice@example.com] {
+                expr {[dict get $r kind] eq "hole" ? "H" : [dict get $r body]}
+            }]
+            $::_client message history -chat alice@example.com -limit 20 -command {set ::got}
+            lappend rows top [mam_iq_field [msg_last_mam_iq] with] [expr {[mam_iq_field [msg_last_mam_iq] start] ne ""}]
+        } finally {
+            set ::tacky_message::MaxCatchupPages $saved
+        }
+    } -result {m1 H m5 H top alice@example.com 1}
 
 test message-catchup-gap-not-asked-on-a-resumed-stream {a resumed stream's session stayed available at the server: its run settles on its own page, with no gap query} \
     {*}$msg_common -body {

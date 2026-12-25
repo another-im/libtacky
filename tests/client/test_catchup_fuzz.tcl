@@ -82,6 +82,14 @@ test catchup-fuzz-first-walk-cut-in-a-second-loses-nothing {the first walk's end
     ::catchupFuzz::losses {210} {-sec 1 -fail 0.15}
 } -result {}
 
+# A server that names no archive id on what it delivers: a page of the
+# archive's copies of rows with none marked nothing below it, and a chat all
+# below a first walk's end was marked only where a row had an id.
+test catchup-fuzz-rows-with-no-archive-id-lose-nothing {with live messages that name no archive id and queries refused, the seeds that lost messages lose none, and no walk is anchored at a row without one} -body {
+    concat [::catchupFuzz::losses {1 39 79 131 136 209 294 334 427} {-idless 1 -fail 0.3 -sec 0}] \
+        [::catchupFuzz::losses {58 79 210} {-idless 1 -fail 0.3 -sec 1}]
+} -result {}
+
 # Openfire's archive: a page is `id past the cursor, ordered by the
 # millisecond, the first N`, so a page's end inside a burst left out a
 # message with a lower id than the last one's, and the walk after the last

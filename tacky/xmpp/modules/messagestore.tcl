@@ -417,8 +417,9 @@ tacky::type tacky_messagestore {
               AND server_id != '' AND timestamp > $lo AND timestamp < $hi LIMIT 1}
     }
 
-    # The stamp of $jid's newest archived message when a hole stands above
-    # it (the archive past it is unknown), else "".
+    # The stamp of $jid's newest message under a hole that no archived one
+    # stands above (the archive past it is unknown), else "". It may have no
+    # archive id (a server that names none on what it delivers).
     # Read on every open of a chat, so from the chat's newest hole down
     # (the hole index) rather than over the chat's rows: none, or an
     # archived row above the newest, means no hole stands above them.
@@ -431,7 +432,7 @@ tacky::type tacky_messagestore {
                   AND kind='message' AND server_id != '' LIMIT 1}]} { return "" }
         set top [One $db {SELECT timestamp FROM chat_message
             WHERE account_id=$account AND chat_jid=$jid AND timestamp < $hole
-              AND kind='message' AND server_id != ''
+              AND kind='message'
             ORDER BY timestamp DESC LIMIT 1}]
         return $top
     }
@@ -517,11 +518,11 @@ tacky::type tacky_messagestore {
                 set m [MessageRow $m]
                 lassign [IsDuplicate $db $account $jid $m $live] dupTs status
                 # A copy of a message the user deleted here (deleteRows) is
-                # known as a stored row is, and stored no more.
+                # known as a stored row is, and stored no more. It sweeps no
+                # hole: there is no row of it to say where the page ended.
                 if {$dupTs eq "" && [IsDeleted $db $account $jid \
                         [dict get $m server_id] [dict get $m own_id] [dict get $m origin_id] \
                         [dict get $m from_jid] [dict get $m from_resource] [dict getdef $m body ""]]} {
-                    set hadRealOverlap 1
                     continue
                 }
                 if {$dupTs ne ""} {
@@ -536,6 +537,12 @@ tacky::type tacky_messagestore {
                             timestamp $dupTs newtimestamp $newTs]
                     } else {
                         set hadRealOverlap 1
+                        # The archive's copy of a row stored live with no id
+                        # of its: it takes it, so paging has a place to go
+                        # on from.
+                        if {!$live && [dict get $m own_id] eq "" && [dict get $m server_id] ne ""} {
+                            $self nameRow $jid $dupTs [dict get $m server_id]
+                        }
                     }
                     continue
                 }
@@ -3330,6 +3337,12 @@ tacky::type tacky_messagestore {
         One $db {SELECT timestamp FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND server_id != '' AND server_id=$serverId ORDER BY +timestamp LIMIT 1}
+    }
+
+    # The stamp of the row that stands for the message $m (as `store` takes
+    # it), by any of its ids or its words, "" for none.
+    method copyOf {m} {
+        lindex [IsDuplicate $db $account [dict get $m chat_jid] [MessageRow $m]] 0
     }
 
     # Whether $ts of the chat is taken, by anything but the row the archive
@@ -6504,6 +6517,34 @@ tacky::type tacky_messagestore {
             }
         }
         lsort -stride 2 -index 0 $newest
+    }
+
+    # chat_jid -> the stamp of its newest message at or below $ts, for every
+    # chat with one: with an archive id or without, stored or counted by a
+    # run. Chat by chat down the primary key, as newestArchived.
+    method newestUnder {ts} {
+        set ts [Int $ts]
+        set newest [dict create]
+        $db eval {WITH RECURSIVE chats(jid) AS (
+                SELECT MIN(chat_jid) FROM chat_message WHERE account_id=$account
+                UNION ALL
+                SELECT (SELECT MIN(chat_jid) FROM chat_message
+                        WHERE account_id=$account AND chat_jid > chats.jid)
+                    FROM chats WHERE chats.jid IS NOT NULL)
+            SELECT jid, (SELECT timestamp FROM chat_message
+                    WHERE account_id=$account AND chat_jid=chats.jid
+                      AND kind='message' AND timestamp <= $ts
+                    ORDER BY timestamp DESC LIMIT 1) AS at
+                FROM chats WHERE jid IS NOT NULL} {
+            if {$at ne ""} { dict set newest $jid $at }
+        }
+        $db eval {SELECT chat_jid, MAX(timestamp) AS at FROM chat_unreadable_msg
+                WHERE account_id=$account AND server_id != '' AND timestamp <= $ts GROUP BY chat_jid} {
+            if {![dict exists $newest $chat_jid] || $at > [dict get $newest $chat_jid]} {
+                dict set newest $chat_jid $at
+            }
+        }
+        return $newest
     }
 
     # Distinct senders stored for a chat.

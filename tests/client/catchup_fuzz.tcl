@@ -12,7 +12,7 @@
 #
 #   tclsh9.0 tests/client/catchup_fuzz.tcl ?-from 1 -to 200? ?-events 80?
 #       ?-skew US? ?-sec 0|1? ?-pages N? ?-moderate 0|1? ?-wake 0|1?
-#       ?-fail P? ?-seed N -v 1?
+#       ?-fail P? ?-idless 0|1? ?-seed N -v 1?
 #
 # -skew fixes the server's clock offset in microseconds, -sec whole-second
 # stamps, -pages MaxCatchupPages, -moderate 1 adds the moderated anchor
@@ -33,6 +33,10 @@
 # to try again, the link staying up), until the last connect; messages come in
 # rushes too (sim::rush), several within a second and across a page's edge,
 # and the link is known to have been alive up to each drop (0, off).
+# -idless 1: a server that names no archive id on what it delivers live or
+# from its offline store, so the store's newest rows have none and a walk's
+# anchor lies below them. Whatever the setting, an anchor with a stamp and no
+# id is an error (sim::anchored): a walk's place could not be kept then.
 # result counts the walks that did (fromStart). Environment, for digging into one seed: FUZZ_TRACE=<chat>
 # prints its rows after each answer, FUZZ_DUMP=<chat> its rows and archive
 # at the end, FUZZ_PROCS="<method> ..." traces tacky_message methods,
@@ -151,6 +155,8 @@ proc sim::reset {seed} {
     variable milli [dict getdef $force -ms 0]
     variable bursting 0
     variable failing [dict getdef $force -fail 0]
+    variable idless [dict getdef $force -idless 0]
+    if {$idless} { set stanzaIdLive 0 }
     variable rushing 0
     if {$milli} {
         set secondStamps 0
@@ -196,7 +202,11 @@ proc sim::feed {stanza} {
     if {[catch {$::_client conn feed $stanza} err]} { fail "feed: $err" }
 }
 
-proc sim::stanzaId {id by} { j stanza-id -ns urn:xmpp:sid:0 -id $id -by $by }
+proc sim::stanzaId {id by} {
+    # (under -idless none, but the shape of an element stays)
+    if {$::sim::idless} { return [j x -ns none] }
+    j stanza-id -ns urn:xmpp:sid:0 -id $id -by $by
+}
 proc sim::delay {from ts} { j delay -ns urn:xmpp:delay -from $from -stamp [stamp $ts] }
 
 # --- the account's archive ---------------------------------------------
@@ -232,7 +242,8 @@ proc sim::contactSays {} {
     say "contact [dict get $m id] $c [list [dict get $m body]] online=$online other=$otherOnline"
     if {$online} {
         set extra {}
-        if {$stanzaIdLive || [chance 0.5]} { lappend extra [stanzaId [dict get $m id] $::ACC] }
+        variable idless
+        if {$stanzaIdLive || [chance 0.5] && !$idless} { lappend extra [stanzaId [dict get $m id] $::ACC] }
         feed [msgNode $m $extra]
     } elseif {!$otherOnline} {
         lappend offline $m
@@ -695,6 +706,13 @@ proc sim::history {chat args} {
 
 proc sim::scrollChat {chat {maxSteps 100000}} {
     traceRows "scroll $chat"
+    # What stands above the newest row comes a page each time the chat is
+    # opened.
+    for {set k 0} {$maxSteps > 1000 && $k < 200
+            && [$::_client message messagestore hole above $chat] ne ""} {incr k} {
+        history $chat -limit 20
+        pump 1
+    }
     lassign [history $chat -limit 20] st r
     for {set k 0} {$k < $maxSteps && $st eq "ok" && [llength $r]} {incr k} {
         lassign [history $chat -before [dict get [lindex $r 0] timestamp] -limit 20] st r
@@ -879,6 +897,12 @@ proc sim::nextEvent {} {
     }
 }
 
+# The anchor a walk was given: with a stamp it has the archive's id.
+proc sim::anchored {cmd code res op} {
+    lassign $res jid sid ts
+    if {$code == 0 && $ts ne "" && $sid eq ""} { fail "an anchor at $ts of $jid with no id" }
+}
+
 proc sim::settle {} {
     pump 1
     for {set i 0} {$i < 5} {incr i} { update; pump 1 }
@@ -892,6 +916,7 @@ proc sim::run {seed nEvents} {
     # account's: counted, so a sweep shows it reached them.
     mock_trace add ::tacky_message CatchupFromStart enter \
         [list apply {{args} { incr ::sim::fromStart }}]
+    mock_trace add ::tacky_message CatchupAnchor leave sim::anchored
     foreach c $::CONTACTS {
         catch {tacky omemo setEnabled -acc $::ACC -jid $c -value 0}
     }
@@ -951,6 +976,7 @@ proc sim::seed {seed nEvents {force {}}} {
         sim::useClock 0
         catch {mock_trace remove ::tacky_message CatchupFromStart enter \
             [list apply {{args} { incr ::sim::fromStart }}]}
+        catch {mock_trace remove ::tacky_message CatchupAnchor leave sim::anchored}
     }
     dict create lost [concat $lost $::sim::errors] inversions $inv fromStart $::sim::fromStart
 }
@@ -963,7 +989,7 @@ if {[info exists ::FUZZ_LIB]} return
 
 set opts $::FUZZ_OPTS
 set ::sim::verbose [dict get $opts -v]
-set force [dict filter $opts key -skew -sec -pages -moderate -wake -ms -fail]
+set force [dict filter $opts key -skew -sec -pages -moderate -wake -ms -fail -idless]
 set seeds [expr {[dict get $opts -seed] ne "" ? [list [dict get $opts -seed]] \
     : [lseq [dict get $opts -from] [dict get $opts -to]]}]
 set fails 0
