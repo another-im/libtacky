@@ -345,6 +345,9 @@ tacky::type tacky_client {
     # CallReadPointsSeed): an item missing from it then is a chat first
     # read on another device since.
     variable CallReadPointsWhole 0
+    # What was told live while the node's answer is waited for: chat ->
+    # {archive-id time ...} (CallReadAt).
+    variable CallToldLive {}
     # What the full client left its call tier of the shut main tier and
     # what the call tier told since (callinbox.tcl hints and told), read
     # once from accounts.db (CallKept: "-" until then) and written back with
@@ -2356,9 +2359,17 @@ tacky::type tacky_client {
         set CallHints [::tacky::callinbox::admit_rooms $CallHints \
             [::tacky::callinbox::bookmarked $stanza $options(-jid) $CarbonKind]]
         set notice [$self CallNotice $stanza $CarbonKind $at]
-        if {$notice ne ""} { $self emit notify <Sealed> {*}$notice }
+        if {$notice ne ""} {
+            if {$CallPointsWait} {
+                dict lappend CallToldLive [dict get $notice -chat] [dict get $notice -server_id] $at
+            }
+            $self emit notify <Sealed> {*}$notice
+        }
         set read [::tacky::callinbox::read_by_us $stanza $options(-jid) $CarbonKind]
         $self CallChatsRead $read
+        dict for {key point} [::tacky::callinbox::event_read_points $stanza $options(-jid) $CarbonKind] {
+            if {[dict get $point sid] ne ""} { $self CallReadPointKnown $key [dict get $point sid] }
+        }
         if {[catch {::tacky::callinbox::seal $cs $options(-jid) $original $at \
                 [$self CallKeptOps $before]} why]} {
             set CallHints [lindex $before 0]
@@ -2379,9 +2390,6 @@ tacky::type tacky_client {
             $self emit notify <SealedRead> -chat $chat -timestamp $at
         }
         if {$CallHints ne [lindex $before 0]} { $calls Rejudge }
-        dict for {key point} [::tacky::callinbox::event_read_points $stanza $options(-jid) $CarbonKind] {
-            if {[dict get $point sid] ne ""} { dict set CallReadPoints $key [dict get $point sid] }
-        }
         return ""
     }
 
@@ -2824,6 +2832,7 @@ tacky::type tacky_client {
         if {$unfiled} { set told [::tacky::callinbox::told $cs $jid] }
         lassign [::tacky::callinbox::cursor $cs $jid] _ since
         if {$since eq ""} { return $told }
+        set points [lindex [$message readPointsKnown] 1]
         set max $::tacky::callinbox::TOLD_MAX
         set rows [$message messagestore receivedSince \
             [expr {$since - $CALL_WALK_MARGIN_US}] $max]
@@ -2833,6 +2842,9 @@ tacky::type tacky_client {
         foreach {chat ts sid id} $rows {
             set told [::tacky::callinbox::told_add $told \
                 [::tacky::callinbox::told_key $salt $chat $sid $id] 0]
+        }
+        dict for {key sid} $points {
+            set told [::tacky::callinbox::read_mark $told [::tacky::callinbox::told_key $salt $key $sid ""]]
         }
         return $told
     }
@@ -2867,6 +2879,7 @@ tacky::type tacky_client {
     # it, a chat read on another device while this one slept came up as new.
     method CallReadPointsAsk {args} {
         set CallPointsWait 1
+        set CallToldLive {}
         if {$CallPointsTimer ne ""} { $self cancel $CallPointsTimer }
         set CallPointsTimer [$self after $CALL_POINTS_WAIT_MS [mymethod CallPointsIn]]
         $iq request -type get \
@@ -2900,6 +2913,9 @@ tacky::type tacky_client {
         set salt [dict getdef $CallHints salt ""]
         set items [xsearch $stanza pubsub -ns http://jabber.org/protocol/pubsub items item]
         set read {}
+        set ats {}
+        set known {}
+        set before [list $CallHints $CallTold]
         dict for {key point} [::tacky::callinbox::read_points $items $options(-jid)] {
             set sid [dict get $point sid]
             if {$sid eq ""} continue
@@ -2907,23 +2923,45 @@ tacky::type tacky_client {
             if {[dict exists $CallReadPoints $key]} {
                 set moved [expr {[dict get $CallReadPoints $key] ne $sid}]
             } else {
-                set moved [expr {$CallReadPointsWhole || [dict exists $CallTold keys \
+                set moved [expr {$CallReadPointsWhole || [::tacky::callinbox::read_news $CallTold \
                     [::tacky::callinbox::told_key $salt $key $sid ""]]}]
             }
-            dict set CallReadPoints $key $sid
-            if {$moved && $chat ni $read} { lappend read $chat }
+            lappend known $key $sid
+            if {$moved && $chat ni $read} {
+                lappend read $chat
+                lappend ats [$self CallReadAt $chat $sid]
+            }
         }
+        foreach {key sid} $known { $self CallReadPointKnown $key $sid }
         set CallReadPointsWhole 1
-        set at [tacky::clock microseconds]
-        set before [list $CallHints $CallTold]
+        set CallToldLive {}
         $self CallChatsRead $read
         set ops [$self CallKeptOps $before]
         if {[llength $ops] && [catch {$options(-call-store) commit $ops} err]} {
             jlog warn "call tier: what was read elsewhere was not kept: $err" -obj $self
         }
-        foreach chat $read {
+        foreach chat $read at $ats {
             $self emit notify <SealedRead> -chat $chat -timestamp $at
         }
+    }
+
+    # The read point KEY's item holds, SID, is known to this client and, in
+    # what was told, to the next one of a process that knows nothing.
+    method CallReadPointKnown {key sid} {
+        dict set CallReadPoints $key $sid
+        set CallTold [::tacky::callinbox::read_mark $CallTold [::tacky::callinbox::told_key \
+            [dict getdef $CallHints salt ""] $key $sid ""]]
+    }
+
+    # The time a read point of CHAT naming SID, found at a session's fetch,
+    # is told with: now, but where messages of the chat were told since the
+    # session began (CallToldLive), the time of the one it names, or before
+    # the first of them. A host keeps a notice newer than the event.
+    method CallReadAt {chat sid} {
+        set live [dict getdef $CallToldLive $chat {}]
+        if {![llength $live]} { return [tacky::clock microseconds] }
+        foreach {id at} $live { if {$id eq $sid} { return $at } }
+        expr {[lindex $live 1] - 1}
     }
 
     # -- the call tier's archive walk (callinbox.tcl) -------------------

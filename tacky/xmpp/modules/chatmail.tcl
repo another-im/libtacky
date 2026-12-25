@@ -148,6 +148,11 @@ namespace eval ::tacky::xmpp::client::chatmail {
     # and how old an archived mail may be to be asked about.
     variable ASKED_MAX 500
     variable ASKED_PER_DAY 20
+    # When this process last told each open question: "account\naddress" ->
+    # seconds (AskNow). Not the client's own: a lock and unlock builds a new
+    # one, and is no new start of the app.
+    variable AskTold
+    array set AskTold {}
     # What a domain that has not said yet what it is may say of its contacts
     # (Early): how many are kept, and for how long.
     variable EARLY_MAX 2000
@@ -838,11 +843,16 @@ tacky::type tacky_chatmail {
     # first mail: a contact request as anybody's (roster StrangerAsks), once
     # a sender -- refused, it is not asked again -- and once the sync that
     # brought the mail is over, which may show that we wrote to them.
-    # ask/<addr> {state wait|open|done nick N}; an open one is told again at
-    # each sign-in, as a server repeats a request nobody answered.
+    # ask/<addr> {state wait|open|done nick N}; an open one is told again
+    # once a start of the app, and where that runs on, once a day: at a
+    # sign-in or with their next mail, whichever comes first after it.
     method AskAbout {stanza} {
         set addr [$self AddrOf [xsearch $stanza -get @from]]
-        if {$addr eq "" || [$self Get ask/$addr] ne ""} return
+        if {$addr eq ""} return
+        if {[set known [$self Get ask/$addr]] ne ""} {
+            if {[dict get $known state] eq "open"} { $self Later AskNow open }
+            return
+        }
         # Past the day's share nothing is kept of them: their next mail, once
         # there is room again, asks.
         set now [tacky::clock seconds]
@@ -868,6 +878,10 @@ tacky::type tacky_chatmail {
             if {$jid eq "" || ($state eq "wait" && [$client message Quiet $jid])} continue
             # Written to, a contact by now, or strangers are let in.
             if {![$self KeptOut $addr]} { $self Del $k; continue }
+            set told ::tacky::xmpp::client::chatmail::AskTold([jid norm [jid bare [$client cget -jid]]]\n$addr)
+            set now [tacky::clock seconds]
+            if {$state eq "open" && [info exists $told] && $now - [set $told] < 86400} continue
+            set $told $now
             if {$state eq "wait"} { $self Put $k [dict replace $a state open] }
             $client roster StrangerAsks $jid [dict get $a nick]
         }

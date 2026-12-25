@@ -57,6 +57,10 @@ proc chatpins_settle {} {
     }
 }
 
+# Weights that can be written down: a pin at the foot goes STEP past the
+# highest; the clock's part has a case of its own.
+set ::tacky_chatlist::PinClock {expr 0}
+
 proc chatpins_up {} {
     ::drafts_h::up $::_client $::acc laptop
     chatpins_settle
@@ -337,6 +341,19 @@ test chatpins-pins-made-on-two-devices-at-once-are-both-kept {a pin made here an
         chatpins_remote $o [list [list chatpin/alice@example.com {{"weight":1024}} [chatpins_later]]]
         list [$::_client setting get -key chatlist_pinned] [chatpins_store] [chatpins_places]
     } -result {{alice@example.com bob@example.com} {alice@example.com 1024 bob@example.com 1024} {alice@example.com 1 bob@example.com 2}}
+
+test chatpins-a-later-pin-stands-after-an-earlier-one-made-elsewhere {two lists made apart stand in the order they were made: a pin's weight is the clock's microseconds where they are more than the highest weight and 1024, so three pins made here after another device's two come after both, not between them} \
+    {*}$chatpins_env -body {
+        set o [chatpins_other]
+        chatpins_up
+        chatpins_roster alice@example.com bob@example.com cy@example.com
+        set ::tacky_chatlist::PinClock {expr 5000000}
+        foreach j {cy@example.com bob@example.com alice@example.com} { $::_client chatlist pin -jid $j }
+        set ::tacky_chatlist::PinClock {expr 0}
+        chatpins_remote $o [list [list chatpin/x@example.com {{"weight":4000000}} [chatpins_later]]]
+        chatpins_remote $o [list [list chatpin/y@example.com {{"weight":4001024}} [chatpins_later]]]
+        list [$::_client setting get -key chatlist_pinned] [chatpins_store]
+    } -result {{x@example.com y@example.com cy@example.com bob@example.com alice@example.com} {alice@example.com 5002048 bob@example.com 5001024 cy@example.com 5000000 x@example.com 4000000 y@example.com 4001024}}
 
 test chatpins-a-remote-entry-that-is-no-chat-is-left-out {an entry whose chat is no chat JID, or whose value is no weight, pins nothing; a room and a room PM do} \
     {*}$chatpins_env -body {

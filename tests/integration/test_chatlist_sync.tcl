@@ -91,6 +91,22 @@ namespace eval ::test::chatlist_sync_int {
 
     # $c's pins among $jids, in order.
     proc pins {c jids} { lmap p [$c chatlist Pins] { if {$p ni $jids} continue; set p } }
+
+    # A off, as an app closed: enabled again it is a session of its own.
+    proc offA {} { variable ME; tacky account disable -acc $ME; settle 1000 }
+    proc onA {} {
+        variable ME
+        tacky account enable -acc $ME
+        waitUntil {[[A] conn isReady] && [dict get [[A] sync status] state] eq "ready"}
+        settle 2000
+    }
+    proc offB {} { variable B; $B disconnect; settle 1000 }
+    proc onB {} {
+        variable B
+        $B connect
+        waitUntil {[$B conn isReady] && [dict get [$B sync status] state] eq "ready"}
+        settle 2000
+    }
 }
 
 namespace eval ::test::chatlist_sync_int {
@@ -169,6 +185,78 @@ test chatlist-sync-int-the-move-from-an-old-node {a pinned chats list published 
             [expr {[pins $B $jids] eq [list $old2 $old3]}] \
             [expr {[dict get [[$a sync tier open] own_get chatpin/$old2] ts] == $t1}]
     } -result {result 1 1 1}
+
+test chatlist-sync-int-never-online-together {A pins ten chats while B is away, B, back while A is away, has them and pins another; A, back, has all eleven, in one order on both; an unpin made while the other is away goes there too, and takes nothing else} \
+    -constraints withServer -setup ::test::chatlist_sync_int::setup -cleanup ::test::chatlist_sync_int::cleanup -body {
+        variable B
+        set jids [chats 11]
+        set ten [lrange $jids 0 9]
+        set last [lindex $jids 10]
+        rows [A] $jids
+        rows $B $jids
+        offB
+        foreach j $ten { [A] chatlist pin -jid $j }
+        waitUntil {[[A] sync quiet]}
+        settle 1500
+        offA
+        onB
+        set r [list [expr {[pins $B $jids] eq $ten}]]
+        $B chatlist pin -jid $last
+        waitUntil {[$B sync quiet]}
+        settle 1500
+        offB
+        onA
+        lappend r [expr {[pins [A] $jids] eq $jids}]
+        [A] chatlist unpin -jid [lindex $ten 3]
+        waitUntil {[[A] sync quiet]}
+        settle 1500
+        offA
+        onB
+        lappend r [expr {[pins $B $jids] eq [lreplace $jids 3 3]}]
+        onA
+        lappend r [expr {[pins [A] $jids] eq [lreplace $jids 3 3]}]
+    } -result {1 1 1 1}
+
+test chatlist-sync-int-ten-pins-made-with-no-link {A pins ten chats with no link and B, which could not know, pins another; when both are back each has all eleven, in one order} \
+    -constraints withServer -setup ::test::chatlist_sync_int::setup -cleanup ::test::chatlist_sync_int::cleanup -body {
+        variable B
+        set jids [chats 11]
+        set ten [lrange $jids 0 9]
+        set last [lindex $jids 10]
+        rows [A] $jids
+        rows $B $jids
+        offB
+        foreach j $ten { $B chatlist pin -jid $j }
+        [A] chatlist pin -jid $last
+        waitUntil {[[A] sync quiet]}
+        settle 1500
+        onB
+        waitUntil {[llength [pins [A] $jids]] == 11 && [llength [pins $B $jids]] == 11}
+        settle 2000
+        list [expr {[pins [A] $jids] eq [pins $B $jids]}] [expr {[lsort [pins $B $jids]] eq [lsort $jids]}] \
+            [lmap j [lsearch -all -inline -not [pins $B $jids] $last] { lsearch $jids $j }]
+    } -result {1 1 {0 1 2 3 4 5 6 7 8 9}}
+
+test chatlist-sync-int-two-lists-made-apart {two devices that do not hear each other pin three chats and then ten: nothing is lost, and the lists stand one after the other as they were made, not one of each in turn} \
+    -constraints withServer -setup ::test::chatlist_sync_int::setup -cleanup ::test::chatlist_sync_int::cleanup -body {
+        variable B
+        set jids [chats 13]
+        set a [lrange $jids 0 9]
+        set b [lrange $jids 10 12]
+        rows [A] $jids
+        rows $B $jids
+        offB
+        foreach j $b { $B chatlist pin -jid $j }
+        settle 50
+        foreach j $a { [A] chatlist pin -jid $j }
+        waitUntil {[[A] sync quiet]}
+        settle 1500
+        onB
+        waitUntil {[llength [pins [A] $jids]] == 13 && [llength [pins $B $jids]] == 13}
+        settle 2000
+        set got [pins $B $jids]
+        list [expr {[pins [A] $jids] eq $got}] [expr {$got eq [concat $b $a]}]
+    } -result {1 1}
 
 }
 
