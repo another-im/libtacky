@@ -262,9 +262,17 @@ namespace eval ::test::catchup_int {
     # the two here for every one.
     ::tcltest::testConstraint walkBringsAll [expr {![info exists ::env(XMPP_OPENFIRE_OURS)]}]
 
+    # The cases after these write the same words to the same account: past
+    # ReorderMarginUs, below which their walks read again.
+    proc cleanupLater {} {
+        cleanup
+        after 12000 {set ::test::catchup_int::tick 1}
+        vwait ::test::catchup_int::tick
+    }
     test catchup-int-the-person-has-the-backlog \
         {the 600 missed messages, whoever brings them (the walk, or the server's offline store live): each chat holds its 200, once, in order, with no hole and counted unread, no line told twice; the same after the next sign-in} \
-        {*}$common -constraints withServer -body {
+        -setup { ::test::catchup_int::setup } -cleanup { ::test::catchup_int::cleanupLater } \
+        -constraints withServer -body {
             variable SENDERS
             variable EACH
             variable UnreadBefore
@@ -283,7 +291,7 @@ namespace eval ::test::catchup_int {
 
     test catchup-int-the-person-has-the-backlog-on-a-fresh-account \
         {a fresh account's missed messages, whoever brings them: held once, in order, none told twice; the same after the next sign-in} \
-        -setup { ::test::catchup_int::setupFresh } -cleanup { ::test::catchup_int::cleanup } \
+        -setup { ::test::catchup_int::setupFresh } -cleanup { ::test::catchup_int::cleanupLater } \
         -constraints withServer -body {
             set tag $::test::catchup_int::freshTag
             set lines {}
