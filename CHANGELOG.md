@@ -289,6 +289,9 @@ Fixed
 - A reaction that was refused, or waited and could not leave, is put back with a word: `message <EditRefused>`.
 - A message built so that the connection ended each time it was read, and with it every sign-in, as the archive brings it back, is skipped
   now like any other over the limits. A request whose answer is too large to read fails at once, as a passing fault. (Issue #157, a part.)
+- A room muted for some hours, mentions kept, could stay silent long after the time was up while the app was closed: the server's list has no
+  end for such a room. It is not put on the list now, and the device leaves its pushes out until the end. (Also in 1.5.0-rc1 and 1.4.6.)
+- A chat unmuted, or made louder, just before the app is closed is told to the server at once, not two seconds later.
 
 Tests
 - The gate builds the default set too, as a third lane beside the two with
