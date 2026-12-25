@@ -6057,8 +6057,8 @@ tacky::type tacky_omemo {
             # only what lists and bundles bring is held.
             set members [dict get $RoomsDirty $room]
             $self WarmRoom $room
-            set held [expr {$members ? 0
-                : [$self TellHeld $room [expr {![$self RoomSettled $room]}]]}]
+            set held 0
+            if {!$members} { set held [$self TellHeld $room [expr {![$self RoomSettled $room]}]] }
             if {!$held} { $self FlushRoom $room } elseif {$held > $wait} { set wait $held }
         }
         if {$wait} { $self FlushSoon $wait }
