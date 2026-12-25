@@ -9135,7 +9135,7 @@ tacky::type tacky_muc {
         if {$ts eq "" || $ts > $now} { set ts $now }
         # Told already, by a push, the call tier or an earlier run.
         set alert [dict create jid $room ts $ts mention 1 id [xsearch $inner -get @id] \
-            server_id $archived nick $author]
+            server_id $archived nick $author rowless 1]
         if {![catch {$client notify ToldBefore $alert} told] && $told} return
         catch {$client notify ToldAdd $alert}
         set body [string range [xsearch $inner body -get body] 0 1023]

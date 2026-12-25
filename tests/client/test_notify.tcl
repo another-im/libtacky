@@ -1367,6 +1367,36 @@ test notify-told-a-row-that-moves \
         set out
     } -result {{} two {}}
 
+test notify-told-a-row-deleted-since \
+    {a message told and deleted by the user: another under its id an hour later rings, once} \
+    {*}$notify_common -body {
+        notify_apart alice@example.com [list one [set at [notify_ago 1]] "" 1]
+        notify_catchup_done alice@example.com
+        set out [list [notify_bodies]]
+        notify_restart
+        $::_client message messagestore deleteRows alice@example.com \
+            [list [$::_client message messagestore idAt alice@example.com $at]]
+        notify_apart alice@example.com [list two [notify_ago 0] "" 1]
+        foreach _ {1 2} {
+            notify_catchup_done alice@example.com
+            lappend out [notify_bodies]
+            notify_restart
+        }
+        set out
+    } -result {one two {}}
+
+test notify-told-a-notice-before-its-row \
+    {a mention told of by a notice, with no row here: the row the join brings, stamped a little otherwise, is told of no more; the next under the id is} \
+    {*}$notify_common -body {
+        set room room@muc.example.com
+        notify_restart
+        $::_client notify ToldAdd [dict create jid $room ts [notify_ago 1] rowless 1 mention 1 id r1 server_id "" nick ann]
+        notify_restart
+        notify_apart $room?join [list told [notify_ago 1 700] "" r1 1 ann] [list next [notify_ago 0] "" r1 1 ann]
+        notify_catchup_done $room?join
+        notify_bodies
+    } -result next
+
 test notify-told-by-the-call-tier-under-a-senders-id \
     {what the call tier told under a sender's id is one message: the next day's rings, and so does a second beside it; a record without the time still knows its own} \
     {*}$notify_common -body {
