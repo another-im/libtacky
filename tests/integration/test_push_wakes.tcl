@@ -42,6 +42,8 @@ namespace eval ::test::push_wakes {
     #     online: it wakes for one only when the app had said it was in the
     #     background (XEP-0352), or once the server ends it (resume_timeout,
     #     600 s unless set). And it wakes for nothing with no body: no call.
+    #     Its push rules, which an admin may set instead, do both (pushRules).
+    #     It forgets a registration whose publish came back refused.
     variable Known
     array set Known {
         {ejabberd room-gone}      {woken 0 lost 0 twice 0}
@@ -66,6 +68,8 @@ namespace eval ::test::push_wakes {
         {mongoose read-held}          {woken 0 lost 0 twice 0}
         {mongoose room-out}           {woken 0 lost 0 twice 0}
         {mongoose call-out}           {woken 0 lost 0 twice 0}
+        {mongoose service-away}       {woken 0 lost 0 twice 0}
+        {mongoose service-fails}      {woken 1 lost 0 twice 0}
     }
     proc want {case n} {
         variable Known
@@ -76,6 +80,18 @@ namespace eval ::test::push_wakes {
         if {[apush] && $case in {room-gone room-out}} { return {woken 0 lost 0 twice 0} }
         if {[apush] && $case in {service-away service-fails}} { return {woken many lost 0 twice 0} }
         if {[apush]} { set k ours }
+        # MongooseIM by rules: a held session is woken at once and a call
+        # wakes, by its <propose/> alone. A session that is both, in the
+        # background and held, is woken for each: no rule can tell them apart
+        # (unack_msg has no client_state).
+        if {[::tcltest::testConstraint pushRules]} {
+            return [list woken [switch $case {
+                room-out - service-away { string cat 0 }
+                call-held - call-out - service-fails { string cat 1 }
+                clear-background - omemo-modern-background { string cat 2 }
+                default { set n }
+            }] lost 0 twice 0]
+        }
         if {[info exists ::env(XMPP_OPENFIRE_OURS)] && $::env(XMPP_OPENFIRE_OURS) eq "1"} { set k ours }
         expr {[info exists Known($k)] ? $Known($k) : [list woken $n lost 0 twice 0]}
     }
@@ -186,7 +202,7 @@ namespace eval ::test::push_wakes {
 
     # A link lost with the session held, as a wake is to follow it: on
     # MongooseIM with the app in the background (Known).
-    proc lost {} { if {[::tcltest::testConstraint mongooseRig]} { return background }; return held }
+    proc lost {} { if {[::tcltest::testConstraint mongooseRig] && ![::tcltest::testConstraint pushRules]} { return background }; return held }
     test push-wakes-new-token "the phone's token changed: the new node is woken, the old one is not" {*}$common -body {
         register_phone phone2 -replaces phone1
         settle 1000

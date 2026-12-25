@@ -18,6 +18,8 @@ package require http
 ::tcltest::testConstraint apushRig [expr {[info exists ::env(XMPP_APUSH)] && $::env(XMPP_APUSH) eq "1"}]
 # MongooseIM, whose rig ends a held session after a minute (resume_timeout).
 ::tcltest::testConstraint mongooseRig [expr {[info exists ::env(TACKY_SERVER)] && $::env(TACKY_SERVER) eq "mongoose"}]
+# The same with its push by rules (XMPP_PUSH_RULES=1 of with_mongooseim.sh).
+::tcltest::testConstraint pushRules [expr {[info exists ::env(XMPP_PUSH_RULES)] && $::env(XMPP_PUSH_RULES) eq "1"}]
 # The launcher starts the server again when asked (RIG_RESTARTS, a folder).
 ::tcltest::testConstraint restartRig [expr {[info exists ::env(RIG_RESTARTS)] && $::env(RIG_RESTARTS) ne ""}]
 # No rig of Openfire's can end a held session for us, and MongooseIM's

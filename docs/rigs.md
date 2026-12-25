@@ -283,6 +283,46 @@ asks for the node, the list of allowed readers or not (seen for read points;
 bookmarks with their room passwords by the look of it, unproven; the
 library's own stores are sealed).
 
+Whom that server wakes is the admin's choice. By default a phone is woken for
+a message with a written body, when its account is signed out or its app had
+said it was in the background. A phone that lost its link is not woken until
+its session ends (ten minutes unless set), and a call wakes nobody. Push rules
+(since 6.9) change both, and we advise them to anyone who runs MongooseIM with
+mobile clients; they take the place of the default, so all three are needed:
+
+```toml
+[[modules.mod_event_pusher.push.rules]]
+  conditions = [{ hint = "no_store" }]
+  action = "skip"
+
+# A message. unack_msg: the phone lost its link and its session is held.
+[[modules.mod_event_pusher.push.rules]]
+  conditions = [
+    { event = "msg", body = "non_empty", user_status = "offline" },
+    { event = "msg", body = "non_empty", user_status = "online", client_state = "inactive" },
+    { event = "unack_msg", body = "non_empty" }
+  ]
+  action = "push"
+  content = "message"
+
+# A call (XEP-0353): it has no body, so it needs a rule of its own.
+[[modules.mod_event_pusher.push.rules]]
+  conditions = [
+    { event = "msg", jingle = true, user_status = "offline" },
+    { event = "msg", jingle = true, user_status = "online", client_state = "inactive" },
+    { event = "unack_msg", jingle = true }
+  ]
+  action = "push"
+  content = "jingle"
+```
+
+An app that was in the background when its link was lost is woken twice for a
+message, once by each condition: the server cannot tell the two apart. The
+second wake finds nothing new.
+
+The rig runs either way: as it comes by default, by these rules with
+`XMPP_PUSH_RULES=1`. `test_push_wakes.tcl` holds both answers.
+
 What stays marked, by what is missing: MUC/Sub, OAuth, client lists
 (XEP-0494), hats, moderation, occupant ids, CAPTCHA and invitation forms, a
 room without an archive, status 104, a node's metadata and an item's

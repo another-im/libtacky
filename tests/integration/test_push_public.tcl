@@ -175,6 +175,9 @@ namespace eval ::test::push_public_int {
     # hibernated session.
     proc romeoAway {} {
         variable ROMEO
+        # MongooseIM pushes for a held session only when its app had said it
+        # was in the background (XEP-0352).
+        if {![::tcltest::testConstraint notMongoose]} { tacky conn set_active -active 0 -acc $ROMEO }
         [tacky client $ROMEO] conn suspend
         waitFor {[[tacky client $ROMEO] conn state] eq "suspended"}
     }
