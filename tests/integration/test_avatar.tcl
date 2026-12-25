@@ -82,11 +82,14 @@ namespace eval ::test::avatar_int {
         server_tacky
         set port {}
         if {$proxied} {
-            set proxy [ResumeProxy [namespace current]::link [server_address] $::test::server::PORT]
+            set proxy [TcpProxy [namespace current]::link [server_address] $::test::server::PORT]
             set port [list -port [$proxy port]]
         }
         tacky account add -acc $ROMEO -password romeopass -domain $HOST -username romeo {*}$port
         tacky account add -acc $JULIET -password julietpass -domain $HOST -username juliet
+
+        # Read as the session begins: many cuts in a row climb the schedule.
+        if {$proxied} { [tacky client $ROMEO] conn configure -backoff {50 100 200 400} }
 
         # Armed before the accounts connect. From the second test on the
         # subscription already exists on the server, and the contact's
@@ -644,13 +647,19 @@ namespace eval ::test::avatar_int {
         set calls [list \
             picture [list tacky avatar publish -acc $ROMEO -data $png -type image/png -command $done -onerror $done] \
             nick [list [tacky client $ROMEO] vcard set_nick -nick $nick -command $done -onerror $done]]
+        # Every picture juliet is told of meanwhile.
+        variable Told {}
+        set tag [tacky listen avatar <Update> -acc $JULIET -jid $ROMEO \
+            {apply {{ev} { lappend ::test::avatar_int::Told [dict get $ev -hash] }}}]
         {*}[dict get $calls $first]
         {*}[dict get [dict remove $calls $first] [lindex [dict keys [dict remove $calls $first]] 0]]
         while {[set $var] < 2} { vwait $var }
         set w [namespace current]::_tick
         after 700 [list set $w 1]
         vwait $w
+        tacky unlisten $tag
         set out {}
+        if {[lsort -unique $Told] ne [list $hash]} { lappend out "$first $n: told of [llength $Told] pictures" }
         set item [lindex [pepItems $JULIET $ROMEO urn:xmpp:avatar:metadata] 0]
         if {$item eq "" || [xsearch $item metadata info -get @id] ne $hash} { lappend out "$first $n: metadata" }
         if {[::sha1::sha1 -hex [binary decode base64 [vcardPhoto $JULIET $ROMEO]]] ne $hash} { lappend out "$first $n: photo" }
@@ -689,7 +698,6 @@ namespace eval ::test::avatar_int {
     test avatar-int-picture-and-nick-after-a-resume {as avatar-int-picture-and-nick-together, romeo's session dropped and resumed before each pair} \
         -constraints withServer -setup { ::test::avatar_int::setup 1 } -cleanup { ::test::avatar_int::cleanup } -body {
         set c [tacky client $::test::avatar_int::ROMEO]
-        $c conn configure -backoff {50 100 200 400}
         $c bus subscribe ::test::avatar_int::resumes <Resumed> {apply {{args} { incr ::test::avatar_int::Resumes }}}
         publishSample
         set out {}
