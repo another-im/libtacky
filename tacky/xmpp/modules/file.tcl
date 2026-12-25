@@ -2359,6 +2359,7 @@ tacky::type tacky_file {
         if {![is_media_key_url $url] && ![string match -nocase mtproto:* $url]
                 && ![is_mxc_keyed_url $url]} return
         set hash [$self UrlHash $url]
+        $self FinishSeal $hash $full
         set row [$self AttachKeyRow $hash]
         if {[$self OnTheFly]} {
             if {$row eq {}} { $self Seal $hash $full $url }
@@ -2452,9 +2453,11 @@ tacky::type tacky_file {
     }
 
     # An MTProto secret chat's plaintext kept at $full as the mode says: on
-    # the fly sealed under AES-256-GCM with a fresh key and iv, recorded as
-    # its attachment_key first (a crash between leaves a row and no file,
-    # never a sealed file without its row); keeping decrypted, plaintext.
+    # the fly sealed under AES-256-GCM with a fresh key and iv; keeping
+    # decrypted, plaintext. The sealed bytes are written beside it first
+    # ($full.seal.part), then the key recorded, then the file put in place:
+    # a write that fails records nothing, and what a crash cut between the
+    # last two is finished at the file's next access (FinishSeal).
     method KeepMtproto {url full plain} {
         set hash [$self UrlHash $url]
         $self ReadCacheDrop $hash
@@ -2465,8 +2468,25 @@ tacky::type tacky_file {
         }
         set key [::tacky::crypto::random 32]
         set iv [::tacky::crypto::random 12]
+        write_file_atomic $full.seal.part [::tacky::omemo::media_encrypt_with $key $iv $plain]
         $self StoreAttachKey $hash $iv $key
-        write_file_atomic $full [::tacky::omemo::media_encrypt_with $key $iv $plain]
+        file rename -force -- $full.seal.part $full
+    }
+
+    # The seal of the file at $full (KeepMtproto) that ended between its key
+    # row and its rename: put in place now. With no row here the sealed copy
+    # is another account's to finish; a file another account has sealed
+    # since is taken with that account's row.
+    method FinishSeal {hash full} {
+        if {![file isfile $full.seal.part] || [$self AttachKeyRow $hash] eq {}} return
+        set theirs [if {[file isfile $full]} {$self SealedByAnother $hash [read_file $full] {}}]
+        if {$theirs ne {}} {
+            $self StoreAttachKey $hash {*}$theirs
+            file delete -- $full.seal.part
+        } else {
+            file rename -force -- $full.seal.part $full
+        }
+        $self ReadCacheDrop $hash
     }
 
     # Another account's key row for $hash that opens $data, or {}.
@@ -2683,6 +2703,9 @@ tacky::type tacky_file {
                 # or every start would walk it again (SealOnce).
                 if {$SweepMode eq "unseal"} { catch {$self DropAttachKey $hash} }
                 continue
+            }
+            if {[catch {$self FinishSeal $hash $full} err]} {
+                jlog inform "attachment seal: [log_redact $err]"
             }
             set row [$self AttachKeyRow $hash]
             if {$SweepMode eq "seal"} {

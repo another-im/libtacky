@@ -5619,3 +5619,56 @@ test file-sims-and-sfs-size-is-a-byte-count {a SIMS or SFS <size/> of -1, 2^64 o
     }
     set out
 } -result {{} {} {} {} {} {} 0 0 9223372036854775807 9223372036854775807 42 42}
+
+# --- a seal cut short -------------------------------------------------------
+
+# An encrypted Matrix file's {url plaintext}: the url carries no at-rest key,
+# so the file is sealed under one of its own (KeepMtproto).
+proc seal_share {name} {
+    set key [string repeat K 32]
+    set iv [string repeat I 16]
+    set plain "the picture $name"
+    set sha [::tacky::crypto::digest sha-256 [::tacky::crypto::aes_ctr $key $iv $plain]]
+    list mxc://m.example/$name#[binary encode hex $iv$key$sha] $plain
+}
+proc seal_plant {path bytes} {
+    file mkdir [file dirname $path]
+    set fh [open $path wb]; puts -nonewline $fh $bytes; close $fh
+}
+
+test file-a-seal-that-cannot-be-written-leaves-the-file-readable {a plaintext file whose sealing fails to be written (a full disk) keeps no key row: it stays as it is, and is sealed and read at the next access} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        lassign [seal_share one] url plain
+        set full [$::_client file AttachPath $url]
+        set hash [$::_client file UrlHash $url]
+        seal_plant $full $plain
+        rename write_file_atomic seal_wfa
+        proc write_file_atomic args { error "no space left on device" }
+        try {
+            set out [list [catch {$::_client file read -url $url}] [$::_client file AttachKeyRow $hash]]
+        } finally {
+            rename write_file_atomic {}
+            rename seal_wfa write_file_atomic
+        }
+        lappend out [catch {$::_client file read -url $url} got] $got \
+            sealed=[expr {[up_readb $full] ne $plain}]
+    } -result {1 {} 0 {the picture one} sealed=1}
+
+test file-a-seal-cut-before-its-rename-is-finished {a process that ended once a file's new key was recorded and before the sealed copy took its place: the next access, or the walk back to plaintext, finishes it} \
+    {*}[tacky_env -mock conn -account $acc -capture-emit 1] -body {
+        set out {}
+        foreach name {two three} back {0 1} {
+            lassign [seal_share $name] url plain
+            set full [$::_client file AttachPath $url]
+            set hash [$::_client file UrlHash $url]
+            seal_plant $full $plain
+            set key [::tacky::crypto::random 32]
+            set iv [::tacky::crypto::random 12]
+            seal_plant $full.seal.part [::tacky::omemo::media_encrypt_with $key $iv $plain]
+            $::_client file StoreAttachKey $hash $iv $key
+            if {$back} { keep_decrypted 1; drain_sweeps $::_client }
+            lappend out [catch {$::_client file read -url $url} got] $got \
+                plain=[expr {[up_readb $full] eq $plain}] left=[file exists $full.seal.part]
+        }
+        set out
+    } -result {0 {the picture two} plain=0 left=0 0 {the picture three} plain=1 left=0}
