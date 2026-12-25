@@ -292,6 +292,88 @@ proc ::plans::building {} {
     lsort [dict keys [dict remove $out Hinted Rows HintedRows One Exists]]
 }
 
+# --- the names a statement binds -------------------------------------------
+
+# {name kind text} of every method, proc and typemethod of a source file,
+# its comments left out, and the names of its type's variables: {methods
+# instance type}.
+proc ::plans::bodies {path} {
+    set f [open $path]
+    fconfigure $f -encoding utf-8
+    set out {}
+    set instance {}
+    set type {}
+    set name ""
+    foreach l [split [read $f] \n] {
+        if {[string match "#*" [string trimleft $l]]} continue
+        if {[regexp {^    (typevariable|variable) (\w+)} $l -> what v]} {
+            if {$what eq "variable"} { lappend instance $v } else { lappend type $v }
+            continue
+        }
+        if {[regexp {^    (method|proc|typemethod) ("[^"]+"|\S+)(.*)$} $l -> kind name rest]} {
+            lappend out [list [string trim $name \"] $kind $rest]
+        } elseif {[llength $out]} {
+            lset out end 2 "[lindex $out end 2]\n$l"
+        }
+    }
+    close $f
+    list $out $instance $type
+}
+
+# The names a method's statements bind that nothing in the method gives a
+# value: tclsqlite binds such a one as NULL, and the statement matches
+# nothing without a word. A name is given by any word of the method outside
+# its statements that is it (an argument, a set, a foreach, a lassign), or
+# is a variable of the type: a method's own instance's, and for a proc
+# only the type's.
+proc ::plans::unbound {text kind instance type} {
+    # The statements out of the text, and what they bind.
+    set names {}
+    set rest $text
+    foreach st [lreverse [statements $text]] {
+        lassign $st from to sql
+        lappend names {*}[bound $sql]
+        if {[regexp {\mIN_SCOPE\M} $sql]} { lappend names thread }
+        set rest [string replace $rest $from $to " "]
+    }
+    # Those written in quotes bind by \$name.
+    foreach {- v} [regexp -all -inline {\\\$(\w+)} $text] { lappend names $v }
+    # What two texts bind in the method that puts them in.
+    if {[string first {[TransferWhere]} $text] >= 0} { lappend names now }
+    if {[regexp {\[LiveSql[\] ]} $text]} { lappend names account }
+    set out {}
+    foreach v [lsort -unique $names] {
+        if {$v in $type || ($kind eq "method" && $v in $instance)} continue
+        # `dict with` gives a row's columns.
+        if {[regexp {\mdict with\M} $rest] && $v in [concat [::tacky_messagestore::Cols] wire_id unreadable_live]} continue
+        if {[regexp "(^|\[^\\\$\\w-\])$v\\M" $rest]} continue
+        # A column another statement of the method names for its script.
+        if {[regexp "\\mAS $v\\M" $text]} continue
+        lappend out $v
+    }
+    return $out
+}
+
+proc ::plans::bound {sql} {
+    # A word in SQL's own quotes binds nothing.
+    regsub -all {'[^']*'} $sql "" sql
+    lmap {- v} [regexp -all -inline {[$@](\w+)} $sql] { set v }
+}
+
+# {from to sql} of the statements in braces in a text.
+proc ::plans::statements {text} {
+    set out {}
+    set at 0
+    while {[regexp -indices -start $at {\{\s*(?:SELECT|INSERT|UPDATE|DELETE|WITH|DROP|CREATE)\M(?! O[NF] )} $text m]} {
+        set from [lindex $m 0]
+        set sql [braced $text $from]
+        set to [expr {$from + [string length $sql] + 1}]
+        lappend out [list $from $to $sql]
+        set at [expr {$to + 1}]
+    }
+    return $out
+}
+
 set ::plans::result [::plans::survey]
 
 test store-plans-every-statement-has-a-plan {every statement written in the store's sources is found and planned, and every method that puts one together is run for it} -body {
@@ -331,5 +413,30 @@ test store-plans-a-lost-index-is-seen {the ways a statement loses its index are 
         {encryption='omemo'}
     } { llength [::plans::walks [::plans::plan [::plans_st db] "SELECT body FROM chat_message WHERE account_id=1 AND $where"]] }
 } -result {0 1 1 0 1}
+
+test store-plans-every-name-bound-is-there {every name a statement binds is an argument, a local or a variable of the method it is run in: one that is not binds NULL, and the statement matches nothing without an error} -body {
+    set out {}
+    foreach path [::plans::sources] {
+        lassign [::plans::bodies $path] methods instance type
+        foreach m $methods {
+            lassign $m name kind text
+            foreach v [::plans::unbound $text $kind $instance $type] {
+                # These two are texts for others: their callers are asked.
+                if {"$name $v" in {"ScopeSql thread" "TransferWhere now" "LiveSql account"}} continue
+                lappend out "$name: \$$v"
+            }
+        }
+    }
+    set out
+} -result {}
+
+test store-plans-an-unbound-name-is-seen {a method that forgot a variable, and a proc that took the instance's, are seen; what they give a value is not} -body {
+    set ask {[$db eval {SELECT body FROM t WHERE a=$account AND b=$jid AND c='$no'}]}
+    list [::plans::unbound " {jid} {\n return $ask }" method {db account} {}] \
+        [::plans::unbound " {ts} {\n return $ask }" method {db account} {}] \
+        [::plans::unbound " {db jid} {\n return $ask }" proc {db account} {}] \
+        [::plans::unbound " {} {\n foreach jid \$l { $ask } }" method {db account} {}] \
+        [::plans::unbound " {} {\n \$db eval \"SELECT 1 WHERE b=\\\$jid\" }" method {db} {}]
+} -result {{} jid account {} jid}
 
 cleanupTests

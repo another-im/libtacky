@@ -339,6 +339,7 @@ proc ::same::scene {} {
     call setFailText $c [at 6] "other words"
     call setRawXml $c c6 <again/>
     call markRemoteStatus $c c6 delivered
+    call rowAt $c [at 6]
     call unsend $c [at 6]
     call markFailed $c c4 delivery 1 words
     call setFailText $c [expr {[at 4] + 77}] "refused again"
@@ -373,6 +374,7 @@ proc ::same::scene {} {
     }
     # The placeholders of other encryptions.
     call foreignWaits $c [at 10] ns
+    call rowAt $c [at 10]
     call foreignStays $c [at 10] ns "still no way"
     call matrixWaits $c [at 11] ns "waiting for the key"
     call matrixOpened $c [at 12] opened fp <o/> co1 {location {lat 1 lon 2} sticker 0 mentions {}}
@@ -568,7 +570,7 @@ foreach {seed keep want} {
         chat_reader         {11 9fe97c55e5fda975}
         chat_unreadable_msg {33 63153d1180c261b4}
         module_state        {20 87aef6adac53844f}
-        answers             f7b6f6af76ae4e56
+        answers             cb7a6b85bf507d12
     }
     20261225 1 {
         chat_message        {351 253198a397bd36dc}
@@ -584,7 +586,7 @@ foreach {seed keep want} {
         chat_reader         {8 8e9dee63a6d13617}
         chat_unreadable_msg {33 dc6ac1be91ca81f8}
         module_state        {15 4431f7d376117186}
-        answers             da0810b73ed5266c
+        answers             c33c2762e09d415d
     }
     77 0 {
         chat_message        {359 abc44e4f9acdb012}
