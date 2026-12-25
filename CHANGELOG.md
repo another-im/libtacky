@@ -6,7 +6,7 @@ The second release candidate of 1.5: faults mended, two of them of security,
 mentions in encrypted rooms that reach a sleeping phone, a bound on a
 message's size, and a smaller default build. **A build now carries OMEMO alone unless
 told otherwise** (the first entry): whoever builds libtacky and wants Matrix,
-OTR, LiveKit or OpenPGP names them. 
+OTR, LiveKit or OpenPGP names them.
 
 Breaking
 - **A build carries OMEMO alone unless told otherwise.** Up to
