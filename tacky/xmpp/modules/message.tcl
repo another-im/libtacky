@@ -10684,6 +10684,7 @@ tacky::type tacky_message {
             -timestamp $ts -server_status pending
         $self MarkWired $oid
         $self WriteOrFail $chatJid $oid $stanza
+        $self AfterWrite $chatJid $oid
     }
 
     # insert_p2p_offer -chat CHAT -from FULL -att DICT -encryption omemo|""

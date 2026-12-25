@@ -3692,3 +3692,18 @@ test jinglefile-send-direct-in-a-chat-encrypted-since {a failed upload of a chat
     set ::sent
 } -result 1
 
+test jinglefile-caption-of-a-direct-file-goes-with-it {a file with a caption that goes straight to the contact's device, in a chat in the clear: its caption leaves as its message does} {*}$::ftt::common -body {
+    ::ftt::contacts
+    c omemo set_enabled -jid $::ftt::RBARE -value 0
+    ::ftt::give_caps c $::ftt::RFULL $::ftt::FEATS_DC
+    set path [::ftt::write_file cap.bin 1000]
+    mock_rename ::tacky_jinglefile send send.real
+    mock_proc ::tacky_jinglefile send {args} { set ::sentCmd [dict get $args -command]; return 1 }
+    try { c message send_file -chat $::ftt::RBARE -path $path -caption "the words" } finally {
+        mock_rename ::tacky_jinglefile send {}
+        mock_rename ::tacky_jinglefile send.real send }
+    c conn clear
+    {*}$::sentCmd ok p2p:s1 s1 $::ftt::RFULL
+    update
+    lmap m [c conn get_written] { if {[dict get $m tag] ne "message"} continue; xsearch $m body -get body }
+} -result [list "\U0001F4CE cap.bin (file offered directly)" "the words"]
