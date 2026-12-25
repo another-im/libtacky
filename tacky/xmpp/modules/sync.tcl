@@ -1129,7 +1129,7 @@ tacky::type tacky_sync {
         if {[catch {
             $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
                 j items -node $Node { j item -id head }
-            }] -command [mymethod OnHeadRead $serial]
+            }] -command [mymethod SignersIn $serial [mymethod OnHeadRead $serial]]
         } err]} {
             jlog inform "sync: the $Tier tier's read could not be asked: $err"
         }
@@ -1386,6 +1386,27 @@ tacky::type tacky_sync {
         return $text
     }
 
+    # An answer of the read $serial handed to NEXT once the keys of the
+    # devices of ours that signed what it holds are in, or could not be had
+    # (omemo OwnKeys). At a sign-in an item was judged before its signer's
+    # key came: unreadable, so the whole tier was read, and read again for
+    # every key that did come.
+    method SignersIn {serial next stanza} {
+        if {$serial != $ReadSerial} return
+        set devs {}
+        if {[xsearch $stanza -get @type] ne "error"} {
+            foreach itemNode [xsearch $stanza pubsub items item] {
+                set dev [$self SignerOf $itemNode]
+                if {[string is entier -strict $dev] && $dev ni $devs} { lappend devs $dev }
+            }
+        }
+        if {[llength $devs] && ![catch {$client omemo handle} h] && $h ne ""} {
+            $h OwnKeys $devs [list {*}$next $stanza]
+        } else {
+            {*}$next $stanza
+        }
+    }
+
     method OnHeadRead {serial stanza} {
         if {$serial != $ReadSerial} return
         set remote {}
@@ -1421,7 +1442,7 @@ tacky::type tacky_sync {
             set Fetching [list *]
             $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
                 j items -node $Node
-            }] -command [mymethod OnBucketsRead $serial [list *]]
+            }] -command [mymethod SignersIn $serial [mymethod OnBucketsRead $serial [list *]]]
             return
         }
         $self MergeHead $remote 1
@@ -1444,7 +1465,7 @@ tacky::type tacky_sync {
             set ids [lrange $want $i [expr {$i + $FETCH_BATCH - 1}]]
             $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
                 j items -node $Node { foreach id $ids { j item -id $id } }
-            }] -command [mymethod OnBucketsRead $serial $ids]
+            }] -command [mymethod SignersIn $serial [mymethod OnBucketsRead $serial $ids]]
         }
     }
 

@@ -1063,7 +1063,7 @@ proc ::test::omdev::ownStart {} {
     return [list $fetched $asked]
 }
 
-test omemo-own-known-devices-are-not-fetched-at-every-start {with 12 other devices the first start that sees them fetches their bundles, the next asks for their names alone, once per version, a third asks nothing, and a day later the names are asked for again} \
+test omemo-own-known-devices-are-not-fetched-at-every-start {with 12 other devices the first start that sees them fetches their bundles (the :2 ones with one request), the next asks for their names alone, once per version, a third asks nothing, and a day later the names are asked for again} \
     {*}$common -body {
         ::test::omdev::up
         ::test::omdev::ownDevices 12
@@ -1072,7 +1072,7 @@ test omemo-own-known-devices-are-not-fetched-at-every-start {with 12 other devic
         ::test::omdev::virtualDeadlines
         ::test::omdev::advance [expr {86400 * 1000}]
         lappend out [::test::omdev::ownStart]
-    } -result {{24 0} {0 2} {0 0} {0 2}}
+    } -result {{13 0} {0 2} {0 0} {0 2}}
 
 test omemo-own-known-device-whose-bundle-is-gone-leaves-the-list {a known device of ours whose bundle is not named any more has it fetched, and leaves the list of that version alone when the server says twice it is gone} \
     {*}$common -body {
