@@ -12108,8 +12108,8 @@ tacky::type tacky_message {
 
     # The changes that wait in $chatJid go, those made before $before alone
     # when given, oldest first, while each can. A retraction goes though a
-    # change before it waits for keys: it gives up on its own. How many wait
-    # no more.
+    # change before it waits for keys (it gives up on its own), and though a
+    # line does, after a while (RetractionPasses). How many wait no more.
     method FlushChanges {chatJid {before ""}} {
         if {!$Live || [dict exists $OpFlushing $chatJid]} { return 0 }
         set waiting [$self ChangesWaiting $chatJid $before]
@@ -12131,14 +12131,15 @@ tacky::type tacky_message {
                     if {$stuck || $quiet || !$in && [IsRoomChatJid $chatJid]} continue
                     if {![dict exists $HeldReactions $key]
                             || [dict exists $OpWired [dict get $HeldReactions $key rid]]} continue
-                    if {[$self LineBefore $chatJid $at]} break
+                    if {[$self LineBefore $chatJid $at]} { set stuck 1; continue }
                     incr n [$self TryReaction $key]
                     continue
                 }
                 if {![$self OpWaits $key] || !$in || $stuck && $kind ne "retract"
                         || $quiet && $at < $StreamUpUs
                             && ($kind ne "retract" || [dict exists $OpDoubt $key])} continue
-                if {[$self LineBefore $chatJid $at]} break
+                if {[$self LineBefore $chatJid $at]
+                        && ($kind ne "retract" || ![$self RetractionPasses $key])} { set stuck 1; continue }
                 if {[$self TryOp $key]} { incr n } else { set stuck 1 }
             }
         } finally {
@@ -15567,6 +15568,24 @@ tacky::type tacky_message {
 
     # The time a retraction has for its keys (TryRetraction): the timer due
     # at the next one's end, while any waits so.
+    # Whether the retraction $id goes before the lines written earlier that
+    # have not left: once it has waited RetractionHoldMs for them on a live
+    # stream, unless the message it takes back is one.
+    method RetractionPasses {id} {
+        set now [tacky::clock milliseconds]
+        if {![dict exists $OpState $id deadline]} {
+            dict set OpState $id deadline [expr {$now + $RetractionHoldMs}]
+            $self ArmRetractionTimer
+        }
+        if {$now < [dict get $OpState $id deadline]} { return 0 }
+        set op [dict get $Ops $id]
+        foreach row [$messagestore rowsByTarget [dict get $op chat] [dict get $op target]] {
+            if {[dict get $row server_status] in {pending uploading} && [dict get $row own_id] ne ""
+                    && ![$self IsWired [dict get $row own_id]]} { return 0 }
+        }
+        return 1
+    }
+
     method ArmRetractionTimer {} {
         if {$RetractionTimer ne ""} { tacky::clock after cancel $RetractionTimer }
         set RetractionTimer ""

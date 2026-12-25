@@ -542,4 +542,37 @@ test offline-changes-a-correction-another-device-made-before \
         list [::oc::sent] [lindex [::oc::bodies $::oc::BOB] 0]
     } -result {ours<replace> ours}
 
+# -- behind a line that cannot leave ----------------------------------------
+
+test offline-changes-a-retraction-passes-a-line-with-no-keys \
+    {behind a line whose keys do not come a retraction made on line leaves after the time it has for its own, whatever waits between; the line stays} \
+    {*}$oc_env -body {
+        ::oc::sealed
+        c message send -chat $::oc::ROM -body other
+        ::oc::settle
+        ::oc::ack
+        ::oc::cold
+        # No answer to what is asked of the peer's devices.
+        c.conn configure -bound-jid $::oc::JUL/balcony
+        c.conn set_sm 1
+        c.conn fire_ready 0
+        update
+        for {set n 0} {$n < 8 && [set iq [tacky_account_query]] ne "" && ![tacky_mam_answered $iq]} {incr n} {
+            tacky_mam_answer $iq {} true ::c
+            update
+        }
+        c.conn clear
+        tacky::clock freeze
+        c message send -chat $::oc::ROM -body parked
+        c message edit -chat $::oc::ROM -id [::oc::id other] -body corrected
+        c message retract -chat $::oc::ROM -id [::oc::id mine]
+        update
+        set out [list [::oc::sent $::oc::ROM]]
+        tacky::clock advance 31000
+        update
+        lappend out [::oc::sent $::oc::ROM]
+        tacky::clock thaw
+        lappend out [dict get [lindex [c message messagestore pendingSends "" $::oc::ROM] 0] body]
+    } -result {{} <retract> parked}
+
 cleanupTests
