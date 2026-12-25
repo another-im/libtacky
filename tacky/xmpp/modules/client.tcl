@@ -2336,6 +2336,49 @@ tacky::type tacky_client {
         return
     }
 
+    # CMD as one stanza is handled, though it came before (a message held in
+    # the store and read now): what it writes is one commit, the burst's that
+    # is open or its own, and the answers it leaves (afterStanza) go after it.
+    # When the store fails it, all it wrote is taken back, the modules read
+    # the store again (<RolledBack>), and the error is the caller's.
+    method asOne {cmd} {
+        set own [expr {![$store holding]}]
+        if {$own} { $store hold }
+        set was $InStanza
+        set before $AfterIt
+        set InStanza 1
+        set AfterIt {}
+        $store mark
+        set failed 0
+        try {
+            uplevel #0 $cmd
+        } on error {err opts} {
+            set failed [::tacky_messagestore::StorageError $err $opts]
+            if {$failed} { $store back }
+            return -options $opts $err
+        } finally {
+            $store unmark
+            set InStanza $was
+            set after $AfterIt
+            set AfterIt $before
+            if {$own && [catch {$store settle} said] && !$failed} {
+                set failed 1
+                set commit $said
+            }
+            if {$failed} {
+                $self ReadAgain
+            } elseif {$was} {
+                lappend AfterIt {*}$after
+            } else {
+                foreach c $after {
+                    if {[catch {uplevel #0 $c} e]} { jlog error "after a stanza: $e" -obj $self }
+                }
+            }
+        }
+        if {[info exists commit]} { return -code error -errorcode {TACKY store COMMIT} $commit }
+        return
+    }
+
     # The store failed while STANZA was handled (OnStanza), $err its words. An
     # ack would have the server drop a stanza that is stored nowhere, so for a
     # failure that passes (a locked file, a full disk) it goes as with a commit
