@@ -4575,17 +4575,14 @@ tacky::type tacky_message {
     # Whether BARE is a user of a mail gateway (docs/protocol/mail-0.md):
     # the stanza is a mail, or the domain said the feature, to the chatmail
     # module, to the roster (a contact request) or in our server's list.
-    # One that has not answered yet is taken for one where BARE is a mail
-    # address (chatmail Undecided); a Matrix user's local part begins with
-    # its escaped @ and is none.
+    # One that has not answered yet is none: another gateway's user would be
+    # dropped for it, and a mail says itself that it is one.
     method MailGateway {bare {stanza ""}} {
         if {$stanza ne "" && [xsearch $stanza mail -ns $NS_MAIL -get node] ne ""} { return 1 }
         set domain [jid domain $bare]
         if {![catch {$client roster MailDomain $domain} is] && $is} { return 1 }
         if {[$client has chatmail]} {
             if {![catch {$client chatmail IsGateway $domain} is] && $is} { return 1 }
-            if {![string match {\\40*} $bare]
-                    && ![catch {$client chatmail Undecided $bare} is] && $is} { return 1 }
         }
         if {[catch {$client search services} svcs]} { return 0 }
         foreach svc $svcs {

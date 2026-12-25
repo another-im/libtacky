@@ -118,7 +118,9 @@ address is `<mail from>`, never the nick).
   sender is a contact of the user's. The gateway puts an empty
   `<mail contact='true'/>` into the presence `subscribe` it sends for a
   contact too, which libtacky then approves without a question, also before
-  the user's subscription to the gateway itself is through. Left out for a stranger, or where the
+  the user's subscription to the gateway itself is through. A message the
+  gateway opened itself, which goes out as an ordinary chat message, may carry
+  the same empty `<mail contact='true'/>`: it stays the plain message it is. Left out for a stranger, or where the
   gateway does not know. Being registered with the gateway makes nobody a
   contact, since anybody can write a mail: with messages from strangers off
   libtacky shows a mail with this word, or one from somebody in the roster,
