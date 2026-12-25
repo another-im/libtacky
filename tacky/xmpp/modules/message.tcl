@@ -2898,17 +2898,23 @@ tacky::type tacky_message {
         }
     }
 
-    # A walk back that stopped short reached no chat whose newest row is
-    # below where it stopped: the offline store's messages, say, which came
-    # in while it ran. What the archive holds between such a row and the
+    # A walk back that stopped short brought nothing of some chats that have
+    # rows below where it stopped: the offline store's messages, say, which
+    # came in while it ran, or live ones of a server that names no archive
+    # id. What the archive holds between the newest of those rows and the
     # walk's floor is unknown, and nothing else says so -- the next run
-    # anchors above it. A `newer` hole above each such chat's newest row.
+    # anchors above it. A `newer` hole above it in each such chat; and an
+    # `older` one below it, for the rows under it are no archive's page
+    # either: the offline store holds what came while no device of ours was
+    # on, and what came between is the archive's alone. A page back from
+    # there goes on in the archive to its start.
     method BracketBelowFloor {mins floor} {
         if {$floor eq ""} return
-        foreach {jid ts} [$messagestore newestArchived] {
+        foreach {jid ts} [$messagestore newestUnder $floor] {
             if {[string match {*\?join} $jid] || [dict exists $mins $jid]} continue
-            if {[dict exists $ChatPeeked $jid]} continue
-            if {$ts <= $floor} { $self MarkEdge $jid newer $ts }
+            if {[dict exists $ChatPeeked $jid] || [$self PrivateChat $jid] ne ""} continue
+            $self MarkEdge $jid newer $ts
+            $self MarkEdge $jid older $ts
         }
     }
 
