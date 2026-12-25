@@ -35,7 +35,7 @@
 # tacky groupcall join         -acc A -jid $room ?-video 0|1? ?-chat $chat? ?-id $inviteId? ?-allow_clear 0|1? ?-in_call 0|1?
 # tacky groupcall join         -acc A -chat $chat -message_id $id ?-video 0|1? ?-allow_clear 0|1?
 # tacky groupcall decline      -acc A -chat $chat -id $id ?-allow_clear 0|1?
-# tacky groupcall leave        -acc A -jid $room
+# tacky groupcall leave        -acc A -jid $room   ;# or the chat of a start whose room is not made yet (since 1.5.0-rc2)
 # tacky groupcall set_video    -acc A -jid $room -on 0|1
 # tacky groupcall set_mute     -acc A -jid $room -enabled 0|1   ;# since 1.3.0
 # tacky groupcall set_screen_share -acc A -jid $room -enabled 0|1 ?-audio 0|1?   ;# since 1.3.0, MatrixRTC; -audio since 1.3.0-rc1; Muji since 1.3.0-rc9
@@ -327,6 +327,9 @@ tacky::type tacky_groupcall {
     variable Rooms -array {}
     variable Muji -array {}
     variable Calls -array {}
+    # chat -> the invite id of the start under way there: `start` has
+    # returned and the call's room is not made yet (StartWanted).
+    variable Starting -array {}
     variable Held -array {}
     variable Superseded -array {}
     variable Live -array {}
@@ -465,6 +468,8 @@ tacky::type tacky_groupcall {
         # host's token expects; <StartFailed> is for what fails after the
         # reply (upstream tacky c301fa2).
         if {![$client iq IsLive]} { error "not connected" }
+        # A start of this chat still under way gives way to this one.
+        set Starting($chat) [dict get $spec id]
         # One call per chat at a time: if the room of the chat's newest call
         # is still there, someone is in it, and starting means joining it.
         # Only a hosted call's room counts, on a service the chat could have
@@ -622,9 +627,12 @@ tacky::type tacky_groupcall {
     tackymethod leave {args} {
         array set opts {-jid ""}
         array set opts $args
+        regsub {\?join$} $opts(-jid) {} opts(-jid)
         if {![jid valid $opts(-jid)]} return
         if {[$self RtcRoute $opts(-jid)]} { return [$client [$self Route $opts(-jid)] LeaveVerb -jid $opts(-jid)] }
         set room [jid norm [jid bare $opts(-jid)]]
+        # A chat whose call is being started: the start goes no further.
+        $self DropStart $room left
         if {![info exists Rooms($room)]} {
             # Still entering a hosted call's room: stop there.
             unset -nocomplain AllowClear($room)
@@ -1717,6 +1725,7 @@ tacky::type tacky_groupcall {
     # with it.
     method OnDisconnect {args} {
         array unset Live *
+        $self DropStarts disconnected
         foreach room [array names Rooms] {
             $self Leave $room "disconnected" 0
         }
@@ -1738,6 +1747,7 @@ tacky::type tacky_groupcall {
     # Out of every call as OnClosing says, REASON on <Left>; also what
     # account.tcl asks when the account's connections move behind a proxy.
     method LeaveAll {reason} {
+        $self DropStarts $reason
         foreach room [array names Rooms] {
             $client muc SetPresenceExtension $room $NS {}
             $self Farewell $room
@@ -2478,6 +2488,7 @@ tacky::type tacky_groupcall {
 
     # The chat's service would not have us: ours, if that is another one.
     method OnCreateFailed {spec service where reason} {
+        if {![$self StartWanted $spec]} return
         if {$where eq "chat"} {
             $client muc FindService -command [mymethod OnOwnService $spec $service]
             return
@@ -2486,6 +2497,7 @@ tacky::type tacky_groupcall {
     }
 
     method OnOwnService {spec tried service} {
+        if {![$self StartWanted $spec]} return
         if {$service eq "" || $service eq $tried} {
             $self StartFailed $spec "no group chat service to hold the call"
             return
@@ -2493,14 +2505,44 @@ tacky::type tacky_groupcall {
         $self CreateOn $spec $service own
     }
 
+    # A start is under way from `start`'s return until the call's room is
+    # made (OnCreated), a call going already is joined (StartAsked), or it
+    # failed; what answers in between goes on only while it is still wanted:
+    # leave, or another call (LeaveAll), may have dropped it. Without that a
+    # call answered meanwhile got a second one beside it, on the same
+    # microphone (since 1.5.0-rc2).
+    method StartWanted {spec} {
+        set chat [dict get $spec chat]
+        expr {[info exists Starting($chat)] && $Starting($chat) eq [dict get $spec id]}
+    }
+
+    method DropStart {chat reason} {
+        if {![info exists Starting($chat)]} return
+        unset Starting($chat)
+        jlog inform "groupcall: $chat: the call being started is given up: $reason"
+        $client emit groupcall <StartFailed> -chat $chat -reason $reason
+    }
+
+    method DropStarts {reason} {
+        foreach chat [array names Starting] { $self DropStart $chat $reason }
+    }
+
     method StartFailed {spec reason} {
+        if {![$self StartWanted $spec]} return
+        unset Starting([dict get $spec chat])
         jlog warn "groupcall: [dict get $spec chat]: $reason"
         $client emit groupcall <StartFailed> -chat [dict get $spec chat] -reason $reason
     }
 
     # The room is up and ours: let the chat in, take our place, tell the chat.
     method OnCreated {spec room} {
+        if {![$self StartWanted $spec]} {
+            # Dropped meanwhile: the room goes with us, nobody was told of it.
+            $client muc leave -jid $room
+            return
+        }
         set chat [dict get $spec chat]
+        unset Starting($chat)
         set id [dict get $spec id]
         set Calls($room) [dict create chat $chat id $id ours 1 met 0 admitted {} \
             video [dict get $spec video]]
@@ -2674,11 +2716,13 @@ tacky::type tacky_groupcall {
 
     # start, once the chat's newest call's room has answered.
     method StartAsked {spec stored ts live} {
+        if {![$self StartWanted $spec]} return
         if {$live eq "1"} {
             if {[catch {$self join -chat $stored -message_id [$client message messagestore idAt $stored $ts] \
                     -video [dict get $spec video] -allow_clear [dict getdef $spec allow_clear 0]} err]} {
                 $self StartFailed $spec $err
             }
+            unset -nocomplain Starting([dict get $spec chat])
         } else {
             $self Create $spec
         }

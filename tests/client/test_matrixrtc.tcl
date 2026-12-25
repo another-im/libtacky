@@ -1616,6 +1616,25 @@ test matrixrtc-with-a-proxy-nothing-goes-around-it \
     } -result {1 0 1 1 1 1 0 1}
 
 
+test matrixrtc-answering-a-call-gives-up-one-being-started \
+    {a one-to-one call answered while a Matrix chat's call is being started (the gateway not heard yet): the call is left, its answers dial no SFU and write no membership (issue #164)} \
+    {*}$::mxr::env -body {
+        ::mxr::up
+        c conn feed [j message -from peer@example.com/phone -to [c cget -jid] -type chat {
+            j propose -ns urn:xmpp:jingle-message:0 -id one-to-one {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio
+            }
+        }]
+        ::mxg::pump
+        c groupcall start -chat $::mxg::BOBJID
+        c calls accept -sid one-to-one
+        ::mxg::pump
+        list [c groupcall in_call -jid $::mxg::BOBJID] [llength $::mxr::ws::Conns] \
+            [::mxr::sends org.matrix.msc3401.call.member] [llength [mockmedia::calls CreatePeer]] \
+            [lmap e [::mxr::ev <Left>] { dict get $e -reason }]
+    } -result {0 0 {} 0 {{another call was answered}}}
+
+
 # ---- our media, the SFU legs, the participants' streams -------------------------
 
 test matrixrtc-our-mic-and-camera-go-on-the-publisher \

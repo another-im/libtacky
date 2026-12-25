@@ -7052,11 +7052,11 @@
         },
         "leave": {
           "kind": "request",
-          "doc": "Leave a call: our room presence loses its <muji/> first (XEP-0272 §4), then every leg is hung up; a hosted call's room is left and its chat told (XEP-0482 left, or retract for a call we started that nobody came to). <Left> reason `left`. Leaving while still entering stops there. Since 1.2.1 the left or retract goes inside an OMEMO 2 envelope in a chat whose OMEMO is on, or is withheld with a <Warning> where nothing can read it sealed.",
+          "doc": "Leave a call: our room presence loses its <muji/> first (XEP-0272 §4), then every leg is hung up; a hosted call's room is left and its chat told (XEP-0482 left, or retract for a call we started that nobody came to). <Left> reason `left`. Leaving while still entering stops there. Since 1.2.1 the left or retract goes inside an OMEMO 2 envelope in a chat whose OMEMO is on, or is withheld with a <Warning> where nothing can read it sealed. Since 1.5.0-rc2 `jid` may also be the chat of a `start` whose call has no room yet: the start goes no further, a room made meanwhile is left with nobody invited, and <StartFailed> says reason `left`.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
-            "jid": {"type": "jid", "required": true, "doc": "The call's room (bare JID), as <Started>, <Changed>, <Invited> or a `call_invite` message's `room` named it."}
+            "jid": {"type": "jid", "required": true, "doc": "The call's room (bare JID), as <Started>, <Changed>, <Invited> or a `call_invite` message's `room` named it. Or the chat a call is being started from (since 1.5.0-rc2)."}
           },
           "reply": "string"
         },
@@ -7139,7 +7139,7 @@
         },
         "start": {
           "kind": "request",
-          "doc": "Start a group call from a chat: a room of its own is made for it (members-only, real JIDs shown, not persistent, not public; on the chat's own MUC service, else ours), everyone in the chat is admitted as a member, an XEP-0482 invite is posted to the chat, and we join it as `join` does: <Started>, then <Joined>. The request fails at once when offline (the reply is the error `not connected`) or without a media backend; <StartFailed> is for what fails after the reply, such as no room anywhere to hold the call. If the chat's newest call invite points at a room that is still there (asked with disco#info), that call is joined instead, with no <Started>. Since 1.2.1, in a chat whose OMEMO is on the invite goes inside an OMEMO 2 envelope to the chat's OMEMO 2 devices; a chat with none (a contact whose devices speak OMEMO 0.3 alone) is refused with errorcode {TACKY GROUPCALL ENCRYPTED} and words a host can show (`the contact's client cannot receive an encrypted call invite, ...`), nothing made or sent.",
+          "doc": "Start a group call from a chat: a room of its own is made for it (members-only, real JIDs shown, not persistent, not public; on the chat's own MUC service, else ours), everyone in the chat is admitted as a member, an XEP-0482 invite is posted to the chat, and we join it as `join` does: <Started>, then <Joined>. The request fails at once when offline (the reply is the error `not connected`) or without a media backend; <StartFailed> is for what fails after the reply, such as no room anywhere to hold the call. If the chat's newest call invite points at a room that is still there (asked with disco#info), that call is joined instead, with no <Started>. Since 1.2.1, in a chat whose OMEMO is on the invite goes inside an OMEMO 2 envelope to the chat's OMEMO 2 devices; a chat with none (a contact whose devices speak OMEMO 0.3 alone) is refused with errorcode {TACKY GROUPCALL ENCRYPTED} and words a host can show (`the contact's client cannot receive an encrypted call invite, ...`), nothing made or sent. Since 1.5.0-rc2 a start whose room is not made yet is given up by `leave` on the chat, by a one-to-one call answered or placed meanwhile and by a lost connection (<StartFailed> with the reason), and a second start in the same chat takes the first one's place.",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -7275,7 +7275,7 @@
           }
         },
         "StartFailed": {
-          "doc": "`start` could not make a room for the call; nothing was joined. Since 1.3.0-rc9 also a Muji `join` whose room refused the MUC join (its error, such as a MUX voice channel's feature-not-implemented), beside its <Left>: `chat` is the call's chat, else the room.",
+          "doc": "`start` could not make a room for the call; nothing was joined. Since 1.3.0-rc9 also a Muji `join` whose room refused the MUC join (its error, such as a MUX voice channel's feature-not-implemented), beside its <Left>: `chat` is the call's chat, else the room. Since 1.5.0-rc2 also a start given up before its room was made: `reason` is `left` for `leave` on the chat, else what ended it (`another call was answered`).",
           "since": "1.0.0-beta2",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account the event is about."},

@@ -372,7 +372,8 @@ tacky::type tacky_matrixrtc {
 
     # A leave with no session (none: a Matrix call's starts at once), and
     # our mute: nothing of ours to say beside the SFU's.
-    method LeavePending {jid} {}
+    method LeavePending {jid {reason left}} {}
+    method Pending {} { return {} }
     method MuteHook {jid on} {}
     method MuteChanged {jid on} {}
 

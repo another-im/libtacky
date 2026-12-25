@@ -1417,16 +1417,21 @@ tacky::type tacky_muxvoice {
     # answer is what the <leave/> waits for (OnJoinAnswer, GiveBack). Sent
     # now it would be read before the service, which asks the SFU first, has
     # anything to take back.
-    method LeavePending {jid} {
+    method LeavePending {jid {reason left}} {
         if {![dict exists $Calls $jid]} return
         set c [dict get $Calls $jid]
         if {[dict exists $c sent]} {
             dict set GivenUp [dict get $c gen] [dict create jid $jid pub [lindex [dict getdef $c kp {}] 1]]
         }
         dict unset Calls $jid
-        $client emit groupcall <Left> -jid $jid -chat $jid -reason left -kind $KIND
+        $client emit groupcall <Left> -jid $jid -chat $jid -reason $reason -kind $KIND
         if {![dict exists $c sent]} { $self GiveBack $jid }
         tacky::clock after 0 [list catch [mymethod DropUnwatched $jid]]
+    }
+
+    # The channels a join of ours is asked for, with no session yet.
+    method Pending {} {
+        lmap jid [dict keys $Calls] { if {[dict exists $Sess $jid]} continue; set jid }
     }
 
     # The token a given-up join of $jid was given is not used: <leave/>, by
