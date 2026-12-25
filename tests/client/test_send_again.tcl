@@ -112,19 +112,23 @@ proc ::again::kinds {reply} {
 }
 
 # A file that went straight to bob's device: its announcement.
-proc ::again::direct {} {
+proc ::again::direct {args} {
     variable BOB; variable acc
     set path [file join [::tcltest::temporaryDirectory] again.bin]
     set f [open $path w]; puts $f x; close $f
     mock_rename ::tacky_file upload upload.real
     mock_proc ::tacky_file upload {args} {}
-    try { set ts [tacky message send_file -acc $acc -chat $BOB -path $path] } finally {
+    try { set ts [tacky message send_file -acc $acc -chat $BOB -path $path {*}$args] } finally {
         mock_rename ::tacky_file upload {}
         mock_rename ::tacky_file upload.real upload
     }
     set r [$::_client message messagestore rowAt $BOB $ts]
     $::_client message OnP2pOutcome $BOB [dict get $r own_id] $ts [lindex [dict get $r attachments] 0] "" $path "" \
         ok p2p:sid1 sid1 $BOB/x
+}
+# Whether what went out last names bob's message, inside or beside.
+proc ::again::names {} {
+    regexp {<reply [^>]*id='o1'} [shape [lindex [messages] end]]
 }
 # A file with words under it: the words' message.
 proc ::again::caption {} {
@@ -308,5 +312,24 @@ test send-again-a-reply-built-in-the-clear-for-a-chat-encrypted-now \
         }
     } -result {{{> his words
 answer} 12 1} 0}
+
+# -- a file that goes straight to the contact's device, as a reply -----------------
+
+foreach how {clear v2 legacy openpgp} {
+    test send-again-a-direct-file-names-what-it-answers-$how \
+        "a directly sent file that answers a message ($how): its announcement names that message, and so when it is made again" \
+        {*}$common -body [list ::again::under $how {
+            set m $::_client
+            $m message messagestore store [list [dict create timestamp 5000000 chat_jid $::again::BOB \
+                from_jid $::again::BOB from_resource x body "his words" server_id s1 own_id "" origin_id o1 server_status ""]]
+            ::again::direct -reply_to_id [row_id $::again::acc $::again::BOB 5000000]
+            set oid [xsearch [lindex [::again::messages] end] -get @id]
+            set out [::again::names]
+            $m message ClearWired $oid
+            $m conn clear
+            $m message RetrySend [$m message messagestore rowByOwnId $::again::BOB $oid]
+            lappend out {*}[::again::names]
+        }] -result {1 1}
+}
 
 cleanupTests

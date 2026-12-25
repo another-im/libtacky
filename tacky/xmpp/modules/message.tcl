@@ -10938,6 +10938,9 @@ tacky::type tacky_message {
         $self RefuseSecret $chatJid "a file"
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         lassign [RowThread $ownRow] thread threadParent
+        # A file sent as a reply (send_file -reply_to_id with no caption).
+        set replyId [dict get $ownRow reply_id]
+        set replyTo [dict get $ownRow reply_to]
         set share [dict replace $att url $url p2p 1 p2p_sid $sid p2p_to $peer \
             p2p_from [$client cget -jid]]
         set body [p2p_fallback_body [dict get $share name]]
@@ -10946,7 +10949,7 @@ tacky::type tacky_message {
         if {[Encrypts $encMode]} {
             $messagestore markUploaded $chatJid $oid $url \
                 [::tacky::core::xml::write [$self BuildMessageStanza readable $chatJid $body $oid \
-                    $msgType $toJid $encMode "" "" 0 "" "" $share {} $thread $threadParent \
+                    $msgType $toJid $encMode $replyId $replyTo 0 "" "" $share {} $thread $threadParent \
                     [SpoilerMore $ownRow]]] \
                 [list $share] $encMode
             # The row again, its attachment now under the p2p: url, as
@@ -10957,11 +10960,11 @@ tacky::type tacky_message {
             $client emit message <Status> -jid $chatJid \
                 -timestamp $ts -server_status pending
             $self RetrySend [dict create chat_jid $chatJid body $body \
-                own_id $oid encryption $encMode reply_id "" reply_to ""]
+                own_id $oid encryption $encMode reply_id $replyId reply_to $replyTo]
             return
         }
         set stanza [$self BuildMessageStanza wire $chatJid $body $oid \
-            $msgType $toJid "" "" "" 0 "" "" $share {} $thread $threadParent [SpoilerMore $ownRow]]
+            $msgType $toJid "" $replyId $replyTo 0 "" "" $share {} $thread $threadParent [SpoilerMore $ownRow]]
         $messagestore markUploaded $chatJid $oid $url [::tacky::core::xml::write $stanza] \
             [list $share] ""
         $self EmitMessagePatch $chatJid $ts
