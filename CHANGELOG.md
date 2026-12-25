@@ -37,8 +37,8 @@ Added
   account's server names `https://ns.another.im/push/sealed/0` that is one
   silent push for all such rooms, at most once in the server's window (the
   flag `apushSealed` in the enable; a target with an
-  `apushEncryptionPublicKey`); elsewhere every message of such a room is
-  pushed marked quiet. `push decrypt_envelope` answers `fetch` true for both,
+  `apushEncryptionPublicKey`); elsewhere, and while `muc_legacy_mentions` is
+  on, every message of such a room is pushed marked quiet. `push decrypt_envelope` answers `fetch` true for both,
   for the first with kind `sealed`: the host shows nothing for it, connects,
   and lets `notify <Notify>` tell a mention.
 - **An encrypted group message says beside the ciphertext whether it names
@@ -220,6 +220,11 @@ Fixed
 - Reading and showing a message with very many marks, links or fallback spans
   costs less, and the number looked at is bounded (512 elements; 64 are kept,
   as before). Ordinary messages are read as they were. A part of issue #157.
+- **A room converted to a MUX room keeps its alerts with MUX 0.4.0-rc2 too.**
+  That service answers `mentions` as the level nobody chose, where it was
+  `none`; the level the chat had here was then not carried over, and a room on
+  "all messages" fell to mentions. (1.5.0-rc1 has the fault with such a
+  service.)
 
 Tests
 - The gate builds the default set too, as a third lane beside the two with
