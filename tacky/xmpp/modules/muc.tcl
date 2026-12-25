@@ -6586,6 +6586,14 @@ tacky::type tacky_muc {
         }
     }
 
+    # Whether $nick is the one we have in the room, or asked for: as the
+    # server writes it (SameNick) where 110 says that the presence is ours,
+    # to the letter without, as another occupant may have a nick like ours.
+    method NamesUs {roomJid nick codes} {
+        set mine [dict get $Rooms($roomJid) nick]
+        expr {$nick eq $mine || 110 in $codes && [SameNick $nick $mine]}
+    }
+
     method OnUnavailable {roomJid nick stanza mucX} {
         $self MavStanza $roomJid $stanza
         set codes [$self ParseStatusCodes $mucX]
@@ -6620,7 +6628,7 @@ tacky::type tacky_muc {
         # refuses one with an error, so a removal of us before that answer
         # (a kick, a ban, membership revoked) ends an earlier stay.
         if {110 in $codes && ![dict get $Rooms($roomJid) joined]
-                && ($nick ne [dict get $Rooms($roomJid) nick]
+                && (![SameNick $nick [dict get $Rooms($roomJid) nick]]
                     || [string match ml* [xsearch $stanza -get @id]]
                     || $nick eq [dict get $Rooms($roomJid) stray]
                     || (![dict get $Rooms($roomJid) leaving] && 332 ni $codes
@@ -6651,7 +6659,7 @@ tacky::type tacky_muc {
             set altRoom [xsearch $destroyNode -get @jid]
             set destroyReason [xsearch $destroyNode reason -get body]
 
-            set ours [expr {$nick eq [dict get $Rooms($roomJid) nick]}]
+            set ours [$self NamesUs $roomJid $nick $codes]
             $self RoomDestroyed $roomJid $altRoom $destroyReason
             if {$ours} { $self OwnStanding $roomJid none 1 }
             return
@@ -6721,7 +6729,7 @@ tacky::type tacky_muc {
         }
 
         if {$isSelf} {
-            set ours [expr {$nick eq [dict get $Rooms($roomJid) nick]}]
+            set ours [$self NamesUs $roomJid $nick $codes]
             $self SelfLeft $roomJid \
                 [expr {![dict get $Rooms($roomJid) leaving]}] $codes
             # Put out for good: a subscription to the room goes with it

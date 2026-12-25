@@ -265,3 +265,35 @@ foreach how {leave destroy disconnect} {
             lappend r [lindex $::ms::answer end]
         } -result {{{error superseded}} {jid room@muc.example.com nick b2 created 0}}
 }
+
+foreach {how args want} {
+    leave {} {{Left me 0}}
+    destroy {} {{Destroyed - -}}
+} {
+    test muc-ends-join-under-a-rewritten-nick-$how \
+        "a join out under a nick the server writes its own way, no id echoed, ends with the room's word to that nick ($how), not with its clock" \
+        {*}$::ms::env -body {
+            c muc join -jid $::ms::ROOM -nick "\uFF21nna"
+            ::ms::says $::ms::OPEN
+            if {$how eq "leave"} { c muc leave -jid $::ms::ROOM }
+            c.conn feed [j presence -type unavailable -from $::ms::ROOM/Anna {
+                j x -ns http://jabber.org/protocol/muc#user {
+                    j item -role none -affiliation none
+                    if {$how eq "destroy"} { j destroy }
+                    j status -code 110
+                }
+            }]
+            list [c muc IsKnown $::ms::ROOM] [lmap e [::ms::told {Left Destroyed}] { lindex $e 0 }]
+        } -result [list 0 [lindex $want 0 0]]
+}
+
+test muc-ends-an-occupant-of-a-like-nick-leaves \
+    {in a room we are in, another occupant whose nick is ours but for its letters' form (no 110) leaves alone} \
+    {*}$::ms::env -body {
+        c muc join -jid $::ms::ROOM -nick Anna
+        ::ms::says $::ms::OPEN
+        c.conn feed [::ms::presence \uFF21nna]
+        c.conn feed [::ms::presence Anna self 1]
+        c.conn feed [::ms::presence \uFF21nna type unavailable]
+        list [c muc is_joined -jid $::ms::ROOM] [llength [::ms::told Unavailable]]
+    } -result {1 1}
