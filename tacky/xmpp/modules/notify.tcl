@@ -1340,11 +1340,19 @@ tacky::type tacky_notify {
         }
         # Newest first: what is to be told, CatchupBurstMax of them; the older
         # ones past that are passed over for good, as the burst told of them.
+        # The policy is the chat's, so it is asked once for the rows that
+        # mention us and once for the rest: {whether it tells, whether quiet}.
+        set policy {}
         set alerts {}
         foreach row [$self Store unreadTail $opts(-jid) [$self Floor] $SweepMax] {
             lassign $row ts mention fromJid body attachments silent originId serverId \
                 spoiler spoilerHint spans keyChanged
-            if {![$self ShouldNotify $opts(-jid) $mention]} continue
+            if {![dict exists $policy $mention]} {
+                dict set policy $mention [list [$self ShouldNotify $opts(-jid) $mention] \
+                    [$self QuietFor $opts(-jid) $mention]]
+            }
+            lassign [dict get $policy $mention] tells quiet
+            if {!$tells} continue
             set key [list $opts(-jid) $ts]
             if {[dict exists $EditTold $key]} continue
             # Passed by the alerts already (told before a correction named
@@ -1357,7 +1365,7 @@ tacky::type tacky_notify {
             set alert [dict create jid $opts(-jid) ts $ts mention $mention \
                 from $fromJid body $preview spoiler [expr {$spoiler eq "1"}] \
                 silent [expr {!$edited && $silent eq "1"}] \
-                quiet [expr {$edited || [$self QuietFor $opts(-jid) $mention]}] edited $edited \
+                quiet [expr {$edited || $quiet}] edited $edited \
                 file [if {$spoiler ne "1" && ![$client message SecretChat $opts(-jid)]} {notice_file $attachments}] \
                 id $originId server_id $serverId key_changed $keyChanged]
             if {!$edited && [$self ToldBefore $alert]} continue

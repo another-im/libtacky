@@ -4713,3 +4713,97 @@ test kill-a-rooms-line-an-earlier-process-rang-for-is-not-told-again \
             e3 [told_stamp] [killtest_line 3]]
         told_seq
     } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result {{S room@muc.example.com R3}}
+
+# The archive read out of the calls' order: the <retract/> first, as a walk begun
+# again from its cursor's stamp has it, or one that came live. AT is the seconds
+# all is older than, TAKEN whether our laptop answered.
+foreach {when base} {young 0 old 3600} {
+    foreach {said lines result} {
+        taken {{9 propose P} {8 accept L}} {}
+        declined {{9 propose P} {8 reject L}} {}
+        unanswered {{9 propose P}} {{peer@example.com ms6 retracted {} 1}}
+    } {
+        test missed-a-retract-read-first-$when-$said-call \
+            {locked, the caller's retract is read a page before the propose and our other device's answer: told as missed only where nobody answered, once the walk is over} \
+            {*}$tiers_env -setup "[dict get $tiers_env -setup]\nset ::missed_case [list [list $lines $base]]" -body {
+                missed_locked
+                lassign $::missed_case lines base
+                missed_walk $c [list [list [expr {$base + 5}] retract ms6 peer@example.com/phone alice@example.com]] false p1-
+                set before [missed_seq]
+                missed_walk $c [lmap line $lines {
+                    lassign $line ago action who
+                    lassign [dict get {
+                        P {peer@example.com/phone alice@example.com} L {alice@example.com/laptop peer@example.com/phone}
+                    } $who] from to
+                    list [expr {$base + $ago}] $action ms6 $from $to
+                }] true p2-
+                list $before [missed_seq [expr {$base + 5}]]
+            } -result [list {} $result]
+    }
+}
+
+test missed-a-live-retract-before-the-walk-brings-an-answered-call \
+    {locked, the caller's retract comes live while the walk is out, whose page has the propose and our other device's accept: nothing is told as missed} \
+    {*}$tiers_env -body {
+        missed_locked
+        ringtest_retract $c ms7 peer@example.com/phone
+        missed_walk $c {{5 propose ms7 peer@example.com/phone alice@example.com} {4 accept ms7 alice@example.com/laptop peer@example.com/phone}}
+        missed_seq
+    } -result {}
+
+foreach {name items result} {
+    a-contact {peer@example.com both eve@example.net both} {{} 1 {{eve@example.net missed ms8}} 0}
+    a-stranger {peer@example.com both} {{} 1 {} 0}
+} {
+    test missed-the-unlock-judges-an-old-call-of-$name-the-hints-lack \
+        {locked, the walk brings an old missed call of one the hints do not name, and no roster comes: not told, but kept, and the unlock shows it where the roster names the caller} \
+        {*}$tiers_env -setup "[dict get $tiers_env -setup]\nset ::missed_items [list $items]" -body {
+            closetest_open $K1 $K2
+            t setting set -key calls_from_strangers -value 0
+            set a [walktest_full_with_cursor]
+            callstate_roster $a {peer@example.com both}
+            walktest_run_complete $a
+            t storage close_main
+            closetest_capture
+            set c [callstate_ready alice@example.com]
+            missed_walk $c {{3609 propose ms8 eve@example.net/x alice@example.com} {3605 retract ms8 eve@example.net/x alice@example.com}}
+            $c calls ReleaseDeferred
+            set out [list [missed_seq] [ringtest_kept]]
+            killtest_kill
+            t storage unlock -mainKey $K2
+            set f [callstate_ready alice@example.com]
+            callstate_roster $f $::missed_items
+            walktest_run_complete $f
+            $f CallInboxCalls 1
+            lappend out [ringtest_calls $f] [ringtest_kept]
+        } -result $result
+}
+
+# An answer of our laptop beside the caller's <retract/>, both in the archive, by
+# their stamps: AGO the answer's seconds, the retract's 5; ORDER how they are read.
+foreach {when base} {young 0 old 3600} {
+    foreach {said ago} {before 8 at-once-with 5 after 3} {
+        foreach {how action} {taken accept declined reject} {
+            foreach order {retract-first answer-first} {
+                test missed-$when-$how-$said-the-retract-$order \
+                    {locked, our other device's answer is archived beside the caller's retract: missed only where it is stamped after it, whichever is read first} \
+                    {*}$tiers_env -setup "[dict get $tiers_env -setup]\nset ::missed_case [list [list $base $ago $action $order]]" -body {
+                        missed_locked
+                        lassign $::missed_case base ago action order
+                        set now [clock seconds]
+                        set at {apply {{s} {clock format $s -format %Y-%m-%dT%H:%M:%SZ -gmt 1}}}
+                        set back [list r1 [{*}$at [expr {$now - $base - 5}]] \
+                            [walktest_jmi retract ms9 peer@example.com/phone alice@example.com]]
+                        set word [list a1 [{*}$at [expr {$now - $base - $ago}]] \
+                            [walktest_jmi $action ms9 alice@example.com/laptop peer@example.com/phone]]
+                        set propose [list p1 [{*}$at [expr {$now - $base - 9}]] \
+                            [walktest_jmi propose ms9 peer@example.com/phone alice@example.com]]
+                        walktest_answer $c [walktest_query $c] [if {$order eq "retract-first"} {
+                            concat $back $word $propose
+                        } else { concat $word $back $propose }]
+                        llength [missed_seq [expr {$base + 5}]]
+                    } -result [expr {$said eq "after"}]
+            }
+        }
+    }
+}

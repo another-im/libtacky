@@ -3525,7 +3525,7 @@ tacky::type tacky_client {
         # A server with no archive has nothing more to say.
         set CallWalkShort [expr {$reason ni {"" "archive refused: service-unavailable"
             "archive refused: feature-not-implemented"}}]
-        $calls WalkOver
+        $calls WalkOver [expr {!$CallWalkShort}]
         if {$CallRosterTold} { $calls ReleaseDeferred }
         set done [list -jid "" -count $WalkSealed]
         if {$reason ne ""} {

@@ -11902,17 +11902,21 @@ tacky::type tacky_message {
     method SealedOnly {op oid {chatJid ""} {ts ""} {encMode ""}} {
         set acc [$client account_id]
         if {$SealedOnlyRows eq "-"} {
-            set SealedOnlyRows [dict create]
+            # Kept only once read whole: a store that fails on a row fails
+            # the next question too, and no file is taken for one free to
+            # go clear.
+            set rows [dict create]
             foreach {id chat} [[$client store] module_prefix $acc message_sealed_only] {
                 set chat [encoding convertfrom utf-8 $chat]
                 # One deleted, or gone on, needs it no more.
                 set row [$messagestore rowByOwnId $chat $id]
                 if {$row ne "" && [dict get $row server_status] in {uploading failed}} {
-                    dict set SealedOnlyRows $id $chat
+                    dict set rows $id $chat
                 } else {
                     [$client store] commit [list [::tacky::core::storage::op_module_delete $acc message_sealed_only $id]]
                 }
             }
+            set SealedOnlyRows $rows
         }
         switch $op {
             mark {

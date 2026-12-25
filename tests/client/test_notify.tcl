@@ -1158,6 +1158,36 @@ test notify-told-a-burst-is-over-with-the-start-that-told-it \
         lappend out [notify_bodies]
     } -result {10 m25 {}}
 
+test notify-catchup-policy-by-row \
+    {of 200 rows a room on mentions only tells its one mention; a quiet room tells its rows quietly and rings for the mention among them; one set to nothing tells none; the policy is asked twice a chat, however many rows} \
+    {*}$notify_common -body {
+        set ::q {}
+        tacky listen notify <Notify> {apply {{ev} { lappend ::q [list [dict get $ev -body] [dict get $ev -mention] [dict get $ev -quiet]] }}}
+        set ::asked 0
+        mock_rename ::tacky_notify ShouldNotify ShouldNotify.real
+        mock_proc ::tacky_notify ShouldNotify {args} { incr ::asked; $self ShouldNotify.real {*}$args }
+        set out {}
+        try {
+            foreach {name set count at} {
+                default {}                          200 57
+                quiet   {-muted 0 -quiet 1}         4   2
+                none    {-muted 1 -mentions 0}      4   2
+            } {
+                set chat $name@conf.example.com?join
+                if {[llength $set]} { tacky notify set -acc $acc -chat $chat {*}$set }
+                set ::q {}
+                set ::asked 0
+                notify_rows $chat {*}[lmap i [lseq 1 $count] { list $name$i [notify_at $i] s$i o$i [expr {$i == $at}] }]
+                notify_catchup_done $chat
+                lappend out $::q $::asked
+            }
+        } finally {
+            mock_rename ::tacky_notify ShouldNotify {}
+            mock_rename ::tacky_notify ShouldNotify.real ShouldNotify
+        }
+        set out
+    } -result {{{default57 1 0}} 2 {{quiet1 0 1} {quiet2 1 0} {quiet3 0 1} {quiet4 0 1}} 2 {} 2}
+
 test notify-told-an-encrypted-rooms-mention \
     {a room's sealed message the call tier or a push told of as naming nobody rings when it opens naming us, once over restarts; one told of as a mention does not, and nor does one the host showed} \
     {*}$notify_common -body {

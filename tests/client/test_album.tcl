@@ -727,6 +727,37 @@ foreach what {file keyed album albumkeyed} {
         }] -result {{TACKY_MESSAGE SEND NOT_ENCRYPTED} {TACKY_MESSAGE SEND NOT_ENCRYPTED} 0 0 {0 0}}
 }
 
+test album-sealed-only-the-store-fails-on-the-first-look {
+    require_encryption: after a restart the store fails as the kept marks are
+    read: the retry is an error each time, not once and then in the clear; the
+    store well again, the file is still one that goes encrypted or not at all
+} {*}$common -body {
+    sealed_env {
+        $::_client omemo set_enabled -jid bob@example.com -value 1
+        sealed_send file $dir -require_encryption 1
+        $::_client omemo set_enabled -jid bob@example.com -value 0
+        {*}[dict get [lindex $::uploads 0] -command] $::KEYED
+        set row [lindex [album_rows bob@example.com] 0]
+        set marks [$::_client message info vars SealedOnlyRows]
+        set var [$::_client message info vars messagestore]
+        set store [set $var]
+        set $marks -
+        proc ::sealed_store_fails {args} { error "disk I/O error" }
+        set out {}
+        set $var ::sealed_store_fails
+        try {
+            foreach _ {1 2} { lappend out [catch {$::_client message SealedOnly stops [dict get $row id] bob@example.com 0}] [set $marks] }
+        } finally {
+            set $var $store
+            rename ::sealed_store_fails {}
+        }
+        set n [llength $::uploads]
+        tacky message retry_upload -acc $acc -chat bob@example.com -id [dict get $row id]
+        lappend out [dict get [lindex [album_rows bob@example.com] 0] server_status] [expr {[llength $::uploads] - $n}] [sealed_leaks]
+    }
+    set out
+} -result {1 - 1 - failed 0 {0 0}}
+
 foreach what {file album} {
     foreach {when restart} {at-once 0 after-a-restart 1} {
         test album-sealed-only-$what-looked-at-again-$when \

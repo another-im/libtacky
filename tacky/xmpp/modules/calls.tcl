@@ -4602,14 +4602,26 @@ tacky::type tacky_calls {
     # The archive's end of call $sid proposed by $from: the first one
     # written from our own account (another device's answer) or by the
     # propose's sender (its retract or finish); "" for none. A retract or
-    # finish from anyone else names a sid only, and ends nothing.
+    # finish from anyone else names a sid only, and ends nothing. A retract
+    # counts where nothing else does, whichever was read first; but another
+    # device's answer stamped after it only crossed it, and the call was missed.
     method ArchivedEnd {sid from myJid} {
         if {![dict exists $ArchivedEnds $sid]} { return "" }
+        set missed ""
+        set others {}
         foreach end [dict get $ArchivedEnds $sid] {
-            set by [dict get $end from]
-            if {[jid matches-bare $by $myJid] || [jid matches-bare $by $from]} { return $end }
+            set own [jid matches-bare [dict get $end from] $myJid]
+            if {!$own && ![jid matches-bare [dict get $end from] $from]} continue
+            if {[dict get $end outcome] ne "missed"} {
+                lappend others [expr {$own && [dict get $end outcome] ne "self"}] $end
+            } elseif {$missed eq "" || [dict get $end stamp] < [dict get $missed stamp]} {
+                set missed $end
+            }
         }
-        return ""
+        foreach {answer end} $others {
+            if {!$answer || $missed eq "" || [dict get $end stamp] <= [dict get $missed stamp]} { return $end }
+        }
+        return $missed
     }
 
     # The archive's JMI messages (XEP-0353 §5, the <store/> hint every one
@@ -4642,9 +4654,11 @@ tacky::type tacky_calls {
     # of the ring, so a propose at a page's foot with our other device's
     # proceed at the next page's head does not flash the call screen and a
     # <ringing/> to the caller.
-    method ObserveArchive {results {more 0}} {
+    #
+    # $whole is 1 at the true end of the call tier's walk (WalkOver).
+    method ObserveArchive {results {more 0} {whole 0}} {
         if {$RosterPending && ([llength $Deferred] || [$self PageNeedsRoster $results])} {
-            $self Defer [list archive $results $more]
+            $self Defer [list archive $results $more $whole]
             return
         }
         set myJid [$client cget -jid]
@@ -4759,11 +4773,22 @@ tacky::type tacky_calls {
             tacky::clock after cancel $HeldTimer
             set HeldTimer ""
         }
+        # How far the archive is read: this page's last stamp, the call tier's
+        # walk going forward only (client.tcl CallInboxWalkPage); the full
+        # tier's pages, some newest first, do not ask.
+        set upto ""
+        if {[llength $results]} {
+            catch {set upto [$self FromServerClock [ParseTimestamp \
+                [xsearch [lindex $results end] forwarded -ns urn:xmpp:forward:0 \
+                    delay -ns urn:xmpp:delay -get @stamp]]]}
+        }
+        set full [$client has message]
+        set aged {}
         set held {}
         dict for {sid h} $HeldProposes {
             lassign $h msg from age child at
             set age [expr {$age + max(0, $now - $at)}]
-            if {$age > $reach} continue
+            if {$age > $reach} { lappend aged $sid; continue }
             lappend held [list $sid $msg $from $age $child]
         }
         set HeldProposes [dict create]
@@ -4783,6 +4808,12 @@ tacky::type tacky_calls {
                 jlog inform "call $sid from [jid bare $from]: answered here before, not ringing"
                 dict unset ArchivedEnds $sid
                 $self NoteSettled $sid
+                continue
+            }
+            # Taken back past what is read (MissedOpen): held till then.
+            if {!$full && !$whole && $end ne "" && [dict get $end outcome] eq "missed"
+                    && ($upto eq "" || [dict get $end stamp] > $upto)} {
+                dict set HeldProposes $sid [list $msg $from $age $child $now]
                 continue
             }
             if {$end ne ""} {
@@ -4832,6 +4863,8 @@ tacky::type tacky_calls {
             lassign $h action child from to at msg
             $self ObserveSibling $action $child $from $to $at $msg
         }
+        foreach sid $aged { if {!$full && [dict exists $Observed $sid]} { $self FileObserved $sid } }
+        if {!$full} { $self TellMissed $upto $whole }
     }
 
     # The account's calls on this device's history. A call another device
@@ -4873,6 +4906,11 @@ tacky::type tacky_calls {
     # call another device of ours is on, taken in a session started directly,
     # which no <proceed/> or <accept/> names on any server.
     variable Observed [dict create]
+    # sid -> the stamp of its end: a call the call tier takes for missed and
+    # tells of once the archive is read up to there (TellMissed), since the
+    # caller's <retract/> may be known before the propose is read and what
+    # answered the call after it: a walk begun again from its cursor's stamp.
+    variable MissedOpen [dict create]
     typevariable OBSERVED_MAX 256
 
     method ObserveSibling {action child from to at {msg ""}} {
@@ -4888,7 +4926,7 @@ tacky::type tacky_calls {
             set e [dict get $Observed $sid]
         } else {
             set e [dict create peer "" dir "" video 0 proposed "" answered "" \
-                proceeds {} end "" filed 0 msg "" answered_by ""]
+                proceeds {} end "" filed 0 msg "" answered_by "" retracted "" others {}]
         }
         if {[dict get $e filed]} return
         set peer [if {$own} {string cat $to} else {string cat $from}]
@@ -4897,6 +4935,13 @@ tacky::type tacky_calls {
             # call's (a sid reused, or forged).
             if {[dict get $e peer] ne "" && ![jid matches-bare $peer [dict get $e peer]]} return
             dict set e peer [jid norm [jid bare $peer]]
+        }
+        # Another device's answer the archive stamped after the caller's
+        # <retract/> only crossed it (ArchivedEnd), whichever is read first.
+        # Of one that came live the archive's time is not known: as read.
+        if {$own && $msg ne "" && $action in {proceed accept reject} && [jid norm $from] ne [jid norm $myJid]} {
+            if {[dict get $e retracted] ne "" && $at > [dict get $e retracted]} return
+            dict set e others [jid norm $from] $at
         }
         set ns urn:xmpp:jingle-message:0
         # Dropped for the other of two calls that crossed, by our device's
@@ -4965,6 +5010,14 @@ tacky::type tacky_calls {
                     set proceeds [dict get $e proceeds]
                     if {[jid resource $to] ne "" && ([dict size $proceeds] > 1
                             || [jid norm $to] ne [jid norm $myJid])} return
+                    if {$msg ne ""} {
+                        dict set e retracted $at
+                        dict for {res when} [dict get $e others] {
+                            if {$when <= $at} continue
+                            dict unset e proceeds $res
+                            if {[dict get $e end] eq [list declined other_device $when]} { dict set e end "" }
+                        }
+                    }
                     if {[dict get $e end] eq ""} {
                         dict set e end [list missed retracted $at]
                     }
@@ -4986,7 +5039,7 @@ tacky::type tacky_calls {
 
     # The row of an observed call, once there is one to file
     # (ObserveSibling).
-    method FileObserved {sid} {
+    method FileObserved {sid {read 0}} {
         set e [dict get $Observed $sid]
         if {[dict get $e proposed] eq "" || [dict get $e peer] eq ""} return
         if {[dict exists $Settled $sid] || [dict exists $HeldProposes $sid]
@@ -5037,6 +5090,11 @@ tacky::type tacky_calls {
             } else {
                 return
             }
+            # $read: the archive was read up to its end (TellMissed).
+            if {!$read && $outcome eq "missed" && ![$client has message]} {
+                dict set MissedOpen $sid $at
+                return
+            }
             set msg [dict get $e msg]
             set from [xsearch $msg -get @from]
             if {[jid valid $from]} {
@@ -5046,6 +5104,12 @@ tacky::type tacky_calls {
                 }
                 if {[$self StrangerCall $from $msg]} {
                     dict set Observed $sid filed 1
+                    # As one just taken back is (ObserveArchive): the hints may
+                    # lack the caller, and the unlock judges again.
+                    if {$outcome eq "missed" && ![dict size $proceeds] && ![$client has message]} {
+                        $self Doubt $sid $from $msg [dict get $e proposed]
+                        dict unset Doubted $sid
+                    }
                     return
                 }
             }
@@ -6853,6 +6917,21 @@ tacky::type tacky_calls {
         }
     }
 
+    # The missed calls of MissedOpen whose end is at UPTO or before, how far
+    # the archive is read, or all at its true end (WHOLE): told, unless an
+    # answer came with it. The rest wait for the next page or walk.
+    method TellMissed {upto whole} {
+        dict for {sid at} $MissedOpen {
+            if {!$whole && ($upto eq "" || $at > $upto)} continue
+            dict unset MissedOpen $sid
+            if {![dict exists $Observed $sid]} {
+                jlog warn "call $sid, missed, is not told: too many calls came since (OBSERVED_MAX)"
+            } elseif {![dict get $Observed $sid filed]} {
+                $self FileObserved $sid 1
+            }
+        }
+    }
+
     # Whether the call $sid is held here or over here, or another device's
     # answer to it was seen (ObserveSibling), for the calls the call tier could not judge
     # (client.tcl CallInboxCalls).
@@ -6867,9 +6946,10 @@ tacky::type tacky_calls {
 
     # The call tier's walk is over: a propose held for its next page
     # (HeldProposes) is judged now, behind what waits for the roster.
-    method WalkOver {} {
-        if {![dict size $HeldProposes] && ![llength $Deferred]} return
-        $self ObserveArchive {}
+    # $whole: it reached the archive's end, or there is none.
+    method WalkOver {{whole 1}} {
+        if {![dict size $HeldProposes] && ![dict size $MissedOpen] && ![llength $Deferred]} return
+        $self ObserveArchive {} 0 $whole
     }
 
     # What waits is judged here no more (client.tcl CallsLeftUndecided).
