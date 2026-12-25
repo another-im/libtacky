@@ -277,7 +277,9 @@ user, naming the device inside:
   before with the same keys (§1.2), or `*`, once:
   a (sender, type, `txn`, device, content) seen before is dropped (the
   last 4096 are kept), so the archive's copy of one taken live changes
-  nothing. It never takes a `<to-device/>` out of a groupchat stanza, from
+  nothing. One whose sender's keys cannot be read waits for them, and the
+  sender's later ones with it, for two weeks at most; it holds up nobody
+  else's. It never takes a `<to-device/>` out of a groupchat stanza, from
   a room's occupant (a private message), addressed to another account (a
   carbon of what we sent a peer), or its own echo.
 - One that comes back as an error (the peer's server or a gateway could

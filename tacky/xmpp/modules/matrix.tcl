@@ -105,6 +105,7 @@
 #   xsign                 the cross-signing seeds {master self user ts}
 #   xsign_verified/<mxid> the master keys we verified {master signed ts}
 #   inbox/<seq>           a to-device message taken and not yet processed
+#                         {tag sender at xml}
 #   seq                   the newest inbox seq taken
 #   pool                  the one-time-key pool (megolm-0 4.1): {service
 #                         server|JID|"" asked 0|1 had JID|"" sent
@@ -181,6 +182,11 @@ namespace eval ::tacky::xmpp::client::matrix {
     # A read of our own node that failed is asked again this much later
     # (OnOwnQueried); nothing is bootstrapped meanwhile.
     variable OWN_RETRY_MS 30000
+    # To-device messages whose sender's keys cannot be read (AsideTrim): how
+    # long one waits, how many of one sender's do, and of all.
+    variable ASIDE_KEEP_MS 1209600000
+    variable ASIDE_USER 64
+    variable ASIDE_MAX 1000
     # How many to-device marks are kept against a second copy (a carbon,
     # the archive's).
     variable TDSEEN_MAX 4096
@@ -906,7 +912,7 @@ tacky::type tacky_matrix {
 
     method OnReady {args} {
         set Live 1
-        set Waiting ""
+        set Aside [dict create]
         set OwnQueried 0
         set OldAsked {}
         set Uploading 0
@@ -1480,6 +1486,7 @@ tacky::type tacky_matrix {
                 dict unset Sas $txn
             }
         }
+        $self AsideDue $now
         # The previous fallback key forgotten after a day.
         set at [$self A fb_prev_at 0]
         if {$Acc ne "" && $at > 0 && $now - $at >= $::tacky::xmpp::client::matrix::FALLBACK_KEEP_MS} {
@@ -1952,43 +1959,115 @@ tacky::type tacky_matrix {
         ::tacky::xmpp::fail $cond
     }
 
-    # The taken items, oldest first, one at a time. An item whose work
-    # waits for an answer (an Olm message from a device whose keys are
-    # asked first) stays in the inbox, and the ones after it wait, until
-    # that answer (rule 5 kept for that path too: a room key killed in
-    # between was lost for good, AUDIT-B B14); it is taken again at the
-    # next connection when the answer never came.
+    # The taken items, oldest first. An item whose work waits for an answer
+    # (an Olm message from a device whose keys are asked first) stays in the
+    # inbox until that answer (rule 5 kept for that path too), and with it
+    # the later ones of its sender, whose order counts; nobody else's wait.
     method Work {} {
-        if {$Working || $Waiting ne ""} return
+        if {$Working} return
         set Working 1
         try {
             foreach k [$self Keys inbox/*] {
                 set item [$self Get $k]
+                if {[dict exists $Aside [$self ItemSender $item]]} continue
                 set r ""
                 if {[catch {$self Item [dict get $item tag] [::tacky::core::xml::parse [dict get $item xml]] $k} r]} {
                     jlog warn "matrix: a gateway item was dropped: $r"
                     set r ""
                 }
                 if {$r eq "wait"} {
-                    set Waiting $k
-                    break
+                    dict set Aside [$self ItemSender $item] asked
+                    continue
                 }
                 if {[$self Has $k]} { $self Del $k }
             }
+            $self AsideTrim
         } finally {
             set Working 0
         }
     }
-    # The inbox key whose work waits for an answer, "" for none.
-    variable Waiting ""
+    # Senders whose items wait -> `asked` while their keys are being read, or
+    # {TRIES DUE}: the read failed, and is tried again when their keys come
+    # another way (OnNativeItems), at DUE (Tick), and at the next session.
+    variable Aside {}
 
-    # The waiting item KEY is done (or dropped): out of the inbox, and the
-    # ones after it worked through.
-    method ItemDone {key} {
+    # The user an inbox item is from (its row says it; one an older version
+    # filed has it in its XML alone).
+    method ItemSender {item} {
+        if {[dict exists $item sender]} { return [dict get $item sender] }
+        if {[catch {xsearch [::tacky::core::xml::parse [dict get $item xml]] -get @sender} sender]} { return "" }
+        return $sender
+    }
+
+    # The waiting item KEY of SENDER is done (or dropped): out of the inbox,
+    # and the sender's others worked through.
+    method ItemDone {key sender} {
         if {$key eq ""} return
-        if {$Waiting eq $key} { set Waiting "" }
         if {[$self Has $key]} { $self Del $key }
-        $self Work
+        $self AsideOver $sender
+    }
+
+    # SENDER's keys were not read: its items wait, the next try a minute
+    # from now, then twice as long each time, an hour at most.
+    method SetAside {sender} {
+        lassign [dict getdef $AsideTries $sender 0] n
+        dict set AsideTries $sender [incr n]
+        dict set Aside $sender [list $n [expr {[tacky::clock milliseconds] + min(60000 << min($n - 1, 6), 3600000)}]]
+    }
+    variable AsideTries {}
+    method AsideOver {sender} {
+        if {![dict exists $Aside $sender]} return
+        dict unset Aside $sender
+        $self Later Work
+    }
+    # The senders due for another try at NOW.
+    method AsideDue {now} {
+        dict for {sender st} $Aside {
+            if {$st ne "asked" && $now >= [lindex $st 1]} { $self AsideOver $sender }
+        }
+    }
+
+    # What waits is bounded: ASIDE_KEEP_MS old at most, ASIDE_USER items a
+    # sender and ASIDE_MAX in all, the oldest let go first, and those of
+    # people we share nothing with before any other's.
+    method AsideTrim {} {
+        if {![dict size $Aside]} {
+            set AsideTries [dict create]
+            return
+        }
+        set now [tacky::clock milliseconds]
+        set by [dict create]
+        set drop {}
+        foreach k [lreverse [$self Keys inbox/*]] {
+            set item [$self Get $k]
+            set sender [$self ItemSender $item]
+            set at [dict getdef $item at ""]
+            if {($at ne "" && $now - $at >= $::tacky::xmpp::client::matrix::ASIDE_KEEP_MS)
+                    || [llength [dict getdef $by $sender {}]] >= $::tacky::xmpp::client::matrix::ASIDE_USER} {
+                lappend drop $k
+            } else {
+                dict lappend by $sender $k
+            }
+        }
+        set strangers {}
+        set known {}
+        set n 0
+        dict for {sender ks} $by { incr n [llength $ks] }
+        if {$n > $::tacky::xmpp::client::matrix::ASIDE_MAX} {
+            dict for {sender ks} $by {
+                if {[$self Fellow $sender]} { lappend known {*}$ks } else { lappend strangers {*}$ks }
+            }
+            lappend drop {*}[lrange [concat [lsort $strangers] [lsort $known]] 0 \
+                [expr {$n - $::tacky::xmpp::client::matrix::ASIDE_MAX - 1}]]
+        }
+        if {![llength $drop]} return
+        jlog warn "matrix: [llength $drop] to-device message(s) let go: their senders' keys could not be read"
+        $store commit [lmap k $drop { $self DelOp $k }]
+    }
+
+    # Whether MXID is ourselves, a contact, or in a room with us.
+    method Fellow {mxid} {
+        expr {$mxid eq [$self OwnMxid] || [llength [$self RoomsOf $mxid]] || [$self InRoster $mxid]}
     }
 
     # One item; "wait" when it is not done yet (ItemDone ends it).
@@ -2076,13 +2155,14 @@ tacky::type tacky_matrix {
         if {!$ok && $key ne ""} {
             # The keys could not be asked: the item stays for the next try.
             jlog inform "matrix: an Olm message from $sender waits: its sender's keys were not answered"
-            if {$Waiting eq $key} { set Waiting "" }
+            $self SetAside $sender
+            $self AsideTrim
             return
         }
         if {[catch {$self OlmQueried $sender $content} err]} {
             jlog inform "matrix: an Olm message from $sender dropped: $err"
         }
-        $self ItemDone $key
+        $self ItemDone $key $sender
     }
 
     method OlmQueried {sender content} {
@@ -4768,10 +4848,10 @@ tacky::type tacky_matrix {
             # none: by its XMPP id).
             set pid [if {$evid ne ""} {string cat $evid} else {string cat [xsearch $stanza -get @id]}]
             if {$pid ne ""} { $self AddPending $room $sid $chat $pid [dict get $b sender_key] }
-            # (Not said while a to-device message waits in the inbox for
-            # its sender's keys: the room key is most likely that one, a
+            # (Not said while a to-device message waits for the read of its
+            # sender's keys: the room key is most likely that one, a
             # moment behind its event, and the row opens in place.)
-            if {($ctx eq "live" || $ctx eq "room") && ![$self KeyCount inbox]} {
+            if {($ctx eq "live" || $ctx eq "room") && "asked" ni [dict values $Aside]} {
                 $client emit matrix <DecryptFailed> -jid [Bare $chat] -reason no_key -code no_session \
                     -text "The key to this message has not arrived yet."
             }
@@ -5485,7 +5565,7 @@ tacky::type tacky_matrix {
     # kept for ever, each taking the user's verification sheet over).
     method SasAdmit {sender txn} {
         if {[dict exists $Sas $txn]} { return 0 }
-        if {$sender ne [$self OwnMxid] && ![llength [$self RoomsOf $sender]] && ![$self InRoster $sender]} {
+        if {![$self Fellow $sender]} {
             jlog debug "matrix: a verification request from $sender, no contact sharing a room with us, ignored"
             return 0
         }
@@ -6552,6 +6632,7 @@ tacky::type tacky_matrix {
         }
         if {$mxid eq [$self OwnMxid]} { $self OwnNodeRead $seen }
         $self BindingsOf $mxid
+        if {[dict getdef $Aside $mxid asked] ne "asked"} { $self AsideOver $mxid }
         {*}$cmd 1
     }
 
@@ -6683,7 +6764,8 @@ tacky::type tacky_matrix {
             incr seq
             set node [j to-device -ns $::tacky::xmpp::client::matrix::NS -type $etype -sender $sender -body $text]
             lappend ops [$self PutOp inbox/[format %020d $seq] \
-                [dict create tag to-device xml [::tacky::core::xml::write $node]]]
+                [dict create tag to-device sender $sender at [tacky::clock milliseconds] \
+                    xml [::tacky::core::xml::write $node]]]
             incr took
         }
         if {!$took} { return 1 }

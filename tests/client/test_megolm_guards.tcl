@@ -345,4 +345,112 @@ test guard-an-item-that-is-no-device-is-left-out \
         expr {[lmap d [c matrix devices -mxid [::mgx::mxid d]] { dict get $d device_id }] eq [list $mine]}
     } -result 1
 
+# ---- keys that cannot be read ------------------------------------------------------------------------
+
+# Iqs to a JID of ::mgx::Forbid are refused with the condition it names.
+if {[info commands ::mgx::iq_real] eq ""} {
+    rename ::mgx::iq ::mgx::iq_real
+    set ::mgx::Forbid {}
+    proc ::mgx::iq {cl s} {
+        set to [xsearch $s -get @to]
+        if {[dict exists $::mgx::Forbid $to]} { refuse $cl $s [dict get $::mgx::Forbid $to]; return }
+        iq_real $cl $s
+    }
+}
+# An Olm message for d of an account of DOMAIN's whose keys no node has yet.
+proc ::mgx::strangerTo {cl from {txn t1}} {
+    set body [M jtext [M olm_event [string repeat A 43] [dict get [$cl matrix own_keys] curve25519] 0 AAAA]]
+    $cl conn feed [j message -from $from/x -to [bare $cl] -type chat {
+        j to-device -ns $::mgx::NS -type m.room.encrypted -txn $txn { j device -id [dev $cl] -body $body }
+    }]
+    pump
+}
+
+foreach cond {forbidden remote-server-timeout ""} {
+    test guard-keys-that-cannot-be-read-hold-up-nobody-else-[expr {$cond eq "" ? "no-answer" : $cond}] \
+        {an Olm message of an account whose node cannot be read waits by itself: juliet's room key, come after it, is taken and her line opens, at once and after a reconnect} \
+        {*}$::mgx::common -body {
+            ::mgx::both
+            if {$cond eq ""} { lappend ::mgx::Mute mallory@evil.lit } else { dict set ::mgx::Forbid mallory@evil.lit $cond }
+            ::mgx::strangerTo d mallory@evil.lit
+            c message send -chat $::mgx::ROMEO -body "one"
+            ::mgx::pump
+            set out [list [::mgx::bodies d $::mgx::JULIET]]
+            ::mgx::reconnect d
+            set k megolm_out/[c matrix RoomOf $::mgx::ROMEO]
+            c matrix Put $k [dict replace [c matrix Get $k] members_changed 1]
+            c message send -chat $::mgx::ROMEO -body "two"
+            ::mgx::pump
+            set ::mgx::Forbid {}
+            lappend out [::mgx::bodies d $::mgx::JULIET] [d matrix KeyCount inbox]
+        } -result {one {one two} 1}
+}
+
+test guard-a-key-set-aside-is-taken-when-its-senders-keys-come \
+    {juliet's node cannot be read as her first room keys reach romeo: they wait in their order, and are taken at the next try a minute later, with nothing new from her, or as soon as her keys come another way; each line opens in place} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        set me [::mgx::mxid c]
+        set out {}
+        foreach how {tick notify} {
+            # Romeo knows nothing of her device: its keys are asked first.
+            d matrix Del device/$me/[::mgx::dev c]
+            dict set ::mgx::Forbid $::mgx::JULIET remote-server-timeout
+            foreach n {1 2} {
+                set k megolm_out/[c matrix RoomOf $::mgx::ROMEO]
+                if {[c matrix Has $k]} { c matrix Put $k [dict replace [c matrix Get $k] members_changed 1] }
+                c message send -chat $::mgx::ROMEO -body $how$n
+                ::mgx::pump
+            }
+            lappend out [d matrix KeyCount inbox]
+            set ::mgx::Forbid {}
+            if {$how eq "tick"} {
+                d matrix Tick [expr {[clock milliseconds] + 30000}]
+                ::mgx::pump
+                lappend out [d matrix KeyCount inbox]
+                d matrix Tick [expr {[clock milliseconds] + 61000}]
+            } else {
+                d matrix NodeRefresh $me
+            }
+            ::mgx::pump
+            lappend out [d matrix KeyCount inbox] [lrange [::mgx::bodies d $::mgx::JULIET] end-1 end]
+        }
+        set out
+    } -result {2 2 0 {tick1 tick2} 2 0 {notify1 notify2}}
+
+test guard-what-is-set-aside-is-bounded \
+    {a sender keeps ASIDE_USER of his newest, all together ASIDE_MAX, strangers' going before a contact's, and none is kept past ASIDE_KEEP_MS} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        d matrix Del device/[::mgx::mxid c]/[::mgx::dev c]
+        set keep {}
+        foreach v {ASIDE_USER ASIDE_MAX ASIDE_KEEP_MS} { lappend keep $v [set ::tacky::xmpp::client::matrix::$v] }
+        set ::tacky::xmpp::client::matrix::ASIDE_USER 3
+        set ::tacky::xmpp::client::matrix::ASIDE_MAX 5
+        set who { lsort [lmap k [d matrix Keys inbox/*] { lindex [split [dict get [d matrix Get $k] sender] :] 0 }] }
+        try {
+            dict set ::mgx::Forbid $::mgx::JULIET forbidden
+            c message send -chat $::mgx::ROMEO -body "waits"
+            ::mgx::pump
+            foreach m {m1 m2 m3} { dict set ::mgx::Forbid $m@evil.lit forbidden }
+            for {set i 0} {$i < 5} {incr i} { ::mgx::strangerTo d m1@evil.lit a$i }
+            set out [list [eval $who]]
+            for {set i 0} {$i < 3} {incr i} { ::mgx::strangerTo d m2@evil.lit b$i }
+            lappend out [eval $who]
+            ::mgx::strangerTo d m3@evil.lit
+            lappend out [eval $who]
+            foreach k [d matrix Keys inbox/*] {
+                if {[string match @m* [dict get [d matrix Get $k] sender]]} { d matrix Put $k [dict replace [d matrix Get $k] at 1] }
+            }
+            d matrix Work
+            lappend out [eval $who]
+            set ::mgx::Forbid {}
+            ::mgx::reconnect d
+            lappend out [d matrix KeyCount inbox] [::mgx::bodies d $::mgx::JULIET]
+        } finally {
+            set ::mgx::Forbid {}
+            foreach {v n} $keep { set ::tacky::xmpp::client::matrix::$v $n }
+        }
+    } -result {{@juliet @m1 @m1 @m1} {@juliet @m1 @m2 @m2 @m2} {@juliet @m2 @m2 @m2 @m3} @juliet 0 waits}
+
 cleanupTests
