@@ -1492,4 +1492,31 @@ test ox-a-senders-delay-makes-no-old-message-new {
     lsort [lmap r [::oxf::rowsOf c bob@example.org] { list [dict get $r encryption] [dict get $r body] }]
 } -result {{openpgp {words d4}} {unreadable:urn:xmpp:openpgp:0 {Encrypted message (OpenPGP)}} {unreadable:urn:xmpp:openpgp:0 {Encrypted message (OpenPGP)}} {unreadable:urn:xmpp:openpgp:0 {Encrypted message (OpenPGP)}}}
 
+test ox-an-album-s-sources-go-once-the-keys-came {
+    an album announced in the clear, the chat set to OpenPGP before the server had its sources and before the contact's keys are here: they wait, and go under OpenPGP as the keys come, no link of a file beside them
+} {*}$::oxf::common -body {
+    ::oxf::up
+    ::oxf::keys
+    ::oxf::clear
+    c message send_album -chat bob@example.org -files [lmap n {one two} {
+        dict create url https://up.example/$n.png name $n.png size 1 mime image/png \
+            hash [binary encode base64 [string repeat A 32]]
+    }]
+    ::oxf::pump
+    set row [::oxf::last c bob@example.org]
+    set ids [dict get $row attach src_ids]
+    foreach id $ids { c message ClearWired $id }
+    set attach [dict get $row attach]
+    dict set attach src_pending [lmap id $ids att [dict get $row attachments] {
+        dict create id $id sfs_id [dict get $att sfs_id] url [dict get $att url] ref [dict get $row own_id] }]
+    c message messagestore setAttach bob@example.org [dict get $row timestamp] $attach
+    # bob's keys are asked for now, and come with the pump.
+    c ox set_enabled -jid bob@example.org -value 1
+    set n [llength $::oxf::Dropped]
+    c message FlushAttachTails
+    set waits [llength [lsearch -all -glob [::oxf::wire c $n] *up.example*]]
+    ::oxf::pump
+    list $waits {*}[::oxf::leaves c up.example $n]
+} -result {0 2 0 1}
+
 cleanupTests
