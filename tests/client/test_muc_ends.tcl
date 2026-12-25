@@ -371,7 +371,7 @@ test muc-ends-somebody-back-ends-the-leaves-that-were-theirs \
         }]]
         set ::ms::events {}
         ::ms::pass 6000
-        list $r [expr {[llength [::ms::told PeopleChanged]] > 0}] [info exists [lindex [c.muc info vars LeavingBy] 0](room@muc.example.com)]
+        list $r [llength [::ms::told PeopleChanged]] [info exists [lindex [c.muc info vars LeavingBy] 0](room@muc.example.com)]
     } -result {{d e me new other} 1 0}
 
 set ends_store /tmp/muc-ends-[pid].aps
