@@ -183,7 +183,7 @@ namespace eval ::test::clock_skew_int {
     # away (2 of 3 rig runs, 2026-12-14).
     test clockskew-int-stored-propose-rings \
         {with the device two minutes fast, a propose the server held a few seconds while the callee was away rings when it comes back, and is not missed as stale} \
-        {*}$common -constraints {withServer realMedia notOpenfire} -body {
+        {*}$common -constraints {withServer realMedia notPlainOpenfire} -body {
             tacky account disable -acc $B
             settle 1500
             set sid [tacky calls start -acc $A -to $B]

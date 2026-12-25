@@ -244,7 +244,7 @@ namespace eval ::test::sharedpins_int {
     # bodiless pin marker is not in the room's history.
     test sharedpins-int-room-history-from-the-owner \
         {an occupant out of the room when the owner pinned reads the pin from the room's history on rejoining where the room vouches for occupant ids, and only the next live pin where it does not} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable A
             variable B
             variable C
@@ -288,7 +288,7 @@ namespace eval ::test::sharedpins_int {
     # pin marker never reaches a session that was away.
     test sharedpins-int-1to1-two-kinds-and-a-reconnect \
         {spina pins two of spinb's messages for both and two for herself: spinb, signed out meanwhile, reads the two shared from the archive on signing in again, none of spina's own, no row for any marker, and the markers have no body} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable A
             variable B
             variable TIMEOUT

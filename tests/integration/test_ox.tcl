@@ -141,6 +141,8 @@ namespace eval ::test::ox_int {
         lappend out [dict get [row $p $ME $one] encryption]
     } -result {encrypt peer_no_key openpgp}
 
+    # Openfire 5.1.2 archives no message without a body, a reaction among
+    # them: the new device never hears of it there.
     test ox-int-the-key-after-the-archive {
         a new device of the account reads the chat's archive with OpenPGP off: notices; it is turned on and the key restored: the notices become the messages where they stand, in order, once each, signed, the edit and the reaction applied, and the archive read again adds nothing
     } -constraints withServer -setup {
@@ -203,5 +205,6 @@ namespace eval ::test::ox_int {
         $C message history -chat $PEER -limit 90 -command [list set [namespace current]::hist]
         settle 1500
         lappend out [llength [{*}$texts]]
-    } -result {{} 1 {{{one edited} openpgp 0 0} {two openpgp 0 0} {three openpgp 0 1}} 3}
+    } -result [list {} 1 [list {{one edited} openpgp 0 0} {two openpgp 0 0} \
+        [list three openpgp 0 [::tcltest::testConstraint notPlainOpenfire]]] 3]
 }

@@ -210,6 +210,10 @@ namespace eval ::test::catchup_e2e {
             }}]
             $c conn console 1
         }
+        # The first walk ends at 20 pages, whole or not. Bursts in an archive
+        # that stamps milliseconds take twice the pages (mam.tcl PageEdge),
+        # and the earlier cases' 700 rows reach that on Openfire.
+        set ::tacky_message::MaxCatchupPages 60
         await [list message <CatchupDone> -acc $acc -jid ""] {
             tacky account enable -acc $acc
         }
@@ -1334,6 +1338,7 @@ namespace eval ::test::catchup_e2e {
             if {!$remote} { lappend got n/a }
             set got
         } -result [expr {[info exists ::env(TACKY_SERVER)] && $::env(TACKY_SERVER) eq "openfire"
+                && ![info exists ::env(XMPP_OPENFIRE_OURS)]
             ? ([testConstraint s2sRig] ? {0 0} : {0 n/a})
             : ([testConstraint s2sRig] ? {1 1} : {1 n/a})}]
 }

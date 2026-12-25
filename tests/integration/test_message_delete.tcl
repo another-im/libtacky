@@ -85,7 +85,7 @@ namespace eval ::test::delete_int {
     # row: 5.1.2's archive also answers each of them twice).
     test delete-int-deleted-row-not-back-after-a-reconnect \
         {messages deleted here, the chat's newest among them, are not brought back by the catch-up of the next sign-in; what came meanwhile is} \
-        -constraints {withServer notOpenfire} \
+        -constraints {withServer notPlainOpenfire} \
         -setup { ::test::delete_int::connect } \
         -cleanup { ::test::delete_int::cleanup } \
         -body {

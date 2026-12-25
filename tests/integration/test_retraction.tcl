@@ -350,7 +350,7 @@ namespace eval ::test::retraction_int {
     # (`notMongoose`), which have no XEP-0425 either.
     test retraction-int-a-moderator-retracts-anothers-line-with-a-reason \
         {the room's moderation of an occupant's message reaches both, naming the moderator and the reason} \
-        {*}$common -constraints {withServer notProsody notOpenfire notMongoose} \
+        {*}$common -constraints {withServer notProsody notPlainOpenfire notMongoose} \
         -body {
             variable A
             variable B

@@ -615,7 +615,7 @@ namespace eval ::test::history_late {
 
     test history-late-old-device-names-the-strangers \
         {O holds 61 one-to-one chats in clear: 56 roster contacts (one of them busy, 260 messages) and 5 senders no roster item and no read point names, older than the busy chat's 260, so deeper than N's first walk, held to 200 items for the case. N signs in fresh with O offline: every roster chat has its row and no stranger has one. O comes online and the two verify: with no host call each stranger's chat gets its row, its preview the sender's newest message, and no chat is asked of the archive twice} \
-        -constraints {withServer notOpenfire} \
+        -constraints {withServer notPlainOpenfire} \
         -setup {
             # Not on Openfire: its archive answered N's first walk with
             # nothing for this account (<CatchupDone> -count 0 with 300

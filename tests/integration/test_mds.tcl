@@ -307,7 +307,7 @@ namespace eval ::test::mds_int {
     # id the node's item names.
     test mds-int-chat-read-on-a-reaches-b-and-a-foreign-client \
         {what A reads in a 1:1 chat moves B's read point, and a Conversations-like client fetching the node finds the chat's bare JID, our bare JID as `by` and the archive's stanza-id of that message, in a whitelist node} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             variable JULIET
             variable B
@@ -328,7 +328,7 @@ namespace eval ::test::mds_int {
     # Not on Openfire: as above.
     test mds-int-chat-read-on-a-foreign-client-moves-a-and-b \
         {a Conversations-like client flagging a 1:1 chat (its options, the node reconfigured on precondition-not-met) moves A's and B's read points, and A's own next publish is still taken} \
-        {*}$common -constraints {withServer notOpenfire notMongoose} -body {
+        {*}$common -constraints {withServer notPlainOpenfire notMongoose} -body {
             variable ROMEO
             variable JULIET
             variable B
@@ -447,7 +447,7 @@ namespace eval ::test::mds_int {
     # Not on Openfire: as above.
     test mds-int-a-reply-on-a-reads-the-chat-for-b-and-a-foreign-client \
         {a reply sent on A publishes the contact's message above it as the read point, which B takes; the reply's carbon does not move B past it} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             variable JULIET
             variable B
@@ -493,7 +493,7 @@ namespace eval ::test::mds_int {
     # answers result; the second publish is refused the same way).
     test mds-int-room-read-on-a-foreign-client-moves-a-and-b \
         {the foreign client flagging the room by the room's stanza-id moves A's and B's read points there} \
-        {*}$common -constraints {withServer notMongoose notOpenfire} -body {
+        {*}$common -constraints {withServer notMongoose notPlainOpenfire} -body {
             variable ROMEO
             variable ROOM
             variable B
@@ -532,7 +532,7 @@ namespace eval ::test::mds_int {
 
     test mds-int-dino-items-both-ways \
         {an item published as Dino publishes it moves A's and B's read points in a 1:1 and a room; ours carries the `by` Dino requires} \
-        {*}$common -constraints {withServer notOpenfire notMongoose} -body {
+        {*}$common -constraints {withServer notPlainOpenfire notMongoose} -body {
             variable ROMEO
             variable JULIET
             variable ROOM
@@ -590,7 +590,7 @@ namespace eval ::test::mds_int {
     # 1:1 message, which Openfire does not stamp (as the 1:1 cases above).
     test mds-int-inactive-b-takes-every-room-read \
         {B inactive while A reads two rooms and a 1:1: once B is active every chat is read on B up to A's point} \
-        {*}$common -constraints {withServer notMongoose notOpenfire} -body {
+        {*}$common -constraints {withServer notMongoose notPlainOpenfire} -body {
             variable ROMEO
             variable JULIET
             variable ROOM

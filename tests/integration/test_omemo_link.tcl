@@ -59,7 +59,7 @@ namespace eval ::test::omemo_link_int {
     # HT-SHA-256-NONE" 1.5 s after the link session is up.
     test omemo-link-int-both-devices-end-up-verified \
         {a device made from a QR link verifies the device that showed it, and that device, back online, verifies the new one, each told by omemo <LinkVerified>} \
-        -constraints {withServer notMongoose notOpenfire} \
+        -constraints {withServer notMongoose notPlainOpenfire} \
         -setup {
             set ::test::omemo_link_int::A [file tempdir tacky-link-a]
             set ::test::omemo_link_int::B [file tempdir tacky-link-b]

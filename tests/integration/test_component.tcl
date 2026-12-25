@@ -275,17 +275,18 @@ namespace eval ::test::component_int {
                 [expr {[llength [xsearch [dict get $r node] query identity]] > 0}]
         } -result {1 example.local 1}
 
-    # Not on Openfire (`notOpenfire`): it looks at the domain before the
-    # secret, and with the suite's component still on it, it closes the
-    # second stream right after its header, with no stream error (the
-    # conflict it means to send is dropped, "connection already closed"),
-    # so the client sees a bare close and dials again as it should.
+    # On Openfire with a domain nobody holds: it looks at the domain before
+    # the secret, and with the suite's component on it, it answers a header
+    # with no id and closes, with no stream error (raw socket on
+    # main's, 2026-12-25), so the client sees a bare close and dials again as it
+    # should: the domain is free once the other's link is gone.
     test component-int-a-wrong-secret-is-fatal-and-not-redialled \
         {the server refuses a component with the wrong secret: error fatal 1 with not-authorized, then disconnected, and no second dial} \
-        -constraints {withServer notOpenfire} \
+        -constraints withServer \
         -body {
             variable Events
             set c [server_component]
+            if {$::env(TACKY_SERVER) eq "openfire"} { dict set c domain wrong-secret.example.local }
             set bad [tacky::xmpp::component new -domain [dict get $c domain] \
                 -secret not-the-secret -host [server_address] -port [dict get $c port] \
                 -backoff {200} -command [namespace current]::onEvent]
@@ -350,7 +351,7 @@ namespace eval ::test::component_int {
 
     test component-int-several-addresses-fail-over \
         {with two addresses the first is used; when it goes, the component is ready at the other without the first being waited for, and the wrong secret at a list is still fatal at once} \
-        -constraints {withServer notOpenfire} \
+        -constraints {withServer notPlainOpenfire} \
         -body {
             variable Events
             variable Relay
@@ -373,6 +374,12 @@ namespace eval ::test::component_int {
                     [expr {[dict get [tacky::xmpp::component status $H] address port] == $Relay(b)}]
                 tacky::xmpp::component destroy $H
                 set H ""
+                # Openfire closes a second stream for a domain still held
+                # with no word (the case above): the first one gone by then.
+                if {$::env(TACKY_SERVER) eq "openfire"} {
+                    after 1000 {set ::test::component_int::_gone 1}
+                    vwait ::test::component_int::_gone
+                }
                 set from [llength $Events]
                 set bad [tacky::xmpp::component new -secret not-the-secret {*}$opts]
                 tacky::xmpp::component connect $bad

@@ -241,6 +241,19 @@ hats, moderation, mention notifications or room proof of work; the body-only
 archive and the missing one-to-one stanza-id; PEP caps filtering and the
 outcast member; the ejabberd-only admin API.
 
+**anotherim-server's Openfire** (2026-12-25): the same launcher runs that
+image in place of the plain 5.1.2,
+`OPENFIRE_IMAGE=localhost/...:TAG tests/servers/with_openfire.sh ...`
+(`tests/servers/openfire/ours.sh`: the image as it is, with its own settings
+and a few lines of the rig's after them, a PostgreSQL beside it). The marks:
+`notPlainOpenfire` is for what 5.1.2 lacks and that image has (the case runs
+on the image), `notOpenfire` for what neither has, `notOurOpenfire` for what
+that image does otherwise. The image keeps messages for an account that is
+away and hands them over live, beside its archive, so a case that counts what
+the archive's walk brought is skipped there (`walkBringsAll`). It has no
+MUC/Sub, hats, OAuth, archive preferences, mention notifications for the
+absent, CAPTCHA rooms, or XEP-0065 proxy.
+
 ## Measured
 
 The last recorded run of every rig (`tests/servers/sharded.sh`, then

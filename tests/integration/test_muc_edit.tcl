@@ -119,6 +119,10 @@ namespace eval ::test::muc_edit_int {
 
     # $romeoSm 0 brings Romeo up without stream management (conn -sm 0).
     proc bringUp {{romeoSm 1}} {
+        # A room of the case's own: a server may keep one for ever, with
+        # the case before's owner (anotherim-server's Openfire does).
+        variable ROOM "muctest-[clock microseconds]@conference.example.local"
+        variable CHAT ${ROOM}?join
         variable HOST
         variable ROMEO
         variable JULIET

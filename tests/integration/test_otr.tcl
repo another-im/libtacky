@@ -290,7 +290,7 @@ namespace eval ::test::otr_int {
     # offline store reads <no-store/>).
     test otr-int-the-server-keeps-nothing-of-it \
         {after a secret chat, juliet's archive with romeo holds the ordinary hello and no OTR body} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             variable JULIET
             variable START
@@ -307,7 +307,7 @@ namespace eval ::test::otr_int {
     # Not on Openfire: as above.
     test otr-int-off-the-record-on-the-wire-and-in-both-archives \
         {with OMEMO on for each other: every OTR stanza either side wrote or got carries the hints and no-push, nothing leaks a receipt, marker, chat state or read point, and neither account's archive keeps any of it} \
-        {*}$common -constraints {withServer notOpenfire} -body {
+        {*}$common -constraints {withServer notPlainOpenfire} -body {
             variable ROMEO
             variable JULIET
             set rfull [full $ROMEO]

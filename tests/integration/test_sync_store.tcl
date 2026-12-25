@@ -168,7 +168,7 @@ test shared-int-contact-reads-item-and-bytes {an item A shares with its contacts
 # with a result and keeps refusing the member (closed-node), its member
 # stored as outcast, as test_pep_access.tcl has it (with_openfire.sh).
 test shared-int-whitelist-names-the-reader {an item A shares with a whitelist naming its contact is the contact's to read} \
-    -constraints {withServer notOpenfire} -setup ::test::sync_store_int::setup -cleanup ::test::sync_store_int::cleanup -body {
+    -constraints {withServer notPlainOpenfire} -setup ::test::sync_store_int::setup -cleanup ::test::sync_store_int::cleanup -body {
         variable ME
         variable PEER
         set ::ssi_item ""

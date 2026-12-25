@@ -425,7 +425,7 @@ namespace eval ::test::tierkeep {
 # moves (34 and 66 unread where 2 are).
 test tierkeep-a-room-read-elsewhere-while-locked-leaves-its-rest \
     {locked while B writes 32 messages into the room and the twin reads 30 of them: after the unlock A's room counts 2 unread, and no notify <Notify> for it says more} \
-    -constraints {withServer notMongoose notOpenfire} \
+    -constraints {withServer notMongoose notPlainOpenfire} \
     -setup ::test::tierkeep::setupCount -cleanup ::test::tierkeep::cleanupMds -body {
         namespace upvar ::test::tierkeep A A K2 K2 ROOM ROOM notifies notifies \
             sealedRoom sealedRoom sealedRead sealedRead
@@ -446,7 +446,7 @@ test tierkeep-a-room-read-elsewhere-while-locked-leaves-its-rest \
 # Not on Openfire: as above.
 test tierkeep-a-room-read-elsewhere-while-offline-leaves-its-rest \
     {offline (the account disabled, a fresh session after) while B writes 32 messages into the room and the twin reads 30: the catch-up leaves A's room at 2 unread, and no notify <Notify> for it says more} \
-    -constraints {withServer notMongoose notOpenfire} \
+    -constraints {withServer notMongoose notPlainOpenfire} \
     -setup ::test::tierkeep::setupCount -cleanup ::test::tierkeep::cleanupMds -body {
         namespace upvar ::test::tierkeep A A ROOM ROOM notifies notifies
         tacky account disable -acc $A

@@ -545,7 +545,7 @@ namespace eval ::test::album_int {
     # row is filed as the nick's, not outgoing (`notMongoose`).
     test album-int-room-caption-from-the-archive-on-a-fresh-store \
         {the same account on a fresh store (a reinstall, another device) joining the room without history reads the file and its caption from the room's archive alone: one outgoing row with the caption, no text row} \
-        {*}$common -constraints {withServer httpsUpload notOpenfire notMongoose} -body {
+        {*}$common -constraints {withServer httpsUpload notPlainOpenfire notMongoose} -body {
             variable ROMEO
             variable JULIET
             variable ROOM

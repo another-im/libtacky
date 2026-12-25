@@ -60,7 +60,9 @@ namespace eval ::test::catchup_int {
                 -command {apply {{st} {
                     set ::test::catchup_int::answer [xsearch $st -get @type]
                 }}}
-            wait_var ::test::catchup_int::answer $TIMEOUT
+            # Asked while the session closes, the question may go into it and
+            # never be answered (Openfire 5.1.2, 2026-12-25): asked again.
+            catch {wait_var ::test::catchup_int::answer 2000}
             if {$::test::catchup_int::answer eq "error"} return
             if {[clock milliseconds] > $deadline} { error "$full still answers" }
             after 200 {set ::test::catchup_int::tick 1}
@@ -71,8 +73,11 @@ namespace eval ::test::catchup_int {
     # The senders signed in; the recipient holding one stored message (the
     # anchor the forward walk continues after), then signed out while the
     # backlog is sent.
+    # Put behind the words of the backlog's lines ({}, or a case's own).
+    variable Mark ""
     proc setup {} {
         variable HOST
+        variable Mark
         variable ME
         variable SENDERS
         variable EACH
@@ -92,13 +97,18 @@ namespace eval ::test::catchup_int {
         tacky account add -acc $ME -password search6apass -domain $HOST -username search6a
         tacky account enable -acc $ME
         wait_events [list [list message <CatchupDone> -acc $ME -jid ""]] $TIMEOUT
+        # What the chats count unread before the backlog, earlier suites' too.
+        variable UnreadBefore {}
+        foreach u $SENDERS {
+            dict set UnreadBefore $u [[tacky client $ME] message messagestore unreadCount $u@$HOST]
+        }
         set full [[tacky client $ME] cget -jid]
         tacky account disable -acc $ME
         gone $full
         for {set i 0} {$i < $EACH} {incr i} {
             foreach u $SENDERS {
                 [tacky client $u@$HOST] conn writeImmediate [j message -type chat -to $ME {
-                    j body -body "$u $i"
+                    j body -body "$u $i$Mark"
                 }]
             }
         }
@@ -169,9 +179,97 @@ namespace eval ::test::catchup_int {
         -cleanup { ::test::catchup_int::cleanup }
     }
 
+    # What the person has once nothing has moved for ten seconds: for each
+    # sender of $want (user {body ...}) whether its chat holds those lines,
+    # once, in that order, with no hole cutting the page, and how many it
+    # counts unread; {} for a chat as it should be.
+    proc whatIsHeld {want unread} {
+        variable ME
+        variable HOST
+        variable TIMEOUT
+        set c [tacky client $ME]
+        set seen ""
+        set still 0
+        set deadline [expr {[clock milliseconds] + $TIMEOUT}]
+        while {$still < 10 && [clock milliseconds] < $deadline} {
+            set now {}
+            foreach u [dict keys $want] {
+                lappend now [llength [dict get [$c message messagestore get latest $u@$HOST 1000] messages]]
+            }
+            set still [expr {$now eq $seen ? $still + 1 : 0}]
+            set seen $now
+            after 1000 {set ::test::catchup_int::tick 1}
+            vwait ::test::catchup_int::tick
+        }
+        set bad {}
+        dict for {u lines} $want {
+            set page [$c message messagestore get latest $u@$HOST 1000]
+            set held [dict get $page messages]
+            # Two roads, the archive's newest page and the offline store, and
+            # stamps by the millisecond (anotherim-server's Openfire): a line
+            # that came live after the page began within its millisecond
+            # stands behind it. Lines of one millisecond are taken in the
+            # order sent, here alone.
+            if {[info exists ::env(XMPP_OPENFIRE_OURS)]} {
+                set held [lsort -command [list apply {{lines a b} {
+                    set d [expr {[dict get $a timestamp] / 1000 - [dict get $b timestamp] / 1000}]
+                    if {$d} { return [expr {$d > 0 ? 1 : -1}] }
+                    expr {[lsearch -exact $lines [::test::helpers::msgText $a]] - [lsearch -exact $lines [::test::helpers::msgText $b]]}
+                }} $lines] $held]
+            }
+            set all [lmap m $held { ::test::helpers::msgText $m }]
+            set got [lmap b $all { if {$b ni $lines} continue; set b }]
+            if {$got ne $lines} {
+                set at 0
+                while {[lindex $got $at] eq [lindex $lines $at]} { incr at }
+                lappend bad [list $u [llength $got] of [llength $lines] once [llength [lsort -unique $got]] \
+                    differs $at got [lrange $got $at $at+3]]
+            }
+            # A hole among the lines ends the page there: they would not all
+            # be on it. One below them is the store's older history.
+            set n [$c message messagestore unreadCount $u@$HOST]
+            if {[dict exists $unread $u] && $n != [dict get $unread $u]} { lappend bad [list $u unread $n] }
+        }
+        return $bad
+    }
+    # <New>s told more than once for one line since [arm].
+    proc arm {} {
+        variable ME
+        variable Told {}
+        set ::test::catchup_int::NewTag [tacky listen message <New> -acc $ME {apply {{ev} {
+            lappend ::test::catchup_int::Told [::test::helpers::msgText [dict get $ev -message]]
+        }}}]
+    }
+    proc toldTwice {} {
+        variable Told
+        set n {}
+        foreach b $Told { dict incr n $b }
+        dict filter $n script {k v} { expr {$v > 1} }
+    }
+    proc again {} {
+        variable ME
+        variable HOST
+        variable TIMEOUT
+        if {"juliet@$HOST" ni [tacky account list]} {
+            tacky account add -acc juliet@$HOST -password [pass juliet] -domain $HOST -username juliet
+            tacky account enable -acc juliet@$HOST
+            wait_events [list [list message <CatchupDone> -acc juliet@$HOST -jid ""]] $TIMEOUT
+        }
+        set full [[tacky client $ME] cget -jid]
+        tacky account disable -acc $ME
+        gone $full
+        comeBack
+    }
+
+    # A server with an offline store of its own (anotherim-server's Openfire)
+    # hands what was missed over live, at the presence, and the walk stores
+    # none of it: the cases that count the walk's rows are for the others,
+    # the two here for every one.
+    ::tcltest::testConstraint walkBringsAll [expr {![info exists ::env(XMPP_OPENFIRE_OURS)]}]
+
     test catchup-int-backlog-comes-back-whole-and-in-order \
         {a backlog of 600 messages from three contacts, sent while the account was away, is stored whole by the forward walk, each chat in the order it was sent} \
-        {*}$common -constraints withServer -body {
+        {*}$common -constraints {withServer walkBringsAll} -body {
             variable ME
             variable HOST
             variable SENDERS
@@ -208,7 +306,7 @@ namespace eval ::test::catchup_int {
         } -cleanup {
             ::test::catchup_int::cleanup
             set ::tacky_message::FirstWalkWaitMs 3000
-        } -constraints withServer -body {
+        } -constraints {withServer walkBringsAll} -body {
             lindex [comeBack] 0
         } -result 600
 
@@ -226,7 +324,7 @@ namespace eval ::test::catchup_int {
             ::test::catchup_int::setupFresh
         } -cleanup {
             ::test::catchup_int::cleanup
-        } -constraints withServer -body {
+        } -constraints {withServer walkBringsAll} -body {
             variable ME
             variable HOST
             set c [tacky client $ME]
@@ -326,7 +424,7 @@ namespace eval ::test::catchup_int {
         } -cleanup {
             ::test::catchup_int::cleanup
             set ::tacky_message::ReorderMarginUs $::test::catchup_int::margin
-        } -constraints {withServer notProsody} -body {
+        } -constraints {withServer notProsody walkBringsAll} -body {
             lassign [comeBack] count pages
             # Openfire's, stamped by the millisecond, are followed from
             # further inside each (mam.tcl PageEdge): in a burst, twice the
@@ -386,4 +484,44 @@ namespace eval ::test::catchup_int {
             vwait ::test::catchup_int::tick
             lappend out [apply $rows $tag]
         } -result {{ok 2 one 1 two 1} {ok 4 one 2 two 2}}
+
+    # Last of the suite: a fresh store's first walk reads what the cases
+    # before left, and the lines the others count would meet these.
+    test catchup-int-the-person-has-the-backlog \
+        {the 600 missed messages, whoever brings them (the walk, or the server's offline store live): each chat holds its 200, once, in order, with no hole and counted unread, no line told twice; the same after the next sign-in} \
+        -setup {
+            set ::test::catchup_int::Mark " [clock milliseconds]"
+            ::test::catchup_int::setup
+        } -cleanup { ::test::catchup_int::cleanup } \
+        -constraints withServer -body {
+            variable SENDERS
+            variable EACH
+            variable UnreadBefore
+            variable Mark
+            set want {}
+            set unread {}
+            foreach u $SENDERS {
+                for {set i 0} {$i < $EACH} {incr i} { dict lappend want $u "$u $i$Mark" }
+                dict set unread $u [expr {$EACH + [dict get $UnreadBefore $u]}]
+            }
+            arm
+            comeBack
+            set first [whatIsHeld $want $unread]
+            again
+            list $first [whatIsHeld $want $unread] [toldTwice]
+        } -result {{} {} {}}
+
+    test catchup-int-the-person-has-the-backlog-on-a-fresh-account \
+        {a fresh account's missed messages, whoever brings them: held once, in order, none told twice; the same after the next sign-in} \
+        -setup { ::test::catchup_int::setupFresh } -cleanup { ::test::catchup_int::cleanup } \
+        -constraints withServer -body {
+            set tag $::test::catchup_int::freshTag
+            set lines {}
+            for {set i 0} {$i < 30} {incr i} { lappend lines "fresh $i $tag" }
+            arm
+            comeBack
+            set first [whatIsHeld [dict create romeo $lines] {}]
+            again
+            list $first [whatIsHeld [dict create romeo $lines] {}] [toldTwice]
+        } -result {{} {} {}}
 }

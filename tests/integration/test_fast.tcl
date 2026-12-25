@@ -65,7 +65,7 @@ namespace eval ::test::fast_int {
 
     test fast-int-password-sign-in-stores-a-fast-token \
         {a password sign-in asks the server for a FAST token inline, and the account row holds it with an HT-SHA-256 mechanism} \
-        -constraints {withServer notMongoose notOpenfire} \
+        -constraints {withServer notMongoose notPlainOpenfire} \
         -setup { ::test::fast_int::bringUp } \
         -cleanup { ::test::fast_int::cleanup } \
         -body {
@@ -77,7 +77,7 @@ namespace eval ::test::fast_int {
 
     test fast-int-token-alone-signs-in \
         {with the password blanked from the row, the account signs in again by its FAST token alone} \
-        -constraints {withServer notMongoose notOpenfire} \
+        -constraints {withServer notMongoose notPlainOpenfire} \
         -setup { ::test::fast_int::bringUp } \
         -cleanup { ::test::fast_int::cleanup } \
         -body {
@@ -93,7 +93,7 @@ namespace eval ::test::fast_int {
 
     test fast-int-link-device-answers-a-login-uri \
         {link_device answers a token for a fresh user-agent id under HT-SHA-256-NONE, as an xmpp:...?login URI that parses back to the same} \
-        -constraints {withServer notMongoose notOpenfire} \
+        -constraints {withServer notMongoose notPlainOpenfire} \
         -setup { ::test::fast_int::bringUp } \
         -cleanup { ::test::fast_int::cleanup } \
         -body {
@@ -109,7 +109,7 @@ namespace eval ::test::fast_int {
 
     test fast-int-linked-device-signs-in-with-no-password \
         {a second device given the link by add_from_uri signs in with no password and holds a FAST token of its own} \
-        -constraints {withServer notMongoose notOpenfire} \
+        -constraints {withServer notMongoose notPlainOpenfire} \
         -setup { ::test::fast_int::bringUp } \
         -cleanup { ::test::fast_int::cleanup } \
         -body {
@@ -134,7 +134,7 @@ namespace eval ::test::fast_int {
 
     test fast-int-linked-device-signs-in-again \
         {the linked device signs in a second time with whatever token the first sign-in left on its row} \
-        -constraints {withServer notMongoose notOpenfire} \
+        -constraints {withServer notMongoose notPlainOpenfire} \
         -setup { ::test::fast_int::bringUp } \
         -cleanup { ::test::fast_int::cleanup } \
         -body {
@@ -154,7 +154,7 @@ namespace eval ::test::fast_int {
 
     test fast-int-a-refused-token-asks-for-a-relink-and-a-new-link-signs-in \
         {a linked device whose token the server refuses keeps it and is told to link again (<AuthError> -relink 1); add_from_uri with a new link for the same account replaces the token and signs in} \
-        -constraints {withServer notMongoose notOpenfire} \
+        -constraints {withServer notMongoose notPlainOpenfire} \
         -setup { ::test::fast_int::bringUp } \
         -cleanup { ::test::fast_int::cleanup } \
         -body {
