@@ -1,0 +1,209 @@
+# How a stay in a room, a join of one and what waits for either end where the
+# room, the link or the server does the unexpected (muc.tcl): each case here
+# was a fault once.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+source [file join [file dirname [info script]] muc_rig.tcl]
+
+# A MUX channel followed over MUC/Sub alone, its member lists asked as omemo
+# asks them (muc SubChannel).
+set ends_channel $::ms::subEnv
+dict append ends_channel -setup "\nset ::ms::was \[info class definition ::tacky_mux IsOmemoChannel\]\nmock_proc tacky_mux IsOmemoChannel {jid} { return 1 }"
+dict set ends_channel -cleanup "mock_proc tacky_mux IsOmemoChannel {*}\$::ms::was\n[dict get $ends_channel -cleanup]"
+
+test muc-ends-followed-channel-private-again-asks-its-readers \
+    {a channel followed alone that opens and closes again: its readers are not known until its lists are in again, never read as nobody} \
+    {*}$ends_channel -body {
+        c muc FollowChannel $::ms::ROOM
+        ::ms::says $::ms::PRIVATE
+        ::ms::lists {member {bob@example.com}}
+        set r [list [::ms::reads]]
+        c muc OnSubscribedConfig $::ms::ROOM [::ms::changed]
+        ::ms::says $::ms::OPEN
+        lappend r [::ms::reads]
+        c.conn clear
+        c muc OnSubscribedConfig $::ms::ROOM [::ms::changed]
+        ::ms::says $::ms::PRIVATE
+        lappend r "[::ms::reads] asked [::ms::listsAsked] others [c omemo RoomOthers $::ms::ROOM]"
+        ::ms::lists {member {carol@example.com}}
+        lappend r "[::ms::reads] others [c omemo RoomOthers $::ms::ROOM]"
+        join $r \n
+    } -result {{} heard 1 complete {bob@example.com member}
+{not_members_only anonymous} heard 1 none {}
+{} heard 1 pending {} asked 3 others unknown
+{} heard 1 complete {carol@example.com member} others others}
+
+test muc-ends-left-with-the-link-down \
+    {a room left while the link was down is told as left by us at the fresh stream, and not joined again} \
+    {*}$::ms::env -body {
+        ::ms::bookmark 1
+        ::ms::says $::ms::OPEN
+        c.conn feed [::ms::presence me self 1]
+        ::ms::linkLost
+        c muc leave -jid $::ms::ROOM
+        set ::ms::events {}
+        c.conn clear
+        ::ms::up 0
+        list [::ms::told {Left Joining} -involuntary] [::ms::wrote] [c muc IsKnown $::ms::ROOM]
+    } -result {{{Left 0}} {} 0}
+
+set ends_guest [tacky_env -mock conn -backend-client {
+    -host test.example.com -port 5222 -username user -password pass -resource res -anonymous 1
+} -bound-jid user@test.example.com/res -extra-setup {tacky::clock freeze; ::ms::watch}]
+
+foreach how {fresh disconnect} {
+    test muc-ends-guest-left-then-$how "a room a guest left is not joined again on the next stream ($how); one they were in is" \
+        {*}$ends_guest -body {
+            ::ms::in
+            c muc join -jid other@muc.example.com -nick me
+            c.conn feed [j presence -from other@muc.example.com/me {
+                j x -ns http://jabber.org/protocol/muc#user { j item -role participant; j status -code 110 }
+            }]
+            if {$how eq "fresh"} { ::ms::linkLost }
+            c muc leave -jid $::ms::ROOM
+            if {$how eq "disconnect"} { c.conn fire_disconnect gone; update }
+            c.conn clear
+            ::ms::up 0
+            list [::ms::wrote] [c muc IsKnown $::ms::ROOM] [c muc IsJoining other@muc.example.com]
+        } -result {{} 0 1}
+}
+
+test muc-ends-join-nick-the-server-rewrites \
+    {our presence under the join's nick as the server writes it (no 210, no id) is the join's answer; under another it is not} \
+    {*}$::ms::env -body {
+        c muc join -jid $::ms::ROOM -nick "\uFF21nna"
+        ::ms::says $::ms::OPEN
+        c.conn feed [::ms::presence Bob self 1]
+        set r [c muc is_joined -jid $::ms::ROOM]
+        c.conn feed [::ms::presence Anna self 1]
+        lappend r [c muc is_joined -jid $::ms::ROOM] [c muc my_nick -jid $::ms::ROOM]
+    } -result {0 1 Anna}
+
+test muc-ends-nick-change-the-server-rewrites \
+    {a nick change the server writes its own way (NFKC, no 210) is the change made: the join under it is answered, our presence goes on} \
+    {*}$::ms::env -body {
+        ::ms::in
+        set ::ms::answer {}
+        c muc join -jid $::ms::ROOM -nick "\uFF21nna" -command {lappend ::ms::answer} -onerror {lappend ::ms::answer err}
+        c.conn feed [::ms::presence me self 1 type unavailable codes 303 to Anna]
+        c.conn feed [::ms::presence Anna self 1]
+        c.conn clear
+        c muc status -jid $::ms::ROOM -show away
+        update
+        list $::ms::answer [::ms::wrote]
+    } -result {{{jid room@muc.example.com nick Anna}} {presence Anna}}
+
+test muc-ends-nick-change-never-answered \
+    {a nick change the room never answers is over after two minutes of a live link: the join under it is refused, what waited goes under the nick we have} \
+    {*}$::ms::env -body {
+        ::ms::in
+        set ::ms::answer {}
+        c muc join -jid $::ms::ROOM -nick Anna -onerror {lappend ::ms::answer}
+        c muc status -jid $::ms::ROOM -show away
+        ::ms::linkLost
+        ::ms::pass 90000
+        ::ms::up 1
+        c.conn clear
+        ::ms::pass 119000
+        set r [list $::ms::answer [::ms::wrote]]
+        ::ms::pass 2000
+        lappend r $::ms::answer [::ms::wrote]
+    } -result {{} {} {{The room did not answer the nick change}} {presence me}}
+
+test muc-ends-captcha-hold-over-a-lost-link \
+    {a join a CAPTCHA holds keeps what is left of the challenge's time over a link lost and resumed} \
+    {*}$::ms::running -body {
+        c muc join -jid $::ms::ROOM -nick me
+        ::ms::says $::ms::OPEN
+        c muc HoldJoin $::ms::ROOM 600000
+        ::ms::pass 100000
+        ::ms::linkLost
+        ::ms::pass 150000
+        ::ms::up 1
+        c.conn clear
+        ::ms::pass 345000
+        set r [list [::ms::wrote] [c muc IsJoining $::ms::ROOM]]
+        ::ms::pass 10000
+        lappend r [::ms::wrote]
+    } -result {{} 1 {join me}}
+
+test muc-ends-captcha-hold-ends-with-its-stream \
+    {on a fresh stream the join is asked again, on the room's usual time: the challenge went with the stream it came on} \
+    {*}$::ms::running -body {
+        c muc join -jid $::ms::ROOM -nick me
+        ::ms::says $::ms::OPEN
+        c muc HoldJoin $::ms::ROOM 600000
+        ::ms::linkLost
+        c.conn clear
+        ::ms::up 0
+        set r [list [::ms::wrote]]
+        ::ms::pass 61000
+        lappend r [::ms::wrote]
+    } -result {{join me} {join me join me}}
+
+test muc-ends-join-from-a-callback-is-the-hosts \
+    {a join made from inside the answer or the events of the library's own (JoinIfExists, JoinHidden) is a plain one} \
+    {*}$::ms::env -body {
+        c muc join -jid $::ms::ROOM -nick me -onerror {apply {{t} { c muc join -jid new@muc.example.com -nick me }}}
+        c.conn clear
+        c muc JoinIfExists -jid $::ms::ROOM -nick other
+        c bus subscribe ::ends mucHidden:<Joining> {apply {{args} {
+            c bus unsubscribe ::ends
+            c muc join -jid third@muc.example.com -nick me
+        }}}
+        c muc JoinHidden -jid call@muc.example.com -nick x -command list
+        list [lmap st [c.conn get_written] {
+            if {[dict get $st tag] ne "presence"} continue
+            jid bare [xsearch $st -get @to]
+        }] [c muc IsHidden third@muc.example.com] [c muc IsHidden call@muc.example.com]
+    } -result {{new@muc.example.com call@muc.example.com third@muc.example.com} 0 1}
+
+test muc-ends-channel-with-requirements-has-no-room-state \
+    {a channel that refuses the join with <requires/> keeps no failed join: its bookmark reads idle, and no join waits} \
+    {*}$::ms::env -body {
+        ::ms::bookmark 1
+        ::ms::says $::ms::OPEN
+        c.conn feed [j presence -from $::ms::ROOM/me -type error {
+            j error -type cancel {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j requires -ns https://ns.another.im/mux/0
+            }
+        }]
+        list [::ms::told Error -error] [c bookmarks RoomState $::ms::ROOM] [c bookmarks JoinWaits $::ms::ROOM]
+    } -result {{{Error feature-not-implemented}} idle 0}
+
+foreach {how want} {
+    disconnect disconnected shutdown removed destroy destroyed leave left timeout remote-server-timeout
+} {
+    test muc-ends-hidden-join-answered-$how "a hidden join that ends before the room has us ($how) is answered, once" \
+        {*}$::ms::running -body {
+            set ::ms::answer {}
+            c muc JoinHidden -jid $::ms::ROOM -nick me -command {lappend ::ms::answer}
+            switch $how {
+                disconnect { c.conn fire_disconnect gone }
+                shutdown { c.conn feed [::ms::presence me self 1 type unavailable codes 332] }
+                destroy {
+                    c.conn feed [j presence -type unavailable -from $::ms::ROOM/me {
+                        j x -ns http://jabber.org/protocol/muc#user { j destroy; j status -code 110 }
+                    }]
+                }
+                leave {
+                    c muc leave -jid $::ms::ROOM
+                    c.conn feed [::ms::presence me self 1 type unavailable]
+                }
+                timeout { ::ms::pass 130000 }
+            }
+            update
+            list $::ms::answer [c muc IsKnown $::ms::ROOM]
+        } -result [list [list [list error $want]] 0]
+}
+
+test muc-ends-an-occupant-of-an-invisible-nick-leaves \
+    {an occupant whose nick is nothing but what a server's mapping drops is no nick change of ours: they leave as anybody does} \
+    {*}$::ms::env -body {
+        ::ms::in
+        c.conn feed [::ms::presence \u200d]
+        c.conn feed [::ms::presence \u200d type unavailable]
+        list [llength [::ms::told Unavailable]] [llength [c muc occupants -jid $::ms::ROOM]]
+    } -result {1 1}
