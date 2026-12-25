@@ -3475,12 +3475,14 @@ tacky::type tacky_chatmail {
     # CarrierSays): `approve` for a contact at the account's own gateway
     # whose key a finished SecureJoin of this account verified, either way
     # round (nothing else sets verified_key: not a code, not a step taken
-    # again, not a first mail); `wait` while such an exchange with them is
+    # again, not a first mail), or whom the gateway says is a contact
+    # (NoteContact: on the request itself, right after the account was linked
+    # to it and before the roster has it); `wait` while such an exchange with them is
     # under way; "" for anybody else, who is asked of the user as ever.
     method SubscribeWord {bare} {
         set addr [$self AddrOf $bare]
         if {$addr eq "" || [catch {jid domain $bare} d] || $d ne [$self Home]} { return "" }
-        if {[dict get [$self Peer $addr] verified_key] ne ""} { return approve }
+        if {[dict get [$self Peer $addr] verified_key] ne "" || [$self Get contact/$addr] ne ""} { return approve }
         if {[$self Awaited $addr]} { return wait }
         return ""
     }

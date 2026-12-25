@@ -113,6 +113,24 @@ test chatmail-a-stranger-s-request-is-a-question {
     set out
 } -result {{0 {}} 1 {1 transport} 1 {1 transport} 1}
 
+test chatmail-a-contact-s-request-says-so-itself {
+    just linked, the gateway not in the roster yet, strangers off: the request the gateway marks as a contact's is approved unasked and their mail is shown; one without the mark, or with it from a domain that is no mail gateway, is a question
+} {*}$::mf::common -body {
+    ::st::up
+    c roster StoreItem [j item -jid delta.example.net -subscription remove]
+    set out {}
+    foreach {from mark} [list [::st::carol] {-contact true} {dave\40example.com@delta.example.net} {} {eve\40example.com@evil.example} {-contact true}] {
+        set ::_emitted {}
+        c conn feed [j presence -type subscribe -from $from { j mail -ns $::mf::NS {*}$mark }]
+        ::mf::pump
+        lappend out [lmap e $::_emitted {
+            if {[dict getdef $e -jid ""] ne $from || [dict getdef $e -type ""] ne "subscribe"} continue
+            dict get $e -preauth }]
+    }
+    ::st::feed [::st::mail hello {-contact true}]
+    lappend out [::st::bodies]
+} -result {1 0 0 hello}
+
 test chatmail-other-gateways-vouch-as-before {
     a gateway that is none of mail's (a Telegram one), before and after it said what it is, vouches for its users; so does one with a Matrix user's escaped address
 } {*}$::mf::common -body {

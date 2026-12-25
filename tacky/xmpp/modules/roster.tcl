@@ -915,6 +915,10 @@ tacky::type tacky_roster {
         }
         if {$type_ eq "subscribe"} {
             set token [xsearch $stanza preauth -ns urn:xmpp:pars:0 -get @token]
+            # A mail gateway says of a request too whether it is a contact's
+            # (mail-0.md; CarrierSays goes by it).
+            set mail [xsearch $stanza mail -ns https://ns.another.im/mail/0 -get node]
+            if {$mail ne "" && [$client has chatmail]} { catch {$client chatmail NoteContact $stanza $mail} }
             set room [$self RoomAsks $bare]
             if {$room ne ""} {
                 # A room or channel we are in is no person: never a contact

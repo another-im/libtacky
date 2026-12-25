@@ -115,7 +115,10 @@ address is `<mail from>`, never the nick).
   `chat` `true` when `Chat-Version` was present; `classic` `true` for mail
   without it. Unknown attributes and children are ignored.
 - `contact='true'` on a `<mail>` to the device (since libtacky 1.5.0): the
-  sender is a contact of the user's. Left out for a stranger, or where the
+  sender is a contact of the user's. The gateway puts an empty
+  `<mail contact='true'/>` into the presence `subscribe` it sends for a
+  contact too, which libtacky then approves without a question, also before
+  the user's subscription to the gateway itself is through. Left out for a stranger, or where the
   gateway does not know. Being registered with the gateway makes nobody a
   contact, since anybody can write a mail: with messages from strangers off
   libtacky shows a mail with this word, or one from somebody in the roster,
