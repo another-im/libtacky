@@ -79,3 +79,34 @@ test muc-ends-join-nick-the-server-rewrites \
         c.conn feed [::ms::presence Anna self 1]
         lappend r [c muc is_joined -jid $::ms::ROOM] [c muc my_nick -jid $::ms::ROOM]
     } -result {0 1 Anna}
+
+test muc-ends-nick-change-the-server-rewrites \
+    {a nick change the server writes its own way (NFKC, no 210) is the change made: the join under it is answered, our presence goes on} \
+    {*}$::ms::env -body {
+        ::ms::in
+        set ::ms::answer {}
+        c muc join -jid $::ms::ROOM -nick "\uFF21nna" -command {lappend ::ms::answer} -onerror {lappend ::ms::answer err}
+        c.conn feed [::ms::presence me self 1 type unavailable codes 303 to Anna]
+        c.conn feed [::ms::presence Anna self 1]
+        c.conn clear
+        c muc status -jid $::ms::ROOM -show away
+        update
+        list $::ms::answer [::ms::wrote]
+    } -result {{{jid room@muc.example.com nick Anna}} {presence Anna}}
+
+test muc-ends-nick-change-never-answered \
+    {a nick change the room never answers is over after two minutes of a live link: the join under it is refused, what waited goes under the nick we have} \
+    {*}$::ms::env -body {
+        ::ms::in
+        set ::ms::answer {}
+        c muc join -jid $::ms::ROOM -nick Anna -onerror {lappend ::ms::answer}
+        c muc status -jid $::ms::ROOM -show away
+        ::ms::linkLost
+        ::ms::pass 90000
+        ::ms::up 1
+        c.conn clear
+        ::ms::pass 119000
+        set r [list $::ms::answer [::ms::wrote]]
+        ::ms::pass 2000
+        lappend r $::ms::answer [::ms::wrote]
+    } -result {{} {} {{The room did not answer the nick change}} {presence me}}

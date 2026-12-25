@@ -262,6 +262,8 @@ tacky::type tacky_muc {
     typevariable ReflectWaitMs 20000
     variable ReflectChecks {}
     variable HintPinged {}
+    # room -> the `after` that gives up a nick change not answered (NickOverdue).
+    variable NickTimers {}
     # The self-pings of a resume, waiting for the replay behind <resumed/>.
     variable ResumePings ""
     # The leave of the rooms a fresh stream found us in (OnFreshStream).
@@ -499,6 +501,7 @@ tacky::type tacky_muc {
         foreach r [array names InfoRetryTimers] { tacky::clock after cancel $InfoRetryTimers($r) }
         dict for {- t} $HeldSendTimers { tacky::clock after cancel $t }
         dict for {- t} $ReflectChecks { tacky::clock after cancel $t }
+        dict for {- t} $NickTimers { tacky::clock after cancel $t }
     }
 
     method OnDisconnect {args} {
@@ -1212,6 +1215,41 @@ tacky::type tacky_muc {
             -payload [j ping -ns urn:xmpp:ping] \
             -command [mymethod OnSelfPingResult $roomJid \
                 [dict get $Rooms($roomJid) serial]]
+    }
+
+    # A nick change to $nick goes to the room, which has twice PingRetryMs
+    # of a live link to answer it (NickOverdue; the self-ping that waited
+    # for it goes at half of that).
+    method NickAsked {roomJid nick} {
+        dict set Rooms($roomJid) nickTo $nick
+        dict set Rooms($roomJid) nickSince [tacky::clock milliseconds]
+        $self NickWait $roomJid [expr {2 * $PingRetryMs}]
+    }
+
+    method NickWait {roomJid ms} {
+        tacky::clock after cancel [dict getdef $NickTimers $roomJid ""]
+        dict set NickTimers $roomJid [tacky::clock after $ms [mymethod NickOverdue \
+            $roomJid [dict get $Rooms($roomJid) serial]]]
+    }
+
+    # The room never answered it: we have the nick we had. A `join` under the
+    # new one is refused, and what waited for the answer goes.
+    method NickOverdue {roomJid serial} {
+        dict unset NickTimers $roomJid
+        if {![info exists Rooms($roomJid)] || [dict get $Rooms($roomJid) serial] != $serial
+                || [dict get $Rooms($roomJid) nickTo] eq ""} return
+        set left [expr {[dict get $Rooms($roomJid) nickSince] + 2 * $PingRetryMs - [tacky::clock milliseconds]}]
+        # A link that is down has not brought it to the room (OnResumed).
+        if {[catch {$client conn connected_since} since] || $since == 0} { set left [expr {2 * $PingRetryMs}] }
+        if {$left > 0} {
+            $self NickWait $roomJid $left
+            return
+        }
+        jlog inform "$roomJid: no answer to the change of our nick to\
+            [dict get $Rooms($roomJid) nickTo]; still [dict get $Rooms($roomJid) nick]"
+        dict set Rooms($roomJid) nickTo ""
+        $self AnswerJoin $roomJid 1 "The room did not answer the nick change"
+        $self NickSettled $roomJid
     }
 
     # Our nick change answered: what it held back goes now -- our
@@ -3061,8 +3099,7 @@ tacky::type tacky_muc {
             return
         }
         if {$opts(-nick) ne [dict get $Rooms($opts(-jid)) nick]} {
-            dict set Rooms($opts(-jid)) nickTo $opts(-nick)
-            dict set Rooms($opts(-jid)) nickSince [tacky::clock milliseconds]
+            $self NickAsked $opts(-jid) $opts(-nick)
         }
         $client write [$self OwnStanza $opts(-jid) $opts(-nick)]
     }
@@ -6153,7 +6190,7 @@ tacky::type tacky_muc {
         # nick is never altered to get in.
         if {$errorType in {bad-request jid-malformed} && [info exists Rooms($roomJid)]
                 && (![dict get $Rooms($roomJid) joined]
-                    || ($nick ne "" && $nick eq [dict get $Rooms($roomJid) nickTo]))} {
+                    || ($nick ne "" && [SameNick $nick [dict get $Rooms($roomJid) nickTo]]))} {
             jlog inform "$roomJid: the server does not accept the nick \"$nick\"\
                 ($errorType: [dict get [stanza_error $stanza] text])"
             set errorType nick-not-accepted
@@ -6206,7 +6243,7 @@ tacky::type tacky_muc {
 
         # Our nick change refused: a `join` under that nick fails with it.
         if {[info exists Rooms($roomJid)] && [dict get $Rooms($roomJid) joined]
-                && $nick ne "" && $nick eq [dict get $Rooms($roomJid) nickTo]} {
+                && $nick ne "" && [SameNick $nick [dict get $Rooms($roomJid) nickTo]]} {
             dict set Rooms($roomJid) nickTo ""
             $self NickSettled $roomJid
             set text [dict get [stanza_error $stanza] text]
@@ -6347,8 +6384,7 @@ tacky::type tacky_muc {
                 set want [dict get $Rooms($roomJid) wantNick]
                 dict set Rooms($roomJid) wantNick ""
                 if {$want ne "" && $want ne $nick} {
-                    dict set Rooms($roomJid) nickTo $want
-                    dict set Rooms($roomJid) nickSince [tacky::clock milliseconds]
+                    $self NickAsked $roomJid $want
                     $client write [$self OwnStanza $roomJid $want]
                 } elseif {[$self OwnChildren $roomJid] ne [dict getdef $Rooms($roomJid) sent {}]} {
                     $client write [$self OwnStanza $roomJid]
@@ -6376,8 +6412,8 @@ tacky::type tacky_muc {
         # A nick change of ours through, and a `join` under that nick
         # answered with it -- under another nick, should the room have
         # rewritten it (210).
-        if {[dict get $Rooms($roomJid) nickTo] eq $nick
-                || ([dict get $Rooms($roomJid) nickTo] ne "" && 210 in $codes)} {
+        set nickTo [dict get $Rooms($roomJid) nickTo]
+        if {$nickTo ne "" && ([SameNick $nickTo $nick] || 210 in $codes)} {
             dict set Rooms($roomJid) nickTo ""
             $self AnswerJoin $roomJid 0 [dict create jid $roomJid nick $nick]
             $self NickSettled $roomJid
@@ -6553,7 +6589,7 @@ tacky::type tacky_muc {
         # in it (muc.lib.lua, 13.0). The occupant does not leave (since
         # 1.2.8).
         if {!$isSelf && 303 ni $codes && [dict get $Rooms($roomJid) joined]
-                && $nick eq [dict get $Rooms($roomJid) nickTo]} {
+                && [SameNick $nick [dict get $Rooms($roomJid) nickTo]]} {
             jlog debug "$roomJid: $nick, which our nick change joins, is not leaving"
             return
         }
