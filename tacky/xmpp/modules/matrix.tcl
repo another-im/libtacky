@@ -6541,6 +6541,9 @@ tacky::type tacky_matrix {
         $self PublishSigning
         if {!$OwnQueried} { $self QueryOwn }
         $self Work
+        # What was written with no stream, in the chats that need no gateway
+        # (a gateway's are Start's).
+        foreach chat [dict keys $SendQ] { if {![$self IsMatrix $chat]} { $self Pump $chat } }
     }
 
     # The account's old lists (the cross-signing seeds, the users we

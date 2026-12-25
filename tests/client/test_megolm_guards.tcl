@@ -453,4 +453,49 @@ test guard-what-is-set-aside-is-bounded \
         }
     } -result {{@juliet @m1 @m1 @m1} {@juliet @m1 @m2 @m2 @m2} {@juliet @m2 @m2 @m2 @m3} @juliet 0 waits}
 
+# ---- written with no stream ----------------------------------------------------------------------------
+
+proc ::mgx::offline {cl} {
+    down $cl
+    $cl conn fire_disconnect gone
+    pump
+}
+proc ::mgx::reactionsOn {cl chat} {
+    lmap r [rows $cl $chat] { dict keys [$cl message messagestore reactionsForMessage $chat [dict get $r timestamp]] }
+}
+
+test guard-what-was-written-offline-goes-with-no-gateway \
+    {an account with no Matrix gateway: a line, its correction and a reaction made with no stream go at the next connect, each once and in their order, with nothing more written} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        ::mgx::offline c
+        set ts [c message send -chat $::mgx::ROMEO -body "ofline"]
+        c message edit -chat $::mgx::ROMEO -id [row_id_of c $::mgx::ROMEO $ts] -body "offline"
+        c message react -chat $::mgx::ROMEO -id [row_id_of c $::mgx::ROMEO $ts] -emoji 👍
+        set ::mgx::Wire {}
+        ::mgx::up c
+        list [::mgx::bodies d $::mgx::JULIET] [::mgx::reactionsOn d $::mgx::JULIET] \
+            [dict get [lindex [::mgx::rows c $::mgx::ROMEO] 0] server_status] [llength [::mgx::wrote c event $::mgx::NS]]
+    } -result {offline 👍 {} 3}
+
+test guard-a-line-waiting-for-keys-as-the-stream-ends-goes-once \
+    {a line that waits for romeo's keys when the stream ends goes at the next connect, once} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        c message send -chat $::mgx::ROMEO -body "zero"
+        ::mgx::pump
+        set k user/[::mgx::mxid d]
+        c matrix Put $k [dict replace [c matrix Get $k] fetched_at 0]
+        lappend ::mgx::Mute $::mgx::ROMEO
+        set ::mgx::Wire {}
+        c message send -chat $::mgx::ROMEO -body "line"
+        ::mgx::pump
+        set before [llength [::mgx::wrote c event $::mgx::NS]]
+        ::mgx::offline c
+        set ::mgx::Mute {}
+        ::mgx::up c
+        list $before [llength [::mgx::wrote c event $::mgx::NS]] [::mgx::bodies d $::mgx::JULIET] \
+            [lmap r [::mgx::rows c $::mgx::ROMEO] { dict get $r server_status }]
+    } -result {0 1 {zero line} {{} {}}}
+
 cleanupTests
