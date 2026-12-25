@@ -5910,7 +5910,16 @@ tacky::type tacky_message {
         set held [llength [xsearch $stanza delay -ns urn:xmpp:delay]]
         set delayed [expr {$trusted ne "" && ![$self CopyLive $stanza $trusted]}]
         set LiveUndelayed [expr {!$held && !($delayed && [dict exists $stanza room_stamp])}]
-        set verdict [$self Classify $chatJid $stanza $ts $ids $tsClock]
+        # One that comes sealed is opened in there, and is filed unopened where
+        # that fails (Unopened); any other's error is no opener's.
+        if {[catch {$self Classify $chatJid $stanza $ts $ids $tsClock} verdict opts]} {
+            if {![HasTag $stanza {encrypted openpgp event mail}]} {
+                set LiveUndelayed 0
+                return -options $opts $verdict
+            }
+            set stanza [$self Unopened $stanza $verdict $opts]
+            set verdict [$self Classify $chatJid $stanza $ts $ids $tsClock]
+        }
         set LiveUndelayed 0
         if {[dict get $verdict verdict] eq "new"} {
             set verdict [$self LiveCopyOf $chatJid $stanza $verdict $isOwn]
@@ -6188,7 +6197,10 @@ tacky::type tacky_message {
             return
         }
         set copy [dict filter $stanza key mentions_us room_stamp room_quiet room_archived]
-        set stanza [$client omemo decryptRoomMessage $room $stanza]
+        if {[catch {$client omemo decryptRoomMessage $room $stanza} opened opts]} {
+            set opened [$self Unopened $stanza $opened $opts]
+        }
+        set stanza $opened
         if {$stanza eq ""} return
         # (what the copy said beside the message, which decrypting leaves out)
         set stanza [dict merge $stanza $copy]
