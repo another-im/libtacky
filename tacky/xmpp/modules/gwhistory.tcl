@@ -193,6 +193,8 @@ tacky::type tacky_gwhistory {
             $self Answer $chat $before $limit $scope $live $callback
             return
         }
+        set callback [$client mam telling $callback]
+        set onerror [$client mam telling $onerror]
         set max [expr {min(max($limit, 1), $MaxPage)}]
         set q [list -to $chat -max $max]
         set oldest [dict getdef $st oldest_id ""]

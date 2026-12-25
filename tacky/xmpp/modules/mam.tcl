@@ -853,8 +853,10 @@ tacky::type tacky_mam {
     # hears the page again as an error, `store-failed`, once the stanza is over
     # and its writes are taken back; and when the store fails it then too,
     # ONERROR hears the words.
-    # The call's own command goes through `telling`: what the host does with its
-    # answer is no failure of the page's, and is answered no second time.
+    # The call's own -command and -onerror go through `telling`, from where the
+    # archive is asked on: what the host does with its answer is no failure of
+    # the page's, and is answered no second time. A call answered at once, from
+    # the store, does not: it may be made inside another one's page.
     variable Told 0
     method answering {command onerror} { mymethod Answering $command $onerror }
     method telling {command} { if {$command ne ""} { mymethod Tell $command } }

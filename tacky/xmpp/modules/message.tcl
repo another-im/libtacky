@@ -17938,8 +17938,6 @@ tacky::type tacky_message {
             }
         }
 
-        # The archive is asked from here on (mam `answering`).
-        set callback [$client mam telling $callback]
         set last [tacky_onerror $client message history $callback $onerror]
 
         # Below what our own archive holds for a chat whose contact keeps
@@ -17965,8 +17963,9 @@ tacky::type tacky_message {
             return
         }
 
-        $self QueryServer $chatJid $before $after $limit $callback $onerror \
-            $tag $bounded 0 $scope
+        # The archive is asked from here on (mam `answering`).
+        $self QueryServer $chatJid $before $after $limit [$client mam telling $callback] \
+            [$client mam telling $onerror] $tag $bounded 0 $scope
     }
 
     # Whether the account has no session and dials none until the network
@@ -18385,7 +18384,7 @@ tacky::type tacky_message {
         $client mam queryChat $chatJid \
             -start [FormatTimestampISO [$self ToServerClock $date]] -max $limit \
             -command [mymethod RoomInfoFirst [$client mam answering \
-                [mymethod OnGoto $chatJid $date $limit [$client mam telling $callback] $onerror $tag $scopeOpt] \
+                [mymethod OnGoto $chatJid $date $limit [$client mam telling $callback] [$client mam telling $onerror] $tag $scopeOpt] \
                 [tacky_onerror $client message goto $callback $onerror]]]
     }
 
@@ -18791,7 +18790,6 @@ tacky::type tacky_message {
             }
         }
 
-        set callback [$client mam telling $callback]
         switch -exact -- $source {
             local {
                 $self LocalSearch $chatJid $query $limit \
@@ -18803,10 +18801,13 @@ tacky::type tacky_message {
                         $before $beforeChat $callback
                     return
                 }
+                set callback [$client mam telling $callback]
                 $self MamSearch $chatJid $query $limit "" $opts(-field) \
                     [$client mam answering [mymethod OnSearchBoth $chatJid $query $limit $tag $callback] $onerror]
             }
             remote {
+                set callback [$client mam telling $callback]
+                set onerror [$client mam telling $onerror]
                 $self MamSearch $chatJid $query $limit $beforeId $opts(-field) \
                     [$client mam answering [mymethod OnSearch $chatJid $query $callback $onerror $tag] $onerror]
             }

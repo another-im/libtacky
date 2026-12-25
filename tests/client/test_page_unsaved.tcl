@@ -174,6 +174,46 @@ test page-unsaved-the-host's-own-error {the page is stored and told, and the hos
         set ::said
     } -cleanup "rename ::fails {}; [dict get $common -cleanup]" -result {{rows one}}
 
+foreach {what call} {
+    history   {message history -chat alice@example.com}
+    a-jump    {message goto -chat alice@example.com -date 1704067200000000 -source remote}
+    a-search  {message search -chat alice@example.com -query one -field withtext -source remote}
+} {
+test page-unsaved-the-host's-own-onerror-$what {the archive refuses, and the host's -onerror fails with the store's words: it is not told again} \
+    {*}$common -body [string map [list @CALL@ $call] {
+        proc ::fails {args} { heard error; error "database is locked" }
+        $::_client @CALL@ -command {heard rows} -onerror ::fails
+        catch { tacky_mam_fail [tacky_mam_last] }
+        update
+        set ::said
+    }] -cleanup "rename ::fails {}; [dict get $common -cleanup]" -result error
+}
+
+foreach {what call} {
+    search   {message search -chat alice@example.com -query one -source local}
+    history  {message history -chat alice@example.com -limit 1}
+    a-jump   {message goto -chat alice@example.com -date 1704067100000000}
+} {
+test page-unsaved-another-call-inside-$what {a call answered from the store while the page is filed, before the store fails on it: the page's own call still hears its error} \
+    {*}$common -body [string map [list @CALL@ $call] {
+        $::_client message messagestore store [list [dict create chat_jid alice@example.com \
+            timestamp 1704067100000000 from_jid alice@example.com body one server_id s0]]
+        $::_client message history -chat bob@example.com {*}$::waits
+        mock_rename ::tacky_messagestore store {}
+        mock_proc ::tacky_messagestore store {args} {
+            if {$::fail > 0} {
+                incr ::fail -1
+                $::_client @CALL@ -command {heard inside}
+                error "database is locked"
+            }
+            $self store.real {*}$args
+        }
+        set ::fail 1
+        answer [result s1 two bob@example.com]
+        set ::said
+    }] -result [list {inside one} [list error $LOST]]
+}
+
 test page-unsaved-the-contact's-archive {a page of the archive the chat's contact keeps} \
     {*}$common -body {
         $::_client message gwhistory back alice@example.com "" 50 {} {string cat 1} \
