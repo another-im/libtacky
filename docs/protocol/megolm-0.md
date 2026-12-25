@@ -930,5 +930,6 @@ gateway).
 ## 12. Not here
 
 Key backup without a gateway (a homeserver function; `<backup/>` stays a
-gateway feature), sharing history with newcomers, Megolm in anonymous
+gateway feature, and a device puts up no session of a chat between XMPP
+accounts and asks for none: their room ids (§5) say who writes to whom), sharing history with newcomers, Megolm in anonymous
 rooms, read receipts inside Megolm, post-compromise security (MLS).

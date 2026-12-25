@@ -562,17 +562,39 @@ test matrix-backup-a-chat-between-xmpp-accounts-is-never-named-there \
             [dict get $st backed_up] [dict get $st total] [::mxg::bk::sessions]
     } -result {2 0 1 2 2 2}
 
-test matrix-backup-a-key-before-its-room-goes-up-once-the-room-is-known \
-    {a room key of a Matrix room this device has not heard of stays here until the gateway has said what the room is, then goes up} \
+test matrix-backup-the-first-key-of-an-xmpp-chat-stays-out-before-its-chat-is-known \
+    {romeo's room key comes before any line of his: the device knows no such chat, and the key stays out all the same, as his address and ours make that room's id; a key of a Matrix room not heard of goes up, as before} \
     {*}$::mxg::common -constraints olmBinding -body {
         ::mxg::bk::upC
+        c matrix NoteJid @romeo:montague.lit romeo@montague.lit
+        set native [::tacky::xmpp::megolm::dm_room_id juliet@capulet.lit romeo@montague.lit]
+        set g [::tacky::olm group new]
+        c matrix OnRoomKey @romeo:montague.lit DEV [dict create curve25519 [string repeat A 43] ed25519 [string repeat B 43]] \
+            [::mxg::M room_key $native [::tacky::olm group id $g] [::tacky::olm group session_key $g]] 0
+        ::mxg::pump
+        set out [list [c matrix KeyCount megolm_in] [::mxg::bk::sessions]]
         set room [::mxg::dm]
         ::mxg::peer::outbound BOBPHONEAA $room
         ::mxg::pump
-        set out [list [c matrix KeyCount megolm_in] [::mxg::bk::sessions]]
-        c matrix RoomInfo $::mxg::BOBJID list
+        lappend out [::mxg::bk::sessions] [::mxg::bk::named c $native]
+    } -result {1 0 1 0}
+
+test matrix-backup-what-an-older-version-put-up-stays-and-the-rest-of-it-restores \
+    {a backup on which an older version put romeo's chat beside bob's: a device that restores it has bob's lines; the version is the same, nothing on it is deleted or replaced, and romeo's room is named in no request} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        ::mxg::bk::upE
+        ::mxg::bk::sayToC $room "before e had a key"
+        set v $::mxg::BkCur
+        set native [::mxg::bk::xmppChat e]
+        dict set ::mxg::BkKeys $v $native old [::mxg::M jobj first_message_index [::mxg::M jint 0]]
+        lappend ::mxg::Deaf c
+        ::mxg::bk::seal c e
+        foreach cl {c e} { $cl conn fire_disconnect gone; $cl conn fire_ready 0 }
         ::mxg::pump
-        lappend out [::mxg::bk::sessions]
-    } -result {1 0 1}
+        list [::mxg::bodies e $::mxg::BOBJID] [expr {$::mxg::BkCur eq $v}] [dict exists $::mxg::BkKeys $v $native old] \
+            [lsearch -all -inline [concat [::mxg::bk::iqs c] [::mxg::bk::iqs e]] {set delete}] [::mxg::bk::named e $native]
+    } -result {{{before e had a key}} 1 1 {} 0}
 
 cleanupTests

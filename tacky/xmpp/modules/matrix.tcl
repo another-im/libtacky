@@ -876,24 +876,39 @@ tacky::type tacky_matrix {
             || ([$self A gw] ne "" && ![catch {jid norm [$self A gw]} g] && $g eq $d)}
     }
 
-    # Whether ROOM is known to be a Matrix one, behind our gateway: what the
-    # key backup may name there. A room between XMPP accounts is not, nor one
-    # nothing but a key has named yet.
-    method GatewayRoom {room} {
+    # Whether ROOM is known to be one between XMPP accounts, of which the key
+    # backup says nothing to a homeserver: its row says so, or, with no row
+    # yet (its first key comes before its first line), its id is the one
+    # megolm-0 §5 gives the chat with SENDER, who brought the key, or a room
+    # we are in. Any other counts as a Matrix one.
+    method XmppRoom {room {sender ""}} {
         set r [$self Get room/$room]
-        expr {$r ne "" && ![dict getdef $r native 0] && [$self IsMatrix [dict getdef $r jid ""]]}
-    }
-    # The Matrix rooms known, and how many sessions of them are here.
-    method GatewayRooms {} {
-        lmap k [$self Keys room/*] {
-            set room [string range $k 5 end]
-            if {![$self GatewayRoom $room]} continue
-            set room
+        if {$r ne ""} { return [string is true -strict [dict getdef $r native 0]] }
+        if {[dict exists $XmppIds $room]} { return 1 }
+        # (Our ids are 43 characters and a domain.)
+        if {![regexp {^![A-Za-z0-9_-]{43}:} $room]} { return 0 }
+        set jid [if {$sender ne "" && $sender ne [$self OwnMxid]} {$self JidOf $sender}]
+        set is [expr {$jid ne "" && ![$self IsMatrix $jid]
+            && [::tacky::xmpp::megolm::dm_room_id [$client bare] $jid] eq $room}]
+        if {!$is && ![catch {$client muc rooms} rooms]} {
+            foreach rj $rooms {
+                if {![$self IsMatrix $rj] && [::tacky::xmpp::megolm::room_id [Bare $rj]] eq $room} { set is 1; break }
+            }
         }
+        if {$is} { dict set XmppIds $room 1 }
+        return $is
     }
-    method GatewaySessions {} {
-        set n 0
-        foreach room [$self GatewayRooms] { incr n [dict size [dict getdef $Sub megolm_in/$room {}]] }
+    # Room ids found to be XMPP rooms' with no row of theirs here -> 1.
+    variable XmppIds {}
+
+    # How many of the sessions here are the backup's to hold.
+    method BackupSessions {} {
+        set n [$self KeyCount megolm_in]
+        foreach k [$self Keys room/*] {
+            if {[$self XmppRoom [string range $k 5 end]]} {
+                incr n -[dict size [dict getdef $Sub megolm_in/[string range $k 5 end] {}]]
+            }
+        }
         return $n
     }
 
@@ -3084,7 +3099,6 @@ tacky::type tacky_matrix {
             fetched_at [tacky::clock milliseconds]]
         set wasEnc [dict getdef $old encrypted 0]
         $self Put room/$id $r
-        if {$old eq ""} { $Backup RoomKnown }
         dict set r encrypted [$self RoomSealed $id [Bare $chat]]
         dict set JidRoom [Bare $chat] $id
         if {[$self A gw] eq ""} { $self SetA gw [jid domain [Bare $chat]] }
@@ -5197,7 +5211,6 @@ tacky::type tacky_matrix {
                 dict set r jid [Bare $chat]
                 if {$first ne $room} { dict set r alt 1 }
                 $self Put room/$room $r
-                if {!$native} { $Backup RoomKnown }
             }
         }
         if {$room eq ""} { set room [dict getdef $JidRoom [Bare $chat] ""] }
