@@ -628,6 +628,17 @@ client writes for that type (`m.room.message` and its msgtypes,
   the 1:1 peer's bare JID, the occupant's real JID in a non-anonymous
   room, our own account for a carbon — must be the JID of that device's
   user, else the event is refused. `room_id` must be the chat's (§5).
+- **Mentions.** Outside a gateway an event that names people carries
+  Matrix's `m.mentions` (`user_ids`, and `room` for everybody) and beside it
+  `"https://ns.another.im/megolm/0#mentions"`, an array of at most 64 objects
+  `{"begin","end","uri","kind","jid","occupant_id","role"}`: the place in
+  `body` (code points, `end` past the last), the `xmpp:` address, and what
+  XEP-0513 says of a mention (`kind` `user`, `everyone` or `role`; a person
+  by `occupant_id` or bare `jid`). An edit carries both inside
+  `m.new_content`. A reader takes the array when it is there, leaving out
+  each object that is no range of the body or names no `xmpp:` address, and
+  `m.mentions` alone otherwise. Nothing of it stands outside the encryption
+  but the sign of [hints-0.md](hints-0.md) that somebody is named.
 - A Megolm index seen under another event id is a replay and dropped. An
   event whose key is not here is a placeholder row, opened in place when
   the key comes; `m.room_key_request` goes to our own verified devices

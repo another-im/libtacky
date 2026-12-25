@@ -192,6 +192,8 @@ namespace eval ::tacky::xmpp::client::matrix {
     variable CLAIM_OPEN 200
     variable CLAIM_OPEN_EACH 20
     variable MODULE matrix
+    # A content's mentions with their places in the body (megolm-0 §6).
+    variable F_MENTIONS https://ns.another.im/megolm/0#mentions
     variable NS_EME urn:xmpp:eme:0
     variable NS_DISCO_INFO http://jabber.org/protocol/disco#info
     variable NS_STANZAS urn:ietf:params:xml:ns:xmpp-stanzas
@@ -2656,7 +2658,12 @@ tacky::type tacky_matrix {
         if {[info exists opts(-sticker)] && $opts(-sticker) ne ""} {
             return [$self SendSticker $chat $opts(-body) $opts(-sticker)]
         }
+        # Whom it names, checked before a row is made, as message.tcl `send`
+        # does. A Matrix gateway's chat takes none yet.
+        set mentions [$self OwnMentions $chat [CheckMentions $opts(-body) \
+            [if {[info exists opts(-mentions)] && ![$self IsMatrix $chat]} {string cat $opts(-mentions)}]]]
         set row [$self OwnRow $chat $opts(-body) $opts(-reply_to_ts)]
+        dict set row mentions $mentions
         set ts [dict get $row timestamp]
         set replyEvid [dict get $row reply_evid]
         # send_location's place (since 1.3.0): an m.location (LocationJob).
@@ -2667,10 +2674,88 @@ tacky::type tacky_matrix {
         if {$loc ne ""} {
             $self Enqueue $chat [$self LocationJob $ts $opts(-body) $loc $replyEvid]
         } else {
-            $self Enqueue $chat [dict create kind message oid $ts body $opts(-body) reply $replyEvid \
-                names [expr {[info exists opts(-mentions)] && [llength $opts(-mentions)]}]]
+            $self Enqueue $chat [dict create kind message oid $ts body $opts(-body) reply $replyEvid]
         }
         return $ts
+    }
+
+    # The checked mentions CHECKED of a send to CHAT, each as the row keeps
+    # it (message.tcl ResolveMentions).
+    method OwnMentions {chat checked} {
+        if {![llength $checked]} { return {} }
+        $client message ResolveMentions $chat $checked
+    }
+
+    # Content C with the mentions of ours it carries (megolm-0 §6): Matrix's
+    # m.mentions, and beside it each with its place in the body, which
+    # Matrix has no field for.
+    method PutMentions {c chat mentions} {
+        if {![llength $mentions]} { return $c }
+        set room [regsub {\?join$} $chat {}]
+        set users {}
+        set all 0
+        foreach m $mentions {
+            if {[dict getdef $m kind ""] eq "everyone"} { set all 1; continue }
+            set who [dict getdef $m jid ""]
+            if {$who eq "" && [MentionUriInRoom [dict get $m uri] $room]
+                    && ![catch {$client muc MentionIds $room [jid resource [MentionUriJid [dict get $m uri]]]} ids]} {
+                set who [lindex $ids 1]
+            }
+            if {$who eq "" || [catch {$self MxidOfJid [jid norm [jid bare $who]]} mxid] || $mxid eq ""} continue
+            if {$mxid ni $users} { lappend users $mxid }
+        }
+        set mm [::tacky::xmpp::matrix::jobj]
+        if {[llength $users]} {
+            set mm [::tacky::xmpp::matrix::jput $mm user_ids [::tacky::xmpp::matrix::StrArr $users]]
+        }
+        if {$all} { set mm [::tacky::xmpp::matrix::jput $mm room [::tacky::xmpp::matrix::jbool 1]] }
+        set c [::tacky::xmpp::matrix::jput $c m.mentions $mm]
+        ::tacky::xmpp::matrix::jput $c $::tacky::xmpp::client::matrix::F_MENTIONS \
+            [::tacky::xmpp::matrix::jarr {*}[lmap m $mentions {
+                ::tacky::xmpp::matrix::jobj {*}[concat {*}[lmap k {begin end uri kind jid occupant_id role} {
+                    if {[dict getdef $m $k ""] eq ""} continue
+                    list $k [if {$k in {begin end}} {
+                        ::tacky::xmpp::matrix::jint [dict get $m $k]
+                    } else {
+                        ::tacky::xmpp::matrix::jstr [dict get $m $k]
+                    }]
+                }]]
+            }]]
+    }
+
+    # The nodes of whom content C names, over BODY as it is shown (SHIFT
+    # characters of ours before it), as an ordinary message carries them: a
+    # peer's word, so each is held to what a send of ours may say and one
+    # that is not is left out. At most 64, as message.tcl reads.
+    method MentionKids {c body {shift 0}} {
+        set listed [::tacky::xmpp::matrix::jlist [::tacky::xmpp::matrix::jget $c $::tacky::xmpp::client::matrix::F_MENTIONS]]
+        set out {}
+        foreach el [lrange $listed 0 63] {
+            if {[::tacky::xmpp::matrix::jkind $el] ne "object"} continue
+            set m [dict create]
+            foreach k {begin end uri kind jid occupant_id role} {
+                set v [::tacky::xmpp::matrix::jval $el $k]
+                if {$v ne ""} { dict set m $k $v }
+            }
+            if {![catch {CheckMentions $body [list $m]} ok]} {
+                lassign $ok m
+                if {![dict exists $m kind] && ([dict exists $m jid] || [dict exists $m occupant_id])} { dict set m kind user }
+                lappend out $m
+            }
+        }
+        if {[llength $listed]} { return [MentionNodes $out $shift] }
+        # Another implementation's, with no places: whom alone.
+        set kids {}
+        set mm [::tacky::xmpp::matrix::jget $c m.mentions]
+        foreach u [lrange [::tacky::xmpp::matrix::jlist [::tacky::xmpp::matrix::jget $mm user_ids]] 0 62] {
+            if {[::tacky::xmpp::matrix::jkind $u] ne "string"
+                    || [catch {::tacky::xmpp::megolm::user_jid [::tacky::xmpp::matrix::jval $u]} who] || $who eq ""} continue
+            lappend kids [Node mention [dict create jid $who] {} "" urn:xmpp:mentions:0]
+        }
+        if {[::tacky::xmpp::matrix::jval $mm room] eq "true"} {
+            lappend kids [Node mention {mentions urn:xmpp:mentions:0#channel} {} "" urn:xmpp:mentions:0]
+        }
+        return $kids
     }
 
     # The job of our location LOC (send_location's dict {lat lon accuracy
@@ -2766,11 +2851,14 @@ tacky::type tacky_matrix {
         set evid [$self EventOf $chat $row]
         set oid [tacky::clock microseconds]
         set stamp [dict create encryption matrix sender_fp ""]
+        # Those the new words still have, as message.tcl `edit` keeps them.
+        set mentions [KeptMentions [dict get $row body] $opts(-body) [dict get $row mentions]]
+        dict set stamp columns [dict create mentions $mentions]
         set targetTs [$client message messagestore applyEditAt $chat [dict get $row timestamp] \
             $opts(-body) "" $oid $stamp local]
         if {$targetTs ne ""} { $client message EmitMessagePatch $chat $targetTs }
         $self Enqueue $chat [dict create kind edit oid $oid body $opts(-body) target $evid \
-            target_oid [dict get $row own_id]]
+            target_oid [dict get $row own_id] mentions $mentions]
     }
 
     # message retract on a Matrix chat: <redact/> to the gateway, then the
@@ -3048,7 +3136,7 @@ tacky::type tacky_matrix {
     method SendFile {args} {
         array set opts {-chat "" -path "" -url "" -name "" -size "" -mime "" -thumb "" -thumb-width 0
             -thumb-height 0 -kind "" -duration 0 -width 0 -height 0 -desc "" -thread "" -thread_parent ""
-            -caption "" -reply_to_ts ""}
+            -caption "" -reply_to_ts "" -mentions {}}
         array set opts $args
         set chat $opts(-chat)
         if {$opts(-path) eq ""} {
@@ -3070,7 +3158,10 @@ tacky::type tacky_matrix {
         # name the filename, and the row's body here; a reply goes on that
         # event. Until 1.2 it was a text of its own after the file.
         set caption [string trim $opts(-caption)]
+        set mentions [$self OwnMentions $chat [CaptionMentions $opts(-caption) $caption \
+            [if {![$self IsMatrix $chat]} {string cat $opts(-mentions)}]]]
         set row [$self OwnRow $chat $caption $opts(-reply_to_ts)]
+        dict set row mentions $mentions
         set ts [dict get $row timestamp]
         dict set row server_status uploading
         dict set row attachments [list [dict replace $att url ""]]
@@ -3991,6 +4082,13 @@ tacky::type tacky_matrix {
     method PlanEncrypt {chat job room unreached} {
         set o [$self Get megolm_out/$room]
         set oid [dict get $job oid]
+        # Whom it names: a correction's its own, any other's its row's (a
+        # retry's too).
+        set mentions [dict getdef $job mentions {}]
+        if {[dict get $job kind] in {message file} && ![$self IsMatrix $chat]} {
+            set mrow [$client message messagestore rowByOwnId $chat $oid]
+            if {$mrow ne ""} { set mentions [dict get $mrow mentions] }
+        }
         switch -- [dict get $job kind] {
             message {
                 set etype m.room.message
@@ -4042,6 +4140,13 @@ tacky::type tacky_matrix {
             }
         }
         if {![$self IsMatrix $chat]} {
+            # megolm-0 §6: whom it names, a correction's in what it puts.
+            if {[dict get $job kind] eq "edit"} {
+                set c [::tacky::xmpp::matrix::jput $c m.new_content \
+                    [$self PutMentions [::tacky::xmpp::matrix::jget $c m.new_content] $chat $mentions]]
+            } else {
+                set c [$self PutMentions $c $chat $mentions]
+            }
             # megolm-0 §6: every event names the stanza it rides on.
             set c [::tacky::xmpp::matrix::jput $c net.process-one.xmpp-id [::tacky::xmpp::matrix::jstr $oid]]
         }
@@ -4084,7 +4189,7 @@ tacky::type tacky_matrix {
             # the event itself; a reaction is no content.
             if {!$gw && $mtype eq "groupchat" && [dict get $job kind] in {message edit file location}} {
                 j #as-is [content::mention_sign [expr {[dict get $job kind] ne "edit"
-                    && ([dict getdef $job reply ""] ne "" || [dict getdef $job names 0])}]]
+                    && ([dict getdef $job reply ""] ne "" || [llength $mentions])}]]
             }
             j store -ns urn:xmpp:hints
         }]
@@ -4876,12 +4981,15 @@ tacky::type tacky_matrix {
             return ""
         }
         set kids [Kept $stanza]
+        set mc $c
+        set mshift 0
         set rel [::tacky::xmpp::matrix::jget $c m.relates_to]
         set body [::tacky::xmpp::matrix::jval $c body]
         set evid [dict get $f id]
         if {[::tacky::xmpp::matrix::jval $rel rel_type] eq "m.replace"} {
             set nc [::tacky::xmpp::matrix::jget $c m.new_content]
             if {$nc ne ""} {
+                set mc $nc
                 set body [::tacky::xmpp::matrix::jval $nc body]
                 set msgtype [::tacky::xmpp::matrix::jval $nc msgtype]
             }
@@ -4910,7 +5018,7 @@ tacky::type tacky_matrix {
         }
         switch -- $msgtype {
             m.text - m.notice - "" {}
-            m.emote { set body "/me $body" }
+            m.emote { set body "/me $body"; set mshift 4 }
             m.location {
                 # A place (since 1.3.0): a XEP-0080 <geoloc/> as from an
                 # XMPP peer, the body our own form of it (LocationBody);
@@ -4938,6 +5046,10 @@ tacky::type tacky_matrix {
             }
         }
         lappend kids [Node body {} {} $body]
+        # Whom it names, between XMPP accounts.
+        if {[dict getdef $f native 0]} {
+            lappend kids {*}[$self MentionKids $mc [string range $body $mshift end] $mshift]
+        }
         lappend kids [Node encryption [dict create namespace $::tacky::xmpp::client::matrix::NS name Matrix] \
             {} "" $::tacky::xmpp::client::matrix::NS_EME]
         if {$evid ne ""} {
@@ -5080,7 +5192,8 @@ tacky::type tacky_matrix {
         set replyId [xsearch $node reply -ns urn:xmpp:reply:0 -get @id]
         # A place or a sticker it opened to (since 1.3.0) on the row too.
         set columns [dict create location [ParseLocation $node $body] \
-            sticker [expr {[xsearch $node sticker -ns urn:xmpp:stickers:0 -get node] ne ""}]]
+            sticker [expr {[xsearch $node sticker -ns urn:xmpp:stickers:0 -get node] ne ""}] \
+            mentions [$client message MessageMentions $chat $node $body {}]]
         set ts [$client message messagestore matrixOpened $chat $rowTs $body \
             [$self FpOf $rec] [::tacky::core::xml::write $node] $replyId $columns]
         if {$ts ne ""} {
@@ -5090,6 +5203,10 @@ tacky::type tacky_matrix {
                 set atts [$self TakeThumbs $chat $atts [xsearch $stanza -get @from] \
                     [dict getdef $row occupant_id ""] $evid [dict get $row from_jid]]
                 $client message messagestore setP2pRow $chat $ts -attachments $atts
+            }
+            if {[$client message MentionsMe $chat $body [dict get $row own_id] [dict get $row from_resource] \
+                    [dict get $columns mentions] $replyId]} {
+                $client message messagestore setMentionsMe $chat $ts 1
             }
             $client message EmitMessagePatch $chat $ts
         }

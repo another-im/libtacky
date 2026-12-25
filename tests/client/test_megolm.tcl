@@ -661,6 +661,75 @@ test megolm-the-sign-of-a-mention \
         }
     } -result {{groupchat 0} {groupchat 1} {groupchat 1} {chat {}}}
 
+test megolm-a-mention-goes-inside-the-event \
+    {a mention in a Megolm chat between XMPP accounts is on the sender's row, inside the event and not outside it, and on the reader's row, which it names; a correction moves it with its words; a file's caption has it; one that is no range of the text is refused} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+        foreach cl {c e d} { ::mgx::join $cl $::mgx::ROOM }
+        c matrix set_encrypted -jid $::mgx::ROOM
+        ::mgx::pump
+        set chat $::mgx::ROOM?join
+        set last {{cl} { set r [lindex [::mgx::rows $cl $::mgx::ROOM?join] end]
+            list [lmap m [dict get $r mentions] { list [string range [dict get $r body] [dict get $m begin] [dict get $m end]-1] [dict get $m uri] }] \
+                [dict get $r mentions_me] }}
+        set who [dict create begin 3 end 9 uri xmpp:$::mgx::ROOM/romeo-d]
+        set ts [c message send -chat $chat -body "hi @romeo there" -mentions [list $who]]
+        ::mgx::pump
+        set out [list [apply $last c] [apply $last d] [apply $last e]]
+        c message edit -chat $chat -id [row_id_of c $chat $ts] -body "oh, hi @romeo there"
+        ::mgx::pump
+        lappend out [apply $last c] [apply $last d]
+        lappend out [catch {c message send -chat $chat -body "hi" -mentions [list [dict create begin 0 end 9 uri xmpp:$::mgx::ROOM/romeo-d]]}]
+        c message send_file -chat $chat -path [makeFile "words" note.txt] -mime text/plain -caption "  @romeo read" \
+            -mentions [list [dict create begin 2 end 8 uri xmpp:$::mgx::ROOM/romeo-d]]
+        ::mgx::pump
+        lappend out [apply $last c] [apply $last d]
+        lappend out [llength [concat [::mgx::wrote c reference urn:xmpp:reference:0] [::mgx::wrote c mention urn:xmpp:mentions:0]]]
+    } -result [string map [list R [list [list [list @romeo xmpp:$::mgx::ROOM/romeo-d]]]] {{R 0} {R 1} {R 0} {R 0} {R 1} 1 {R 0} {R 1} 0}]
+
+test megolm-a-mention-in-an-event-whose-key-comes-late \
+    {the row of an event that waited for its key names whom the event names once it opens} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+        foreach cl {c e d} { ::mgx::join $cl $::mgx::ROOM }
+        c matrix set_encrypted -jid $::mgx::ROOM
+        ::mgx::pump
+        set chat $::mgx::ROOM?join
+        c message send -chat $chat -body first
+        ::mgx::pump
+        set st [lindex [d matrix info vars St] 0]
+        set k [lindex [d matrix Keys megolm_in/*] 0]
+        set rec [d matrix Get $k]
+        dict unset $st $k
+        c message send -chat $chat -body "@romeo late" -mentions [list [dict create begin 0 end 6 uri xmpp:$::mgx::ROOM/romeo-d]]
+        ::mgx::pump
+        set row [lindex [::mgx::rows d $chat] end]
+        set out [list [dict get $row unreadable] [dict get $row mentions_me]]
+        dict set $st $k $rec
+        d matrix DecryptInPlace $chat [dict get $row origin_id]
+        set row [lindex [::mgx::rows d $chat] end]
+        lappend out [dict get $row body] [dict get $row mentions_me] [llength [dict get $row mentions]]
+    } -result {matrix_key 0 {@romeo late} 1 1}
+
+test megolm-a-peers-mentions-are-held-to-the-rules \
+    {a Megolm content's mentions are a peer's word: a place past the text, an address that is none and a wrong kind are left out, more than 64 are not read; Matrix's m.mentions alone names people with no place, a peer's odd shapes nothing} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        set F $::tacky::xmpp::client::matrix::F_MENTIONS
+        set jm [::mgx::mxid d]
+        set kids {{json body} {
+            lmap k [c matrix MentionKids [::mgx::M jparse $json] $body] { list [dict get $k tag] [dict filter [dict get $k attrs] key begin end uri jid mentions] }
+        }}
+        set many [join [lrepeat 80 "{\"begin\":0,\"end\":2,\"uri\":\"xmpp:a@b.lit\"}"] ,]
+        list [apply $kids "{\"$F\":\[{\"begin\":0,\"end\":99,\"uri\":\"xmpp:a@b.lit\"},{\"begin\":0,\"end\":2,\"uri\":\"http://x/\"},{\"begin\":0,\"end\":2,\"uri\":\"xmpp:a@b.lit\",\"kind\":\"hat\"},7,{\"begin\":0,\"end\":2,\"uri\":\"xmpp:a@b.lit\"}\]}" "hi all"] \
+            [llength [apply $kids "{\"$F\":\[$many\]}" "hi all"]] \
+            [apply $kids "{\"m.mentions\":{\"user_ids\":\[\"$jm\",5,\"x\"\],\"room\":true}}" "hi all"] \
+            [apply $kids "{\"m.mentions\":\"all\",\"$F\":{\"begin\":1}}" "hi all"]
+    } -result [list {{reference {begin 0 end 2 uri xmpp:a@b.lit}}} 64 \
+        [list [list mention [list jid $::mgx::ROMEO]] {mention {mentions urn:xmpp:mentions:0#channel}}] {}]
+
 test megolm-a-room-authors-by-its-occupant-list \
     {since 1.3.0 (FR13 C6): the author of a room's event is whom the room's presence showed behind the nick, not the <x muc#user><item jid/> the stanza carries: romeo naming juliet there is still romeo} \
     {*}$::mgx::common -body {
