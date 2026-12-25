@@ -6079,7 +6079,8 @@ tacky::type tacky_matrix {
 
     # Whether a row's sending device is not trusted now (messagestore's
     # -sendertrustcmd for `encryption matrix`): blocked, or unverified on a
-    # user with a verified master key.
+    # user who is verified, by the master key or by a device (UserVerified):
+    # one a send would give no key to.
     method senderUntrusted {fromJid fp} {
         if {$fp eq ""} { return 0 }
         # The first device/ row (in key order) of that ed25519 key (Ed).
@@ -6087,8 +6088,8 @@ tacky::type tacky_matrix {
             set d [$self Get $k]
             if {[dict get $d trust] eq "blocked"} { return 1 }
             set mxid [join [lrange [split $k /] 1 end-1] /]
-            if {[dict get $d trust] ne "verified" && [dict getdef [$self Get user/$mxid] verified 0]} { return 1 }
-            return 0
+            if {[dict get $d trust] eq "verified" || $k eq "device/[$self OwnMxid]/[$self OwnDevice]"} { return 0 }
+            return [$self UserVerified $mxid]
         }
         # One its user's node lists no more, as it was last known.
         foreach k [dict keys [dict getdef $EdGone $fp {}]] {

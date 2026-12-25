@@ -1140,4 +1140,18 @@ test guard-a-session-replaced-while-its-key-is-shared-is-shared-itself \
         list [llength [::mgx::wrote c event $::mgx::NS]] [lindex [::mgx::bodies d $::mgx::JULIET] end] [lindex [::mgx::bodies e $::mgx::ROMEO] end]
     } -result {1 one one}
 
+test guard-a-line-of-an-unverified-device-of-a-user-verified-by-a-device-is-marked \
+    {romeo reads juliet's two devices: none verified, neither line is marked; one of them verified by itself, no master key: the other's is; this device's own key is never marked} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        d matrix state -jid $::mgx::JULIET
+        ::mgx::pump
+        set marks { lmap cl {c e} { d matrix senderUntrusted $::mgx::JULIET [dict get [$cl matrix own_keys] ed25519] } }
+        set out [list [eval $marks]]
+        ::mgx::trusts d c verified
+        lappend out [eval $marks] [dict getdef [d matrix Get user/[::mgx::mxid c]] verified 0]
+        ::mgx::trusts c e verified
+        lappend out [c matrix senderUntrusted $::mgx::JULIET [dict get [c matrix own_keys] ed25519]]
+    } -result {{0 0} {0 1} 0 0}
+
 cleanupTests
