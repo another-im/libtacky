@@ -1520,6 +1520,14 @@ tacky::type tacky_messagestore {
         return [::media_kinds $attachments $body]
     }
 
+    # The `media` of a row from elsewhere (a backup's document, another
+    # device): what it says, or derived when it says nothing of the files it
+    # has, "" when they cannot be read.
+    proc MediaOf {media attachments body} {
+        if {$media ne "" || $attachments eq "" || [catch {MediaKinds $attachments $body} kinds]} { return $media }
+        return $kinds
+    }
+
     # A failed upload names itself (fail_reason `upload`), and keeps the
     # words the transfer failed with ($text: the file module's, "file
     # exceeds server limit (N > M)", an HTTP status); one the user stopped
@@ -4657,6 +4665,7 @@ tacky::type tacky_messagestore {
             }
             set stored [BumpTs $db $account $jid $ts 1]
             dict set row timestamp $stored
+            dict set row media [MediaOf [dict get $row media] [dict get $row attachments] [dict get $row body]]
             set newId [::tacky::core::storage::new_message_id $db]
             set cols $::tacky_backup::RowColumns
             set names {}

@@ -2414,6 +2414,7 @@ proc ::tacky_backup::InsertRow {row} {
         # A message's id is this store's own (chat_message.id): not in the
         # document, made afresh.
         set id [if {$kind eq "message"} {::tacky::core::storage::new_message_id $db}]
+        set media [::tacky_messagestore::MediaOf $media $attachments $body]
         $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, from_resource, body,
             server_id, own_id, origin_id, occupant_id, edited_ts, retracted, reply_id, reply_to, raw_xml, kind,
             server_status, remote_status, encryption, sender_fp, fail_reason, mentions_me, attachments, call,
