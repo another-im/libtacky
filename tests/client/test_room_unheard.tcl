@@ -1221,6 +1221,49 @@ test room-unheard-a-waiting-line-goes-by-the-switch-of-its-own-moment \
     {*}$::t::common -body { ::t::switchedBetween before 0 } \
     -result [list {pending omemo {}} {pending omemo {}} {} {failed omemo encrypt} {{XYZZY-line off}}]
 
+# A file (or two, as an album) into a MUX room that has not said what it is, the
+# switch SWITCH then; off before the room says it is open: {encrypt per upload}
+# {the row} {clear bodies}.
+proc ::t::fileSwitched {switch album} {
+    variable ROOM; variable PUBLIC
+    people; bookmarked
+    c mux NoteService $ROOM
+    up
+    joinOut; joinIn
+    # A line first, without the switch: the room's mark stands from here on.
+    c message send -chat $ROOM?join -body "XYZZY-line"
+    settle
+    if {$switch} { c setting set -key omemo.enabled.$ROOM -value 1; settle }
+    set dir [file join [::tcltest::temporaryDirectory] switched_[pid]]
+    file mkdir $dir
+    foreach n {1 2} { set f [open $dir/XYZZY-$n.png w]; puts -nonewline $f data$n; close $f }
+    try {
+        if {$album} {
+            c message send_album -chat $ROOM?join -files [lmap n {1 2} { dict create path $dir/XYZZY-$n.png }]
+        } else { c message send_file -chat $ROOM?join -path $dir/XYZZY-1.png }
+        settle
+        set out [llength $::t::uploads]
+        c setting set -key omemo.enabled.$ROOM -value 0
+        settle
+        array unset ::t::answered *
+        set ::t::SVCMUX 1
+        roomSays none $PUBLIC
+        settle
+    } finally { file delete -force $dir }
+    set r [lindex [rows] end]
+    lappend out [lmap u $::t::uploads { string is true -strict [dict getdef $u -encrypt 0] }] \
+        [list [dict get $r server_status] [dict get $r encryption]] [clearBodies]
+}
+foreach {what switch album result} {
+    a-file-without-it 0 0 {0 0 {uploading {}} XYZZY-line}
+    a-file 1 0 {0 1 {uploading omemo} XYZZY-line}
+    an-album 1 1 {0 {1 1} {uploading omemo} XYZZY-line}
+} {
+    test room-unheard-an-upload-goes-by-the-switch-of-its-own-moment-$what \
+        "$what written with OMEMO switched on or not, the switch off before the room says it is open: only what was written without the switch goes up without encryption" \
+        {*}$::t::common -body [list ::t::fileSwitched $switch $album] -result $result
+}
+
 test room-unheard-notes-that-cannot-be-read-hold-the-line-and-are-read-again \
     {the store refuses the read of which rows the wait alone stamped: the plain retry holds the line under OMEMO; once it can be read the same retry goes as the open room's lines do} \
     {*}$::t::common -body {
