@@ -16,6 +16,8 @@ package require http
 # App Server it takes for this server's own (XMPP_APUSH=1 of
 # tests/servers/with_ejabberd.sh and with_prosody.sh).
 ::tcltest::testConstraint apushRig [expr {[info exists ::env(XMPP_APUSH)] && $::env(XMPP_APUSH) eq "1"}]
+# MongooseIM, whose rig ends a held session after a minute (resume_timeout).
+::tcltest::testConstraint mongooseRig [expr {[info exists ::env(TACKY_SERVER)] && $::env(TACKY_SERVER) eq "mongoose"}]
 # The launcher starts the server again when asked (RIG_RESTARTS, a folder).
 ::tcltest::testConstraint restartRig [expr {[info exists ::env(RIG_RESTARTS)] && $::env(RIG_RESTARTS) ne ""}]
 # No rig of Openfire's can end a held session for us, and MongooseIM's
@@ -223,6 +225,8 @@ namespace eval ::test::push_wakes {
             settle 1500
             return
         }
+        # An app put in the background says so (XEP-0352) before its link goes.
+        if {$how eq "background"} { tacky conn set_active -active 0 -acc $ROMEO; settle 1000 }
         [romeo] conn suspend
         if {![waitFor {[[romeo] conn state] eq "suspended"}]} { error "romeo was not suspended" }
         settle 1000
@@ -240,6 +244,7 @@ namespace eval ::test::push_wakes {
 
     proc back {how} {
         variable ROMEO
+        if {$how eq "background"} { tacky conn set_active -active 1 -acc $ROMEO }
         if {$how eq "out"} { [romeo] conn connect } else { [romeo] conn resume }
         if {![waitFor {[[romeo] conn state] eq "connected" && [[romeo] conn isReady]} 30000]} { error "romeo did not come back" }
     }
