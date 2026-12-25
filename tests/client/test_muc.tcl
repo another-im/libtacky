@@ -6735,7 +6735,7 @@ test muc-made-by-presence-lines-go-after-a-refused-submit \
     } -result {{} one one {one two} {one two three} {one two three}}
 
 test muc-made-private-lines-wait-for-what-the-room-says \
-    {an open room we are in is made private, by us (a line while the submit is out, one in its answer's turn) or by another owner (a line on <ConfigChanged>): each waits for what the room says of itself, and never leaves as a body when that is private (the first is under OMEMO, waiting for the members' keys, the second behind it); when it is still open, or the submit is refused, it goes as it was written} \
+    {an open room we are in is made private, by us (a line while the submit is out, one in its answer's turn) or by another owner (a line on <ConfigChanged>): each waits for what the room says of itself, and never leaves as a body when that is private (both are under OMEMO, waiting for the members' keys); when it is still open, or the submit is refused, it goes as it was written} \
     {*}$muc_common \
     -body {
         muc_stream_up 0
@@ -6778,7 +6778,38 @@ test muc-made-private-lines-wait-for-what-the-room-says \
                 [lmap m [dict get [c message messagestore get latest $room?join] messages] { dict get $m encryption }]
         }
         set out
-    } -result {ours refused 1 out {{}} ours open 1 {out answered} {{} {}} ours private 1 {} {omemo {}} theirs open 1 told {{}} theirs private 1 {} omemo}
+    } -result {ours refused 1 out {{}} ours open 1 {out answered} {{} {}} ours private 1 {} {omemo omemo} theirs open 1 told {{}} theirs private 1 {} omemo}
+
+test muc-join-if-exists-201-after-a-fresh-stream \
+    {a room that said on the old session that it exists, its join still out when a fresh stream comes: it is asked again, and what it said before proves nothing. It answers nothing now and our join makes it (201): given up; it says again that it is there: joined} \
+    {*}$muc_common \
+    -body {
+        set room room@muc.example.com
+        set out {}
+        foreach how {silent told} {
+            muc_stream_up 0
+            muc_join_if_exists_watched $room
+            muc_room_there $room
+            c.conn clear
+            muc_stream_up 0
+            set asked [lmap st [c.conn get_written] {
+                if {[dict get $st tag] ne "iq" || [xsearch $st -get @to] ne $room
+                        || [xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+                set st }]
+            if {$how eq "told"} { muc_room_there $room } else {
+                foreach iq $asked {
+                    c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from $room {
+                        j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                    }]
+                }
+            }
+            c.conn feed [muc_presence from $room/me self 1 codes 201 affiliation owner role moderator]
+            lappend out $how [llength $asked] [c muc is_joined -jid $room]
+            c muc CleanupRoom $room
+            c.conn clear
+        }
+        set out
+    } -result {silent 1 0 told 1 1}
 
 test muc-made-by-presence-cancelled-is-left \
     {cancelling the first configuration of a room we made asks whether we are still in it, and a room gone by then is left; cancelling a later one asks nothing} \

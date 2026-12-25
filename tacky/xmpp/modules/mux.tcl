@@ -1379,7 +1379,7 @@ tacky::type tacky_mux {
     method ModePending {jid} {
         set room [string match {*\?join} $jid]
         set jid [Keyed $jid]
-        expr {([$self Unsaid $jid] || [$self ListedOnly $jid]) && ($room || [$self IsRoomHere $jid])}
+        expr {([$self Unsaid $jid] || [$self ListedOnly $jid] || [$self Restated $jid]) && ($room || [$self IsRoomHere $jid])}
     }
 
     # An address kept as a clear channel that has never said so itself: its
@@ -1392,6 +1392,13 @@ tacky::type tacky_mux {
         if {$jid eq "" || [$self ModeOf $jid] ne "clear"} { return 0 }
         set ch [$self ChannelOf $jid]
         expr {$ch ne "" && [dict get $ch room] ne $jid && [$self Unheard $jid]}
+    }
+
+    # A lobby in the clear goes by the room's privacy, as any room does, and
+    # that may be changing (muc Restating; since 1.5.0-rc2).
+    method Restated {jid} {
+        expr {$jid ne "" && [$self ModeOf $jid] eq "clear" && ![$self IsClearChannel $jid]
+            && ![catch {$client muc Restating $jid} r] && $r && [$self Unheard $jid]}
     }
 
     method Unsaid {jid} {
