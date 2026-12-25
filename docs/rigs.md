@@ -278,8 +278,10 @@ closed was taken back for the refusal of its publish-options. Three things
 to know of an account there: its rooms put it out at every resumed stream
 (the bookmark joins them again at once), an archived correction in a room is
 tied to nobody (no occupant ids) and shows as a message of its own, and
-mod_pubsub_old sends a private node's items to every contact whose client
-asks for the node, the list of allowed readers or not.
+mod_pubsub_old shows a private node's items to every contact whose client
+asks for the node, the list of allowed readers or not (seen for read points;
+bookmarks with their room passwords by the look of it, unproven; the
+library's own stores are sealed).
 
 What stays marked, by what is missing: MUC/Sub, OAuth, client lists
 (XEP-0494), hats, moderation, occupant ids, CAPTCHA and invitation forms, a
