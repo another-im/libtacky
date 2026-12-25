@@ -472,7 +472,11 @@ test claims-a-headline-goes-through-the-whole-client \
             -resource balcony -allow-plain 1
     } -body {
         c connect
-        ::chaos::until {[llength [::mgx::pool juliet@localhost]] == 50} 20000
+        # The client's filling over too, not the server's fifty items alone:
+        # its last round counts the pool once more, and a key taken before
+        # that is made up for by a new one, as it should be.
+        set filling [lindex [c matrix info vars PoolFilling] 0]
+        ::chaos::until {[llength [::mgx::pool juliet@localhost]] == 50 && ![set $filling]} 20000
         set ids [::mgx::pool juliet@localhost]
         set id [lindex $ids 0]
         ::mgc::peer send message -type headline -from matrix.localhost -to juliet@localhost {
