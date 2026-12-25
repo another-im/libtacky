@@ -8745,6 +8745,10 @@ tacky::type tacky_muc {
         # The room's stamp on our clock (message.tcl "One clock").
         catch {set ts [$client message FromServerClock $ts]}
         if {$ts eq "" || $ts > $now} { set ts $now }
+        # Told already, by a push, the call tier or an earlier run.
+        set alert [dict create jid $room ts $ts mention 1 id [xsearch $inner -get @id] server_id $id]
+        if {![catch {$client notify ToldBefore $alert} told] && $told} return
+        catch {$client notify ToldAdd $alert}
         set nick [jid resource [xsearch $inner -get @from]]
         set body [string range [xsearch $inner body -get body] 0 1023]
         $self emit message <Mentioned> -jid $room -id $id -nick $nick -body $body -timestamp $ts

@@ -51,6 +51,8 @@
 #                                         with source own|bookmark|default and
 #                                         bookmark_newer B (since 1.5.0)
 #   notify set -chat J ?-muted B? ?-mentions B? ?-quiet B? ?-until ""|never|<epoch>?
+#   notify told -chat J -ids {ID ..}   -> how many were new: the host showed
+#                                         these messages itself (since 1.5.0-rc3)
 #   notify forget -chat J              -> `get`'s answer: the chat's own level,
 #                                         end and quiet setting gone, here and
 #                                         on the account's devices (since 1.5.0)
@@ -106,6 +108,14 @@
 #                       once when a mute ends by itself. chatsync has noted
 #                       the change by then, so a row built on it is right)
 #
+# A message is told of once, whoever told: this client in this run or an
+# earlier one, the call tier (<Sealed>), or the host itself from a push
+# (`told`). It stays unread and counted. By the message, not by a mark a
+# chat: an older one never told is told beside a newer that was. One told
+# as naming nobody is told again when it names us after all (an encrypted
+# room's, opened). An edit's alert, an unreadable message's and a missed
+# call's go by their own rules.
+#
 # A missed call (calls.tcl's calls:<Missed>: the caller gave up, the ring
 # ran out, or it was turned away busy) alerts by the chat's mute like a
 # message, with no delay and no watermark: a call has no read state. A call
@@ -117,9 +127,26 @@ tacky::type tacky_notify {
     variable client
     # {chat_jid timestamp} -> after token for an alert not yet fired.
     variable Pending
-    # chat_jid -> newest timestamp already alerted. Memory-only, so a
-    # restart re-announces a backlog that is still unread.
+    # chat_jid -> newest timestamp already alerted in this run.
     variable LastAlerted
+    # The messages the user was told of, in this run or an earlier one, by the
+    # host's own notices (`told`) or here: {chat, a line end, an id} -> {US
+    # MENTION SID}, oldest first. The id is the archive's, the sender's, or
+    # @STAMP for a row with none; MENTION 0 where it was told as naming
+    # nobody of us; SID the archive id it had then, for a sender may use an
+    # id of its own again. Kept in the store, a row each (module_state
+    # notify_told), ToldMax of them; what the call tier told is in the
+    # record that tier keeps (ToldSealed, callinbox.tcl `rung`).
+    variable Told {}
+    variable ToldRead 0
+    variable ToldSealed {}
+    variable ToldSalt ""
+    # Of Told, what is still to be written (ToldWrite).
+    variable ToldNew {}
+    typevariable ToldMax 2000
+    typevariable ToldIdsMax 1000
+    # How far back a catch-up's sweep looks for one never told.
+    typevariable SweepMax 200
 
     # Alerts emitted for one chat in one catch-up; `unread` still carries
     # the true total.
@@ -169,6 +196,7 @@ tacky::type tacky_notify {
 
     destructor {
         catch {$client bus unsubscribe $self}
+        catch {$self ToldWrite}
         dict for {key token} $Pending { catch {tacky::clock after cancel $token} }
         if {$HeldToken ne ""} { catch {tacky::clock after cancel $HeldToken} }
         if {$LapseToken ne ""} { catch {tacky::clock after cancel $LapseToken} }
@@ -686,7 +714,7 @@ tacky::type tacky_notify {
         if {[$client chats looking -jid $opts(-jid)]} return
         # One from the past, the read points of our other devices still on
         # their way: judged with its chat once they are here (ReleaseHeld).
-        if {[$self ReadPointsPending] && ![catch {$client message NewIsDelayed} late] && $late} {
+        if {[$self ReadPointsPending] && ![catch {$client message NewIsArchived} late] && $late} {
             dict set HeldChats $opts(-jid) 1
             $self ArmHeld
             return
@@ -831,8 +859,10 @@ tacky::type tacky_notify {
         set edited [dict getdef $alert edited 0]
         if {!$edited && $ts <= [dict getdef $LastAlerted $chatJid 0]} return
         if {[$self InGrace]} return
-        if {!$edited} { dict set LastAlerted $chatJid $ts }
         set unreadable [dict getdef $alert unreadable ""]
+        set byMessage [expr {!$edited && $unreadable eq ""}]
+        if {$byMessage && [$self ToldBefore $alert]} return
+        if {!$edited} { dict set LastAlerted $chatJid $ts }
         if {$unreadable ne ""} {
             dict set UnreadableTold $chatJid [lindex [$self Store liveUnreadable $chatJid] 0]
         }
@@ -855,6 +885,135 @@ tacky::type tacky_notify {
             {*}[dict getdef $alert file {}] \
             -id [dict getdef $alert id ""] \
             -server_id [dict getdef $alert server_id ""]
+        # The host first: a kill in between has it told twice, never not at all.
+        if {$byMessage || $edited} { $self ToldAdd $alert }
+    }
+
+    # -- what was told ----------------------------------------------------
+
+    # told -chat J -ids {ID ..}: the host showed these messages itself (a push,
+    # a service worker): none is told of again. An id is the archive's or the
+    # sender's, as <Notify>, <Sealed> and the push name them; one of a message
+    # not here yet is kept as well. How many were not known as told.
+    tackymethod told {args} {
+        array set opts {-ids {}}
+        array set opts $args
+        if {[llength $opts(-ids)] > $ToldIdsMax} {
+            return -code error -errorcode {TACKY NOTIFY ARGS} "notify told: more than $ToldIdsMax ids"
+        }
+        $self ToldLoad
+        set chat [ToldChat $opts(-chat)]
+        set new 0
+        foreach id $opts(-ids) {
+            if {$id eq "" || [string length $id] > 1024} continue
+            set known [expr {[dict exists $Told $chat\n$id] || [$self ToldBySealed $chat $id $id 0]}]
+            $self ToldPut $chat\n$id 1 ""
+            if {!$known} { incr new }
+        }
+        $self ToldWrite
+        return $new
+    }
+
+    # A chat as every tier names it: a room by its bare JID.
+    proc ToldChat {chat} {
+        regsub {\?join$} $chat {} chat
+        if {[catch {jid norm $chat} norm]} { return $chat }
+        return $norm
+    }
+
+    method ToldLoad {} {
+        if {$ToldRead} return
+        set ToldRead 1
+        set rows {}
+        catch {
+            foreach {key value} [[$client store] module_prefix [$client account_id] notify_told] {
+                lappend rows [list $key [encoding convertfrom utf-8 $value]]
+            }
+        }
+        foreach row [lsort -integer -index {1 0} $rows] { dict set Told {*}$row }
+        catch {
+            set cs [$client cget -call-store]
+            if {$cs ne ""} {
+                set jid [jid bare [$client cget -jid]]
+                set ToldSealed [dict getdef [::tacky::callinbox::told $cs $jid] rung {}]
+                set ToldSalt [dict getdef [::tacky::callinbox::hints $cs $jid] salt ""]
+            }
+        }
+    }
+
+    method ToldBySealed {chat sid id mention} {
+        if {![dict size $ToldSealed]} { return 0 }
+        foreach key [list [::tacky::callinbox::told_key $ToldSalt $chat $sid ""] \
+                [::tacky::callinbox::told_key $ToldSalt $chat "" $id]] {
+            if {$key ne "" && [dict exists $ToldSealed $key]
+                    && ([dict get $ToldSealed $key] || !$mention)} { return 1 }
+        }
+        return 0
+    }
+
+    # Whether the message ALERT is of was told: as naming us, where it does.
+    method ToldBefore {alert} {
+        $self ToldLoad
+        set chat [ToldChat [dict get $alert jid]]
+        set sid [dict getdef $alert server_id ""]
+        set id [dict getdef $alert id ""]
+        set mention [string is true -strict [dict getdef $alert mention 0]]
+        foreach key [list $sid $id [if {$sid eq "" && $id eq ""} {string cat @[dict get $alert ts]}]] own {0 1 0} {
+            if {$key eq "" || ![dict exists $Told $chat\n$key]} continue
+            lassign [dict get $Told $chat\n$key] _ asMention was
+            if {$own && $was ne "" && $sid ne "" && $was ne $sid} continue
+            if {$asMention || !$mention} { return 1 }
+        }
+        $self ToldBySealed $chat $sid $id $mention
+    }
+
+    method ToldAdd {alert} {
+        $self ToldLoad
+        set chat [ToldChat [dict get $alert jid]]
+        set sid [dict getdef $alert server_id ""]
+        set id [dict getdef $alert id ""]
+        set mention [string is true -strict [dict getdef $alert mention 0]]
+        if {$sid ne ""} { $self ToldPut $chat\n$sid $mention $sid }
+        if {$id ne "" && $id ne $sid} { $self ToldPut $chat\n$id $mention $sid }
+        if {$sid eq "" && $id eq ""} { $self ToldPut $chat\n@[dict get $alert ts] $mention "" }
+        if {![dict size $ToldNew]} return
+        # In the commit that files the messages, where one is open; else one
+        # for all told in this turn.
+        if {![catch {[$client store] holding} open] && $open} {
+            $self ToldWrite
+        } elseif {[dict size $ToldNew] <= 2} {
+            tacky::clock after idle [list catch [mymethod ToldWrite]]
+        }
+    }
+
+    method ToldPut {key mention sid} {
+        if {[lindex [dict getdef $Told $key {}] 1] eq "1"} {
+            if {$mention && [lindex [dict get $Told $key] 2] in [list "" $sid]} return
+            set mention 1
+        }
+        set value [list [tacky::clock microseconds] $mention $sid]
+        dict unset Told $key
+        dict set Told $key $value
+        dict set ToldNew $key $value
+    }
+
+    method ToldWrite {} {
+        if {![dict size $ToldNew]} return
+        set acc [$client account_id]
+        set ops {}
+        dict for {key value} $ToldNew {
+            lappend ops [::tacky::core::storage::op_module_put_text $acc notify_told $key $value]
+        }
+        if {[dict size $Told] > $ToldMax} {
+            foreach key [lrange [dict keys $Told] 0 end-[expr {$ToldMax * 3 / 4}]] {
+                dict unset Told $key
+                lappend ops [::tacky::core::storage::op_module_delete $acc notify_told $key]
+            }
+        }
+        set ToldNew {}
+        if {[catch {[$client store] submit $ops} err]} {
+            jlog warn "notify: what was told was not kept, a restart may tell it again: $err"
+        }
     }
 
     # A message read already is unread again: a peer's correction came late,
@@ -907,7 +1066,11 @@ tacky::type tacky_notify {
         set msg [lindex [$self Store get ids $jid [list $opts(-timestamp)]] 0]
         if {$msg eq ""} return
         dict set EditAlerted $key $now
-        if {$opts(-unread)} { dict set EditTold $key 1 }
+        if {$opts(-unread)} {
+            dict set EditTold $key 1
+            $self ToldAdd [dict create jid $jid ts $opts(-timestamp) mention $mention \
+                id [dict getdef $msg origin_id ""] server_id [dict getdef $msg server_id ""]]
+        }
         set body [if {[dict getdef $msg encryption ""] in {otr mtproto}} {
             string cat $::tacky::xmpp::client::otr::PREVIEW
         } else {
@@ -1018,9 +1181,10 @@ tacky::type tacky_notify {
             $self ArmHeld
             return
         }
-        set rows [$self Store unreadTail \
-            $opts(-jid) [$self Floor] $CatchupBurstMax]
-        foreach row [lreverse $rows] {
+        # Newest first: what is to be told, CatchupBurstMax of them; the older
+        # ones past that are passed over for good, as the burst told of them.
+        set alerts {}
+        foreach row [$self Store unreadTail $opts(-jid) [$self Floor] $SweepMax] {
             lassign $row ts mention fromJid body attachments silent originId serverId \
                 spoiler spoilerHint spans keyChanged
             if {![$self ShouldNotify $opts(-jid) $mention]} continue
@@ -1033,13 +1197,19 @@ tacky::type tacky_notify {
             set preview [if {$spoiler eq "1"} {SpoilerPreview $spoilerHint} else {RowPreview $body $attachments $spans}]
             # The ids, as a live alert's (OnNew): a host that showed the
             # push for the message tells of it once.
-            $self Notify [dict create jid $opts(-jid) ts $ts mention $mention \
+            set alert [dict create jid $opts(-jid) ts $ts mention $mention \
                 from $fromJid body $preview spoiler [expr {$spoiler eq "1"}] \
                 silent [expr {!$edited && $silent eq "1"}] \
                 quiet [expr {$edited || [$self QuietFor $opts(-jid) $mention]}] edited $edited \
                 file [if {$spoiler ne "1" && ![$client message SecretChat $opts(-jid)]} {notice_file $attachments}] \
                 id $originId server_id $serverId key_changed $keyChanged]
+            if {!$edited && [$self ToldBefore $alert]} continue
+            lappend alerts $alert
         }
+        if {![$self InGrace]} {
+            foreach alert [lrange $alerts $CatchupBurstMax end] { $self ToldAdd $alert }
+        }
+        foreach alert [lreverse [lrange $alerts 0 $CatchupBurstMax-1]] { $self Notify $alert }
     }
 
     # Nothing older than the account's first connect ever alerts, so the

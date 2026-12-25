@@ -890,6 +890,7 @@ proc ::tacky::callinbox::wrote_to {stanza ownJid} {
 # `unreadable` in it, where there is one, names the chats told of a message
 # this device cannot read and not read since (`unreadable_mark`); the
 # closing full client writes the record without it.
+# `rung` in it, {K M ...}, is the part of them the call tier told of itself.
 # `read` in it, where there is one, lists those of the keys that a XEP-0490
 # read point known here named (`read_mark`): a new process knows no read
 # point, and took one naming a message told and read before for a read made
@@ -943,6 +944,21 @@ proc ::tacky::callinbox::told_add {told key mention} {
         set keys [lrange $keys end-[expr {2 * $TOLD_MAX - 1}] end]
     }
     dict set told keys $keys
+}
+
+# TOLD with KEY among those a host was told of by the call tier itself, the
+# `rung`: `keys` holds beside them what the full client had filed, told or
+# not. For the full client, whose alerts pass over them (notify.tcl
+# ToldBefore): the lock's record keeps it (client.tcl CallFiledAsTold). KEY
+# is `told_key` with a room by its bare JID.
+proc ::tacky::callinbox::rung_add {told key mention} {
+    variable TOLD_MAX
+    if {$key eq ""} { return $told }
+    set rung [dict getdef $told rung {}]
+    if {[dict getdef $rung $key 0]} { set mention 1 }
+    dict unset rung $key
+    dict set rung $key $mention
+    dict set told rung [lrange $rung end-[expr {2 * $TOLD_MAX - 1}] end]
 }
 
 # Whether an OMEMO message carries a key for DEVICE, in either element where

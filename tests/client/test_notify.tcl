@@ -1084,3 +1084,154 @@ test notify-quiet-room-timed-mute-lapses-back-to-quiet {a quiet room muted for a
         set p [tacky notify get -acc $acc -chat $room]
         list $back [dict get $p muted] [dict get $p quiet] [dict get [$::_client notify ownLevel $room] level]
     } -result {quiet 0 1 quiet}
+# -- told once, over a restart (since 1.5.0-rc3) ---------------------------------
+#
+# A message told by a push the host showed (`notify told`), by the call tier or
+# by an earlier run rings no second time at a start; one never told rings once.
+
+# Another process on the same store.
+proc notify_restart {} {
+    update
+    foreach v {Told ToldNew ToldSealed EditTold EditLeft} { set [$::_client notify info vars $v] {} }
+    foreach v {LastAlerted Pending} { set [$::_client notify info vars $v] [dict create] }
+    set [$::_client notify info vars ToldRead] 0
+    set ::alerts {}
+}
+# Unread rows {BODY STAMP SID ID MENTION} of $chat.
+proc notify_rows {chat args} {
+    foreach r $args {
+        lassign $r body ts sid id mention
+        $::_client message messagestore store [list [dict create timestamp $ts chat_jid $chat \
+            from_jid [regsub {\?join$} $chat {}]/x body $body server_id $sid origin_id $id own_id "" raw_xml "" \
+            server_status "" mentions_me [expr {$mention eq "" ? 0 : $mention}]]]
+    }
+}
+proc notify_bodies {} { lmap a $::alerts { lindex $a 4 } }
+proc notify_at {n} { expr {[clock microseconds] - 1000000 + $n} }
+
+foreach {name rows ids want} {
+    archive-id {{a 1 s1 o1} {b 2 s2 o2}} s2 a
+    sender-id {{a 1 s1 o1} {b 2 s2 o2}} o2 a
+    older-untold-beside-newer-told {{a 1 s1 o1} {b 2 s2 o2} {c 3 s3 o3}} {s3 s2} a
+    unknown-kept {{a 1 s1 o1}} {nowhere s1} {}
+} {
+    test notify-told-by-the-host-$name \
+        "what a push showed ($name) is not told by the catch-up nor after a restart; the rest is, once" \
+        {*}$notify_common -body [string map [list @ROWS@ [list $rows] @IDS@ [list $ids]] {
+            set n [tacky notify told -acc $acc -chat alice@example.com -ids @IDS@]
+            set again [tacky notify told -acc $acc -chat alice@example.com -ids @IDS@]
+            # The row comes after it.
+            notify_rows alice@example.com {*}[lmap r @ROWS@ { lset r 1 [notify_at [lindex $r 1]] }]
+            notify_catchup_done alice@example.com
+            set out [list [expr {$n == [llength @IDS@]}] $again [notify_bodies] [$::_client message messagestore unreadCount alice@example.com]]
+            notify_restart
+            notify_catchup_done alice@example.com
+            lappend out [notify_bodies]
+        }] -result [list 1 0 $want [llength $rows] {}]
+}
+
+test notify-told-by-an-earlier-run \
+    {told live and by a catch-up, with ids and without: no restart tells it again, still unread; one that came while the app was off is told once} \
+    {*}$notify_common -body {
+        notify_rows alice@example.com [list swept [notify_at 5] s5 o5] [list bare [notify_at 6] "" ""]
+        notify_catchup_done alice@example.com
+        notify_incoming live l1
+        set out [list [lsort [notify_bodies]]]
+        notify_restart
+        notify_rows alice@example.com [list new [clock microseconds] s9 o9]
+        foreach _ {1 2} {
+            notify_catchup_done alice@example.com
+            lappend out [notify_bodies]
+            notify_restart
+        }
+        lappend out [$::_client message messagestore unreadCount alice@example.com]
+    } -result {{bare live swept} new {} 4}
+
+test notify-told-a-burst-is-over-with-the-start-that-told-it \
+    {of a backlog past the burst's bound the newest are told and the rest passed over for good: a restart brings no more of it} \
+    {*}$notify_common -body {
+        notify_rows alice@example.com {*}[lmap i [lseq 1 25] { list m$i [notify_at $i] s$i o$i }]
+        notify_catchup_done alice@example.com
+        set out [list [llength $::alerts] [lindex [notify_bodies] end]]
+        notify_restart
+        notify_catchup_done alice@example.com
+        lappend out [notify_bodies]
+    } -result {10 m25 {}}
+
+test notify-told-an-encrypted-rooms-mention \
+    {a room's sealed message the call tier or a push told of as naming nobody rings when it opens naming us, once over restarts; one told of as a mention does not, and nor does one the host showed} \
+    {*}$notify_common -body {
+        set room room@muc.example.com
+        notify_restart
+        set key {{sid} { ::tacky::callinbox::told_key SALT room@muc.example.com $sid "" }}
+        set sealed [dict create [apply $key s1] 0 [apply $key s2] 1]
+        set out {}
+        $::_client notify told -chat $room -ids s3
+        notify_rows $room?join [list one [notify_at 1] s1 o1 1] [list two [notify_at 2] s2 o2 1] [list three [notify_at 3] s3 o3 1]
+        foreach _ {1 2} {
+            $::_client notify ToldLoad
+            set [$::_client notify info vars ToldSealed] $sealed
+            set [$::_client notify info vars ToldSalt] SALT
+            notify_catchup_done $room?join
+            lappend out [notify_bodies]
+            notify_restart
+        }
+        set out
+    } -result {one {}}
+
+test notify-told-the-same-senders-id-of-another-message \
+    {an id of its own a sender uses twice is two messages where the archive's ids say so} \
+    {*}$notify_common -body {
+        notify_rows alice@example.com [list one [notify_at 1] s1 same]
+        notify_catchup_done alice@example.com
+        notify_restart
+        $::_client message messagestore store [list [dict create timestamp [notify_at 2] chat_jid alice@example.com \
+            from_jid alice@example.com/x body two server_id s2 origin_id same2 own_id "" raw_xml "" server_status ""]]
+        list [$::_client notify ToldBefore [dict create jid alice@example.com ts 1 server_id s1 id same]] \
+            [$::_client notify ToldBefore [dict create jid alice@example.com ts 1 server_id s7 id same]] \
+            [$::_client notify ToldBefore [dict create jid bob@example.com ts 1 server_id s1 id same]]
+    } -result {1 0 0}
+
+test notify-told-is-one-commit-a-turn-and-bounded \
+    {a sweep's alerts are written with one submit; the record keeps the newest, in the store too; more ids than a request takes are refused} \
+    {*}$notify_common -body {
+        set saved $::tacky_notify::ToldMax
+        set ::tacky_notify::ToldMax 20
+        try {
+            notify_rows alice@example.com {*}[lmap i [lseq 1 8] { list m$i [notify_at $i] s$i o$i }]
+            set db [$::_client store]
+            set ::writes 0
+            trace add execution $db enter [set tr {apply {{cmd op} { if {[lindex $cmd 1] in {submit commit} && [string match *notify_told* $cmd]} { incr ::writes } }}}]
+            notify_catchup_done alice@example.com
+            update
+            trace remove execution $db enter $tr
+            $::_client notify told -chat bob@example.com -ids [lmap i [lseq 1 30] { string cat p$i }]
+            set kept [llength [[$::_client store] module_prefix [$::_client account_id] notify_told]]
+        } finally { set ::tacky_notify::ToldMax $saved }
+        notify_restart
+        list $::writes [expr {$kept / 2 <= 20}] [$::_client notify told -chat bob@example.com -ids {p30 p1}] \
+            [catch {$::_client notify told -chat bob@example.com -ids [lrepeat 1001 x]} err] $err
+    } -result {1 1 1 1 {notify told: more than 1000 ids}}
+
+test notify-told-a-kill-before-the-write-tells-it-again \
+    {the host is told before the record is written: ended in between, the next run tells it again} \
+    {*}$notify_common -body {
+        notify_rows alice@example.com [list one [notify_at 1] s1 o1]
+        set [$::_client notify info vars ToldRead] 0
+        $::_client notify Notify [dict create jid alice@example.com ts [notify_at 1] mention 0 from alice@example.com/x body one server_id s1 id o1]
+        # Nothing of this turn's write has run yet.
+        foreach v {Told ToldNew} { set [$::_client notify info vars $v] {} }
+        notify_restart
+        notify_catchup_done alice@example.com
+        notify_bodies
+    } -result one
+
+test notify-told-is-the-accounts-own \
+    {two accounts with one chat: what the push for one showed is told by the other} \
+    {*}$notify_common -body {
+        set other other@test.example.com
+        tacky notify told -acc $acc -chat alice@example.com -ids {s1 s2}
+        list [llength [[$::_client store] module_prefix [$::_client account_id] notify_told]] \
+            [llength [[$::_client store] module_prefix $other notify_told]]
+    } -result {4 0}
+

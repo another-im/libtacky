@@ -2,7 +2,7 @@
 
 Generated from `schema/tacky.schema.json` and `docs/` by `make handbook`. Do not edit.
 
-libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 716 methods, 267 events, 270 types.
+libtacky is a headless XMPP client: a host drives it with requests and gets back replies and events. Schema version 1: 74 modules, 717 methods, 267 events, 270 types.
 
 ## Contents
 
@@ -1917,12 +1917,14 @@ Per-chat notification policy as the notification layer reads it.
     notify forget {acc: jid, chat: jid}                         -> NotifyGetReply
     notify get {acc: jid, chat: jid}                            -> NotifyGetReply
     notify set {acc: jid, chat: jid, muted: string, mentions?: bool, quiet?: bool, until?: string} -> string
+    notify told {acc: jid, chat: jid, ids: [string]}            -> int
 
 Which message alerts, first that speaks wins: a policy set for the chat (notify set, chats mute/unmute, synced by chatsync); for a room, its bookmark's XEP-0492 setting for this client's identity (always, on-mention, never: never silences mentions too); the default of the chat's kind (a room muted with mentions on, a 1:1 chat unmuted). `notify get` names which one it was (source); `notify forget` takes the first away.
 
 - `forget`: Take a chat's own notification level away, with a mute's end and its quiet setting, here and on the account's other devices (1.4.0 and later): a room follows its bookmark's XEP-0492 setting again, any other chat its kind's default. Then notify `<Settings>` and one chatlist `<Item>` say what holds, unless the chat had no level of its own. Answers what `notify get` says now. A level chosen later on another device stands; one chosen before this call, but heard of after it, does not come back.
 - `get`: A chat's notification policy: muted, mentions and (since 1.3.0-rc5) quiet.
 - `set`: Set a chat's notification policy: from then on the chat's own level, before a room's bookmark setting, until `notify forget`. A mute with an end (`until`) of a chat with no level of its own leaves none behind when it ends (since 1.5.0).
+- `told`: The host showed these messages itself: a push its shell or service worker turned into a notification with no libtacky running. `<Notify>` then never tells of them again; they stay unread and counted. Name each by the id the push gave (its `archive_id`, else its `id`) or `<Sealed>` did (`server_id`, else `id`); one of a message not filed yet is kept as well. Call it as the app starts, before the account is enabled: what the catch-up brings is judged as it comes in. What `<Notify>` and `<Sealed>` told is known without it, over restarts too. Answers how many of the ids were not known as told.
 
 Events:
 

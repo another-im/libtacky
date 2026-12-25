@@ -11701,6 +11701,17 @@
             "until": {"type": "string", "required": false, "doc": "The mute's end: `never`, an RFC 3339 UTC time (`2026-10-21T22:00:00Z`), or seconds since the epoch; one that has passed ends the chat's mute. For seconds from now, `chats mute`."}
           },
           "reply": "string"
+        },
+        "told": {
+          "kind": "request",
+          "doc": "The host showed these messages itself: a push its shell or service worker turned into a notification with no libtacky running. `<Notify>` then never tells of them again; they stay unread and counted. Name each by the id the push gave (its `archive_id`, else its `id`) or `<Sealed>` did (`server_id`, else `id`); one of a message not filed yet is kept as well. Call it as the app starts, before the account is enabled: what the catch-up brings is judged as it comes in. What `<Notify>` and `<Sealed>` told is known without it, over restarts too. Answers how many of the ids were not known as told.",
+          "since": "1.5.0-rc3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's (with or without `?join`), or a room occupant's for a private message."},
+            "ids": {"type": "list<string>", "required": true, "doc": "The messages' ids, 1000 at most."}
+          },
+          "reply": "int"
         }
       },
       "events": {

@@ -6335,7 +6335,7 @@ tacky::type tacky_message {
                 }
                 if {[dict getdef $verdict names_us 0]} {
                     $self NamedAfterAll $chatJid [dict get $verdict stored_ts] \
-                        [expr {[dict getdef $verdict delayed 0] || [dict getdef $verdict archived 0]}]
+                        [dict getdef $verdict archived 0]
                 }
                 # The server's copy of a row stored at a wake (its
                 # <delay/> trusted: the flush, the resumed queue).
@@ -6361,8 +6361,8 @@ tacky::type tacky_message {
                 if {[llength $confirmed] > 0} {
                     $self HandleConfirmation $chatJid $confirmed
                 } else {
-                    set NewDelayed [expr {[dict getdef $verdict delayed 0] || [dict getdef $verdict archived 0]}]
-                    try { $self HandleInsertion $chatJid [dict get $result inserted] } finally { set NewDelayed 0 }
+                    set NewArchived [dict getdef $verdict archived 0]
+                    try { $self HandleInsertion $chatJid [dict get $result inserted] } finally { set NewArchived 0 }
                     $self NoteElsewhere $chatJid [dict get $result inserted]
                     # Someone else's group call invite, arriving now: a ring.
                     set inv [dict getdef $msg invite ""]
@@ -7316,14 +7316,15 @@ tacky::type tacky_message {
         set msg [lindex [$messagestore get ids $chatJid [list $ts]] 0]
         if {$msg eq ""} return
         $self EmitTail $chatJid
-        set NewDelayed $late
-        try { $client notify OnNew -jid $chatJid -message $msg } finally { set NewDelayed 0 }
+        set NewArchived $late
+        try { $client notify OnNew -jid $chatJid -message $msg } finally { set NewArchived 0 }
     }
 
-    # Whether the row being told as <New> is from the past (DispatchLive):
-    # notify holds its alert for the other devices' read points.
-    variable NewDelayed 0
-    method NewIsDelayed {} { return $NewDelayed }
+    # Whether the row being told as <New> came from our archive (DispatchLive,
+    # a mention's copy): notify holds its alert for our other devices' read
+    # points, as it does a catch-up's.
+    variable NewArchived 0
+    method NewIsArchived {} { return $NewArchived }
 
     method NoteElsewhere {chatJid inserted} {
         if {[llength $inserted] == 0} return
