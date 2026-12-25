@@ -249,16 +249,15 @@ tacky::type tacky_messagestore {
         RowDicts [uplevel 1 [list Hinted eval $db [Sql $sql]]]
     }
 
-    proc RowDicts {vals} {
-        set cols [Cols]
-        set n [llength $cols]
-        set rows {}
-        for {set i 0} {$i < [llength $vals]} {incr i $n} {
-            set d {}
-            foreach c $cols v [lrange $vals $i [expr {$i + $n - 1}]] { dict set d $c $v }
-            lappend rows $d
-        }
-        return $rows
+    # The dicts are made in one `dict create` that names every column,
+    # written from Cols (the typeconstructor below): a set at a time cost a
+    # third more, on every row of every page.
+    typeconstructor {
+        set body {set rows {}}
+        append body "\nforeach [list [Cols]] \$vals {\n    lappend rows \[dict create"
+        foreach c [Cols] { append body " $c \$$c" }
+        append body "\]\n}\nreturn \$rows"
+        proc ::tacky_messagestore::RowDicts {vals} $body
     }
 
     # The first column of the first row, or "" when there is none (or it is
