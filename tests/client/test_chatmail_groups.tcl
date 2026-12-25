@@ -276,6 +276,29 @@ test chatmail-a-fellow-member-is-made-no-contact {
     lappend out [::cg::bodies c $::cg::Room]
 } -result {{} Carol {start {line 0} {line 1}}}
 
+test chatmail-a-fellow-member-kept-out-gets-no-receipt {
+    with messages_from_strangers off, reading the group sends its receipt to bob, whom we know, and none to carol, whom we do not: a mail to her alone would make her a contact at the gateway; let in, her next line gets one
+} {*}$::mf::common -body {
+    ::cg::hello
+    c setting set -key messages_from_strangers -value 0
+    set k [::tacky::openpgp keygen X carol@example.com]
+    ::cg::says {ann@example.net carol@example.com} [dict create text start] {} {} [list [c ox fingerprint] [dict get $k fpr]]
+    set out {}
+    foreach strangers {0 1} {
+        c setting set -key messages_from_strangers -value $strangers
+        ::cg::feed c [::cg::mail carol@example.com [dict get $k secret] [dict create from {addr carol@example.com name Carol} \
+            to {ann@example.net bob@example.org} text "carol $strangers" request_mdn 1 group [dict create id $::cg::Gid name Team] \
+            autocrypt [::tacky::xmpp::chatmail::autocrypt header carol@example.com [dict get $k public]]]]
+        ::cg::says {ann@example.net carol@example.com} [dict create text "bob $strangers" request_mdn 1]
+        set n [llength [::cg::written]]
+        set last [lindex [::cg::rows c $::cg::Room] end]
+        c message mark_displayed -chat $::cg::Room -id [row_id_of c $::cg::Room [dict get $last timestamp]]
+        ::mf::pump
+        lappend out [lsort [lmap m [lrange [::cg::written] $n end] { xsearch $m mail to -get body }]]
+    }
+    lappend out [::cg::bodies c $::cg::Room] [llength [c chatmail Keys mdn/*]]
+} -result {bob@example.org {bob@example.org carol@example.com} {start {carol 0} {bob 0} {carol 1} {bob 1}} 0}
+
 test chatmail-what-was-dropped-teaches-when-it-comes-again {
     with strangers kept out carol, a member of a group of ours, writes to us alone and starts a group of her own: dropped; let in later, the archive brings both again and they are taken whole: her key, by which we can answer, and the group with its members
 } {*}$::mf::common -body {

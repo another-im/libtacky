@@ -2017,6 +2017,33 @@ test message-resend-plaintext-downgrades \
             wrote [expr {[llength [$::_client conn get_written]] > $before}]
     } -result {enc {} has_body 1 has_enc 0 wrote 1}
 
+test message-resend-plaintext-never-tells-a-file-s-key \
+    {resend -plaintext of an encrypted file, a forwarded one too: refused with why, the row encrypted as it was, nothing written; a file that went up in the clear goes} \
+    {*}$msg_common \
+    -body {
+        set key [string repeat ab 44]
+        set out {}
+        foreach {oid more} [list \
+            oid-f1 [list body "aesgcm://up.example.com/a/x#$key" attachments [list [dict create url "aesgcm://up.example.com/a/x#$key" name x.jpg mime image/jpeg size 10]]] \
+            oid-f2 [list body "see this" forward [dict create name Carol from carol@example.com date 1000000 orig_id x1 orig_sid s1 orig_by {} src_chat carol@example.com src_ts 1000000] \
+                attachments [list [dict create url "aesgcm://up.example.com/a/y#$key" name y.jpg mime image/jpeg size 10]]] \
+            oid-f3 [list body "https://up.example.com/a/z.jpg" attachments [list [dict create url "https://up.example.com/a/z.jpg" name z.jpg mime image/jpeg size 10]]]] {
+            msg_store [list [msg_msg chat_jid alice@example.com from_jid $acc own_id $oid \
+                server_status failed encryption omemo {*}$more]]
+            set ts [dict get [$::_client message messagestore rowByOwnId alice@example.com $oid] timestamp]
+            set before [llength [$::_client conn get_written]]
+            set ::_st {}
+            set tag [tacky listen message <Status> {apply {{ev} { lappend ::_st [dict getdef $ev -error ""] }}}]
+            tacky message resend -acc $acc -chat alice@example.com -id [row_id $acc alice@example.com $ts] -plaintext 1
+            tacky unlisten $tag
+            set r [$::_client message messagestore rowByOwnId alice@example.com $oid]
+            set new [lrange [$::_client conn get_written] $before end]
+            lappend out [list [dict get $r encryption] [dict get $r server_status] [lindex $::_st 0] \
+                [llength $new] [string match *$key* $new]]
+        }
+        set out
+    } -result {{omemo failed {an encrypted file is not sent without encryption} 0 0} {omemo failed {an encrypted file is not sent without encryption} 0 0} {{} pending {} 1 0}}
+
 test message-resend-plaintext-status-carries-stamp \
     {the downgrade rides the <Status>, so the row loses its padlock} \
     {*}$msg_common \

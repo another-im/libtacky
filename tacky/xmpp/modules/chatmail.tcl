@@ -3867,7 +3867,9 @@ tacky::type tacky_chatmail {
 
     # mark_displayed on a mail chat: an encrypted MDN (RFC 8098) to each
     # sender whose messages read to here asked for one, never a XEP-0333
-    # marker (their rows ask for none).
+    # marker (their rows ask for none). None to a member of a group whom the
+    # stranger rule keeps out: a mail to him alone makes him a contact of
+    # ours at the gateway, which cannot see that it is a receipt.
     method Displayed {chat ts} {
         if {[catch {$client message MarkersEnabled} on] || !$on || ![llength [dict keys $St mdn/*]]} return
         set own [if {[$self GidOf $chat] eq ""} {$client bare}]
@@ -3882,7 +3884,7 @@ tacky::type tacky_chatmail {
         }
         dict for {addr ids} $to {
             set jid [$self ContactJid $addr]
-            if {$jid eq ""} continue
+            if {$jid eq "" || [$self KeptOut $addr]} continue
             $self Enqueue [dict create kind mdn chat $jid msgid [$self NewMsgid $jid] mdn_for $ids]
         }
     }
