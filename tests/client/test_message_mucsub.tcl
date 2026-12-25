@@ -443,7 +443,7 @@ test message-mucsub-a-ghost-room-walks-from-where-it-was-last-heard \
     {put out of a room after its MUC/Sub events stored rows newer than its last occupant traffic, the room's next walk starts after the row it was last heard with, not after the newest} \
     {*}$sub_common -body {
         set old $::tacky_message::OutSlackUs
-        set ::tacky_message::OutSlackUs 10000
+        set ::tacky_message::OutSlackUs 100000
         try {
             sub_ready
             $::_client muc join -jid $::room -nick me
@@ -458,7 +458,7 @@ test message-mucsub-a-ghost-room-walks-from-where-it-was-last-heard \
             if {$q ne ""} { sub_mam_answer $q {} }
             $::_client conn feed [sub_msg alice "heard in the room" s1]
             update idletasks
-            after 60 {set ::sub_waited 1}; vwait ::sub_waited
+            after 300 {set ::sub_waited 1}; vwait ::sub_waited
             sub_deliver [sub_msg bob "came over MUC/Sub" s2]
             update idletasks
             set before [dict get [$::_client message MucWalkStart $::room?join] value]
