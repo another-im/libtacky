@@ -471,6 +471,23 @@ test sealed-search-counts-what-cannot-be-read \
         list $hits [sealed_row s1] [expr {$run eq "" ? "" : [dict get $run run crypto]}]
     } -result {{} gone 1}
 
+test sealed-a-page-that-opens-a-row-spans-it \
+    {a page paged back to brings the archive's copy of a sealed row and opens it: the page reaches to that row, so the hole a search left above it goes and the page is answered with it, no further one asked} \
+    {*}$sealed_common -body {
+        sealed_anchor
+        sealed_searchable
+        sealed_peek {{s2 2024-01-02T00:00:00Z plain}}
+        set walk [sealed_iq]
+        sealed_search {{s1 2024-01-01T00:00:00Z once}}
+        tacky_mam_fail $walk remote-server-timeout cancel
+        sealed_stop_short
+        set ::_page none
+        $::_client message history -chat alice@example.com -before [ParseTimestamp 2024-01-02T00:00:00Z] \
+            -command {apply {{rows} { set ::_page [lmap m $rows { list [dict get $m server_id] [dict getdef $m unreadable {}] }] }}}
+        sealed_answer {{s1 2024-01-01T00:00:00Z once}} false
+        set ::_page
+    } -result {{s1 {}}}
+
 # ---- the tail -----------------------------------------------------------------
 
 # Our own account's disco#info, asked since the connect, answered with
