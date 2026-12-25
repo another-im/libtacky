@@ -8411,6 +8411,9 @@ tacky::type tacky_muc {
         # it (message RevertEdit), no row failed.
         if {![catch {$client message RevertEdit $chat $id $condition \
                 [dict get $serr text]} reverted] && $reverted} return
+        # And a retraction (no voice any more): the message is there still.
+        if {![catch {$client message RevertRetraction $chat $id $condition \
+                [dict get $serr text]} reverted] && $reverted} return
         if {!$fromOccupant && [$client has message] && [$self Meant $roomJid]} {
             # The server's word that the room's service is not there: our stay
             # went with it. Out, so the room is joined again (bookmarks), and

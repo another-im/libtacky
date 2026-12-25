@@ -473,6 +473,45 @@ test offline-changes-refused-after-a-restart \
         list [lindex [::oc::bodies $::oc::BOB] 0] $::oc::refused [::oc::kept]
     } -result {mine service-unavailable 0}
 
+foreach {name what restart sm keep} {
+    live "after the server's ack" 0 1 1
+    no-sm "on a stream without XEP-0198" 0 0 1
+    resumed "after a drop and a resume" 2 1 1
+    offline "having waited for a connection over a restart of the app" 1 1 1
+    kept-nothing "preserve_history off" 0 1 0
+} {
+    test offline-changes-a-retraction-refused-$name \
+        "a retraction refused by the peer's server, $what: the row as it was, told as <EditRefused>; the error twice, one from another, and our archive's copy of it change nothing; a new one stands" \
+        {*}$oc_env -body [string map [list @R@ $restart @SM@ $sm @KEEP@ $keep] {
+            if {!@KEEP@} { tacky setting set -key preserve_history -value 0 }
+            ::oc::plain @SM@
+            if {@R@ == 1} { ::oc::down }
+            c message retract -chat $::oc::BOB -id [::oc::id mine]
+            if {@R@ == 1} { ::oc::restart; ::oc::up; ::oc::catchup }
+            set st [lindex [::oc::wire $::oc::BOB] end]
+            if {@SM@} { ::oc::ack }
+            if {@R@ == 2} { c.conn fire_interrupted reset; update; c.conn fire_ready 1; update }
+            set out [list [lindex [::oc::bodies $::oc::BOB] 0]]
+            set id [xsearch $st -get @id]
+            foreach from {mallory@example.com bob@example.com bob@example.com} {
+                c.conn feed [j message -type error -from $from -id $id {
+                    j error -type cancel { j service-unavailable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                }]
+                update
+                lappend out [lindex [::oc::bodies $::oc::BOB] 0] [llength $::oc::refused]
+            }
+            # The next session reads our archive, which has the retraction.
+            ::oc::restart
+            ::oc::up
+            ::oc::catchup [list [::oc::archived $st 7]]
+            lappend out [lindex [::oc::bodies $::oc::BOB] 0]
+            c message retract -chat $::oc::BOB -id [::oc::id mine]
+            update
+            lappend out [lindex [::oc::bodies $::oc::BOB] 0] [::oc::kept]
+        }] -cleanup "catch {tacky setting set -key preserve_history -value 1}; [dict get $oc_env -cleanup]" \
+        -result {{} {} 0 mine 1 mine 1 mine {} 1}
+}
+
 # -- what the archive brings back meanwhile ---------------------------------
 
 foreach {name what then off restart} {

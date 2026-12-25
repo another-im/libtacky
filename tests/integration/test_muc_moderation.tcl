@@ -144,6 +144,38 @@ namespace eval ::test::muc_moderation_int {
                 [expr {[dict get $again -subject] eq $subject}]
         } -result {alice 1 1 1}
 
+    # Refused after it was sent: the others have the message still.
+    test muc-moderation-int-a-retraction-without-voice-is-undone \
+        {moderb writes a line, loses its voice and retracts the line: the room refuses, the row says again what it said, told as EditRefused with the room's condition; with voice back it goes} \
+        {*}$common \
+        -body {
+            variable A
+            variable B
+            variable ROOM
+            set chat $ROOM?join
+            set body "said with voice [clock microseconds]"
+            set find [list apply {{acc chat body} {
+                foreach r [[c $acc] message messagestore rows $chat] { if {[dict get $r body] eq $body} { return $r } }
+            } ::test::muc_moderation_int}]
+            tacky message send -acc $B -chat $chat -body $body
+            waitUntil {[{*}$find $A $chat $body] ne "" && [{*}$find $B $chat $body] ne ""
+                && [dict get [{*}$find $B $chat $body] server_id] ne ""}
+            set id [dict get [{*}$find $B $chat $body] id]
+            lassign [call [c $A] muc role -jid $ROOM -nick bob -role visitor] r1
+            waitUntil {[[c $B] muc my_role -jid $ROOM] eq "visitor"}
+            set ev [awaitEvent message <EditRefused> -acc $B -jid $chat {
+                tacky message retract -acc $B -chat $chat -id $id
+            }]
+            set out [list $r1 [dict get $ev -change] [dict get $ev -condition] [expr {[dict get $ev -id] eq $id}] \
+                [expr {[{*}$find $B $chat $body] ne ""}] [expr {[{*}$find $A $chat $body] ne ""}]]
+            call [c $A] muc role -jid $ROOM -nick bob -role participant
+            waitUntil {[[c $B] muc my_role -jid $ROOM] eq "participant"}
+            awaitEvent message <Retracted> -acc $A -jid $chat {
+                tacky message retract -acc $B -chat $chat -id $id
+            }
+            lappend out [expr {[{*}$find $B $chat $body] eq ""}]
+        } -result {ok retract forbidden 1 1 1 1}
+
     test muc-moderation-int-voice-is-taken-and-given-back \
         {a moderator makes an occupant a visitor and a participant again, and the occupant's own role follows} \
         {*}$common \

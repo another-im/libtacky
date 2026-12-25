@@ -729,6 +729,11 @@ tacky::type tacky_message {
     # Our corrections a bounce may still name (edit, RevertEdit): stanza
     # id -> {chat target_ts edit_ts before at}, the newest EditSendsMax.
     variable EditSends {}
+    # Our retractions a bounce may still name (WireOp, RevertRetraction):
+    # stanza id -> {chat own before quiet at}, the newest EditSendsMax. The
+    # words in `before` go with the entry: when the room shows the
+    # retraction, or BounceWindowUs is over (NoteRetractSend).
+    variable RetractSends {}
     # XEP-0439: the action a peer last pressed of a message of ours, by
     # {chat message_id}, ActionPicksMax at most (ActionSelected); in memory
     # only, nothing stored.
@@ -3953,6 +3958,8 @@ tacky::type tacky_message {
                 if {[$self ActionBounced $chatJid $id $condition [dict get $serr text]]} return
                 # A correction of ours refused: the row back as it was.
                 if {[$self RevertEdit $chatJid $id $condition [dict get $serr text]]} return
+                # A retraction of ours refused: the message is there still.
+                if {[$self RevertRetraction $chatJid $id $condition [dict get $serr text]]} return
                 # The server's own words, when it gave any, are kept with it.
                 $self MarkOutgoingFailed $chatJid $id $condition 1 [dict get $serr text]
             }
@@ -4025,6 +4032,8 @@ tacky::type tacky_message {
     # $selfChat again (a reaction or a correction to ourselves has no row
     # under its id), which fails nothing that is not there.
     method OwnBounceChat {selfChat id} {
+        set chat [$self PatchSendChat $id]
+        if {$chat ne ""} { return $chat }
         if {[$messagestore rowByOwnId $selfChat $id] ne ""} { return $selfChat }
         set chats [$messagestore ownIdChats $id \
             [expr {[tacky::clock microseconds] - $BounceWindowUs}]]
@@ -4196,6 +4205,7 @@ tacky::type tacky_message {
         # not out yet go from there.
         dict for {id r} $ReactionSends { if {[dict get $r chat] eq $from} { dict set ReactionSends $id chat $to } }
         dict for {id e} $EditSends { if {[dict get $e chat] eq $from} { dict set EditSends $id chat $to } }
+        dict for {id e} $RetractSends { if {[dict get $e chat] eq $from} { dict set RetractSends $id chat $to } }
         dict for {o v} $Held { if {[lindex $v 0] eq $from} { dict set Held $o [lreplace $v 0 0 $to] } }
         dict unset PmSeen $from
         dict unset PmSeen $to
@@ -11779,6 +11789,7 @@ tacky::type tacky_message {
         if {$condition eq "unknown"} { set condition delivery }
         if {[$self RevertReaction $chat $id $condition $text]} { return 1 }
         if {[$self RevertEdit $chat $id $condition $text]} { return 1 }
+        if {[$self RevertRetraction $chat $id $condition $text]} { return 1 }
         set row [$messagestore rowByOwnId $chat $id]
         if {$row eq ""} { return 0 }
         if {[dict get $row server_status] ni {pending ""}} { return 1 }
@@ -12342,7 +12353,10 @@ tacky::type tacky_message {
     # The change $id written, as $stanza.
     method WireOp {id stanza} {
         set op [dict get $Ops $id]
-        if {[dict get $op kind] eq "edit"} { $self NoteEditSend $id $op }
+        switch [dict get $op kind] {
+            edit { $self NoteEditSend $id $op }
+            retract { $self NoteRetractSend $id $op }
+        }
         $self OpIsWired $id $stanza
         try {
             $client write $stanza
@@ -12386,7 +12400,7 @@ tacky::type tacky_message {
         set op [dict get $Ops $id]
         set chatJid [dict get $op chat]
         if {[dict get $op kind] eq "edit" && [$self RevertEdit $chatJid $id $condition $text]} return
-        if {[dict get $op kind] eq "retract"} { $self RevertRetraction $id $condition $text; return }
+        if {[dict get $op kind] eq "retract"} { $self RevertRetraction $chatJid $id $condition $text; return }
         jlog warn "message: a change ([dict get $op kind]) in $chatJid not sent ($condition): $text"
         $self DropOp $id
     }
@@ -12411,6 +12425,7 @@ tacky::type tacky_message {
         if {![dict size $Ops] && ![dict size $HeldReactions]} return
         foreach id $ids {
             if {$id eq ""} continue
+            if {[dict exists $RetractSends $id]} { dict set RetractSends $id at [tacky::clock microseconds] }
             # A bounce has its time from here.
             if {[dict exists $EditSends $id]} { dict set EditSends $id at [tacky::clock microseconds] }
             if {[dict exists $ReactionSends $id]} { dict set ReactionSends $id at [tacky::clock microseconds] }
@@ -12422,6 +12437,15 @@ tacky::type tacky_message {
     # A stanza from the archive or a room, by its ids {server own origin}: an
     # id of ours, drawn at random, is on it only when it went.
     method ChangesSeen {ids} {
+        # A retraction the room shows stands, whatever a copy of it meets. (A
+        # one-to-one one in our archive may be refused yet by the peer's server.)
+        if {[dict size $RetractSends]} {
+            foreach id [lrange $ids 1 2] {
+                if {[dict exists $RetractSends $id] && [IsRoomChatJid [dict get $RetractSends $id chat]]} {
+                    dict unset RetractSends $id
+                }
+            }
+        }
         if {![dict size $Ops] && ![dict size $HeldReactions]} return
         $self ChangesDone [lsort -unique [lrange $ids 1 2]]
     }
@@ -13401,6 +13425,18 @@ tacky::type tacky_message {
         if {$id eq "" || $roomJid eq "" || ![$client has muc]} { return 0 }
         # A press of ours to an occupant (select_action): no row to fail, told.
         if {[$self ActionPmBounced $roomJid $fromNick $stanza]} { return 1 }
+        # A correction or a retraction of one: undone, whoever the error is
+        # from, the room or the occupant.
+        set chat [$self PatchSendChat $id]
+        if {$chat ne "" && [IsMucChatJid $chat] && ![IsRoomChatJid $chat]
+                && [jid norm [jid bare $chat]] eq $roomJid
+                && ($fromNick eq "" || [jid resource $chat] eq $fromNick)} {
+            set serr [stanza_error $stanza]
+            set condition [dict get $serr condition]
+            if {$condition eq "unknown"} { set condition delivery }
+            if {[$self RevertEdit $chat $id $condition [dict get $serr text]]
+                    || [$self RevertRetraction $chat $id $condition [dict get $serr text]]} { return 1 }
+        }
         set chat ""
         foreach c [$messagestore ownIdChats $id \
                 [expr {[tacky::clock microseconds] - $BounceWindowUs}]] {
@@ -14675,6 +14711,13 @@ tacky::type tacky_message {
             || ([dict exists $Held [dict get $row own_id]] && [dict get $row raw_xml] eq "")}
     }
 
+    # The chat of our correction or retraction $id, "" for no such one.
+    method PatchSendChat {id} {
+        foreach d [list $EditSends $RetractSends $Ops] {
+            if {[dict exists $d $id]} { return [dict get $d $id chat] }
+        }
+    }
+
     # Our correction $id is with the session: what a bounce of it undoes.
     method NoteEditSend {id op} {
         set row [$messagestore rowByOwnId [dict get $op chat] [dict get $op own]]
@@ -14724,26 +14767,57 @@ tacky::type tacky_message {
         return 1
     }
 
-    # Our retraction $id did not go and will not: the row reads again as it
-    # did, told as RevertEdit tells it. Where its words are gone (kept in
-    # memory by an earlier run) it stays a tombstone, and is told all the same.
-    method RevertRetraction {id condition text} {
-        set op [dict get $Ops $id]
-        set chatJid [dict get $op chat]
-        set before [dict getdef $op before [dict getdef $OpWords $id {}]]
-        $self DropOp $id
-        jlog warn "message: a retraction in $chatJid not sent ($condition): $text"
-        set row [$messagestore rowByOwnId $chatJid [dict getdef $op own ""]]
-        if {$row eq "" || ![dict get $row retracted]} return
+    # Our retraction $id is with the session: what a bounce of it undoes.
+    method NoteRetractSend {id op} {
+        set own [dict getdef $op own ""]
+        if {$own eq ""} return
+        set now [tacky::clock microseconds]
+        dict for {old e} $RetractSends {
+            if {[dict get $e at] < $now - $BounceWindowUs} { dict unset RetractSends $old }
+        }
+        dict set RetractSends $id [dict create chat [dict get $op chat] own $own \
+            before [dict getdef $op before [dict getdef $OpWords $id {}]] \
+            quiet [dict getdef $op quiet 0] at $now]
+        if {[dict size $RetractSends] > $EditSendsMax} { DropOldestKey RetractSends }
+    }
+
+    # Our retraction $id did not go and will not, or was refused (an error
+    # naming it from the chat it went to, within BounceWindowUs): the row
+    # reads again as it did, told as RevertEdit tells it. Where its words are
+    # gone (kept in memory by an earlier run) it stays a tombstone, and is
+    # told all the same. Nothing where a moderator took the message back
+    # meanwhile, or the room has shown the retraction (ChangesSeen). The copy
+    # our archive keeps of a refused one is not applied when it is read
+    # (ReadPatch), by its id, an alias of the row. 1 when $id was such a
+    # retraction, else 0.
+    method RevertRetraction {chatJid id condition text} {
+        set late 1
+        if {[dict exists $Ops $id] && [dict get $Ops $id kind] eq "retract"
+                && [string equal -nocase [dict get $Ops $id chat] $chatJid]} {
+            $self NoteRetractSend $id [dict get $Ops $id]
+            $self DropOp $id
+            set late 0
+        }
+        if {![dict exists $RetractSends $id]} { return [expr {!$late}] }
+        set e [dict get $RetractSends $id]
+        if {[string tolower [dict get $e chat]] ne [string tolower $chatJid]} { return 0 }
+        dict unset RetractSends $id
+        if {$late && [dict get $e at] < [tacky::clock microseconds] - $BounceWindowUs} { return 1 }
+        jlog warn "message: a retraction in $chatJid not sent, or refused ($condition): $text"
+        set row [$messagestore rowByOwnId $chatJid [dict get $e own]]
+        if {$row eq "" || ![dict get $row retracted] || [dict get $row moderated_by] ne ""} { return 1 }
         set ts [dict get $row timestamp]
+        set before [dict get $e before]
         if {[llength $before] && [$messagestore revertRetractAt $chatJid $ts $before] ne ""} {
+            $messagestore addAlias $chatJid $id [dict get $e own]
             # A caption's words are its media row's.
             set at [dict getdef $row attached_ts 0]
             $self EmitMessagePatch $chatJid [if {$at ne "" && $at != 0} {string cat $at} else {string cat $ts}]
         }
-        if {[dict getdef $op quiet 0]} return
+        if {[dict get $e quiet]} { return 1 }
         $client emit message <EditRefused> -jid $chatJid -timestamp $ts -change retract \
             -condition $condition -error [if {$text ne ""} {string cat $text} else {string cat $condition}]
+        return 1
     }
 
     # retract -chat $chatJid -id $id
@@ -19046,6 +19120,13 @@ tacky::type tacky_message {
             return [dict create verdict drop timestamp $ts]
         }
         if {$retract ne ""} {
+            # Our own that was refused (RevertRetraction): the message stands.
+            if {![IsRoomChatJid $chatJid] && [lindex $ids 1] ne ""
+                    && [$messagestore aliasOf $chatJid [lindex $ids 1]] ne ""} {
+                return [dict create verdict drop timestamp $ts]
+            }
+            # (The archive's copy of one still out says no more than we know.)
+            if {[dict exists $RetractSends [lindex $ids 1]]} { dict set retract ours [lindex $ids 1] }
             return [dict create verdict retract timestamp $ts {*}$retract]
         }
         set sources [$self ParseLateSources $chatJid $msgNode]
@@ -20284,6 +20365,12 @@ tacky::type tacky_message {
         set targetTs [$self Retract $chatJid $rowTs [dict get $verdict timestamp] $by $reason]
         # Taken back by this one, whatever becomes of ours that waits.
         if {$row ne "" && [dict get $row own_id] ne ""} {
+            dict for {id e} $RetractSends {
+                if {[dict get $e chat] eq $chatJid && [dict get $e own] eq [dict get $row own_id]
+                        && [dict getdef $verdict ours ""] ne $id} {
+                    dict unset RetractSends $id
+                }
+            }
             dict for {id op} $Ops {
                 if {[dict get $op kind] ne "retract" || [dict get $op chat] ne $chatJid
                         || [dict getdef $op own ""] ne [dict get $row own_id]} continue

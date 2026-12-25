@@ -35,7 +35,7 @@ proc ro::reset {} {
     variable st
     array unset st
     array set st {svc up archive 1 member 0 echo 1 in 0 at 0 took {} joins 0 sid 0 old {} mux 0 sealed 0
-        subject 1 stamps {} history {} gone remote-server-not-found pings 0 never 0 refusals 0 pinged "" refusal {not-acceptable modify "You are not in this room: join it first."}}
+        mute {} muteFrom {} subject 1 stamps {} history {} gone remote-server-not-found pings 0 never 0 refusals 0 pinged "" refusal {not-acceptable modify "You are not in this room: join it first."}}
     set ::ro::oldMono $::tacky_muc::MonoCmd
     set ::tacky_muc::MonoCmd {tacky::clock milliseconds}
     set ::ro::oldSpread $::tacky_bookmarks::JoinSpread
@@ -154,6 +154,8 @@ proc ro::message {s to id} {
     variable st; variable ROOM
     if {[xsearch $s -get @type] ni {groupchat chat}} return
     if {$st(svc) eq "away"} { return [err message $to $id $st(gone)] }
+    # No voice: {CONDITION TYPE TEXT}, from the room or, for a PM, muteFrom.
+    if {$st(mute) ne ""} { return [err message [if {$st(muteFrom) ne ""} {set st(muteFrom)} else {set ROOM}] $id {*}$st(mute)] }
     if {$st(sealed) && [xsearch $s body] ne ""} {
         return [err message $ROOM $id not-acceptable modify "This channel is end-to-end encrypted"]
     }
@@ -1130,13 +1132,131 @@ test room-out-reaction-and-edit-undone \
         list $during [lmap r [ro::rows] { lindex $r 0 }] $::got $mine [ro::took]
     } -result {{a b2 {}} {a b c} {{edit Banned} {retract Banned} {reaction Banned}} {} {a b c}}
 
+# A retraction that went and was refused (finding 99): the others have the
+# message still, so the row reads again as before and the host is told.
+proc ro::retractRefused {chat body {from ""}} {
+    variable st; variable ROOM
+    set ::got {}
+    tacky listen message <EditRefused> {apply {{ev} {
+        lappend ::got [dict get $ev -change] [dict get $ev -condition] [dict get $ev -error] [expr {[dict get $ev -id] ne ""}]
+    }}}
+    set st(mute) {forbidden auth "Visitors may not write"}
+    set st(muteFrom) $from
+    set ::rid [lindex [lmap r [c message messagestore rows $chat] {
+        if {[dict get $r body] ne $body} continue; dict get $r id }] 0]
+    c message retract -chat $chat -id $::rid
+}
+foreach {name what mux inside} {
+    room "in a room" 0 1
+    channel "in a MUX channel" 1 1
+    member-outside "in a MUX channel written to from outside" 1 0
+} {
+    test room-out-retraction-refused-$name \
+        "a retraction $what, our voice gone: the row says again what it said, told once as <EditRefused> with the room's words; the same error again changes nothing; one made with our voice back goes" \
+        {*}$ro_env -body [string map [list @MUX@ $mux @IN@ $inside] {
+            if {@MUX@} { ro::muxRoom 1 }
+            ro::enter
+            ro::say said
+            if {!@IN@} {
+                set ::ro::st(in) 0
+                c muc leave -jid $::ro::ROOM
+                ro::run
+            }
+            ro::retractRefused $::ro::CHAT said
+            set out [list [ro::rows]]
+            ro::run
+            lappend out [ro::rows] $::got
+            set id [xsearch [lindex [lmap s [c.conn get_written] { if {[xsearch $s retract] eq ""} continue; set s }] end] -get @id]
+            ro::err message $::ro::ROOM $id forbidden auth again
+            lappend out [ro::rows] [llength $::got]
+            set ::ro::st(mute) ""
+            if {@IN@} {
+                c message retract -chat $::ro::CHAT -id $::rid
+                ro::run
+                lappend out [ro::rows] [llength $::got]
+            }
+            set out
+        }] -result [list {{{} {} {}}} {{said {} {}}} {retract forbidden {Visitors may not write} 1} {{said {} {}}} 4 \
+            {*}[if {$inside} {list {{{} {} {}}} 4}]]
+}
+
+test room-out-retraction-shown-then-refused \
+    {an error naming a retraction the room has shown already (a second copy of it, a resumed stream's) changes nothing} \
+    {*}$ro_env -body {
+        ro::enter
+        ro::say said
+        ro::retractRefused $::ro::CHAT said
+        set s [lindex [c.conn get_written] end]
+        set id [xsearch $s -get @id]
+        # Not answered by the room of the rig: shown, then refused.
+        set ::ro::st(at) [llength [c.conn get_written]]
+        c.conn feed [dict replace [j message -type groupchat -from $::ro::ROOM/me -id $id {
+            foreach n [dict get $s children] { j #as-is $n }
+            j stanza-id -ns urn:xmpp:sid:0 -id sid9 -by $::ro::ROOM
+        }]]
+        ro::err message $::ro::ROOM $id forbidden auth late
+        list [ro::rows] $::got
+    } -result {{{{} {} {}}} {}}
+
+test room-out-retraction-refused-while-not-in \
+    {the refusal comes when the stream has dropped, was resumed or replaced, and we are not in the room: undone and told} \
+    {*}$ro_env -body {
+        ro::enter
+        ro::say said
+        ro::retractRefused $::ro::CHAT said
+        set id [xsearch [lindex [c.conn get_written] end] -get @id]
+        set ::ro::st(at) [llength [c.conn get_written]]
+        ro::ack
+        ro::restart away
+        ro::err message $::ro::ROOM $id forbidden auth late
+        list [ro::rows] $::got
+    } -result {{{said {} {}}} {retract forbidden late 1}}
+
+test room-out-retraction-refused-taken-back-by-a-moderator \
+    {a moderator took the message back meanwhile: it stays so, and nothing is told} \
+    {*}$ro_env -body {
+        ro::enter
+        ro::say said
+        ro::retractRefused $::ro::CHAT said
+        c message Retract $::ro::CHAT [dict get [lindex [c message messagestore rows $::ro::CHAT] end] timestamp] "" $::ro::ROOM/mod spam
+        ro::run
+        list [ro::rows] $::got
+    } -result {{{{} {} {}}} {}}
+
+foreach {name from} {the-room {} the-occupant room@muc.example.com/other} {
+    foreach change {retract edit} {
+        test room-out-pm-$change-refused-by-$name \
+            "a private message's $change refused, the error from [string map {- { }} $name]: undone and told" \
+            {*}$ro_env -body [string map [list @FROM@ [list $from] @CHANGE@ $change] {
+                ro::enter
+                set chat $::ro::ROOM/other
+                c message send -chat $chat -body said
+                ro::run
+                ro::ack
+                if {"@CHANGE@" eq "retract"} {
+                    ro::retractRefused $chat said @FROM@
+                } else {
+                    set ::got {}
+                    tacky listen message <EditRefused> {apply {{ev} {
+                        lappend ::got [dict get $ev -change] [dict get $ev -condition] [dict get $ev -error] [expr {[dict get $ev -id] ne ""}]
+                    }}}
+                    set ::ro::st(mute) {forbidden auth "Visitors may not write"}
+                    set ::ro::st(muteFrom) @FROM@
+                    c message edit -chat $chat -id [dict get [lindex [c message messagestore rows $chat] end] id] -body other
+                }
+                ro::run
+                list [ro::rows $chat] $::got
+            }] -result [list {{said {} {}}} [list $change forbidden {Visitors may not write} 1]]
+    }
+}
+
 # The client started again: another process on the same store.
 proc ro::newProcess {} {
     c.conn fire_disconnect gone
     variable st
     set st(in) 0
     c message DropRoomWaits
-    foreach v {RoomCopies RoomMarks RoomHas WiredNow PmWaiting Held Ops OpWired OpState HeldReactions EditSends ReactionSends} {
+    foreach v {RoomCopies RoomMarks RoomHas WiredNow PmWaiting Held Ops OpWired OpState HeldReactions EditSends RetractSends ReactionSends} {
         set [c message info vars $v] {}
     }
     c message ReadHeldReactions
