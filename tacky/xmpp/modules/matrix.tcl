@@ -301,6 +301,9 @@ namespace eval ::tacky::xmpp::client::matrix {
     variable SAS_OPEN_USER 3
     variable SAS_OPEN_MAX 20
     variable SAS_KEEP_MS 600000
+    # How many devices are claimed for, given a session or written to in one
+    # turn of the event loop.
+    variable OLM_SLICE 20
     # At most this many Olm sessions are kept with one device.
     variable OLM_MAX 5
     # A thumbnail up to this many bytes goes with a file (thumbnail_file).
@@ -1932,7 +1935,9 @@ tacky::type tacky_matrix {
 
     # Olm-encrypt TYPE CONTENT for the device (mxid, dev) we hold a session
     # with: {key ciphertext-object-entry} or "" when there is none.
-    method OlmEncryptFor {mxid dev etype content} {
+    # OPSVAR given: the ratchet's op is left there for the caller, who stores
+    # it before the message goes.
+    method OlmEncryptFor {mxid dev etype content {opsVar ""}} {
         set d [$self Get device/$mxid/$dev]
         if {$d eq ""} { return "" }
         set curve [dict get $d curve25519]
@@ -1945,7 +1950,12 @@ tacky::type tacky_matrix {
         set enc [::tacky::olm session encrypt $h [encoding convertto utf-8 $plain]]
         set op [$self SessionOp $key $h $mxid $dev]
         ::tacky::olm session free $h
-        $store commit [list $op]
+        if {$opsVar ne ""} {
+            upvar 1 $opsVar ops
+            lappend ops $op
+        } else {
+            $store commit [list $op]
+        }
         ::tacky::xmpp::matrix::olm_event [dict get $id curve25519] $curve \
             [dict get $enc type] [dict get $enc body]
     }
@@ -1963,25 +1973,32 @@ tacky::type tacky_matrix {
         $self Claim $need [mymethod OnEnsureClaimed $need $cmd]
     }
 
-    method OnEnsureClaimed {need cmd claimed} {
-        set got {}
-        foreach c $claimed {
+    method OnEnsureClaimed {need cmd claimed {got {}}} {
+        set ops {}
+        set curves {}
+        foreach c [lrange $claimed 0 $::tacky::xmpp::client::matrix::OLM_SLICE-1] {
             lassign $c m d key
             set dev [$self Get device/$m/$d]
-            if {[catch {::tacky::olm session outbound $Acc [dict get $dev curve25519] $key} h]} {
-                jlog inform "matrix: no Olm session with $m $d: $h"
+            if {$dev eq "" || [catch {::tacky::olm session outbound $Acc [dict get $dev curve25519] $key} h]} {
+                jlog inform "matrix: no Olm session with $m $d: [expr {$dev eq "" ? "the device is gone" : $h}]"
                 continue
             }
             set sid [::tacky::olm session id $h]
-            set op [$self SessionOp olm/[dict get $dev curve25519]/$sid $h $m $d]
+            lappend ops [$self SessionOp olm/[dict get $dev curve25519]/$sid $h $m $d]
             ::tacky::olm session free $h
-            $store commit [list $op]
-            $self PruneOlm [dict get $dev curve25519]
-            lappend got $m/$d
+            lappend curves [dict get $dev curve25519]
+            dict set got $m/$d 1
+        }
+        if {[llength $ops]} { $store commit $ops }
+        foreach curve $curves { $self PruneOlm $curve }
+        set claimed [lrange $claimed $::tacky::xmpp::client::matrix::OLM_SLICE end]
+        if {[llength $claimed]} {
+            $self Later OnEnsureClaimed $need $cmd $claimed $got
+            return
         }
         set missing {}
         foreach {m d} $need {
-            if {"$m/$d" ni $got} { lappend missing $m $d }
+            if {![dict exists $got $m/$d]} { lappend missing $m $d }
         }
         {*}$cmd $missing
     }
@@ -2009,27 +2026,45 @@ tacky::type tacky_matrix {
         $self EnsureOlm $devs [mymethod OnSendOlmReady $devs $etype [$self Hold $content] $cmd]
     }
 
-    # TOK holds the content (Hold).
+    # TOK holds the content (Hold). More devices than OLM_SLICE are gone
+    # through in slices, the event loop free between them (a room of five
+    # hundred with two devices each stopped it for over a second): UNREACHED
+    # and FAILED are those of the slices before. A slice's ratchets are
+    # stored in one commit, before its messages go. The stream lost on the
+    # way (another PoolGen), those left count as failed.
     method OnSendOlmReady {devs etype tok cmd missing} {
-        set content [$self Take $tok]
         set skip [dict create]
         foreach {m d} $missing { dict set skip $m/$d 1 }
+        set left {}
+        foreach {m d} $devs { if {![dict exists $skip $m/$d]} { lappend left $m $d } }
+        $self OlmSlice $left $etype $tok $cmd $PoolGen $missing {}
+    }
+    method OlmSlice {devs etype tok cmd gen unreached failed} {
+        if {$gen != $PoolGen} {
+            lappend failed {*}$devs
+            set devs {}
+        }
+        set n [expr {2 * $::tacky::xmpp::client::matrix::OLM_SLICE}]
+        set content [dict getdef $Held $tok ""]
         set msgs {}
-        set unreached $missing
-        foreach {m d} $devs {
-            if {[dict exists $skip $m/$d]} continue
-            set ev [$self OlmEncryptFor $m $d $etype $content]
+        set ops {}
+        foreach {m d} [lrange $devs 0 $n-1] {
+            set ev [$self OlmEncryptFor $m $d $etype $content ops]
             if {$ev eq ""} {
                 lappend unreached $m $d
                 continue
             }
             lappend msgs [list $m $d $ev]
         }
-        if {$cmd eq ""} {
-            $self ToDevice m.room.encrypted $msgs
+        if {[llength $ops]} { $store commit $ops }
+        if {[llength $msgs]} { lappend failed {*}[$self ToDeviceNative m.room.encrypted $msgs] }
+        set devs [lrange $devs $n end]
+        if {[llength $devs]} {
+            $self Later OlmSlice $devs $etype $tok $cmd $gen $unreached $failed
             return
         }
-        $self ToDevice m.room.encrypted $msgs [list {*}$cmd $unreached]
+        $self Take $tok
+        if {$cmd ne ""} { {*}$cmd $unreached $failed }
     }
 
     # =====================================================================
@@ -4613,13 +4648,18 @@ tacky::type tacky_matrix {
             $self PlanEncrypt $chat $job $room {}
             return
         }
-        $self SendOlm $targets m.room_key $content [mymethod Via PlanShared $chat [$self Hold $job] $room $targets]
+        $self SendOlm $targets m.room_key $content [mymethod Via PlanShared $chat [$self Hold $job] $room $targets $PoolGen]
     }
 
     # The room key went out: a device is marked as having it only when its
     # iq was taken (FAILED, those refused, get it at the next send); one
     # with no Olm session (UNREACHED) is told m.no_olm.
-    method PlanShared {chat job room targets unreached {failed {}}} {
+    # Sharing takes turns of the event loop: what changed meanwhile counts.
+    # With the stream GEN gone, the job, still at the head, is planned anew
+    # at the next connect; with a member or a device gone or left out since,
+    # the session is not the one to write under, and another is shared.
+    method PlanShared {chat job room targets gen unreached {failed {}}} {
+        if {$gen != $PoolGen || !$Live} return
         set o [$self Get megolm_out/$room]
         set shared [dict getdef $o shared {}]
         set miss [dict create]
@@ -4633,6 +4673,10 @@ tacky::type tacky_matrix {
             set id [::tacky::olm account identity $Acc]
             set w [::tacky::xmpp::matrix::withheld $room [dict get $o sid] [dict get $id curve25519] m.no_olm]
             $self ToDevice m.room_key.withheld [lmap {m d} $unreached { list $m $d $w }]
+        }
+        if {[dict get [$self Outbound $room] sid] ne [dict get $o sid]} {
+            $self PlanSession $chat $job $room 1
+            return
         }
         $self PlanEncrypt $chat $job $room $unreached
     }
@@ -7821,7 +7865,14 @@ tacky::type tacky_matrix {
     method ClaimNative {devs cmd} {
         set tok [incr ClaimSeq]
         dict set ClaimWait $tok [dict create left [expr {[llength $devs] / 2}] out {} cmd $cmd]
-        foreach {m d} $devs {
+        $self ClaimSlice $tok $devs
+    }
+    method ClaimSlice {tok devs} {
+        # (A new session's claims are its own: ClaimWait was emptied.)
+        if {![dict exists $ClaimWait $tok]} return
+        set n [expr {2 * $::tacky::xmpp::client::matrix::OLM_SLICE}]
+        if {[llength $devs] > $n} { $self Later ClaimSlice $tok [lrange $devs $n end] }
+        foreach {m d} [lrange $devs 0 $n-1] {
             set jid [$self JidOf $m]
             if {$jid eq ""} { $self ClaimLive $tok $m $d; continue }
             if {![$self IsMatrix $jid]} {

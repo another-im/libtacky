@@ -170,10 +170,33 @@ foreach size [::bench::megolm::env MEGOLM_ROOMS {2 50 500}] {
                 if {![llength $w]} break
             }
         }
+        # The longest the event loop stood still meanwhile, by a timer of 1 ms.
+        set ::bench::last [clock microseconds]
+        set ::bench::stall 0
+        proc ::bench::beat {} {
+            set now [clock microseconds]
+            set ::bench::stall [expr {max($::bench::stall, $now - $::bench::last)}]
+            set ::bench::last $now
+            set ::bench::timer [after 1 ::bench::beat]
+        }
+        ::bench::beat
+        set ::bench::gone 0
         ::bench::megolm::measure "room $size: our line that shares the key" 1 {
             c message send -chat $room?join -body "first"
-            eval $go
+            while {!$::bench::gone} {
+                vwait ::bench::last
+                set w [c conn get_written]
+                c conn clear
+                # The peer's part in slices too, so its cost is no stop of ours.
+                foreach s $w {
+                    if {[dict get $s tag] eq "iq"} { after 0 [list ::mgx::iq c $s] }
+                    if {[dict get $s tag] eq "message" && [xsearch $s event -get node] ne ""} { set ::bench::gone 1 }
+                }
+            }
         }
+        after cancel $::bench::timer
+        puts stderr [format "bench: room %d: the longest stop of the loop %19.1f ms" $size [expr {$::bench::stall / 1000.0}]]
+        eval $go
         set n 20
         ::bench::megolm::measure "room $size: our next lines" $n {
             for {set i 0} {$i < $n} {incr i} { c message send -chat $room?join -body "line $i"; update; c conn clear }

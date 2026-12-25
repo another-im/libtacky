@@ -967,4 +967,71 @@ test guard-a-chats-trust-follows-its-devices \
         lappend out [eval $word]
     } -result {unverified mixed verified mixed verified}
 
+# SCRIPT with one device a turn of the loop.
+proc ::mgx::sliced {script} {
+    set keep $::tacky::xmpp::client::matrix::OLM_SLICE
+    set ::tacky::xmpp::client::matrix::OLM_SLICE 1
+    try { uplevel 1 $script } finally { set ::tacky::xmpp::client::matrix::OLM_SLICE $keep }
+}
+# C's line BODY to ROMEO under a new session, stopped once the first of the
+# two devices it is shared with has its message.
+proc ::mgx::halfShared {body} {
+    set k megolm_out/[c matrix RoomOf $::mgx::ROMEO]
+    c matrix Put $k [dict replace [c matrix Get $k] members_changed 1]
+    set ::mgx::Wire {}
+    c message send -chat $::mgx::ROMEO -body $body
+    for {set i 0} {$i < 50 && ![llength [lsearch -all -inline [c conn get_written] {*m.room.encrypted*}]]} {incr i} { update idletasks }
+    llength [lsearch -all -inline [c conn get_written] {*m.room.encrypted*}]
+}
+
+test guard-a-key-shared-in-slices-goes-before-its-line \
+    {one device a turn: the line goes after every device has its key, and both read it} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        c message send -chat $::mgx::ROMEO -body "zero"
+        ::mgx::pump
+        ::mgx::sliced {
+            set out [::mgx::halfShared "one"]
+            ::mgx::pump
+        }
+        set order {}
+        foreach w $::mgx::Wire {
+            lassign $w who s
+            if {$who ne "c"} continue
+            if {[xsearch $s to-device -get node] ne ""} { lappend order key }
+            if {[xsearch $s event -get node] ne ""} { lappend order line }
+        }
+        list $out $order [lindex [::mgx::bodies d $::mgx::JULIET] end] [lindex [::mgx::bodies e $::mgx::ROMEO] end]
+    } -result {1 {key key line} one one}
+
+test guard-who-is-left-out-while-a-key-is-shared-reads-nothing-of-the-line \
+    {romeo's device is blocked when the key has gone to the first of the two: the line goes once, under a session he has no key of} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        c message send -chat $::mgx::ROMEO -body "zero"
+        ::mgx::pump
+        ::mgx::sliced {
+            ::mgx::halfShared "one"
+            c matrix trust -mxid [::mgx::mxid d] -device [::mgx::dev d] -trust blocked
+            ::mgx::pump
+        }
+        list [llength [::mgx::wrote c event $::mgx::NS]] [expr {"one" in [::mgx::bodies d $::mgx::JULIET]}] \
+            [lindex [::mgx::bodies e $::mgx::ROMEO] end]
+    } -result {1 0 one}
+
+test guard-a-line-whose-key-was-half-shared-as-the-stream-ended-goes-once \
+    {the stream ends between two slices: the line goes at the next connect, once, and both read it} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        c message send -chat $::mgx::ROMEO -body "zero"
+        ::mgx::pump
+        ::mgx::sliced {
+            ::mgx::halfShared "one"
+            ::mgx::offline c
+            ::mgx::up c
+        }
+        list [llength [::mgx::wrote c event $::mgx::NS]] [::mgx::bodies d $::mgx::JULIET] [::mgx::bodies e $::mgx::ROMEO] \
+            [lmap r [::mgx::rows c $::mgx::ROMEO] { dict get $r server_status }]
+    } -result {1 {zero one} {zero one} {{} {}}}
+
 cleanupTests
