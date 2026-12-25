@@ -55,6 +55,8 @@ proc album_join {room nick} {
     # has: one never heard takes nothing with content until it has
     # (test_room_unheard.tcl).
     if {[$::_client muc KeptFeatures $room] eq ""} { $::_client muc KeepFeatures $room {muc_open} }
+    # On a live stream: what is uploaded with none waits for the next one.
+    if {[$::_client conn connected_since] == 0} { $::_client conn fire_ready 0; update }
     $::_client muc join -jid $room -nick $nick
     $::_client conn feed [j presence -from $room/$nick {
         j x -ns http://jabber.org/protocol/muc#user {

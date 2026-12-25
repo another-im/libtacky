@@ -1692,6 +1692,44 @@ test room-unheard-rejoined-room-that-hides-from-outside {an open room was made p
         lappend out [::t::sealed] [::t::clearBodies]
     } -result {0 1 {}}
 
+test room-unheard-changed-gateway-room-holds-nothing {a gateway's open room changes (104) and then answers errors alone: OMEMO never goes there, so a line written after that goes, and does not wait for a word that never comes} \
+    {*}$::t::common -body {
+        ::t::inOpen
+        oo::objdefine c.omemo { method GatewayMemory {room} { return 1 }; export GatewayMemory }
+        ::t::says104
+        ::t::roomRefuses service-unavailable
+        c message send -chat $::t::ROOM?join -body "XYZZY-line"
+        ::t::settle
+        list [c muc Restating $::t::ROOM] [::t::clearBodies]
+    } -result {0 XYZZY-line}
+
+test room-unheard-file-written-while-offline {a file for an open room written while there is no stream: nothing goes up before we are back in it and it has said what it is; open, it goes up in the clear, private, it does not} \
+    {*}$::t::common -body {
+        set out {}
+        ::t::inOpen
+        foreach says {PUBLIC PRIVATE} {
+            c conn fire_disconnect "the link is gone"
+            ::t::settle
+            c conn clear
+            set ::t::uploads {}
+            array unset ::t::answered *
+            # (The mock keeps the time of its last sign-in.)
+            set ::t::since [c conn connected_since]
+            oo::objdefine c.conn { method connected_since {args} { return $::t::since }; export connected_since }
+            set ::t::since 0
+            ::t::fileTo XYZZY-file.png
+            lappend out [llength $::t::uploads]
+            set ::t::since [tacky::clock milliseconds]
+            ::t::up
+            ::t::joinOut
+            ::t::joinIn
+            lappend out [llength $::t::uploads]
+            ::t::plainSays [set ::t::$says]
+            lappend out [lmap u $::t::uploads { string is true -strict [dict get $u -encrypt] }]
+        }
+        set out
+    } -result {0 0 0 0 0 1}
+
 test room-unheard-album-after-a-reconnect {an album sent while a rejoined open room is asked what it is: still open, it goes as an open room's album, one row, its files up in the clear after the answer; private now, it fails with a word and nothing went up} \
     {*}$::t::common -body {
         set out {}
