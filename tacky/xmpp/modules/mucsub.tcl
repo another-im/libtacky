@@ -474,6 +474,7 @@ tacky::type tacky_mucsub {
                     $self Gone $room server
                 }
             }
+            if {[$client has message]} { $client message DropUnlisted $service [dict keys $listed] }
         }
     }
 
@@ -687,6 +688,29 @@ tacky::type tacky_mucsub {
                 -command [mymethod OnUnknownListed $room $service]
         }
         set Unknown($room) $u
+        return 1
+    }
+
+    # message.tcl HoldUnlisted: our archive has an event of $room, which our
+    # rows do not list. 1 when the room may be one of ours: a MUX channel we
+    # know or by its address one of a room we are in, or a room of a MUC/Sub
+    # service of our domain's. That service is asked for our subscriptions,
+    # by OnUnknown's measure.
+    method Ask {room} {
+        set service [jid domain $room]
+        if {![$self IsOurService $service] && ![$self IsKnownMux $room]
+                && (![$client has mux] || [catch {$client mux MemberRoomFor $room} in] || $in eq "")} { return 0 }
+        set u [expr {[info exists Unknown($room)] ? $Unknown($room) : {at 0 asking 0 held {} over 0}}]
+        set now [tacky::clock seconds]
+        if {![dict get $u asking] && $now - [dict get $u at] >= $UNKNOWN_ASK_SECS} {
+            # One question a service: its answer lists every room.
+            foreach other [array names Unknown] {
+                if {[jid domain $other] eq $service && [dict get $Unknown($other) asking]} { return 1 }
+            }
+            set Unknown($room) [dict replace $u asking 1 at $now]
+            $client iq request -type get -to $service -payload [j subscriptions -ns $NS] \
+                -command [mymethod OnUnknownListed $room $service]
+        }
         return 1
     }
 

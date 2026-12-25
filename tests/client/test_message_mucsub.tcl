@@ -278,6 +278,49 @@ test message-mucsub-archived-event-of-an-unsubscribed-room-is-not-unwrapped \
         llength [sub_rows $::room?join]
     } -result {0}
 
+# A channel made while the app was off (finding 101): its event is in our
+# archive, and the service's list, which names it, comes after the page.
+test message-mucsub-archived-event-before-the-subscription-is-known \
+    {an archived mucsub event of a room not listed yet waits: the list that names the room files it once and tells of it, the mention rings; one the list does not name is let go} \
+    {*}$sub_common -body {
+        mockmucsub::subscribe $::room ""
+        tacky setting set -key notify_floor -value 1
+        tacky setting set -key muc_legacy_mentions -value 1
+        set ::rung {}
+        tacky listen notify <Notify> {apply {{ev} { lappend ::rung [dict get $ev -jid] [dict get $ev -body] [dict get $ev -mention] }}}
+        set ::done {}
+        tacky listen message <CatchupDone> {apply {{ev} { if {[dict get $ev -jid] ne ""} { lappend ::done [dict get $ev -jid] [dict get $ev -count] } }}}
+        sub_ready
+        set other [dict replace [sub_archived_event [sub_msg alice "not ours" r7]] \
+            attrs [list from other@muc.example.com to $::acc]]
+        sub_mam_answer [sub_mam_iq] [list u7 $other u8 [sub_archived_event [sub_msg alice "me: while away" r8 -origin a-8]]]
+        set before [list [llength [sub_rows $::room?join]] $::rung [dict size [set [$::_client message info vars Unlisted]]]]
+        mockmucsub::subscribe $::room me
+        $::_client mucsub Replace [list muc.example.com [list [dict create jid $::room nick me events messages]]]
+        sub_answer_info
+        update
+        $::_client notify ReleaseHeld
+        list $before [lmap m [sub_rows $::room?join] { dict get $m content body }] $::done $::rung \
+            [dict size [set [$::_client message info vars Unlisted]]] [llength [sub_rows other@muc.example.com?join]]
+    } -result {{0 {} 2} {{me: while away}} {room@muc.example.com?join 1} {room@muc.example.com?join {me: while away} 1} 0 0}
+
+test message-mucsub-archived-events-before-the-subscription-are-bounded \
+    {no more than UnlistedMax are kept, and of rooms nothing here speaks for a quarter; an event that is no message is not} \
+    {*}$sub_common -body {
+        mockmucsub::subscribe $::room ""
+        set saved $::tacky_message::UnlistedMax
+        set ::tacky_message::UnlistedMax 8
+        try {
+            for {set i 0} {$i < 5} {incr i} {
+                set msg [sub_archived_event [sub_msg alice "line $i" s$i]]
+                lappend took [$::_client message HoldUnlisted [j result -ns urn:xmpp:mam:2 -id u$i { j forwarded -ns urn:xmpp:forward:0 { j #as-is $msg } }] $msg]
+            }
+            set plain [sub_msg alice "a line" s9]
+            lappend took [$::_client message HoldUnlisted $plain $plain]
+        } finally { set ::tacky_message::UnlistedMax $saved }
+        set took
+    } -result {1 1 0 0 0 0}
+
 test message-mucsub-correction-edits-the-message-it-corrects \
     {in a subscribed room that vouches for occupant ids, a correction through mucsub edits its author's message} \
     {*}$sub_common -body {

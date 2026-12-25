@@ -782,6 +782,7 @@ tacky::type tacky_message {
         # channels (MyOccupantIdFor).
         $client bus subscribe $self mux:<Joined> [mymethod SettleProvisionalOwn]
         $client bus subscribe $self mux:<Left> [mymethod OnMuxLeft]
+        $client bus subscribe $self mucsub:<Subscribed> [mymethod OnMucsubListed]
         $client bus subscribe $self messagestore:<Inserted> [mymethod OnInserted]
         $client bus subscribe $self messagestore:<Inserted> [mymethod OnInsertedThreads]
         $client bus subscribe $self message:<Status> [mymethod OnOwnStatus]
@@ -3483,6 +3484,15 @@ tacky::type tacky_message {
                             if {[$self MucsubArchived $msgNode] ne ""} {
                                 set chatJid [jid norm [xsearch $msgNode -get @from]]?join
                                 set roomCopy 1
+                            } elseif {!$replay && [$self HoldUnlisted $resultNode $msgNode]} {
+                                set rts [$self FromServerClock [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
+                                if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
+                                    set archiveFloor $rts
+                                }
+                                if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
+                                    set archiveTop $rts
+                                }
+                                continue
                             } elseif {[xsearch $msgNode -get @type] eq "groupchat"} {
                                 set peer [xsearch $msgNode -get [expr {$ownRow ? "@to" : "@from"}]]
                                 if {[jid valid $peer]} {
@@ -4348,6 +4358,58 @@ tacky::type tacky_message {
     method FileVettedInvites {resultNodes} {
         $self CatchupPage [dict create messages $resultNodes complete 0] "" "" 0 "" 1
         return
+    }
+
+    # A MUC/Sub event our archive keeps (MucsubArchived) from a room the
+    # stored subscriptions do not list: a channel made, or subscribed to from
+    # another device, while this one was away. The walk reads it before the
+    # service has said what we are subscribed to. Kept beside until it lists
+    # the room (OnMucsubListed), by the archive's id, over sessions, never
+    # longer than the process: UnlistedMax, a quarter of it for rooms nothing
+    # here speaks for (mucsub Ask, which also asks a service no connect does).
+    # 1 when kept; the room's own archive has it in any case.
+    typevariable UnlistedMax 256
+    variable Unlisted {}
+    method HoldUnlisted {resultNode msgNode} {
+        set from [xsearch $msgNode -get @from]
+        if {![jid valid $from] || [jid resource $from] ne "" || [jid username $from] eq ""
+                || ![llength [xsearch $msgNode event -ns http://jabber.org/protocol/pubsub#event \
+                    items @node urn:xmpp:mucsub:nodes:messages]]} { return 0 }
+        set room [jid norm $from]
+        if {[catch {$client muc Subscribed $room} sub] || $sub} { return 0 }
+        set ours [expr {![catch {$client mucsub Ask $room} known] && $known}]
+        if {[dict size $Unlisted] >= ($ours ? $UnlistedMax : $UnlistedMax / 4)} { return 0 }
+        dict set Unlisted [xsearch $resultNode -get @id] [list $room $resultNode]
+        jlog debug "MAM: an event of $room, which our subscriptions do not list yet, is kept"
+        return 1
+    }
+
+    # mucsub:<Subscribed>: what was kept of the room is filed as its page
+    # would have, once its disco#info is in, and told as the walk tells it.
+    method OnMucsubListed {args} {
+        set room [dict get $args -jid]
+        set nodes {}
+        dict for {id held} $Unlisted {
+            if {[lindex $held 0] ne $room} continue
+            lappend nodes [lindex $held 1]
+            dict unset Unlisted $id
+        }
+        if {[llength $nodes]} {
+            $self RoomInfoFirst [mymethod FileListed] [dict create messages $nodes complete 0]
+        }
+    }
+    # The service $service has said which rooms we are subscribed to: of
+    # any other room of its what was kept is not ours.
+    method DropUnlisted {service rooms} {
+        dict for {id held} $Unlisted {
+            set room [lindex $held 0]
+            if {[jid domain $room] eq $service && $room ni $rooms} { dict unset Unlisted $id }
+        }
+    }
+    method FileListed {mamResult} {
+        dict for {jid n} [lindex [$self CatchupPage $mamResult "" "" 0 "" 1] 0] {
+            $client emit message <CatchupDone> -jid $jid -count $n
+        }
     }
 
     # The held results of the senders $jids, in the order they came, and

@@ -743,6 +743,19 @@ test mucsub-unknown-room-event-not-listed-is-dropped \
         list [llength $::ms_calls] [c mucsub subscribed -jid $ROOM] [llength [ms_subscriptions_iqs]]
     } -result {0 0 0}
 
+test mucsub-ask-for-a-room-our-archive-has-an-event-of \
+    {a room of our service is one that may be ours, and the service is asked once, whatever rooms ask while it is; one of another domain is neither} \
+    {*}$ms_common \
+    -body {
+        ms_walk
+        ms_result [ms_iq_to $SERVICE subscriptions $NS] { j #as-is [ms_rows {}] }
+        c.conn clear
+        set out [list [c mucsub Ask $ROOM] [c mucsub Ask other@$SERVICE] [c mucsub Ask room@elsewhere.example]]
+        lappend out [llength [ms_subscriptions_iqs]]
+        ms_result [lindex [ms_subscriptions_iqs] 0] { j #as-is [ms_rows [list $::ROOM hag messages]] }
+        lappend out [c mucsub subscribed -jid $ROOM]
+    } -result {1 1 0 1 1}
+
 proc ms_log {record} { lappend ::ms_log [dict get $record -text] }
 
 test mucsub-unknown-room-overflow-is-said \
