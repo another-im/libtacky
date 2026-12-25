@@ -226,6 +226,69 @@ test build-an-mtproto-iq-without-mtproto-is-not-understood \
         list [xsearch $iq -get @type] [xsearch $iq -get @id] [c has mtproto]
     } -result {error mt1 0}
 
+# A store used by a build with Olm, opened by one without it (the default since
+# 1.5.0): what is written into a chat that was in Megolm stays here. The Olm of
+# a build that has it is taken away for the case.
+proc ::bp::without_olm {script} {
+    rename ::tacky::core::build::has ::bp::realHas
+    proc ::tacky::core::build::has {p} { expr {$p in {olm matrixrtc} ? 0 : [::bp::realHas $p]} }
+    set crypto [lindex [c matrix info vars Crypto] 0]
+    set was [set $crypto]
+    set $crypto 0
+    try { uplevel 1 $script } finally {
+        set $crypto $was
+        rename ::tacky::core::build::has {}
+        rename ::bp::realHas ::tacky::core::build::has
+    }
+}
+
+test build-a-megolm-chat-without-olm-takes-nothing-in-the-clear \
+    {chats an earlier build kept as Megolm's, by a room's row, by a session of the room, by the messages in them alone, a contact's and a room's: send, send_file, edit, react and forward are refused {TACKY NOT_BUILT olm} and no message leaves; a chat beside them, and a Matrix room that is not encrypted, go on as ever} \
+    {*}[tacky_env -mock conn -bound-jid user@example.com/r -backend-client {
+        -host example.com -port 5222 -username user -password pass -resource r
+    }] -body {
+        set jr [lindex [c matrix info vars JidRoom] 0]
+        foreach {jid room row} {
+            row@example.org !row {jid row@example.org native 1 encrypted 1}
+            session@example.org !session {}
+            open@example.org !open {jid open@example.org encrypted 0}
+        } {
+            if {$row ne ""} { c matrix Put room/$room $row }
+            dict set $jr $jid $room
+        }
+        c matrix Put megolm_in/!session/S1 {first_index 0}
+        foreach {chat enc} {rows@example.org matrix hall@muc.example.org?join matrix plain@example.org {}} {
+            c message messagestore store [list [dict create timestamp [clock microseconds] chat_jid $chat \
+                from_jid [regsub {\?join$} $chat {}] from_resource x body before server_id s-$chat own_id "" origin_id "" \
+                wire_id "" encryption $enc server_status "" remote_status "" retracted 0 edited 0]]
+        }
+        c conn clear
+        set out {}
+        set path [makeFile "x" bp.txt]
+        ::bp::without_olm {
+            foreach chat {row@example.org session@example.org rows@example.org hall@muc.example.org?join} {
+                set codes {}
+                foreach call [list [list c message send -chat $chat -body secret] \
+                        [list c message send_file -chat $chat -path $path -mime text/plain]] {
+                    lappend codes [expr {[catch $call err o] ? [dict get $o -errorcode] : "sent"}]
+                }
+                lappend out {*}[lsort -unique $codes]
+            }
+            set id [row_id_of c rows@example.org [dict get [lindex [c message messagestore rows rows@example.org] 0] timestamp]]
+            foreach call [list [list c message react -chat rows@example.org -id $id -emoji x] \
+                    [list c message forward -chat plain@example.org -to row@example.org \
+                        -id [row_id_of c plain@example.org [dict get [lindex [c message messagestore rows plain@example.org] 0] timestamp]]]] {
+                lappend out [expr {[catch $call err o] ? [dict get $o -errorcode] : "went"}]
+            }
+            update
+            lappend out [llength [lsearch -all -inline -index 1 [c conn get_written] message]]
+            foreach chat {open@example.org plain@example.org} {
+                lappend out [catch {c message send -chat $chat -body hello} err o]
+            }
+        }
+        set out
+    } -result {{TACKY NOT_BUILT olm} {TACKY NOT_BUILT olm} {TACKY NOT_BUILT olm} {TACKY NOT_BUILT olm} {TACKY NOT_BUILT olm} {TACKY NOT_BUILT olm} 0 0 0}
+
 test build-mls-is-gone {MLS is not in 1.3 to 1.5 (parked for 2.0): no protocol, no module, nothing advertised} \
     {*}$::bp::client -body {
         c conn fire_ready 0
