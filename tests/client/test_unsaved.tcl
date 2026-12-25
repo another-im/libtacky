@@ -260,6 +260,93 @@ test unsaved-no-archive-forgets-the-start \
         lappend out [c message LostStart ""]
     } -result {5 {}}
 
+# A room that keeps no archive, joined; each line of it by its age, seconds,
+# as its history gives it ("" live).
+proc ::un::roomUp {{resumed 0}} {
+    c conn clear
+    c conn fire_ready $resumed
+    if {$resumed} return
+    c muc join -jid $::un::ROOM -nick me
+    c conn feed [j presence -from $::un::ROOM/me {
+        j x -ns http://jabber.org/protocol/muc#user {
+            j item -role participant -affiliation member
+            j status -code 110
+        }
+    }]
+}
+proc ::un::line {body {age ""}} {
+    j message -type groupchat -from $::un::ROOM/ann -to $::acc/res -id o-$body {
+        j body -body $body
+        if {$age ne ""} {
+            j delay -ns urn:xmpp:delay -from $::un::ROOM -stamp [FormatTimestampISO [expr {[tacky::clock microseconds] - $age * 1000000}]]
+        }
+    }
+}
+proc ::un::subject {} { ::un::feed [j message -type groupchat -from $::un::ROOM/ann { j subject -body hi }] }
+# How far back the last join asked, seconds.
+proc ::un::asked {} {
+    set secs ""
+    foreach s [c conn get_written] {
+        if {[dict get $s tag] ne "presence"} continue
+        set at [xsearch $s x -ns http://jabber.org/protocol/muc history -get @seconds]
+        if {$at ne ""} { set secs $at }
+    }
+    return $secs
+}
+set ::un::ROOM hall@conf.example.com
+foreach {what do result} {
+    a-line-of-the-history-the-store-failed-is-asked-for-again {
+        ::un::roomUp
+        ::un::feed [::un::line one 9000]
+        dict set ::un::Fail "" [list 1 $::un::LOCKED]
+        ::un::feed [::un::line two 7200] [::un::line three 600]
+        ::un::subject
+    } {{one three} 1 0}
+    a-line-of-the-first-history-lost-with-its-burst {
+        ::un::roomUp
+        ::un::lose [list [::un::line one 9000] [::un::line two 7200]]
+        ::un::feed [::un::line three 600]
+        ::un::subject
+    } {three 1 0}
+    a-resumed-stream-asks-no-history {
+        ::un::roomUp
+        ::un::feed [::un::line one 7200]
+        ::un::subject
+        ::un::commit
+        ::un::lose [list [::un::line two]]
+        c conn fire_interrupted lost
+        tacky::clock advance 1000000
+        ::un::roomUp 1
+        ::un::subject
+        ::un::feed [::un::line three]
+    } {{one three} 1 0}
+} {
+test unsaved-in-a-room-without-an-archive-$what \
+    {what the store failed to keep of a room that keeps no archive: the next join asks the room's history from before it, though a later line is stored and the room's subject came; and the join after that, from the newest row} \
+    {*}$common -body [string map [list @DO@ $do] {
+        tacky::clock freeze
+        mock_rename ::tacky_muc RoomInfoOf RoomInfoOf.real
+        mock_proc ::tacky_muc RoomInfoOf {room} { dict replace [$self RoomInfoOf.real $room] fetched 1 archived 0 }
+        try {
+            @DO@
+            ::un::commit
+            set out [list [::un::rows $::un::ROOM?join]]
+            foreach - {1 2} {
+                c conn fire_disconnect lost
+                ::un::roomUp
+                ::un::subject
+                ::un::commit
+                lappend out [expr {[::un::asked] >= 1200}]
+            }
+            set out
+        } finally {
+            mock_rename ::tacky_muc RoomInfoOf {}
+            mock_rename ::tacky_muc RoomInfoOf.real RoomInfoOf
+            tacky::clock thaw
+        }
+    }] -result $result
+}
+
 test unsaved-a-walk-under-way-does-not-take-the-start-away \
     {a burst lost while the account's walk runs: that walk, complete, leaves the start; the next one takes it} \
     {*}$common -body {

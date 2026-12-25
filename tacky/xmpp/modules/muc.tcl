@@ -2532,9 +2532,11 @@ tacky::type tacky_muc {
         if {$opts(-nick) eq "" && ![catch {$client cget -nick} n]} { set opts(-nick) $n }
         set opts(-onerror) [tacky_onerror $client muc join $opts(-command) $opts(-onerror)]
         set opts(-jid) [jid norm $opts(-jid)]
+        set fromLost 0
         if {$opts(-history) eq "" && ([$self ArchiveRead $opts(-jid)]
-                || [$self ArchivesNow $opts(-jid)])} {
+                || [$self ArchivesNow $opts(-jid)] || [$self LostSince $opts(-jid)] ne "")} {
             set opts(-history) [$self ReadRoomHistory $opts(-jid)]
+            set fromLost [dict exists $opts(-history) seconds]
         }
         set historyAttrs [$self HistoryAttrs $opts(-history)]
         # Not thrown: bookmarks joins every autojoin room in one loop, and
@@ -2687,6 +2689,7 @@ tacky::type tacky_muc {
         $self FetchRoomInfo $opts(-jid)
 
         dict set Rooms($opts(-jid)) enter [list $opts(-password) $historyAttrs]
+        if {$fromLost} { catch {$client message LostAsked $opts(-jid)?join} }
         if {$existing && [dict get $Rooms($opts(-jid)) infoPending]} {
             # JoinIfExists: the presence goes out on the disco#info's
             # answer (OnRoomInfo), unless the room is not there.
@@ -2893,13 +2896,20 @@ tacky::type tacky_muc {
         if {[$self ArchivesNow $roomJid]} { return {maxstanzas 0} }
         set newest ""
         catch {set newest [$client message messagestore maxTimestamp $roomJid?join]}
-        if {![string is wide -strict $newest]} { return {} }
         # What the store failed to keep lies above this (message LostStart).
-        set lost ""
-        catch {set lost [lindex [$client message LostStart $roomJid?join] 2]}
-        if {[string is wide -strict $lost] && $lost < $newest} { set newest $lost }
+        set lost [$self LostSince $roomJid]
+        if {$lost ne "" && (![string is wide -strict $newest] || $lost < $newest)} { set newest $lost }
+        if {![string is wide -strict $newest]} { return {} }
         set gone [expr {max(([tacky::clock microseconds] - $newest) / 1000000, 0)}]
         return [list seconds [expr {$gone + $RoomHistoryMarginS}]]
+    }
+
+    # Above when the room has lines the store failed to keep, us, or "".
+    method LostSince {roomJid} {
+        set lost ""
+        catch {set lost [lindex [$client message LostStart $roomJid?join] 2]}
+        if {[string is wide -strict $lost]} { return $lost }
+        return ""
     }
 
     # Whether the room says it keeps an archive (urn:xmpp:mam:2): its

@@ -1427,7 +1427,7 @@ tacky::type tacky_client {
         $self RolledBack
         $self NoteLost [dict keys $BurstFrom]
     }
-    # What came from FROMS was not stored.
+    # What came from FROMS (CameFrom) was not stored.
     method NoteLost {froms} {
         foreach from $froms { dict set LostFrom $from 1 }
         if {$LostAt eq ""} { set LostAt $BurstAt }
@@ -1465,7 +1465,20 @@ tacky::type tacky_client {
         set LostAt ""
         set LostKept 0
     }
-    # The senders of the burst's stanzas, and when it began, us.
+    # {from ?stamp?} of $stanza: who sent it, and for a line of a room's history
+    # when the room had it, which is before it came here.
+    proc CameFrom {stanza} {
+        set from [dict getdef $stanza attrs from ""]
+        if {[dict getdef $stanza attrs type ""] ne "groupchat"} { return [list $from] }
+        foreach c [dict getdef $stanza children {}] {
+            if {[dict getdef $c tag ""] eq "delay" && [dict getdef $c attrs from ""] eq [jid bare $from]} {
+                return [list $from [dict getdef $c attrs stamp ""]]
+            }
+        }
+        list $from
+    }
+
+    # The senders of the burst's stanzas (CameFrom), and when it began, us.
     variable BurstFrom {}
     variable BurstAt 0
     # Of the stanzas lost: their senders, until it is read where the walks
@@ -2322,7 +2335,7 @@ tacky::type tacky_client {
     method OnStanza {stanza} {
         $self DurableSoon
         set InStanza 1
-        if {[dict get $stanza tag] ne "presence"} { dict set BurstFrom [dict getdef $stanza attrs from ""] 1 }
+        if {[dict get $stanza tag] ne "presence"} { dict set BurstFrom [CameFrom $stanza] 1 }
         set AfterIt {}
         catch {$store mark}
         try {
@@ -2444,7 +2457,7 @@ tacky::type tacky_client {
         jlog error "the store failed a stanza, nothing more acked on this stream: $err" -obj $self
         dict set Unsaved $key 1
         if {[dict size $Unsaved] > 200} { set Unsaved [dict create {*}[lrange $Unsaved end-399 end]] }
-        $self NoteLost [list [dict getdef $stanza attrs from ""]]
+        $self NoteLost [list [CameFrom $stanza]]
         if {!$AckHeld} { $self Durable }
         # (A commit that failed said it already.)
         if {!$AckHeld || $back} { $self RolledBack }
