@@ -23879,6 +23879,7 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
         }
         set att [MergeMediaKind $att [xsearch $fs file length -get body] \
             [xsearch $fs -get @disposition]]
+        if {[dict exists $fs outside]} { dict set att outside 1 }
         # The thumbnail sits on <file/> as it does in SIMS, and $fs has that
         # child where MergeThumbnail looks for it.
         lappend atts [MergeThumbnail $msgNode $fs $att bobs]
@@ -23943,7 +23944,7 @@ proc ExtractSimsAttachments {msgNode {body ""}} {
         # A SIMS with no <sources/> at all is our own share beside a legacy
         # ciphertext (BuildMessageStanza's `legacyOutside`, LegacySimsNode):
         # its source is the aesgcm:// body the ratchet covered, never a
-        # source a server wrote beside it (omemo.tcl's legacyShare strips
+        # source a server wrote beside it (omemo.tcl's legacyShare drops
         # any). Its <length/> is then ours too, which only a note carries,
         # so the note reads as inline.
         set sourceless [expr {[llength [xsearch $ms sources]] == 0
@@ -23979,6 +23980,8 @@ proc ExtractSimsAttachments {msgNode {body ""}} {
         set disposition [expr {$sourceless && [::tacky::xmpp::isint $length]
             && $length > 0 ? "inline" : ""}]
         set att [MergeMediaKind $att $length $disposition]
+        # Stood beside a 0.3 ciphertext (omemo.tcl legacyShare).
+        if {[dict exists $ms outside]} { dict set att outside 1 }
         lappend atts [MergeThumbnail $msgNode $ms $att bobs]
     }
     return $atts

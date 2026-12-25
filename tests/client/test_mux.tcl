@@ -1235,15 +1235,39 @@ test mux-invite-sends-the-extension-and-reads-the-token \
             ok [j token -ns $::NS_TOKEN -delay 604800 -counter 5 -creator user@test.example.com -body Zk3v {
                 j invite -ns $::NS -id 9c1e -scope $::DEV -grant member -uses 0 -label team \
                     -expire 2026-11-28T12:00:00Z -uri "xmpp:$::ROOM?join;password=Zk3v" \
-                    -landing-url "https://mux.test.example.com/i/#xmpp:$::ROOM?join;password=Zk3v"
+                    -landing-url "https://mux.test.example.com/i/#xmpp:$::ROOM?join;password=Zk3v" {
+                    j hat -uri h:1
+                }
             }]
         }}}
         set r [call invite -room $ROOM -channel $DEV -expire 604800 -uses 5 -label team -hats {h:1}]
         set p [Payload [asked request]]
         list [xsearch $p -get {@delay @counter}] [xsearch $p invite -get {@scope @label}] [xsearch $p invite hat -get @uri] \
             [dict get $r id] [dict get $r token] [dict get $r uri] [expr {[dict get $r expire] > 0}] \
-            [dict get $r counter] [dict get $r creator]
-    } -result {{604800 5} {proj.dev@mux.test.example.com team} h:1 9c1e Zk3v {xmpp:proj@mux.test.example.com?join;password=Zk3v} 1 5 user@test.example.com}
+            [dict get $r counter] [dict get $r creator] [dict get $r hats]
+    } -result {{604800 5} {proj.dev@mux.test.example.com team} h:1 9c1e Zk3v {xmpp:proj@mux.test.example.com?join;password=Zk3v} 1 5 user@test.example.com h:1}
+
+test mux-invites-and-preview-say-the-hats-a-link-gives \
+    {issue #163: invites answers the hats of a link (<invite><hat uri/>), none for one without; preview answers the card's `grant` and `hats`, both empty where the service sends neither} \
+    {*}$m2_env -body {
+        on tokens {apply {{iq p} {
+            ok [j tokens -ns $::NS_TOKEN {
+                j token -delay 60 -creator user@test.example.com {
+                    j invite -ns $::NS -id c1 -grant member { j hat -uri urn:mod; j hat -uri urn:ops; j hat; j hat -uri urn:mod }
+                }
+                j token -delay 60 -creator user@test.example.com { j invite -ns $::NS -id c2 -grant admin }
+            }]
+        }}}
+        set out [lmap i [call invites -room $ROOM] { list [dict get $i id] [dict get $i grant] [dict get $i hats] }]
+        foreach card {{name P grant member hats {urn:mod urn:ops}} {name P}} {
+            on preview [list apply {{card iq p} {
+                ok [j preview -ns $::NS { j #as-is [form ${::NS}#room-info $card] }]
+            }} $card]
+            set r [call preview -room $ROOM -token Zk3v]
+            lappend out [dict get $r grant] [dict get $r hats]
+        }
+        set out
+    } -result {{c1 member {urn:mod urn:ops}} {c2 admin {}} member {urn:mod urn:ops} {} {}}
 
 test mux-invites-list-and-revoke-by-id \
     {invites lists the room's tokens without their text, a revoked one marked; revoke_invite sends <revoke><invite id/></revoke>} \

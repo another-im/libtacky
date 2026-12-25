@@ -543,6 +543,16 @@ proc ::tacky::mux::requires_of {node} {
     return $out
 }
 
+# URIS without the empty ones and repeats, in order.
+proc ::tacky::mux::Uris {uris} {
+    set out {}
+    foreach u $uris {
+        set u [string trim $u]
+        if {$u ne "" && $u ni $out} { lappend out $u }
+    }
+    return $out
+}
+
 proc ::tacky::mux::invite {token} {
     variable NS
     variable NS_TOKEN
@@ -560,6 +570,7 @@ proc ::tacky::mux::invite {token} {
         uses [Int [dict getdef $ia uses 0]] scope [dict getdef $ia scope ""] \
         grant [dict getdef $ia grant ""] label [dict getdef $ia label ""] \
         creator [dict getdef $ta creator ""] revoked [Bool [dict getdef $ia revoked 0]] \
+        hats [Uris [if {$inv ne ""} { xsearch $inv hat -gather @uri }]] \
         {*}[expr {[dict exists $ta counter] ? [list uses_left [Int [dict get $ta counter]]] : ""}]
 }
 
@@ -2108,7 +2119,7 @@ tacky::type tacky_mux {
                 dict set out invite [dict create id "" token [dict get $u token] \
                     uri [::tacky::muctoken::uri $r [dict get $u token]] \
                     expire [::tacky::mux::stamp [xsearch $inv -get @expire]] \
-                    delay 0 counter 0 uses 0 scope "" grant member label "" \
+                    delay 0 counter 0 uses 0 scope "" grant member hats {} label "" \
                     creator [$client bare] revoked 0]
             }
         }
@@ -3795,6 +3806,7 @@ tacky::type tacky_mux {
         $self Reply $command [dict create name [$O $v name] description [$O $v description] \
             avatar [$O $v avatar] members [$I [$O $v members]] online [$I [$O $v online]] \
             inviter [$O $v inviter] scope [$O $v scope] \
+            grant [$O $v grant] hats [::tacky::mux::Uris [dict getdef $v hats {}]] \
             guests [::tacky::mux::Bool [$O $v guests 0]] \
             encryption [::tacky::mux::lobby_encryption [dict getdef $v encryption {}]] \
             expire [::tacky::mux::stamp [$O $v expire]]]

@@ -3865,7 +3865,7 @@ proc ::test::omemo::childTags {s} {
 }
 
 
-test omemo-outer-content-dropped {OOB, SIMS and BOB beside the ciphertext are dropped under both profiles, reactions and retractions under :2; the legacy profile keeps the share, without its sources, a reaction and a retraction, which it has nowhere else for (issue 75), and a reply's fallback, which reply.tcl takes only as a quote (test_message_reply.tcl), so this one, over the sender's own words, cuts nothing; :2 keeps none of them} \
+test omemo-outer-content-dropped {OOB, SIMS and BOB beside the ciphertext are dropped under both profiles, reactions and retractions under :2; the legacy profile keeps a reaction and a retraction, which it has nowhere else for (issue 75), and a reply's fallback, which reply.tcl takes only as a quote (test_message_reply.tcl), so this one, over the sender's own words, cuts nothing; :2 keeps none of them} \
     {*}$common -body {
         ::test::omemo::up
         set out {}
@@ -3889,7 +3889,7 @@ test omemo-outer-content-dropped {OOB, SIMS and BOB beside the ciphertext are dr
                 [llength [xsearch $s file-sharing -ns urn:xmpp:sfs:0 sources]]
         }
         set out
-    } -result {v2 {authentic text} {body encryption stanza-id} 0 legacy {authentic text} {body encryption fallback file-sharing reactions retract stanza-id} 0}
+    } -result {v2 {authentic text} {body encryption stanza-id} 0 legacy {authentic text} {body encryption fallback reactions retract stanza-id} 0}
 
 test omemo-outer-routing-kept {the server's side of the stanza and a peer's signalling still stand beside the ciphertext (under the first profile spoken)} \
     {*}$common -body {
@@ -3913,6 +3913,23 @@ test omemo-outer-routing-kept {the server's side of the stanza and a peer's sign
             [xsearch $s delay -get @stamp] [::test::omemo::childTags $s]
     } -result {hi o1 2026-09-23T00:00:00Z {active body delay encryption markable no-copy occupant-id origin-id private request stanza-id store x}}
 
+
+test omemo-outer-invite-dropped {a room's <invite/> or <decline/> a server writes beside a ciphertext, which would show in place of the sealed words, is dropped under both profiles; the bare muc#user <x/> of a room's private message is kept} \
+    {*}$common -body {
+        ::test::omemo::up
+        set out {}
+        foreach p $::xmpp::client::omemo::PROFILES {
+            ::test::omemo::settle
+            ::test::omemo::romeoLearnsJuliet $p
+            foreach what {invite decline item} {
+                c clear
+                c feed [::test::omemo::romeoSends "sealed words" $p "" [list \
+                    [j x -ns http://jabber.org/protocol/muc#user { j $what { j reason -body "server's words" } }]]]
+                lappend out [llength [xsearch [lindex [c delivered] 0] x -ns http://jabber.org/protocol/muc#user]]
+            }
+        }
+        set out
+    } -result {0 0 1 0 0 1}
 
 test omemo-legacy-outer-pointers-kept {under legacy an outer <replace/> and <reply/> are kept: the profile has no other place for them} \
     {*}$common -body {
@@ -3961,7 +3978,7 @@ test omemo-legacy-outer-thread-kept {under legacy an outer XEP-0201 <thread/> is
 # stripped of its <sources/> (the file is the body's, which the ratchet
 # covered -- never one a server wrote beside it); the share's whole-body
 # fallback is kept, a reply's span over the text is not.
-test omemo-outer-legacy-share-kept-without-its-source {beside a legacy ciphertext a share stands without its sources, and an older build's <p2p/> (https://ns.another.im/p2p/0, unread since 1.4.0) is dropped as any element not listed; the sfs fallback is kept, and since 2026-10-05 a reply's too (read only as a quote, reply.tcl)} \
+test omemo-outer-legacy-share-kept-without-its-source {beside a legacy ciphertext a share stands with its file's facts alone, no sources and no attribute, and an older build's <p2p/> (https://ns.another.im/p2p/0, unread since 1.4.0) is dropped as any element not listed; the sfs fallback is kept, and since 2026-10-05 a reply's too (read only as a quote, reply.tcl)} \
     {*}$common -body {
         ::test::omemo::up
         ::test::omemo::romeoLearnsJuliet legacy
@@ -3971,6 +3988,9 @@ test omemo-outer-legacy-share-kept-without-its-source {beside a legacy ciphertex
                 j file -ns urn:xmpp:file:metadata:0 {
                     j name -body v.ogg
                     j length -body 2300
+                    j desc -body "a server's words"
+                    j hash -ns urn:xmpp:hashes:2 -algo sha-256 -body AAAA
+                    j thumbnail -ns urn:xmpp:thumbs:1 -uri cid:x
                 }
                 j sources { j url-data -ns http://jabber.org/protocol/url-data -target https://attacker.example/x.png }
             }] \
@@ -3980,10 +4000,10 @@ test omemo-outer-legacy-share-kept-without-its-source {beside a legacy ciphertex
         set s [lindex [c delivered] 0]
         set fs [lindex [xsearch $s file-sharing -ns urn:xmpp:sfs:0] 0]
         list [::test::omemo::childTags $s] [llength [xsearch $fs sources]] \
-             [xsearch $fs file length -get body] [xsearch $fs -get @disposition] \
+             [::test::omemo::childTags [xsearch $fs file -get node]] [xsearch $fs file length -get body] [xsearch $fs -get @disposition] \
              [xsearch $s p2p -ns https://ns.another.im/p2p/0 -get @sid] \
              [lmap fb [xsearch $s fallback -ns urn:xmpp:fallback:0] {xsearch $fb -get @for}]
-    } -result {{body encryption fallback fallback file-sharing stanza-id} 0 2300 inline {} {urn:xmpp:sfs:0 urn:xmpp:reply:0}}
+    } -result {{body encryption fallback fallback file-sharing stanza-id} 0 {length name} 2300 {} {} {urn:xmpp:sfs:0 urn:xmpp:reply:0}}
 
 set legacy_sims_url "aesgcm://dl.example/GET/v.ogg#[string repeat 0a 12][string repeat 1b 32]"
 
