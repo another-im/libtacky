@@ -255,6 +255,27 @@ test chatmail-a-fellow-member-is-no-stranger-in-the-group {
         [llength [lsort -unique [lmap r [::cg::rows c $::cg::Room] { dict get $r body }]]]/[llength [::cg::rows c $::cg::Room]]
 } -result {{start live} {archived {archived, large}} large large 1 {large, later} 0 read 0 0 7/7}
 
+test chatmail-a-fellow-member-is-made-no-contact {
+    with messages_from_strangers off the name of a member we have no chat with is not told to the gateway, which would make her a contact and a request of hers; let in, her next mail's name is
+} {*}$::mf::common -body {
+    ::cg::hello
+    c setting set -key messages_from_strangers -value 0
+    set k [::tacky::openpgp keygen X carol@example.com]
+    ::cg::says {ann@example.net carol@example.com} [dict create text start] {} {} [list [c ox fingerprint] [dict get $k fpr]]
+    set out {}
+    foreach strangers {0 1} {
+        c setting set -key messages_from_strangers -value $strangers
+        set ::mf::Hints {}
+        ::cg::feed c [::cg::mail carol@example.com [dict get $k secret] [dict create from {addr carol@example.com name Carol} \
+            to {ann@example.net bob@example.org} text "line $strangers" group [dict create id $::cg::Gid name Team] \
+            autocrypt [::tacky::xmpp::chatmail::autocrypt header carol@example.com [dict get $k public]]]]
+        lappend out [lmap h $::mf::Hints {
+            if {[dict get [lindex $h 2] tag] ne "name"} continue
+            dict get [lindex $h 2] body }]
+    }
+    lappend out [::cg::bodies c $::cg::Room]
+} -result {{} Carol {start {line 0} {line 1}}}
+
 test chatmail-what-was-dropped-teaches-when-it-comes-again {
     with strangers kept out carol, a member of a group of ours, writes to us alone and starts a group of her own: dropped; let in later, the archive brings both again and they are taken whole: her key, by which we can answer, and the group with its members
 } {*}$::mf::common -body {
