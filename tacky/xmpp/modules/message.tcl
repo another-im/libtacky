@@ -20802,7 +20802,8 @@ tacky::type tacky_message {
     # identity; in a room without occupant-ids by the nick of an occupant
     # live and present since the message came (SameAuthor), and its
     # history and archive leave only moderation. In a
-    # PM the partner retracts its own row and we ours; in 1:1 the sender.
+    # PM the partner retracts its own row, known as a correction's author is,
+    # and we ours; in 1:1 the sender.
     # The room's moderation lands only on the row the room's stanza-id
     # names, its own or a correction's of it (message_alias): an origin-id
     # equal to that id is an occupant's choice and names nothing of the
@@ -20839,12 +20840,12 @@ tacky::type tacky_message {
         }
         if {![SealedRetractionOk $r $row]} { return 0 }
         if {[IsMucChatJid $chatJid]} {
-            # A PM: the partner retracts its own row (both room/nick), and
-            # we ours (a carbon from any of our resources).
-            set myBare [jid norm [jid bare [$client cget -jid]]]
-            return [expr {[jid norm [jid bare $rawFrom]] eq $myBare
-                ? $targetOwn
-                : !$targetOwn && [jid norm $rawFrom] eq [jid norm $targetFrom]}]
+            # A PM: the partner retracts its own row and we ours, by the rule
+            # a correction goes by (SameAuthor): the occupant the room
+            # vouches for, whoever holds the nick by now; the nick where it
+            # vouches for nobody.
+            return [$self SameAuthor $chatJid [dict replace [dict get $r sender] from $rawFrom] \
+                [$self RowOccupantId $chatJid $row] $targetFrom $targetOwn [dict get $row timestamp]]
         }
         return [expr {[jid bare $rawFrom] eq [jid bare $targetFrom]}]
     }

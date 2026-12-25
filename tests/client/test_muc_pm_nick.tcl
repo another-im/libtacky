@@ -306,4 +306,78 @@ test storage-move-chat-merges-by-the-jid-migration-rules \
         $db eval {SELECT chat_jid, timestamp, body FROM chat_message ORDER BY timestamp}
     } -result {r@m/b 10 one r@m/b 20 three r@m/b 21 two}
 
+test muc-pm-a-message-is-taken-back-by-its-occupant-alone \
+    {a private message of the occupant occ-bob; bob leaves and another occupant (occ-eve) takes the nick: neither its correction nor its retraction of that message changes the row} \
+    {*}$pmn_env -body {
+        pmn_join $WITH_IDS
+        c.conn feed [pmn_presence bob -occ occ-bob]
+        c.conn feed [pmn_pm bob m1 occ-bob "bob's words"]
+        c.conn feed [pmn_presence bob -type unavailable -occ occ-bob]
+        c.conn feed [pmn_presence bob -occ occ-eve]
+        set row {apply {{} {
+            set m [lindex [dict get [c message messagestore get latest $::ROOM/bob] messages] 0]
+            list [dict getdef $m content body ""] [dict getdef $m retracted ""]
+        }}}
+        set out [list [{*}$row]]
+        c.conn feed [j message -type chat -id c1 -from $ROOM/bob {
+            j x -ns http://jabber.org/protocol/muc#user
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-eve
+            j body -body "eve's words"
+            j replace -ns urn:xmpp:message-correct:0 -id m1
+        }]
+        lappend out [{*}$row]
+        c.conn feed [j message -type chat -id r1 -from $ROOM/bob {
+            j x -ns http://jabber.org/protocol/muc#user
+            j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-eve
+            j retract -ns urn:xmpp:message-retract:1 -id m1
+        }]
+        lappend out [{*}$row]
+    } -result {{{bob's words} 0} {{bob's words} 0} {{bob's words} 0}}
+
+test muc-pm-a-retraction-follows-the-occupant-as-a-correction-does \
+    {a private message is taken back by its occupant under a new nick, and one of ours by our other device alone} \
+    {*}$pmn_env -body {
+        proc pmn_retract {from id occ} {
+            c.conn feed [j message -type chat -id r$id -from $from -to [expr {[string match user@* $from] ? "$::ROOM/bob" : "user@test.example.com/res"}] {
+                j x -ns http://jabber.org/protocol/muc#user
+                if {$occ ne ""} { j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ }
+                j retract -ns urn:xmpp:message-retract:1 -id $id
+            }]
+        }
+        proc pmn_gone {nick} {
+            lmap m [dict get [c message messagestore get latest $::ROOM/$nick] messages] { string is true -strict [dict getdef $m retracted 0] }
+        }
+        pmn_join $WITH_IDS
+        c.conn feed [pmn_presence bob -occ occ-bob]
+        c.conn feed [pmn_pm bob m1 occ-bob one]
+        pmn_rename bob rob occ-bob
+        pmn_retract $ROOM/rob m1 occ-bob
+        set out [list [pmn_gone rob]]
+        # Ours: the occupant cannot, our other device can.
+        c.conn feed [pmn_presence ann -occ occ-ann]
+        c message messagestore store [list [dict create timestamp 1000000 chat_jid $ROOM/ann from_jid $ROOM/me \
+            body mine server_id "" own_id own1 origin_id own1]]
+        pmn_retract $ROOM/ann own1 occ-ann
+        lappend out [pmn_gone ann]
+        set row [lindex [c message messagestore rows $ROOM/ann] 0]
+        foreach from [list user@test.example.com/phone $ROOM/ann] {
+            lappend out [c message RetractionAllowed $ROOM/ann [dict create target_id own1 from $from \
+                sender [c message resolveSender $ROOM/ann [j message -type chat -from $from]] encryption ""] $row]
+        }
+        set out
+    } -result {1 0 1 0}
+
+test muc-pm-a-retraction-goes-by-the-nick-where-nobody-is-vouched-for \
+    {in a room without occupant ids the holder of the nick takes a private message back, as before} \
+    {*}$pmn_env -body {
+        pmn_join {http://jabber.org/protocol/muc}
+        c.conn feed [pmn_presence bob]
+        c.conn feed [pmn_pm bob m1 "" one]
+        c.conn feed [j message -type chat -id r1 -from $ROOM/bob {
+            j x -ns http://jabber.org/protocol/muc#user
+            j retract -ns urn:xmpp:message-retract:1 -id m1
+        }]
+        lmap m [dict get [c message messagestore get latest $ROOM/bob] messages] { string is true -strict [dict getdef $m retracted 0] }
+    } -result 1
+
 cleanupTests
