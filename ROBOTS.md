@@ -1224,6 +1224,12 @@ is not pending (the switch is before the rule), and one that never says what
 it is ends the same way, in PlanRoom, its words naming the switch; a row
 written so is not UnknownRetry's: it never goes in the clear by itself.
 
+**A room's bare address is no chat (since 1.5.0-rc2).** message
+`RefuseRoomAddress` refuses what is written to the bare JID of a known room
+(muc, bookmarks, MUC/Sub, mux `IsRoomHere`), `{TACKY_MESSAGE ROOM_ADDRESS}`,
+naming `<room>?join`. Not by the domain, which a gateway's people share, and
+never for a contact in the roster.
+
 **"Who reads the room is not known" is not "nobody" (2026-12-24, since
 1.5.0-rc1).** muc `MemberList` answers `presence` or `partial` (lists
 refused: the members are those the presences show) only while we are in

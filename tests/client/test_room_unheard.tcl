@@ -833,6 +833,59 @@ test room-unheard-asked-at-once-when-the-room-lets-us-in {the room's disco#info 
         list $asked [::t::sealed] [::t::wire]
     } -result {1 1 {{} {}}}
 
+# -- a room's own address --------------------------------------------------------------
+
+test room-unheard-a-room-s-bare-address-is-refused-as-a-chat {what is written to the bare address of a room known by its bookmark, its membership, its record as a channel or what it said of itself is refused with words that name the chat, <room>?join, a line, a file, an album, a card, a forward, and an edit or a reaction in a chat that was kept under it; no row, no stanza. omemo chat_state of the bare address answers as the room's chat. A person at the same domain, a contact kept in the roster though a room's list names them, a room nothing here knows, and a private chat in the room go on as before} \
+    {*}$::t::common -body {
+        ::t::people; ::t::bookmarked; ::t::up
+        set dom [jid domain $::t::ROOM]
+        c mux SetMember member@$dom member
+        c mux KeepChannel channel@$dom [dict create room channel@$dom kind text] omemo
+        c mux KeepChannel person@$dom [dict create room other@$dom kind text] omemo
+        c conn feed [j iq -type set -id r1 -to $::t::JFULL {
+            j query -ns jabber:iq:roster { j item -jid person@$dom -subscription both }
+        }]
+        c muc KeepFeatures heard@$dom {http://jabber.org/protocol/muc muc_open}
+        set f [file join /tmp room_unheard_b_[pid].png]
+        set ch [open $f w]; puts -nonewline $ch data; close $ch
+        set out {}
+        try {
+            foreach room [list $::t::ROOM member@$dom channel@$dom heard@$dom] {
+                set said {}
+                foreach call {
+                    {c message send -chat $room -body XYZZY-line}
+                    {c message send_file -chat $room -path $f}
+                    {c message send_album -chat $room -files [list [dict create path $f] [dict create path $f]]}
+                    {c message send_contact -jid $room -name XYZZY-card -tel +15550100}
+                } {
+                    catch $call err eopts
+                    lappend said [string match "*$room is a room*$room?join*" $err] [dict getdef $eopts -errorcode ""]
+                }
+                lappend out [lsort -unique $said] [llength [c message messagestore rows $room]] \
+                    [expr {[c omemo chat_state -jid $room] eq [c omemo chat_state -jid $room?join]}]
+            }
+            foreach chat [list bob@$dom person@$dom unknown@$dom $::t::ROOM/romeo] {
+                lappend out [catch {c message send -chat $chat -body hello}] [llength [c message messagestore rows $chat]]
+            }
+            # A row an earlier version left in the bare address's chat, and a
+            # forward to it.
+            c message messagestore store [list [dict create timestamp [tacky::clock microseconds] chat_jid $::t::ROOM \
+                from_jid $::t::JBARE body old server_id "" own_id old1 origin_id old1 raw_xml "" server_status ""]]
+            set id [row_id_of c $::t::ROOM [dict get [lindex [c message messagestore rows $::t::ROOM] 0] timestamp]]
+            foreach call {
+                {c message edit -chat $::t::ROOM -id $id -body XYZZY-edit}
+                {c message react -chat $::t::ROOM -id $id -emoji 👍}
+                {c message forward -chat $::t::ROOM -id $id -to member@$dom}
+            } {
+                set err ""
+                catch $call err eopts
+                lappend out [dict getdef $eopts -errorcode ""]
+            }
+        } finally { file delete $f }
+        ::t::settle
+        lappend out [llength [::t::toRoom]] [llength $::t::uploads]
+    } -result [list {*}[lrepeat 4 {1 {TACKY_MESSAGE ROOM_ADDRESS}} 0 1] {*}[lrepeat 4 0 1] {*}[lrepeat 3 {TACKY_MESSAGE ROOM_ADDRESS}] 0 0]
+
 # -- the user's switch comes first -----------------------------------------------------
 
 test room-unheard-switched-off-by-the-user-goes-in-the-clear-at-once {the user's own switch for the chat is before the rule: OMEMO switched off in a room that has not said what it is, the line that waited goes in the clear and the next one too, the room still silent; a file goes up unencrypted} \

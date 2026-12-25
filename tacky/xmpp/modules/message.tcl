@@ -7125,6 +7125,22 @@ tacky::type tacky_message {
     # Pages one history fill will walk while nothing displayable turns up.
     typevariable MaxFillPages 20
 
+    # A room's own address is no chat: a room's is <room>?join, and what is
+    # written to the bare JID would go as to a person, whose devices nobody
+    # finds. An error for the bare JID of a room known here (muc, bookmarks,
+    # MUC/Sub, mux), by $who. A gateway's domain holds rooms and people both,
+    # so only that address itself tells, and a contact in the roster is a
+    # person whatever a room's list says of them.
+    method RefuseRoomAddress {who chat} {
+        if {[IsRoomChatJid $chat] || [catch {jid norm $chat} bare] || $bare eq ""
+                || [jid username $bare] eq "" || [jid resource $bare] ne ""} return
+        if {![$self IsKnownRoom $bare]
+                && ([catch {$client has mux} m] || !$m || [catch {$client mux IsRoomHere $bare} is] || !$is)} return
+        if {![catch {$client roster itemOf $bare} item] && $item ne ""} return
+        return -code error -errorcode {TACKY_MESSAGE ROOM_ADDRESS} \
+            "$who: $bare is a room: its chat is $bare?join"
+    }
+
     # Compute (msgType, toJid, fromJid, fromRes) from a chat jid.
     # MUC chats use the `?join` suffix tacky uses internally for the
     # "self as room member" identity.
@@ -8349,6 +8365,7 @@ tacky::type tacky_message {
         if {$carrier ne ""} {
             return [$client $carrier Send {*}[ReplyTsOut [array get opts]]]
         }
+        $self RefuseRoomAddress send $opts(-chat)
         set checked [CheckMentions $opts(-body) $opts(-mentions)]
         if {[IsRoomChatJid $opts(-chat)]} {
             lassign [PlainNickMentions $opts(-body) $checked] opts(-body) checked
@@ -8827,6 +8844,7 @@ tacky::type tacky_message {
         if {$carrier ne ""} {
             return [$client $carrier SendFile {*}[ReplyTsOut [array get opts]]]
         }
+        $self RefuseRoomAddress send_file $chatJid
         if {$animation} { set opts(-kind) animation }
         $self RefuseSecret $chatJid "a file"
         # A file of no bytes is refused before any row: a host whose bridge
@@ -8992,6 +9010,7 @@ tacky::type tacky_message {
         set chatJid $opts(-chat)
         set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent)}]
         $self RefuseSecret $chatJid "an album"
+        $self RefuseRoomAddress send_album $chatJid
         set files $opts(-files)
         if {[llength $files] < 2} {
             error "send_album: an album is two files or more"
@@ -13612,6 +13631,7 @@ tacky::type tacky_message {
         set args [$self RowArgs $args]
         array set opts $args
         $self RefuseSecret $opts(-chat) "a reaction"
+        $self RefuseRoomAddress react $opts(-chat)
         if {![reaction_is_one_emoji $opts(-emoji)]} {
             error "react: \"$opts(-emoji)\" is not one emoji"
         }
@@ -13880,6 +13900,7 @@ tacky::type tacky_message {
         if {[$self MatrixRoutes $chatJid]} { return [$client matrix Edit {*}$args] }
         set carrier [$self CarrierOf $chatJid]
         if {$carrier ne ""} { return [$client $carrier Edit {*}$args] }
+        $self RefuseRoomAddress edit $chatJid
         set row [$self MessageRowAt $chatJid $opts(-timestamp)]
         if {$row eq ""} {
             return -code error -errorcode {TACKY_MESSAGE EDIT NO_MESSAGE} \
@@ -14074,6 +14095,7 @@ tacky::type tacky_message {
         } else {
             $self RefuseSecret $opts(-chat) "forwarding"
             $self RefuseSecret $opts(-to) "forwarding"
+            $self RefuseRoomAddress forward $opts(-to)
         }
         set row [$messagestore rowAt $opts(-chat) $opts(-timestamp)]
         if {$row eq ""} { error "no such message" }
