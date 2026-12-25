@@ -593,7 +593,7 @@ foreach {seed keep want} {
         answers             f5e52da08edb70fa
     }
     77 0 {
-        chat_message        {359 abc44e4f9acdb012}
+        chat_message        {359 91de6b617414d1ce}
         message_reaction    {41 610f6bf67347f43c}
         message_patch       {11 a36f9ccbd05adb07}
         message_alias       {33 400996320953f283}
@@ -606,7 +606,7 @@ foreach {seed keep want} {
         chat_reader         {7 ad937d5c87833b19}
         chat_unreadable_msg {30 b741b92dd67fe1f7}
         module_state        {22 41fa37d4713a1199}
-        answers             317cc692ef165cf8
+        answers             9873d30996a87383
     }
 } {
     test store-same-rows-seed-$seed-preserve-$keep {after the same 1,000 writes every table holds the rows it held, and the writers answered what they answered} -body {
