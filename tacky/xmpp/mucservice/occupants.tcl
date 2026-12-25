@@ -117,6 +117,12 @@ proc ::tacky::xmpp::mucservice::BymidUnset {k mid from} {
     if {![dict size [RGet $k [list bymid $mid]]]} { RUnset $k [list bymid $mid] }
 }
 
+# Whether session TO is shown occupant MID's presence: everybody's, but for
+# one the backend let in `alone`, which is shown its own occupant's only.
+proc ::tacky::xmpp::mucservice::SeesOcc {k to mid} {
+    expr {![RGet $k [list sessions $to alone] 0] || [MidOf $k $to] eq $mid}
+}
+
 # Occupant MID's sessions (full JIDs) in the order the room holds them.
 proc ::tacky::xmpp::mucservice::MidSessions {k mid} {
     dict keys [RGet $k [list bymid $mid]]
@@ -222,15 +228,16 @@ proc ::tacky::xmpp::mucservice::OccPresence {H k mid to args} {
     }
 }
 
-# Occupant MID's presence to every session of the room (each with its own
-# view: 110 added on MID's own sessions). SKIP: sessions left out.
+# Occupant MID's presence to every session of the room that is shown it
+# (each with its own view: 110 added on MID's own sessions). SKIP:
+# sessions left out.
 proc ::tacky::xmpp::mucservice::Broadcast {H k mid args} {
     set skip [Getd $args -skip]
     dict unset args -skip
     set codes [Getd $args -codes]
     dict unset args -codes
     foreach to [Sessions $k] {
-        if {$to in $skip} continue
+        if {$to in $skip || ![SeesOcc $k $to $mid]} continue
         set c $codes
         if {[MidOf $k $to] eq $mid} { set c [linsert $c 0 110] }
         Send $H [OccPresence $H $k $mid $to -codes $c {*}$args]
@@ -430,19 +437,21 @@ proc ::tacky::xmpp::mucservice::Join {H k from node x nick} {
     dict set e status [xsearch $node status -get body]
     RSet $k [list occ $mid] $e
     RSet $k [list nicks [Fold $got]] $mid
-    SessionSet $k $from [dict create mid $mid nick $got]
+    set alone [expr {[string is true -strict [Getd $a alone 0]] ? 1 : 0}]
+    SessionSet $k $from [dict create mid $mid nick $got alone $alone]
     # XEP-0463: the lists' version first when asked.
     set mav ""
     set mx [lindex [xsearch $x mav -ns $NS_MAV] 0]
     if {$mx ne ""} { set mav [Mav $H $k $from [Attr $mx since]] }
-    # The occupants, then the newcomer to the others, then its own.
+    # The occupants (to one let in alone none), then the newcomer to the
+    # others, then its own.
     dict for {m oe} [RGet $k occ] {
-        if {$m eq $mid} continue
+        if {$m eq $mid || $alone} continue
         Send $H [OccPresence $H $k $m $from]
     }
     if {$fresh} {
         foreach to [Sessions $k] {
-            if {$to eq $from} continue
+            if {$to eq $from || ![SeesOcc $k $to $mid]} continue
             Send $H [OccPresence $H $k $mid $to]
         }
     }
@@ -640,6 +649,7 @@ proc ::tacky::xmpp::mucservice::Renamed {H k mid new {asker ""} {id ""}} {
         return
     }
     foreach to [Sessions $k] {
+        if {![SeesOcc $k $to $mid]} continue
         set own [expr {[MidOf $k $to] eq $mid}]
         Send $H [OccPresence $H $k $mid $to -type unavailable -newnick $new \
             -codes [expr {$own ? {110 303} : {303}}]]
@@ -649,6 +659,7 @@ proc ::tacky::xmpp::mucservice::Renamed {H k mid new {asker ""} {id ""}} {
     RSet $k [list nicks [Fold $new]] $mid
     foreach f [MidSessions $k $mid] { RSet $k [list sessions $f nick] $new }
     foreach to [Sessions $k] {
+        if {![SeesOcc $k $to $mid]} continue
         set own [expr {[MidOf $k $to] eq $mid}]
         set c [expr {$own ? ($to eq $asker ? {110 210} : {110}) : {}}]
         Send $H [OccPresence $H $k $mid $to -codes $c -id [if {$own} {string cat $id}]]

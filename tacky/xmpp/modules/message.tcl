@@ -3513,6 +3513,22 @@ tacky::type tacky_message {
                             }
                             continue
                         }
+                        # A mention's copy from a channel of a MUX room of ours, which the
+                        # service had the archive keep for whoever was away (mux.tcl
+                        # ArchivedMention): the message itself, filed in its channel
+                        # once the page is.
+                        if {$fixedChatJid eq "" && !$ownRow && !$roomCopy && [$client has mux]
+                                && ![catch {$client mux ArchivedMention $fromBare $msgNode [expr {$FirstWalkRun ne ""}]} took]
+                                && $took} {
+                            set rts [$self FromServerClock [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
+                            if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
+                                set archiveFloor $rts
+                            }
+                            if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
+                                set archiveTop $rts
+                            }
+                            continue
+                        }
                         # The stranger rule (OnMessage) holds for what the archive kept
                         # while we were away as much as for what arrives live: a
                         # stranger's message is not stored, not alerted on and, sealed,
@@ -5140,6 +5156,13 @@ tacky::type tacky_message {
         # TrustedStamp believes says so; a <delay/> is the sender's to
         # write, and any sender's would otherwise silence its own ring.
         dict set verdict delayed $delayed
+        # From a new device's first reading of the archive (mux.tcl
+        # ArchivedMention): history, in its place and told as nothing new.
+        if {[dict exists $stanza room_quiet] && [dict get $verdict verdict] eq "new"} {
+            $messagestore store [list [dict get $verdict msg]]
+            $self EmitTail $chatJid
+            return
+        }
         $self DispatchLive $chatJid $verdict
         # A message the server held for us (its offline store: a <delay/>
         # from our domain, whatever stamp it carries) is from the past:
@@ -5396,7 +5419,7 @@ tacky::type tacky_message {
                 [mymethod OnSubscribedRoomMessage $room $stanza 1]} held] && $held} {
             return
         }
-        set copy [dict filter $stanza key mentions_us room_stamp]
+        set copy [dict filter $stanza key mentions_us room_stamp room_quiet]
         set stanza [$client omemo decryptRoomMessage $room $stanza]
         if {$stanza eq ""} return
         # (what the copy said beside the message, which decrypting leaves out)
@@ -15690,8 +15713,16 @@ tacky::type tacky_message {
             set old [dict get $HeldReactions $key old]
             $self HoldReactions $key ""
         }
+        # Sealed by us until it goes in the clear (SendReactions), so that
+        # what the server says in our name does not replace it.
+        set me [jid norm [jid bare [$client cget -jid]]]
+        set seal [if {$matrix || $carrier ne ""} {
+            string cat ""
+        } elseif {[Encrypts [$self OutgoingEncMode $chatJid [lindex [$self DeriveAddressing $chatJid] 0]]]} {
+            string cat $me
+        } else {string cat -}]
         $messagestore applyReaction $chatJid $targetId $ownId $ownLabel 1 \
-            $emojis [tacky::clock microseconds] local
+            $emojis [tacky::clock microseconds] local {} $seal 1
         $self EmitReactionPatch $chatJid $targetTs
         if {$matrix} {
             $client matrix React $chatJid $targetTs $old $emojis
@@ -15738,7 +15769,8 @@ tacky::type tacky_message {
         }
         jlog inform "reaction $id to $target in $chatJid refused: our reactions back to what they were"
         set targetTs [$messagestore applyReaction $chatJid $target [dict get $r sender] \
-            [$self OwnReactionLabel $chatJid] 1 [dict get $r old] [tacky::clock microseconds] local]
+            [$self OwnReactionLabel $chatJid] 1 [dict get $r old] [tacky::clock microseconds] local {} \
+            [$messagestore ownReactionSeal $chatJid $target [dict get $r sender]] 1]
         if {$targetTs ne ""} { $self EmitReactionPatch $chatJid $targetTs }
         return 1
     }
@@ -15984,6 +16016,10 @@ tacky::type tacky_message {
             jlog warn "message: a reaction in $chatJid not sent: $what"
             $self RevertReaction $chatJid $rid
             return $what
+        }
+        if {$form eq "clear"} {
+            set targetTs [$messagestore ownReactionClear $chatJid $targetId]
+            if {$targetTs ne ""} { $self EmitReactionPatch $chatJid $targetTs }
         }
         $self WriteReactions $toJid $msgType $node $rid $what
         return ""
@@ -18721,7 +18757,8 @@ tacky::type tacky_message {
     # there). Own-detection and our own key are
     # resolveSender's: our occupant-id where the room vouches for one, our
     # nick where it does not (OwnReactionSenderId). `emojis` is the
-    # reactor's full set ('' = retracted).
+    # reactor's full set ('' = retracted), `seal` who sealed it (SealedBy):
+    # a clear one replaces no sealed one (messagestore applyReaction).
     method ParseReaction {chatJid msgNode} {
         set rxNode [lindex [xsearch $msgNode reactions -ns urn:xmpp:reactions:0] 0]
         if {$rxNode eq ""} { return "" }
@@ -18747,7 +18784,24 @@ tacky::type tacky_message {
             set senderLabel $senderId
         }
         return [dict create target_id $targetId sender_id $senderId \
-            sender_label $senderLabel is_own $isOwn emojis $emojis]
+            sender_label $senderLabel is_own $isOwn emojis $emojis seal [SealedBy $msgNode]]
+    }
+
+    # Who sealed what $node says, as messagestore applyReaction takes it: the
+    # bare JID whose device did, where the node came out of its OMEMO 2
+    # envelope or was signed under OpenPGP by a key of the sender's we use;
+    # `-` for one in the clear, beside an OMEMO 0.3 ciphertext too, where the
+    # server can write it (SealedPatchOk); "" for a Matrix event, or an
+    # OpenPGP message nobody signed that we know.
+    proc SealedBy {node} {
+        switch -- [OpenedBy $node] {
+            omemo { if {[dict getdef $node omemo_profile ""] ne "v2"} { return - } }
+            openpgp { if {![dict exists $node openpgp_sealed]} { return "" } }
+            matrix { return "" }
+            default { return - }
+        }
+        if {[dict getdef $node omemo_from ""] ne ""} { return [dict get $node omemo_from] }
+        jid norm [jid bare [xsearch $node -get @from]]
     }
 
     # Resolve who sent a stanza into {sender_id is_own}. sender_id is the
@@ -19481,7 +19535,8 @@ tacky::type tacky_message {
             [dict get $verdict target_id] [dict get $verdict sender_id] \
             [dict get $verdict sender_label] [dict get $verdict is_own] \
             [dict get $verdict emojis] [dict getdef $verdict order_ts [dict get $verdict timestamp]] \
-            [dict getdef $verdict clock server] [$self SameReactors $chatJid $verdict]]
+            [dict getdef $verdict clock server] [$self SameReactors $chatJid $verdict] \
+            [dict getdef $verdict seal ""]]
         if {$targetTs eq ""} return
         $self EmitReactionPatch $chatJid $targetTs
     }

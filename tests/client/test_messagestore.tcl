@@ -1794,6 +1794,26 @@ test messagestore-reaction-lww {an older reaction set does not overwrite a newer
         dict keys [store reactionsForMessage alice@example.com 5000]
     } -result 👍
 
+test messagestore-reaction-sealed-before-clear {under two ids of a message not stored yet, a sealed set and a newer clear one of one reactor are the sealed one once it is; one another JID sealed does not replace it; ours made here replaces any, and gone in the clear it is told on an encrypted row alone} \
+    {*}$ms_common \
+    -body {
+        set a alice@example.com
+        store applyReaction $a sid1 bob@x bob@x 0 {👍} 100 server {} bob@x
+        store applyReaction $a oid1 bob@x bob@x 0 {🙈} 900 server {} -
+        ms_batch [list [ms_msg timestamp 5000 server_id sid1 origin_id oid1 encryption omemo] \
+            [ms_msg timestamp 6000 server_id sid2]]
+        set out [list [store reactionsForMessage $a 5000]]
+        store applyReaction $a sid1 bob@x bob@x 0 {🙈} 950 server {} eve@x
+        lappend out [dict keys [store reactionsForMessage $a 5000]]
+        store applyReaction $a sid1 me@x me@x 1 {🎉} 100 server {} me@x
+        foreach sid {sid1 sid2} {
+            store applyReaction $a $sid me@x me@x 1 {❤️} 1000 local {} me@x 1
+            lappend out [store ownReactionClear $a $sid]
+        }
+        lappend out [store ownReactionClear $a sid1] [dict get [store reactionsForMessage $a 5000] ❤️] \
+            [dict get [store reactionsForMessage $a 6000] ❤️]
+    } -result {{👍 {reactors bob@x mine 0}} 👍 5000 6000 {} {reactors me@x mine 1 unsealed me@x} {reactors me@x mine 1}}
+
 test messagestore-reaction-retract {an empty set retracts a reactor's reactions} \
     {*}$ms_common \
     -body {

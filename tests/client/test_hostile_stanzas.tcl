@@ -10,7 +10,11 @@ namespace import ::tcltest::*
 package require tacky::testhelpers
 
 set acc user@test.example.com
-set env_ [tacky_env -mock conn -account $acc -own-pep 1]
+# What the modules bound on their own is what these cases are of, so the size a
+# message is read up to (message_max_kib, test_message_limit.tcl) is off.
+set env_ [tacky_env -mock conn -account $acc -own-pep 1 -extra-setup {
+    [$::_client cget -owner] setting set -key message_max_kib -value 0
+}]
 set ::HOLD_MS 1500
 
 proc hs_msg {inner {body hi} {from alice@example.com/x} {type chat}} {

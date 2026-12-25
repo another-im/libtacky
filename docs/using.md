@@ -318,3 +318,24 @@ the others do not make a new secret unasked: no Matrix keys, no key backup
 verified device puts its own copy back. If it does not, only the user can end
 it, so say so: "Verify this device or remove it", with `omemo trust_list` for
 which one.
+
+## Large messages
+
+A message is read up to 256 KiB and 8192 elements, live, from the archive, as
+a carbon or in a room. That is what most servers take from a client (RFC 6120
+13.12 lets a server set any bound of 10000 bytes or more). One over it is not
+lost without a word: its row stands where the message would, with who sent it
+and when, the words "[A message here was too large to be read.]" and
+`encryption` `unreadable:too-large`. Draw it as a notice, with no lock. Its text
+and files are not kept, and changing the setting later does not bring them
+back to that row.
+
+The setting `message_max_kib` changes the size: 10 to 1024, or 0 for no bound
+but the stream's own (1 MiB, 65536 elements; a stanza over that is skipped). The
+count of elements goes with it: 0 turns both off. The size counts the
+characters of names, values and text, so the bytes on the wire are a little
+more. Requests and their answers (`iq`) and presence are not held to it.
+
+No other client can learn this bound: a server announces its own (XEP-0478),
+which libtacky keeps to when it sends, and that XEP leaves a client's out on
+purpose.

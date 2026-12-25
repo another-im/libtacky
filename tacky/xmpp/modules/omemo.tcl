@@ -6826,6 +6826,11 @@ tacky::type tacky_omemo {
         set out [$self SynthesisePlain $stanza [dict get $r body] [dict get $r fp] [dict get $r p] \
             [dict get $r content] [if {$kind in {decrypt_error sealed}} {dict get $r reason}] \
             [expr {$kind eq "sealed"}]]
+        # Whose device sealed a room's message (RoomDecrypt), on the node
+        # dict alone as omemo_profile is (message.tcl SealedBy).
+        if {[dict exists $out omemo_profile] && [dict getdef $r sender ""] ne ""} {
+            dict set out omemo_from [dict get $r sender]
+        }
         # A :2 envelope with no <body/> that names a XEP-0466 timer is that
         # timer's negotiation sealed (ephemeral.tcl), read bodiless as one in
         # the clear is: an empty text would make a message of it.

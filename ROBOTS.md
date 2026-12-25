@@ -1859,11 +1859,22 @@ message (`omemo encrypt_bodiless`) and asks no server; one device on 0.3
 alone, ours among them, sends it in the clear, once. It has no `<body/>`
 beside the envelope, as a sealed retraction or timer has none: mod_apush
 and callinbox.tcl count an OMEMO 2 message with a body as a new message.
-HeldReactions keeps what waits for keys, in the store. A clear reaction
-still replaces a sealed one: 1.4 and 1.5.0-beta1 send every room reaction
-in the clear, and refusing theirs would leave a reaction taken back on an
-older device standing for good. To be made strict, as SealedPatchOk is,
-once those versions are gone.
+HeldReactions keeps what waits for keys, in the store. What comes in the
+clear the server can have written, so (since 1.5.0-rc2, the owner: the
+forging ends) `message_reaction.seal` keeps who sealed each set (message.tcl
+SealedBy) and messagestore applyReaction lets a sealed set replace a clear
+one, never a clear one a sealed one, and a sealed one only one of the same
+JID, in whatever order they come. A clear one where that person sealed none
+on that message is still taken, since 1.4 and 1.5.0-beta1 send every room
+reaction so and any version does in a chat with a 0.3 device, and told in
+`Reaction.unsealed`. Neither a device list, disco#info nor caps lets a clear
+one past: the server writes or withholds all three. Nor does "this person
+seals in this chat" refuse the clear ones on other messages: it would lose
+those of their 1.4 device, of a chat a 0.3 device joined, and all from before
+their upgrade that a new device reads in the archive. The price, known: a
+sealed reaction changed or taken back later in the clear (on a 1.4 device,
+or by any version once a 0.3 device is in the chat) stands for those who
+read the sealed one.
 
 **The record of an own OMEMO send (2026-11-09, since 1.2.5, interop#9
 C41).** The stored readable record (`raw_xml`, the XML view) of a message

@@ -1726,6 +1726,7 @@ namespace eval ::tacky::core::wire {
         matrix_e2e_enabled {type bool default 1 scope installation}
         matrix_encrypt_dms {type bool default 1 scope installation}
         matrix_rtc_private_focus {type bool default 0 scope installation}
+        message_max_kib {type int default 256 scope installation min 0 max 1024}
         messages_from_strangers {type bool default 0 scope account}
         mtproto_enabled {type bool default 1 scope installation}
         muc_legacy_mentions {type bool default 0 scope installation}

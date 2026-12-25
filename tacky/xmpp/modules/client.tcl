@@ -2165,6 +2165,9 @@ tacky::type tacky_client {
         switch -- [dict get $stanza tag] {
             iq       { $iq feed $stanza }
             message  {
+                # One over the size this device reads is a notice of itself
+                # from here on (msglimit.tcl).
+                set stanza [$self WithinSize $stanza]
                 # Replace carbon wrappers with their inner forwarded
                 # message so the rest of the chain sees one shape.
                 set kind ""
@@ -2205,6 +2208,15 @@ tacky::type tacky_client {
                 }
             }
         }
+    }
+
+    # A received <message/> as the setting message_max_kib lets it be read.
+    method WithinSize {stanza} {
+        set kib [tacky_setting_get $self message_max_kib 256]
+        if {![string is integer -strict $kib]} { set kib 256 }
+        set taken [::tacky::xmpp::msglimit::take $stanza $kib]
+        if {$taken ne $stanza} { jlog inform "a message over the size read here ($kib KiB): kept as a notice" }
+        return $taken
     }
 
     # Whether the message being handled is a XEP-0280 carbon ("" when not,
