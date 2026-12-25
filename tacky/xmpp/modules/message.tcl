@@ -9698,7 +9698,7 @@ tacky::type tacky_message {
             }
             incr i
         }
-        $self SealedOnly clear $oid
+        if {[$self SealedOnly passes $oid $chatJid $ts [dict getdef $row encryption ""]]} return
         $self AlbumSend $chatJid $oid $ts
     }
 
@@ -11270,8 +11270,10 @@ tacky::type tacky_message {
     # as well (a retry after a restart is held to it). What went on is
     # encrypted by its row's stamp and never sent in the clear.
     #   mark OID CHAT | clear OID | stops OID CHAT TS -> 1: the row failed
+    #   passes OID CHAT TS ENCMODE -> the last look: the mark goes, or 1 and
+    #   the row failed where it would go in the clear
     variable SealedOnlyRows -
-    method SealedOnly {op oid {chatJid ""} {ts ""}} {
+    method SealedOnly {op oid {chatJid ""} {ts ""} {encMode ""}} {
         set acc [$client account_id]
         if {$SealedOnlyRows eq "-"} {
             set SealedOnlyRows [dict create]
@@ -11301,6 +11303,15 @@ tacky::type tacky_message {
                 $self FailUpload $chatJid $oid $ts "the chat is not encrypted: nothing was sent"
                 return 1
             }
+            passes {
+                if {![dict exists $SealedOnlyRows $oid]} { return 0 }
+                if {![Encrypts $encMode]} {
+                    $self FailUpload $chatJid $oid $ts "the chat is not encrypted: nothing was sent"
+                    return 1
+                }
+                $self SealedOnly clear $oid
+                return 0
+            }
         }
     }
 
@@ -11313,7 +11324,6 @@ tacky::type tacky_message {
         # The row is gone (`delete`): nothing of it is sent.
         if {$ownRow eq ""} return
         if {[$self SealedOnly stops $oid $chatJid $ts]} return
-        $self SealedOnly clear $oid
         $self RefuseSecret $chatJid "a file"
         # One that went up encrypted (a host's) goes on so.
         if {[is_media_key_url $url]} { set encMode [$self SealRow $chatJid $oid $ts $encMode uploading] }
@@ -11328,6 +11338,8 @@ tacky::type tacky_message {
             }
             set encMode openpgp
         }
+        # Only now: what waited above comes here again and is asked again.
+        if {[$self SealedOnly passes $oid $chatJid $ts $encMode]} return
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         lassign [RowThread $ownRow] thread threadParent
         # Kept on the row: a forward tells it once the host has let its copy
