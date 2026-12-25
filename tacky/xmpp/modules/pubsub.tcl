@@ -1070,7 +1070,7 @@ tacky::type tacky_pubsub {
             # The account closed under the chain (iq failAll answered this
             # step): cut short, as in Stopped.
             if {$command ne ""} {
-                {*}$command [expr {[$client iq cget -refuse] ne "" ? [CutShort] : $refusal}]
+                {*}$command [if {[$client iq cget -refuse] ne ""} {CutShort} else {set refusal}]
             }
             return
         }
