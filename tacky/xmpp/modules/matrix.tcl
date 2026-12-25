@@ -107,7 +107,8 @@
 #   job/<oid>             a correction, a reaction or a retraction of ours
 #                         that has not gone yet {chat job} (Enqueue)
 #   refiled               1 once the lines an older version left waiting for
-#                         nothing were filed as pending again (Refile)
+#                         nothing were filed as pending again (Refile), or
+#                         when they are to be looked for again (ms)
 #   react/<event>         the reactions to an event {mxid {key evid ...}}
 #   reactev/<evid>        a reaction event {target mxid key attrs kids ns fp}
 #   xsign                 the cross-signing seeds {master self user ts}
@@ -280,8 +281,9 @@ namespace eval ::tacky::xmpp::client::matrix {
     # ours becomes verified, at request_keys, or for another line.
     variable KEYREQ_TRIES 8
     # Requests of our own devices kept until the device is verified: how many
-    # in all, how long; and how many are answered at a time, how far apart.
+    # in all and of one, how long; and how many are answered at a time, how far apart.
     variable ASKED_MAX 1000
+    variable ASKED_DEV 500
     variable ASKED_KEEP_MS 604800000
     variable ANSWER_BATCH 5
     variable ANSWER_PAUSE_MS 1000
@@ -289,6 +291,7 @@ namespace eval ::tacky::xmpp::client::matrix {
     # looked for (Refile), and how many are read in a turn of the loop.
     variable REFILE_MS 20000
     variable REFILE_BATCH 25
+    variable REFILE_AGAIN_MS 3600000
     # A send to a room between XMPP accounts whose member list or disco#info
     # is not in yet (asked at the join) waits for it this long at most from
     # the first send that waited, looking again every NATIVE_RETRY_MS
@@ -737,9 +740,8 @@ tacky::type tacky_matrix {
     }
     # (With what an Olm message moved, while it is being taken: Along.)
     method Put {key value} {
-        set ops $Along
+        $store commit [list {*}$Along [$self PutOp $key $value]]
         set Along {}
-        $store commit [list {*}$ops [$self PutOp $key $value]]
     }
     # The ops of the Olm message being taken, not yet committed: its ratchet,
     # and the account whose one-time key it used (OpenOlm). The first row
@@ -2722,15 +2724,23 @@ tacky::type tacky_matrix {
 
     # The request of our own device DEV, not verified, for a session held
     # here: answered when DEV is verified (OwnVerified), never before. At most
-    # ASKED_MAX are kept, ASKED_KEEP_MS long, the oldest let go first.
+    # ASKED_MAX are kept, ASKED_DEV of one device, ASKED_KEEP_MS long, the
+    # oldest let go first, a tenth more than are over at a time.
     method KeepAsked {dev room sid rid} {
         if {$dev eq "" || [string first / $dev] >= 0} return
         set now [tacky::clock milliseconds]
         set ops [list [$self PutOp asked/$dev/$room/$sid [dict create at $now id $rid]]]
-        set over [expr {[$self KeyCount asked] - $::tacky::xmpp::client::matrix::ASKED_MAX}]
-        if {$over > 0} {
-            set ages [lsort -integer -index 0 [lmap k [$self Keys asked/*] { list [dict get [$self Get $k] at] $k }]]
-            foreach e [lrange $ages 0 $over-1] { lappend ops [$self DelOp [lindex $e 1]] }
+        foreach {max pat} [list $::tacky::xmpp::client::matrix::ASKED_DEV asked/$dev/* \
+                $::tacky::xmpp::client::matrix::ASKED_MAX asked/*] {
+            set ks [$self Keys $pat]
+            if {[llength $ks] <= $max} continue
+            set ages [lsort -integer -index 0 [lmap k $ks { list [dict get [$self Get $k] at] $k }]]
+            set drop [expr {[llength $ks] - $max + $max / 10}]
+            foreach e $ages {
+                lassign $e at k
+                if {[incr drop -1] < 0 && $now - $at < $::tacky::xmpp::client::matrix::ASKED_KEEP_MS} break
+                lappend ops [$self DelOp $k]
+            }
         }
         $store commit $ops
     }
@@ -2871,7 +2881,9 @@ tacky::type tacky_matrix {
             if {$n >= $::tacky::xmpp::client::matrix::PENDING_MAX} {
                 jlog inform "matrix: too many sessions wait for their key from one sender in $room; one more not asked for"
                 # (Looked for again once some have come, Refile.)
-                if {[$self Get refiled] eq "1"} { $self Put refiled 0 }
+                if {[$self Get refiled] eq "1"} {
+                    $self Put refiled [expr {[tacky::clock milliseconds] + $::tacky::xmpp::client::matrix::REFILE_AGAIN_MS}]
+                }
                 return
             }
             set p [dict create events {} requested_at 0 tries 0 request_id "" sender_key $senderKey withheld ""]
@@ -2998,7 +3010,7 @@ tacky::type tacky_matrix {
             if {$p eq ""} { set p $was }
             $self Put $k [dict replace $p withheld "" events [lsort -unique [concat \
                 [expr {[$self Has $k] ? [dict get $p events] : {}}] $early]]]
-        } elseif {[llength $events] && [$self Get refiled] eq "0"} {
+        } elseif {[llength $events]} {
             $self RefileSoon
         }
     }
@@ -3008,10 +3020,11 @@ tacky::type tacky_matrix {
     # Placeholders of the store that no pending/ row names: those an older
     # version forgot (a line from before the first index of the key it had),
     # and those over PENDING_MAX. Looked for once an account, and again after
-    # a line was over the bound (row `refiled` 0), some way into a session, a
-    # few at a time.
+    # a line was over the bound (REFILE_AGAIN_MS later), some way into a
+    # session, a few at a time.
     method RefileSoon {} {
-        if {!$Live || $RefileTimer ne "" || [$self Get refiled] eq "1"} return
+        set at [$self Get refiled 0]
+        if {!$Live || $RefileTimer ne "" || $at eq "1" || [tacky::clock milliseconds] < $at} return
         set RefileTimer [tacky::clock after $::tacky::xmpp::client::matrix::REFILE_MS [mymethod Refile]]
     }
     variable RefileTimer ""
@@ -4376,6 +4389,8 @@ tacky::type tacky_matrix {
         set i [lsearch -exact $q $job]
         if {$i >= 0} { dict set SendQ $chat [lreplace $q $i $i] }
         if {[$self Has job/[dict get $job oid]]} { $self Del job/[dict get $job oid] }
+        # (A reaction that did not go needs no taking back.)
+        if {$why ne "" && [dict getdef $job react ""] ne ""} { dict unset Unwanted [dict get $job react] }
         # (A file that failed behind the head leaves the head at its work.)
         if {$i == 0} { dict set SendBusy $chat 0 }
         if {$why ne "" && [dict get $job kind] in {message file location}} {
@@ -8602,6 +8617,25 @@ tacky::type tacky_matrix {
         foreach {dev d} [$self DevicesOf $mxid] { $self BindingOf $mxid $dev }
     }
 
+    # {OMEMO_DEVICE ITS_TRUST ITS_VERIFIED} of the OMEMO device that DEV's
+    # binding, checked both ways, names; {} for none, or one whose key is not
+    # here.
+    method BoundTo {mxid dev} {
+        set bind [dict getdef [$self Get devx/$mxid/$dev] omemo {}]
+        set d [$self Get device/$mxid/$dev]
+        set jid [$self JidOf $mxid]
+        set od [dict getdef $bind device ""]
+        if {$d eq "" || $jid eq "" || ![$client has omemo] || ![string is wideinteger -strict $od] || $od <= 0
+                || [catch {$client omemo MegolmIdentityOf $jid $od} idkey] || $idkey eq ""
+                || [catch {
+            ::tacky::olm verify [dict get $d ed25519] \
+                [::tacky::xmpp::megolm::binding_ed_bytes $jid $od $idkey] [dict get $bind ed_sig]
+            set v [$client omemo VoiceVouch $jid $od [::tacky::xmpp::megolm::binding_omemo_bytes $jid \
+                $dev [dict get $d ed25519]] [binary decode base64 [dict get $bind sig]]]
+        }] || [dict get $v verify] ne "ok"} { return {} }
+        list $od [dict getdef $v trust ""] [dict getdef $v verified 0]
+    }
+
     # Device DEV's binding checked both ways and, when it holds, one trust
     # decision made of the two: {omemo_device N bound 0|1}.
     method BindingOf {mxid dev} {
@@ -8888,7 +8922,6 @@ tacky::type tacky_matrix {
         dict set d trust $t
         dict set d verified_by [expr {$t eq "verified" ? "manual" : ($t eq "blocked" ? "user" : "")}]
         dict set d attention 0
-        set bound [$self BindingOf $mxid $dev]
         $self Put device/$mxid/$dev $d
         # A device blocked no longer reads what follows: the sessions it had
         # rotate.
@@ -8896,9 +8929,8 @@ tacky::type tacky_matrix {
         # The bound OMEMO device follows the user's word (megolm-0 §8.3):
         # what it was decided to be is taken back first, or its own verdict
         # would undo the word given here.
-        if {[dict get $bound bound] && $t ne "blocked"} {
-            catch {$client omemo MegolmUndecided [$self JidOf $mxid] [dict get $bound omemo_device] \
-                [expr {$t eq "verified"}]}
+        if {$t ne "blocked" && [set od [lindex [$self BoundTo $mxid $dev] 0]] ne ""} {
+            catch {$client omemo MegolmUndecided [$self JidOf $mxid] $od [expr {$t eq "verified"}]}
         }
         $self BindingOf $mxid $dev
         # Told as it stands: a device whose OMEMO key changed stays blocked.

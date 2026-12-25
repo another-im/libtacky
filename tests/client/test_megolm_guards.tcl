@@ -871,7 +871,7 @@ test guard-the-users-word-on-a-bound-device-stands \
             set ::_emitted {}
             d matrix trust -mxid $m -device $dev -trust $t
             ::mgx::pump
-            set told [dict get [lindex [::mgx::events matrix <DeviceTrust>] end] -trust]
+            set told [lsort -unique [lmap e [::mgx::events matrix <DeviceTrust>] { dict get $e -trust }]]
             list [dict get [d matrix Get device/$m/$dev] trust] $told [dict get [d omemo Row $::mgx::JULIET [c omemo VoiceDevice]] trust]
         }
     } -result {{verified verified trusted} {unverified unverified undecided} {blocked blocked untrusted} {unverified unverified undecided} {blocked blocked untrusted} {verified verified trusted}}
@@ -1083,5 +1083,45 @@ test guard-a-read-that-fails-at-once-is-tried-again \
         set st [dict get [set [lindex [d matrix info vars Aside] 0]] @nobody:nowhere.lit]
         list [llength $st] [lindex $st 0]
     } -result {2 1}
+
+test guard-one-devices-requests-do-not-push-out-anothers \
+    {the bound of one device's kept requests: a device that asks for ever keeps its newest, and what the other asked for stays} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c e}
+        set keep $::tacky::xmpp::client::matrix::ASKED_DEV
+        set ::tacky::xmpp::client::matrix::ASKED_DEV 20
+        try {
+            c matrix KeepAsked OTHERDEV !r:x kept r0
+            after 2
+            for {set i 100} {$i < 160} {incr i} { c matrix KeepAsked [::mgx::dev e] !r:x s$i r$i }
+            list [llength [c matrix Keys asked/OTHERDEV/*]] [expr {[llength [c matrix Keys asked/[::mgx::dev e]/*]] <= 20}] \
+                [c matrix Has asked/[::mgx::dev e]/!r:x/s159] [c matrix Has asked/[::mgx::dev e]/!r:x/s100]
+        } finally { set ::tacky::xmpp::client::matrix::ASKED_DEV $keep }
+    } -result {1 1 1 0}
+
+test guard-a-commit-that-fails-leaves-the-ratchet-to-the-next \
+    {the store refuses the first commit of a room key's: the ratchet it moved goes in with what follows, and the message after it still opens} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        c message send -chat $::mgx::ROMEO -body "zero"
+        ::mgx::pump
+        set ::mgx::refused 0
+        proc ::mgx::refuseOne {cmd op} {
+            if {!$::mgx::refused && [lindex $cmd 1] eq "commit" && [string match *megolm_in/* $cmd]} { set ::mgx::refused 1; error "disk full" }
+        }
+        set k megolm_out/[c matrix RoomOf $::mgx::ROMEO]
+        c matrix Put $k [dict replace [c matrix Get $k] members_changed 1]
+        trace add execution [d store] enter ::mgx::refuseOne
+        try {
+            c message send -chat $::mgx::ROMEO -body "one"
+            ::mgx::pump
+        } finally { trace remove execution [d store] enter ::mgx::refuseOne }
+        # The Olm session on the disk is the one in memory.
+        set same 1
+        foreach {k v} [[d store] module_prefix [d account_id] matrix] {
+            if {[string match olm/* $k] && [encoding convertfrom utf-8 $v] ne [d matrix Get $k]} { set same 0 }
+        }
+        list $::mgx::refused $same
+    } -result {1 1}
 
 cleanupTests
