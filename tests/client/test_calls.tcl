@@ -1349,6 +1349,15 @@ test calls-our-propose-is-taken-back-on-a-new-stream {a call we were placing as 
         string map [list $sid SID] [list $sent [calls_state] [lindex [calls_events] end]]
     } -result {{{retract SID} peer@example.com} {} {<Ended> -sid SID -outcome failed -direction out -duration_ms 0 -video 0}}
 
+test calls-hangup-of-a-ringing-call-rejects {hangup of a call that rings here is our <reject/>, whatever its reason: there is no session to terminate, and our other devices stop ringing by it} \
+    {*}$calls_env -body {
+        c.conn feed [calls_jmi_in propose tk-hr1 $::PEER]
+        c.conn clear
+        c.calls hangup -sid tk-hr1
+        list [lmap w [c.conn get_written] { list [dict get $w tag] [calls_jmi_sent $w] [xsearch $w reject reason * -get tag] }] \
+            [dict get [lrange [lindex [calls_events] end] 1 end] -outcome] [calls_logged peer@example.com]
+    } -result {{{message {reject tk-hr1} decline}} declined {{declined in 0 0 tk-hr1}}}
+
 test calls-a-finished-call-s-propose-again-does-not-ring {a propose for a call this device already finished (resent from a stream's queue) rings nothing and sends nothing} \
     {*}$calls_env -body {
         c.conn feed [calls_jmi_in propose tk-st9 $::PEER]

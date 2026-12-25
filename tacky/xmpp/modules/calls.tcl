@@ -1320,6 +1320,11 @@ tacky::type tacky_calls {
             $self RetractProposed $opts(-sid) [dict get $call peer]
             return
         }
+        # A ring has no session to end.
+        if {[dict get $call state] eq "ringing"} {
+            $self reject -sid $opts(-sid) -reason $opts(-reason)
+            return
+        }
         $self EndSession $opts(-sid) [dict get $call peer] $opts(-reason)
     }
 
