@@ -28,6 +28,7 @@ set shared_env [tacky_env -mock conn -account $acc -extra-setup {
 
 proc shared_up {} {
     ::drafts_h::up $::_client $::acc laptop
+    $::_client conn fire_state connected
     $::_client roster StoreItem [j item -jid juliet@example.net -name Juliet -subscription both]
 }
 proc shared_settle {} { for {set i 0} {$i < 4} {incr i} { update; ::drafts_h::settle $::acc } }
@@ -578,9 +579,141 @@ test shared-audience-readers-only-on-a-node-made-here {a whitelist's members are
         shared_settle
         set again [shared_owner_writes]
         $::_client conn clear
+        ::drafts_srv put $acc "$BASE/whitelist#data" h [j data]
         $::_client shared set_audience -audience whitelist -members {romeo@example.net juliet@example.net}
         shared_settle
         list $first $again [lsort -unique [shared_owner_writes]]
     } -result [list [list [list affiliations $BASE/whitelist]] {} [list [list affiliations $BASE/whitelist] [list affiliations "$BASE/whitelist#data"]]]
+
+# Our whitelist with both its nodes on the server, and the affiliations
+# other devices gave them.
+proc shared_whitelist {items data} {
+    shared_up
+    foreach {node affs} [list $::BASE/whitelist $items "$::BASE/whitelist#data" $data] {
+        ::drafts_srv put $::acc $node x [j data]
+        ::drafts_srv affiliate $::acc $node $affs
+    }
+    $::_client conn clear
+}
+proc shared_ask {what args} {
+    set ::shared_r none
+    $::_client shared $what -audience whitelist {*}$args \
+        -command {apply {{r} { set ::shared_r $r }}} -onerror {apply {{m} { set ::shared_r "error: $m" }}}
+    shared_settle
+    return $::shared_r
+}
+proc shared_affs {} {
+    list [::drafts_srv affiliations $::acc $::BASE/whitelist] \
+        [::drafts_srv affiliations $::acc "$::BASE/whitelist#data"]
+}
+
+test shared-set-audience-takes-away-another-devices-readers {set_audience goes by the server's list of both nodes: a reader another device let in loses the items and the bytes, whatever let them read, one chosen stays, and the account itself is never written; an outcast stays one} \
+    {*}$shared_env -body {
+        shared_whitelist {romeo@example.net member juliet@example.net member paris@example.net outcast} \
+            {romeo@example.net member tybalt@example.net publisher nurse@example.net owner}
+        set r [shared_ask set_audience -members [list juliet@example.net $acc]]
+        set own [lmap st [$::_client conn get_written] {
+            if {$acc ni [xsearch $st pubsub affiliations affiliation -gather @jid]} continue
+            set st
+        }]
+        set first [shared_affs]
+        list [dict get $r members] [dict get $r source] $first $own \
+            [dict get [shared_ask set_audience -members {}] members] [shared_affs]
+    } -result {juliet@example.net server {{juliet@example.net member paris@example.net outcast} {juliet@example.net member}} {} {} {{paris@example.net outcast} {}}}
+
+test shared-set-audience-keeps-a-chosen-owner {a chosen reader who owns the node or publishes to it stays what they are} \
+    {*}$shared_env -body {
+        shared_whitelist {nurse@example.net owner} {nurse@example.net publisher}
+        shared_ask set_audience -members nurse@example.net
+        shared_affs
+    } -result {{nurse@example.net owner} {nurse@example.net publisher}}
+
+test shared-set-audience-fails-unless-both-nodes-took-it {an error when the list of either node cannot be read or changed; UNSUPPORTED only where the server lacks it} \
+    {*}$shared_env -body {
+        set out {}
+        shared_whitelist {romeo@example.net member} {romeo@example.net member}
+        foreach {node type cond} [list \
+            $BASE/whitelist get forbidden "$BASE/whitelist#data" get feature-not-implemented \
+            $BASE/whitelist set not-allowed "$BASE/whitelist#data" set not-acceptable] {
+            foreach n [list $BASE/whitelist "$BASE/whitelist#data"] { ::drafts_srv affiliate $acc $n {romeo@example.net member} }
+            ::drafts_srv refuse_affiliations $node $type $cond
+            lappend out [shared_ask set_audience -members {}]
+            ::drafts_srv refuse_affiliations $node $type ""
+        }
+        join $out \n
+    } -result {error: shared set_audience: the server did not change who reads: forbidden
+error: shared set_audience: UNSUPPORTED: the server did not change who reads: feature-not-implemented
+error: shared set_audience: the server did not change who reads: not-allowed
+error: shared set_audience: UNSUPPORTED: the server did not change who reads: not-acceptable}
+
+test shared-set-audience-calls-side-by-side-end-as-the-last {two calls made before the server answered either leave the readers of the second} \
+    {*}$shared_env -body {
+        shared_whitelist {} {}
+        $::_client shared set_audience -audience whitelist -members romeo@example.net
+        shared_ask set_audience -members {}
+        set out [shared_affs]
+        $::_client shared set_audience -audience whitelist -members {}
+        shared_ask set_audience -members romeo@example.net
+        list $out [shared_affs]
+    } -result {{{} {}} {{romeo@example.net member} {romeo@example.net member}}}
+
+test shared-audience-is-the-servers-word {audience names the readers of either node as the server has them, not this device's note; where the server does not say, has neither node or cannot be asked, it is this device's choice and says so} \
+    {*}$shared_env -body {
+        shared_up
+        set out [list [shared_ask set_audience -members romeo@example.net] [shared_ask audience]]
+        shared_whitelist {juliet@example.net member} {nurse@example.net publisher paris@example.net outcast}
+        lappend out [shared_ask audience]
+        ::drafts_srv refuse_affiliations "$BASE/whitelist#data" get forbidden
+        lappend out [shared_ask audience]
+        ::drafts_srv refuse_affiliations "$BASE/whitelist#data" get ""
+        $::_client conn fire_state disconnected
+        lappend out [shared_ask audience]
+        lmap r $out { list [dict get $r members] [dict get $r source] }
+    } -result {{romeo@example.net device} {romeo@example.net device} {{juliet@example.net nurse@example.net} server} {romeo@example.net device} {romeo@example.net device}}
+
+test shared-roster-audience-is-the-servers-word {the roster audience's groups are read from the nodes' configuration, and set_audience writes the whole list to both} \
+    {*}$shared_env -body {
+        shared_up
+        set ::shared_said {}
+        $::_client shared audience -audience roster -command {apply {{r} { lappend ::shared_said $r }}}
+        $::_client shared set_audience -audience roster -groups {Friends} -command {apply {{r} { lappend ::shared_said $r }}}
+        for {set i 0} {$i < 6} {incr i} {
+            update
+            foreach st [$::_client conn get_written] {
+                set c [lindex [xsearch $st pubsub configure] 0]
+                if {$c eq ""} continue
+                set id [xsearch $st -get @id]
+                if {[info exists ::shared_seen($id)]} continue
+                set ::shared_seen($id) [list [xsearch $st -get @type] [xsearch $c -get @node] \
+                    [xsearch $c x field @var pubsub#roster_groups_allowed value -gather body]]
+                if {[xsearch $st -get @type] eq "set"} {
+                    $::_client conn feed [j iq -type result -id $id -from $acc]
+                    continue
+                }
+                $::_client conn feed [j iq -type result -id $id -from $acc {
+                    j pubsub -ns http://jabber.org/protocol/pubsub#owner {
+                        j configure -node [xsearch $c -get @node] {
+                            j x -ns jabber:x:data -type form {
+                                j field -var pubsub#access_model -type list-single { j value -body roster }
+                                j field -var pubsub#roster_groups_allowed -type list-multi {
+                                    j value -body Family
+                                    j value -body Work
+                                }
+                            }
+                        }
+                    }
+                }]
+            }
+        }
+        set sets [lsort [lmap {id v} [array get ::shared_seen] {
+            if {[lindex $v 0] ne "set"} continue
+            lrange $v 1 end
+        }]]
+        list [lmap r $::shared_said { list [dict get $r groups] [dict get $r source] }] $sets
+    } -cleanup {
+        unset -nocomplain ::shared_seen ::shared_said
+        ::drafts_h::cleanup
+    } -result [list {{{Family Work} server} {Friends server}} \
+        [list [list $BASE/roster Friends] [list "$BASE/roster#data" Friends]]]
 
 cleanupTests
