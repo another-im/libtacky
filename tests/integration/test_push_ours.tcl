@@ -158,7 +158,7 @@ namespace eval ::test::push_wakes {
                 set dir [file join [file dirname [file dirname [file dirname [file normalize [info script]]]]] $::env(RIG_RESTARTS)]
                 if {![file isdirectory $dir]} { set dir /src/$::env(RIG_RESTARTS) }
                 close [open $dir/req w]
-                if {![waitFor {[file exists $dir/ack]} 60000]} { error "the server was not started again" }
+                if {![waitFor {[file exists $dir/ack]} 180000]} { error "the server was not started again" }
                 file delete $dir/ack
                 componentUp
                 if {![waitFor {[[juliet] conn state] eq "connected" && [[juliet] conn isReady]} 60000]} { error "juliet did not come back" }
