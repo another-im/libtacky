@@ -304,6 +304,8 @@ Fixed
 - `message resend -plaintext 1` of a file that had gone up encrypted, a forwarded one too, sent its stored address, which carries the key,
   without encryption. It is refused now, as an album's was: nothing is sent, the row stays and its `error` says why. To send such a file
   without encryption, turn encryption off for the chat and send it anew.
+- A call missed, answered on another device or declined there while this device was away no longer gets a second row, "missed", at the
+  next sign-in on a server that keeps both an archive and offline messages (Openfire).
 
 Documentation
 - docs/out-of-standard.md: everything of ours that no XMPP standard describes, on one page for people: what it does, why, and what somebody
