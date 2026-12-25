@@ -181,15 +181,15 @@ step room {
     # ours, and its reflection
     set c [client_of $::JUL]
     set mark [llength [$c conn get_written]]
-    acall message send -acc $::JUL -chat $::ROOM -body "juliet speaks in the hall"
+    acall message send -acc $::JUL -chat $::ROOM?join -body "juliet speaks in the hall"
     settle 4
     foreach s [lrange [$c conn get_written] $mark end] {
         if {[dict get $s tag] ne "message" || [xsearch $s -get @type] ne "groupchat"} continue
         set oid [xsearch $s origin-id -get @id]
         feed $::JUL [room_msg Juliet occ-jul $oid "juliet speaks in the hall"]
     }
-    set first [lindex [lindex [try_call message history -acc $::JUL -chat $::ROOM -limit 20] 1] 0]
-    catch {acall message react -acc $::JUL -chat $::ROOM -id [dict get $first id] -emoji 🎉}
+    set first [lindex [lindex [try_call message history -acc $::JUL -chat $::ROOM?join -limit 20] 1] 0]
+    catch {acall message react -acc $::JUL -chat $::ROOM?join -id [dict get $first id] -emoji 🎉}
 }
 
 # ---- a stranger -----------------------------------------------------------
