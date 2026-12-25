@@ -185,7 +185,7 @@ test backup-route-password-is-in-no-log {neither the export, the restore, the di
 test backup-route-unreadable-refuses {a document whose route this build cannot take restores nothing, rather than an account that signs in directly} \
     -setup $br_setup -cleanup $br_cleanup -body {
         set out {}
-        foreach attrs {{proxy='http://h:1'} {tor='maybe'} {tor='true' i2p='true'}} {
+        foreach attrs {{proxy='http://h:1'} {tor='maybe'} {tor='true' i2p='true'} {route-new='x'}} {
             set f [open $root/bad w]
             puts -nonewline $f "<server-data xmlns='urn:xmpp:pie:0'><host jid='capulet.lit'><user name='me' password='p'><client xmlns='https://ns.another.im/pie/0'><account enabled='true' host='127.0.0.1' port='$dport' $attrs/></client></user></host></server-data>"
             close $f
@@ -194,7 +194,23 @@ test backup-route-unreadable-refuses {a document whose route this build cannot t
             new destroy; file delete -force $root/new
         }
         lappend out $::br_hits(direct)
-    } -result {1 plaintext {} 1 plaintext {} 1 plaintext {} 0}
+    } -result {1 plaintext {} 1 plaintext {} 1 plaintext {} 1 plaintext {} 0}
+
+test backup-route-made-up-words {what a document says that the account's own `set` would not have kept is not kept: a resource too long, a pin of SASL2 beside sasl2 off} \
+    -setup $br_setup -cleanup $br_cleanup -body {
+        set out {}
+        foreach attrs [list "chosen-resource='[string repeat a 300]'" "chosen-resource='mine'" \
+                "sasl2='false' sasl-pin='sasl2 1 mechanism plus cb tls-exporter ssdp 1'"] {
+            set f [open $root/doc w]
+            puts -nonewline $f "<server-data xmlns='urn:xmpp:pie:0'><host jid='capulet.lit'><user name='me' password='p'><client xmlns='https://ns.another.im/pie/0'><account enabled='false' $attrs/></client></user></host></server-data>"
+            close $f
+            br_install $root new
+            new storage import -path $root/doc -passphrase pw
+            lappend out [new account ChosenResource $br_acc] [dict get [new account Row $br_acc] sasl_pin]
+            new destroy; file delete -force $root/new
+        }
+        set out
+    } -result {{} {} mine {} {} {}}
 
 test backup-route-older-document {a document written before 1.5.0 says nothing of a proxy: its account restores as it did, with none} \
     -setup $br_setup -cleanup $br_cleanup -body {

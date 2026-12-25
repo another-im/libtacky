@@ -662,7 +662,8 @@ proc ::tacky_backup::NodeConfig {node {vcardAccess ""}} {
 # and `i2p`, and `sasl2` where the user chose one (account.tcl's header). The
 # proxy's password goes only into a sealed document that holds the account's
 # too (`login`); without it the restored account is refused by its proxy
-# until the user gives it again, and never dials around it.
+# until the user gives it again, and never dials around it (Tor takes the
+# login with an empty password: a circuit of its own all the same).
 proc ::tacky_backup::RouteOut {settings login} {
     set out {}
     set proxy [dict getdef $settings proxy ""]
@@ -679,9 +680,14 @@ proc ::tacky_backup::RouteOut {settings login} {
 # The same read back: {proxy tor i2p sasl2 sasl_pin}, "" for what the
 # document does not say (one written before 1.5.0 says nothing of any). A
 # route this build cannot take as it is written fails the restore, since the
-# account would sign in directly without it.
+# account would sign in directly without it. So does an attribute `route-*`,
+# the names kept for ways to connect a later version adds: it is to write
+# them so, for this one to refuse what it cannot do.
 proc ::tacky_backup::RouteIn {jid accountNode} {
     if {$accountNode eq ""} { return {"" "" "" "" ""} }
+    foreach name [dict keys [dict get $accountNode attrs]] {
+        if {[string match route-* $name]} { Format "$jid connects in a way this version does not know" }
+    }
     set proxy [Attr $accountNode proxy]
     foreach key {tor i2p} {
         set $key [expr {[BoolAttr $accountNode $key] ? 1 : ""}]
@@ -692,9 +698,20 @@ proc ::tacky_backup::RouteIn {jid accountNode} {
     set sasl2 ""
     if {[Attr $accountNode sasl2] ne ""} { set sasl2 [expr {[BoolAttr $accountNode sasl2] ? 1 : 0}] }
     set pin [Attr $accountNode sasl-pin]
-    # A pin of words this build does not know is recorded afresh.
+    # A pin of words this build does not know is recorded afresh, and RFC
+    # 6120 SASL chosen leaves none of SASL2 (account.tcl SaslDowngrade).
+    if {$sasl2 eq "0"} { set pin "" }
     if {$pin ne "" && [catch {::tacky::xmpp::session::sasl::PinMerge {} $pin} pin]} { set pin "" }
     return [list $proxy $tor $i2p $sasl2 $pin]
+}
+
+# The resource the user chose, as account.tcl's `set -resource` would have
+# kept it, or "" for one it would have refused.
+proc ::tacky_backup::ChosenIn {jid name} {
+    if {$name eq "" || [string length [encoding convertto utf-8 $name]] > 256 || ![jid valid "$jid/$name"]} {
+        return ""
+    }
+    return [jid resource [jid norm "$jid/$name"]]
 }
 
 # One account's <user> element as text, streamed leaf by leaf. `store` is
@@ -2066,8 +2083,8 @@ proc ::tacky_backup::ImportInto {text survey slots accounts accountDir stage nam
                     tls = NULLIF($tls, ''), proxy = NULLIF($proxy, ''), tor = NULLIF($tor, ''),
                     i2p = NULLIF($i2p, ''), sasl2 = NULLIF($sasl2, ''), sasl_pin = NULLIF($pin, '')
                     WHERE id = $acc}
-                if {$accountNode ne "" && [set chosen [Attr $accountNode chosen-resource]] ne ""
-                        && [jid valid "$jid/$chosen"]} {
+                set chosen [if {$accountNode ne ""} {ChosenIn $jid [Attr $accountNode chosen-resource]}]
+                if {$chosen ne ""} {
                     $store commit [list [::tacky::core::storage::op_module_put_text $acc account resource $chosen]]
                 }
             }
