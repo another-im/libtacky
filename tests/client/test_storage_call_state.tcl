@@ -1832,6 +1832,35 @@ test keep-unlock-adopts-the-stream-and-replays-presences \
             [lmap e [closetest_events roster <Subscribe>] { dict get $e -jid }]
     } -result {full 0 0 {} 1 1 {laptop phone} carol@example.com}
 
+# What $c answers for our caps node with the ver VER, as a server asks it: how
+# many features, or the type of a refusal.
+proc keep_asked_caps {c ver} {
+    $c conn feed [j iq -type get -from example.com -id caps1 {
+        j query -ns http://jabber.org/protocol/disco#info -node [$c caps cget -node]#$ver
+    }]
+    foreach st [lreverse [$c conn get_written]] {
+        if {[xsearch $st -get @id] ne "caps1"} continue
+        if {[xsearch $st -get @type] ne "result"} { return [xsearch $st -get @type] }
+        return [llength [xsearch $st query feature]]
+    }
+}
+
+test keep-the-ver-on-the-wire-is-answered-in-either-tier \
+    {the server's question for the ver the full client said, come after close_main, is answered with the full client's features by the call tier's, and by the next full client} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        set ver [dict get [$a caps own] ver]
+        set full [keep_asked_caps $a $ver]
+        t storage close_main
+        set c [t client alice@example.com]
+        set call [keep_asked_caps $c $ver]
+        set own [keep_asked_caps $c [dict get [$c caps own] ver]]
+        t storage unlock -mainKey $K2
+        list [expr {$call == $full}] [expr {$own < $full}] \
+            [expr {[keep_asked_caps [t client alice@example.com] $ver] == $full}]
+    } -result {1 1 1}
+
 test keep-a-stream-born-in-the-call-tier-says-its-caps-once \
     {a stream bound by a call-tier client gets one presence of the full client at the unlock, with the full caps, and no bind} \
     {*}$tiers_env -body {

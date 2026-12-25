@@ -500,6 +500,9 @@ tacky::type tacky_client {
     # answer to the old client's request still on its way would be taken
     # by a request of this one made under the same id.
     variable AdoptIqCounter ""
+    # The caps vers the stream's previous clients said (caps.tcl said): a
+    # question for one of them still on its way is answered here.
+    variable AdoptSaid {}
 
     # The constructor's half of an adoption: HANDOVER is what HandOver
     # returned; the conn's callbacks are pointed here.
@@ -512,6 +515,7 @@ tacky::type tacky_client {
         set WirePresence [dict get $handover wirepresence]
         set AdoptIqCounter [dict getdef $handover iqcounter ""]
         if {[dict getdef $handover ackheld 0]} { $self HoldAcks }
+        set AdoptSaid [dict getdef $handover said {}]
         set held ::tacky_client::Held($conn)
         if {[info exists $held]} {
             set AdoptHeld [set $held]
@@ -572,8 +576,11 @@ tacky::type tacky_client {
         catch {$iq failAll "account handed over"}
         set conn ""
         set options(-enabled) 0
+        set said {}
+        if {[$self has caps]} { set said [$caps said] }
         return [dict create conn $c ledger $Ledger subs $LedgerSubs wirecaps $WireCaps \
-            wirepresence $WirePresence iqcounter [$iq counter] ackheld $AckHeld]
+            wirepresence $WirePresence iqcounter [$iq counter] ackheld $AckHeld \
+            said $said]
     }
 
     # Held, and not yet handled: the conn's count for it waits until the
@@ -929,6 +936,7 @@ tacky::type tacky_client {
 
         # Create modules
         $self InitModules
+        if {[$self has caps]} { $caps keepSaid $AdoptSaid }
 
         # Once per store: what earlier builds left of rooms' invites
         # (message.tcl TidyInvites). A failure leaves it for
