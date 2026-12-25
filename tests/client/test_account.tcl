@@ -233,6 +233,13 @@ tacky_test account-resource-chosen-without-a-client-name {without a client name 
         list $a [string match tacky.* [wait_call tacky account resource -acc user@example.com]]
     } -result {desk 1}
 
+tacky_test account-resource-chosen-of-digits {a resource that reads as a number is kept as it was written} \
+    {*}$common -modes direct \
+    -body {
+        tacky account set -acc user@example.com -resource 0x10
+        wait_call tacky account resource -acc user@example.com
+    } -result 0x10
+
 # Direct only: the row is written behind the API's back, which needs the
 # component in this interpreter.
 tacky_test account-resource-replaces-old-kind {a stored tacky.<hex> resource is replaced by the client name once} \

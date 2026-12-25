@@ -761,11 +761,11 @@ test reg-pow-refused-over-an-unprotected-stream-before-solving {a registration t
         set out
     } -result {0 1 0}
 
-test reg-pow-prefix-must-be-the-server {a proof of work whose form names another JID in `from` (the prefix the digest proves) is someone else's to solve: <Error> and no form; the server's own name in any case is taken} \
+test reg-pow-prefix-must-be-the-server {a proof of work whose form names another JID in `from` (the prefix the digest proves) is someone else's to solve: <Error> and no form; the server's own name in any case is taken, a resource after it too, hashed as it came} \
     {*}$common \
     -body {
         set out {}
-        foreach from {victim.example.net Example.COM} {
+        foreach from {victim.example.net Example.COM example.com/x7 victim.example.net/x7 someone@example.com} {
             tacky register connect -host example.com
             $::_mock_conn inject [make_reg_features]
             set r [make_reg_result_pow a]
@@ -776,7 +776,7 @@ test reg-pow-prefix-must-be-the-server {a proof of work whose form names another
             catch {tacky register cancel}
         }
         set out
-    } -result {<Error> 0 {} 1}
+    } -result {<Error> 0 {} 1 {} 1 <Error> 0 <Error> 0}
 
 test reg-pow-no-field-no-solving {a form without the field submits at once, as before} \
     {*}$common \

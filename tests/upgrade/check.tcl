@@ -172,7 +172,7 @@ foreach s [[client_of $::JUL] conn get_written] {
             && [xsearch $s -get @type] eq ""} { set rejoin [xsearch $s -get @to] }
 }
 res INFO room-rejoined-at-start "" $rejoin
-if {$rejoin eq "" && [llength [lindex [try_call message history -acc $::JUL -chat $::ROOM -limit 1] 1]]} {
+if {$rejoin eq "" && [llength [lindex [try_call message history -acc $::JUL -chat $::ROOM?join -limit 1] 1]]} {
     # Neither version keeps the harness's room as a bookmark (no
     # bookmarks service here): joined again as the user would.
     catch {tacky muc join -acc $::JUL -jid $::ROOM -nick Juliet -command {apply {{r} {}}} -onerror {apply {{e} {}}}}

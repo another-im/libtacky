@@ -5519,7 +5519,7 @@ test file-media-files-are-sealed-and-opened-in-pieces \
         set ct [up_readb $plain.enc]
         set out [list [expr {$ct eq [::tacky::omemo::media_encrypt_with $key $iv $bytes]}] \
             [expr {[up_readb $plain.back] eq $bytes}]]
-        set fh [open $plain.enc wb]; puts -nonewline $fh [string replace $ct end end x]; close $fh
+        set fh [open $plain.enc wb]; puts -nonewline $fh [string replace $ct end end [expr {[string index $ct end] eq "x" ? "y" : "x"}]]; close $fh
         lappend out [catch {::tacky::omemo::media_decrypt_file $key $iv $plain.enc $plain.bad} why] $why \
             [file exists $plain.bad] [file exists $plain.bad.part]
     } -result {1 1 1 {authentication failed} 0 0}

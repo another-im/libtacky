@@ -1004,9 +1004,10 @@ tacky::type tacky_register_session {
                 set label [dict get $field label]
                 # The prefix is what the digest proves: one naming another
                 # JID than the server asked is someone else's proof of work
-                # to have us solve and relay (captcha.tcl PowPinned).
+                # to have us solve and relay (captcha.tcl PowPinned). It may
+                # carry a resource, which is hashed as it came.
                 if {$label ne "" && $fromValue ne ""
-                        && ([catch {jid norm $fromValue} pinned]
+                        && ([catch {jid norm [jid bare $fromValue]} pinned]
                             || $pinned ne [jid norm $options(-host)])} {
                     $self FireEvent <Error> -message "The server's proof-of-work challenge names another server ($fromValue)"
                     return

@@ -12,12 +12,10 @@
 # The attacker is a raw socket, not a libtacky client: the libtacky writer
 # holds itself to the same caps (view.rs), so no libtacky `send` can put an
 # over-cap stanza on the wire -- only a foreign client (or a server wrapper,
-# carbons/MAM, adding levels) does. The socket is plain TCP: this runs on
-# ejabberd, whose rig offers SASL PLAIN in the clear (starttls_required
-# false), the configuration the report confirmed passes the poison. Prosody's
-# rig requires c2s encryption by default, so the plain probe does not
-# authenticate there and the suite skips it (notProsody); the reader change
-# is server-agnostic and covered cross-server by the Rust unit tests.
+# carbons/MAM, adding levels) does. The socket is plain TCP on ejabberd,
+# whose rig offers SASL PLAIN in the clear, the configuration the report
+# confirmed passes the poison, and STARTTLS first where the server wants it
+# (Prosody). The reader's side is covered by the Rust unit tests too.
 
 package require tcltest
 namespace import ::tcltest::*
@@ -30,10 +28,10 @@ namespace eval ::test::streamcaps {
     variable VICTIM xmlcapa
     variable ATTACKER xmlcapb
 
-    # ejabberd only: the raw plain-TCP SASL PLAIN probe needs a server that
-    # offers it in the clear.
-    ::tcltest::testConstraint ejabberdOnly \
-        [expr {[info exists ::env(XMPP_SERVER)] && $::env(XMPP_SERVER) eq "ejabberd"}]
+    # The servers whose rigs let the raw stream in: with SASL PLAIN, in the
+    # clear or under STARTTLS, or with SCRAM-SHA-1.
+    ::tcltest::testConstraint rawStream \
+        [expr {[info exists ::env(XMPP_SERVER)] && $::env(XMPP_SERVER) in {ejabberd prosody openfire}}]
 
     proc env {k} { expr {[info exists ::env($k)] ? $::env($k) : ""} }
 
@@ -114,11 +112,40 @@ namespace eval ::test::streamcaps {
         fileevent $sock readable [list ::test::streamcaps::onReadable]
         rawSend "<?xml version='1.0'?><stream:stream to='$HOST' version='1.0' xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams'>"
         if {![rawWait {<(stream:)?features}]} { error "attacker: no stream features" }
-        if {![regexp {PLAIN} $rbuf]} { error "attacker: server offers no SASL PLAIN in the clear" }
-        set auth [binary encode base64 "\x00$ATTACKER\x00${ATTACKER}pass"]
+        # A server that wants the link encrypted first (Prosody's rig): the
+        # library's own TLS under the raw socket.
+        if {![regexp {PLAIN} $rbuf] && [regexp {<starttls} $rbuf]} {
+            set rbuf ""
+            rawSend "<starttls xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>"
+            if {![rawWait {<proceed}]} { error "attacker: no STARTTLS: $rbuf" }
+            fileevent $sock readable {}
+            fconfigure $sock -blocking 1
+            tacky::core::net::tls::import $sock -servername $HOST \
+                {*}[if {[server_tls_ca] ne ""} {list -cafile [server_tls_ca]}]
+            fconfigure $sock -translation binary -buffering none -blocking 0
+            fileevent $sock readable [list ::test::streamcaps::onReadable]
+            set rbuf ""
+            rawSend "<?xml version='1.0'?><stream:stream to='$HOST' version='1.0' xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams'>"
+            if {![rawWait {<(stream:)?features}]} { error "attacker: no stream features under TLS" }
+        }
+        # Our Openfire has SCRAM and no PLAIN.
+        set plain [regexp {>PLAIN<} $rbuf]
+        if {!$plain && ![regexp {>SCRAM-SHA-1<} $rbuf]} { error "attacker: server offers neither SASL PLAIN nor SCRAM-SHA-1: $rbuf" }
+        set ns urn:ietf:params:xml:ns:xmpp-sasl
         set rbuf ""
-        rawSend "<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='PLAIN'>$auth</auth>"
-        if {![rawWait {<success}]} { error "attacker: SASL PLAIN failed: $rbuf" }
+        if {$plain} {
+            rawSend "<auth xmlns='$ns' mechanism='PLAIN'>[binary encode base64 "\x00$ATTACKER\x00${ATTACKER}pass"]</auth>"
+        } else {
+            set scram ::tacky::xmpp::session::scram
+            set first [${scram}::ClientFirst sha-1 $ATTACKER [${scram}::Nonce] n]
+            rawSend "<auth xmlns='$ns' mechanism='SCRAM-SHA-1'>[binary encode base64 $first]</auth>"
+            if {![rawWait {<challenge[^>]*>([^<]+)<}]} { error "attacker: no SCRAM challenge: $rbuf" }
+            regexp {<challenge[^>]*>([^<]+)<} $rbuf -> challenge
+            set rbuf ""
+            lassign [${scram}::ClientFinal sha-1 ${ATTACKER}pass $first [binary decode base64 $challenge] ""] final
+            rawSend "<response xmlns='$ns'>[binary encode base64 $final]</response>"
+        }
+        if {![rawWait {<success}]} { error "attacker: SASL failed: $rbuf" }
         # New stream over the authenticated connection, then resource bind.
         set rbuf ""
         rawSend "<?xml version='1.0'?><stream:stream to='$HOST' version='1.0' xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams'>"
@@ -149,7 +176,7 @@ namespace eval ::test::streamcaps {
 }
 
 test streamcaps-depth-no-loop {an over-MAX_DEPTH message does not loop the victim's account; it is dropped and the stream stays up} \
-    -constraints {withServer ejabberdOnly} -body {
+    -constraints {withServer rawStream} -body {
         namespace eval ::test::streamcaps {
             dialVictim
             attackerConnect
@@ -232,7 +259,7 @@ namespace eval ::test::streamcaps {
 }
 
 test streamcaps-archive-walk-goes-past {an over-cap message in the archive comes back by the catch-up as a dropped stub: the walk goes on past it, the message behind it is stored, and no login loops} \
-    -constraints {withServer ejabberdOnly} -setup {
+    -constraints {withServer rawStream} -setup {
         set ::test::streamcaps::savedPageMax $::tacky_message::ForwardPageMax
         set ::test::streamcaps::savedPeekMax $::tacky_message::PeekPageMax
         set ::tacky_message::ForwardPageMax 1

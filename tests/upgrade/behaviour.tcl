@@ -91,7 +91,7 @@ foreach acc $::ACCS {
 
 # room_markers_public: a public room (no muc_membersonly) gets our read
 # markers only at 1. Juliet is in the hall (when the old version could join).
-if {[llength [lindex [try_call message history -acc $::JUL -chat $::ROOM -limit 1] 1]]} {
+if {[llength [lindex [try_call message history -acc $::JUL -chat $::ROOM?join -limit 1] 1]]} {
     set c [client_of $::JUL]
     set rid rm-$PHASE-[incr ::BSEQ]
     feed $::JUL [j message -from $::ROOM/Mercutio -to $::JUL/$::RES($::JUL) -type groupchat -id $rid {
@@ -101,9 +101,9 @@ if {[llength [lindex [try_call message history -acc $::JUL -chat $::ROOM -limit 
         j stanza-id -ns urn:xmpp:sid:0 -id rsid-$rid -by $::ROOM
         j origin-id -ns urn:xmpp:sid:0 -id $rid
     }]
-    set last [lindex [lindex [try_call message history -acc $::JUL -chat $::ROOM -limit 1] 1] end]
+    set last [lindex [lindex [try_call message history -acc $::JUL -chat $::ROOM?join -limit 1] 1] end]
     set mark [llength [$c conn get_written]]
-    catch {acall message mark_displayed -acc $::JUL -chat $::ROOM -id [dict get $last id]}
+    catch {acall message mark_displayed -acc $::JUL -chat $::ROOM?join -id [dict get $last id]}
     settle 4
     set displayed 0
     foreach s [written_since $::JUL $mark] {
