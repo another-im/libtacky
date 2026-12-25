@@ -10095,10 +10095,32 @@ tacky::type tacky_message {
             $self SourceFailed $chatJid $ts $id "a file of the album is not sent without encryption"
             return
         } else {
+            # A file that went up in the clear is told of in the clear while
+            # the chat takes that: not while its room has yet to say what it
+            # is, nor once the chat is encrypted.
+            set again [mymethod SourceAgain $chatJid $ts $src $silent]
+            set fail [mymethod SourceFailed $chatJid $ts $id]
+            if {[$self UploadAway $chatJid $again $fail]} return
+            if {[$self LobbyPending $chatJid]} {
+                $self LobbyDefer $chatJid $again $fail
+                return
+            }
+            if {[$self MustEncrypt $chatJid] || [$self EncryptsNow $chatJid \
+                    [if {$row ne ""} {dict get $row own_id}]]} {
+                jlog warn "album $chatJid: a file that went up unencrypted is not told of in an encrypted chat"
+                $self SourceFailed $chatJid $ts $id \
+                    "the chat is encrypted now, and the files were uploaded without encryption: send them again"
+                return
+            }
             set stanza [$self PlainSourceStanza $msgType $toJid $src]
         }
         if {$silent} { set stanza [WithSilent $stanza] }
         $self SourceOut $chatJid $ts $id $stanza
+    }
+
+    # A source that waited for its room, unless it went meanwhile.
+    method SourceAgain {chatJid ts src silent} {
+        if {![$self IsWired [dict get $src id]]} { $self SourceWrite $chatJid $ts $src $silent }
     }
 
     # The source message in the clear (the desktop's form).
@@ -22610,6 +22632,9 @@ tacky::type tacky_message {
         set row [$messagestore rowAt $chatJid $ts]
         if {$row eq "" || [dict get $row own_id] eq ""} { error "no message of ours at $ts" }
         if {[dict get $row encryption] ne ""} { error "late sources are sent for a plaintext share only" }
+        if {[$self MustEncrypt $chatJid] || [$self EncryptsNow $chatJid [dict get $row own_id]]} {
+            error "late sources: the chat is encrypted now"
+        }
         lassign [$self DeriveAddressing $chatJid] msgType toJid
         set sent 0
         set nodes {}
