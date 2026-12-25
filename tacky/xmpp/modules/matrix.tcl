@@ -114,6 +114,9 @@
 #                         was until it is replaced, the keys published
 #                         in the last day, those a pre-key message used whose
 #                         item is not known to be gone
+#   live                  {pub {ms asker} ...}: the one-time keys live claims
+#                         were answered with and no message used yet, of the
+#                         last day (megolm-0 4.2); asker a hash of the JID
 # A backup carries device/, user/ and xsign_verified/ only (backup.tcl).
 # The seeds (with the key backup's key, matrixbackup.tcl) and the master
 # keys we verified are kept in step with the account's other devices
@@ -182,6 +185,12 @@ namespace eval ::tacky::xmpp::client::matrix {
     # and a minute in all (each is a store commit; askers are free to make).
     variable CLAIM_PER_MIN 10
     variable CLAIM_ALL_PER_MIN 60
+    # Keys handed out to live claims that no message has used yet, of the last
+    # 24 hours (row `live`, over restarts too): in all, and to one account.
+    # The Olm account keeps its newest five thousand one-time keys, so without
+    # a bound a claimer who never writes pushes out keys others hold.
+    variable CLAIM_OPEN 200
+    variable CLAIM_OPEN_EACH 20
     variable MODULE matrix
     variable NS_EME urn:xmpp:eme:0
     variable NS_DISCO_INFO http://jabber.org/protocol/disco#info
@@ -2078,7 +2087,7 @@ tacky::type tacky_matrix {
                 ::tacky::olm session free $h
                 # Its pool item, if it is still there, goes (megolm-0 §4.1).
                 set spent [::tacky::xmpp::matrix::prekey_one_time_key [dict get $b body]]
-                lappend ops {*}[$self PoolUsedOps $spent]
+                lappend ops {*}[$self PoolUsedOps $spent] {*}[$self LiveUsedOps $spent]
             }
         }
         if {$plain eq ""} {
@@ -6737,6 +6746,30 @@ tacky::type tacky_matrix {
         $self Put pool $row
     }
 
+    # The keys given to live claims and not used yet, of the last 24 hours:
+    # {pub {ms asker} ...}, oldest first. One stamped in the future (the clock
+    # was put back) counts from now, as PoolSent has it.
+    method LiveOpen {now} {
+        set out [dict create]
+        dict for {pub e} [$self Get live {}] {
+            lassign $e at who
+            if {$now - $at >= 86400000} continue
+            dict set out $pub [list [expr {min($at, $now)}] $who]
+        }
+        return $out
+    }
+
+    proc AskerKey {bare} {
+        string range [binary encode base64 [::tacky::crypto::digest sha-256 [encoding convertto utf-8 $bare]]] 0 15
+    }
+
+    # A pre-key message used the key PUB of a live claim: it is open no more.
+    method LiveUsedOps {pub} {
+        set open [$self Get live {}]
+        if {$pub eq "" || ![dict exists $open $pub]} { return {} }
+        list [$self PutOp live [dict remove $open $pub]]
+    }
+
     # A pre-key message used our one-time key PUB: the op that remembers
     # it with the session it made, until its pool item is known to be gone
     # ({} for a key that is in no pool: a live claim's, the fallback key).
@@ -7127,7 +7160,21 @@ tacky::type tacky_matrix {
             $self ClaimDone $tok $m $d [$self FallbackOf $m $d]
             return
         }
-        $self Iq get $full [$self ClaimPayload $d] [mymethod OnClaim live $tok $m $d]
+        $self Iq get $full [$self ClaimPayload $d] [mymethod OnClaimLive $full $tok $m $d]
+    }
+
+    # The answer of the resource FULL. By megolm-0 §2.1 the device must be
+    # §1.2's for that JID, by its keys as they are known now: a node read
+    # while the claim was out may have changed or blocked them.
+    method OnClaimLive {full tok m d verdict answer} {
+        set dev [$self Get device/$m/$d]
+        if {$verdict eq "ok" && ($dev eq "" || [dict getdef $dev trust ""] eq "blocked"
+                || [catch {jid norm [xsearch $answer -get @from]} from] || $from ne [jid norm $full]
+                || ![::tacky::xmpp::megolm::bound_to $full $d [dict get $dev ed25519]])} {
+            jlog inform "matrix: a live claim's answer for $m $d is not that device's; not taken"
+            set verdict refused
+        }
+        $self OnClaim live $tok $m $d $verdict $answer
     }
 
     method FallbackOf {m d} {
@@ -7196,7 +7243,8 @@ tacky::type tacky_matrix {
     # An iq of megolm/0 to this device: a live claim (megolm-0 §4.2). One
     # fresh one-time key per <key/> naming this device, at most
     # CLAIM_PER_MIN a minute per asking account and CLAIM_ALL_PER_MIN in
-    # all, the fallback key over that or while keys of ours wait to be
+    # all, at most CLAIM_OPEN_EACH and CLAIM_OPEN of them given and not used
+    # in a day, the fallback key over that or while keys of ours wait to be
     # published; <missing/> for any other device. The askers' table drops
     # those with nothing in the last minute when it grows past 256 (a reset
     # of it, until FR13 C7, gave 257 fresh askers a new allowance each).
@@ -7211,6 +7259,9 @@ tacky::type tacky_matrix {
         set own [$self OwnDevice]
         set me [$self OwnMxid]
         set ns $::tacky::xmpp::client::matrix::NSM
+        set open [$self LiveOpen $now]
+        set who [AskerKey $asker]
+        set theirs [llength [lsearch -all -index 1 [dict values $open] $who]]
         set kids {}
         set n 0
         foreach k [xsearch $claim key] {
@@ -7223,16 +7274,22 @@ tacky::type tacky_matrix {
             set fresh ""
             if {!$Uploading && [llength $recent] < $::tacky::xmpp::client::matrix::CLAIM_PER_MIN
                     && [llength $ClaimsAll] < $::tacky::xmpp::client::matrix::CLAIM_ALL_PER_MIN
+                    && $theirs < $::tacky::xmpp::client::matrix::CLAIM_OPEN_EACH
+                    && [dict size $open] < $::tacky::xmpp::client::matrix::CLAIM_OPEN
                     && ![llength [::tacky::olm account one_time_keys $Acc]]} {
                 ::tacky::olm account generate_one_time_keys $Acc 1
                 set otks [::tacky::xmpp::matrix::one_time_keys_json $Acc $me $own]
                 set ids [::tacky::xmpp::matrix::jkeys $otks]
+                set ops {}
                 if {[llength $ids] == 1} {
-                    set fresh [list [lindex $ids 0] [::tacky::xmpp::matrix::jtext \
-                        [::tacky::xmpp::matrix::jget $otks [lindex $ids 0]]]]
+                    set obj [::tacky::xmpp::matrix::jget $otks [lindex $ids 0]]
+                    set fresh [list [lindex $ids 0] [::tacky::xmpp::matrix::jtext $obj]]
+                    dict set open [::tacky::xmpp::matrix::jval $obj key] [list $now $who]
+                    incr theirs
+                    lappend ops [$self PutOp live $open]
                 }
                 ::tacky::olm account mark_published $Acc
-                $store commit [list [$self AccountOp]]
+                $store commit [list [$self AccountOp] {*}$ops]
                 lappend recent $now
                 lappend ClaimsAll $now
             }

@@ -18,7 +18,8 @@ as a claimer it asks the 64 lowest JIDs of a domain's disco#items at most,
 eight at a time, remembers "none" for an hour, and lets a claim go on to
 §4.2 after ten seconds of looking. The private halves of keys handed out
 and never used are bounded by the Olm account, which keeps the newest five
-thousand one-time keys. Changing back and forth between two claim services
+thousand one-time keys; those a live claim got are counted over a restart
+(§4.2). Changing back and forth between two claim services
 (or a server that turns `#claim` on and off) uses up the day's two hundred
 keys: from the fourth change within 24 hours, the first pool counted, the
 old pool is retracted and no new one may be published, so claims get the
@@ -486,8 +487,12 @@ claimer knows one: a resource of the account whose device id by §1.2 is
 `DEV` (from presence; by §1.2 only that device's resource has that id, so
 the claim cannot be sent to another device of the account). The device answers with a
 fresh one-time key it makes for that answer and never publishes (at most
-ten a minute per asking bare JID; over that, and while keys of its own
-wait to be published, its fallback key, `fallback='1'`). It answers a claim for
+ten a minute per asking bare JID, and at most two hundred keys in any 24
+hours, twenty of them to one bare JID, that no message has used yet; over
+that, and while keys of its own wait to be published, its fallback key,
+`fallback='1'`). The claimer takes the answer only from the JID it asked,
+and only while `DEV` is still §1.2's id for that JID and the Ed25519 key it
+holds of the device (§2.1); otherwise it goes on to §4.3. It answers a claim for
 itself only: a `<key/>` naming another device is answered `<missing
 device/>` in the result, as §4.1 does, never an error.
 

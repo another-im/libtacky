@@ -330,6 +330,95 @@ test megolm-the-fallback-key-reaches-an-offline-device \
         list $before [::mgx::bodies d $::mgx::JULIET]
     } -result {{} {{while you were out}}}
 
+# The answers C gave the claims whose ids match PAT: fallback of each.
+proc ::mgx::claimed {pat} {
+    lmap w $::mgx::Wire {
+        lassign $w who s
+        if {$who ne "c" || [xsearch $s -get @type] ne "result" || ![string match $pat [xsearch $s -get @id]]} continue
+        xsearch $s claim key -get @fallback
+    }
+}
+# A claim for CL's key by somebody who never writes.
+proc ::mgx::ask2 {cl} {
+    $cl conn feed [j iq -type get -from nobody@elsewhere.lit/r -to [full $cl] -id idle {
+        j claim -ns $::mgx::NS { j key -device [dev $cl] }
+    }]
+    pump
+}
+proc ::mgx::ask {from id} {
+    c conn feed [j iq -type get -from $from -to [::mgx::full c] -id $id {
+        j claim -ns $::mgx::NS { j key -device [::mgx::dev c] }
+    }]
+}
+
+test megolm-live-keys-not-used-are-bounded \
+    {keys handed out to live claims and used by no message are CLAIM_OPEN_EACH to one account and CLAIM_OPEN in all in a day, whatever a minute lets through and over a restart: past that the fallback key; a day later there are fresh ones again} \
+    {*}$::mgx::common -body {
+        ::mgx::up c
+        set C ::tacky::xmpp::client::matrix
+        set keep {}
+        foreach {v n} {CLAIM_OPEN 5 CLAIM_OPEN_EACH 3} { dict set keep $v [set ${C}::$v]; set ${C}::$v $n }
+        try {
+            for {set i 0} {$i < 4} {incr i} { ::mgx::ask one@elsewhere.lit/r$i a$i }
+            for {set i 0} {$i < 3} {incr i} { ::mgx::ask two@elsewhere.lit/r b$i }
+            ::mgx::pump
+            # What the store kept is what a restart reads.
+            set kept [dict size [[c store] module_get [c account_id] matrix live]]
+            set st [lindex [c matrix info vars St] 0]
+            dict set $st live [dict map {k e} [dict get [set $st] live] { list [expr {[lindex $e 0] - 86400001}] [lindex $e 1] }]
+            ::mgx::ask one@elsewhere.lit/r c0
+            ::mgx::pump
+            list [::mgx::claimed a*] [::mgx::claimed b*] $kept [::mgx::claimed c*]
+        } finally {
+            dict for {v n} $keep { set ${C}::$v $n }
+        }
+    } -result {{0 0 0 1} {0 0 1} 5 0}
+
+test megolm-a-live-key-used-counts-no-more \
+    {the key a live claim got stands among those handed out until the message made with it comes} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        set before [dict size [d matrix Get live {}]]
+        ::mgx::ask2 d
+        set asked [dict size [d matrix Get live {}]]
+        c message send -chat $::mgx::ROMEO -body "uses one"
+        ::mgx::pump
+        list $before $asked [dict size [d matrix Get live {}]] [::mgx::bodies d $::mgx::JULIET]
+    } -result {0 1 1 {{uses one}}}
+
+test megolm-a-live-claims-answer-is-held-to-the-device \
+    {the answer of a live claim is taken only while the device is the asked resource's by its keys: one whose key was changed or that was blocked while the claim was out gives no fresh key, the fallback is used} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        set m [::mgx::mxid d]
+        set dev [::mgx::dev d]
+        set full [::mgx::full d]
+        set rec [c matrix Get device/$m/$dev]
+        set acc [::tacky::olm account new]
+        ::tacky::olm account generate_one_time_keys $acc 1
+        set asked {}
+        mock_rename ::tacky_matrix OnClaim OnClaim.real
+        mock_proc ::tacky_matrix OnClaim {how tok m d verdict answer} { lappend ::mgx_verdicts $verdict }
+        set ::mgx_verdicts {}
+        try {
+            set ok [j iq -type result -from $full -id x]
+            c matrix OnClaimLive $full 1 $m $dev ok $ok
+            c matrix OnClaimLive $full 1 $m $dev ok [j iq -type result -from $::mgx::ROMEO/other -id x]
+            set st [lindex [c matrix info vars St] 0]
+            dict set $st device/$m/$dev [dict replace $rec trust blocked]
+            c matrix OnClaimLive $full 1 $m $dev ok $ok
+            dict set $st device/$m/$dev [dict replace $rec ed25519 [dict get [::tacky::olm account identity $acc] ed25519]]
+            c matrix OnClaimLive $full 1 $m $dev ok $ok
+            dict set $st device/$m/$dev $rec
+        } finally {
+            mock_rename ::tacky_matrix OnClaim {}
+            mock_rename ::tacky_matrix OnClaim.real OnClaim
+        }
+        set ::mgx_verdicts
+    } -result {ok refused refused refused}
+
 test megolm-a-claim-for-another-device-is-missing \
     {a live claim naming a device that is not the one asked answers <missing/>, never a key} \
     {*}$::mgx::common -body {
