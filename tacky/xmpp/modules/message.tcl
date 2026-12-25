@@ -2443,7 +2443,9 @@ tacky::type tacky_message {
             $client mam query {*}$q -command [mymethod RoomInfoFirst $command]
             return
         }
-        set q [list -max [expr {[$self CatchupMode $acc] eq "forward" ? $ForwardPageMax : 50}]]
+        set max [$self WalkMax [expr {[$self CatchupMode $acc] eq "forward" ? $ForwardPageMax : 50}]]
+        dict set acc asked $max
+        set q [list -max $max]
         if {[dict exists $acc start] && [dict get $acc start] ne ""} {
             lappend q -start [dict get $acc start]
         }
@@ -2647,10 +2649,12 @@ tacky::type tacky_message {
             return
         }
 
-        if {![$self CatchupIsLast $mamResult $page]} {
+        dict set acc slack [expr {[dict getdef $acc slack 0] + 1 - [PageWorth $mamResult [dict getdef $acc asked 50]]}]
+        if {![$self CatchupIsLast $mamResult $page [expr {int([dict get $acc slack])}]]} {
             dict set acc before [dict get $mamResult first]
             if {[dict getdef $acc firstWalk 0]} {
-                $self FirstWalkCursor set [dict get $acc before] [dict getdef $acc start ""] $page
+                $self FirstWalkCursor set [dict get $acc before] [dict getdef $acc start ""] \
+                    [expr {$page - int([dict get $acc slack])}]
             }
             $self CatchupQuery $acc [expr {$page + 1}]
             return
@@ -2671,11 +2675,45 @@ tacky::type tacky_message {
 
     # False while the archive says more history exists, we have a cursor to
     # ask from, and we haven't walked back far enough already.
-    method CatchupIsLast {mamResult page} {
+    # The cap is one of lines, MaxCatchupPages of 50: $slack is how many of
+    # the pages were none in all (PageWorth); three times the pages end it
+    # whatever they brought.
+    method CatchupIsLast {mamResult page {slack 0}} {
         if {[dict get $mamResult complete]} { return 1 }
-        if {$page >= $MaxCatchupPages} { return 1 }
+        if {$page - $slack >= $MaxCatchupPages || $page >= 3 * $MaxCatchupPages} { return 1 }
         return [expr {![dict exists $mamResult first]
             || [dict get $mamResult first] eq ""}]
+    }
+
+    # What of a page of 50 a page of the first walk was: all of one, but for
+    # one asked shorter ($asked, WalkMax) or whose edge the next page brings
+    # again (mam.tcl PageEdge), each by the lines it went on.
+    proc PageWorth {mamResult asked} {
+        set messages [dict get $mamResult messages]
+        set again 0
+        set first [dict getdef $mamResult first ""]
+        if {$first ne ""} {
+            foreach m $messages {
+                if {[xsearch $m -get @id] eq $first} break
+                incr again
+            }
+            if {$again == [llength $messages]} { set again 0 }
+        }
+        if {!$again && $asked >= 50} { return 1 }
+        expr {min(1.0, ([llength $messages] - $again) / 50.0)}
+    }
+
+    # How many lines a walk's next page asks for: $base, or fewer where the
+    # last page took so long to file that one of $base would stand over
+    # PageBudgetUs, a slow device's or a busy one's. A page is filed in one
+    # commit and in one go, and the stream is not read meanwhile, nor its
+    # <r/> answered; between two pages it is.
+    typevariable PageBudgetUs 1000000
+    typevariable PageLeast 10
+    variable LineUs 0
+    method WalkMax {base} {
+        if {$LineUs * $base <= $PageBudgetUs} { return $base }
+        expr {min($base, max($PageLeast, $PageBudgetUs / $LineUs))}
     }
 
     method MergeCatchupPage {acc pageResult} {
@@ -3110,12 +3148,12 @@ tacky::type tacky_message {
         set run [dict get $CatchupInFlight $roomChatJid]
         if {[dict get $start mode] eq "start"} {
             $client mam queryChat $roomChatJid \
-                -start [FormatTimestampISO [dict get $start value]] -max $ForwardPageMax \
+                -start [FormatTimestampISO [dict get $start value]] -max [$self WalkMax $ForwardPageMax] \
                 -command [mymethod RoomInfoFirst [mymethod OnMucCatchupForward $roomChatJid $run 1 0 "" {}]]
             return
         }
         set sid [dict get $start value]
-        $client mam queryChat $roomChatJid -after $sid -max $ForwardPageMax \
+        $client mam queryChat $roomChatJid -after $sid -max [$self WalkMax $ForwardPageMax] \
             -command [mymethod RoomInfoFirst [mymethod OnMucCatchupForward $roomChatJid $run 1 0 $sid {}]]
     }
 
@@ -3202,13 +3240,13 @@ tacky::type tacky_message {
                         jlog debug "catch-up $roomChatJid: the archive does not know [dict get $start value]; walking after the stored $sid"
                         dict set RoomWalking $roomChatJid [dict replace $start \
                             value $sid sweepFloor $ts probes [lrange $probes 2 end]]
-                        $client mam queryChat $roomChatJid -after $sid -max $ForwardPageMax \
+                        $client mam queryChat $roomChatJid -after $sid -max [$self WalkMax $ForwardPageMax] \
                             -command [mymethod RoomInfoFirst [mymethod OnMucCatchupForward $roomChatJid $run 1 0 $sid {}]]
                         return
                     }
                     dict set RoomWalking $roomChatJid [dict replace $start \
                         mode start value 0 sweepFloor 0]
-                    $client mam queryChat $roomChatJid -max $ForwardPageMax \
+                    $client mam queryChat $roomChatJid -max [$self WalkMax $ForwardPageMax] \
                         -command [mymethod RoomInfoFirst [mymethod OnMucCatchupForward $roomChatJid $run 1 0 "" {}]]
                     return
                 }
@@ -3234,7 +3272,7 @@ tacky::type tacky_message {
             if {$stop eq ""} {
                 dict set seen $after 1
                 set ahead 1
-                $client mam queryChat $roomChatJid -after $last -max $ForwardPageMax \
+                $client mam queryChat $roomChatJid -after $last -max [$self WalkMax $ForwardPageMax] \
                     -command [mymethod RoomInfoFirst [mymethod OnMucCatchupAhead $roomChatJid $run [expr {$page + 1}] \
                         $last $seen]]
             }
@@ -3366,6 +3404,7 @@ tacky::type tacky_message {
     # not held again.
     method CatchupPage {mamResult fixedChatJid {sweepFloor ""} {tail 0} {peekFloor ""} {replay 0}} {
         set PageEdits {}
+        set began [tacky::clock microseconds]
         set myBareJid [jid bare [$client cget -jid]]
         # Who the page shows we wrote to, judged before any of its results
         # is filed (OwnRecipients): the written-to rule (IsStranger) asks
@@ -3798,6 +3837,8 @@ tacky::type tacky_message {
         dict for {jid _} [dict merge $perChatMax $roomCopies] {
             $self EmitTail $jid
         }
+        set n [llength [dict get $mamResult messages]]
+        if {!$replay && $n >= 5} { set LineUs [expr {max(0, [tacky::clock microseconds] - $began) / $n}] }
         return [list $perChatCount $archiveFloor $perChatMin $archiveTop $peerRows]
     }
 
@@ -4698,7 +4739,7 @@ tacky::type tacky_message {
         dict set DroppedAsking $jid [incr DroppedSeq]
         set since [$self StrangerDropped since $jid]
         set q [if {$since eq ""} {list -max 50 -before ""} else {
-            list -max $ForwardPageMax -start [FormatTimestampISO [$self ToServerClock [expr {$since - $DroppedMarginUs}]]]
+            list -max [$self WalkMax $ForwardPageMax] -start [FormatTimestampISO [$self ToServerClock [expr {$since - $DroppedMarginUs}]]]
         }]
         $client mam queryChat $jid {*}$q -command [mymethod OnDropped $jid $DroppedSeq $q 1 0]
     }

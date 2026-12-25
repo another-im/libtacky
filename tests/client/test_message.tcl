@@ -14261,6 +14261,51 @@ test message-catchup-forward-asks-big-pages {the account's forward walk asks For
         list $first [mam_iq_rsm [msg_last_mam_iq] max]
     } -result {50 250}
 
+test message-walk-asks-less-where-a-page-takes-long \
+    {a page is filed in one go with the stream unread: where a line took so long that the next page would stand over a second, it asks for fewer, ten at the least, and for a whole page again as soon as one went quickly; the first walk's cap counts the lines, not the pages} \
+    {*}$msg_common -body {
+        set var [$::_client message info vars LineUs]
+        set out {}
+        foreach us {0 4000 5000 20000 40000 900000 1000} {
+            set $var $us
+            lappend out [$::_client message WalkMax 250] [$::_client message WalkMax 50]
+        }
+        # A first walk whose archive gives a line's stamp in one second for
+        # all: the edge comes again with the next page (mam PageEdge).
+        set page {{n from first} { dict create complete 0 first $first messages [lmap i [lseq 0 count $n] { j result -id r[expr {$from + $i}] }] }}
+        set worth {}
+        foreach {n first asked} {50 r0 50 50 r25 50 10 r0 10 1 r0 50 50 "" 50} {
+            lappend worth [::tacky_message::PageWorth [apply $page $n 0 $first] $asked]
+        }
+        lappend out $worth
+        foreach {pages slack} {19 0 20 0 20 1 39 20 40 19 60 41} {
+            lappend out [$::_client message CatchupIsLast [apply $page 50 0 r0] $pages $slack]
+        }
+        set out
+    } -result {250 50 250 50 200 50 50 50 25 25 10 10 250 50 {1 0.5 0.2 1 1} 0 1 0 0 1 1}
+
+foreach {name lines budget want} {slow 700 1 {600 60} slow-to-its-end 450 1 {450 45} quick 1100 1000000 {1000 20}} {
+    test message-first-walk-goes-as-far-in-short-pages-$name \
+        "a first walk of $lines lines (pages held to [expr {$budget == 1 ? 10 : 50}]): it ends at a thousand lines, at sixty pages or with the archive, and what it brought is there once" \
+        {*}$msg_common -body [string map [list @N@ $lines @B@ $budget] {
+            set saved $::tacky_message::PageBudgetUs
+            set ::tacky_message::PageBudgetUs @B@
+            if {@B@ == 1} { set [$::_client message info vars LineUs] 1 }
+            try {
+                set now [clock microseconds]
+                set arch {}
+                for {set i 0} {$i < @N@} {incr i} {
+                    lappend arch r$i [expr {$now - (@N@ - $i) * 1000000}] \
+                        [j message -type chat -from alice@example.com/p -to $::acc -id i$i { j body -body "line $i" }]
+                }
+                msg_ready
+                set asked [tacky_mam_serve $arch 100]
+            } finally { set ::tacky_message::PageBudgetUs $saved }
+            set got [lmap r [$::_client message messagestore rows alice@example.com] { if {[dict get $r kind] ne "message"} continue; dict get $r body }]
+            list [llength [lsort -unique $got]] [llength [lsearch -all -exact $asked ""]]
+        }] -result $want
+}
+
 test message-catchup-forward-asks-the-next-page-before-storing-this-one {a forward page that is not the last asks for the next one before its own rows are stored, and the next page carries the run on} \
     {*}$msg_common -body {
         set ::_done {}
