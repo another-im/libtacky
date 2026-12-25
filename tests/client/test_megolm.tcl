@@ -572,6 +572,38 @@ test megolm-a-chat-once-megolm-never-goes-plain \
         list $plain [llength [::mgx::wrote c event $::mgx::NS]] [c matrix Routes $::mgx::ROMEO]
     } -result {0 1 1}
 
+test megolm-a-chat-of-megolm-with-the-module-off-takes-nothing-in-the-clear \
+    {matrix_e2e_enabled 0 in a build with Olm: send, send_file, edit and react in a chat that was Megolm's are refused {MESSAGE CARRIER_OFF matrix} and nothing leaves; a chat beside it goes on; on again, the chat is Megolm's as before} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        set ts [c message send -chat $::mgx::ROMEO -body "sealed"]
+        ::mgx::pump
+        [c cget -owner] setting set -key matrix_e2e_enabled -value 0
+        c matrix OnSetting matrix_e2e_enabled 0
+        set ::mgx::Wire {}
+        set path [makeFile "x" off.txt]
+        set id [row_id_of c $::mgx::ROMEO $ts]
+        set out {}
+        foreach call {
+            {c message send -chat $::mgx::ROMEO -body "in the clear"}
+            {c message send_file -chat $::mgx::ROMEO -path $path -mime text/plain}
+            {c message edit -chat $::mgx::ROMEO -id $id -body "in the clear"}
+            {c message react -chat $::mgx::ROMEO -id $id -emoji x}
+        } {
+            lappend out [expr {[catch $call err o] ? [dict get $o -errorcode] : "went"}]
+        }
+        ::mgx::pump
+        set left [llength [lmap w $::mgx::Wire { if {[lindex $w 0] ne "c" || [dict get [lindex $w 1] tag] ne "message"} continue; set w }]]
+        c message send -chat nurse@capulet.lit -body "plain as ever"
+        [c cget -owner] setting set -key matrix_e2e_enabled -value 1
+        c matrix OnSetting matrix_e2e_enabled 1
+        ::mgx::pump
+        c message send -chat $::mgx::ROMEO -body "sealed again"
+        ::mgx::pump
+        list [lsort -unique $out] $left [::mgx::bodies d $::mgx::JULIET]
+    } -result {{{MESSAGE CARRIER_OFF matrix}} 0 {sealed {sealed again}}}
+
 test megolm-one-chat-one-mode \
     {turning Megolm on switches the chat's OMEMO off} \
     {*}$::mgx::common -body {

@@ -550,7 +550,8 @@ to. Its text stays as it is (plain, or XEP-0384 where that works).
   OMEMO switch is off and is not offered back. An OMEMO message that
   still comes from a peer's device without Megolm is read.
 - A chat once Megolm never goes plain, or back to OMEMO, on anyone's
-  word: a send that cannot be encrypted fails.
+  word: a send that cannot be encrypted fails, also on a device where
+  Megolm is switched off or not built.
 
 ### 5.2 A MUX channel's mode (decision 5, and the service's side)
 
