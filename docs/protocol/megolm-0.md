@@ -654,7 +654,15 @@ client writes for that type (`m.room.message` and its msgtypes,
 - A Megolm index seen under another event id is a replay and dropped. An
   event whose key is not here is a placeholder row, opened in place when
   the key comes; `m.room_key_request` goes to our own verified devices
-  only, and is answered only to one.
+  only, and is answered only to one. The request of an own device not
+  verified is answered `m.room_key.withheld` and kept (a thousand in all, a
+  week long), and answered once the user has verified it, never before. A
+  device asks again when another of its account becomes verified to it, and
+  otherwise after ten minutes, twenty and so on, eight times, at most
+  twenty requests a minute. An event from before the first index of the key
+  held goes on waiting: a verified own device's `m.forwarded_room_key` of an
+  earlier index is taken when its ratchet, advanced to the index held, is
+  the one held, and changes nothing else of what is known of the session.
 - **Retraction.** Outside a gateway: an `m.room.redaction` event inside
   Megolm, `{"type":"m.room.redaction","content":{"redacts":"$id"},"room_id"}`,
   applied only when its sender is the user who sent the event it names.

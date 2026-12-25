@@ -100,6 +100,12 @@
 #   devgone/<mxid>/<dev>  a device the gateway stopped listing: {ed25519
 #                         curve25519 trust verified_by first_seen last_used}
 #   pending/<room>/<sid>  the placeholders waiting for that session's key
+#                         {events requested_at tries request_id sender_key
+#                         withheld}
+#   asked/<dev>/<room>/<sid>  when a device of our own that is not verified
+#                         asked for that session's key (KeepAsked)
+#   refiled               1 once the lines an older version left waiting for
+#                         nothing were filed as pending again (Refile)
 #   react/<event>         the reactions to an event {mxid {key evid ...}}
 #   reactev/<evid>        a reaction event {target mxid key attrs kids ns fp}
 #   xsign                 the cross-signing seeds {master self user ts}
@@ -267,6 +273,20 @@ namespace eval ::tacky::xmpp::client::matrix {
     # a minute.
     variable PENDING_MAX 64
     variable KEYREQ_PER_MIN 20
+    # A request not answered is made again after KEYREQ_MS, then twice as
+    # long each time, KEYREQ_TRIES times; after that only when a device of
+    # ours becomes verified, at request_keys, or for another line.
+    variable KEYREQ_TRIES 8
+    # Requests of our own devices kept until the device is verified: how many
+    # in all, how long; and how many are answered at a time, how far apart.
+    variable ASKED_MAX 1000
+    variable ASKED_KEEP_MS 604800000
+    variable ANSWER_BATCH 5
+    variable ANSWER_PAUSE_MS 1000
+    # How long after the start of a session the lines of an older version are
+    # looked for (Refile), and how many are read in a turn of the loop.
+    variable REFILE_MS 20000
+    variable REFILE_BATCH 25
     # A send to a room between XMPP accounts whose member list or disco#info
     # is not in yet (asked at the join) waits for it this long at most from
     # the first send that waited, looking again every NATIVE_RETRY_MS
@@ -327,7 +347,7 @@ tacky::type tacky_matrix {
     variable Curve {}
     variable Bind {}
     variable Sfx {}
-    typevariable SubNs {device devgone devx olm megolm_in pending}
+    typevariable SubNs {device devgone devx olm megolm_in pending asked}
     # The Olm account's handle, "" until made or read.
     variable Acc ""
     # gateway domain -> 1 (speaks the protocol, gateway/matrix) | 0 | asked
@@ -529,6 +549,7 @@ tacky::type tacky_matrix {
         if {$TickTimer ne ""} { tacky::clock after cancel $TickTimer }
         if {$XsignTimer ne ""} { tacky::clock after cancel $XsignTimer }
         if {$PoolTimer ne ""} { tacky::clock after cancel $PoolTimer }
+        if {$RefileTimer ne ""} { tacky::clock after cancel $RefileTimer }
         $self ListedStop
         foreach id $Afters { tacky::clock after cancel $id }
         dict for {chat w} $NativeWaits {
@@ -622,6 +643,7 @@ tacky::type tacky_matrix {
         } else {
             $self IndexKey $key 1
         }
+        if {[string match device/* $key]} { $self NoteVerified $key $value }
         dict set St $key $value
         $self IndexDevice $key $value 1
         ::tacky::core::storage::op_module_put_text $accountId $::tacky::xmpp::client::matrix::MODULE $key $value
@@ -633,6 +655,17 @@ tacky::type tacky_matrix {
         }
         dict unset St $key
         ::tacky::core::storage::op_module_delete $accountId $::tacky::xmpp::client::matrix::MODULE $key
+    }
+
+    # A device/ row KEY about to be VALUE: another device of ours that
+    # becomes verified, by whatever road, is told (OwnVerified) once the
+    # row stands.
+    method NoteVerified {key value} {
+        if {[dict getdef $value trust ""] ne "verified" || [dict getdef [$self Get $key] trust ""] eq "verified"} return
+        set me [$self OwnMxid]
+        if {$me eq "" || ![string equal -length [string length device/$me/] device/$me/ $key]} return
+        set dev [string range $key [string length device/$me/] end]
+        if {$dev ne [$self OwnDevice]} { $self Later OwnVerified $dev [tacky::clock milliseconds] }
     }
 
     # KEY into (ON 1) or out of (0) the key indexes Ns, Sub and Sfx.
@@ -1082,6 +1115,7 @@ tacky::type tacky_matrix {
         if {$XsignTimer ne ""} { tacky::clock after cancel $XsignTimer; set XsignTimer "" }
         if {$PoolTimer ne ""} { tacky::clock after cancel $PoolTimer; set PoolTimer "" }
         set PoolFilling 0
+        if {$RefileTimer ne ""} { tacky::clock after cancel $RefileTimer; set RefileTimer "" }
         $self ListedStop
     }
 
@@ -1487,6 +1521,7 @@ tacky::type tacky_matrix {
             }
         }
         $self AsideDue $now
+        $self AskDue
         # The previous fallback key forgotten after a day.
         set at [$self A fb_prev_at 0]
         if {$Acc ne "" && $at > 0 && $now - $at >= $::tacky::xmpp::client::matrix::FALLBACK_KEEP_MS} {
@@ -2353,15 +2388,10 @@ tacky::type tacky_matrix {
         if {$old eq ""} {
             $self Put $k [dict merge $new [dict create seen {} alts {}]]
         } elseif {[dict get $old sender_key] eq $senderKey} {
-            # The same binding again: a key we had from its sender is not
-            # replaced by a forward, nor by its own copy at a later index; a
-            # backup's copy is replaced by any other.
-            if {$backup || ![dict getdef $old backup 0]} {
-                if {![dict getdef $old forwarded 0] && $forwarded} return
-                if {!$forwarded && [dict getdef $old first_index 0] <= $first
-                        && [dict get $old ed25519] eq $senderEd} return
-            }
-            $self Put $k [dict merge $new [dict create seen [dict getdef $old seen {}] \
+            # The same binding again.
+            set use [$self KeyOver $old $new]
+            if {$use eq ""} return
+            $self Put $k [dict merge $use [dict create seen [dict getdef $old seen {}] \
                 alts [dict getdef $old alts {}]]]
             set vouched [expr {!$backup && [dict getdef $old backup 0]}]
         } else {
@@ -2375,28 +2405,79 @@ tacky::type tacky_matrix {
             # (AUDIT-B B4).
             set alts [dict getdef $old alts {}]
             set a [dict getdef $alts $senderKey ""]
-            if {$a ne "" && ($backup || ![dict getdef $a backup 0])} {
-                if {![dict getdef $a forwarded 0] && $forwarded} return
-                if {!$forwarded && [dict getdef $a first_index 0] <= $first
-                        && [dict get $a ed25519] eq $senderEd} return
-            } elseif {$a ne ""} {
+            if {$a ne ""} {
+                # (An alt carries its own backup mark.)
+                set use [$self KeyOver $a $new]
+                if {$use eq ""} return
             } elseif {[dict size $alts] >= $::tacky::xmpp::client::matrix::ALTS_MAX} {
                 jlog inform "matrix: a room key from $sender for a session held already dropped (bindings full)"
                 return
+            } else {
+                set use $new
             }
             jlog inform "matrix: a room key from $sender names a session another device brought; kept beside it"
             set vouched [expr {!$backup && $a ne "" && [dict getdef $a backup 0]}]
-            dict set alts $senderKey $new
+            dict set alts $senderKey $use
             dict set old alts $alts
             $self Put $k $old
         }
         $Backup Noted $room $sid
-        # A backup's copy leaves our key request to our own verified devices
-        # open: their answer, a key they can vouch for, replaces the copy
-        # (review13 R13-E2E-3).
-        if {!$backup} { $self Cancel $room $sid }
+        set p [$self Get pending/$room/$sid]
         $self Opened $room $sid
+        # Our request is withdrawn once no line waits for the session: not
+        # while some are from before its first index. A backup's copy leaves
+        # it open: our verified devices' answer, a key they can vouch for,
+        # replaces the copy (review13 R13-E2E-3).
+        if {!$backup && ![$self Has pending/$room/$sid]} { $self Cancel $p }
         if {$vouched} { $self Remark $room $k $senderKey }
+    }
+
+    # The record that stands when the key NEW comes for the binding whose
+    # record is OLD, "" when OLD stays as it is. A backup's copy gives way to
+    # any other key, and replaces none but another copy (BackupMayFile). A
+    # key from its sender gives way to its own at an earlier index alone.
+    # With a forward among the two, the earlier one is taken only when it is
+    # provably the same session (SameRatchet), and it brings its ratchet
+    # alone: whose the session is stays said by the sender's own key.
+    method KeyOver {old new} {
+        if {[dict get $new backup] || [dict getdef $old backup 0]} { return $new }
+        set oldFwd [dict getdef $old forwarded 0]
+        set newFwd [dict get $new forwarded]
+        set oldAt [dict getdef $old first_index 0]
+        set newAt [dict get $new first_index]
+        set sameEd [expr {[dict get $old ed25519] eq [dict get $new ed25519]}]
+        if {!$oldFwd && !$newFwd} { return [expr {$oldAt <= $newAt && $sameEd ? "" : $new}] }
+        if {$newFwd} {
+            if {$newAt >= $oldAt || !$sameEd || ![SameRatchet $new $old]} { return "" }
+            return [dict replace $old pickle [dict get $new pickle] first_index $newAt]
+        }
+        # The sender's own over a forward: the forward's earlier start kept
+        # when it leads to the sender's.
+        if {$oldAt < $newAt && $sameEd && [SameRatchet $old $new]} {
+            return [dict replace $new pickle [dict get $old pickle] first_index $oldAt]
+        }
+        return $new
+    }
+
+    # Whether the session record EARLY, advanced to the first index of LATE,
+    # is LATE: the ratchet runs one way, so only the session itself, from
+    # further back, does.
+    proc SameRatchet {early late} {
+        set hs {}
+        try {
+            foreach rec [list $early $late] {
+                lappend hs [::tacky::olm inbound from_bytes [binary decode base64 [dict get $rec pickle]]]
+            }
+            lassign $hs e l
+            set at [::tacky::olm inbound first_index $l]
+            return [expr {[::tacky::olm inbound id $e] eq [::tacky::olm inbound id $l]
+                && [::tacky::olm inbound first_index $e] <= $at
+                && [::tacky::olm inbound export $e $at] eq [::tacky::olm inbound export $l $at]}]
+        } on error {} {
+            return 0
+        } finally {
+            foreach h $hs { ::tacky::olm inbound free $h }
+        }
     }
 
     # The rows opened under a backup's copy of the binding SENDERKEY of the
@@ -2471,18 +2552,26 @@ tacky::type tacky_matrix {
     }
 
     # An m.room_key_request: answered with the key, exported at its first
-    # index, only to an own verified device; any other gets withheld.
+    # index, only to an own verified device; any other gets withheld. That of
+    # an own device not verified (yet) is kept for when it is (KeepAsked).
     method OnKeyRequest {sender dev c} {
-        if {[::tacky::xmpp::matrix::jval $c action] ne "request"} return
         set rdev [::tacky::xmpp::matrix::jval $c requesting_device_id]
         if {$dev ne "" && $rdev ne $dev} return
+        if {[::tacky::xmpp::matrix::jval $c action] eq "request_cancellation" && $sender eq [$self OwnMxid]} {
+            $self AskedGone $rdev [::tacky::xmpp::matrix::jval $c request_id]
+        }
+        if {[::tacky::xmpp::matrix::jval $c action] ne "request"} return
         set body [::tacky::xmpp::matrix::jget $c body]
         set room [::tacky::xmpp::matrix::jval $body room_id]
         set sid [::tacky::xmpp::matrix::jval $body session_id]
         set k megolm_in/$room/$sid
         if {$sender eq [$self OwnMxid] && $rdev eq [$self OwnDevice]} return
         set d [$self Get device/$sender/$rdev]
-        if {$d eq "" || ![$self Has $k]} return
+        if {![$self Has $k]} return
+        if {$sender eq [$self OwnMxid] && [dict getdef $d trust unverified] eq "unverified"} {
+            $self KeepAsked $rdev $room $sid [::tacky::xmpp::matrix::jval $c request_id]
+        }
+        if {$d eq ""} return
         set rec [$self Get $k]
         if {$sender ne [$self OwnMxid] || [dict get $d trust] ne "verified"} {
             $self ToDevice m.room_key.withheld [list [list $sender $rdev \
@@ -2504,6 +2593,73 @@ tacky::type tacky_matrix {
             [dict get $rec sender_key] [dict get $rec ed25519]]
         $self SendOlm [list $sender $rdev] m.forwarded_room_key $fwd ""
     }
+
+    # The request of our own device DEV, not verified, for a session held
+    # here: answered when DEV is verified (OwnVerified), never before. At most
+    # ASKED_MAX are kept, ASKED_KEEP_MS long, the oldest let go first.
+    method KeepAsked {dev room sid rid} {
+        if {$dev eq "" || [string first / $dev] >= 0} return
+        set now [tacky::clock milliseconds]
+        set ops [list [$self PutOp asked/$dev/$room/$sid [dict create at $now id $rid]]]
+        set over [expr {[$self KeyCount asked] - $::tacky::xmpp::client::matrix::ASKED_MAX}]
+        if {$over > 0} {
+            set ages [lsort -integer -index 0 [lmap k [$self Keys asked/*] { list [dict get [$self Get $k] at] $k }]]
+            foreach e [lrange $ages 0 $over-1] { lappend ops [$self DelOp [lindex $e 1]] }
+        }
+        $store commit $ops
+    }
+    # DEV withdrew its request ID.
+    method AskedGone {dev id} {
+        foreach k [$self Keys asked/$dev/*] {
+            if {$id ne "" && [dict get [$self Get $k] id] eq $id} { $self Del $k }
+        }
+    }
+
+    # Our device DEV has become verified, at SINCE: what it asked for is
+    # answered, and what waits here for a key and was not asked for since is
+    # asked for anew, of it too.
+    method OwnVerified {dev since} {
+        $self AnswerAsked $dev
+        set ops {}
+        foreach k [$self Keys pending/*] {
+            set p [$self Get $k]
+            set at [dict getdef $p requested_at 0]
+            if {$at >= $since || ($at == 0 && [dict getdef $p tries 0] == 0)} continue
+            lappend ops [$self PutOp $k [dict replace $p requested_at 0 tries 0]]
+        }
+        if {[llength $ops]} { $store commit $ops }
+        $self AskDue
+    }
+
+    # The next few kept requests of DEV answered, a pause between: the first
+    # alone, whose Olm session the others go by.
+    method AnswerAsked {dev} {
+        if {!$Live || [dict exists $Answering $dev]} return
+        set d [$self Get device/[$self OwnMxid]/$dev]
+        if {[dict getdef $d trust ""] ne "verified"} return
+        set n [expr {[llength [$self Keys olm/[dict get $d curve25519]/*]]
+            ? $::tacky::xmpp::client::matrix::ANSWER_BATCH : 1}]
+        set ks [lrange [$self Keys asked/$dev/*] 0 $n-1]
+        if {![llength $ks]} return
+        set old [expr {[tacky::clock milliseconds] - $::tacky::xmpp::client::matrix::ASKED_KEEP_MS}]
+        foreach k $ks {
+            regexp {^asked/[^/]*/([^/]*)/(.*)$} $k -> room sid
+            set at [dict get [$self Get $k] at]
+            $self Del $k
+            if {$at < $old} continue
+            $self OnKeyRequest [$self OwnMxid] $dev \
+                [::tacky::xmpp::matrix::room_key_request request "" $dev $room $sid]
+        }
+        dict set Answering $dev 1
+        set Afters [lmap id $Afters { if {$id ni [tacky::clock after info]} continue; set id }]
+        lappend Afters [tacky::clock after $::tacky::xmpp::client::matrix::ANSWER_PAUSE_MS [mymethod AnswerMore $dev]]
+    }
+    method AnswerMore {dev} {
+        dict unset Answering $dev
+        $self AnswerAsked $dev
+    }
+    # Our devices whose kept requests are being answered.
+    variable Answering {}
 
     # An m.room_key.withheld: the placeholders of that session say why --
     # taken only from the session's sender (a device of SENDER's owns the
@@ -2588,9 +2744,11 @@ tacky::type tacky_matrix {
             }
             if {$n >= $::tacky::xmpp::client::matrix::PENDING_MAX} {
                 jlog inform "matrix: too many sessions wait for their key from one sender in $room; one more not asked for"
+                # (Looked for again once some have come, Refile.)
+                if {[$self Get refiled] eq "1"} { $self Put refiled 0 }
                 return
             }
-            set p [dict create events {} requested_at 0 request_id "" sender_key $senderKey withheld ""]
+            set p [dict create events {} requested_at 0 tries 0 request_id "" sender_key $senderKey withheld ""]
         }
         set events [dict get $p events]
         if {[list $chat $evid] ni $events} { lappend events [list $chat $evid] }
@@ -2600,67 +2758,178 @@ tacky::type tacky_matrix {
     }
 
     # An m.room_key_request to our own verified devices, at most once per
-    # KEYREQ_MS a session.
+    # KEYREQ_MS a session (FORCE 1: now); one that may not go yet goes with
+    # AskDue.
     method MaybeRequest {room sid {force 0}} {
         set k pending/$room/$sid
         set p [$self Get $k]
         if {$p eq ""} return
         # The account's key backup, when it has one, is asked too.
         $Backup Wanted $room $sid
-        set now [tacky::clock milliseconds]
-        if {!$force && $now - [dict get $p requested_at] < $::tacky::xmpp::client::matrix::KEYREQ_MS} return
-        # At most KEYREQ_PER_MIN requests a minute in all; one over it is
-        # asked at the next placeholder or request_keys.
-        set KeyReqs [lmap t $KeyReqs { if {$now - $t >= 60000} continue; set t }]
-        if {[llength $KeyReqs] >= $::tacky::xmpp::client::matrix::KEYREQ_PER_MIN} return
-        set targets {}
+        if {$force} {
+            dict set p requested_at 0
+            dict set p tries 0
+            if {$p ne [$self Get $k]} { $self Put $k $p }
+        }
+        if {[$self AskAgainAt $p] > [tacky::clock milliseconds]} return
+        $self Ask $room $sid
+    }
+
+    # When the session of the pending record P may be asked for again (ms).
+    method AskAgainAt {p} {
+        set at [dict getdef $p requested_at 0]
+        if {!$at} { return 0 }
+        set n [expr {max([dict getdef $p tries 1], 1)}]
+        expr {$at + ($::tacky::xmpp::client::matrix::KEYREQ_MS << min($n - 1, $::tacky::xmpp::client::matrix::KEYREQ_TRIES))}
+    }
+
+    # Our own verified devices but this one.
+    method KeyHolders {} {
+        set out {}
         foreach {dev d} [$self DevicesOf [$self OwnMxid]] {
             if {$dev eq [$self OwnDevice] || [dict get $d trust] ne "verified"} continue
-            lappend targets $dev
+            lappend out $dev
         }
-        if {![llength $targets]} return
+        return $out
+    }
+
+    # The request written: 1, or 0 when it may not go now (no stream, nobody
+    # to ask, or KEYREQ_PER_MIN of them in the last minute already).
+    method Ask {room sid} {
+        set now [tacky::clock milliseconds]
+        set KeyReqs [lmap t $KeyReqs { if {$now - $t >= 60000} continue; set t }]
+        if {!$Live || [llength $KeyReqs] >= $::tacky::xmpp::client::matrix::KEYREQ_PER_MIN} { return 0 }
+        set targets [$self KeyHolders]
+        if {![llength $targets]} { return 0 }
         lappend KeyReqs $now
+        set k pending/$room/$sid
+        set p [$self Get $k]
         set rid [dict get $p request_id]
         if {$rid eq ""} { set rid [::tacky::xmpp::matrix::txn_id] }
         dict set p request_id $rid
         dict set p requested_at $now
+        dict set p tries [expr {[dict getdef $p tries 0] + 1}]
         $self Put $k $p
         set c [::tacky::xmpp::matrix::room_key_request request $rid [$self OwnDevice] \
             $room $sid [dict get $p sender_key]]
         $self ToDevice m.room_key_request [lmap dev $targets { list [$self OwnMxid] $dev $c }]
+        return 1
+    }
+
+    # The requests due go, those asked for longest ago (or never) first,
+    # while KEYREQ_PER_MIN lets them; the next minute's go with Tick.
+    method AskDue {} {
+        if {!$Live || ![$self KeyCount pending] || ![llength [$self KeyHolders]]} return
+        set now [tacky::clock milliseconds]
+        set due {}
+        foreach k [$self Keys pending/*] {
+            set p [$self Get $k]
+            if {[dict getdef $p tries 0] >= $::tacky::xmpp::client::matrix::KEYREQ_TRIES
+                    || [$self AskAgainAt $p] > $now} continue
+            lappend due [list [dict getdef $p requested_at 0] $k]
+        }
+        foreach e [lsort -integer -index 0 $due] {
+            regexp {^pending/([^/]*)/(.*)$} [lindex $e 1] -> room sid
+            if {![$self Ask $room $sid]} return
+        }
     }
 
     # When the key requests of the last minute went.
     variable KeyReqs {}
 
-    # The key came: the request withdrawn.
-    method Cancel {room sid} {
-        set p [$self Get pending/$room/$sid]
+    # The key came: the request of the pending record P withdrawn.
+    method Cancel {p} {
         if {$p eq "" || [dict get $p request_id] eq ""} return
         set c [::tacky::xmpp::matrix::room_key_request request_cancellation \
             [dict get $p request_id] [$self OwnDevice]]
-        set targets {}
-        foreach {dev d} [$self DevicesOf [$self OwnMxid]] {
-            if {$dev ne [$self OwnDevice] && [dict get $d trust] eq "verified"} { lappend targets $dev }
-        }
-        $self ToDevice m.room_key_request [lmap dev $targets { list [$self OwnMxid] $dev $c }]
+        $self ToDevice m.room_key_request [lmap dev [$self KeyHolders] { list [$self OwnMxid] $dev $c }]
     }
 
-    # Every placeholder of (room, sid) decrypted in place.
+    # Every placeholder of (room, sid) decrypted in place. Those from before
+    # the first index of the key held go on waiting for an earlier one.
     method Opened {room sid} {
         set events {}
+        set was ""
         foreach k [list pending/$room/$sid pending//$sid] {
             set p [$self Get $k]
             if {$p eq ""} continue
+            if {$was eq ""} { set was $p }
             $self Del $k
             lappend events {*}[dict getdef $p events {}]
         }
+        set early {}
         foreach e $events {
             lassign $e chat evid
-            if {[catch {$self DecryptInPlace $chat $evid} err]} {
-                jlog inform "matrix: a placeholder of $chat stays: $err"
+            if {[catch {$self DecryptInPlace $chat $evid} r]} {
+                jlog inform "matrix: a placeholder of $chat stays: $r"
+            } elseif {$r eq "early"} {
+                lappend early $e
             }
         }
+        if {[llength $early]} {
+            set k pending/$room/$sid
+            set p [$self Get $k]
+            if {$p eq ""} { set p $was }
+            $self Put $k [dict replace $p withheld "" events [lsort -unique [concat \
+                [expr {[$self Has $k] ? [dict get $p events] : {}}] $early]]]
+        } elseif {[llength $events] && [$self Get refiled] eq "0"} {
+            $self RefileSoon
+        }
+    }
+
+    # ---- lines that wait for a key nobody is asked for ------------------------
+
+    # Placeholders of the store that no pending/ row names: those an older
+    # version forgot (a line from before the first index of the key it had),
+    # and those over PENDING_MAX. Looked for once an account, and again after
+    # a line was over the bound (row `refiled` 0), some way into a session, a
+    # few at a time.
+    method RefileSoon {} {
+        if {!$Live || $RefileTimer ne "" || [$self Get refiled] eq "1"} return
+        set RefileTimer [tacky::clock after $::tacky::xmpp::client::matrix::REFILE_MS [mymethod Refile]]
+    }
+    variable RefileTimer ""
+
+    method Refile {} {
+        set RefileTimer ""
+        if {!$Live || ![$self Enabled] || [catch {$client message messagestore matrixWaiting} rows]} return
+        $self Put refiled 1
+        $self RefileNext $rows
+    }
+    method RefileNext {rows} {
+        set RefileTimer ""
+        if {!$Live} { $self Put refiled 0; return }
+        set n [expr {2 * $::tacky::xmpp::client::matrix::REFILE_BATCH}]
+        foreach {chat ts} [lrange $rows 0 $n-1] {
+            if {[catch {$self RefileOne $chat $ts} err]} {
+                jlog debug "matrix: a line of $chat that waits for its key was not filed: $err"
+            }
+        }
+        set rows [lrange $rows $n end]
+        if {[llength $rows]} { set RefileTimer [tacky::clock after 20 [mymethod RefileNext $rows]] }
+    }
+    method RefileOne {chat ts} {
+        set row [$client message messagestore rowAt $chat $ts]
+        if {$row eq "" || [dict get $row unreadable] ne "matrix_key"} return
+        set stanza [::tacky::core::xml::parse [dict get $row raw_xml]]
+        set f [$self EventFacts $stanza [EventNode $stanza]]
+        if {[$self NativeEvent $stanza]} {
+            # (The placeholder kept the event's id, as DecryptInPlace has it.)
+            set oid [xsearch $stanza origin-id -ns urn:xmpp:sid:0 -get @id]
+            if {[string index $oid 0] eq "\$"} { set oid [string range $oid 1 end] }
+            if {$oid eq ""} { set oid [xsearch $stanza -get @id] }
+            set f [$self NativeFill $stanza $chat $f $oid]
+            if {$f eq ""} return
+        }
+        set b [::tacky::xmpp::matrix::megolm_body [dict get $f content]]
+        set sid [dict get $b session_id]
+        set room [dict get $f room]
+        if {$room eq ""} { set room [dict getdef $JidRoom [Bare $chat] ""] }
+        if {$room eq ""} { set room [$self RoomOfSession $sid] }
+        set id [dict get $f id]
+        if {$id eq ""} { set id [dict get $row own_id] }
+        if {$id eq ""} return
+        $self WaitFor $room $sid $chat $id [dict get $b sender_key]
     }
 
     # =====================================================================
@@ -4862,6 +5131,11 @@ tacky::type tacky_matrix {
         set rec [$self Binding $rec0 [dict get $b sender_key]]
         set r [$self DecryptWith $rec $b $room]
         if {[dict get $r verdict] ne "ok"} {
+            if {[dict get $r code] eq "unknown_index"} {
+                # An own verified device may hold the session from further back.
+                set pid [if {$evid ne ""} {string cat $evid} else {string cat [xsearch $stanza -get @id]}]
+                if {$pid ne ""} { $self AddPending $room $sid $chat $pid [dict get $b sender_key] }
+            }
             $client emit matrix <DecryptFailed> -jid [Bare $chat] -reason [dict get $r verdict] \
                 -code [dict get $r code] -text [dict get $r text]
             if {[dict get $r verdict] eq "crypto"} { return [$self Placeholder $stanza $evid] }
@@ -5244,7 +5518,8 @@ tacky::type tacky_matrix {
     # sending key checked against its target's, as for a live one, AUDIT-B
     # B2) and the placeholder, no message of its own, is put away
     # (matrixHandled: kept, shown nowhere, <Removed>); so is one of an event
-    # that is no row (a call's or a verification's, B13).
+    # that is no row (a call's or a verification's, B13). Answers `early` for
+    # one from before the first index of the key held.
     method DecryptInPlace {chat evid} {
         set row [$client message messagestore rowByTarget $chat $evid]
         if {$row eq "" || [dict get $row unreadable] ne "matrix_key"} return
@@ -5268,7 +5543,7 @@ tacky::type tacky_matrix {
         set r [$self DecryptWith $rec $b $room]
         if {[dict get $r verdict] ne "ok"} {
             $self PlaceholderText $chat $evid [dict get $r text]
-            return
+            return [expr {[dict get $r code] eq "unknown_index" ? "early" : ""}]
         }
         # The checks of a live event (Refusal), which a late key must not
         # bypass.
@@ -6542,6 +6817,11 @@ tacky::type tacky_matrix {
         $self PublishSigning
         if {!$OwnQueried} { $self QueryOwn }
         $self Work
+        # Our devices verified while no stream was up, or whose requests
+        # were not all answered.
+        foreach dev [$self KeyHolders] { if {[llength [$self Keys asked/$dev/*]]} { $self AnswerAsked $dev } }
+        $self AskDue
+        $self RefileSoon
         # What was written with no stream, in the chats that need no gateway
         # (a gateway's are Start's).
         foreach chat [dict keys $SendQ] { if {![$self IsMatrix $chat]} { $self Pump $chat } }

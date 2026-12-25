@@ -165,9 +165,9 @@ test guard-a-senders-key-is-not-replaced-by-a-lesser-one \
             d matrix OnRoomKey @x:x.lit DEV $who $k2 0
             set r [::mgx::sessionRow d $g $room]
             lappend out [dict get [eval $rec] first_index]
-            # A forward of it, from the start.
+            # A forward of it, no earlier than what is here.
             set fwd [::mgx::M forwarded_room_key $room [::tacky::olm group id $g] \
-                [::tacky::olm inbound export $in 0] [dict get $who curve25519] [dict get $who ed25519]]
+                [::tacky::olm inbound export $in 1] [dict get $who curve25519] [dict get $who ed25519]]
             d matrix OnRoomKey [::mgx::mxid d] OWN $a $fwd 1
             set r [::mgx::sessionRow d $g $room]
             lappend out [dict get [eval $rec] first_index]
@@ -221,6 +221,8 @@ test guard-a-key-request-is-answered-to-an-own-verified-device-alone \
                 [::mgx::mxid c] [::mgx::dev c] [apply $ask [::mgx::dev c]] verified \
                 [::mgx::mxid e] [::mgx::dev e] [apply $ask [::mgx::dev e] nosuch] verified \
                 [::mgx::mxid e] [::mgx::dev e] [apply $ask [::mgx::dev e]] verified] {
+            # (A refused one is kept for later, which is another case's.)
+            foreach k [c matrix Keys asked/*] { c matrix Del $k }
             set dk device/$sender/$from
             c matrix Put $dk [dict replace [c matrix Get $dk] trust $trust]
             set ::mgx::Wire {}
@@ -513,5 +515,218 @@ test guard-a-file-that-fails-does-not-send-the-line-before-it-twice \
         ::mgx::pump
         llength [::mgx::wrote c event $::mgx::NS]
     } -result 1
+
+# ---- a new device of ours, and the lines from before it (megolm-0 §6) ----------------------------
+
+# The pauses of the asking and the answering shortened for SCRIPT.
+proc ::mgx::quick {script} {
+    set keep {}
+    foreach {v n} {ANSWER_PAUSE_MS 1 REFILE_MS 1} {
+        lappend keep $v [set ::tacky::xmpp::client::matrix::$v]
+        set ::tacky::xmpp::client::matrix::$v $n
+    }
+    try { uplevel 1 $script } finally {
+        foreach {v n} $keep { set ::tacky::xmpp::client::matrix::$v $n }
+    }
+}
+proc ::mgx::settle {{n 12}} {
+    for {set i 0} {$i < $n} {incr i} {
+        after 5 {set ::mgx::_w 1}
+        vwait ::mgx::_w
+        pump
+    }
+}
+proc ::mgx::trusts {a b {t verified}} { $a matrix trust -mxid [mxid $b] -device [dev $b] -trust $t; pump }
+# Juliet's balcony device c and romeo write in Megolm; then her tomb device
+# e comes for the first time and reads the archive.
+proc ::mgx::newDevice {} {
+    up {c d}
+    on c
+    on d
+    foreach n {1 2} { c message send -chat $::mgx::ROMEO -body "hers $n"; pump }
+    d message send -chat $::mgx::JULIET -body "his 1"
+    pump
+    up e
+    replay e
+    e matrix set_encrypted -jid $::mgx::ROMEO
+    pump
+}
+proc ::mgx::texts {cl chat} { lmap r [rows $cl $chat] { expr {[dict get $r unreadable] eq "" ? [dict get $r body] : "?"} } }
+# The room keys CL gave out by request: {to-device types} it wrote.
+proc ::mgx::kinds {cl} { lmap s [wrote $cl to-device $::mgx::NS] { xsearch $s to-device -get @type } }
+
+test guard-a-new-device-gets-the-lines-from-before-it-whoever-verifies-first \
+    {her new device reads nothing of before it; it asks before the old one has verified it and is refused; once verified there it gets every key with nothing more asked by the user, in either order of the two verifications; a line after it, whose session it got at a later index, changes nothing} \
+    {*}$::mgx::common -body {
+        set out {}
+        ::mgx::quick {
+            ::mgx::newDevice
+            lappend out [::mgx::texts e $::mgx::ROMEO]
+            # The running session reaches the new device from here on.
+            c message send -chat $::mgx::ROMEO -body "hers 3"
+            ::mgx::settle
+            lappend out [::mgx::texts e $::mgx::ROMEO]
+            ::mgx::trusts e c
+            ::mgx::settle
+            lappend out [::mgx::texts e $::mgx::ROMEO] [c matrix KeyCount asked]
+            ::mgx::trusts c e
+            ::mgx::settle
+            lappend out [::mgx::texts e $::mgx::ROMEO] [c matrix KeyCount asked] [e matrix KeyCount pending]
+        }
+        set out
+    } -result {{? ? ?} {? ? ? {hers 3}} {? ? ? {hers 3}} 2 {{hers 1} {hers 2} {his 1} {hers 3}} 0 0}
+
+test guard-a-new-device-asks-when-the-old-one-is-verified-later \
+    {the old device verifies the new one first; the new one, which had nobody to ask, asks as soon as it verifies the old one} \
+    {*}$::mgx::common -body {
+        ::mgx::quick {
+            ::mgx::newDevice
+            ::mgx::trusts c e
+            ::mgx::settle
+            set out [list [::mgx::texts e $::mgx::ROMEO]]
+            ::mgx::trusts e c
+            ::mgx::settle
+            lappend out [::mgx::texts e $::mgx::ROMEO]
+        }
+        set out
+    } -result {{? ? ?} {{hers 1} {hers 2} {his 1}}}
+
+test guard-a-kept-request-outlives-a-restart-and-is-answered-to-the-verified-alone \
+    {the refused requests of her new device: none answered while it is unverified, nor over a reconnect; romeo's device, verified, asking for the same gets nothing and is not kept; verified, the new one gets its keys at the next connect} \
+    {*}$::mgx::common -body {
+        ::mgx::quick {
+            ::mgx::newDevice
+            ::mgx::trusts e c
+            ::mgx::settle
+            set out [list [c matrix KeyCount asked]]
+            set ::mgx::Wire {}
+            ::mgx::reconnect c
+            ::mgx::settle
+            lappend out [lsearch -all -inline [::mgx::kinds c] m.room.encrypted] [c matrix KeyCount asked]
+            c matrix trust -mxid [::mgx::mxid d] -device [::mgx::dev d] -trust verified
+            regexp {^asked/[^/]*/([^/]*)/(.*)$} [lindex [c matrix Keys asked/*] 0] -> room sid
+            c matrix OnKeyRequest [::mgx::mxid d] [::mgx::dev d] [::mgx::M room_key_request request r9 [::mgx::dev d] $room $sid K]
+            ::mgx::settle
+            lappend out [lsearch -all -inline [::mgx::kinds c] m.room.encrypted] [c matrix KeyCount asked]
+            ::mgx::offline c
+            ::mgx::trusts c e
+            ::mgx::up c
+            ::mgx::settle
+            lappend out [c matrix KeyCount asked] [::mgx::texts e $::mgx::ROMEO]
+        }
+        set out
+    } -result {2 {} 2 {} 2 0 {{hers 1} {hers 2} {his 1}}}
+
+test guard-kept-requests-are-bounded \
+    {at most ASKED_MAX requests of our unverified devices are kept, the oldest let go; one withdrawn is forgotten; one older than ASKED_KEEP_MS is not answered; a blocked device's is not kept} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c e}
+        set keep $::tacky::xmpp::client::matrix::ASKED_MAX
+        set ::tacky::xmpp::client::matrix::ASKED_MAX 3
+        set ids { lmap k [c matrix Keys asked/*] { lindex [split $k /] end } }
+        try {
+            for {set i 0} {$i < 5} {incr i} {
+                c matrix Put megolm_in/!r:x/s$i [dict create pickle "" sender_key K ed25519 E]
+                c matrix OnKeyRequest [::mgx::mxid e] [::mgx::dev e] [::mgx::M room_key_request request q$i [::mgx::dev e] !r:x s$i K]
+                after 2
+            }
+        } finally { set ::tacky::xmpp::client::matrix::ASKED_MAX $keep }
+        set out [list [eval $ids]]
+        c matrix OnKeyRequest [::mgx::mxid e] [::mgx::dev e] [::mgx::M room_key_request request_cancellation q3 [::mgx::dev e]]
+        lappend out [eval $ids]
+        foreach k [c matrix Keys asked/*] { c matrix Put $k [dict replace [c matrix Get $k] at 1] }
+        ::mgx::pump
+        set ::mgx::Wire {}
+        ::mgx::quick { ::mgx::trusts c e; ::mgx::settle }
+        lappend out [eval $ids] [::mgx::kinds c]
+        ::mgx::trusts c e blocked
+        c matrix OnKeyRequest [::mgx::mxid e] [::mgx::dev e] [::mgx::M room_key_request request q9 [::mgx::dev e] !r:x s1 K]
+        lappend out [eval $ids]
+    } -result {{s2 s3 s4} {s2 s4} {} {} {}}
+
+test guard-an-earlier-key-is-taken-only-of-the-same-session \
+    {a sender's key held from index 2: a forward from the start is taken, and the record stays the sender's, not forwarded, with what it had seen; one under the same session id whose ratchet is another's, one that names another Ed25519 key, and a backup's copy leave it as it is; the sender's own at 2 over a forward from 0 keeps the start} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        set room !r:x.lit
+        set a [dict create curve25519 [string repeat A 43] ed25519 [string repeat a 43]]
+        set g [::tacky::olm group new]
+        set sid [::tacky::olm group id $g]
+        set first [::tacky::olm inbound new [::tacky::olm group session_key $g]]
+        ::tacky::olm group encrypt $g x
+        ::tacky::olm group encrypt $g x
+        set k2 [::mgx::roomKeyOf $g $room]
+        set full [::tacky::olm inbound export $first 0]
+        # The same signing key over a ratchet of somebody's making.
+        set raw [::mgx::M unb64 $full]
+        set forged [::mgx::M b64 [string range $raw 0 4][::tacky::crypto::random 128][string range $raw 133 end]]
+        set fwd {{key ed} { upvar 1 room room sid sid a a
+            ::mgx::M forwarded_room_key $room $sid $key [dict get $a curve25519] $ed }}
+        set see { list [dict get [::mgx::sessionRow d $g $room] first_index] [dict get [::mgx::sessionRow d $g $room] forwarded] \
+            [dict get [::mgx::sessionRow d $g $room] mxid] [dict get [::mgx::sessionRow d $g $room] seen] }
+        d matrix OnRoomKey @x:x.lit DEV $a $k2 0
+        d matrix NoteSeen megolm_in/$room/$sid 2 {$e2}
+        set out {}
+        d matrix OnRoomKey [::mgx::mxid d] OWN $a [apply $fwd $forged [dict get $a ed25519]] 1
+        lappend out [eval $see]
+        d matrix OnRoomKey [::mgx::mxid d] OWN $a [apply $fwd $full [string repeat z 43]] 1
+        lappend out [eval $see]
+        d matrix OnRoomKey [::mgx::mxid d] "" {curve25519 "" ed25519 ""} [apply $fwd $full [dict get $a ed25519]] 1 1
+        lappend out [eval $see]
+        d matrix OnRoomKey [::mgx::mxid d] OWN $a [apply $fwd $full [dict get $a ed25519]] 1
+        lappend out [eval $see]
+        d matrix Del megolm_in/$room/$sid
+        d matrix OnRoomKey [::mgx::mxid d] OWN $a [apply $fwd $full [dict get $a ed25519]] 1
+        d matrix OnRoomKey @x:x.lit DEV $a $k2 0
+        lappend out [eval $see]
+    } -result {{2 0 @x:x.lit {2 {$e2}}} {2 0 @x:x.lit {2 {$e2}}} {2 0 @x:x.lit {2 {$e2}}} {0 0 @x:x.lit {2 {$e2}}} {0 0 @x:x.lit {}}}
+
+test guard-lines-an-older-version-forgot-are-asked-for-once \
+    {a store in which placeholders wait and nothing asks for their keys: they are found some way into the session, asked for and read; the store is looked through once, not at the next start} \
+    {*}$::mgx::common -body {
+        ::mgx::quick {
+            ::mgx::newDevice
+            ::mgx::settle
+            foreach k [e matrix Keys pending/*] { e matrix Del $k }
+            e matrix Del refiled
+            ::mgx::trusts c e
+            ::mgx::trusts e c
+            ::mgx::settle
+            set out [list [::mgx::texts e $::mgx::ROMEO]]
+            ::mgx::reconnect e
+            ::mgx::settle
+            lappend out [::mgx::texts e $::mgx::ROMEO] [e matrix Get refiled]
+            foreach k [e matrix Keys pending/*] { e matrix Del $k }
+            ::mgx::reconnect e
+            ::mgx::settle
+            lappend out [e matrix KeyCount pending]
+        }
+        set out
+    } -result {{? ? ?} {{hers 1} {hers 2} {his 1}} 1 0}
+
+test guard-asking-is-bounded \
+    {fifty sessions wait: KEYREQ_PER_MIN go in a minute, the rest in the next ones, each once; what is not answered is asked for again after ten minutes, twenty and so on, KEYREQ_TRIES times in all} \
+    {*}$::mgx::common -body {
+        ::mgx::up {c e}
+        ::mgx::trusts e c
+        for {set i 0} {$i < 50} {incr i} { e matrix AddPending !r:x s$i $::mgx::ROMEO "\$x$i" K$i }
+        set asked { lmap k [e matrix Keys pending/*] { dict get [e matrix Get $k] tries } }
+        set count {l { tcl::mathop::+ {*}$l }}
+        set out [list [apply $count [eval $asked]]]
+        # The clock moved: the rows and the minute's record made older.
+        set older {ms {
+            foreach k [e matrix Keys pending/*] {
+                set p [e matrix Get $k]
+                if {[dict get $p requested_at]} { e matrix Put $k [dict replace $p requested_at [expr {[dict get $p requested_at] - $ms}]] }
+            }
+            set v [lindex [e matrix info vars KeyReqs] 0]
+            set $v [lmap t [set $v] { expr {$t - $ms} }]
+        }}
+        foreach m {1 1 1} { apply $older 61000; e matrix AskDue; lappend out [apply $count [eval $asked]] }
+        lappend out [lsort -unique [eval $asked]]
+        foreach min {9 19 30} { apply $older [expr {$min * 60000}]; foreach m {1 2 3} { e matrix AskDue; apply $older 61000 } ; lappend out [apply $count [eval $asked]] }
+        for {set d 0} {$d < 12} {incr d} { apply $older 86400000; foreach m {1 2 3} { e matrix AskDue; apply $older 61000 } }
+        lappend out [lsort -unique [eval $asked]]
+    } -result {20 40 50 50 1 100 150 150 8}
 
 cleanupTests
