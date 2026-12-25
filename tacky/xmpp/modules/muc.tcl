@@ -7413,12 +7413,11 @@ tacky::type tacky_muc {
     method OnDirectInvite {stanza xNode} {
         # The room is the inviter's word: a room's bare JID, or no invite.
         set rawRoom [xsearch $xNode -get @jid]
-        if {![jid valid $rawRoom] || [jid username $rawRoom] eq ""
-                || [jid resource $rawRoom] ne "" || [jid query $rawRoom] ne ""} {
+        if {[catch {::tacky::LinkJid $rawRoom} roomJid] || [jid username $roomJid] eq ""
+                || [jid resource $roomJid] ne ""} {
             jlog debug "muc: direct invite with no room JID (\"$rawRoom\") dropped"
             return
         }
-        set roomJid [jid norm $rawRoom]
         set inviterJid [xsearch $stanza -get @from]
         set reason [xsearch $xNode -get @reason]
         set password [xsearch $xNode -get @password]
@@ -8822,8 +8821,7 @@ tacky::type tacky_muc {
         set opts(-onerror) [tacky_onerror $client muc join_by_link $opts(-command) $opts(-onerror)]
         set u [::tacky::muctoken::parse_uri $opts(-uri)]
         if {$u eq ""} { error "muc join_by_link: not an invite link (xmpp:room?join;password=TOKEN)" }
-        set room [jid norm [dict get $u room]]
-        if {![jid valid $room] || [jid resource $room] ne ""} {
+        if {[catch {::tacky::LinkJid [dict get $u room]} room] || [jid resource $room] ne ""} {
             error "muc join_by_link: the link names no room"
         }
         set nick $opts(-nick)

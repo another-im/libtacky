@@ -3801,7 +3801,7 @@
         },
         "parse_uri": {
           "kind": "request",
-          "doc": "What an xmpp: link does, read without acting on it: a device sign-in link (`?login`), a registration link (`?register`, an XEP-0445 invitation when it carries `preauth`) or a XEP-0379 contact invitation (`?roster`, with `ibr=y` when its token also registers an account), and since 1.2.0 any other query type of XEP-0147's registry with its parameters (XmppLink's `params`). Fails on a query type not in the registry, a path that is no address for those, a link naming no server or account, percent-encoding that does not decode, or a token that is empty, longer than 1024 characters or holds a space or control character.",
+          "doc": "What an xmpp: link does, read without acting on it: a device sign-in link (`?login`), a registration link (`?register`, an XEP-0445 invitation when it carries `preauth`) or a XEP-0379 contact invitation (`?roster`, with `ibr=y` when its token also registers an account), and since 1.2.0 any other query type of XEP-0147's registry with its parameters (XmppLink's `params`). Every address answered (an `invite`'s `jid` and a `message`'s `from` in `params` too) is a prepared JID; since 1.5.0 one holding a character PRECIS refuses (a bidi override, anything invisible) is refused for every query type. Fails on a query type not in the registry, a path that is no address for those, a link naming no server or account, percent-encoding that does not decode, or a token that is empty, longer than 1024 characters or holds a space or control character.",
           "since": "1.0.0-beta2",
           "args": {
             "uri": {"type": "string", "required": true, "doc": "An xmpp: URI."}

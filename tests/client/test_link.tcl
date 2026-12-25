@@ -829,6 +829,45 @@ tacky_test link-parse-uri-a-port-or-a-decoded-query-is-no-address {an address wi
             [dict get [wait_call tacky account parse_uri -uri "xmpp:romeo@\[2001:db8::1\]?message"] domain]
     } -result {{the link names no address} {the link names no address} {the link names no address} {the link names no address} {the link names no address} {the link names no address} {the link's invitee is no address} x?y@example.com {[2001:db8::1]}}
 
+tacky_test link-parse-uri-no-invisible-or-bidi-character {an address with a character PRECIS refuses (a bidi override, a zero-width space, a soft hyphen) in its localpart, domain or resource, or a fullwidth separator, is refused for every action parse_uri reads, an invitee's and a message's sender too; a room's link loses its resource unjudged; what is answered is prepared} \
+    -body {
+        set out {}
+        set login ";token=t;ua=$::UA;mech=HT-SHA-256-NONE"
+        set actions [concat {login register roster} {command disco invite join message pubsub recvfile remove sendfile subscribe trust-message unregister unsubscribe vcard}]
+        foreach c {%E2%80%AE %E2%80%8B %C2%AD %EF%BC%8F} {
+            foreach action $actions {
+                foreach address [list ${c}desk@mux.example.org desk@mux${c}x.example.org] {
+                    set uri xmpp:$address?$action[if {$action eq "login"} {string cat $login}]
+                    if {![catch {::tacky_account::LinkUri $uri} r]} { lappend out $uri $r }
+                }
+            }
+            foreach uri [list xmpp:room@mux.example.org?invite\;jid=${c}a@example.org \
+                    xmpp:a@example.org?message\;from=${c}b@example.org xmpp:mux${c}x.example.org?register] {
+                if {![catch {::tacky_account::LinkUri $uri} r]} { lappend out $uri $r }
+            }
+        }
+        list $out [catch {::tacky_account::LinkUri xmpp:a@example.org/%E2%80%AEx?message}] \
+            [dict get [::tacky_account::LinkUri xmpp:r@example.org/%E2%80%AEx?join] jid] \
+            [dict get [::tacky_account::LinkUri xmpp:a@example.org?message\;from=B@Example.org/X] params] \
+            [dict get [::tacky_account::LinkUri xmpp:%EF%BC%A1b%C3%89@Example.org?subscribe] jid]
+    } -result [list {} 1 r@example.org {from b@example.org/X} ab\u00e9@example.org]
+
+tacky_test link-every-reader-refuses-a-bidi-override {the other readers of an address in a link, a code or an invitation refuse one too: a space's, a trust message's and a verification code's, a post's, a call link's, a direct invitation's and a call invitation's} \
+    -body {
+        set j \u202edesk@mux.example.org
+        set p %E2%80%AEdesk@mux.example.org
+        set from friend@example.org/x
+        list [::tacky::spaces::parse_uri "xmpp:$p?;node=n"] \
+            [catch {::tacky::tm::parse_uri "xmpp:$p?trust-message;encryption=e;trust=00"}] \
+            [catch {::tacky_verify::ParseCode "xmpp:$p?omemo-sid-1=00;verify=a;vsec=b"}] \
+            [microblog::parse_item_uri "xmpp:$p?;node=n;item=i"] [coin::user_uri xmpp:$p] \
+            [ParseInvite [j message -from $from { j x -ns jabber:x:conference -jid $j }]] \
+            [ParseCallInvite [j message -from $from {
+                j invite -ns urn:xmpp:call-invites:0 { j muji -ns urn:xmpp:jingle:muji:0 -room $j }
+            }]] \
+            [dict get [ParseInvite [j message -from $from { j x -ns jabber:x:conference -jid desk@mux.example.org }]] room]
+    } -result {{} 1 1 {} 0 {} {} desk@mux.example.org}
+
 tacky_test link-add-from-uri-register-link-makes-no-account {add_from_uri of an XEP-0445 link answers what it names, makes no account, and holds the token for the domain} \
     -modes direct \
     -body {

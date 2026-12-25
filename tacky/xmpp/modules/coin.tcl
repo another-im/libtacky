@@ -138,8 +138,7 @@ proc coin::user_uri {entity} {
         sip - sips - tel { return [expr {[string trim $rest] ne ""}] }
         xmpp {
             if {[catch {::tacky::XmppUri $entity} u]} { return 0 }
-            set j [dict get $u jid]
-            return [expr {$j ne "" && [jid valid $j]}]
+            return [expr {![catch {::tacky::LinkJid [dict get $u jid]}]}]
         }
         default { return 0 }
     }

@@ -313,9 +313,8 @@ proc ::tacky::spaces::uri {service node} {
 proc ::tacky::spaces::parse_uri {uri} {
     if {[catch {::tacky::XmppUri $uri} u]} { return "" }
     set node [dict getdef [dict get $u params] node ""]
-    set service [dict get $u jid]
-    if {[dict get $u action] ne "" || $node eq "" || $service eq ""
-            || ![jid valid $service] || [jid resource $service] ne ""} {
+    if {[dict get $u action] ne "" || $node eq "" || [catch {::tacky::LinkJid [dict get $u jid]} service]
+            || [jid resource $service] ne ""} {
         return ""
     }
     dict create service $service node $node
