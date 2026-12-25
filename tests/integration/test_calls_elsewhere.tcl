@@ -149,6 +149,23 @@ namespace eval ::test::calls_elsewhere_int {
             list [rows $p $ROMEO $sid] [rows [tacky client $JULIET] $ROMEO $sid]
         } -result {{{declined in other_device}} {{declined in}}}
 
+    test calls-elsewhere-int-live-hangup-on-the-pc-stops-the-phone \
+        {both devices online: hangup of the ringing call on the PC is a decline, the phone (ringing) stops at once, and Romeo hears declined} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            set p [phone]
+            settle 1500
+            set sid [call]
+            waitUntil {[holds $p $sid]}
+            tacky calls hangup -acc $JULIET -sid $sid
+            waitUntil {![holds $p $sid]}
+            waitUntil {[llength [rows $p $ROMEO $sid]]}
+            waitUntil {![holds [tacky client $ROMEO] $sid]}
+            list [rows $p $ROMEO $sid] [rows [tacky client $JULIET] $ROMEO $sid] \
+                [rows [tacky client $ROMEO] $JULIET $sid]
+        } -result {{{declined in other_device}} {{declined in}} {{declined out}}}
+
     test calls-elsewhere-int-live-answer-on-the-pc-stops-the-phone \
         {both devices online: the PC answers, the phone (ringing) stops on the proceed's carbon, its row other_device} \
         {*}$common -constraints {withServer realMedia} -body {

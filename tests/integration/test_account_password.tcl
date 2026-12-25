@@ -17,6 +17,7 @@ package require tacky::xmpp::client
 
 # FAST is SASL2's: a rig without SASL2 (with_prosody.sh --no-sasl2,
 # Openfire) issues no token.
+::tcltest::testConstraint onProsody [expr {![::tcltest::testConstraint notProsody]}]
 ::tcltest::testConstraint sasl2Rig [expr {!([info exists ::env(XMPP_NO_SASL2)] && $::env(XMPP_NO_SASL2) eq "1")}]
 
 namespace eval ::test::account_password_int {
@@ -209,4 +210,59 @@ namespace eval ::test::account_password_int {
             list $fast $r [tacky account get -acc $ACC -field password] \
                 [[tacky client $ACC] conn isReady] [signIn $ORIGINAL]
         } -result {1 {error {The current password is not correct}} {} 1 1}
+
+    # A change with no current password known: {CODE TEXT} of the refusal, or
+    # {ok RESULT}.
+    proc changeByToken {new} {
+        variable ACC
+        variable TIMEOUT
+        variable Current
+        set var [namespace current]::_call[incr [namespace current]::Seq]
+        set $var ""
+        tacky account change_password -acc $ACC -password $new \
+            -command [list apply {{var r} { set $var [list ok $r] }} $var] \
+            -onerror [list apply {{var m} {
+                set $var [list [dict getdef [::tacky::xmpp::refusal::current] code ""] $m]
+            }} $var]
+        wait_var $var $TIMEOUT
+        if {[lindex [set $var] 0] eq "ok"} { set Current $new }
+        return [set $var]
+    }
+
+    test account-password-int-a-token-session-is-asked-for-the-password \
+        {a device that knows no password, signed in by its FAST token: the change is refused with the errorcode PASSWORD_NEEDED, asked again and on a fresh token session too; the account stays signed in; given the password it goes through, and the new one signs in} \
+        -constraints {withServer notProsody notMongoose notPlainOpenfire sasl2Rig} \
+        -setup { ::test::account_password_int::setup } \
+        -cleanup { ::test::account_password_int::cleanup } \
+        -body {
+            variable ACC
+            variable TIMEOUT
+            variable ORIGINAL
+            set out [viaFast]
+            set new "pw-[clock microseconds]"
+            foreach again {first second fresh} {
+                if {$again eq "fresh"} {
+                    tacky account disable -acc $ACC
+                    set seen [expect_events [list [list conn <State> -acc $ACC -state connected]]]
+                    tacky account enable -acc $ACC
+                    wait_expected $seen $TIMEOUT
+                }
+                lappend out [lindex [changeByToken $new] 0]
+            }
+            lappend out [tacky account get -acc $ACC -field password] [[tacky client $ACC] conn isReady]
+            lappend out [lindex [changeWith $new $ORIGINAL] 0] [signIn $new]
+        } -result {1 {TACKY ACCOUNT PASSWORD_NEEDED} {TACKY ACCOUNT PASSWORD_NEEDED} {TACKY ACCOUNT PASSWORD_NEEDED} {} 1 ok 1}
+
+    test account-password-int-a-token-session-changes-it-on-prosody \
+        {a stock Prosody takes the change on a session signed in by the FAST token with no password known: it is changed, stored, and signs in} \
+        -constraints {withServer onProsody sasl2Rig} \
+        -setup { ::test::account_password_int::setup } \
+        -cleanup { ::test::account_password_int::cleanup } \
+        -body {
+            variable ACC
+            set fast [viaFast]
+            set new "pw-[clock microseconds]"
+            set r [changeByToken $new]
+            list $fast $r [expr {[tacky account get -acc $ACC -field password] eq $new}] [signIn $new]
+        } -result {1 {ok {}} 1 1}
 }

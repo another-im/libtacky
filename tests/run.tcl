@@ -73,7 +73,8 @@
 set here [file normalize [file dirname [info script]]]
 # What the suites print comes as UTF-8 (the child script below) and goes
 # out the same way.
-fconfigure stdout -encoding utf-8
+# (By the line: a rig's log says how far it is.)
+fconfigure stdout -encoding utf-8 -buffering line
 set root [file dirname $here]
 set suiteDirs [list [file join $here client] [file join $here http]]
 set verbose 0
