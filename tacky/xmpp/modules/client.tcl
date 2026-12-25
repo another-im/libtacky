@@ -317,6 +317,14 @@ tacky::type tacky_client {
     variable CallKeepTimer ""
     variable CallKeepLast ""
     variable CallKeepOwn {}
+    # 1 while the account's archive is walked, whose end writes it all; and 1
+    # once this client saw such an end: before it the roster, the rooms and
+    # our device are half known, and what the last lock wrote is better.
+    variable CallKeepWalks 0
+    variable CallKeepKnown 0
+    # The rooms' lines the host was told of here, {chat server_id id} ->
+    # whether as a mention, the newest TOLD_MAX of them.
+    variable CallKeepRooms {}
 
     # What the call tier dropped (MessageChain): every message calls did not
     # take, and of those the ones with no <body/>, which a server's archive
@@ -552,8 +560,8 @@ tacky::type tacky_client {
         if {[$conn state] eq "disconnected"} { return "" }
         $self CallsLeftUndecided
         if {[$self has muc]} {
-            foreach {room nick} [$muc Occupancies] {
-                catch {$conn write [j presence -to $room/$nick -type unavailable]}
+            foreach {room as} [$muc Occupancies] {
+                catch {$conn write [j presence -to $room/$as -type unavailable]}
             }
         }
         # Anything the conn delivers before the next client has it is held
@@ -1024,7 +1032,10 @@ tacky::type tacky_client {
             $iq handler set jabber:iq:roster [mymethod CallRosterPush]
         } elseif {$options(-tier) eq "full" && $options(-call-store) ne "" && !$options(-store-throwaway)} {
             $bus subscribe $self message:<New> [mymethod CallKeepNew]
+            $bus subscribe $self notify:<Notify> [mymethod CallKeepTold]
+            $bus subscribe $self message:<CatchupStarted> [mymethod CallKeepWalking 1]
             $bus subscribe $self message:<CatchupDone> [mymethod CallKeepWalked]
+            foreach event {<Disconnect> <Interrupted>} { $bus subscribe $self $event [mymethod CallKeepWalking 0 -jid ""] }
             foreach event {roster:<Changed> bookmarks:<Changed> mucsub:<Changed> muc:<Joined> muc:<Left>
                     omemo:<IdentityReady> chatmail:<Verified>} {
                 $bus subscribe $self $event [mymethod CallKeepSoon hints]
@@ -2990,7 +3001,9 @@ tacky::type tacky_client {
     # not be read opens the door it guards, never shuts it: a roster never
     # filed (the lock right after a new account's sign-in) or a failing read
     # would make a stranger of every contact.
-    method CallInboxHints {} {
+    # Written with the cursor NEXT (CallCursorNext) in one commit; raises
+    # where that fails.
+    method CallInboxHints {{next {}}} {
         set cs $options(-call-store)
         if {$options(-tier) ne "full" || $cs eq "" || $options(-store-throwaway)} return
         set jid [jid bare $options(-jid)]
@@ -3027,15 +3040,16 @@ tacky::type tacky_client {
                 dict set rooms [jid norm [dict get $bm jid]] [dict get $bm nick]
             }
             foreach r [$muc SubscribedRooms] { dict set rooms [jid norm $r] "" }
-            dict for {room nick} [$muc Occupancies] {
+            # ($as, for `nick` is this client's own module)
+            dict for {room as} [$muc Occupancies] {
                 if {[$muc IsHidden $room]} { dict unset rooms $room; continue }
-                dict set rooms $room $nick
+                dict set rooms $room $as
             }
-            dict for {room nick} $rooms {
-                if {$nick eq ""} { catch {set nick [$muc my_nick -jid $room]} }
+            dict for {room as} $rooms {
+                if {$as eq ""} { catch {set as [$muc my_nick -jid $room]} }
                 set o ""
                 catch {set o [$message MyOccupantIdFor $room]}
-                dict set rooms $room [dict create nick $nick occupant_id $o]
+                dict set rooms $room [dict create nick $as occupant_id $o]
             }
         } err]} {
             jlog warn "call inbox: the rooms were not read for the call tier's hints: $err" -obj $self
@@ -3060,7 +3074,7 @@ tacky::type tacky_client {
         catch {set unfiled [expr {[::tacky::callinbox::count $cs $jid] > 0}]}
         set salt ""
         catch {set salt [dict get $old salt]}
-        if {[catch {
+        try {
             # The domains whose users' calls a driver signals inside its own
             # encryption (calls.tcl SealedDomains).
             set sealed -
@@ -3072,17 +3086,19 @@ tacky::type tacky_client {
             } else {
                 set hints $carried
             }
-            if {[catch {$self CallFiledAsTold $jid [dict get $hints salt] $unfiled} told]} {
+            if {[catch {$self CallFiledAsTold $jid [dict get $hints salt] $unfiled $next} told]} {
                 jlog warn "call inbox: what was filed was not read for the call tier, its walk may tell it again: $told" -obj $self
                 set told [dict create floor "" keys {}]
             }
-            set ops [list \
-                [if {$hints ne $old} { ::tacky::callinbox::hints_op $cs $jid $hints }] \
-                [if {$told ne [::tacky::callinbox::told $cs $jid]} { ::tacky::callinbox::told_op $cs $jid $told }]]
+            set ops {}
+            if {[llength $next]} { lappend ops [::tacky::callinbox::cursor_op $cs $jid {*}$next] }
+            if {$hints ne $old} { lappend ops [::tacky::callinbox::hints_op $cs $jid $hints] }
+            if {$told ne [::tacky::callinbox::told $cs $jid]} { lappend ops [::tacky::callinbox::told_op $cs $jid $told] }
             set ops [lsearch -all -inline -not -exact $ops ""]
             if {[llength $ops]} { $cs commit $ops }
-        } err]} {
+        } on error {err opts} {
             jlog warn "call inbox: the call tier's hints were not written: $err" -obj $self
+            return -options $opts $err
         }
     }
 
@@ -3092,25 +3108,33 @@ tacky::type tacky_client {
     # this client already had. With UNFILED the call tier's own record goes
     # on under them. Where there are more than fit, the floor is the oldest
     # that did; only a client whose walk read the archive through may say so
-    # of what it does not list.
-    method CallFiledAsTold {jid salt unfiled} {
+    # of what it does not list. NEXT is the cursor written with it.
+    method CallFiledAsTold {jid salt unfiled {next {}}} {
         set cs $options(-call-store)
         set told [dict create floor "" keys {}]
         set was [::tacky::callinbox::told $cs $jid]
         if {$unfiled} { set told $was }
         if {[dict exists $was rung]} { dict set told rung [dict get $was rung] }
-        lassign [::tacky::callinbox::cursor $cs $jid] _ since
+        lassign [if {[llength $next]} { string cat $next } else { ::tacky::callinbox::cursor $cs $jid }] _ since
         if {$since eq ""} { return $told }
         set points [lindex [$message readPointsKnown] 1]
         set max $::tacky::callinbox::TOLD_MAX
         set rows [$message messagestore receivedSince \
             [expr {$since - $CALL_WALK_MARGIN_US}] $max]
-        if {[llength $rows] >= 4 * $max && [$message walkComplete]} {
-            dict set told floor [lindex $rows 1]
+        # (and is not to read it again from below its newest row)
+        if {[llength $rows] >= 4 * $max && [$message walkComplete] && !$AckHeld} {
+            lassign [$message CatchupAnchor] - - from newest
+            if {$from ne "" && [lindex [lsort -integer [dict values $newest]] end] <= $from} {
+                dict set told floor [lindex $rows 1]
+            }
         }
         foreach {chat ts sid id} $rows {
             set told [::tacky::callinbox::told_add $told \
                 [::tacky::callinbox::told_key $salt $chat $sid $id] 0]
+        }
+        # The rooms' lines the host was told of (CallKeepTold).
+        dict for {line mention} $CallKeepRooms {
+            set told [::tacky::callinbox::told_add $told [::tacky::callinbox::told_key $salt {*}$line] $mention]
         }
         dict for {key sid} $points {
             set told [::tacky::callinbox::read_mark $told [::tacky::callinbox::told_key $salt $key $sid ""]]
@@ -3323,8 +3347,8 @@ tacky::type tacky_client {
             if {$id eq ""} { set id $last }
             set fwd [lindex [xsearch $node forwarded -ns urn:xmpp:forward:0] 0]
             set stamp [ParseTimestamp [xsearch $fwd delay -ns urn:xmpp:delay -get @stamp]]
-            # On our clock, as the full tier writes the cursor (CallInboxCursor:
-            # a row's stamp) and put_cursor compares the two.
+            # On our clock, as the full tier writes the cursor (CallCursorNext:
+            # a row's stamp) and newer_cursor compares the two.
             catch {set stamp [$calls FromServerClock $stamp]}
             if {$stamp eq ""} { set stamp $ts }
             set ops [lsearch -all -inline -not -exact \
@@ -3422,19 +3446,50 @@ tacky::type tacky_client {
     # The call tier's cursor written from this full client: the newest
     # 1:1 message its store holds (message.tcl CatchupAnchor), when its
     # last account walk ended complete and none runs since (message.tcl
-    # walkComplete), so everything up to it is here. Called by that walk's
-    # end (SettleCatchup) and by tacky_type's DemoteClients as the main
-    # tier closes, for the live messages since.
+    # walkComplete), so everything up to it is here.
     method CallInboxCursor {} {
-        set cs $options(-call-store)
-        if {$options(-tier) ne "full" || $cs eq "" || $options(-store-throwaway)} return
-        if {[catch {$message walkComplete} complete] || !$complete} return
         if {[catch {
-            lassign [$message CatchupAnchor] _ sid ts
-            ::tacky::callinbox::put_cursor $cs [jid bare $options(-jid)] $sid $ts
+            set next [$self CallCursorNext]
+            if {[llength $next]} {
+                $options(-call-store) commit [list [::tacky::callinbox::cursor_op \
+                    $options(-call-store) [jid bare $options(-jid)] {*}$next]]
+            }
         } err]} {
             jlog warn "call inbox: the archive cursor was not written: $err" -obj $self
         }
+    }
+
+    # The one to write, {id stamp}, {} for none. Not where a message the server
+    # gave us is in no row: rolled back with its burst or not stored (AckHeld;
+    # the server gives it again on the next stream), or held while its
+    # sender's device list is read (omemo holdsUnlisted). A walk from past it
+    # would never bring it.
+    method CallCursorNext {} {
+        set cs $options(-call-store)
+        if {$options(-tier) ne "full" || $cs eq "" || $options(-store-throwaway)} return
+        if {$AckHeld || ![$message walkComplete] || [$omemo holdsUnlisted]} return
+        lassign [$message CatchupAnchor] _ sid ts
+        if {[::tacky::callinbox::newer_cursor $cs [jid bare $options(-jid)] $sid $ts]} { return [list $sid $ts] }
+    }
+
+    # A walk of the account's archive ended, read through or not (message.tcl
+    # SettleCatchup; not one the link cut): what it filed and what the
+    # sign-in taught is written once committed. From the first on the hints
+    # are known.
+    method CallInboxWalked {} {
+        if {$options(-tier) ne "full" || $options(-call-store) eq "" || $options(-store-throwaway)} return
+        set CallKeepWalks 0
+        set CallKeepKnown 1
+        $self CallKeepSoon hints
+        $self CallKeepSoon filed
+    }
+
+    # All the call tier starts from, as the main tier closes, in one commit
+    # (tacky_type DemoteClients). The cursor alone where the rest fails.
+    method CallInboxLeave {} {
+        set next {}
+        catch {set next [$self CallCursorNext]}
+        if {[catch {$self CallInboxHints $next}]} { $self CallInboxCursor }
     }
 
     # The call tier's cursor, its record of what was told and its hints,
@@ -3454,24 +3509,44 @@ tacky::type tacky_client {
         set CallKeepTimer [$self after $wait [mymethod CallKeepNow]]
     }
 
+    # A 1:1 message of another's is what the locked tier would tell again; a
+    # room's line, where it rang (CallKeepTold).
     method CallKeepNew {args} {
-        $self CallKeepSoon filed
-        # Whoever we wrote to is no stranger (the hints' `known`).
-        set row [dict getdef $args -message {}]
-        if {[dict getdef $row own_id ""] ne ""} {
-            set chat [dict getdef $args -jid ""]
-            if {![dict exists $CallKeepOwn $chat]} {
-                dict set CallKeepOwn $chat 1
-                $self CallKeepSoon hints
-            }
+        set chat [dict getdef $args -jid ""]
+        if {[string match {*\?join} $chat]} return
+        if {[dict getdef [dict getdef $args -message {}] own_id ""] eq ""} {
+            $self CallKeepSoon filed
+        } elseif {![dict exists $CallKeepOwn $chat]} {
+            # Whoever we wrote to is no stranger (the hints' `known`).
+            dict set CallKeepOwn $chat 1
+            $self CallKeepSoon hints
         }
     }
 
-    # A walk's end: what it filed, and at the account's, with every module's
-    # first answers in, what the sign-in taught.
-    method CallKeepWalked {args} {
+    # A room's line that rang: one the account's archive may keep too, as a
+    # followed room's event.
+    method CallKeepTold {args} {
+        set chat [dict getdef $args -jid ""]
+        if {![string match {*\?join} $chat] || [dict getdef $args -edited 0]} return
+        set line [list [string range $chat 0 end-5] [dict getdef $args -server_id ""] [dict getdef $args -id ""]]
+        dict set CallKeepRooms $line [string is true -strict [dict getdef $args -mention 0]]
+        set max $::tacky::callinbox::TOLD_MAX
+        if {[dict size $CallKeepRooms] > $max} { set CallKeepRooms [lrange $CallKeepRooms end-[expr {2 * $max - 1}] end] }
         $self CallKeepSoon filed
-        if {[dict getdef $args -jid ""] eq ""} { $self CallKeepSoon hints }
+    }
+
+    method CallKeepWalking {on args} {
+        if {[dict getdef $args -jid ""] eq ""} { set CallKeepWalks $on }
+    }
+
+    # The end of the account's walk, one the link cut too (CallInboxWalked
+    # has the others); or a chat's, of what was filed outside of one (the
+    # locked tier's own rows, at the unlock).
+    method CallKeepWalked {args} {
+        if {[dict getdef $args -jid ""] eq ""} {
+            set CallKeepWalks 0
+        }
+        if {!$CallKeepWalks} { $self CallKeepSoon filed }
     }
 
     method CallKeepNick {args} {
@@ -3491,30 +3566,44 @@ tacky::type tacky_client {
             set CallKeepTimer [$self after $DURABLE_MS [mymethod CallKeepNow]]
             return
         }
-        set hints [dict exists $CallKeepWhat hints]
-        set CallKeepWhat {}
-        $self CallInboxCursor
-        if {$hints} { $self CallInboxHints } else { $self CallInboxTold }
+        set what $CallKeepWhat
+        # Hints wait for the first walk's end, whose event asks again.
+        if {!$CallKeepKnown} { dict unset what hints }
+        set CallKeepWhat [dict remove $CallKeepWhat {*}[dict keys $what]]
         set CallKeepLast [tacky::clock milliseconds]
+        if {![dict size $what]} return
+        # All in one commit: a cursor without the record of what was told
+        # beside it would have the walk tell its margin again.
+        if {[catch {
+            set next [$self CallCursorNext]
+            if {[dict exists $what hints]} {
+                $self CallInboxHints $next
+            } else {
+                $self CallInboxTold $next
+            }
+        } err]} {
+            jlog warn "call inbox: what the call tier starts from was not written, it is tried again: $err" -obj $self
+            foreach w [dict keys $what] { $self CallKeepSoon $w }
+        }
     }
 
-    # CallInboxHints' other part alone: the record of what was told.
-    method CallInboxTold {} {
+    # CallInboxHints' other part alone: the record of what was told, with the
+    # cursor NEXT (CallCursorNext) in its commit. Raises.
+    method CallInboxTold {{next {}}} {
         set cs $options(-call-store)
-        if {[catch {
-            set jid [jid bare $options(-jid)]
-            set salt [dict getdef [::tacky::callinbox::hints $cs $jid] salt ""]
-            # No hints yet, whose salt the record's keys are made with.
-            if {$salt eq ""} { $self CallInboxHints; return }
-            set was [::tacky::callinbox::told $cs $jid]
-            set told [$self CallFiledAsTold $jid $salt [expr {[::tacky::callinbox::count $cs $jid] > 0}]]
-            if {$told ne $was} {
-                set op [::tacky::callinbox::told_op $cs $jid $told]
-                if {$op ne ""} { $cs commit [list $op] }
+        set jid [jid bare $options(-jid)]
+        set salt [dict getdef [::tacky::callinbox::hints $cs $jid] salt ""]
+        set ops {}
+        if {[llength $next]} { lappend ops [::tacky::callinbox::cursor_op $cs $jid {*}$next] }
+        if {$salt ne ""} {
+            set told [$self CallFiledAsTold $jid $salt [expr {[::tacky::callinbox::count $cs $jid] > 0}] $next]
+            if {$told ne [::tacky::callinbox::told $cs $jid]} {
+                lappend ops [::tacky::callinbox::told_op $cs $jid $told]
             }
-        } err opts] && [dict get $opts -code] == 1} {
-            jlog warn "call inbox: what was filed was not written for the call tier, its walk may tell it again: $err" -obj $self
         }
+        # (no hints yet, whose salt its keys are made with: the cursor alone)
+        set ops [lsearch -all -inline -not -exact $ops ""]
+        if {[llength $ops]} { $cs commit $ops }
     }
 
     # The rows the call tier sealed for this account, opened and filed
