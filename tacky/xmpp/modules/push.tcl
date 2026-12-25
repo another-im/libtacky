@@ -92,7 +92,9 @@ if 0 {
             stands (a public one whose renewal alone was refused).
         Session upkeep: a resumed session keeps what the server took, so a
         host declaring its targets again after a resume sends nothing
-        unchanged, and a target declared while the stream was down goes
+        unchanged (an enable ten minutes old is renewed by the resume itself
+        on a server without our push module, which may have dropped it
+        unsaid), and a target declared while the stream was down goes
         when it resumes (since 1.5.0).
         Filters (since 1.5.0): where the account's disco#info names
         tigase:push:filter:muted:0 (Prosody's mod_cloud_notify_filters), a
@@ -384,8 +386,15 @@ tacky::type tacky_push {
     variable Told {}
     variable Registered {}
     variable Dirty {}
+    # EnabledAt: key -> when the server last took its enable (OnResumed).
     variable Filters unknown
     variable FSent {}
+    variable EnabledAt {}
+    # On a server without our push module a resume renews an enable this
+    # old: ejabberd's mod_push drops a registration for good when the push
+    # service answers one publish with an error (a restart of it is enough),
+    # says nothing, and the session, resumed for days, was woken no more.
+    typevariable RENEW_MS 600000
 
     option -client -readonly yes
 
@@ -537,9 +546,16 @@ tacky::type tacky_push {
         set dirty $Dirty
         set Dirty {}
         if {$Support eq "unsupported"} return
-        $self FlushRemoved
+        $self EnableAfter [$self FlushRemoved] [dict keys $dirty]
         foreach key [dict keys $dirty] {
             if {[dict exists $Targets $key]} { $self SendTarget $key [dict get $Targets $key] }
+        }
+        if {$Apush ne "0"} return
+        set now [tacky::clock milliseconds]
+        dict for {key target} $Targets {
+            if {[dict exists $Flying $key] || ![dict exists $Acked $key]
+                    || abs($now - [dict getdef $EnabledAt $key 0]) < $RENEW_MS} continue
+            $self SendTarget $key $target
         }
     }
 
@@ -715,6 +731,7 @@ tacky::type tacky_push {
         }
         $self SendDisable $opts(-serviceJid) $opts(-node) \
             [mymethod OnOperationResult $opts(-command) $opts(-onerror)]
+        if {$Ready} { $self EnableAfter 1 }
     }
 
     # Shared wire-building for enable, used by both the imperative `enable`
@@ -1188,6 +1205,7 @@ tacky::type tacky_push {
         dict unset Registered $key
         dict unset Dirty $key
         dict unset FSent $key
+        dict unset EnabledAt $key
         dict unset Told $key
         dict unset Flying $key
         dict unset WentApush $key
@@ -1198,18 +1216,37 @@ tacky::type tacky_push {
             serviceJid $opts(-serviceJid) node $opts(-node)]
         $self PersistTargets
         dict unset Disabling $key
-        if {$Ready && $Support ne "unsupported"} { $self FlushRemoved }
+        if {$Ready && $Support ne "unsupported"} { $self EnableAfter [$self FlushRemoved] }
     }
 
-    # The disable of every target removed, but one still to be answered.
+    # N disables just went out on a session whose other targets are enabled:
+    # those are enabled again behind them. ejabberd's mod_push keeps one flag
+    # a session, and any disable, of another node too, takes it away: a phone
+    # whose token had changed was woken for nothing more until its next fresh
+    # session (seen on 26.12, 2026-12-25). A target that is not enabled, or
+    # waits for its retry, goes when its turn comes; SKIP are sent by the
+    # caller.
+    method EnableAfter {n {skip {}}} {
+        if {!$n} return
+        dict for {key target} $Targets {
+            if {$key in $skip || (![dict exists $Acked $key] && ![dict exists $Flying $key])} continue
+            $self SendTarget $key $target
+        }
+    }
+
+    # The disable of every target removed, but one still to be answered; how
+    # many went.
     method FlushRemoved {} {
+        set n 0
         dict for {key target} $Removed {
             if {[dict exists $Disabling $key]} continue
+            incr n
             $self Resent $key
             dict set Disabling $key [incr SendSeq]
             $self SendDisable [dict get $target serviceJid] [dict get $target node] \
                 [mymethod OnRemovalFlushResult $SendSeq]
         }
+        return $n
     }
 
     method targets {args} { return [dict values $Targets] }
@@ -1608,6 +1645,7 @@ tacky::type tacky_push {
         set Support supported
         if {$lists ne ""} { dict set Sent $key $lists }
         dict set Acked $key $target
+        dict set EnabledAt $key [tacky::clock milliseconds]
         # No timer: SendTarget cancelled it.
         dict unset Retry $key
         $self TellAccepted $key
@@ -1661,7 +1699,7 @@ tacky::type tacky_push {
         if {[dict exists $Targets $key]} {
             $self SendTarget $key [dict get $Targets $key]
         } elseif {[dict exists $Removed $key]} {
-            $self FlushRemoved
+            $self EnableAfter [$self FlushRemoved]
         }
     }
 

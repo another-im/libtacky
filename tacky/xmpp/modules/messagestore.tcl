@@ -4995,8 +4995,8 @@ tacky::type tacky_messagestore {
 
     # A Matrix placeholder (unreadable `matrix_key`) decrypted in place
     # (matrix.tcl): its text, sending device, stanza and reply, and since
-    # 1.3.0 COLUMNS {location L sticker 0|1}, the place or the sticker it
-    # opened to; it is no placeholder any more. Answers its timestamp, ""
+    # 1.3.0 COLUMNS {location L sticker 0|1 mentions M}, the place or the
+    # sticker it opened to and whom it names; it is no placeholder any more. Answers its timestamp, ""
     # when it is none.
     method matrixOpened {chatJid ts body senderFp rawXml replyId {columns {}}} {
         set ts [Int $ts]
@@ -5004,9 +5004,10 @@ tacky::type tacky_messagestore {
         # a sticker.
         set location [dict getdef $columns location ""]
         set sticker [expr {[dict getdef $columns sticker 0] ? 1 : 0}]
+        set mentions [dict getdef $columns mentions ""]
         $db eval {UPDATE chat_message SET body=$body, sender_fp=$senderFp, raw_xml=$rawXml,
                 reply_id=$replyId, unreadable='', encryption='matrix',
-                location=$location, sticker=$sticker
+                location=$location, sticker=$sticker, mentions=$mentions
             WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$ts
               AND kind='message' AND unreadable='matrix_key'}
         expr {[$db changes] ? $ts : ""}

@@ -12,6 +12,8 @@
 #                             reads what comes after its join, nothing before
 #                             (the archive and the room's history hand it the
 #                             old events; no key opens them)
+#   megolm-room-mention       §6 whom a text names goes inside the event, and
+#                             names mgb there and not mgc; over the archive too
 #   megolm-room-anonymous     §5 a semi-anonymous room has no Megolm
 package require tcltest
 namespace import ::tcltest::*
@@ -136,6 +138,32 @@ namespace eval ::test::megolm_room {
             list [expr {$s1 ne $s2}] [dict exists $keyed $B] [dict exists $keyed $C] \
                 [expr {$cRow eq ""}]
         } -result {1 1 0 1}
+
+    test megolm-room-mention {§6: mga names mgb, then corrects the text: mgb's row marks the words and counts as naming it, mgc's marks them alone, nothing of it stands outside the event} \
+        {*}$common -body {
+            variable A
+            variable B
+            variable C
+            set room [room [list $B $C]]
+            on $A $room
+            set t [::mg::say "@mgb look"]
+            set ts [[::mg::c $A] message send -chat $room?join -body $t \
+                -mentions [list [dict create begin 0 end 4 uri xmpp:$room/mgb]]]
+            set out {}
+            foreach o [list $B $C] {
+                set r [::mg::waitRow $o $room?join $t]
+                lappend out [dict get $r mentions_me] [lmap m [dict get $r mentions] {
+                    string range [dict get $r body] [dict get $m begin] [dict get $m end]-1 }]
+            }
+            set t2 "see, $t"
+            [::mg::c $A] message edit -chat $room?join -id [row_id_of [::mg::c $A] $room?join $ts] -body $t2
+            set r [::mg::waitRow $B $room?join $t2]
+            lappend out [dict get $r mentions_me] [lmap m [dict get $r mentions] {
+                string range [dict get $r body] [dict get $m begin] [dict get $m end]-1 }]
+            set raw [::mg::wire $A out *<message*]
+            lappend out [llength [lsearch -all -glob $raw *urn:xmpp:mentions:0*]] \
+                [llength [lsearch -all -glob $raw *urn:xmpp:reference:0*]]
+        } -result {1 @mgb 0 @mgb 1 @mgb 0 0}
 
     test megolm-room-newcomer {§7: mgd, made a member after two texts, joins: the room's history and archive give it the old events and no key opens them; it reads the text that follows} \
         {*}$common -body {

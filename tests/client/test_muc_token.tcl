@@ -172,6 +172,17 @@ test token-join-by-link-with-an-expired-token \
         list $::got $::err
     } -result {NONE {The invite link has expired}}
 
+test token-join-by-link-takes-a-room-name-an-invitation-takes \
+    {a room with a middle dot in its name, as its server allows, is joined by its link; one with an invisible character, or an occupant of a room, is not} \
+    {*}$tok_env -body {
+        c muc join_by_link -uri {xmpp:a%C2%B7b@muc.example.com?join;password=t0k} -nick alice {*}[capture]
+        set out [list [expr {[xsearch [last_iq] -get @to] eq "a\u00b7b@muc.example.com"}]]
+        foreach r {a%E2%80%8E@muc.example.com room@muc.example.com/nick} {
+            lappend out [catch {c muc join_by_link -uri "xmpp:$r?join;password=t0k" -nick alice {*}[capture]} m] $m
+        }
+        set out
+    } -result {1 1 {muc join_by_link: the link names no room} 1 {muc join_by_link: the link names no room}}
+
 test token-join-by-link-refuses-what-is-no-link \
     {a URI without a password is not an invite link} \
     {*}$tok_env -body {

@@ -330,6 +330,95 @@ test megolm-the-fallback-key-reaches-an-offline-device \
         list $before [::mgx::bodies d $::mgx::JULIET]
     } -result {{} {{while you were out}}}
 
+# The answers C gave the claims whose ids match PAT: fallback of each.
+proc ::mgx::claimed {pat} {
+    lmap w $::mgx::Wire {
+        lassign $w who s
+        if {$who ne "c" || [xsearch $s -get @type] ne "result" || ![string match $pat [xsearch $s -get @id]]} continue
+        xsearch $s claim key -get @fallback
+    }
+}
+# A claim for CL's key by somebody who never writes.
+proc ::mgx::ask2 {cl} {
+    $cl conn feed [j iq -type get -from nobody@elsewhere.lit/r -to [full $cl] -id idle {
+        j claim -ns $::mgx::NS { j key -device [dev $cl] }
+    }]
+    pump
+}
+proc ::mgx::ask {from id} {
+    c conn feed [j iq -type get -from $from -to [::mgx::full c] -id $id {
+        j claim -ns $::mgx::NS { j key -device [::mgx::dev c] }
+    }]
+}
+
+test megolm-live-keys-not-used-are-bounded \
+    {keys handed out to live claims and used by no message are CLAIM_OPEN_EACH to one account and CLAIM_OPEN in all in a day, whatever a minute lets through and over a restart: past that the fallback key; a day later there are fresh ones again} \
+    {*}$::mgx::common -body {
+        ::mgx::up c
+        set C ::tacky::xmpp::client::matrix
+        set keep {}
+        foreach {v n} {CLAIM_OPEN 5 CLAIM_OPEN_EACH 3} { dict set keep $v [set ${C}::$v]; set ${C}::$v $n }
+        try {
+            for {set i 0} {$i < 4} {incr i} { ::mgx::ask one@elsewhere.lit/r$i a$i }
+            for {set i 0} {$i < 3} {incr i} { ::mgx::ask two@elsewhere.lit/r b$i }
+            ::mgx::pump
+            # What the store kept is what a restart reads.
+            set kept [dict size [[c store] module_get [c account_id] matrix live]]
+            set st [lindex [c matrix info vars St] 0]
+            dict set $st live [dict map {k e} [dict get [set $st] live] { list [expr {[lindex $e 0] - 86400001}] [lindex $e 1] }]
+            ::mgx::ask one@elsewhere.lit/r c0
+            ::mgx::pump
+            list [::mgx::claimed a*] [::mgx::claimed b*] $kept [::mgx::claimed c*]
+        } finally {
+            dict for {v n} $keep { set ${C}::$v $n }
+        }
+    } -result {{0 0 0 1} {0 0 1} 5 0}
+
+test megolm-a-live-key-used-counts-no-more \
+    {the key a live claim got stands among those handed out until the message made with it comes} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        set before [dict size [d matrix Get live {}]]
+        ::mgx::ask2 d
+        set asked [dict size [d matrix Get live {}]]
+        c message send -chat $::mgx::ROMEO -body "uses one"
+        ::mgx::pump
+        list $before $asked [dict size [d matrix Get live {}]] [::mgx::bodies d $::mgx::JULIET]
+    } -result {0 1 1 {{uses one}}}
+
+test megolm-a-live-claims-answer-is-held-to-the-device \
+    {the answer of a live claim is taken only while the device is the asked resource's by its keys: one whose key was changed or that was blocked while the claim was out gives no fresh key, the fallback is used} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        set m [::mgx::mxid d]
+        set dev [::mgx::dev d]
+        set full [::mgx::full d]
+        set rec [c matrix Get device/$m/$dev]
+        set acc [::tacky::olm account new]
+        ::tacky::olm account generate_one_time_keys $acc 1
+        set asked {}
+        mock_rename ::tacky_matrix OnClaim OnClaim.real
+        mock_proc ::tacky_matrix OnClaim {how tok m d verdict answer} { lappend ::mgx_verdicts $verdict }
+        set ::mgx_verdicts {}
+        try {
+            set ok [j iq -type result -from $full -id x]
+            c matrix OnClaimLive $full 1 $m $dev ok $ok
+            c matrix OnClaimLive $full 1 $m $dev ok [j iq -type result -from $::mgx::ROMEO/other -id x]
+            set st [lindex [c matrix info vars St] 0]
+            dict set $st device/$m/$dev [dict replace $rec trust blocked]
+            c matrix OnClaimLive $full 1 $m $dev ok $ok
+            dict set $st device/$m/$dev [dict replace $rec ed25519 [dict get [::tacky::olm account identity $acc] ed25519]]
+            c matrix OnClaimLive $full 1 $m $dev ok $ok
+            dict set $st device/$m/$dev $rec
+        } finally {
+            mock_rename ::tacky_matrix OnClaim {}
+            mock_rename ::tacky_matrix OnClaim.real OnClaim
+        }
+        set ::mgx_verdicts
+    } -result {ok refused refused refused}
+
 test megolm-a-claim-for-another-device-is-missing \
     {a live claim naming a device that is not the one asked answers <missing/>, never a key} \
     {*}$::mgx::common -body {
@@ -483,6 +572,38 @@ test megolm-a-chat-once-megolm-never-goes-plain \
         list $plain [llength [::mgx::wrote c event $::mgx::NS]] [c matrix Routes $::mgx::ROMEO]
     } -result {0 1 1}
 
+test megolm-a-chat-of-megolm-with-the-module-off-takes-nothing-in-the-clear \
+    {matrix_e2e_enabled 0 in a build with Olm: send, send_file, edit and react in a chat that was Megolm's are refused {MESSAGE CARRIER_OFF matrix} and nothing leaves; a chat beside it goes on; on again, the chat is Megolm's as before} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::on
+        set ts [c message send -chat $::mgx::ROMEO -body "sealed"]
+        ::mgx::pump
+        [c cget -owner] setting set -key matrix_e2e_enabled -value 0
+        c matrix OnSetting matrix_e2e_enabled 0
+        set ::mgx::Wire {}
+        set path [makeFile "x" off.txt]
+        set id [row_id_of c $::mgx::ROMEO $ts]
+        set out {}
+        foreach call {
+            {c message send -chat $::mgx::ROMEO -body "in the clear"}
+            {c message send_file -chat $::mgx::ROMEO -path $path -mime text/plain}
+            {c message edit -chat $::mgx::ROMEO -id $id -body "in the clear"}
+            {c message react -chat $::mgx::ROMEO -id $id -emoji x}
+        } {
+            lappend out [expr {[catch $call err o] ? [dict get $o -errorcode] : "went"}]
+        }
+        ::mgx::pump
+        set left [llength [lmap w $::mgx::Wire { if {[lindex $w 0] ne "c" || [dict get [lindex $w 1] tag] ne "message"} continue; set w }]]
+        c message send -chat nurse@capulet.lit -body "plain as ever"
+        [c cget -owner] setting set -key matrix_e2e_enabled -value 1
+        c matrix OnSetting matrix_e2e_enabled 1
+        ::mgx::pump
+        c message send -chat $::mgx::ROMEO -body "sealed again"
+        ::mgx::pump
+        list [lsort -unique $out] $left [::mgx::bodies d $::mgx::JULIET]
+    } -result {{{MESSAGE CARRIER_OFF matrix}} 0 {sealed {sealed again}}}
+
 test megolm-one-chat-one-mode \
     {turning Megolm on switches the chat's OMEMO off} \
     {*}$::mgx::common -body {
@@ -539,6 +660,75 @@ test megolm-the-sign-of-a-mention \
             list [xsearch $ev -get @type] [xsearch $ev mention -ns https://ns.another.im/hints/0 -get @any]
         }
     } -result {{groupchat 0} {groupchat 1} {groupchat 1} {chat {}}}
+
+test megolm-a-mention-goes-inside-the-event \
+    {a mention in a Megolm chat between XMPP accounts is on the sender's row, inside the event and not outside it, and on the reader's row, which it names; a correction moves it with its words; a file's caption has it; one that is no range of the text is refused} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+        foreach cl {c e d} { ::mgx::join $cl $::mgx::ROOM }
+        c matrix set_encrypted -jid $::mgx::ROOM
+        ::mgx::pump
+        set chat $::mgx::ROOM?join
+        set last {{cl} { set r [lindex [::mgx::rows $cl $::mgx::ROOM?join] end]
+            list [lmap m [dict get $r mentions] { list [string range [dict get $r body] [dict get $m begin] [dict get $m end]-1] [dict get $m uri] }] \
+                [dict get $r mentions_me] }}
+        set who [dict create begin 3 end 9 uri xmpp:$::mgx::ROOM/romeo-d]
+        set ts [c message send -chat $chat -body "hi @romeo there" -mentions [list $who]]
+        ::mgx::pump
+        set out [list [apply $last c] [apply $last d] [apply $last e]]
+        c message edit -chat $chat -id [row_id_of c $chat $ts] -body "oh, hi @romeo there"
+        ::mgx::pump
+        lappend out [apply $last c] [apply $last d]
+        lappend out [catch {c message send -chat $chat -body "hi" -mentions [list [dict create begin 0 end 9 uri xmpp:$::mgx::ROOM/romeo-d]]}]
+        c message send_file -chat $chat -path [makeFile "words" note.txt] -mime text/plain -caption "  @romeo read" \
+            -mentions [list [dict create begin 2 end 8 uri xmpp:$::mgx::ROOM/romeo-d]]
+        ::mgx::pump
+        lappend out [apply $last c] [apply $last d]
+        lappend out [llength [concat [::mgx::wrote c reference urn:xmpp:reference:0] [::mgx::wrote c mention urn:xmpp:mentions:0]]]
+    } -result [string map [list R [list [list [list @romeo xmpp:$::mgx::ROOM/romeo-d]]]] {{R 0} {R 1} {R 0} {R 0} {R 1} 1 {R 0} {R 1} 0}]
+
+test megolm-a-mention-in-an-event-whose-key-comes-late \
+    {the row of an event that waited for its key names whom the event names once it opens} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        ::mgx::room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+        foreach cl {c e d} { ::mgx::join $cl $::mgx::ROOM }
+        c matrix set_encrypted -jid $::mgx::ROOM
+        ::mgx::pump
+        set chat $::mgx::ROOM?join
+        c message send -chat $chat -body first
+        ::mgx::pump
+        set st [lindex [d matrix info vars St] 0]
+        set k [lindex [d matrix Keys megolm_in/*] 0]
+        set rec [d matrix Get $k]
+        dict unset $st $k
+        c message send -chat $chat -body "@romeo late" -mentions [list [dict create begin 0 end 6 uri xmpp:$::mgx::ROOM/romeo-d]]
+        ::mgx::pump
+        set row [lindex [::mgx::rows d $chat] end]
+        set out [list [dict get $row unreadable] [dict get $row mentions_me]]
+        dict set $st $k $rec
+        d matrix DecryptInPlace $chat [dict get $row origin_id]
+        set row [lindex [::mgx::rows d $chat] end]
+        lappend out [dict get $row body] [dict get $row mentions_me] [llength [dict get $row mentions]]
+    } -result {matrix_key 0 {@romeo late} 1 1}
+
+test megolm-a-peers-mentions-are-held-to-the-rules \
+    {a Megolm content's mentions are a peer's word: a place past the text, an address that is none and a wrong kind are left out, more than 64 are not read; Matrix's m.mentions alone names people with no place, a peer's odd shapes nothing} \
+    {*}$::mgx::common -body {
+        ::mgx::up
+        set F $::tacky::xmpp::client::matrix::F_MENTIONS
+        set jm [::mgx::mxid d]
+        set kids {{json body} {
+            lmap k [c matrix MentionKids [::mgx::M jparse $json] $body] { list [dict get $k tag] [dict filter [dict get $k attrs] key begin end uri jid mentions] }
+        }}
+        set many [join [lrepeat 80 "{\"begin\":0,\"end\":2,\"uri\":\"xmpp:a@b.lit\"}"] ,]
+        list [apply $kids "{\"$F\":\[{\"begin\":0,\"end\":99,\"uri\":\"xmpp:a@b.lit\"},{\"begin\":0,\"end\":2,\"uri\":\"http://x/\"},{\"begin\":0,\"end\":2,\"uri\":\"xmpp:a@b.lit\",\"kind\":\"hat\"},7,{\"begin\":0,\"end\":2,\"uri\":\"xmpp:a@b.lit\"}\]}" "hi all"] \
+            [llength [apply $kids "{\"$F\":\[$many\]}" "hi all"]] \
+            [apply $kids "{\"m.mentions\":{\"user_ids\":\[\"$jm\",5,\"x\"\],\"room\":true}}" "hi all"] \
+            [apply $kids "{\"m.mentions\":\"all\",\"$F\":{\"begin\":1}}" "hi all"]
+    } -result [list {{reference {begin 0 end 2 uri xmpp:a@b.lit}}} 64 \
+        [list [list mention [list jid $::mgx::ROMEO]] {mention {mentions urn:xmpp:mentions:0#channel}}] {}]
 
 test megolm-a-room-authors-by-its-occupant-list \
     {since 1.3.0 (FR13 C6): the author of a room's event is whom the room's presence showed behind the nick, not the <x muc#user><item jid/> the stanza carries: romeo naming juliet there is still romeo} \

@@ -41,6 +41,9 @@ namespace eval ::test::pushfuzz {
     variable wire {}
     variable answers {}
     variable srv {}
+    # ejabberd's one flag a session: any enable sets it, any disable takes
+    # it away, whichever node
+    variable woken 0
     variable feats {}
     variable secret 1
     variable withdrawnSeen 0
@@ -181,6 +184,7 @@ namespace eval ::test::pushfuzz {
             set key [xsearch $iq $k -get @jid]\x1f[xsearch $iq $k -get @node]
             if {$how eq "ok" || ($how eq "silent" && [rnd 2])} {
                 if {$k eq "enable"} { dict set srv $key [formOf $iq] } else { dict unset srv $key }
+                variable woken [expr {$k eq "enable"}]
             }
             if {$k eq "enable"} { dict set forbidden $key [expr {$how eq "never"}] }
             if {$how eq "ok"} { set result [j iq -type result -id $id -from $from] }
@@ -237,6 +241,7 @@ namespace eval ::test::pushfuzz {
             if {[rnd 2]} { set wire [concat [lmap a $answers { lindex $a 1 }] $wire] }
             set answers {}
             if {[rnd 2]} { set srv {} }
+            variable woken 0
             while {[llength $wire] && [rnd 3]} { serve 1 }
         }
         ::fz conn fire_ready [expr {!$fresh}]
@@ -447,6 +452,8 @@ namespace eval ::test::pushfuzz {
             set should [expr {$lists ? [list $muted {}] : [list {} [expr {$TIGASE in $feats ? $muted : {}}]]}]
             if {$has ne $should} { lappend bad "MUTES [show $key] has {$has} should {$should}" }
         }
+        variable woken
+        if {[dict size $targets] && !$woken} { lappend bad "SESSION SILENT: a disable was its last word" }
         foreach key [dict keys $srv] {
             if {![dict exists $targets $key]} { lappend bad "STILL ENABLED [show $key]" }
         }

@@ -1,0 +1,8 @@
+# QXmpp (the Arch package, 1.17: OMEMO 2 and Automatic Trust Management, what
+# Kaidan runs on; it needs libomemo-c, which the package leaves out) with the small program that drives it, for
+# tests/interop/qxmpp/run.sh. No window, no sound.
+FROM docker.io/library/archlinux:latest
+RUN pacman -Syu --noconfirm --needed qxmpp libomemo-c cmake ninja gcc && pacman -Scc --noconfirm
+COPY CMakeLists.txt qx-atm.cpp /src/
+RUN cmake -S /src -B /build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr/local && cmake --build /build && cmake --install /build
+ENTRYPOINT ["/usr/local/bin/qx-atm"]

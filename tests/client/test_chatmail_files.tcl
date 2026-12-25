@@ -390,6 +390,31 @@ test chatmail-two-mails-in-a-group {
     lappend out [lindex [::cf::seen $room] 0] [llength [::cf::rows $room]] [llength [::cf::rows]]
 } -result {{{for all} dora-300k.bin 307200 0} {{for all} dora-300k.bin 307200 1} 2 0}
 
+foreach how {live archive} {
+    test chatmail-the-file-in-a-group-waits-for-the-network-$how {
+        the pair in a group, whose file cannot be fetched when it comes: the words stand and say a file is to come; the fetch that succeeds at a later sign-in puts it there, and nothing is left in the chat with the member who sent it
+    } {*}$::mf::common -body [string map [list %H $how] {
+        ::cf::hello
+        set room abcdefghijk@delta.example.net?join
+        c chatmail PutGroup abcdefghijk [dict create id abcdefghijk name Team members {ann@example.net bob@example.org} \
+            listed_at [clock seconds]]
+        set g {Chat-Group-ID abcdefghijk Chat-Group-Name Team}
+        set a [::cf::id]; set b [::cf::id]
+        set ::mf::Status($::cf::Url) 503
+        if {"%H" eq "live"} {
+            ::cf::feed [::cf::first $a $b "for all" -more $g]
+            ::cf::feed [::cf::second $b -more $g]
+        } else {
+            ::cf::page arch-11 [::cf::first $a $b "for all" -more $g] arch-12 [::cf::second $b -more $g]
+        }
+        set out [list [::cf::seen $room]]
+        ::cf::again
+        unset ::mf::Status($::cf::Url)
+        ::cf::again
+        lappend out [::cf::seen $room] [::cf::seen]
+    }] -result {{{{for all} dora-300k.bin 307200 0}} {{{for all} dora-300k.bin 307200 1}} {}}
+}
+
 # The received files client c holds (p2p_land puts them where AttachPath says,
 # under the data directory).
 proc ::cf::kept {{dir ""}} {

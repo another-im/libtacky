@@ -18,7 +18,8 @@ as a claimer it asks the 64 lowest JIDs of a domain's disco#items at most,
 eight at a time, remembers "none" for an hour, and lets a claim go on to
 §4.2 after ten seconds of looking. The private halves of keys handed out
 and never used are bounded by the Olm account, which keeps the newest five
-thousand one-time keys. Changing back and forth between two claim services
+thousand one-time keys; those a live claim got are counted over a restart
+(§4.2). Changing back and forth between two claim services
 (or a server that turns `#claim` on and off) uses up the day's two hundred
 keys: from the fourth change within 24 hours, the first pool counted, the
 old pool is retracted and no new one may be published, so claims get the
@@ -486,8 +487,12 @@ claimer knows one: a resource of the account whose device id by §1.2 is
 `DEV` (from presence; by §1.2 only that device's resource has that id, so
 the claim cannot be sent to another device of the account). The device answers with a
 fresh one-time key it makes for that answer and never publishes (at most
-ten a minute per asking bare JID; over that, and while keys of its own
-wait to be published, its fallback key, `fallback='1'`). It answers a claim for
+ten a minute per asking bare JID, and at most two hundred keys in any 24
+hours, twenty of them to one bare JID, that no message has used yet; over
+that, and while keys of its own wait to be published, its fallback key,
+`fallback='1'`). The claimer takes the answer only from the JID it asked,
+and only while `DEV` is still §1.2's id for that JID and the Ed25519 key it
+holds of the device (§2.1); otherwise it goes on to §4.3. It answers a claim for
 itself only: a `<key/>` naming another device is answered `<missing
 device/>` in the result, as §4.1 does, never an error.
 
@@ -545,7 +550,8 @@ to. Its text stays as it is (plain, or XEP-0384 where that works).
   OMEMO switch is off and is not offered back. An OMEMO message that
   still comes from a peer's device without Megolm is read.
 - A chat once Megolm never goes plain, or back to OMEMO, on anyone's
-  word: a send that cannot be encrypted fails.
+  word: a send that cannot be encrypted fails, also on a device where
+  Megolm is switched off or not built.
 
 ### 5.2 A MUX channel's mode (decision 5, and the service's side)
 
@@ -622,6 +628,17 @@ client writes for that type (`m.room.message` and its msgtypes,
   the 1:1 peer's bare JID, the occupant's real JID in a non-anonymous
   room, our own account for a carbon — must be the JID of that device's
   user, else the event is refused. `room_id` must be the chat's (§5).
+- **Mentions.** Outside a gateway an event that names people carries
+  Matrix's `m.mentions` (`user_ids`, and `room` for everybody) and beside it
+  `"https://ns.another.im/megolm/0#mentions"`, an array of at most 64 objects
+  `{"begin","end","uri","kind","jid","occupant_id","role"}`: the place in
+  `body` (code points, `end` past the last), the `xmpp:` address, and what
+  XEP-0513 says of a mention (`kind` `user`, `everyone` or `role`; a person
+  by `occupant_id` or bare `jid`). An edit carries both inside
+  `m.new_content`. A reader takes the array when it is there, leaving out
+  each object that is no range of the body or names no `xmpp:` address, and
+  `m.mentions` alone otherwise. Nothing of it stands outside the encryption
+  but the sign of [hints-0.md](hints-0.md) that somebody is named.
 - A Megolm index seen under another event id is a replay and dropped. An
   event whose key is not here is a placeholder row, opened in place when
   the key comes; `m.room_key_request` goes to our own verified devices

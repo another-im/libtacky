@@ -1502,7 +1502,7 @@ tacky::type tacky_muc {
                 || (![catch {$client omemo GatewayMemory $roomJid} gw] && $gw eq "1")
                 || (![catch {$client anonymous} guest] && $guest eq "1")} return
         set Changed($roomJid) 1
-        dict set Rooms($roomJid) infoTries 0
+        if {[info exists Rooms($roomJid)]} { dict set Rooms($roomJid) infoTries 0 }
     }
 
     # Whether what is known of $roomJid is only that it was open before
@@ -7137,6 +7137,9 @@ tacky::type tacky_muc {
             if {$c == 104 || ($c >= 170 && $c <= 174)} { set refetch 1 }
         }
         if {$refetch && [info exists SubRooms($roomJid)]} {
+            # One followed alone, open until now, waits as a joined one does
+            # (below; since 1.5.0-rc3).
+            if {![info exists Rooms($roomJid)]} { $self NoteChanged $roomJid }
             dict set SubRooms($roomJid) asked 0
             $self SubRoom $roomJid
         }
@@ -7872,6 +7875,8 @@ tacky::type tacky_muc {
             set info [$self ParseRoomInfo $room $stanza]
             if {$info eq ""} return
             dict set SubRooms($room) info $info
+            set changed [expr {![info exists Rooms($room)] && [info exists Changed($room)]}]
+            if {$changed} { unset Changed($room) }
             $self LearnKind $room $info
             $self LearnName $room $info
             catch {$client mux LearnInfo $room $stanza}
@@ -7884,6 +7889,12 @@ tacky::type tacky_muc {
             if {[info exists Rooms($room)] && [dict get $Rooms($room) info fetched]} return
             $self emit muc <RoomInfo> -jid $room -info [$self RoomInfoOf $room]
             $self NoteRoomFeatures $room
+            # What waited for the room's word goes by it (InfoSettled).
+            if {$changed} {
+                $self TellHeard $room
+                $self AskWaitersAgain $room
+                if {[$client has message]} { $client message RoomSaid $room }
+            }
         } finally {
             $self ReleaseSubHeld $room
         }
@@ -9000,7 +9011,7 @@ tacky::type tacky_muc {
         set opts(-onerror) [tacky_onerror $client muc join_by_link $opts(-command) $opts(-onerror)]
         set u [::tacky::muctoken::parse_uri $opts(-uri)]
         if {$u eq ""} { error "muc join_by_link: not an invite link (xmpp:room?join;password=TOKEN)" }
-        if {[catch {::tacky::LinkJid [dict get $u room]} room] || [jid resource $room] ne ""} {
+        if {[catch {::tacky::InvitedRoom [dict get $u room]} room] || [jid resource [dict get $u room]] ne ""} {
             error "muc join_by_link: the link names no room"
         }
         set nick $opts(-nick)

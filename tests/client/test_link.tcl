@@ -868,6 +868,12 @@ tacky_test link-every-reader-refuses-a-bidi-override {the other readers of an ad
             [dict get [ParseInvite [j message -from $from { j x -ns jabber:x:conference -jid desk@mux.example.org }]] room]
     } -result {{} 1 1 {} 0 {} {} desk@mux.example.org}
 
+test link-a-link-takes-the-room-names-an-invitation-does {an xmpp: link that joins a room or invites to one names a room an invitation could (a middle dot, which PRECIS refuses); not one with an invisible or a direction-changing character, nor an account so named} -body {
+    lmap {name action} [list "a\u00b7b" join "a\u00b7b" invite "a\u00b7b" message desk\u200e join desk\u2066 join] {
+        expr {[catch {::tacky_account::LinkUri "xmpp:[::tacky::XmppUriPath $name@muc.example.com]?$action"} u] ? "no" : [dict get $u jid] eq "$name@muc.example.com"}
+    }
+} -result {1 1 no no no}
+
 test link-an-invitation-to-an-odd-room-name-stands {rooms are named by servers that go by stringprep: an invitation to one PRECIS refuses (a heart) stands, one with an invisible or direction-changing character does not} -body {
     lmap name [list "\u043c\u0443\u0437\u044b\u043a\u0430\u2665" desk\u200e desk\u2066 desk\ufe0f] {
         set j $name@rooms.example.org

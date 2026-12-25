@@ -1,0 +1,8 @@
+cmake_minimum_required(VERSION 3.21)
+project(qx-atm CXX)
+set(CMAKE_CXX_STANDARD 20)
+find_package(Qt6 REQUIRED COMPONENTS Core Network Xml)
+find_package(QXmppQt6 REQUIRED COMPONENTS Omemo)
+add_executable(qx-atm qx-atm.cpp)
+target_link_libraries(qx-atm PRIVATE Qt6::Core Qt6::Network Qt6::Xml QXmpp::QXmpp QXmpp::Omemo)
+install(TARGETS qx-atm DESTINATION bin)

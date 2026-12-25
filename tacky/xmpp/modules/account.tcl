@@ -2631,7 +2631,13 @@ tacky::type tacky_account {
                     error "not a link libtacky reads (query type is \"$action\": login, register, roster or one of XEP-0147's registry)"
                 }
                 set bare [expr {$action in {join invite subscribe unsubscribe remove vcard trust-message}}]
-                if {[catch {::tacky::LinkJid [dict get $u jid] $bare} address]} {
+                # A room is held to what an invitation's is: its name may be one
+                # its server took and PRECIS refuses (a middle dot).
+                if {[catch {if {$action in {join invite}} {
+                    ::tacky::InvitedRoom [dict get $u jid]
+                } else {
+                    ::tacky::LinkJid [dict get $u jid] $bare
+                }} address]} {
                     error "the link names no address"
                 }
                 dict set out jid $address

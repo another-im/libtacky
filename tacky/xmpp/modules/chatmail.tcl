@@ -2118,7 +2118,11 @@ tacky::type tacky_chatmail {
     }
     method RefileArchived {chat node ts clock stood} {
         set origin [xsearch $node origin-id -ns urn:xmpp:sid:0 -get @id]
-        if {([xsearch $node body -get body] ne "" || [llength [xsearch $node file-sharing]])
+        # The file of a row that waits for it (Halves) is no second copy: the
+        # row goes by this mail's id too (FileAlias), and one that has its
+        # file was let go there.
+        set part [expr {[llength [xsearch $node attach-to]] && [llength [xsearch $node file-sharing]]}]
+        if {!$part && ([xsearch $node body -get body] ne "" || [llength [xsearch $node file-sharing]])
                 && ![llength [xsearch $node retract]] && ![llength [xsearch $node replace]]
                 && $origin ne "" && [$client message messagestore rowByTarget $chat $origin] ne ""} return
         if {$ts eq ""} { set ts [tacky::clock microseconds]; set clock local }
