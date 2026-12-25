@@ -475,6 +475,10 @@ namespace eval ::xmpp::client::omemo {
     # them all: the rule never makes a send fail.
     variable UNHEARD_MESSAGES 300
     variable UNHEARD_DAYS 30
+    # The counts of keys written are stored at most this often while they
+    # only grow, and at the stream's and the client's end: one lost in a
+    # crash keeps a device a little longer.
+    variable UNHEARD_STORE_MS 30000
     # Seconds a message from a device its sender's list does not name may be
     # dated before that list was read and still have the list asked for again
     # (AskIfUnlisted): an archived message from a device that has left its
@@ -1672,10 +1676,13 @@ tacky::type tacky_omemo {
     variable UnlistedAsked {}
     # "jid device" -> {n N since S}: the messages keyed for that device since
     # it was last heard from, and when the first of them was (NoteWritten,
-    # UnheardStale), stored as MODULE unheard; "-" until read. The `after
-    # idle` of its store, and the devices told left out this connection.
-    variable Unheard -
+    # UnheardStale), stored as MODULE unheard, and whether it was read. The
+    # timer of its store and when it was last stored (clock-ms), and the
+    # devices told left out this connection.
+    variable Unheard {}
+    variable UnheardLoaded 0
     variable UnheardToken ""
+    variable UnheardStored 0
     variable UnheardTold {}
     # How long this device was away before this connection (NoteWatching), -1
     # when unknown.
@@ -2187,6 +2194,7 @@ tacky::type tacky_omemo {
         }
         $self DeleteRows $::xmpp::client::omemo::MODULE $gone
         set Unheard {}
+        set UnheardLoaded 1
         set Keys [tacky::omemo::ratchet store new]
         set Device $dev
         set Rotated [tacky::clock seconds]
@@ -2408,6 +2416,10 @@ tacky::type tacky_omemo {
         set OwnCheckLeft {}
         foreach peerJid [dict keys $PrepareState] { $self AnswerPrepared $peerJid }
         $self StoreWatched
+        if {$UnheardToken ne ""} {
+            tacky::clock after cancel $UnheardToken
+            $self StoreUnheard
+        }
         $self CancelBundleTimers
         # A republish waiting goes with the connection: the next <Ready>
         # puts our bundle up as it stands.
@@ -4216,7 +4228,8 @@ tacky::type tacky_omemo {
     # Unheard read from the store once; answers nothing, so a caller that
     # changes it holds no second reference (which would make it a copy).
     method UnheardLoad {} {
-        if {$Unheard ne "-"} return
+        if {$UnheardLoaded} return
+        set UnheardLoaded 1
         if {[catch {$self Text $::xmpp::client::omemo::MODULE unheard} v]
                 || [catch {dict size $v}]} {
             set v {}
@@ -4229,14 +4242,24 @@ tacky::type tacky_omemo {
         return
     }
 
-    method StoreUnheardSoon {} {
+    # $heard 1: a count went, which is stored at idle: brought back by a
+    # crash it would leave a device out that was heard.
+    method StoreUnheardSoon {{heard 0}} {
+        if {$heard} {
+            tacky::clock after cancel $UnheardToken
+            set UnheardToken [tacky::clock after idle [mymethod StoreUnheard]]
+            return
+        }
         if {$UnheardToken ne ""} return
-        set UnheardToken [tacky::clock after idle [mymethod StoreUnheard]]
+        set every $::xmpp::client::omemo::UNHEARD_STORE_MS
+        set wait [expr {$UnheardStored + $every - [tacky::clock milliseconds]}]
+        set UnheardToken [tacky::clock after [expr {max(0, min($wait, $every))}] [mymethod StoreUnheard]]
     }
 
     method StoreUnheard {} {
         set UnheardToken ""
-        if {$Unheard eq "-"} return
+        if {!$UnheardLoaded} return
+        set UnheardStored [tacky::clock milliseconds]
         catch {$self PutText $::xmpp::client::omemo::MODULE unheard $Unheard}
     }
 
@@ -4263,7 +4286,7 @@ tacky::type tacky_omemo {
         if {![dict exists $Unheard $k]} return
         dict unset Unheard $k
         dict unset UnheardTold $k
-        $self StoreUnheardSoon
+        $self StoreUnheardSoon 1
     }
 
     # Whether $jid's device $dev has been keyed UNHEARD_MESSAGES of our
