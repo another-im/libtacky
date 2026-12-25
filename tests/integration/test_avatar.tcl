@@ -647,8 +647,9 @@ namespace eval ::test::avatar_int {
         set calls [list \
             picture [list tacky avatar publish -acc $ROMEO -data $png -type image/png -command $done -onerror $done] \
             nick [list [tacky client $ROMEO] vcard set_nick -nick $nick -command $done -onerror $done]]
-        # Every picture juliet is told of meanwhile.
+        # Every picture juliet is told of meanwhile, and the one she has.
         variable Told {}
+        set held [xsearch [lindex [pepItems $JULIET $ROMEO urn:xmpp:avatar:metadata] 0] metadata info -get @id]
         set tag [tacky listen avatar <Update> -acc $JULIET -jid $ROMEO \
             {apply {{ev} { lappend ::test::avatar_int::Told [dict get $ev -hash] }}}]
         {*}[dict get $calls $first]
@@ -659,6 +660,9 @@ namespace eval ::test::avatar_int {
         vwait $w
         tacky unlisten $tag
         set out {}
+        # Prosody publishes the card's PHOTO anew at every card set: the
+        # picture she has may be told again before the new one, never after.
+        while {[llength $Told] && [lindex $Told 0] eq $held} { set Told [lrange $Told 1 end] }
         if {[lsort -unique $Told] ne [list $hash]} { lappend out "$first $n: told of [llength $Told] pictures" }
         set item [lindex [pepItems $JULIET $ROMEO urn:xmpp:avatar:metadata] 0]
         if {$item eq "" || [xsearch $item metadata info -get @id] ne $hash} { lappend out "$first $n: metadata" }
