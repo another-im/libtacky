@@ -8319,6 +8319,12 @@ tacky::type tacky_muc {
         }
     }
 
+    # Whom the room marked guests, as kept (omemo RoomFacts compares it);
+    # whether a mark counts is IsGuest's.
+    method GuestMarks {roomJid} {
+        expr {[info exists Guests($roomJid)] ? [dict keys $Guests($roomJid)] : {}}
+    }
+
     # Whether the room marked $real a guest (NoteGuest). Only a MUX room or
     # channel we hold says so: the mark is MUX's, and any other room could
     # name anyone a guest (the audit of 2026-12-07, H1). The room is asked

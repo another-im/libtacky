@@ -4305,3 +4305,146 @@ foreach ::p $::xmpp::client::omemo::PROFILES {
         } -result {drop changed 0}
 }
 unset ::p
+
+# -- the status made anew only when something behind it changed --------------------
+
+# What the host was last told of the room against what is so now, after a send:
+# {status-as-now versions-as-now told?}, told whether the send told a status.
+proc ::t::toldIsSo {} {
+    variable ROOM
+    upvar #0 [info object namespace ::c.omemo]::Rooms Rooms
+    upvar #0 [info object namespace ::c.omemo]::ProfilesOf ProfilesOf
+    set n [llength [events <RoomStatus>]]
+    say "line [incr ::t::seq]"
+    set told [expr {[llength [events <RoomStatus>]] > $n}]
+    set had [c omemo ChatProfiles $ROOM?join]
+    set ProfilesOf {}
+    list [expr {[dict get $Rooms $ROOM shown] eq [c omemo RoomStatus $ROOM]}] \
+        [expr {$had eq [c omemo ChatProfiles $ROOM?join]}] $told
+}
+
+test omemo-muc-a-send-tells-the-status-when-and-only-when-it-changed {a send to a room makes its status anew only when something behind it changed, and then always: after each change made with nothing told -- a device's trust, a key, a list, a member, the blind trust setting, the chat's mode -- the next send leaves the host with what is so, and one with no change tells nothing} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::say first; ::t::say second
+        set R $::t::ROMEO
+        set out [list none [::t::toldIsSo]]
+        foreach {name script} {
+            trust    { c omemo PutRow $R 11 [dict replace [c omemo Row $R 11] trust untrusted] }
+            verified { c omemo PutRow $R 12 [dict replace [c omemo Row $R 12] trust trusted] }
+            back     { c omemo PutRow $R 11 [dict replace [c omemo Row $R 11] trust undecided] }
+            list     { mock_rename ::tacky_omemo EmitTrustList EmitTrustList.real
+                       mock_proc ::tacky_omemo EmitTrustList {args} {}
+                       c omemo ApplyDevicelist $::t::MERC v2 {}; c omemo ApplyDevicelist $::t::MERC v2 {21}
+                       c omemo ApplyDevicelist $R v2 {12}
+                       mock_rename ::tacky_omemo EmitTrustList {}
+                       mock_rename ::tacky_omemo EmitTrustList.real EmitTrustList }
+            listback { c omemo ApplyDevicelist $R v2 {11 12} }
+            nokey    { c omemo PutRow $R 11 "" }
+            blind    { c setting set -key omemo.blind_trust -value 0 }
+            blindon  { c setting set -key omemo.blind_trust -value 1 }
+            mode     { c setting set -key omemo.mode.$::t::ROOM -value modern }
+            member   { c muc SetMember $::t::ROOM $::t::MERC none }
+            again    { }
+        } {
+            eval $script
+            lappend out $name [::t::toldIsSo]
+        }
+        set out
+    } -result {none {1 1 0} trust {1 1 1} verified {1 1 1} back {1 1 1} list {1 1 1} listback {1 1 1} nokey {1 1 1} blind {1 1 1} blindon {1 1 1} mode {1 1 0} member {1 1 1} again {1 1 0}}
+
+test omemo-muc-each-writer-counts-its-change {whatever a room's status or a chat's versions are made of is counted when it changes: a row, a list, a bundle taken or that could not be had, a session made and gone, a device forgotten, the connection's end; a key wrapped and a session read back are not} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::say first
+        upvar #0 [info object namespace ::c.omemo]::Facts Facts
+        set R $::t::ROMEO
+        set out {}
+        foreach {name script} {
+            wrap     { c omemo Wrap [list [list $R 11 v2 [c omemo Session $R 11 v2]]] v2 [string repeat k 48] }
+            row      { c omemo PutRow $R 11 [c omemo Row $R 11] }
+            list     { c omemo ApplyDevicelist $R v2 {11 12} }
+            bundle   { c omemo SetBundle $R 11 [$::t::H($R,11) bundle v2] }
+            timeout  { c omemo OnBundleFetchTimeout $R 77 v2 }
+            gone     { c omemo SetSession $R 11 "" v2 }
+            made     { c omemo StartSession $R 11 [$::t::H($R,11) bundle v2] }
+            forgot   { c omemo ForgetDevice $R 12 v2 }
+            load     { c omemo LoadDevices }
+            end      { c omemo OnDisconnect }
+        } {
+            set before $Facts
+            eval $script
+            lappend out $name [expr {$Facts != $before}]
+        }
+        set out
+    } -result {wrap 0 row 1 list 1 bundle 1 timeout 1 gone 1 made 1 forgot 1 load 1 end 1}
+
+# -- the trust list told once a batch -------------------------------------------------
+
+# The rows with a key in the last <TrustList> told of $jid, and how many were told.
+proc ::t::lastTold {jid} {
+    set told {}
+    foreach e [events <TrustList>] { if {[dict get $e -jid] eq $jid} { lappend told [dict get $e -trustList] } }
+    list [llength [lmap r [lindex $told end] { if {[dict get $r fingerprint] eq ""} continue; set r }]] [llength $told]
+}
+
+test omemo-muc-the-last-telling-after-a-join-has-everybody-s-keys {while the lists and bundles of a room of thirty come in, its trust list is told now and then, not at every one, and the last telling, with the status, has every member's keys} \
+    {*}$::t::common -body {
+        ::t::up
+        set ::t::MEMBERS [list $::t::JBARE owner]
+        set occ {}
+        for {set i 0} {$i < 30} {incr i} {
+            set j m$i@verona.lit
+            ::t::device $j 11; ::t::device $j 12
+            ::t::publish $j v2 {11 12}
+            lappend ::t::MEMBERS $j member
+            lappend occ [list n$i $j/x member occ-$i]
+        }
+        set ::xmpp::client::omemo::TRUST_TELL_MS 60000
+        try {
+            ::t::join $::t::PRIVATE $occ
+            ::t::settle; ::t::settle
+        } finally { set ::xmpp::client::omemo::TRUST_TELL_MS 250 }
+        lassign [::t::lastTold $::t::ROOM] keys told
+        set st [dict get [lindex [::t::events <RoomStatus>] end] -status]
+        list $keys [expr {$told <= 6}] [llength [dict get $st members]] \
+            [tcl::mathop::+ {*}[lmap m [dict get $st members] { dict get $m keys }]] \
+            [lsort -unique [lmap i {0 7 29} { ::t::lastTold m$i@verona.lit }]]
+    } -match glob -result {60 1 30 60 {{2 *}}}
+
+test omemo-muc-what-is-held-is-told-after-the-bound {a list held because more is on its way is told after TRUST_TELL_MS though that never comes; and with the connection's end if that is sooner} \
+    {*}$::t::common -body {
+        ::t::up
+        set j many@verona.lit
+        foreach d {1 2 3 4} { ::t::device $j $d }
+        ::t::publish $j v2 {1 2 3 4}
+        set node [::xmpp::client::omemo::bundlesNode v2]
+        # Two bundles answered at once, the others never.
+        set ::xmpp::client::omemo::TRUST_TELL_MS 200
+        try {
+            c omemo FetchBundle $j 3 v2
+            c omemo TakeBundle $j 1 v2 [::xmpp::client::omemo::bundleToNode [$::t::H($j,1) bundle v2]]
+            update idletasks; update
+            set first [::t::lastTold $j]
+            c omemo TakeBundle $j 2 v2 [::xmpp::client::omemo::bundleToNode [$::t::H($j,2) bundle v2]]
+            update
+            set held [::t::lastTold $j]
+            after 300 {set ::t::tick 1}; vwait ::t::tick
+            set after [::t::lastTold $j]
+            c omemo TakeBundle $j 4 v2 [::xmpp::client::omemo::bundleToNode [$::t::H($j,4) bundle v2]]
+            update
+            set again [::t::lastTold $j]
+            c omemo OnDisconnect
+            list $first $held $after $again [::t::lastTold $j]
+        } finally { set ::xmpp::client::omemo::TRUST_TELL_MS 250 }
+    } -result {{1 1} {1 1} {2 2} {2 2} {3 3}}
+
+test omemo-muc-a-room-s-rows-are-its-members-own {trust_list of a room is its members' trust_lists one after the other} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::say first
+        set each {}
+        foreach m [lsort [list $::t::ROMEO $::t::MERC]] { lappend each {*}[c omemo trust_list -jid $m] }
+        list [llength $each] [expr {[c omemo trust_list -jid $::t::ROOM] eq $each}] \
+            [expr {[c omemo trust_list -jid $::t::ROOM?join] eq $each}]
+    } -result {3 1 1}
