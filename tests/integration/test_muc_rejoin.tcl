@@ -868,6 +868,142 @@ namespace eval ::test::muc_rejoin {
                 set ::tacky_muc::JoinTimeoutMs $was
             }
         } -result {{} {}}
+
+    # -- What else a new stream finds ------------------------------------
+
+    # Down, SCRIPT, and up again with a fresh session.
+    proc whileDownFresh {script} {
+        variable proxy
+        variable ME
+        stallNextResume
+        $proxy down
+        $proxy kill
+        until {[[c $ME] conn state] ne "connected"} 15000 "the link down"
+        uplevel 1 $script
+        $proxy up
+        until {[[c $ME] conn state] eq "connected"} 30000 "a fresh session"
+        unstall
+    }
+
+    test muc-rejoin-left-while-down-fresh {a room left while the link is down, the session fresh: we are out of it for the others too, nothing joins it again, and a later join is in} \
+        {*}$common -body {
+            variable ME
+            set keep [room k]
+            bookmarkIn $keep me
+            set r [jid norm [room gone]]
+            [c $ME] muc join -jid $r -nick me
+            until {[joined [list $r]] && [ownerSees $r me]} 30000 "in"
+            whileDownFresh { [c $ME] muc leave -jid $r }
+            set out [settle [list $keep]]
+            until {![ownerSees $r me]} 30000 "out for the others"
+            sleep 2000
+            lappend out [joined [list $r]] [ownerSees $r me]
+            [c $ME] muc join -jid $r -nick me
+            until {[joined [list $r]] && [ownerSees $r me]} 30000 "in again"
+            lappend out [timeouts]
+        } -result {0 0 {}}
+
+    test muc-rejoin-a-nick-the-server-writes-its-own-way {full-width letters in the nick of a join and of a change: in, renamed, and out, with no wait running out} \
+        {*}$common -body {
+            variable ME
+            set r [jid norm [room wide]]
+            set began [clock milliseconds]
+            [c $ME] muc join -jid $r -nick "ｗｉｄｅ"
+            until {[joined [list $r]]} 30000 "in"
+            set first [[c $ME] muc my_nick -jid $r]
+            [c $ME] muc nick -jid $r -nick "ｏｔｈｅｒ"
+            until {[[c $ME] muc my_nick -jid $r] ne $first} 30000 "renamed"
+            set second [[c $ME] muc my_nick -jid $r]
+            until {[ownerSees $r $second] && ![ownerSees $r $first]} 30000 "the owner sees the new nick"
+            [c $ME] muc leave -jid $r
+            until {![ownerSees $r $second] && ![joined [list $r]]} 30000 "out"
+            list [expr {$second in {other ｏｔｈｅｒ}}] [joined [list $r]] [timeouts] \
+                [expr {[clock milliseconds] - $began < 30000}]
+        } -result {1 0 {} 1}
+
+    test muc-rejoin-unsent-line-goes-by-the-chats-new-setting {a line written in the clear while the link is down, OMEMO switched on for the chat before it is back: it goes encrypted, once, and its words are on no wire} \
+        {*}$common -constraints withServer -body {
+            variable ME
+            variable OWNER
+            variable Console
+            [c $ME] omemo set_enabled -jid $OWNER -value 0
+            set words "unsent [clock microseconds]"
+            whileDownFresh {
+                [c $ME] message send -chat $OWNER -body $words
+                sleep 300
+                [c $ME] omemo set_enabled -jid $OWNER -value 1
+            }
+            set got {list}
+            until {[llength [set got [lmap m [dict get [[c $OWNER] message messagestore get latest $ME] messages] {
+                if {[::test::helpers::msgText $m] ne $words} continue
+                dict get $m encryption
+            }]]]} 45000 "the owner has it"
+            sleep 1000
+            list $got [llength [lsearch -all -glob $Console "*$words*"]]
+        } -result {omemo 0}
+
+    # mucjoinb calls mucjoina: the sid once it rings there.
+    variable Rang {}
+    variable CallEnds {}
+    proc ringMe {} {
+        variable ME
+        variable OWNER
+        variable Rang {}
+        variable CallEnds {}
+        tacky listen -tag newstream calls <Incoming> -acc $ME \
+            {apply {{argsL} { lappend ::test::muc_rejoin::Rang [dict get $argsL -sid] }}}
+        foreach acc [list $ME $OWNER] {
+            foreach ev {<Ended> <Failed>} {
+                tacky listen -tag newstream calls $ev -acc $acc [list apply {{who argsL} {
+                    lappend ::test::muc_rejoin::CallEnds [list $who [dict getdef $argsL -outcome failed]]
+                }} [jid username $acc]]
+            }
+        }
+        set sid [tacky calls start -acc $OWNER -to $ME]
+        until {$sid in $::test::muc_rejoin::Rang} 30000 "it rings"
+        return $sid
+    }
+    proc callState {acc sid} {
+        foreach call [[c $acc] calls list] { if {[dict get $call sid] eq $sid} { return [dict get $call state] } }
+        return ""
+    }
+
+    test muc-rejoin-a-ringing-call-rings-on-over-a-fresh-session {a call that rings as the link drops and the session is a fresh one: it rings on, one call to the host, and hangup declines it at the caller's} \
+        {*}$common -cleanup {
+            catch {tacky unlisten newstream}
+            ::test::muc_rejoin::cleanup
+        } -body {
+            variable ME
+            variable OWNER
+            variable Rang
+            variable CallEnds
+            set sid [ringMe]
+            whileDownFresh {}
+            sleep 3000
+            set out [list [callState $ME $sid] [llength $Rang] $CallEnds]
+            tacky calls hangup -acc $ME -sid $sid
+            until {[llength $CallEnds] >= 2} 20000 "ended on both sides"
+            sleep 1000
+            lappend out [lsort $CallEnds]
+        } -result {ringing 1 {} {{mucjoina declined} {mucjoinb declined}}}
+
+    test muc-rejoin-a-ringing-call-is-answered-over-a-fresh-session {the same, answered: the caller's session comes to the new stream, and both are in the call} \
+        {*}$common -constraints {withServer realMedia} -cleanup {
+            catch {tacky unlisten newstream}
+            ::test::muc_rejoin::cleanup
+        } -body {
+            variable ME
+            variable OWNER
+            variable CallEnds
+            set sid [ringMe]
+            whileDownFresh {}
+            tacky calls accept -acc $ME -sid $sid
+            until {[callState $ME $sid] eq "active" && [callState $OWNER $sid] eq "active"} 40000 "both active"
+            set before $CallEnds
+            tacky calls hangup -acc $OWNER -sid $sid
+            until {[llength $CallEnds] >= 2} 20000 "ended on both sides"
+            list $before [llength $CallEnds]
+        } -result {{} 2}
 }
 
 cleanupTests
