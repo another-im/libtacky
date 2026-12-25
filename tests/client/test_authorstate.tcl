@@ -193,6 +193,22 @@ test author-muc-absent-writer-enters-the-map \
             [dict get [tacky author get -acc $acc -chat $room?join] $room/ghost]
     } -result {1 room@muc.example.com/ghost ghost ghost}
 
+test author-muc-a-line-under-no-nick-stops-nobody \
+    {a page with a line filed under "room/" (ours, written with no nick in the room yet) still tells the writer after it} \
+    {*}$author_common \
+    -body {
+        set room room@muc.example.com
+        tacky author get -acc $acc -chat $room?join
+        author_events $acc $room?join
+        set t [clock microseconds]
+        $::_client message messagestore store [lmap {i from} [list 1 $room/ 2 $room/ghost] {
+            dict create timestamp [expr {$t + $i}] chat_jid $room?join from_jid $from \
+                from_resource "" body "m$i" server_id s$i own_id "" raw_xml "" server_status ""
+        }]
+        update
+        list [llength $::_events] [tacky author get -acc $acc -chat $room?join]
+    } -result {1 {room@muc.example.com/ghost ghost}}
+
 test author-muc-archive-page-is-told-once \
     {a page from three absent members is one <Changed> carrying all three} \
     {*}$author_common \
