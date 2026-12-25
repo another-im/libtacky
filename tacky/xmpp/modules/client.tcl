@@ -3105,15 +3105,21 @@ tacky::type tacky_client {
     # The told record (callinbox.tcl) a full client starts its call tier
     # with: the 1:1 messages from others filed since the archive cursor less
     # the margin a walk from its stamp starts at, so that no walk tells what
-    # this client already had. With UNFILED the call tier's own record goes
-    # on under them. Where there are more than fit, the floor is the oldest
+    # this client already had. The keys kept go on under them, and with
+    # UNFILED the whole of the call tier's own record. Where there are more than fit, the floor is the oldest
     # that did; only a client whose walk read the archive through may say so
     # of what it does not list. NEXT is the cursor written with it.
     method CallFiledAsTold {jid salt unfiled {next {}}} {
         set cs $options(-call-store)
         set told [dict create floor "" keys {}]
         set was [::tacky::callinbox::told $cs $jid]
-        if {$unfiled} { set told $was }
+        if {$unfiled} {
+            set told $was
+        } else {
+            # The lines of rooms an earlier process rang for are in no other
+            # place; what is told again below is the newest, TOLD_MAX in all.
+            dict set told keys [dict getdef $was keys {}]
+        }
         if {[dict exists $was rung]} { dict set told rung [dict get $was rung] }
         lassign [if {[llength $next]} { string cat $next } else { ::tacky::callinbox::cursor $cs $jid }] _ since
         if {$since eq ""} { return $told }
@@ -3123,8 +3129,8 @@ tacky::type tacky_client {
             [expr {$since - $CALL_WALK_MARGIN_US}] $max]
         # (and is not to read it again from below its newest row)
         if {[llength $rows] >= 4 * $max && [$message walkComplete] && !$AckHeld} {
-            lassign [$message CatchupAnchor] - - from newest
-            if {$from ne "" && [lindex [lsort -integer [dict values $newest]] end] <= $from} {
+            lassign [$message CatchupAnchor] - - stamp newest
+            if {$stamp ne "" && [lindex [lsort -integer [dict values $newest]] end] <= $stamp} {
                 dict set told floor [lindex $rows 1]
             }
         }
