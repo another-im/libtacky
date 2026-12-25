@@ -12,6 +12,7 @@ libtacky is a headless XMPP client: a host drives it with requests and gets back
   - [Requests, replies, events](#requests-replies-events)
   - [History from a gateway's contacts](#history-from-a-gateways-contacts)
   - [The user's own devices](#the-users-own-devices)
+  - [Messages told once](#messages-told-once)
   - [Large messages](#large-messages)
 - [Reference](#reference)
   - [storage](#storage)
@@ -467,6 +468,19 @@ the others do not make a new secret unasked: no Matrix keys, no key backup
 verified device puts its own copy back. If it does not, only the user can end
 it, so say so: "Verify this device or remove it", with `omemo trust_list` for
 which one.
+
+## Messages told once
+
+`notify <Notify>` tells of each message once (since 1.5.0-rc3). It does not
+come again after a restart, nor for a message `notify <Sealed>` told of while
+the main tier was closed. The message stays unread and counted.
+
+What a push alone made your shell or service worker show, the library cannot
+know. Say it with `notify told {acc, chat, ids}`: the push's `archive_id`,
+or its `id` where it has none. Do so as the app starts, before
+`account enable`, so that it comes before what the archive brings. A message
+that is not here yet may be named too. Do not name a push that only woke
+the app and showed nothing.
 
 ## Large messages
 
@@ -1435,18 +1449,18 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
                   mentions?: [Mention], reply_to_id?: string, responses?: [string], silent?: bool,
                   spoiler?: bool, spoiler_hint?: string, thread?: string, thread_parent?: string}   -> timestamp_us
     message send_album {acc: jid, chat: jid, files: [AlbumFile], caption?: string,
-                        mentions?: [Mention], reply_to_id?: string, silent?: bool, thread?: string,
-                        thread_parent?: string}   -> timestamp_us
+                        mentions?: [Mention], reply_to_id?: string, require_encryption?: bool,
+                        silent?: bool, thread?: string, thread_parent?: string}   -> timestamp_us
     message send_contact {acc: jid, jid: jid, contact_jid?: jid, name?: string, silent?: bool,
                           tel?: [string]}   -> timestamp_us
     message send_direct {acc: jid, chat: jid, id?: string}      -> string
     message send_file {acc: jid, chat: jid, animation?: bool, caption?: string, desc?: string,
                        duration?: int, hash?: string, height?: int, kind?: string,
                        mentions?: [Mention], mime?: string, name?: string, path?: string,
-                       reply_to_id?: string, silent?: bool, size?: int|string, spoiler?: bool,
-                       spoiler_hint?: string, thread?: string, thread_parent?: string,
-                       thumb?: string, thumb-height?: int, thumb-png?: string, thumb-width?: int,
-                       url?: string, width?: int}   -> timestamp_us
+                       reply_to_id?: string, require_encryption?: bool, silent?: bool,
+                       size?: int|string, spoiler?: bool, spoiler_hint?: string, thread?: string,
+                       thread_parent?: string, thumb?: string, thumb-height?: int,
+                       thumb-png?: string, thumb-width?: int, url?: string, width?: int}   -> timestamp_us
     message send_location {acc: jid, jid: jid, lat: double, lon: double, accuracy?: double,
                            address?: string, name?: string, silent?: bool, text?: string}   -> timestamp_us
     message set_caption {acc: jid, caption: string, chat: jid, id?: string, mentions?: [Mention]} -> string
