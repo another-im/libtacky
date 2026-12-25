@@ -35,6 +35,8 @@
 #       -> what xsearch answers, by the general walk alone: xsearch answers
 #          the shapes nearly every call has (-get FIELD, TAG, TAG -ns NS)
 #          itself and hands every other call to this
+#   xsearch_native                      -> nothing; puts the core extension's
+#          faster xsearch in place of the Tcl one, where it is loaded
 
 # Tcl 9 only (ROBOTS.md 2.1).
 

@@ -3280,6 +3280,46 @@ test muc-join-if-exists-clock-moves-arm-no-timer-before-the-presence \
         }
     } -result {{{} {} 1} ok {} 1}
 
+# A 201 under a join of a room thought to exist: the room is given up (and
+# so destroyed, XEP-0045 10.1.3) only when nothing says that it was there.
+# HOW: what came before our own presence.
+proc muc_201_under_existing {how} {
+    set room room@muc.example.com
+    set ::made 0
+    tacky listen muc <RoomCreated> {apply {{ev} { incr ::made }}}
+    muc_join_if_exists_watched $room
+    if {[string match told* $how]} {
+        muc_room_there $room
+    } else {
+        foreach iq [c.conn get_written] {
+            if {[dict get $iq tag] ne "iq" || [xsearch $iq -get @to] ne $room} continue
+            c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from $room {
+                j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+        }
+    }
+    if {[string match *other $how]} { c.conn feed [muc_presence from $room/ann self 0] }
+    if {[string match *session $how]} { c.conn feed [muc_presence from $room/me self 0 affiliation owner role moderator] }
+    c.conn feed [muc_presence from $room/me self 1 codes 201 affiliation owner role moderator]
+    set gave [llength [lmap st [c.conn get_written] {
+        if {[dict get $st tag] ne "iq" || [xsearch $st query x -get @type] ne "cancel"} continue
+        set st }]]
+    list $gave [c muc is_joined -jid $room] $::made
+}
+
+test muc-join-if-exists-201-of-a-room-that-was-there \
+    {Openfire's 201 to a second session of ours joining a room not configured yet: the room said that it exists, or somebody was in it before us, and it is joined, not given up and destroyed, and not told as created; with neither it is our join that made it, and it is given up} \
+    {*}$muc_common \
+    -body {
+        set out {}
+        foreach how {told told-session silent-other silent-session silent} {
+            lappend out $how [muc_201_under_existing $how]
+            c muc CleanupRoom room@muc.example.com
+            c.conn clear
+        }
+        set out
+    } -result {told {0 1 0} told-session {0 1 0} silent-other {0 1 0} silent-session {0 1 0} silent {1 0 0}}
+
 test muc-join-refuses-an-empty-nick {a join with no nick writes nothing and answers -onerror} \
     {*}$muc_common \
     -body {
