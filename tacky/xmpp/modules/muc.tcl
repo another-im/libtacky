@@ -100,7 +100,9 @@
 #     ;# host -- its events go on the bus alone, as mucHidden:<Event> (and
 #     ;# mucHidden:presence), and its messages are dropped. $cb gets
 #     ;# {jid J nick N created 0|1} once in (created: the service made the
-#     ;# room for us, status 201), or {error condition} for a refusal
+#     ;# room for us, status 201), or {error condition} for a refusal,
+#     ;# {error left|removed|destroyed|disconnected} for a join that
+#     ;# ended before the room had us
 #     ;# ({error conflict} at once for a room we are in or joining as
 #     ;# ourselves)
 #   $client muc CreateRoom -jid $room -nick $nick ?-config {var value ..}? -command $cb -onerror $ecb
@@ -538,6 +540,12 @@ tacky::type tacky_muc {
         array unset AbsentAsked *
         array unset Rooms *
         array unset JoinCallbacks *
+        # Answered once every module has let go of the stream.
+        foreach room [array names JoinResults] {
+            tacky::clock after idle [list apply {{cmd} {
+                if {[catch {{*}$cmd {error disconnected}} err]} { jlog debug "muc: a hidden join's caller: $err" }
+            }} $JoinResults($room)]
+        }
         array unset JoinResults *
         array unset Hidden *
         array unset ReservedNick *
@@ -3380,6 +3388,19 @@ tacky::type tacky_muc {
         expr {[info exists Rooms($roomJid)] && [info exists Hidden($roomJid)]}
     }
 
+    # The caller of a hidden join that ends with no word of the room's, to be
+    # answered (EndJoinResult) once its last event is out.
+    method TakeJoinResult {roomJid} {
+        if {![info exists JoinResults($roomJid)]} { return "" }
+        set cmd $JoinResults($roomJid)
+        unset JoinResults($roomJid)
+        return $cmd
+    }
+
+    proc EndJoinResult {cmd why} {
+        if {$cmd ne ""} { {*}$cmd [dict create error $why] }
+    }
+
     # Answer a JoinHidden caller once.
     method JoinResult {roomJid result} {
         if {![info exists JoinResults($roomJid)]} return
@@ -4564,11 +4585,13 @@ tacky::type tacky_muc {
     # The room is gone (its <destroy/>, or our destroy_room's answer): a
     # join it cuts short is a failed join, and we are out of it.
     method RoomDestroyed {roomJid altRoom reason} {
+        set waiting [$self TakeJoinResult $roomJid]
         $self FailJoin $roomJid "The room was destroyed"
         $self CleanupRoom $roomJid
         set DestroyTold($roomJid) 1
         $self emit muc <Destroyed> -jid $roomJid -altRoom $altRoom -reason $reason
         $self ForgetHidden $roomJid
+        EndJoinResult $waiting destroyed
         $self RoomGone $roomJid destroyed
     }
 
@@ -8620,6 +8643,7 @@ tacky::type tacky_muc {
             $self SnapshotTake $roomJid
         }
         $self LeavesDrop $roomJid
+        set waiting [$self TakeJoinResult $roomJid]
         # Out before the room's presence for us: the join failed.
         $self FailJoin $roomJid [expr {$involuntary
             ? "The room put us out" : "Left the room"}]
@@ -8627,6 +8651,7 @@ tacky::type tacky_muc {
         $self emit muc <Left> -jid $roomJid -nick $myNick \
             -involuntary $involuntary -codes $codes
         $self ForgetHidden $roomJid
+        EndJoinResult $waiting [expr {$involuntary ? "removed" : "left"}]
     }
 
     # A hidden room we are out of, its last events told, is hidden no

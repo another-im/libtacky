@@ -172,3 +172,29 @@ test muc-ends-channel-with-requirements-has-no-room-state \
         }]
         list [::ms::told Error -error] [c bookmarks RoomState $::ms::ROOM] [c bookmarks JoinWaits $::ms::ROOM]
     } -result {{{Error feature-not-implemented}} idle 0}
+
+foreach {how want} {
+    disconnect disconnected shutdown removed destroy destroyed leave left timeout remote-server-timeout
+} {
+    test muc-ends-hidden-join-answered-$how "a hidden join that ends before the room has us ($how) is answered, once" \
+        {*}$::ms::running -body {
+            set ::ms::answer {}
+            c muc JoinHidden -jid $::ms::ROOM -nick me -command {lappend ::ms::answer}
+            switch $how {
+                disconnect { c.conn fire_disconnect gone }
+                shutdown { c.conn feed [::ms::presence me self 1 type unavailable codes 332] }
+                destroy {
+                    c.conn feed [j presence -type unavailable -from $::ms::ROOM/me {
+                        j x -ns http://jabber.org/protocol/muc#user { j destroy; j status -code 110 }
+                    }]
+                }
+                leave {
+                    c muc leave -jid $::ms::ROOM
+                    c.conn feed [::ms::presence me self 1 type unavailable]
+                }
+                timeout { ::ms::pass 130000 }
+            }
+            update
+            list $::ms::answer [c muc IsKnown $::ms::ROOM]
+        } -result [list [list [list error $want]] 0]
+}
