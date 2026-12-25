@@ -223,6 +223,17 @@ proc ::test::callsomemo::pc {sid} {
     return [dict get [dict get [calls_state] $sid] pc]
 }
 
+# The device each JMI message ACTION we wrote names, "" for none.
+proc ::test::callsomemo::openings {action} {
+    variable NS; variable NS_JMI
+    set out {}
+    foreach w [c conn get_written] {
+        if {[xsearch $w $action -ns $NS_JMI -get node] eq ""} continue
+        lappend out [xsearch $w $action device -ns $NS -get @id]
+    }
+    return $out
+}
+
 # The remote description the backend was handed for a pc.
 proc ::test::callsomemo::remoteSdp {} {
     set out ""
@@ -286,6 +297,165 @@ test calls-omemo-proceed-announces-device {a proceed carries our OMEMO device} \
              [expr {[xsearch $m proceed device -ns $::test::callsomemo::NS -get @id]
                     eq [c omemo device_id]}]
     } -result {tk-a1 1}
+
+# A fresh stream reads our own device list anew, and what a call opens with
+# names a device of ours only when that list does: a call answered or placed in
+# that moment (a phone changing networks, the app opened by a push) went out
+# with none, the peer sealed nothing for us or got an answer it had to refuse,
+# and the call ended with security-error.
+proc ::test::callsomemo::again {} {
+    c conn clear
+    c conn fire_ready 0
+}
+
+test calls-omemo-a-call-answered-as-the-stream-comes-up-waits-for-our-list {the call rings on over a fresh stream and is accepted before our device list is read: the proceed goes once it is, with our device, once} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        c conn feed [::test::callsomemo::jmi propose tk-w1 $::test::callsomemo::RDEV]
+        ::test::callsomemo::again
+        c.calls accept -sid tk-w1
+        set early [llength [::test::callsomemo::openings proceed]]
+        ::test::callsomemo::settle
+        list $early [expr {[::test::callsomemo::openings proceed] eq [list [c omemo device_id]]}] \
+            [dict get [calls_state] tk-w1 state]
+    } -result {0 1 proceeded}
+
+test calls-omemo-a-call-placed-as-the-stream-comes-up-waits-for-our-list {the same for a call we place: its propose names our device} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::again
+        c.calls start -to $::test::callsomemo::ROMEO
+        set early [llength [::test::callsomemo::openings propose]]
+        ::test::callsomemo::settle
+        list $early [expr {[::test::callsomemo::openings propose] eq [list [c omemo device_id]]}]
+    } -result {0 1}
+
+test calls-omemo-the-wait-for-our-list-ends {a server that never answers for our list: the proceed goes without a device at the wait's end, the offer that comes unsealed is refused, and the host is told why the call ended} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        c conn feed [::test::callsomemo::jmi propose tk-w2 $::test::callsomemo::RDEV]
+        ::test::callsomemo::again
+        set was $::tacky_calls::OWN_LIST_WAIT_MS
+        set ::tacky_calls::OWN_LIST_WAIT_MS 30
+        try {
+            c.calls accept -sid tk-w2
+            set early [llength [::test::callsomemo::openings proceed]]
+            after 150 {set ::waited 1}; vwait ::waited
+        } finally { set ::tacky_calls::OWN_LIST_WAIT_MS $was }
+        lappend early [::test::callsomemo::openings proceed]
+        c conn feed [::test::callsomemo::session session-initiate tk-w2 \
+            [list [::test::callsomemo::plainFp AA:BB:CC]]]
+        update
+        set end [lindex [calls_events] end]
+        lappend early [lindex $end 0] [dict getdef [lrange $end 1 end] -reason ""] [calls_state]
+    } -result {0 {{}} <Failed> {the server did not answer for our own OMEMO device list, so the call could not be encrypted} {}}
+
+test calls-omemo-a-call-hung-up-while-its-answer-waits-is-declined {accepted, then hung up before the proceed went: a reject, no proceed, one end} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        c conn feed [::test::callsomemo::jmi propose tk-w3 $::test::callsomemo::RDEV]
+        ::test::callsomemo::again
+        c.calls accept -sid tk-w3
+        c.calls hangup -sid tk-w3
+        ::test::callsomemo::settle
+        list [::test::callsomemo::openings proceed] [llength [::test::callsomemo::openings reject]] [calls_state]
+    } -result {{} 1 {}}
+
+# What another device of ours, or a new stream, does to a call whose answer
+# waits so: {our JMI} {events} {state}.
+proc ::test::callsomemo::sibling {action sid} {
+    variable NS_JMI; variable JBARE
+    c conn feed [j message -from $JBARE/phone -to $JBARE -type chat { j $action -ns $NS_JMI -id $sid }]
+}
+foreach {name what script want} {
+    another-device-answers {another device of ours answers meanwhile: it is that one's call, and nothing of ours goes}
+    { ::test::callsomemo::sibling proceed tk-w4 }
+    {{} {{<Ended> other_device}} gone}
+
+    another-device-accepts {the same in an <accept/>}
+    { ::test::callsomemo::sibling accept tk-w4 }
+    {{} {{<Ended> other_device}} gone}
+
+    another-device-declines {another device of ours declines meanwhile}
+    { ::test::callsomemo::sibling reject tk-w4 }
+    {{} {{<Ended> declined}} gone}
+
+    the-caller-gives-up {the caller takes the call back meanwhile}
+    { c conn feed [::test::callsomemo::jmi retract tk-w4] }
+    {{} {{<Ended> missed}} gone}
+
+    a-new-stream {the stream is replaced meanwhile: the answer goes once the new one has our list, once, with our device}
+    { ::test::callsomemo::again }
+    {DEVICE {} proceeded}
+} {
+    test calls-omemo-an-answer-that-waits-$name $what {*}$::test::callsomemo::env \
+        -body [string map [list @SCRIPT@ $script] {
+            ::test::callsomemo::up
+            c conn feed [::test::callsomemo::jmi propose tk-w4 $::test::callsomemo::RDEV]
+            ::test::callsomemo::again
+            c.calls accept -sid tk-w4
+            set n [llength [calls_events]]
+            @SCRIPT@
+            ::test::callsomemo::settle
+            list [string map [list [c omemo device_id] DEVICE] [::test::callsomemo::openings proceed]] \
+                [lmap e [lrange [calls_events] $n end] { list [lindex $e 0] [dict getdef [lrange $e 1 end] -outcome ""] }] \
+                [dict getdef [calls_state] tk-w4 state gone]
+        }] -result $want
+}
+
+test calls-omemo-a-call-placed-that-waits-over-a-new-stream {a call placed whose propose waits, the stream replaced: it goes on, one propose, no retract} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::again
+        set sid [c.calls start -to $::test::callsomemo::ROMEO]
+        ::test::callsomemo::again
+        ::test::callsomemo::settle
+        list [expr {[::test::callsomemo::openings propose] eq [list [c omemo device_id]]}] \
+            [::test::callsomemo::openings retract] [dict getdef [calls_state] $sid state gone]
+    } -result {1 {} proposed}
+
+test calls-omemo-a-call-placed-that-waits-hung-up {hung up before its propose went: over, and nothing on the wire of a call nobody heard of} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        ::test::callsomemo::again
+        set sid [c.calls start -to $::test::callsomemo::ROMEO]
+        c.calls hangup -sid $sid
+        ::test::callsomemo::settle
+        list [::test::callsomemo::openings propose] [::test::callsomemo::openings retract] [calls_state]
+    } -result {{} {} {}}
+
+test calls-omemo-a-call-answered-at-the-first-sign-in-waits-for-our-place-on-the-list {the list is read and our new device not on it yet: the proceed waits for that too} \
+    {*}$::test::callsomemo::env -body {
+        set node [::xmpp::client::omemo::devicesNode legacy]
+        srv hold $node
+        ::test::callsomemo::romeoOffers
+        ::test::callsomemo::up
+        c conn feed [::test::callsomemo::jmi propose tk-w5 $::test::callsomemo::RDEV]
+        c.calls accept -sid tk-w5
+        set early [list [expr {[c omemo device_id] != 0}] [llength [::test::callsomemo::openings proceed]]]
+        srv unhold $node
+        ::test::callsomemo::settle
+        after 120 {set ::waited 1}; vwait ::waited
+        lappend early [expr {[::test::callsomemo::openings proceed] eq [list [c omemo device_id]]}]
+    } -result {1 0 1}
+
+test calls-omemo-the-stream-down-while-an-answer-waits {the wait does not run out into a stream that is down: the answer goes over the next one} \
+    {*}$::test::callsomemo::env -body {
+        ::test::callsomemo::up
+        c conn feed [::test::callsomemo::jmi propose tk-w6 $::test::callsomemo::RDEV]
+        ::test::callsomemo::again
+        set was $::tacky_calls::OWN_LIST_WAIT_MS
+        set ::tacky_calls::OWN_LIST_WAIT_MS 60
+        try {
+            c.calls accept -sid tk-w6
+            c conn fire_state waiting
+            after 200 {set ::waited 1}; vwait ::waited
+            set down [llength [::test::callsomemo::openings proceed]]
+        } finally { set ::tacky_calls::OWN_LIST_WAIT_MS $was }
+        ::test::callsomemo::again
+        ::test::callsomemo::settle
+        list $down [expr {[::test::callsomemo::openings proceed] eq [list [c omemo device_id]]}]
+    } -result {0 1}
 
 test calls-omemo-nothing-announced-before-ready {no identity yet, no device in the propose} \
     {*}$::test::callsomemo::env -body {
