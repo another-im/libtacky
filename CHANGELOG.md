@@ -292,6 +292,8 @@ Fixed
 - A room muted for some hours, mentions kept, could stay silent long after the time was up while the app was closed: the server's list has no
   end for such a room. It is not put on the list now, and the device leaves its pushes out until the end. (Also in 1.5.0-rc1 and 1.4.6.)
 - A chat unmuted, or made louder, just before the app is closed is told to the server at once, not two seconds later.
+- Delta Chat: a member of a group whom you have no chat with no longer turns up as a contact with a request of his own, with messages from
+  strangers off.
 
 Tests
 - The gate builds the default set too, as a third lane beside the two with
