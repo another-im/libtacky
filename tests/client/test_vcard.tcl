@@ -289,6 +289,22 @@ test vcard-changes-at-once-keep-each-other \
         list $::got [lsort [lmap c_ $::vc_held {dict get $c_ tag}]]
     } -result {{photo refused org nick} {NICKNAME ORG PHOTO}}
 
+test vcard-a-change-that-raises-frees-the-line \
+    {a step that raises, before its read is out or with the card in hand, is answered on -onerror and the change behind it goes out} \
+    {*}$vcard_common \
+    -body {
+        set ::vc_held {}
+        set ::vc_refuse none
+        set ::got {}
+        set ok {apply {{what r} { lappend ::got $what $r }}}
+        c.conn clear
+        c vcard InLine {error early} [list {*}$ok failed]
+        c vcard Change {error late} [list {*}$ok failed] ""
+        c vcard set_nick -nick Romeo -command [list {*}$ok nick]
+        vc_serve
+        list $::got [xsearch [j x { foreach c_ $::vc_held { j #as-is $c_ } }] NICKNAME -get body]
+    } -result {{failed early failed late nick {}} Romeo}
+
 test vcard-photo-and-nick-changes-answer-a-wire-request-once \
     {set_nick, set_photo and clear_photo answer a token's one-argument -command or -onerror, as a host's request needs} \
     {*}$vcard_common \
