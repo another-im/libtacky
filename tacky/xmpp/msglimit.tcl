@@ -19,8 +19,9 @@
 #                            which stays, so a walk of the archive goes on.
 #
 # KIB 0 is no bound here. One under 10 is taken for 10 (RFC 6120's floor).
-# The size counts characters of names, values and text, not the bytes of the
-# wire: it is a bound on work, not on traffic.
+# The size counts characters of names, values and text: never more than the
+# bytes the same element has on the wire, so a stanza that a server's limit of
+# KIB let through is not over the size here.
 
 namespace eval ::tacky::xmpp::msglimit {
     # Elements of one message. An OMEMO message to a thousand devices has two
@@ -46,8 +47,8 @@ proc ::tacky::xmpp::msglimit::over {node kib} {
         set next {}
         foreach e $line {
             incr n
-            incr size [expr {[string length [dict get $e tag]] + [string length [dict getdef $e ns ""]]
-                + [string length [dict getdef $e body ""]] + [string length [dict getdef $e tail ""]]}]
+            incr size [expr {[string length [dict get $e tag]] + [string length [dict getdef $e body ""]]
+                + [string length [dict getdef $e tail ""]]}]
             dict for {k v} [dict getdef $e attrs {}] { incr size [expr {[string length $k] + [string length $v]}] }
             if {$size > $max || $n > $ELEMENTS} { return [expr {max(1, $size / 1024)}] }
             set kids [dict getdef $e children {}]
