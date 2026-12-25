@@ -6962,6 +6962,8 @@ tacky::type tacky_message {
         # (matrix.tcl FpOf): its sender is vouched for by
         # nothing.
         if {$fp eq "backup"} { return 1 }
+        # One that stands under two occupants (matrix.tcl RowFp).
+        if {[string match claimed:* $fp]} { return 1 }
         # An OpenPGP row's signer, pgp:<fingerprint>: a carrier's ("Carriers")
         # or ox.tcl's to vouch for, nobody's while both are off.
         if {[string match pgp:* $fp]} {
@@ -20446,6 +20448,13 @@ tacky::type tacky_message {
         stanza_occupant_id $node
     }
 
+    # Whether what came under the sender_fp FP is by the key of a row that
+    # reads ROWFP. A row marked `claimed:` (matrix.tcl RowFp) takes that key's
+    # too; the other way round not.
+    proc KeyOfRow {fp rowFp} {
+        expr {$fp eq $rowFp || "claimed:$fp" eq $rowFp}
+    }
+
     # Whether a correction (ParseCorrection's dict) may rewrite a stored row:
     # the same author (SameAuthor), and -- since authorship is
     # server-asserted -- the target's protection: no cleartext rewrite of an
@@ -20465,7 +20474,7 @@ tacky::type tacky_message {
         # A Matrix row opened from the key backup (sender_fp `backup`)
         # names no identity.
         set targetFp [dict get $row sender_fp]
-        if {$targetFp ni {"" backup} && [dict get $corr sender_fp] ne $targetFp} { return 0 }
+        if {$targetFp ni {"" backup} && ![KeyOfRow [dict get $corr sender_fp] $targetFp]} { return 0 }
         if {![SealedPatchOk $corr $row]} { return 0 }
         return 1
     }
@@ -21319,7 +21328,7 @@ tacky::type tacky_message {
         if {[dict get $target encryption] in {omemo matrix openpgp mls}
                 && [dict get $cap encryption] ne [dict get $target encryption]} { return 0 }
         set fp [dict get $target sender_fp]
-        if {$fp ni {"" backup} && [dict get $cap sender_fp] ne $fp} { return 0 }
+        if {$fp ni {"" backup} && ![KeyOfRow [dict get $cap sender_fp] $fp]} { return 0 }
         # Under OMEMO 2 the attachment's own: never a 0.3 pointer (issue #98).
         if {![SealedPatchOk $cap $target]} { return 0 }
         return 1

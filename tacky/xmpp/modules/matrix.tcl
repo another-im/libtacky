@@ -2702,6 +2702,37 @@ tacky::type tacky_matrix {
         dict get $rec ed25519
     }
 
+    # FpOf for the line STANZA (facts F) of CHAT. The owner of the session's
+    # key is proven, and is whom the line names. Whose nick it stands under
+    # is the message's word alone where the room never showed us that
+    # occupant (NativeAuthor's last resort: Openfire's archive keeps what the
+    # sender wrote there), so a member could send another's genuine event
+    # again under his own nick. Where one event is a line of two nicks, both
+    # get `claimed:` before the key, but one the room showed.
+    method RowFp {rec stanza chat f} {
+        set fp [$self FpOf $rec]
+        if {$fp eq "backup" || ![dict getdef $f native 0]
+                || [xsearch $stanza -get @type] ne "groupchat" || [$self ShownJid $stanza $chat] ne ""} {
+            return $fp
+        }
+        set nick [jid resource [xsearch $stanza -get @from]]
+        set others [lmap row [$client message messagestore rowsByTarget $chat [dict get $f id]] {
+            if {[RowNick $row] eq $nick} continue
+            set row
+        }]
+        if {![llength $others]} { return $fp }
+        jlog inform "matrix: one event of $chat stands under $nick and under another nick"
+        foreach row $others {
+            if {[dict get $row sender_fp] ne $fp || [$self ShownAs $chat [RowNick $row] \
+                    [dict getdef $row occupant_id ""]] ne ""} continue
+            set ts [$client message messagestore matrixRemarked $chat [dict get $row timestamp] claimed:$fp $fp]
+            if {$ts ne ""} { $client message EmitMessagePatch $chat $ts }
+        }
+        return claimed:$fp
+    }
+    # The nick a room's row stands under.
+    proc RowNick {row} { jid resource [dict get $row from_jid] }
+
     method OnForwardedKey {sender dev d c} {
         # Only from an own device the user trusts (rule 4).
         if {$sender ne [$self OwnMxid] || [dict get $d trust] ne "verified"} {
@@ -5521,7 +5552,7 @@ tacky::type tacky_matrix {
                 }
             }
         }
-        $self Plaintext $stanza $f $chat $room [dict get $r plain] [$self FpOf $rec] $ctx
+        $self Plaintext $stanza $f $chat $room [dict get $r plain] [$self RowFp $rec $stanza $chat $f] $ctx
     }
 
     # Why a decrypted Megolm event may not stand as its stanza has it, as
@@ -5924,7 +5955,8 @@ tacky::type tacky_matrix {
         if {[dict getdef $f native 0]} { $self NativeOpened $chat $room $f }
         $self NoteSeen $k [dict get $r index] [dict get $f id]
         set rowTs [dict get $row timestamp]
-        set node [$self Plaintext $stanza $f $chat $room [dict get $r plain] [$self FpOf $rec] inplace]
+        set fp [$self RowFp $rec $stanza $chat $f]
+        set node [$self Plaintext $stanza $f $chat $room [dict get $r plain] $fp inplace]
         if {$node eq ""} {
             $self Handled $chat $rowTs
             return
@@ -5958,7 +5990,7 @@ tacky::type tacky_matrix {
             sticker [expr {[xsearch $node sticker -ns urn:xmpp:stickers:0 -get node] ne ""}] \
             mentions [$client message MessageMentions $chat $node $body {}]]
         set ts [$client message messagestore matrixOpened $chat $rowTs $body \
-            [$self FpOf $rec] [::tacky::core::xml::write $node] $replyId $columns]
+            $fp [::tacky::core::xml::write $node] $replyId $columns]
         if {$ts ne ""} {
             # A file's share: its attachment on the row too.
             set atts [ExtractSfsAttachments $node $body]
@@ -8627,6 +8659,20 @@ tacky::type tacky_matrix {
         {*}$cmd ok $id
     }
 
+    # The real JID the room itself showed for the occupant who wrote STANZA,
+    # "" for none.
+    method ShownJid {stanza chat} {
+        $self ShownAs $chat [jid resource [xsearch $stanza -get @from]] \
+            [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
+    }
+    method ShownAs {chat nick occ} {
+        set room [Bare $chat]
+        set real ""
+        if {$occ ne ""} { catch {set real [$client muc OccupantJid $room $occ]} }
+        if {$real eq ""} { catch {set real [$client muc RealJid $room $nick]} }
+        return $real
+    }
+
     # The user id of who wrote a native stanza: ours for our own copy, a 1:1
     # peer's by its JID, a room occupant's by the real JID the room shows
     # for it (in the stanza, among the occupants, or by its occupant id).
@@ -8642,12 +8688,8 @@ tacky::type tacky_matrix {
         # jid/> only after them (an archived message whose author left): it
         # is what the sender wrote unless the room strips it, and taken
         # first it let a member show another member's genuine event under
-        # its own nick (FR13 C6).
-        set room [Bare $chat]
-        set real ""
-        set occ [xsearch $stanza occupant-id -ns urn:xmpp:occupant-id:0 -get @id]
-        if {$occ ne ""} { catch {set real [$client muc OccupantJid $room $occ]} }
-        if {$real eq ""} { catch {set real [$client muc RealJid $room [jid resource $from]]} }
+        # its own nick (FR13 C6; what is left of that, RowFp).
+        set real [$self ShownJid $stanza $chat]
         if {$real eq ""} { set real [xsearch $stanza x -ns http://jabber.org/protocol/muc#user item -get @jid] }
         if {$real eq "" || [catch {jid norm [jid bare $real]} rb]} { return "" }
         $self MxidOfJid $rb
@@ -8896,7 +8938,9 @@ tacky::type tacky_matrix {
     method OnOmemoTrustEvent {args} { $self OnOmemoTrust [dict getdef $args -jid ""] }
 
     # The user id of the device whose Ed25519 key is ED ("" for none here).
+    # (A row's sender_fp may say it is only claimed, RowFp.)
     method MxidOfEd {ed} {
+        if {[string match claimed:* $ed]} { set ed [string range $ed 8 end] }
         foreach k [lrange [lsort [dict keys [dict getdef $Ed $ed {}]]] 0 0] {
             return [join [lrange [split $k /] 1 end-1] /]
         }

@@ -1177,4 +1177,65 @@ test guard-a-line-under-a-forward-of-an-unknown-device-is-marked-until-the-devic
         lappend out [c matrix senderUntrusted $::mgx::ROMEO $ed]
     } -result {0 1 1 0 0}
 
+# Romeo's lines BODIES, sent to a room he has left before juliet's second
+# device came: their stanzas in ::mgx::Log.
+proc ::mgx::archived {bodies} {
+    up
+    room $::mgx::ROOM [dict create $::mgx::JULIET owner $::mgx::ROMEO member]
+    foreach cl {c d} { join $cl $::mgx::ROOM }
+    foreach cl {c d} { $cl matrix set_encrypted -jid $::mgx::ROOM; pump }
+    foreach b $bodies { d message send -chat $::mgx::ROOM?join -body $b; pump }
+    d muc leave -jid $::mgx::ROOM
+    pump
+    set ::mgx::Log [dict get $::mgx::Rooms $::mgx::ROOM log]
+    join e $::mgx::ROOM
+}
+# The stanza S to e as the room's archive has it: from NICK, with what its
+# sender wrote of his JID ("" for nothing).
+proc ::mgx::fromArchive {s nick jid} {
+    set kids [lmap k [dict get $s children] {
+        if {[dict get $k tag] in {stanza-id occupant-id}} continue
+        set k
+    }]
+    lappend kids [j stanza-id -ns urn:xmpp:sid:0 -id srv[incr ::mgx::StanzaSeq] -by $::mgx::ROOM] \
+        [j occupant-id -ns urn:xmpp:occupant-id:0 -id occ-$nick]
+    if {$jid ne ""} { lappend kids [j x -ns http://jabber.org/protocol/muc#user { j item -jid $jid }] }
+    e conn feed [dict replace $s children $kids attrs [dict merge [dict get $s attrs] \
+        [dict create from $::mgx::ROOM/$nick to [full e]]]]
+    pump
+}
+# What e shows of the room: nick, words, sender_fp with romeo's key as `key`, untrusted.
+proc ::mgx::said {} {
+    set ed [dict get [d matrix own_keys] ed25519]
+    lmap r [rows e $::mgx::ROOM?join] {
+        list [jid resource [dict get $r from_jid]] [dict get $r body] [string map [list $ed key] [dict getdef $r sender_fp ""]] \
+            [e message SenderUntrusted [dict get $r from_jid] [dict get $r sender_fp]]
+    }
+}
+
+test guard-the-author-of-a-gone-members-room-line-is-the-sessions-owner-not-the-word-of-the-message \
+    {romeo writes in the room and leaves; juliet's second device reads the archive after, where only the <item jid> says who wrote, as he sent it (Openfire takes it out of nothing): his own word is held to the owner of the key that came over Olm, read and not marked; a line that names juliet instead, or nobody, is not read} \
+    {*}$::mgx::common -body {
+        ::mgx::archived {one two three}
+        foreach s $::mgx::Log jid [list $::mgx::ROMEO $::mgx::JULIET ""] { ::mgx::fromArchive $s romeo-d $jid }
+        ::mgx::said
+    } -result {{romeo-d one key 0}}
+
+test guard-a-gone-members-line-copied-under-another-nick-is-not-a-line-of-that-nick \
+    {romeo's genuine event again in the archive, as somebody else who has left since sent it, still naming romeo: both are marked, whichever is read first; a line that came twice under its own nick is not, nor is one of somebody the room shows} \
+    {*}$::mgx::common -body {
+        ::mgx::archived {one two three}
+        lassign $::mgx::Log one two three
+        ::mgx::fromArchive $one romeo-d $::mgx::ROMEO
+        ::mgx::fromArchive $one mallory $::mgx::ROMEO
+        ::mgx::fromArchive $two mallory $::mgx::ROMEO
+        ::mgx::fromArchive $two romeo-d $::mgx::ROMEO
+        ::mgx::fromArchive $three romeo-d $::mgx::ROMEO
+        ::mgx::fromArchive $three romeo-d $::mgx::ROMEO
+        set out [lrange [::mgx::said] 0 4]
+        ::mgx::join d $::mgx::ROOM
+        ::mgx::fromArchive $three mallory $::mgx::ROMEO
+        lappend out [lindex [::mgx::said] end]
+    } -result {{romeo-d one claimed:key 1} {mallory one claimed:key 1} {mallory two claimed:key 1} {romeo-d two claimed:key 1} {romeo-d three key 0} {mallory three claimed:key 1}}
+
 cleanupTests
