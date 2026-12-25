@@ -1295,7 +1295,7 @@ tacky::type tacky_messagestore {
     # {rows bounded} -> {messages $dicts bounded $b}.
     method Page {page} {
         lassign $page rows bounded
-        dict create messages [lmap row $rows { $self RowToDict $row }] \
+        dict create messages [$self Dressed $rows] \
             bounded [expr {$bounded ? 1 : 0}]
     }
 
@@ -1381,7 +1381,7 @@ tacky::type tacky_messagestore {
         set target [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
             AND chat_jid=$jid AND kind='message' AND attached_ts=0 AND timestamp=$anchor}]
         dict create \
-            messages [lmap row [list {*}$before {*}$target {*}$after] { $self RowToDict $row }] \
+            messages [$self Dressed [list {*}$before {*}$target {*}$after]] \
             anchor $anchor \
             bounded_before [expr {$boundedBefore ? 1 : 0}] \
             bounded_after  [expr {$boundedAfter ? 1 : 0}]
@@ -1390,15 +1390,13 @@ tacky::type tacky_messagestore {
     # Fetch rows by exact timestamps.
     method "get ids" {jid timestamps} {
         if {![llength $timestamps]} { return {} }
-        set out {}
+        set rows {}
         foreach t $timestamps {
             set ts [Int $t]
-            foreach row [Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
-                    AND chat_jid=$jid AND kind='message' AND attached_ts=0 AND timestamp=$ts}] {
-                lappend out [$self RowToDict $row]
-            }
+            lappend rows {*}[Rows $db {SELECT COLS FROM chat_message WHERE account_id=$account
+                    AND chat_jid=$jid AND kind='message' AND attached_ts=0 AND timestamp=$ts}]
         }
-        return $out
+        $self Dressed $rows
     }
 
     # Resolve an XEP-0461 reply target to its stored timestamp, or "". A
@@ -6187,7 +6185,9 @@ tacky::type tacky_messagestore {
             append sql { AND timestamp < $beforeTs}
         }
         append sql { ORDER BY timestamp DESC LIMIT $limit}
-        lmap row [Rows $db $sql] { $self RowToDict $row }
+        set rows [Rows $db $sql]
+        if {$chatJid ne ""} { return [$self Dressed $rows] }
+        lmap row $rows { $self RowToDict $row }
     }
 
     # kind -> count over the rows mediaRows pages, every kind present (0
@@ -6828,6 +6828,62 @@ tacky::type tacky_messagestore {
             AND ($chatJid = '' OR chat_jid=$chatJid) AND ($kind = '' OR kind=$kind)}
     }
 
+    # The rows of one chat as message dicts, what they ask of the store
+    # asked once for all of them (PageFacts).
+    method Dressed {rows} {
+        set facts [if {[llength $rows] > 1} {$self PageFacts $rows}]
+        lmap row $rows { $self RowToDict $row $facts }
+    }
+
+    # What RowToDictFull would ask for each of $rows, all of one chat, one
+    # by one:
+    #   reacted   the stamps of those that have a reaction, under an id of
+    #             their own or of a correction: a row not named has none
+    #             (one named may have none that counts: it asks)
+    #   captions  stamp -> its caption's row (captionOf)
+    #   roots     thread -> {stamp id} of its root, {} for none
+    # A key that is absent is not known, and the row asks.
+    method PageFacts {rows} {
+        set jid [dict get [lindex $rows 0] chat_jid]
+        set stamps {}
+        set files 0
+        set roots {}
+        foreach row $rows {
+            lappend stamps [dict get $row timestamp]
+            if {[dict get $row attachments] ne ""} { set files 1 }
+            set thread [dict get $row thread]
+            if {$thread ne "" && ![dict exists $roots $thread]} {
+                set ts [$self threadRoot $jid $thread]
+                dict set roots $thread [if {$ts ne ""} {list $ts [$self idAt $jid $ts]}]
+            }
+        }
+        set stamps "\[[join $stamps ,]\]"
+        set facts [dict create roots $roots reacted {}]
+        if {[$db exists {SELECT 1 FROM message_reaction WHERE account_id=$account AND chat_jid=$jid}]} {
+            foreach ts [$db eval {SELECT m.timestamp FROM json_each($stamps) j CROSS JOIN chat_message m
+                    WHERE m.account_id=$account AND m.chat_jid=$jid AND m.timestamp=j.value
+                      AND (EXISTS (SELECT 1 FROM message_reaction r WHERE r.account_id=$account AND r.chat_jid=$jid
+                              AND r.target_id IN (m.server_id, m.origin_id, m.own_id, m.wire_id))
+                        OR EXISTS (SELECT 1 FROM message_alias a CROSS JOIN message_reaction r
+                              WHERE a.account_id=$account AND a.chat_jid=$jid
+                                AND a.target_id IN (m.server_id, m.origin_id, m.own_id)
+                                AND r.account_id=$account AND r.chat_jid=$jid AND r.target_id=a.alias_id))}] {
+                dict set facts reacted $ts 1
+            }
+        }
+        dict set facts captions {}
+        if {$files} {
+            # The newest last, so it stands.
+            foreach cap [HintedRows $db {SELECT COLS FROM chat_message INDEXED BY chat_message_attached
+                    WHERE account_id=$account AND chat_jid=$jid
+                      AND attached_ts IN (SELECT value FROM json_each($stamps)) AND attached_ts != 0
+                      AND kind='message' AND retracted=0 ORDER BY +timestamp}] {
+                dict set facts captions [dict get $cap attached_ts] $cap
+            }
+        }
+        return $facts
+    }
+
     # Single enrichment point for stored rows -> message dicts. All get methods
     # funnel through here; event emitters read back via `get ids` so live
     # messages are enriched too.
@@ -6843,14 +6899,16 @@ tacky::type tacky_messagestore {
     # read as a fault then would be drawn and cached by the host as one.
     # They raise, and the host reads the page
     # again.
-    method RowToDict {row} {
+    #
+    # $facts: what is known already of the row's page (PageFacts).
+    method RowToDict {row {facts {}}} {
         # The row an archive result that could not be filed left in its
         # place (message.tcl FaultPlaceholder).
         set n [dict getdef $row notice ""]
         if {$n ne "" && ![catch {dict get $n type} nt] && $nt eq "fault"} {
             return [FaultRow $row filed]
         }
-        if {[catch {$self RowToDictFull $row} d opts]} {
+        if {[catch {$self RowToDictFull $row $facts} d opts]} {
             if {[StorageError $d $opts]} { return -options $opts $d }
             $self Fault "row [dict getdef $row id ?] of [dict getdef $row chat_jid ?]" \
                 $d $opts
@@ -6944,7 +7002,7 @@ tacky::type tacky_messagestore {
     # The text a fault row (FaultRow) shows when it has none of its own to.
     proc FaultText {} { return "This message could not be displayed." }
 
-    method RowToDictFull {row} {
+    method RowToDictFull {row {facts {}}} {
         # `body` is the text as it was sent, directives and all: XEP-0393 §8
         # says the directives stay on screen, and the search's match offsets
         # index this same string. The tree the clients draw (`styled`,
@@ -7004,7 +7062,11 @@ tacky::type tacky_messagestore {
         # when the row has none of its own.
         set capRow ""
         if {[llength [dict getdef $d attachments {}]] > 0 && ![dict get $d retracted]} {
-            set capRow [$self captionOf [dict get $d chat_jid] [dict get $d timestamp]]
+            set capRow [if {[dict exists $facts captions]} {
+                dict getdef $facts captions [dict get $d timestamp] ""
+            } else {
+                $self captionOf [dict get $d chat_jid] [dict get $d timestamp]
+            }]
         }
         if {$capRow ne ""} {
             dict set d caption_ts [dict get $capRow timestamp]
@@ -7097,10 +7159,15 @@ tacky::type tacky_messagestore {
         # timeline as well (ScopeSql), and a host scoping a live row by its
         # thread reads it there.
         if {[dict getdef $d thread ""] ne ""} {
-            set rootTs [$self threadRoot [dict get $d chat_jid] [dict get $d thread]]
+            if {[dict exists $facts roots [dict get $d thread]]} {
+                lassign [dict get $facts roots [dict get $d thread]] rootTs rootId
+            } else {
+                set rootTs [$self threadRoot [dict get $d chat_jid] [dict get $d thread]]
+                set rootId [if {$rootTs ne ""} {$self idAt [dict get $d chat_jid] $rootTs}]
+            }
             if {$rootTs ne ""} {
                 dict set d thread_root_ts $rootTs
-                dict set d thread_root_id [$self idAt [dict get $d chat_jid] $rootTs]
+                dict set d thread_root_id $rootId
             }
         }
         # A forward is a message with a header, like a reply: who wrote the
@@ -7373,8 +7440,9 @@ tacky::type tacky_messagestore {
                     || [{*}$options(-sendertrustcmd) [dict get $d from_jid] [dict get $d sender_fp]])} {
             dict set d untrusted_sender 1
         }
-        set reactions [$self reactionsForMessage \
-            [dict get $d chat_jid] [dict get $d timestamp]]
+        set reactions [if {![dict exists $facts reacted] || [dict exists $facts reacted [dict get $d timestamp]]} {
+            $self reactionsForMessage [dict get $d chat_jid] [dict get $d timestamp]
+        }]
         # Reactions someone gave the caption's own id (a client that shows
         # it as a text) are the media row's.
         if {$capRow ne ""} {

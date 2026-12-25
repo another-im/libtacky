@@ -765,4 +765,59 @@ test store-tally-sees-another-connections-messages {a tally kept on one connecti
     set out
 } -result {151 131 120 121}
 
+# Every page call of every chat against its rows dressed one by one.
+proc ::same::pages {} {
+    variable Chats
+    variable Wrong
+    variable Seen
+    variable Now
+    if {[rnd 8]} return
+    set chat [pick $Chats]
+    set ts [some $chat]
+    if {$ts eq ""} return
+    # What the dice seldom give: a caption under a file, a thread that a
+    # message here roots, a reaction under the id attribute alone, one under
+    # a correction's id that came before the correction.
+    variable N
+    set wired [some $chat "wire_id != ''"]
+    if {$wired ne ""} { ::same_ms applyReaction $chat [col $chat $wired wire_id] w w 0 W $Now }
+    if {[rnd 2]} { ::same_ms markOwnRead $chat $ts; ::same_ms setUnreadAgain $chat $ts late }
+    set id [id_of $chat [some $chat]]
+    if {$id ne ""} {
+        ::same_ms applyReaction $chat early$N-$Now e e 0 E $Now
+        ::same_ms addAlias $chat early$N-$Now $id
+    }
+    set file [some $chat "attachments != ''"]
+    set words [some $chat "attachments = '' AND attached_ts = 0"]
+    if {$file ne "" && $words ne ""} { ::same_ms foldCaption $chat $words $file }
+    set root [col $chat [some $chat] server_id]
+    if {$root ne ""} { [::same_st db] eval {UPDATE chat_message SET thread=$root WHERE chat_jid=$chat AND timestamp=$ts} }
+    set stamps [[::same_st db] eval {SELECT timestamp FROM chat_message WHERE chat_jid=$chat AND kind='message' ORDER BY timestamp DESC LIMIT 60}]
+    foreach ask [list [list get latest $chat 30] [list get newest $chat 60] [list get before $chat $ts 20] \
+            [list get after $chat $ts 20] [list get around $chat $ts 30] [list get latest $chat 30 -thread t1] \
+            [list get latest $chat 30 -thread ""] [list get ids $chat $stamps] [list mediaRows $chat "" 30]] {
+        set name [lindex $ask 0]
+        if {$name eq "get"} { set ask [lreplace $ask 0 1 [lrange $ask 0 1]] }
+        set page [::same_ms {*}$ask]
+        if {[lindex $ask 0] ni {"get ids" mediaRows}} { set page [dict get $page messages] }
+        foreach m $page {
+            foreach k {caption_id reactions thread_root_ts reply_body has_history unread_again} {
+                if {[dict exists $m $k]} { dict incr Seen $k }
+            }
+            set alone [::same_ms RowToDict [::same_ms rowAt $chat [dict get $m timestamp]]]
+            if {$m ne $alone} { lappend Wrong [list $ask $m $alone] }
+        }
+    }
+}
+test store-page-is-its-rows-dressed-one-by-one {a page's messages, by every call that gives one, are field for field those of its rows read alone, over chats with captions, reactions under a correction's id, threads, replies, histories and rows unread again} -setup {
+    set ::same::Wrong {}
+    set ::same::Seen {}
+    set ::same::After ::same::pages
+} -cleanup {
+    set ::same::After {}
+} -body {
+    foreach {seed keep} {5 1 6 1 7 0} { ::same::run $seed 1000 $keep }
+    list [llength $::same::Wrong] [lindex $::same::Wrong 0] [lsort [dict keys $::same::Seen]]
+} -result {0 {} {caption_id has_history reactions reply_body thread_root_ts unread_again}}
+
 cleanupTests

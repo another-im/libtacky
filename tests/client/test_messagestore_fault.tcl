@@ -218,7 +218,7 @@ test fault-storage-error-reading-a-row-raises \
     -body {
         fault_store [list [fault_msg timestamp 200 server_id s2 body hi]]
         mock_rename ::tacky_messagestore RowToDictFull RowToDictFull.real
-        mock_proc ::tacky_messagestore RowToDictFull {row} {
+        mock_proc ::tacky_messagestore RowToDictFull {row args} {
             error "database is locked"
         }
         try {
