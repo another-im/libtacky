@@ -68,8 +68,8 @@ if 0 {
             Server declares nothing then: its -onerror is called.
         tacky push target_states -acc $acc
             -> the declared targets with their state (since 1.5.0), a list
-            of {serviceJid J node N public 0|1 state S ?step ... condition
-            ... reason ... definitive ...?}: S is registered (the server
+            of {serviceJid J node N public 0|1 sealedMentions 0|1 state S
+            ?step ... condition ... reason ... definitive ...?}: S is registered (the server
             took its enable this session), refused (the last <Refused> of
             it, whose step, condition, reason and definitive follow) or
             pending (no answer yet). For a host that starts after the
@@ -108,27 +108,28 @@ if 0 {
         cannot read a mention sealed in an OMEMO 2 envelope or a Megolm
         event, so a mentions-only room that is encrypted gets no push for
         one. A target declared with set_target / set_public_target
-        -sealedMentions 1 is woken for them, by one of two ways:
-        - the account's disco#info names https://ns.another.im/push/sealed/0:
-          the enable carries the flag apushSealed "1" and the room stays on
-          apushMentionsOnly. What the server can read there it judges as
-          before; an encrypted message wakes the device by one silent push
-          for all such rooms together, at most once in the server's window,
-          and for one whose sender says that it names somebody (hints-0.md's
-          <mention any='1'/>) at once; one with any='0' wakes nobody. The
-          envelope is of kind `sealed`: with `any` true it names the room
-          (chat, name), else none. For a target with an
-          apushEncryptionPublicKey alone, as only an envelope says it.
-        - it does not, or the target has no such key, or the installation
-          setting muc_legacy_mentions is on (our nick in the words counts,
-          of which no sign speaks): the room goes on apushQuiet instead: every message
-          of it is pushed, marked quiet.
-        decrypt_envelope answers `fetch` true for both. The host then shows
-        nothing for the push, connects, and lets notify <Notify> tell a
-        mention. In the clear stands only whether somebody is named, never
-        who. A mention it can read is pushed as one as before. The cost is the wake, and on a
+        -sealedMentions 1 is woken for them where the account's disco#info
+        names https://ns.another.im/push/sealed/0: its enable carries the
+        flag apushSealed "1", the room stays on apushMentionsOnly. What the
+        server can read there it judges as before; an encrypted message
+        wakes the device by one silent push for all such rooms together, at
+        most once in the server's window, and at once for one whose sender
+        says that it names somebody (hints-0.md's <mention any='1'/>); one
+        with any='0' wakes nobody. The envelope is of kind `sealed`: with
+        `any` true it names the room (chat, name), else none.
+        decrypt_envelope answers `fetch` true for it: the host shows nothing
+        for the push, connects, and lets notify <Notify> tell a mention. In
+        the clear stands only whether somebody is named, never who. On a
         locked phone, which cannot open them, nothing is told before the
         unlock.
+        No flag, and so no wake: on a server without the feature, for a
+        target without an apushEncryptionPublicKey (only an envelope says
+        it), and while the installation setting muc_legacy_mentions is on
+        (our nick in the words counts then, of which no sign speaks).
+        target_states says whether it is in force (sealedMentions). Never
+        by the quiet list: its pushes go out at high priority, and those
+        that show nothing cost the app its priority with Google, calls
+        included.
         Mute lists (apush only): an enable for a target whose -options
         carry pushModule or apushEncryptionPublicKey (an apush registration;
         the hosts set them) also carries list-multi fields this module
@@ -351,9 +352,6 @@ tacky::type tacky_push {
     # 2026-11-03: at the <Ready> flush and 2.6 s later).
     variable Acked {}
     variable MuteTimer ""
-    # Mentions-only room -> whether it was encrypted when the lists were last
-    # worked out (OnRoomMode).
-    variable RoomModes {}
     variable UntilTimer ""
     # The callbacks below carry a sequence number, never a target's key: a
     # failed one's errorInfo quotes its arguments, and the key holds the
@@ -438,9 +436,6 @@ tacky::type tacky_push {
         $client bus subscribe $self notify:<Settings> [mymethod OnMuteSettings]
         foreach ev {bookmarks:<Changed> muc:<Joined> muc:<NickChanged> muc:<Left> muc:<Destroyed>} {
             $client bus subscribe $self $ev [mymethod MuteChanged]
-        }
-        foreach ev {omemo:<Enabled> omemo:<RoomStatus> mux:<ModeSettled>} {
-            $client bus subscribe $self $ev [mymethod OnRoomMode]
         }
         $client bus subscribe $self <Resumed> [mymethod OnResumed]
         $client bus subscribe $self <Interrupted> [mymethod OnInterrupted]
@@ -669,27 +664,11 @@ tacky::type tacky_push {
             return -code error -errorcode {TACKY push SUMMARY} \
                 "push: the envelope's summary is not a JSON object with a kind"
         }
-        # A mentions-only room whose messages the server cannot read
-        # (-sealedMentions): this may be a mention, and only the message says.
-        if {[dict getdef $summary kind ""] eq "message" && [string is true -strict [dict getdef $summary quiet 0]]
-                && [$self KeptSealed [dict getdef $summary chat ""]]} {
-            dict set summary fetch true
-        }
-        # The one wake for all such rooms; which one, only when its sender says
+        # The one wake for the mentions-only rooms whose messages the server
+        # cannot read (-sealedMentions): only the message says; which room, only when its sender says
         # that somebody is named there (`any`), and passed on as it came.
         if {[dict getdef $summary kind ""] eq "sealed"} { dict set summary fetch true }
         return $summary
-    }
-
-    # Whether ROOM (a bare JID) was sent to the server as a sealed
-    # mentions-only one, by the lists kept for the call tier: a push comes
-    # to a phone whose main tier is closed, or that has just started.
-    method KeptSealed {room} {
-        if {$room eq "" || [catch {jid norm $room} room]} { return 0 }
-        foreach entry [dict get [$self CallTierLists] sealed] {
-            if {[lindex [split $entry " "] 0] eq $room} { return 1 }
-        }
-        return 0
     }
 
     # The wire's decryptEnvelope: -envelope is the raw envelope (base64 on
@@ -751,7 +730,6 @@ tacky::type tacky_push {
         set multi {}
         if {[IsApush $optList]} {
             if {$lists eq ""} { set lists [$self MuteLists] }
-            dict unset lists sealed
             foreach var_ $MUTE_FIELDS key {muted mentions quiet} {
                 set vals [dict getdef $lists $key {}]
                 if {[llength $vals]} { lappend multi $var_ $vals }
@@ -945,11 +923,11 @@ tacky::type tacky_push {
             catch {set lists [$cs module_get_text $acc $STORE_MODULE $CALL_KEY_LISTS]}
         }
         if {[catch {dict get $lists muted}] || [catch {dict get $lists mentions}]} {
-            return [dict create muted {} mentions {} quiet {} sealed {}]
+            return [dict create muted {} mentions {} quiet {}]
         }
         return [dict create muted [dict get $lists muted] mentions [dict get $lists mentions] \
             quiet [dict getdef $lists quiet {}] nick [dict getdef $lists nick 0] \
-            sealed [dict getdef $lists sealed {}] flag [dict getdef $lists flag 0]]
+            flag [dict getdef $lists flag 0]]
     }
 
     # Declares a target this device wants registered, persistently. Sends its
@@ -995,32 +973,19 @@ tacky::type tacky_push {
         return $target
     }
 
-    # LISTS (MuteLists) as TARGET's enable carries them: the encrypted
-    # mentions-only rooms (`sealed`) mentions-only as they are, and for one
-    # that asked the flag (`wake`) where the server knows it (`flag`), else
-    # those rooms on the quiet list as far as that has room.
+    # LISTS (MuteLists) as TARGET's enable carries them: for one that asked
+    # for sealed mentions the flag (`wake`), where the server knows it
+    # (`flag`). The wake is an envelope, so for a target with a key; and with
+    # muc_legacy_mentions on (`nick`) our nick in the words is a mention,
+    # which a sender's <mention any='0'/> does not speak of.
     proc ListsFor {target lists} {
-        if {![dict exists $lists sealed]} { return $lists }
-        set sealed [dict get $lists sealed]
         set flag [dict getdef $lists flag 0]
-        dict unset lists sealed
         dict unset lists flag
-        if {![dict getdef $target sealedMentions 0]} { return $lists }
-        # The wake is an envelope, so for a target with a key; and with
-        # muc_legacy_mentions on (`nick`) our nick in the words is a mention,
-        # which a sender's <mention any='0'/> does not speak of.
         set opts [concat [dict get $target options] [dict getdef $target apushOptions {}]]
-        if {$flag && ![dict getdef $lists nick 0] && [dict getdef $opts apushEncryptionPublicKey ""] ne ""} {
+        if {$flag && [dict getdef $target sealedMentions 0] && ![dict getdef $lists nick 0]
+                && [dict getdef $opts apushEncryptionPublicKey ""] ne ""} {
             dict set lists wake 1
-            return $lists
         }
-        if {![llength $sealed]} { return $lists }
-        set moved [lrange $sealed 0 [expr {$MUTE_CAP - [llength [dict get $lists quiet]] - 1}]]
-        dict set lists quiet [concat [dict get $lists quiet] $moved]
-        dict set lists mentions [lmap m [dict get $lists mentions] {
-            if {$m in $moved} continue
-            set m
-        }]
         return $lists
     }
 
@@ -1255,7 +1220,9 @@ tacky::type tacky_push {
         set out {}
         dict for {key target} $Targets {
             set row [dict create serviceJid [dict get $target serviceJid] \
-                node [dict get $target node] public [dict getdef $target public 0]]
+                node [dict get $target node] public [dict getdef $target public 0] \
+                sealedMentions [expr {[dict getdef $Acked $key ""] eq $target
+                    && [dict getdef [dict getdef $Sent $key {}] wake 0]}]]
             if {[dict getdef $Acked $key ""] eq $target} {
                 dict set row state registered
             } elseif {[dict exists $Told $key]} {
@@ -1457,22 +1424,6 @@ tacky::type tacky_push {
             $sent apush targets enabled again"
     }
 
-    # Whether what is said in the room of CHAT is sealed, so that its
-    # server cannot tell a mention: OMEMO is on there, or it is Megolm's.
-    method Sealed {chat} {
-        if {![catch {$client omemo IsEnabled $chat} on] && [string is true -strict $on]} { return 1 }
-        expr {![catch {$client message MatrixRoutes $chat} m] && [string is true -strict $m]}
-    }
-
-    # A room's encryption may have changed (omemo, mux): the lists again if
-    # it did for one that is on mentions only. omemo tells of a room at
-    # every change of its people, so nothing else is looked at here.
-    method OnRoomMode {args} {
-        if {[catch {jid norm [regsub {\?join$} [dict getdef $args -jid ""] {}]} room]
-                || ![dict exists $RoomModes $room]} return
-        if {[dict get $RoomModes $room] ne [$self Sealed $room?join]} { $self MuteChanged }
-    }
-
     # {muted {...} mentions {...}}, the two fields' values, from every chat
     # a policy was set for, every bookmarked room and every joined one, at
     # our own level for each (notify ownLevel). A room's XEP-0492 setting
@@ -1502,8 +1453,6 @@ tacky::type tacky_push {
         set muted {}
         set mentions {}
         set quiet {}
-        set sealed {}
-        set RoomModes [dict create]
         foreach chat $chats {
             set room [string match {*\?join} $chat]
             set bare [regsub {\?join$} $chat {}]
@@ -1552,8 +1501,6 @@ tacky::type tacky_push {
                     # server pushes the room as it always did.
                     if {$nick eq ""} continue
                     lappend mentions [list $at "$bare $nick"]
-                    dict set RoomModes $bare [$self Sealed $chat]
-                    if {[dict get $RoomModes $bare]} { lappend sealed [list $at "$bare $nick"] }
                 }
             }
         }
@@ -1563,7 +1510,7 @@ tacky::type tacky_push {
         set flag $SealedKnown
         if {$flag eq "unknown"} { set flag [dict getdef $KeptLists flag 0] }
         set lists [dict create muted [Latest $muted] mentions [Latest $mentions] quiet [Latest $quiet] \
-            nick $nick sealed [Latest $sealed] flag $flag]
+            nick $nick flag $flag]
         $self KeepLists $lists
         return $lists
     }

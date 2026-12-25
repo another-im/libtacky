@@ -864,7 +864,7 @@ test push-health-target-states \
         $::_client push set_target -serviceJid push.example.org -node bad
         answer [lindex [iqs enable] end 1]
         list $first [state bad] [state good]
-    } -result {{{serviceJid push.example.org node good public 0 state registered} {serviceJid push.example.org node waits public 0 state pending} {serviceJid push.example.org node bad public 0 state refused step enable condition not-acceptable reason {push is not allowed for this service} definitive 1}} registered registered}
+    } -result {{{serviceJid push.example.org node good public 0 sealedMentions 0 state registered} {serviceJid push.example.org node waits public 0 sealedMentions 0 state pending} {serviceJid push.example.org node bad public 0 sealedMentions 0 state refused step enable condition not-acceptable reason {push is not allowed for this service} definitive 1}} registered registered}
 
 test push-health-target-states-on-the-wire \
     {a frame's push target_states is answered with typed values} \
