@@ -23,6 +23,7 @@ set NODE_V https://ns.another.im/sync/0#verified
 proc oc_log {record} { lappend ::oc_log [dict get $record -text] }
 
 set oc_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
+    ::drafts_h::drawBeside
     set ::oc_log {}
     set ::oc_savedLogproc [jlog cget -logproc]
     set ::oc_savedLevel [jlog cget -defaultlevel]
