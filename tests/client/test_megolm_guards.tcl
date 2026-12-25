@@ -1383,4 +1383,24 @@ test guard-the-members-are-told-when-a-binding-is-vouched-for-late \
         lappend out [expr {[llength [::mgx::events matrix <Members>]] > 0}]
     } -result {0 1}
 
+test guard-our-next-line-lists-a-members-devices-once \
+    {a line to a chat of two whose key is shared already: each member's devices are listed once} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        c message send -chat $::mgx::ROMEO -body "one"
+        ::mgx::pump
+        c matrix state -jid $::mgx::ROMEO
+        set ::mgx::Listed {}
+        mock_rename ::tacky_matrix DevicesOf DevicesOf.real
+        mock_proc ::tacky_matrix DevicesOf {mxid} {
+            if {$self eq "::c.matrix"} { lappend ::mgx::Listed $mxid }
+            $self DevicesOf.real $mxid
+        }
+        try {
+            c message send -chat $::mgx::ROMEO -body "two"
+            ::mgx::pump
+        } finally { mock_rename ::tacky_matrix DevicesOf {}; mock_rename ::tacky_matrix DevicesOf.real DevicesOf }
+        list [lsort $::mgx::Listed] [llength [::mgx::wrote c event $::mgx::NS]]
+    } -result {{@juliet:capulet.lit @romeo:montague.lit} 2}
+
 cleanupTests
