@@ -1273,7 +1273,7 @@ test closemain-a-sealed-chat-message-names-its-sender-by-its-nick \
 # two apart by the ids and the stamp: the unlock's <Notify> for the sealed
 # message names the same ids and the same stamp as its <Sealed> did.
 test closemain-a-gateways-sealed-message-is-the-unlocks-notify-by-ids-and-stamp \
-    {a gateway's message (an id of its own, no origin-id, a <nick/>, our archive's stanza-id) kept by the call tier is told as <Sealed> with its name, and the unlock's <Notify> for it names the same id, server_id and timestamp} \
+    {a gateway's message (an id of its own, no origin-id, a <nick/>, our archive's stanza-id) kept by the call tier is told as <Sealed> with its name, the row the unlock files has the same id, server_id and timestamp, and is not told a second time by <Notify>} \
     {*}$tiers_env -body {
         closetest_open $K1 $K2
         callstate_ready alice@example.com
@@ -1294,13 +1294,53 @@ test closemain-a-gateways-sealed-message-is-the-unlocks-notify-by-ids-and-stamp 
         set ::closetest_wait 0
         after 200 {set ::closetest_wait 1}
         vwait ::closetest_wait
-        set notify [lindex [closetest_events notify <Notify>] 0]
-        list [dict get $sealed -name] [dict get $notify -nick] \
-            [expr {[dict get $sealed -id] eq [dict get $notify -id]}] \
-            [expr {[dict get $sealed -server_id] eq [dict get $notify -server_id]}] \
-            [expr {[dict get $sealed -timestamp] == [dict get $notify -timestamp]}] \
-            [dict get $notify -id] [dict get $notify -server_id]
-    } -result {{Ivan Petrov} {Ivan Petrov} 1 1 1 tg-1332845929-77 S77}
+        set row [lindex [lmap r [[t client alice@example.com] message messagestore rows 1332845929@telegram.example.com] {
+            if {[dict get $r kind] ne "message"} continue
+            set r
+        }] end]
+        list [dict get $sealed -name] [llength [closetest_events notify <Notify>]] \
+            [expr {[dict get $sealed -id] eq [dict get $row origin_id]}] \
+            [expr {[dict get $sealed -server_id] eq [dict get $row server_id]}] \
+            [expr {[dict get $sealed -timestamp] == [dict get $row timestamp]}] \
+            [dict get $row origin_id] [dict get $row server_id]
+    } -result {{Ivan Petrov} 0 1 1 1 tg-1332845929-77 S77}
+
+test closemain-told-by-the-call-tier-is-told-by-no-later-start \
+    {a line the call tier told of, one a push showed and one never told: the unlock and the full client's restart after it tell the last alone, once; locked and opened again, still nothing} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        t setting set -key messages_from_strangers -value 1
+        t setting set -key notify_delay_ms -value 0
+        callstate_ready alice@example.com
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        set line {{n} { j message -from bob@example.com/x -to alice@example.com -type chat -id o$n {
+            j body -body "line $n"
+            j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id S$n
+        } }}
+        $c conn feed [apply $line 1]
+        set out [list [llength [closetest_events notify <Sealed>]]]
+        t storage unlock -mainKey $K2
+        set f [t client alice@example.com]
+        $f notify told -chat bob@example.com -ids S2
+        set f [callstate_ready alice@example.com]
+        $f conn feed [apply $line 2]
+        $f conn feed [apply $line 3]
+        update
+        lappend out [lmap e [closetest_events notify <Notify>] { dict get $e -body }]
+        foreach _ {1 2} {
+            closetest_capture
+            t storage close_main
+            t storage unlock -mainKey $K2
+            set f [callstate_ready alice@example.com]
+            $f message messagestore rows bob@example.com
+            $f notify OnCatchupDone -jid bob@example.com
+            update
+            lappend out [llength [closetest_events notify <Notify>]]
+        }
+        lappend out [$f message messagestore unreadCount bob@example.com]
+    } -result {1 {{line 3}} 0 0 3}
 
 test closemain-what-changes-a-message-tells-nothing \
     {notify <Sealed> tells nothing of what changes a message already there -- a correction, a retraction (also moderated, also fastened), a reaction, each with a fallback body -- nor of a room's discussion history (a delay by the room); a room message delayed by anyone else is told, and a MUC/Sub event's wrapper tells nothing, so a room message is never counted twice} \
@@ -3762,6 +3802,9 @@ test hints-the-call-tiers-verdict-is-the-full-tiers \
                     dict getdef $e -quiet 0 }] 1] >= 0} { lappend call $name }
         }
         closetest_capture
+        # (told already, none is told again: the full tier asked without that)
+        mock_rename ::tacky_notify ToldBySealed ToldBySealed.real
+        mock_proc ::tacky_notify ToldBySealed {args} { return 0 }
         t storage unlock -mainKey $K2
         set f [callstate_ready alice@example.com]
         # The unknown room the contact invites to says it is one.
@@ -3776,6 +3819,8 @@ test hints-the-call-tiers-verdict-is-the-full-tiers \
         vwait ::closetest_wait
         set ids [concat [lmap e [closetest_events notify <Notify>] { dict get $e -id }] \
             [lmap e [closetest_events message <Mentioned>] { regsub {^s-} [dict get $e -id] {} }]]
+        mock_rename ::tacky_notify ToldBySealed {}
+        mock_rename ::tacky_notify ToldBySealed.real ToldBySealed
         set full {}
         foreach {name m} $cases { if {$name in $ids} { lappend full $name } }
         list $call [expr {$call eq $full ? "same" : $full}]

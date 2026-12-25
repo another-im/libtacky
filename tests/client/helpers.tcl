@@ -606,6 +606,55 @@ proc tacky_mam_fail {iq {condition remote-server-timeout} {type wait} {client ""
     update
 }
 
+# The account's archive as a server holds it: $archive is {ID US MESSAGE ...},
+# oldest first (US microseconds). Every MAM query not answered yet, to our own
+# archive, is answered from it by its `with`, `start`, `end`, RSM's <after/>,
+# <before/> and <max/>, until none is left or $most were. The JIDs asked `with`
+# ("" for the walk), in order.
+proc tacky_mam_serve {archive {most 100} {client ""}} {
+    if {$client eq ""} { set client $::_client }
+    set asked {}
+    while {[llength $asked] < $most} {
+        update
+        set iq ""
+        foreach s [$client conn get_written] {
+            if {[dict get $s tag] ne "iq" || [xsearch $s query -ns urn:xmpp:mam:2] eq ""
+                    || [xsearch $s -get @to] ne "" || [tacky_mam_answered $s]} continue
+            set iq $s
+            break
+        }
+        if {$iq eq ""} break
+        set q [lindex [xsearch $iq query -ns urn:xmpp:mam:2] 0]
+        set f {with "" start "" end ""}
+        foreach n [xsearch $q x field] { dict set f [xsearch $n -get @var] [xsearch $n value -get body] }
+        set hit {}
+        foreach {id us msg} $archive {
+            set with [dict get $f with]
+            if {$with ne "" && $with ni [list [jid bare [xsearch $msg -get @from]] [jid bare [xsearch $msg -get @to]]]} continue
+            if {[dict get $f start] ne "" && $us < [ParseTimestamp [dict get $f start]]} continue
+            if {[dict get $f end] ne "" && $us > [ParseTimestamp [dict get $f end]]} continue
+            lappend hit [list $id [j result -ns urn:xmpp:mam:2 -id $id {
+                j forwarded -ns urn:xmpp:forward:0 {
+                    j delay -ns urn:xmpp:delay -stamp [FormatTimestampISO $us]
+                    j #as-is $msg
+                }
+            }]]
+        }
+        set rsm [lindex [xsearch $q set -ns http://jabber.org/protocol/rsm] 0]
+        set max [xsearch $rsm max -get body]
+        if {$max eq ""} { set max 50 }
+        set after [xsearch $rsm after -get body]
+        if {$after ne ""} { set hit [lrange $hit [lsearch -exact -index 0 $hit $after]+1 end] }
+        set older [llength [xsearch $rsm before]]
+        set before [xsearch $rsm before -get body]
+        if {$before ne ""} { set hit [lrange $hit 0 [lsearch -exact -index 0 $hit $before]-1] }
+        set page [if {$older} {lrange $hit end-[expr {$max - 1}] end} else {lrange $hit 0 $max-1}]
+        lappend asked [dict get $f with]
+        tacky_mam_answer $iq [lmap h $page {lindex $h 1}] [expr {[llength $page] == [llength $hit] ? "true" : "false"}] $client
+    }
+    return $asked
+}
+
 # Answer with $answerCmd (called with the query appended) each query
 # $queryCmd returns while it is one not yet answered, until it returns ""
 # or one already answered: the run stops asking. A run still asking after

@@ -729,6 +729,11 @@ tacky::type tacky_message {
     # Our corrections a bounce may still name (edit, RevertEdit): stanza
     # id -> {chat target_ts edit_ts before at}, the newest EditSendsMax.
     variable EditSends {}
+    # Our retractions a bounce may still name (WireOp, RevertRetraction):
+    # stanza id -> {chat own before quiet at}, the newest EditSendsMax. The
+    # words in `before` go with the entry: when the room shows the
+    # retraction, or BounceWindowUs is over (NoteRetractSend).
+    variable RetractSends {}
     # XEP-0439: the action a peer last pressed of a message of ours, by
     # {chat message_id}, ActionPicksMax at most (ActionSelected); in memory
     # only, nothing stored.
@@ -777,6 +782,7 @@ tacky::type tacky_message {
         # channels (MyOccupantIdFor).
         $client bus subscribe $self mux:<Joined> [mymethod SettleProvisionalOwn]
         $client bus subscribe $self mux:<Left> [mymethod OnMuxLeft]
+        $client bus subscribe $self mucsub:<Subscribed> [mymethod OnMucsubListed]
         $client bus subscribe $self messagestore:<Inserted> [mymethod OnInserted]
         $client bus subscribe $self messagestore:<Inserted> [mymethod OnInsertedThreads]
         $client bus subscribe $self message:<Status> [mymethod OnOwnStatus]
@@ -957,6 +963,7 @@ tacky::type tacky_message {
         # none of it from before the previous session's last activity.
         set SessionStartUs [tacky::clock microseconds]
         set StreamUpUs $SessionStartUs
+        $self NoteFirstUp
         set DropUs ""
         set ResumeFloorUs ""
         # Not available at our bare JID until the initial presence, written
@@ -1278,7 +1285,10 @@ tacky::type tacky_message {
         }
         # The chats opened this run fill from their contacts' archives now
         # that ours has landed (gwhistory.tcl); not on a drop's settling.
-        if {$jid eq "" && $Live} { $gwhistory afterCatchup }
+        if {$jid eq "" && $Live} {
+            $gwhistory afterCatchup
+            $self AskAdmitted
+        }
         # The account's walk or a room's has ended: the next rooms in line
         # walk now.
         if {$jid eq "" || [dict exists $RoomWalking $jid]} {
@@ -2351,6 +2361,7 @@ tacky::type tacky_message {
     # one when this one left the chat with nothing to show and more is
     # there, else "".
     method FileChatPeek {chat page mamResult} {
+        if {[$self PageWithheld $chat $mamResult]} { return "" }
         set ChatPeeking 1
         try {
             lassign [$self IngestMamBatch $chat $mamResult] parsed toStore
@@ -3478,6 +3489,15 @@ tacky::type tacky_message {
                             if {[$self MucsubArchived $msgNode] ne ""} {
                                 set chatJid [jid norm [xsearch $msgNode -get @from]]?join
                                 set roomCopy 1
+                            } elseif {!$replay && [$self HoldUnlisted $resultNode $msgNode]} {
+                                set rts [$self FromServerClock [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
+                                if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
+                                    set archiveFloor $rts
+                                }
+                                if {$rts ne "" && ($archiveTop eq "" || $rts > $archiveTop)} {
+                                    set archiveTop $rts
+                                }
+                                continue
                             } elseif {[xsearch $msgNode -get @type] eq "groupchat"} {
                                 set peer [xsearch $msgNode -get [expr {$ownRow ? "@to" : "@from"}]]
                                 if {[jid valid $peer]} {
@@ -3531,7 +3551,8 @@ tacky::type tacky_message {
                         # ArchivedMention): the message itself, filed in its channel
                         # once the page is.
                         if {$fixedChatJid eq "" && !$ownRow && !$roomCopy && [$client has mux]
-                                && ![catch {$client mux ArchivedMention $fromBare $msgNode [expr {$FirstWalkRun ne ""}]} took]
+                                && ![catch {$client mux ArchivedMention $fromBare $msgNode [$self BeforeFirstUp \
+                                    [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]} took]
                                 && $took} {
                             set rts [$self FromServerClock [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
                             if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
@@ -3560,7 +3581,8 @@ tacky::type tacky_message {
                                 # them (a walk newest-first): kept until the run ends.
                                 if {!$replay} {
                                     $self HoldStranger $fromBare $resultNode
-                                    $self StrangerDropped add $fromBare
+                                    $self StrangerDropped add $fromBare \
+                                        [$self FromServerClock [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
                                 }
                             }
                             set rts [$self FromServerClock [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
@@ -3853,6 +3875,7 @@ tacky::type tacky_message {
         # A send from here on waits in the session's queue for the next
         # stream, which holds it whatever that stream offers.
         set Live 0
+        set DroppedAsking {}
         dict for {id st} $OpState { dict unset OpState $id deadline }
         $mds down
         $self NoteActivity 1
@@ -3953,6 +3976,8 @@ tacky::type tacky_message {
                 if {[$self ActionBounced $chatJid $id $condition [dict get $serr text]]} return
                 # A correction of ours refused: the row back as it was.
                 if {[$self RevertEdit $chatJid $id $condition [dict get $serr text]]} return
+                # A retraction of ours refused: the message is there still.
+                if {[$self RevertRetraction $chatJid $id $condition [dict get $serr text]]} return
                 # The server's own words, when it gave any, are kept with it.
                 $self MarkOutgoingFailed $chatJid $id $condition 1 [dict get $serr text]
             }
@@ -3974,7 +3999,9 @@ tacky::type tacky_message {
         # not, so the stranger is told exactly once and exactly so.
         if {!$isOwn && [$self StrangerBlocked $fromBare $stanza]} {
             jlog debug "message from $fromBare dropped: no subscription and messages_from_strangers is off"
-            $self StrangerDropped add $fromBare
+            set at [$self ServerDelay $stanza]
+            $self StrangerDropped add $fromBare \
+                [expr {$at eq "" ? [tacky::clock microseconds] : [$self FromServerClock $at]}]
             $client emit message <Blocked> -from $fromBare -reason stranger
             return
         }
@@ -4025,6 +4052,8 @@ tacky::type tacky_message {
     # $selfChat again (a reaction or a correction to ourselves has no row
     # under its id), which fails nothing that is not there.
     method OwnBounceChat {selfChat id} {
+        set chat [$self PatchSendChat $id]
+        if {$chat ne ""} { return $chat }
         if {[$messagestore rowByOwnId $selfChat $id] ne ""} { return $selfChat }
         set chats [$messagestore ownIdChats $id \
             [expr {[tacky::clock microseconds] - $BounceWindowUs}]]
@@ -4196,6 +4225,7 @@ tacky::type tacky_message {
         # not out yet go from there.
         dict for {id r} $ReactionSends { if {[dict get $r chat] eq $from} { dict set ReactionSends $id chat $to } }
         dict for {id e} $EditSends { if {[dict get $e chat] eq $from} { dict set EditSends $id chat $to } }
+        dict for {id e} $RetractSends { if {[dict get $e chat] eq $from} { dict set RetractSends $id chat $to } }
         dict for {o v} $Held { if {[lindex $v 0] eq $from} { dict set Held $o [lreplace $v 0 0 $to] } }
         dict unset PmSeen $from
         dict unset PmSeen $to
@@ -4340,6 +4370,80 @@ tacky::type tacky_message {
         return
     }
 
+    # A MUC/Sub event our archive keeps (MucsubArchived) from a room the
+    # stored subscriptions do not list: a channel made, or subscribed to from
+    # another device, while this one was away. The walk reads it before the
+    # service has said what we are subscribed to. Kept beside until it lists
+    # the room (OnMucsubListed), by the archive's id, over sessions, never
+    # longer than the process: UnlistedMax, a quarter of it for rooms nothing
+    # here speaks for (mucsub Ask, which also asks a service no connect does).
+    # 1 when kept; the room's own archive has it in any case.
+    typevariable UnlistedMax 256
+    variable Unlisted {}
+    method HoldUnlisted {resultNode msgNode} {
+        set from [xsearch $msgNode -get @from]
+        if {![jid valid $from] || [jid resource $from] ne "" || [jid username $from] eq ""
+                || ![llength [xsearch $msgNode event -ns http://jabber.org/protocol/pubsub#event \
+                    items @node urn:xmpp:mucsub:nodes:messages]]} { return 0 }
+        set room [jid norm $from]
+        if {[catch {$client muc Subscribed $room} sub] || $sub} { return 0 }
+        set ours [expr {![catch {$client mucsub Ask $room} known] && $known}]
+        if {[dict size $Unlisted] >= ($ours ? $UnlistedMax : $UnlistedMax / 4)} { return 0 }
+        dict set Unlisted [xsearch $resultNode -get @id] [list $room $resultNode]
+        jlog debug "MAM: an event of $room, which our subscriptions do not list yet, is kept"
+        return 1
+    }
+
+    # mucsub:<Subscribed>: what was kept of the room is filed as its page
+    # would have, once its disco#info is in, and told as the walk tells it.
+    method OnMucsubListed {args} {
+        set room [dict get $args -jid]
+        set nodes {}
+        dict for {id held} $Unlisted {
+            if {[lindex $held 0] ne $room} continue
+            lappend nodes [lindex $held 1]
+            dict unset Unlisted $id
+        }
+        if {[llength $nodes]} {
+            $self RoomInfoFirst [mymethod FileListed] [dict create messages $nodes complete 0]
+        }
+    }
+    # The service $service has said which rooms we are subscribed to: of
+    # any other room of its what was kept is not ours.
+    method DropUnlisted {service rooms} {
+        dict for {id held} $Unlisted {
+            set room [lindex $held 0]
+            if {[jid domain $room] eq $service && $room ni $rooms} { dict unset Unlisted $id }
+        }
+    }
+    method FileListed {mamResult} {
+        dict for {jid n} [lindex [$self CatchupPage $mamResult "" "" 0 "" 1] 0] {
+            $client emit message <CatchupDone> -jid $jid -count $n
+        }
+    }
+
+    # When the account's first session here came up (our clock, us; "" before
+    # it), kept in the store. What the archive's first reading brings from
+    # before that is history. The reading itself says nothing of it: one
+    # that found an empty archive is made again at every session, until there
+    # is a row to walk on from.
+    variable FirstUpUs ""
+    method NoteFirstUp {} {
+        if {$FirstUpUs ne ""} return
+        set acc [$client account_id]
+        catch {set FirstUpUs [[$client store] module_get_text $acc message first_up]}
+        if {[string is entier -strict $FirstUpUs]} return
+        set FirstUpUs [tacky::clock microseconds]
+        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text $acc message first_up $FirstUpUs]]}
+    }
+    # Whether an archived message stamped $stamp (the server's) is history of
+    # a device's first reading: told as nothing new.
+    method BeforeFirstUp {stamp} {
+        if {$FirstWalkRun eq ""} { return 0 }
+        set ts [$self FromServerClock [ParseTimestamp $stamp]]
+        expr {$ts eq "" || $FirstUpUs eq "" || $ts < $FirstUpUs}
+    }
+
     # The held results of the senders $jids, in the order they came, and
     # forgotten; {} when the run in flight held none of theirs.
     method TakeStrangerHeld {jids} {
@@ -4373,6 +4477,67 @@ tacky::type tacky_message {
         $self StrangerBlocked $fromBare $msgNode
     }
 
+    # Whether a page of our archive asked for the one-to-one chat $chatJid
+    # alone (the chat opened, a jump, a search, a message by its id) is a
+    # stranger's, by the walk's rule: nothing of it is filed then, and the
+    # JID is remembered (StrangerDropped), so that all of it is asked for
+    # once they are no stranger (AskDropped). Not where the page shows we
+    # wrote to them, says of one message that its sender is a contact (a mail
+    # gateway), or the chat has words here already: that chat is read as any.
+    variable PageAdmits {}
+    method PageWithheld {chatJid mamResult} {
+        set results [dict getdef $mamResult messages {}]
+        if {![llength $results] || [IsMucChatJid $chatJid] || [dict exists $PageAdmits $chatJid]
+                || [catch {jid norm [jid bare $chatJid]} bare]} { return 0 }
+        set me [jid norm [jid bare [$client cget -jid]]]
+        if {$bare eq $me || [$messagestore hasSaid $chatJid]} { return 0 }
+        set withheld 0
+        set since ""
+        set admit [dict exists [$self OwnRecipients $results $me] $bare]
+        if {!$admit} {
+            foreach r $results {
+                set msg [$client ingressAddresses [lindex [xsearch $r forwarded -ns urn:xmpp:forward:0 message] 0]]
+                if {$msg eq "" || [jid norm [jid bare [xsearch $msg -get @from]]] ne $bare} continue
+                set withheld [$self StrangerBlocked $bare $msg]
+                if {!$withheld} { set admit 1; break }
+                set at [$self FromServerClock [ParseTimestamp \
+                    [xsearch $r forwarded -ns urn:xmpp:forward:0 delay -ns urn:xmpp:delay -get @stamp]]]
+                if {$at ne "" && ($since eq "" || $at < $since)} { set since $at }
+            }
+        }
+        if {$admit} { dict set PageAdmits $chatJid 1 }
+        if {$withheld} {
+            jlog debug "MAM: a page of $chatJid held back: a stranger's, and messages_from_strangers is off"
+            $self StrangerDropped keep $bare $since
+        }
+        return $withheld
+    }
+
+    # A stranger's newest page was held back (OnFetch): whether an older one
+    # shows we wrote to them, MaxFillPages at most. If so the chat is read as
+    # it was asked for ($ask: QueryServer's arguments), else the answer is
+    # that there is nothing.
+    method ReadPastWithheld {ask direction page mamResult} {
+        lassign $ask chatJid before after limit callback onerror tag
+        if {[dict exists $mamResult error]} {
+            set next ""
+        } elseif {![$self PageWithheld $chatJid $mamResult]
+                && ([dict exists $PageAdmits $chatJid] || [$messagestore hasSaid $chatJid])} {
+            $self QueryServer {*}$ask
+            return
+        } else {
+            set next [if {[dict get $mamResult complete] || $page >= $MaxFillPages} {} else {
+                dict getdef $mamResult [expr {$direction eq "older" ? "first" : "last"}] ""}]
+        }
+        if {![$self TagLive $tag]} return
+        if {$next eq ""} {
+            {*}$callback [dict get [$self GetLocal $chatJid $before $after $limit [lindex $ask 9]] messages]
+            return
+        }
+        $client mam queryChat $chatJid -max $limit [expr {$direction eq "older" ? "-before" : "-after"}] $next \
+            -command [mymethod ReadPastWithheld $ask $direction [expr {$page + 1}]]
+    }
+
     # Whether a carrier ("Carriers") took a stranger's archived message for
     # one of a group of ours, and filed it there.
     method CarrierAdmitted {chatJid resultNode msgNode} {
@@ -4401,11 +4566,16 @@ tacky::type tacky_message {
     # list gives up the JID dropped least recently, and at most
     # StrangerDroppedPerHour new JIDs are taken in an hour, so a flood from
     # rotating JIDs cannot push out the one who wrote before it.
-    #   add J | remove J | has J -> 0/1 | list
-    method StrangerDropped {op {jid ""}} {
+    # One whose chat the user opened (`keep`, PageWithheld) is taken past the hour's.
+    #
+    # Beside each JID stands the stamp of the first of theirs dropped (our
+    # clock, us), from which AskDropped reads: under a key of its own
+    # (stranger_since), a JID an older build kept having none ("").
+    #   add J AT | keep J AT | remove J | has J -> 0/1 | since J -> AT | list
+    method StrangerDropped {op {jid ""} {at ""}} {
         set acc [$client account_id]
         if {!$StrangerRead} {
-            # In memory a dict, JID -> 1 in the list's order: a JID found
+            # In memory a dict, JID -> stamp in the list's order: a JID found
             # and moved to the newest end in place, where a list was
             # searched and built again for every dropped stanza. The store
             # keeps the list.
@@ -4413,16 +4583,23 @@ tacky::type tacky_message {
                 set stored {}
             }
             set StrangerList [dict create]
-            foreach j $stored { dict set StrangerList $j 1 }
+            if {[catch {[$client store] module_get_text $acc message stranger_since} since]
+                    || [catch {dict size $since}]} { set since {} }
+            foreach j $stored { dict set StrangerList $j [dict getdef $since $j ""] }
             set StrangerRead 1
         }
         switch $op {
             list { return [dict keys $StrangerList] }
             has { return [dict exists $StrangerList $jid] }
-            add {
+            since { return [dict getdef $StrangerList $jid ""] }
+            keep - add {
                 if {[dict exists $StrangerList $jid]} {
+                    set since [dict get $StrangerList $jid]
+                    set earlier [expr {$at ne "" && ($since eq "" ? $op eq "keep" : $at < $since)}]
                     dict unset StrangerList $jid
-                    dict set StrangerList $jid 1
+                    dict set StrangerList $jid [if {$earlier} {set at} else {set since}]
+                    if {!$earlier} return
+                    $self StrangerListKeep
                     return
                 }
                 set now [tacky::clock seconds]
@@ -4430,12 +4607,12 @@ tacky::type tacky_message {
                     if {$now - $t >= 3600} continue
                     set t
                 }]
-                if {[llength $StrangerTaken] >= $StrangerDroppedPerHour} {
+                if {$op eq "add" && [llength $StrangerTaken] >= $StrangerDroppedPerHour} {
                     jlog debug "stranger rule: $jid not remembered, $StrangerDroppedPerHour new JIDs taken this hour"
                     return
                 }
                 lappend StrangerTaken $now
-                dict set StrangerList $jid 1
+                dict set StrangerList $jid $at
                 while {[dict size $StrangerList] > $StrangerDroppedMax} {
                     DropOldestKey StrangerList
                 }
@@ -4445,8 +4622,13 @@ tacky::type tacky_message {
                 dict unset StrangerList $jid
             }
         }
-        catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
-            $acc message stranger_dropped [dict keys $StrangerList]]]}
+        $self StrangerListKeep
+    }
+    method StrangerListKeep {} {
+        set acc [$client account_id]
+        catch {[$client store] commit [list \
+            [::tacky::core::storage::op_module_put_text $acc message stranger_dropped [dict keys $StrangerList]] \
+            [::tacky::core::storage::op_module_put_text $acc message stranger_since $StrangerList]]}
     }
 
     # roster <Changed>: a JID StrangerDropped holds, now a contact, has its
@@ -4464,11 +4646,29 @@ tacky::type tacky_message {
         }]
         foreach jid $jids {
             if {![$self StrangerDropped has $jid]} continue
-            if {[string first @ $jid] < 0} {
-                if {![$self KnownDomain $jid]} continue
-            } elseif {[catch {$client roster subscription -jid $jid} sub] || $sub ni {to from both}} continue
-            $self AskDropped $jid
+            if {[$self Admits $jid]} { $self AskDropped $jid }
         }
+    }
+
+    # Whether the user has said yes to $jid, whom the rule kept out: a
+    # contact, or asked to be one, or written to; a carrier's contact (a mail
+    # correspondent); a bare domain that is known now. Strangers let in
+    # altogether (messages_from_strangers) are no yes to one.
+    method Admits {jid} {
+        if {[string first @ $jid] < 0} { return [$self KnownDomain $jid] }
+        if {![catch {$client roster subscription -jid $jid} sub] && $sub in {to from both}} { return 1 }
+        if {![catch {$client roster askedFor $jid} asked] && $asked} { return 1 }
+        if {[$messagestore hasOwn $jid]} { return 1 }
+        foreach mod $Carriers {
+            if {![catch {$client $mod Vouches $jid} known] && $known} { return 1 }
+        }
+        return 0
+    }
+
+    # The account's walk is over: a yes given while there was no connection,
+    # before a restart, or whose answer never came.
+    method AskAdmitted {} {
+        foreach jid [$self StrangerDropped list] { if {[$self Admits $jid]} { $self AskDropped $jid } }
     }
 
     # Our server's list, a bookmark or a room join came: the same for the
@@ -4479,12 +4679,68 @@ tacky::type tacky_message {
         }
     }
 
+    # $jid is no stranger now: all the rule held back of theirs is read from
+    # our archive, from the first line it dropped (DroppedMarginUs before it:
+    # its stamp may be our clock's) up to now, oldest first, whatever the chat
+    # holds by then; rows here already are the archive's duplicates. With no
+    # such stamp, an older build's, the newest page. The JID stays in the list
+    # until the last page is filed, and what cannot be asked now is asked
+    # after the next walk (AskAdmitted).
+    typevariable DroppedMarginUs 120000000
+    typevariable DroppedPagesMax 40
+    # jid -> the run asking for them
+    variable DroppedAsking {}
+    variable DroppedSeq 0
     method AskDropped {jid} {
-        # Asked on a live stream only; held until then.
-        if {!$Live || $AccountArchive eq "0"} return
-        $self StrangerDropped remove $jid
+        if {!$Live || $AccountArchive eq "0" || [dict exists $DroppedAsking $jid]
+                || ![$self StrangerDropped has $jid]} return
         jlog debug "$jid is no stranger now: asking the archive for what the stranger rule dropped"
-        $self QueryServer $jid "" "" 50 list list "" 0 0
+        dict set DroppedAsking $jid [incr DroppedSeq]
+        set since [$self StrangerDropped since $jid]
+        set q [if {$since eq ""} {list -max 50 -before ""} else {
+            list -max $ForwardPageMax -start [FormatTimestampISO [$self ToServerClock [expr {$since - $DroppedMarginUs}]]]
+        }]
+        $client mam queryChat $jid {*}$q -command [mymethod OnDropped $jid $DroppedSeq $q 1 0]
+    }
+
+    method OnDropped {jid run q page count mamResult} {
+        if {[dict getdef $DroppedAsking $jid ""] ne $run} return
+        if {[dict exists $mamResult error]} {
+            dict unset DroppedAsking $jid
+            jlog inform "what the stranger rule dropped of $jid did not come\
+                ([dict getdef $mamResult error_condition ""]); asked again after the next walk"
+            return
+        }
+        lassign [$self IngestMamBatch $jid $mamResult] parsed toStore
+        if {[llength $toStore]} {
+            # (a page's first line at the stamp of the last page's end is its younger)
+            set toStore [$self MarkOlderThanStored $jid $mamResult $toStore [expr {$page > 1 ? 9223372036854775807 : ""}]]
+            set in [dict get [$messagestore store $toStore] inserted]
+            $self FlushRuns
+            incr count [llength $in]
+            if {[llength $in]} { $self EmitTail $jid }
+        }
+        set span [$self StoredSpan $jid $parsed]
+        $self SweepFetchedSpan $jid $span
+        set last [dict getdef $mamResult last ""]
+        set more [expr {![dict get $mamResult complete] && $last ne "" && [llength [dict get $mamResult messages]]}]
+        if {![dict exists $q -start]} {
+            if {$more} { $self PlaceFarEdgeHole $jid $span older }
+            set more 0
+        } elseif {$more && $page < $DroppedPagesMax} {
+            $client mam queryChat $jid {*}$q -after $last \
+                -command [mymethod OnDropped $jid $run $q [expr {$page + 1}] $count]
+            return
+        }
+        dict unset DroppedAsking $jid
+        $self StrangerDropped remove $jid
+        if {$more && [llength $span]} {
+            # The rest is asked for after the next walk.
+            $self PlaceFarEdgeHole $jid $span newer
+            $self StrangerDropped keep $jid [dict get [lindex $span end] timestamp]
+        }
+        catch {$mds resolve $jid}
+        if {$count} { $client emit message <CatchupDone> -jid $jid -count $count }
     }
 
     # Whether the stranger rule drops a stanza from $fromBare (see OnMessage);
@@ -5230,6 +5486,10 @@ tacky::type tacky_message {
         # TrustedStamp believes says so; a <delay/> is the sender's to
         # write, and any sender's would otherwise silence its own ring.
         dict set verdict delayed $delayed
+        if {[dict exists $stanza room_archived]} { dict set verdict archived 1 }
+        # The copy of a mention (mux.tcl FileMention) of a message that came
+        # another way first, where nothing said whom it names.
+        if {[dict getdef $stanza mentions_us 0] && ![dict exists $stanza room_quiet]} { dict set verdict names_us 1 }
         # From a new device's first reading of the archive (mux.tcl
         # ArchivedMention): history, in its place and told as nothing new.
         if {[dict exists $stanza room_quiet] && [dict get $verdict verdict] eq "new"} {
@@ -5493,7 +5753,7 @@ tacky::type tacky_message {
                 [mymethod OnSubscribedRoomMessage $room $stanza 1]} held] && $held} {
             return
         }
-        set copy [dict filter $stanza key mentions_us room_stamp room_quiet]
+        set copy [dict filter $stanza key mentions_us room_stamp room_quiet room_archived]
         set stanza [$client omemo decryptRoomMessage $room $stanza]
         if {$stanza eq ""} return
         # (what the copy said beside the message, which decrypting leaves out)
@@ -6073,6 +6333,10 @@ tacky::type tacky_message {
                 if {[dict getdef $verdict sid_filled 0]} {
                     $self TellServerId $chatJid [dict get $verdict stored_ts]
                 }
+                if {[dict getdef $verdict names_us 0]} {
+                    $self NamedAfterAll $chatJid [dict get $verdict stored_ts] \
+                        [dict getdef $verdict archived 0]
+                }
                 # The server's copy of a row stored at a wake (its
                 # <delay/> trusted: the flush, the resumed queue).
                 if {[dict getdef $verdict delayed 0]} { $self Relocate $chatJid $verdict }
@@ -6097,7 +6361,8 @@ tacky::type tacky_message {
                 if {[llength $confirmed] > 0} {
                     $self HandleConfirmation $chatJid $confirmed
                 } else {
-                    $self HandleInsertion $chatJid [dict get $result inserted]
+                    set NewArchived [dict getdef $verdict archived 0]
+                    try { $self HandleInsertion $chatJid [dict get $result inserted] } finally { set NewArchived 0 }
                     $self NoteElsewhere $chatJid [dict get $result inserted]
                     # Someone else's group call invite, arriving now: a ring.
                     set inv [dict getdef $msg invite ""]
@@ -7040,6 +7305,27 @@ tacky::type tacky_message {
     # from HandleOwnMarker. Archive pages are history and say nothing
     # about now; and a carbon the server held (a resumed queue, the offline
     # flush) is from when its row is stamped, which notify weighs.
+    # The row at $ts, which came as naming nobody of us, does name us: counted
+    # so, and told once, by the rules of a new message (notify OnNew).
+    method NamedAfterAll {chatJid ts late} {
+        set row [$messagestore rowAt $chatJid $ts]
+        if {$row eq "" || [dict get $row own_id] ne "" || [dict get $row retracted]
+                || ![$messagestore setMentionsMe $chatJid $ts 1]} return
+        $client emit message <OwnRead> -jid $chatJid \
+            -timestamp [dict get [$messagestore ownRead $chatJid] read_ts]
+        set msg [lindex [$messagestore get ids $chatJid [list $ts]] 0]
+        if {$msg eq ""} return
+        $self EmitTail $chatJid
+        set NewArchived $late
+        try { $client notify OnNew -jid $chatJid -message $msg } finally { set NewArchived 0 }
+    }
+
+    # Whether the row being told as <New> came from our archive (DispatchLive,
+    # a mention's copy): notify holds its alert for our other devices' read
+    # points, as it does a catch-up's.
+    variable NewArchived 0
+    method NewIsArchived {} { return $NewArchived }
+
     method NoteElsewhere {chatJid inserted} {
         if {[llength $inserted] == 0} return
         set dbMsg [lindex [$messagestore get ids $chatJid $inserted] 0]
@@ -11779,6 +12065,7 @@ tacky::type tacky_message {
         if {$condition eq "unknown"} { set condition delivery }
         if {[$self RevertReaction $chat $id $condition $text]} { return 1 }
         if {[$self RevertEdit $chat $id $condition $text]} { return 1 }
+        if {[$self RevertRetraction $chat $id $condition $text]} { return 1 }
         set row [$messagestore rowByOwnId $chat $id]
         if {$row eq ""} { return 0 }
         if {[dict get $row server_status] ni {pending ""}} { return 1 }
@@ -12342,7 +12629,10 @@ tacky::type tacky_message {
     # The change $id written, as $stanza.
     method WireOp {id stanza} {
         set op [dict get $Ops $id]
-        if {[dict get $op kind] eq "edit"} { $self NoteEditSend $id $op }
+        switch [dict get $op kind] {
+            edit { $self NoteEditSend $id $op }
+            retract { $self NoteRetractSend $id $op }
+        }
         $self OpIsWired $id $stanza
         try {
             $client write $stanza
@@ -12386,7 +12676,7 @@ tacky::type tacky_message {
         set op [dict get $Ops $id]
         set chatJid [dict get $op chat]
         if {[dict get $op kind] eq "edit" && [$self RevertEdit $chatJid $id $condition $text]} return
-        if {[dict get $op kind] eq "retract"} { $self RevertRetraction $id $condition $text; return }
+        if {[dict get $op kind] eq "retract"} { $self RevertRetraction $chatJid $id $condition $text; return }
         jlog warn "message: a change ([dict get $op kind]) in $chatJid not sent ($condition): $text"
         $self DropOp $id
     }
@@ -12411,6 +12701,7 @@ tacky::type tacky_message {
         if {![dict size $Ops] && ![dict size $HeldReactions]} return
         foreach id $ids {
             if {$id eq ""} continue
+            if {[dict exists $RetractSends $id]} { dict set RetractSends $id at [tacky::clock microseconds] }
             # A bounce has its time from here.
             if {[dict exists $EditSends $id]} { dict set EditSends $id at [tacky::clock microseconds] }
             if {[dict exists $ReactionSends $id]} { dict set ReactionSends $id at [tacky::clock microseconds] }
@@ -12422,6 +12713,15 @@ tacky::type tacky_message {
     # A stanza from the archive or a room, by its ids {server own origin}: an
     # id of ours, drawn at random, is on it only when it went.
     method ChangesSeen {ids} {
+        # A retraction the room shows stands, whatever a copy of it meets. (A
+        # one-to-one one in our archive may be refused yet by the peer's server.)
+        if {[dict size $RetractSends]} {
+            foreach id [lrange $ids 1 2] {
+                if {[dict exists $RetractSends $id] && [IsRoomChatJid [dict get $RetractSends $id chat]]} {
+                    dict unset RetractSends $id
+                }
+            }
+        }
         if {![dict size $Ops] && ![dict size $HeldReactions]} return
         $self ChangesDone [lsort -unique [lrange $ids 1 2]]
     }
@@ -13401,6 +13701,18 @@ tacky::type tacky_message {
         if {$id eq "" || $roomJid eq "" || ![$client has muc]} { return 0 }
         # A press of ours to an occupant (select_action): no row to fail, told.
         if {[$self ActionPmBounced $roomJid $fromNick $stanza]} { return 1 }
+        # A correction or a retraction of one: undone, whoever the error is
+        # from, the room or the occupant.
+        set chat [$self PatchSendChat $id]
+        if {$chat ne "" && [IsMucChatJid $chat] && ![IsRoomChatJid $chat]
+                && [jid norm [jid bare $chat]] eq $roomJid
+                && ($fromNick eq "" || [jid resource $chat] eq $fromNick)} {
+            set serr [stanza_error $stanza]
+            set condition [dict get $serr condition]
+            if {$condition eq "unknown"} { set condition delivery }
+            if {[$self RevertEdit $chat $id $condition [dict get $serr text]]
+                    || [$self RevertRetraction $chat $id $condition [dict get $serr text]]} { return 1 }
+        }
         set chat ""
         foreach c [$messagestore ownIdChats $id \
                 [expr {[tacky::clock microseconds] - $BounceWindowUs}]] {
@@ -14675,6 +14987,13 @@ tacky::type tacky_message {
             || ([dict exists $Held [dict get $row own_id]] && [dict get $row raw_xml] eq "")}
     }
 
+    # The chat of our correction or retraction $id, "" for no such one.
+    method PatchSendChat {id} {
+        foreach d [list $EditSends $RetractSends $Ops] {
+            if {[dict exists $d $id]} { return [dict get $d $id chat] }
+        }
+    }
+
     # Our correction $id is with the session: what a bounce of it undoes.
     method NoteEditSend {id op} {
         set row [$messagestore rowByOwnId [dict get $op chat] [dict get $op own]]
@@ -14724,26 +15043,57 @@ tacky::type tacky_message {
         return 1
     }
 
-    # Our retraction $id did not go and will not: the row reads again as it
-    # did, told as RevertEdit tells it. Where its words are gone (kept in
-    # memory by an earlier run) it stays a tombstone, and is told all the same.
-    method RevertRetraction {id condition text} {
-        set op [dict get $Ops $id]
-        set chatJid [dict get $op chat]
-        set before [dict getdef $op before [dict getdef $OpWords $id {}]]
-        $self DropOp $id
-        jlog warn "message: a retraction in $chatJid not sent ($condition): $text"
-        set row [$messagestore rowByOwnId $chatJid [dict getdef $op own ""]]
-        if {$row eq "" || ![dict get $row retracted]} return
+    # Our retraction $id is with the session: what a bounce of it undoes.
+    method NoteRetractSend {id op} {
+        set own [dict getdef $op own ""]
+        if {$own eq ""} return
+        set now [tacky::clock microseconds]
+        dict for {old e} $RetractSends {
+            if {[dict get $e at] < $now - $BounceWindowUs} { dict unset RetractSends $old }
+        }
+        dict set RetractSends $id [dict create chat [dict get $op chat] own $own \
+            before [dict getdef $op before [dict getdef $OpWords $id {}]] \
+            quiet [dict getdef $op quiet 0] at $now]
+        if {[dict size $RetractSends] > $EditSendsMax} { DropOldestKey RetractSends }
+    }
+
+    # Our retraction $id did not go and will not, or was refused (an error
+    # naming it from the chat it went to, within BounceWindowUs): the row
+    # reads again as it did, told as RevertEdit tells it. Where its words are
+    # gone (kept in memory by an earlier run) it stays a tombstone, and is
+    # told all the same. Nothing where a moderator took the message back
+    # meanwhile, or the room has shown the retraction (ChangesSeen). The copy
+    # our archive keeps of a refused one is not applied when it is read
+    # (ReadPatch), by its id, an alias of the row. 1 when $id was such a
+    # retraction, else 0.
+    method RevertRetraction {chatJid id condition text} {
+        set late 1
+        if {[dict exists $Ops $id] && [dict get $Ops $id kind] eq "retract"
+                && [string equal -nocase [dict get $Ops $id chat] $chatJid]} {
+            $self NoteRetractSend $id [dict get $Ops $id]
+            $self DropOp $id
+            set late 0
+        }
+        if {![dict exists $RetractSends $id]} { return [expr {!$late}] }
+        set e [dict get $RetractSends $id]
+        if {[string tolower [dict get $e chat]] ne [string tolower $chatJid]} { return 0 }
+        dict unset RetractSends $id
+        if {$late && [dict get $e at] < [tacky::clock microseconds] - $BounceWindowUs} { return 1 }
+        jlog warn "message: a retraction in $chatJid not sent, or refused ($condition): $text"
+        set row [$messagestore rowByOwnId $chatJid [dict get $e own]]
+        if {$row eq "" || ![dict get $row retracted] || [dict get $row moderated_by] ne ""} { return 1 }
         set ts [dict get $row timestamp]
+        set before [dict get $e before]
         if {[llength $before] && [$messagestore revertRetractAt $chatJid $ts $before] ne ""} {
+            $messagestore addAlias $chatJid $id [dict get $e own]
             # A caption's words are its media row's.
             set at [dict getdef $row attached_ts 0]
             $self EmitMessagePatch $chatJid [if {$at ne "" && $at != 0} {string cat $at} else {string cat $ts}]
         }
-        if {[dict getdef $op quiet 0]} return
+        if {[dict get $e quiet]} { return 1 }
         $client emit message <EditRefused> -jid $chatJid -timestamp $ts -change retract \
             -condition $condition -error [if {$text ne ""} {string cat $text} else {string cat $condition}]
+        return 1
     }
 
     # retract -chat $chatJid -id $id
@@ -16782,6 +17132,12 @@ tacky::type tacky_message {
             return
         }
 
+        if {[$self PageWithheld $chatJid $mamResult]} {
+            $self ReadPastWithheld [list $chatJid $before $after $limit $callback $onerror $tag \
+                $wasBounded $attempt $scope] $direction 1 $mamResult
+            return
+        }
+
         # Only `new` messages are stored; `parsed` keeps every verdict
         # (each carries a timestamp) so the hole ops below still span the
         # true archive range.
@@ -17045,6 +17401,7 @@ tacky::type tacky_message {
             return
         }
 
+        if {[$self PageWithheld $chatJid $mamResult]} { dict set mamResult messages {} }
         lassign [$self IngestMamBatch $chatJid $mamResult] parsed toStore
         if {[llength $toStore] > 0} {
             $messagestore store $toStore
@@ -17083,7 +17440,7 @@ tacky::type tacky_message {
                 if {$id ne "" && $id in $have} { lappend keep $r; break }
             }
         }
-        if {![llength $keep]} return
+        if {![llength $keep] || [$self PageWithheld $chatJid [dict create messages $keep]]} return
         lassign [$self IngestMamBatch $chatJid [dict create messages $keep]] parsed toStore
         if {[llength $toStore]} {
             $messagestore store $toStore
@@ -17564,6 +17921,7 @@ tacky::type tacky_message {
 
     method SearchIngest {chatJid mamResult} {
         set messages {}
+        if {[$self PageWithheld $chatJid $mamResult]} { return {} }
         foreach resultNode [dict get $mamResult messages] {
             set r [$self ParseResultNode $resultNode $chatJid]
             set verdict [dict get $r verdict]
@@ -19046,6 +19404,13 @@ tacky::type tacky_message {
             return [dict create verdict drop timestamp $ts]
         }
         if {$retract ne ""} {
+            # Our own that was refused (RevertRetraction): the message stands.
+            if {![IsRoomChatJid $chatJid] && [lindex $ids 1] ne ""
+                    && [$messagestore aliasOf $chatJid [lindex $ids 1]] ne ""} {
+                return [dict create verdict drop timestamp $ts]
+            }
+            # (The archive's copy of one still out says no more than we know.)
+            if {[dict exists $RetractSends [lindex $ids 1]]} { dict set retract ours [lindex $ids 1] }
             return [dict create verdict retract timestamp $ts {*}$retract]
         }
         set sources [$self ParseLateSources $chatJid $msgNode]
@@ -20284,6 +20649,12 @@ tacky::type tacky_message {
         set targetTs [$self Retract $chatJid $rowTs [dict get $verdict timestamp] $by $reason]
         # Taken back by this one, whatever becomes of ours that waits.
         if {$row ne "" && [dict get $row own_id] ne ""} {
+            dict for {id e} $RetractSends {
+                if {[dict get $e chat] eq $chatJid && [dict get $e own] eq [dict get $row own_id]
+                        && [dict getdef $verdict ours ""] ne $id} {
+                    dict unset RetractSends $id
+                }
+            }
             dict for {id op} $Ops {
                 if {[dict get $op kind] ne "retract" || [dict get $op chat] ne $chatJid
                         || [dict getdef $op own ""] ne [dict get $row own_id]} continue
@@ -20333,6 +20704,10 @@ tacky::type tacky_message {
                 [dict get $row wire_id]]
             # A caption: FoldCaption reads the whole row, as it was stored.
             set caption [expr {[dict get $row attach_to] ne "" && [dict get $row attached_ts] == 0}]
+            # Our word to a stranger is the yes to theirs.
+            if {[dict get $row own_id] ne "" && ![IsMucChatJid $chatJid] && [$self StrangerDropped has $chatJid]} {
+                tacky::clock after idle [list catch [mymethod AskDropped $chatJid]]
+            }
             if {$caption} { set row [$messagestore rowAt $chatJid $ts] }
             if {$patches} {
                 $self ApplyPendingPatches $chatJid $ts $ids 1

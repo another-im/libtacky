@@ -3567,7 +3567,8 @@ test mux-our-own-mention's-copy-does-not-name-us \
 
 # A page of the account's archive with STANZAS, as a catch-up after an absence
 # files it; FIRST 1: a new device's first reading.
-proc mention_page {first args} {
+proc mention_page {first args} { mention_page_at $first [expr {[clock microseconds] - 60000000}] {*}$args }
+proc mention_page_at {first us args} {
     set var [lindex [c message info vars FirstWalkRun] 0]
     set was [set $var]
     set $var [expr {$first ? "run" : ""}]
@@ -3575,7 +3576,7 @@ proc mention_page {first args} {
     c message CatchupPage [dict create messages [lmap st $args {
         j result -ns urn:xmpp:mam:2 -id acc[incr n] {
             j forwarded -ns urn:xmpp:forward:0 {
-                j delay -ns urn:xmpp:delay -stamp [mention_stamp [expr {[clock microseconds] - 60000000}]]
+                j delay -ns urn:xmpp:delay -stamp [FormatTimestampISO $us]
                 j #as-is $st
             }
         }
@@ -3626,5 +3627,66 @@ test mux-a-mention's-copy-read-before-the-rooms-are-known \
         mention_run
         lappend out [mention_told] [{*}$count]
     } -result {{} {0 0 0} {} {1 1 0}}
+
+# Finding 105: an account whose archive holds nothing walks its first reading
+# again at every session. What the lost network kept from it is news.
+foreach {name what first page want} {
+    after-the-loss "said while the link was down, in a channel never opened, read by a first reading made again" 1 {$copy} {1 1}
+    walk-on "the same, read by a walk that goes on from a row" 0 {$copy} {1 1}
+    both-ways "the archive's page brings the copy twice, and it comes live too" 1 {$copy $copy} {1 1}
+    row-first "the channel's own archive brought the line first, naming nobody" 1 {$copy} {1 1}
+    read-elsewhere "read on another device meanwhile" 1 {$copy} {0 1}
+    of-old "from before this device first came up" 1 {$old} {0 1}
+    points-late "the other devices' read points come after the page, and do not name it" 1 {$copy} {1 1}
+    points-late-read "the other devices' read points come after the page: read there" 1 {$copy} {0 1}
+} {
+    test mux-a-mention-after-a-lost-network-rings-once-$name \
+        "$what: how often it rings, and that it is filed and counted as naming us" \
+        {*}$m2_env -body [string map [list @FIRST@ $first @PAGE@ $page @NAME@ $name] {
+            mention_env
+            c mux KeepChannel $DEV [list room $ROOM kind text]
+            c.conn configure -bound-jid user@test.example.com/res
+            c.conn fire_ready 0
+            mention_run
+            c.conn fire_disconnect "no network"
+            after 5
+            set now [clock microseconds]
+            set stamp [FormatTimestampISO $now]
+            set copy [mention_copy $DEV s-1 "" $stamp]
+            set old [mention_copy $DEV s-1 "" [mention_stamp [expr {$now - 86400000000}]]]
+            after 5
+            set ::rung 0
+            tacky listen notify <Notify> {apply {{ev} { if {[dict get $ev -mention]} { incr ::rung } }}}
+            c.conn fire_ready 0
+            if {"@NAME@" eq "row-first"} {
+                set line [lindex [xsearch $copy mentions forwarded message] 0]
+                dict set line children [lmap k [dict get $line children] { if {[dict get $k tag] in {mention reference}} continue; set k }]
+                c message IngestMamBatch $DEV?join [set batch [dict create messages [list [j result -ns urn:xmpp:mam:2 -id s-1 {
+                    j forwarded -ns urn:xmpp:forward:0 { j delay -ns urn:xmpp:delay -stamp $stamp; j #as-is $line }
+                }]]]]
+                c message messagestore store [lindex [c message IngestMamBatch $DEV?join $batch] 1]
+            }
+            if {[string match points-late* "@NAME@"]} {
+                mock_rename tacky_message ReadPointsPending PointsReal
+                mock_proc tacky_message ReadPointsPending {} { return 1 }
+            }
+            mention_page_at @FIRST@ [expr {"@NAME@" eq "of-old" ? $now - 86400000000 : $now}] @PAGE@
+            if {"@NAME@" eq "both-ways"} { c.conn feed $copy; mention_run }
+            if {[string match points-late* "@NAME@"]} {
+                after 550
+                mention_run
+                mock_rename tacky_message ReadPointsPending {}
+                mock_rename tacky_message PointsReal ReadPointsPending
+            }
+            if {"@NAME@" in {read-elsewhere points-late-read}} {
+                c message messagestore markOwnRead $DEV?join [clock microseconds]
+            }
+            c notify ReleaseHeld
+            # (a live alert's delay)
+            after 550
+            mention_run
+            list $::rung [llength [lmap r [c message messagestore rows $DEV?join] { if {![dict getdef $r mentions_me 0]} continue; set r }]]
+        }] -result $want
+}
 
 cleanupTests

@@ -2484,6 +2484,12 @@ tacky::type tacky_client {
                     && ![dict exists $CallTold keys $key]} {
                 set CallTold [::tacky::callinbox::told_archived $CallTold $own $key]
             }
+            set rang [::tacky::callinbox::told_key $salt [regsub {\?join$} $chat {}] "" [dict get $n id]]
+            if {[dict exists $CallTold rung $rang]} {
+                set CallTold [::tacky::callinbox::rung_add $CallTold \
+                    [::tacky::callinbox::told_key $salt [regsub {\?join$} $chat {}] [dict get $n server_id] ""] \
+                    [dict get $CallTold rung $rang]]
+            }
         }
         # Live, only an archive id says it is the same message: the sender
         # chose the other, and may use it twice. Not so an encrypted one's:
@@ -2494,6 +2500,12 @@ tacky::type tacky_client {
                 && [dict exists $CallTold keys $key]
                 && ([dict get $CallTold keys $key] || ![dict get $n mention])} { return "" }
         set CallTold [::tacky::callinbox::told_add $CallTold $key [dict get $n mention]]
+        if {$unreadable eq ""} {
+            # (an invitation is told as one to us)
+            set CallTold [::tacky::callinbox::rung_add $CallTold \
+                [::tacky::callinbox::told_key $salt [regsub {\?join$} $chat {}] [dict get $n server_id] [dict get $n id]] \
+                [expr {[dict get $n mention] || [dict get $n kind] eq "invite"}]]
+        }
         # One alert a chat until it is read; the rest are for the count.
         if {$unreadable ne ""} {
             set quiet [::tacky::callinbox::unreadable_told $CallTold $salt $chat]
@@ -2829,7 +2841,9 @@ tacky::type tacky_client {
     method CallFiledAsTold {jid salt unfiled} {
         set cs $options(-call-store)
         set told [dict create floor "" keys {}]
-        if {$unfiled} { set told [::tacky::callinbox::told $cs $jid] }
+        set was [::tacky::callinbox::told $cs $jid]
+        if {$unfiled} { set told $was }
+        if {[dict exists $was rung]} { dict set told rung [dict get $was rung] }
         lassign [::tacky::callinbox::cursor $cs $jid] _ since
         if {$since eq ""} { return $told }
         set points [lindex [$message readPointsKnown] 1]

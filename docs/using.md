@@ -319,6 +319,19 @@ verified device puts its own copy back. If it does not, only the user can end
 it, so say so: "Verify this device or remove it", with `omemo trust_list` for
 which one.
 
+## Messages told once
+
+`notify <Notify>` tells of each message once (since 1.5.0-rc3). It does not
+come again after a restart, nor for a message `notify <Sealed>` told of while
+the main tier was closed. The message stays unread and counted.
+
+What a push alone made your shell or service worker show, the library cannot
+know. Say it with `notify told {acc, chat, ids}`: the push's `archive_id`,
+or its `id` where it has none. Do so as the app starts, before
+`account enable`, so that it comes before what the archive brings. A message
+that is not here yet may be named too. Do not name a push that only woke
+the app and showed nothing.
+
 ## Large messages
 
 A message is read up to 256 KiB and 8192 elements, live, from the archive, as

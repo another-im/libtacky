@@ -8709,7 +8709,7 @@
         },
         "history": {
           "kind": "request",
-          "doc": "A page of a chat's history, before or after a stamp. A page drawn while a catch-up covers the chat (between message <CatchupStarted> and <CatchupDone> for it, or for the account with an empty `jid`) may span stretches the walk has yet to fill: read the open chat again at that <CatchupDone>, as after a gateway's fill. Since 1.3.3, while the host says there is no network (conn state `offline`) a page the archive would have to fill answers at once with what the store holds, or fails \"the account is not connected\" when it holds none (never an empty page), instead of waiting for a session; ask again once the account is connected.",
+          "doc": "A page of a chat's history, before or after a stamp. A page drawn while a catch-up covers the chat (between message <CatchupStarted> and <CatchupDone> for it, or for the account with an empty `jid`) may span stretches the walk has yet to fill: read the open chat again at that <CatchupDone>, as after a gateway's fill. Since 1.3.3, while the host says there is no network (conn state `offline`) a page the archive would have to fill answers at once with what the store holds, or fails \"the account is not connected\" when it holds none (never an empty page), instead of waiting for a session; ask again once the account is connected. Since 1.5.0-rc3 the chat of a stranger, while `messages_from_strangers` is off, is not read from the archive (an empty page) unless the account wrote to them or the chat has messages here; what was held back of theirs is fetched once they are no stranger (accepted, asked for, or written to), told by the chat's <CatchupDone>.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -8930,7 +8930,7 @@
         },
         "retract": {
           "kind": "request",
-          "doc": "Retract our own message (XEP-0424), in a 1:1, a private message or a room; in a room it names the room's stanza-id, and another occupant's message is moderation's (moderate). Here the row reads as retracted; with `preserve_history` on (the default since 1.1.3) it keeps what it said as its revisions (`message revisions`), off it keeps nothing and its downloaded files are deleted. Since 1.2.9 a retraction that cannot go is an error, never a quiet nothing: no message there (errorcode TACKY_MESSAGE RETRACT NO_MESSAGE), another's (NOT_OURS: in a room that is moderation's), or none of its ids to name it by (NO_ID). Since 1.5.0-rc2 one made with no connection is kept over a restart and leaves once; of a message that has not left yet neither goes. Since 1.5.0-rc2 one that did not leave and never will (nobody can read it, the room does not take us) is undone: the row reads again as before, told as <Edited> and <EditRefused> with `change` retract. In an encrypted Matrix or MUX chat the row reads as retracted once the redaction went.",
+          "doc": "Retract our own message (XEP-0424), in a 1:1, a private message or a room; in a room it names the room's stanza-id, and another occupant's message is moderation's (moderate). Here the row reads as retracted; with `preserve_history` on (the default since 1.1.3) it keeps what it said as its revisions (`message revisions`), off it keeps nothing and its downloaded files are deleted. Since 1.2.9 a retraction that cannot go is an error, never a quiet nothing: no message there (errorcode TACKY_MESSAGE RETRACT NO_MESSAGE), another's (NOT_OURS: in a room that is moderation's), or none of its ids to name it by (NO_ID). Since 1.5.0-rc2 one made with no connection is kept over a restart and leaves once; of a message that has not left yet neither goes. Since 1.5.0-rc2 one that did not leave and never will (nobody can read it, the room does not take us) is undone: the row reads again as before, told as <Edited> and <EditRefused> with `change` retract; since 1.5.0-rc3 one that went and was refused (the peer's server, a room where we have no voice any more) too. In an encrypted Matrix or MUX chat the row reads as retracted once the redaction went.",
           "since": "0.18.0-alpha1",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
@@ -11701,6 +11701,17 @@
             "until": {"type": "string", "required": false, "doc": "The mute's end: `never`, an RFC 3339 UTC time (`2026-10-21T22:00:00Z`), or seconds since the epoch; one that has passed ends the chat's mute. For seconds from now, `chats mute`."}
           },
           "reply": "string"
+        },
+        "told": {
+          "kind": "request",
+          "doc": "The host showed these messages itself: a push its shell or service worker turned into a notification with no libtacky running. `<Notify>` then never tells of them again; they stay unread and counted. Name each by the id the push gave (its `archive_id`, else its `id`) or `<Sealed>` did (`server_id`, else `id`); one of a message not filed yet is kept as well. Call it as the app starts, before the account is enabled: what the catch-up brings is judged as it comes in. What `<Notify>` and `<Sealed>` told is known without it, over restarts too. Answers how many of the ids were not known as told.",
+          "since": "1.5.0-rc3",
+          "args": {
+            "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},
+            "chat": {"type": "jid", "required": true, "doc": "The chat's JID: a contact's bare JID, a room's (with or without `?join`), or a room occupant's for a private message."},
+            "ids": {"type": "list<string>", "required": true, "doc": "The messages' ids, 1000 at most."}
+          },
+          "reply": "int"
         }
       },
       "events": {

@@ -686,6 +686,7 @@ tacky::type ::tacky::core::wire::jsonify_type {
         omemo/set_blind_trust   bool
         omemo/set_enabled       bool
         chatlist/get            {list chat_entry}
+        notify/told             int
         notify/get              {dict {muted bool mentions bool quiet bool bookmark_newer bool}}
         chats/mute              {dict {muted bool mentions bool quiet bool bookmark_newer bool}}
         chats/unmute            {dict {muted bool mentions bool quiet bool bookmark_newer bool}}
