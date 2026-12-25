@@ -12421,7 +12421,10 @@ tacky::type tacky_message {
     }
     # A stanza from the archive or a room, by its ids {server own origin}: an
     # id of ours, drawn at random, is on it only when it went.
-    method ChangesSeen {ids} { $self ChangesDone [lsort -unique [lrange $ids 1 2]] }
+    method ChangesSeen {ids} {
+        if {![dict size $Ops] && ![dict size $HeldReactions]} return
+        $self ChangesDone [lsort -unique [lrange $ids 1 2]]
+    }
 
     # A fresh stream: without SM what the session held is written now, and
     # nothing will say more. A room's messages it hands to muc (OpReplay).

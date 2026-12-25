@@ -3331,17 +3331,23 @@ tacky::type tacky_messagestore {
     # {timestamp old_id}, old_id "" for such a row, or "".
     method adoptArchiveId {chatJid serverId originId fromJid {body ""}} {
         if {$serverId eq "" || $originId eq ""} { return "" }
-        set hit [$db eval {SELECT timestamp, server_id FROM chat_message
+        # By the ids alone, a row or two, and the words here: the words'
+        # terms in the query had it read ten times as long, for every
+        # archived message.
+        set hit ""
+        foreach {ts sid same changed} [$db eval {SELECT timestamp, server_id,
+                encryption != '' OR body=$body, edited_ts != 0 OR retracted != 0 FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND origin_id != '' AND origin_id=$originId AND from_jid=$fromJid
               AND own_id='' AND server_id != $serverId
-              AND (encryption != '' OR body=$body
-                   OR (edited_ts != 0 OR retracted != 0)
-                       AND EXISTS (SELECT 1 FROM message_revision r
-                           WHERE r.account_id=$account AND r.chat_jid=$chatJid
-                             AND r.target_ts=chat_message.timestamp
-                             AND r.kind='original' AND (r.encryption != '' OR r.body=$body)))
-            ORDER BY +timestamp LIMIT 1}]
+            ORDER BY +timestamp}] {
+            if {$same || ($changed && [$db exists {SELECT 1 FROM message_revision
+                    WHERE account_id=$account AND chat_jid=$chatJid AND target_ts=$ts
+                      AND kind='original' AND (encryption != '' OR body=$body)}])} {
+                set hit [list $ts $sid]
+                break
+            }
+        }
         if {$hit eq ""} { return "" }
         lassign $hit ts old
         $db eval {UPDATE chat_message SET server_id=$serverId
