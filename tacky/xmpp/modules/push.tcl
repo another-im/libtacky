@@ -113,15 +113,18 @@ if 0 {
           the enable carries the flag apushSealed "1" and the room stays on
           apushMentionsOnly. What the server can read there it judges as
           before; an encrypted message wakes the device by one silent push
-          for all such rooms together, at most every 60 s, which names no
-          room: its envelope is of kind `sealed`. For a target with an
+          for all such rooms together, at most once in the server's window,
+          and for one whose sender says that it names somebody (hints-0.md's
+          <mention any='1'/>) at once; one with any='0' wakes nobody. The
+          envelope is of kind `sealed`: with `any` true it names the room
+          (chat, name), else none. For a target with an
           apushEncryptionPublicKey alone, as only an envelope says it.
         - it does not: the room goes on apushQuiet instead: every message
           of it is pushed, marked quiet.
         decrypt_envelope answers `fetch` true for both. The host then shows
         nothing for the push, connects, and lets notify <Notify> tell a
-        mention. Nothing is put in the clear for the server. A mention it can
-        read is pushed as one as before. The cost is the wake, and on a
+        mention. In the clear stands only whether somebody is named, never
+        who. A mention it can read is pushed as one as before. The cost is the wake, and on a
         locked phone, which cannot open them, nothing is told before the
         unlock.
         Mute lists (apush only): an enable for a target whose -options
@@ -224,7 +227,7 @@ if 0 {
             generating and persisting the keypair on first call.
         tacky push decrypt_envelope -acc $acc -envelope $bytes
             (-envelope is base64 on the wire) -> the summary mod_apush
-            sealed, as a dict: v (2), kind (message, call or wake), account,
+            sealed, as a dict: v (2), kind (message, call, sealed or wake), account,
             and as the kind has them chat, name, nick, count, id,
             archive_id, media, and a room's message's mention (it mentions
             or replies to us: a mentions-only room is pushed for these
@@ -670,7 +673,8 @@ tacky::type tacky_push {
                 && [$self KeptSealed [dict getdef $summary chat ""]]} {
             dict set summary fetch true
         }
-        # The one wake for all such rooms, which names none.
+        # The one wake for all such rooms; which one, only when its sender says
+        # that somebody is named there (`any`), and passed on as it came.
         if {[dict getdef $summary kind ""] eq "sealed"} { dict set summary fetch true }
         return $summary
     }

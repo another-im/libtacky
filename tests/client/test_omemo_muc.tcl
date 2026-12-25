@@ -3512,6 +3512,41 @@ test omemo-muc-album-sealed-in-a-room-with-stable-ids {a room that references me
                 [expr {[dict get $r attach_to] eq ""}] }]
     } -result {1 5 urn:xmpp:omemo:2 3 {rs-album rs-album rs-album} {1 1 1} trip 0 {{3 omemo 1} {0 omemo 0}}}
 
+# The sign of a mention beside an encrypted room message (hints-0.md §4.4).
+proc ::t::signs {} {
+    lmap s [::t::sent] { xsearch $s mention -ns https://ns.another.im/hints/0 -get @any }
+}
+test omemo-muc-the-sign-of-a-mention {an encrypted room message says beside the ciphertext whether it names somebody, never who: 1 for a person, for everyone, for a reply, 0 for plain words; on 0.3 the same; a correction of one that names somebody 0; a reaction and a retraction carry none} \
+    {*}$::t::common -body {
+        set out {}
+        ::t::privateRoom v2 legacy
+        ::t::learnJuliet $::t::H($::t::ROMEO,11) v2
+        c conn feed [::t::groupchat $::t::H($::t::ROMEO,11) $::t::ROMEO romeo occ-romeo "mango" v2]
+        ::t::settle
+        set chat $::t::ROOM?join
+        set mango [row_id_of c $chat [dict get [lindex [::t::rows] 0] timestamp]]
+        set own ""
+        foreach args [list \
+                {-body plain} \
+                [list -body "@romeo hi" -mentions [list [dict create begin 0 end 6 uri xmpp:$::t::ROMEO]]] \
+                {-body "@all hi" -mentions {{begin 0 end 4 kind everyone}}} \
+                [list -body yes -reply_to_id $mango]] {
+            c conn clear
+            set ts [c message send -chat $chat {*}$args]
+            if {$own eq "" && "-mentions" in $args} { set own [row_id_of c $chat $ts] }
+            ::t::settle
+            lappend out [::t::signs]
+        }
+        foreach call [list [list c message edit -chat $chat -id $own -body "@romeo hello"] \
+                [list ::t::react 👍] [list c message retract -chat $chat -id $own]] {
+            c conn clear
+            {*}$call
+            ::t::settle
+            lappend out [::t::signs]
+        }
+        set out
+    } -result {0 1 1 1 0 {{}} {{}}}
+
 test omemo-muc-album-in-a-room-without-stable-ids-goes-file-by-file {a room that does not say urn:xmpp:sid:0 cannot have its messages referenced: the album goes file by file, three encrypted rows} \
     {*}$::t::common -body {
         ::t::albumRoom [lsearch -all -inline -not -exact $::t::PRIVATE urn:xmpp:sid:0]

@@ -609,6 +609,15 @@ test push-mute-sealed-rooms-by-the-servers-flag \
         set out
     } -result {2 1 {{open@conf.example.com bob} {secret@conf.example.com bob}} alice@example.com - - 1 1 {{open@conf.example.com bob} {secret@conf.example.com bob}} alice@example.com - - 2 - {{open@conf.example.com bob}} {alice@example.com {secret@conf.example.com bob}} - -}
 
+test push-mute-sealed-wake-of-a-named-somebody-names-the-room \
+    {the server's wake for a message whose sender says that it names somebody: any, the room and its name are passed on as they came, with fetch} \
+    {*}$mute_common -body {
+        set pub [binary decode base64 [$::_client push encryption_public_key_base64]]
+        set json {{"v":2,"kind":"sealed","account":"user@test.example.com","id":"m9","any":true,"t":1798160000000,"chat":"secret@conf.example.com","name":"Secret"}}
+        set s [$::_client push decryptEnvelope [tacky::crypto::box_seal apush-v2 $pub [encoding convertto utf-8 $json]]]
+        list [lmap k {kind any fetch chat name id} { dict get $s $k }]
+    } -result {{sealed true true secret@conf.example.com Secret m9}}
+
 test push-mute-sealed-wake-names-no-room \
     {the envelope of the one wake for all such rooms, kind `sealed`, no chat: fetch, and nothing of a room; the field is the module's own to fill} \
     {*}$mute_common -body {

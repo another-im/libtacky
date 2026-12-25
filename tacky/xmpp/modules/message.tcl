@@ -7631,6 +7631,13 @@ tacky::type tacky_message {
                 } else {
                     ::xmpp::client::omemo::ns [expr {$pointersInside ? "v2" : "legacy"}]
                 }]
+                # Whether it names somebody, for the push services, which
+                # cannot look (hints-0.md §4.4). A correction names nobody
+                # anew: it keeps mentions the message had, and adds none.
+                if {$msgType eq "groupchat"} {
+                    j #as-is [content::mention_sign [expr {$replaceId eq ""
+                        && ($replyId ne "" || [content::names_somebody $extra])}]]
+                }
                 # XEP-0334: keep it, archive and offline storage alike.
                 j store -ns urn:xmpp:hints
             } else {
