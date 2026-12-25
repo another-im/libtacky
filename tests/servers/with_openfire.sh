@@ -27,7 +27,12 @@
 # database alone), its certificate into the keystore, and its accounts in
 # through the REST API plugin (openfire/of-register) once it is up.
 #
-# What the server has, and what it has not (the suites' `notOpenfire`):
+# OPENFIRE_IMAGE names an anotherim-server Openfire image (localhost/...:tag,
+# already here) to run in place of the plain 5.1.2: openfire/ours.sh. The
+# suites are told so (XMPP_OPENFIRE_OURS=1): their `notPlainOpenfire` cases
+# run on it, their `notOpenfire` ones on neither.
+#
+# What plain 5.1.2 has, and what it has not:
 #   - classic XEP-0045 MUC at conference.<domain> with XEP-0421 occupant
 #     ids, a XEP-0359 stanza-id on room messages and MAM on rooms (the
 #     monitoring plugin); no MUC/Sub, no XEP-0317 hats, no XEP-0425
@@ -174,14 +179,22 @@ fi
 # store_and_bounce is a production Openfire's default, with its 100 KB a user
 # (xmpp.offline.quota, XMPP_OFFLINE_QUOTA), which test_catchup_e2e.tcl's
 # cases run against (tests/servers/s2s_pair.sh sets it).
+# Our image keeps its own (store_and_drop, 1 MiB) unless XMPP_OFFLINE says
+# otherwise (openfire/ours.sh).
 OFFLINE_TYPE="${XMPP_OFFLINE:-drop}"
 OFFLINE_QUOTA="${XMPP_OFFLINE_QUOTA:-102400}"
-export XMPP_OFFLINE="$OFFLINE_TYPE"
+[ -n "${OPENFIRE_IMAGE-}" ] || export XMPP_OFFLINE="$OFFLINE_TYPE"
 
 export XMPP_SERVER="openfire"
-# No SASL2 in Openfire (5.1.2): the accounts sign in with sasl2 0
-# (helpers.tcl server_tacky).
-export XMPP_NO_SASL2=1
+if [ -n "${OPENFIRE_IMAGE-}" ]; then
+  export XMPP_OPENFIRE_OURS=1
+  # Guests (SASL ANONYMOUS on the domain itself), behind a proof of work.
+  export XMPP_ANON_DOMAIN="$DOMAIN" XMPP_ANON_POW="${XMPP_ANON_POW:-1}"
+else
+  # No SASL2 in Openfire (5.1.2): the accounts sign in with sasl2 0
+  # (helpers.tcl server_tacky).
+  export XMPP_NO_SASL2=1
+fi
 export XMPP_SERVER_CONTAINER="$CONTAINER_NAME"
 
 # ─── Callbacks ───────────────────────────────────────────────────────────────
@@ -208,7 +221,12 @@ _register_user() {
 # ─── Setup ───────────────────────────────────────────────────────────────────
 
 lib_cleanup_stale "$TEST_DIR" "$CONTAINER_NAME"
-trap 'lib_cleanup "$CONTAINER_NAME" "$TEST_DIR" "$DISPLAY_NAME"' EXIT INT TERM HUP
+if [ -n "${OPENFIRE_IMAGE-}" ]; then
+  source "${SCRIPT_DIR}/openfire/ours.sh"
+  trap ours_cleanup EXIT INT TERM HUP
+else
+  trap 'lib_cleanup "$CONTAINER_NAME" "$TEST_DIR" "$DISPLAY_NAME"' EXIT INT TERM HUP
+fi
 
 if lib_port_open "${UPLOAD_PORT_HOST}"; then
   echo "ERROR: 127.0.0.1:${UPLOAD_PORT_HOST} is already taken (another rig?); set XMPP_UPLOAD_PORT to a free port." >&2
@@ -216,6 +234,10 @@ if lib_port_open "${UPLOAD_PORT_HOST}"; then
 fi
 
 lib_generate_certs "$TEST_DIR"
+
+if [ -n "${OPENFIRE_IMAGE-}" ]; then
+  ours_start
+else
 # The keystore's import (of-entrypoint), Openfire's default password.
 openssl pkcs12 -export -passout pass:changeit -name "${DOMAIN}" \
   -inkey "${TEST_DIR}/certs/${DOMAIN}.key" -in "${TEST_DIR}/certs/${DOMAIN}.crt" \
@@ -292,6 +314,7 @@ fi
   -p "127.0.0.1:${PROXY65_PORT_HOST}:${PROXY65_PORT_HOST}" \
   -v "${TEST_DIR}/conf":/rig:ro \
   "${IMAGE}" >/dev/null
+fi
 
 lib_wait_for_ready "$DISPLAY_NAME" "$MAX_WAIT" "$INTERVAL" _check_ready "$CONTAINER_NAME"
 

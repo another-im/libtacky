@@ -270,6 +270,10 @@ puts $f {
         foreach {name server} {notProsody prosody notEjabberd ejabberd notMongoose mongoose notOpenfire openfire} {
             ::tcltest::testConstraint $name [expr {$::env(TACKY_SERVER) ne $server}]
         }
+        # What Openfire 5.1.2 lacks and anotherim-server's image of it has
+        # (with_openfire.sh, OPENFIRE_IMAGE).
+        ::tcltest::testConstraint notPlainOpenfire [expr {[::tcltest::testConstraint notOpenfire]
+            || ([info exists ::env(XMPP_OPENFIRE_OURS)] && $::env(XMPP_OPENFIRE_OURS) eq "1")}]
     }
     # Procedure coverage (tests/cov.tcl), when TACKY_COVER names a directory.
     if {$::env(TACKY_COVER_SCRIPT) ne ""} { source $::env(TACKY_COVER_SCRIPT) }
