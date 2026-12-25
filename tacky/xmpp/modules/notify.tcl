@@ -1044,11 +1044,14 @@ tacky::type tacky_notify {
         dict get $alert ts
     }
 
-    # The nick of the occupant ALERT's message is from, "" in a chat of two.
+    # The nick of the occupant ALERT's message is from, "" in a chat of two and
+    # where the alert does not say.
     proc ToldNick {alert} {
         if {[dict exists $alert nick]} { return [dict get $alert nick] }
         if {![string match {*\?join} [dict get $alert jid]]} { return "" }
-        jid resource [dict getdef $alert from ""]
+        set from [dict getdef $alert from ""]
+        if {![jid valid $from]} { return "" }
+        jid resource $from
     }
 
     # Whether the message ALERT is of was told: as naming us, where it does.
@@ -1230,7 +1233,7 @@ tacky::type tacky_notify {
         dict set EditAlerted $key $now
         if {$opts(-unread)} {
             dict set EditTold $key 1
-            $self ToldAdd [dict create jid $jid ts $opts(-timestamp) mention $mention \
+            $self ToldAdd [dict create jid $jid ts $opts(-timestamp) mention $mention from [dict get $msg from_jid] \
                 id [dict getdef $msg origin_id ""] server_id [dict getdef $msg server_id ""]]
         }
         set body [if {[dict getdef $msg encryption ""] in {otr mtproto}} {
