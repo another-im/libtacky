@@ -73,8 +73,11 @@ namespace eval ::test::catchup_int {
     # The senders signed in; the recipient holding one stored message (the
     # anchor the forward walk continues after), then signed out while the
     # backlog is sent.
+    # Put behind the words of the backlog's lines ({}, or a case's own).
+    variable Mark ""
     proc setup {} {
         variable HOST
+        variable Mark
         variable ME
         variable SENDERS
         variable EACH
@@ -105,7 +108,7 @@ namespace eval ::test::catchup_int {
         for {set i 0} {$i < $EACH} {incr i} {
             foreach u $SENDERS {
                 [tacky client $u@$HOST] conn writeImmediate [j message -type chat -to $ME {
-                    j body -body "$u $i"
+                    j body -body "$u $i$Mark"
                 }]
             }
         }
@@ -263,47 +266,6 @@ namespace eval ::test::catchup_int {
     # none of it: the cases that count the walk's rows are for the others,
     # the two here for every one.
     ::tcltest::testConstraint walkBringsAll [expr {![info exists ::env(XMPP_OPENFIRE_OURS)]}]
-
-    # The cases after these write the same words to the same account: past
-    # ReorderMarginUs, below which their walks read again.
-    proc cleanupLater {} {
-        cleanup
-        after 12000 {set ::test::catchup_int::tick 1}
-        vwait ::test::catchup_int::tick
-    }
-    test catchup-int-the-person-has-the-backlog \
-        {the 600 missed messages, whoever brings them (the walk, or the server's offline store live): each chat holds its 200, once, in order, with no hole and counted unread, no line told twice; the same after the next sign-in} \
-        -setup { ::test::catchup_int::setup } -cleanup { ::test::catchup_int::cleanupLater } \
-        -constraints withServer -body {
-            variable SENDERS
-            variable EACH
-            variable UnreadBefore
-            set want {}
-            set unread {}
-            foreach u $SENDERS {
-                for {set i 0} {$i < $EACH} {incr i} { dict lappend want $u "$u $i" }
-                dict set unread $u [expr {$EACH + [dict get $UnreadBefore $u]}]
-            }
-            arm
-            comeBack
-            set first [whatIsHeld $want $unread]
-            again
-            list $first [whatIsHeld $want $unread] [toldTwice]
-        } -result {{} {} {}}
-
-    test catchup-int-the-person-has-the-backlog-on-a-fresh-account \
-        {a fresh account's missed messages, whoever brings them: held once, in order, none told twice; the same after the next sign-in} \
-        -setup { ::test::catchup_int::setupFresh } -cleanup { ::test::catchup_int::cleanupLater } \
-        -constraints withServer -body {
-            set tag $::test::catchup_int::freshTag
-            set lines {}
-            for {set i 0} {$i < 30} {incr i} { lappend lines "fresh $i $tag" }
-            arm
-            comeBack
-            set first [whatIsHeld [dict create romeo $lines] {}]
-            again
-            list $first [whatIsHeld [dict create romeo $lines] {}] [toldTwice]
-        } -result {{} {} {}}
 
     test catchup-int-backlog-comes-back-whole-and-in-order \
         {a backlog of 600 messages from three contacts, sent while the account was away, is stored whole by the forward walk, each chat in the order it was sent} \
@@ -522,4 +484,44 @@ namespace eval ::test::catchup_int {
             vwait ::test::catchup_int::tick
             lappend out [apply $rows $tag]
         } -result {{ok 2 one 1 two 1} {ok 4 one 2 two 2}}
+
+    # Last of the suite: a fresh store's first walk reads what the cases
+    # before left, and the lines the others count would meet these.
+    test catchup-int-the-person-has-the-backlog \
+        {the 600 missed messages, whoever brings them (the walk, or the server's offline store live): each chat holds its 200, once, in order, with no hole and counted unread, no line told twice; the same after the next sign-in} \
+        -setup {
+            set ::test::catchup_int::Mark " [clock milliseconds]"
+            ::test::catchup_int::setup
+        } -cleanup { ::test::catchup_int::cleanup } \
+        -constraints withServer -body {
+            variable SENDERS
+            variable EACH
+            variable UnreadBefore
+            variable Mark
+            set want {}
+            set unread {}
+            foreach u $SENDERS {
+                for {set i 0} {$i < $EACH} {incr i} { dict lappend want $u "$u $i$Mark" }
+                dict set unread $u [expr {$EACH + [dict get $UnreadBefore $u]}]
+            }
+            arm
+            comeBack
+            set first [whatIsHeld $want $unread]
+            again
+            list $first [whatIsHeld $want $unread] [toldTwice]
+        } -result {{} {} {}}
+
+    test catchup-int-the-person-has-the-backlog-on-a-fresh-account \
+        {a fresh account's missed messages, whoever brings them: held once, in order, none told twice; the same after the next sign-in} \
+        -setup { ::test::catchup_int::setupFresh } -cleanup { ::test::catchup_int::cleanup } \
+        -constraints withServer -body {
+            set tag $::test::catchup_int::freshTag
+            set lines {}
+            for {set i 0} {$i < 30} {incr i} { lappend lines "fresh $i $tag" }
+            arm
+            comeBack
+            set first [whatIsHeld [dict create romeo $lines] {}]
+            again
+            list $first [whatIsHeld [dict create romeo $lines] {}] [toldTwice]
+        } -result {{} {} {}}
 }
