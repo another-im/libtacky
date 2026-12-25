@@ -96,6 +96,26 @@ proc pw_reopened {sql query} {
     }
 }
 
+# A yes or no of a chat stops at the first row that answers it.
+
+test perf-w-a-yes-or-no-stops-at-the-first-row \
+    {whether a chat holds an archived row, one of ours, or more than invitations costs the same for a chat of 3,000 such rows as for one of 30} \
+    {*}$pw_common -body {
+        set chats {}
+        foreach n {30 3000} {
+            pw_fill room$n@muc.example.com $n {own_id own%i}
+            lappend chats room$n@muc.example.com
+        }
+        set out {}
+        foreach ask {{hasArchived CHAT} {ownBetween CHAT 0 9000000000} {onlySelfInvites CHAT}
+                {onlyDeclinedInvites CHAT}} {
+            set cost [lmap c $chats { pw_ops [pw_db] { set got [store {*}[string map [list CHAT $c] $ask]] } }]
+            lappend out [lindex $ask 0] [list $got \
+                [expr {[lindex $cost 1] <= [lindex $cost 0] + 10 ? "flat" : $cost}]]
+        }
+        set out
+    } -result {hasArchived {1 flat} ownBetween {1 flat} onlySelfInvites {0 flat} onlyDeclinedInvites {0 flat}}
+
 # W01 settleRuns
 
 test perf-w-settle-runs-reads-the-runs-not-the-account \

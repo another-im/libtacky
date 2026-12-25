@@ -281,8 +281,9 @@ tacky::type tacky_messagestore {
         uplevel 1 [list $db $how $sql {*}$args]
     }
 
+    # Whether a statement has a row: it stops at the first.
     proc Exists {db sql} {
-        expr {[llength [uplevel 1 [list $db eval $sql]]] > 0}
+        uplevel 1 [list $db exists $sql]
     }
 
     # --- Holes ------------------------------------------------------
