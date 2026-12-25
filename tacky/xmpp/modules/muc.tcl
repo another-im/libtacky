@@ -409,6 +409,9 @@ tacky::type tacky_muc {
     variable AbsentSaveDue -array {}
     variable PeopleFetchDue -array {}
     variable Leaving -array {}
+    # roomJid -> j:REALJID or o:OCCUPANTID -> {nick 1 ..}: whose leaves those
+    # are, so that who is back is looked up, not searched for (LeaveBack).
+    variable LeavingBy -array {}
     variable Snapshot -array {}
     variable LeaveGraceMs 5000
     # 1 while an <Unavailable> in its grace is told (emit says no change).
@@ -6081,44 +6084,57 @@ tacky::type tacky_muc {
         $self AbsentPut $roomJid $fields [expr {$affil in {owner admin member}}]
         if {[llength $codes] || $LeaveGraceMs <= 0} { return 0 }
         $self LeaveCancel $roomJid $nick
-        dict set Leaving($roomJid) $nick [dict create occ $occ \
+        set keys [$self LeaveKeys $occ]
+        foreach key $keys { dict set LeavingBy($roomJid) $key $nick 1 }
+        dict set Leaving($roomJid) $nick [dict create occ $occ keys $keys \
             timer [tacky::clock after $LeaveGraceMs [mymethod LeaveDone $roomJid $nick]]]
         return 1
     }
 
+    # What somebody is known again by, besides the nick.
+    method LeaveKeys {occ} {
+        set keys {}
+        set real [$self OccupantRealJid $occ]
+        if {$real ne ""} { lappend keys j:$real }
+        set occId [dict getdef $occ occupant_id ""]
+        if {$occId ne ""} { lappend keys o:$occId }
+        return $keys
+    }
+
     method LeaveDone {roomJid nick} {
-        if {![info exists Leaving($roomJid)] || ![dict exists $Leaving($roomJid) $nick]} return
-        dict unset Leaving($roomJid) $nick
-        if {![dict size $Leaving($roomJid)]} { unset Leaving($roomJid) }
-        $self PeopleChanged $roomJid
+        if {[$self LeaveCancel $roomJid $nick]} { $self PeopleChanged $roomJid }
     }
 
     # A leave still in its grace ends without being told: they are back
     # (under $nick, or the same real JID or occupant id).
     method LeaveBack {roomJid nick occ} {
         if {![info exists Leaving($roomJid)]} return
-        set real [$self OccupantRealJid $occ]
-        set occId [dict getdef $occ occupant_id ""]
-        dict for {n l} $Leaving($roomJid) {
-            set o [dict get $l occ]
-            if {$n eq $nick || ($real ne "" && [$self OccupantRealJid $o] eq $real)
-                    || ($occId ne "" && [dict getdef $o occupant_id ""] eq $occId)} {
-                $self LeaveCancel $roomJid $n
+        set back [dict create $nick 1]
+        foreach key [$self LeaveKeys $occ] {
+            if {[info exists LeavingBy($roomJid)] && [dict exists $LeavingBy($roomJid) $key]} {
+                set back [dict merge $back [dict get $LeavingBy($roomJid) $key]]
             }
         }
+        foreach n [dict keys $back] { $self LeaveCancel $roomJid $n }
     }
 
+    # 1 when $nick had a leave in its grace.
     method LeaveCancel {roomJid nick} {
-        if {![info exists Leaving($roomJid)] || ![dict exists $Leaving($roomJid) $nick]} return
+        if {![info exists Leaving($roomJid)] || ![dict exists $Leaving($roomJid) $nick]} { return 0 }
         tacky::clock after cancel [dict get $Leaving($roomJid) $nick timer]
+        foreach key [dict get $Leaving($roomJid) $nick keys] {
+            dict unset LeavingBy($roomJid) $key $nick
+            if {![dict size [dict get $LeavingBy($roomJid) $key]]} { dict unset LeavingBy($roomJid) $key }
+        }
         dict unset Leaving($roomJid) $nick
-        if {![dict size $Leaving($roomJid)]} { unset Leaving($roomJid) }
+        if {![dict size $Leaving($roomJid)]} { unset -nocomplain Leaving($roomJid) LeavingBy($roomJid) }
+        return 1
     }
 
     method LeavesDrop {roomJid} {
         if {![info exists Leaving($roomJid)]} return
         dict for {n l} $Leaving($roomJid) { tacky::clock after cancel [dict get $l timer] }
-        unset Leaving($roomJid)
+        unset -nocomplain Leaving($roomJid) LeavingBy($roomJid)
     }
 
     # The occupants of a stay the stream (or the room, unasked) ended, kept

@@ -347,3 +347,29 @@ foreach how {refused unanswered} {
             list $r $::ms::answer
         } -result {1 {{jid room@muc.example.com nick two}}}
 }
+
+test muc-ends-somebody-back-ends-the-leaves-that-were-theirs \
+    {a leave in its grace ends with whoever comes back by nick, real JID or occupant id; every other one stays, and none is left behind} \
+    {*}$::ms::env -body {
+        ::ms::in $::ms::PRIVATE affil owner jid $::ms::ME
+        foreach {nick real occ} {a a@example.com/1 oa a2 a@example.com/2 oa b b@example.com/1 ob d d@example.com/1 od e e@example.com/1 oe} {
+            c.conn feed [::ms::presence $nick affil member jid $real occ $occ]
+        }
+        foreach {nick real occ} {a a@example.com/1 oa a2 a@example.com/2 oa b b@example.com/1 ob d d@example.com/1 od e e@example.com/1 oe} {
+            c.conn feed [::ms::presence $nick affil member jid $real occ $occ type unavailable]
+        }
+        update
+        c bus subscribe ::ms muc:<PeopleChanged> {::ms::note PeopleChanged}
+        # a's JID under another nick, b's id alone, d's nick alone
+        c.conn feed [::ms::presence new affil member jid a@example.com/3 occ ox]
+        c.conn feed [::ms::presence other affil member occ ob]
+        c.conn feed [::ms::presence d affil member]
+        update
+        set r [lsort [lmap p [dict get [c muc people -jid $::ms::ROOM] people] {
+            if {![dict get $p present]} continue
+            dict get $p nick
+        }]]
+        set ::ms::events {}
+        ::ms::pass 6000
+        list $r [llength [::ms::told PeopleChanged]] [info exists [lindex [c.muc info vars LeavingBy] 0](room@muc.example.com)]
+    } -result {{d e me new other} 1 0}
