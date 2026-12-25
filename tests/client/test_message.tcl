@@ -16415,9 +16415,11 @@ test message-room-lost-burst-is-walked-from-below-it \
         lappend out [apply $mark] [lsort [lmap m [msg_store_latest r1@muc.example.com?join 10] {dict get $m content body}]]
     } -result {c1 c1 c1 {} {later lost old}}
 
-test message-room-lost-burst-without-an-archive-is-asked-of-the-history-once \
-    {a room that keeps no archive, some of whose messages the store failed to keep: the next join asks the room's history from before them, and the one after it from the newest row again} \
-    {*}$msg_common -body {
+# $subject: the room ends its history with its subject, or sends none.
+foreach {what subject result} {is-over-with-the-subject 1 {1 0 0 0} is-asked-once-more-without-one 0 {1 5 1 0 0 0}} {
+test message-room-lost-burst-without-an-archive-$what \
+    {a room that keeps no archive, some of whose messages the store failed to keep: a join asks the room's history from before them until it has been in whole, one join more where nothing says so, and then from the newest row again} \
+    {*}$msg_common -body [string map [list @SUBJECT@ $subject] {
         set room r5@muc.example.com
         set now [clock microseconds]
         foreach {id ago} {c1 7200 c2 600} {
@@ -16432,9 +16434,12 @@ test message-room-lost-burst-without-an-archive-is-asked-of-the-history-once \
         msg_ready
         msg_catchup_finish {}
         set out {}
-        foreach - {1 2} {
+        foreach - [expr {@SUBJECT@ ? {1 2} : {1 2 3}}] {
             $::_client conn clear
             msg_muc_join $room me
+            if {@SUBJECT@} {
+                $::_client conn feed [j message -type groupchat -from $room/alice { j subject -body hi }]
+            }
             set secs [xsearch [msg_join_presence $room] x -ns http://jabber.org/protocol/muc history -get @seconds]
             lappend out [expr {$secs >= 7200}] [llength [$::_client message LostStart $room?join]]
             $::_client muc SelfLeft $room 1 {}
@@ -16442,7 +16447,8 @@ test message-room-lost-burst-without-an-archive-is-asked-of-the-history-once \
         mock_rename ::tacky_muc RoomInfoOf {}
         mock_rename ::tacky_muc RoomInfoOf.real RoomInfoOf
         set out
-    } -result {1 0 0 0}
+    }] -result $result
+}
 
 test message-room-restart-between-the-peek-and-its-walk-walks-from-the-cursor \
     {a room whose walk waited in line when the link dropped (the account's run in flight) walks from the stored cursor at the next join, not from the peek's rows it stored} \

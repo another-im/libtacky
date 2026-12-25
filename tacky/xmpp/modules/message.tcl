@@ -3165,7 +3165,7 @@ tacky::type tacky_message {
         regsub {\?join$} $roomChatJid {} roomJid
         if {![catch {$client muc RoomInfoOf $roomJid} info] && [dict get $info fetched]
                 && ![dict get $info archived]} {
-            $self LostNowhere $roomChatJid
+            $self LostAsked $roomChatJid
             $self CatchupSettled $roomChatJid 0 no-archive
             return
         }
@@ -3337,7 +3337,7 @@ tacky::type tacky_message {
             # No archive at all: no walk, and no hole it could never fill.
             if {[NoArchiveError $mamResult]} {
                 $self RoomFrontier $roomChatJid clear
-                $self LostNowhere $roomChatJid
+                $self LostAsked $roomChatJid
                 $self CatchupSettled $roomChatJid 0 no-archive
                 $self PumpRoomWalks
                 return
@@ -4264,9 +4264,20 @@ tacky::type tacky_message {
         return $text
     }
 
-    # No archive has it: nothing is read from the start any more. (A room's
-    # join has asked the room's history from it, muc ReadRoomHistory.)
+    # No archive has it: nothing is read from the start any more.
     method LostNowhere {chat} { $self LostFound $chat [lindex [$self LostStart $chat] 4] }
+
+    # The same of a room we have joined: the join asked the room's history
+    # from the start (muc ReadRoomHistory), which is in with the room's
+    # subject (RoomHistoryOver). Until then the start stays, its serial below
+    # 0; a room that sends no subject is asked so at one join more.
+    method LostAsked {chat} {
+        set start [$self LostStart $chat]
+        if {![llength $start]} return
+        if {[lindex $start 4] < 0} { $self LostNowhere $chat; return }
+        catch {$self KeepLostStarts [dict create $chat [lreplace $start 4 4 [expr {-[lindex $start 4]}]]]}
+        dict unset RoomsCut $chat
+    }
 
     # A walk that began from the start of $serial read the archive through.
     method LostFound {chat serial} {
@@ -12800,8 +12811,10 @@ tacky::type tacky_message {
 
     # The room's history is over (its subject), or nothing ended it in time.
     method RoomHistoryOver {args} {
-        if {[catch {jid norm [jid bare [dict get $args -jid]]} room]
-                || ![dict exists $HistoryWaits $room]} return
+        if {[catch {jid norm [jid bare [dict get $args -jid]]} room]} return
+        set asked [lindex [$self LostStart $room?join] 4]
+        if {$asked ne "" && $asked < 0} { $self LostNowhere $room?join }
+        if {![dict exists $HistoryWaits $room]} return
         tacky::clock after cancel [dict get $HistoryWaits $room]
         dict unset HistoryWaits $room
         dict unset JoinHistory $room
