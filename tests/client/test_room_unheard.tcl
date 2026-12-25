@@ -1172,6 +1172,76 @@ foreach {what mux refused} {
         -result {{failed omemo room_unknown} {failed omemo encrypt} {}}
 }
 
+# Two lines into a MUX room that has not said what it is, OMEMO switched on by the
+# user between them and off again AFTER or BEFORE the room says it is open; WAIT 1:
+# they failed room_unknown first, and are retried plainly. The switch is set as another device of ours sets it. A line goes by the
+# switch of the moment it was written, whenever the switch is changed later.
+proc ::t::switchedBetween {when wait} {
+    variable ROOM; variable PUBLIC
+    people; bookmarked
+    c mux NoteService $ROOM
+    up
+    tacky::clock freeze
+    try {
+        joinOut; joinIn
+        c message send -chat $ROOM?join -body "XYZZY-line off"
+        settle
+        tacky::clock advance 10
+        c setting set -key omemo.enabled.$ROOM -value 1
+        settle
+        c message send -chat $ROOM?join -body "XYZZY-line on"
+        settle
+        if {$wait} {
+            tacky::clock advance [expr {$::xmpp::client::omemo::CHANNEL_WAIT_MS + 1000}]
+            settle
+        }
+        set out [list [state "XYZZY-line off"] [state "XYZZY-line on"]]
+        if {$when eq "before"} { c setting set -key omemo.enabled.$ROOM -value 0; settle }
+        array unset ::t::answered *
+        set ::t::SVCMUX 1
+        roomSays none $PUBLIC
+        settle
+        if {$when eq "after"} { c setting set -key omemo.enabled.$ROOM -value 0; settle }
+        foreach w {off on} {
+            if {[lindex [state "XYZZY-line $w"] 0] ne "failed"} continue
+            c message retry -chat $ROOM?join -id [row_id_of c $ROOM?join [dict get [row "XYZZY-line $w"] timestamp]]
+            settle
+        }
+    } finally { tacky::clock thaw -drop }
+    lappend out [lindex [state "XYZZY-line off"] 1] [state "XYZZY-line on"] [clearBodies]
+}
+foreach when {before after} {
+    test room-unheard-a-failed-line-goes-by-the-switch-of-its-own-moment-$when \
+        "a line written with the switch off, one with it on, both failed room_unknown; the switch off again $when the room says it is open: retried plainly the first goes in the clear, the second stays under OMEMO" \
+        {*}$::t::common -body [list ::t::switchedBetween $when 1] \
+        -result [list {failed omemo room_unknown} {failed omemo room_unknown} {} {failed omemo encrypt} {{XYZZY-line off}}]
+}
+test room-unheard-a-waiting-line-goes-by-the-switch-of-its-own-moment \
+    {the same while both still wait: the room says it is open, the switch off again by then} \
+    {*}$::t::common -body { ::t::switchedBetween before 0 } \
+    -result [list {pending omemo {}} {pending omemo {}} {} {failed omemo encrypt} {{XYZZY-line off}}]
+
+test room-unheard-notes-that-cannot-be-read-hold-the-line-and-are-read-again \
+    {the store refuses the read of which rows the wait alone stamped: the plain retry holds the line under OMEMO; once it can be read the same retry goes as the open room's lines do} \
+    {*}$::t::common -body {
+        ::t::people; ::t::bookmarked; ::t::up; ::t::joinOut; ::t::plainSays $::t::PUBLIC; ::t::joinIn
+        set ts [expr {[tacky::clock microseconds] - 1000}]
+        c message messagestore store [list [dict create timestamp $ts chat_jid $::t::ROOM?join \
+            from_jid $::t::JBARE from_resource balcony body "XYZZY-old" server_id "" own_id n-1 origin_id n-1 \
+            encryption omemo server_status failed fail_reason room_unknown fail_text "the room did not say"]]
+        [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] message_wait_stamps n-1 1]]
+        set [c message info vars WaitStamps] -
+        set type [info object class [c store]]
+        oo::objdefine [c store] method module_prefix {acct module args} {
+            if {$module eq "message_wait_stamps"} { error "disk I/O error" }
+            next $acct $module {*}$args
+        }
+        set raw [c message messagestore rowByOwnId $::t::ROOM?join n-1]
+        set out [c message WaitStamped $raw]
+        oo::objdefine [c store] deletemethod module_prefix
+        lappend out [c message WaitStamped $raw]
+    } -result {0 1}
+
 test room-unheard-a-failed-line-of-an-earlier-version-is-read-by-its-words \
     {rows that failed room_unknown before this version first saw the store: one whose words name the switch stays under OMEMO, one whose words do not goes as the open room's lines do} \
     {*}$::t::common -body {
