@@ -24,6 +24,7 @@ set NODE_V https://ns.another.im/sync/0#verified
 proc ot_log {record} { lappend ::ot_log [dict get $record -text] }
 
 set ot_env [tacky_env -mock conn -own-pep 1 -account $acc -extra-setup {
+    ::drafts_h::drawBeside
     set ::ot_log {}
     set ::ot_savedLogproc [jlog cget -logproc]
     set ::ot_savedLevel [jlog cget -defaultlevel]
@@ -927,6 +928,34 @@ test omemo-trustsync-blind-attribute-only-on-undecided {"blind":true on any stat
             list [dict get $e device] [dict get $e state] [dict getdef $e blind ""]
         }]] [lsort [ot_opened_blind $other]]
     } -result {{trusted 1} {{4242 trusted {}} {5151 undecided 1} {7171 untrusted {}}} {{7171 untrusted {}}}}
+
+test omemo-trustsync-anothers-entry-in-our-bucket-is-carried-as-it-came {an entry of another own device that shares a bucket with one of ours goes up with it as that device wrote it, under its name, its stamp and its value, "blind":true on a trusted one too; decided here is its state alone} \
+    {*}$ot_env -body {
+        ::drafts_h::drawBeside [ot_key $ROMEO 4242]
+        set other [::drafts_h::other $acc 777]
+        ::drafts_h::publishKey $acc $other
+        ::drafts_h::up $::_client $acc laptop
+        ot_verify_other
+        set h1 [ot_romeo 4242]
+        ot_fetch 4242
+        set ts [clock microseconds]
+        ot_event [ot_from_other $other $ts [list [list $ROMEO 4242 [$h1 fingerprint] trusted $ts 1]]]
+        ot_settle
+        set bid [::tacky_sync::BidOf tacky [ot_key $ROMEO 4242]]
+        set item [::drafts_srv item $acc $NODE_V $bid]
+        set xml [::xmpp::client::pte_seal::open [list $NODE_V $bid] [::drafts_h::stamp $item] \
+            [::drafts_h::inner $item] [dict get $other dev] [dict get $other priv]]
+        set own [$::_client omemo device_id]
+        list [lsort [lmap e [xsearch [::tacky::core::xml::parse $xml] e] {
+            set k [xsearch $e -get @k]
+            if {$k ni [list privacy-device/$own [ot_key $ROMEO 4242]]} continue
+            list [string map [list $own OWN] $k] [string map [list $own OWN] [xsearch $e -get @dev]] \
+                [expr {[xsearch $e -get @ts] eq $ts}] [string match {*"blind":true*} [xsearch $e -get body]]
+        }]] [lrange [ot_row 4242] 0 1] [lmap e [$::_client omemo decisionsSnapshot] {
+            if {[dict get $e jid] ne $ROMEO} continue
+            list [dict get $e state] [dict getdef $e blind ""]
+        }]
+    } -result [list [list [list [ot_key $ROMEO 4242] 777 1 1] {privacy-device/OWN OWN 0 0}] {trusted 1} {{trusted {}}}]
 
 # -- a blind trust synced as `blind` ----------------------------------------
 #
