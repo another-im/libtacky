@@ -1466,7 +1466,11 @@ tacky::type tacky_omemo {
     # read again once the list is in (ReplayUnlisted). Each is kept in the
     # store (module HELD_UNLISTED, under its key) from the burst that acks it
     # until it is read, so one held as the app dies is read by the next
-    # process (LoadHeldUnlisted).
+    # process (LoadHeldUnlisted). One process has the account's store open for
+    # a stream, as the sessions in it demand: the call tier has no key to it.
+    # Should a second one all the same, a message whose row is gone was read
+    # by the other (ReadHeldUnlisted). In no backup (backup.tcl keeps the
+    # modules it names): it is sealed for this device's sessions.
     variable HeldUnlisted {}
     typevariable HELD_UNLISTED omemo_held
     variable HeldUnlistedSeq 0
@@ -7052,7 +7056,6 @@ tacky::type tacky_omemo {
         if {$ReplayingUnlisted || $relayed} { return 0 }
         if {[dict get $r kind] ne "decrypt_error" || [dict get $r reason] ne "unlisted"} { return 0 }
         set p [dict get $r p]
-        set key [list $peerJid $p]
         # With when it came, for a process that reads it later. (An error of
         # the store is the stanza's: it is not acked, and comes again.)
         set at [tacky::clock microseconds]
@@ -7079,14 +7082,16 @@ tacky::type tacky_omemo {
     }
 
     # The held messages as the store has them: those of a process that died,
-    # and after a burst rolled back. With no stream they wait for the next.
+    # and after a burst rolled back. With no stream they wait there for the
+    # next.
     method LoadHeldUnlisted {} {
-        if {!$Connected || [catch {$store module_prefix $accountId $HELD_UNLISTED ""} rows]} return
+        if {[catch {$store module_prefix $accountId $HELD_UNLISTED ""} rows]} return
         set was {}
         dict for {- held} $HeldUnlisted { foreach h $held { dict set was [lindex $h 3] $h } }
         dict for {- timer} $HeldUnlistedTimer { tacky::clock after cancel $timer }
         set HeldUnlistedTimer {}
         set HeldUnlisted {}
+        if {!$Connected} return
         foreach {kept value} $rows {
             if {[catch {
                 lassign [encoding convertfrom utf-8 $value] jid p at stanza encNode
@@ -7095,7 +7100,7 @@ tacky::type tacky_omemo {
                 if {$p ni $::xmpp::client::omemo::PROFILES || ![string is wide -strict $at]} { error "malformed" }
             } err]} {
                 jlog warn "OMEMO: a held message in the store is not one, and goes: $err"
-                $self DropHeldUnlisted $kept
+                catch {$self DropHeldUnlisted $kept}
                 continue
             }
             if {[dict exists $was $kept]} {
@@ -7116,9 +7121,34 @@ tacky::type tacky_omemo {
     }
 
     method DropHeldUnlisted {kept} {
-        if {[catch {$store commit [list [::tacky::core::storage::op_module_delete $accountId $HELD_UNLISTED $kept]]} err]} {
-            jlog warn "OMEMO: a held message not taken out of the store: $err"
+        $store commit [list [::tacky::core::storage::op_module_delete $accountId $HELD_UNLISTED $kept]]
+    }
+
+    # One held message read again: its key's step, its row and its going out
+    # of the store are one commit (client.tcl asOne), or none of them is.
+    method ReadHeldUnlisted {jid held} {
+        lassign $held stanza encNode relayed kept
+        if {[$store module_get_text $accountId $HELD_UNLISTED $kept] eq ""} return
+        if {[catch {$self DispatchDecrypt $stanza $encNode $jid $relayed} err opts]} {
+            if {[::tacky_messagestore::StorageError $err $opts]} { return -options $opts $err }
+            jlog error "OMEMO: a held message from $jid not read again: $err"
         }
+        $self DropHeldUnlisted $kept
+    }
+
+    # The store failed one of them: it is as it was, and all that are left
+    # are held anew (<RolledBack>, LoadHeldUnlisted) and tried again when that
+    # wait is over, for as long as the store fails: nothing waits for it, no
+    # ack is held. A failure that does not pass lets it go, with a fault row.
+    method HeldFailed {jid held err opts} {
+        lassign $held stanza - - kept
+        jlog error "OMEMO: the store failed a held message from $jid: $err"
+        if {[::tacky_messagestore::StoragePasses $err $opts]} return
+        catch {$client message UnsavedRow $stanza}
+        if {[catch {$self DropHeldUnlisted $kept} err]} {
+            jlog error "OMEMO: and it was not taken out: $err"
+        }
+        $self LoadHeldUnlisted
     }
 
     # Whether any is held: handed over by the server, and in no row yet.
@@ -7139,14 +7169,10 @@ tacky::type tacky_omemo {
         set ReplayingUnlisted 1
         try {
             foreach h $held {
-                lassign $h stanza encNode relayed kept
-                if {[catch {$self DispatchDecrypt $stanza $encNode $jid $relayed} err opts]} {
-                    jlog error "OMEMO: a held message from $jid not read again: $err"
-                    # The store's failure: kept there for the next connect.
-                    if {[::tacky_messagestore::StorageError $err $opts]
-                            && [::tacky_messagestore::StoragePasses $err $opts]} continue
+                if {[catch {$client asOne [mymethod ReadHeldUnlisted $jid $h]} err opts]} {
+                    $self HeldFailed $jid $h $err $opts
+                    return
                 }
-                $self DropHeldUnlisted $kept
             }
         } finally {
             set ReplayingUnlisted 0

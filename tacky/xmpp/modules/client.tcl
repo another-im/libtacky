@@ -1394,6 +1394,8 @@ tacky::type tacky_client {
     # chat's answer to its gateway (mtproto.tcl). Nothing when no burst is
     # held. A commit that failed rolled the burst back: nothing more is
     # acked on this stream (AckHeld) and this raises {TACKY store COMMIT}.
+    # (What a commit that did well ends, BurstFrom and the starts kept in it,
+    # is Durable's to forget, which comes after either.)
     method Settle {{who settle}} {
         if {![$store holding]} return
         if {[catch {$store settle} err]} {
@@ -1440,7 +1442,11 @@ tacky::type tacky_client {
                     set LostInside [dict merge $LostInside $LostFrom]
                 }
                 # The first loss is the lowest.
-                set LostStarts [dict merge [$message LostStarts [dict keys $LostFrom] $LostAt] $LostStarts]
+                if {[catch {$message LostStarts [dict keys $LostFrom] $LostAt $LostLate} starts opts]} {
+                    set LostLate 1
+                    return -options $opts $starts
+                }
+                set LostStarts [dict merge $starts $LostStarts]
                 set LostFrom {}
             }
             $message KeepLostStarts $LostStarts
@@ -1455,6 +1461,7 @@ tacky::type tacky_client {
     method LostOver {} {
         set LostStarts {}
         set LostInside {}
+        set LostLate 0
         set LostAt ""
         set LostKept 0
     }
@@ -1469,6 +1476,9 @@ tacky::type tacky_client {
     variable LostStarts {}
     variable LostKept 0
     variable LostAt ""
+    # The store could not be read at the loss: what is its newest row now may
+    # have come after (message LostStarts).
+    variable LostLate 0
     variable LostInside {}
     variable LostBefore {}
 
@@ -2342,6 +2352,57 @@ tacky::type tacky_client {
     variable AfterIt {}
     method afterStanza {cmd} {
         if {$InStanza} { lappend AfterIt $cmd } else { uplevel #0 $cmd }
+        return
+    }
+
+    # CMD as one stanza is handled, though it came before (a message held in
+    # the store and read now): what it writes is one commit, the burst's that
+    # is open or its own, and the answers it leaves (afterStanza) go after it.
+    # When the store fails it, all it wrote is taken back, the modules read
+    # the store again (<RolledBack>), and the error is the caller's.
+    method asOne {cmd} {
+        set own [expr {![$store holding]}]
+        if {[catch {
+            if {$own} { $store hold }
+            $store mark
+        } err opts]} {
+            # Nothing is begun, and an outer stanza's mark is not ours to go
+            # back to.
+            if {$own} { catch {$store settle} }
+            $self ReadAgain
+            return -options $opts $err
+        }
+        set was $InStanza
+        set before $AfterIt
+        set InStanza 1
+        set AfterIt {}
+        set failed 0
+        try {
+            uplevel #0 $cmd
+        } on error {err opts} {
+            set failed [::tacky_messagestore::StorageError $err $opts]
+            if {$failed} { $store back }
+            return -options $opts $err
+        } finally {
+            $store unmark
+            set InStanza $was
+            set after $AfterIt
+            set AfterIt $before
+            if {$own && [catch {$store settle} said] && !$failed} {
+                set failed 1
+                set commit $said
+            }
+            if {$failed} {
+                $self ReadAgain
+            } elseif {$was} {
+                lappend AfterIt {*}$after
+            } else {
+                foreach c $after {
+                    if {[catch {uplevel #0 $c} e]} { jlog error "after a stanza: $e" -obj $self }
+                }
+            }
+        }
+        if {[info exists commit]} { return -code error -errorcode {TACKY store COMMIT} $commit }
         return
     }
 

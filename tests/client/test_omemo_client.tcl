@@ -1833,6 +1833,65 @@ test omemo-client-a-held-message-outlives-$how \
     }] -result {1 {listed later} {{from the new one} later listed} 1 {}}
 }
 
+# The held message read again is one commit: its key's step, its row, its going
+# out of the store. $how it fails: the row is not taken (the step before it
+# goes back too); or every commit after the first is refused, as a kill after
+# the first would leave it.
+# Or it is not begun: the store refuses the mark before it.
+foreach {how unit} {the-row-fails 0 killed-after-one-commit 1 not-begun 2} {
+test omemo-client-a-held-message-is-read-as-one-$how \
+    {a held message whose reading the store fails half way is read at the next connect, once} \
+    {*}$::test::omemoclient::common -body [string map [list @UNIT@ $unit] {
+        ::test::omemoclient::up
+        set h [::test::omemoclient::romeoDevice 4343]
+        ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV] {}
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        ::test::omemoclient::learnJuliet $h legacy
+        ::test::omemoclient::legacyFrom $::R "listed"
+        c conn feed [::test::omemoclient::legacyMsg $h "from the new one"]
+        update idletasks
+        ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV 4343] {}
+        # The list comes, and the reading is not begun by it.
+        mock_rename ::tacky_omemo ReplayUnlisted ReplayUnlisted.real
+        mock_proc ::tacky_omemo ReplayUnlisted {args} {}
+        ::test::omemoclient::settleClient
+        mock_rename ::tacky_omemo ReplayUnlisted {}
+        mock_rename ::tacky_omemo ReplayUnlisted.real ReplayUnlisted
+        set db [[c store] db]
+        if {@UNIT@ == 2} {
+            mock_rename ::tacky_store mark mark.real
+            mock_proc ::tacky_store mark {} { error "database is locked" }
+        } elseif {@UNIT@} {
+            set ::commits 0
+            $db commit_hook {expr {[incr ::commits] > 1}}
+        } else {
+            mock_rename ::tacky_messagestore reconcile reconcile.real
+            mock_proc ::tacky_messagestore reconcile {args} { error "database is locked" }
+        }
+        catch {c omemo ReplayUnlisted $::test::omemoclient::ROMEO legacy}
+        if {@UNIT@ == 2} {
+            mock_rename ::tacky_store mark {}
+            mock_rename ::tacky_store mark.real mark
+        } elseif {@UNIT@} {
+            $db commit_hook {}
+        } else {
+            mock_rename ::tacky_messagestore reconcile {}
+            mock_rename ::tacky_messagestore reconcile.real reconcile
+        }
+        set out [list [llength [::test::omemoclient::held]] [set [c info vars InStanza]] [[c store] holding]]
+        foreach v {HeldUnlisted InboundListAt} { set [c omemo info vars $v] {} }
+        c omemo OnRolledBack
+        c conn fire_disconnect lost
+        ::test::omemoclient::up
+        ::test::omemoclient::settleClient
+        lappend out [lsort [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]] [::test::omemoclient::held]
+    }] -result [list [expr {$unit == 1 ? 0 : 2}] 0 0 {{from the new one} listed} {}]
+}
+
+test omemo-client-a-held-message-is-in-no-backup {what is sealed for this device's sessions stays out of a backup} -body {
+    ::tacky_backup::ModuleStateKept omemo_held 0001
+} -result 0
+
 # The store fails one message after its key was used (client.tcl StoreFailed):
 # the ratchet's step goes back with it, and the second delivery opens. $first:
 # the failing one is the key exchange itself.

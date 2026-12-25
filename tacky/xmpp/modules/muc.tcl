@@ -2894,6 +2894,10 @@ tacky::type tacky_muc {
         set newest ""
         catch {set newest [$client message messagestore maxTimestamp $roomJid?join]}
         if {![string is wide -strict $newest]} { return {} }
+        # What the store failed to keep lies above this (message LostStart).
+        set lost ""
+        catch {set lost [lindex [$client message LostStart $roomJid?join] 2]}
+        if {[string is wide -strict $lost] && $lost < $newest} { set newest $lost }
         set gone [expr {max(([tacky::clock microseconds] - $newest) / 1000000, 0)}]
         return [list seconds [expr {$gone + $RoomHistoryMarginS}]]
     }
