@@ -66,6 +66,21 @@ test message-limit-inside-its-wrapper \
         ml_rows
     } -result {{one {}} {notice unreadable:too-large} {three {}} {notice unreadable:too-large}}
 
+test message-limit-counts-no-more-than-the-wire \
+    {pure: a message as written, with attributes, namespaces, escaped and non-ASCII text, is never counted larger than its bytes} \
+    -body {
+        set m [j message -from a@x.example/r -to b@x.example -id "a&b" {
+            j body -body "<<< \u0416\u0416\u0416 & 😀 >>>"
+            j encrypted -ns urn:example:long:namespace:of:an:element { foreach k {1 2 3 4} { j key -rid $k -body [string repeat x 50] } }
+        }]
+        set wire [string length [encoding convertto utf-8 [::tacky::core::xml::write $m]]]
+        # Over at every bound of a KiB below it, and at none from the wire's own.
+        set big [j message { for {set k 0} {$k < 40} {incr k} { j note -ns urn:example:n -n $k -body [string repeat \u0416 400] } }]
+        set bytes [string length [encoding convertto utf-8 [::tacky::core::xml::write $big]]]
+        list [expr {$wire > 0}] [::tacky::xmpp::msglimit::over $m 10] \
+            [::tacky::xmpp::msglimit::over $big [expr {$bytes / 1024 + 1}]] [expr {[::tacky::xmpp::msglimit::over $big 10] > 0}]
+    } -result {1 0 0 1}
+
 test message-limit-elements-and-what-is-kept \
     {pure: with the count of elements set to six a message of seven is over it and one of six is not, and no bound at 0; what is left has the addresses, the ids and the stamp, not the text; one that says nothing leaves no words, an error none either; a bound under 10 KiB is 10} \
     -body {
