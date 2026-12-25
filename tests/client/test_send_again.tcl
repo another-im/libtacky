@@ -161,17 +161,17 @@ proc ::again::differ {} {
     return $out
 }
 
-foreach {how direct reply} {
-    clear beside {beside}
-    v2 body {body inside}
-    legacy body {body inside beside}
-    {legacy v2} body {body inside beside}
-    openpgp body {body inside}
+foreach {how reply} {
+    clear {beside}
+    v2 {body inside}
+    legacy {body inside beside}
+    {legacy v2} {body inside beside}
+    openpgp {body inside}
 } {
     test send-again-says-the-same-[join $how -] \
-        "each kind of message ($how), written at once and made again from its row: the same inside, the same beside, in one order; a direct file's words and a reply's quote alone differ" \
+        "each kind of message ($how), written at once and made again from its row: the same inside, the same beside, in one order; a reply's quote alone differs" \
         {*}$common -body [list ::again::under $how { ::again::differ }] \
-        -result [list [list direct {*}$direct] [list reply {*}$reply] [list reply-buttons {*}$reply]]
+        -result [list [list reply {*}$reply] [list reply-buttons {*}$reply]]
 }
 
 cleanupTests

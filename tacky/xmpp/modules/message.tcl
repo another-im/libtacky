@@ -13436,6 +13436,11 @@ tacky::type tacky_message {
             set share [lindex [dict get $dbRow attachments] 0]
             if {[dict size $share] > 0 && [dict get $share url] eq ""} { set share {} }
         }
+        # A directly sent file's words say that it was offered; the row's own
+        # body is the session's name, which says nothing to anybody.
+        if {[dict size $share] > 0 && [dict getdef $share p2p 0] && [dict getdef $dbRow forward ""] eq ""} {
+            set body [p2p_fallback_body [dict getdef $share name ""]]
+        }
         # A directly sent file has no url anyone can fetch: no OOB.
         if {[dict size $share] > 0 && $encMode eq "" && ![dict getdef $share p2p 0]} {
             set oobUrl [dict get $share url]
