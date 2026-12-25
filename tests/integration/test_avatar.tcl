@@ -601,6 +601,7 @@ namespace eval ::test::avatar_int {
             juliet [expr {$theirs ne {} && [dict get $theirs hash] eq $h}]
     }
 
+    variable TOGETHER 20
     variable KEPT {meta 1 data 1 temp 1 x153 1 v4 {} own 1 juliet 1}
 
     test avatar-int-kept-after-nick-set {the account page's nickname (nick set) after a picture leaves it on the server and in both clients} {*}$common -body {
@@ -615,6 +616,46 @@ namespace eval ::test::avatar_int {
         unwatchPhotoHash $JULIET
         set out
     } -result [list 1 {*}$KEPT]
+
+    # A picture (a new one each time) and a nickname asked for in one breath,
+    # $first the first of them: what is not as asked once both are answered
+    # and the server has had a moment, {} when all is.
+    proc togetherOnce {first n} {
+        variable SAMPLE_PNG_RAW
+        variable ROMEO
+        variable JULIET
+        set png "$SAMPLE_PNG_RAW[clock microseconds]"
+        set hash [::sha1::sha1 -hex $png]
+        set nick "Romeo $first [clock microseconds]"
+        set var [namespace current]::_together
+        set $var 0
+        set done [list apply {{var args} { incr $var }} $var]
+        set calls [list \
+            picture [list tacky avatar publish -acc $ROMEO -data $png -type image/png -command $done -onerror $done] \
+            nick [list [tacky client $ROMEO] vcard set_nick -nick $nick -command $done -onerror $done]]
+        {*}[dict get $calls $first]
+        {*}[dict get [dict remove $calls $first] [lindex [dict keys [dict remove $calls $first]] 0]]
+        while {[set $var] < 2} { vwait $var }
+        set w [namespace current]::_tick
+        after 700 [list set $w 1]
+        vwait $w
+        set out {}
+        set item [lindex [pepItems $JULIET $ROMEO urn:xmpp:avatar:metadata] 0]
+        if {$item eq "" || [xsearch $item metadata info -get @id] ne $hash} { lappend out "$first $n: metadata" }
+        if {[::sha1::sha1 -hex [binary decode base64 [vcardPhoto $JULIET $ROMEO]]] ne $hash} { lappend out "$first $n: photo" }
+        set r [askIq $JULIET $ROMEO [j vCard -ns vcard-temp]]
+        if {[string trim [xsearch $r vCard NICKNAME -get body]] ne $nick} { lappend out "$first $n: nickname" }
+        return $out
+    }
+
+    test avatar-int-picture-and-nick-together {a picture and a nickname changed in one breath, in either order, over a picture before them: both are on the server} {*}$common -body {
+        publishSample
+        set out {}
+        for {set n 0} {$n < $::test::avatar_int::TOGETHER} {incr n} {
+            lappend out {*}[togetherOnce picture $n] {*}[togetherOnce nick $n]
+        }
+        set out
+    } -result {}
 
     test avatar-int-kept-after-set-name {the profile sheet's listed name (vcard set_name, nick publish) after a picture leaves it on the server and in both clients} {*}$common -body {
         variable ROMEO

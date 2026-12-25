@@ -775,6 +775,7 @@ tacky::type tacky_vcard {
     # name set together, and the picture gone).
     variable TempQueue {}
     variable TempBusy 0
+    variable TempTurn 0
     # bare JID -> the XEP-0153 photo hash its presence last carried
     # (PhotoHash), at most MaxHashes of them.
     variable PhotoHashes {}
@@ -836,17 +837,22 @@ tacky::type tacky_vcard {
     }
 
     # A write of our vcard-temp, begun once the ones before it are answered.
-    # $do ends in Over exactly once, whatever comes of it.
-    method InLine {do} {
-        lappend TempQueue $do
+    # $do ends in Over exactly once, whatever comes of it; an error it raises
+    # before that goes to $onerror. Where the server writes the PHOTO
+    # from the avatar's metadata, that goes out in this line too (avatar.tcl):
+    # a change that had read the card before put the old picture back, and
+    # into PEP as well.
+    method InLine {do onerror} {
+        lappend TempQueue [list $do $onerror]
         $self NextTemp
     }
 
     method NextTemp {} {
         if {$TempBusy || ![llength $TempQueue]} return
-        set TempQueue [lassign $TempQueue do]
+        set TempQueue [lassign $TempQueue next]
         set TempBusy 1
-        {*}$do
+        incr TempTurn
+        $self Step {*}$next
     }
 
     method Over {next args} {
@@ -858,9 +864,32 @@ tacky::type tacky_vcard {
         }
     }
 
+    # Part of the turn that is on: an error ends the turn, or everything
+    # behind it would wait for ever. One raised after Over is not the line's.
+    method Step {do onerror args} {
+        set turn $TempTurn
+        try {
+            {*}$do {*}$args
+        } on error {err opts} {
+            if {!$TempBusy || $TempTurn ne $turn} { return -options $opts $err }
+            jlog error "vcard: a change of our card failed: $err"
+            $self Over $onerror $err
+        }
+    }
+
+    # Our card read for the turn that is on, then $do (Fetch).
+    method ReadInLine {do onerror {without ""}} {
+        if {$without ne ""} { set without [mymethod Over $without] }
+        $client iq request \
+            -to [jid bare [$client cget -jid]] \
+            -payload [j vCard -ns vcard-temp] \
+            -command [mymethod Step \
+                [mymethod OnFetchResult $do [mymethod Over $onerror] $without] $onerror]
+    }
+
     # A change to the card as the server holds it, in line: $do makes it.
     method Change {do onerror without} {
-        $self InLine [mymethod Fetch $do [mymethod Over $onerror] [mymethod Over $without]]
+        $self InLine [mymethod ReadInLine $do $onerror $without] $onerror
     }
 
     # Return cached nickname.
@@ -1906,20 +1935,19 @@ tacky::type tacky_vcard {
             $self AnswerOwn $command
             return
         }
-        $self InLine [mymethod WriteTemp $changes $access $command $onerror]
+        $self InLine [mymethod WriteTemp $changes $access $command $onerror] $onerror
     }
 
     method WriteTemp {changes access command onerror} {
         if {$CachedVCard eq ""} {
             # Dropped since (another write refused, the link lost): never
             # written from nothing over a card not read.
-            $self Fetch [mymethod WriteTemp $changes $access $command $onerror] [mymethod Over $onerror] \
-                [mymethod Over [mymethod SetTemp $changes $access $command $onerror]]
+            $self ReadInLine [mymethod WriteTemp $changes $access $command $onerror] $onerror \
+                [mymethod SetTemp $changes $access $command $onerror]
             return
         }
         if {[$client pubsub ownFeature $CONVERSION] eq "supported"} {
-            $self Fetch [mymethod SetTempConverted $changes $access $command $onerror] \
-                [mymethod Over $onerror]
+            $self ReadInLine [mymethod SetTempConverted $changes $access $command $onerror] $onerror
             return
         }
         set card [::tacky::vcardmap::applyTemp $CachedVCard $changes $access]

@@ -517,7 +517,20 @@ tacky::type tacky_avatar {
         $self PublishMetadata $publishCtx $tag $command $onerror
     }
 
+    # Our metadata sent by {*}$send DONE. Where the server writes the card's
+    # PHOTO from it, in line with the changes of our card (vcard.tcl InLine).
+    method Send {send done tag onerror} {
+        if {!$ServerConvertsVCard} { return [{*}$send $done] }
+        $client vcard InLine [list {*}$send [list $client vcard Over $done]] \
+            [mymethod Answer $tag $onerror]
+    }
+
     method PublishMetadata {publishCtx tag command onerror} {
+        $self Send [mymethod SendMetadata $publishCtx] \
+            [mymethod OnPublishComplete $publishCtx $tag $command $onerror] $tag $onerror
+    }
+
+    method SendMetadata {publishCtx done} {
         set renditions [dict get $publishCtx renditions]
         set acc [dict get $publishCtx acc]
         $client emit avatar <Progress> -acc $acc -message "Updating metadata..."
@@ -527,7 +540,7 @@ tacky::type tacky_avatar {
                 j metadata -ns urn:xmpp:avatar:metadata {
                     foreach r $renditions { j info {*}[InfoAttrs $r] }
                 }
-            }] [$self AccessFields] [mymethod OnPublishComplete $publishCtx $tag $command $onerror]
+            }] [$self AccessFields] $done
     }
 
     method OnPublishComplete {publishCtx tag command onerror stanza} {
@@ -571,9 +584,14 @@ tacky::type tacky_avatar {
     # The completion handler is unconditional: it drops the local copy.
     method StartDisable {optList} {
         array set opts $optList
+        $self Send [mymethod SendDisable] \
+            [mymethod OnDisableComplete $opts(-tag) $opts(-command) $opts(-onerror)] $opts(-tag) $opts(-onerror)
+    }
+
+    method SendDisable {done} {
         $client pubsub publishItem urn:xmpp:avatar:metadata [j item {
             j metadata -ns urn:xmpp:avatar:metadata
-        }] {} [mymethod OnDisableComplete $opts(-tag) $opts(-command) $opts(-onerror)]
+        }] {} $done
     }
 
     method OnDisableComplete {tag command onerror stanza} {
