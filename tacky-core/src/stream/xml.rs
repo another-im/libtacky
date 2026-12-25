@@ -117,12 +117,17 @@ pub const NS_REFUSED: &str = "https://ns.another.im/refused/0";
 /// [`MAX_STANZA_BYTES`]: far above any legitimate stanza, far below anything
 /// that threatens the process.
 pub const SKIP_CEILING: usize = 16 * MAX_STANZA_BYTES;
-/// The deepest a stanza being skipped may nest below the stream root: the
-/// parser keeps one name per open element to match its foot, so a skipped
-/// stanza of nothing but start tags would otherwise hold millions of them
-/// (some 134 MB under [`SKIP_CEILING`]). Past it the stream ends as past the
-/// ceiling.
-pub const SKIP_MAX_DEPTH: usize = 1024;
+/// The deepest a stanza being skipped may nest below the stream root: as
+/// deep as [`MAX_STANZA_BYTES`] can hold, a start tag being three bytes at
+/// least. No stanza a server passes on (servers take 256 KiB to a few MiB
+/// of one, and what we read is bounded at one) ends the stream by its depth
+/// alone, which it did at 1024: eight kilobytes from anyone, and again from
+/// the archive and the offline store at every sign-in. The parser keeps one
+/// name per open element to match its foot, some 24 bytes for a short one,
+/// so the bound holds a skipped stanza to a few megabytes, given back at its
+/// end, where nothing but start tags up to [`SKIP_CEILING`] would hold 134.
+/// Past it the stream ends as past the ceiling.
+pub const SKIP_MAX_DEPTH: usize = MAX_STANZA_BYTES / 3;
 
 /// A parser with the token bound of [`MAX_TOKEN_BYTES`], for every
 /// document this module reads: the stream's, each WebSocket frame, and
@@ -624,10 +629,27 @@ impl Reader {
                         }
                     }
                 }
-                RawEvent::Attribute(..) if self.pending_head_cap.is_some() => {
+                RawEvent::Attribute(_, name, value) if self.pending_head_cap.is_some() => {
                     // This tag already breached a cap: what is left of its
                     // head is dropped, and its body skipped once it closes.
-                    drop_event = true;
+                    // But for its declarations, which what was kept of it (its
+                    // own name, an earlier attribute) may need: without them
+                    // the tag does not resolve, and that ends the stream. Not
+                    // past MAX_STANZA_BYTES, which no server passes on.
+                    let prefix = match name {
+                        (Some(p), local) if p.as_str() == "xmlns" => Some(local.to_string()),
+                        (None, local) if local.as_str() == "xmlns" => Some(String::new()),
+                        _ => None,
+                    };
+                    drop_event = match prefix {
+                        Some(prefix) if self.stanza_bytes <= MAX_STANZA_BYTES && self.head_attrs.insert(name.clone()) => {
+                            if !prefix.is_empty() {
+                                self.head_decls.push((prefix, value.to_string()));
+                            }
+                            false
+                        }
+                        _ => true,
+                    };
                 }
                 RawEvent::Attribute(_, name, value) => {
                     if self.head_attrs.len() >= MAX_ATTRIBUTES {
@@ -639,6 +661,13 @@ impl Reader {
                         if self.skip_over_cap && self.builder.depth() >= self.content_depth() {
                             self.pending_head_cap = Some("attributes");
                             drop_event = true;
+                            // (a declaration is kept: see above)
+                            if let (Some(p), local) = name {
+                                if p.as_str() == "xmlns" {
+                                    drop_event = false;
+                                    self.head_decls.push((local.to_string(), value.to_string()));
+                                }
+                            }
                         } else {
                             return Err(Error::Xml(format!(
                                 "a start tag with more than {MAX_ATTRIBUTES} attributes"
@@ -652,7 +681,7 @@ impl Reader {
                         };
                         return Err(Error::Xml(format!("attribute {shown} given twice in one tag")));
                     }
-                    if !drop_event {
+                    if !drop_event && self.pending_head_cap.is_none() {
                         self.head_attrs.insert(name.clone());
                         match name {
                             (Some(p), local) if p.as_str() == "xmlns" => {
@@ -697,7 +726,10 @@ impl Reader {
             // text and never a tag would grow that node for as long as it
             // liked. The count still resets at the next stanza's start tag,
             // so a whitespace keepalive costs nothing that lasts.
-            let over_size = depth_after >= content_depth && self.stanza_bytes > MAX_STANZA_BYTES;
+            // Not a stanza that passes the cap with its own closing tag: it is
+            // whole, and over by less than a tag.
+            let ends_stanza = is_foot && depth_after == content_depth;
+            let over_size = depth_after >= content_depth && !ends_stanza && self.stanza_bytes > MAX_STANZA_BYTES;
             let over_shape = depth_after > content_depth
                 && (self.stanza_elements > MAX_ELEMENTS || depth_after - content_depth > MAX_DEPTH);
             if over_size || over_shape {
@@ -1079,6 +1111,54 @@ mod tests {
         );
     }
 
+    /// A declaration past the attribute cap is kept: the tag's own name or an
+    /// attribute kept before it may need it, and a tag that does not resolve
+    /// ends the stream.
+    #[test]
+    fn a_declaration_after_too_many_attributes_is_kept() {
+        let many: String = (0..MAX_ATTRIBUTES + 10).map(|i| format!(" a{i}='1'")).collect();
+        for tag in [
+            format!("<message id='m' p:k='1'{many} xmlns:p='urn:p' xmlns:q='urn:q'><body>x</body></message>"),
+            format!("<message id='m'><p:x p:k='1'{many} b='2' xmlns:p='urn:p'>x</p:x></message>"),
+            format!("<message id='m'><x{many} xmlns='urn:late'><y/></x></message>"),
+        ] {
+            let mut r = opened_stream();
+            feed_str(&mut r, &tag);
+            match r.next() {
+                Ok(Some(Incoming::Stanza(el))) => assert_eq!(refused_cap(&el).as_deref(), Some("attributes"), "{}", &tag[..40]),
+                other => panic!("{}: {other:?}", &tag[..40]),
+            }
+            feed_str(&mut r, "<message id='after'><body>hi</body></message>");
+            assert!(matches!(r.next(), Ok(Some(Incoming::Stanza(el))) if el.attr("id") == Some("after") && refused_cap(&el).is_none()));
+        }
+    }
+
+    /// A stanza that passes the byte cap with its own closing tag is whole and
+    /// is delivered; one longer inside is skipped; neither ends the stream.
+    #[test]
+    fn a_stanza_over_the_cap_by_its_closing_tag_is_delivered() {
+        let (head, foot) = ("<message id='m'><body>", "</body></message>");
+        for (size, whole) in [(MAX_STANZA_BYTES, true), (MAX_STANZA_BYTES + 5, true), (MAX_STANZA_BYTES + 40, false)] {
+            let mut r = opened_stream();
+            // Text in pieces under the token bound.
+            let mut body = String::new();
+            while head.len() + body.len() + foot.len() < size {
+                let left = size - head.len() - body.len() - foot.len();
+                body.push_str(&"x".repeat(left.min(1000)));
+                if head.len() + body.len() + foot.len() + 5 <= size {
+                    body.push_str("&amp;");
+                }
+            }
+            feed_str(&mut r, &format!("{head}{body}{foot}"));
+            match r.next() {
+                Ok(Some(Incoming::Stanza(el))) => assert_eq!(refused_cap(&el).is_none(), whole, "size {size}"),
+                other => panic!("size {size}: {other:?}"),
+            }
+            feed_str(&mut r, "<message id='after'><body>hi</body></message>");
+            assert!(matches!(r.next(), Ok(Some(Incoming::Stanza(el))) if el.attr("id") == Some("after") && refused_cap(&el).is_none()));
+        }
+    }
+
     #[test]
     fn an_over_attributes_start_tag_is_skipped_keeping_from_and_id() {
         let mut r = opened_stream();
@@ -1229,10 +1309,14 @@ mod tests {
         };
         assert!(err.contains("deep"), "got {err}");
         assert!(r.refused_oversize());
+        // As deep as a stanza within MAX_STANZA_BYTES can be.
         let mut r = opened_stream();
         let n = SKIP_MAX_DEPTH - 1;
         feed_str(&mut r, &format!("<message id='deep'>{}{}</message>", "<a>".repeat(n), "</a>".repeat(n)));
         assert!(matches!(r.next(), Ok(Some(Incoming::Stanza(el))) if refused_cap(&el).as_deref() == Some("depth")));
+        // The next stanza is read as ever.
+        feed_str(&mut r, "<message id='after'><body>hi</body></message>");
+        assert!(matches!(r.next(), Ok(Some(Incoming::Stanza(el))) if el.attr("id") == Some("after") && refused_cap(&el).is_none()));
     }
 
     #[test]
