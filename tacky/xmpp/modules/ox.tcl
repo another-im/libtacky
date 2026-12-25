@@ -516,7 +516,7 @@ tacky::type tacky_ox {
     method OnDown {args} {
         set Live 0
         $self DropAnswers
-        $self FailWaiting "the connection went"
+        $self FailWaiting "the connection went" OFFLINE
         foreach bare [dict keys $PeerWait] { $self OnSignerKeys $bare error }
     }
 
@@ -624,7 +624,7 @@ tacky::type tacky_ox {
             # The host hears at once while offline; a module's call waits
             # for the next session (AfterList).
             if {!$Live && !([dict size $Key] && [dict getdef $Key published 0])} {
-                $self Refused $onerror "not connected"
+                $self Refused $onerror "not connected" OFFLINE
                 return
             }
         } else {
@@ -810,10 +810,10 @@ tacky::type tacky_ox {
         foreach bare [dict keys $HeldFor] { $self Wake $bare }
     }
 
-    method FailWaiting {text} {
+    method FailWaiting {text {code ""}} {
         set w $Waiting
         set Waiting {}
-        foreach p $w { $self Refused [lindex $p 1] $text }
+        foreach p $w { $self Refused [lindex $p 1] $text $code }
     }
 
     # ------------------------------------------------------------ the account's other devices
@@ -1283,6 +1283,7 @@ tacky::type tacky_ox {
     method OnBackedUp {n cmd onerror stanza} {
         set code [$self TakeCode $n]
         if {[xsearch $stanza -get @type] ne "result"} {
+            if {!$Live} { $self Refused $onerror "not connected" OFFLINE; return }
             $self Refused $onerror "the key backup was not stored: [stanza_error_text $stanza]"
             return
         }

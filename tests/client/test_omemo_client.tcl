@@ -3936,7 +3936,7 @@ test omemo-client-retract-hint-on-keeps-the-bare-copy {retract_hint "1", as unse
         ::test::omemoclient::tags [::test::omemoclient::retractRomeo]
     } -result {origin-id encrypted retract encryption store}
 
-test omemo-client-retract-hint-off-unsealable-sends-nothing {with retract_hint "0" a retraction that can never be sealed is not sent: the bare copy would be outside the envelope} \
+test omemo-client-retract-hint-off-unsealable-sends-nothing {with retract_hint "0" a retraction that can never be sealed is not sent (the bare copy would be outside the envelope), and the message stands} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::up
         ::test::omemoclient::romeoOffers v2
@@ -3952,7 +3952,7 @@ test omemo-client-retract-hint-off-unsealable-sends-nothing {with retract_hint "
         }
         list [::test::omemoclient::retractionsToRomeo] \
             [dict get [lindex [::test::omemoclient::romeoRows] end] retracted]
-    } -result {{} 1}
+    } -result {{} 0}
 
 # ---- sealed receipts and markers, gated on the servers (S15) ------------------
 

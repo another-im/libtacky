@@ -1112,22 +1112,23 @@ test room-out-reaction-of-a-session-that-never-joined \
     } -result [list "\U1F44D" {a { (reactions)}} "\U1F44D"]
 
 test room-out-reaction-and-edit-undone \
-    {a room that bans us meanwhile: the reaction and the correction that waited are undone, the correction with <EditRefused>} \
+    {a room that bans us meanwhile: the reaction, the correction and the retraction that waited are undone, each told as <EditRefused>} \
     {*}$ro_env -body {
         ro::enter
-        foreach b {a b} { ro::say $b }
+        foreach b {a b c} { ro::say $b }
         ro::restart away
         set ::got {}
-        tacky listen message <EditRefused> {apply {{ev} { lappend ::got [dict get $ev -error] }}}
+        tacky listen message <EditRefused> {apply {{ev} { lappend ::got [list [dict get $ev -change] [dict get $ev -error]] }}}
         c message react -chat $::ro::CHAT -id [ro::rowId a] -emoji "\U1F44D"
         c message edit -chat $::ro::CHAT -id [ro::rowId b] -body b2
+        c message retract -chat $::ro::CHAT -id [ro::rowId c]
         ro::run
         set during [lmap r [ro::rows] { lindex $r 0 }]
         set ::ro::st(svc) {refuse forbidden auth "Banned"}
         ro::pass 20000
         set mine [c message messagestore ownReactions $::ro::CHAT sid1 [c message OwnReactionSenderId $::ro::CHAT]]
         list $during [lmap r [ro::rows] { lindex $r 0 }] $::got $mine [ro::took]
-    } -result {{a b2} {a b} Banned {} {a b}}
+    } -result {{a b2 {}} {a b c} {{edit Banned} {retract Banned} {reaction Banned}} {} {a b c}}
 
 # The client started again: another process on the same store.
 proc ro::newProcess {} {

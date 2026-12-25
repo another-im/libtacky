@@ -8283,10 +8283,11 @@ tacky::type tacky_muc {
         # reactions answers not-acceptable): there is no row to fail, and
         # our set on the message goes back to what it was, told as message
         # <Reactions> (message RevertReaction, as a one-to-one bounce does).
-        if {![catch {$client message RevertReaction $chat $id} reverted] && $reverted} return
         set serr [stanza_error $stanza]
         set condition [dict get $serr condition]
         if {$condition eq "unknown"} { set condition delivery }
+        if {![catch {$client message RevertReaction $chat $id $condition \
+                [dict get $serr text]} reverted] && $reverted} return
         # A correction of ours refused (a gateway that cannot apply it, a
         # room that will not take it): the row back to what it said before
         # it (message RevertEdit), no row failed.

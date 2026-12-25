@@ -2800,28 +2800,35 @@ tacky::type tacky_matrix {
     method Redact {chat ts evid} {
         if {![$self IsMatrix $chat]} {
             # megolm-0 §6: an m.room.redaction inside Megolm, and our row
-            # retracted with what it said kept.
-            $self NativeRedact $chat $evid
-            $self OnRedacted $chat $ts ok ""
+            # retracted with what it said kept, once it went (Done).
+            $self NativeRedact $chat $evid $ts
             return
         }
         $self Iq set [Bare $chat] [j redact -ns $::tacky::xmpp::client::matrix::NS -event $evid] \
             [mymethod OnRedacted $chat $ts]
     }
 
-    method NativeRedact {chat evid} {
-        $self Enqueue $chat [dict create kind event oid [tacky::clock microseconds] \
+    # $ts: the stamp of the row it retracts; "" for a reaction's.
+    method NativeRedact {chat evid {ts ""}} {
+        $self Enqueue $chat [dict create kind event oid [tacky::clock microseconds] retracts $ts \
             type m.room.redaction content [::tacky::xmpp::matrix::jobj \
                 redacts [::tacky::xmpp::matrix::jstr $evid]]]
     }
 
     method OnRedacted {chat ts verdict answer} {
         if {$verdict ne "ok"} {
-            jlog inform "matrix: the redaction in $chat was refused: [ErrorText $answer]"
+            $self RetractRefused $chat $ts [ErrorText $answer]
             return
         }
         set t [$client message Retract $chat $ts]
         if {$t ne ""} { $client message EmitRetracted $chat $t }
+    }
+
+    # The message at $ts was not taken back: the row stands, the host told.
+    method RetractRefused {chat ts why} {
+        jlog inform "matrix: the redaction in $chat did not go: $why"
+        $client emit message <EditRefused> -jid $chat -timestamp $ts -change retract \
+            -condition delivery -error $why
     }
 
     # =====================================================================
@@ -3663,6 +3670,13 @@ tacky::type tacky_matrix {
         if {$why ne "" && [dict get $job kind] in {message file location}} {
             jlog inform "matrix: a message to $chat failed: $why"
             $client message MarkOutgoingFailed $chat [dict get $job oid] matrix 0 $why
+        }
+        if {[dict getdef $job retracts ""] ne ""} {
+            if {$why eq ""} {
+                $self OnRedacted $chat [dict get $job retracts] ok ""
+            } else {
+                $self RetractRefused $chat [dict get $job retracts] $why
+            }
         }
         # A verification's event that did not go: the verification ends
         # here (a cancel that did not go ends nothing more).

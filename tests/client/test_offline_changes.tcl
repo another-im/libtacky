@@ -575,4 +575,43 @@ test offline-changes-a-retraction-passes-a-line-with-no-keys \
         lappend out [dict get [lindex [c message messagestore pendingSends "" $::oc::ROM] 0] body]
     } -result {{} <retract> parked}
 
+# -- one that can never leave ------------------------------------------------
+
+foreach {name keep restart words} {
+    kept 1 1 {mine 0}
+    not-kept 0 0 {mine 0}
+    not-kept-restarted 0 1 {{} 1}
+} {
+    test offline-changes-a-retraction-that-never-left-is-undone-$name \
+        "a retraction nobody can read, with retract_hint off (preserve_history $keep, app started again: $restart): the message is as it was, and it is told; with no words kept a new process can but tell" \
+        {*}$oc_env -body [string map [list @KEEP@ $keep @RESTART@ $restart] {
+            mock_rename ::tacky_messagestore preserving preserving.real
+            mock_proc ::tacky_messagestore preserving {} { return @KEEP@ }
+            try {
+                ::oc::sealed
+                c setting set -key retract_hint -value 0
+                ::oc::cold
+                set ::oc::told {}
+                tacky listen message <EditRefused> {apply {{ev} {
+                    lappend ::oc::told [dict get $ev -change] [dict get $ev -condition]
+                }}}
+                set id [::oc::id mine]
+                c message retract -chat $::oc::ROM -id $id
+                set off [dict get [lindex [c message messagestore rows $::oc::ROM] 0] retracted]
+                # Romeo's devices are gone.
+                srv put $::oc::ROM [::xmpp::client::omemo::devicesNode v2] current [::xmpp::client::omemo::deviceListToNode v2 {}]
+                if {@RESTART@} { ::oc::restart }
+                ::oc::up
+                ::oc::catchup
+                ::oc::settle
+                set row [lindex [c message messagestore rows $::oc::ROM] 0]
+                list $off [list [dict get $row body] [dict get $row retracted]] $::oc::told [::oc::sent $::oc::ROM] [::oc::kept] \
+                    [llength [c message revisions -chat $::oc::ROM -id $id]]
+            } finally {
+                mock_rename ::tacky_messagestore preserving {}
+                mock_rename ::tacky_messagestore preserving.real preserving
+            }
+        }] -result [list 1 $words {retract encrypt} {} 0 0]
+}
+
 cleanupTests
