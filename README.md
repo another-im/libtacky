@@ -132,7 +132,7 @@ Of the specifications, 21 are marked DONE: a maintainer has checked them by
 hand. The others are tested by the suites above alone.
 
 <!-- stats:summary -->
-211,867 lines of code, 327,459 lines of tests (43,894 of them integration suites), 16,536 test cases. Coverage: Tcl 98.6 % procs · Rust 98.5 % lines · C 97.3 % lines (`make coverage-all` on 2026-12-25 at commit `88232b2f1`).
+211,874 lines of code, 327,880 lines of tests (44,301 of them integration suites), 16,550 test cases. Coverage: Tcl 98.6 % procs · Rust 98.5 % lines · C 97.3 % lines (`make coverage-all` on 2026-12-25 at commit `88232b2f1`).
 <!-- /stats:summary -->
 
 ## Building
