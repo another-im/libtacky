@@ -7373,7 +7373,7 @@ tacky::type tacky_omemo {
             if {$isMam} {
                 $self Postpone PostponedBeats [list $peerJid $dev $p] $stored
             } else {
-                $self Heartbeat $peerJid $dev $p [expr {$stored == 2}]
+                $client afterStanza [mymethod Heartbeat $peerJid $dev $p [expr {$stored == 2}]]
             }
         }
         # A payload that failed its tag opened its key all the same: what the

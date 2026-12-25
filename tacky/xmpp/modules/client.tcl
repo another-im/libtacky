@@ -2174,11 +2174,100 @@ tacky::type tacky_client {
     method OnStanza {stanza} {
         $self DurableSoon
         set InStanza 1
+        set AfterIt {}
+        catch {$store mark}
         try {
             $self HandleStanza $stanza
+        } on error {err opts} {
+            # (The error goes on, to be seen, as any other's.)
+            if {![info exists ::tacky::durable_by_host] || !$::tacky::durable_by_host} {
+                if {[::tacky_messagestore::StorageError $err $opts]} { $self StoreFailed $stanza $err }
+            }
+            return -options $opts $err
         } finally {
             set InStanza 0
+            catch {$store unmark}
+            set cmds $AfterIt
+            set AfterIt {}
+            foreach cmd $cmds {
+                if {[catch {uplevel #0 $cmd} e]} { jlog error "after a stanza: $e" -obj $self }
+            }
         }
+    }
+
+    # CMD once the stanza being handled is, at once outside of one: a message of
+    # ours that answers it, whose write settles the burst (write). Said in the
+    # middle, it would commit half of the stanza, the step of its key without
+    # its row, and a store that failed after that could take nothing back.
+    # Not run for a stanza that comes again (StoreFailed).
+    variable AfterIt {}
+    method afterStanza {cmd} {
+        if {$InStanza} { lappend AfterIt $cmd } else { uplevel #0 $cmd }
+        return
+    }
+
+    # The store failed while STANZA was handled (OnStanza), $err its words. An
+    # ack would have the server drop a stanza that is stored nowhere, so for a
+    # failure that passes (a locked file, a full disk) it goes as with a commit
+    # that failed: nothing more is acked on this stream (AckHeld), and the
+    # server delivers it again on the next. Its own writes are taken back
+    # first, the ratchet step of its key among them, or the second delivery
+    # would not open; the burst's others stay, and what came before is acked.
+    # A walk of a stream that is not resumed starts below it
+    # (message UnsavedBelow).
+    # The same stanza failing again, or a failure that does not pass (a
+    # corrupt file, a constraint), holds nothing: it would hold every later
+    # ack for ever. It leaves a fault row where a person would have seen
+    # something (message UnsavedRow), and is let go.
+    method StoreFailed {stanza err} {
+        set key [UnsavedKey $stanza]
+        set passes [regexp $PASSES $err]
+        if {!$passes || [dict exists $Unsaved $key]} {
+            if {![catch {$message UnsavedRow [$self AsHandled $stanza]} why]} {
+                jlog error "the store failed a stanza[if {$passes} {string cat " twice"}], let go: $err" -obj $self
+                return
+            }
+            if {![regexp $PASSES $why]} {
+                jlog error "the store failed a stanza, let go without a row: $err; $why" -obj $self
+                return
+            }
+        }
+        jlog error "the store failed a stanza, nothing more acked on this stream: $err" -obj $self
+        set AfterIt {}
+        dict set Unsaved $key 1
+        if {[dict size $Unsaved] > 200} { set Unsaved [dict create {*}[lrange $Unsaved end-199 end]] }
+        set back [expr {![catch {$store back} b] && $b}]
+        if {[catch {$message UnsavedBelow [$self AsHandled $stanza]} why]} {
+            jlog warn "where the next walk starts was not kept: $why" -obj $self
+        }
+        if {!$AckHeld} { $self Durable }
+        # (A commit that failed said it already.)
+        if {!$AckHeld || $back} { $self RolledBack }
+    }
+    # The stanzas that failed so once (UnsavedKey -> 1), the newest 200.
+    variable Unsaved {}
+    # A failure of the store that may be over at the next try.
+    typevariable PASSES {database (?:table )?is locked|database or disk is full|disk I/O error|unable to open database file|readonly database|out of memory|locking protocol|database schema has changed|interrupted$|store is closed|the store could not save}
+
+    # What is the same of STANZA when it is delivered again: all but the stamp
+    # the server adds.
+    proc UnsavedKey {stanza} {
+        dict set stanza children [lmap c [dict getdef $stanza children {}] {
+            if {[dict getdef $c ns ""] eq "urn:xmpp:delay"} continue
+            set c
+        }]
+        list [dict getdef $stanza attrs id ""] [string length $stanza] [zlib crc32 [encoding convertto utf-8 $stanza]]
+    }
+
+    # STANZA as the message chain has it: a carbon's inner message, "" for
+    # what is no message.
+    method AsHandled {stanza} {
+        if {[dict get $stanza tag] ne "message"} { return "" }
+        set stanza [$self ingressAddresses $stanza 1]
+        if {$stanza eq ""} { return "" }
+        set inner [$self UnwrapCarbon $stanza]
+        if {$inner ne ""} { return $inner }
+        return $stanza
     }
 
     # OnStanza's handling of one stanza, without its part in the ack

@@ -1783,6 +1783,36 @@ test omemo-client-a-rolled-back-chain-message-reads-again \
         list $lost [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
     } -result {first {first second third}}
 
+# The store fails one message after its key was used (client.tcl StoreFailed):
+# the ratchet's step goes back with it, and the second delivery opens. $first:
+# the failing one is the key exchange itself.
+foreach {what mode first} {a-chain-message legacy 0 a-key-exchange legacy 1 an-omemo-2-message v2 0} {
+test omemo-client-the-store-fails-$what-and-it-reads-when-it-comes-again \
+    {the store is locked for one read as a message is filed, its key used already: delivered again it opens, and so does the next one} \
+    {*}$::test::omemoclient::common -body [string map [list @MODE@ $mode @FIRST@ $first] {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers @MODE@
+        ::test::omemoclient::romeoLearnsJuliet @MODE@
+        if {!@FIRST@} {
+            c conn feed [::test::omemoclient::romeoSends "zero" @MODE@]
+            ::test::omemoclient::settleClient
+        }
+        set m1 [::test::omemoclient::romeoSends "first" @MODE@]
+        mock_rename ::tacky_messagestore reconcile reconcile.real
+        mock_proc ::tacky_messagestore reconcile {args} { error "database is locked" }
+        catch {c conn feed $m1}
+        mock_rename ::tacky_messagestore reconcile {}
+        mock_rename ::tacky_messagestore reconcile.real reconcile
+        ::test::omemoclient::settleClient
+        set out [list [c ackHeld] [lsearch [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO] first]]
+        c conn feed $m1
+        ::test::omemoclient::settleClient
+        c conn feed [::test::omemoclient::romeoSends "second" @MODE@]
+        ::test::omemoclient::settleClient
+        lappend out [lrange [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO] end-1 end]
+    }] -result {1 -1 {first second}}
+}
+
 test omemo-client-omemo-2-key-exchange-is-no-notice {a peer's OMEMO 2 key exchange is no notice} \
     {*}$::test::omemoclient::common -body {
         ::test::omemoclient::romeoUpAndSends v2 "hello"

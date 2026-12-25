@@ -4161,6 +4161,52 @@ tacky::type tacky_message {
         }
     }
 
+    # The live message $stanza was not stored, the store having failed, and will
+    # come again (client.tcl StoreFailed): on a stream that is not resumed only
+    # the archive has it, below what is stored after it. The next walk of its
+    # archive starts where it would have now. A walk's own frontier stands.
+    method UnsavedBelow {stanza} {
+        if {$stanza eq ""} return
+        if {[xsearch $stanza -get @type] eq "groupchat"} {
+            set chat [jid norm [jid bare [xsearch $stanza -get @from]]]?join
+            dict unset RoomPinSeen $chat
+            $self PinRoomStart $chat
+            return
+        }
+        lassign [$self CatchupAnchor] jid sid ts _ from
+        if {$sid ne ""} { $self WalkFrontier set $jid $sid $ts $from }
+    }
+
+    # The live message $stanza, let go of without having been stored
+    # (client.tcl StoreFailed): the row in its place, as an archive result's
+    # that could not be filed, where a person would have seen something.
+    # Raises when the store fails that too.
+    method UnsavedRow {stanza} {
+        if {$stanza eq "" || [xsearch $stanza -get @type] in {error headline}} return
+        if {![HasTag $stanza {body encrypted openpgp event mail}]} return
+        set from [xsearch $stanza -get @from]
+        if {![jid valid $from]} return
+        if {[xsearch $stanza -get @type] eq "groupchat"} {
+            if {![$self IsKnownRoom [jid norm [jid bare $from]]]} return
+            set chat [jid norm [jid bare $from]]?join
+        } else {
+            set peer [if {[jid fromMe $from [$client cget -jid]]} {xsearch $stanza -get @to} else {string cat $from}]
+            if {$peer eq ""} return
+            set chat [$self PeerChat $peer $stanza]
+        }
+        lassign [$self ExtractEnvelopeIds $stanza $chat] sid own origin
+        if {[$messagestore holdsAnyId $chat [list $sid $origin]]} return
+        set at [ParseTimestamp [xsearch $stanza delay -ns urn:xmpp:delay -get @stamp]]
+        if {$at eq ""} { set at [$self ToServerClock [tacky::clock microseconds]] }
+        $self FaultPlaceholder [j result -ns urn:xmpp:mam:2 -id $sid {
+            j forwarded -ns urn:xmpp:forward:0 {
+                j delay -ns urn:xmpp:delay -stamp [clock format [expr {$at / 1000000}] -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+                j #as-is $stanza
+            }
+        }] $chat
+        $self EmitTail $chat
+    }
+
     # A row the peek stored sealed (unreadable `sealed`), opened in order
     # by the walk's copy of it: $verdict is ParseResultNode's `opened`,
     # {timestamp T stored_ts S msg M}. The row's content is replaced in

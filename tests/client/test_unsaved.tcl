@@ -1,0 +1,183 @@
+# The store fails while a stanza that came is handled (client.tcl StoreFailed):
+# nothing the store does not have is acked, so the server delivers it again;
+# and one that fails for good holds nothing up.
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+
+set acc user@test.example.com
+namespace eval ::un {
+    variable BOB bob@example.com
+    # stanza-id -> {how often still, the store's words}
+    variable Fail {}
+    variable Said {}
+}
+set common [tacky_env -mock conn -account $acc -extra-setup {
+    interp alias {} ::c {} $::_client
+    [c cget -owner] setting set -key notify_delay_ms -value 0
+    c roster StoreItem [j item -jid $::un::BOB -subscription both]
+    c conn configure -bound-jid $::acc/res
+    set ::un::Fail {}
+    set ::un::Said {}
+    tacky listen message <New> {apply {{ev} { lappend ::un::Said new }}}
+    tacky listen notify <Notify> {apply {{ev} { lappend ::un::Said alert }}}
+    mock_rename ::tacky_messagestore reconcile reconcile.real
+    mock_proc ::tacky_messagestore reconcile {chat sid args} {
+        if {[dict exists $::un::Fail $sid]} {
+            lassign [dict get $::un::Fail $sid] left words
+            if {$left > 0} {
+                dict set ::un::Fail $sid [list [expr {$left - 1}] $words]
+                # (What the stanza wrote before it failed goes with it.)
+                [$::_client store] submit [list [::tacky::core::storage::op_module_put_text \
+                    [$::_client account_id] unsaved half $sid]]
+                error $words
+            }
+        }
+        $self reconcile.real $chat $sid {*}$args
+    }
+} -extra-cleanup {
+    mock_rename ::tacky_messagestore reconcile {}
+    mock_rename ::tacky_messagestore reconcile.real reconcile
+    interp alias {} ::c {}
+    ::tacky_messagestore TakeFaults
+}]
+
+proc ::un::msg {sid body args} {
+    j message -from $::un::BOB/p -to $::acc/res -type chat -id o-$sid {
+        j body -body $body
+        j stanza-id -ns urn:xmpp:sid:0 -id $sid -by $::acc
+        foreach el $args { j #as-is $el }
+    }
+}
+proc ::un::feed {args} { foreach m $args { catch {c conn feed $m} } }
+proc ::un::commit {} { update idletasks; update }
+# Each row: its words, or `fault`.
+proc ::un::rows {{chat ""}} {
+    if {$chat eq ""} { set chat $::un::BOB }
+    lmap r [c message messagestore rows $chat] {
+        if {[dict get $r kind] ne "message"} continue
+        if {[dict getdef [dict getdef $r notice {}] type ""] eq "fault" || [dict exists $r fault]} { string cat fault } else { dict get $r body }
+    }
+}
+proc ::un::half {} { [c store] module_get_text [c account_id] unsaved half }
+set ::un::LOCKED "database is locked"
+
+test unsaved-a-message-the-store-failed-is-not-acked-and-comes-again \
+    {the store locked for one read, well again by the commit: the message is not acked, what it had written is taken back, and delivered again on the resumed stream it is one row, told and alerted for once, and acked} \
+    {*}$common -body {
+        c conn fire_ready 1
+        set before [c conn get_durables]
+        dict set ::un::Fail s1 [list 1 $::un::LOCKED]
+        ::un::feed [::un::msg s1 one]
+        ::un::commit
+        set out [list [::un::rows] [::un::half] [c ackHeld] $::un::Said]
+        # Nothing later acks it either.
+        set held [c conn get_durables]
+        ::un::feed [::un::msg s2 two]
+        ::un::commit
+        lappend out [expr {[c conn get_durables] - $held}]
+        c conn fire_disconnect lost
+        c conn fire_ready 1
+        ::un::feed [::un::msg s1 one] [::un::msg s2 two]
+        ::un::commit
+        lappend out [lsort [::un::rows]] [lsort $::un::Said] [expr {[c conn get_durables] > $held}]
+    } -result {{} {} 1 {} 0 {one two} {alert alert new new} 1}
+
+test unsaved-the-burst-around-it-is-kept-once \
+    {one message of a burst of three fails: the one before it is stored and acked, the one after it stored; both delivered again with it are told no second time} \
+    {*}$common -body {
+        c conn fire_ready 1
+        set before [c conn get_durables]
+        dict set ::un::Fail s2 [list 1 $::un::LOCKED]
+        ::un::feed [::un::msg s1 one] [::un::msg s2 two]
+        set out [list [expr {[c conn get_durables] - $before}]]
+        ::un::feed [::un::msg s3 three]
+        ::un::commit
+        lappend out [expr {[c conn get_durables] - $before}] [::un::rows]
+        c conn fire_disconnect lost
+        c conn fire_ready 1
+        ::un::feed [::un::msg s2 two] [::un::msg s3 three]
+        ::un::commit
+        lappend out [lsort [::un::rows]] [lsort $::un::Said]
+    } -result {1 1 {one three} {one three two} {alert alert alert new new new}}
+
+test unsaved-a-fresh-login-reads-it-from-the-archive \
+    {the stream is not resumed: the catch-up starts below the message the store failed, not at what was stored after it for minutes, and it is one row} \
+    {*}$common -body {
+        tacky::clock freeze
+        try {
+            # A new account's first reading of the archive, over.
+            set archive [list s0 [tacky::clock microseconds] [::un::msg s0 n0]]
+            c conn fire_ready 0
+            tacky_mam_serve $archive
+            dict set ::un::Fail s2 [list 1 $::un::LOCKED]
+            for {set i 1} {$i < 150} {incr i} {
+                tacky::clock advance 10000
+                lappend archive s$i [tacky::clock microseconds] [::un::msg s$i "n$i"]
+                ::un::feed [::un::msg s$i "n$i"]
+            }
+            ::un::commit
+            set out [list [llength [::un::rows]]]
+            c conn fire_disconnect lost
+            tacky::clock advance 1000
+            c conn fire_ready 0
+            tacky_mam_serve $archive
+            lappend out [llength [::un::rows]] [llength [lsearch -all -exact [::un::rows] n2]]
+        } finally { tacky::clock thaw }
+    } -result {149 150 1}
+
+test unsaved-a-room-s-next-walk-starts-below-it \
+    {a room's message the store failed: the room's next walk starts after the newest row it has now} \
+    {*}$common -body {
+        set room room@conf.example.com
+        c message messagestore store [list [dict create timestamp 1709294400000000 chat_jid $room?join from_jid $room \
+            from_resource ann body hi server_id r1 own_id "" origin_id "" raw_xml "" server_status ""]]
+        c message UnsavedBelow [j message -type groupchat -from $room/ann { j body -body lost }]
+        c message RoomFrontier $room?join get
+    } -result {mode after value r1 sweepFloor 1709294400000000}
+
+test unsaved-one-that-fails-every-time-is-let-go \
+    {the same message fails on its second delivery too: a fault row stands for it and it is acked, so nothing is held up for ever} \
+    {*}$common -body {
+        c conn fire_ready 1
+        dict set ::un::Fail s1 [list 99 $::un::LOCKED]
+        ::un::feed [::un::msg s1 one]
+        ::un::commit
+        c conn fire_disconnect lost
+        c conn fire_ready 1
+        set before [c conn get_durables]
+        ::un::feed [::un::msg s1 one [j delay -ns urn:xmpp:delay -stamp 2024-03-01T12:00:00Z]]
+        ::un::commit
+        list [::un::rows] [c ackHeld] [expr {[c conn get_durables] - $before}]
+    } -result {fault 0 1}
+
+test unsaved-a-corrupt-store-holds-nothing \
+    {a failure that does not pass, a corrupt file, holds no ack at all: a fault row, and on} \
+    {*}$common -body {
+        c conn fire_ready 1
+        set before [c conn get_durables]
+        dict set ::un::Fail s1 [list 99 "database disk image is malformed"]
+        ::un::feed [::un::msg s1 one] [::un::msg s2 two]
+        ::un::commit
+        list [::un::rows] [c ackHeld] [expr {[c conn get_durables] - $before}]
+    } -result {{fault two} 0 1}
+
+test unsaved-an-error-of-ours-holds-nothing \
+    {an ordinary error, not the store's: acked, as ever, no row} \
+    {*}$common -body {
+        c conn fire_ready 1
+        set before [c conn get_durables]
+        dict set ::un::Fail s1 [list 1 "a fault of ours"]
+        ::un::feed [::un::msg s1 one] [::un::msg s2 two]
+        ::un::commit
+        list [::un::rows] [c ackHeld] [expr {[c conn get_durables] - $before}]
+    } -result {two 0 1}
+
+test unsaved-a-receipt-leaves-no-row \
+    {what no person would have seen leaves no row when it is let go} \
+    {*}$common -body {
+        c message UnsavedRow [j message -from $::un::BOB/p -to $::acc/res -type chat -id r1 { j received -ns urn:xmpp:receipts -id x }]
+        ::un::rows
+    } -result {}
+
+cleanupTests
