@@ -141,3 +141,20 @@ test muc-ends-captcha-hold-ends-with-its-stream \
         ::ms::pass 61000
         lappend r [::ms::wrote]
     } -result {{join me} {join me join me}}
+
+test muc-ends-join-from-a-callback-is-the-hosts \
+    {a join made from inside the answer or the events of the library's own (JoinIfExists, JoinHidden) is a plain one} \
+    {*}$::ms::env -body {
+        c muc join -jid $::ms::ROOM -nick me -onerror {apply {{t} { c muc join -jid new@muc.example.com -nick me }}}
+        c.conn clear
+        c muc JoinIfExists -jid $::ms::ROOM -nick other
+        c bus subscribe ::ends mucHidden:<Joining> {apply {{args} {
+            c bus unsubscribe ::ends
+            c muc join -jid third@muc.example.com -nick me
+        }}}
+        c muc JoinHidden -jid call@muc.example.com -nick x -command list
+        list [lmap st [c.conn get_written] {
+            if {[dict get $st tag] ne "presence"} continue
+            jid bare [xsearch $st -get @to]
+        }] [c muc IsHidden third@muc.example.com] [c muc IsHidden call@muc.example.com]
+    } -result {{new@muc.example.com call@muc.example.com third@muc.example.com} 0 1}

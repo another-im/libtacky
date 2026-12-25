@@ -349,9 +349,9 @@ tacky::type tacky_muc {
     # ("" for none), until the join that followed came in or was refused:
     # a refused one is undone (UndoAcceptedInvite).
     variable AcceptedInvites -array {}
-    # Set while JoinHidden runs join.
+    # Set by JoinHidden for the `join` it makes, which takes it.
     variable JoiningHidden 0
-    # Set while JoinIfExists runs join: the presence waits for the room's
+    # Set by JoinIfExists for the `join` it makes, which takes it: the presence waits for the room's
     # disco#info, and a room that says it does not exist is not joined.
     variable JoiningExisting 0
     # room -> 1 once its <Destroyed> was told, until our own destroy_room's
@@ -2457,6 +2457,11 @@ tacky::type tacky_muc {
     # answered together); as another nick it supersedes the first, whose
     # -onerror says so.
     method join {args} {
+        # Taken at once: a join made from inside this one, by an answer's or
+        # an event's listener, is its own.
+        lassign [list $JoiningHidden $JoiningExisting] hidden existing
+        set JoiningHidden 0
+        set JoiningExisting 0
         array set opts {-nick "" -password "" -history {} -command "" -onerror ""}
         array set opts $args
         # An anonymous account's nick (account add -nick)
@@ -2502,7 +2507,7 @@ tacky::type tacky_muc {
         # filed under a full-JID chat): refused unless it is bookmarked as
         # one, or a room we are in or joining already. One not in the roster
         # is caught by its disco#info (OnRoomInfo, NotARoom).
-        if {!$JoiningHidden && ![info exists Rooms($opts(-jid))]
+        if {!$hidden && ![info exists Rooms($opts(-jid))]
                 && [$self IsContactNotRoom $opts(-jid)]} {
             jlog warn "muc join: $opts(-jid) is a contact in the roster, not a room; not joined"
             if {$opts(-onerror) ne ""} {
@@ -2515,7 +2520,7 @@ tacky::type tacky_muc {
         # A hidden join never takes over a room we are in or joining as
         # ourselves: it would drop the room's messages, and its leave
         # would take us out of the room.
-        if {$JoiningHidden && [info exists Rooms($opts(-jid))]
+        if {$hidden && [info exists Rooms($opts(-jid))]
                 && ![info exists Hidden($opts(-jid))]} {
             error "muc JoinHidden: $opts(-jid) is a room we are in or joining"
         }
@@ -2579,7 +2584,7 @@ tacky::type tacky_muc {
         $self Abandon $opts(-jid)
         unset -nocomplain DestroyTold($opts(-jid))
         $self CancelJoinTimer $opts(-jid)
-        if {$JoiningHidden} {
+        if {$hidden} {
             set Hidden($opts(-jid)) 1
             if {[array size HiddenEver] >= 1024} { array unset HiddenEver * }
             set HiddenEver($opts(-jid)) 1
@@ -2597,8 +2602,8 @@ tacky::type tacky_muc {
             members {} memberList none memberSerial 0 \
             joinId "" joinIds {} wantNick "" nickTo "" nickSince 0 \
             pingOwed 0 owed 0 retried 0 told $keptTold stray "" \
-            existing $JoiningExisting locked 0 submitOut 0 \
-            infoWait [expr {$JoiningHidden ? 0 : ![$self SeenBefore $opts(-jid)] ? 1
+            existing $existing locked 0 submitOut 0 \
+            infoWait [expr {$hidden ? 0 : ![$self SeenBefore $opts(-jid)] ? 1
                 : [$self OnlyWasOpen $opts(-jid)] ? 2 : 0}]]
         dict set Rooms($opts(-jid)) occupants $kept
 
@@ -2610,7 +2615,7 @@ tacky::type tacky_muc {
         # enter it (once a session), beside the disco#info, so it costs the
         # join no round trip; a refusal of the join's nick is tried once
         # more under it (OnPresenceError). A hidden room is our own.
-        if {!$JoiningHidden} { $self AskReservedNick $opts(-jid) }
+        if {!$hidden} { $self AskReservedNick $opts(-jid) }
 
         # The room's disco#info before the presence, so the answer is in
         # before the room's first message: what it vouches for (XEP-0421
@@ -2619,7 +2624,7 @@ tacky::type tacky_muc {
         $self FetchRoomInfo $opts(-jid)
 
         dict set Rooms($opts(-jid)) enter [list $opts(-password) $historyAttrs]
-        if {$JoiningExisting && [dict get $Rooms($opts(-jid)) infoPending]} {
+        if {$existing && [dict get $Rooms($opts(-jid)) infoPending]} {
             # JoinIfExists: the presence goes out on the disco#info's
             # answer (OnRoomInfo), unless the room is not there.
             dict set Rooms($opts(-jid)) await 1
