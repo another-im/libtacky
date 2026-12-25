@@ -2210,7 +2210,14 @@ tacky::type tacky_messagestore {
     # at each message of a room of 40,000 unread took 76 ms a message. One
     # that found fewer than TallyKeptFrom is not kept: it is counted sooner
     # than written down.
+    #
+    # A trigger sees its own connection alone. One process holds a profile
+    # (client.tcl, the profile lock), and in it an account's messages are
+    # written over its client's connection; but a store opened beside that,
+    # by a host or an older build, is not kept out by SQLite: another
+    # connection's commit changes data_version, and every tally goes.
     typevariable TallyKeptFrom 100
+    variable TallyVersion ""
     proc KeepTallies {db} {
         $db eval {CREATE TEMP TABLE IF NOT EXISTS unread_tally (
             account_id INTEGER NOT NULL, chat_jid TEXT NOT NULL, read_ts INTEGER NOT NULL,
@@ -2258,6 +2265,11 @@ tacky::type tacky_messagestore {
     # {unread N mentions M again A} of a chat: the one kept (KeepTallies),
     # else counted.
     method unreadTally {chatJid} {
+        set version [$db onecolumn {PRAGMA data_version}]
+        if {$version ne $TallyVersion} {
+            set TallyVersion $version
+            if {[$db exists {SELECT 1 FROM unread_tally}]} { $db eval {DELETE FROM unread_tally} }
+        }
         set kept [$db eval {SELECT unread, mentions, again FROM unread_tally
             WHERE account_id=$account AND chat_jid=$chatJid}]
         if {[llength $kept]} {

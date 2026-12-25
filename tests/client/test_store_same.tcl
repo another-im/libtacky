@@ -733,4 +733,34 @@ test store-tally-of-a-chat-never-read-is-counted-once {in a chat with many unrea
     lappend out [dict get [::same_ms unreadTally busy@x] unread]
 } -result {160 1 11 11 4}
 
+test store-tally-sees-another-connections-messages {a tally kept on one connection is counted again once another connection of the same file has written a message, a read point or a deletion} -setup {
+    set path [file join [::tcltest::temporaryDirectory] tally-[pid].aps]
+    file delete -force $path $path-wal $path-shm
+    foreach n {1 2} {
+        tacky_store create ::tally_st$n -path $path
+        tacky_messagestore create ::tally_ms$n -store ::tally_st$n -account [::tally_st$n account_id me@x.example]
+    }
+} -cleanup {
+    foreach n {1 2} { ::tally_ms$n destroy; ::tally_st$n destroy }
+    file delete -force $path $path-wal $path-shm
+} -body {
+    proc msg {k} {
+        dict create chat_jid busy@x timestamp [expr {$k * 1000000}] from_jid busy@x from_resource p body b$k \
+            server_id s$k origin_id o$k own_id "" raw_xml "" encryption ""
+    }
+    ::tally_ms1 store [lmap k [lseq 1 150] { msg $k }]
+    set out {}
+    foreach write {
+        {::tally_ms2 store [list [msg 200]]}
+        {::tally_ms2 markOwnRead busy@x 20000000}
+        {[::tally_st2 db] eval {DELETE FROM chat_message WHERE timestamp > 140000000}}
+        {::tally_ms1 store [list [msg 300]]}
+    } {
+        ::tally_ms1 unreadTally busy@x
+        eval $write
+        lappend out [dict get [::tally_ms1 unreadTally busy@x] unread]
+    }
+    set out
+} -result {151 131 120 121}
+
 cleanupTests
