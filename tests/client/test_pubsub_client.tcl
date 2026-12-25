@@ -210,28 +210,143 @@ test pubsub-client-a-kinds-handler-takes-its-subscriptions-notifications \
         list $::pc_seen [pc_events <Notification>]
     } -result {{user@test.example.com mine} {}}
 
+# An event of $node from $from addressed to $to ("" for none).
+proc pc_old {from node to child} {
+    set attrs [expr {$to eq "" ? {} : [list -to $to]}]
+    $::_client conn feed [j message -from $from {*}$attrs {
+        j event -ns $::PSE { j #as-is $child }
+    }]
+    update
+}
+proc pc_item {node id} { j items -node $node { j item -id $id } }
+# The questions for a node's newest item, {to node} each.
+proc pc_asked {} {
+    lmap iq [$::_client conn get_written] {
+        if {[xsearch $iq pubsub items -get @max_items] ne "1"} continue
+        list [xsearch $iq -get @to] [xsearch $iq pubsub items -get @node]
+    }
+}
+proc pc_note {st} {
+    set c [lindex [dict get [lindex [xsearch $st event] 0] children] 0]
+    lappend ::pc_seen [list [xsearch $st -get @from] [dict get $c tag] [xsearch $c item -get @id]]
+}
+set old_env [tacky_env -mock conn -account $acc -extra-setup {
+    set ::tacky_pubsub::RecheckDelayMs 0
+    $::_client conn configure -bound-jid user@test.example.com/res
+    $::_client conn fire_ready 0
+    update
+    $::_client roster StoreItem [j item -jid romeo@test.example.com -subscription both]
+    $::_client roster StoreItem [j item -jid juliet@test.example.com -subscription both]
+    $::_client pubsub OnRosterUnavailable
+    $::_client conn clear
+    set ::pc_seen {}
+    $::_client pubsub handler urn:x:one -contacts pc_note
+    $::_client pubsub old urn:x:one ask
+} -extra-cleanup {
+    set ::tacky_pubsub::RecheckDelayMs 30000
+}]
+set ME user@test.example.com
+set BEFORE user@test.example.com/before
+set ROMEO romeo@test.example.com
+
 test pubsub-client-an-event-for-a-session-of-before-is-no-news \
-    {an event addressed to another full JID of ours, kept for a session given up and handed to this one, reaches no module's handler; one for this session, for the bare JID or with no address does, and so does a blog's post} \
-    {*}$common -body {
-        set ::pc_seen {}
-        foreach node {urn:x:state urn:xmpp:microblog:0} {
-            $::_client pubsub handler $node -own-only {apply {{st} { lappend ::pc_seen [xsearch $st event items item -get @id] }}}
+    {an event addressed to another full JID of ours, kept for a session given up and handed to this one, reaches no module's handler, item, retract, purge or delete; one for this session, for the bare JID or with no address does; a node of several items is not asked for} \
+    {*}$old_env -body {
+        $::_client pubsub handler urn:x:many -own-only pc_note
+        foreach child [list [pc_item urn:x:many old] [j items -node urn:x:many { j retract -id a }] \
+                [j purge -node urn:x:many] [j delete -node urn:x:many]] {
+            pc_old $ME urn:x:many $BEFORE $child
         }
-        foreach {to node id} {
-            user@test.example.com/res urn:x:state mine
-            user@test.example.com/before urn:x:state old
-            user@test.example.com urn:x:state bare
-            "" urn:x:state none
-            user@test.example.com/before urn:xmpp:microblog:0 post
-        } {
-            set attrs [expr {$to eq "" ? {} : [list -to $to]}]
-            $::_client conn feed [j message {*}$attrs {
-                j event -ns $::PSE { j items -node $node { j item -id $id } }
+        foreach {to id} [list $ME/res mine $ME bare "" none] { pc_old $ME urn:x:many $to [pc_item urn:x:many $id] }
+        list $::pc_seen [pc_asked]
+    } -result {{{user@test.example.com items mine} {user@test.example.com items bare} {user@test.example.com items none}} {}}
+
+test pubsub-client-many-old-events-are-one-question \
+    {old events of a contact's one-item node are one question for the item there is, as are our own; the answer reaches the handler; an old event after it asks nothing} \
+    {*}$old_env -body {
+        foreach id {a b c} { pc_old $ROMEO urn:x:one $BEFORE [pc_item urn:x:one $id] }
+        pc_old $ME urn:x:one $BEFORE [pc_item urn:x:one z]
+        set asked [pc_asked]
+        foreach iq [$::_client conn get_written] {
+            if {[xsearch $iq pubsub items -get @max_items] ne "1" || [xsearch $iq -get @to] ne $::ROMEO} continue
+            $::_client conn feed [j iq -type result -id [xsearch $iq -get @id] -from $::ROMEO {
+                j pubsub -ns $::PS { j #as-is [pc_item urn:x:one now] }
+            }]
+        }
+        update
+        pc_old $ROMEO urn:x:one $BEFORE [pc_item urn:x:one d]
+        list $asked $::pc_seen [llength [pc_asked]]
+    } -result {{{romeo@test.example.com urn:x:one} {user@test.example.com urn:x:one}} {{romeo@test.example.com items now}} 2}
+
+test pubsub-client-an-old-event-after-news-asks-nothing \
+    {where this session has had an event of the node from the contact, an old one asks nothing; a stranger's never does} \
+    {*}$old_env -body {
+        pc_old $ROMEO urn:x:one $ME/res [pc_item urn:x:one new]
+        pc_old $ROMEO urn:x:one $BEFORE [pc_item urn:x:one old]
+        pc_old mallory@test.example.com urn:x:one $BEFORE [pc_item urn:x:one old]
+        $::_client pubsub handler urn:x:anyone pc_note
+        $::_client pubsub old urn:x:anyone ask
+        pc_old mallory@test.example.com urn:x:anyone $BEFORE [pc_item urn:x:anyone old]
+        list $::pc_seen [pc_asked]
+    } -result {{{romeo@test.example.com items new}} {}}
+
+test pubsub-client-an-old-event-ahead-of-the-roster-is-no-news-either \
+    {an old event that waits for the roster is judged the same once it is let go: asked for, not handed on} \
+    {*}$old_env -body {
+        $::_client bus publish <Disconnect>
+        $::_client conn fire_ready 0
+        $::_client conn clear
+        pc_old nurse@test.example.com urn:x:one $BEFORE [pc_item urn:x:one old]
+        set held [pc_asked]
+        $::_client roster StoreItem [j item -jid nurse@test.example.com -subscription both]
+        $::_client pubsub OnRosterUnavailable
+        update
+        list $held $::pc_seen [pc_asked]
+    } -result {{} {} {{nurse@test.example.com urn:x:one}}}
+
+test pubsub-client-the-questions-go-out-eight-at-a-time \
+    {old events of twenty contacts: eight questions out, one more for each answered, each contact asked once} \
+    {*}$old_env -body {
+        for {set i 0} {$i < 20} {incr i} {
+            $::_client roster StoreItem [j item -jid c$i@test.example.com -subscription both]
+        }
+        set ::tacky_pubsub::RecheckDelayMs 20
+        for {set i 0} {$i < 20} {incr i} { pc_old c$i@test.example.com urn:x:one $BEFORE [pc_item urn:x:one old] }
+        after 60 {set ::pc_tick 1}
+        vwait ::pc_tick
+        update
+        set counts [llength [pc_asked]]
+        for {set n 0} {$n < 20} {incr n} {
+            set iq [lindex [lmap q [$::_client conn get_written] {
+                if {[xsearch $q pubsub items -get @max_items] ne "1"} continue
+                set q
+            }] $n]
+            $::_client conn feed [j iq -type error -id [xsearch $iq -get @id] -from [xsearch $iq -get @to] {
+                j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas }
             }]
             update
+            if {$n == 0} { lappend counts [llength [pc_asked]] }
         }
-        set ::pc_seen
-    } -result {mine bare none post}
+        lappend counts [llength [pc_asked]] [llength [lsort -unique [pc_asked]]]
+    } -result {8 9 20 20}
+
+test pubsub-client-an-old-event-a-module-reads-anyway \
+    {a node whose module wants old events too (a blog, megolm's keys) gets them} \
+    {*}$old_env -body {
+        $::_client pubsub old urn:x:one hand
+        pc_old $ROMEO urn:x:one $BEFORE [pc_item urn:x:one post]
+        list $::pc_seen [pc_asked]
+    } -result {{{romeo@test.example.com items post}} {}}
+
+test pubsub-client-an-old-event-is-no-news-to-the-host \
+    {a node the host alone subscribed to: an old event is not told, and an old delete does not end the subscription} \
+    {*}$common -body {
+        $::_client pubsub Remember pubsub.test.example.com news ""
+        pc_old pubsub.test.example.com news $BEFORE [pc_item news old]
+        pc_old pubsub.test.example.com news $BEFORE [j delete -node news]
+        pc_old pubsub.test.example.com news $ME [pc_item news new]
+        lmap e [pc_events <Notification>] { dict get [lindex [dict get $e -items] 0] id }
+    } -result new
 
 # -- nodes -----------------------------------------------------------------
 

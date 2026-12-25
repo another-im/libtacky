@@ -353,6 +353,7 @@ tacky::type tacky_ox {
         $client bus subscribe $self <Disconnect> [mymethod OnDown]
         $client bus subscribe $self sync:<Settled> [mymethod OnSyncSettled]
         $client pubsub handler $::tacky::xmpp::client::ox::NODE_LIST [mymethod OnListEvent]
+        $client pubsub old $::tacky::xmpp::client::ox::NODE_LIST ask
         $client caps addFeature $::tacky::xmpp::client::ox::NODE_LIST+notify
         $self Advertise
         if {![catch {$client sync tier secret} T]} {

@@ -804,6 +804,7 @@ tacky::type tacky_vcard {
         # A stranger's card is not taken from an event (pubsub.tcl
         # -contacts); `get` asks anyone's.
         $client pubsub handler $NODE4 -contacts [mymethod OnV4Event]
+        $client pubsub old $NODE4 ask
         $client caps addFeature ${NODE4}+notify
         # XEP-0292 7: the vCard4 namespace itself too.
         $client caps addFeature urn:ietf:params:xml:ns:vcard-4.0

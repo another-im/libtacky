@@ -65,6 +65,7 @@ tacky::type tacky_nick {
         # A stranger's nick is not taken (pubsub.tcl, -contacts).
         $client pubsub handler http://jabber.org/protocol/nick -contacts \
             [mymethod OnNotification]
+        $client pubsub old http://jabber.org/protocol/nick ask
         $client caps addFeature http://jabber.org/protocol/nick+notify
     }
 

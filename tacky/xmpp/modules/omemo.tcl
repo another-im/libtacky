@@ -1795,6 +1795,7 @@ tacky::type tacky_omemo {
             set node [devicesNode $p]
             $client pubsub handler $node -allowed [mymethod DevicelistFrom] \
                 [mymethod OnDevicelistEvent $p]
+            $client pubsub old $node ask
             $client caps addFeature ${node}+notify
         }
         # XEP-0434 and XEP-0450 advertised while auto trust is on.

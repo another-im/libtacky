@@ -62,6 +62,24 @@
 # item-not-found as <delete/>. Any other refusal leaves what is kept (since
 # 1.2.10).
 #
+# An event for a session of before: a server that kept a lost session's
+# stanzas for a resume hands them to the next session once it gives that one
+# up (MongooseIM). They are addressed to the old full JID and say how a node
+# was then, with no <delay/>: taken for news, one puts back a device its
+# owner removed. Its content is never taken, of a node a module handles or
+# one the host alone subscribed to. What else is done is the module's to
+# say, by default nothing (its own nodes it reads whole at each <Ready>):
+#     $client pubsub old $node ask    a node of one item, known by its events
+#                                     alone: asked for once, when this
+#                                     session has had no word of it from
+#                                     that publisher (our own account or a
+#                                     contact). Each node of `keeps` is one
+#     $client pubsub old $node hand   the handler gets it all the same: it
+#                                     reads the node itself (megolm), or an
+#                                     item is news whenever it comes (a blog)
+# These questions and those of `keeps` go out together, at most MaxAsked at
+# a time.
+#
 # Sits in the client.tcl message dispatch chain between muc and message:
 # returns 1 if the stanza was a PubSub event with a registered handler
 # (claiming the stanza), 0 otherwise.
@@ -239,6 +257,13 @@ tacky::type tacky_pubsub {
     variable Seen -array {}
     variable RecheckTimer ""
     typevariable RecheckDelayMs 30000
+    # {node publisher} -> 0 while its question waits, 1 while it is out; and
+    # node -> what its module wants of an event for a session of before.
+    variable Asks {}
+    # 1 while this session's kept rows are still to be asked (Recheck).
+    variable KeptDue 0
+    typevariable MaxAsked 8
+    variable Old -array {}
 
     constructor {args} {
         $self configurelist $args
@@ -263,12 +288,7 @@ tacky::type tacky_pubsub {
         dict for {id t} $Refusals { catch {tacky::clock after cancel $t} }
     }
 
-    # Whether $to is a full JID of ours that is not this session's. A server
-    # that kept a lost session's stanzas for a resume hands them to the next
-    # session once it gives that one up (MongooseIM): an event among them
-    # says how a node was then, with no <delay/>, and this session has asked
-    # how it is. Taken for news, each old device list of our own had us
-    # publish the list again. A blog's post is still one to read.
+    # Whether $to is a full JID of ours that is not this session's.
     method ForSessionBefore {to} {
         set full [$client cget -jid]
         if {$to eq "" || $to eq $full || ![jid valid $to]} { return 0 }
@@ -338,7 +358,6 @@ tacky::type tacky_pubsub {
             set parts [lrange $parts end-[expr {2 * $MaxParts - 1}] end]
             set generic [lrange $generic end-[expr {2 * $MaxParts - 1}] end]
         }
-        set before [$self ForSessionBefore [xsearch $stanza -get @to]]
         foreach {node event} $parts {
             # The handler may have gone with an earlier part's work, and
             # OwnOnly with it.
@@ -367,12 +386,7 @@ tacky::type tacky_pubsub {
                 jlog inform "Dropping $node event from '$from', not a contact"
                 continue
             }
-            if {$before && ![string match urn:xmpp:microblog:* $node]} {
-                jlog debug "Passing over a $node event for a session of before"
-                continue
-            }
-            set Seen($node,[jid norm [jid bare $from]]) 1
-            {*}$PubSubHandlers($node) $out
+            $self Hand $node $from $out
         }
         foreach {node event} $generic {
             set out [dict replace $stanza children [list {*}$others $event]]
@@ -424,9 +438,26 @@ tacky::type tacky_pubsub {
                 jlog inform "Dropping $node event from '$from', not a contact"
                 continue
             }
-            set Seen($node,[jid norm [jid bare $from]]) 1
-            {*}$PubSubHandlers($node) $out
+            $self Hand $node $from $out
         }
+    }
+
+    # An event let through, to its node's handler; one for a session of
+    # before as its module wants it (old).
+    method Hand {node from out} {
+        set pub [jid norm [jid bare $from]]
+        set old [expr {[info exists Old($node)] ? $Old($node) : ""}]
+        if {$old ne "hand" && [$self ForSessionBefore [xsearch $out -get @to]]} {
+            jlog debug "Passing over a $node event of '$from' for a session of before"
+            if {$old eq "ask" && ![info exists Seen($node,$pub)] && [$self IsContact $from]
+                    && ![dict exists $Asks [list $node $pub]]} {
+                dict set Asks [list $node $pub] 0
+                $self AskLater
+            }
+            return
+        }
+        set Seen($node,$pub) 1
+        {*}$PubSubHandlers($node) $out
     }
 
     # handler $node ?-own-only|-contacts|-allowed CMD? $command
@@ -448,13 +479,17 @@ tacky::type tacky_pubsub {
 
     method keeps {node} {
         if {$node ni $Kept} { lappend Kept $node }
+        set Old($node) ask
     }
+
+    method old {node what} { set Old($node) $what }
 
     method unhandler {node} {
         set Kept [lsearch -all -inline -exact -not $Kept $node]
         unset -nocomplain PubSubHandlers($node)
         unset -nocomplain OwnOnly($node)
         unset -nocomplain Allowed($node)
+        unset -nocomplain Old($node)
     }
 
     # -- our own PEP service ------------------------------------------------
@@ -468,10 +503,9 @@ tacky::type tacky_pubsub {
         set OwnUnsure 0
         ::tacky::disco::ask $client [jid bare [$client cget -jid]] [mymethod OnOwnInfo]
         $self StopRecheck
-        if {[$client kind] eq "client" && [llength $Kept]
-                && !([catch {$client readyAdopted} adopted] == 0 && $adopted)} {
-            set RecheckTimer [tacky::clock after $RecheckDelayMs [mymethod Recheck]]
-        }
+        set KeptDue [expr {[$client kind] eq "client" && [llength $Kept]
+                && !([catch {$client readyAdopted} adopted] == 0 && $adopted)}]
+        if {$KeptDue || [dict size $Asks]} { $self AskLater }
         if {[$client kind] eq "client"} {
             $self DropMlsNode
             # An OpenPGP key of ours still on PEP while OpenPGP is off here:
@@ -502,26 +536,61 @@ tacky::type tacky_pubsub {
     method StopRecheck {} {
         catch {tacky::clock after cancel $RecheckTimer}
         set RecheckTimer ""
+        set KeptDue 0
         array unset Seen
+        # What was out is asked again on the next stream.
+        set Asks [dict map {key out} $Asks { string cat 0 }]
+    }
+
+    method AskLater {} {
+        if {$RecheckTimer eq ""} {
+            set RecheckTimer [tacky::clock after $RecheckDelayMs [mymethod Recheck]]
+        }
     }
 
     # -- kept rows asked again (keeps) --------------------------------------
 
     method Recheck {} {
         set RecheckTimer ""
-        foreach node $Kept {
-            if {![info exists PubSubHandlers($node)]} continue
-            if {[catch {[$client store] pep_node_items [$client account_id] $node current} rows]} continue
-            foreach {pub payload at} $rows {
-                if {[info exists Seen($node,$pub)]} continue
-                $client iq request -type get -to $pub \
-                    -payload [j pubsub -ns $NS [list j items -node $node -max_items 1]] \
-                    -command [mymethod OnRechecked $node $pub]
+        if {$KeptDue} {
+            set KeptDue 0
+            foreach node $Kept {
+                if {[catch {[$client store] pep_node_items [$client account_id] $node current} rows]} continue
+                foreach {pub payload at} $rows {
+                    if {![dict exists $Asks [list $node $pub]]} { dict set Asks [list $node $pub] 0 }
+                }
             }
+        }
+        $self AskNext
+    }
+
+    # The questions waiting go out, MaxAsked at a time.
+    method AskNext {} {
+        set out [llength [lsearch -all -exact [dict values $Asks] 1]]
+        dict for {key asked} $Asks {
+            if {$out >= $MaxAsked} return
+            if {$asked} continue
+            lassign $key node pub
+            if {[info exists Seen($node,$pub)] || ![info exists PubSubHandlers($node)]} {
+                dict unset Asks $key
+                continue
+            }
+            dict set Asks $key 1
+            incr out
+            $client iq request -type get -to $pub \
+                -payload [j pubsub -ns $NS [list j items -node $node -max_items 1]] \
+                -command [mymethod OnRechecked $node $pub]
         }
     }
 
     method OnRechecked {node pub stanza} {
+        # 0 or gone: asked on a stream that ended.
+        if {[dict getdef $Asks [list $node $pub] 0] != 1} return
+        dict unset Asks [list $node $pub]
+        try { $self Answered $node $pub $stanza } finally { $self AskNext }
+    }
+
+    method Answered {node pub stanza} {
         # An event that came while the question was out says it better.
         if {[info exists Seen($node,$pub)] || ![info exists PubSubHandlers($node)]} return
         if {[xsearch $stanza -get @type] eq "error"} {
@@ -567,6 +636,7 @@ tacky::type tacky_pubsub {
     # point, a bookmark) waited for an answer never asked for and was
     # refused a minute later. A drop before the answer came: asked now.
     method OnResumed {args} {
+        if {[dict size $Asks]} { $self AskLater }
         if {$OwnKnown} return
         if {$BeforeDrop ne ""} {
             lassign $BeforeDrop pep features rosterKnown
@@ -1337,6 +1407,7 @@ tacky::type tacky_pubsub {
     method Generic {from node event stanza} {
         set kinds [$self subscribedKinds $from $node]
         if {![llength $kinds]} { return 0 }
+        if {$kinds eq [list ""] && [$self ForSessionBefore [xsearch $stanza -get @to]]} { return 1 }
         set sub [lindex [dict get $event children] 0]
         set what [dict get $sub tag]
         # A node deleted takes our subscription with it (§8.4.2).

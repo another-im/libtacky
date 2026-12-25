@@ -562,6 +562,7 @@ tacky::type tacky_microblog {
         # A contact's microblog comes by +notify; one followed explicitly
         # (subscribe) by its subscription; ours from any of our devices.
         $client pubsub handler $NS -allowed [mymethod MayPublish] [mymethod OnFeedEvent]
+        $client pubsub old $NS hand
         $client pubsub kind feed [mymethod OnFeedEvent]
         $client pubsub kind comments [mymethod OnCommentsEvent]
         $client pubsub kind attachments [mymethod OnAttachmentsEvent]
