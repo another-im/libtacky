@@ -216,6 +216,28 @@ test chatmail-a-stranger-s-first-mail-asks-once {
     lappend out [::st::asked] [::st::bodies] [expr {[llength [::mf::mails c]] - $mails}]
 } -result {{{{{carol\40example.com@delta.example.net} 0 Carol}} 1} {} 0 1 {{} 1} {} 0}
 
+test chatmail-a-flood-of-strangers-is-a-handful-of-questions {
+    forty strangers in one day are twenty questions; a day later one of those left out asks with their next mail; of those asked about no more than ASKED_MAX are remembered, the oldest forgotten first, and a full list keeps nobody new out
+} {*}$::mf::common -body {
+    ::st::up
+    set ask [list apply {{who} {
+        c chatmail AskAbout [j message -type chat -from [::mf::contact c $who@example.com] { j mail -ns $::mf::NS -from $who@example.com }]
+        ::mf::pump
+    }}]
+    set count { llength [lsearch -all [lmap e $::_emitted { dict getdef $e -type "" }] subscribe] }
+    set ::_emitted {}
+    for {set i 0} {$i < 40} {incr i} { {*}$ask s$i }
+    set out [list [eval $count] [llength [c chatmail Keys ask/*]]]
+    foreach k [c chatmail Keys ask/*] { c chatmail Put $k [dict replace [c chatmail Get $k] at [expr {[clock seconds] - 90000}]] }
+    set ::_emitted {}
+    {*}$ask s39
+    lappend out [eval $count]
+    for {set i 0} {$i < 500} {incr i} { c chatmail Put ask/old$i@example.com [dict create state done at [expr {1000 + $i}] nick ""] }
+    set ::_emitted {}
+    {*}$ask late
+    lappend out [eval $count] [llength [c chatmail Keys ask/*]] [llength [c chatmail Keys ask/late@example.com]] [llength [c chatmail Keys ask/old0@example.com]]
+} -result {20 20 1 1 500 1 0}
+
 test chatmail-a-yes-to-a-stranger-lets-them-in {
     the user accepts: subscribed and a subscribe of ours go out, their next mail is shown, no second question
 } {*}$::mf::common -body {

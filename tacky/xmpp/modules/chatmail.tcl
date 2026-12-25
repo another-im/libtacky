@@ -142,9 +142,12 @@ namespace eval ::tacky::xmpp::client::chatmail {
     # The past members of a group kept (who was removed when).
     variable FORMER_MAX 200
     variable MDNS_MAX 1000
-    # Strangers whose first mail the user was asked about (AskAbout), and how
-    # old an archived one may be to be asked about.
+    # Strangers whose first mail the user was asked about (AskAbout): how many
+    # are remembered (the oldest go first), how many new ones are asked about
+    # in 24 hours, so a flood from many addresses is a handful of questions,
+    # and how old an archived mail may be to be asked about.
     variable ASKED_MAX 500
+    variable ASKED_PER_DAY 20
     variable ASK_DAYS 30
     # First mails that wait for the one with their file (Halves).
     variable HALVES_MAX 500
@@ -789,12 +792,18 @@ tacky::type tacky_chatmail {
     method AskAbout {stanza} {
         set addr [$self AddrOf [xsearch $stanza -get @from]]
         if {$addr eq "" || [$self Get ask/$addr] ne ""} return
-        set n [llength [$self Keys ask/*]]
-        if {$n >= $::tacky::xmpp::client::chatmail::ASKED_MAX} {
-            jlog inform "chatmail: $n strangers asked about, a further one is not"
+        # Past the day's share nothing is kept of them: their next mail, once
+        # there is room again, asks.
+        set now [tacky::clock seconds]
+        set ats [lsort -integer -index 0 [lmap k [$self Keys ask/*] { list [dict getdef [$self Get $k] at 0] $k }]]
+        set today 0
+        foreach a $ats { if {[lindex $a 0] > $now - 86400} { incr today } }
+        if {$today >= $::tacky::xmpp::client::chatmail::ASKED_PER_DAY} {
+            jlog debug "chatmail: $today strangers asked about in a day, $addr is not"
             return
         }
-        $self Put ask/$addr [dict create state wait nick [string range [string trim \
+        foreach a [lrange $ats 0 end-[expr {$::tacky::xmpp::client::chatmail::ASKED_MAX - 1}]] { $self Del [lindex $a 1] }
+        $self Put ask/$addr [dict create state wait at $now nick [string range [string trim \
             [xsearch $stanza nick -ns http://jabber.org/protocol/nick -get body]] 0 127]]
         $self Later AskNow wait
     }

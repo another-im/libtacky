@@ -309,7 +309,7 @@ Fixed
 - Delta Chat: "messages from strangers" and "calls from strangers", when off, now hold for people who write through the mail gateway. Until
   now everybody was let in once the gateway itself was in the roster. A sender is let in when the gateway calls them a contact, or when they
   are in the roster, were written to first or came by an invitation. Anybody else's first mail is not shown but asks the user, once, as a
-  contact request (`roster <Subscribe>` with `preauth` 0); after the yes what they wrote is there. Other gateways (Telegram) vouch for their users as before.
+  contact request (`roster <Subscribe>` with `preauth` 0), about at most 20 new senders a day; after the yes what they wrote is there. Other gateways (Telegram) vouch for their users as before.
 - A message the server's archive holds twice no longer comes back beside its correction, or after it was taken back (seen on Openfire).
 - A slow answer to the question for the server's time no longer shifts the messages filed after it by some seconds, out of order.
 
