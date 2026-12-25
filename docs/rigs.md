@@ -213,11 +213,8 @@ for any of them unless one is named.
 | `test_wake_unread.tcl` (all 7) | `notOpenfire` | Openfire stamps no XEP-0359 stanza-id on a one-to-one message it delivers, though it advertises `urn:xmpp:mam:2`; a XEP-0490 read point names one. |
 | `test_sync_store.tcl` whitelist-names-the-reader | `notOpenfire` | A whitelist node's member is still refused (stored as outcast), as `test_pep_access.tcl` found. |
 | `test_stickers.tcl` room-without-archive-reply | `notOpenfire notMongoose` | Neither server can keep a room out of its archive (MongooseIM's form has no field for it; Openfire stamps stanza-ids whatever `muc#roomconfig_enablelogging` says), as in `test_muc_readers.tcl`. |
-| `test_catchup_gaps.tcl` link-cut-during-the-rooms-catch-up, `test_catchup_e2e.tcl` room-link-cut-thrice-resumed | `notMongoose` | MongooseIM 6.10.0 sends a resumed stream the room's own unavailable presence (110, "Shutdown by reason: resumed") behind `<resumed/>`, so the account is out of the room whose catch-up the cut interrupted. |
 | `test_jinglefile_s5b.tcl` through-mod-proxy65 | `notOpenfire` | Openfire's XEP-0065 proxy (on its rig since 2026-12-14: found, its streamhost answered, the direct case passing) takes neither side's SOCKS5 connection; not settled. |
 | `test_active_chats.tcl` (all 9) | `notOpenfire` | The seeding's senders are a component's JIDs, and Openfire archives nothing they write to an account (a MAM query `with` one counts 0), besides stamping no stanza-id for the read points. |
-| `test_file.tcl` unicode-name-survives | `notMongoose` | The PUT URL MongooseIM signs for a name outside ASCII (percent-encoded) is refused 403 by its S3 store; ASCII names go through. |
-| `test_catchup_rooms.tcl` drop-while-walking | `notMongoose` | MongooseIM 6.10.0's `kickUserSession` ends no session it already holds for resumption, so the stream after the cut resumes (4 runs in 6, 2026-12-14), and the rooms' own unavailable presence behind `<resumed/>` (as for `test_catchup_gaps.tcl`) puts the account out of every room: the walks in line go with the rooms, which are whole again only after the rejoin. |
 
 What was ours or the rig's, and is fixed: `test_muc_threads.tcl` read its
 counts doubled on both servers because both cases used one room and these
@@ -267,6 +264,29 @@ away and hands them over live, beside its archive, so a case that counts what
 the archive's walk brought is skipped there (`walkBringsAll`). It has no
 MUC/Sub, hats, OAuth, archive preferences, mention notifications for the
 absent, CAPTCHA rooms, or XEP-0065 proxy.
+
+**MongooseIM 6.13.0** (2026-12-25): the rig builds it from the source tag,
+with FAST on. Every case marked `notMongoose` was tried with the mark
+lifted. What the server has now runs there: push (`test_push*.tcl`), the
+read points (`test_mds.tcl`), the active chats, rooms after a cut that was
+resumed, a file named outside ASCII. Four of its ways hid faults of the
+library behind a mark or a wait in the case, mended since 1.5.0-rc3: a FAST
+token taken with no proof shut the account out; push named on the server's
+address alone was read as no push; a refused upload of a file named with a
+space or in Cyrillic was not tried again; a bookmark written as the account
+closed was taken back for the refusal of its publish-options. Three things
+to know of an account there: its rooms put it out at every resumed stream
+(the bookmark joins them again at once), an archived correction in a room is
+tied to nobody (no occupant ids) and shows as a message of its own, and
+mod_pubsub_old shows a private node's items to every contact whose client
+asks for the node, the list of allowed readers or not (seen for read points;
+bookmarks with their room passwords by the look of it, unproven; the
+library's own stores are sealed).
+
+What stays marked, by what is missing: MUC/Sub, OAuth, client lists
+(XEP-0494), hats, moderation, occupant ids, CAPTCHA and invitation forms, a
+room without an archive, status 104, a node's metadata and an item's
+publisher, and a sign-in by a token alone.
 
 ## Measured
 

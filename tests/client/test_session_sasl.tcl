@@ -2436,7 +2436,7 @@ test pin-option-checked {configure takes -sasl-pin "" or a dict of sasl2, mechan
     arig::new -sasl-pin {sasl2 1 mechanism plus cb tls-exporter ssdp 1}
     set r [catch {arig::new -sasl-pin {mechanism best}} e]
     lappend r $e [catch {arig::new -sasl-pin {odd}} e] $e
-} -result {1 {-sasl-pin: mechanism must be plain, scram, plus or ""} 1 {-sasl-pin must be a dict of sasl2, mechanism, cb and ssdp}}
+} -result {1 {-sasl-pin: mechanism must be plain, scram, plus or ""} 1 {-sasl-pin must be a dict of sasl2, mechanism, cb, ssdp and nofast}}
 
 test sasl2-require-holds-on-a-websocket-it-was-not-configured-with {the audit's A2: an account dialling TCP (no -url) moved to a WebSocket by the resolver's host-meta fallback, its TLS this client's own, is held to -sasl2 require there: RFC 6120 alone gets sasl2-required; the browser's wss:// (TLS not its own) and a configured -url stay auto} -body {
     set r {}

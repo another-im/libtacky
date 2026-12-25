@@ -1558,6 +1558,7 @@ tacky::type tacky_client {
             return
         }
         if {!$resumed} {
+            set PwNeeded 0
             # A fresh session: the server says everything again, the
             # ledger starts over.
             set ModulesFresh 0
@@ -1752,6 +1753,25 @@ tacky::type tacky_client {
     # presence, closed at the answer. The account's own stream is not
     # touched. A current password the server turns down there is told as
     # such.
+    #
+    # With none known (a device linked by a token, never given one) that
+    # refusal is told under the errorcode {TACKY ACCOUNT PASSWORD_NEEDED}, for
+    # a host to ask for it and call again with -old_password; so is a form
+    # wanting one. Which server refuses is known by its refusal alone:
+    # ejabberd, anotherim-server's Prosody and Openfire do and announce it
+    # nowhere, a stock Prosody changes the password. So the first call on a
+    # session is sent, and from its refusal on (PwNeeded) every further one
+    # without -old_password fails before anything is. A <remove/> none of
+    # them refuses for the token.
+    typevariable PW_NEEDED {TACKY ACCOUNT PASSWORD_NEEDED}
+    typevariable PW_NEEDED_TEXT "The server wants the current password to change it"
+    variable PwNeeded 0
+
+    method NeedPassword {onerror} {
+        set PwNeeded 1
+        if {$onerror ne ""} { ::tacky::xmpp::refusal::coded $PW_NEEDED {*}$onerror $PW_NEEDED_TEXT }
+    }
+
     method change_password {args} {
         array set opts {-command "" -onerror "" -old_password ""}
         array set opts $args
@@ -1759,6 +1779,9 @@ tacky::type tacky_client {
         set why [::tacky_register::PasswordRefusal [$conn status]]
         if {$why ne ""} {
             error "The password is not changed: $why"
+        }
+        if {$PwNeeded && $opts(-old_password) eq "" && [$conn cget -password] eq ""} {
+            return -code error -errorcode $PW_NEEDED $PW_NEEDED_TEXT
         }
 
         set payload [j query -ns jabber:iq:register {
@@ -1781,6 +1804,10 @@ tacky::type tacky_client {
                     ::tacky_register::FillPasswordForm $form [$conn cget -username] \
                         $oldPassword $newPassword
                 } filled]} {
+                    if {$filled eq $PW_NEEDED_TEXT} {
+                        $self NeedPassword $onerror
+                        return
+                    }
                     if {$onerror ne ""} { {*}$onerror $filled }
                     return
                 }
@@ -1797,8 +1824,10 @@ tacky::type tacky_client {
                 if {$oldPassword eq ""} { set oldPassword [$conn cget -password] }
                 if {$oldPassword ne ""} {
                     $self PasswordStream $newPassword $oldPassword $command $onerror
-                    return
+                } else {
+                    $self NeedPassword $onerror
                 }
+                return
             }
             if {$onerror ne ""} {
                 {*}$onerror [PasswordErrorText $stanza]

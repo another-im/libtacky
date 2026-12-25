@@ -36,6 +36,17 @@ proc discoinfo_result {id jid features} {
     }
 }
 
+# The server's own disco#info, asked when the account's names no push.
+proc feed_server_disco {features} {
+    set found ""
+    foreach iq [c.conn get_written] {
+        if {[xsearch $iq query -ns http://jabber.org/protocol/disco#info] ne ""
+                && [xsearch $iq -get @to] eq "test.example.com"} { set found $iq }
+    }
+    c.conn feed [discoinfo_result [xsearch $found -get @id] test.example.com $features]
+    update idletasks
+}
+
 proc discoinfo_error {id jid condition} {
     j iq -type error -id $id -from $jid {
         j error -type cancel {
@@ -78,6 +89,7 @@ test push-supported-false-when-feature-absent \
         c.conn feed [discoinfo_result [xsearch $discoIq -get @id] \
             user@test.example.com {}]
         update idletasks
+        feed_server_disco {}
         c push supported
     } -result unsupported
 
@@ -89,6 +101,7 @@ test push-supported-unsupported-on-feature-not-implemented \
         c.conn feed [discoinfo_error [xsearch $discoIq -get @id] \
             user@test.example.com feature-not-implemented]
         update idletasks
+        feed_server_disco {}
         c push supported
     } -result unsupported
 
@@ -254,6 +267,7 @@ test push-enable-blocked-locally-once-confirmed-unsupported \
         c.conn feed [discoinfo_result [xsearch $discoIq -get @id] \
             user@test.example.com {}]
         update idletasks
+        feed_server_disco {}
         c.conn clear
         set err ""
         c push enable -serviceJid push.example.org -node n \

@@ -12,8 +12,6 @@
 # apushRead), from the account's domain. remove_target withdraws it: the
 # next message gives no publish.
 #
-# Not on MongooseIM (`notMongoose`): its push lists urn:xmpp:push:0 at the
-# server, not at the account (test_push.tcl says why); Openfire has none.
 package require tcltest
 namespace import ::tcltest::*
 package require tacky::testhelpers::integration
@@ -188,7 +186,7 @@ namespace eval ::test::push_public_int {
     }
 
     set common {
-        -constraints {withServer notMongoose}
+        -constraints {withServer}
         -setup { ::test::push_public_int::bringUp }
         -cleanup { ::test::push_public_int::cleanup }
     }

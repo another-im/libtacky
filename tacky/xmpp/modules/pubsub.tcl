@@ -859,14 +859,20 @@ tacky::type tacky_pubsub {
         if {$command ne ""} { {*}$command $stanza }
     }
 
-    # The caller's $live said no more: the chain ends at the step just
-    # answered, and $command hears that answer.
-    method Stopped {node live command stanza} {
+    # The caller's $live said no more (a newer write of the item, or the
+    # stream gone): the chain ends at the step just answered, and $command
+    # hears that it was cut short, never that step's answer: a service's
+    # refusal of the options (step 1) is no refusal of the item, and a
+    # bookmark written as the app closed was taken back for it, the room
+    # gone from every device (MongooseIM, where each write starts so).
+    method Stopped {node live command} {
         if {$live eq "" || [{*}$live]} { return 0 }
         jlog inform "pubsub: $node publish superseded; its recovery goes no further"
-        if {$command ne ""} { {*}$command $stanza }
+        if {$command ne ""} { {*}$command [CutShort] }
         return 1
     }
+
+    proc CutShort {} { ErrorStanza undefined-condition "The publish was cut short" wait }
 
     # A refusal answers after the caller's own call has returned, as an iq
     # answer would.
@@ -944,7 +950,7 @@ tacky::type tacky_pubsub {
                 && [xsearch $stanza -get @type] eq "error"
                 && [dict get [stanza_error $stanza] condition] eq "remote-server-timeout"
                 && [$self ownFeature $CONFIG_NODE_MAX] ne "supported"} {
-            if {[$self Stopped $node $live $command $stanza]} return
+            if {[$self Stopped $node $live $command]} return
             jlog inform "pubsub: $node publish with max_items max went unanswered;\
                 again with max_items $MaxItemsFallback"
             dict set fields pubsub#max_items $MaxItemsFallback
@@ -961,7 +967,7 @@ tacky::type tacky_pubsub {
             if {$command ne ""} { {*}$command $stanza }
             return
         }
-        if {[$self Stopped $node $live $command $stanza]} return
+        if {[$self Stopped $node $live $command]} return
         jlog inform "pubsub: $node refused its publish-options; configuring the node"
         $client iq request -type get \
             -payload [j pubsub -ns $NS_OWNER { j configure -node $node }] \
@@ -972,7 +978,7 @@ tacky::type tacky_pubsub {
     # not offer becomes the largest it does, or the fallback number. No form,
     # or one lacking a field of ours: our fields alone ($form "").
     method OnConfigForm {node item fields private command live refusal stanza} {
-        if {[$self Stopped $node $live $command $refusal]} return
+        if {[$self Stopped $node $live $command]} return
         set formNode [xsearch $stanza pubsub configure x -ns jabber:x:data -get node]
         set form ""
         if {[xsearch $stanza -get @type] eq "error" || $formNode eq ""} {
@@ -1036,7 +1042,7 @@ tacky::type tacky_pubsub {
     # one that refuses the configuration otherwise leaves a private item
     # unstored, and has an open one published without options.
     method OnConfigured {node item fields private command live refusal form values firstTry stanza} {
-        if {[$self Stopped $node $live $command $refusal]} return
+        if {[$self Stopped $node $live $command]} return
         if {[xsearch $stanza -get @type] eq "error"} {
             if {$firstTry && [dict exists $values pubsub#max_items]
                     && [dict get $values pubsub#max_items] eq "max"} {
@@ -1061,7 +1067,11 @@ tacky::type tacky_pubsub {
             }
             jlog warn "pubsub: $node configuration refused\
                 ([ErrorWords $stanza]); not stored"
-            if {$command ne ""} { {*}$command $refusal }
+            # The account closed under the chain (iq failAll answered this
+            # step): cut short, as in Stopped.
+            if {$command ne ""} {
+                {*}$command [expr {[$client iq cget -refuse] ne "" ? [CutShort] : $refusal}]
+            }
             return
         }
         set now {}
@@ -1085,7 +1095,7 @@ tacky::type tacky_pubsub {
     method OnReconfiguredPublished {node item command live asked now stanza} {
         if {[IsPrecondition $stanza] || ([xsearch $stanza -get @type] eq "error"
                 && [$self ownFeature $PUBLISH_OPTIONS] eq "unsupported")} {
-            if {[$self Stopped $node $live $command $stanza]} return
+            if {[$self Stopped $node $live $command]} return
             jlog inform "pubsub: $node refused publish-options again after its configuration; publishing to the node as configured"
             $self SendPublish $node $item {} [mymethod OnBarePublished $node $asked $command]
             return

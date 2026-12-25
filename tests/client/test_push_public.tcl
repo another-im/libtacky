@@ -81,12 +81,28 @@ proc pub_set {args} {
         -onerror {apply {{m} { set ::pub_err $m }}}
 }
 
-proc pub_disco_answer {features} {
+# The account's disco#info answered with FEATURES and, when XEP-0357 is not
+# among them, the server's own (asked then) with SERVER ("timeout": the wait
+# for it ends unanswered).
+proc pub_disco_answer {features {server {}}} {
+    pub_disco_of user@test.example.com $features
+    if {"urn:xmpp:push:0" ni $features} { pub_disco_of test.example.com $server }
+}
+
+proc pub_disco_of {jid features} {
+    set found ""
     foreach iq [pub_written] {
         if {[xsearch $iq query -ns http://jabber.org/protocol/disco#info] ne ""
-                && [xsearch $iq -get @to] eq "user@test.example.com"} { set found $iq }
+                && [xsearch $iq -get @to] eq $jid} { set found $iq }
     }
-    $::_client conn feed [j iq -type result -id [xsearch $found -get @id] -from user@test.example.com {
+    if {$features eq "timeout"} {
+        $::_client conn feed [j iq -type error -id [xsearch $found -get @id] -from $jid {
+            j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        update idletasks
+        return
+    }
+    $::_client conn feed [j iq -type result -id [xsearch $found -get @id] -from $jid {
         j query -ns http://jabber.org/protocol/disco#info {
             foreach f $features { j feature -var $f }
         }
@@ -252,7 +268,7 @@ test push-public-answer-without-secret-is-an-error \
     } -result {NONE {The push service answered no secret} 0}
 
 test push-public-refused-locally-when-the-server-has-no-xep0357 \
-    {once the account's disco#info answered without urn:xmpp:push:0, set_public_target says so and sends no command} \
+    {once the account's disco#info and the server's answered without urn:xmpp:push:0, set_public_target says so and sends no command} \
     {*}$public_common -body {
         pub_disco_answer {}
         $::_client conn clear
@@ -351,8 +367,25 @@ test push-support-standard-apart-from-our-services \
         }]
     } -result {{standard unknown tacky {} apush 0} supported {{push.test.example.com {https://ns.another.im/push/fcm/0 https://ns.another.im/push/webpush/0}}}}
 
+test push-support-named-by-the-server-alone \
+    {a server that names urn:xmpp:push:0 on its own address and not on the account's (MongooseIM) is supported: a target set after that is registered and enabled} \
+    {*}$public_common -body {
+        pub_disco_answer {} {urn:xmpp:push:0}
+        $::_client conn clear
+        pub_set
+        pub_answer [pub_command] 1.S
+        list [dict get [$::_client push support] standard] $::pub_err [llength [pub_enables]]
+    } -result {supported NONE 1}
+
+test push-support-server-does-not-answer \
+    {the account names no push and the server's own answer times out: unknown, not unsupported} \
+    {*}$public_common -body {
+        pub_disco_answer {} timeout
+        dict get [$::_client push support] standard
+    } -result unknown
+
 test push-support-no-xep0357 \
-    {a server whose account answers without urn:xmpp:push:0 is unsupported} \
+    {a server that names urn:xmpp:push:0 neither on the account nor on its own address is unsupported} \
     {*}$public_common -body {
         pub_disco_answer {}
         dict get [$::_client push support] standard

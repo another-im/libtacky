@@ -420,7 +420,9 @@ namespace eval ::test::message_int {
 
     test message-int-reconnect-overlap-clears-hole \
         {reconnect places a hole; catchup overlap (preserved DB) sweeps it} \
-        {*}$common \
+        -constraints withServer \
+        -setup { ::test::message_int::setup 1 {mamholea mamholeapass mamholeb mamholebpass} } \
+        -cleanup { ::test::message_int::cleanup } \
         -body {
             variable ROMEO
             variable JULIET
@@ -454,6 +456,10 @@ namespace eval ::test::message_int {
 
             llength [ms $ROMEO hole list $JULIET]
         } -result {0}
+
+    # (This case's pair as the next one's: romeo's archive can hold more than
+    # the first walk's pages, 1102 items late in a run on MongooseIM's rig,
+    # and the hole such a walk rightly leaves at its far end was counted.)
 
     # The pair is one of its own, mamholea and mamholeb (tests/servers/
     # _lib.sh), which no other suite writes to: the case needs an archive with

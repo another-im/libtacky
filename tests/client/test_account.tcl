@@ -800,6 +800,23 @@ tacky_test account-pin-stored-grown-and-handed-back {a pin the conn reports is s
         lappend r [$c.conn cget -sasl2] [dict get [$c.conn cget -sasl-pin] mechanism]
     } -result {1 0 {} 1 plus auto {sasl2 1 mechanism plus cb tls-exporter ssdp 1} require plus}
 
+tacky_test account-pin-nofast-and-a-newer-versions-key {`nofast` of a pin is stored and handed back with the rest of it, a weaker pin later taking neither away; a key of a version after this one is left out where the pin is handed to the session, which takes no key it does not know: so an account goes back to an older version and signs in, held to the same pin (tried on 2026-12-25 with 1.4.6 and 1.5.0-rc2 over a store with nofast in it)} \
+    -modes direct -mock conn \
+    -body {
+        tacky account add -acc user@example.com -password pw
+        set c [tacky client user@example.com]
+        pin_reported user@example.com {sasl2 1 mechanism plus cb tls-exporter ssdp 0 nofast 1}
+        pin_reported user@example.com {sasl2 1 mechanism scram cb {} ssdp 0}
+        tacky account enable -acc user@example.com
+        set r [list [$c.conn cget -sasl-pin]]
+        tacky account disable -acc user@example.com
+        set acct [set [tacky info vars account]]
+        [$acct cget -store] commit [list [::tacky::core::storage::op_account_settings [$acct Id user@example.com] \
+            -sasl_pin {sasl2 1 mechanism plus cb tls-exporter ssdp 0 later 1}]]
+        tacky account enable -acc user@example.com
+        lappend r [$c.conn cget -sasl-pin]
+    } -result {{sasl2 1 mechanism plus cb tls-exporter ssdp 0 nofast 1} {sasl2 1 mechanism plus cb tls-exporter ssdp 0}}
+
 tacky_test account-pin-sasl2-off-needs-the-confirmation {sasl2 0 on an account whose pin says SASL2 was used is refused without -confirm_downgrade 1, nothing written; with it the account signs in over RFC 6120 SASL and its pin is forgotten; an account that never used SASL2 needs no confirmation} \
     -modes direct -mock conn \
     -body {

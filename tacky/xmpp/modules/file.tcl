@@ -3488,8 +3488,32 @@ tacky::type tacky_file {
         if {[dict get $Transfers($id) encrypt] && $hide ne "0"} {
             lassign [upload_hidden_slot $hide $name $mime] name mime
         }
+        dict set Transfers($id) slotfor [list $serviceJid $name $size $mime $putPath]
         $self RequestSlot $serviceJid $name $size $mime \
             [mymethod OnSlotForUpload $id $serial $putPath $mime]
+    }
+
+    # A PUT answered 403 for a slot whose url had to escape the file's name (a
+    # space, letters outside ASCII): MongooseIM (to 6.13.0) signs the name
+    # escaped twice, so its S3 store refuses every such PUT, a photo named in
+    # Cyrillic or "Screenshot 1.png" alike. One more slot is asked for, under
+    # a name that needs no escaping, the extension kept; what the message
+    # says of the file keeps its real name. 1 when that slot was asked for.
+    method PlainNamePut {id why} {
+        if {![dict exists $Transfers($id) slotfor] || [dict get $Transfers($id) abortstate] ne ""} { return 0 }
+        lassign [dict get $Transfers($id) slotfor] serviceJid name size mime path
+        if {![regexp {[^A-Za-z0-9._~-]} $name] || ![file isfile $path] || ![file readable $path]} { return 0 }
+        jlog inform "upload $id: the PUT was refused ([log_redact $why]); once more under a name the url need not escape"
+        dict unset Transfers($id) slotfor
+        dict unset Transfers($id) puturl
+        set tok [dict get $Transfers($id) httptoken]
+        dict set Transfers($id) httptoken ""
+        if {$tok ne ""} { catch {$self Transfer forget $tok} }
+        dict set Transfers($id) lastfrac -1
+        $self Watch $id
+        $self RequestSlot $serviceJid [lindex [upload_hidden_slot name $name $mime] 0] $size $mime \
+            [mymethod OnSlotForUpload $id [dict get $Transfers($id) serial] $path $mime]
+        return 1
     }
 
     # `-personal` of `upload` and `slot` (the personal storage, removed in
@@ -3631,6 +3655,7 @@ tacky::type tacky_file {
         } else {
             set why "PUT status=$st code=$nc"
             if {[dict exists $result error]} { append why " ([dict get $result error])" }
+            if {$st eq "ok" && $nc == 403 && [$self PlainNamePut $id $why]} return
             if {[$self GatewayPutFailed $id $why]} return
             $self Terminal $id failed $why
         }

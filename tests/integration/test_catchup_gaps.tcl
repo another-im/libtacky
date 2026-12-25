@@ -276,6 +276,7 @@ namespace eval ::test::catchup_gaps_int {
         set Tags {}
         restoreKnobs
         catch {wait_call [pc] mucsub unsubscribe -jid $ROOM}
+        catch {wait_call [pc] bookmarks remove -jid $ROOM}
         catch {wait_call [owner] muc destroy_room -jid $ROOM}
         if {$PHONE ne ""} { catch {$PHONE destroy} }
         set PHONE ""
@@ -380,15 +381,14 @@ namespace eval ::test::catchup_gaps_int {
             list $missing $doubled [holes $c]
         } -result {0 0 0}
 
-    # notMongoose: MongooseIM 6.10.0 sends a resumed stream its own room's
-    # unavailable presence (status 110) behind <resumed/> (the old
-    # stream's process ends "resumed" and the room takes it for the
-    # occupant leaving, as test_muc_rejoin.tcl found), so the room's
-    # catch-up a cut interrupts is never taken up again in a room the
-    # account is no longer in.
+    # The room bookmarked, as an app's rooms are: MongooseIM (to 6.13.0)
+    # puts a resumed stream out of its rooms (the unavailable presence, 110,
+    # behind <resumed/>: the old stream's process ends "resumed" and the room
+    # takes that for the occupant leaving), and the bookmark joins it again,
+    # with the room's catch-up taken up where the cut left it.
     test catchup-gaps-int-link-cut-during-the-rooms-catch-up \
         {a PC back in a room after 130 messages (a peek and seven pages of walk) on a link cut three times during the room's catch-up, each cut resumed: it holds every message once, with no hole and no walk left unfinished} \
-        -constraints {withServer notMongoose} \
+        -constraints withServer \
         -setup { ::test::catchup_gaps_int::setup } \
         -cleanup { ::test::catchup_gaps_int::cleanup } \
         -body {
@@ -416,7 +416,7 @@ namespace eval ::test::catchup_gaps_int {
             # The peek, the walk after the first resume's peek, and the
             # walk after the second's.
             cutAt {1 3 5}
-            join $c juliet
+            $c bookmarks item -jid $ROOM -autojoin 1 -nick juliet
             waitUntil {[$::test::catchup_gaps_int::proxy conns] >= $dials + 3
                 && [[::test::catchup_gaps_int::pc] conn isReady]
                 && [::test::catchup_gaps_int::synced [::test::catchup_gaps_int::pc]]} 90000

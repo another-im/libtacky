@@ -405,11 +405,11 @@ test client-password-rejected-no-text {a rejected change with no text falls back
             -onerror {apply {{msg} {set ::pw_err $msg}}}
         pw_reply -type error {
             j error -type modify {
-                j not-allowed -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
             }
         }
         set ::pw_err
-    } -result {not-allowed}
+    } -result {not-acceptable}
 
 
 # #59: ejabberd refuses a change (not-allowed) on a stream signed in with a
@@ -493,16 +493,80 @@ test client-password-the-password-stream-refused-too-is-told \
         list $::pw_err [expr {[$::_client cget -password] ne "newpass"}]
     } -result {{{Too weak}} 1}
 
-test client-password-not-allowed-without-a-current-password-is-told \
-    {not-allowed with no current password given or stored: no second stream, the server's refusal is told (#59)} \
+# A device linked by a FAST token, with no password (the row's or given).
+proc pw_ask {args} {
+    set ::pw_err {}
+    set n [llength [$::_client.conn get_written]]
+    if {[catch {$::_client change_password -password newpass {*}$args \
+            -command {apply {{r} { lappend ::pw_err ok }}} \
+            -onerror {apply {{m} { lappend ::pw_err [dict getdef [::tacky::xmpp::refusal::current] code ""] $m }}}} m o]} {
+        # (The wire has the code of a thrown error by the same proc.)
+        lappend ::pw_err [::tacky::xmpp::refusal::code [dict get $o -errorcode]] $m
+    }
+    return [expr {[llength [$::_client.conn get_written]] - $n}]
+}
+
+test client-password-needed-has-a-code-and-is-not-sent-again \
+    {no current password known and the server refuses the change (not-allowed: a session signed in with a FAST token): the errorcode TACKY ACCOUNT PASSWORD_NEEDED and no second stream; from then on nothing is sent and the call fails so at once, a resume keeping that; with -old_password the change goes by its own stream; a fresh session asks the server anew} \
     {*}$pw_common \
     -body {
-        set ::pw_err ""
         $::_client configure -password ""
-        $::_client change_password -password newpass -onerror {apply {{msg} {set ::pw_err $msg}}}
+        $::_client.conn configure -bound-jid user@test.example.com/res
+        set out {}
+        lappend out [pw_ask]
         pw_not_allowed
-        list $::pw_err [llength [info commands $::_client.pwconn]]
-    } -result {{Account must me authenticated with current password} 0}
+        lappend out $::pw_err [llength [info commands $::_client.pwconn]] [pw_ask] $::pw_err
+        $::_client.conn fire_ready 1
+        update
+        lappend out [pw_ask] $::pw_err
+        lappend out [pw_ask -old_password oldpass]
+        pw_not_allowed
+        lappend out [[set c $::_client.pwconn] cget -password]
+        {*}[$c cget -onautherror] "not-authorized"
+        $::_client.conn fire_ready 0
+        update
+        lappend out [pw_ask]
+    } -result {1 {{TACKY ACCOUNT PASSWORD_NEEDED} {The server wants the current password to change it}} 0 0 {{TACKY ACCOUNT PASSWORD_NEEDED} {The server wants the current password to change it}} 0 {{TACKY ACCOUNT PASSWORD_NEEDED} {The server wants the current password to change it}} 1 oldpass 1}
+
+test client-password-change-by-a-token-where-the-server-takes-it \
+    {no current password known and a server that takes the change on such a session (a stock Prosody): it is changed, and stored, as with a password} \
+    {*}$pw_common \
+    -body {
+        $::_client configure -password ""
+        set sent [pw_ask]
+        pw_reply -type result
+        list $sent $::pw_err [tacky account get -acc user@test.example.com -field password]
+    } -result {1 ok newpass}
+
+test client-password-form-wanting-the-current-one-has-the-code \
+    {a server's form with a required old_password, none known: the same errorcode, the form not sent} \
+    {*}$pw_common \
+    -body {
+        $::_client configure -password ""
+        pw_ask
+        set n [llength [$::_client.conn get_written]]
+        pw_reply -type error {
+            j query -ns jabber:iq:register {
+                j x -ns jabber:x:data -type form {
+                    j field -var FORM_TYPE -type hidden { j value -body jabber:iq:register:changepassword }
+                    foreach v {username old_password password} { j field -var $v -type text-single { j required } }
+                }
+            }
+            j error -type modify { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }
+        list $::pw_err [expr {[llength [$::_client.conn get_written]] - $n}]
+    } -result {{{TACKY ACCOUNT PASSWORD_NEEDED} {The server wants the current password to change it}} 0}
+
+test client-unregister-by-a-token-is-sent \
+    {the account's removal goes out on a session with no password known, also after a password change was refused on it: the servers that refuse the change take it} \
+    {*}$pw_common \
+    -body {
+        $::_client configure -password ""
+        pw_ask
+        pw_not_allowed
+        $::_client unregister
+        llength [xsearch [lindex [$::_client.conn get_written] end] query -ns jabber:iq:register remove]
+    } -result 1
 
 test client-connect-names-the-users-language-on-the-stream {connect gives the conn the `language` setting as -lang (the stream header's xml:lang, RFC 6120 §4.7.4); none set and no locale, none; a value that is no language tag is not passed on (PA2 L1)} \
     {*}$pw_common \

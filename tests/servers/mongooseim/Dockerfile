@@ -5,14 +5,14 @@
 # and its commit are pinned (the clone is checked against MIM_COMMIT), the
 # build and runtime bases by digest; move them on purpose.
 #
-# Build stage: OTP 28 (MongooseIM 6.10.0 needs 27 or later; its CI runs 28.4
+# Build stage: OTP 28 (MongooseIM 6.13.0 needs 27 or later; its CI runs 28.4
 # and 29.0), `make rel` as the project documents it (tools/configure, then
 # rebar3 as prod release), which fetches its dependencies from hex.pm and
 # GitHub at their rebar.lock versions.
 FROM docker.io/library/erlang:28@sha256:c4bd0ab8fe5fdb6b9ce73217d22f4e2ba71a26bbef103e1837bdb107511c000d AS build
 
-ARG MIM_VERSION=6.10.0
-ARG MIM_COMMIT=872cfdb8bc8512aa495a10ff54e52a3c5e09b5db
+ARG MIM_VERSION=6.13.0
+ARG MIM_COMMIT=7125e3fbd327cf081d16493b5bc96d4d9c2fe413
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git make gcc g++ libssl-dev zlib1g-dev \

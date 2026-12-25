@@ -159,8 +159,8 @@ namespace eval ::test::component_lease_int {
         } -result {1 1 20 {A B}}
 
     test component-lease-int-a-second-stream-for-the-domain-on-prosody-is-refused-conflict \
-        {two handles for the same domain without a lease: on Prosody the second is refused with the stream error conflict while the first holds the domain, and every iq is the first's} \
-        -constraints {withServer notEjabberd notMongoose notOpenfire} \
+        {two handles for the same domain without a lease: on Prosody (and MongooseIM) the second is refused with the stream error conflict while the first holds the domain, and every iq is the first's} \
+        -constraints {withServer notEjabberd notOpenfire} \
         -setup { ::test::component_lease_int::bringUp } \
         -cleanup { ::test::component_lease_int::cleanup } \
         -body {
