@@ -55,7 +55,10 @@ namespace eval ::test::mx_int {
         set [namespace current]::tick 1
     }
     proc gw {} { return [dict get [server_component] domain] }
-    proc bobJid {} { return bob%matrix.org@[gw] }
+    proc bobJid {} {
+        variable BOB
+        return [string map {: %} [string range $BOB 1 end]]@[gw]
+    }
     proc attr {node name} {
         if {[dict exists $node attrs $name]} { return [dict get $node attrs $name] }
         return ""
@@ -66,6 +69,7 @@ namespace eval ::test::mx_int {
     proc reset {} {
         variable G
         variable Bob
+        variable BOB "@bob:matrix.org"
         catch {::tacky::olm account free [dict get $Bob acc]}
         # From the clock: a fresh store reads the case before in the archive,
         # and a <to-device/> or an event of an id it has read is a repeat
@@ -903,12 +907,16 @@ namespace eval ::test::mx_int {
     }
 
     proc pc {} { lindex [lindex [mockmedia::calls CreatePeer] end] 0 }
-    # The plain-DM scenarios on a device that never knew bob's DM
-    # encrypted: the account's earlier tests made it so, and a chat known
-    # encrypted takes no call signalling in the clear (the encryption
-    # review of 2026-11-02, W2-5).
-    proc forgetEncrypted {acc} {
-        foreach k [$acc matrix Keys room/*] { $acc matrix Del $k }
+
+    # Who calls in the clear is another of the gateway's people: a chat with
+    # one encrypted line in its history (the archive has bob's, of the cases
+    # before) stays encrypted, and a call in the clear does not ring there.
+    proc plainDm {who} {
+        variable G
+        variable BOB
+        set BOB "@$who:matrix.org"
+        dict set G plain 1
+        dict set G room "!plain[clock clicks]:matrix.org"
     }
 
     # A call event's content: the common fields and the rest.
@@ -1032,9 +1040,7 @@ namespace eval ::test::mx_int {
             variable BOB_OFFER
             variable ANSWER
             set acc [tacky client $ROMEO]
-            dict set G plain 1
-            forgetEncrypted $acc
-            dict set G room "!plain[clock clicks]:matrix.org"
+            plainDm rosaline
             bobPlain m.call.invite [callContent bobcall1 BOBPARTY \
                 offer [M jobj type [M jstr offer] sdp [M jstr $BOB_OFFER]] lifetime [M jint 60000]]
             until { expr {[lastCall <Incoming>] ne ""} } 1
@@ -1065,9 +1071,7 @@ namespace eval ::test::mx_int {
             variable ROMEO
             variable BOB_OFFER
             set acc [tacky client $ROMEO]
-            dict set G plain 1
-            forgetEncrypted $acc
-            dict set G room "!plain[clock clicks]:matrix.org"
+            plainDm rosaline
             bobPlain m.call.invite [callContent bobcall2 BOBPARTY \
                 offer [M jobj type [M jstr offer] sdp [M jstr $BOB_OFFER]] lifetime [M jint 60000]]
             until { expr {[lastCall <Incoming>] ne ""} } 1
