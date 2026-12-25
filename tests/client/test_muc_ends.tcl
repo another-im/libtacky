@@ -297,3 +297,34 @@ test muc-ends-an-occupant-of-a-like-nick-leaves \
         c.conn feed [::ms::presence \uFF21nna type unavailable]
         list [c muc is_joined -jid $::ms::ROOM] [llength [::ms::told Unavailable]]
     } -result {1 1}
+
+# The room's own notice that $real has $affil now.
+proc ::ms::affiliated {real affil} {
+    variable ROOM
+    j message -from $ROOM { j x -ns http://jabber.org/protocol/muc#user { j item -affiliation $affil -jid $real } }
+}
+
+test muc-ends-followed-channel-after-a-stay-asks-its-readers \
+    {a channel followed alone, then joined, its members changed meanwhile, then left: the list from before the stay is not read again, nobody is taken for known} \
+    {*}$ends_channel -body {
+        c muc FollowChannel $::ms::ROOM
+        ::ms::says $::ms::PRIVATE
+        ::ms::lists {member {bob@example.com}}
+        set r [list [::ms::reads]]
+        ::ms::in $::ms::PRIVATE affil member jid $::ms::ME
+        ::ms::lists {member {bob@example.com user@test.example.com}}
+        c.conn feed [::ms::affiliated bob@example.com none]
+        c.conn feed [::ms::affiliated carol@example.com member]
+        lappend r [::ms::reads]
+        c muc leave -jid $::ms::ROOM
+        c.conn feed [::ms::presence me self 1 type unavailable]
+        lappend r "[::ms::reads] others [c omemo RoomOthers $::ms::ROOM]"
+        c.conn clear
+        c muc FollowChannel $::ms::ROOM
+        ::ms::lists {member {carol@example.com user@test.example.com}}
+        lappend r [::ms::reads]
+        join $r \n
+    } -result {{} heard 1 complete {bob@example.com member}
+{} heard 1 complete {user@test.example.com member carol@example.com member}
+{} heard 1 none {} others unknown
+{} heard 1 complete {carol@example.com member user@test.example.com member}}

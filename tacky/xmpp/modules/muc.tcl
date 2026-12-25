@@ -6283,6 +6283,7 @@ tacky::type tacky_muc {
             $self TellFailedJoin $roomJid
             $self Abandon $roomJid
             unset Rooms($roomJid)
+            $self FollowedAgain $roomJid
             $self ForgetHidden $roomJid
             $self emit muc <Error> -jid $roomJid -error feature-not-implemented -stanza ""
             # After the <Error>, which bookmarks reads as a join that failed.
@@ -6361,6 +6362,7 @@ tacky::type tacky_muc {
             $self TellFailedJoin $roomJid
             $self Abandon $roomJid
             unset Rooms($roomJid)
+            $self FollowedAgain $roomJid
         }
 
         $self emit muc <Error> -jid $roomJid -error $errorType -stanza $stanza
@@ -8717,6 +8719,20 @@ tacky::type tacky_muc {
         # The next stay asks the room's lists again.
         unset -nocomplain AbsentAsked($roomJid)
         $self CancelJoinTimer $roomJid
+        $self FollowedAgain $roomJid
+    }
+
+    # The record of a stay or a join is gone, and a room we follow answers
+    # from its events again (MembersHome): its members, and the lists asked
+    # of it, were the stay's to keep meanwhile. They are not known now, and
+    # are asked again when wanted (omemo PlanRoom).
+    method FollowedAgain {roomJid} {
+        if {[info exists Rooms($roomJid)] || ![info exists SubRooms($roomJid)]
+                || [dict getdef $SubRooms($roomJid) memberList none] eq "none"} return
+        dict set SubRooms($roomJid) members {}
+        dict set SubRooms($roomJid) memberList none
+        dict set SubRooms($roomJid) memberSerial [incr MemberSerial]
+        $self EmitMembers $roomJid
     }
 
     # A stay of ours in $roomJid (joined, not hidden) is ending: its nick
