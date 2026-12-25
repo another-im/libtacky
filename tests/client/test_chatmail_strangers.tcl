@@ -245,7 +245,8 @@ test chatmail-a-member-s-group-mail-asks-nothing {
     lappend out [llength [lindex [::st::asked] 0]]
     c chatmail Del ask/carol@example.com
     set ::_emitted {}
-    ::st::feed [::st::mail "a new group" {} {group {id zyxwvutsrqp name Other}}]
+    # (With a name: the roster tells the same question once a minute.)
+    ::st::feed [::st::nick [::st::mail "a new group" {} {group {id zyxwvutsrqp name Other}}]]
     lappend out [llength [lindex [::st::asked] 0]]
 } -result {{} 1 1 1}
 
@@ -258,11 +259,12 @@ test chatmail-archived-strangers-are-asked-about-after-the-sync {
     foreach {days wrote} {40 0 2 1 2 0} {
         catch {c chatmail Del ask/carol@example.com}
         set ::_emitted {}
-        oo::objdefine c.message method Quiet {jid} { return 1 }
+        set ::st::Busy 1
+        oo::objdefine c.message { method Quiet {jid} { set ::st::Busy }; export Quiet }
         c chatmail Admitted [::st::mail x {}] [expr {$now - $days * 86400 * 1000000}] [list [::st::carol] {a "" b} server]
         ::mf::pump
         set during [llength [lindex [::st::asked] 0]]
-        oo::objdefine c.message deletemethod Quiet
+        set ::st::Busy 0
         if {$wrote} { c roster StoreItem [j item -jid [::st::carol] -subscription none -ask subscribe] }
         c bus publish message:<Settled>
         ::mf::pump
