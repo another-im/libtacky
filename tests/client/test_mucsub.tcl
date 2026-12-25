@@ -968,3 +968,78 @@ test mucsub-our-nick-change-resubscribes-with-the-new-nick \
         ms_result [lindex $again 0]
         list $sent $refused [llength $again] [c mucsub nick -jid $ROOM]
     } -result {{1 Maxx 6} Max 1 Maxx}
+
+# === held in memory, and the next walk's start (message HeldCopy) ===
+
+proc ms_start {} { expr {[c message LostStart ""] ne ""} }
+proc ms_bodies {} { lmap r [c message messagestore rows $::ROOM?join] { dict get $r body } }
+# An event of a room our rows do not list, the service asked for it.
+proc ms_unlisted {args} {
+    ms_unstub
+    ms_walk
+    ms_result [ms_iq_to $::SERVICE subscriptions $::NS] { j #as-is [ms_rows {}] }
+    # A line stored before: what the account's walk would go on after.
+    c.conn feed [j message -type chat -id o0 -from alice@example.com/p -to user@test.example.com {
+        j body -body before; j stanza-id -ns urn:xmpp:sid:0 -id s0 -by user@test.example.com
+    }]
+    c.conn clear
+    foreach b $args { c.conn feed [ms_event $::ROOM messages [ms_groupchat $b]] }
+    update
+}
+# The room's disco#info, which its messages wait for once it is listed.
+proc ms_room_says {} {
+    foreach st [c.conn get_written] {
+        if {[xsearch $st -get @to] ne $::ROOM || [xsearch $st query -ns http://jabber.org/protocol/disco#info] eq ""} continue
+        c.conn feed [j iq -type error -id [xsearch $st -get @id] -from $::ROOM {
+            j error -type cancel { j item-not-found -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+    }
+    update
+}
+
+test mucsub-an-unlisted-room-s-events-give-the-next-walk-its-start \
+    {events held while the service is asked, and lines stored after them: a process that ends then leaves the account's walk a start below them} \
+    {*}$ms_common \
+    -body {
+        tacky::clock freeze
+        try {
+            ms_unlisted one two
+            tacky::clock advance 5000
+            c.conn feed [j message -type chat -id o1 -from alice@example.com/p -to user@test.example.com {
+                j body -body after; j stanza-id -ns urn:xmpp:sid:0 -id s1 -by user@test.example.com
+            }]
+            update
+            list [ms_bodies] [ms_start] [lindex [c message CatchupAnchor] 1]
+        } finally { tacky::clock thaw -drop }
+    } -result {{} 1 s0}
+
+foreach {what answer fails result} {
+    listed      {ms_result $iq { j #as-is [ms_rows [list $::ROOM hag messages]] }} 0 {{} 1 {one two} 0}
+    not-listed  {ms_result $iq { j #as-is [ms_rows {}] }}                          0 {{} 0 {} 0}
+    refused     {c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from $::SERVICE {
+                    j error -type wait { j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                }]}                                                                0 {{} 1 {} 1}
+    one-failed  {ms_result $iq { j #as-is [ms_rows [list $::ROOM hag messages]] }} 1 {{} 1 two 1}
+} {
+test mucsub-an-unlisted-room-s-start-$what \
+    {the start goes once the held events are stored (listed, and the room has said what it is) or are none of ours (not listed); it stays when the service refuses or the store fails one} \
+    {*}$ms_common \
+    -body [string map [list @ANSWER@ $answer @FAILS@ $fails] {
+        ms_unlisted one two
+        set iq [lindex [ms_subscriptions_iqs] 0]
+        @ANSWER@
+        update
+        set out [list [ms_bodies] [ms_start]]
+        set ::ms_fail @FAILS@
+        mock_rename ::tacky_messagestore store store.real
+        mock_proc ::tacky_messagestore store {args} {
+            if {$::ms_fail > 0} { incr ::ms_fail -1; error "database is locked" }
+            $self store.real {*}$args
+        }
+        try { ms_room_says } finally {
+            mock_rename ::tacky_messagestore store {}
+            mock_rename ::tacky_messagestore store.real store
+        }
+        lappend out [ms_bodies] [ms_start]
+    }] -result $result
+}

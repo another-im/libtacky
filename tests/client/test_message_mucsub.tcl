@@ -886,3 +886,26 @@ test message-mucsub-a-loss-beside-a-held-message-$what \
         lappend out [held_start] [held_from_top]
     }] -result [list [if {$fails} {string cat ""} else {string cat held}] 1 held 0 1 1 0 1]
 }
+
+test message-mucsub-a-fault-in-the-fresh-start-does-not-cut-the-walks-end \
+    {the walk from a start of before ends with a message held, and noting its start fails by a fault of ours: the walk settles all the same, the fault is kept, the old start stays, and the next walk takes it away} \
+    {*}$held_common -body {
+        $::_client message KeepLostStarts [$::_client message LostStarts {} [tacky::clock microseconds]]
+        set old [$::_client message LostStart ""]
+        held_lines 60
+        held_next
+        ::tacky_messagestore TakeFaults
+        mock_rename ::tacky_message LostStarts LostStarts.real
+        mock_proc ::tacky_message LostStarts {args} { error "a fault of ours" }
+        try {
+            catch { held_in_walk 1 held }
+        } finally {
+            mock_rename ::tacky_message LostStarts {}
+            mock_rename ::tacky_message LostStarts.real LostStarts
+        }
+        set out [list [$::_client message Syncing ""] [lmap f [::tacky_messagestore TakeFaults] { dict get $f what }] \
+            [expr {[$::_client message LostStart ""] eq $old}]]
+        sub_answer_info
+        held_login
+        lappend out [held_start] [held_from_top]
+    } -result {0 {{the start of what is held}} 1 0 1}
