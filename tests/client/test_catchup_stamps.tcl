@@ -20,8 +20,9 @@ test catchup-page-offline-copies-stamped-beside-the-archive's \
             }
         }
         set out {}
+        # (after the anchor row: a <delay/> below what is known is not taken)
         foreach {who d1 d2} {late@example.com 1000 2000 early@example.com -2000 -1000 same@example.com 0 0} {
-            set t [expr {([clock seconds] - 300) * 1000000 + 635730}]
+            set t [expr {([clock seconds] - 60) * 1000000 + 635730}]
             set u [expr {$t + 603000}]
             set k [lindex [split $who @] 0]
             tacky_catchup_anchor
