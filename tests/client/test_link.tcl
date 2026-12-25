@@ -868,6 +868,16 @@ tacky_test link-every-reader-refuses-a-bidi-override {the other readers of an ad
             [dict get [ParseInvite [j message -from $from { j x -ns jabber:x:conference -jid desk@mux.example.org }]] room]
     } -result {{} 1 1 {} 0 {} {} desk@mux.example.org}
 
+test link-an-invitation-to-an-odd-room-name-stands {rooms are named by servers that go by stringprep: an invitation to one PRECIS refuses (a heart) stands, one with an invisible or direction-changing character does not} -body {
+    lmap name [list "\u043c\u0443\u0437\u044b\u043a\u0430\u2665" desk\u200e desk\u2066 desk\ufe0f] {
+        set j $name@rooms.example.org
+        list [expr {[ParseInvite [j message -from a@b.example/x { j x -ns jabber:x:conference -jid $j }]] ne ""}] \
+            [expr {[ParseCallInvite [j message -from a@b.example/x {
+                j invite -ns urn:xmpp:call-invites:0 { j muji -ns urn:xmpp:jingle:muji:0 -room $j }
+            }]] ne ""}]
+    }
+} -result {{1 1} {0 0} {0 0} {0 0}}
+
 tacky_test link-add-from-uri-register-link-makes-no-account {add_from_uri of an XEP-0445 link answers what it names, makes no account, and holds the token for the domain} \
     -modes direct \
     -body {

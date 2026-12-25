@@ -172,6 +172,19 @@ proc ::tacky::LinkJid {raw {bare 0}} {
     error "not an address: \"$raw\""
 }
 
+# The room an invitation received names, prepared, or an error. Rooms are named
+# by servers that go by stringprep, whose names PRECIS may refuse (a heart, a
+# snowman): an invitation to one stands. Refused is what makes one address look
+# like another: an invisible or a direction-changing character.
+proc ::tacky::InvitedRoom {raw} {
+    if {![jid valid $raw] || [jid query $raw] ne "" || [catch {jid norm [jid bare $raw]} room] || ![jid valid $room]
+            || [string first : [jid domain $room]] >= 0
+            || [regexp {[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0]} $room]} {
+        error "not an address: \"$raw\""
+    }
+    return $room
+}
+
 # An RFC 5122 xmpp: URI, parsed the one way every reader here uses (roster
 # invitations, account.tcl's device links):
 #

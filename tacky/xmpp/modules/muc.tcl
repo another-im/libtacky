@@ -7413,8 +7413,8 @@ tacky::type tacky_muc {
     method OnDirectInvite {stanza xNode} {
         # The room is the inviter's word: a room's bare JID, or no invite.
         set rawRoom [xsearch $xNode -get @jid]
-        if {[catch {::tacky::LinkJid $rawRoom} roomJid] || [jid username $roomJid] eq ""
-                || [jid resource $roomJid] ne ""} {
+        if {[jid resource $rawRoom] ne "" || [catch {::tacky::InvitedRoom $rawRoom} roomJid]
+                || [jid username $roomJid] eq ""} {
             jlog debug "muc: direct invite with no room JID (\"$rawRoom\") dropped"
             return
         }
