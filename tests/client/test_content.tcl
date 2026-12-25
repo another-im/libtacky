@@ -472,3 +472,47 @@ code} {{type bold offset 2 length 9} {type italic offset 7 length 4} {type code 
 test content-styling-flatten-plain \
     {a body with no directive is itself with no entities} \
     -body { styling::flatten "2 + 2" } -result {text {2 + 2} entities {}}
+
+# --- How much of a message's marks is looked at ------------------------------------
+
+test content-marks-past-the-bound-are-not-looked-at \
+    {with the bound at two elements the third link, spoiler and markup span of a message are left out and the first two read; a hidden link's fallback counts for the links looked at} \
+    -body {
+        set was $content::MAX_LOOKED
+        set body "one two three"
+        set m [j message {
+            j spans -ns https://ns.another.im/spans/0 {
+                foreach {b e} {0 3 4 7 8 13} { j link -start $b -end $e -href https://ex.org/$b }
+            }
+            j markup -ns urn:xmpp:markup:0 {
+                foreach {b e} {0 3 4 7 8 13} { j span -start $b -end $e { j strong } }
+            }
+        }]
+        set out {}
+        try {
+            foreach n [list $was 2] {
+                set content::MAX_LOOKED $n
+                lappend out [lmap s [content::parse_spans $m $body {}] { dict get $s begin }] \
+                    [lmap s [content::parse_markup $m $body {}] { dict get $s begin }] [dict keys [content::link_ends $m]]
+            }
+        } finally { set content::MAX_LOOKED $was }
+        set out
+    } -result {{0 4 8} {0 4 8} {3 7 13} {0 4} {0 4} {3 7}}
+
+test content-oob-and-link-fallbacks-of-one-message \
+    {a body with two urls the message shares as OOB, a third it does not, and a hidden link's " (href)": the shared ones and the href are fallback, the third stays} \
+    -body {
+        set body "see (https://ex.org/s) https://ex.org/a https://ex.org/b https://ex.org/c"
+        set m [j message {
+            foreach u {a b} { j x -ns jabber:x:oob { j url -body https://ex.org/$u } }
+            j spans -ns https://ns.another.im/spans/0 { j link -start 0 -end 3 -href https://ex.org/s }
+            j fallback -ns urn:xmpp:fallback:0 -for jabber:x:oob {
+                foreach u {a b c} {
+                    set at [string first https://ex.org/$u $body]
+                    j body -start $at -end [expr {$at + 16}]
+                }
+            }
+            j fallback -ns urn:xmpp:fallback:0 -for https://ns.another.im/spans/0 { j body -start 3 -end 22 }
+        }]
+        reply::strip_fallback $m $body {jabber:x:oob https://ns.another.im/spans/0}
+    } -result {see   https://ex.org/c}

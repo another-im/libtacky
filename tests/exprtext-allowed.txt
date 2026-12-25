@@ -385,8 +385,6 @@ tacky/xmpp/modules/storage.tcl
     == | $sa(ino) | $sb(ino)
     == | [dict get [$self MainKeyringInfo] autolock] | $want
     [$self MainKeyringInfo] | $li
-tacky/xmpp/modules/styling.tcl
-    == | [lindex $new end 2] | $marker
 tacky/xmpp/modules/sync.tcl
     != | $ta | $tb
     $Hlc | $stamp

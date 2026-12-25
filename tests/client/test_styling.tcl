@@ -497,6 +497,53 @@ test styling-me-crosses-the-wire {me is a JSON boolean on a history row and on a
 # the backend (review 2026-09-24, finding 2)
 # =============================================================================
 
+# The styles under marks as each character's own answer, what MarkRuns must say.
+proc st_by_character {runs at marks} {
+    set out {}
+    foreach r $runs {
+        foreach ch [split [dict get $r text] ""] {
+            set styles [dict get $r styles]
+            foreach m $marks {
+                if {$at < [dict get $m begin] || $at >= [dict get $m end]} continue
+                foreach s [dict get $m styles] { if {$s ni $styles} { lappend styles $s } }
+            }
+            lappend out [list $ch $styles [dict get $r marker]]
+            incr at
+        }
+    }
+    return $out
+}
+
+test styling-marks-cut-a-line-where-they-begin-and-end \
+    {over 400 small lines with styles of their own and up to five marks, overlapping, outside, over a line's end: the runs say of every character what the marks over it do, and no two neighbours are alike} \
+    -body {
+        expr {srand(157)}
+        set r [list apply {{n} { expr {int(rand() * $n)} }}]
+        set bad {}
+        for {set k 0} {$k < 400 && $bad eq ""} {incr k} {
+            set runs {}
+            set len 0
+            for {set j [{*}$r 4]} {$j >= 0} {incr j -1} {
+                set t [string range "añb 😀 c&d" 0 [{*}$r 9]]
+                incr len [string length $t]
+                lappend runs [styling::Run $t [lindex {{} bold {italic mono}} [{*}$r 3]] [{*}$r 2]]
+            }
+            set at [{*}$r 6]
+            set marks {}
+            for {set j [{*}$r 6]} {$j > 0} {incr j -1} {
+                set b [{*}$r [expr {$at + $len + 3}]]
+                lappend marks [dict create kind markup begin $b end [expr {$b + 1 + [{*}$r 12]}] \
+                    styles [lindex {bold {italic strike} mono} [{*}$r 3]]]
+            }
+            set got [styling::MarkRuns $runs $at $len $marks]
+            if {[st_by_character $got 0 {}] ne [st_by_character $runs $at $marks]} { set bad [list $runs $at $marks $got] }
+            foreach a [lrange $got 0 end-1] b [lrange $got 1 end] {
+                if {[dict remove $a text] eq [dict remove $b text]} { set bad [list alike $got] }
+            }
+        }
+        set bad
+    } -result {}
+
 test styling-size-cap-64k-body-unstyled {a 64 KiB body gets no styled key, and answering takes no time} \
     -body {
         set body [string repeat "*a " 21846]
