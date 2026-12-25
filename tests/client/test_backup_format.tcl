@@ -157,9 +157,9 @@ Verona', 1)}
     $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, kind) VALUES ($a, 'romeo@montague.net', 2500000, 'hole')}
     $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, call)
         VALUES ($a, 'romeo@montague.net', 5000000, 'foo@example.com', 'state ended direction out duration_ms 61000 video 0 sid s1 reason {}')}
-    $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, server_id, attachments, forward)
+    $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, server_id, attachments, media, forward)
         VALUES ($a, 'romeo@montague.net', 6000000, 'romeo@montague.net', 'a picture', 'srv-6',
-                '{url https://x/y.png type image name y.png}', 'name Mercutio from mercutio@montague.net date 1700000000 peer {} id {}')}
+                '{url https://x/y.png type image name y.png}', 'image', 'name Mercutio from mercutio@montague.net date 1700000000 peer {} id {}')}
     $db eval {INSERT INTO message_reaction(account_id, chat_jid, target_id, sender_id, sender_label, is_own, emojis, ts, seal)
         VALUES ($a, 'romeo@montague.net', 'srv-1', 'foo@example.com', '', 1, '❤️ 👍', 1234, 'foo@example.com')}
     $db eval {INSERT INTO chat_own_read(account_id, chat_jid, read_ts, read_id) VALUES ($a, 'romeo@montague.net', 4000000, 'srv-2')}
@@ -1549,6 +1549,34 @@ test backup-format-stickers-travel {a sticker row's flag and pack, and the accou
                 [$db eval {SELECT id, published, replaces FROM sticker_pack WHERE restricted = 0 ORDER BY position}]
         }
     } -result {{1 EpRv28DHHzFrE4zd+xaNpVb4} {EpRv28DHHzFrE4zd+xaNpVb4 Cats 1 3 1} {EpRv28DHHzFrE4zd+xaNpVb4 rj5LeV2RYILu2rPW+CaAQaTIJy5OQjs2ZmZMQy076xA= image/webp 😺 7996 512 https://ebala.net/sticker.webp} {ZZcdefghijklmnopqrstuvwx 0 Abcdefghijklmnopqrstuvwx Abcdefghijklmnopqrstuvwx 1 {}}}
+
+test backup-format-files-with-no-media-named-are-in-the-media-list {a restored row whose document names its files but not their kinds (`media`) has them derived, so it is in the chat's media; kinds the document names stay as they are, and attachments that cannot be read leave none} \
+    -setup {
+        lassign [bf_dirs] root cfg data
+        set files [bf_small_installation $root pw]
+        bf_with_db [dict get $files juliet@capulet.lit.aps] "" {
+            foreach {id atts media} {
+                m-1 {{url https://x/a.png name a.png mime image/png}} ""
+                m-2 {{url https://x/b.pdf name b.pdf mime application/pdf}} image
+                m-3 "\{broken" ""
+                m-4 "" ""
+            } {
+                $db eval {INSERT INTO chat_message(account_id, chat_jid, timestamp, from_jid, body, server_id, attachments, media)
+                    VALUES (1, 'nurse@capulet.lit', 5000 + length($id) + unicode(substr($id, 3)), 'nurse@capulet.lit', 'look', $id, $atts, $media)}
+            }
+        }
+    } -cleanup {
+        file delete -force $root
+    } -body {
+        set out [file join $root me.xml]
+        tacky_backup export $out "" $files -format plain
+        set t [bf_fresh $root restored]
+        tacky_backup import $out "" {*}$t [list [dict create kind passphrase secret pw]]
+        set dek [bf_restored_key $t [dict create kind passphrase secret pw]]
+        bf_with_db [file join [lindex $t 1] juliet@capulet.lit.aps] $dek {
+            $db eval {SELECT server_id, media FROM chat_message WHERE server_id LIKE 'm-%' ORDER BY server_id}
+        }
+    } -result {m-1 image m-2 image m-3 {} m-4 {}}
 
 test backup-format-bookmarks-travel-as-conferences-and-an-unreadable-one-verbatim \
     {bookmarks are Tcl dicts in the store and XEP-0402 conferences in the document, every field and the extensions subtree included; a value that is not a dict this build reads travels verbatim instead of being dropped} \
