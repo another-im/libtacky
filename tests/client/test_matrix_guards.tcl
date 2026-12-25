@@ -600,4 +600,21 @@ test guard-matrix-what-is-kept-when-the-gateway-moves \
         set out
     } -result {mx2.example bob%matrix.org@mx.example {before {ours before}} verified 1 1 failed 1 {after {ours after}} {} matrix 1}
 
+test guard-matrix-an-xmpp-room-with-a-gateways-first-letter-is-xmpps \
+    {sealed lines brought in from another device, with no room's row here, in a room #x of an ordinary server: it is not taken for one a gateway made, which has its homeserver in its name; bob's chat at a domain that is no gateway's, known so by its lines, is still shut} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c matrix SetA gw mx.moved
+        set [lindex [c matrix info vars Gw] 0] [dict create]
+        set n 0
+        foreach chat [list #x@rooms.capulet.lit?join $::mxg::BOBJID] {
+            set ts [expr {[clock microseconds] - 1000000 + [incr n]}]
+            c message messagestore store [list [dict create timestamp $ts chat_jid $chat from_jid [regsub {\?join$} $chat {}] \
+                from_resource x body imported encryption matrix origin_id imp$n]]
+        }
+        lmap chat [list #x@rooms.capulet.lit?join $::mxg::BOBJID] {
+            c matrix Routes $chat
+        }
+    } -result {0 1}
+
 cleanupTests

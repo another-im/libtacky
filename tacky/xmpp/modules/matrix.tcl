@@ -986,7 +986,8 @@ tacky::type tacky_matrix {
 
     # Whether CHAT, which is neither the gateway's nor a Megolm chat between
     # XMPP accounts, is known here encrypted through a gateway: by its room's
-    # row, or by lines of it where its JID is one a gateway makes; or is at a
+    # row, or by lines of it where its JID is one a gateway makes (u%srv,
+    # !id%srv, #alias%srv); or is at a
     # gateway that was the account's (GatewayMoves). The queue
     # takes what is sent there, and refuses it (Plan).
     method SealedElsewhere {chat} {
@@ -994,7 +995,7 @@ tacky::type tacky_matrix {
         if {[$self AtFormerGateway $b]} { return 1 }
         set r [$self Get room/[dict getdef $JidRoom $b ""]]
         if {$r ne ""} { return [expr {![string is true -strict [dict getdef $r native 0]] && [$self ChatWasEncrypted $b]}] }
-        if {![RoomShaped $b] && [JidMxid $b] eq ""} { return 0 }
+        if {!([RoomShaped $b] && [string first % $b] > 0) && [JidMxid $b] eq ""} { return 0 }
         $self ChatWasEncrypted $b
     }
 
