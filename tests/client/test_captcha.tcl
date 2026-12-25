@@ -102,6 +102,8 @@ test captcha-an-image-that-is-not-a-raster-picture-is-dropped {an inline image o
 test captcha-an-image-past-the-cap-is-dropped {an inline image of more than 1 MiB never reaches the host, though it hashes to its cid} \
     {*}$captcha_common \
     -body {
+        # Past the size a message is read up to: off, for the image's own cap.
+        [$::_client cget -owner] setting set -key message_max_kib -value 0
         set big [string repeat x [expr {[form_media_max] + 1}]]
         set png $::pngcid
         set ::pngcid [::tacky::bob::cid $big]
