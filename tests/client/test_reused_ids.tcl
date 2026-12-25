@@ -7,6 +7,9 @@ package require tacky::testhelpers
 set acc user@test.example.com
 set common [tacky_env -mock conn -account $acc -extra-setup {
     [$::_client cget -owner] setting set -key messages_from_strangers -value 1
+    [$::_client cget -owner] setting set -key notify_delay_ms -value 0
+    set ::alerts {}
+    tacky listen notify <Notify> {apply {{ev} { lappend ::alerts [dict get $ev -body] }}}
     $::_client conn configure -bound-jid $::acc/res
 }]
 proc timed {env body result} {
@@ -196,5 +199,102 @@ test reused-id-no-words {a copy with no words is the row's, though a caption cam
     list [file_rows [row encryption ""] [row encryption "" body "" timestamp 100005000000]] \
         [file_rows [row encryption "" body "" timestamp 200000000000]]
 } -result {one {one {}}}
+
+# -- words changed here since ---------------------------------------------------
+
+proc unpreserved {env} { dict set env -setup "[dict get $env -setup]\n\[\$::_client cget -owner\] setting set -key preserve_history -value 0"; return $env }
+foreach {how change left} {
+    corrected {inc "see you at six" 2 [j replace -ns urn:xmpp:message-correct:0 -id 1]} {{see you at six}}
+    retracted {inc "" 2 [j retract -ns urn:xmpp:message-retract:1 -id 1]} {{}}
+} {
+    test reused-id-$how-no-first-form {preserve_history off: the archive's first form of a corrected or retracted message, and its replay, are the row, and nothing is told} \
+        {*}[timed [unpreserved $common] [string map [list @CHANGE@ $change] {
+            set at [now]; inc "see you at five" 1; hours 1
+            @CHANGE@
+            set ::alerts {}; hours 1
+            tacky_catchup_run [dict create messages [list [arch A $at 1 "see you at five"]]]
+            inc "see you at five" 1
+            list [bodies] $::alerts
+        }] [list $left {}]]
+}
+
+test reused-id-one-file-taken-off {one file of a message deleted here does not come back by the archive's copy, nor a file message as a second row} \
+    {*}[timed $common {
+        set at [now]
+        set words "look https://h.example/a.png https://h.example/b.png"
+        file_rows [row timestamp $at encryption "" body $words raw_xml "<message><body>$words</body></message>" \
+            attachments {{url https://h.example/a.png} {url https://h.example/b.png}}]
+        set row [lindex [dict get [$::_client message messagestore get latest alice@example.com] messages] 0]
+        # (As message.tcl hands it the files that stay.)
+        $::_client message messagestore dropFiles alice@example.com [dict get $row timestamp] \
+            [lrange [dict get $row content attachments] 1 end]
+        hours 1
+        tacky_catchup_run [dict create messages [list [arch A $at 1 $words]]]
+        inc $words 1
+        list [llength [bodies]] [dict get [$::_client message messagestore rowAt alice@example.com [dict get $row timestamp]] body]
+    } {1 {look  https://h.example/b.png}}]
+
+test reused-id-deleted-corrected-replay {a corrected message deleted here does not come back by a replay of its first form} \
+    {*}[timed $common {
+        inc "see you at five" 1; hours 1
+        inc "see you at six" 2 [j replace -ns urn:xmpp:message-correct:0 -id 1]
+        set id [dict get [lindex [dict get [$::_client message messagestore get latest alice@example.com] messages] 0] id]
+        $::_client message delete -chat alice@example.com -ids [list $id]
+        hours 1
+        inc "see you at five" 1
+        bodies
+    } {}]
+
+test reused-id-deleted-by-an-older-store {a deletion that kept no hash of the words: a replay within the bound does not come back, a message past it shows} \
+    {*}[timed $common {
+        inc "see you at five" 1
+        set id [dict get [lindex [dict get [$::_client message messagestore get latest alice@example.com] messages] 0] id]
+        $::_client message delete -chat alice@example.com -ids [list $id]
+        [[$::_client message messagestore cget -store] db] eval {UPDATE message_deleted SET body_hash=''}
+        hours 1
+        inc "see you at five" 1
+        set r [llength [bodies]]; hours 24
+        inc "see you at five" 1
+        list $r [llength [bodies]]
+    } {0 1}]
+
+# -- a room that stamps no stanza-id ---------------------------------------------
+
+proc room_join {history} {
+    set room room@muc.example.com
+    $::_client muc join -jid $room -nick me
+    $::_client conn feed [j presence -from $room/me { j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member; j status -code 110 } }]
+    foreach {at id words} $history {
+        $::_client conn feed [j message -type groupchat -id $id -from $room/bot { j body -body $words
+            j delay -ns urn:xmpp:delay -from $room -stamp [FormatTimestampISO $at] }]
+    }
+    $::_client conn feed [j message -type groupchat -from $room { j subject }]
+}
+test reused-id-room-history-at-each-join {a room's history replayed at each join, two days old by its delay: no join adds a row, live lines and lines first met as history alike} \
+    {*}[timed $common {
+        set room room@muc.example.com
+        set old [expr {[now] - 200000000000}]
+        room_join [list $old 1 "disk 70 %"]
+        set at [now]
+        $::_client conn feed [j message -type groupchat -id 1 -from $room/bot { j body -body "disk 80 %" }]
+        set r {}
+        foreach h {48 48} {
+            $::_client conn fire_disconnect "link lost"; hours $h; $::_client conn fire_ready 0
+            room_join [list $old 1 "disk 70 %" $at 1 "disk 80 %"]
+            lappend r [bodies $room?join]
+        }
+        set r
+    } {{{disk 70 %} {disk 80 %}} {{disk 70 %} {disk 80 %}}}]
+
+# -- the store and the notices together --------------------------------------------
+
+test reused-id-told {each of a sender's messages under one id is told once: other words at once, the same the next day; a replay is not} \
+    {*}[timed $common {
+        inc "disk 80 %" 1; tacky::clock advance 20
+        inc "disk 100 %, database down" 1; hours 1
+        inc "disk 100 %, database down" 1; hours 24
+        inc "disk 80 %" 1
+        list [bodies] $::alerts
+    } {{{disk 80 %} {disk 100 %, database down} {disk 80 %}} {{disk 80 %} {disk 100 %, database down} {disk 80 %}}}]
 
 cleanupTests

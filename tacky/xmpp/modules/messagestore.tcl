@@ -846,8 +846,10 @@ tacky::type tacky_messagestore {
     # corrected or taken back since is known by the words it had first
     # (message_revision `original`): an archive that holds a message twice
     # (Openfire archives again what met a closing session, "test tset" of
-    # 2026-12-25) brought the first form back beside the corrected one. With
-    # `preserve_history` off no first form is kept to know it by. A copy with
+    # 2026-12-25) brought the first form back beside the corrected one. Where
+    # none is kept (`preserve_history` off, a poll's tally) the id and the bound
+    # alone tell. Words changed here with no mark (one file of several deleted,
+    # dropFiles) are read off the stanza the row keeps. A copy with
     # no words (a file) says nothing of them, and the row may have a caption
     # since, its files another url: the id and the bound alone.
     #
@@ -871,6 +873,7 @@ tacky::type tacky_messagestore {
         set anyResource [expr {![string match {*\?join} $jid]}]
         set body [dict get $m body]
         set unread [dict getdef $m unreadable ""]
+        set said [Said $body]
         set from [expr {[dict get $m timestamp] - $::tacky_messagestore::SameIdUs}]
         set to [expr {[dict get $m timestamp] + $::tacky_messagestore::SameIdUs}]
         if {$server_id ne "" || $own_id ne "" || $origin_id ne ""} {
@@ -899,6 +902,12 @@ tacky::type tacky_messagestore {
                           AND (server_status='pending' OR timestamp BETWEEN $from AND $to)
                           AND ($foreign OR body=$body
                                OR $body=''
+                               OR instr(raw_xml, $said) > 0
+                               OR (edited_ts != 0 OR retracted != 0)
+                                   AND NOT EXISTS (SELECT 1 FROM message_revision r
+                                       WHERE r.account_id=$account AND r.chat_jid=$jid
+                                         AND r.target_ts=chat_message.timestamp
+                                         AND r.kind='original')
                                OR encryption != '' AND (unreadable != '' OR $unread != ''
                                    OR NOT $live AND server_id != '' AND $server_id != '')
                                OR (edited_ts != 0 OR retracted != 0)
@@ -3572,6 +3581,7 @@ tacky::type tacky_messagestore {
         # archived message.
         set hit ""
         set sameId $::tacky_messagestore::SameIdUs
+        set said [Said $body]
         foreach {at sid same changed} [$db eval {SELECT timestamp, server_id,
                 encryption != '' OR body=$body, edited_ts != 0 OR retracted != 0 FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
@@ -3580,9 +3590,18 @@ tacky::type tacky_messagestore {
               AND ($ts = '' OR ABS(timestamp - $ts) <= $sameId)
             ORDER BY CASE WHEN $ts = '' THEN 0 ELSE server_id != '' END,
                 CASE WHEN $ts = '' THEN +timestamp ELSE ABS(timestamp - $ts) END}] {
-            if {$same || ($changed && [$db exists {SELECT 1 FROM message_revision
+            # (As IsDuplicate has it for words changed since.)
+            if {!$same} {
+                set same [One $db {SELECT instr(raw_xml, $said) > 0 FROM chat_message
+                    WHERE account_id=$account AND chat_jid=$chatJid AND timestamp=$at}]
+            }
+            if {!$same && $changed} {
+                set first [$db eval {SELECT encryption != '' OR body=$body FROM message_revision
                     WHERE account_id=$account AND chat_jid=$chatJid AND target_ts=$at
-                      AND kind='original' AND (encryption != '' OR body=$body)}])} {
+                      AND kind='original'}]
+                set same [expr {![llength $first] || 1 in $first}]
+            }
+            if {$same} {
                 set hit [list $at $sid]
                 break
             }
@@ -5844,7 +5863,7 @@ tacky::type tacky_messagestore {
                     if {$kind eq "origin"} {
                         set fj [dict get $row from_jid]
                         set fr [dict get $row from_resource]
-                        set bh [BodyHash [dict getdef $row body ""]]
+                        set bh [BodyHash [FirstWords $db $account $row]]
                     }
                     $db eval {INSERT OR IGNORE INTO message_deleted
                         (account_id, chat_jid, wire_id, kind, from_jid, from_resource, deleted_at, body_hash)
@@ -5926,8 +5945,8 @@ tacky::type tacky_messagestore {
     # resource is the occupant and stays part of
     # the key.
     # An origin-id is the sender's to use again: a message stamped after the
-    # deletion is the deleted one only with its words, and only within
-    # SameIdUs of it (a replay); $ts "" asks nothing of the time.
+    # deletion is the deleted one only with the words it came with (or where
+    # they are not known), and only within SameIdUs of it (a replay); $ts "" asks nothing of the time.
     method isDeleted {chatJid serverId ownId originId {fromJid ""} {fromResource ""} {body ""} {ts ""}} {
         IsDeleted $db $account $chatJid $serverId $ownId $originId $fromJid $fromResource $body $ts
     }
@@ -5949,7 +5968,28 @@ tacky::type tacky_messagestore {
               AND kind='origin' AND from_jid=$fromJid
               AND (from_resource=$fromResource
                    OR ($bh != '' AND body_hash=$bh))
-              AND (deleted_at >= $ts OR (body_hash=$hash AND deleted_at >= $replay))}
+              AND (deleted_at >= $ts OR (body_hash IN ('', $hash) AND deleted_at >= $replay))}
+    }
+
+    # BODY as the raw_xml of a row that came with it holds it.
+    proc Said {body} {
+        set x [::tacky::core::xml::write [j body -body $body]]
+        string range $x [string first > $x] end
+    }
+
+    # The words the row dict ROW came with, "" where they are not known any
+    # more: a correction, a retraction or a file taken off since.
+    proc FirstWords {db account row} {
+        set jid [dict get $row chat_jid]
+        set ts [Int [dict get $row timestamp]]
+        set body [dict getdef $row body ""]
+        if {[dict getdef $row edited_ts 0] != 0 || [dict getdef $row retracted 0] != 0} {
+            return [One $db {SELECT body FROM message_revision
+                WHERE account_id=$account AND chat_jid=$jid AND target_ts=$ts AND kind='original'}]
+        }
+        set raw [dict getdef $row raw_xml ""]
+        if {$raw ne "" && [string first [Said $body] $raw] < 0} { return "" }
+        return $body
     }
 
     # The sha-256 of a body in hex, as message_deleted keeps it; "" for none.
