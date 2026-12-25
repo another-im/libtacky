@@ -135,7 +135,7 @@ namespace eval ::test::webxdc_int {
             # Both sides' lists in, as a chat in use has them.
             [tacky client $A] omemo envelope_check $B
             [tacky client $B] omemo envelope_check $A
-            waitUntil {[[tacky client $A] omemo envelope_check $B] eq ""} $TIMEOUT
+            waitUntil {[omemo_knows $A $B] && [[tacky client $A] omemo envelope_check $B] eq ""} $TIMEOUT
             set Wire {}
             trace add execution ::tacky::xmpp::session::send enter ::test::webxdc_int::onSend
             try {
@@ -452,7 +452,7 @@ namespace eval ::test::webxdc_int {
         setup 1
         foreach acc [list $A $B] peer [list $B $A] {
             set c [tacky client $acc]
-            waitUntil {[$c omemo envelope_check $peer] eq ""} $TIMEOUT
+            waitUntil {[omemo_knows $acc $peer] && [$c omemo envelope_check $peer] eq ""} $TIMEOUT
         }
     }
 

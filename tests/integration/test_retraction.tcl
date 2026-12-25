@@ -196,7 +196,7 @@ namespace eval ::test::retraction_int {
     # read a moment later, already names the new device.
     proc knowsDevice {acc peer} {
         set c [tacky client $acc]
-        if {"v2" in [dict get [$c omemo chat_state -jid $peer] profiles]} { return 1 }
+        if {[omemo_knows $acc $peer] && "v2" in [dict get [$c omemo chat_state -jid $peer] profiles]} { return 1 }
         $c omemo prepare_chat -jid $peer
         return 0
     }

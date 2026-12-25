@@ -319,6 +319,14 @@ proc await_sole_device {acc peer {timeout 30000}} {
     }
 }
 
+# Whether $acc has the device $peer's session here runs as on $peer's list. A
+# list that names some device may name one an earlier case left, and what is
+# sealed to that one alone $peer cannot read.
+proc omemo_knows {acc peer} {
+    set dev [[tacky client $peer] omemo device_id]
+    expr {$dev != 0 && $dev in [[tacky client $acc] omemo device_list -jid $peer]}
+}
+
 # Make $a and $b (two connected accounts of the one `tacky`) subscribed to
 # each other both ways: each asks, and each approves once the other's
 # request has arrived, as a user would. An approval sent before the request
