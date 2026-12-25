@@ -142,7 +142,7 @@ if {[info commands ::tacky::rsm::parse] eq ""} {
 namespace eval ::tacky::disco {}
 
 # The release this tree is (SoftwareVersion).
-namespace eval ::tacky { variable LibraryVersion 1.4.5 }
+namespace eval ::tacky { variable LibraryVersion 1.4.6 }
 proc ::tacky::disco::ask {client jid cmd args} {
     if {![catch {$client has disco} has] && $has} {
         $client disco ask $jid -command $cmd {*}$args

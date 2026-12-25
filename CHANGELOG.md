@@ -1,5 +1,30 @@
 # Changes
 
+## 1.4.6 — 2026-12-25
+
+A patch of the 1.4 line for accounts with more than one device: **updating is
+advised** for every app. No C ABI change; the schema is the same.
+
+Security
+- **A device of the user's own that they had not verified could shut their
+  verified devices out of what those share among themselves**: trust
+  decisions, chats' encryption choices, privacy choices and the Matrix
+  cross-signing keys. Once the user had verified one own device, a copy
+  another, unverified one had put on the server was skipped and never put
+  right, and the verified devices took the store for empty: a distrust did not
+  arrive, a choice was lost. They now put their own copy back when they
+  connect and when the user verifies a device. It needed a device that is
+  signed in to the account.
+- Nothing new is made over keys that are there but cannot be read: no second
+  set of Matrix cross-signing keys, and no key backup against the user's
+  "off", in the session that meets such a copy. Where no verified device can
+  put its copy back, only the user ends it, by verifying the device or
+  removing it: docs/using.md, "The user's own devices", says what a host shows.
+
+Known: signing in to an account with many devices of its own is slow, as in
+1.4.5 (up to about 15 s with forty on a loaded server); it is mended in
+1.5.0-rc2.
+
 ## 1.4.5 — 2026-12-24
 
 A patch of the 1.4 line: **updating is advised** for every app. No C ABI
