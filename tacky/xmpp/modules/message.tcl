@@ -4153,6 +4153,21 @@ tacky::type tacky_message {
         dict for {id op} $Ops {
             if {[dict get $op chat] eq $from} { $self PutOp $id [dict replace $op chat $to] }
         }
+        dict for {key held} $HeldReactions {
+            if {[lindex $key 0] ne $from} continue
+            set rid [dict get $held rid]
+            set wired [dict getdef $OpWired $rid ""]
+            $self HoldReactions $key ""
+            set new [list $to [lindex $key 1]]
+            if {[dict getdef [dict getdef $HeldReactions $new {}] at 0] > [dict getdef $held at 0]} continue
+            $self HoldReactions $new $held
+            if {$wired ne ""} { dict set OpWired $rid $wired }
+        }
+        # A refusal of one that is with the session finds it, and the lines
+        # not out yet go from there.
+        dict for {id r} $ReactionSends { if {[dict get $r chat] eq $from} { dict set ReactionSends $id chat $to } }
+        dict for {id e} $EditSends { if {[dict get $e chat] eq $from} { dict set EditSends $id chat $to } }
+        dict for {o v} $Held { if {[lindex $v 0] eq $from} { dict set Held $o [lreplace $v 0 0 $to] } }
         dict unset PmSeen $from
         dict unset PmSeen $to
         $self NotePmAlias $from $to
@@ -8679,6 +8694,8 @@ tacky::type tacky_message {
     # wire (a flush may have sent it without the preview meanwhile).
     method LinkPreviewReady {chatJid oid lms} {
         dict unset LinkWaits $oid
+        # A private chat may have moved meanwhile (MovePmChat).
+        if {[dict exists $Held $oid]} { set chatJid [lindex [dict get $Held $oid] 0] }
         set row [$messagestore rowByOwnId $chatJid $oid]
         if {$row eq "" || [dict get $row server_status] ne "pending" || [$self IsWired $oid]} return
         set lms [linkmeta::still_in $lms [dict get $row body]]
