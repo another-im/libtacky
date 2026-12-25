@@ -496,7 +496,14 @@ namespace eval ::test::catchup_rooms {
                 result { dict unset open [lindex $q 1] }
             }
         }
-        expr {[dict size $open] == 0}
+        if {[dict size $open]} { return 0 }
+        # A walk also waits in line while any room's peek is out, one this
+        # setup does not know too (an earlier case's, joined by its
+        # bookmark): on a slow server that was taken for the end.
+        foreach room $Rooms {
+            if {[[tacky client $ME] message RoomSyncing [roomKey $room]]} { return 0 }
+        }
+        return 1
     }
 
     proc comeBack {} {

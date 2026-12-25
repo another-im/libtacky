@@ -39,6 +39,7 @@ namespace eval ::plans {
         cursorServerId          {1 first}
         newestOwnTs             {2 newest}
         newestArchived          {2 "newest, chats"}
+        newestUnder             {1 "chats: the first chat's name, one entry; then a row a chat, 16 ms at 1,600"}
         "hole removeAboveArchived" {1 first}
         authorsSince            {1 newest}
         hasChat                 {1 first}

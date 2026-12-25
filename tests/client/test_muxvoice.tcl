@@ -850,6 +850,11 @@ proc ring_in {sid} {
         }
     }]
     pump
+    # Our device is on its list, as a session that is up has it (calls
+    # SendOpening waits for that).
+    foreach v [c omemo info vars] {
+        if {[string match *::Lists $v]} { dict set $v [list [c bare] legacy] [c omemo device_id] }
+    }
 }
 
 proc proceed_sent {sid} {

@@ -562,6 +562,7 @@ tacky::type tacky_calls {
         # Claimed only with a ratchet behind it, as omemo.tcl claims its own,
         # and an omemo module to run it: the call tier has none.
         if {[$client has omemo] && [::xmpp::client::omemo::extension_present]} {
+            $client bus subscribe $self omemo:<SelfReady> [mymethod SayOpenings]
             $client caps addFeature $NS_OMEMO_DTLS
         }
         # The call tier keeps the stamp windows the message module would
@@ -650,10 +651,7 @@ tacky::type tacky_calls {
         if {$way ne "event"} { set driver "" }
         dict set Calls $sid driver $driver
         $self LearnGateway $sid
-        set peer [dict get $Calls $sid peer]
-        $self SendJmi $peer $sid \
-            [$self BuildJmiMessage $peer propose $sid 1 [dict get $Calls $sid video_local]]
-        $self ArmDirectStart $sid
+        $self SendOpening $sid propose
     }
 
     # -- Calls that cross (XEP-0353 §4.1; anotherim-js #279) ---------------
@@ -1260,9 +1258,8 @@ tacky::type tacky_calls {
         if {$state eq "ringing"} {
             # JMI: tell the caller we're picking up; flip to proceeded.
             # Media setup is deferred until session-initiate arrives.
-            set peer [dict get $call peer]
-            $self SendJmi $peer $opts(-sid) [$self BuildJmiMessage $peer proceed $opts(-sid) 0]
             dict set Calls $opts(-sid) state proceeded
+            $self SendOpening $opts(-sid) proceed
             $self ArmSetupTimer $opts(-sid)
             return
         }
@@ -1287,6 +1284,7 @@ tacky::type tacky_calls {
         array set opts {-sid "" -reason decline}
         array set opts $args
         if {![dict exists $Calls $opts(-sid)]} return
+        $self AnswerUnsaid $opts(-sid)
         set call [dict get $Calls $opts(-sid)]
         set state [dict get $call state]
         if {$state eq "ringing" && [dict exists $call invite]} {
@@ -1312,6 +1310,7 @@ tacky::type tacky_calls {
         array set opts {-sid "" -reason success}
         array set opts $args
         if {![dict exists $Calls $opts(-sid)]} return
+        $self AnswerUnsaid $opts(-sid)
         set call [dict get $Calls $opts(-sid)]
         if {[dict get $call state] eq "proposed"} {
             $self RetractProposed $opts(-sid) [dict get $call peer]
@@ -2467,6 +2466,103 @@ tacky::type tacky_calls {
         return [expr {$dev == 0 ? "" : $dev}]
     }
 
+    # The two messages that open a call, our <propose/> and our <proceed/>,
+    # name our OMEMO device (OwnOmemoDevice), and a fresh stream has our list
+    # still to read, a first sign-in our device still to put on it: gone
+    # without it, the peer sealed nothing for us, or got from us an answer it
+    # had to refuse, and the call ended for want of a seal. So one asked for
+    # in that moment waits for the list, OWN_LIST_WAIT_MS of a stream that is
+    # up at most, and then goes with what is known (`unlisted`, for the
+    # reason told if the call ends by it: OpenFingerprints). A server that
+    # never lists us (no PEP) is waited for once a stream.
+    #
+    # Nothing of such a call is on the wire: a new stream does not end it
+    # (OnFreshStream), hung up it is declined as the ring it is to everybody
+    # else (AnswerUnsaid) or, a call of ours, gone without a word
+    # (RetractProposed), and another device of ours may still take it.
+    typevariable OWN_LIST_WAIT_MS 5000
+    typevariable OWN_LIST_POLL_MS 50
+    # sid -> {propose|proceed UNTIL TIMER}
+    variable Unsaid [dict create]
+    variable ListGivenUp 0
+
+    method SendOpening {sid action} {
+        set call [dict get $Calls $sid]
+        if {[dict get $call driver] eq "" && !$ListGivenUp && [$client has omemo]
+                && [$client omemo awaitsListing] && [$client omemo usable [jid bare [dict get $call peer]]]} {
+            $self AwaitListing $sid $action
+        } else {
+            $self WriteOpening $sid $action
+        }
+    }
+
+    method AwaitListing {sid action {until ""}} {
+        $self DropUnsaid $sid
+        if {$until eq ""} { set until [expr {[tacky::clock milliseconds] + $OWN_LIST_WAIT_MS}] }
+        dict set Unsaid $sid [list $action $until \
+            [tacky::clock after $OWN_LIST_POLL_MS [mymethod LookForListing $sid]]]
+    }
+
+    method LookForListing {sid} {
+        if {![dict exists $Unsaid $sid]} return
+        lassign [dict get $Unsaid $sid] action until
+        if {![catch {$client conn state} state] && $state ne "connected"} {
+            # Said once a stream is up again.
+            $self AwaitListing $sid $action
+        } elseif {[$client omemo awaitsListing] && [tacky::clock milliseconds] < $until} {
+            $self AwaitListing $sid $action $until
+        } else {
+            $self SayOpening $sid
+        }
+    }
+
+    method WriteOpening {sid action} {
+        set peer [dict get $Calls $sid peer]
+        if {$action eq "propose"} {
+            $self SendJmi $peer $sid \
+                [$self BuildJmiMessage $peer propose $sid 1 [dict get $Calls $sid video_local]]
+            $self ArmDirectStart $sid
+        } else {
+            $self SendJmi $peer $sid [$self BuildJmiMessage $peer proceed $sid 0]
+        }
+    }
+
+    # What $sid opens with goes now, unless the call went on without it.
+    method SayOpening {sid} {
+        set action [$self DropUnsaid $sid]
+        if {$action eq "" || ![dict exists $Calls $sid] || [dict get $Calls $sid state] ne
+                [expr {$action eq "propose" ? "proposed" : "proceeded"}]} return
+        if {[$client omemo awaitsListing]} {
+            set ListGivenUp 1
+            dict set Calls $sid unlisted 1
+        }
+        $self WriteOpening $sid $action
+    }
+
+    # Our list may be read (omemo:<SelfReady>).
+    method SayOpenings {args} {
+        if {![dict size $Unsaid] || [$client omemo awaitsListing]} return
+        foreach sid [dict keys $Unsaid] { $self SayOpening $sid }
+    }
+
+    # $sid waits no more: what it waited to say, "" for one that did not wait.
+    method DropUnsaid {sid} {
+        if {![dict exists $Unsaid $sid]} { return "" }
+        lassign [dict get $Unsaid $sid] action - timer
+        tacky::clock after cancel $timer
+        dict unset Unsaid $sid
+        return $action
+    }
+
+    # Call $sid, whose <proceed/> was never sent, is ended by the user or
+    # taken by another device of ours: it rings, for all anybody knows, and
+    # ends as one that does.
+    method AnswerUnsaid {sid} {
+        if {[lindex [dict getdef $Unsaid $sid {}] 0] ne "proceed"} return
+        $self DropUnsaid $sid
+        if {[dict get $Calls $sid state] eq "proceeded"} { dict set Calls $sid state ringing }
+    }
+
     # Whether this call's descriptions are sealed: the peer announced a
     # device, and OMEMO is not switched off for the chat on our side. The
     # announcement outranks the chat's default (omemo usableAnnounced): a
@@ -2699,6 +2795,9 @@ tacky::type tacky_calls {
         if {$verified eq "" && !$sealedAny && [dict exists $Calls $sid]
                 && [$self WantsOmemo $sid]
                 && [dict get $Calls $sid group] eq ""} {
+            if {[dict getdef [dict get $Calls $sid] unlisted 0]} {
+                return [list failed "the server did not answer for our own OMEMO device list, so the call could not be encrypted"]
+            }
             return [list failed "the peer announced an OMEMO device but sent its DTLS fingerprint unsealed"]
         }
         # A group call's leg goes unencrypted only on the user's say (the
@@ -3693,6 +3792,8 @@ tacky::type tacky_calls {
                 return 1
             }
             $self DoubtOver $action $sid $from
+            if {$action in {proceed accept reject} && [jid valid $from] && [jid matches-bare $from $myJid]
+                    && [jid norm $from] ne [jid norm $myJid]} { $self AnswerUnsaid $sid }
             # A sibling's own word on a call this device does not hold: its
             # outgoing propose, retract or finish, its proceed or reject of
             # a call that never rang here (ObserveSibling).
@@ -4559,6 +4660,7 @@ tacky::type tacky_calls {
                 if {[dict exists $Calls $sid]} {
                     # Live, a <finish/> does not end a ring; here it says that
                     # the session was had, by another device of ours.
+                    if {$action eq "finish" && [$self PeerMatches $sid $from]} { $self AnswerUnsaid $sid }
                     if {$action eq "finish" && [dict get $Calls $sid state] eq "ringing"
                             && [$self PeerMatches $sid $from]} {
                         $self Finish $sid other_device
@@ -6547,7 +6649,9 @@ tacky::type tacky_calls {
     method RetractProposed {sid peer} {
         if {![$self DropDirect $sid cancel]} return
         set peer [jid bare $peer]
-        $self SendJmi $peer $sid [$self BuildJmiMessage $peer retract $sid 0]
+        if {[$self DropUnsaid $sid] eq ""} {
+            $self SendJmi $peer $sid [$self BuildJmiMessage $peer retract $sid 0]
+        }
         $self Finish $sid unanswered
     }
 
@@ -6580,10 +6684,15 @@ tacky::type tacky_calls {
     # archive's (ObserveArchive) ends it, and our <proceed/> goes from the
     # resource we have by then.
     method OnFreshStream {args} {
+        set ListGivenUp 0
         foreach sid [dict keys $Calls] {
             if {![dict exists $Calls $sid]} continue
             set call [dict get $Calls $sid]
             if {[dict get $call state] eq "ringing"} continue
+            if {[dict exists $Unsaid $sid]} {
+                $self AwaitListing $sid [lindex [dict get $Unsaid $sid] 0]
+                continue
+            }
             # A direct start's is Finish's to send.
             if {[dict get $call state] eq "proposed" && [dict get $call direct] != 1} {
                 set peer [jid bare [dict get $call peer]]
@@ -6796,6 +6905,7 @@ tacky::type tacky_calls {
 
     method Cleanup {sid} {
         dict unset SdpErrors $sid
+        $self DropUnsaid $sid
         if {![dict exists $Calls $sid]} return
         set timer [dict get $Calls $sid ring_timer]
         if {$timer ne ""} { tacky::clock after cancel $timer }

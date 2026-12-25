@@ -956,6 +956,7 @@ namespace eval ::test::muc_rejoin {
             foreach ev {<Ended> <Failed>} {
                 tacky listen -tag newstream calls $ev -acc $acc [list apply {{who argsL} {
                     lappend ::test::muc_rejoin::CallEnds [list $who [dict getdef $argsL -outcome failed]]
+                    if {[dict getdef $argsL -reason ""] ne ""} { puts stderr "CALL $who $argsL" }
                 }} [jid username $acc]]
             }
         }
@@ -999,6 +1000,11 @@ namespace eval ::test::muc_rejoin {
             whileDownFresh {}
             tacky calls accept -acc $ME -sid $sid
             if {[catch {until {[callState $ME $sid] eq "active" && [callState $OWNER $sid] eq "active"} 40000}]} {
+                foreach e $::test::muc_rejoin::Console {
+                    if {[string first $sid [lindex $e 2]] >= 0 || [regexp {^<(bind|resume|enabled|failed|success)} [lindex $e 2]]} {
+                        puts stderr "CALL [string range $e 0 600]"
+                    }
+                }
                 error "not both active: [callState $ME $sid], [callState $OWNER $sid], ends $CallEnds"
             }
             set before $CallEnds
