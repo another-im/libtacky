@@ -847,7 +847,7 @@ tacky::type tacky_verify {
         if {![regexp -nocase {^xmpp:([^?]+)\?(.*)$} $uri -> address query]} {
             Refuse BAD_URI "not a code"
         }
-        if {[catch {Unescape $address} address] || [catch {jid norm [jid bare $address]} bare]} {
+        if {[catch {Unescape $address} address] || [catch {::tacky::LinkJid $address 1} bare]} {
             Refuse BAD_URI "the code names no JID"
         }
         set out [dict create jid $bare keys {} verify "" vsec "" trust 0]

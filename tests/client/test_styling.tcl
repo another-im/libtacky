@@ -574,6 +574,15 @@ test styling-size-deep-quote-is-bounded {4000 nested quote markers parse in well
             [expr {$ms < 1000}] $ms
     } -result {8 plain >>>> 1 *} -match glob
 
+test styling-a-text-read-is-kept {the blocks of a text read before are the same ones, no more than KEPT texts are kept, and the unstyled hint is asked each time} -body {
+    set a [styling::row_blocks "*one*" ""]
+    set n0 [dict size $::styling::Read]
+    set b [styling::row_blocks "*one*" ""]
+    set hint [styling::row_blocks "*one*" "<m><unstyled xmlns='urn:xmpp:styling:0'/></m>"]
+    for {set i 0} {$i < 100} {incr i} { styling::row_blocks "*n$i*" "" }
+    list [expr {$a eq $b}] $hint [expr {[dict size $::styling::Read] <= $::styling::KEPT}] [expr {[styling::row_blocks "*one*" ""] eq $a}]
+} -result {1 {} 1 1}
+
 test styling-size-spans-still-close-across-a-long-line {the linear closer finds the same closer the scan did} \
     -body {
         set body "*bold* [string repeat {*a } 3000]tail"

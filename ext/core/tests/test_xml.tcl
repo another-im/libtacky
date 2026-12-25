@@ -37,7 +37,7 @@ proc errmsg {script} {
 
 puts "-- package and command surface"
 check "package version" {[package present tacky::core] eq "0.1"}
-check "two commands in ::tacky::core::xml" {[lsort [info commands ::tacky::core::xml::*]] eq {::tacky::core::xml::parse ::tacky::core::xml::write}}
+check "four commands in ::tacky::core::xml" {[lsort [info commands ::tacky::core::xml::*]] eq {::tacky::core::xml::find ::tacky::core::xml::over ::tacky::core::xml::parse ::tacky::core::xml::write}}
 
 
 # The XML a stanza carries, which never reaches the parser as an element: an
@@ -158,6 +158,31 @@ check "a refused one says why" {[tacky::core::text::precis identifier \u2603] eq
 check "an unknown form or class is Tcl's error" {[errname {tacky::core::text::normalize nfd x}] eq "TCL" && [errname {tacky::core::text::precis other x}] eq "TCL"}
 check "wrong arguments" {[errname {tacky::core::text::normalize nfc}] eq "TCL" && [errname {tacky::core::text::precis}] eq "TCL"}
 check "Tcl's C0 80 for U+0000 is not UTF-8: ARG" {[errname [list tacky::core::text::precis freeform "a\u0000b"]] eq "ARG"}
+
+puts "-- find and over (since 1.5.0): a node's child or field, and its size"
+set doc [tacky::core::xml::parse {<m xmlns='jabber:client' from='a@b' id='1'><body>hi</body><x xmlns='u:1' k='v'>é</x><x xmlns='u:2'/></m>}]
+proc ::xsearch_general {node args} { return [list general {*}$args] }
+proc find {args} { tacky::core::xml::find $::doc {*}$args }
+check "a field of the node" {[find -get @from] eq "a@b" && [find -get tag] eq "m" && [find -get @none] eq "" && [find -get node] eq $doc}
+check "children by tag" {[llength [find x]] == 2 && [find none] eq "" && [dict get [lindex [find body] 0] body] eq "hi"}
+check "by tag and namespace" {[llength [find x -ns u:1]] == 1 && [find x -ns u:3] eq ""}
+check "a field of the first" {[find body -get body] eq "hi" && [find x -get @k] eq "v" && [find none -get @k] eq ""}
+check "by tag, namespace and field" {[find x -ns u:2 -get ns] eq "u:2" && [find x -ns u:2 -get @k] eq ""}
+check "every other shape is the general walk's" {
+    [find *] eq {general *} && [find x @k] eq {general x @k} && [find x -gather @k] eq {general x -gather @k}
+    && [find x -get {@a @b}] eq {general x -get {@a @b}} && [find -body hi] eq {general -body hi}
+    && [find é] eq {general é} && [find] eq {general} && [find x x -ns u:1 -get @k] eq {general x x -ns u:1 -get @k}
+}
+check "what is no node is the general walk's to refuse" {
+    [tacky::core::xml::find {a b c} x] eq {general x} && [tacky::core::xml::find {tag m} x] eq {general x}
+    && [tacky::core::xml::find {tag m children {{a b c}}} x] eq {general x}
+}
+check "no node at all" {[errname {tacky::core::xml::find}] eq "TCL"}
+set size [expr {[string length "mjabber:client"] - 13 + [string length "froma@bid1"] + [string length bodyhi] + [string length xkv] + 2 + [string length x]}]
+check "within both bounds" {[tacky::core::xml::over $doc $size 4] == 0}
+check "over the bytes" {[tacky::core::xml::over $doc [expr {$size - 1}] 4] == $size}
+check "over the elements" {[tacky::core::xml::over $doc 1000 3] > 0}
+check "over refuses what is no node, and no number" {[errname {tacky::core::xml::over {a b c} 10 10}] ne "" && [errname {tacky::core::xml::over $doc x 1}] eq "TCL" && [errname {tacky::core::xml::over $doc}] eq "TCL"}
 
 puts ""
 if {$fails} { puts "$fails FAILED"; exit 1 }

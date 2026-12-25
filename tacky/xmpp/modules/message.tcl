@@ -3298,6 +3298,8 @@ tacky::type tacky_message {
     # ours, stored at arrival (a live row, an offline one whose stamp the
     # floor refused), and the hole beside it may mark what the page never
     # reached.
+    # How far apart one server's stamps of one message may lie.
+    typevariable StampsApartUs 1000000
     method PageSweepEdge {jid far edge} {
         if {$far eq "" || $far == $edge} { return $edge }
         lassign [lsort -integer [list $far $edge]] lo hi
@@ -3389,8 +3391,11 @@ tacky::type tacky_message {
                 # that faults bounds and counts nothing, so
                 # the holes around it stay for pagination to ask again.
                 set chatJid ""
-                set gathered [list $seenSids $archiveFloor $archiveTop $perChatMin \
+                # (seenSids apart: kept in the list, it would be copied whole
+                # at each result.)
+                set gathered [list $archiveFloor $archiveTop $perChatMin \
                     $perChatMax $roomCopies $carriedNicks $perChatCount $peerRows]
+                set newSid ""
                 # One savepoint a result (messagestore transaction nests):
                 # a result that fails to be filed is a bug in the filing,
                 # and takes back its own writes only, logged (messagestore
@@ -3409,7 +3414,10 @@ tacky::type tacky_message {
                         set ownRow 0
                         set roomCopy 0
                         set resultSid [xsearch $resultNode -get @id]
-                        if {$resultSid ne ""} { dict set seenSids $resultSid 1 }
+                        if {$resultSid ne "" && ![dict exists $seenSids $resultSid]} {
+                            dict set seenSids $resultSid 1
+                            set newSid $resultSid
+                        }
                         if {$fixedChatJid ne ""} {
                             set chatJid $fixedChatJid
                         } else {
@@ -3588,13 +3596,28 @@ tacky::type tacky_message {
                                 $self PinRoomStart $chatJid $msgTs
                             }
                         } else {
+                            # A message here already bounds the page where
+                            # its row stands too, when that is about the
+                            # same time: a server may stamp its offline copy
+                            # and its archive's a millisecond apart
+                            # (Openfire), and the hole beside the row, just
+                            # outside the archive's stamps, would hide it.
+                            set lo $msgTs
+                            set hi $msgTs
+                            if {$verdict eq "duplicate"} {
+                                set at [dict getdef $r stored_ts ""]
+                                if {$at ne "" && abs($at - $msgTs) <= $StampsApartUs} {
+                                    set lo [expr {min($at, $msgTs)}]
+                                    set hi [expr {max($at, $msgTs)}]
+                                }
+                            }
                             if {![dict exists $perChatMin $chatJid]
-                                || $msgTs < [dict get $perChatMin $chatJid]} {
-                                dict set perChatMin $chatJid $msgTs
+                                || $lo < [dict get $perChatMin $chatJid]} {
+                                dict set perChatMin $chatJid $lo
                             }
                             if {![dict exists $perChatMax $chatJid]
-                                || $msgTs > [dict get $perChatMax $chatJid]} {
-                                dict set perChatMax $chatJid $msgTs
+                                || $hi > [dict get $perChatMax $chatJid]} {
+                                dict set perChatMax $chatJid $hi
                             }
                         }
 
@@ -3672,7 +3695,8 @@ tacky::type tacky_message {
                 # to end the result's savepoint alone and go on to the next.
                 if {$code == 2} { return -options $opts $err }
                 if {$code == 1} {
-                    lassign $gathered seenSids archiveFloor archiveTop perChatMin \
+                    if {$newSid ne ""} { dict unset seenSids $newSid }
+                    lassign $gathered archiveFloor archiveTop perChatMin \
                         perChatMax roomCopies carriedNicks perChatCount peerRows
                     if {[catch {xsearch $resultNode -get @id} sid]} { set sid ? }
                     $messagestore Fault "archive result $sid" $err $opts
@@ -3690,7 +3714,7 @@ tacky::type tacky_message {
             set now [tacky::clock microseconds]
             dict for {jid maxTs} [expr {$replay ? {} : $perChatMax}] {
                 set minTs [dict get $perChatMin $jid]
-                set sweepFrom [$self PageSweepEdge $jid $archiveFloor $minTs]
+                set sweepFrom [expr {min($minTs, [$self PageSweepEdge $jid $archiveFloor $minTs])}]
                 if {$sweepFloor ne "" && $sweepFloor < $sweepFrom} {
                     set sweepFrom $sweepFloor
                 }
@@ -3919,7 +3943,7 @@ tacky::type tacky_message {
                 # A shared pin of ours refused: the entry as it was (chats.tcl).
                 if {[$client has chats]} { catch {$client chats SharedPinBounced $id [xsearch $stanza -get @from]} }
                 # A reaction of ours refused: no row to fail, the set reverted.
-                if {[$self RevertReaction $chatJid $id]} return
+                if {[$self RevertReaction $chatJid $id $condition [dict get $serr text]]} return
                 # A press of ours refused (XEP-0439): no row to fail, told.
                 if {[$self ActionBounced $chatJid $id $condition [dict get $serr text]]} return
                 # A correction of ours refused: the row back as it was.
@@ -11680,7 +11704,7 @@ tacky::type tacky_message {
         set condition [dict get $serr condition]
         set text [dict get $serr text]
         if {$condition eq "unknown"} { set condition delivery }
-        if {[$self RevertReaction $chat $id]} { return 1 }
+        if {[$self RevertReaction $chat $id $condition $text]} { return 1 }
         if {[$self RevertEdit $chat $id $condition $text]} { return 1 }
         set row [$messagestore rowByOwnId $chat $id]
         if {$row eq ""} { return 0 }
@@ -11897,7 +11921,7 @@ tacky::type tacky_message {
             $self HoldReactions $key ""
             $self NoteReactionSend $chat $target [dict get $held emojis] [dict get $held rid] \
                 [dict get $held sender] [dict get $held old]
-            $self RevertReaction $chat [dict get $held rid]
+            $self RevertReaction $chat [dict get $held rid] $condition $text
         }
         dict set RoomWaits $room [dict create ids $ids text "" timer "" at $at]
         if {[llength [$self RoomWaitSinces $room]]} {
@@ -11938,8 +11962,8 @@ tacky::type tacky_message {
     #   at SM's ack, or as it is written on a stream without SM (ChangesDone)
     #   when the archive or the room shows its id: a copy went in an earlier
     #       run, its ack lost (ChangesSeen)
-    #   when it is refused, or can never be encrypted: undone, a correction
-    #       told as <EditRefused> (FailOp, RevertReaction)
+    #   when it is refused, or can never be encrypted: undone, and told as
+    #       <EditRefused> (FailOp, RevertReaction)
     #   when the message was taken back or deleted here, or changed since by
     #       another device of ours (CancelChanges, TryEdit)
     # What waits goes once a stream is up and, unless it was made on that
@@ -11954,7 +11978,9 @@ tacky::type tacky_message {
     # at: when it was made, us; since: since when it has waited for its room,
     # ms, or "". An edit's own (the row's own id), edit_ts, before
     # (editStateAt), enc (the encryption it was made under), quick (1: the
-    # buttons alone) and args (BuildEdit).
+    # buttons alone) and args (BuildEdit). A retraction's own (the row's own
+    # id), before (retractStateAt; in OpWords with preserve_history off) and
+    # quiet (1: nobody is told that it did not go).
     variable Ops {}
     typevariable OPS message_ops
     # What 1.5.0-rc1 kept of a room's: room -> a list of {id stanza at}.
@@ -11968,6 +11994,9 @@ tacky::type tacky_message {
     # id -> 1: a copy may have gone (kept by an earlier run, or by a session
     # that is no more). In memory.
     variable OpDoubt {}
+    # id -> what the message a waiting retraction takes back said, where the
+    # store is to keep nothing of it (preserve_history off). In memory.
+    variable OpWords {}
     # When this stream came up, us.
     variable StreamUpUs 0
     # chat -> 1 while FlushChanges walks it.
@@ -11994,6 +12023,7 @@ tacky::type tacky_message {
         dict unset OpWired $id
         dict unset OpState $id
         dict unset OpDoubt $id
+        dict unset OpWords $id
         if {![dict exists $Ops $id]} return
         dict unset Ops $id
         if {[catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
@@ -12279,6 +12309,7 @@ tacky::type tacky_message {
         set op [dict get $Ops $id]
         set chatJid [dict get $op chat]
         if {[dict get $op kind] eq "edit" && [$self RevertEdit $chatJid $id $condition $text]} return
+        if {[dict get $op kind] eq "retract"} { $self RevertRetraction $id $condition $text; return }
         jlog warn "message: a change ([dict get $op kind]) in $chatJid not sent ($condition): $text"
         $self DropOp $id
     }
@@ -12286,7 +12317,7 @@ tacky::type tacky_message {
     method ChangeFailed {id condition text} {
         if {[dict exists $Ops $id]} { $self FailOp $id $condition $text; return }
         set key [$self ReactionOf $id]
-        if {$key ne ""} { $self RevertReaction [lindex $key 0] $id }
+        if {$key ne ""} { $self RevertReaction [lindex $key 0] $id $condition $text }
     }
 
     method ReactionOf {rid} {
@@ -14603,8 +14634,30 @@ tacky::type tacky_message {
         jlog inform "correction $id in $chatJid refused ($condition): the message back to what it said"
         $self EmitMessagePatch $chatJid $ts
         $client emit message <EditRefused> -jid $chatJid -timestamp $ts \
-            -condition $condition -error [if {$text ne ""} {string cat $text} else {string cat $condition}]
+            -change edit -condition $condition -error [if {$text ne ""} {string cat $text} else {string cat $condition}]
         return 1
+    }
+
+    # Our retraction $id did not go and will not: the row reads again as it
+    # did, told as RevertEdit tells it. Where its words are gone (kept in
+    # memory by an earlier run) it stays a tombstone, and is told all the same.
+    method RevertRetraction {id condition text} {
+        set op [dict get $Ops $id]
+        set chatJid [dict get $op chat]
+        set before [dict getdef $op before [dict getdef $OpWords $id {}]]
+        $self DropOp $id
+        jlog warn "message: a retraction in $chatJid not sent ($condition): $text"
+        set row [$messagestore rowByOwnId $chatJid [dict getdef $op own ""]]
+        if {$row eq "" || ![dict get $row retracted]} return
+        set ts [dict get $row timestamp]
+        if {[llength $before] && [$messagestore revertRetractAt $chatJid $ts $before] ne ""} {
+            # A caption's words are its media row's.
+            set at [dict getdef $row attached_ts 0]
+            $self EmitMessagePatch $chatJid [if {$at ne "" && $at != 0} {string cat $at} else {string cat $ts}]
+        }
+        if {[dict getdef $op quiet 0]} return
+        $client emit message <EditRefused> -jid $chatJid -timestamp $ts -change retract \
+            -condition $condition -error [if {$text ne ""} {string cat $text} else {string cat $condition}]
     }
 
     # retract -chat $chatJid -id $id
@@ -15185,6 +15238,8 @@ tacky::type tacky_message {
             }
         }
         $self CancelChanges $chatJid $row
+        # {id, its row's stamp ("" none), quiet} of each retraction to send.
+        set targets {}
         # One that never left has nothing to take back, and never leaves.
         set mine [$self MessageRowAt $chatJid $opts(-timestamp)]
         if {[IsRoomChatJid $chatJid] && $mine ne "" && [dict get $mine own_id] ne ""
@@ -15197,7 +15252,8 @@ tacky::type tacky_message {
             dict unset Held [dict get $mine own_id]
             $self ConfirmOwnIds [list [dict get $mine own_id]]
         } else {
-            $self SendRetraction $chatJid $targetId
+            # One that failed is taken away here whatever becomes of this.
+            lappend targets [list $targetId $opts(-timestamp) [expr {[dict get $row server_status] eq "failed"}]]
         }
         # An album or a captioned file of ours (XEP-0367): its caption's
         # message and each of its source
@@ -15213,15 +15269,29 @@ tacky::type tacky_message {
                     set capId [dict get $cap origin_id]
                     if {$capId eq ""} { set capId [dict get $cap own_id] }
                 }
-                $self SendRetraction $chatJid $capId
+                lappend targets [list $capId [dict get $cap timestamp] 1]
             }
             foreach src [dict getdef [dict get $row attach] src_ids {}] {
-                $self SendRetraction $chatJid $src
+                lappend targets [list $src "" 1]
             }
         }
+        # The rows first: a retraction that can never go puts its own back.
+        set targets [lmap t $targets {
+            lassign $t id ts quiet
+            list $id [$self RetractedRow $chatJid $ts [expr {$quiet && $ts eq $opts(-timestamp)}]] $quiet
+        }]
         set targetTs [$self Retract $chatJid $opts(-timestamp)]
         if {$targetTs ne ""} { $self EmitRetracted $chatJid $targetTs }
+        foreach t $targets { $self SendRetraction $chatJid {*}$t }
         $self FlushHeld $chatJid
+    }
+
+    # {own BEFORE} of the row at $ts, about to be retracted: its own id, and
+    # what it says for RevertRetraction. {} with no row, or with $never (it
+    # never went: a tombstone whatever comes).
+    method RetractedRow {chatJid ts never} {
+        if {$ts eq "" || $never || [set row [$self MessageRowAt $chatJid $ts]] eq ""} { return {} }
+        list [dict get $row own_id] [$messagestore retractStateAt $chatJid $ts]
     }
 
     # A XEP-0424 retraction of our message $targetId, with its XEP-0428
@@ -15259,11 +15329,18 @@ tacky::type tacky_message {
     # still applies it, and no fallback text stands in the clear (a
     # libtacky reader, since 1.4.0, applies it only to a message it read
     # under 0.3: SealedRetractionOk).
-    method SendRetraction {chatJid targetId} {
+    method SendRetraction {chatJid targetId {row {}} {quiet 0}} {
         set queues [$self ChangeQueues $chatJid]
         set id [new_wire_id]
-        $self PutOp $id [dict create chat $chatJid kind retract target $targetId \
-            at [tacky::clock microseconds] since ""]
+        lassign $row own before
+        set op [dict create chat $chatJid kind retract target $targetId \
+            at [tacky::clock microseconds] since "" own $own quiet $quiet]
+        if {![$messagestore preserving]} {
+            dict set OpWords $id $before
+        } elseif {[llength $before]} {
+            dict set op before $before
+        }
+        $self PutOp $id $op
         if {!$queues} {
             $self TryOp $id
         } elseif {$Live} {
@@ -15316,7 +15393,7 @@ tacky::type tacky_message {
             if {$mode eq "openpgp"} {
                 # The contact's client takes none but a sealed one.
                 jlog warn "message: retraction of $targetId in $chatJid not sent: it could not be encrypted: $enc"
-                $self DropOp $id
+                $self FailOp $id encrypt $enc
                 return 1
             }
             jlog debug "message: retraction of $targetId in $chatJid not sealed ($enc): the bare <retract/> alone"
@@ -15367,7 +15444,7 @@ tacky::type tacky_message {
         set hint [$self RetractHint]
         if {$form eq "bare" && !$hint} {
             jlog inform "message: retraction of $targetId in $chatJid not sent: it could not be sealed, and retract_hint is off"
-            $self DropOp $id
+            $self FailOp $id encrypt "it could not be encrypted"
             return
         }
         lassign [$self DeriveAddressing $chatJid] msgType toJid
@@ -15851,7 +15928,7 @@ tacky::type tacky_message {
     # back to what it was
     # before the send, unless a newer reaction of ours has replaced it
     # since. 1 when $id was such a send (handled), else 0.
-    method RevertReaction {chatJid id} {
+    method RevertReaction {chatJid id {condition ""} {text ""}} {
         if {![dict exists $ReactionSends $id]} { return 0 }
         set r [dict get $ReactionSends $id]
         # Only the chat it went to answers for it: in a room an occupant
@@ -15869,7 +15946,13 @@ tacky::type tacky_message {
         set targetTs [$messagestore applyReaction $chatJid $target [dict get $r sender] \
             [$self OwnReactionLabel $chatJid] 1 [dict get $r old] [tacky::clock microseconds] local {} \
             [$messagestore ownReactionSeal $chatJid $target [dict get $r sender]] 1]
-        if {$targetTs ne ""} { $self EmitReactionPatch $chatJid $targetTs }
+        if {$targetTs eq ""} { return 1 }
+        $self EmitReactionPatch $chatJid $targetTs
+        # Without a condition its caller was told.
+        if {$condition ne ""} {
+            $client emit message <EditRefused> -jid $chatJid -timestamp $targetTs -change reaction \
+                -condition $condition -error [if {$text ne ""} {string cat $text} else {string cat $condition}]
+        }
         return 1
     }
 
@@ -16117,7 +16200,7 @@ tacky::type tacky_message {
         $self NoteReactionSend $chatJid $targetId $emojis $rid $sender $old
         if {$form eq "refused"} {
             jlog warn "message: a reaction in $chatJid not sent: $what"
-            $self RevertReaction $chatJid $rid
+            $self RevertReaction $chatJid $rid [if {$waited} {string cat encrypt}] $what
             return $what
         }
         if {$form eq "clear"} {
@@ -20103,6 +20186,15 @@ tacky::type tacky_message {
         set known [expr {$row ne "" && [dict get $row retracted]
             && ([dict get $row moderated_by] ne "" || ($by eq "" && $reason eq [dict get $row retract_reason]))}]
         set targetTs [$self Retract $chatJid $rowTs [dict get $verdict timestamp] $by $reason]
+        # Taken back by this one, whatever becomes of ours that waits.
+        if {$row ne "" && [dict get $row own_id] ne ""} {
+            dict for {id op} $Ops {
+                if {[dict get $op kind] ne "retract" || [dict get $op chat] ne $chatJid
+                        || [dict getdef $op own ""] ne [dict get $row own_id]} continue
+                dict unset OpWords $id
+                $self PutOp $id [dict replace [dict remove $op before] own "" quiet 1]
+            }
+        }
         if {$targetTs eq "" || $known} return
         $self EmitRetracted $chatJid $targetTs $by $reason
     }
@@ -23015,7 +23107,9 @@ proc ParseInvite {msgNode} {
     } else {
         set confX [lindex [xsearch $msgNode x -ns jabber:x:conference] 0]
         if {$confX eq ""} { return "" }
-        set room [xsearch $confX -get @jid]
+        # The sender's word, no server's.
+        if {[catch {::tacky::InvitedRoom [xsearch $confX -get @jid]} room]
+                || [jid resource [xsearch $confX -get @jid]] ne ""} { return "" }
         set inviter $from
         set reason [xsearch $confX -get @reason]
         set password [xsearch $confX -get @password]
@@ -23054,8 +23148,9 @@ proc ParseCallInvite {msgNode} {
     # `voice` 1, joined through muxvoice (groupcall join).
     set ch [xsearch $inv voice -ns https://ns.another.im/mux/voice/0 -get @channel]
     if {$ch ne ""} {
-        if {![jid valid $ch] || [jid username $ch] eq "" || [jid resource $ch] ne ""} { return "" }
-        return [dict create kind call room [jid norm $ch] id [xsearch $inv -get @id] \
+        set raw $ch
+        if {[catch {::tacky::InvitedRoom $raw} ch] || [jid resource $raw] ne "" || [jid username $ch] eq ""} { return "" }
+        return [dict create kind call room $ch id [xsearch $inv -get @id] \
             video $video voice 1]
     }
     set room [xsearch $inv muji -ns urn:xmpp:jingle:muji:0 -get @room]
@@ -23081,8 +23176,8 @@ proc ParseCallInvite {msgNode} {
         return [dict create kind call room "" id [xsearch $inv -get @id] \
             video $video sid $sid peer $peer jingle_jid [xsearch $jn -get @jid]]
     }
-    if {![jid valid $room] || [jid username $room] eq ""} { return "" }
-    dict create kind call room [jid norm [jid bare $room]] id [xsearch $inv -get @id] \
+    if {[catch {::tacky::InvitedRoom $room} room] || [jid username $room] eq ""} { return "" }
+    dict create kind call room $room id [xsearch $inv -get @id] \
         video $video
 }
 
@@ -23685,6 +23780,8 @@ proc ExtractAttachments {msgNode body} {
         if {[string trim $url] in $meetingUris} continue
         if {[is_remote_attachment_url $url]} {
             lappend atts [attachment_dict $url]
+            # As many as a share of any other kind has (share.tcl FILES_MAX).
+            if {[llength $atts] >= 64} break
         }
     }
     if {[llength $atts] == 0 && [is_aesgcm_url [string trim $body]]} {
@@ -23879,6 +23976,7 @@ proc ExtractSfsAttachments {msgNode {body ""}} {
         }
         set att [MergeMediaKind $att [xsearch $fs file length -get body] \
             [xsearch $fs -get @disposition]]
+        if {[dict exists $fs outside]} { dict set att outside 1 }
         # The thumbnail sits on <file/> as it does in SIMS, and $fs has that
         # child where MergeThumbnail looks for it.
         lappend atts [MergeThumbnail $msgNode $fs $att bobs]
@@ -23943,7 +24041,7 @@ proc ExtractSimsAttachments {msgNode {body ""}} {
         # A SIMS with no <sources/> at all is our own share beside a legacy
         # ciphertext (BuildMessageStanza's `legacyOutside`, LegacySimsNode):
         # its source is the aesgcm:// body the ratchet covered, never a
-        # source a server wrote beside it (omemo.tcl's legacyShare strips
+        # source a server wrote beside it (omemo.tcl's legacyShare drops
         # any). Its <length/> is then ours too, which only a note carries,
         # so the note reads as inline.
         set sourceless [expr {[llength [xsearch $ms sources]] == 0
@@ -23979,6 +24077,8 @@ proc ExtractSimsAttachments {msgNode {body ""}} {
         set disposition [expr {$sourceless && [::tacky::xmpp::isint $length]
             && $length > 0 ? "inline" : ""}]
         set att [MergeMediaKind $att $length $disposition]
+        # Stood beside a 0.3 ciphertext (omemo.tcl legacyShare).
+        if {[dict exists $ms outside]} { dict set att outside 1 }
         lappend atts [MergeThumbnail $msgNode $ms $att bobs]
     }
     return $atts

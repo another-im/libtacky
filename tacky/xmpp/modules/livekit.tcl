@@ -946,6 +946,8 @@ tacky::type::macro livekit_engine {ns} {
     # proxy, which a call's media could not follow.
     method LeaveAll {reason} {
         foreach jid [dict keys $Sess] { catch {$self Leave $jid $reason} }
+        # And one asked for with no session yet (LeavePending; since 1.5.0-rc2).
+        foreach jid [$self Pending] { catch {$self LeavePending $jid $reason} }
     }
 
     method MediaCatch {jid args} {

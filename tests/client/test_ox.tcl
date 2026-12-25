@@ -1377,6 +1377,58 @@ test ox-a-retraction-is-sealed-or-refused {
     lappend out [dict get [::oxf::last c bob@example.org] retracted] [expr {[llength $::oxf::Dropped] - $n}]
 } -result {{1 0 1} {retract body fallback} {TACKY_MESSAGE RETRACT ENCRYPTION} 0 0}
 
+test ox-a-retraction-that-can-never-be-sealed-is-undone {
+    a retraction made off line whose recipients nobody can seal to by then: the message reads again as before, with no word of a retraction in its history, and it is told
+} {*}$::oxf::common -body {
+    ::oxf::talk
+    ::oxf::say c one
+    {*}[c conn cget -onacked] [list [::oxf::hand c e]]
+    set id [dict get [lindex [::oxf::rowsOf c bob@example.org] 0] id]
+    c conn fire_disconnect gone
+    update
+    set ::_emitted {}
+    # Its keys are to come, then turn out none.
+    set ::oxf::Why TACKY_OMEMO_NOT_READY
+    mock_rename ::tacky_ox encrypt_bodiless encrypt_bodiless.real
+    mock_proc ::tacky_ox encrypt_bodiless {args} { return -code error -errorcode [list $::oxf::Why NO_KEY] "no key" }
+    try {
+        c message retract -chat bob@example.org -id $id
+        set out [list [dict get [lindex [::oxf::rowsOf c bob@example.org] 0] retracted]]
+        set ::oxf::Why TACKY_OMEMO_TERMINAL
+        c conn fire_ready 0
+        ::oxf::pump
+        c message RetryPending "" 1
+        ::oxf::pump
+    } finally {
+        mock_rename ::tacky_ox encrypt_bodiless {}
+        mock_rename ::tacky_ox encrypt_bodiless.real encrypt_bodiless
+    }
+    set r [lindex [::oxf::rowsOf c bob@example.org] 0]
+    foreach e $::_emitted {
+        if {[lindex $e 1] eq "<EditRefused>"} { set told [lrange $e 2 end] }
+    }
+    lappend out [dict get $r body] [dict get $r retracted] [list [dict get $told -change] [dict get $told -condition]] \
+        [llength [c message revisions -chat bob@example.org -id $id]]
+} -result {1 one 0 {retract encrypt} 0}
+
+test ox-off-line-refusals-have-their-code {
+    ensure, backup and restore with no connection are each refused {OX OFFLINE}
+} {*}$::oxf::common -body {
+    ::oxf::up
+    c conn fire_disconnect gone
+    update
+    rename ::tacky::xmpp::refusal::coded ::tacky::xmpp::refusal::coded.real
+    proc ::tacky::xmpp::refusal::coded {code args} { lappend ::oxf::Codes $code }
+    set ::oxf::Codes {}
+    try {
+        foreach m {ensure backup restore} { c ox $m -command list -onerror list; update }
+    } finally {
+        rename ::tacky::xmpp::refusal::coded {}
+        rename ::tacky::xmpp::refusal::coded.real ::tacky::xmpp::refusal::coded
+    }
+    set ::oxf::Codes
+} -result {{OX OFFLINE} {OX OFFLINE} {OX OFFLINE}}
+
 # -- what waits, what is asked, what is old (since 1.5.0-rc1) --------------------------
 
 test ox-a-message-waiting-for-its-signers-key-outlives-the-process {

@@ -81,6 +81,30 @@ test message-limit-counts-no-more-than-the-wire \
             [::tacky::xmpp::msglimit::over $big [expr {$bytes / 1024 + 1}]] [expr {[::tacky::xmpp::msglimit::over $big 10] > 0}]
     } -result {1 0 0 1}
 
+test message-limit-an-event-is-no-message \
+    {a node's news (a sticker pack, a large list) over the size, from a contact's account or in an archive's result, with no type as Prosody sends it: passed on whole, no row; a room's long message in such an event is a notice there; one over the count of elements is dropped, with no notice} \
+    {*}$ml_env -body {
+        set news [j message -from alice@example.com -to $::acc -id e1 {
+            j event -ns http://jabber.org/protocol/pubsub#event { j items -node urn:example:pack { j item -id 1 { j pack -ns urn:example -body $::ml_long } } }
+        }]
+        set res [j message -from $::acc { j result -ns urn:xmpp:mam:2 -id a1 { j forwarded -ns urn:xmpp:forward:0 { j #as-is $news } } }]
+        set room [j message -from r@muc.example.com -id e2 {
+            j event -ns http://jabber.org/protocol/pubsub#event { j items -node urn:xmpp:mucsub:nodes:messages { j item -id 1 { j #as-is [ml_msg g1 $::ml_long r@muc.example.com/al $::acc] } } }
+        }]
+        $::_client conn feed $news
+        update
+        set out [list [expr {[::tacky::xmpp::msglimit::take $news 10] eq $news}] \
+            [expr {[string length [xsearch [::tacky::xmpp::msglimit::take $res 10] result forwarded message event items item pack -get body]] == [string length $::ml_long]}] \
+            [dict getdef [xsearch [::tacky::xmpp::msglimit::take $room 10] event items item message -get node] unreadable -] [ml_rows]]
+        namespace upvar ::tacky::xmpp::msglimit ELEMENTS E
+        set was $E
+        try {
+            set E 4
+            set left [::tacky::xmpp::msglimit::take $news 10]
+            lappend out [dict get $left children] [dict exists $left unreadable]
+        } finally { set E $was }
+    } -result {1 1 unreadable:too-large {} {} 0}
+
 test message-limit-elements-and-what-is-kept \
     {pure: with the count of elements set to six a message of seven is over it and one of six is not, and no bound at 0; what is left has the addresses, the ids and the stamp, not the text; one that says nothing leaves no words, an error none either; a bound under 10 KiB is 10} \
     -body {

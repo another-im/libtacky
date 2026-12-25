@@ -3445,3 +3445,136 @@ test groupcall-shutdown-while-entering-hosted-room {a hosted call still being en
         }]
         list $left $presence [c.groupcall list]
     } -result [list [list <Left> -jid call@muc.example.com -reason "account disabled" -chat bob@example.com] unavailable {}]
+
+# -- A start given up before its room is made (issue #164) --------------------------
+
+# `start` in a group chat (or, $chat, a contact's), stopped at $at -- asked
+# (the newest call's room not answered yet), service (our server's services
+# not known), entering, form, config (the room's making, step by step) --
+# then $how runs, and every answer comes after all.
+proc gc_dropped_start {at how} {
+    set chat [expr {$at eq "service" ? "bob@example.com" : "$::ROOM?join"}]
+    gc_room [gc_presence bob -jid $::BOB]
+    # Its question to that room stays open: nothing written is cleared after.
+    if {$at eq "asked"} {
+        c.conn feed [gc_call_invite $::ROOM/bob groupchat -id inv9 -room call@muc.example.com]
+    }
+    c.conn feed [j message -from carol@example.com/phone -to user@test.example.com -type chat {
+        j propose -ns urn:xmpp:jingle-message:0 -id one-to-one {
+            j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio
+        }
+    }]
+    c.groupcall start -allow_clear 1 -chat $chat
+    set steps {
+        asked { gc_answer_room call@muc.example.com there }
+        service {
+            foreach {ns payload} {
+                items {j item -jid conference.test.example.com}
+                info {j identity -category conference -type text}
+            } {
+                foreach w [lreverse [c.conn get_written]] {
+                    if {[xsearch $w query -ns http://jabber.org/protocol/disco#$ns -get node] eq ""} continue
+                    c.conn feed [j iq -type result -id [xsearch $w -get @id] -from [xsearch $w -get @to] {
+                        j query -ns http://jabber.org/protocol/disco#$ns $payload
+                    }]
+                    break
+                }
+            }
+        }
+        entering {
+            set to [gc_last_join]
+            if {$to ne ""} {
+                set call [jid bare $to]
+                c.conn feed [gc_presence [jid resource $to] -room $call -self 1 \
+                    -jid user@test.example.com/res -role moderator -affiliation owner -codes 201]
+            }
+        }
+        form { if {$to ne ""} { gc_owner_reply $call [gc_owner_form] } }
+        config { if {$to ne ""} { gc_owner_reply $call "" } }
+    }
+    if {$at ne "asked"} { set steps [dict remove $steps asked] }
+    if {$at ne "service"} { set steps [dict remove $steps service] }
+    set given 0
+    dict for {step script} $steps {
+        if {$step eq $at} { eval $how; set given 1 }
+        eval $script
+    }
+    update
+    if {!$given} { error "$at never came" }
+    set made [expr {$to ne ""}]
+    set left 0
+    if {$made} {
+        foreach w [gc_written_to $call] {
+            if {[dict get $w tag] eq "presence" && [xsearch $w -get @type] eq "unavailable"} { set left 1 }
+        }
+    }
+    set muji 0
+    foreach w [c.conn get_written] {
+        if {[dict get $w tag] eq "presence" && [xsearch $w muji -ns $::NS_MUJI -get node] ne ""} { incr muji }
+    }
+    set invites [llength [lmap w [c.conn get_written] {
+        if {[dict get $w tag] ne "message" || ![llength [xsearch $w invite -ns urn:xmpp:call-invites:0]]} continue
+        set w
+    }]]
+    list [lmap e [gc_event_args <StartFailed>] { dict get $e -reason }] [llength [gc_event_args <Started>]] \
+        $invites $muji [expr {$made && [c.groupcall in_call -jid $call]}] [expr {$made == $left}]
+}
+
+foreach at {asked service entering form config} {
+    test groupcall-start-dropped-by-answering-a-call-$at \
+        "a one-to-one call answered while a group call is being started (at: $at): the group call does not come up beside it, no invite and no <muji/> go out, a room made meanwhile is left, and <StartFailed> says why" \
+        {*}$groupcall_env -body {
+            gc_dropped_start $at { c calls accept -sid one-to-one }
+        } -result {{{another call was answered}} 0 0 0 0 1}
+
+    test groupcall-start-dropped-by-leave-$at \
+        "groupcall leave on the chat gives up a group call being started there (at: $at)" \
+        {*}$groupcall_env -body {
+            gc_dropped_start $at { c.groupcall leave -jid $chat }
+        } -result {left 0 0 0 0 1}
+}
+
+test groupcall-start-dropped-by-placing-a-call {a one-to-one call placed while a group call is being started: the group call does not come up} \
+    {*}$groupcall_env -body {
+        gc_dropped_start form { c calls start -to carol@example.com }
+    } -result {{{another call was started}} 0 0 0 0 1}
+
+test groupcall-start-dropped-by-a-lost-stream {the stream lost while a group call is being started: it does not come up on the next one} \
+    {*}$groupcall_env -body {
+        gc_dropped_start asked { c bus publish <Disconnect> }
+    } -result {disconnected 0 0 0 0 1}
+
+test groupcall-start-again-gives-one-call {start twice in a chat, then both rooms made: one call, one invite; another chat's leave does not touch it} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB]
+        set rooms {}
+        foreach n {1 2} {
+            c.groupcall start -allow_clear 1 -chat $ROOM?join
+            lappend rooms [gc_last_join]
+        }
+        c.groupcall leave -jid bob@example.com
+        foreach to $rooms {
+            set call [jid bare $to]
+            c.conn feed [gc_presence [jid resource $to] -room $call -self 1 \
+                -jid user@test.example.com/res -role moderator -affiliation owner -codes 201]
+            gc_owner_reply $call [gc_owner_form]
+            gc_owner_reply $call ""
+        }
+        list [llength [gc_event_args <Started>]] [llength [gc_event_args <StartFailed>]] \
+            [lmap to $rooms { c.groupcall in_call -jid [jid bare $to] }]
+    } -result {1 0 {0 1}}
+
+test groupcall-join-dropped-by-answering-a-call {a one-to-one call answered while a hosted call's room is being entered: the join goes no further, and the room is left} \
+    {*}$groupcall_env -body {
+        gc_room [gc_presence bob -jid $BOB]
+        c.conn feed [j message -from carol@example.com/phone -to user@test.example.com -type chat {
+            j propose -ns urn:xmpp:jingle-message:0 -id one-to-one {
+                j description -ns urn:xmpp:jingle:apps:rtp:1 -media audio
+            }
+        }]
+        c.groupcall join -allow_clear 1 -jid call@muc.example.com -chat $ROOM?join
+        c calls accept -sid one-to-one
+        gc_in_hosted call@muc.example.com
+        list [lmap e [gc_event_args <Left>] { dict get $e -reason }] [c.groupcall in_call -jid call@muc.example.com] \
+            [gc_muji_written] [xsearch [lindex [gc_written_to call@muc.example.com] end] -get @type]
+    } -result {{{another call was answered}} 0 {} unavailable}

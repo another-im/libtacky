@@ -179,6 +179,9 @@ USERS=(
   "cfga:cfgapass"
   "cfgb:cfgbpass"
   "cfgc:cfgcpass"
+  # test_room_first_line.tcl: the rooms' owner and the one who writes early.
+  "firsta:firstapass"
+  "firstb:firstbpass"
   # test_bookmarks_autojoin.tcl: the bookmarker and the rooms' owner.
   "bmauto:bmautopass"
   "bmowner:bmownerpass"

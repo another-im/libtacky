@@ -28,9 +28,9 @@ proc ::tacky::http::Verb {verb method argv} {
         return -code error -level 2 -errorcode {TCL WRONGARGS} $usage
     }
     set known {-path -headers -timeout-ms -max-bytes -ca-file -tls-overrides -proxy -progress -command}
-    if {$method ne "GET"} { lappend known -body -type }
+    if {$method ne "GET"} { lappend known -body -type -secret-body }
     set o [dict create -path "" -headers {} -timeout-ms 0 -max-bytes 0 -ca-file "" \
-        -tls-overrides {} -proxy "" -progress "" -command "" -body "" -type ""]
+        -tls-overrides {} -proxy "" -progress "" -command "" -body "" -type "" -secret-body 0]
     set given {}
     foreach {option value} [lrange $argv 1 end] {
         if {$option ni $known} {
@@ -53,7 +53,8 @@ proc ::tacky::http::Verb {verb method argv} {
         path [dict get $o -path] type [dict get $o -type] body [dict get $o -body] \
         headers [dict get $o -headers] timeout_ms [dict get $o -timeout-ms] \
         max_bytes [dict get $o -max-bytes] ca_file [dict get $o -ca-file] \
-        tls_overrides [dict get $o -tls-overrides] proxy [dict get $o -proxy]]
+        tls_overrides [dict get $o -tls-overrides] proxy [dict get $o -proxy] \
+        secret_body [dict get $o -secret-body]]
     set Verbs($id) [dict create command [dict get $o -command] progress [dict get $o -progress] \
         path [if {$method eq "GET"} {dict get $o -path}]]
     return $id

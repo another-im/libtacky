@@ -41,7 +41,8 @@
 #   $transfer request -method GET|PUT|POST -url U ?-file PATH? ?-body TEXT? \
 #       ?-type MIME? ?-headers {name value ...}? ?-timeout MS? ?-max-bytes N? \
 #       ?-progress CMD? ?-redirect-allowed CMD? ?-acc JID? ?-public 0|1? \
-#       ?-sealed 0|1? ?-offset N? ?-if-range V? ?-route R? -command CMD
+#       ?-sealed 0|1? ?-offset N? ?-if-range V? ?-route R? \
+#       ?-secret-body 0|1? -command CMD
 #                                                             -> a token
 #   $transfer cancel $token       stops it; -command runs with error/cancelled
 #   $transfer forget $token       stops it silently (a module's destructor)
@@ -88,6 +89,11 @@
 # host as with `host`; the other backends ignore it. Its rules are the host
 # backend's: -public and an account's proxy refused, the redirect judged by
 # the caller from done's `url`.
+#
+# -secret-body 1 says -body is a secret (tacky/http's `secret_body`): kept
+# from a redirect's other origin and from a certificate only an exception let
+# through. Only the builtin backend can keep that: elsewhere the host's fetch
+# makes the request by its own rules.
 #
 # -redirect-allowed is called as `{*}$CMD $url` with each redirect's
 # resolved URL before it is followed, and a false answer ends the transfer
@@ -189,7 +195,7 @@ tacky::type tacky_transfer {
     method request {args} {
         array set o [list -method "" -url "" -file "" -body "" -type "" -headers {} \
             -timeout $DEFAULT_TIMEOUT_MS -max-bytes 0 -progress "" -command "" \
-            -redirect-allowed "" -acc "" -public 0 -sealed 0 -offset 0 -if-range "" -route ""]
+            -redirect-allowed "" -acc "" -public 0 -sealed 0 -offset 0 -if-range "" -route "" -secret-body 0]
         foreach {k v} $args {
             if {![info exists o($k)]} { error "transfer request: unknown option $k" }
             set o($k) $v
@@ -234,6 +240,9 @@ tacky::type tacky_transfer {
         if {![string is boolean -strict $o(-public)]} {
             error "transfer request: -public must be a boolean"
         }
+        if {![string is boolean -strict $o(-secret-body)]} {
+            error "transfer request: -secret-body must be a boolean"
+        }
         if {$o(-public) && $options(-backend) ne "builtin"} {
             error "a public-only transfer needs the builtin transfer backend"
         }
@@ -277,6 +286,7 @@ tacky::type tacky_transfer {
                 dict set spec tls_overrides [$self TlsOverrides $o(-acc)]
                 dict set spec proxy $route
                 dict set spec public [string is true $o(-public)]
+                dict set spec secret_body [string is true $o(-secret-body)]
                 # A refusal here (a bad URL, no thread) completes the request
                 # through its callback like any other failure, and from the
                 # event loop rather than from inside this call, so the

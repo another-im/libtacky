@@ -1474,6 +1474,18 @@ test https-exception-keeps-credentials-home {over a certificate only an exceptio
         [status $d7] [string match "*Authorization: Bearer x\r\n*" [dict get $d7 body]] [status $d8] [status $d9]
 } -result {{1 1 1 1} 200 1 200 {{"a":1}} 200 1 200 200}
 
+test https-exception-keeps-json-secrets-home {over such a certificate a JSON body with an OAuth secret and a body the spec calls secret end the transfer too} -constraints tlsServer -setup reset -body {
+    set sha [dict get [run [list url [surl /hello]]] certificate sha256]
+    set exc [list [dict create host localhost ignore_until [expr {[clock seconds] + 60}] ignore_sha256 $sha]]
+    set refused "the server's certificate is accepted only by an exception; no credential is sent over it"
+    lmap more {
+        {body {{"a":{"code":"x"}}} type application/json} {body opaque secret_body 1} {body opaque}
+    } {
+        set d [run [list method POST url [surl /echo] tls_overrides $exc {*}$more]]
+        expr {[err $d] eq $refused ? "refused" : [status $d]}
+    }
+} -result {refused refused 200}
+
 test https-other-failures-carry-no-certificate {a failure that is not a certificate has no report} -constraints tlsServer -setup reset -body {
     set d [srun [list url [surl /truncate]]]
     list [status $d] [dict exists $d certificate]

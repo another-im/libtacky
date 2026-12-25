@@ -369,23 +369,45 @@ test push-mute-lists-are-capped-at-1000-latest-first \
             [llength [::tacky_push::Latest {{0 b} {0 a} {7 c}}]] [::tacky_push::Latest {{0 b} {0 a} {7 c}}]
     } -result {1000 {u1001 u1000} u2 3 {c a b}}
 
-test push-mute-a-room-muted-with-mentions-goes-on-the-mentions-list \
-    {chats mute -mentions 1 on a room sends it as apushMentionsOnly with our nick for the time; -mentions 0 as apushMuted until its end} \
+test push-mute-a-room-muted-with-mentions-for-a-time \
+    {chats mute -mentions 1 on a room for a time: one on mentions only after it is on apushMentionsOnly throughout; one on every message is on no list, as the field has no end to give and the server would go on dropping its messages; without an end it is on it; -mentions 0 is apushMuted until its end, and so is a contact's mute} \
     {*}$mute_common -body {
-        set until [expr {[clock seconds] + 3600}]
-        $::_client bookmarks item -jid some@conf.example.com -nick bob
-        $::_client bookmarks item -jid quiet@conf.example.com -nick bob
-        $::_client notify set -chat some@conf.example.com?join -muted 0
-        $::_client notify set -chat quiet@conf.example.com?join -muted 0
+        foreach r {some loud ever quiet} { $::_client bookmarks item -jid $r@conf.example.com -nick bob }
+        $::_client notify set -chat some@conf.example.com?join -muted 1 -mentions 1
+        foreach r {loud ever quiet} { $::_client notify set -chat $r@conf.example.com?join -muted 0 }
         $::_client chats mute -jid some@conf.example.com?join -until 3600 -mentions 1
+        $::_client chats mute -jid loud@conf.example.com?join -until 3600 -mentions 1
+        $::_client notify set -chat ever@conf.example.com?join -muted 1 -mentions 1
         $::_client chats mute -jid quiet@conf.example.com?join -until 3600 -mentions 0
+        $::_client chats mute -jid al@example.com -until 3600
         $::_client conn clear
         apush_target tok
         lassign [lindex [mute_enables] end] node fields
-        list [string map [list [dict get [$::_client notify ownLevel quiet@conf.example.com?join] until] UNTIL] \
-                [mute_field $fields apushMuted]] \
-            [mute_field $fields apushMentionsOnly]
-    } -result {{{quiet@conf.example.com UNTIL}} {{some@conf.example.com bob}}}
+        list [lsort [lmap m [mute_field $fields apushMuted] { list [lindex $m 0] [expr {[lindex $m 1] > [clock seconds] + 3000}] }]] \
+            [lsort [mute_field $fields apushMentionsOnly]]
+    } -result {{{al@example.com 1} {quiet@conf.example.com 1}} {{ever@conf.example.com bob} {some@conf.example.com bob}}}
+
+test push-mute-a-louder-level-goes-at-once \
+    {with a quiet spell of a minute: a chat muted waits it out; unmuted, and a room taken from nothing to mentions, the enable goes at once} \
+    {*}$mute_common -body {
+        $::_client bookmarks item -jid room@conf.example.com -nick bob
+        $::_client notify set -chat room@conf.example.com?join -muted 1 -mentions 0
+        $::_client notify set -chat al@example.com -muted 1
+        apush_target tok
+        mute_quiet
+        foreach iq [$::_client conn get_written] { catch {$::_client conn feed [j iq -type result -id [xsearch $iq -get @id]]} }
+        set owner [$::_client cget -owner]
+        $owner setting set -key push_mute_debounce_ms -value 60000
+        set out {}
+        foreach set_ {{-chat bea@example.com -muted 1} {-chat al@example.com -muted 0} {-chat room@conf.example.com?join -muted 1 -mentions 1}} {
+            $::_client conn clear
+            $::_client notify set {*}$set_
+            mute_quiet
+            lappend out [llength [mute_enables]]
+            foreach iq [$::_client conn get_written] { catch {$::_client conn feed [j iq -type result -id [xsearch $iq -get @id]]} }
+        }
+        set out
+    } -result {0 1 1}
 
 test push-mute-a-lapsed-room-mute-goes-back-to-the-room-level \
     {a room on every message whose timed mute has passed is off both lists again (every message pushed), and one on mentions only is back on apushMentionsOnly} \

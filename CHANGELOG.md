@@ -66,6 +66,10 @@ Added
   history and are not told. It takes a MUX that marks the copy `<store/>`
   (after 0.4.0-rc1).
 - **`mucservice`: a session can be let into a room without being shown its crowd.** `alone 1` in the member dict that a backend's `admit` answers has that session get its own occupant's presence and no other's, at the join and later; messages, reactions and chat states are not affected. It is each session's own, taken anew at every join. Without the key nothing on the wire differs. (tacky/xmpp/mucservice/README.md, "Alone")
+- `groupcall leave` with a chat gives up the call being started there (`<StartFailed>` with reason `left`).
+- `Attachment.outside`: the file's name, size and type came from outside the encryption (OMEMO 0.3); a host shows the name as unconfirmed.
+- `MuxInvite.hats`: the hats an invite link gives, in `mux invite`, `mux invites` and a meeting's link (issue #163). 1.5.0-rc1 does not say them either.
+- `MuxPreview.grant` and `MuxPreview.hats`: what a link makes of who joins by it, once the service sends it; empty until then.
 
 Security
 - **A build without Megolm sends nothing in the clear into a chat that was
@@ -92,6 +96,22 @@ Security
 - Known limit: a sealed reaction changed or taken back later in the clear (on
   a device before 1.5.0-rc2, or in a chat whose encryption was switched off
   since) stays as it was for those who read the sealed one.
+- Beside an OMEMO 0.3 ciphertext a server could give an encrypted file a preview picture, a description, a hash, a date and dimensions of its own, add a second file, make a file of sealed words or of a link, and name you in a mention. A file's name, size, type and length (and the animation mark) are now all that is read there, and only for a file whose address is in the sealed text (issue #160). 1.5.0-rc1 has the fault too.
+- The hint of a spoiler beside an OMEMO 0.3 ciphertext is not read any more, only that the message is one: it is free text a server could write.
+- A room invitation written beside a ciphertext (OMEMO 0.3 or 2, OpenPGP) no longer takes the place of the sealed words. 1.5.0-rc1 has the fault too.
+
+Changed
+- `shared audience` asks the server, and both it and `set_audience` say in `source` whose word the answer is: `server`, or `device` for
+  this device's own last choice.
+- `http request` takes `secret_body`: the body is a secret and is held to the same two rules, whatever it looks like. The library's own
+  token requests use it, a call server's OpenID exchange too: that one is no longer sent over a certificate accepted only by an exception.
+- **Reading messages costs what it did in 1.4 again.** 1.5 had come to spend about a fifth more time on each message of the archive than 1.4.6;
+  the lookup of a node's children (`xsearch`), which every module makes many times a message, is done by the core extension now, 4 to 6
+  times as fast. Drawing the chat list takes about half the time of 1.4.6.
+- A refused upload slot (`slot refused: CONDITION`) carries the service's words after it, so an app can say that the storage for files is full.
+- `message <EditRefused>` says what was refused in `change`: `edit`, `retract` or `reaction` (the last two are new). A host that shows its
+  own words for it reads `change` first.
+- `ox ensure` and `ox backup` answer {OX OFFLINE} whenever there is no connection, or it goes meanwhile, as `ox restore` does.
 
 Fixed
 - A device of the user's own that they had not verified could shut their
@@ -235,6 +255,43 @@ Fixed
   `none`; the level the chat had here was then not carried over, and a room on
   "all messages" fell to mentions. (1.5.0-rc1 has the fault with such a
   service.)
+- **A reaction changed or taken back while off line is no longer undone by the server's archive.** After a reconnect the archive's copy of
+  our earlier reaction could take the place of the newer one, which then never left. The change is shown and sent; a later one from
+  another device of ours still wins. (Also in 1.5.0-rc1, for a reaction waiting for its keys.)
+- **A link corrected away before its message left no longer goes out as a preview.** A message whose preview was still being fetched,
+  corrected to words without the link, carried the page's title and picture all the same. (Also in 1.5.0-rc1.)
+- What waits in a room's private chat (a message not sent yet, a reaction) goes with it when the other person changes their nick; the
+  reaction was dropped. (Also in 1.5.0-rc1.)
+- A message written right after an open room was made private (by us with `muc set_config`, or by another owner) went out unencrypted, judged by what the room was before. It now waits until the room has described itself and goes encrypted. 1.5.0-rc1 and 1.4.6 have the fault too. (#158)
+- A group call being started did not know of another call: a one-to-one call answered or placed before its room was made got the group call beside it, with an invite sent and the microphone open. The start is now given up, a room already made is left with nobody invited, and `<StartFailed>` says why. The same for a MUX voice channel whose join was not answered yet. 1.5.0-rc1 and 1.4.6 have the fault too. (#164)
+- A group call being started no longer comes up on the next connection when the stream was lost meanwhile, and two starts in one chat make one call.
+- **`shared set_audience` takes the right to read from everyone not chosen, whichever device gave it.** It took away only the readers
+  this device had noted, answered success, and one allowed on another device read on. It now goes by the server's own list of both nodes
+  (the items' and the bytes') and is an error when either cannot be read or changed. (Also in 1.5.0-rc1 and 1.4.6.)
+- **A sign-in code in a JSON body is kept from a redirect's other host and from a certificate accepted only by an exception**, as one in
+  a form body was. (Also in 1.5.0-rc1 and 1.4.6.)
+- **A link, a code or an invitation whose address holds an invisible character or a text-direction override is refused**, in
+  `account parse_uri` for every action and wherever else an address is read from one. (Also in 1.5.0-rc1 and 1.4.6.)
+- **A second device no longer destroys a room the first has just made.** Openfire tells every session of the account that enters a room not
+  configured yet that it made it (201), and the library, taking its own automatic join for the maker, gave the room up, which destroys it.
+  It does so now only when neither the room's own answer nor anybody in it says that the room was there. (Also in 1.5.0-rc1.)
+- After a server's clean restart the rooms are joined at once. They stood still for a minute: each had been asked what it is while the old
+  connection was closing, and the question was not repeated on the new one.
+- A message's text styling is worked out once, not some five times as it comes in, is listed and counted; it was most of what a long message
+  cost. A message names at most 64 files by XEP-0066, as by the other ways.
+- Adding somebody whose contact request waits approves it too. On a server without pre-approval (Openfire) it stayed unanswered, and the two
+  were contacts one way only.
+- **On Openfire the first of the messages that came while you were away was not shown.** It was stored, but the server gives its offline copy
+  and its archive's times a millisecond or two apart, and the chat stopped at a gap in the history that was none. (Also in 1.5.0-rc1.)
+- **A retraction that could not leave no longer shows the message as taken back.** Where nobody can read the retraction (OpenPGP; OMEMO with
+  `retract_hint` off; Megolm) or the room does not take us, the message reads again as before and the host is told. In a Megolm chat a
+  message reads as retracted once the redaction went.
+- A reaction that was refused, or waited and could not leave, is put back with a word: `message <EditRefused>`.
+- A message built so that the connection ended each time it was read, and with it every sign-in, as the archive brings it back, is skipped
+  now like any other over the limits. A request whose answer is too large to read fails at once, as a passing fault. (Issue #157, a part.)
+- A room muted for some hours, mentions kept, could stay silent long after the time was up while the app was closed: the server's list has no
+  end for such a room. It is not put on the list now, and the device leaves its pushes out until the end. (Also in 1.5.0-rc1 and 1.4.6.)
+- A chat unmuted, or made louder, just before the app is closed is told to the server at once, not two seconds later.
 
 Tests
 - The gate builds the default set too, as a third lane beside the two with

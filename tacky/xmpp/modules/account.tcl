@@ -2252,7 +2252,7 @@ tacky::type tacky_account {
         if {![llength $via] && $route ne ""} { set via [list -route $route] }
         if {[catch {
             $options(-owner) http request -method POST -url $endpoint {*}$via \
-                -type application/x-www-form-urlencoded -body $body \
+                -type application/x-www-form-urlencoded -body $body -secret_body 1 \
                 -headers {Accept application/json} \
                 -command [mymethod TokenAnswer $command $onerror] -onerror $onerror
         } err]} {
@@ -2500,10 +2500,7 @@ tacky::type tacky_account {
                 if {$action ne "login"} {
                     error "not a device sign-in link (query type is \"$action\", not login)"
                 }
-                set raw [dict get $u jid]
-                if {![jid valid $raw]} { error "the link names no account" }
-                set address [jid norm [jid bare $raw]]
-                if {![jid valid-account $address]} {
+                if {[catch {::tacky::LinkJid [dict get $u jid] 1} address] || ![jid valid-account $address]} {
                     error "the link names no account"
                 }
                 set out [dict create jid $address token "" ua "" mech "" ws "" \
@@ -2590,18 +2587,6 @@ tacky::type tacky_account {
         vcard         {}
     }
 
-    # Whether a link's address, decoded and prepared, is one (RFC 5122
-    # 2.8.1: it must conform once decoded). Beyond `jid valid`: a %3F
-    # decoded after the domain would be read as Tacky's own ?query
-    # (jid.tcl) and the domain named alone, and `jid valid` lets a `:`
-    # into a domain, so host:5222 passed with the port in it (5.2: no
-    # ports; RFC 7622 3.2: a `:` only inside an IPv6 literal).
-    proc LinkAddress {address} {
-        if {![jid valid $address] || [jid query $address] ne ""} { return 0 }
-        set domain [jid domain $address]
-        expr {[string first : $domain] < 0 || [regexp {^\[[0-9A-Fa-f:.]+\]$} $domain]}
-    }
-
     proc LinkUri {uri} {
         set u [::tacky::XmppUri $uri]
         set action [dict get $u action]
@@ -2625,11 +2610,11 @@ tacky::type tacky_account {
                     dict set out username [jid username $address]
                     dict set out domain [jid domain $address]
                 } else {
-                    if {$raw eq "" || ![jid valid $raw] || [jid resource $raw] ne ""
-                            || ![regexp {^[[:alnum:]-]+(\.[[:alnum:]-]+)*$} $raw]} {
+                    if {[catch {::tacky::LinkJid $raw} address]
+                            || ![regexp {^[[:alnum:]-]+(\.[[:alnum:]-]+)*$} $address]} {
                         error "the link names no server"
                     }
-                    dict set out domain [string tolower $raw]
+                    dict set out domain $address
                 }
             }
             roster {
@@ -2645,12 +2630,9 @@ tacky::type tacky_account {
                 if {![dict exists $QueryKeys $action]} {
                     error "not a link libtacky reads (query type is \"$action\": login, register, roster or one of XEP-0147's registry)"
                 }
-                set raw [dict get $u jid]
-                if {$raw eq "" || [catch {jid norm $raw} address] || ![LinkAddress $address]} {
+                set bare [expr {$action in {join invite subscribe unsubscribe remove vcard trust-message}}]
+                if {[catch {::tacky::LinkJid [dict get $u jid] $bare} address]} {
                     error "the link names no address"
-                }
-                if {$action in {join invite subscribe unsubscribe remove vcard trust-message}} {
-                    set address [jid bare $address]
                 }
                 dict set out jid $address
                 dict set out domain [jid domain $address]
@@ -2668,10 +2650,16 @@ tacky::type tacky_account {
                     dict set kept $k $v
                 }
                 if {$action eq "invite" && [dict exists $kept jid]} {
-                    if {[catch {jid norm [dict get $kept jid]} who] || ![LinkAddress $who]} {
+                    if {[catch {::tacky::LinkJid [dict get $kept jid] 1} who]} {
                         error "the link's invitee is no address"
                     }
-                    dict set kept jid [jid bare $who]
+                    dict set kept jid $who
+                }
+                if {$action eq "message" && [dict exists $kept from]} {
+                    if {[catch {::tacky::LinkJid [dict get $kept from]} who]} {
+                        error "the link's sender is no address"
+                    }
+                    dict set kept from $who
                 }
                 dict set out params $kept
                 return $out

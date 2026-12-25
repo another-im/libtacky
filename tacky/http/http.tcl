@@ -85,7 +85,8 @@
 #   tacky::http::cancel ID
 #
 #   OPTIONS: -headers {NAME VALUE ..} -timeout-ms MS -max-bytes N
-#            -ca-file PEM -tls-overrides LIST -proxy P -progress CB
+#            -ca-file PEM -tls-overrides LIST -proxy P -secret-body 0|1
+#            -progress CB
 #
 # CB is called once as `{*}CB DONE`, DONE the done dict above (a download to
 # a file with `path` added); -progress as `{*}CB {received N total N}`. IDs
@@ -104,7 +105,7 @@
 # tacky::core::net::tls channel whose certificate passed only by the
 # user's exception (`-ignore-sha256` until `-ignore-until`, the one leaf the user was shown, unverified; a pin does not count), a request that
 # would send a credential (an Authorization, Proxy-Authorization or Cookie
-# header, or a text body carrying an OAuth secret) ends with "the server's
+# header, or a text body that is a secret) ends with "the server's
 # certificate is accepted only by an exception; no credential is sent over
 # it" before any of it goes out, as the XMPP session keeps to channel-bound
 # mechanisms on such a stream (connect.tcl).
@@ -149,7 +150,7 @@ namespace eval ::tacky::http {
     variable PROGRESS_MS 200
     # The exception rule (connect.tcl): the caller's headers that are
     # credentials, lower case, and the done error of a request carrying
-    # one, or an OAuth secret, over a certificate only an exception let
+    # one, or a secret body, over a certificate only an exception let
     # through.
     variable CREDENTIAL_HEADERS {authorization proxy-authorization cookie}
     variable EXCEPTION_ONLY "the server's certificate is accepted only by an exception; no credential is sent over it"

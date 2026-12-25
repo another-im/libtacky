@@ -16,7 +16,7 @@
 #
 #   tacky http request  -method GET|POST|PUT -url U ?-headers {name value ...}?
 #       ?-body TEXT? ?-type MIME? ?-timeout_ms MS? ?-acc JID? ?-proxy SOCKS5?
-#       ?-id ID? -command CB ?-onerror ECB?
+#       ?-secret_body 0|1? ?-id ID? -command CB ?-onerror ECB?
 #         -> {status N body TEXT url U}: any completed exchange, any status
 #            (the caller judges it), the body as text, a mebibyte at most.
 #   tacky http upload   -id ID -url U ?-method PUT|POST? (-path FILE | -data BYTES)
@@ -113,8 +113,9 @@
 #   (when -type is empty); the header itself is the client's to write.
 # - Under a certificate only an exception of the account's let through (a
 #   pin does not count), a request or upload that would send a credential
-#   (an Authorization, Proxy-Authorization or Cookie header, or a body with
-#   an OAuth secret: the SSO broker's code exchange) fails with "the
+#   (an Authorization, Proxy-Authorization or Cookie header, or a text
+#   body that is a secret: -secret_body, or one with an OAuth secret, the
+#   SSO broker's code exchange) fails with "the
 #   server's certificate is accepted only by an exception; no credential is
 #   sent over it" before any of it goes out: tacky/http's exception rule,
 #   the session's own (session/sasl.tcl, R3).
@@ -174,7 +175,8 @@ tacky::type tacky_http {
     # of an OAuth sign-in for an account not made yet (transfer.tcl).
     method request {args} {
         array set o [$self Options request {-method GET -url "" -headers {} -body ""
-            -type "" -timeout_ms "" -acc "" -id "" -proxy "" -route ""} $args]
+            -type "" -timeout_ms "" -acc "" -id "" -proxy "" -route "" -secret_body 0} $args]
+        if {![string is boolean -strict $o(-secret_body)]} { error "http request: -secret_body must be a boolean" }
         if {$o(-timeout_ms) eq ""} { set o(-timeout_ms) $DEFAULT_TIMEOUT_MS }
         $self Check request o
         # Raises on what is no proxy: never a request sent around it.
@@ -183,7 +185,8 @@ tacky::type tacky_http {
         $self Start request $o(-id) "" "" $o(-command) $o(-onerror) 0 \
             -method $o(-method) -url $o(-url) -headers $o(-headers) \
             -body $o(-body) -type $o(-type) -timeout $o(-timeout_ms) \
-            -max-bytes $MAX_BODY -acc $o(-acc) -route $o(-route)
+            -max-bytes $MAX_BODY -acc $o(-acc) -route $o(-route) \
+            -secret-body $o(-secret_body)
         return
     }
 

@@ -293,11 +293,10 @@ tacky::type tacky_stickers {
             if {[catch {::tacky::XmppUri $uri} parsed]} {
                 error "stickers $who: $parsed"
             }
-            set from [dict get $parsed jid]
             set params [dict get $parsed params]
             set node [dict getdef $params node ""]
             set item [dict getdef $params item ""]
-            if {[dict get $parsed action] ne "pubsub" || ![jid valid $from]
+            if {[dict get $parsed action] ne "pubsub" || [catch {::tacky::LinkJid [dict get $parsed jid]} from]
                     || $node eq "" || $item eq ""} {
                 error "stickers $who: not a pubsub item URI (xmpp:JID?pubsub;action=retrieve;node=...;item=...): $uri"
             }

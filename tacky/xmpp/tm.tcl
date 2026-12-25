@@ -129,7 +129,10 @@ proc ::tacky::tm::parse_uri {u} {
     if {![regexp {^encryption=(.+)$} [lindex $pairs 0] -> encryption]} {
         error "a trust message URI whose first pair is not its encryption"
     }
-    set owner [dict create jid [::tacky::XmppUriPathJid $jid] trust {} distrust {}]
+    if {[catch {::tacky::LinkJid [::tacky::XmppUriPathJid $jid]} jid]} {
+        error "a trust message URI that names no JID"
+    }
+    set owner [dict create jid $jid trust {} distrust {}]
     foreach p [lrange $pairs 1 end] {
         if {![regexp {^(trust|distrust)=([0-9A-Fa-f]+)$} $p -> kind hex] || [string length $hex] % 2} {
             error "a trust message URI with a pair that is no key: $p"

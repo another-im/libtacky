@@ -694,6 +694,17 @@ tacky::type tacky_muc {
         if {[llength $actions]} {
             set RejoinTimer [tacky::clock after idle [mymethod Rejoin $StreamSerial $actions]]
         }
+        # A room asked what it is on the old session, whose answer went with
+        # it: asked again now, not when the request's clock runs out. A join
+        # that waits for it (JoinIfExists) stood still for that minute, as
+        # every autojoin room did after a server's clean restart (put out
+        # with 332, asked at once into the closing stream).
+        foreach roomJid [array names Rooms] {
+            if {[dict get $Rooms($roomJid) joined] || [dict get $Rooms($roomJid) leaving]
+                    || ![dict get $Rooms($roomJid) infoPending]} continue
+            dict set Rooms($roomJid) infoPending 0
+            $self FetchRoomInfo $roomJid
+        }
         set stale {}
         foreach roomJid [array names Rooms] {
             if {[dict get $Rooms($roomJid) joined]} {
@@ -1296,6 +1307,7 @@ tacky::type tacky_muc {
     # room says its configuration changed. Each answer is told as
     # <RoomInfo> and kept for room_info.
 
+    variable InfoAskSeq 0
     method FetchRoomInfo {roomJid} {
         if {![info exists Rooms($roomJid)]} return
         # A hidden room (JoinHidden) is tacky's own: nothing it says about
@@ -1303,14 +1315,17 @@ tacky::type tacky_muc {
         if {[info exists Hidden($roomJid)]} return
         if {[dict get $Rooms($roomJid) infoPending]} return
         dict set Rooms($roomJid) infoPending 1
+        dict set Rooms($roomJid) infoAsk [incr InfoAskSeq]
         $client iq request -type get -to $roomJid \
             -payload [j query -ns http://jabber.org/protocol/disco#info] \
-            -command [mymethod OnRoomInfo $roomJid [dict get $Rooms($roomJid) serial]]
+            -command [mymethod OnRoomInfo $roomJid [dict get $Rooms($roomJid) serial] $InfoAskSeq]
     }
 
-    method OnRoomInfo {roomJid serial stanza} {
+    method OnRoomInfo {roomJid serial ask stanza} {
+        # (one asked again on a new session: only that answer counts)
         if {![info exists Rooms($roomJid)]
-                || [dict get $Rooms($roomJid) serial] != $serial} return
+                || [dict get $Rooms($roomJid) serial] != $serial
+                || [dict getdef $Rooms($roomJid) infoAsk 0] != $ask} return
         dict set Rooms($roomJid) infoPending 0
         $self TakeRoomInfo $roomJid $stanza
         $self InfoSettled $roomJid $serial
@@ -2486,6 +2501,15 @@ tacky::type tacky_muc {
         $self emit muc <Error> -jid $roomJid -error $condition -stanza $stanza
     }
 
+    # Whether anything says that a room we joined as existing was there
+    # before our presence: its disco#info answered, or somebody (another
+    # session of ours too) was in it. Openfire says 201 to whoever joins a
+    # room not configured yet, and giving that up destroys it: the room our
+    # other device had made a moment before (its bookmark came first).
+    method RoomWasThere {roomJid} {
+        expr {[dict get $Rooms($roomJid) info fetched] || [dict size [dict get $Rooms($roomJid) occupants]] > 0}
+    }
+
     # JoinIfExists' presence made the room (201): its disco#info did not
     # say that it was not there (no answer, a service still starting). The
     # room is given up as XEP-0045 10.1.3 has it, its first configuration
@@ -3483,8 +3507,8 @@ tacky::type tacky_muc {
     #           room is is not known yet: a room never seen before
     #           (SeenBefore) whose disco#info, asked by the join, is still
     #           out, since it may be a MUX room that takes nothing in the
-    #           clear (mux-0 6.4), or one we made whose configuration is
-    #           on its way (SubmitOut). iq's timeout bounds it, and an
+    #           clear (mux-0 6.4), or one whose configuration is on its
+    #           way (SubmitOut) or has changed (ConfigChanged). iq's timeout bounds it, and an
     #           error or no answer lets the line go (since 1.5.0-rc1)
     #   refuse  we are on our way out of the room
     #   hold    as PmGate's
@@ -4282,7 +4306,7 @@ tacky::type tacky_muc {
         array set opts $args
         set opts(-onerror) [tacky_onerror $client muc set_config $opts(-command) $opts(-onerror)]
 
-        $self SubmitOut [jid norm $opts(-jid)]
+        $self SubmitOut [jid norm $opts(-jid)] $opts(-form)
         $client iq request -type set -to $opts(-jid) \
             -command [mymethod OnOwnerResult [jid norm $opts(-jid)] $opts(-command) $opts(-onerror)] \
             -payload [j query -ns http://jabber.org/protocol/muc#owner {
@@ -6144,8 +6168,12 @@ tacky::type tacky_muc {
         }
         if {201 in $codes && ![dict get $Rooms($roomJid) joined]
                 && [dict get $Rooms($roomJid) existing]} {
-            $self JoinMadeRoom $roomJid $nick $stanza
-            return
+            if {![$self RoomWasThere $roomJid]} {
+                $self JoinMadeRoom $roomJid $nick $stanza
+                return
+            }
+            # Not of our making: no <RoomCreated>, nothing to configure here.
+            set codes [lsearch -all -inline -not -exact $codes 201]
         }
         set occupant [$self ParseItem $mucX $nick $stanza]
         $self NoteGuestItem $roomJid $mucX
@@ -6990,23 +7018,26 @@ tacky::type tacky_muc {
     # disco#info is asked again on its next event.
     method ConfigChanged {roomJid codes} {
         if {[llength $codes] == 0} return
-        $self emit muc <ConfigChanged> -jid $roomJid -codes $codes
         set refetch 0
         foreach c $codes {
             if {$c == 104 || ($c >= 170 && $c <= 174)} { set refetch 1 }
         }
-        if {!$refetch} return
-        if {[info exists SubRooms($roomJid)]} {
+        if {$refetch && [info exists SubRooms($roomJid)]} {
             dict set SubRooms($roomJid) asked 0
             $self SubRoom $roomJid
         }
-        if {[info exists Rooms($roomJid)]} {
+        if {$refetch && [info exists Rooms($roomJid)]} {
             if {104 in $codes} {
                 dict set Rooms($roomJid) locked 0
                 dict set Rooms($roomJid) avatarCheck 1
             }
+            # An open room may be a private one now: a line waits for what
+            # it says of itself (LineGate; since 1.5.0-rc2), one the host
+            # writes on the event too.
+            if {[llength [$self RoomReasons $roomJid]]} { dict set Rooms($roomJid) infoWait 1 }
             $self FetchRoomInfo $roomJid
         }
+        $self emit muc <ConfigChanged> -jid $roomJid -codes $codes
     }
 
     method OnSubjectMessage {roomJid nick subjectText} {
@@ -7413,12 +7444,11 @@ tacky::type tacky_muc {
     method OnDirectInvite {stanza xNode} {
         # The room is the inviter's word: a room's bare JID, or no invite.
         set rawRoom [xsearch $xNode -get @jid]
-        if {![jid valid $rawRoom] || [jid username $rawRoom] eq ""
-                || [jid resource $rawRoom] ne "" || [jid query $rawRoom] ne ""} {
+        if {[catch {::tacky::InvitedRoom $rawRoom} roomJid] || [jid resource $rawRoom] ne ""
+                || [jid username $roomJid] eq ""} {
             jlog debug "muc: direct invite with no room JID (\"$rawRoom\") dropped"
             return
         }
-        set roomJid [jid norm $rawRoom]
         set inviterJid [xsearch $stanza -get @from]
         set reason [xsearch $xNode -get @reason]
         set password [xsearch $xNode -get @password]
@@ -7487,12 +7517,34 @@ tacky::type tacky_muc {
     # what the room is, on a MUX service whether its lobby is encrypted
     # (mux-0 4.3): the lines written from here on wait for the answer and
     # the disco#info after it (LineGate). One sent before the 201 was read
-    # counts too: the service takes them in order.
-    method SubmitOut {roomJid} {
+    # counts too: the service takes them in order. A later submit counts
+    # when its FORM makes the room a private one (MakesPrivate): a line
+    # written then went out in the clear by what the room was before (since
+    # 1.5.0-rc2).
+    method SubmitOut {roomJid {form ""}} {
         if {![info exists Rooms($roomJid)] || [info exists Hidden($roomJid)]
-                || ([dict get $Rooms($roomJid) joined] && ![dict get $Rooms($roomJid) locked])} return
+                || ([dict get $Rooms($roomJid) joined] && ![dict get $Rooms($roomJid) locked]
+                    && ![$self MakesPrivate $roomJid $form])} return
         dict set Rooms($roomJid) submitOut 1
         dict set Rooms($roomJid) infoWait 1
+    }
+
+    # Whether the owner's FORM makes the room members-only with its
+    # addresses shown, which it is not by what it says now. A field the form
+    # does not name stays as the room has it.
+    method MakesPrivate {roomJid form} {
+        set was [$self PrivacyOf $roomJid]
+        set members [dict get $was members_only]
+        set shown [dict get $was non_anonymous]
+        if {$members && $shown} { return 0 }
+        foreach f [dict getdef $form fields {}] {
+            set v [dict getdef $f value ""]
+            switch -- [dict getdef $f var ""] {
+                muc#roomconfig_membersonly { set members [expr {[lindex $v 0] in {1 true}}] }
+                muc#roomconfig_whois { set shown [expr {[lindex $v 0] eq "anyone"}] }
+            }
+        }
+        expr {$members && $shown}
     }
 
     # A configuration or an instant creation went through: what the room
@@ -8231,10 +8283,11 @@ tacky::type tacky_muc {
         # reactions answers not-acceptable): there is no row to fail, and
         # our set on the message goes back to what it was, told as message
         # <Reactions> (message RevertReaction, as a one-to-one bounce does).
-        if {![catch {$client message RevertReaction $chat $id} reverted] && $reverted} return
         set serr [stanza_error $stanza]
         set condition [dict get $serr condition]
         if {$condition eq "unknown"} { set condition delivery }
+        if {![catch {$client message RevertReaction $chat $id $condition \
+                [dict get $serr text]} reverted] && $reverted} return
         # A correction of ours refused (a gateway that cannot apply it, a
         # room that will not take it): the row back to what it said before
         # it (message RevertEdit), no row failed.
@@ -8822,8 +8875,7 @@ tacky::type tacky_muc {
         set opts(-onerror) [tacky_onerror $client muc join_by_link $opts(-command) $opts(-onerror)]
         set u [::tacky::muctoken::parse_uri $opts(-uri)]
         if {$u eq ""} { error "muc join_by_link: not an invite link (xmpp:room?join;password=TOKEN)" }
-        set room [jid norm [dict get $u room]]
-        if {![jid valid $room] || [jid resource $room] ne ""} {
+        if {[catch {::tacky::LinkJid [dict get $u room]} room] || [jid resource $room] ne ""} {
             error "muc join_by_link: the link names no room"
         }
         set nick $opts(-nick)

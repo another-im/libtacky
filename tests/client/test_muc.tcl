@@ -3280,6 +3280,80 @@ test muc-join-if-exists-clock-moves-arm-no-timer-before-the-presence \
         }
     } -result {{{} {} 1} ok {} 1}
 
+test muc-join-if-exists-asks-again-on-a-fresh-session \
+    {a join waiting for the room's disco#info when the session ends: the new session asks it again at once, the answer joins, and what comes late for the first question changes nothing} \
+    {*}$muc_common \
+    -body {
+        set room room@muc.example.com
+        set asks [list apply {{room} {
+            lmap st [c.conn get_written] {
+                if {[dict get $st tag] ne "iq" || [xsearch $st -get @to] ne $room
+                        || ![llength [xsearch $st query -ns http://jabber.org/protocol/disco#info]]
+                        || [xsearch $st query -get @node] ne ""} continue
+                xsearch $st -get @id
+            }
+        }} $room]
+        muc_join_if_exists_watched $room
+        set first [{*}$asks]
+        c.conn clear
+        c.conn fire_ready 0
+        update
+        set again [{*}$asks]
+        set out [list [llength $first] [llength $again] [muc_join_presences $room]]
+        c.conn feed [j iq -type error -id [lindex $first 0] -from $room {
+            j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+        lappend out [muc_join_presences $room]
+        c.conn feed [j iq -type result -id [lindex $again 0] -from $room {
+            j query -ns http://jabber.org/protocol/disco#info {
+                j identity -category conference -type text
+                j feature -var http://jabber.org/protocol/muc
+            }
+        }]
+        c.conn feed [muc_presence from $room/me self 1]
+        lappend out [muc_join_presences $room] [c muc is_joined -jid $room]
+    } -result {1 1 0 0 1 1}
+
+# A 201 under a join of a room thought to exist: the room is given up (and
+# so destroyed, XEP-0045 10.1.3) only when nothing says that it was there.
+# HOW: what came before our own presence.
+proc muc_201_under_existing {how} {
+    set room room@muc.example.com
+    set ::made 0
+    tacky listen muc <RoomCreated> {apply {{ev} { incr ::made }}}
+    muc_join_if_exists_watched $room
+    if {[string match told* $how]} {
+        muc_room_there $room
+    } else {
+        foreach iq [c.conn get_written] {
+            if {[dict get $iq tag] ne "iq" || [xsearch $iq -get @to] ne $room} continue
+            c.conn feed [j iq -type error -id [xsearch $iq -get @id] -from $room {
+                j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+            }]
+        }
+    }
+    if {[string match *other $how]} { c.conn feed [muc_presence from $room/ann self 0] }
+    if {[string match *session $how]} { c.conn feed [muc_presence from $room/me self 0 affiliation owner role moderator] }
+    c.conn feed [muc_presence from $room/me self 1 codes 201 affiliation owner role moderator]
+    set gave [llength [lmap st [c.conn get_written] {
+        if {[dict get $st tag] ne "iq" || [xsearch $st query x -get @type] ne "cancel"} continue
+        set st }]]
+    list $gave [c muc is_joined -jid $room] $::made
+}
+
+test muc-join-if-exists-201-of-a-room-that-was-there \
+    {Openfire's 201 to a second session of ours joining a room not configured yet: the room said that it exists, or somebody was in it before us, and it is joined, not given up and destroyed, and not told as created; with neither it is our join that made it, and it is given up} \
+    {*}$muc_common \
+    -body {
+        set out {}
+        foreach how {told told-session silent-other silent-session silent} {
+            lappend out $how [muc_201_under_existing $how]
+            c muc CleanupRoom room@muc.example.com
+            c.conn clear
+        }
+        set out
+    } -result {told {0 1 0} told-session {0 1 0} silent-other {0 1 0} silent-session {0 1 0} silent {1 0 0}}
+
 test muc-join-refuses-an-empty-nick {a join with no nick writes nothing and answers -onerror} \
     {*}$muc_common \
     -body {
@@ -6659,6 +6733,52 @@ test muc-made-by-presence-lines-go-after-a-refused-submit \
         }
         set out
     } -result {{} one one {one two} {one two three} {one two three}}
+
+test muc-made-private-lines-wait-for-what-the-room-says \
+    {an open room we are in is made private, by us (a line while the submit is out, one in its answer's turn) or by another owner (a line on <ConfigChanged>): each waits for what the room says of itself, and never leaves as a body when that is private (the first is under OMEMO, waiting for the members' keys, the second behind it); when it is still open, or the submit is refused, it goes as it was written} \
+    {*}$muc_common \
+    -body {
+        muc_stream_up 0
+        set private {type submit fields {{var muc#roomconfig_membersonly type boolean value 1} {var muc#roomconfig_whois type list-single value anyone}}}
+        set out {}
+        set n 0
+        foreach {who says} {ours refused ours open ours private theirs open theirs private} {
+            set room r[incr n]@muc.example.com
+            muc_made $room
+            muc_says_104 $room
+            muc_info_answer $room {http://jabber.org/protocol/muc muc_open muc_semianonymous}
+            update
+            set waited 1
+            if {$who eq "ours"} {
+                c muc set_config -jid $room -form $private -onerror {apply {{e} {}}} \
+                    -command [list apply {{room r} { c message send -chat $room?join -body answered }} $room]
+                muc_line $room out
+                set waited [expr {[muc_line_bodies $room] eq ""}]
+                set id [xsearch [muc_owner_iq submit] -get @id]
+                if {$says eq "refused"} {
+                    c.conn feed [j iq -type error -from $room -id $id {
+                        j error -type auth { j forbidden -ns urn:ietf:params:xml:ns:xmpp-stanzas } }]
+                } else {
+                    c.conn feed [j iq -type result -from $room -id $id]
+                }
+            } else {
+                set tag [c bus subscribe ::t158 muc:<ConfigChanged> \
+                    [list apply {{room args} { c message send -chat $room?join -body told }} $room]]
+                muc_says_104 $room
+                c bus unsubscribe ::t158
+            }
+            update
+            if {$says ne "refused"} {
+                set waited [expr {$waited && [muc_line_bodies $room] eq ""}]
+                muc_info_answer $room [expr {$says eq "open" ? {http://jabber.org/protocol/muc muc_open muc_semianonymous}
+                    : {http://jabber.org/protocol/muc muc_membersonly muc_nonanonymous}}]
+                update
+            }
+            lappend out $who $says $waited [lmap b [muc_line_bodies $room] { if {$b eq "<sealed>"} continue; set b }] \
+                [lmap m [dict get [c message messagestore get latest $room?join] messages] { dict get $m encryption }]
+        }
+        set out
+    } -result {ours refused 1 out {{}} ours open 1 {out answered} {{} {}} ours private 1 {} {omemo {}} theirs open 1 told {{}} theirs private 1 {} omemo}
 
 test muc-made-by-presence-cancelled-is-left \
     {cancelling the first configuration of a room we made asks whether we are still in it, and a room gone by then is left; cancelling a later one asks nothing} \

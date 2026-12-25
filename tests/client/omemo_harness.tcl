@@ -252,6 +252,18 @@ tacky::type omemo_fake_server {
     method mend_read {node} { dict unset FailedRead $node }
     variable FailedRead {}
     method removals {} { return $Removals }
+    # A node's affiliations beside its owner (XEP-0060 8.9), as other
+    # devices of the account set them: {jid affiliation ...}. A query of a
+    # node that is not there is item-not-found.
+    method affiliate {jid node affs} { dict set Affiliations [list $jid $node] $affs }
+    method affiliations {jid node} { dict getdef $Affiliations [list $jid $node] {} }
+    # Every owner request of TYPE (get, set) for $node's affiliations is
+    # answered with error $condition, "" ends it.
+    method refuse_affiliations {node type condition} {
+        dict set RefusedAffiliations [list $node $type] $condition
+    }
+    variable Affiliations {}
+    variable RefusedAffiliations {}
     variable Refused {}
     # ejabberd 1: a node it does not have is answered as ejabberd 26.09
     # answers it, the <text/> ahead of the condition.
@@ -329,6 +341,38 @@ tacky::type omemo_fake_server {
         set items [lindex [xsearch $s pubsub items] 0]
         set publish [lindex [xsearch $s pubsub publish] 0]
         set configure [lindex [xsearch $s pubsub configure] 0]
+        set aff [lindex [xsearch $s pubsub affiliations] 0]
+        if {$aff ne ""} {
+            set node [xsearch $aff -get @node]
+            set cond [dict getdef $RefusedAffiliations [list $node $type_] ""]
+            if {$cond eq "" && ![dict exists $Nodes [list $jid $node]]} { set cond item-not-found }
+            if {$cond ne ""} {
+                return [j iq {*}$from -type error -id $id {
+                    j error -type cancel { j $cond -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                }]
+            }
+            set affs [$self affiliations $jid $node]
+            if {$type_ eq "set"} {
+                xsearch $aff affiliation -script a {
+                    set who [xsearch $a -get @jid]
+                    if {[xsearch $a -get @affiliation] eq "none"} {
+                        dict unset affs $who
+                    } else {
+                        dict set affs $who [xsearch $a -get @affiliation]
+                    }
+                }
+                $self affiliate $jid $node $affs
+                return [j iq {*}$from -type result -id $id]
+            }
+            return [j iq {*}$from -type result -id $id {
+                j pubsub -ns http://jabber.org/protocol/pubsub#owner {
+                    j affiliations -node $node {
+                        j affiliation -jid $jid -affiliation owner
+                        dict for {who a} $affs { j affiliation -jid $who -affiliation $a }
+                    }
+                }
+            }]
+        }
         if {$type_ eq "get" && $items ne ""} {
             set node [xsearch $items -get @node]
             if {[dict exists $FailedRead $node]} {
