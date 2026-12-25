@@ -49,7 +49,10 @@ shape sfssources {<file-sharing xmlns='urn:xmpp:sfs:0'><file xmlns='urn:xmpp:fil
 shape sims {[rep $n {<reference xmlns='urn:xmpp:reference:0' type='data' uri='https://e.example/$i'><media-sharing xmlns='urn:xmpp:sims:1'><file xmlns='urn:xmpp:jingle:apps:file-transfer:5'><name>n$i</name></file><sources><reference xmlns='urn:xmpp:reference:0' type='data' uri='https://e.example/$i'/></sources></media-sharing></reference>}]}
 shape lateSources {<attach-to xmlns='urn:xmpp:message-attaching:1' id='x'/>[rep $n {<sources xmlns='urn:xmpp:sfs:0' id='f$i'><url-data xmlns='http://jabber.org/protocol/url-data' target='https://e.example/$i'/></sources>}]}
 shape reactions {<reactions xmlns='urn:xmpp:reactions:0' id='x'>[rep $n {<reaction>e$i</reaction>}]</reactions>} -
-shape linkmeta {[rep $n {<Description xmlns='http://www.w3.org/1999/02/22-rdf-syntax-ns#' about='https://ex.example/a?b=c'><title xmlns='https://ogp.me/ns#'>t$i</title></Description>}]}
+shape linkmeta {[rep $n {<Description xmlns='http://www.w3.org/1999/02/22-rdf-syntax-ns#' xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#' rdf:about='https://ex.example/a?b=c'><title xmlns='https://ogp.me/ns#'>t$i</title></Description>}]}
+shape linkrepeat {[rep 16 {<Description xmlns='http://www.w3.org/1999/02/22-rdf-syntax-ns#' xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#' rdf:about='http://a'><title xmlns='https://ogp.me/ns#'>t$i</title></Description>}]} {[string repeat "(http://a." [expr {$n*2}]]x}
+shape refs+fb {<fallback xmlns='urn:xmpp:fallback:0' for='urn:xmpp:reply:0'>[rep 250 {<body start='[expr {$i*4}]' end='[expr {$i*4+1}]'/>}]</fallback>[rep $n {<reference xmlns='urn:xmpp:reference:0' type='mention' begin='996' end='997' uri='xmpp:u@e.example'/>}]}
+shape meetings {[rep $n {<x xmlns='jabber:x:oob'><url>https://e.example/$i</url></x>}]<invite xmlns='urn:xmpp:call-invites:0'>[rep $n {<external uri='https://e.example/z$i'/>}][rep $n {<external uri='https://e.example/$i'/>}]</invite>}
 shape buttons {[rep $n {<response xmlns='urn:xmpp:tmp:quick-response' value='v$i' label='l$i'/>}][rep $n {<action xmlns='urn:xmpp:tmp:quick-response' id='v$i' label='l$i'/>}]}
 shape stanzaids {[rep $n {<stanza-id xmlns='urn:xmpp:sid:0' id='s$i' by='user@example.com'/>}]}
 shape originids {[rep $n {<origin-id xmlns='urn:xmpp:sid:0' id='s$i'/>}]}

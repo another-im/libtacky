@@ -189,6 +189,16 @@ test mentions-legacy-nick-is-the-longest-present-nick-at-its-spot \
 
 # Unset (the default): our nick in the text is no mention at all, however
 # it is written; what the sender marked still is.
+test mentions-many-longer-nicks-cost-little {a body full of a longer nick, in a room with hundreds of those, is looked at once a spot (libtacky #157): nobody named, and in no time; our nick among them is still found} \
+    -body {
+        set others {}
+        for {set i 0} {$i < 400} {incr i} { lappend others ann-x$i }
+        set t0 [clock milliseconds]
+        set out [list [nick_named_in ann [string repeat "ann-x399 " 200] $others] \
+            [nick_named_in ann "[string repeat "ann-x399 " 200]ann" $others]]
+        lappend out [expr {[clock milliseconds] - $t0 < 5000}]
+    } -result {0 1 1}
+
 test mentions-nick-in-text-is-none-by-default \
     {with muc_legacy_mentions unset, "@me", "me: look" and "privet, me" in a room are no mention, a reference to our occupant is} \
     {*}$common -body {

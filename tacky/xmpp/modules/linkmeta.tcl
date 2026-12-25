@@ -217,12 +217,20 @@ proc linkmeta::in_body {url body} {
         if {($before eq "" || [string is space $before] || $before in {( < [ \{ \" ' « “ ‘})
                 && ($after eq "" || [string is space $after]
                     || ($after in {) > ] \} \" ' » ” ’ . , ! ? ; :}
-                        && [regexp {^[)>\]\}"'»”’.,!?;:]*(\s|$)} [string range $body [expr {$i + $n}] end]]))} {
+                        && [ClosedOff $body [expr {$i + $n}]]))} {
             return 1
         }
         set at [expr {$i + 1}]
     }
     return 0
+}
+
+# Whether nothing but closing marks stand in $body from $at to a space or
+# its end. Looked at in place: a link a body names thousands of times had its
+# rest copied for each.
+proc linkmeta::ClosedOff {body at} {
+    if {![regexp -indices -start $at {[^)>\]\}"'»”’.,!?;:]} $body m]} { return 1 }
+    string is space [string index $body [lindex $m 0]]
 }
 
 # Those of $lms, previews of ours, whose link $body still has.

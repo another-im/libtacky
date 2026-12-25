@@ -22392,18 +22392,24 @@ proc nick_named_in {nick body {others {}}} {
     regsub -all {`[^`\n]+`} $body { } body
     regsub -all -nocase {(?:[a-z][a-z0-9+.-]*://|www\.|xmpp:|mailto:)\S+} $body { } body
     set quoted [regsub -all {\W} $nick {\\&}]
-    set longer {}
+    # The longer nicks, by their length: a spot is looked up once a length,
+    # not held against each nick of the room. A body with more than
+    # NICK_SPOTS spots, each a longer nick, names nobody.
+    set longer [dict create]
     foreach o $others {
         if {[string length $o] > [string length $nick]
                 && [string equal -nocase -length [string length $nick] $o $nick]} {
-            lappend longer [regsub -all {\W} $o {\\&}]
+            dict set longer [string length $o] [string tolower $o] 1
         }
     }
+    set spots 0
     foreach {whole at} [regexp -all -inline -indices -nocase -- "(?:^|\\W)(${quoted})(?=\\W|$)" $body] {
-        set rest [string range $body [lindex $at 0] end]
+        if {[incr spots] > 256} { return 0 }
+        set from [lindex $at 0]
         set theirs 0
-        foreach q $longer {
-            if {[regexp -nocase -- "^${q}(?=\\W|$)" $rest]} { set theirs 1; break }
+        dict for {len names} $longer {
+            if {[dict exists $names [string tolower [string range $body $from [expr {$from + $len - 1}]]]]
+                    && ![regexp {^\w} [string index $body [expr {$from + $len}]]]} { set theirs 1; break }
         }
         if {!$theirs} { return 1 }
     }
@@ -22419,8 +22425,11 @@ proc nick_named_in {nick body {others {}}} {
 proc ParseMentions {msgNode wireBody fbRanges} {
     set len [string length $wireBody]
     set out {}
+    set looked 0
     foreach ref [xsearch $msgNode reference -ns urn:xmpp:reference:0] {
         if {[xsearch $ref -get @type] ne "mention"} continue
+        # As many as the other spans of a message are looked at (content.tcl).
+        if {[incr looked] > $::content::MAX_LOOKED} break
         set b [xsearch $ref -get @begin]
         set e [xsearch $ref -get @end]
         set uri [xsearch $ref -get @uri]
@@ -23838,11 +23847,10 @@ proc ExtractAttachments {msgNode body} {
     if {[llength $atts] > 0} { return $atts }
     # An XEP-0483 meeting invitation's OOB fallback is the meeting's link,
     # no file: its row keeps the body.
-    set meetingUris [xsearch $msgNode invite -ns urn:xmpp:call-invites:0 \
-        external -ns urn:xmpp:call-invites:0 -gather @uri]
+    set meetingUris [MeetingUris $msgNode]
     xsearch $msgNode x -ns jabber:x:oob url -script u {
         set url [dict get $u body]
-        if {[string trim $url] in $meetingUris} continue
+        if {[dict exists $meetingUris [string trim $url]]} continue
         if {[is_remote_attachment_url $url]} {
             lappend atts [attachment_dict $url]
             # As many as a share of any other kind has (share.tcl FILES_MAX).
@@ -23853,6 +23861,14 @@ proc ExtractAttachments {msgNode body} {
         lappend atts [attachment_dict [string trim $body]]
     }
     return $atts
+}
+
+# The links of the message's XEP-0483 meeting invitations, as a dict's keys.
+proc MeetingUris {msgNode} {
+    set out [dict create]
+    foreach uri [xsearch $msgNode invite -ns urn:xmpp:call-invites:0 \
+            external -ns urn:xmpp:call-invites:0 -gather @uri] { dict set out $uri 1 }
+    return $out
 }
 
 # The tombstone an archive keeps in a retracted message's place, as
@@ -23912,10 +23928,9 @@ proc TombstoneModeration {chatJid msgNode tomb} {
 proc HasOobAttachment {msgNode} {
     set urls [xsearch $msgNode x -ns jabber:x:oob url -gather body]
     if {![llength $urls]} { return 0 }
-    set meetingUris [xsearch $msgNode invite -ns urn:xmpp:call-invites:0 \
-        external -ns urn:xmpp:call-invites:0 -gather @uri]
+    set meetingUris [MeetingUris $msgNode]
     foreach url $urls {
-        if {[string trim $url] ni $meetingUris && [is_remote_attachment_url $url]} { return 1 }
+        if {![dict exists $meetingUris [string trim $url]] && [is_remote_attachment_url $url]} { return 1 }
     }
     return 0
 }

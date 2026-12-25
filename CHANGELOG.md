@@ -312,6 +312,9 @@ Fixed
   contact request (`roster <Subscribe>` with `preauth` 0), about at most 20 new senders a day; after the yes what they wrote is there. Other gateways (Telegram) vouch for their users as before.
 - A message the server's archive holds twice no longer comes back beside its correction, or after it was taken back (seen on Openfire).
 - A slow answer to the question for the server's time no longer shifts the messages filed after it by some seconds, out of order.
+- Four more places where one message could keep the client busy are bounded: a link repeated in the text beside its preview, mentions
+  beside many hidden ranges, meeting links beside many files, and, with `muc_legacy_mentions` on, a room full of nicks that begin with
+  ours. (#157)
 
 Documentation
 - docs/out-of-standard.md: everything of ours that no XMPP standard describes, on one page for people: what it does, why, and what somebody
