@@ -489,4 +489,115 @@ test guard-matrix-a-chat-known-encrypted-at-another-domain-than-the-gateways-sta
             [llength [lsearch -all [lmap e [::mxg::events message <Status>] { dict getdef $e -error "" }] "*not sent in the clear*"]]
     } -result {1 {} 1 {} failed {} {sealed one} 5}
 
+# The account's gateway moved to another host: the server lists mx2.example;
+# mx.example answers HOW: none (a server, no gateway), gone (no such server),
+# or not at all (silent).
+proc ::mxg::moves {how} {
+    set ::mxg::GW mx2.example
+    set ::mxg::BOBJID bob%matrix.org@mx2.example
+    set ::mxg::OldSays $how
+    set ::mxg::OldAsked {}
+    dict for {id r} $::mxg::Rooms { dict set ::mxg::Rooms $id jid [string map {@mx.example @mx2.example} [dict get $r jid]] }
+    if {[info commands ::mxg::movedIq] ne ""} return
+    rename ::mxg::iq ::mxg::movedIq
+    proc ::mxg::iq {cl s} {
+        if {![string match *mx.example [xsearch $s -get @to]]} { tailcall ::mxg::movedIq $cl $s }
+        lappend ::mxg::OldAsked [dict get [lindex [dict get $s children] 0] tag]
+        if {$::mxg::OldSays eq "none" && [lindex $::mxg::OldAsked end] ne "query"} {
+            ::mxg::refuse $cl $s service-unavailable
+            return
+        }
+        switch -- $::mxg::OldSays {
+            none { ::mxg::answer $cl $s result [j query -ns http://jabber.org/protocol/disco#info { j identity -category server -type im }] }
+            gone { ::mxg::refuse $cl $s remote-server-not-found }
+            silent {
+                # (What the iq module makes of no answer.)
+                ::mxg::answer $cl $s error [j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }]
+            }
+        }
+    }
+}
+proc ::mxg::movedBack {} {
+    if {[info commands ::mxg::movedIq] ne ""} { rename ::mxg::iq {}; rename ::mxg::movedIq ::mxg::iq }
+    set ::mxg::GW mx.example
+    set ::mxg::BOBJID bob%matrix.org@mx.example
+}
+proc ::mxg::session {cl} {
+    $cl conn fire_disconnect gone
+    $cl conn fire_ready 0
+    pump
+}
+
+test guard-matrix-the-gateway-moves-when-the-server-lists-another-and-the-old-one-is-none \
+    {the server lists another gateway. The old one is silent: nothing moves, session after session. It says there is no such server: not in that session nor in one right after, in a later one it does; it answers and is no gateway: at once. Never both, and nothing of Matrix is asked of the old one after} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set old $::mxg::BOBJID
+        c message send -chat $old -body "before"
+        ::mxg::pump
+        set out {}
+        set gw { list [c matrix A gw] [c matrix IsMatrix bob%matrix.org@mx.example] [c matrix IsMatrix bob%matrix.org@mx2.example] }
+        set keep $::tacky::xmpp::client::matrix::GW_GONE_MS
+        try {
+            ::mxg::moves silent
+            foreach n {1 2} { ::mxg::session c }
+            lappend out [lindex [eval $gw] 0]
+            set ::mxg::OldSays gone
+            foreach n {1 2} { ::mxg::session c }
+            lappend out [lindex [eval $gw] 0]
+            set ::tacky::xmpp::client::matrix::GW_GONE_MS 0
+            ::mxg::session c
+            lappend out [eval $gw]
+            set ::mxg::OldAsked {}
+            ::mxg::session c
+            c matrix state -jid $old
+            catch {c message send -chat $old -body "to the old one"}
+            ::mxg::pump
+            # (Other modules ask any chat's domain what it is, disco#info.)
+            lappend out [lsearch -all -inline -not -exact $::mxg::OldAsked query]
+        } finally {
+            set ::tacky::xmpp::client::matrix::GW_GONE_MS $keep
+            ::mxg::movedBack
+        }
+        set out
+    } -result {mx.example mx.example {mx2.example 0 1} {}}
+
+test guard-matrix-what-is-kept-when-the-gateway-moves \
+    {the old gateway answers that it is none and the server lists another: moved at once, the hosts' rows told. Kept: the old chat's lines, a verified device of bob's, the sessions, the backup's version and key. The old chat takes nothing and says where it goes on; bob's lines and ours go on in the chat at the new one, encrypted, in the same room} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set old $::mxg::BOBJID
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "before"
+        c message send -chat $old -body "ours before"
+        ::mxg::pump
+        c matrix trust -mxid $::mxg::BOB -device BOBPHONEAA -trust verified
+        set backup [[set [lindex [c matrix info vars Backup] 0]] Get backup]
+        set sessions [c matrix KeyCount megolm_in]
+        set out {}
+        try {
+            ::mxg::moves none
+            set ::_emitted {}
+            ::mxg::session c
+            lappend out [c matrix A gw] [lsort -unique [lmap e [::mxg::events chatlist <Item>] {
+                set j [dict get $e -jid]; if {![string match bob%* $j]} continue; set j
+            }]]
+            lappend out [::mxg::bodies c $old] [dict get [c matrix Get device/$::mxg::BOB/BOBPHONEAA] trust] \
+                [expr {[c matrix KeyCount megolm_in] >= $sessions}] \
+                [expr {[[set [lindex [c matrix info vars Backup] 0]] Get backup] eq $backup}]
+            set ::_emitted {}
+            c message send -chat $old -body "to the old one"
+            ::mxg::pump
+            lappend out [lindex [::mxg::field c $old server_status] end] \
+                [llength [lsearch -all [lmap e [::mxg::events message <Status>] { dict getdef $e -error "" }] "*goes on at mx2.example*"]]
+            ::mxg::peer::say BOBPHONEAA $room "after"
+            ::mxg::pump
+            c message send -chat $::mxg::BOBJID -body "ours after"
+            ::mxg::pump
+            lappend out [::mxg::bodies c $::mxg::BOBJID] [::mxg::inClear c] \
+                [lsort -unique [::mxg::field c $::mxg::BOBJID encryption]] [expr {[c matrix RoomOf $::mxg::BOBJID] eq $room}]
+        } finally { ::mxg::movedBack }
+        set out
+    } -result {mx2.example bob%matrix.org@mx.example {before {ours before}} verified 1 1 failed 1 {after {ours after}} {} matrix 1}
+
 cleanupTests

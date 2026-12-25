@@ -276,6 +276,9 @@ namespace eval ::tacky::xmpp::client::matrix {
     # a minute.
     variable PENDING_MAX 64
     variable KEYREQ_PER_MIN 20
+    # The account's gateway counts as gone by an error that may pass once it
+    # says so in another session this long after the first (PinAnswer).
+    variable GW_GONE_MS 600000
     # A request not answered is made again after KEYREQ_MS, then twice as
     # long each time, KEYREQ_TRIES times; after that only when a device of
     # ours becomes verified, at request_keys, or for another line.
@@ -983,10 +986,12 @@ tacky::type tacky_matrix {
 
     # Whether CHAT, which is neither the gateway's nor a Megolm chat between
     # XMPP accounts, is known here encrypted through a gateway: by its room's
-    # row, or by lines of it where its JID is one a gateway makes. The queue
+    # row, or by lines of it where its JID is one a gateway makes; or is at a
+    # gateway that was the account's (GatewayMoves). The queue
     # takes what is sent there, and refuses it (Plan).
     method SealedElsewhere {chat} {
         if {[catch {Bare $chat} b]} { return 0 }
+        if {[$self AtFormerGateway $b]} { return 1 }
         set r [$self Get room/[dict getdef $JidRoom $b ""]]
         if {$r ne ""} { return [expr {![string is true -strict [dict getdef $r native 0]] && [$self ChatWasEncrypted $b]}] }
         if {![RoomShaped $b] && [JidMxid $b] eq ""} { return 0 }
@@ -1092,7 +1097,7 @@ tacky::type tacky_matrix {
         # <room-info/> answers rewrote real rooms).
         set ask {}
         if {[$self A gw] ne ""} { lappend ask [$self A gw] }
-        foreach d [$self Transports] { lappend ask $d }
+        foreach d [$self Transports] { if {![$self AtFormerGateway $d]} { lappend ask $d } }
         foreach d [lsort -unique $ask] {
             if {[dict getdef $Gw $d ""] ne "1"} { $self Disco $d }
         }
@@ -1256,19 +1261,8 @@ tacky::type tacky_matrix {
     }
 
     method OnDisco {domain stanza} {
-        set has 0
-        if {[xsearch $stanza -get @type] eq "result"} {
-            set feats [xsearch $stanza query feature -gather @var]
-            set feat [expr {$::tacky::xmpp::client::matrix::NS in $feats}]
-            set ident 0
-            xsearch $stanza query identity -script n {
-                if {[xsearch $n -get @category] eq "gateway" && [xsearch $n -get @type] eq "matrix"} {
-                    set ident 1
-                }
-            }
-            set has [expr {$feat && $ident}]
-        }
-        if {!$has} {
+        lassign [GatewayIn $stanza] has feats
+        if {$has ne "1"} {
             dict set Gw $domain 0
             dict set GwCalls $domain 0
             dict set GwFeat $domain {}
@@ -1510,12 +1504,85 @@ tacky::type tacky_matrix {
             set GwNew 1
         } elseif {!$PinWarned && $Walked && [llength $ServerGw] && [jid norm $gw] ni $ServerGw} {
             set PinWarned 1
-            jlog warn "matrix: the account's Matrix gateway $gw is not the one its server lists ([join $ServerGw {, }]); kept"
+            jlog warn "matrix: the account's Matrix gateway $gw is not the one its server lists ([join $ServerGw {, }]); asked whether it still is one"
+            ::tacky::disco::ask $client $gw [mymethod PinAnswer $gw $PoolGen] -fresh 1
         }
         # A gateway speaks Matrix: the account's old lists are moved (InUse).
         $self WantLists
         $self GatewayKnown
         dict for {chat q} $SendQ { $self Pump $chat }
+    }
+
+    # What the account's gateway GW, which its server does not list any more,
+    # says of itself. The account's gateway moves only when the server lists
+    # another and this one says that it is none, or that there is no such
+    # server: by an error that may pass (a server just started) not at once
+    # but when it says so again in another session. Silence moves nothing.
+    method PinAnswer {gw gen stanza} {
+        if {$gen != $PoolGen || $gw ne [$self A gw]} return
+        set new ""
+        foreach d $ServerGw { if {[dict getdef $Gw $d ""] eq "1"} { set new $d; break } }
+        if {$new eq "" || $gw in $ServerGw} return
+        lassign [GatewayIn $stanza] is
+        if {$is eq "1"} {
+            if {[$self A gw_gone] ne ""} { $self SetA gw_gone "" }
+            return
+        }
+        if {$is eq ""} {
+            if {[lindex [$self ErrorOf $stanza] 0] ni {remote-server-not-found item-not-found service-unavailable gone}} return
+            set now [tacky::clock milliseconds]
+            set since [$self A gw_gone]
+            if {$since eq ""} { $self SetA gw_gone $now; return }
+            if {$now - $since < $::tacky::xmpp::client::matrix::GW_GONE_MS} return
+        }
+        $self GatewayMoves $gw $new
+    }
+
+    # {1 FEATURES} for a disco#info answer of a Matrix gateway, 0 for one of
+    # anything else, "" for none (an error).
+    proc GatewayIn {stanza} {
+        if {[xsearch $stanza -get @type] ne "result"} { return {{}} }
+        set feats [xsearch $stanza query feature -gather @var]
+        set ident 0
+        xsearch $stanza query identity -script n {
+            if {[xsearch $n -get @category] eq "gateway" && [xsearch $n -get @type] eq "matrix"} { set ident 1 }
+        }
+        if {!$ident || $::tacky::xmpp::client::matrix::NS ni $feats} { return 0 }
+        list 1 $feats
+    }
+
+    # The account's gateway is NEW from now on, and OLD never again: an
+    # account has one. What the person keeps: every message and key, whom and
+    # which devices they verified (all by user id), the key backup's version
+    # and key. The chats at OLD stay to be read and take nothing (SealedElsewhere);
+    # nothing more is asked of OLD, and the same rooms go on in the chats at
+    # NEW. The hosts' rows of both are said again.
+    method GatewayMoves {old new} {
+        jlog warn "matrix: the account's Matrix gateway is $new from now on; $old is none any more"
+        set was [$self ChatsOn $old]
+        $self SetA gw $new gw_gone "" gw_old [lsort -unique [concat [lsearch -all -inline -not -exact [$self A gw_old] $new] [list $old]]]
+        foreach v {Gw GwCalls GwFeat GwJingles} { dict unset $v $old }
+        set ops {}
+        foreach k [$self Keys jid/*] {
+            if {[$self AtFormerGateway [$self Get $k]]} { lappend ops [$self DelOp $k] }
+        }
+        # Matrix's room ids are the same at NEW: the rows wait for their chats.
+        foreach k [$self Keys room/*] {
+            set r [$self Get $k]
+            if {[$self AtFormerGateway [dict getdef $r jid ""]]} { lappend ops [$self PutOp $k [dict replace $r jid ""]] }
+        }
+        if {[llength $ops]} { $store commit $ops }
+        foreach jid [dict keys $JidRoom] { if {[$self AtFormerGateway $jid]} { dict unset JidRoom $jid } }
+        set GwNew 1
+        set GwSettled 0
+        foreach jid [concat $was [$self ChatsOn $new]] { catch {$client chatlist EmitIfChat $jid} }
+        $self Advertise
+        $self Start
+    }
+    # Whether JID is at a domain that was the account's gateway.
+    method AtFormerGateway {jid} {
+        set old [$self A gw_old]
+        expr {[llength $old] && $jid ne "" && ![catch {jid norm [jid domain $jid]} d] && $d in $old}
     }
 
     # The account's gateway is known this session (once a session): what
@@ -4591,7 +4658,11 @@ tacky::type tacky_matrix {
         # A file still being encrypted and uploaded: the queue waits for it.
         if {[dict get $job kind] eq "file" && [dict get $job content] eq ""} return
         if {![$self IsMatrix $chat] && ![$self IsMegolm $chat] && [$self SealedElsewhere $chat]} {
-            $self Done $chat $job "this encrypted chat went through a gateway that is not the account's; not sent in the clear"
+            $self Done $chat $job [if {[$self AtFormerGateway $chat]} {
+                string cat "this chat was at the account's former Matrix gateway; it goes on at [$self A gw]"
+            } else {
+                string cat "this encrypted chat went through a gateway that is not the account's; not sent in the clear"
+            }]
             return
         }
         set room [dict getdef $JidRoom [Bare $chat] ""]
@@ -7136,6 +7207,7 @@ tacky::type tacky_matrix {
     # other JID at the gateway (a room's, a second spelling of a user's) too.
     method MxidOfJid {bare} {
         if {[$self IsMatrix $bare]} { return [JidMxid $bare] }
+        if {[$self AtFormerGateway $bare]} { return "" }
         ::tacky::xmpp::megolm::user_id $bare
     }
 
