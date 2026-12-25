@@ -2907,8 +2907,12 @@ tacky::type tacky_client {
         set max $::tacky::callinbox::TOLD_MAX
         set rows [$message messagestore receivedSince \
             [expr {$since - $CALL_WALK_MARGIN_US}] $max]
-        if {[llength $rows] >= 4 * $max && [$message walkComplete]} {
-            dict set told floor [lindex $rows 1]
+        # (and is not to read it again from below its newest row)
+        if {[llength $rows] >= 4 * $max && [$message walkComplete] && !$AckHeld} {
+            lassign [$message CatchupAnchor] - - from newest
+            if {$from ne "" && [lindex [lsort -integer [dict values $newest]] end] <= $from} {
+                dict set told floor [lindex $rows 1]
+            }
         }
         foreach {chat ts sid id} $rows {
             set told [::tacky::callinbox::told_add $told \
@@ -3230,6 +3234,11 @@ tacky::type tacky_client {
     method CallInboxCursor {} {
         set cs $options(-call-store)
         if {$options(-tier) ne "full" || $cs eq "" || $options(-store-throwaway)} return
+        # Not where a message the server gave us is in no row: rolled back
+        # with its burst or not stored (AckHeld; the server gives it again on
+        # the next stream), or held while its sender's device list is read
+        # (omemo holdsUnlisted). A walk from past it would never bring it.
+        if {$AckHeld || [$omemo holdsUnlisted]} return
         if {[catch {$message walkComplete} complete] || !$complete} return
         if {[catch {
             lassign [$message CatchupAnchor] _ sid ts

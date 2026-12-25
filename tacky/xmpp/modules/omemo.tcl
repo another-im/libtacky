@@ -7059,6 +7059,9 @@ tacky::type tacky_omemo {
         return 1
     }
 
+    # Whether any is held: handed over by the server, and in no row yet.
+    method holdsUnlisted {} { expr {[dict size $HeldUnlisted] > 0} }
+
     # The list a held message waited for is in, or could not be read (a
     # waiter's arguments, notify): every message held for it is read again,
     # in the order it came.

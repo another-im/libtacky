@@ -4211,3 +4211,46 @@ test kill-the-open-client-still-knows-names-in-a-room \
         $a CallInboxHints
         expr {[$a nick Name peer@example.com] eq $was}
     } -result 1
+
+test kill-a-message-of-a-failed-commit-is-below-the-cursor \
+    {a burst whose commit fails, a later message filed on the same stream, which acks nothing more; the app killed, and the main tier closed too: the locked walk starts below the one that no store has} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set ::tacky_client::CALL_KEEP_MS 50
+        set a [walktest_full_with_cursor]
+        killtest_wait 150
+        walktest_run_complete $a
+        killtest_wait 300
+        set db [[$a store] db]
+        $db commit_hook {expr 1}
+        $a conn feed [killtest_live 1 lost1]
+        catch {$a Durable}
+        $db commit_hook {}
+        $a conn feed [killtest_live 2 filed2]
+        killtest_wait 400
+        set out [list [$a ackHeld] [llength [$a message messagestore rowsByTarget peer@example.com lost1]]]
+        lappend out [lindex [walktest_cursor alice@example.com] 0]
+        t storage close_main
+        lappend out [lindex [walktest_cursor alice@example.com] 0]
+    } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result {1 0 a0 a0}
+
+test kill-no-cursor-past-a-message-held-for-its-senders-list \
+    {while a message waits in memory for its sender's device list, a newer one filed is no cursor; it is once none waits} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set ::tacky_client::CALL_KEEP_MS 50
+        set a [walktest_full_with_cursor]
+        killtest_wait 150
+        walktest_run_complete $a
+        killtest_wait 300
+        mock_rename ::tacky_omemo holdsUnlisted holdsUnlisted.real
+        mock_proc ::tacky_omemo holdsUnlisted {} { return 1 }
+        $a conn feed [killtest_live 1 s1]
+        killtest_wait 400
+        set out [lindex [walktest_cursor alice@example.com] 0]
+        mock_rename ::tacky_omemo holdsUnlisted {}
+        mock_rename ::tacky_omemo holdsUnlisted.real holdsUnlisted
+        $a conn feed [killtest_live 2 s2]
+        killtest_wait 400
+        lappend out [lindex [walktest_cursor alice@example.com] 0]
+    } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result {a0 s2}
