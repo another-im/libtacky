@@ -89,6 +89,8 @@ proc ro::iq {s to id} {
     }
     if {[xsearch $s query -ns urn:xmpp:mam:2] ne ""} {
         if {!$st(archive)} { return [err iq $to $id feature-not-implemented] }
+        # SLOW: the archive's answer is kept back until asked for again.
+        if {[info exists st(slow)] && $st(slow)} { lappend st(held) [list $s $to $id]; return }
         tacky_mam_answer $s [lmap m [archive] {
             lassign $m sid from oid body at
             j result -ns urn:xmpp:mam:2 -id $sid {
@@ -587,6 +589,31 @@ test room-out-the-bound-counts-over-a-restart-of-the-client \
         }
         set r
     } -result {pending failed {} {} {} up}
+
+test room-out-in-the-room-while-its-archive-is-read \
+    {a line past its bound when the room takes us at the connect, the room's archive slow to answer: nothing fails while the room's catch-up runs, whatever time passes, and the line goes once at its end} \
+    {*}$ro_env -body {
+        ro::enter
+        ro::restart away
+        ro::say late
+        ro::pass 1200000
+        c.conn fire_disconnect gone
+        c message DropRoomWaits
+        foreach v {RoomCopies RoomMarks RoomHas RoomSinces WiredNow PmWaiting Held} { set [c message info vars $v] {} }
+        tacky::clock advance 1200000
+        set ::ro::st(svc) up
+        set ::ro::st(slow) 1
+        set ::ro::st(held) {}
+        set ::ro::st(at) [llength [c.conn get_written]]
+        ro::signIn
+        ro::pass 100000
+        set r [list [lindex [ro::rows] end 1] [ro::took] [expr {[llength $::ro::st(held)] > 0}]]
+        set ::ro::st(slow) 0
+        foreach q $::ro::st(held) { ro::iq {*}$q }
+        ro::run
+        ro::pass 2000
+        lappend r [lindex [ro::rows] end 1] [ro::took]
+    } -result {pending {} 1 {} late}
 
 test room-out-written-with-no-network \
     {a line written with no network, an hour in a tunnel, has not waited for the room yet: the service back late after the connect, it goes} \
