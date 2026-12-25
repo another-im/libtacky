@@ -519,4 +519,147 @@ test matrix-backup-a-disable-wins-over-a-create-in-flight \
             [xsearch $b -get @state] [dict size $::mxg::BkVersions] $::mxg::BkCur
     } -result {1 off 0 off 0 {}}
 
+# ---- chats between XMPP accounts stay out ------------------------------------------------
+
+# A chat of juliet's with ROMEO, no Matrix user, in Megolm on CL, with a
+# session of ours and one of his: its room id.
+proc ::mxg::bk::xmppChat {cl} {
+    set chat romeo@montague.lit
+    set room [$cl matrix TakeNative $chat 1]
+    $cl matrix Outbound $room
+    set g [::tacky::olm group new]
+    $cl matrix OnRoomKey @romeo:montague.lit DEV [dict create curve25519 [string repeat A 43] ed25519 [string repeat B 43]] \
+        [::mxg::M room_key $room [::tacky::olm group id $g] [::tacky::olm group session_key $g]] 0
+    $cl matrix AddPending $room waits $chat {$w1} K
+    ::mxg::pump
+    return $room
+}
+# How often anything CL wrote to the gateway names ROOM, or a session of it.
+proc ::mxg::bk::named {cl room} {
+    set names [list $room waits {*}[lmap k [$cl matrix Keys megolm_in/$room/*] { string range $k [string length megolm_in/$room/] end }]]
+    set n 0
+    foreach s [::mxg::sent $cl backup] { foreach w $names { if {[string first $w $s] >= 0} { incr n } } }
+    return $n
+}
+
+test matrix-backup-a-chat-between-xmpp-accounts-is-never-named-there \
+    {c has a Megolm chat with romeo, no Matrix user, and bob's Matrix DM: the DM's sessions go up; romeo's room and its sessions are in no request of the backup, not in what goes up, nor in the restore, nor as a line that waits asks for its key; the status counts what is meant to go up} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        set native [::mxg::bk::xmppChat c]
+        ::mxg::peer::say BOBPHONEAA $room "hello"
+        ::mxg::pump
+        c message send -chat $::mxg::BOBJID -body "hi bob"
+        ::mxg::pump
+        c matrix backup_restore
+        ::mxg::pump
+        c matrix MaybeRequest $native waits 1
+        ::mxg::pump
+        set st [c matrix backup_status]
+        list [llength [c matrix Keys megolm_in/$native/*]] [::mxg::bk::named c $native] \
+            [expr {[dict keys [dict get $::mxg::BkKeys $::mxg::BkCur]] eq [list $room]}] \
+            [dict get $st backed_up] [dict get $st total] [::mxg::bk::sessions]
+    } -result {2 0 1 2 2 2}
+
+test matrix-backup-the-first-key-of-an-xmpp-chat-stays-out-before-its-chat-is-known \
+    {romeo's room key comes before any line of his: the device knows no such chat, and the key stays out all the same, as his address and ours make that room's id; a key of a Matrix room not heard of goes up, as before} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        c matrix NoteJid @romeo:montague.lit romeo@montague.lit
+        set native [::tacky::xmpp::megolm::dm_room_id juliet@capulet.lit romeo@montague.lit]
+        set g [::tacky::olm group new]
+        c matrix OnRoomKey @romeo:montague.lit DEV [dict create curve25519 [string repeat A 43] ed25519 [string repeat B 43]] \
+            [::mxg::M room_key $native [::tacky::olm group id $g] [::tacky::olm group session_key $g]] 0
+        ::mxg::pump
+        set out [list [c matrix KeyCount megolm_in] [::mxg::bk::sessions]]
+        set room [::mxg::dm]
+        ::mxg::peer::outbound BOBPHONEAA $room
+        ::mxg::pump
+        lappend out [::mxg::bk::sessions] [::mxg::bk::named c $native]
+    } -result {1 0 1 0}
+
+test matrix-backup-what-an-older-version-put-up-stays-and-the-rest-of-it-restores \
+    {a backup on which an older version put romeo's chat beside bob's: a device that restores it has bob's lines; the version is the same, nothing on it is deleted or replaced, and romeo's room is named in no request} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        ::mxg::bk::upE
+        ::mxg::bk::sayToC $room "before e had a key"
+        set v $::mxg::BkCur
+        set native [::mxg::bk::xmppChat e]
+        dict set ::mxg::BkKeys $v $native old [::mxg::M jobj first_message_index [::mxg::M jint 0]]
+        lappend ::mxg::Deaf c
+        ::mxg::bk::seal c e
+        foreach cl {c e} { $cl conn fire_disconnect gone; $cl conn fire_ready 0 }
+        ::mxg::pump
+        list [::mxg::bodies e $::mxg::BOBJID] [expr {$::mxg::BkCur eq $v}] [dict exists $::mxg::BkKeys $v $native old] \
+            [lsearch -all -inline [concat [::mxg::bk::iqs c] [::mxg::bk::iqs e]] {set delete}] [::mxg::bk::named e $native]
+    } -result {{{before e had a key}} 1 1 {} 0}
+
+test matrix-backup-a-restore-the-user-asks-for-brings-xmpp-chats-back-too \
+    {an older version put romeo's session up beside bob's. e restores by itself: bob's alone, romeo's room named in nothing. The user asks for a restore: romeo's line that waited reads, and nothing of his is put up again. Where the backup holds no more than bob's, the same press names romeo's room in nothing} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        set room [::mxg::dm]
+        ::mxg::bk::upE
+        ::mxg::bk::sayToC $room "bob's"
+        lappend ::mxg::Deaf c
+        ::mxg::bk::seal c e
+        set native [::mxg::bk::xmppChat e]
+        set out [list [::mxg::bodies e $::mxg::BOBJID]]
+        e matrix backup_restore
+        ::mxg::pump
+        lappend out [::mxg::bk::named e $native]
+        # Romeo's session, as an older version sealed it, and his line.
+        set g [::tacky::olm group new]
+        set sid [::tacky::olm group id $g]
+        set id [dict create curve25519 [string repeat A 43] ed25519 [string repeat B 43]]
+        set h [::tacky::olm inbound new [::tacky::olm group session_key $g]]
+        set rec [dict create pickle [binary encode base64 [::tacky::olm inbound to_bytes $h]] sender_key [string repeat A 43] \
+            ed25519 [string repeat B 43] mxid "" device "" forwarded 0]
+        set bk [set [lindex [e matrix info vars Backup] 0]]
+        lassign [$bk KeyData $native $sid $rec [$bk B public]] first kbd
+        dict set ::mxg::BkKeys $::mxg::BkCur $native $sid $kbd
+        set ct [::tacky::olm group encrypt $g [encoding convertto utf-8 [::mxg::M megolm_wrap $native m.room.message \
+            [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr "romeo's"] net.process-one.xmpp-id [::mxg::M jstr r1]]]]]
+        e conn feed [j message -type chat -from romeo@montague.lit/x -to [::mxg::full e] -id r1 {
+            j event -ns $::mxg::NS -type m.room.encrypted -body [::mxg::M jtext [::mxg::M megolm_event [string repeat A 43] DEV $sid $ct]]
+            j origin-id -ns urn:xmpp:sid:0 -id r1
+        }]
+        ::mxg::pump
+        lappend out [lindex [::mxg::field e romeo@montague.lit unreadable] 0]
+        e conn fire_disconnect gone
+        e conn fire_ready 0
+        ::mxg::pump
+        lappend out [::mxg::bk::named e $native] [lindex [::mxg::field e romeo@montague.lit unreadable] 0]
+        set n [llength $::mxg::BkPuts]
+        e matrix backup_restore
+        ::mxg::pump
+        lappend out [::mxg::bodies e romeo@montague.lit] [lindex [::mxg::field e romeo@montague.lit sender_fp] 0] \
+            [expr {[llength $::mxg::BkPuts] - $n}] [dict get [e matrix backup_status] state]
+    } -result {bob's 0 matrix_key 0 matrix_key romeo's backup 0 ready}
+
+test matrix-backup-our-own-devices-key-of-an-xmpp-chat-stays-out-before-its-chat-is-known \
+    {our other device's room key for its chat with romeo, a contact, comes before any line of that chat, and so does a forward whose owner we do not know: neither goes up, nor is the room named; our other device's key for bob's DM does} \
+    {*}$::mxg::common -constraints olmBinding -body {
+        ::mxg::bk::upC
+        [c store] commit [list [::tacky::core::storage::op_roster_put [c account_id] romeo@montague.lit -subscription both -name Romeo]]
+        set native [::tacky::xmpp::megolm::dm_room_id juliet@capulet.lit romeo@montague.lit]
+        set id [dict create curve25519 [string repeat A 43] ed25519 [string repeat B 43]]
+        set room [::mxg::dm]
+        foreach {where fwd} [list $native 0 $native 1 $room 0] {
+            set g [::tacky::olm group new]
+            set sid [::tacky::olm group id $g]
+            set key [::mxg::M room_key $where $sid [::tacky::olm group session_key $g]]
+            if {$fwd} {
+                set in [::tacky::olm inbound new [::tacky::olm group session_key $g]]
+                set key [::mxg::M forwarded_room_key $where $sid [::tacky::olm inbound export $in 0] [string repeat A 43] [string repeat B 43]]
+            }
+            c matrix OnRoomKey $::mxg::ME OTHERDEV $id $key $fwd
+        }
+        ::mxg::pump
+        list [c matrix KeyCount megolm_in] [::mxg::bk::sessions] [::mxg::bk::named c $native]
+    } -result {3 1 0}
+
 cleanupTests

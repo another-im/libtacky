@@ -5172,6 +5172,15 @@ tacky::type tacky_messagestore {
         expr {[$db changes] ? $ts : ""}
     }
 
+    # The placeholders that wait for a Megolm key, {CHAT TS ...}, the newest
+    # first (matrix.tcl Refile).
+    method matrixWaiting {} {
+        Hinted eval $db {SELECT chat_jid, timestamp FROM chat_message INDEXED BY chat_message_unreadable
+            WHERE account_id=$account AND unreadable != '' AND unreadable='matrix_key'
+              AND encryption='matrix' AND kind='message' AND retracted=0
+            ORDER BY timestamp DESC}
+    }
+
     # A Matrix placeholder's text: why it stays unread (a withheld key).
     method matrixPlaceholderText {chatJid ts text} {
         set ts [Int $ts]

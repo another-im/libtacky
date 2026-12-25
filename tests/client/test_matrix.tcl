@@ -2539,20 +2539,28 @@ test matrix-sync-an-unverified-own-device-s-entries-are-not-taken \
     {*}$::mxs::env -body {
         set o [::mxs::other]
         ::mxs::up
+        # A user whose bucket is not the one of this device's own entry in the
+        # tier, whose key has the device's drawn id: a bucket this device
+        # writes itself goes up over one it does not believe (sync-0 4), and
+        # the other device here never puts its entry back. (One run in 64.)
+        set own [::tacky_sync::BidOf tacky privacy-device/[$::_client omemo device_id]]
+        foreach who {@bob:m @bob2:m} {
+            if {[::tacky_sync::BidOf tacky matrix-verified/$who] ne $own} break
+        }
         set ts [expr {[clock microseconds] + 10}]
-        ::mxs::bucketFrom $o $::mxs::NODE_V matrix-verified/@bob:m {{"master":"MB"}} $ts
+        ::mxs::bucketFrom $o $::mxs::NODE_V matrix-verified/$who {{"master":"MB"}} $ts
         set m [::mxs::seed]
         ::mxs::bucketFrom $o $::mxs::NODE_S matrix-secrets "{\"master\":\"$m\",\"self\":\"[::mxs::seed]\",\"user\":\"[::mxs::seed]\"}" $ts
         ::mxs::m Put xsign_verified/@dave:m {master MD signed {} ts 150}
         ::mxs::again
-        set out [list [::mxs::m Get xsign_verified/@bob:m] [::mxs::m Get xsign] \
+        set out [list [::mxs::m Get xsign_verified/$who] [::mxs::m Get xsign] \
             [[::mxs::T secret] blocked matrix-secrets] [::mxs::m SecretsSettled] [::mxs::m SecretsWereRead]]
         ::drafts_h::verify $::_client $::mxs::ACC $o
         # (a loaded machine takes more turns than one settle has)
-        for {set i 0} {$i < 50 && !([dict exists [::mxs::m Get xsign_verified/@bob:m] master] && [::mxs::m SecretsWereRead])} {incr i} {
+        for {set i 0} {$i < 50 && !([dict exists [::mxs::m Get xsign_verified/$who] master] && [::mxs::m SecretsWereRead])} {incr i} {
             ::mxs::settle
         }
         ::mxs::settle
-        lappend out [dict get [::mxs::m Get xsign_verified/@bob:m] master] \
+        lappend out [dict get [::mxs::m Get xsign_verified/$who] master] \
             [expr {[dict get [::mxs::m Get xsign] master] eq $m}] [::mxs::m SecretsWereRead]
     } -result {{} {} 1 1 0 MB 1 1}

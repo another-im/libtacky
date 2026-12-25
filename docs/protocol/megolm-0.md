@@ -277,7 +277,9 @@ user, naming the device inside:
   before with the same keys (§1.2), or `*`, once:
   a (sender, type, `txn`, device, content) seen before is dropped (the
   last 4096 are kept), so the archive's copy of one taken live changes
-  nothing. It never takes a `<to-device/>` out of a groupchat stanza, from
+  nothing. One whose sender's keys cannot be read waits for them, and the
+  sender's later ones with it, for two weeks at most; it holds up nobody
+  else's. It never takes a `<to-device/>` out of a groupchat stanza, from
   a room's occupant (a private message), addressed to another account (a
   carbon of what we sent a peer), or its own echo.
 - One that comes back as an error (the peer's server or a gateway could
@@ -652,7 +654,15 @@ client writes for that type (`m.room.message` and its msgtypes,
 - A Megolm index seen under another event id is a replay and dropped. An
   event whose key is not here is a placeholder row, opened in place when
   the key comes; `m.room_key_request` goes to our own verified devices
-  only, and is answered only to one.
+  only, and is answered only to one. The request of an own device not
+  verified is answered `m.room_key.withheld` and kept (a thousand in all, a
+  week long), and answered once the user has verified it, never before. A
+  device asks again when another of its account becomes verified to it, and
+  otherwise after ten minutes, twenty and so on, eight times, at most
+  twenty requests a minute. An event from before the first index of the key
+  held goes on waiting: a verified own device's `m.forwarded_room_key` of an
+  earlier index is taken when its ratchet, advanced to the index held, is
+  the one held, and changes nothing else of what is known of the session.
 - **Retraction.** Outside a gateway: an `m.room.redaction` event inside
   Megolm, `{"type":"m.room.redaction","content":{"redacts":"$id"},"room_id"}`,
   applied only when its sender is the user who sent the event it names.
@@ -705,7 +715,9 @@ gets `m.room_key.withheld` `m.blacklisted`, one with no usable key
   longer a member (the affiliation change's notice, or a member list read
   again that lacks them); a device we shared it with is gone from its
   user's node; the user blocks a device that has it (or the OMEMO device
-  it is bound to, §8.3); the session is
+  it is bound to, §8.3); a member becomes verified and a device of theirs
+  that is not has it, so nothing written after the verification is
+  readable to that device; the session is
   `rotation_period_ms` old (7 days) or has sent `rotation_period_msgs`
   (100) events. So someone who left reads nothing sent after the device
   learned of it; what a sender wrote before its device saw the leave is
@@ -918,5 +930,6 @@ gateway).
 ## 12. Not here
 
 Key backup without a gateway (a homeserver function; `<backup/>` stays a
-gateway feature), sharing history with newcomers, Megolm in anonymous
+gateway feature, and a device puts up no session of a chat between XMPP
+accounts and asks for none: their room ids (§5) say who writes to whom), sharing history with newcomers, Megolm in anonymous
 rooms, read receipts inside Megolm, post-compromise security (MLS).

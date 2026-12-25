@@ -8,7 +8,8 @@
 # stores (Noted) and every placeholder it asks a key for (Wanted), and
 # carries its key in the seeds' sync store entry (SealedNode, TakeSealed).
 #
-# What it does. Every inbound Megolm session the device holds is exported at
+# What it does. Every inbound Megolm session the device holds, but those of
+# rooms between XMPP accounts (matrix.tcl XmppRoom), is exported at
 # its first known index, encrypted to the backup's Curve25519 public key
 # (tacky::olm backup encrypt: libolm's PkEncryption) and put on the gateway
 # in batches of at most CHUNK_MAX bytes of JSON; the backup's private key
@@ -22,6 +23,14 @@
 # each placeholder that waits for its key; a session so restored is taken as
 # a forwarded room key is (matrix OnRoomKey ... 1), its session id checked
 # against its key, its placeholders decrypted in place.
+#
+# The sessions of chats between XMPP accounts are Megolm's too, and never go
+# there, nor is the gateway asked for one: a room's id is reckoned from the
+# addresses of who is in it (megolm-0 5), and a homeserver learns nothing of
+# who writes to whom outside Matrix. What an older version put up stays: no
+# version is deleted or replaced for it, as another client of the user may
+# have its only keys there. The user who asks for a restore gets it back
+# too, when the backup holds more than the Matrix rooms gave (RestoreMore).
 #
 # On by default while Matrix E2EE is (matrix_e2e_enabled), as Element has
 # it (ROBOTS.md Decisions, "Matrix key backup"): a cross-signed device that
@@ -133,6 +142,10 @@ tacky::type tacky_matrixbackup {
     # The rooms a restore has still to fetch, and how many it took.
     variable RestoreQ {}
     variable Restored 0
+    # 1 for a restore the user asked for, 2 once it asks for the rooms of
+    # chats between XMPP accounts as well; how many sessions its answers had.
+    variable Asked 0
+    variable Fetched 0
     # 1 while a session from the backup is handed to the matrix module.
     variable Importing 0
     variable Afters {}
@@ -380,8 +393,8 @@ tacky::type tacky_matrixbackup {
             $store commit $ops
             if {$typed ne ""} { $matrix SecretsChanged }
             $self SetState ready
-            if {[$self B restored] ne $id} {
-                $self Restore
+            if {$typed ne "" || [$self B restored] ne $id} {
+                $self Restore [expr {$typed ne ""}]
             } else {
                 $self Later Pump
             }
@@ -496,6 +509,7 @@ tacky::type tacky_matrixbackup {
     # A session the matrix module stored (or replaced): put up, or, when it
     # came from the backup itself, marked as there.
     method Noted {room sid} {
+        if {[$self Foreign $room $sid]} return
         if {$Importing} {
             set rec [$matrix Get megolm_in/$room/$sid]
             if {$rec ne "" && [$self B version] ne ""} {
@@ -509,6 +523,11 @@ tacky::type tacky_matrixbackup {
         # insertion each would cost a restore of S sessions O(S^2).)
         $self TodoAdd megolm_in/$room/$sid
         if {$State eq "ready"} { $self Later Pump }
+    }
+
+    # Whether the session SID of ROOM is one of a chat between XMPP accounts.
+    method Foreign {room sid} {
+        $matrix XmppRoom $room [dict getdef [$matrix Get megolm_in/$room/$sid] mxid ""]
     }
 
     # Whether the session at matrix's KEY is on the backup at version V.
@@ -570,7 +589,7 @@ tacky::type tacky_matrixbackup {
         foreach k $Todo {
             if {![$matrix Has $k] || [$self IsUp $k $v]} { incr pos; continue }
             lassign [SplitKey $k] room sid
-            if {$room eq "" || $sid eq ""} { incr pos; continue }
+            if {$room eq "" || $sid eq "" || [$self Foreign $room $sid]} { incr pos; continue }
             if {[catch {$self KeyData $room $sid [$matrix Get $k] $pub} r]} {
                 jlog inform "matrix: a session of $room is not backed up: $r"
                 lappend bad [$self PutOp up/$room/$sid [dict create v $v first 0 bad 1]]
@@ -646,16 +665,19 @@ tacky::type tacky_matrixbackup {
     # =====================================================================
 
     # Every session of the rooms this device knows (its rooms and those its
-    # placeholders wait in), from the backup.
-    method Restore {} {
+    # placeholders wait in), but those between XMPP accounts, from the backup.
+    # ASKED 1: the user's word, not this device's own.
+    method Restore {{asked 0}} {
         if {$State ne "ready" || $Busy eq "restoring"} return
+        set Asked $asked
+        set Fetched 0
         set rooms {}
         foreach k [$matrix Keys room/*] { lappend rooms [string range $k 5 end] }
         foreach k [$matrix Keys pending/*] {
             set r [lindex [split [string range $k 8 end] /] 0]
             if {$r ne ""} { lappend rooms $r }
         }
-        set RestoreQ [lsort -unique $rooms]
+        set RestoreQ [lmap r [lsort -unique $rooms] { if {[$matrix XmppRoom $r]} continue; set r }]
         set Restored 0
         set Busy restoring
         $self Emit
@@ -663,6 +685,11 @@ tacky::type tacky_matrixbackup {
     }
 
     method RestoreNext {{after ""}} {
+        if {![llength $RestoreQ] && $Asked == 1} {
+            set Asked 2
+            $self Iq get [j backup -ns $::tacky::xmpp::client::matrixbackup::NS { j version }] [mymethod RestoreMore]
+            return
+        }
         if {![llength $RestoreQ]} {
             set v [$self B version]
             $self SetB restored $v
@@ -681,6 +708,22 @@ tacky::type tacky_matrixbackup {
                 j keys -version $v -room $room -after $after
             }
         }] [mymethod OnRestoreKeys $room]
+    }
+
+    # The Matrix rooms are through. A version with more sessions than those
+    # may have some of chats between XMPP accounts, by an older version: only
+    # then are their rooms asked for, one by one, as the wire has no way to
+    # ask for a whole backup.
+    method RestoreMore {verdict answer} {
+        if {$Busy ne "restoring"} return
+        set count [xsearch $answer backup version -get @count]
+        if {$verdict eq "ok" && [string is entier -strict $count] && $count > $Fetched} {
+            foreach k [$matrix Keys room/*] {
+                set room [string range $k 5 end]
+                if {[$matrix XmppRoom $room]} { lappend RestoreQ $room }
+            }
+        }
+        $self RestoreNext
     }
 
     method OnRestoreKeys {room verdict answer} {
@@ -710,7 +753,7 @@ tacky::type tacky_matrixbackup {
 
     # A placeholder of (ROOM, SID) waits: the backup is asked for it.
     method Wanted {room sid} {
-        if {$State ne "ready" || ![$self Ready] || [$self Secret] eq ""} return
+        if {$State ne "ready" || ![$self Ready] || [$self Secret] eq "" || [$matrix XmppRoom $room]} return
         set now [tacky::clock milliseconds]
         set w [dict getdef $Wants $room/$sid 0]
         if {$now - $w < $::tacky::xmpp::client::matrixbackup::WANT_MS} return
@@ -744,6 +787,7 @@ tacky::type tacky_matrixbackup {
         set last ""
         foreach sid [lsort [${M}::jkeys $sessions]] {
             set last $sid
+            incr Fetched
             if {[$self ImportOne $room $sid [${M}::jget $sessions $sid]]} { incr n }
         }
         list $n $last
@@ -850,7 +894,7 @@ tacky::type tacky_matrixbackup {
         set s [expr {![$matrix Enabled] ? "off" : ($State eq "ready" && $Busy ne "" ? $Busy : $State)}]
         dict create enabled [expr {![$self B off 0] && [$matrix Enabled]}] state $s \
             version [if {$State eq "ready" || $Theirs eq ""} {string cat $v} else {string cat $Theirs}] \
-            backed_up $up total [$matrix KeyCount megolm_in] \
+            backed_up $up total [$matrix BackupSessions] \
             key_held [expr {[$self Secret] ne ""}] error $Error
     }
 
@@ -954,7 +998,7 @@ tacky::type tacky_matrixbackup {
             return -code error -errorcode {MATRIX NOT_READY} "the account's key backup is not ready on this device"
         }
         if {$Busy eq "restoring"} { return "" }
-        $self Restore
+        $self Restore 1
         return ""
     }
 }

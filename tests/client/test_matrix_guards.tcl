@@ -1,0 +1,418 @@
+# What the device takes from a Matrix gateway and what it does not
+# (tacky/xmpp/modules/matrix.tcl, megolm-0 §10), rule by rule, on
+# matrix_fixture.tcl: the branches no other suite enters.
+# protocols: olm omemo
+package require tcltest
+namespace import ::tcltest::*
+package require tacky::testhelpers
+package require tacky::matrixfixture
+
+set ::mxg::common [::mxg::makeEnv]
+
+# Our messages to bob's DM that went in the clear, from CL.
+proc ::mxg::inClear {cl} {
+    lmap e $::mxg::Events {
+        if {[lindex $e 0] ne "message" || [lindex $e 1] ne $cl || [lindex $e 3] ne ""} continue
+        lindex $e 5
+    }
+}
+proc ::mxg::carolJid {} { return carol%matrix.org@$::mxg::GW }
+# An event of the gateway's from JID to c.
+proc ::mxg::eventFrom {jid room sender type content {evid ""}} {
+    if {$evid eq ""} { set evid "\$g[incr ::mxg::EvSeq]" }
+    c conn feed [j message -type chat -from $jid -to [::mxg::full c] -id x$evid {
+        j event -ns $::mxg::NS -type $type -id $evid -room $room -sender $sender -body [::mxg::M jtext $content]
+    }]
+    ::mxg::pump
+    return $evid
+}
+
+test guard-matrix-an-event-names-its-own-chats-room \
+    {an event in carol's chat that names bob's room is dropped and changes neither room; one naming a room of hers makes that one's row} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "from bob"
+        ::mxg::pump
+        set before [c matrix Get room/$room]
+        set m [::mxg::M jobj membership [::mxg::M jstr leave] state_key [::mxg::M jstr $::mxg::BOB]]
+        ::mxg::eventFrom [::mxg::carolJid] $room @carol:matrix.org m.room.member $m
+        set out [list [expr {[c matrix Get room/$room] eq $before}] [c matrix RoomOf [::mxg::carolJid]]]
+        set m [::mxg::M jobj membership [::mxg::M jstr join] state_key [::mxg::M jstr @carol:matrix.org]]
+        ::mxg::eventFrom [::mxg::carolJid] !hers:matrix.org @carol:matrix.org m.room.member $m
+        lappend out [c matrix RoomOf [::mxg::carolJid]] [dict get [c matrix Get room/!hers:matrix.org] members]
+    } -result {1 {} !hers:matrix.org {@carol:matrix.org join}}
+
+test guard-matrix-an-encryption-event-turns-the-chat-on-and-nothing-turns-it-off \
+    {m.room.encryption makes the room encrypted, with the periods it names; a later one with other periods, and a <room-info/> that names no encryption, leave it so, and our line goes sealed} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]]
+        set enc {n { ::mxg::M jobj algorithm [::mxg::M jstr m.megolm.v1.aes-sha2] rotation_period_msgs [::mxg::M jint $n] }}
+        ::mxg::eventFrom $::mxg::BOBJID $room $::mxg::BOB m.room.encryption [apply $enc 7]
+        set out [list [c matrix Routes $::mxg::BOBJID] [dict get [c matrix Get room/$room] rotation_period_msgs]]
+        ::mxg::eventFrom $::mxg::BOBJID $room $::mxg::BOB m.room.encryption [apply $enc 100000]
+        lappend out [dict get [c matrix Get room/$room] rotation_period_msgs]
+        c message send -chat $::mxg::BOBJID -body "sealed, please"
+        ::mxg::pump
+        lappend out [dict get [c matrix Get room/$room] encrypted] [::mxg::inClear c] [c matrix KeptSealed $::mxg::BOBJID]
+    } -result {1 7 7 1 {} 1}
+
+test guard-matrix-a-verification-request-in-the-room-is-for-whom-it-names \
+    {a request in bob's DM that names another user in `to` opens nothing; one that names us does; the same request again opens no second} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set ask {to { ::mxg::M jobj msgtype [::mxg::M jstr m.key.verification.request] body [::mxg::M jstr x] \
+            from_device [::mxg::M jstr BOBPHONEAA] methods [::mxg::M StrArr m.sas.v1] to [::mxg::M jstr $to] }}
+        ::mxg::eventFrom $::mxg::BOBJID $room $::mxg::BOB m.room.message [apply $ask @other:matrix.org]
+        set out [llength [::mxg::events matrix <Sas>]]
+        foreach n {1 2} {
+            ::mxg::eventFrom $::mxg::BOBJID $room $::mxg::BOB m.room.message [apply $ask $::mxg::ME] {$ask1}
+            lappend out [llength [::mxg::events matrix <Sas>]]
+        }
+        set out
+    } -result {0 1 1}
+
+test guard-matrix-a-reaction-is-taken-back-in-its-own-chat-alone \
+    {a redaction in carol's chat that names bob's reaction, or that names no sender, leaves it; bob's own in his chat takes it back} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        set ts [c message send -chat $::mxg::BOBJID -body "react to me"]
+        ::mxg::pump
+        set target ""
+        dict for {id s} $::mxg::Sent { set target [lindex $s 0] }
+        set g [::mxg::peer::outbound BOBPHONEAA $room]
+        set evid [::mxg::peer::sayContent BOBPHONEAA $room m.reaction [::mxg::M jobj m.relates_to [::mxg::M jobj \
+            rel_type [::mxg::M jstr m.annotation] event_id [::mxg::M jstr $target] key [::mxg::M jstr 👍]]] $g]
+        ::mxg::pump
+        set seen { dict keys [c message messagestore reactionsForMessage $::mxg::BOBJID $ts] }
+        set out [list [eval $seen]]
+        set red [::mxg::M jobj redacts [::mxg::M jstr $evid]]
+        ::mxg::eventFrom [::mxg::carolJid] !hers:matrix.org $::mxg::BOB m.room.redaction $red
+        lappend out [eval $seen]
+        ::mxg::eventFrom $::mxg::BOBJID $room "" m.room.redaction $red
+        lappend out [eval $seen]
+        ::mxg::eventFrom $::mxg::BOBJID $room $::mxg::BOB m.room.redaction $red
+        lappend out [eval $seen]
+    } -result {👍 👍 👍 {}}
+
+test guard-matrix-a-file-address-is-what-it-says \
+    {FetchFile: a url that is no mxc, and an answer of the gateway's that is no http(s) url, are errors; the gateway's https url comes with the key the url held} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        proc ::mxg::hear {verdict what} { set ::mxg::heard [list $verdict [expr {$verdict eq "ok" ? [dict get $what url] : $what}]] }
+        set out {}
+        c matrix FetchFile https://x.lit/plain ::mxg::hear
+        lappend out [lindex $::mxg::heard 0]
+        foreach url {file:///etc/passwd https://upload.capulet.lit/get/1/x} {
+            dict set ::mxg::MxcUrl mxc://matrix.org/abc $url
+            c matrix FetchFile mxc://matrix.org/abc ::mxg::hear
+            ::mxg::pump
+            lappend out $::mxg::heard
+        }
+        set out
+    } -result {error {error {the gateway answered no http(s) url}} {ok https://upload.capulet.lit/get/1/x}}
+
+test guard-matrix-a-file-the-gateway-names-badly-does-not-go \
+    {<media-id/> answered with no mxc address: the file's row fails, no event goes, nothing goes in the clear, and the chat goes on} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        rename ::mxg::gw::media-id ::mxg::media_id_real
+        proc ::mxg::gw::media-id {cl s q to} { ::mxg::answer $cl $s result [j media-id -ns $::mxg::NS -mxc https://evil.lit/x] }
+        try {
+            c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile a.bin 12345] -mime application/octet-stream
+            ::mxg::pump
+        } finally {
+            rename ::mxg::gw::media-id ""
+            rename ::mxg::media_id_real ::mxg::gw::media-id
+        }
+        set out [list [::mxg::field c $::mxg::BOBJID server_status] [llength [::mxg::peer::read BOBPHONEAA]] [::mxg::inClear c]]
+        c message send -chat $::mxg::BOBJID -body "after"
+        ::mxg::pump
+        lappend out [lmap g [::mxg::peer::read BOBPHONEAA] { ::mxg::M jval [lindex $g 1] body }]
+    } -result {failed 0 {} after}
+
+# What E writes goes sealed or not at all, whatever the gateway says of the
+# room: a line, a correction, a file, a reaction, and the way of a call.
+proc ::mxg::nothingInClear {cl} {
+    dict set ::mxg::Rooms [::mxg::roomOfJid $::mxg::BOBJID] encrypted 0
+    set ts [$cl message send -chat $::mxg::BOBJID -body "secret one"]
+    pump
+    set rid [row_id_of $cl $::mxg::BOBJID $ts]
+    catch {$cl message edit -chat $::mxg::BOBJID -id $rid -body "secret two"}
+    catch {$cl message react -chat $::mxg::BOBJID -id $rid -emoji 👍}
+    catch {$cl message send_file -chat $::mxg::BOBJID -path [mkfile a.txt secret-file] -mime text/plain}
+    pump
+    set out [inClear $cl]
+    foreach w $::mxg::Wire { if {[regexp {secret (one|two)|secret-file} $w]} { lappend out wire } }
+    foreach {url bytes} [array get ::mxg::Blobs] { if {$bytes eq "secret-file"} { lappend out upload } }
+    set ::mxg::way NONE
+    $cl matrix CallWay $::mxg::BOBJID ::mxg::hearWay
+    pump
+    lappend out [lindex $::mxg::way 0] [$cl matrix Routes $::mxg::BOBJID]
+}
+proc ::mxg::hearWay {args} { set ::mxg::way $args }
+
+test guard-matrix-a-chat-read-encrypted-stays-so \
+    {e has read our other device's line in bob's chat and heard no more of its room; the gateway then names that room without encryption: a line, a correction, a file and a reaction of e's go sealed, and a call as sealed events} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        c message send -chat $::mxg::BOBJID -body "sealed one"
+        ::mxg::pump
+        list [::mxg::bodies e $::mxg::BOBJID] [::mxg::nothingInClear e]
+    } -result {{{sealed one}} {event 1}}
+
+test guard-matrix-a-chat-whose-line-waits-for-its-key-stays-encrypted \
+    {the same where e could not read that line: the key never reached it} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        lappend ::mxg::Hold e
+        c message send -chat $::mxg::BOBJID -body "sealed one"
+        ::mxg::pump
+        list [::mxg::field e $::mxg::BOBJID unreadable] [::mxg::nothingInClear e]
+    } -result {matrix_key {event 1}}
+
+test guard-matrix-a-room-row-kept-as-plain-is-put-right-by-its-lines \
+    {a store in which the room of a chat with sealed lines stands as not encrypted: the chat is encrypted, at once and after the gateway's word; a chat with no sealed line stays as the gateway says, a room key somebody sent for it notwithstanding} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        c message send -chat $::mxg::BOBJID -body "sealed one"
+        ::mxg::pump
+        set room [::mxg::roomOfJid $::mxg::BOBJID]
+        e matrix Put room/$room [dict create jid $::mxg::BOBJID direct 1 encrypted 0 algorithm "" members {}]
+        set out [list [e matrix Routes $::mxg::BOBJID] [::mxg::nothingInClear e]]
+        ::mxg::newRoom [::mxg::carolJid] 1 0 [dict create $::mxg::ME join @carol:matrix.org join]
+        e matrix Put megolm_in/[::mxg::roomOfJid [::mxg::carolJid]]/sid [dict create sender_key K ed25519 E mxid @x:y device D pickle ""]
+        e message send -chat [::mxg::carolJid] -body "plain"
+        ::mxg::pump
+        lappend out [::mxg::inClear e]
+    } -result {1 {event 1} plain}
+
+test guard-matrix-another-room-of-no-encryption-takes-nothing \
+    {bob's encrypted DM, and the gateway then names another room, not encrypted, for his chat: a first line and those after it, a correction, a file and a reaction go nowhere} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        c message send -chat $::mxg::BOBJID -body "sealed one"
+        ::mxg::pump
+        dict unset ::mxg::Rooms [::mxg::roomOfJid $::mxg::BOBJID]
+        ::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]
+        c matrix RoomInfo $::mxg::BOBJID list
+        ::mxg::pump
+        set n [llength [::mxg::peer::read BOBPHONEAA]]
+        list [::mxg::nothingInClear c] [expr {[llength [::mxg::peer::read BOBPHONEAA]] - $n}] \
+            [lindex [::mxg::field c $::mxg::BOBJID server_status] 1]
+    } -result {{event 1} 0 failed}
+
+test guard-matrix-a-file-that-fails-does-not-send-the-line-before-it-twice \
+    {a line waits for bob's keys, a file behind it fails to upload: bob reads the line once} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        c message send -chat $::mxg::BOBJID -body "zero"
+        ::mxg::pump
+        c matrix Put user/$::mxg::BOB [dict replace [c matrix Get user/$::mxg::BOB] fetched_at 0]
+        c message send -chat $::mxg::BOBJID -body "line"
+        set fts [c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile f.bin 12345] -mime application/octet-stream]
+        c matrix FailFile $::mxg::BOBJID $fts "upload refused"
+        ::mxg::pump
+        lmap g [::mxg::peer::read BOBPHONEAA] { ::mxg::M jval [lindex $g 1] body }
+    } -result {zero line}
+
+test guard-matrix-a-reaction-taken-back-before-its-id-is-told-goes-back \
+    {a reaction set, taken back, set and taken back again before the gateway has said the event's id: bob is left with none, one reaction event went and it is redacted; set once more it stands} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set ts [c message send -chat $::mxg::BOBJID -body "one"]
+        ::mxg::pump
+        set rid [row_id_of c $::mxg::BOBJID $ts]
+        # The gateway's words kept back.
+        set mine { c message react -chat $::mxg::BOBJID -id $rid -emoji 👍 }
+        set ::mxg::Events {}
+        rename ::mxg::message ::mxg::message_real
+        set ::mxg::Later {}
+        proc ::mxg::message {cl s} { lappend ::mxg::Later [list $cl $s] }
+        eval $mine
+        ::mxg::pump
+        eval $mine
+        eval $mine
+        eval $mine
+        ::mxg::pump
+        rename ::mxg::message ""
+        rename ::mxg::message_real ::mxg::message
+        set went [llength $::mxg::Later]
+        foreach l $::mxg::Later { ::mxg::message {*}$l }
+        ::mxg::pump
+        set out [list $went [llength [lsearch -all -index 0 $::mxg::Events redact]] \
+            [dict keys [c message messagestore reactionsForMessage $::mxg::BOBJID $ts]]]
+        eval $mine
+        ::mxg::pump
+        lappend out [llength [lsearch -all -index 0 $::mxg::Events redact]] [llength [lsearch -all -index 0 $::mxg::Events message]]
+    } -result {1 1 {} 1 2}
+
+# A room key of G for ROOM from the account ACC of the user FROM, to c.
+proc ::mxg::keyFrom {acc g room from} {
+    set odev [::mxg::devOf c]
+    lassign [dict get [::mxg::peer::ours] $odev] curve ed
+    lassign [::mxg::claimOne $::mxg::ME $odev] kid ko
+    set h [::tacky::olm session outbound $acc $curve [::mxg::M jval $ko key]]
+    set me [::tacky::olm account identity $acc]
+    set plain [::mxg::M olm_wrap $from [dict get $me ed25519] $::mxg::ME $ed m.room_key \
+        [::mxg::M room_key $room [::tacky::olm group id $g] [::tacky::olm group session_key $g]]]
+    set enc [::tacky::olm session encrypt $h [encoding convertto utf-8 $plain]]
+    ::tacky::olm session free $h
+    ::mxg::toDevice $odev m.room.encrypted $from \
+        [::mxg::M olm_event [dict get $me curve25519] $curve [dict get $enc type] [dict get $enc body]]
+    ::mxg::pump
+}
+
+test guard-matrix-a-line-that-names-no-sender-key-is-read-under-its-senders-binding \
+    {mallory hands on bob's room key before it comes from bob: bob's line is read, with the sender_key Matrix has deprecated and without it} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "before"
+        ::mxg::pump
+        set macc [::tacky::olm account new]
+        dict set ::mxg::Devices @mallory:evil.org MALLORYDEV [::mxg::M device_keys $macc @mallory:evil.org MALLORYDEV]
+        set bacc $::mxg::peer::Acc(BOBPHONEAA)
+        set g [::tacky::olm group new]
+        ::mxg::keyFrom $macc $g $room @mallory:evil.org
+        ::mxg::keyFrom $bacc $g $room $::mxg::BOB
+        foreach {text strip} {with 0 without 1} {
+            set ct [::tacky::olm group encrypt $g [encoding convertto utf-8 [::mxg::M megolm_wrap $room m.room.message \
+                [::mxg::M jobj msgtype [::mxg::M jstr m.text] body [::mxg::M jstr $text]]]]]
+            set ev [::mxg::M megolm_event [dict get [::tacky::olm account identity $bacc] curve25519] BOBPHONEAA \
+                [::tacky::olm group id $g] $ct]
+            if {$strip} { set ev [::mxg::M jdel [::mxg::M jdel $ev sender_key] device_id] }
+            ::mxg::eventFrom $::mxg::BOBJID $room $::mxg::BOB m.room.encrypted $ev
+        }
+        ::mxg::bodies c $::mxg::BOBJID
+    } -result {before with without}
+
+test guard-matrix-a-blocked-device-gone-from-the-list-stays-untrusted \
+    {the rows of a device the user blocked read untrusted after its user's node lists it no more} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set room [::mxg::dm]
+        ::mxg::peer::say BOBPHONEAA $room "from the phone"
+        ::mxg::pump
+        set fp [dict get [::mxg::peer::id BOBPHONEAA] ed25519]
+        c matrix trust -mxid $::mxg::BOB -device BOBPHONEAA -trust blocked
+        set out [c matrix senderUntrusted $::mxg::BOBJID $fp]
+        dict unset ::mxg::Devices $::mxg::BOB BOBPHONEAA
+        c matrix NodeRefresh $::mxg::BOB
+        ::mxg::pump
+        lappend out [c matrix Has devgone/$::mxg::BOB/BOBPHONEAA] [c matrix senderUntrusted $::mxg::BOBJID $fp]
+        # And as read back from the store.
+        tacky_matrix c.matrix2 -client c
+        lappend out [c.matrix2 senderUntrusted $::mxg::BOBJID $fp]
+        c.matrix2 destroy
+        set out
+    } -result {1 1 1 1}
+
+test guard-matrix-a-sealed-line-that-comes-after-the-gateways-word-counts \
+    {the gateway has named bob's room unencrypted, and a plain line went; then our other device's sealed line comes and waits for its key: from there on nothing of e's goes in the clear, also once the key has come} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]]
+        e message send -chat $::mxg::BOBJID -body "plain"
+        ::mxg::pump
+        set out [list [::mxg::inClear e] [e matrix Routes $::mxg::BOBJID]]
+        # c knows the room encrypted; its line, the key kept back.
+        lappend ::mxg::Hold e
+        dict set ::mxg::Rooms $room encrypted 1
+        c message send -chat $::mxg::BOBJID -body "sealed"
+        ::mxg::pump
+        dict set ::mxg::Rooms $room encrypted 0
+        lappend out [lindex [::mxg::field e $::mxg::BOBJID unreadable] end]
+        set ::mxg::Events {}
+        set ::mxg::Wire {}
+        lappend out [::mxg::nothingInClear e]
+        set ::mxg::Hold {}
+        ::mxg::release e
+        lappend out [::mxg::nothingInClear e]
+    } -result {plain 0 matrix_key {event 1} {event 1}}
+
+test guard-matrix-a-chat-known-by-its-lines-alone-stays-encrypted-over-a-restart \
+    {a store with a sealed line of bob's chat and of a room's, and no row that names their rooms: the chats are encrypted, with matrix_encrypt_dms off too; a chat with no such line is not} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        c message send -chat $::mxg::BOBJID -body "sealed one"
+        ::mxg::pump
+        [c cget -owner] setting set -key matrix_encrypt_dms -value 0
+        e matrix Del room/[::mxg::roomOfJid $::mxg::BOBJID]
+        set [lindex [e matrix info vars JidRoom] 0] [dict create]
+        list [e matrix Routes $::mxg::BOBJID] [::mxg::nothingInClear e] [e matrix Routes [::mxg::carolJid]]
+    } -result {1 {event 1} 0}
+
+test guard-matrix-what-is-refused-says-so \
+    {bob's encrypted DM is made anew without encryption: a line, a file, a correction and a reaction of ours do not go, and none waits in silence: the lines fail with the reason, the correction and the reaction are undone, and the host hears of each why} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        set ts [c message send -chat $::mxg::BOBJID -body "sealed one"]
+        ::mxg::pump
+        set rid [row_id_of c $::mxg::BOBJID $ts]
+        dict unset ::mxg::Rooms [::mxg::roomOfJid $::mxg::BOBJID]
+        ::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]
+        c matrix RoomInfo $::mxg::BOBJID list
+        ::mxg::pump
+        set ::_emitted {}
+        set new [c message send -chat $::mxg::BOBJID -body "line"]
+        c message send_file -chat $::mxg::BOBJID -path [::mxg::mkfile a.bin 12345] -mime application/octet-stream
+        c message edit -chat $::mxg::BOBJID -id $rid -body "corrected"
+        c message react -chat $::mxg::BOBJID -id $rid -emoji 👍
+        ::mxg::pump
+        set row [c message messagestore rowAt $::mxg::BOBJID $ts]
+        set told [lsort [lmap e [::mxg::events message <EditRefused>] {
+            list [dict get $e -change] [expr {[dict get $e -timestamp] == $ts}] [string match "*not sent in the clear*" [dict get $e -error]]
+        }]]
+        list [lrange [::mxg::field c $::mxg::BOBJID server_status] 1 end] \
+            [llength [lsearch -all [lmap e [::mxg::events message <Status>] {
+                if {[dict get $e -server_status] ne "failed" || [dict get $e -timestamp] != $new} continue
+                dict getdef $e -error ""
+            }] "*not sent in the clear*"]] \
+            [dict get $row body] [c message messagestore reactionsForMessage $::mxg::BOBJID $ts] $told [c matrix KeyCount job]
+    } -result {{failed failed} 1 {sealed one} {} {{edit 1 1} {reaction 1 1}} 0}
+
+test guard-matrix-a-chat-is-encrypted-from-the-moment-a-sealed-line-comes \
+    {matrix_encrypt_dms off, no room known: our other device's sealed line comes with no key here, and a listener that is told of it asks at once what a send would be, before the line is in the store: sealed, then and after} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        [c cget -owner] setting set -key matrix_encrypt_dms -value 0
+        set room [::mxg::dm]
+        c matrix RoomInfo $::mxg::BOBJID list
+        ::mxg::pump
+        lappend ::mxg::Hold e
+        set ::mxg::asked {}
+        proc ::mxg::askNow {args} { lappend ::mxg::asked [e matrix Routes $::mxg::BOBJID] }
+        e bus subscribe ::mxg::listener matrix:<DecryptFailed> ::mxg::askNow
+        set out [list [e matrix Routes [::mxg::carolJid]]]
+        c message send -chat $::mxg::BOBJID -body "sealed one"
+        ::mxg::pump
+        e bus unsubscribe ::mxg::listener
+        lappend out [lsort -unique $::mxg::asked] [e matrix Routes $::mxg::BOBJID]
+    } -result {0 1 1}
+
+test guard-matrix-a-store-that-cannot-say-is-no-word-for-the-clear \
+    {the store throws as it is asked for a chat's sealed lines: nothing goes in the clear; it answers again: a chat with none is plain} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        ::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]
+        mock_rename ::tacky_messagestore wasEncrypted wasEncrypted.real
+        mock_proc ::tacky_messagestore wasEncrypted {args} { error "disk I/O error" }
+        try {
+            c message send -chat $::mxg::BOBJID -body "secret one"
+            ::mxg::pump
+            set out [list [::mxg::inClear c]]
+        } finally {
+            mock_rename ::tacky_messagestore wasEncrypted {}
+            mock_rename ::tacky_messagestore wasEncrypted.real wasEncrypted
+        }
+        c message send -chat $::mxg::BOBJID -body "plain"
+        ::mxg::pump
+        lappend out [::mxg::inClear c]
+    } -result {{} plain}
+
+cleanupTests

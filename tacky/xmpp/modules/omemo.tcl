@@ -5856,6 +5856,16 @@ tacky::type tacky_omemo {
         if {$row eq "" || [dict get $row trust] in {untrusted compromised}} return
         $self SetTrust -jid $jid -device $dev -state untrusted
     }
+    # The user took back what was decided of the device on the Megolm side:
+    # its refusal here too, and, unless they verify it (VERIFIES 1), its
+    # verification. Blind trust, no decision of theirs, stays.
+    method MegolmUndecided {jid dev verifies} {
+        set row [$self Row $jid $dev]
+        if {$row eq ""} return
+        if {[dict get $row trust] eq "untrusted" || (!$verifies && [TrustLevel $row] eq "verified")} {
+            $self SetTrust -jid $jid -device $dev -state undecided
+        }
+    }
     # A chat turned to Megolm has one mode (megolm-0 §5.1): its OMEMO
     # switch off, where it has one.
     method MegolmTookOver {jid} {
