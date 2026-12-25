@@ -252,16 +252,30 @@ test chatmail-the-locked-tier-has-the-same-rule {
 proc ::st::nick {st} { dict set st children [linsert [dict get $st children] end [j nick -ns http://jabber.org/protocol/nick -body Carol]]; return $st }
 
 test chatmail-a-stranger-s-first-mail-asks-once {
-    the gateway asks nothing for a stranger, so the first mail of theirs that is dropped does: one request, with their name, however many mails; told again at the next sign-in while nobody answered, and never after a refusal; nothing goes to them
+    the gateway asks nothing for a stranger, so the first mail of theirs that is dropped does: one request, with their name, however many mails; told again while nobody answered at the first sign-in of a new start of the app, and where that runs on once a day, at a sign-in or with the next mail, not at every one; never after a refusal; nothing goes to them
 } {*}$::mf::common -body {
     ::st::up
+    array unset ::tacky::xmpp::client::chatmail::AskTold
     set ::_emitted {}
     foreach t {one two three} { ::st::feed [::st::nick [::st::mail $t {}]] }
     set out [list [::st::asked] [::st::bodies]]
-    set ::_emitted {}
-    c conn fire_ready 0
-    ::mf::pump
-    lappend out [llength [lindex [::st::asked] 0]] [lindex [::st::asked] 1]
+    # A sign-in again; one a day later; a mail then, and one a day later; a
+    # sign-in of a new start and the next one.
+    set told ::tacky::xmpp::client::chatmail::AskTold
+    foreach {what how} {same ready  day ready  same mail  day mail  new ready  same ready} {
+        switch $what {
+            day { foreach k [array names $told] { incr ${told}($k) -86400 } }
+            new { array unset $told }
+        }
+        set ::_emitted {}
+        # (The roster tells the same question once a minute.)
+        set ::tacky_roster::SubscribeRepeatMs 0
+        if {$how eq "ready"} { c conn fire_ready 0 } else { ::st::feed [::st::mail again$what {}] }
+        ::mf::pump
+        lappend out [llength [lindex [::st::asked] 0]]
+    }
+    set ::tacky_roster::SubscribeRepeatMs 60000
+    lappend out [lindex [::st::asked] 1]
     set mails [llength [::mf::mails c]]
     c roster deny -jid [::st::carol]
     set ::_emitted {}
@@ -269,7 +283,7 @@ test chatmail-a-stranger-s-first-mail-asks-once {
     c conn fire_ready 0
     ::mf::pump
     lappend out [::st::asked] [::st::bodies] [expr {[llength [::mf::mails c]] - $mails}]
-} -result {{{{{carol\40example.com@delta.example.net} 0 Carol}} 1} {} 0 1 {{} 1} {} 0}
+} -result {{{{{carol\40example.com@delta.example.net} 0 Carol}} 1} {} 0 1 0 1 1 0 1 {{} 1} {} 0}
 
 test chatmail-a-flood-of-strangers-is-a-handful-of-questions {
     forty strangers in one day are twenty questions; a day later one of those left out asks with their next mail; of those asked about no more than ASKED_MAX are remembered, the oldest forgotten first, and a full list keeps nobody new out
