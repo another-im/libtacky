@@ -686,8 +686,13 @@ tacky::type tacky_client {
     # wire's from here.
     method WritePresence {stanza} {
         $conn writeImmediate $stanza
-        set WirePresence [::tacky::core::xml::write $stanza]
+        $self OwnOnWire [::tacky::core::xml::write $stanza] $stanza
+    }
+
+    method OwnOnWire {xml stanza} {
+        set WirePresence $xml
         set WireCaps [CapsOf $stanza]
+        if {[$self has caps]} { $caps onWire }
     }
 
     # The XEP-0115 / XEP-0390 caps elements of a presence, as the wire has
@@ -1348,8 +1353,7 @@ tacky::type tacky_client {
             catch {$self muc NoteOwnGroupchat [dict getdef [dict get $stanza attrs] to ""]}
         }
         if {$own} {
-            set WirePresence $xml
-            set WireCaps [CapsOf $stanza]
+            $self OwnOnWire $xml $stanza
         }
     }
 
