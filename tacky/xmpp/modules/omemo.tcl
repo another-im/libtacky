@@ -10204,6 +10204,13 @@ tacky::type tacky_omemo {
         return $Device
     }
 
+    # Whether listed_device_id is still to come on this stream: our own 0.3
+    # list is not read yet, or it is and our device is on its way onto it (a
+    # first sign-in). A retired device is on none.
+    method awaitsListing {} {
+        expr {$Connected && $Keys ne "" && !$Retired && [$self listed_device_id] == 0}
+    }
+
     tackymethod account_jid {args} { return $accountJid }
 
     # device_list -jid J: the peer's devices under either profile, as known

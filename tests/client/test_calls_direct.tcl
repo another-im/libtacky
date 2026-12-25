@@ -25,6 +25,9 @@ set direct_env [tacky_env -mock conn -capture-emit 1 -backend-client {
     # loaded (DirectForbidden; test_calls_omemo.tcl).
     foreach v [c.omemo info vars] {
         if {[string match *::Keys $v]} { set $v [tacky::omemo::ratchet store new] }
+        # Its device on its own list, too (calls SendOpening waits for that).
+        if {[string match *::Device $v]} { set $v 4242 }
+        if {[string match *::Lists $v]} { dict set $v [list user@test.example.com legacy] 4242 }
     }
 } -extra-cleanup {
     set ::tacky_calls::DIRECT_START_MS $::d_direct_ms
