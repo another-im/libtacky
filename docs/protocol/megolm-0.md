@@ -902,10 +902,24 @@ sealed content has `m.new_content`; else the message is one of its own.
 
 ### 10.1 Which gateway
 
-As before: the first Matrix gateway the account's server lists in its
-disco#items (a roster transport that is one only when the server lists
-none), pinned to the account when first chosen, so that what comes from
-it is known as a gateway's before any disco answers at the next start. An
+An account has one Matrix gateway, never two: the first one its server
+lists in its disco#items (a roster transport that is one only when the
+server lists none), pinned to the account when first chosen, so that what
+comes from it is known as a gateway's before any disco answers at the next
+start. Another domain that says it is one is not taken for one.
+
+The gateway moves to another host when the account's server lists another
+gateway and no more the pinned one, and the pinned one answers disco#info
+as something else, or an error says there is no such server; an error that
+may pass counts only when it is there again in a later session, and no
+answer at all moves nothing. The pin is then the new one's, for good.
+Kept are every message and key, whom and which devices the user verified
+(all by user id), and the key backup's version and key. The chats at the
+old address stay to be read and take nothing more; the same rooms go on in
+the chats at the new one, encrypted as they were; nothing
+of this protocol is asked of the old address again.
+
+An
 `<event/>` with gateway attributes (`id`, `room`), a `<sent/>` and a
 `u%srv@…` mapping are honoured only for that domain; an event that names
 an id or a room is never taken as one between XMPP accounts.
