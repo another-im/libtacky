@@ -34,6 +34,7 @@ package require tacky::core::keyring
 # The XML a stanza carries (tacky::core::xml::parse/write): message, omemo, push and
 # jlog use it, so it is loaded once here.
 package require tacky::core
+xsearch_native
 # What the build carries: the modules of an end-to-end
 # encryption protocol left out answer as a client without it (build.tcl).
 package require tacky::core::build

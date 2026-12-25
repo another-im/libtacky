@@ -73,7 +73,7 @@ proc xsearch {node args} {
     switch -- [llength $args] {
         1 {
             set t [lindex $args 0]
-            if {[XsPlainTag $t]} {
+            if {[info exists ::XsTag($t)] || [XsPlainTag $t]} {
                 set out {}
                 foreach c [dict get $node children] {
                     if {[dict get $c tag] eq $t} { lappend out $c }
@@ -82,34 +82,41 @@ proc xsearch {node args} {
             }
         }
         2 {
-            if {[lindex $args 0] eq "-get"} {
-                set f [lindex $args 1]
-                if {[XsPlainField $f]} { return [XsField $node $f] }
+            lassign $args o f
+            if {$o eq "-get" && ([info exists ::XsAttr($f)] || [XsPlainField $f])} {
+                if {[set a $::XsAttr($f)] ne ""} { return [dict getdef $node attrs $a {}] }
+                return [XsField $node $f]
             }
         }
         3 {
             lassign $args t o v
-            if {$o eq "-ns" && [XsPlainTag $t]} {
+            if {$o eq "-ns" && ([info exists ::XsTag($t)] || [XsPlainTag $t])} {
                 set out {}
                 foreach c [dict get $node children] {
-                    if {[dict get $c tag] eq $t && [dict exists $c ns] && [dict get $c ns] eq $v} {
+                    if {[dict get $c tag] eq $t && [dict getdef $c ns {}] eq $v && [dict exists $c ns]} {
                         lappend out $c
                     }
                 }
                 return $out
             }
-            if {$o eq "-get" && [XsPlainTag $t] && [XsPlainField $v]} {
+            if {$o eq "-get" && ([info exists ::XsTag($t)] || [XsPlainTag $t])
+                    && ([info exists ::XsAttr($v)] || [XsPlainField $v])} {
                 foreach c [dict get $node children] {
-                    if {[dict get $c tag] eq $t} { return [XsField $c $v] }
+                    if {[dict get $c tag] eq $t} {
+                        if {[set a $::XsAttr($v)] ne ""} { return [dict getdef $c attrs $a {}] }
+                        return [XsField $c $v]
+                    }
                 }
                 return {}
             }
         }
         5 {
             lassign $args t o ns g f
-            if {$o eq "-ns" && $g eq "-get" && [XsPlainTag $t] && [XsPlainField $f]} {
+            if {$o eq "-ns" && $g eq "-get" && ([info exists ::XsTag($t)] || [XsPlainTag $t])
+                    && ([info exists ::XsAttr($f)] || [XsPlainField $f])} {
                 foreach c [dict get $node children] {
-                    if {[dict get $c tag] eq $t && [dict exists $c ns] && [dict get $c ns] eq $ns} {
+                    if {[dict get $c tag] eq $t && [dict getdef $c ns {}] eq $ns && [dict exists $c ns]} {
+                        if {[set a $::XsAttr($f)] ne ""} { return [dict getdef $c attrs $a {}] }
                         return [XsField $c $f]
                     }
                 }
@@ -120,28 +127,34 @@ proc xsearch {node args} {
     tailcall xsearch_general $node {*}$args
 }
 
+# The tags and fields xsearch has found plain: nearly every call spells one of
+# a few hundred, and the two regexps were most of what a call cost. XsAttr
+# holds a field's attribute name, "" for a node key. No more are kept than
+# XS_MAX: a tag may be made of what a peer sent.
+array set ::XsTag {}
+array set ::XsAttr {}
+set ::XS_MAX 2000
+
 # A tag the general walk takes as a tag filter whatever follows it: a
 # letter first, then letters, digits and - _ . : (no *, @, - or number).
 proc XsPlainTag {t} {
-    regexp {^[[:alpha:]][-\w.:]*$} $t
+    if {![regexp {^[[:alpha:]][-\w.:]*$} $t]} { return 0 }
+    if {[array size ::XsTag] >= $::XS_MAX} { array unset ::XsTag }
+    set ::XsTag($t) 1
 }
 
 # One field, spelled plainly: @attr, or a node key (body tag ns tail node).
 proc XsPlainField {f} {
-    regexp {^@?[[:alpha:]][-\w.:]*$} $f
+    if {![regexp {^@?[[:alpha:]][-\w.:]*$} $f]} { return 0 }
+    if {[array size ::XsAttr] >= $::XS_MAX} { array unset ::XsAttr }
+    set ::XsAttr($f) [if {[string index $f 0] eq "@"} { string range $f 1 end }]
+    return 1
 }
 
-# extractSingleField for a plain field.
+# extractSingleField for a plain node key.
 proc XsField {node f} {
-    if {[string index $f 0] eq "@"} {
-        set attrs [dict get $node attrs]
-        set a [string range $f 1 end]
-        if {[dict exists $attrs $a]} { return [dict get $attrs $a] }
-        return {}
-    }
     if {$f eq "node"} { return $node }
-    if {[dict exists $node $f]} { return [dict get $node $f] }
-    return {}
+    return [dict getdef $node $f {}]
 }
 
 # The general walk: every filter, option and field xsearch's header names.
@@ -369,3 +382,15 @@ proc extractSingleField {node field} {
         }
     }
 }
+
+# The same command from tackycore (tacky::core::xml::find, ext/core/xml.c),
+# which looks the five shapes up some five times as fast and hands any other
+# call to xsearch_general. It takes xsearch's place once the native part is
+# there: here, or when tacky::xmpp::client has loaded it; a program without it
+# keeps the Tcl one above.
+proc xsearch_native {} {
+    if {[info commands ::tacky::core::xml::find] eq ""} return
+    rename ::xsearch {}
+    rename ::tacky::core::xml::find ::xsearch
+}
+xsearch_native

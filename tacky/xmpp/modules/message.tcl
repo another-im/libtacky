@@ -3389,8 +3389,11 @@ tacky::type tacky_message {
                 # that faults bounds and counts nothing, so
                 # the holes around it stay for pagination to ask again.
                 set chatJid ""
-                set gathered [list $seenSids $archiveFloor $archiveTop $perChatMin \
+                # (seenSids apart: kept in the list, it would be copied whole
+                # at each result.)
+                set gathered [list $archiveFloor $archiveTop $perChatMin \
                     $perChatMax $roomCopies $carriedNicks $perChatCount $peerRows]
+                set newSid ""
                 # One savepoint a result (messagestore transaction nests):
                 # a result that fails to be filed is a bug in the filing,
                 # and takes back its own writes only, logged (messagestore
@@ -3409,7 +3412,10 @@ tacky::type tacky_message {
                         set ownRow 0
                         set roomCopy 0
                         set resultSid [xsearch $resultNode -get @id]
-                        if {$resultSid ne ""} { dict set seenSids $resultSid 1 }
+                        if {$resultSid ne "" && ![dict exists $seenSids $resultSid]} {
+                            dict set seenSids $resultSid 1
+                            set newSid $resultSid
+                        }
                         if {$fixedChatJid ne ""} {
                             set chatJid $fixedChatJid
                         } else {
@@ -3672,7 +3678,8 @@ tacky::type tacky_message {
                 # to end the result's savepoint alone and go on to the next.
                 if {$code == 2} { return -options $opts $err }
                 if {$code == 1} {
-                    lassign $gathered seenSids archiveFloor archiveTop perChatMin \
+                    if {$newSid ne ""} { dict unset seenSids $newSid }
+                    lassign $gathered archiveFloor archiveTop perChatMin \
                         perChatMax roomCopies carriedNicks perChatCount peerRows
                     if {[catch {xsearch $resultNode -get @id} sid]} { set sid ? }
                     $messagestore Fault "archive result $sid" $err $opts
