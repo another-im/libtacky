@@ -3546,8 +3546,8 @@ tacky::type tacky_client {
     # The one to write, {id stamp}, {} for none. Not where a message the server
     # gave us is in no row: rolled back with its burst or not stored (AckHeld;
     # the server gives it again on the next stream), or held while its
-    # sender's device list is read (omemo holdsUnlisted). A walk from past it
-    # would never bring it.
+    # sender's device list is read (omemo holdsUnlisted): it will have a row in
+    # seconds, or wait in the store for the next stream when this one ends.
     method CallCursorNext {} {
         set cs $options(-call-store)
         if {$options(-tier) ne "full" || $cs eq "" || $options(-store-throwaway)} return

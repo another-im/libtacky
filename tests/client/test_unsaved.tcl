@@ -347,6 +347,43 @@ test unsaved-in-a-room-without-an-archive-$what \
     }] -result $result
 }
 
+test unsaved-a-stamp-that-is-no-date-does-not-keep-the-start-away \
+    {a room's line with a delay whose stamp is no date is lost with its burst: the starts are kept all the same, the room's from when it came} \
+    {*}$common -body {
+        ::un::roomUp
+        set at [tacky::clock microseconds]
+        ::un::lose [list [j message -type groupchat -from $::un::ROOM/ann -to $::acc/res -id o-x {
+            j body -body words
+            j delay -ns urn:xmpp:delay -from $::un::ROOM -stamp soon
+        }] [::un::msg s1 one]]
+        set out {}
+        foreach chat [list "" $::un::ROOM?join] {
+            set ts [lindex [c message LostStart $chat] 2]
+            lappend out [expr {$ts ne "" && abs($at - $ts) < 600000000}]
+        }
+        set out
+    } -result {1 1}
+
+# How many days back the start lies; $row the age of the room's newest row, days,
+# "" for none.
+foreach {what row result} {no-row "" 7 a-new-row 1 7 an-old-row 30 30} {
+test unsaved-a-stamp-of-years-ago-asks-for-no-more-than-a-week-$what \
+    {a room's line that says it is of 2003 is lost: the room is read from a week before the loss, or from its newest row where that is older, and not from 2003} \
+    {*}$common -body [string map [list @ROW@ [list $row]] {
+        ::un::roomUp
+        if {@ROW@ ne ""} {
+            ::un::feed [::un::line stored [expr {@ROW@ * 86400}]]
+            ::un::commit
+        }
+        set at [tacky::clock microseconds]
+        ::un::lose [list [j message -type groupchat -from $::un::ROOM/ann -to $::acc/res -id o-x {
+            j body -body words
+            j delay -ns urn:xmpp:delay -from $::un::ROOM -stamp 2003-04-05T06:07:08Z
+        }]]
+        expr {round(double($at - [lindex [c message LostStart $::un::ROOM?join] 2]) / 86400000000)}
+    }] -result $result
+}
+
 test unsaved-a-walk-under-way-does-not-take-the-start-away \
     {a burst lost while the account's walk runs: that walk, complete, leaves the start; the next one takes it} \
     {*}$common -body {
