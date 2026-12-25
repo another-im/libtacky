@@ -169,14 +169,14 @@ namespace eval ::jid {
     }
     unset c
     # What the pure subcommands answered, by the string asked about: the
-    # parse (Parse), `valid`, `norm` and `compared`. Every stanza asks them
+    # parse (Parse), `bare`, `valid`, `norm` and `compared`. Every stanza asks them
     # of the same few JIDs again and again (a catch-up walk some 25 times a
     # result), and the parse's regexp alone costs microseconds; a JID's
     # answers never change. Bounded: once MEMO_MAX strings are in, it is
     # emptied and fills again, so a flood of distinct JIDs costs a reset;
     # and a string longer than any JID can be (MEMO_KEY_MAX, RFC 7622's
     # 3 x 1023 bytes and the two separators) is answered and not kept, so
-    # the memo holds at most MEMO_MAX x 4 short strings, never the
+    # the memo holds at most MEMO_MAX short strings and their answers, never the
     # gigabyte 4096 peer-sent 256 KB "JIDs" made it (the audit of
     # 2026-10-26 #12).
     variable MEMO_MAX 4096
@@ -186,6 +186,8 @@ namespace eval ::jid {
     variable Valid
     variable Norm
     variable Comp
+    variable Bare
+    array set Bare {}
     array set Parsed {}
     array set Valid {}
     array set Norm {}
@@ -228,6 +230,8 @@ proc ::jid::Memo {arr key value} {
         variable Valid
         variable Norm
         variable Comp
+        variable Bare
+        array unset Bare
         array unset Parsed
         array unset Valid
         array unset Norm
@@ -624,15 +628,13 @@ proc jid {cmd args} {
         }
 
         bare {lassign $args jid
+            if {[info exists ::jid::Bare($jid)]} { return $::jid::Bare($jid) }
             set p [::jid::Parse $jid]
             if {$p eq ""} {
                 error "Invalid JID: $jid"
             }
             lassign $p username domain
-            if {$username ne ""} {
-                return $username@$domain
-            }
-            return $domain
+            ::jid::Memo Bare $jid [if {$username ne ""} {string cat $username@$domain} else {string cat $domain}]
         }
 
         norm {lassign $args jid

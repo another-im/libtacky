@@ -19,8 +19,8 @@
 #                            which stays, so a walk of the archive goes on.
 #
 # KIB 0 is no bound here. One under 10 is taken for 10 (RFC 6120's floor).
-# The size counts characters of names, values and text: never more than the
-# bytes the same element has on the wire, so a stanza that a server's limit of
+# The size counts names, values and text (bytes, or characters without the
+# core): never more than the bytes the same element has on the wire, so a stanza that a server's limit of
 # KIB let through is not over the size here.
 
 namespace eval ::tacky::xmpp::msglimit {
@@ -40,6 +40,12 @@ proc ::tacky::xmpp::msglimit::over {node kib} {
     variable ELEMENTS
     if {$kib <= 0} { return 0 }
     set max [expr {max(10, $kib) * 1024}]
+    # The core's walk (ext/core/xml.c), where there is one; a tenth of the
+    # time, and in bytes.
+    if {[info commands ::tacky::core::xml::over] ne ""} {
+        set size [::tacky::core::xml::over $node $max $ELEMENTS]
+        return [expr {$size ? max(1, $size / 1024) : 0}]
+    }
     set size 0
     set n 0
     set line [list $node]
