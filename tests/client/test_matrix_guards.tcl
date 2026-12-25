@@ -376,4 +376,43 @@ test guard-matrix-what-is-refused-says-so \
             [dict get $row body] [c message messagestore reactionsForMessage $::mxg::BOBJID $ts] $told [c matrix KeyCount job]
     } -result {{failed failed} 1 {sealed one} {} {{edit 1 1} {reaction 1 1}} 0}
 
+test guard-matrix-a-chat-is-encrypted-from-the-moment-a-sealed-line-comes \
+    {matrix_encrypt_dms off, no room known: our other device's sealed line comes with no key here, and a listener that is told of it asks at once what a send would be, before the line is in the store: sealed, then and after} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        [c cget -owner] setting set -key matrix_encrypt_dms -value 0
+        set room [::mxg::dm]
+        c matrix RoomInfo $::mxg::BOBJID list
+        ::mxg::pump
+        lappend ::mxg::Hold e
+        set ::mxg::asked {}
+        proc ::mxg::askNow {args} { lappend ::mxg::asked [e matrix Routes $::mxg::BOBJID] }
+        e bus subscribe ::mxg::listener matrix:<DecryptFailed> ::mxg::askNow
+        set out [list [e matrix Routes [::mxg::carolJid]]]
+        c message send -chat $::mxg::BOBJID -body "sealed one"
+        ::mxg::pump
+        e bus unsubscribe ::mxg::listener
+        lappend out [lsort -unique $::mxg::asked] [e matrix Routes $::mxg::BOBJID]
+    } -result {0 1 1}
+
+test guard-matrix-a-store-that-cannot-say-is-no-word-for-the-clear \
+    {the store throws as it is asked for a chat's sealed lines: nothing goes in the clear; it answers again: a chat with none is plain} \
+    {*}$::mxg::common -body {
+        ::mxg::up c
+        ::mxg::newRoom $::mxg::BOBJID 1 0 [dict create $::mxg::ME join $::mxg::BOB join]
+        mock_rename ::tacky_messagestore wasEncrypted wasEncrypted.real
+        mock_proc ::tacky_messagestore wasEncrypted {args} { error "disk I/O error" }
+        try {
+            c message send -chat $::mxg::BOBJID -body "secret one"
+            ::mxg::pump
+            set out [list [::mxg::inClear c]]
+        } finally {
+            mock_rename ::tacky_messagestore wasEncrypted {}
+            mock_rename ::tacky_messagestore wasEncrypted.real wasEncrypted
+        }
+        c message send -chat $::mxg::BOBJID -body "plain"
+        ::mxg::pump
+        lappend out [::mxg::inClear c]
+    } -result {{} plain}
+
 cleanupTests

@@ -967,31 +967,34 @@ tacky::type tacky_matrix {
     method RoomSealed {room b} {
         set r [$self Get room/$room]
         if {[dict getdef $r encrypted 0]} { return 1 }
-        if {$r eq "" || [dict getdef $r native 0] || [dict exists $PlainKnown $b]} { return 0 }
+        if {$r eq "" || [dict getdef $r native 0] || [dict getdef $LinesKnown $b 1] eq "0"} { return 0 }
         foreach k [$self Keys room/*] {
             set o [$self Get $k]
             if {[dict getdef $o jid ""] eq $b && [dict getdef $o encrypted 0]} { return 0 }
         }
-        if {![$self LinesSealed $b]} { return 0 }
+        switch -- [$self LinesSealed $b] {
+            0 { return 0 }
+            unknown { return 1 }
+        }
         dict set r encrypted 1
         dict set r algorithm $::tacky::xmpp::client::matrix::MEGOLM
         $self Put room/$room $r
         return 1
     }
-    # bare JID -> 1: no sealed line of the chat is here (LinesSealed), until
-    # the next Megolm event of it, one that waits for its key too
-    # (OpenMegolm).
-    variable PlainKnown {}
+    # bare JID -> 0: no sealed line of the chat is here (LinesSealed); 1: a
+    # Megolm event of it has come (OpenMegolm), its row stored or about to be.
+    variable LinesKnown {}
 
     # Whether the store holds a Megolm line of the bare JID B, read, waiting
-    # for its key, or ours.
+    # for its key, or ours: 1, 0, or `unknown` where the store cannot say,
+    # which is no word for a chat in the clear.
     method LinesSealed {b} {
-        if {[dict exists $PlainKnown $b]} { return 0 }
+        if {[dict exists $LinesKnown $b]} { return [dict get $LinesKnown $b] }
         foreach chat [list $b $b?join] {
-            if {[catch {$client message messagestore wasEncrypted $chat matrix} is]} { return 0 }
+            if {[catch {$client message messagestore wasEncrypted $chat matrix} is]} { return unknown }
             if {$is} { return 1 }
         }
-        dict set PlainKnown $b 1
+        dict set LinesKnown $b 0
         return 0
     }
 
@@ -4578,7 +4581,7 @@ tacky::type tacky_matrix {
             if {[dict getdef $r jid ""] eq $b && [$self RoomSealed [string range $k 5 end] $b]} { return 1 }
         }
         # No row of it yet: known by its lines alone.
-        expr {![dict exists $JidRoom $b] || ![$self Has room/[dict get $JidRoom $b]] ? [$self LinesSealed $b] : 0}
+        expr {![dict exists $JidRoom $b] || ![$self Has room/[dict get $JidRoom $b]] ? [$self LinesSealed $b] ne "0" : 0}
     }
 
     proc Members {r} {
@@ -5394,7 +5397,7 @@ tacky::type tacky_matrix {
                 }
             }
         }
-        dict unset PlainKnown [Bare $chat]
+        dict set LinesKnown [Bare $chat] 1
         set k megolm_in/$room/$sid
         set rec [$self Get $k]
         if {$rec eq ""} {
