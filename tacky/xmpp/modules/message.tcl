@@ -20869,7 +20869,30 @@ tacky::type tacky_message {
             return -code error -errorcode [list MESSAGE CARRIER_OFF $mod] \
                 "this chat is encrypted by $mod, which is off or not ready here: nothing is sent in the clear"
         }
+        if {[$self MegolmShut $chatJid]} {
+            ::tacky::core::build::refuse "this chat is encrypted with Megolm, nothing is sent in the clear" olm
+        }
         return ""
+    }
+
+    # Whether the chat is encrypted with Megolm, by what an earlier build kept
+    # of it, and this build has no Olm to write there with (protocols.mk
+    # WITH_OLM=0, the default since 1.5.0): the matrix module routes nothing
+    # then, and a line went on as in any chat, in the clear. Asked of the
+    # store once a chat: this build writes nothing that would change it.
+    variable MegolmKnown {}
+    method MegolmShut {chatJid} {
+        if {[::tacky::core::build::has olm]} { return 0 }
+        set bare [regsub {\?join$} $chatJid {}]
+        if {$bare eq ""} { return 0 }
+        if {![dict exists $MegolmKnown $bare]} {
+            set shut [expr {(![catch {$client matrix KeptSealed $bare} k] && $k)
+                || [$messagestore wasEncrypted $bare matrix] || [$messagestore wasEncrypted $bare?join matrix]}]
+            dict set MegolmKnown $bare $shut
+        }
+        # (a channel's mode is told by its room, at any time)
+        expr {[dict get $MegolmKnown $bare]
+            || ([$client has mux] && ![catch {$client mux IsMegolmChannel $bare} is] && $is)}
     }
     # $node as the carriers let it in ("Carriers" Admit).
     method Admitted {chatJid node} {

@@ -833,6 +833,17 @@ tacky::type tacky_matrix {
         return [$self EncryptDms]
     }
 
+    # Whether the store says that the chat is encrypted, whatever this build
+    # can do (message.tcl MegolmShut): its room's row, or a Megolm session of
+    # that room.
+    method KeptSealed {chat} {
+        if {[catch {Bare $chat} b]} { return 0 }
+        set room [dict getdef $JidRoom $b ""]
+        if {$room eq ""} { return 0 }
+        expr {[string is true -strict [dict getdef [$self Get room/$room] encrypted 0]]
+            || [llength [$self Keys megolm_in/$room/*]]}
+    }
+
     # =====================================================================
     # Connection and discovery
     # =====================================================================
