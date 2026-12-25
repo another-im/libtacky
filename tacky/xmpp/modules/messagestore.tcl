@@ -6293,13 +6293,18 @@ tacky::type tacky_messagestore {
     # that carries $id as the id its sender gave it (origin-id or id
     # attribute), or "": what a room's marker names in a room keeping no
     # archive (message.tcl ApplyRoomMarker). A message with a
-    # stanza-id is named by that alone.
+    # stanza-id is named by that alone. Each id by its own index
+    # (DirectTargetTs): the two in one condition walked the room.
     method unstampedIdTs {chatJid id} {
         if {$id eq ""} { return "" }
-        One $db {SELECT timestamp FROM chat_message
-            WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
-              AND server_id = '' AND (origin_id = $id OR wire_id = $id)
-            ORDER BY timestamp LIMIT 1}
+        One $db {SELECT MIN(t) FROM (
+            SELECT MIN(+timestamp) AS t FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                  AND origin_id != '' AND origin_id=$id AND server_id=''
+            UNION ALL
+            SELECT MIN(+timestamp) AS t FROM chat_message
+                WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
+                  AND wire_id != '' AND wire_id=$id AND server_id='')}
     }
 
     # Newest real message timestamp for a chat, or "". One chat's MAX on

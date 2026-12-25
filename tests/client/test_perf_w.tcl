@@ -116,6 +116,20 @@ test perf-w-a-yes-or-no-stops-at-the-first-row \
         set out
     } -result {hasArchived {1 flat} ownBetween {1 flat} onlySelfInvites {0 flat} onlyDeclinedInvites {0 flat}}
 
+test perf-w-a-room-marker-for-an-id-not-held-reads-no-room \
+    {the message with no stanza-id a room's marker names is looked up by its ids: the same cost in a room of 3,000 rows as of 30, the oldest of those that carry the id, never one the room gave a stanza-id} \
+    {*}$pw_common -body {
+        set room room@muc.example.com?join
+        set cost [pw_flat {pw_fill $room $n {} [expr {$n * 10000000}]} {
+            store unstampedIdTs $room nosuch
+        }]
+        pw_fill $room 1 {server_id {} origin_id x1 wire_id w1} 900
+        pw_fill $room 1 {server_id {} origin_id x2 wire_id x1} 800
+        pw_fill $room 1 {server_id named origin_id x1} 700
+        list $cost [store unstampedIdTs $room x1] [store unstampedIdTs $room w1] \
+            [store unstampedIdTs $room x2] [store unstampedIdTs $room nosuch]
+    } -result {flat 800 900 800 {}}
+
 # W01 settleRuns
 
 test perf-w-settle-runs-reads-the-runs-not-the-account \
