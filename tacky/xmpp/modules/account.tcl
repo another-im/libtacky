@@ -1289,7 +1289,7 @@ tacky::type tacky_account {
         if {$name eq [$self ChosenResource $jid]} return
         if {$name eq ""} {
             set op [::tacky::core::storage::op_module_delete $id account resource]
-            set res [expr {$options(-client-name) ne "" ? $options(-client-name) : [GenResource]}]
+            set res [if {$options(-client-name) ne ""} {string cat $options(-client-name)} else {GenResource}]
         } else {
             set op [::tacky::core::storage::op_module_put_text $id account resource $name]
             set res $name
@@ -1342,7 +1342,7 @@ tacky::type tacky_account {
     # The resource this installation wants, given the stored one and the
     # user's own, CHOSEN.
     method ResourceFor {stored {chosen ""}} {
-        set name [expr {$chosen ne "" ? $chosen : $options(-client-name)}]
+        set name [if {$chosen ne ""} {string cat $chosen} else {string cat $options(-client-name)}]
         if {$name eq ""} {
             if {$stored ne ""} { return $stored }
             return [GenResource]
@@ -1352,7 +1352,7 @@ tacky::type tacky_account {
     }
 
     method NextResource {stored {chosen ""}} {
-        set name [expr {$chosen ne "" ? $chosen : $options(-client-name)}]
+        set name [if {$chosen ne ""} {string cat $chosen} else {string cat $options(-client-name)}]
         if {$name eq ""} { return [GenResource] }
         if {[IsNumbered $name $stored]} {
             set n [string range $stored [expr {[string length $name] + 1}] end]

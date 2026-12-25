@@ -2443,7 +2443,9 @@ tacky::type tacky_message {
             $client mam query {*}$q -command [mymethod RoomInfoFirst $command]
             return
         }
-        set q [list -max [expr {[$self CatchupMode $acc] eq "forward" ? $ForwardPageMax : 50}]]
+        set max [$self WalkMax [expr {[$self CatchupMode $acc] eq "forward" ? $ForwardPageMax : 50}]]
+        dict set acc asked $max
+        set q [list -max $max]
         if {[dict exists $acc start] && [dict get $acc start] ne ""} {
             lappend q -start [dict get $acc start]
         }
@@ -2647,10 +2649,12 @@ tacky::type tacky_message {
             return
         }
 
-        if {![$self CatchupIsLast $mamResult $page]} {
+        dict set acc slack [expr {[dict getdef $acc slack 0] + 1 - [PageWorth $mamResult [dict getdef $acc asked 50]]}]
+        if {![$self CatchupIsLast $mamResult $page [expr {int([dict get $acc slack])}]]} {
             dict set acc before [dict get $mamResult first]
             if {[dict getdef $acc firstWalk 0]} {
-                $self FirstWalkCursor set [dict get $acc before] [dict getdef $acc start ""] $page
+                $self FirstWalkCursor set [dict get $acc before] [dict getdef $acc start ""] \
+                    [expr {$page - int([dict get $acc slack])}]
             }
             $self CatchupQuery $acc [expr {$page + 1}]
             return
@@ -2671,11 +2675,45 @@ tacky::type tacky_message {
 
     # False while the archive says more history exists, we have a cursor to
     # ask from, and we haven't walked back far enough already.
-    method CatchupIsLast {mamResult page} {
+    # The cap is one of lines, MaxCatchupPages of 50: $slack is how many of
+    # the pages were none in all (PageWorth); three times the pages end it
+    # whatever they brought.
+    method CatchupIsLast {mamResult page {slack 0}} {
         if {[dict get $mamResult complete]} { return 1 }
-        if {$page >= $MaxCatchupPages} { return 1 }
+        if {$page - $slack >= $MaxCatchupPages || $page >= 3 * $MaxCatchupPages} { return 1 }
         return [expr {![dict exists $mamResult first]
             || [dict get $mamResult first] eq ""}]
+    }
+
+    # What of a page of 50 a page of the first walk was: all of one, but for
+    # one asked shorter ($asked, WalkMax) or whose edge the next page brings
+    # again (mam.tcl PageEdge), each by the lines it went on.
+    proc PageWorth {mamResult asked} {
+        set messages [dict get $mamResult messages]
+        set again 0
+        set first [dict getdef $mamResult first ""]
+        if {$first ne ""} {
+            foreach m $messages {
+                if {[xsearch $m -get @id] eq $first} break
+                incr again
+            }
+            if {$again == [llength $messages]} { set again 0 }
+        }
+        if {!$again && $asked >= 50} { return 1 }
+        expr {min(1.0, ([llength $messages] - $again) / 50.0)}
+    }
+
+    # How many lines a walk's next page asks for: $base, or fewer where the
+    # last page took so long to file that one of $base would stand over
+    # PageBudgetUs, a slow device's or a busy one's. A page is filed in one
+    # commit and in one go, and the stream is not read meanwhile, nor its
+    # <r/> answered; between two pages it is.
+    typevariable PageBudgetUs 1000000
+    typevariable PageLeast 10
+    variable LineUs 0
+    method WalkMax {base} {
+        if {$LineUs * $base <= $PageBudgetUs} { return $base }
+        expr {min($base, max($PageLeast, $PageBudgetUs / $LineUs))}
     }
 
     method MergeCatchupPage {acc pageResult} {
@@ -3110,12 +3148,12 @@ tacky::type tacky_message {
         set run [dict get $CatchupInFlight $roomChatJid]
         if {[dict get $start mode] eq "start"} {
             $client mam queryChat $roomChatJid \
-                -start [FormatTimestampISO [dict get $start value]] -max $ForwardPageMax \
+                -start [FormatTimestampISO [dict get $start value]] -max [$self WalkMax $ForwardPageMax] \
                 -command [mymethod RoomInfoFirst [mymethod OnMucCatchupForward $roomChatJid $run 1 0 "" {}]]
             return
         }
         set sid [dict get $start value]
-        $client mam queryChat $roomChatJid -after $sid -max $ForwardPageMax \
+        $client mam queryChat $roomChatJid -after $sid -max [$self WalkMax $ForwardPageMax] \
             -command [mymethod RoomInfoFirst [mymethod OnMucCatchupForward $roomChatJid $run 1 0 $sid {}]]
     }
 
@@ -3202,13 +3240,13 @@ tacky::type tacky_message {
                         jlog debug "catch-up $roomChatJid: the archive does not know [dict get $start value]; walking after the stored $sid"
                         dict set RoomWalking $roomChatJid [dict replace $start \
                             value $sid sweepFloor $ts probes [lrange $probes 2 end]]
-                        $client mam queryChat $roomChatJid -after $sid -max $ForwardPageMax \
+                        $client mam queryChat $roomChatJid -after $sid -max [$self WalkMax $ForwardPageMax] \
                             -command [mymethod RoomInfoFirst [mymethod OnMucCatchupForward $roomChatJid $run 1 0 $sid {}]]
                         return
                     }
                     dict set RoomWalking $roomChatJid [dict replace $start \
                         mode start value 0 sweepFloor 0]
-                    $client mam queryChat $roomChatJid -max $ForwardPageMax \
+                    $client mam queryChat $roomChatJid -max [$self WalkMax $ForwardPageMax] \
                         -command [mymethod RoomInfoFirst [mymethod OnMucCatchupForward $roomChatJid $run 1 0 "" {}]]
                     return
                 }
@@ -3234,7 +3272,7 @@ tacky::type tacky_message {
             if {$stop eq ""} {
                 dict set seen $after 1
                 set ahead 1
-                $client mam queryChat $roomChatJid -after $last -max $ForwardPageMax \
+                $client mam queryChat $roomChatJid -after $last -max [$self WalkMax $ForwardPageMax] \
                     -command [mymethod RoomInfoFirst [mymethod OnMucCatchupAhead $roomChatJid $run [expr {$page + 1}] \
                         $last $seen]]
             }
@@ -3366,6 +3404,7 @@ tacky::type tacky_message {
     # not held again.
     method CatchupPage {mamResult fixedChatJid {sweepFloor ""} {tail 0} {peekFloor ""} {replay 0}} {
         set PageEdits {}
+        set began [tacky::clock microseconds]
         set myBareJid [jid bare [$client cget -jid]]
         # Who the page shows we wrote to, judged before any of its results
         # is filed (OwnRecipients): the written-to rule (IsStranger) asks
@@ -3486,10 +3525,11 @@ tacky::type tacky_message {
                             # ejabberd keeps the event itself there: the room's
                             # pubsub#event wrapper, from its bare JID, round the
                             # groupchat (MucsubArchived), filed as the groupchat is.
-                            if {[$self MucsubArchived $msgNode] ne ""} {
+                            set event [HasTag $msgNode event]
+                            if {$event && [$self MucsubArchived $msgNode] ne ""} {
                                 set chatJid [jid norm [xsearch $msgNode -get @from]]?join
                                 set roomCopy 1
-                            } elseif {!$replay && [$self HoldUnlisted $resultNode $msgNode]} {
+                            } elseif {$event && !$replay && [$self HoldUnlisted $resultNode $msgNode]} {
                                 set rts [$self FromServerClock [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
                                 if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
                                     set archiveFloor $rts
@@ -3535,7 +3575,7 @@ tacky::type tacky_message {
                         # a room alike. Taken there (once: a copy seen live changes
                         # nothing) and never a row, ahead of the stranger rule, which
                         # is about what is stored and shown, as the live chain has it.
-                        if {$fixedChatJid eq "" && !$roomCopy && [$client has matrix]
+                        if {$fixedChatJid eq "" && !$roomCopy && [HasTag $msgNode to-device] && [$client has matrix]
                                 && ![catch {$client matrix TakesArchived $msgNode} took] && $took} {
                             set rts [$self FromServerClock [ParseTimestamp [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]]
                             if {$rts ne "" && ($archiveFloor eq "" || $rts < $archiveFloor)} {
@@ -3550,7 +3590,7 @@ tacky::type tacky_message {
                         # service had the archive keep for whoever was away (mux.tcl
                         # ArchivedMention): the message itself, filed in its channel
                         # once the page is.
-                        if {$fixedChatJid eq "" && !$ownRow && !$roomCopy && [$client has mux]
+                        if {$fixedChatJid eq "" && !$ownRow && !$roomCopy && [HasTag $msgNode mentions] && [$client has mux]
                                 && ![catch {$client mux ArchivedMention $fromBare $msgNode [$self BeforeFirstUp \
                                     [xsearch $fwdNode delay -ns urn:xmpp:delay -get @stamp]]} took]
                                 && $took} {
@@ -3798,6 +3838,8 @@ tacky::type tacky_message {
         dict for {jid _} [dict merge $perChatMax $roomCopies] {
             $self EmitTail $jid
         }
+        set n [llength [dict get $mamResult messages]]
+        if {!$replay && $n >= 5} { set LineUs [expr {max(0, [tacky::clock microseconds] - $began) / $n}] }
         return [list $perChatCount $archiveFloor $perChatMin $archiveTop $peerRows]
     }
 
@@ -4698,7 +4740,7 @@ tacky::type tacky_message {
         dict set DroppedAsking $jid [incr DroppedSeq]
         set since [$self StrangerDropped since $jid]
         set q [if {$since eq ""} {list -max 50 -before ""} else {
-            list -max $ForwardPageMax -start [FormatTimestampISO [$self ToServerClock [expr {$since - $DroppedMarginUs}]]]
+            list -max [$self WalkMax $ForwardPageMax] -start [FormatTimestampISO [$self ToServerClock [expr {$since - $DroppedMarginUs}]]]
         }]
         $client mam queryChat $jid {*}$q -command [mymethod OnDropped $jid $DroppedSeq $q 1 0]
     }
@@ -9215,7 +9257,7 @@ tacky::type tacky_message {
             -thumb "" -thumb-width 0 -thumb-height 0 -thumb-png "" -kind "" -duration 0 \
             -width 0 -height 0 -desc "" -caption "" -reply_ts "" -hash "" \
             -thread "" -thread_parent "" -silent 0 -mentions {} -caption_after {} \
-            -animation 0}
+            -animation 0 -require_encryption 0}
         array set opts $args
         CheckThreadParent opts
         set chatJid $opts(-chat)
@@ -9256,6 +9298,8 @@ tacky::type tacky_message {
         $self RefuseRoomAddress send_file $chatJid
         if {$animation} { set opts(-kind) animation }
         $self RefuseSecret $chatJid "a file"
+        set sealedOnly [string is true -strict $opts(-require_encryption)]
+        if {$sealedOnly} { $self NeedSealed send_file $chatJid }
         # A file of no bytes is refused before any row: a host whose bridge
         # lost the bytes on the way (Android's file_put once handed over an
         # empty file) would otherwise send an empty attachment for good.
@@ -9268,6 +9312,7 @@ tacky::type tacky_message {
         set oid [new_wire_id]
         lassign [$self DeriveAddressing $chatJid] msgType toJid fromJid fromRes
         set encMode [$self OutgoingEncMode $chatJid $msgType]
+        if {$sealedOnly} { $self SealedOnly mark $oid $chatJid }
         set att [ShareAttachment -path $opts(-path) -name $opts(-name) \
             -size $opts(-size) -mime $opts(-mime) -url $opts(-url) \
             -thumb $opts(-thumb) -thumb-width $opts(-thumb-width) \
@@ -9413,13 +9458,17 @@ tacky::type tacky_message {
     tackymethod send_album {args} {
         set args [$self RowArgs $args 0 -reply_to_id -reply_ts]
         array set opts {-chat "" -files {} -caption "" -thread "" -thread_parent "" \
-            -silent 0 -reply_ts "" -mentions {}}
+            -silent 0 -reply_ts "" -mentions {} -require_encryption 0}
         array set opts $args
         CheckThreadParent opts
         set chatJid $opts(-chat)
         set silent [expr {[string is true -strict $opts(-silent)] && $opts(-silent)}]
         $self RefuseSecret $chatJid "an album"
         $self RefuseRoomAddress send_album $chatJid
+        set sealedOnly [string is true -strict $opts(-require_encryption)]
+        if {$sealedOnly && ![$self MatrixRoutes $chatJid] && ![$self IsCarried $chatJid]} {
+            $self NeedSealed send_album $chatJid
+        }
         set files $opts(-files)
         if {[llength $files] < 2} {
             error "send_album: an album is two files or more"
@@ -9445,7 +9494,10 @@ tacky::type tacky_message {
         # it fails with a word should the room be private now (AlbumNext).
         if {$encMode eq "omemo" && [IsRoomChatJid $chatJid]
                 && ![catch {$client muc RejoinAsks [RoomOfChat $chatJid]} once] && $once
-                && ![catch {$client omemo RoomRule [RoomOfChat $chatJid]} rule] && !$rule} { set encMode "" }
+                && ![catch {$client omemo RoomRule [RoomOfChat $chatJid]} rule] && !$rule} {
+            if {$sealedOnly} { NotSealed send_album $chatJid }
+            set encMode ""
+        }
         set caption [string trim [XmlText $opts(-caption)]]
         set mentions [CaptionMentions $opts(-caption) $caption $opts(-mentions)]
         # Every file's SHA-256, now: a path is read here (its copy may be gone
@@ -9516,7 +9568,8 @@ tacky::type tacky_message {
             foreach f $files h $hashes {
                 incr i
                 set fargs [list -chat $chatJid -thread $opts(-thread) \
-                    -thread_parent $opts(-thread_parent) -silent $silent]
+                    -thread_parent $opts(-thread_parent) -silent $silent \
+                    -require_encryption $sealedOnly]
                 dict for {k v} $f { if {$k ne "hash"} { lappend fargs -$k $v } }
                 if {$h ne ""} { lappend fargs -hash $h }
                 if {$i == $n && $caption ne ""} {
@@ -9550,6 +9603,7 @@ tacky::type tacky_message {
         }
         set sentAt [tacky::clock microseconds]
         set oid [new_wire_id]
+        if {$sealedOnly} { $self SealedOnly mark $oid $chatJid }
         # A reply rides on the caption; with none, on the announcement.
         set replyId ""
         set replyTo ""
@@ -9583,6 +9637,7 @@ tacky::type tacky_message {
     method AlbumNext {chatJid oid ts} {
         set row [$messagestore rowByOwnId $chatJid $oid]
         if {$row eq "" || [dict get $row server_status] ne "uploading"} return
+        if {[$self SealedOnly stops $oid $chatJid $ts]} return
         # As StartUpload: nothing goes up for a room that has not said its
         # mode yet, nor in the clear for one that takes nothing so.
         if {[$self LobbyPending $chatJid]} {
@@ -9636,6 +9691,7 @@ tacky::type tacky_message {
             }
             incr i
         }
+        $self SealedOnly clear $oid
         $self AlbumSend $chatJid $oid $ts
     }
 
@@ -11049,6 +11105,7 @@ tacky::type tacky_message {
     # nothing in the clear (a row stamped so before its room was known as
     # encrypted, retried): no byte goes up.
     method StartUpload {chatJid oid ts path att encMode {direct 1}} {
+        if {[$self SealedOnly stops $oid $chatJid $ts]} return
         if {[$self LobbyPending $chatJid]} {
             $self LobbyDefer $chatJid \
                 [mymethod LobbyUploadGo $chatJid $oid $ts [dict getdef [$self LobbyMarks] $chatJid ""] file \
@@ -11158,6 +11215,59 @@ tacky::type tacky_message {
         return 1
     }
 
+    # -- encrypted or not at all (send_file and send_album -require_encryption,
+    # since 1.5-rc3) --------------------------------------------------------
+    #
+    # Whether what is sent to $chatJid now goes encrypted, and that is known:
+    # not while a room has not said what it is.
+    method SealedNow {chatJid} {
+        if {[$self OpenpgpChosen $chatJid]} { return 1 }
+        if {[$self LobbyPending $chatJid] || [catch {$client omemo ChatState $chatJid} st]} { return 0 }
+        expr {[dict get $st enabled] && [dict get $st reason] ne "mode_pending"}
+    }
+    proc NotSealed {what chatJid} {
+        return -level 2 -code error -errorcode {TACKY_MESSAGE SEND NOT_ENCRYPTED} \
+            "$what: $chatJid is not encrypted, or has not said yet whether it is: nothing was sent"
+    }
+    method NeedSealed {what chatJid} { if {![$self SealedNow $chatJid]} { NotSealed $what $chatJid } }
+    # The rows sent so whose files are not up yet: own id -> chat, in the store
+    # as well (a retry after a restart is held to it). What went on is
+    # encrypted by its row's stamp and never sent in the clear.
+    #   mark OID CHAT | clear OID | stops OID CHAT TS -> 1: the row failed
+    variable SealedOnlyRows -
+    method SealedOnly {op oid {chatJid ""} {ts ""}} {
+        set acc [$client account_id]
+        if {$SealedOnlyRows eq "-"} {
+            set SealedOnlyRows [dict create]
+            foreach {id chat} [[$client store] module_prefix $acc message_sealed_only] {
+                set chat [encoding convertfrom utf-8 $chat]
+                # One deleted, or gone on, needs it no more.
+                set row [$messagestore rowByOwnId $chat $id]
+                if {$row ne "" && [dict get $row server_status] in {uploading failed}} {
+                    dict set SealedOnlyRows $id $chat
+                } else {
+                    [$client store] commit [list [::tacky::core::storage::op_module_delete $acc message_sealed_only $id]]
+                }
+            }
+        }
+        switch $op {
+            mark {
+                [$client store] commit [list [::tacky::core::storage::op_module_put_text $acc message_sealed_only $oid $chatJid]]
+                dict set SealedOnlyRows $oid $chatJid
+            }
+            clear {
+                if {![dict exists $SealedOnlyRows $oid]} return
+                dict unset SealedOnlyRows $oid
+                [$client store] commit [list [::tacky::core::storage::op_module_delete $acc message_sealed_only $oid]]
+            }
+            stops {
+                if {![dict exists $SealedOnlyRows $oid] || [$self SealedNow $chatJid]} { return 0 }
+                $self FailUpload $chatJid $oid $ts "the chat is not encrypted: nothing was sent"
+                return 1
+            }
+        }
+    }
+
     method OnUploaded {chatJid oid ts att encMode url {text ""}} {
         if {$url eq ""} {
             $self FailUpload $chatJid $oid $ts $text
@@ -11166,6 +11276,8 @@ tacky::type tacky_message {
         set ownRow [$messagestore rowByOwnId $chatJid $oid]
         # The row is gone (`delete`): nothing of it is sent.
         if {$ownRow eq ""} return
+        if {[$self SealedOnly stops $oid $chatJid $ts]} return
+        $self SealedOnly clear $oid
         $self RefuseSecret $chatJid "a file"
         if {![Encrypts $encMode] && [$self ClearShareStops $chatJid $oid $ts \
                 [mymethod OnUploaded $chatJid $oid $ts $att $encMode $url $text]]} return
@@ -16524,7 +16636,14 @@ tacky::type tacky_message {
     # Our nick and our stable id in a groupchat: the XEP-0045 room we are
     # in by presence. "" when it does not know.
     method MyNickFor {roomJid} {
-        return [$client muc my_nick -jid $roomJid]
+        set nick [$client muc my_nick -jid $roomJid]
+        # A MUX channel we are not in: its room's, one for all its channels.
+        if {$nick eq "" && [$client has mux]
+                && ![catch {dict get [$client mux ChannelOf $roomJid] room} room] && $room ne $roomJid} {
+            catch {set nick [dict getdef [$client mux JoinedRoom $room] nick ""]}
+            if {$nick eq ""} { catch {set nick [$client muc my_nick -jid $room]} }
+        }
+        return $nick
     }
 
     # A MUX channel's is its room's, one for all its channels (the MUX
@@ -18275,7 +18394,7 @@ tacky::type tacky_message {
         }
         # megolm/0's to-device message in the account's archive (matrix.tcl
         # TakesArchived, as the catch-up's page loop has it): taken, no row.
-        if {!$roomCopy && !$gateway && ![IsRoomChatJid $chatJid] && [$client has matrix]
+        if {!$roomCopy && !$gateway && ![IsRoomChatJid $chatJid] && [HasTag $msgNode to-device] && [$client has matrix]
                 && ![catch {$client matrix TakesArchived $msgNode} took] && $took} {
             return [dict create verdict drop timestamp $ts]
         }
@@ -19001,10 +19120,13 @@ tacky::type tacky_message {
         # inside an OMEMO 2 envelope (section 5) wins there, as on the live
         # path, and one beside the ciphertext still counts (omemo.tcl
         # EITHER_SIDE).
-        set sealed [expr {[$client omemo FindEncrypted $msgNode] ne ""
+        # (every kind of seal is an element of the message's own; a new one's
+        # tag goes in here)
+        set sealed [expr {[HasTag $msgNode {encrypted openpgp event to-device mail}]
+            && ([$client omemo FindEncrypted $msgNode] ne ""
             || ([$client has ox] && [$client ox Sealed $msgNode])
             || ([$client has matrix] && [$client matrix Sealed $msgNode])
-            || [$self CarrierSeals $msgNode]}]
+            || [$self CarrierSeals $msgNode])}]
         set eph [ephemeral::parse $msgNode]
         if {$eph ne "" && !$sealed && [$client has ephemeral]} {
             $client ephemeral Observe $chatJid $msgNode $ts
@@ -21685,6 +21807,8 @@ tacky::type tacky_message {
     }
 
     method SecretArchived {msgNode} {
+        # Nearly none is: asked of the modules only where one may be.
+        if {[string first ?OTR [xsearch $msgNode body -get body]] < 0 && ![HasTag $msgNode notice]} { return 0 }
         if {![catch {$client otr claimsArchived $msgNode} s] && $s} { return 1 }
         expr {![catch {$client mtproto claimsArchived $msgNode} s] && $s}
     }
@@ -22545,7 +22669,9 @@ tacky::type tacky_message {
             } else {
                 set occ [dict getdef $m occupant_id ""]
                 set mjid [dict getdef $m jid ""]
-                if {[$self OccupantIsMine $room $occ]} {
+                # (in a MUX channel not joined yet, its room's word on our id)
+                if {[$self OccupantIsMine $room $occ] || ($occ ne "" && [$client has mux]
+                        && ![catch {$client mux OwnOccupantId $room} own] && $own eq $occ)} {
                     set named 1
                 } elseif {$mjid ne "" && ![catch {jid norm [jid bare $mjid]} b]
                         && $b eq $myBare && [jid resource $mjid] eq ""} {
@@ -25440,6 +25566,13 @@ proc WithSilent {stanza} {
     if {[IsSilent $stanza]} { return $stanza }
     dict lappend stanza children [SilentEl]
     return $stanza
+}
+
+# Whether NODE has a child of one of TAGS, whatever its namespace: asked
+# before a module is, of every archived message, whether it is one of its.
+proc HasTag {node tags} {
+    foreach c [dict getdef $node children {}] { if {[dict get $c tag] in $tags} { return 1 } }
+    return 0
 }
 
 # Whether a message asks to be announced quietly: https://ns.another.im/hints/0's

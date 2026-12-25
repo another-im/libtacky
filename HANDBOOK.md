@@ -1450,18 +1450,18 @@ Messages: history and paging, sending, edits, reactions, retractions, receipts, 
                   mentions?: [Mention], reply_to_id?: string, responses?: [string], silent?: bool,
                   spoiler?: bool, spoiler_hint?: string, thread?: string, thread_parent?: string}   -> timestamp_us
     message send_album {acc: jid, chat: jid, files: [AlbumFile], caption?: string,
-                        mentions?: [Mention], reply_to_id?: string, silent?: bool, thread?: string,
-                        thread_parent?: string}   -> timestamp_us
+                        mentions?: [Mention], reply_to_id?: string, require_encryption?: bool,
+                        silent?: bool, thread?: string, thread_parent?: string}   -> timestamp_us
     message send_contact {acc: jid, jid: jid, contact_jid?: jid, name?: string, silent?: bool,
                           tel?: [string]}   -> timestamp_us
     message send_direct {acc: jid, chat: jid, id?: string}      -> string
     message send_file {acc: jid, chat: jid, animation?: bool, caption?: string, desc?: string,
                        duration?: int, hash?: string, height?: int, kind?: string,
                        mentions?: [Mention], mime?: string, name?: string, path?: string,
-                       reply_to_id?: string, silent?: bool, size?: int|string, spoiler?: bool,
-                       spoiler_hint?: string, thread?: string, thread_parent?: string,
-                       thumb?: string, thumb-height?: int, thumb-png?: string, thumb-width?: int,
-                       url?: string, width?: int}   -> timestamp_us
+                       reply_to_id?: string, require_encryption?: bool, silent?: bool,
+                       size?: int|string, spoiler?: bool, spoiler_hint?: string, thread?: string,
+                       thread_parent?: string, thumb?: string, thumb-height?: int,
+                       thumb-png?: string, thumb-width?: int, url?: string, width?: int}   -> timestamp_us
     message send_location {acc: jid, jid: jid, lat: double, lon: double, accuracy?: double,
                            address?: string, name?: string, silent?: bool, text?: string}   -> timestamp_us
     message set_caption {acc: jid, caption: string, chat: jid, id?: string, mentions?: [Mention]} -> string

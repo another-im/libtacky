@@ -1008,9 +1008,9 @@ namespace eval ::tacky::core::wire {
         message/resend {plaintext bool}
         message/search {before int limit int}
         message/send {actions list_dict link_preview bool mentions list_dict responses list silent bool spoiler bool}
-        message/send_album {files list_dict mentions list_dict silent bool}
+        message/send_album {files list_dict mentions list_dict require_encryption bool silent bool}
         message/send_contact {silent bool tel list}
-        message/send_file {animation bool duration int height int mentions list_dict silent bool spoiler bool thumb-height int thumb-width int width int}
+        message/send_file {animation bool duration int height int mentions list_dict require_encryption bool silent bool spoiler bool thumb-height int thumb-width int width int}
         message/send_location {accuracy double lat double lon double silent bool}
         message/set_caption {mentions list_dict}
         message/threads {general bool light bool}

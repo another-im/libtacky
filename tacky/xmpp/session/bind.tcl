@@ -121,7 +121,7 @@ proc ::tacky::xmpp::session::bind::Request {S offer} {
     if {$bind2 eq ""} { return "" }
     # The user's own resource, where one is chosen, goes as the tag.
     set tag [dict get [Get $S config] -bind-tag]
-    set kids [list [E tag $NS_BIND2 {} {} [expr {$tag ne "" ? $tag : [Software $S]}]]]
+    set kids [list [E tag $NS_BIND2 {} {} [if {$tag ne ""} {string cat $tag} else {Software $S}]]]
     if {$NS_SM in $features && [sm::Wanted $S]} {
         if {[sm::Resumable $S]} {
             # The <resume/> goes beside the bind (sasl.tcl); should the server
