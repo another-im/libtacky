@@ -13429,11 +13429,12 @@ tacky::type tacky_message {
     typevariable QUOTES message_quotes
     method QuotesKept {} {
         if {$Quotes ne "-"} { return $Quotes }
-        set Quotes [dict create]
         if {[catch {[$client store] module_prefix [$client account_id] $QUOTES} rows]} {
+            # Read again at the next call.
             jlog warn "message: the quotes of replies not sent yet could not be read: $rows"
-            return $Quotes
+            return {}
         }
+        set Quotes [dict create]
         foreach {oid v} $rows {
             set v [encoding convertfrom utf-8 $v]
             if {![catch {llength $v} n] && $n == 2} { dict set Quotes $oid $v }
@@ -13442,10 +13443,11 @@ tacky::type tacky_message {
         return $Quotes
     }
     method KeepQuote {chatJid oid quote} {
+        set v [list $chatJid $quote]
         $self QuotesKept
-        dict set Quotes $oid [list $chatJid $quote]
+        if {$Quotes ne "-"} { dict set Quotes $oid $v }
         if {[catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
-                [$client account_id] $QUOTES $oid [dict get $Quotes $oid]]]} err]} {
+                [$client account_id] $QUOTES $oid $v]]} err]} {
             jlog warn "message: a reply's quote was not kept in the store: $err"
         }
     }

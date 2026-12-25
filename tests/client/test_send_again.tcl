@@ -235,6 +235,22 @@ foreach {what do} {
         }] -result [list 0 1 [list "> his words\nanswer" 12 1] 0]
 }
 
+# Bob's message disappears by its own timer, kept as history (KEEP 1) or not.
+proc ::again::expire {keep} {
+    set m $::_client
+    tacky::clock freeze
+    try {
+        tacky setting set -key preserve_history -value $keep
+        set at [expr {[tacky::clock microseconds] + 2000000}]
+        [[$m message messagestore cget -store] db] eval {
+            UPDATE chat_message SET eph_expires=$at, eph_ttl=2 WHERE timestamp=5000000
+        }
+        $m ephemeral Arm
+        tacky::clock advance 3000
+        update
+    } finally { tacky::clock thaw -drop }
+}
+
 foreach {what do} {
     taken-back {
         $::_client conn feed [j message -type chat -from $::again::BOB/x -id r1 {
@@ -245,10 +261,8 @@ foreach {what do} {
     deleted-here {
         tacky message delete -acc $::again::acc -chat $::again::BOB -ids [list [row_id $::again::acc $::again::BOB 5000000]]
     }
-    whose-time-ran-out {
-        $::_client message messagestore expireRow $::again::BOB 5000000
-        $::_client message EmitRetracted $::again::BOB 5000000
-    }
+    whose-time-ran-out { ::again::expire 1 }
+    whose-time-ran-out-and-is-kept-nowhere { ::again::expire 0 }
 } {
     test send-again-a-reply-to-a-message-$what-quotes-nothing \
         "a reply that waited for keys while the message it answers was $what: it goes and names that message, without its words, and the kept quote is dropped at once" \
@@ -266,6 +280,26 @@ foreach {what do} {
             set out
         }] -result {1 0 {answer {} 1}}
 }
+
+test send-again-quotes-that-cannot-be-read-are-read-again \
+    {the store refuses the read of the kept quotes once: the next read has them} \
+    {*}$common -body {
+        ::again::under v2 {
+            ::again::parked omemo
+            try {
+                set [$::_client message info vars Quotes] -
+                oo::objdefine [$::_client store] method module_prefix {acct module args} {
+                    if {$module eq "message_quotes"} { error "disk I/O error" }
+                    next $acct $module {*}$args
+                }
+                set out [dict size [$::_client message QuotesKept]]
+                oo::objdefine [$::_client store] deletemethod module_prefix
+                ::again::keysCome
+                lappend out [::again::said]
+            } finally { ::again::unpark }
+        }
+        set out
+    } -result [list 0 [list "> his words\nanswer" 12 1]]
 
 test send-again-a-parked-reply-sent-in-the-clear-tells-no-sealed-words \
     {a reply to an encrypted message, parked for keys and then sent by the user without encryption: no word of what it answers} \
