@@ -12,7 +12,7 @@ proc P {s} { ::tacky::http::ParseUrl $s }
 # refusal.
 proc hop {cur status method bodyKind location args} {
     set from [dict create cur [P $cur] origin [P $cur] status $status method $method \
-        body_kind $bodyKind text "" rule ""]
+        body_kind $bodyKind text "" secret_body 0 rule ""]
     foreach {k v} $args {
         if {$k eq "origin"} { set v [P $v] }
         dict set from $k $v
@@ -76,6 +76,20 @@ test http-redirect-oauth-secrets-stay-home {a text body carrying an OAuth secret
     lappend out [hop https://h/t 303 POST bytes https://o/t text code=1] \
         [hop https://h/t 308 PUT file https://o/t text code=1]
 } -result {{redirect refused: https://o/t} {https://h/t2 POST bytes} {redirect refused: https://o/t} {https://h/t2 POST bytes} {redirect refused: https://o/t} {https://h/t2 POST bytes} {redirect refused: https://o/t} {https://h/t2 POST bytes} {https://o/t POST bytes} {https://h/t2 POST bytes} {https://o/t POST bytes} {https://h/t2 POST bytes} {https://o/t POST bytes} {https://h/t2 POST bytes} {https://o/t GET none} {https://o/t PUT file}}
+
+test http-redirect-json-secrets-stay-home {a JSON body with an OAuth secret's name in an object at any depth, however its letters are written, stays with its origin; the names as values or in other names, and other text, go anywhere} -body {
+    lmap text {
+        {{"code":"x"}} { {"a":1, "code_verifier" : "v"}} {{"grant":{"list":[1,{"refresh_token":"r"}]}}}
+        {[{"client_secret":null}]} {{"\u0063ode":"x"}} {{"code\u005fverifier":"x"}}
+        {{"grant_type":"code","a":["client_secret"]}} {{"codex":1,"encode":2}} {{"text":"say \"code\": 1"}} {"code": is a word}
+    } { lindex [hop https://h/t 307 POST bytes https://o/t text $text] 0 }
+} -result {redirect redirect redirect redirect redirect redirect https://o/t https://o/t https://o/t https://o/t}
+
+test http-redirect-a-body-said-to-be-secret-stays-home {the spec's secret_body keeps any text body with its origin; the hop that drops the body goes on} -body {
+    list [hop https://h/t 307 POST bytes https://o/t text opaque secret_body 1] \
+        [hop https://h/t 307 POST bytes /t2 text opaque secret_body 1] \
+        [hop https://h/t 302 POST bytes https://o/t text opaque secret_body 1]
+} -result {{redirect refused: https://o/t} {https://h/t2 POST bytes} {https://o/t GET none}}
 
 test http-redirect-the-origin-is-the-first-request {a secret may come back to the origin after a hop away} -body {
     hop https://o/t 307 POST bytes https://h/back origin https://h/t text code=1

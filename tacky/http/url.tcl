@@ -146,7 +146,7 @@ proc ::tacky::http::Allowed {u} {
 }
 
 # Same scheme, host (any case) and port: where the caller's headers, and a
-# body carrying an OAuth secret, may go.
+# body that is a secret, may go.
 proc ::tacky::http::SameOrigin {a b} {
     expr {[dict get $a https] == [dict get $b https]
         && [string equal -nocase [dict get $a host] [dict get $b host]]

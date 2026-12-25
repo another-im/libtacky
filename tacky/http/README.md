@@ -32,6 +32,7 @@ any number of **transfers** at once, each started by `start` with a
 | `url` | `https://...`, or `http://...` to this machine only |
 | `path` | a GET's sink file; a PUT's or POST's body file |
 | `body`, `type` | a text body (sent as UTF-8) and its Content-Type |
+| `secret_body` | `1`: the text body is a secret (a sign-in code, a token): a redirect repeats it within its origin only, and it is not sent over a certificate only an exception let through. Without it, the same holds for a form or JSON body carrying one of OAuth's (`code`, `code_verifier`, `refresh_token`, `client_secret`) |
 | `headers` | `{NAME VALUE ...}`, sent to the URL's origin only |
 | `timeout_ms` | one deadline for the whole transfer, redirects included (0: none) |
 | `max_bytes` | the most a response body may be (0: none) |
@@ -92,8 +93,8 @@ request that would send a credential ends, after the handshake and before
 any of it goes out, with `the server's certificate is accepted only by an
 exception; no credential is sent over it`. A credential is an
 `Authorization`, `Proxy-Authorization` or `Cookie` header among those this
-exchange sends (the origin's only), or a text body carrying an OAuth secret
-(the SSO code exchange, a refresh). It is the XMPP session's rule, which
+exchange sends (the origin's only), or a text body that is a secret
+(`secret_body`, the SSO code exchange, a refresh). It is the XMPP session's rule, which
 keeps such a stream to channel-bound mechanisms; HTTP has none, so the
 credential stays home. A request without one goes ahead.
 
@@ -105,7 +106,7 @@ is never dialled. Everything else is https.
 **Redirects** (301, 302, 303, 307, 308 with a Location) are followed ten
 deep. 303, and 301/302 of a PUT or POST, become a GET; 307 and 308 repeat
 the request, a file body from its start. Never from https to http. The
-caller's headers, and a text body carrying an OAuth secret, stay with the
+caller's headers, and a text body that is a secret, stay with the
 origin. `redirect_allowed`, when given, is asked first and a false answer
 refuses the hop before anything is dialled; the answer `public` follows the
 hop and holds the rest of the transfer to `public` (https, public addresses,

@@ -14,6 +14,11 @@
 #                    held in memory); a PUT's or POST's body file
 #   body             a PUT's or POST's body as text, sent as UTF-8
 #   type             the Content-Type of a body
+#   secret_body      1: the text body is a secret (a sign-in code, a token):
+#                    repeated within the origin only (redirect.tcl) and not
+#                    sent over a certificate only an exception let through
+#                    (connect.tcl). 0 (the default): only when it carries
+#                    one of OAuth's secrets, in a form or in JSON
 #   headers          {NAME VALUE ...} for the origin only (request.tcl)
 #   timeout_ms       one deadline for the whole transfer, redirects
 #                    included; 0 is none
@@ -66,7 +71,7 @@ namespace eval ::tacky::http {
     variable SPEC_DEFAULTS {
         id "" method "" url "" path "" type "" body "" headers {}
         timeout_ms 0 max_bytes 0 ca_file "" tls_overrides {} redirect_allowed ""
-        proxy "" public 0 offset 0 if_range ""
+        proxy "" public 0 secret_body 0 offset 0 if_range ""
     }
 }
 
@@ -78,8 +83,10 @@ proc ::tacky::http::CheckSpec {spec} {
     dict size $spec
     set s [dict merge $SPEC_DEFAULTS $spec]
     foreach key {timeout_ms max_bytes offset} { CheckCount $key [dict get $s $key] }
-    if {![string is boolean -strict [dict get $s public]]} {
-        Raise 1 ARG "spec: public must be a boolean"
+    foreach key {public secret_body} {
+        if {![string is boolean -strict [dict get $s $key]]} {
+            Raise 1 ARG "spec: $key must be a boolean"
+        }
     }
     # Headers that are not a dict: the plain Tcl error.
     dict size [dict get $s headers]

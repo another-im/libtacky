@@ -449,6 +449,19 @@ test http-request-answers-status-body-and-url {http request answers {status body
             [expr {[dict get $r url] eq "http://127.0.0.1:$::_port/echo"}] [progress_of r1]
     } -result {200 echo:5 1 {}}
 
+test http-request-keeps-a-secret-body-with-its-origin {-secret_body, and a JSON body with an OAuth secret without it, end the request at a redirect to another origin with nothing sent there; any other body follows it} \
+    {*}$plainEnv -body {
+        set srv [srv_start]
+        set out [lmap more {{-body opaque -secret_body 1} {-body {{"code":"x"}} -type application/json} {-body opaque}} {
+            set ::_seen {}
+            call request -method POST -url http://127.0.0.1:$::_port/other {*}$more
+            set r [answer]
+            list [lindex $r 0] [llength $::_seen]
+        }]
+        srv_stop $srv
+        list $out [catch {http request -method POST -url http://127.0.0.1:1/ -secret_body maybe -command list} m] $m
+    } -result {{{error 1} {error 1} {ok 2}} 1 {http request: -secret_body must be a boolean}}
+
 # --- an automatic fetch: the account's domain, redirects included ---------------
 
 # A SOCKS5 proxy taking no login, on the event loop: each request is

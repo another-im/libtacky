@@ -145,7 +145,8 @@ proc ::tacky::http::NewTransfer {handle spec} {
         body_kind [dict get $spec body_kind] sink [dict get $spec sink] \
         max_bytes [dict get $spec max_bytes] ca_file [dict get $spec ca_file] \
         overrides [dict get $spec tls_overrides] rule [dict get $spec redirect_allowed] \
-        proxy [dict get $spec proxy] public [string is true [dict get $spec public]] timeout_ms [dict get $spec timeout_ms] timer "" begin "" \
+        proxy [dict get $spec proxy] public [string is true [dict get $spec public]] \
+        secret_body [string is true [dict get $spec secret_body]] timeout_ms [dict get $spec timeout_ms] timer "" begin "" \
         origin "" cur "" redirects 0 dial "" sock "" src "" out "" phase begin \
         bytes "" size 0 sent 0 buf "" interim 0 status 0 rheaders {} decoder {} \
         bound 0 total 0 received 0 collected "" last_progress "" certificate "" \

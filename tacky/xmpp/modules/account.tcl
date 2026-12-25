@@ -2252,7 +2252,7 @@ tacky::type tacky_account {
         if {![llength $via] && $route ne ""} { set via [list -route $route] }
         if {[catch {
             $options(-owner) http request -method POST -url $endpoint {*}$via \
-                -type application/x-www-form-urlencoded -body $body \
+                -type application/x-www-form-urlencoded -body $body -secret_body 1 \
                 -headers {Accept application/json} \
                 -command [mymethod TokenAnswer $command $onerror] -onerror $onerror
         } err]} {
