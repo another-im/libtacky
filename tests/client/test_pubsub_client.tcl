@@ -210,6 +210,29 @@ test pubsub-client-a-kinds-handler-takes-its-subscriptions-notifications \
         list $::pc_seen [pc_events <Notification>]
     } -result {{user@test.example.com mine} {}}
 
+test pubsub-client-an-event-for-a-session-of-before-is-no-news \
+    {an event addressed to another full JID of ours, kept for a session given up and handed to this one, reaches no module's handler; one for this session, for the bare JID or with no address does, and so does a blog's post} \
+    {*}$common -body {
+        set ::pc_seen {}
+        foreach node {urn:x:state urn:xmpp:microblog:0} {
+            $::_client pubsub handler $node -own-only {apply {{st} { lappend ::pc_seen [xsearch $st event items item -get @id] }}}
+        }
+        foreach {to node id} {
+            user@test.example.com/res urn:x:state mine
+            user@test.example.com/before urn:x:state old
+            user@test.example.com urn:x:state bare
+            "" urn:x:state none
+            user@test.example.com/before urn:xmpp:microblog:0 post
+        } {
+            set attrs [expr {$to eq "" ? {} : [list -to $to]}]
+            $::_client conn feed [j message {*}$attrs {
+                j event -ns $::PSE { j items -node $node { j item -id $id } }
+            }]
+            update
+        }
+        set ::pc_seen
+    } -result {mine bare none post}
+
 # -- nodes -----------------------------------------------------------------
 
 test pubsub-client-create-sends-the-configuration-and-answers-the-instant-nodes-name \

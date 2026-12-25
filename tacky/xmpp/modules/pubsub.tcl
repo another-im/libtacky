@@ -263,6 +263,19 @@ tacky::type tacky_pubsub {
         dict for {id t} $Refusals { catch {tacky::clock after cancel $t} }
     }
 
+    # Whether $to is a full JID of ours that is not this session's. A server
+    # that kept a lost session's stanzas for a resume hands them to the next
+    # session once it gives that one up (MongooseIM): an event among them
+    # says how a node was then, with no <delay/>, and this session has asked
+    # how it is. Taken for news, each old device list of our own had us
+    # publish the list again. A blog's post is still one to read.
+    method ForSessionBefore {to} {
+        set full [$client cget -jid]
+        if {$to eq "" || $to eq $full || ![jid valid $to]} { return 0 }
+        expr {[jid resource $to] ne "" && [jid resource $full] ne "" && [jid fromMe [jid bare $to] $full]
+            && [jid norm $to] ne [jid norm $full]}
+    }
+
     method OnMessage {stanza} {
         set parts {}
         set generic {}
@@ -325,6 +338,7 @@ tacky::type tacky_pubsub {
             set parts [lrange $parts end-[expr {2 * $MaxParts - 1}] end]
             set generic [lrange $generic end-[expr {2 * $MaxParts - 1}] end]
         }
+        set before [$self ForSessionBefore [xsearch $stanza -get @to]]
         foreach {node event} $parts {
             # The handler may have gone with an earlier part's work, and
             # OwnOnly with it.
@@ -351,6 +365,10 @@ tacky::type tacky_pubsub {
                     continue
                 }
                 jlog inform "Dropping $node event from '$from', not a contact"
+                continue
+            }
+            if {$before && ![string match urn:xmpp:microblog:* $node]} {
+                jlog debug "Passing over a $node event for a session of before"
                 continue
             }
             set Seen($node,[jid norm [jid bare $from]]) 1
