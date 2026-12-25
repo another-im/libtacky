@@ -158,3 +158,17 @@ test muc-ends-join-from-a-callback-is-the-hosts \
             jid bare [xsearch $st -get @to]
         }] [c muc IsHidden third@muc.example.com] [c muc IsHidden call@muc.example.com]
     } -result {{new@muc.example.com call@muc.example.com third@muc.example.com} 0 1}
+
+test muc-ends-channel-with-requirements-has-no-room-state \
+    {a channel that refuses the join with <requires/> keeps no failed join: its bookmark reads idle, and no join waits} \
+    {*}$::ms::env -body {
+        ::ms::bookmark 1
+        ::ms::says $::ms::OPEN
+        c.conn feed [j presence -from $::ms::ROOM/me -type error {
+            j error -type cancel {
+                j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j requires -ns https://ns.another.im/mux/0
+            }
+        }]
+        list [::ms::told Error -error] [c bookmarks RoomState $::ms::ROOM] [c bookmarks JoinWaits $::ms::ROOM]
+    } -result {{{Error feature-not-implemented}} idle 0}
