@@ -1155,7 +1155,7 @@ test guard-a-line-of-an-unverified-device-of-a-user-verified-by-a-device-is-mark
     } -result {{0 0} {0 1} 0 0}
 
 test guard-a-line-under-a-forward-of-an-unknown-device-is-marked-until-the-device-is-known \
-    {our verified device forwards a key whose device we never saw: its fingerprint counts as not trusted, also when reckoned anew; once a device of romeo's with that key is listed, as that device; a key nobody ever named is not marked} \
+    {our verified device forwards a key whose device we never saw: its fingerprint counts as not trusted, for a module started anew too; once a device of romeo's with that key is listed, as that device; a key nobody ever named is not marked} \
     {*}$::mgx::common -body {
         ::mgx::up
         set room !r:x.lit
@@ -1169,8 +1169,10 @@ test guard-a-line-under-a-forward-of-an-unknown-device-is-marked-until-the-devic
             [dict create curve25519 X ed25519 Y trust verified] \
             [::mgx::M forwarded_room_key $room [::tacky::olm group id $g] [::tacky::olm inbound export $in 0] [string repeat C 43] $ed]
         lappend out [c matrix senderUntrusted $::mgx::ROMEO $ed]
-        set [c matrix info vars UnownedEd] none
-        lappend out [c matrix senderUntrusted $::mgx::ROMEO $ed] [c matrix senderUntrusted $::mgx::ROMEO $other]
+        set again [::tacky_matrix c.matrix2 -client c]
+        lappend out [$again senderUntrusted $::mgx::ROMEO $ed]
+        $again destroy
+        lappend out [c matrix senderUntrusted $::mgx::ROMEO $other]
         c matrix Put device/@romeo:x/NEWDEV [dict create curve25519 [string repeat C 43] ed25519 $ed trust unverified]
         lappend out [c matrix senderUntrusted $::mgx::ROMEO $ed]
     } -result {0 1 1 0 0}

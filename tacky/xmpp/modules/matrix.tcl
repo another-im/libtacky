@@ -603,6 +603,10 @@ tacky::type tacky_matrix {
                 if {[set b [BindKey $k $v]] ne ""} { dict lappend Bind $b $k 1 }
             } elseif {$ns eq "megolm_in"} {
                 dict lappend Sfx [string range $k [string last / $k]+1 end] $k 1
+                # (Only a record with a forward in it has the words.)
+                if {[string first "forwarded 1" $v] >= 0} {
+                    foreach a [list $v {*}[dict values [dict getdef $v alts {}]]] { $self NoteUnowned $a }
+                }
             }
         }
         dict for {k v} $St {
@@ -6084,42 +6088,36 @@ tacky::type tacky_matrix {
     # one a send would give no key to.
     method senderUntrusted {fromJid fp} {
         if {$fp eq ""} { return 0 }
-        # The first device/ row (in key order) of that ed25519 key (Ed).
-        foreach k [lrange [lsort [dict keys [dict getdef $Ed $fp {}]]] 0 0] {
-            set d [$self Get $k]
-            if {[dict get $d trust] eq "blocked"} { return 1 }
-            set mxid [join [lrange [split $k /] 1 end-1] /]
-            if {[dict get $d trust] eq "verified" || $k eq "device/[$self OwnMxid]/[$self OwnDevice]"} { return 0 }
-            return [$self UserVerified $mxid]
+        # Every device/ row of that ed25519 key (Ed): where two devices are
+        # of one key, which of them wrote is not known, and one that is not
+        # trusted is enough.
+        set known [dict keys [dict getdef $Ed $fp {}]]
+        foreach k $known {
+            set trust [dict get [$self Get $k] trust]
+            if {$trust eq "blocked"} { return 1 }
+            if {$trust eq "verified" || $k eq "device/[$self OwnMxid]/[$self OwnDevice]"} continue
+            if {[$self UserVerified [join [lrange [split $k /] 1 end-1] /]]} { return 1 }
         }
         # One its user's node lists no more, as it was last known.
-        foreach k [dict keys [dict getdef $EdGone $fp {}]] {
+        set gone [dict keys [dict getdef $EdGone $fp {}]]
+        foreach k $gone {
             if {[dict getdef [$self Get $k] trust ""] eq "blocked"} { return 1 }
-            return 0
         }
+        if {[llength $known] || [llength $gone]} { return 0 }
         # One only a forward names, of a device we never saw: until its user's
         # node shows it, nothing but the forward says whose it is.
-        return [dict exists [$self Unowned] $fp]
+        return [dict exists $UnownedEd $fp]
     }
 
     # The ed25519 keys (each -> 1) of the forwarded sessions filed with no
-    # owner known; reckoned when first asked, OnRoomKey adds to it.
-    method Unowned {} {
-        if {$UnownedEd ne "none"} { return $UnownedEd }
-        set UnownedEd [dict create]
-        foreach k [$self Keys megolm_in/*] {
-            set rec [$self Get $k]
-            foreach a [list $rec {*}[dict values [dict getdef $rec alts {}]]] { $self NoteUnowned $a }
-        }
-        return $UnownedEd
-    }
+    # owner known: Load finds them, OnRoomKey adds to them.
+    variable UnownedEd {}
     method NoteUnowned {rec} {
-        if {$UnownedEd ne "none" && [dict getdef $rec forwarded 0] && [dict getdef $rec mxid ""] eq ""
+        if {[dict getdef $rec forwarded 0] && [dict getdef $rec mxid ""] eq ""
                 && ![dict getdef $rec backup 0]} {
             dict set UnownedEd [dict get $rec ed25519] 1
         }
     }
-    variable UnownedEd none
 
     # =====================================================================
     # SAS verification (§3.4)
