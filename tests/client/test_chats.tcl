@@ -260,3 +260,23 @@ test chats-view-room-sends-no-displayed {a room view moves the watermark and sen
         tacky chats view -acc $acc -jid $room -id [row_id $acc $room 100]
         list [shown_read_ts $room] [shown_displayed_count]
     } -result {100 0}
+
+test chats-a-page-taken-back-and-read-again-is-told \
+    {a row stored inside a transaction that is rolled back, then stored again as the next connect does: the chat list is told of it when it is there, not only when it was not} \
+    {*}$chats_common \
+    -body {
+        set ::got {}
+        tacky listen chats <Updated> {apply {{ev} { lappend ::got [dict get $ev -jid] }}}
+        set ts [clock microseconds]
+        catch {c message messagestore transaction {
+            chats_insert alice@example.com timestamp $ts server_id s1
+            error "the disk is full"
+        }}
+        update idletasks
+        set out [list [c chats latest]]
+        set ::got {}
+        chats_insert alice@example.com timestamp $ts server_id s1
+        update idletasks
+        lappend out [c chats latest] $::got
+    } -result {{} alice@example.com alice@example.com}
+

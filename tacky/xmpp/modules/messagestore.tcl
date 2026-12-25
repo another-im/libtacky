@@ -465,6 +465,9 @@ tacky::type tacky_messagestore {
     # to the sqlite3 command's own `transaction` does.
     method transaction {script} {
         set code [catch {$db transaction [list uplevel 1 $script]} r o]
+        # Rows told by <Inserted> inside it are not there: who keeps what
+        # it was told reads the store again.
+        if {$code == 1 && $options(-client) ne ""} { $options(-client) bus publish messagestore:<TakenBack> }
         if {$code == 2} { dict incr o -level }
         return -options $o $r
     }

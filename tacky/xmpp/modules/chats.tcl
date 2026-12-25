@@ -46,13 +46,15 @@ tacky::type tacky_chats {
     constructor args {
         $self configurelist $args
         set client $options(-client)
-        # Load existing max timestamps. Holes are not messages, and the
-        # store's activity read already leaves them out.
-        set MaxTimestamps [$client message messagestore activity]
+        $self ReadStamps
 
         # The message store announces every batch that added rows (holes are
         # never announced), so this replaces the old insert trigger.
         $client bus subscribe $self messagestore:<Inserted> [mymethod OnInserted]
+        # Told inside a transaction, and that taken back: the same rows come
+        # again at the same stamps, and are news then.
+        $client bus subscribe $self messagestore:<TakenBack> [mymethod ReadStamps]
+        $client bus subscribe $self <RolledBack> [mymethod ReadStamps]
         $client bus subscribe $self <Active> [mymethod ApplyHeld]
         catch {$client caps addFeature $NS_PIN}
     }
@@ -60,6 +62,12 @@ tacky::type tacky_chats {
     destructor {
         catch {$client bus unsubscribe $self}
         catch {tacky::clock after cancel $AfterToken}
+    }
+
+    # The newest stamp of each chat as the store has it. Holes are not
+    # messages, and the store's activity read already leaves them out.
+    method ReadStamps {args} {
+        set MaxTimestamps [$client message messagestore activity]
     }
 
     method OnInserted {args} {
