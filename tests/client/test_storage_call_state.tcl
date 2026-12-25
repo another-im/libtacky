@@ -1517,6 +1517,10 @@ proc walktest_run_complete {c} {
     walktest_answer $c $q {}
     set w [walktest_query $c]
     if {$w ne $q} { walktest_answer $c $w {} }
+    # The idle after it: what it filed is committed, and written for the call
+    # tier (tacky_client CallKeepNow).
+    $c Durable
+    $c CallKeepNow
 }
 
 # A full client of alice whose walk has run complete over one live message
@@ -1831,6 +1835,72 @@ test keep-unlock-adopts-the-stream-and-replays-presences \
             [lsort [dict keys [$f presence resources -jid peer@example.com]]] \
             [lmap e [closetest_events roster <Subscribe>] { dict get $e -jid }]
     } -result {full 0 0 {} 1 1 {laptop phone} carol@example.com}
+
+# What $c answers for our caps node with the ver VER, as a server asks it: how
+# many features, or the type of a refusal.
+proc keep_asked_caps {c ver} {
+    $c conn feed [j iq -type get -from example.com -id caps1 {
+        j query -ns http://jabber.org/protocol/disco#info -node [$c caps cget -node]#$ver
+    }]
+    foreach st [lreverse [$c conn get_written]] {
+        if {[xsearch $st -get @id] ne "caps1"} continue
+        if {[xsearch $st -get @type] ne "result"} { return [xsearch $st -get @type] }
+        return [llength [xsearch $st query feature]]
+    }
+}
+
+test keep-the-ver-on-the-wire-is-answered-in-either-tier \
+    {the server's question for the ver the full client said, come after close_main, is answered with the full client's features by the call tier's, and by the next full client} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [callstate_ready alice@example.com]
+        set ver [dict get [$a caps own] ver]
+        set full [keep_asked_caps $a $ver]
+        t storage close_main
+        set c [t client alice@example.com]
+        set call [keep_asked_caps $c $ver]
+        set own [keep_asked_caps $c [dict get [$c caps own] ver]]
+        t storage unlock -mainKey $K2
+        list [expr {$call == $full}] [expr {$own < $full}] \
+            [expr {[keep_asked_caps [t client alice@example.com] $ver] == $full}]
+    } -result {1 1 1}
+
+test keep-encrypt-and-split-hand-the-stream-on \
+    {turning encryption on and splitting the store under a signed-in account keep its stream: no dial, no close, no second presence, the ver it said answered; a call going on is ended with its stream, as before} \
+    -setup {
+        callstate_stub_tacky
+        mockconn::install
+        jlog configure -logproc {apply {{opts} {}}}
+        lassign [callstate_dirs] cfg data cache
+        tacky_type create ::t -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        set K2 [::tacky::core::keyring::random 32]
+        callstate_account alice@example.com
+    } -cleanup {
+        catch {t destroy}
+        mockconn::uninstall
+        catch {rename ::tacky {}}
+        jlog configure -logproc ""
+        file delete -force $cfg
+    } -body {
+        set a [callstate_ready alice@example.com]
+        set ver [dict get [$a caps own] ver]
+        set full [keep_asked_caps $a $ver]
+        $a conn clear
+        set connects [$a conn get_connects]
+        t storage encrypt -passphrase hunter2
+        t storage split -passphrase hunter2 -mainKey $K2
+        set b [t client alice@example.com]
+        set out [list [t storage state] [$b tier] [$b conn state] \
+            [expr {[$b conn get_connects] - $connects}] [$b conn get_closed] \
+            [keep_words [$b conn get_written]] [keep_asked_roster [$b conn get_written]] \
+            [expr {[keep_asked_caps $b $ver] == $full}]]
+        $b calls start -to carol@example.com
+        set bound [$b conn cget -bound-jid]
+        t storage decrypt
+        set d [t client alice@example.com]
+        lappend out [t storage state] $bound [$d conn cget -bound-jid]
+    } -result {unlocked full connected 0 0 {} 1 1 plaintext alice@example.com/res {}}
 
 test keep-a-stream-born-in-the-call-tier-says-its-caps-once \
     {a stream bound by a call-tier client gets one presence of the full client at the unlock, with the full caps, and no bind} \
@@ -4125,9 +4195,10 @@ test kill-whom-we-met-while-open-is-known-to-the-locked-tier \
     {*}$tiers_env -body {
         closetest_open $K1 $K2
         set ::tacky_client::CALL_KEEP_MS 50
-        set a [callstate_ready alice@example.com]
+        set a [walktest_full_with_cursor]
         callstate_roster $a
         killtest_wait 150
+        walktest_run_complete $a
         t setting set -key messages_from_strangers -value 0
         keep_roster_push $a friend@example.com
         $a message send -chat written@example.com -body hello
@@ -4194,3 +4265,168 @@ test kill-an-unreadable-message-told-before-the-open-client-alerts-anew \
         lappend out [told_quiet]
     } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" \
     -result {{{not_for_us 0} {not_for_us 1}} {{not_for_us 0}}}
+
+test kill-the-open-client-still-knows-names-in-a-room \
+    {what the locked tier starts from written while we are in a room: the open client still names people} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set a [walktest_full_with_cursor]
+        $a muc join -jid room@muc.example.com -nick Ann
+        $a conn feed [j presence -from room@muc.example.com/Ann -to alice@example.com/res {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -affiliation member -role participant
+                j status -code 110
+            }
+        }]
+        set was [$a nick Name peer@example.com]
+        $a CallInboxHints
+        expr {[$a nick Name peer@example.com] eq $was}
+    } -result 1
+
+test kill-a-message-of-a-failed-commit-is-below-the-cursor \
+    {a burst whose commit fails, a later message filed on the same stream, which acks nothing more; the app killed, and the main tier closed too: the locked walk starts below the one that no store has} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set ::tacky_client::CALL_KEEP_MS 50
+        set a [walktest_full_with_cursor]
+        killtest_wait 150
+        walktest_run_complete $a
+        killtest_wait 300
+        set db [[$a store] db]
+        $db commit_hook {expr 1}
+        $a conn feed [killtest_live 1 lost1]
+        catch {$a Durable}
+        $db commit_hook {}
+        $a conn feed [killtest_live 2 filed2]
+        killtest_wait 400
+        set out [list [$a ackHeld] [llength [$a message messagestore rowsByTarget peer@example.com lost1]]]
+        lappend out [lindex [walktest_cursor alice@example.com] 0]
+        t storage close_main
+        lappend out [lindex [walktest_cursor alice@example.com] 0]
+    } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result {1 0 a0 a0}
+
+test kill-no-cursor-past-a-message-held-for-its-senders-list \
+    {while a message waits in memory for its sender's device list, a newer one filed is no cursor; it is once none waits} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set ::tacky_client::CALL_KEEP_MS 50
+        set a [walktest_full_with_cursor]
+        killtest_wait 150
+        walktest_run_complete $a
+        killtest_wait 300
+        mock_rename ::tacky_omemo holdsUnlisted holdsUnlisted.real
+        mock_proc ::tacky_omemo holdsUnlisted {} { return 1 }
+        $a conn feed [killtest_live 1 s1]
+        killtest_wait 400
+        set out [lindex [walktest_cursor alice@example.com] 0]
+        mock_rename ::tacky_omemo holdsUnlisted {}
+        mock_rename ::tacky_omemo holdsUnlisted.real holdsUnlisted
+        $a conn feed [killtest_live 2 s2]
+        killtest_wait 400
+        lappend out [lindex [walktest_cursor alice@example.com] 0]
+    } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result {a0 s2}
+
+# The commits to accounts.db of the client $a from now on, in ::killtest_writes;
+# the first FAIL of them fail.
+proc killtest_count {a {fail 0}} {
+    set ::killtest_writes 0
+    set ::killtest_fail $fail
+    trace add execution [$a cget -call-store] enter {apply {{cmd op} {
+        if {[lindex $cmd 1] ne "commit"} return
+        incr ::killtest_writes
+        if {[incr ::killtest_fail -1] >= 0} { error "database is locked" }
+    }}}
+}
+
+test kill-what-is-written-is-one-commit-and-tried-again \
+    {a message told live is one commit for the locked tier, its cursor and its record; one that fails is made again} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set ::tacky_client::CALL_KEEP_MS 50
+        set a [walktest_full_with_cursor]
+        killtest_wait 150
+        walktest_run_complete $a
+        killtest_wait 300
+        set out {}
+        foreach {n fail} {1 0 2 1} {
+            killtest_count $a $fail
+            $a conn feed [killtest_live $n s$n]
+            killtest_wait 400
+            trace remove execution [$a cget -call-store] enter [lindex [trace info execution [$a cget -call-store]] 0 1]
+            lappend out $::killtest_writes [lindex [walktest_cursor alice@example.com] 0]
+        }
+        set out
+    } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result {1 s1 2 s2}
+
+test kill-a-rooms-line-that-rang-is-told \
+    {a room's line the host was told of is in the record the locked tier starts from, by the room's bare JID; one it was not told of asks for no write} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set ::tacky_client::CALL_KEEP_MS 50
+        set a [walktest_full_with_cursor]
+        killtest_wait 150
+        walktest_run_complete $a
+        killtest_wait 300
+        killtest_count $a
+        $a emit message <New> -jid room@muc.example.com?join -message {own_id {}}
+        killtest_wait 300
+        set out $::killtest_writes
+        $a emit notify <Notify> -jid room@muc.example.com?join -timestamp 1 -server_id R1 -id r1 -mention 1
+        killtest_wait 300
+        set cs [$a cget -call-store]
+        set salt [dict get [::tacky::callinbox::hints $cs alice@example.com] salt]
+        lappend out $::killtest_writes [dict getdef [::tacky::callinbox::told $cs alice@example.com] keys \
+            [::tacky::callinbox::told_key $salt room@muc.example.com R1 r1] none]
+    } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result {0 1 1}
+
+test kill-hints-wait-for-the-first-walks-end \
+    {a contact pushed before the session's archive was read asks for no hints; the walk's end writes them} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set ::tacky_client::CALL_KEEP_MS 50
+        set a [callstate_ready alice@example.com]
+        set cs [$a cget -call-store]
+        keep_roster_push $a friend@example.com
+        killtest_wait 400
+        set out [llength [::tacky::callinbox::hints $cs alice@example.com]]
+        walktest_full_with_cursor
+        killtest_wait 150
+        walktest_run_complete $a
+        killtest_wait 400
+        lappend out [expr {[llength [::tacky::callinbox::hints $cs alice@example.com]] > 0}]
+    } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result {0 1}
+
+test kill-hints-do-not-take-a-cut-walk-for-the-end \
+    {the link drops with the first walk under way: what the last lock wrote still stands} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set ::tacky_client::CALL_KEEP_MS 50
+        set a [callstate_ready alice@example.com]
+        keep_roster_push $a friend@example.com
+        $a OnInterrupted ""
+        killtest_wait 400
+        llength [::tacky::callinbox::hints [$a cget -call-store] alice@example.com]
+    } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result 0
+
+test kill-told-live-after-an-unlock-is-not-told-again \
+    {locked and unlocked on the kept stream, a message told live, then the app killed: the locked walk does not tell it again} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        set ::tacky_client::CALL_KEEP_MS 50
+        set a [walktest_full_with_cursor]
+        killtest_wait 150
+        walktest_run_complete $a
+        killtest_wait 200
+        t storage close_main
+        t storage unlock -mainKey $K2
+        set f [t client alice@example.com]
+        $f conn feed [killtest_live 1 s1]
+        killtest_wait 200
+        walktest_run_complete $f
+        killtest_wait 400
+        set cs [$f cget -call-store]
+        set salt [dict get [::tacky::callinbox::hints $cs alice@example.com] salt]
+        list [$f tier] [lindex [walktest_cursor alice@example.com] 0] [dict exists \
+            [::tacky::callinbox::told $cs alice@example.com] keys \
+            [::tacky::callinbox::told_key $salt peer@example.com s1 m1]]
+    } -cleanup "set ::tacky_client::CALL_KEEP_MS 5000\n[dict get $tiers_env -cleanup]" -result {full s1 1}

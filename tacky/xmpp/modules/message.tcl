@@ -601,7 +601,7 @@ tacky::type tacky_message {
     # other has started since (CatchupStart): the store holds every 1:1
     # message up to its newest, live ones following on the stream. What
     # lets the client write the call tier's archive cursor (client.tcl
-    # CallInboxCursor, callinbox.tcl).
+    # CallCursorNext, callinbox.tcl).
     variable WalkComplete 0
     # 1 once TidyRoomChats ran for this client (SettleCatchup).
     variable RoomChatsTidied 0
@@ -2860,8 +2860,9 @@ tacky::type tacky_message {
             $client emit message <CatchupDone> -jid $jid -count $n
             incr totalCount $n
         }
+        set ended [expr {[dict exists $acc run] && [$self CatchupCurrent "" [dict get $acc run]]}]
         $self CatchupSettled "" $totalCount $reason
-        if {$WalkComplete} { catch {$client CallInboxCursor} }
+        if {$ended} { catch {$client CallInboxWalked} }
         # Anything still pending after the archive has had its say either
         # never reached the server or predates what the archive covered.
         $self RetryPending [dict get $acc floor] $complete
