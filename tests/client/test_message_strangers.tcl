@@ -1161,6 +1161,27 @@ test strangers-an-archived-error-of-theirs-is-not-filed \
             }]
     } -result {0 eve@example.org {1 0}}
 
+test strangers-a-gateway-subscribed-later-brings-its-users-lines \
+    {what a gateway's user wrote before we were subscribed to the gateway is read after the next walk, as anybody's who is no stranger any more; what a room relayed while it was unknown is not asked for once it is ours} \
+    {*}$st_common -body {
+        st_closed
+        set ::st_archive {}
+        set eve $::EVE
+        set ::EVE 5@gw.example.org
+        try {
+            st_sign_in
+            foreach n {1 2} { st_wrote $n }
+            st_feed room@conf.example.org {j body -body "a notice"}
+            set out [list [st_said $::EVE] [lsort [$::_client message StrangerDropped list]]]
+            $::_client roster StoreItem [j item -jid gw.example.org -subscription both]
+            $::_client bookmarks StoreItem room@conf.example.org [j item -id room@conf.example.org { j conference -ns urn:xmpp:bookmarks:1 -name R }]
+            $::_client conn fire_disconnect gone
+            st_sign_in
+            lappend out [st_said $::EVE] [$::_client message StrangerDropped list]
+        } finally { set ::EVE $eve }
+        set out
+    } -result {{} {5@gw.example.org room@conf.example.org} {1 2} room@conf.example.org}
+
 test strangers-yes-from-an-older-build-reads-the-newest-page \
     {a JID kept with no stamp: the newest page is asked, a hole under it when there is more} \
     {*}$st_common -body {

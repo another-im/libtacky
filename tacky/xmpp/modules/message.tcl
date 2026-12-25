@@ -4980,19 +4980,18 @@ tacky::type tacky_message {
         }
     }
 
-    # Whether the user has said yes to $jid, whom the rule kept out: a
-    # contact, or asked to be one, or written to; a carrier's contact (a mail
-    # correspondent); a bare domain that is known now. Strangers let in
-    # altogether (messages_from_strangers) are no yes to one.
+    # Whether $jid, whom the rule kept out, is no stranger any more
+    # (IsStranger, whatever the doors say: strangers let in altogether are no
+    # yes to one). A bare domain by KnownDomain, not by the grace IsStranger
+    # gives one while our services are not known. A room is none of these: what
+    # it relays is read by its own walk, and the archive asked for its
+    # address alone would file a room's lines in a chat with nobody. What
+    # cannot be told is no yes: the JID stays remembered.
     method Admits {jid} {
         if {[string first @ $jid] < 0} { return [$self KnownDomain $jid] }
-        if {![catch {$client roster subscription -jid $jid} sub] && $sub in {to from both}} { return 1 }
-        if {![catch {$client roster askedFor $jid} asked] && $asked} { return 1 }
-        if {[$messagestore hasOwn $jid]} { return 1 }
-        foreach mod $Carriers {
-            if {![catch {$client $mod Vouches $jid} known] && $known} { return 1 }
-        }
-        return 0
+        if {[$self IsKnownRoom $jid]} { return 0 }
+        if {[catch {$self IsStranger $jid [j message -type chat -from $jid]} stranger]} { return 0 }
+        expr {!$stranger}
     }
 
     # The account's walk is over: a yes given while there was no connection,
