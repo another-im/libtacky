@@ -18770,7 +18770,11 @@ tacky::type tacky_message {
                         $self HandleConfirmation $chatJid \
                             [list [dict get $r reconciled]]
                     }
-                    new { lappend toStore [dict get $r msg] }
+                    new {
+                        # (A direct file's announcement: onto its session's row, as live.)
+                        set msg [dict get $r msg]
+                        if {![$self MergeP2pAnnouncement $chatJid msg]} { lappend toStore $msg }
+                    }
                     unreadable {
                         if {![dict get $r seen]} { $self AbsorbRun $chatJid $r }
                     }
