@@ -2368,6 +2368,17 @@ tacky::type tacky_calls {
                     || [xsearch $jingle content -gather @name] ne [dict get $reneg names]
                     || [llength [dict get $reneg dropped]]} return
         }
+        # Nor a content the peer took back meanwhile: only what is left of
+        # an answer to its content-add is accepted.
+        if {[xsearch $jingle -get @action] eq "content-accept"} {
+            set names [xsearch $jingle content -gather @name]
+            set left [lmap name $names {
+                if {[dict getdef $call contents $name removed 1]} continue
+                set name
+            }]
+            if {![llength $left]} return
+            if {$left ne $names} { set jingle [calls_jingle_only $jingle $left] }
+        }
         # The chat was encrypted since the call began: no session is opened
         # in the clear in it. One that stands already goes on.
         if {$cb eq "" && [dict get $call driver] eq "" && [$self EncryptedPeer [dict get $call peer]]} {

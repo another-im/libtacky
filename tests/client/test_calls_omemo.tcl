@@ -1461,3 +1461,87 @@ test calls-sas-committed-is-eight-and-order-free {the committed SAS: eight indic
         [expr {[calls_sas_commitment n1 AA:BB] eq [calls_sas_commitment n1 aabb]}] \
         [expr {[calls_sas_commitment n1 AA:BB] eq [calls_sas_commitment n1 AA:BC]}]
 } -result {8 1 0 0 1 0}
+
+# -- A video added while keys are fetched --
+
+# Romeo's change of the session: a video of his, or the removal of one.
+proc ::test::callsomemo::changes {action sid name {fp ""}} {
+    variable RFULL; variable JFULL
+    return [j iq -type set -from $RFULL -to $JFULL -id s[incr ::test::callsomemo::seq] {
+        j jingle -ns urn:xmpp:jingle:1 -action $action -sid $sid {
+            j content -creator responder -name $name -senders both {
+                if {$fp ne ""} {
+                    j description -ns urn:xmpp:jingle:apps:rtp:1 -media video {
+                        j payload-type -id 96 -name VP8 -clockrate 90000
+                    }
+                    j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag def -pwd defdefdefdef { j #as-is $fp }
+                }
+            }
+        }
+    }]
+}
+
+# Romeo's list of devices, told as a PEP event.
+proc ::test::callsomemo::romeoListed {devices} {
+    variable ROMEO; variable JFULL
+    set node [::xmpp::client::omemo::devicesNode legacy]
+    set list [::xmpp::client::omemo::deviceListToNode legacy $devices]
+    srv put $ROMEO $node current $list
+    c conn feed [j message -type headline -from $ROMEO -to $JFULL {
+        j event -ns http://jabber.org/protocol/pubsub#event {
+            j items -node $node { j item -id current { j #as-is $list } }
+        }
+    }]
+}
+
+# Our content-accepts of $sid so far.
+proc ::test::callsomemo::accepts {sid} {
+    llength [lmap w [c conn get_written] {
+        if {[xsearch $w jingle -get @action] ne "content-accept" || [xsearch $w jingle -get @sid] ne $sid} continue
+        set w
+    }]
+}
+
+test calls-omemo-a-video-taken-back-while-keys-come-is-not-accepted {a video of the peer's accepted while the key of a new device of theirs is on its way waits for it; taken back meanwhile, no content-accept goes when the key is there; not taken back, it does} \
+    {*}$::test::callsomemo::env -body {
+        set out {}
+        mockrtc::caps {renegotiate 1 autoAnswer 0}
+        tacky_media_reopen
+        ::test::callsomemo::up
+        ::test::callsomemo::romeoOffers
+        ::test::callsomemo::settle
+        ::test::callsomemo::romeoLearnsJuliet
+        set device 5151
+        foreach back {1 0} {
+            set ::tacky_calls::KEY_WAIT_STEP_MS 1
+            set sid [::test::callsomemo::juliet_calls]
+            c conn feed [::test::callsomemo::session session-accept $sid \
+                [list [::test::callsomemo::sealedFp [::test::callsomemo::romeoSeals DD:EE:FF] active]]]
+            ::test::callsomemo::settle
+            c.calls OnPcState $sid connected
+            # The new device: known by the list, its bundle asked for and
+            # not answered yet (srv answers when it is told to).
+            incr device
+            ::test::callsomemo::romeoListed [list $::test::callsomemo::RDEV $device]
+            c conn feed [::test::callsomemo::changes content-add $sid v1 \
+                [::test::callsomemo::sealedFp [::test::callsomemo::romeoSeals DD:EE:FF]]]
+            set ::tacky_calls::KEY_WAIT_STEP_MS 40
+            mockrtc::fire [::test::callsomemo::pc $sid] localDescription \
+                sdp [string map {setup:actpass setup:active mid:video mid:v1 "audio video" "audio v1"} \
+                    $::test::callsomemo::OFFER2] sdpType answer
+            lappend out [::test::callsomemo::accepts $sid]
+            if {$back} { c conn feed [::test::callsomemo::changes content-remove $sid v1] }
+            set R2 [omemo_peer $::test::callsomemo::ROMEO $device]
+            srv put $::test::callsomemo::ROMEO [::xmpp::client::omemo::bundlesNode legacy $device] current \
+                [::xmpp::client::omemo::bundleToNode [$R2 bundle legacy]]
+            for {set i 0} {$i < 8} {incr i} {
+                srv answer probe $::test::callsomemo::JBARE
+                after 20
+                update
+            }
+            lappend out [::test::callsomemo::accepts $sid] [dict exists [calls_state] $sid]
+            catch {c.calls hangup -sid $sid}
+            $R2 destroy
+        }
+        set out
+    } -result {0 0 1 0 1 1}
