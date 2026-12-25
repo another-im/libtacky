@@ -19737,7 +19737,7 @@ tacky::type tacky_message {
         set inner ""
         foreach node [xsearch $msgNode stanza-id -ns urn:xmpp:sid:0] {
             set by [xsearch $node -get @by]
-            if {$by ne "" && [jid matches-bare $by $me]} { set inner [xsearch $node -get @id] }
+            if {[jid valid $by] && [jid matches-bare $by $me]} { set inner [xsearch $node -get @id] }
         }
         set from [xsearch $msgNode -get @from]
         if {$from eq "" || ![jid valid $from]} { return "" }
@@ -19765,7 +19765,7 @@ tacky::type tacky_message {
                 if {$node eq ""} continue
                 set names 0
                 foreach sid [xsearch $node stanza-id -ns urn:xmpp:sid:0] {
-                    if {[xsearch $sid -get @id] eq $serverId
+                    if {[xsearch $sid -get @id] eq $serverId && [jid valid [xsearch $sid -get @by]]
                             && [jid matches-bare [xsearch $sid -get @by] $me]} { set names 1 }
                 }
                 if {!$names} continue
@@ -19835,7 +19835,7 @@ tacky::type tacky_message {
     method RoomCopyOwnOrHold {chatJid stanza} {
         regsub {\?join$} $chatJid {} room
         foreach sid [xsearch $stanza stanza-id -ns urn:xmpp:sid:0] {
-            if {[jid matches-bare [xsearch $sid -get @by] $room]} {
+            if {[jid valid [xsearch $sid -get @by]] && [jid matches-bare [xsearch $sid -get @by] $room]} {
                 $self ArchivedOwnOrHold $chatJid [xsearch $sid -get @id] $stanza
                 return
             }
@@ -23047,7 +23047,7 @@ tacky::type tacky_message {
         set ids {}
         foreach node [xsearch $msgNode stanza-id -ns urn:xmpp:sid:0] {
             set by [xsearch $node -get @by]
-            if {$by ne "" && [jid matches-bare $by $owner]} {
+            if {[jid valid $by] && [jid matches-bare $by $owner]} {
                 lappend ids [xsearch $node -get @id]
             }
         }
@@ -25455,7 +25455,7 @@ proc CanonicalStanza {node me} {
                 if {[string tolower [xsearch $c -get @from]] eq $domain} continue
             }
             {urn:xmpp:sid:0 stanza-id} {
-                if {[jid matches-bare [xsearch $c -get @by] $me]} continue
+                if {[jid valid [xsearch $c -get @by]] && [jid matches-bare [xsearch $c -get @by] $me]} continue
             }
         }
         set c
