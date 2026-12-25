@@ -2853,6 +2853,10 @@ tacky::type tacky_matrix {
             }
             return
         }
+        if {$sender ne [$self OwnMxid] && $want eq "" && ![$self WroteWaiting $sender $p]} {
+            jlog inform "matrix: a withheld from $sender, who wrote no line that waits for the session, ignored"
+            return
+        }
         dict set p withheld [dict create code $code reason ""]
         $self Put $k $p
         set text [WithheldText $code ""]
@@ -2863,6 +2867,17 @@ tacky::type tacky_matrix {
             $client emit matrix <DecryptFailed> -jid $chat -reason withheld -code withheld \
                 -withheld $word -text $text
         }
+    }
+
+    # Whether a line that waits in the pending/ row P is MXID's: asked where
+    # its event named no sender key to know the session's sender by.
+    method WroteWaiting {mxid p} {
+        foreach e [dict getdef $p events {}] {
+            lassign $e chat evid
+            set row [$client message messagestore rowByTarget $chat $evid]
+            if {$row ne "" && [$self RowMxid $chat $row] eq $mxid} { return 1 }
+        }
+        return 0
     }
 
     method OnWithheldQueried {sender c ok} {
