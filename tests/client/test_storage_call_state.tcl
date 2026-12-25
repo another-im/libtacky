@@ -4744,3 +4744,32 @@ foreach {name items result} {
             lappend out [ringtest_calls $f] [ringtest_kept]
         } -result $result
 }
+
+# An answer of our laptop beside the caller's <retract/>, both in the archive, by
+# their stamps: AGO the answer's seconds, the retract's 5; ORDER how they are read.
+foreach {when base} {young 0 old 3600} {
+    foreach {said ago} {before 8 at-once-with 5 after 3} {
+        foreach {how action} {taken accept declined reject} {
+            foreach order {retract-first answer-first} {
+                test missed-$when-$how-$said-the-retract-$order \
+                    {locked, our other device's answer is archived beside the caller's retract: missed only where it is stamped after it, whichever is read first} \
+                    {*}$tiers_env -setup "[dict get $tiers_env -setup]\nset ::missed_case [list [list $base $ago $action $order]]" -body {
+                        missed_locked
+                        lassign $::missed_case base ago action order
+                        set now [clock seconds]
+                        set at {apply {{s} {clock format $s -format %Y-%m-%dT%H:%M:%SZ -gmt 1}}}
+                        set back [list r1 [{*}$at [expr {$now - $base - 5}]] \
+                            [walktest_jmi retract ms9 peer@example.com/phone alice@example.com]]
+                        set word [list a1 [{*}$at [expr {$now - $base - $ago}]] \
+                            [walktest_jmi $action ms9 alice@example.com/laptop peer@example.com/phone]]
+                        set propose [list p1 [{*}$at [expr {$now - $base - 9}]] \
+                            [walktest_jmi propose ms9 peer@example.com/phone alice@example.com]]
+                        walktest_answer $c [walktest_query $c] [if {$order eq "retract-first"} {
+                            concat $back $word $propose
+                        } else { concat $word $back $propose }]
+                        llength [missed_seq [expr {$base + 5}]]
+                    } -result [expr {$said eq "after"}]
+            }
+        }
+    }
+}

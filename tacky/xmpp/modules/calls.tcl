@@ -4601,17 +4601,25 @@ tacky::type tacky_calls {
 
     # The archive's end of call $sid proposed by $from: the first one
     # written from our own account (another device's answer) or by the
-    # propose's sender (its retract or finish), a retract only where no other
-    # is known, as it may be read before the answer it came after; "" for none. A retract or
-    # finish from anyone else names a sid only, and ends nothing.
+    # propose's sender (its retract or finish); "" for none. A retract or
+    # finish from anyone else names a sid only, and ends nothing. A retract
+    # counts where nothing else does, whichever was read first; but another
+    # device's answer stamped after it only crossed it, and the call was missed.
     method ArchivedEnd {sid from myJid} {
         if {![dict exists $ArchivedEnds $sid]} { return "" }
         set missed ""
+        set others {}
         foreach end [dict get $ArchivedEnds $sid] {
-            set by [dict get $end from]
-            if {![jid matches-bare $by $myJid] && ![jid matches-bare $by $from]} continue
-            if {[dict get $end outcome] ne "missed"} { return $end }
-            if {$missed eq ""} { set missed $end }
+            set own [jid matches-bare [dict get $end from] $myJid]
+            if {!$own && ![jid matches-bare [dict get $end from] $from]} continue
+            if {[dict get $end outcome] ne "missed"} {
+                lappend others [expr {$own && [dict get $end outcome] ne "self"}] $end
+            } elseif {$missed eq "" || [dict get $end stamp] < [dict get $missed stamp]} {
+                set missed $end
+            }
+        }
+        foreach {answer end} $others {
+            if {!$answer || $missed eq "" || [dict get $end stamp] <= [dict get $missed stamp]} { return $end }
         }
         return $missed
     }
@@ -4765,7 +4773,9 @@ tacky::type tacky_calls {
             tacky::clock after cancel $HeldTimer
             set HeldTimer ""
         }
-        # How far the archive is read: this page's last stamp.
+        # How far the archive is read: this page's last stamp, the call tier's
+        # walk going forward only (client.tcl CallInboxWalkPage); the full
+        # tier's pages, some newest first, do not ask.
         set upto ""
         if {[llength $results]} {
             catch {set upto [$self FromServerClock [ParseTimestamp \
@@ -4916,7 +4926,7 @@ tacky::type tacky_calls {
             set e [dict get $Observed $sid]
         } else {
             set e [dict create peer "" dir "" video 0 proposed "" answered "" \
-                proceeds {} end "" filed 0 msg "" answered_by ""]
+                proceeds {} end "" filed 0 msg "" answered_by "" retracted "" others {}]
         }
         if {[dict get $e filed]} return
         set peer [if {$own} {string cat $to} else {string cat $from}]
@@ -4925,6 +4935,13 @@ tacky::type tacky_calls {
             # call's (a sid reused, or forged).
             if {[dict get $e peer] ne "" && ![jid matches-bare $peer [dict get $e peer]]} return
             dict set e peer [jid norm [jid bare $peer]]
+        }
+        # Another device's answer the archive stamped after the caller's
+        # <retract/> only crossed it (ArchivedEnd), whichever is read first.
+        # Of one that came live the archive's time is not known: as read.
+        if {$own && $msg ne "" && $action in {proceed accept reject} && [jid norm $from] ne [jid norm $myJid]} {
+            if {[dict get $e retracted] ne "" && $at > [dict get $e retracted]} return
+            dict set e others [jid norm $from] $at
         }
         set ns urn:xmpp:jingle-message:0
         # Dropped for the other of two calls that crossed, by our device's
@@ -4993,6 +5010,14 @@ tacky::type tacky_calls {
                     set proceeds [dict get $e proceeds]
                     if {[jid resource $to] ne "" && ([dict size $proceeds] > 1
                             || [jid norm $to] ne [jid norm $myJid])} return
+                    if {$msg ne ""} {
+                        dict set e retracted $at
+                        dict for {res when} [dict get $e others] {
+                            if {$when <= $at} continue
+                            dict unset e proceeds $res
+                            if {[dict get $e end] eq [list declined other_device $when]} { dict set e end "" }
+                        }
+                    }
                     if {[dict get $e end] eq ""} {
                         dict set e end [list missed retracted $at]
                     }
@@ -6899,7 +6924,11 @@ tacky::type tacky_calls {
         dict for {sid at} $MissedOpen {
             if {!$whole && ($upto eq "" || $at > $upto)} continue
             dict unset MissedOpen $sid
-            if {[dict exists $Observed $sid] && ![dict get $Observed $sid filed]} { $self FileObserved $sid 1 }
+            if {![dict exists $Observed $sid]} {
+                jlog warn "call $sid, missed, is not told: too many calls came since (OBSERVED_MAX)"
+            } elseif {![dict get $Observed $sid filed]} {
+                $self FileObserved $sid 1
+            }
         }
     }
 

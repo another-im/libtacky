@@ -1959,3 +1959,25 @@ test calls-given-back-is-one-declined-row-elsewhere {a call given back before it
             lmap row [lsearch -all -inline [calls_logged peer@example.com] "* $sid"] { lrange $row 0 1 }
         }
     } -result {{{declined out}} {{declined out}}}
+
+# (unlocked) our other device's answer AGO seconds old, the caller's retract 5
+foreach {when base} {young 0 old 3600} {
+    foreach {said ago} {before 8 at-once-with 5 after 3} {
+        foreach {how action row} {taken accept other_device declined reject declined} {
+            foreach order {retract-first answer-first} {
+                test calls-archive-$when-$how-$said-the-retract-$order \
+                    {our other device's answer in the archive beside the caller's retract: the row is missed only where it is stamped after it, whichever is read first; told when young} \
+                    {*}$calls_env -setup "[dict get $calls_env -setup]\nset ::beside [list [list $base $ago $action $order]]" -body {
+                        lassign $::beside base ago action order
+                        set ::missed {}
+                        c bus subscribe _ calls:<Missed> {apply {{args} { lappend ::missed $args }}}
+                        set back [calls_archived [calls_jmi_out retract tk-bs $::PEER user@test.example.com] [expr {$base + 5}]]
+                        set word [calls_archived [calls_jmi_out $action tk-bs user@test.example.com/laptop $::PEER] [expr {$base + $ago}]]
+                        set propose [calls_archived [calls_propose_to_bare tk-bs $::PEER] [expr {$base + 9}]]
+                        c.calls ObserveArchive [if {$order eq "retract-first"} {list $back $word $propose} else {list $word $back $propose}]
+                        list [lmap r [calls_logged peer@example.com] { lindex $r 0 }] [llength $::missed]
+                    } -result [list [expr {$said eq "after" ? "missed" : $row}] [expr {$said eq "after" && $when eq "young"}]]
+            }
+        }
+    }
+}
