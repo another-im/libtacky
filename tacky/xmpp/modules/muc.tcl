@@ -5099,15 +5099,17 @@ tacky::type tacky_muc {
     # gave the id to somebody else: "" for the one it named first, a real
     # JID for a later holder, "?" where it came between the last message
     # known for the first one's and the change of hands as seen here, and
-    # may be either's. By the message's stamp, the archive's.
+    # may be either's. By the message's stamp: the archive's, or the
+    # room's own in the history of a join (message TrustedStamp), as any
+    # sender can put a <delay/> on a live message, in anybody's name. A
+    # message with neither is "?".
     method OccupantHeld {roomJid occId stanza} {
         set taken [$self TakenOccupant $roomJid $occId]
         if {$taken eq ""} { return "" }
         lassign $taken after holders
         set ts [dict getdef $stanza archived_at ""]
         if {$ts eq ""} {
-            set ts [ParseTimestamp [lindex [xsearch $stanza delay -ns urn:xmpp:delay -gather @stamp] 0]]
-            catch {set ts [$client message FromServerClock $ts]}
+            if {[catch {$client message TrustedStamp $roomJid?join $stanza} ts]} { set ts "" }
         }
         if {![string is wide -strict $ts]} { return "?" }
         if {$ts <= $after} { return "" }
