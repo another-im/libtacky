@@ -4562,6 +4562,21 @@ tacky::type tacky_message {
         dict for {id e} $EditSends { if {[dict get $e chat] eq $from} { dict set EditSends $id chat $to } }
         dict for {id e} $RetractSends { if {[dict get $e chat] eq $from} { dict set RetractSends $id chat $to } }
         dict for {o v} $Held { if {[lindex $v 0] eq $from} { dict set Held $o [lreplace $v 0 0 $to] } }
+        # What is remembered of the chat: read here and not told yet, marked
+        # already, and whether its occupant takes chat states.
+        if {[dict exists $LocalReadFrom $from]} {
+            set at [dict get $LocalReadFrom $from]
+            dict set LocalReadFrom $to [expr {min($at, [dict getdef $LocalReadFrom $to $at])}]
+            dict unset LocalReadFrom $from
+        }
+        if {[dict exists $Marked1 $from]} {
+            dict set Marked1 $to [expr {max([dict get $Marked1 $from], [dict getdef $Marked1 $to 0])}]
+            dict unset Marked1 $from
+        }
+        if {[dict exists $ChatStatesSeen $from]} {
+            $self NoteStatesSeen $to [dict get $ChatStatesSeen $from]
+            dict unset ChatStatesSeen $from
+        }
         dict unset PmSeen $from
         dict unset PmSeen $to
         $self NotePmAlias $from $to
@@ -18034,7 +18049,7 @@ tacky::type tacky_message {
         foreach r $parsed {
             set ts ""
             switch -- [dict get $r verdict] {
-                duplicate { set ts [dict getdef $r stored_ts ""] }
+                duplicate - opened { set ts [dict getdef $r stored_ts ""] }
                 confirmed { set ts [dict getdef [dict getdef $r reconciled {}] newtimestamp ""] }
                 new {
                     set sid [dict getdef [dict get $r msg] server_id ""]
@@ -18171,8 +18186,9 @@ tacky::type tacky_message {
         if {[$self PageWithheld $chatJid $mamResult]} { dict set mamResult messages {} }
         lassign [$self IngestMamBatch $chatJid $mamResult] parsed toStore
         if {[llength $toStore] > 0} {
-            $messagestore store $toStore
+            set stored [$messagestore store $toStore]
             $self FlushRuns
+            if {[llength [dict get $stored inserted]]} { $self EmitTail $chatJid }
         }
         set parsed [$self StoredSpan $chatJid $parsed]
         # The page is an island: contiguous within itself, unfetched on both
@@ -18210,8 +18226,9 @@ tacky::type tacky_message {
         if {![llength $keep] || [$self PageWithheld $chatJid [dict create messages $keep]]} return
         lassign [$self IngestMamBatch $chatJid [dict create messages $keep]] parsed toStore
         if {[llength $toStore]} {
-            $messagestore store $toStore
+            set stored [$messagestore store $toStore]
             $self FlushRuns
+            if {[llength [dict get $stored inserted]]} { $self EmitTail $chatJid }
         }
         set parsed [$self StoredSpan $chatJid $parsed]
         $self PlaceFarEdgeHole $chatJid $parsed older
@@ -18686,36 +18703,26 @@ tacky::type tacky_message {
             last "" last_chat_jid "" last_id [dict get $mamResult last]]
     }
 
+    # A page of hits stored as any page of the archive is read
+    # (IngestMamBatch: ahead of its turn while a catch-up is under way),
+    # each new one an island with a hole on both sides, and the rows they
+    # are, in the archive's order. A hit left sealed is its placeholder; one
+    # with nothing to show is none.
     method SearchIngest {chatJid mamResult} {
-        set messages {}
         if {[$self PageWithheld $chatJid $mamResult]} { return {} }
-        foreach resultNode [dict get $mamResult messages] {
-            set r [$self ParseResultNode $resultNode $chatJid]
-            set verdict [dict get $r verdict]
-            if {[$self ApplyPatchVerdict $chatJid $r]} continue
-            if {$verdict eq "confirmed"} {
-                set rec [dict get $r reconciled]
-                $self HandleConfirmation $chatJid [list $rec]
-                lappend messages {*}[$messagestore get ids $chatJid \
-                    [list [dict get $rec newtimestamp]]]
-                continue
+        lassign [$self IngestMamBatch $chatJid $mamResult] parsed toStore
+        if {[llength $toStore]} {
+            set inserted [dict get [$messagestore store $toStore] inserted]
+            $self FlushRuns
+            foreach ts $inserted {
+                $messagestore hole add $chatJid older $ts
+                $messagestore hole add $chatJid newer $ts
             }
-            if {$verdict eq "duplicate"} {
-                lappend messages {*}[$messagestore get ids $chatJid \
-                    [list [dict get $r stored_ts]]]
-                continue
-            }
-            if {$verdict ne "new"} continue
-            set result [$messagestore store [list [dict get $r msg]]]
-            set ins [dict get $result inserted]
-            if {[llength $ins] > 0} {
-                set storedTs [lindex $ins 0]
-                $messagestore hole add $chatJid older $storedTs
-                $messagestore hole add $chatJid newer $storedTs
-                lappend messages [lindex [$messagestore get ids $chatJid $ins] 0]
-            }
+            if {[llength $inserted]} { $self EmitTail $chatJid }
         }
-        return $messages
+        concat {*}[lmap at [$self StoredSpan $chatJid $parsed] {
+            $messagestore get ids $chatJid [list [dict get $at timestamp]]
+        }]
     }
 
     # Walk a single-chat MAM batch through Classify, firing patch events for each

@@ -478,3 +478,79 @@ test muc-pm-a-marker-goes-by-the-nick-where-nobody-is-vouched-for \
     } -result {read read}
 
 cleanupTests
+
+# ---- what is remembered of a chat goes with it --------------------------------
+
+# A private message from $nick that asks for markers and says it takes chat
+# states.
+proc pmn_asking {nick id occ body} {
+    j message -type chat -id $id -from $::ROOM/$nick {
+        j x -ns http://jabber.org/protocol/muc#user
+        j occupant-id -ns urn:xmpp:occupant-id:0 -id $occ
+        j body -body $body
+        j markable -ns urn:xmpp:chat-markers:0
+        j active -ns http://jabber.org/protocol/chatstates
+    }
+}
+
+# What went to the occupants since the last clear: {nick tag id} of each
+# chat state and marker.
+proc pmn_told {} {
+    set out {}
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] ne "message"} continue
+        foreach tag {composing displayed} {
+            foreach n [xsearch $st $tag] {
+                lappend out [list [jid resource [xsearch $st -get @to]] $tag [dict getdef [dict get $n attrs] id ""]]
+            }
+        }
+    }
+    return $out
+}
+
+# The id a host names the newest row of room/$nick by.
+proc pmn_newest {nick} {
+    c message messagestore idAt $::ROOM/$nick [c message max_timestamp -chat $::ROOM/$nick]
+}
+
+foreach {how nick} {the-same-nick bob a-303 robert} {
+    test muc-pm-chat-states-go-on-after-$how \
+        "an occupant that sent a chat state is told ours, its chat under the nick $nick" \
+        {*}$pmn_env -body [string map [list @NICK@ $nick] {
+            pmn_join $WITH_IDS
+            c.conn feed [pmn_presence bob -occ occ-bob]
+            c.conn feed [pmn_asking bob m1 occ-bob hi]
+            if {"@NICK@" ne "bob"} { pmn_rename bob @NICK@ occ-bob }
+            c.conn clear
+            c message chat_state -chat $ROOM/@NICK@ -state composing
+            pmn_told
+        }] -result [list [list $nick composing {}]]
+
+    test muc-pm-a-read-not-told-yet-is-told-after-$how \
+        "a message this device read without a marker is marked by our answer, its chat under the nick $nick" \
+        {*}$pmn_env -body [string map [list @NICK@ $nick] {
+            pmn_join $WITH_IDS
+            c.conn feed [pmn_presence bob -occ occ-bob]
+            c.conn feed [pmn_asking bob m1 occ-bob hi]
+            c message mark_own_read -chat $ROOM/bob -id [pmn_newest bob]
+            if {"@NICK@" ne "bob"} { pmn_rename bob @NICK@ occ-bob }
+            c.conn clear
+            c message send -chat $ROOM/@NICK@ -body answer
+            pmn_told
+        }] -result [list [list $nick displayed m1]]
+
+    test muc-pm-a-message-marked-is-not-marked-again-after-$how \
+        "a message marked displayed is not marked again by our answer, its chat under the nick $nick" \
+        {*}$pmn_env -body [string map [list @NICK@ $nick] {
+            pmn_join $WITH_IDS
+            c.conn feed [pmn_presence bob -occ occ-bob]
+            c.conn feed [pmn_asking bob m1 occ-bob hi]
+            c.conn clear
+            c message mark_displayed -chat $ROOM/bob -id [pmn_newest bob]
+            set first [pmn_told]
+            if {"@NICK@" ne "bob"} { pmn_rename bob @NICK@ occ-bob }
+            c.conn clear
+            c message send -chat $ROOM/@NICK@ -body answer
+            list $first [pmn_told]
+        }] -result {{{bob displayed m1}} {}}
+}
