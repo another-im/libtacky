@@ -143,6 +143,21 @@ test perf-w-the-newest-invite-is-read-off-the-invites \
             [store newestInvite $bob room] [store newestInvite $bob other] [store newestInvite none@example.com call]
     } -result {flat {1100 c1@muc.example.com} {50000 r1@muc.example.com} {} {}}
 
+test perf-w-whether-we-wrote-encrypted-reads-our-rows \
+    {whether a message of ours went out encrypted in a room is read off our own rows: the same cost in a room of 3,000 rows as of 30; one that waits, one of another encryption and another's do not count} \
+    {*}$pw_common -body {
+        set room room@muc.example.com?join
+        pw_fill $room 1 {own_id w1 encryption omemo server_status pending} 100
+        pw_fill $room 1 {own_id w2 encryption matrix} 200
+        pw_fill $room 1 {encryption omemo} 300
+        set out [list [pw_flat {pw_fill $room $n {} [expr {$n * 10000000}]} {
+            set got [store wasEncrypted $room omemo 1]
+        }] $got]
+        lappend out [store wasEncrypted $room "" 1] [store wasEncrypted $room omemo] [store wasEncrypted $room otr]
+        pw_fill $room 1 {own_id w3 encryption omemo} 400
+        lappend out [store wasEncrypted $room omemo 1]
+    } -result {flat 0 1 1 0 1}
+
 # W01 settleRuns
 
 test perf-w-settle-runs-reads-the-runs-not-the-account \

@@ -6703,12 +6703,19 @@ tacky::type tacky_messagestore {
     # ours alone.
     method wasEncrypted {chatJid {encryption ""} {own 0}} {
         if {$encryption eq ""} { unset encryption }
-        set own [expr {$own ? 1 : 0}]
-        expr {[One $db {SELECT COUNT(*) FROM (SELECT 1 FROM chat_message
+        # Ours off the index of our rows: with none encrypted, a room only
+        # read was walked whole.
+        if {$own} {
+            return [expr {[llength [Hinted eval $db {SELECT 1 FROM chat_message
+                INDEXED BY chat_message_own_id
+                WHERE account_id=$account AND chat_jid=$chatJid AND own_id != '' AND encryption <> ''
+                  AND ($encryption IS NULL OR encryption=$encryption)
+                  AND server_status NOT IN ('pending', 'uploading', 'failed') LIMIT 1}]] > 0}]
+        }
+        Exists $db {SELECT 1 FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND encryption <> ''
               AND ($encryption IS NULL OR encryption=$encryption)
-              AND ($own = 0 OR own_id <> '')
-              AND server_status NOT IN ('pending', 'uploading', 'failed') LIMIT 1)}] > 0}
+              AND server_status NOT IN ('pending', 'uploading', 'failed') LIMIT 1}
     }
 
     # Row count, for tests: every row, one chat, one kind.
