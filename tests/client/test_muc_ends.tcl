@@ -489,3 +489,39 @@ test muc-ends-in-before-the-room-is-asked-hidden-or-left \
         }
         lappend r [::ms::told {Gone Error Left} -involuntary]
     } -result {1 0 1 0 {{Left 1} {Left 0}}}
+
+# The last self-ping written, answered not-acceptable: the room has not got us.
+proc ends_ping_says_out {} {
+    set q ""
+    foreach st [c.conn get_written] {
+        if {[xsearch $st ping -ns urn:xmpp:ping] ne ""} { set q $st }
+    }
+    if {$q eq ""} { error "no self-ping" }
+    c.conn feed [j iq -type error -from $::ms::ROOM/me -id [xsearch $q -get @id] {
+        j error -type cancel { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+    }]
+    update
+}
+
+foreach {name how want} {
+    a-room-that-had-lost-us leave {{{Left 0}} 0 0}
+    just-before-the-link-dropped drop {{{Left 0}} 0 0}
+    by-nobody none {{{Joining -} {Left 1}} 1 1}
+} {
+    test muc-ends-left-$name \
+        "a room whose self-ping finds us out of it ($how): one we were leaving is left by us and never joined again by itself, one nobody was leaving is" \
+        {*}$::ms::env -body {
+            ::ms::bookmark 1
+            ::ms::says $::ms::OPEN
+            c.conn feed [::ms::presence me self 1]
+            if {$how ne "none"} { c muc leave -jid $::ms::ROOM }
+            if {$how eq "drop"} { ::ms::linkLost; ::ms::pass 5000; ::ms::up 1 }
+            c.conn clear
+            set ::ms::events {}
+            ::ms::pass 600500
+            ends_ping_says_out
+            set r [list [::ms::told {Left Joining} -involuntary] [c muc IsKnown $::ms::ROOM]]
+            ::ms::pass 3600000
+            lappend r [c muc IsKnown $::ms::ROOM]
+        } -result $want
+}

@@ -1337,7 +1337,7 @@ tacky::type tacky_muc {
                 # A line was refused just before: gone, not a blip.
                 if {[$client has message] && [$client message AsksRefused $roomJid]} {
                     jlog inform "$roomJid: refused a line and does not answer ($condition); we are out"
-                    $self SelfLeft $roomJid 1 {}
+                    $self FoundOut $roomJid
                     return
                 }
                 # Transient; do not declare the room lost over a network
@@ -1351,9 +1351,16 @@ tacky::type tacky_muc {
                 # else unexpected both mean the room does not consider us
                 # present any more.
                 jlog inform "$roomJid: self-ping answered $condition; we are out"
-                $self SelfLeft $roomJid 1 {}
+                $self FoundOut $roomJid
             }
         }
+    }
+
+    # We are not in the room, by an answer to something else than our leave:
+    # put out, unless that leave is out. A room that had lost us already has
+    # no echo for it, and one the user left is not joined again by itself.
+    method FoundOut {roomJid} {
+        $self SelfLeft $roomJid [expr {![dict get $Rooms($roomJid) leaving]}] {}
     }
 
     # The room's disco#info after a self-ping's item-not-found: the room
@@ -1366,7 +1373,7 @@ tacky::type tacky_muc {
         if {[xsearch $stanza -get @type] eq "error"
                 && [dict get [stanza_error $stanza] condition] in {item-not-found gone}} {
             jlog inform "$roomJid: the room is gone; we are out"
-            $self SelfLeft $roomJid 1 {}
+            $self FoundOut $roomJid
             return
         }
         $self StillIn $roomJid
@@ -8648,7 +8655,7 @@ tacky::type tacky_muc {
             if {$condition in {remote-server-not-found remote-server-timeout}
                     && [$client message MayHold $id]} {
                 jlog inform "$roomJid: its service is not there ($condition); we are out"
-                $self SelfLeft $roomJid 1 {}
+                $self FoundOut $roomJid
                 $client message RoomRefused $roomJid $stanza
                 return
             }
