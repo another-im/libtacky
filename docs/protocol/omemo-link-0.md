@@ -44,6 +44,12 @@ xmpp:alice@example.org?login;token=<t>;ua=<ua>;mech=<mech>[;ws=<url>][;way=tor|i
 | `ofp` | its identity key's fingerprint, lowercase hex, at least 64 digits (as `omemo trust_list` shows it) |
 | `osec` | a one-time secret, 32 random bytes, base64url without padding |
 
+`way` (since 1.5.0) says that the showing device does not reach the server
+directly, and how: `tor`, `i2p` or `proxy`, never the proxy's address or
+login. A new word is of 1 to 16 lowercase letters and digits; a link with
+any other is refused, and a word a reader does not know still means "not
+directly".
+
 The three go together: a link with some but not all of them is refused
 ("the link's OMEMO verification is incomplete"); a malformed one is refused
 too (`account.tcl:LoginUri parse`). The showing device includes them only
