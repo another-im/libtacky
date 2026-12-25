@@ -215,8 +215,7 @@ proc ::tacky::xmpp::client::mtproto::media_name {media mime} {
 # 16 hex digits of the chat JID's SHA-1 (chat_tag): two chats' files of one
 # Telegram id are two urls, two references, two cached files.
 proc ::tacky::xmpp::client::mtproto::chat_tag {jid} {
-    package require sha1
-    string range [sha1::sha1 [encoding convertto utf-8 $jid]] 0 15
+    string range [::tacky::xmpp::sha1hex [encoding convertto utf-8 $jid]] 0 15
 }
 
 # The Telegram file id an mtproto: url names, or "".

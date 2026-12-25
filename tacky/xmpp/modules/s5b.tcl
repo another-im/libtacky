@@ -46,7 +46,6 @@
 # the hash is the stream's whole authentication); CONNECT with an ATYP 3
 # DST.ADDR of forty hex characters and port 0 is the one request answered.
 
-package require sha1
 
 tacky::type tacky_s5b {
     option -client -readonly yes
@@ -587,7 +586,7 @@ tacky::type tacky_s5b {
 
 # SHA1(SID + REQUESTER + TARGET) as XEP-0065 §5.3.2 has it, lower-case hex.
 proc ::tacky_s5b::dstaddr {sid requester target} {
-    return [string tolower [::sha1::sha1 -hex [encoding convertto utf-8 "$sid$requester$target"]]]
+    return [::tacky::xmpp::sha1hex [encoding convertto utf-8 "$sid$requester$target"]]
 }
 
 # An address as -sockname gives it, without an IPv4-mapped prefix or a zone.

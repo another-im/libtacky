@@ -5694,3 +5694,17 @@ test file-scratch-copies-are-each-accounts-own {with no memory-backed place for 
         } finally { set ::tacky_file::SHM $shm }
         set out
     } -result {0 {1 1} {1 0}}
+
+# --- the name a kept file goes by --------------------------------------------
+
+# Written against the digest made in Tcl, the hashes another program's: a kept
+# file and its key are found by this name, so it may never change.
+test file-url-hash-is-the-sha-1-of-its-utf-8 {the hash a file is kept under is the SHA-1 of the UTF-8 of its url or path, whatever script it is in} -body {
+    lmap u {
+        "https://h/\u0438\u0437\u043e\u0431\u0440\u0430\u0436\u0435\u043d\u0438\u0435.png"
+        "https://up.example/x/a b?c=%D0%A4#\u00e9"
+        "aesgcm://h/\u0444\u043e\u0442\u043e \U0001f600.jpg#abababababababababababababababababababababababababababababababababababababababababababab"
+        "/home/user/\u0424\u043e\u0442\u043e/\u00e9t\u00e9.png"
+        ""
+    } { attachment_url_hash [subst -nocommands -novariables $u] }
+} -result {50dc946e86b05267b39be4a3a022b0bed9d052d3 427d51d2036f6f1a6179b80d06864a7c21ab2b64 73d03c052e1515e8368ed807ac6c8d980e62aad8 8124a18a527b0a1f3210cc5a831b20289e84205c da39a3ee5e6b4b0d3255bfef95601890afd80709}

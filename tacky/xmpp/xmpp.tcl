@@ -8,6 +8,8 @@
 #   xsearch.tcl `xsearch`: search and filter over node dicts
 #   number.tcl  `::tacky::xmpp::isint`, `isdecimal` and `uint`: a number off the
 #               wire, read by its length first
+#   sha1.tcl    `::tacky::xmpp::sha1` and `sha1hex`: the digest XEPs name things
+#               by, tacky::crypto's or, without it, tcllib's
 #   forms.tcl   `::tacky::forms::*`: XEP-0004 data forms over node dicts
 #   bob.tcl     `::tacky::bob::*`: XEP-0231 bits of binary, the cid, its check,
 #               the <data/> node and a store of what an entity serves
@@ -43,6 +45,7 @@ source [file join [file dirname [info script]] node.tcl]
 source [file join [file dirname [info script]] xsearch.tcl]
 source [file join [file dirname [info script]] number.tcl]
 source [file join [file dirname [info script]] forms.tcl]
+source [file join [file dirname [info script]] sha1.tcl]
 source [file join [file dirname [info script]] bob.tcl]
 source [file join [file dirname [info script]] fail.tcl]
 source [file join [file dirname [info script]] share.tcl]

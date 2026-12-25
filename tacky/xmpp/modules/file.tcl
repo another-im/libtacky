@@ -1,4 +1,3 @@
-package require sha1
 # XEP-0300's other hash functions (tacky::crypto::digest); a build without the
 # extension computes sha-256 alone, through ::tacky::omemo::sha256.
 catch {package require tacky::crypto}
@@ -4278,7 +4277,7 @@ proc write_file_atomic {path bytes} {
 # attachment_key row for an OMEMO one - both tacky_file and the storage
 # migration engine need to land on the same hash for the same url.
 proc attachment_url_hash {url} {
-    return [sha1::sha1 [encoding convertto utf-8 $url]]
+    return [::tacky::xmpp::sha1hex [encoding convertto utf-8 $url]]
 }
 
 # --- XEP-0264 thumbnails, carried in the stanza ----------------------------
