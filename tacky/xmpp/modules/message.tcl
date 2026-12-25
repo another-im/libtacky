@@ -22605,10 +22605,10 @@ tacky::type tacky_message {
         set trust [$self SidTrust $key]
         if {$trust eq "0"} { return "" }
         if {$trust eq ""} {
+            # One past the bound is not taken: nobody would take it back.
+            if {[llength [dict getdef $ProvisionalSids $key {}]] >= 2 * $MaxProvisionalSids} { return "" }
             # Appended in place, as ProvisionalOwn is.
-            if {[llength [dict getdef $ProvisionalSids $key {}]] < 2 * $MaxProvisionalSids} {
-                dict lappend ProvisionalSids $key $chatJid $id
-            }
+            dict lappend ProvisionalSids $key $chatJid $id
         }
         return $id
     }

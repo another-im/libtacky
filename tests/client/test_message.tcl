@@ -1459,6 +1459,26 @@ test message-live-stanza-id-taken-on-trust-is-taken-back \
         list $before [dict get [lindex [msg_store_latest alice@example.com] 0] server_id]
     } -result {forged {}}
 
+test message-live-stanza-ids-taken-on-trust-are-all-taken-back \
+    {before the account's features are known MaxProvisionalSids ids are taken on trust; one more is not taken, so that when the features turn out to lack sid no row keeps one} \
+    {*}$msg_common \
+    -body {
+        set saved $::tacky_message::MaxProvisionalSids
+        set ::tacky_message::MaxProvisionalSids 2
+        try {
+            foreach n {1 2 3} {
+                $::_client conn feed [j message -type chat -id m$n -from alice@example.com/phone {
+                    j body -body "hi $n"
+                    j stanza-id -ns urn:xmpp:sid:0 -id forged$n -by user@test.example.com
+                }]
+            }
+        } finally { set ::tacky_message::MaxProvisionalSids $saved }
+        set sids {{} { lmap r [msg_store_latest alice@example.com] { dict get $r server_id } }}
+        set out [list [lsort [apply $sids]]]
+        msg_own_features {http://jabber.org/protocol/disco#info}
+        lappend out [apply $sids]
+    } -result {{{} forged1 forged2} {{} {} {}}}
+
 test message-live-stanza-id-kept-when-the-disco-answer-says-nothing \
     {a disco#info result with no <query/> is no answer: the ids taken on trust stay} \
     {*}$msg_common \
