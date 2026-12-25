@@ -1800,7 +1800,8 @@ test message-mam-archive-id-replaces-a-live-forged-one \
             j stanza-id -ns urn:xmpp:sid:0 -id forged-me -by user@test.example.com
         }]
         msg_catchup [dict create complete 1 messages [list \
-            [mam_result id real-1 from alice@example.com/phone origin_id m1 body hi]]]
+            [mam_result id real-1 from alice@example.com/phone origin_id m1 body hi \
+                stamp [FormatTimestampISO [tacky::clock microseconds]]]]]
         lmap m [msg_store_latest alice@example.com] { dict get $m server_id }
     } -result {real-1}
 

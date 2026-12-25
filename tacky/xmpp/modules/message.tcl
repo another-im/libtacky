@@ -18981,6 +18981,7 @@ tacky::type tacky_message {
             new {
                 # (A direct file's announcement: onto its session's row, as live.)
                 set msg [dict get $r msg]
+                if {$gateway} { dict set msg contact_archive 1 }
                 if {![$self MergeP2pAnnouncement $chatJid msg]} { lappend toStore $msg }
             }
             unreadable {
@@ -19580,7 +19581,7 @@ tacky::type tacky_message {
                     && ![IsMucChatJid $chatJid]} {
                 set fromJid [NormalizeAuthorJid $chatJid [xsearch $msgNode -get @from]]
                 set moved [$messagestore adoptArchiveId $chatJid $serverId [lindex $ids 2] $fromJid \
-                    [xsearch $msgNode body -get body]]
+                    [xsearch $msgNode body -get body] $ts]
                 if {$moved ne "" && [lindex $moved 1] eq ""} {
                     jlog debug "MAM: $chatJid's row from $fromJid, stored live with no stanza-id, takes the archive's '$serverId'"
                 } elseif {$moved ne ""} {
