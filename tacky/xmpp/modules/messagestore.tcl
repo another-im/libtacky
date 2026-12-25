@@ -5835,10 +5835,12 @@ tacky::type tacky_messagestore {
         return $out
     }
 
-    # The newest invite of $kind in $chatJid, as {ts room}, or "".
+    # The newest invite of $kind in $chatJid, as {ts room}, or "": off the
+    # account's invites, as pendingInvite.
     method newestInvite {chatJid kind} {
         set found ""
-        $db eval {SELECT timestamp, invite_room, invite FROM chat_message
+        Hinted eval $db {SELECT timestamp, invite_room, invite FROM chat_message
+            INDEXED BY chat_message_invite_room
             WHERE account_id=$account AND chat_jid=$chatJid AND invite_room != ''
               AND kind='message' ORDER BY timestamp DESC} r {
             if {[dict getdef $r(invite) kind ""] ne $kind} continue

@@ -130,6 +130,19 @@ test perf-w-a-room-marker-for-an-id-not-held-reads-no-room \
             [store unstampedIdTs $room x2] [store unstampedIdTs $room nosuch]
     } -result {flat 800 900 800 {}}
 
+test perf-w-the-newest-invite-is-read-off-the-invites \
+    {the newest call invite of a chat is found among the account's invites: the same cost in a chat of 3,000 messages as of 30; of another kind, or in another chat, it is none} \
+    {*}$pw_common -body {
+        set bob bob@example.com
+        set call {kind call room c1@muc.example.com}
+        pw_fill $bob 2 [list invite $call invite_room c1@muc.example.com invite_id i%i] 100
+        pw_fill $bob 1 {invite {kind room room r1@muc.example.com} invite_room r1@muc.example.com} 50000
+        pw_fill eve@example.com 1 [list invite $call invite_room c1@muc.example.com] 90000
+        set got x
+        list [pw_flat {pw_fill $bob $n {} [expr {$n * 10000000}]} { set got [store newestInvite $bob call] }] $got \
+            [store newestInvite $bob room] [store newestInvite $bob other] [store newestInvite none@example.com call]
+    } -result {flat {1100 c1@muc.example.com} {50000 r1@muc.example.com} {} {}}
+
 # W01 settleRuns
 
 test perf-w-settle-runs-reads-the-runs-not-the-account \
