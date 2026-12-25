@@ -4305,3 +4305,76 @@ foreach ::p $::xmpp::client::omemo::PROFILES {
         } -result {drop changed 0}
 }
 unset ::p
+
+# -- the status made anew only when something behind it changed --------------------
+
+# What the host was last told of the room against what is so now, after a send:
+# {status-as-now versions-as-now told?}, told whether the send told a status.
+proc ::t::toldIsSo {} {
+    variable ROOM
+    upvar #0 [info object namespace ::c.omemo]::Rooms Rooms
+    upvar #0 [info object namespace ::c.omemo]::ProfilesOf ProfilesOf
+    set n [llength [events <RoomStatus>]]
+    say "line [incr ::t::seq]"
+    set told [expr {[llength [events <RoomStatus>]] > $n}]
+    set had [c omemo ChatProfiles $ROOM?join]
+    set ProfilesOf {}
+    list [expr {[dict get $Rooms $ROOM shown] eq [c omemo RoomStatus $ROOM]}] \
+        [expr {$had eq [c omemo ChatProfiles $ROOM?join]}] $told
+}
+
+test omemo-muc-a-send-tells-the-status-when-and-only-when-it-changed {a send to a room makes its status anew only when something behind it changed, and then always: after each change made with nothing told -- a device's trust, a key, a list, a member, the blind trust setting, the chat's mode -- the next send leaves the host with what is so, and one with no change tells nothing} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::say first; ::t::say second
+        set R $::t::ROMEO
+        set out [list none [::t::toldIsSo]]
+        foreach {name script} {
+            trust    { c omemo PutRow $R 11 [dict replace [c omemo Row $R 11] trust untrusted] }
+            verified { c omemo PutRow $R 12 [dict replace [c omemo Row $R 12] trust trusted] }
+            back     { c omemo PutRow $R 11 [dict replace [c omemo Row $R 11] trust undecided] }
+            list     { mock_rename ::tacky_omemo EmitTrustList EmitTrustList.real
+                       mock_proc ::tacky_omemo EmitTrustList {args} {}
+                       c omemo ApplyDevicelist $::t::MERC v2 {}; c omemo ApplyDevicelist $::t::MERC v2 {21}
+                       c omemo ApplyDevicelist $R v2 {12}
+                       mock_rename ::tacky_omemo EmitTrustList {}
+                       mock_rename ::tacky_omemo EmitTrustList.real EmitTrustList }
+            listback { c omemo ApplyDevicelist $R v2 {11 12} }
+            nokey    { c omemo PutRow $R 11 "" }
+            blind    { c setting set -key omemo.blind_trust -value 0 }
+            blindon  { c setting set -key omemo.blind_trust -value 1 }
+            mode     { c setting set -key omemo.mode.$::t::ROOM -value modern }
+            member   { c muc SetMember $::t::ROOM $::t::MERC none }
+            again    { }
+        } {
+            eval $script
+            lappend out $name [::t::toldIsSo]
+        }
+        set out
+    } -result {none {1 1 0} trust {1 1 1} verified {1 1 1} back {1 1 1} list {1 1 1} listback {1 1 1} nokey {1 1 1} blind {1 1 1} blindon {1 1 1} mode {1 1 0} member {1 1 1} again {1 1 0}}
+
+test omemo-muc-each-writer-counts-its-change {whatever a room's status or a chat's versions are made of is counted when it changes: a row, a list, a bundle taken or that could not be had, a session made and gone, a device forgotten, the connection's end; a key wrapped and a session read back are not} \
+    {*}$::t::common -body {
+        ::t::privateRoom v2
+        ::t::say first
+        upvar #0 [info object namespace ::c.omemo]::Facts Facts
+        set R $::t::ROMEO
+        set out {}
+        foreach {name script} {
+            wrap     { c omemo Wrap [list [list $R 11 v2 [c omemo Session $R 11 v2]]] v2 [string repeat k 48] }
+            row      { c omemo PutRow $R 11 [c omemo Row $R 11] }
+            list     { c omemo ApplyDevicelist $R v2 {11 12} }
+            bundle   { c omemo SetBundle $R 11 [$::t::H($R,11) bundle v2] }
+            timeout  { c omemo OnBundleFetchTimeout $R 77 v2 }
+            gone     { c omemo SetSession $R 11 "" v2 }
+            made     { c omemo StartSession $R 11 [$::t::H($R,11) bundle v2] }
+            forgot   { c omemo ForgetDevice $R 12 v2 }
+            load     { c omemo LoadDevices }
+            end      { c omemo OnDisconnect }
+        } {
+            set before $Facts
+            eval $script
+            lappend out $name [expr {$Facts != $before}]
+        }
+        set out
+    } -result {wrap 0 row 1 list 1 bundle 1 timeout 1 gone 1 made 1 forgot 1 load 1 end 1}

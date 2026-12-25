@@ -1402,6 +1402,10 @@ tacky::type tacky_omemo {
     # jid -> device -> its row (the device/ rows), read with the identity and
     # written through.
     variable Devs {}
+    # Counted up at each change of what a room's status and a chat's
+    # versions are made of here: a device's row, a list, a bundle that
+    # could or could not be had, a session made or gone (RoomFacts).
+    variable Facts 0
     # {jid device profile} -> {bundle B failed F used U at T}: the bundle
     # fetched this connection ("" while none), whether it could not be had
     # (sends leave the device out rather than wait), whether a session was
@@ -1948,6 +1952,7 @@ tacky::type tacky_omemo {
                     if {$value ne ""} { set value [tacky::omemo::ratchet session to_bytes $value] }
                 }
                 device {
+                    incr Facts
                     set key device/$jid/$dev
                     set value [dict getdef $Devs $jid $dev ""]
                     if {$value ne "" && [dict exists $PendingTrust [list $jid $dev]]} {
@@ -2056,6 +2061,7 @@ tacky::type tacky_omemo {
 
     method LoadDevices {} {
         set Devs {}
+        incr Facts
         set NoSession {}
         # Rows an older build keyed by a wire spelling (with its case) are
         # merged under the prepared JID once: the row
@@ -2439,6 +2445,7 @@ tacky::type tacky_omemo {
                 Rooms Bundles LegacyTold DownDomains DownVotes OwnInFlight ListAt UnlistedAsked UnheardTold} {
             set $v [dict create]
         }
+        incr Facts
         set RoomsDirty {}
         set BundlesOf {}
         set WarmHeld {}
@@ -3004,6 +3011,7 @@ tacky::type tacky_omemo {
         set changed [expr {![dict exists $Lists $key]
             || [lsort -integer [dict get $Lists $key]] ne [lsort -integer $devices]}]
         dict set Lists $key $devices
+        incr Facts
         dict incr ListReads $key
         dict for {slot -} $KeyWaits {
             if {[lindex $slot 0] eq $jid} { $self KeyWaitOver {*}$slot }
@@ -3892,6 +3900,7 @@ tacky::type tacky_omemo {
         }
         jlog debug "OMEMO bundle fetch $jid/$dev ($p): timed out, giving up"
         dict set Bundles [list $jid $dev $p] failed 1
+        incr Facts
         if {$jid ne $accountJid} { $self PeerBundleUnavailable $jid $dev $p 0 }
         notify $waiters $jid $dev $p 0
         $self ResolvedBundleFetch $jid
@@ -3925,6 +3934,7 @@ tacky::type tacky_omemo {
         if {$outcome eq "failed" && [$self KeepStaleBundle $jid $dev $p]} { set outcome ok }
         set ok [expr {$outcome eq "ok"}]
         if {!$ok} { dict set Bundles [list $jid $dev $p] failed 1 }
+        incr Facts
         if {$jid ne $accountJid} {
             switch -- $outcome {
                 ok      { $self PeerBundleHad $jid $dev $p }
@@ -4790,6 +4800,7 @@ tacky::type tacky_omemo {
             tacky::omemo::ratchet session free [dict get $Sessions $key]
         }
         dict unset NoSession $key
+        if {$sess eq "" || ![dict exists $Sessions $key]} { incr Facts }
         if {$sess eq ""} { dict unset Sessions $key } else { dict set Sessions $key $sess }
     }
 
@@ -4910,6 +4921,7 @@ tacky::type tacky_omemo {
         if {$p eq "v2"} { dict set row key_v2 [binary encode hex $ik] }
         if {$row ne [$self Row $jid $dev]} { $self PutRow $jid $dev $row }
         if {$made} { $self NewRowMade $jid $dev }
+        incr Facts
         dict set Bundles [list $jid $dev $p] [dict create bundle $bundle failed 0 used 0 \
             at [tacky::clock milliseconds]]
         if {$pending ne ""} {
@@ -5060,6 +5072,7 @@ tacky::type tacky_omemo {
                         # hold every message to the peer.
                         jlog warn "OMEMO $jid/$dev ($p): no session from its bundle: $sess"
                         dict set Bundles $slot failed 1
+                        incr Facts
                         continue
                     }
                     # Told when the device writes to us (LegacyStarted).
@@ -5666,6 +5679,7 @@ tacky::type tacky_omemo {
     method ForgetDevice {jid dev {p ""}} {
         foreach q [expr {$p eq "" ? {legacy v2} : [list $p]}] {
             dict unset Bundles [list $jid $dev $q]
+            incr Facts
             dict unset HealAt [list $jid $dev $q]
             dict unset HealResends [list $jid $dev $q]
             dict unset Answered [list $jid $dev $q]
@@ -8417,6 +8431,7 @@ tacky::type tacky_omemo {
         if {$room eq ""} return
         dict unset Rooms $room
         dict unset RoomsDirty $room
+        dict unset ProfilesOf $room
         # Left on purpose: the occupant-ids it vouched for are of no more use
         # (a room that put us out is rejoined, and keeps them).
         if {![string is true -strict [dict getdef $args -involuntary 0]]} {
@@ -8946,7 +8961,23 @@ tacky::type tacky_omemo {
         }
         dict set Rooms $room unreachable {}
         dict set Rooms $room sent 0
+        # A send changes neither the members nor their keys: made anew and
+        # compared only when something behind it changed.
+        if {[dict getdef $ChatShown $room -] ne ""
+                && [dict getdef $Rooms $room facts ""] eq [$self RoomFacts $room]} return
         $self EmitRoomStatus $room
+    }
+
+    # What $room's status (RoomStatus) and its chat's state (ChatState) are
+    # made of, to be compared: equal, both are as they were told.
+    method RoomFacts {room} {
+        set st [dict getdef $Rooms $room {}]
+        if {[catch {$client muc GuestMarks $room} guests]} { set guests {} }
+        list $Facts [$self RoomReasons $room] [$self MemberList $room] $guests \
+            [$self blind_trust] [$self ExplicitChoice $room] [$self ModeOf $room?join] \
+            [$self IsRoomEnabled $room] [$self ModePending $room] [$self IsChannel $room] \
+            [$self OnlyUnheard $room] [dict getdef $st profile ""] \
+            [dict getdef $st unreachable {}] [dict getdef $st sent 0]
     }
 
     # Who a send left out ($sent 1: it went to the others) or who stopped it
@@ -9062,8 +9093,10 @@ tacky::type tacky_omemo {
     method EmitRoomStatus {room {always 0}} {
         # Its members' lists and trust are its versions too.
         $self RefreshChatState $room
+        set facts [$self RoomFacts $room]
         set status [$self RoomStatus $room]
         if {[dict exists $Rooms $room]} {
+            dict set Rooms $room facts $facts
             if {!$always && [dict get $Rooms $room shown] eq $status} return
             dict set Rooms $room shown $status
         }
@@ -10468,6 +10501,9 @@ tacky::type tacky_omemo {
         }
     }
 
+    # room -> {facts answer} of ChatProfiles, for the rooms we are in.
+    variable ProfilesOf {}
+
     # The OMEMO versions of a chat's recipients (the peer's devices, or a
     # room's members'; not ours), as {profiles L legacy_jids L}:
     #   profiles     what a message would be written in now, best first: v2,
@@ -10481,9 +10517,20 @@ tacky::type tacky_omemo {
         set out [dict create profiles {} legacy_jids {}]
         if {!$HaveExtension || $Keys eq ""} { return $out }
         set room ""
+        set facts ""
+        # The setting read once, not per device (Usable).
+        set blind [$self blind_trust]
         if {[$self IsRoom $jid]} {
             set chat [roomOf $jid]
             set room $chat
+            # A room's as last made while nothing it is made of changed. Not
+            # in one that marks guests, who are judged by more than is kept.
+            if {[catch {$client muc GuestMarks $room} guests] || $guests eq ""} {
+                set facts [list $Facts [$self MemberList $room] [$self IsGatewayRoom $room] \
+                    $blind [$self ModeOf $chat]]
+                lassign [dict getdef $ProfilesOf $room {}] had answer
+                if {$had eq $facts} { return $answer }
+            }
             set peers [$self RoomMembers $chat]
         } else {
             if {[catch {jid bare $jid} chat]} { set chat $jid }
@@ -10492,8 +10539,6 @@ tacky::type tacky_omemo {
         set ps [$self ModeProfiles $chat]
         set used {}
         set legacyJids {}
-        # The setting read once, not per device (Usable).
-        set blind [$self blind_trust]
         foreach peer $peers {
             if {$peer eq $accountJid} continue
             set verified [$self AnyVerified $peer]
@@ -10510,6 +10555,7 @@ tacky::type tacky_omemo {
         dict set out profiles [lmap p $::xmpp::client::omemo::PROFILES {
             if {$p ni $used} continue; set p }]
         dict set out legacy_jids [lsort [dict keys $legacyJids]]
+        if {$facts ne "" && [dict exists $Rooms $room]} { dict set ProfilesOf $room [list $facts $out] }
         return $out
     }
 
