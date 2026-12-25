@@ -1928,8 +1928,9 @@ proc ::tacky_backup::DocumentText {bytes} {
 # keyring beside a plaintext store, which the next launch drops, or a store
 # whose missing per-account file is an empty archive). Returns the export's
 # summary shape: {entries … bytes N accounts {jid …}}, sizes being the
-# staged files'.
-proc ::tacky_backup::import {path passphrase accounts accountDir {slots {}}} {
+# staged files', and `enabled`, the accounts the document has enabled.
+# With ENABLE 0 their rows are written disabled all the same.
+proc ::tacky_backup::import {path passphrase accounts accountDir {slots {}} {enable 1}} {
     variable AadDek
     if {![llength $slots]} {
         set slots [list [dict create kind passphrase secret $passphrase]]
@@ -1954,7 +1955,7 @@ proc ::tacky_backup::import {path passphrase accounts accountDir {slots {}}} {
             set text [DocumentText [GunzipIfNeeded $bytes]]
         }
     }
-    return [ImportDocument $text $slots $accounts $accountDir]
+    return [ImportDocument $text $slots $accounts $accountDir $enable]
 }
 
 # Fresh means: no keyring, no per-account file the backup would land on,
@@ -2019,7 +2020,7 @@ proc ::tacky_backup::StoreNameOrFail {jid} {
     return $name
 }
 
-proc ::tacky_backup::ImportDocument {text slots accounts accountDir} {
+proc ::tacky_backup::ImportDocument {text slots accounts accountDir {enable 1}} {
     variable AccountsEntry
     set survey [Survey $text]
     set users [dict get $survey users]
@@ -2039,13 +2040,13 @@ proc ::tacky_backup::ImportDocument {text slots accounts accountDir} {
     file mkdir $stage
     catch {file attributes $stage -permissions 0o700}
     try {
-        return [ImportInto $text $survey $slots $accounts $accountDir $stage $names]
+        return [ImportInto $text $survey $slots $accounts $accountDir $stage $names $enable]
     } finally {
         file delete -force -- $stage
     }
 }
 
-proc ::tacky_backup::ImportInto {text survey slots accounts accountDir stage names} {
+proc ::tacky_backup::ImportInto {text survey slots accounts accountDir stage names enable} {
     variable AccountsEntry
     variable st
     # This device's keyring and key.
@@ -2057,6 +2058,7 @@ proc ::tacky_backup::ImportInto {text survey slots accounts accountDir stage nam
     # installation's own state.
     set stagedAccounts [file join $stage $AccountsEntry]
     set store [tacky_store %AUTO% -path $stagedAccounts -rawkey $dek]
+    set wasEnabled {}
     try {
         set db [$store db]
         $db transaction {
@@ -2065,6 +2067,8 @@ proc ::tacky_backup::ImportInto {text survey slots accounts accountDir stage nam
                 set acc [$store account_id $jid]
                 set password [Attr $userNode password]
                 set enabled [expr {$accountNode eq "" || [BoolAttr $accountNode enabled] ? 1 : 0}]
+                if {$enabled} { lappend wasEnabled $jid }
+                if {!$enable} { set enabled 0 }
                 set resource ""; set websocket ""; set host ""; set port ""; set tls ""
                 if {$accountNode ne ""} {
                     set resource [Attr $accountNode resource]
@@ -2163,7 +2167,7 @@ proc ::tacky_backup::ImportInto {text survey slots accounts accountDir stage nam
     }
     set total 0
     foreach e $entries { incr total [dict get $e size] }
-    return [dict create entries $entries bytes $total accounts $accounts_]
+    return [dict create entries $entries bytes $total accounts $accounts_ enabled $wasEnabled]
 }
 
 # The import's events: a user opens its staged store, each captured element

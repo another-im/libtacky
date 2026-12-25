@@ -48,6 +48,8 @@
 #                          <ConnError>, no attempt counted) and a connected
 #                          stream is probed; 1: an offline or waiting session
 #                          dials at once. Returns 1 when anything was done
+#                          A `connect` (or `resume`) said while it is 0 waits
+#                          `offline` too. No lock: see `offline` below
 #   features               conn only: the namespaces the server's post-auth
 #                          <stream:features/> offered on the current session
 #                          ({} before ready) as Ready carried them -- over
@@ -913,11 +915,12 @@ tacky::type conn {
     }
 
     # Start (or restart) a connection with the current options. A live
-    # connection is abandoned, a scheduled reconnect cancelled.
+    # connection is abandoned, a scheduled reconnect cancelled. While the
+    # host says there is no network (set_online 0) the dial waits, `offline`.
     method connect {} {
         $self ConfigureSession 1
-        $self SetConnState connecting
-        tacky::xmpp::session::connect $Handle
+        set dials [tacky::xmpp::session::connect $Handle]
+        $self SetConnState [expr {$dials eq "0" ? "offline" : "connecting"}]
     }
 
     # Hand the session the current options; $announce logs where it dials.

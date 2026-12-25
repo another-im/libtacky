@@ -1544,7 +1544,10 @@ tacky::type tacky_type {
     #   conn set_active -active 0|1 ?-acc A?   XEP-0352; remembered for
     #                                   accounts built later in this process
     #   conn set_online -online 0|1 ?-acc A?   whether the host has a network
-    #                                   (session/liveness.tcl); remembered likewise
+    #                                   (session/liveness.tcl); remembered likewise.
+    #                                   A word about the network, no lock: a
+    #                                   dial waits for it a minute (ten away);
+    #                                   what must not dial is disabled
     #
     # Each replies with the number of accounts it did something to. While the
     # store is locked there is no account to do it to: 0, and what set_active
@@ -1584,6 +1587,11 @@ tacky::type tacky_type {
             [$self client [dict get $args -acc]] set_active $on
             return 1
         }
+        # One account's resume goes through its client too, which keeps a
+        # disabled account off the network.
+        if {$method eq "resume" && [dict exists $args -acc]} {
+            return [[$self client [dict get $args -acc]] resume]
+        }
         if {$method ni {suspend resume network_changed set_active set_online}
                 || [dict exists $args -acc]} {
             return [$self _routeToClient conn $method {*}$args]
@@ -1608,7 +1616,10 @@ tacky::type tacky_type {
         }
         if {$locked} { return 0 }
         set n 0
-        foreach jid [$self account list -enabled 1] {
+        # The word on the network is told to a disabled account's client too,
+        # if it is built: enabled later, it dials by it.
+        set which [expr {$method eq "set_online" ? {} : {-enabled 1}}]
+        foreach jid [$self account list {*}$which] {
             set client [$account live_client -acc $jid]
             if {$client eq ""} continue
             switch -- $method {

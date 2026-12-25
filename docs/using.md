@@ -179,15 +179,26 @@ or Tor cannot be reached on the new device, they stay offline and never
 connect directly. Two things to tell the user:
 
 - A backup written before 1.5.0 says nothing of a proxy, Tor or I2P, and the
-  library cannot know there was one: those accounts connect directly. Before
-  such a restore of an account that needs one, take the device offline, set
-  it with `account set`, then go online.
+  library cannot know there was one: those accounts connect directly, unless
+  they are restored with `enable` 0 (below).
 - A proxy's password is only in a `sealed` backup that holds the passwords.
   After any other the proxy refuses the account until the password is given
   again.
 
 The resource is restored as it was. If the old device is still signed in
 under it, one of the two gets another.
+
+To ask the user something first, or to set a proxy, Tor or I2P before the
+first connection, restore with `enable` 0 (since 1.5.0):
+
+1. `storage import` with `enable` 0. Every account is restored disabled, and
+   none connects. The reply's `enabled` lists the accounts that were enabled
+   in the backup.
+2. `account set` with the route, for each account that needs one.
+3. `account enable` for each account in that list.
+
+Do not use `conn set_online` for this. It says whether there is a network,
+and an account that waits for one still tries by itself after a minute.
 
 ### Two tiers
 

@@ -1800,7 +1800,17 @@ tacky::type tacky_storage {
     # reopens the store it had. On success the boot a plaintext store
     # completed at construction carries on as after `unlock`, and <Imported>
     # tells the client to reload its account list.
+    #
+    # The enabled accounts connect with that. -enable 0 (since 1.5.0)
+    # restores every account disabled instead, for a host that has something
+    # to settle first (a proxy the backup does not name): `account enable`
+    # is what dials then. The reply's `enabled` names the accounts the
+    # backup had enabled, either way.
     tackymethod import {args} {
+        set enable [dict getdef $args -enable 1]
+        if {![string is boolean -strict $enable]} {
+            error "-enable must be a boolean, got \"$enable\""
+        }
         if {$options(-config-dir) eq ""} {
             error "a transient session has nowhere to restore to"
         }
@@ -1837,7 +1847,7 @@ tacky::type tacky_storage {
                 $self Unwrapping passphrase {
                     set r [tacky_backup import $path $archivePass \
                         [file join $options(-config-dir) accounts.db] \
-                        $options(-data-dir) $slots]
+                        $options(-data-dir) $slots $enable]
                 }
             } err opts]
             if {!$failed || $err ne [IncorrectMessage passphrase]} break
