@@ -163,7 +163,7 @@ namespace eval ::test::strangers_int {
     }
 
     test strangers-int-reply-to-what-we-wrote-is-kept \
-        {Bob, not in Alice's roster, is dropped until she writes to him; then his answer and its correction are stored and shown} \
+        {Bob, not in Alice's roster, is dropped until she writes to him; then what he had written comes, and his answer and its correction are stored and shown} \
         {*}$common -constraints withServer -body {
             variable ALICE
             variable BOB
@@ -182,7 +182,7 @@ namespace eval ::test::strangers_int {
                 [expr {[::test::helpers::msgText [dict get $new -message]] eq "tset $tag"}] \
                 [expr {[::test::helpers::msgText [dict get $edited -message]] eq "test $tag"}] \
                 [aliceSees $tag]
-        } -result {strangerb@example.local stranger 1 1 {{hi bob} test}}
+        } -result {strangerb@example.local stranger 1 1 {unasked {hi bob} test}}
 
     test strangers-int-reply-while-away-comes-by-the-catchup \
         {Bob answers while Alice is signed out; her catch-up stores his answer, corrected, rather than dropping it as a stranger's} \
