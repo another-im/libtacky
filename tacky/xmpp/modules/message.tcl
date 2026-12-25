@@ -2841,7 +2841,10 @@ tacky::type tacky_message {
         } elseif {$forward} {
             $self SweepProvenHoles $acc
             if {[dict getdef $acc anchorTs ""] ne ""} { $self WalkFrontier clear }
-            $self LostFound "" [dict getdef $acc lost ""]
+            $messagestore transaction {
+                $self LostFound "" [dict getdef $acc lost ""]
+                $self HeldStill
+            }
         }
         if {$complete && [dict exists $acc run]
                 && [$self CatchupCurrent "" [dict get $acc run]]} {
@@ -6425,19 +6428,29 @@ tacky::type tacky_message {
     # ends before, would leave it in our archive alone, below what is stored
     # after it. So with the first one held the account's next walk is given its
     # start (LostStarts), in the commit its ack waits for, and the start goes
-    # once all that were held are stored. One that was there before stays.
+    # once all that were held are stored. One that stands already lies below
+    # them and is left as it is, its serial too: the walk that began from it
+    # takes it away (LostFound), and where some are held still then, a start of
+    # theirs is noted in its place (HeldStill).
     variable HeldCopies 0
-    # {serial ours} of that start, and whether one held was not stored.
-    variable HeldStart {"" 0}
+    # When the first of them came.
+    variable HeldSince 0
+    # The serial of that start, "" for none of ours, and whether one held was
+    # not stored.
+    variable HeldStart ""
     variable HeldLost 0
 
     method HeldCopy {} {
-        incr HeldCopies
-        lassign [$self LostStart ""] - - - - now
-        if {$now ne "" && $now eq [lindex $HeldStart 0]} return
-        set starts [$self LostStarts {} [tacky::clock microseconds]]
+        if {[incr HeldCopies] == 1} { set HeldSince [tacky::clock microseconds] }
+        $self HeldStill 0
+    }
+
+    # LATE: rows were stored since the first of them came, and say nothing.
+    method HeldStill {{late 1}} {
+        if {!$HeldCopies || [llength [$self LostStart ""]]} return
+        set starts [$self LostStarts {} $HeldSince $late]
         $self KeepLostStarts $starts
-        set HeldStart [list [lindex [dict get $starts ""] 4] [expr {$now eq ""}]]
+        set HeldStart [lindex [dict get $starts ""] 4]
     }
 
     method ReadHeldCopy {room stanza} {
@@ -6448,10 +6461,9 @@ tacky::type tacky_message {
         } finally {
             if {!$stored} { set HeldLost 1 }
             if {[incr HeldCopies -1] <= 0} {
-                lassign $HeldStart serial ours
-                if {$ours && !$HeldLost} { $self LostFound "" $serial }
+                if {!$HeldLost} { $self LostFound "" $HeldStart }
                 set HeldCopies 0
-                set HeldStart {"" 0}
+                set HeldStart ""
                 set HeldLost 0
             }
         }
