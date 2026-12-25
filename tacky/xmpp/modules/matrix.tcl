@@ -4471,6 +4471,12 @@ tacky::type tacky_matrix {
             set q [dict getdef $SendQ $c {}]
             if {[lsearch -exact [lmap j $q { dict get $j oid }] [dict get $job oid]] >= 0} continue
             set row [$self JobTarget $c $job]
+            # What it was to change is not here any more (deleted, the chat
+            # cleared or removed): it goes no more. A retraction does.
+            if {$row eq "" && ([dict get $job kind] eq "edit" || [dict getdef $job react ""] ne "")} {
+                $self Del $k
+                continue
+            }
             if {$row ne "" && [dict get $row own_id] ne "" && [dict get $row server_status] in {pending uploading}
                     && [lsearch -exact [lmap j $q { dict get $j oid }] [dict get $row own_id]] < 0} {
                 dict set held $c 1

@@ -1275,4 +1275,27 @@ test guard-a-to-device-message-leaves-the-inbox-with-what-it-brought \
         list [lindex $::mgx::left 0] [::mgx::bodies d $::mgx::JULIET]
     } -result {0 one}
 
+test guard-a-kept-change-of-a-line-that-is-gone-is-not-sent \
+    {a correction and a reaction made with no stream, and a retraction; the chat is cleared and the process ends: the next one sends the retraction alone, and keeps nothing} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        foreach b {one two} { c message send -chat $::mgx::ROMEO -body $b; ::mgx::pump }
+        d message send -chat $::mgx::JULIET -body "romeo's"
+        ::mgx::pump
+        lassign [lmap r [::mgx::rows c $::mgx::ROMEO] { row_id_of c $::mgx::ROMEO [dict get $r timestamp] }] one two his
+        ::mgx::offline c
+        c message edit -chat $::mgx::ROMEO -id $one -body "changed"
+        c message react -chat $::mgx::ROMEO -id $his -emoji 👍
+        c message retract -chat $::mgx::ROMEO -id $two
+        c message clear_history -chat $::mgx::ROMEO
+        set out [c matrix KeyCount job]
+        foreach v {SendQ SendBusy} { set [lindex [c matrix info vars $v] 0] [dict create] }
+        foreach v {Ns Sub St} { set [lindex [c matrix info vars $v] 0] [dict create] }
+        c matrix Load
+        ::mgx::up c
+        ::mgx::settle
+        lappend out [lmap r [::mgx::rows d $::mgx::JULIET] { list [dict get $r body] [dict get $r retracted] }] \
+            [::mgx::reactionsOn d $::mgx::JULIET] [c matrix KeyCount job]
+    } -result {3 {{one 0} {{} 1} {romeo's 0}} {{} {} {}} 0}
+
 cleanupTests
