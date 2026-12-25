@@ -668,7 +668,14 @@ tacky::type tacky_message {
     # Stanza-ids taken while their archive's features were unknown
     # (ArchiveStanzaId): "" for our account's or the room's bare JID ->
     # {chatJid id ...}, demoted if the answer says the ids were not its own.
+    # The first MaxProvisionalSids of them one by one, for an id put on
+    # a row stored before; all of them by where the store ended as the first
+    # was taken (TrustSince: owner -> messagestore endMark). That is in the
+    # account's store too (module sids_on_trust): what is on trust is so over
+    # a drop and a restart, until its archive answers.
     variable ProvisionalSids {}
+    variable TrustSince {}
+    typevariable TRUST sids_on_trust
     typevariable MaxProvisionalSids 1000
     # A room's archived messages that carry an occupant id, read before the
     # room vouched for ids or ours there was known (ArchivedOwnOrHold):
@@ -4211,9 +4218,8 @@ tacky::type tacky_message {
         $self GapReset
         set JoinHistory {}
         # The next session asks again (a room's or the server's software may
-        # have changed); what was taken on trust from this one stays.
+        # have changed); what was taken on trust from this one is until then.
         set RoomFeatures {}
-        set ProvisionalSids {}
         array unset PendingRetry
         $self DropRoomWaits
         if {$FirstWalkTimer ne ""} {
@@ -14974,12 +14980,49 @@ tacky::type tacky_message {
     # The answer is in: ids taken on trust from an archive that turns out not
     # to stamp them are anyone's, and leave the rows they were put on.
     method SettleProvisionalSids {owner} {
-        if {![dict exists $ProvisionalSids $owner]} return
-        set held [dict get $ProvisionalSids $owner]
+        set trust [$self SidTrust $owner]
+        if {$trust eq ""} return
+        set held [dict getdef $ProvisionalSids $owner {}]
         dict unset ProvisionalSids $owner
-        if {[$self SidTrust $owner] ne "0"} return
-        foreach {chatJid id} $held {
-            $messagestore demote $chatJid $id
+        set mark [$self TrustMark $owner]
+        if {$mark eq ""} return
+        if {$trust eq "0"} {
+            foreach {chatJid id} $held {
+                $messagestore demote $chatJid $id
+            }
+            $messagestore demoteSince $mark [if {$owner ne ""} {string cat $owner ?join}]
+        }
+        dict unset TrustSince $owner
+        if {[catch {[$client store] commit [list [::tacky::core::storage::op_module_delete \
+                [$client account_id] $TRUST by:$owner]]} err]} {
+            jlog warn "stanza-id: what '$owner' said of its ids was not kept: $err"
+        }
+    }
+
+    # Since where in the store ids of $owner are on trust, or "".
+    method TrustMark {owner} {
+        if {[dict exists $TrustSince $owner]} { return [dict get $TrustSince $owner] }
+        set mark ""
+        catch {set mark [[$client store] module_get_text [$client account_id] $TRUST by:$owner]}
+        if {[catch {llength $mark} n] || $n != 4} { return "" }
+        dict set TrustSince $owner $mark
+        return $mark
+    }
+
+    # An id of $owner's goes on trust to $chatJid. The mark is in the store
+    # before the row is.
+    method TakeOnTrust {owner chatJid id} {
+        if {[$self TrustMark $owner] eq ""} {
+            set mark [$messagestore endMark]
+            dict set TrustSince $owner $mark
+            if {[catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text \
+                    [$client account_id] $TRUST by:$owner $mark]]} err]} {
+                jlog warn "stanza-id: that ids of '$owner' are on trust was not kept: $err"
+            }
+        }
+        # Appended in place, as ProvisionalOwn is.
+        if {[llength [dict getdef $ProvisionalSids $owner {}]] < 2 * $MaxProvisionalSids} {
+            dict lappend ProvisionalSids $owner $chatJid $id
         }
     }
 
@@ -22624,7 +22667,7 @@ tacky::type tacky_message {
     #
     # And only when that archive says it stamps stanza-ids (SidTrust): one
     # that does not never strips a forged one either. Until its disco#info
-    # answers, an id is taken on trust and remembered (ProvisionalSids), to
+    # answers, an id is taken on trust and remembered (TakeOnTrust), to
     # be taken back if the answer is no.
     method ArchiveStanzaId {msgNode chatJid} {
         # The invite a room relays to us sits in its chat but was never the
@@ -22655,12 +22698,7 @@ tacky::type tacky_message {
         if {$id eq ""} { return "" }
         set trust [$self SidTrust $key]
         if {$trust eq "0"} { return "" }
-        if {$trust eq ""} {
-            # One past the bound is not taken: nobody would take it back.
-            if {[llength [dict getdef $ProvisionalSids $key {}]] >= 2 * $MaxProvisionalSids} { return "" }
-            # Appended in place, as ProvisionalOwn is.
-            dict lappend ProvisionalSids $key $chatJid $id
-        }
+        if {$trust eq ""} { $self TakeOnTrust $key $chatJid $id }
         return $id
     }
 
