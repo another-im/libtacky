@@ -641,6 +641,35 @@ test chaos-replay-without-stanza-ids {a server without XEP-0359 replays what the
         chaos_report $seed $v
     } -result {}
 
+test chaos-the-store-fails-one-of-a-burst {the store is locked for one message in the middle of a burst: it is not acked, and once the link drops the server hands it over again with what followed; each is stored once} \
+    -setup {chaos_setup [set seed [::chaos::seed 121]]} -cleanup {
+        mock_rename ::tacky_messagestore reconcile {}
+        mock_rename ::tacky_messagestore reconcile.real reconcile
+        chaos_cleanup
+    } -body {
+        set ::chaosReads 0
+        mock_rename ::tacky_messagestore reconcile reconcile.real
+        mock_proc ::tacky_messagestore reconcile {args} {
+            if {[incr ::chaosReads] == 60} { error "database is locked" }
+            $self reconcile.real {*}$args
+        }
+        chaos_connect
+        chaos burst -messages 120 -ack-every 30
+        ::chaos::until {$::chaosReads >= 120} 10000
+        ::chaos::settle ::chaos c
+        set v {}
+        if {[llength [chaos_message_rows]] != 119} { lappend v "[llength [chaos_message_rows]] rows before the drop" }
+        if {[chaos last-ack] >= [chaos sent-count]} { lappend v "all of it was acked" }
+        chaos drop
+        chaos_wait_ready 2
+        chaos_wait_acked
+        ::chaos::settle ::chaos c
+        if {[llength [chaos_message_rows]] != 120} { lappend v "[llength [chaos_message_rows]] rows after it" }
+        # (In the store it stands where it came the second time.)
+        lappend v {*}[chaos_check -waits 1 -skip inbound]
+        chaos_report $seed $v
+    } -result {}
+
 # -- the store from scratch -----------------------------------------------------
 
 test chaos-store-reload {a file-backed store after a burst, sends and a drop reopens to the same rows the client saw} \

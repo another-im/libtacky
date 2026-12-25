@@ -1641,10 +1641,14 @@ test omemo-client-legacy-key-exchange-is-a-notice-once {a peer's OMEMO 0.3 key e
 # A 0.3 message from romeo's device handle $h (device $dev), which has
 # learnt juliet's keys, fed to the client.
 proc ::test::omemoclient::legacyFrom {h text} {
+    c conn feed [legacyMsg $h $text]
+    settleClient
+}
+proc ::test::omemoclient::legacyMsg {h text} {
     variable JFULL; variable JBARE; variable ROMEO
     set r [$h encrypt legacy [list $JBARE] [encoding convertto utf-8 $text]]
     if {[dict get $r status] ne "ok"} { error "romeo cannot encrypt: $r" }
-    c conn feed [j message -from $ROMEO/garden -to $JFULL -type chat \
+    j message -from $ROMEO/garden -to $JFULL -type chat \
             -id m[incr ::test::omemoclient::seq] {
         j #as-is [::xmpp::client::omemo::encToNode [dict get $r enc]]
         j encryption -ns urn:xmpp:eme:0 \
@@ -1652,8 +1656,7 @@ proc ::test::omemoclient::legacyFrom {h text} {
         j body -body "I sent you an OMEMO encrypted message but your client\
             doesn't support OMEMO."
         j stanza-id -ns urn:xmpp:sid:0 -id sid-$::test::omemoclient::seq -by $JBARE
-    }]
-    settleClient
+    }
 }
 
 test omemo-client-legacy-devices-of-one-peer-are-one-notice {two devices of a peer that write to us in new OMEMO 0.3 sessions in one connection give one notice, for the first} \
@@ -1782,6 +1785,115 @@ test omemo-client-a-rolled-back-chain-message-reads-again \
         ::test::omemoclient::settleClient
         list $lost [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
     } -result {first {first second third}}
+
+# A message that waits in memory for its sender's list (HoldUnlisted) is in the
+# store too, from the burst that acks it. $how the process went on: killed (its
+# memory gone), or the burst that read it rolled back.
+proc ::test::omemoclient::held {} { [c store] module_prefix [c account_id] omemo_held "" }
+foreach how {killed rolled-back} {
+test omemo-client-a-held-message-outlives-$how \
+    {a key exchange from a device its sender's list does not name yet, held and acked, a later message filed: it is read once all the same, at the time it came} \
+    {*}$::test::omemoclient::common -body [string map [list @HOW@ $how] {
+        ::test::omemoclient::up
+        set h [::test::omemoclient::romeoDevice 4343]
+        ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV] {}
+        ::test::omemoclient::romeoLearnsJuliet legacy
+        ::test::omemoclient::learnJuliet $h legacy
+        ::test::omemoclient::legacyFrom $::R "listed"
+        set at [tacky::clock microseconds]
+        # (The list asked for is not answered before settleClient.)
+        c conn feed [::test::omemoclient::legacyMsg $h "from the new one"]
+        update idletasks
+        set out [list [expr {[llength [::test::omemoclient::held]] / 2}]]
+        c conn feed [::test::omemoclient::legacyMsg $::R "later"]
+        update idletasks
+        lappend out [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]
+        ::test::omemoclient::romeoLists [list $::test::omemoclient::RDEV 4343] {}
+        if {"@HOW@" eq "killed"} {
+            foreach v {HeldUnlisted InboundListAt} { set [c omemo info vars $v] {} }
+            c conn fire_disconnect lost
+            ::test::omemoclient::up
+        } else {
+            set db [[c store] db]
+            [c store] hold
+            c omemo ReplayUnlisted $::test::omemoclient::ROMEO legacy
+            if {[llength [::test::omemoclient::held]]} { error "still held" }
+            $db commit_hook {expr 1}
+            catch {[c store] settle}
+            $db commit_hook {}
+            c RolledBack
+        }
+        ::test::omemoclient::settleClient
+        set stamp ""
+        foreach r [c message messagestore rows $::test::omemoclient::ROMEO] {
+            if {[dict get $r body] eq "from the new one"} { set stamp [dict get $r timestamp] }
+        }
+        lappend out [lsort [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]] \
+            [expr {$stamp ne "" && abs($stamp - $at) < 5000000}] [::test::omemoclient::held]
+    }] -result {1 {listed later} {{from the new one} later listed} 1 {}}
+}
+
+# The store fails one message after its key was used (client.tcl StoreFailed):
+# the ratchet's step goes back with it, and the second delivery opens. $first:
+# the failing one is the key exchange itself.
+foreach {what mode first} {a-chain-message legacy 0 a-key-exchange legacy 1 an-omemo-2-message v2 0} {
+test omemo-client-the-store-fails-$what-and-it-reads-when-it-comes-again \
+    {the store is locked for one read as a message is filed, its key used already: delivered again it opens, and so does the next one} \
+    {*}$::test::omemoclient::common -body [string map [list @MODE@ $mode @FIRST@ $first] {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers @MODE@
+        ::test::omemoclient::romeoLearnsJuliet @MODE@
+        if {!@FIRST@} {
+            c conn feed [::test::omemoclient::romeoSends "zero" @MODE@]
+            ::test::omemoclient::settleClient
+        }
+        set m1 [::test::omemoclient::romeoSends "first" @MODE@]
+        mock_rename ::tacky_messagestore reconcile reconcile.real
+        mock_proc ::tacky_messagestore reconcile {args} { error "database is locked" }
+        catch {c conn feed $m1}
+        mock_rename ::tacky_messagestore reconcile {}
+        mock_rename ::tacky_messagestore reconcile.real reconcile
+        ::test::omemoclient::settleClient
+        set out [list [c ackHeld] [lsearch [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO] first]]
+        c conn feed $m1
+        ::test::omemoclient::settleClient
+        c conn feed [::test::omemoclient::romeoSends "second" @MODE@]
+        ::test::omemoclient::settleClient
+        lappend out [lrange [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO] end-1 end]
+    }] -result {1 -1 {first second}}
+}
+
+# Let go of for good (StoreFailed's other end), the key's step is taken back
+# all the same: with the fault row out of the way, what it keeps still opens.
+foreach {what mode} {a-chain-message legacy an-omemo-2-message v2} {
+test omemo-client-the-store-lets-go-of-$what-and-its-key-is-not-spent \
+    {a failure that does not pass, its key used already: a fault row, acked, and the stanza it keeps can still be opened} \
+    {*}$::test::omemoclient::common -body [string map [list @MODE@ $mode] {
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers @MODE@
+        ::test::omemoclient::romeoLearnsJuliet @MODE@
+        c conn feed [::test::omemoclient::romeoSends "zero" @MODE@]
+        ::test::omemoclient::settleClient
+        set m1 [::test::omemoclient::romeoSends "first" @MODE@]
+        mock_rename ::tacky_messagestore reconcile reconcile.real
+        mock_proc ::tacky_messagestore reconcile {args} { error "database disk image is malformed" }
+        catch {c conn feed $m1}
+        mock_rename ::tacky_messagestore reconcile {}
+        mock_rename ::tacky_messagestore reconcile.real reconcile
+        ::test::omemoclient::settleClient
+        set rows [c message messagestore rows $::test::omemoclient::ROMEO]
+        set out [list [c ackHeld] [llength [lmap r $rows {
+            if {[dict getdef [dict getdef $r notice {}] type ""] ne "fault" && ![dict exists $r fault]} continue
+            set r
+        }]] [lsearch [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO] first]]
+        [[c store] db] eval {DELETE FROM chat_message WHERE raw_xml <> '' AND body = ''}
+        c conn feed $m1
+        ::test::omemoclient::settleClient
+        lappend out [lindex [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO] end]
+        ::tacky_messagestore TakeFaults
+        set out
+    }] -result {0 1 -1 first}
+}
 
 test omemo-client-omemo-2-key-exchange-is-no-notice {a peer's OMEMO 2 key exchange is no notice} \
     {*}$::test::omemoclient::common -body {
