@@ -26,7 +26,8 @@
 # over 64 buckets by the first byte of SHA-256(ns 0x00 key) modulo 64, one
 # item each (b00..b3f); item `head` lists each bucket's last write and the
 # SHA-256 of its plaintext, so a connect reads the head and then only the
-# buckets that changed (at most 8 per request). A resumed stream reads
+# buckets that changed (at most 8 per request, or the whole node when more
+# did and one answer holds it: OneAnswer). A resumed stream reads
 # nothing, PEP events bring each change, unless the stream went down while
 # the connect's read was on its way: its answers are dropped, so the
 # resume reads the store again.
@@ -1129,7 +1130,7 @@ tacky::type tacky_sync {
         if {[catch {
             $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
                 j items -node $Node { j item -id head }
-            }] -command [mymethod OnHeadRead $serial]
+            }] -command [mymethod SignersIn $serial [mymethod OnHeadRead $serial]]
         } err]} {
             jlog inform "sync: the $Tier tier's read could not be asked: $err"
         }
@@ -1274,15 +1275,21 @@ tacky::type tacky_sync {
         if {[dict size $UnreadBids] || $HeadUnread} { return 1 }
         set now [$self OwnTrusts]
         dict for {bid dev} $Unverified {
-            if {[$self JudgedBy $now $dev] ne [dict getdef $Judged $bid ""]} { return 1 }
+            lassign [dict getdef $Judged $bid ""] code was
+            if {[$self JudgedBy $now $dev $code] ne $was} { return 1 }
         }
         return 0
     }
 
     # What an item signed by DEV is judged by, TRUSTS being OwnTrusts: blind
     # trust and whether it holds, the device's own trust and key, and whether
-    # it is on our list at all.
-    method JudgedBy {trusts dev} {
+    # it is on our list at all. One left out only as the user did not
+    # verify its signer (CODE UNVERIFIED, Open) is judged by whether they
+    # did: the keys of our other devices coming in change nothing of it.
+    method JudgedBy {trusts dev code} {
+        if {$code eq "UNVERIFIED"} {
+            return [list [expr {[lindex [dict getdef $trusts $dev ""] 0] eq "trusted"}] [$self Listed $dev]]
+        }
         list [dict getdef $trusts "" ""] [dict getdef $trusts $dev ""] [$self Listed $dev]
     }
 
@@ -1365,6 +1372,13 @@ tacky::type tacky_sync {
         set id [xsearch $itemNode -get @id]
         set enc [::xmpp::client::pte::find $itemNode]
         if {$enc eq ""} { error "not sealed" }
+        # Told by the signer's name alone, its key asked of nobody: not this
+        # device, and not one the user verified, which has a key here.
+        if {$Signer eq "verified" && [set by [$self SignerOf $itemNode]] ne "" && $by ne [$self Dev]
+                && $by ni [$self VerifiedOwn]} {
+            return -code error -errorcode {TACKY_PTE_SEAL UNVERIFIED} \
+                "signed by a device of ours the user has not verified"
+        }
         if {$Signer eq "usable"} {
             lassign [$client pte_seal openPte $Node $id $enc] ts text
         } else {
@@ -1384,6 +1398,28 @@ tacky::type tacky_sync {
             set OpenedTs $ts
         }
         return $text
+    }
+
+    # An answer of the read $serial handed to NEXT once the keys of the
+    # devices of ours that signed what it holds are in, or could not be had
+    # (omemo OwnKeys). At a sign-in an item was judged before its signer's
+    # key came: unreadable, so the whole tier was read, and read again for
+    # every key that did come. Not on a tier only a verified device signs: a
+    # device whose key is not here is none (Open).
+    method SignersIn {serial next stanza} {
+        if {$serial != $ReadSerial} return
+        set devs {}
+        if {$Signer eq "usable" && [xsearch $stanza -get @type] ne "error"} {
+            foreach itemNode [xsearch $stanza pubsub items item] {
+                set dev [$self SignerOf $itemNode]
+                if {[string is entier -strict $dev] && $dev ni $devs} { lappend devs $dev }
+            }
+        }
+        if {[llength $devs] && ![catch {$client omemo handle} h] && $h ne ""} {
+            $h OwnKeys $devs [list {*}$next $stanza]
+        } else {
+            {*}$next $stanza
+        }
     }
 
     method OnHeadRead {serial stanza} {
@@ -1418,10 +1454,7 @@ tacky::type tacky_sync {
         set HeadUnverified [dict exists $Unverified head]
         if {$HeadUnread || $headless || $HeadUnverified} {
             # No head to go by: every bucket of the node, at once.
-            set Fetching [list *]
-            $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
-                j items -node $Node
-            }] -command [mymethod OnBucketsRead $serial [list *]]
+            $self FetchNode
             return
         }
         $self MergeHead $remote 1
@@ -1440,12 +1473,42 @@ tacky::type tacky_sync {
             $self ReadDone
             return
         }
+        if {[llength $want] > $FETCH_BATCH && $ReadTries < 2 && [$self OneAnswer $remote]} {
+            $self FetchNode
+            return
+        }
         for {set i 0} {$i < [llength $want]} {incr i $FETCH_BATCH} {
             set ids [lrange $want $i [expr {$i + $FETCH_BATCH - 1}]]
             $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
                 j items -node $Node { foreach id $ids { j item -id $id } }
-            }] -command [mymethod OnBucketsRead $serial $ids]
+            }] -command [mymethod SignersIn $serial [mymethod OnBucketsRead $serial $ids]]
         }
+    }
+
+    # The whole node in one request.
+    method FetchNode {} {
+        set Fetching [list *]
+        $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
+            j items -node $Node
+        }] -command [mymethod SignersIn $ReadSerial [mymethod OnBucketsRead $ReadSerial [list *]]]
+    }
+
+    # Whether the buckets the head LINES name surely fit one stanza (1 MiB,
+    # tacky-core MAX_STANZA_BYTES), sealed and with a key for each of our
+    # devices in every one. A device that has none of them then reads the
+    # node at once rather than FETCH_BATCH at a time: Prosody scans a node's
+    # list for each id it is asked for, a second for a store of 64 buckets
+    # and a tenth of that for all of them.
+    method OneAnswer {lines} {
+        set devs 8
+        catch { incr devs [llength [[$client omemo handle] trust_list -jid [$client bare]]] }
+        set bytes 0
+        dict for {bid l} $lines {
+            # An unverified bucket's line says nothing of its size.
+            set size [expr {[dict get $l sha] eq "" ? 4096 : [dict get $l size]}]
+            incr bytes [expr {$size * 4 / 3 + 800 + 150 * $devs}]
+        }
+        expr {$bytes <= $::tacky_sync::ONE_ANSWER_BYTES}
     }
 
     method Unopened {opts why what bid itemNode} {
@@ -1453,7 +1516,7 @@ tacky::type tacky_sync {
         if {$code eq "REFUSED" || ($code eq "UNVERIFIED" && $Signer eq "verified")} {
             # Never merged; counts as absent (TakeBucket, OnHeadRead).
             dict set Unverified $bid [$self SignerOf $itemNode]
-            dict set Judged $bid [$self JudgedBy [$self OwnTrusts] [dict get $Unverified $bid]]
+            dict set Judged $bid [list $code [$self JudgedBy [$self OwnTrusts] [dict get $Unverified $bid] $code]]
             # Not waiting to be sealed to us any more: nothing held back.
             if {$bid eq "head"} { set HeadUnread 0 } else { dict unset UnreadBids $bid }
             $self Readable $bid
@@ -2330,5 +2393,7 @@ namespace eval ::tacky_sync {
     # again, and how many reads a session makes before it is taken as
     # failed (ReadOverdue).
     variable READ_WAIT_MS 30000
+    # A tier estimated no larger than this is read in one answer (OneAnswer).
+    variable ONE_ANSWER_BYTES 786432
     variable READ_TRIES 3
 }

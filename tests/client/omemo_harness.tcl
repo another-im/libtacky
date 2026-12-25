@@ -34,6 +34,11 @@ package require tacky::omemo 0.2
 package require tacky::omemov2standin
 package require tcltest
 
+# The fake server answers no archive query unless a test does, so a client's
+# catch-up never ends here: the warm-up fetches that wait for its end
+# (omemo.tcl WarmBundles) go at once. test_omemo_warmup.tcl has them wait.
+set ::xmpp::client::omemo::WARM_HOLD_MS 0
+
 tacky::type omemo_test_client {
     option -jid -default ""
     # What the client calls itself (backend's -client-name): the default device label.

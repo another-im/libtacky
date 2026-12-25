@@ -263,6 +263,7 @@ tacky::type tacky_pte_seal {
         # those as <TrustList> for our JID, or <BlindTrust>).
         $client bus subscribe $self omemo:<TrustList> [mymethod OnTrustList]
         $client bus subscribe $self omemo:<BlindTrust> [mymethod ScheduleCheck]
+        $client bus subscribe $self omemo:<SelfReady> [mymethod ScheduleCheck]
     }
 
     destructor {
@@ -753,6 +754,11 @@ tacky::type tacky_pte_seal {
     method CheckRecipients {} {
         set CheckToken ""
         if {!$Up} return
+        # Keys of our own devices still to come (a sign-in's, all at once
+        # after the catch-up): looked at when they are in (<SelfReady>),
+        # not once for each, a pass reading every node each time.
+        set h [$self OmemoHandle]
+        if {$h ne "" && [$h WarmingOwn]} return
         $self AskMissingKeys
         if {$Pass ne ""} {
             set Again 1
