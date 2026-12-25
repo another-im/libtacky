@@ -904,4 +904,32 @@ test guard-a-device-let-off-its-block-reads-the-next-line \
         list [lindex [::mgx::bodies e $::mgx::ROMEO] end] [expr {"not for e" in [::mgx::bodies e $::mgx::ROMEO]}]
     } -result {{for e too} 0}
 
+test guard-what-was-changed-offline-outlives-the-process \
+    {a line, its correction and a reaction to romeo's line made with no stream, a retraction of another of ours, and a reaction set and taken back; the process ends and another reads the store: all goes at its connect, the correction behind the line it corrects, and nothing is left to go} \
+    {*}$::mgx::common -body {
+        ::mgx::both
+        set gone [c message send -chat $::mgx::ROMEO -body "to go"]
+        ::mgx::pump
+        d message send -chat $::mgx::JULIET -body "romeo's"
+        ::mgx::pump
+        set his [dict get [lindex [::mgx::rows c $::mgx::ROMEO] 1] timestamp]
+        ::mgx::offline c
+        set ts [c message send -chat $::mgx::ROMEO -body "ofline"]
+        c message edit -chat $::mgx::ROMEO -id [row_id_of c $::mgx::ROMEO $ts] -body "offline"
+        c message react -chat $::mgx::ROMEO -id [row_id_of c $::mgx::ROMEO $his] -emoji 👍
+        c message retract -chat $::mgx::ROMEO -id [row_id_of c $::mgx::ROMEO $gone]
+        foreach n {1 2} { c message react -chat $::mgx::ROMEO -id [row_id_of c $::mgx::ROMEO $his] -emoji 🎉 }
+        set out [c matrix KeyCount job]
+        # What a process that starts anew has: the rows alone.
+        foreach v {SendQ SendBusy} { set [lindex [c matrix info vars $v] 0] [dict create] }
+        foreach v {Ns Sub St} { set [lindex [c matrix info vars $v] 0] [dict create] }
+        c matrix Load
+        set ::mgx::Wire {}
+        ::mgx::up c
+        ::mgx::settle
+        lappend out [lmap r [::mgx::rows d $::mgx::JULIET] { list [dict get $r body] [dict get $r retracted] }] \
+            [::mgx::reactionsOn d $::mgx::JULIET] [c matrix KeyCount job] \
+            [lmap r [::mgx::rows c $::mgx::ROMEO] { dict get $r server_status }]
+    } -result {3 {{{} 1} {romeo's 0} {offline 0}} {{} 👍 {}} 0 {{} {} {}}}
+
 cleanupTests

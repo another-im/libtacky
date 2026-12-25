@@ -104,6 +104,8 @@
 #                         withheld}
 #   asked/<dev>/<room>/<sid>  when a device of our own that is not verified
 #                         asked for that session's key (KeepAsked)
+#   job/<oid>             a correction, a reaction or a retraction of ours
+#                         that has not gone yet {chat job} (Enqueue)
 #   refiled               1 once the lines an older version left waiting for
 #                         nothing were filed as pending again (Refile)
 #   react/<event>         the reactions to an event {mxid {key evid ...}}
@@ -3247,8 +3249,17 @@ tacky::type tacky_matrix {
         return ""
     }
 
-    # message.tcl RetrySend: the same id again, re-encrypted.
+    # message.tcl RetrySend: the same id again, re-encrypted, and after it
+    # what an earlier process still had to say about it (KeptGo).
     method Resend {msg} {
+        set chat [dict get $msg chat_jid]
+        $self ResendLine $msg
+        if {[$self KeyCount job]} {
+            $self KeptGo $chat
+            $self Pump $chat
+        }
+    }
+    method ResendLine {msg} {
         set chat [dict get $msg chat_jid]
         set oid [dict get $msg own_id]
         foreach job [dict getdef $SendQ $chat {}] {
@@ -3532,6 +3543,7 @@ tacky::type tacky_matrix {
             if {[dict getdef $job react ""] ne [list $target $key]} continue
             if {$i > 0 || ![dict getdef $SendBusy $chat 0]} {
                 dict set SendQ $chat [lreplace $q $i $i]
+                $self Del job/[dict get $job oid]
                 return 0
             }
             dict set Unwanted [list $target $key] 1
@@ -4219,8 +4231,50 @@ tacky::type tacky_matrix {
     # =====================================================================
 
     method Enqueue {chat job} {
+        # A correction, a reaction or a retraction has no row that says it is
+        # still to go, as a line has: it is kept until it went (Done).
+        if {[dict get $job kind] eq "edit" || [dict getdef $job type ""] in {m.reaction m.room.redaction}} {
+            $self Put job/[dict get $job oid] [dict create chat $chat job $job]
+        }
         dict lappend SendQ $chat $job
         $self Pump $chat
+    }
+
+    # The kept jobs of a process that ended before they went, of CHAT ("" for
+    # every chat), in the order they were made, each behind the line of ours
+    # it is about: a chat's wait where that line is still to be sent again
+    # (Resend, once the archive has been asked for it).
+    method KeptGo {{chat ""}} {
+        set held [dict create]
+        foreach k [lsort -command [myproc ByMade] [$self Keys job/*]] {
+            set e [$self Get $k]
+            set c [dict get $e chat]
+            set job [dict get $e job]
+            if {($chat ne "" && $c ne $chat) || [dict exists $held $c]} continue
+            set q [dict getdef $SendQ $c {}]
+            if {[lsearch -exact [lmap j $q { dict get $j oid }] [dict get $job oid]] >= 0} continue
+            set row [$self JobTarget $c $job]
+            if {$row ne "" && [dict get $row own_id] ne "" && [dict get $row server_status] in {pending uploading}
+                    && [lsearch -exact [lmap j $q { dict get $j oid }] [dict get $row own_id]] < 0} {
+                dict set held $c 1
+                continue
+            }
+            dict lappend SendQ $c $job
+        }
+    }
+    proc ByMade {a b} {
+        set n {k { regexp {([0-9]+)(?:\.([0-9]+))?$} $k -> t i; list $t [expr {$i eq "" ? 0 : $i}] }}
+        lassign [apply $n $a] at ai
+        lassign [apply $n $b] bt bi
+        expr {$at != $bt ? ($at < $bt ? -1 : 1) : $ai - $bi}
+    }
+    # The row a kept job is about, "" when it is not here.
+    method JobTarget {chat job} {
+        set ms [list $client message messagestore]
+        if {[dict get $job kind] eq "edit"} { return [{*}$ms rowByOwnId $chat [dict get $job target_oid]] }
+        if {[dict getdef $job retracts ""] ne ""} { return [{*}$ms rowAt $chat [dict get $job retracts]] }
+        if {[dict getdef $job react ""] ne ""} { return [{*}$ms rowByTarget $chat [lindex [dict get $job react] 0]] }
+        return ""
     }
 
     method Pump {chat} {
@@ -4236,6 +4290,7 @@ tacky::type tacky_matrix {
         set q [dict getdef $SendQ $chat {}]
         set i [lsearch -exact $q $job]
         if {$i >= 0} { dict set SendQ $chat [lreplace $q $i $i] }
+        if {[$self Has job/[dict get $job oid]]} { $self Del job/[dict get $job oid] }
         # (A file that failed behind the head leaves the head at its work.)
         if {$i == 0} { dict set SendBusy $chat 0 }
         if {$why ne "" && [dict get $job kind] in {message file location}} {
@@ -6929,7 +6984,8 @@ tacky::type tacky_matrix {
         $self AskDue
         $self RefileSoon
         # What was written with no stream, in the chats that need no gateway
-        # (a gateway's are Start's).
+        # (a gateway's are Start's), and by a process before this one.
+        $self KeptGo
         foreach chat [dict keys $SendQ] { if {![$self IsMatrix $chat]} { $self Pump $chat } }
     }
 
