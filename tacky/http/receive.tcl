@@ -39,10 +39,11 @@ proc ::tacky::http::Readable {t} {
 # (a redirect, or the body next). Waits for more while a head is not whole.
 proc ::tacky::http::ReadHead {t eof} {
     variable HEAD_BOUND
+    variable HEAD_END
     variable MAX_INTERIM
     while 1 {
         set buf [Get $t buf]
-        set end [string first \r\n\r\n $buf]
+        set end [string first $HEAD_END $buf]
         if {$end < 0} {
             if {[string length $buf] > $HEAD_BOUND} { Abort "response head too large" }
             if {$eof} { Abort "no response" }
@@ -241,7 +242,7 @@ proc ::tacky::http::Consume {t bytes eof} {
 
 # Body BYTES to the sink, counted against the bound before they are kept.
 proc ::tacky::http::Sink {t bytes} {
-    if {$bytes eq ""} return
+    if {![string length $bytes]} return
     Received $t [string length $bytes]
     if {[Get $t sink] eq "file"} {
         if {[catch {puts -nonewline [Get $t out] $bytes} err]} {

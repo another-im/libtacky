@@ -132,4 +132,36 @@ test perf-f03-a-chunked-body-stays-bytes \
             pending=[string match "value is a bytearray*" $pending]
     } -result {same=1 end=more data=1 pending=1}
 
+# The pieces of the body as Sink holds them when it counts them.
+proc pf_piece args {
+    upvar 1 bytes piece
+    lappend ::pf_pieces [string match "*no string representation*" [::tcl::unsupported::representation $piece]]
+}
+
+test perf-a-body-into-memory-stays-bytes \
+    {no piece of an answer kept in memory is made a text of on its way there: one of bytes past ASCII cost six times the rest of its way} \
+    -setup {
+        reset_events
+        set ::pf_pieces {}
+        trace add execution ::tacky::http::Received enter pf_piece
+        set h [::tacky::http::open -command record]
+    } -body {
+        set out {}
+        # Several of each: how much of a body comes with its head is chance.
+        foreach kind {bytes chunked} {
+            for {set i 0} {$i < 8} {incr i} {
+                ::tacky::http::start $h [list id $kind$i method GET url [loopback_url /$kind/100000]]
+                set answer [wait_done $kind$i]
+                lappend out [list $kind [dict get $answer status] [string length [dict get $answer body]]]
+            }
+            lappend out [lsort -unique $::pf_pieces]
+            set ::pf_pieces {}
+        }
+        lsort -unique $out
+    } -cleanup {
+        trace remove execution ::tacky::http::Received enter pf_piece
+        ::tacky::http::close $h
+        loopback_stop
+    } -result {1 {bytes 200 100000} {chunked 200 100000}}
+
 cleanupTests

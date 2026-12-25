@@ -24,6 +24,9 @@
 namespace eval ::tacky::http {
     # The end of a chunked body's line, as bytes (ChunkLine).
     variable CRLF_BYTES [binary format a2 \r\n]
+    # The end of a head, as bytes for the same reason (receive.tcl ReadHead):
+    # what came of the body with the head goes on as bytes.
+    variable HEAD_END [binary format a4 \r\n\r\n]
 }
 
 # The status line and headers of a head's TEXT (without the blank line),
