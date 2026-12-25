@@ -315,6 +315,8 @@ Fixed
 - Four more places where one message could keep the client busy are bounded: a link repeated in the text beside its preview, mentions
   beside many hidden ranges, meeting links beside many files, and, with `muc_legacy_mentions` on, a room full of nicks that begin with
   ours. (#157)
+- After a room's configuration changed, or it was made private while we were away, an error or a missing answer no longer counts as "still
+  open": messages and files wait for the room's word and never go out unencrypted on the old one. 1.5.0-rc1 has the fault too. (#158)
 
 Documentation
 - docs/out-of-standard.md: everything of ours that no XMPP standard describes, on one page for people: what it does, why, and what somebody
