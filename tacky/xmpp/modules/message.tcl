@@ -13472,6 +13472,10 @@ tacky::type tacky_message {
         # them at the send), which index the stored body the retry sends
         # as it is.
         lassign [RowThread $dbRow] thread threadParent
+        # A poll, and its close, is kept by the archives (polls.tcl send).
+        if {$dbRow ne "" && [dict getdef $dbRow poll ""] ne ""} {
+            dict set more outside [concat [dict getdef $more outside {}] [list [j store -ns urn:xmpp:hints]]]
+        }
         # A XEP-0382 spoiler stays one.
         set more [SpoilerMore $dbRow $more]
         # A row waiting on its link preview goes when it is there
