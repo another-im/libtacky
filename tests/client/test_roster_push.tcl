@@ -319,6 +319,24 @@ test roster-preapprove-after-the-servers-own-features {Prosody's shape: pre-appr
         list $before [llength [$::_client.conn get_written]] [dict get $p tag] [xsearch $p -get @type] [xsearch $p -get @to]
     } -result {1 1 presence subscribed bob@example.com}
 
+test roster-add-answers-a-request-that-waits {a server without pre-approval (Openfire): adding somebody whose request was told and waits approves it too, once; adding one who did not ask approves nothing, and one denied nothing either} \
+    {*}$roster_common \
+    -body {
+        $::_client.conn set_features {}
+        set out {}
+        foreach {who asks deny} {bob 1 0 carol 0 0 dave 1 1} {
+            set jid $who@example.com
+            if {$asks} { $::_client.conn feed [j presence -type subscribe -from $jid] }
+            if {$deny} { tacky roster deny -acc user@example.com -jid $jid }
+            $::_client.conn clear
+            tacky roster add -acc user@example.com -jid $jid
+            lappend out [lmap st [$::_client.conn get_written] {
+                if {[dict get $st tag] ne "presence"} continue
+                xsearch $st -get @type }]
+        }
+        set out
+    } -result {{subscribed subscribe} subscribe subscribe}
+
 test roster-preapprove-refused-without-the-feature {a server that did not advertise pre-approval is sent nothing and the call fails (3.4.1)} \
     {*}$roster_common \
     -body {

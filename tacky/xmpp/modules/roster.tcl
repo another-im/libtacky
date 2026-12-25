@@ -871,6 +871,10 @@ tacky::type tacky_roster {
         $self item {*}[dict remove $args -nick -status -preauth]
         if {[$self PreapproveOnAdd $jid]} {
             $client write [j presence -type subscribed -to $jid]
+        } elseif {[info exists AskedAt($jid)]} {
+            # Their request, told to the host, waits for our answer, and a
+            # server without pre-approvals has no other way to hear it.
+            $self Grant $jid
         }
         $self subscribe -jid $jid {*}[dict remove $args -jid -acc -name -groups]
     }
