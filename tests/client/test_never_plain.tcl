@@ -447,4 +447,17 @@ foreach {on enc} {1 omemo 0 {}} {
     } -result [list $enc [if {!$on} {list "an early word"}]]
 }
 
+test never-plain-a-line-queued-offline-before-the-switch {a line typed in the clear with no stream, which the session holds; the chat is put under OMEMO: it comes off the session's queue and waits to go encrypted} \
+    {*}$common -body {
+    $::_client omemo set_enabled -jid bob@example.com -value 0
+    $::_client conn clear
+    tacky message send -acc $acc -chat bob@example.com -body "typed offline"
+    set oid [xsearch [lindex [np_messages] end] -get @id]
+    $::_client conn clear
+    $::_client omemo set_enabled -jid bob@example.com -value 1
+    update
+    list [expr {[list $oid bob@example.com] in [$::_client.conn get_withdrawn]}] \
+        [dict get [lindex [$::_client message messagestore rows bob@example.com] end] encryption] [llength [np_messages]]
+} -result {1 omemo 0}
+
 cleanupTests

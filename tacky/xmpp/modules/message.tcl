@@ -8617,10 +8617,17 @@ tacky::type tacky_message {
     method OnOpenpgpSwitchedOn {args} {
         set jid [dict get $args -jid]
         $self RecallClear $jid
+        $self RecallRows $jid
+    }
+    # The rows of $jid's chat that have not left and may not go as they were
+    # written, now that it is encrypted: again, as it is.
+    method RecallRows {jid} {
         foreach msg [$self PendingSends all] {
             set chatJid [dict get $msg chat_jid]
             set oid [dict get $msg own_id]
-            if {[SignalPeer $chatJid] ne $jid || ![$self NotOpenpgp $chatJid [dict get $msg encryption]]} continue
+            if {[SignalPeer $chatJid] ne [SignalPeer $jid]
+                    || (![$self NotOpenpgp $chatJid [dict get $msg encryption]]
+                        && ([dict get $msg encryption] ne "" || ![$self EncryptsNow $chatJid $oid]))} continue
             if {[$self IsWired $oid]} {
                 if {$Live || [catch {$client conn withdraw $oid $chatJid} n] || !$n} continue
                 $self ClearWired $oid
@@ -12824,7 +12831,10 @@ tacky::type tacky_message {
         }
     }
     method OnOmemoEnabled {args} {
-        if {!$Live && [string is true -strict [dict get $args -value]]} { $self RecallClear [dict get $args -jid] }
+        if {![string is true -strict [dict get $args -value]]} return
+        set jid [dict get $args -jid]
+        if {!$Live} { $self RecallClear $jid }
+        $self RecallRows $jid
     }
 
     # The change $id can not go: undone, and over.
