@@ -48,6 +48,7 @@ set ::test::callsomemo::env [tacky_env -mock conn -capture-emit 1 \
                   -username juliet -password pass -resource balcony
                   -owner ::tacky} \
     -extra-setup {
+        calls_plain_domains montague.lit
         mockrtc::reset
         omemo_fake_server create srv
         calls_omemo_probe create probe -client c

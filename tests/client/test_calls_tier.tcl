@@ -250,6 +250,7 @@ test calltier-incoming-call-end-to-end {a propose rings, is answered without an 
         c.conn clear
         c.conn feed [calls_jmi_in propose tk-t1 $::PEER]
         set rang [tier_jmi_written]
+        calls_domain_answers [calls_domain_question] server
         c.conn clear
         c.calls accept -sid tk-t1
         set answered [tier_jmi_written]
@@ -271,6 +272,59 @@ test calltier-incoming-call-end-to-end {a propose rings, is answered without an 
             [tier_events] [dict get [lrange [lindex [calls_events] end] 1 end] -outcome] \
             [tier_records] [c calls live_count]
     } -result {{{ringing tk-t1 0}} {{proceed tk-t1 0}} session-accept {1 0} none 7 {<Incoming> <Security> <Active> <Ended>} ended {{user@test.example.com peer@example.com ended success}} 0}
+
+# A call to this device, up to our description's going out; the question its
+# caller's domain was asked.
+proc tier_answered {sid} {
+    c.conn clear
+    c.conn feed [calls_jmi_in propose $sid $::PEER]
+    set id [calls_domain_question]
+    c.calls accept -sid $sid
+    c.conn feed [tier_initiate $sid $::PEER [list [tier_plain_fp]]]
+    tier_answer_extdisco
+    mockrtc::fire [dict get [calls_state] $sid pc] localDescription sdp $::TIER_SDP sdpType answer
+    return $id
+}
+# How many emoji the call shows, and its gateway, in the last <Security> and in the list.
+proc tier_shown {} {
+    set d [lrange [lindex [lsearch -all -inline -index 0 [calls_events] <Security>] end] 1 end]
+    set row [lindex [c.calls list] 0]
+    list [llength [dict get $d -sas]] [llength [dict get $d -sas_emoji]] [dict get $d -gateway] \
+        [llength [dict get $row sas_emoji]] [dict get $row gateway]
+}
+
+test calltier-a-gateways-user-shows-no-sas-of-ours {a gateway's user rings the locked phone: no emoji of ours, which would cover the leg to the gateway alone, but the gateway's when they come, whichever comes first, they or its domain's answer} \
+    {*}$tier_env -body {
+        set out {}
+        foreach {sid first} {tk-g1 domain tk-g2 emoji} {
+            calls_forget_domains
+            set id [tier_answered $sid]
+            set sas [j iq -type set -from $::PEER -to user@test.example.com/res -id gs-$sid {
+                j jingle -ns urn:xmpp:jingle:1 -action session-info -sid $sid {
+                    j sas -ns https://ns.another.im/jingle/gateway-sas/0 -network telegram { foreach e {A B C D} { j emoji -body $e } }
+                }
+            }]
+            lappend out [tier_shown]
+            if {$first eq "domain"} { calls_domain_answers $id gateway } else { c.conn feed $sas }
+            lappend out [tier_shown]
+            if {$first eq "domain"} { c.conn feed $sas } else { calls_domain_answers $id gateway }
+            lappend out [tier_shown]
+            c.conn feed [tier_terminate $sid $::PEER]
+        }
+        set out
+    } -result {{0 0 {} 0 {}} {0 0 telegram 0 telegram} {0 4 telegram 4 telegram} {0 0 {} 0 {}} {0 0 {} 0 {}} {0 4 telegram 4 telegram}}
+
+test calltier-no-sas-while-nobody-says-what-the-peer-is {the caller's domain has not answered, or answers that it cannot now: no emoji; it says it is a server, or refuses the question for good: ours} \
+    {*}$tier_env -body {
+        lmap what {none wait server cancel} {
+            calls_forget_domains
+            set id [tier_answered tk-n-$what]
+            if {$what ne "none"} { calls_domain_answers $id $what }
+            set shown [tier_shown]
+            c.conn feed [tier_terminate tk-n-$what $::PEER]
+            set shown
+        }
+    } -result {{0 0 {} 0 {}} {0 0 {} 0 {}} {7 7 {} 7 {}} {7 7 {} 7 {}}}
 
 test calltier-live-count-counts-every-call-not-over {live_count is 1 while a call rings and is answered, and 0 once it is over} \
     {*}$tier_env -body {
