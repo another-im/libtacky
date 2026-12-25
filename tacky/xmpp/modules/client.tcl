@@ -2737,6 +2737,7 @@ tacky::type tacky_client {
             foreach c [$message messagestore ownChats] {
                 if {[string first ? $c] < 0} { lappend known $c }
             }
+            if {[$self has chatmail]} { lappend known {*}[$self chatmail Familiar] }
         } err]} {
             jlog inform "call inbox: whom the stranger rule admits is not known, the call tier tells of everyone: $err" -obj $self
             set strangers 1

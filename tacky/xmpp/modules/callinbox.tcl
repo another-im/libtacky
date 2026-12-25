@@ -592,7 +592,8 @@ proc ::tacky::callinbox::notice {stanza ownJid carbon} {
 #                   admits (`admit`), so the next call-tier client knows
 #                   them too
 #   gateways {H ...}  a bare domain JID in the roster at to or both (a
-#                   transport we are registered with, XEP-0100)
+#                   transport we are registered with, XEP-0100); their
+#                   users are no strangers, but a mail gateway's (`sealed`)
 #   domains {H ...}  the bare domains that are no strangers (issue #141):
 #                   message.tcl KnownDomains, our own domain and its
 #                   subdomains needing no entry. Left out where they were
@@ -818,7 +819,9 @@ proc ::tacky::callinbox::stranger {hints bare ownJid} {
         return [expr {[hint_key $salt $bare] ni [dict get $hints domains]}]
     }
     set domain [string range $bare [expr {$at + 1}] end]
-    if {[hint_key $salt $domain] in [dict getdef $hints gateways {}]} { return 0 }
+    # A mail gateway (`sealed`) vouches for nobody (message.tcl IsStranger).
+    set h [hint_key $salt $domain]
+    if {$h in [dict getdef $hints gateways {}] && $h ni [dict getdef $hints sealed {}]} { return 0 }
     expr {![llength [room_hint $hints $bare]]}
 }
 
@@ -1109,6 +1112,8 @@ proc ::tacky::callinbox::tell {stanza ownJid carbon hints} {
     }
     set from [jid norm [jid bare [xsearch $stanza -get @from]]]
     if {![dict getdef $hints strangers 0] && [stranger $hints $from $ownJid]
+            && !([sealed_caller $hints $from]
+                && [xsearch $stanza mail -ns https://ns.another.im/mail/0 -get @contact] in {true 1})
             && !($kind in {pm groupchat invite} && [dict getdef $hints anyroom 0])} {
         if {$kind ne "invite" || ![string match {*\?join} [dict get $n chat]]} { return "" }
         # The full tier asks an unknown room what it is where the inviter

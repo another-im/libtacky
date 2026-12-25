@@ -206,7 +206,7 @@ proc ::cg::caught {args} {
 }
 
 test chatmail-a-fellow-member-is-no-stranger-in-the-group {
-    with messages_from_strangers off, carol, whom we have never written to, is in a group bob made: what she writes in it is shown there, live, from the archive, large (by url, also when the first fetch fails) and with her receipt; her mail to us alone, one in the group signed by another key, and one of a group we are not in leave nothing
+    with messages_from_strangers off, carol, whom we have never written to, is in a group bob made: what she writes in it is shown there, live, from the archive, large (by url, also when the first fetch fails) and with her receipt; her mail to us alone, one in the group signed by another key, and one of a group we are not in leave nothing but one question about her
 } {*}$::mf::common -body {
     ::cg::hello
     c setting set -key messages_from_strangers -value 0
@@ -253,7 +253,7 @@ test chatmail-a-fellow-member-is-no-stranger-in-the-group {
     lappend out [llength [c message messagestore rows [::mf::contact c carol@example.com]]] \
         [llength [c message messagestore rows zyxwvutsrqp@delta.example.net?join]] \
         [llength [lsort -unique [lmap r [::cg::rows c $::cg::Room] { dict get $r body }]]]/[llength [::cg::rows c $::cg::Room]]
-} -result {{start live} {archived {archived, large}} large large 1 {large, later} 0 read 0 0 7/7}
+} -result {{start live} {archived {archived, large}} large large 1 {large, later} 0 read 1 0 7/7}
 
 test chatmail-a-fellow-member-is-made-no-contact {
     with messages_from_strangers off the name of a member we have no chat with is not told to the gateway, which would make her a contact and a request of hers; let in, her next mail's name is
@@ -300,7 +300,7 @@ test chatmail-a-fellow-member-kept-out-gets-no-receipt {
 } -result {bob@example.org {bob@example.org carol@example.com} {start {carol 0} {bob 0} {carol 1} {bob 1}} 0}
 
 test chatmail-what-was-dropped-teaches-when-it-comes-again {
-    with strangers kept out carol, a member of a group of ours, writes to us alone and starts a group of her own: dropped; let in later, the archive brings both again and they are taken whole: her key, by which we can answer, and the group with its members
+    with strangers kept out carol, a member of a group of ours, writes to us alone and starts a group of her own: dropped, with one question about her; let in later, the archive brings both again and they are taken whole: her key, by which we can answer, and the group with its members
 } {*}$::mf::common -body {
     ::cg::hello
     c setting set -key messages_from_strangers -value 0
@@ -319,7 +319,7 @@ test chatmail-what-was-dropped-teaches-when-it-comes-again {
     lappend out [::cg::bodies c $carol] [expr {[dict get [c chatmail Peer carol@example.com] public_key] ne ""}] \
         [::cg::fail { c message send -chat $carol -body "hello carol" }] \
         [::cg::bodies c zyxwvutsrqp@delta.example.net?join] [::cg::members c zyxwvutsrqp]
-} -result {0 {{to you}} 1 ok {{new group}} {ann@example.net bob@example.org carol@example.com}}
+} -result {1 {{to you}} 1 ok {{new group}} {ann@example.net bob@example.org carol@example.com}}
 
 test chatmail-a-removal-as-core-states-it {
     carol removed: the mail goes to her too, but To names who is left and Chat-Group-Past-Members her, removed later than she was added though both were in one second (chat.rs:3469-3490 MAX(add_timestamp+1, now)); the next mails go on saying so, for 60 days (mimefactory.rs:668)

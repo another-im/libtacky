@@ -325,7 +325,7 @@ test securejoin3-while-we-were-away {
 } -result {{1 1} 0}
 
 test securejoin3-strangers-with-the-code-get-through {
-    with messages_from_strangers off who has the code of an open invite is answered and ends verified; a sealed mail under a secret of nobody's is nothing
+    with messages_from_strangers off who has the code of an open invite is answered and ends verified; a sealed mail under a secret of nobody's is not answered and only asks about its sender
 } {*}$::mf::common -body {
     ::mf::up
     ::mf::keys
@@ -336,7 +336,7 @@ test securejoin3-strangers-with-the-code-get-through {
     e chatmail join -code $code
     ::mf::pump
     lappend out [::sj::verified]
-} -result {0 0 {1 1}}
+} -result {0 1 {1 1}}
 
 test securejoin3-another-device-of-ours-sees-nothing {
     a device without the invite or the join: neither the joiner's request, nor our own sealed mail sent by the other device, is a row or answered
