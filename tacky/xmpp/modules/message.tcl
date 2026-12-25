@@ -2841,9 +2841,16 @@ tacky::type tacky_message {
         } elseif {$forward} {
             $self SweepProvenHoles $acc
             if {[dict getdef $acc anchorTs ""] ne ""} { $self WalkFrontier clear }
-            $messagestore transaction {
-                $self LostFound "" [dict getdef $acc lost ""]
-                $self HeldStill
+            # A fault of ours in the new start is no reason to leave the walk
+            # without its end: the old start stays then, for the next walk.
+            if {[catch {
+                $messagestore transaction {
+                    $self LostFound "" [dict getdef $acc lost ""]
+                    $self HeldStill
+                }
+            } err opts]} {
+                if {[$messagestore StorageError $err $opts]} { return -options $opts $err }
+                $messagestore Fault "the start of what is held" $err $opts
             }
         }
         if {$complete && [dict exists $acc run]
