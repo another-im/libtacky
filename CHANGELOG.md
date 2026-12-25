@@ -1,5 +1,144 @@
 # Changes
 
+## 1.5.0-rc2 — 2026-12-25
+
+The second release candidate of 1.5: faults mended, one option for encrypted
+rooms, and a smaller default build. **A build now carries OMEMO alone unless
+told otherwise** (the first entry): whoever builds libtacky and wants Matrix,
+OTR, LiveKit or OpenPGP names them. The feature freeze stands.
+
+Breaking
+- **A build carries OMEMO alone unless told otherwise.** Up to
+  1.5.0-rc1 every protocol was on by default. Now Olm and Megolm (Matrix),
+  OTR, MTProto (Telegram-style secret chats), the LiveKit client (MUX voice
+  channels), OpenPGP, and what follows them, MatrixRTC and Delta Chat, are
+  built only when named: `WITH_OLM=1 WITH_OTR=1 WITH_MTPROTO=1
+  WITH_LIVEKIT=1 WITH_OPENPGP=1` gives the set as it was. Media and
+  one-to-one Jingle calls are in every default build as before. A host
+  that builds libtacky itself and wants one of them must say so; `library
+  version` says what the library it runs on carries. The schema is the same.
+- **Three replies that were one string are objects now**, as their data
+  always was: over JSON they arrived as the text of a Tcl dict. In Tcl
+  nothing changes.
+  - `file slot`: `{put_url, get_url, headers, max_file_size, content_type}`
+    (type `FileSlot`), `headers` a flat list of names and values, as
+    `message upload_slot` answers it. A host that took the string apart reads
+    the fields instead.
+  - `chats mute` and `chats unmute`: the policy that holds now, the same
+    object `notify get` answers (`NotifyGetReply`). A host that ignored the
+    reply has nothing to do.
+
+Added
+- `push set_target` and `push set_public_target` take `-sealedMentions 1`
+  (off unless asked): a mention inside an OMEMO 2 or Megolm message is
+  invisible to the server, so an encrypted room set to "mentions only" got no
+  push for one. With the option every message of such a room is pushed marked
+  quiet, and `push decrypt_envelope` answers `fetch` true: the host shows
+  nothing for it, connects, and lets `notify <Notify>` tell a mention. The
+  server learns nothing it did not know. It costs a wake for each push, and a
+  locked phone is told nothing before it is unlocked.
+
+Fixed
+- A device of the user's own that they had not verified could shut their
+  verified devices out of what those share among themselves: trust decisions,
+  chats' encryption choices, privacy choices, the Matrix cross-signing keys
+  and the OpenPGP key. Once one own device was verified, another's copy on
+  the server was skipped and never put right, and the verified devices took
+  the store for empty. They now put their own copy back when they connect and
+  when the user verifies a device.
+- Nothing new is made over keys that are there but cannot be read: no second
+  set of Matrix cross-signing keys, and no key backup against the user's
+  "off", in the session that meets such a copy.
+- Signing in was slow on an account with many devices of its own: the list of
+  their trust was made anew at every change, for each of them over all their
+  Matrix bindings, and once per signer of every sealed item; and while the
+  sync store held one item it had refused, each new list made it read its
+  whole verified tier again. The devices are now found by an index, and the
+  tier is read again only when the trust or the key of a refused signer
+  changed. On an account of about forty devices the library's own work at a
+  sign-in fell to about a third; most of what is left is waiting for the
+  server.
+  So with dozens of own devices a sign-in to Prosody can still take ten
+  seconds and more: 14.9 s became 13.8, 9.7 became 7.1.
+- **A line written just after a room's service crashed and came back is no longer failed.** The room refuses it as from somebody outside
+  while this device still thinks it is in; a gateway's and a MUX room's words for it were taken for a fault of the message itself. The
+  line stays pending now, the room is asked at once whether it has us, and if not it is joined again and the line goes once. If it has
+  us, the refusal was meant for the message, which fails with the room's words as before. The same when the server says that the room's
+  service is not there. A line is held so three
+  times at most, then it fails. A room that has just taken us is not joined again within a minute.
+- **A room the user leaves while it is out is not joined again by itself**, and a message waiting for it fails with a word. The same when
+  its bookmark is removed or its autojoin is switched off, here or on another device, and after a kick or a ban, until somebody joins it.
+- **A message that mentions you in a MUX channel you never opened on this device now shows up.** With the channel's notifications at
+  "mentions only" the service sends just those messages, and libtacky dropped them for a channel it did not know, or told
+  `message <Mentioned>` and kept nothing. They are filed and told as `<New>` with `mentions_me` 1, so the chat has its last line and its
+  counts, at the time it was said when it waited for the device. For such a channel `<Mentioned>` comes only when the message could not be
+  filed; for other rooms nothing changes.
+- **A new device reads the old OpenPGP messages once it has the key.** What it
+  read before (with OpenPGP off, or without the account's key) stayed "cannot
+  be read" after `ox restore`, also when the chat was fetched again. Now those
+  rows open where they stand, with their edits, reactions and retractions, by
+  themselves and a few at a time, whether the key comes by the code, from
+  another device or with OpenPGP turned on. A host has nothing to call: each
+  is `message <Edited>`, a receipt or an edit that is no message of its own
+  `<Removed>`, each batch one `<CatchupDone>`; none is alerted for that was
+  already told of as unreadable. Rows filed by earlier versions are asked for
+  in the server's archive once more.
+- A device that had already made an OpenPGP key of its own (`ox ensure -new 1`)
+  opens the old messages too: `ox restore` with the earlier key's code is still
+  refused there (`OTHER_KEY`) and the device keeps its key, but what was sealed
+  to the earlier one opens in the same way. So after that error look at the
+  chat again before telling the user that nothing came of it.
+- Neither the log nor `error <Background>` can carry the OpenPGP secret key or
+  its backup code when an error comes up while a key is backed up or restored.
+- Very many old OpenPGP messages open over several sessions, each going on
+  where the last stopped.
+- `ox restore` answers `{OX NO_BACKUP}` only where the server says that there
+  is no backup. One that could not be looked for is an error with the server's
+  words and no code word (`{OX OFFLINE}` when the stream was lost), so do not
+  tell the user then that there is none.
+- `ox ensure`, `ox backup` and `ox restore` still under way when OpenPGP is
+  turned off are answered with an error; they never were.
+- The account's OpenPGP key reaches a device the user verified also when
+  OpenPGP (or Delta Chat) is turned on there afterwards. `ox status` said
+  `elsewhere` and `ox ensure` asked for the backup code until the next
+  sign-in, with the key already in the device's store.
+- OpenPGP turned off while an answer from the server is on its way raises no
+  error any more.
+- Delta Chat messages a device read while Delta Chat was off there open once it is turned on, the key is there and the account is connected.
+- They open also in a chat with very much in the server's archive, over
+  several sessions if need be, and such a chat holds up no other.
+- A call started less than two minutes before Delta Chat is turned on rings
+  then, as after any sign-in.
+- In a Delta Chat group a message read late no longer puts an earlier key of a
+  member back in place of a newer one.
+- A call to a Delta Chat contact whose mail was refused went on ringing here
+  until it ran out. It now ends at once as failed.
+- In a Delta Chat group, a member you had added without ever writing to them
+  (known from another group) could not leave: their own word on it was
+  ignored, and they stayed in the list here.
+- **An anonymous sign-in over SASL2 says its empty first message as XEP-0388 writes it**, an `<initial-response/>` with no text. It said
+  "=", which is RFC 6120's way in `<auth/>` alone and still goes there; a server that holds to the text, Openfire's coming SASL2 for one,
+  refused it with `incorrect-encoding`.
+- **In a browser a Delta Chat message over about 48 kB opens, and ours goes.**
+  Its ciphertext travels by link, and a browser worker refused both ways ("no
+  transfer backend"): a contact's stayed "waiting" for good. It is now moved
+  as a sealed file (`-transfer-sealed 1`), as Matrix's files are: the page
+  gets ciphertext alone, by the `file <Transfer>` it answers already.
+- **What a member writes in a Delta Chat group is shown though they are no
+  contact.** With `messages_from_strangers` off (the default) such lines were
+  dropped without a word, live and from the archive. They are now judged by
+  the signature once opened: a member's, in that group, is shown. What the
+  same person writes to the account alone is a stranger's as before.
+- A Delta Chat text over 128 Ki characters is shown with a last line that says
+  so and how long the whole was; it was cut without a word, and lost whole
+  when one very long line followed a short one.
+- A Delta Chat file whose message was taken back or deleted here before the
+  file came leaves no bytes on the disk.
+
+Tests
+- The gate builds the default set too, as a third lane beside the two with
+  every protocol.
+
 ## 1.5.0-rc1 — 2026-12-24
 
 The first release candidate of 1.5, and its feature freeze: from here on only
