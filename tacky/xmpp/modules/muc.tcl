@@ -9121,8 +9121,10 @@ tacky::type tacky_muc {
                 break
             }
         }
+        set archived $id
         if {$id eq ""} { set id [xsearch $inner -get @id] }
-        set key $room|$id|[xsearch $inner body -get body]
+        set author [jid resource [xsearch $inner -get @from]]
+        set key $room|$id|$author|[xsearch $inner body -get body]
         if {$key in $MentionsTold} return
         lappend MentionsTold $key
         if {[llength $MentionsTold] > 256} { set MentionsTold [lrange $MentionsTold end-127 end] }
@@ -9132,12 +9134,12 @@ tacky::type tacky_muc {
         catch {set ts [$client message FromServerClock $ts]}
         if {$ts eq "" || $ts > $now} { set ts $now }
         # Told already, by a push, the call tier or an earlier run.
-        set alert [dict create jid $room ts $ts mention 1 id [xsearch $inner -get @id] server_id $id]
+        set alert [dict create jid $room ts $ts mention 1 id [xsearch $inner -get @id] \
+            server_id $archived nick $author]
         if {![catch {$client notify ToldBefore $alert} told] && $told} return
         catch {$client notify ToldAdd $alert}
-        set nick [jid resource [xsearch $inner -get @from]]
         set body [string range [xsearch $inner body -get body] 0 1023]
-        $self emit message <Mentioned> -jid $room -id $id -nick $nick -body $body -timestamp $ts
+        $self emit message <Mentioned> -jid $room -id $id -nick $author -body $body -timestamp $ts
     }
 
     # -- XEP-0463 MUC Affiliations Versioning (since 1.2.0) ---------------

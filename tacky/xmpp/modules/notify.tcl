@@ -142,9 +142,11 @@ tacky::type tacky_notify {
     variable Told {}
     variable ToldRead 0
     variable ToldSealed {}
+    variable SealedAt {}
     variable ToldSalt ""
     # Of Told, what is still to be written (ToldWrite).
     variable ToldNew {}
+    variable ToldSoon 0
     typevariable ToldMax 2000
     typevariable ToldIdsMax 1000
     # How far back a catch-up's sweep looks for one never told.
@@ -908,12 +910,33 @@ tacky::type tacky_notify {
         set new 0
         foreach id $opts(-ids) {
             if {$id eq "" || [string length $id] > 1024} continue
-            set known [expr {[dict exists $Told $chat\n$id] || [$self ToldBySealed $chat $id $id 0]}]
+            set known [$self ToldKnown $chat $id]
             $self ToldPut $chat\n$id 1 ""
             if {!$known} { incr new }
         }
         $self ToldWrite
         return $new
+    }
+
+    # Whether the host names by ID in CHAT a message known as told. A sender's
+    # id told of longer ago (SameIdUs) is another message's by now: the entry
+    # goes to its row's name, and the id is free.
+    method ToldKnown {chat id} {
+        set key $chat\n$id
+        set now [tacky::clock microseconds]
+        if {[dict exists $Told $key]} {
+            lassign [dict get $Told $key] at _ was
+            if {$was eq $id || $now - $at <= [SameIdUs]} { return 1 }
+            $self ToldAside $key
+        }
+        $self ToldBySealed [dict create jid $chat ts $now id $id server_id $id mention 0]
+    }
+
+    # How long one id of a sender's is taken for one message where no row says
+    # so: as long as the store takes it (messagestore IsDuplicate).
+    proc SameIdUs {} {
+        if {[info exists ::tacky_messagestore::SameIdUs]} { return $::tacky_messagestore::SameIdUs }
+        return 43200000000
     }
 
     # A chat as every tier names it: a room by its bare JID.
@@ -937,20 +960,87 @@ tacky::type tacky_notify {
             set cs [$client cget -call-store]
             if {$cs ne ""} {
                 set jid [jid bare [$client cget -jid]]
-                set ToldSealed [dict getdef [::tacky::callinbox::told $cs $jid] rung {}]
+                set kept [::tacky::callinbox::told $cs $jid]
+                set ToldSealed [dict getdef $kept rung {}]
+                set SealedAt [dict getdef $kept sent_at {}]
                 set ToldSalt [dict getdef [::tacky::callinbox::hints $cs $jid] salt ""]
             }
         }
     }
 
-    method ToldBySealed {chat sid id mention} {
+    # The keys the call tier's record may have ALERT's message under: by the
+    # archive's id; and by the sender's, which it may use again, where that was
+    # told no longer than SameIdUs before this message's stamp and no other
+    # message has met it since (Told).
+    method SealedKeys {alert} {
+        set chat [ToldChat [dict get $alert jid]]
+        set id [dict getdef $alert id ""]
+        set keys [list [::tacky::callinbox::told_key $ToldSalt $chat [dict getdef $alert server_id ""] ""]]
+        set own [::tacky::callinbox::told_key $ToldSalt $chat "" $id]
+        if {$own ne "" && [$self SealedIs $own $alert $id]} { lappend keys $own }
+        return $keys
+    }
+    method SealedIs {key alert id} {
+        if {![dict exists $ToldSealed $key]} { return 0 }
+        set at [dict getdef $SealedAt $key ""]
+        set met [dict getdef $Told [ToldChat [dict get $alert jid]]\n$id {}]
+        if {[llength $met] && ($at eq "" || [lindex $met 0] / 1000000 >= $at)} {
+            return [$self ToldIs $met $alert $id]
+        }
+        if {$at eq ""} { return [$self ToldFirst $alert $id 0] }
+        set at [expr {$at * 1000000}]
+        expr {[dict get $alert ts] <= $at + [SameIdUs] && [$self ToldFirst $alert $id $at]}
+    }
+
+    method ToldBySealed {alert} {
         if {![dict size $ToldSealed]} { return 0 }
-        foreach key [list [::tacky::callinbox::told_key $ToldSalt $chat $sid ""] \
-                [::tacky::callinbox::told_key $ToldSalt $chat "" $id]] {
+        foreach key [$self SealedKeys $alert] {
             if {$key ne "" && [dict exists $ToldSealed $key]
-                    && ([dict get $ToldSealed $key] || !$mention)} { return 1 }
+                    && ([dict get $ToldSealed $key] || ![dict get $alert mention])} { return 1 }
         }
         return 0
+    }
+
+    # Whether ENTRY, kept under KEY (an archive's id, a sender's, `@` and a
+    # row's stamp), is of the message ALERT is of. A sender may use its id
+    # again, for another message: the row tells two apart, the store having
+    # judged what is a copy (messagestore IsDuplicate), then the archive's ids
+    # where both have one, and in a room the occupant's nick. What the host
+    # named has no row yet: it is the first message under the id, of that time
+    # by its own stamp, and is bound to it then (ToldBefore).
+    method ToldIs {entry alert key} {
+        lassign $entry at _ was _ row nick
+        set sid [dict getdef $alert server_id ""]
+        set ts [dict get $alert ts]
+        if {$was ne "" && $was eq $sid} { return 1 }
+        if {$nick ne "" && [ToldNick $alert] ni [list "" $nick]} { return 0 }
+        if {$row eq $ts || $key eq "@$ts"} { return 1 }
+        if {$was ne "" && $sid ne ""} { return 0 }
+        if {$row eq ""} {
+            return [expr {$key eq $sid || $ts <= $at + [SameIdUs] && [$self ToldFirst $alert $key $at]}]
+        }
+        set jid [dict get $alert jid]
+        if {[$self Store rowAt $jid $row] ne "" && [$self Store rowAt $jid $ts] ne ""} { return 0 }
+        expr {abs($ts - $row) <= [SameIdUs]}
+    }
+
+    # Whether no row before ALERT's has the sender's ID, of those that may have
+    # been told AT: a sweep meets the newest first.
+    method ToldFirst {alert id at} {
+        set ts [dict get $alert ts]
+        set from [expr {$at - [SameIdUs]}]
+        foreach row [$self Store rowsByTarget [dict get $alert jid] $id] {
+            set t [dict get $row timestamp]
+            if {[dict getdef $row origin_id ""] eq $id && $t < $ts && $t >= $from} { return 0 }
+        }
+        return 1
+    }
+
+    # The nick of the occupant ALERT's message is from, "" in a chat of two.
+    proc ToldNick {alert} {
+        if {[dict exists $alert nick]} { return [dict get $alert nick] }
+        if {![string match {*\?join} [dict get $alert jid]]} { return "" }
+        jid resource [dict getdef $alert from ""]
     }
 
     # Whether the message ALERT is of was told: as naming us, where it does.
@@ -960,13 +1050,23 @@ tacky::type tacky_notify {
         set sid [dict getdef $alert server_id ""]
         set id [dict getdef $alert id ""]
         set mention [string is true -strict [dict getdef $alert mention 0]]
-        foreach key [list $sid $id [if {$sid eq "" && $id eq ""} {string cat @[dict get $alert ts]}]] own {0 1 0} {
+        dict set alert mention $mention
+        foreach key [list $sid $id @[dict get $alert ts]] {
             if {$key eq "" || ![dict exists $Told $chat\n$key]} continue
-            lassign [dict get $Told $chat\n$key] _ asMention was
-            if {$own && $was ne "" && $sid ne "" && $was ne $sid} continue
-            if {$asMention || !$mention} { return 1 }
+            set entry [dict get $Told $chat\n$key]
+            if {![$self ToldIs $entry $alert $key]} continue
+            # Met: it is this message's from here on.
+            $self ToldPut $chat\n$key [lindex $entry 1] $sid [dict get $alert ts] [ToldNick $alert]
+            $self ToldWriteSoon
+            if {[lindex $entry 1] || !$mention} { return 1 }
         }
-        $self ToldBySealed $chat $sid $id $mention
+        if {![$self ToldBySealed $alert]} { return 0 }
+        if {$id ne "" && $id ne $sid} {
+            $self ToldTake $chat\n$id $alert
+            $self ToldPut $chat\n$id $mention $sid [dict get $alert ts] [ToldNick $alert]
+            $self ToldWriteSoon
+        }
+        return 1
     }
 
     method ToldAdd {alert} {
@@ -975,31 +1075,83 @@ tacky::type tacky_notify {
         set sid [dict getdef $alert server_id ""]
         set id [dict getdef $alert id ""]
         set mention [string is true -strict [dict getdef $alert mention 0]]
-        if {$sid ne ""} { $self ToldPut $chat\n$sid $mention $sid }
-        if {$id ne "" && $id ne $sid} { $self ToldPut $chat\n$id $mention $sid }
-        if {$sid eq "" && $id eq ""} { $self ToldPut $chat\n@[dict get $alert ts] $mention "" }
+        set keys [lmap key [lsort -unique [list $sid $id]] { if {$key eq ""} continue; set key }]
+        if {![llength $keys]} { set keys [list @[dict get $alert ts]] }
+        foreach key $keys {
+            $self ToldTake $chat\n$key $alert
+            $self ToldPut $chat\n$key $mention $sid [dict get $alert ts] [ToldNick $alert]
+        }
+        $self ToldWriteSoon
+    }
+
+    # In the commit that files the messages, where one is open; else one for
+    # all told in this turn.
+    method ToldWriteSoon {} {
         if {![dict size $ToldNew]} return
-        # In the commit that files the messages, where one is open; else one
-        # for all told in this turn.
         if {![catch {[$client store] holding} open] && $open} {
             $self ToldWrite
-        } elseif {[dict size $ToldNew] <= 2} {
+        } elseif {!$ToldSoon} {
+            set ToldSoon 1
             tacky::clock after idle [list catch [mymethod ToldWrite]]
         }
     }
 
-    method ToldPut {key mention sid} {
-        if {[lindex [dict getdef $Told $key {}] 1] eq "1"} {
-            if {$mention && [lindex [dict get $Told $key] 2] in [list "" $sid]} return
-            set mention 1
+    # KEY's entry: when it was told, as a mention or not, the archive's id,
+    # "" (1.5 has a word there), the stamp ROW of its message and the
+    # occupant's NICK. "" is not known, as of one the host
+    # names, and leaves what was; with nothing new nothing is written.
+    method ToldPut {key mention sid {row ""} {nick ""}} {
+        lassign [dict getdef $Told $key {}] _ asMention wasSid how wasRow wasNick
+        if {[dict exists $Told $key] && $how ne "name"} {
+            if {$asMention eq "1"} { set mention 1 }
+            if {$sid eq ""} { set sid $wasSid }
+            if {$row eq ""} { set row $wasRow }
+            if {$nick eq ""} { set nick $wasNick }
+            if {$asMention eq $mention && $sid eq $wasSid && $row eq $wasRow} return
         }
-        set value [list [tacky::clock microseconds] $mention $sid]
+        set value [list [tacky::clock microseconds] $mention $sid "" $row $nick]
         dict unset Told $key
         dict set Told $key $value
         dict set ToldNew $key $value
     }
 
+    # KEY is to be ALERT's message's: another's under it is set aside.
+    method ToldTake {key alert} {
+        if {![dict exists $Told $key]} return
+        set id [string range $key [string first \n $key]+1 end]
+        if {![$self ToldIs [dict get $Told $key] $alert $id]} { $self ToldAside $key }
+    }
+
+    # The message told under KEY is known by its row alone from here on.
+    method ToldAside {key} {
+        set entry [dict get $Told $key]
+        set row [lindex $entry 4]
+        dict unset Told $key
+        if {$row eq ""} return
+        set aside [string range $key 0 [string first \n $key]]@$row
+        dict set Told $aside $entry
+        dict set ToldNew $aside $entry
+    }
+
+    # CHATJID's row at WAS is at TS now (message.tcl MoveRow).
+    method RowMoved {chatJid was ts} {
+        $self ToldLoad
+        if {![dict size $Told]} return
+        set chat [ToldChat $chatJid]
+        set row [$self Store rowAt $chatJid $ts]
+        foreach key [list [dict getdef $row server_id ""] [dict getdef $row origin_id ""] @$was] {
+            set entry [dict getdef $Told $chat\n$key {}]
+            if {$key eq "" || [lindex $entry 4] ne $was} continue
+            lset entry 4 $ts
+            if {$key eq "@$was"} { set key @$ts }
+            dict set Told $chat\n$key $entry
+            dict set ToldNew $chat\n$key $entry
+        }
+        $self ToldWriteSoon
+    }
+
     method ToldWrite {} {
+        set ToldSoon 0
         if {![dict size $ToldNew]} return
         set acc [$client account_id]
         set ops {}

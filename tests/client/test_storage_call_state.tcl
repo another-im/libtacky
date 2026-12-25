@@ -1342,6 +1342,40 @@ test closemain-told-by-the-call-tier-is-told-by-no-later-start \
         lappend out [$f message messagestore unreadCount bob@example.com]
     } -result {1 {{line 3}} 0 0 3}
 
+test closemain-the-call-tier-says-when-it-told-under-a-senders-id \
+    {a line told of while locked, the server naming none: the unlock tells it of no more, handed over again or not, and the record has when it was told, over a second lock too; of one with an archive id it needs none} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        t setting set -key messages_from_strangers -value 1
+        t setting set -key notify_delay_ms -value 0
+        callstate_ready alice@example.com
+        t storage close_main
+        closetest_capture
+        set c [callstate_ready alice@example.com]
+        set before [clock seconds]
+        set line {{n sid} { j message -from bob@example.com/x -to alice@example.com -type chat -id $n {
+            j body -body "line $n"
+            if {$sid ne ""} { j stanza-id -ns urn:xmpp:sid:0 -by alice@example.com -id $sid }
+        } }}
+        $c conn feed [apply $line 1 ""]
+        $c conn feed [apply $line 2 S2]
+        set out [list [llength [closetest_events notify <Sealed>]]]
+        foreach _ {1 2} {
+            t storage unlock -mainKey $K2
+            set f [callstate_ready alice@example.com]
+            $f conn feed [apply $line 1 ""]
+            update
+            $f notify OnCatchupDone -jid bob@example.com
+            set cs [$f cget -call-store]
+            set at [dict getdef [::tacky::callinbox::told $cs alice@example.com] sent_at {}]
+            lappend out [llength [closetest_events notify <Notify>]] [expr {[dict keys $at] eq [list \
+                [::tacky::callinbox::told_key [dict get [::tacky::callinbox::hints $cs alice@example.com] salt] bob@example.com "" 1]]
+                && [lindex $at 1] >= $before && [lindex $at 1] <= [clock seconds]}]
+            t storage close_main
+        }
+        set out
+    } -result {2 0 1 0 1}
+
 test closemain-what-changes-a-message-tells-nothing \
     {notify <Sealed> tells nothing of what changes a message already there -- a correction, a retraction (also moderated, also fastened), a reaction, each with a fallback body -- nor of a room's discussion history (a delay by the room); a room message delayed by anyone else is told, and a MUC/Sub event's wrapper tells nothing, so a room message is never counted twice} \
     -body {

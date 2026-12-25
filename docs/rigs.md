@@ -20,7 +20,8 @@ is on the machine; `EJABBERD_SERVER_IMAGE=` leaves them out. An older
 release: `XMPP_IMAGE=ghcr.io/processone/ejabberd:26.09`.
 
 `XMPP_APUSH=1` starts anotherim-server's own image instead, ejabberd's or
-Prosody's, with its push module on: `test_push_ours.tcl` runs there alone, and
+Prosody's, with its push module on: `test_push_ours.tcl` and
+`test_push_killed.tcl` (a phone killed while open) run there alone, and
 `test_push_wakes.tcl` on any of them. `RIG_RESTARTS=_build/restarts` lets a
 suite have the server started again.
 

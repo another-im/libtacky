@@ -1222,6 +1222,170 @@ test notify-told-the-same-senders-id-of-another-message \
             [$::_client notify ToldBefore [dict create jid bob@example.com ts 1 server_id s1 id same]]
     } -result {1 0 0}
 
+# Unread rows {BODY STAMP SID ID MENTION NICK}, each a row of its own whatever
+# the store takes for a copy by the id.
+proc notify_apart {chat args} {
+    foreach r $args {
+        lassign $r body ts sid id mention nick
+        if {$nick eq ""} { set nick x }
+        if {$mention eq ""} { set mention 0 }
+        set passing passing[incr ::notify_passing]
+        $::_client message messagestore store [list [dict create timestamp $ts chat_jid $chat \
+            from_jid [regsub {\?join$} $chat {}]/$nick body $body server_id $sid origin_id $passing own_id "" raw_xml "" \
+            server_status "" mentions_me $mention]]
+        [[$::_client store] db] eval {UPDATE chat_message SET origin_id=$id WHERE origin_id=$passing}
+    }
+}
+proc notify_ago {hours {n 0}} { expr {[clock microseconds] - $hours * 3600000000 + $n} }
+
+test notify-told-a-senders-id-stands-for-one-message \
+    {a bot numbers its posts from 1 every day and the server names none: each day's rings, once over sweeps and restarts} \
+    {*}$notify_common -body {
+        set out {}
+        foreach {body ago} {monday 48 tuesday 24 today 0} {
+            notify_apart alice@example.com [list $body [notify_ago $ago] "" 1]
+            foreach _ {1 2} {
+                notify_catchup_done alice@example.com
+                lappend out [notify_bodies]
+                notify_restart
+            }
+        }
+        set out
+    } -result {monday {} tuesday {} today {}}
+
+test notify-told-a-senders-id-twice-in-an-hour \
+    {two rows under one id are two messages however near, also where one was given its archive id since} \
+    {*}$notify_common -body {
+        set out {}
+        notify_apart alice@example.com [list one [set at [notify_ago 1]] "" 1]
+        notify_catchup_done alice@example.com
+        lappend out [notify_bodies]
+        notify_restart
+        $::_client message messagestore adoptArchiveId alice@example.com s1 1 alice@example.com/x one
+        notify_apart alice@example.com [list two [notify_ago 0] "" 1]
+        foreach _ {1 2} {
+            notify_catchup_done alice@example.com
+            lappend out [notify_bodies]
+            notify_restart
+        }
+        set out
+    } -result {one two {}}
+
+test notify-told-in-a-room-an-id-is-one-occupants \
+    {another occupant who writes under an id told already is told of, his mention too; the one the host named is the first under it, not the later one a sweep meets before it} \
+    {*}$notify_common -body {
+        set room room@muc.example.com?join
+        set out {}
+        notify_apart $room [list ann [notify_ago 1] "" r1 1 ann]
+        notify_catchup_done $room
+        lappend out [notify_bodies]
+        notify_restart
+        notify_apart $room [list bob [notify_ago 0] "" r1 1 bob]
+        notify_catchup_done $room
+        lappend out [notify_bodies]
+        notify_restart
+        $::_client notify told -chat $room -ids r2
+        notify_apart $room [list named [notify_ago 0] "" r2 1 ann] [list after [notify_ago 0 9] "" r2 1 bob]
+        foreach _ {1 2} {
+            notify_catchup_done $room
+            lappend out [notify_bodies]
+            notify_restart
+        }
+        set out
+    } -result {ann bob after {}}
+
+test notify-told-another-occupants-copy-of-an-id-with-no-row \
+    {an id told in a room is no other occupant's, where no row says so either} \
+    {*}$notify_common -body {
+        notify_restart
+        set of {{nick ts} { dict create jid room@muc.example.com ts $ts mention 1 id r1 server_id "" nick $nick }}
+        $::_client notify ToldAdd [apply $of ann [set at [notify_ago 0]]]
+        lmap nick {ann bob} { $::_client notify ToldBefore [apply $of $nick [expr {$at + 5}]] }
+    } -result {1 0}
+
+test notify-told-a-named-id-is-bound-to-what-meets-it \
+    {an id the host named before the message came silences that one alone, days old or with an archive id, and the next under it rings} \
+    {*}$notify_common -body {
+        set out {}
+        $::_client notify told -chat alice@example.com -ids {1 2}
+        notify_restart
+        notify_apart alice@example.com [list old [notify_ago 60] "" 1] [list named [notify_ago 0] s2 2]
+        notify_catchup_done alice@example.com
+        lappend out [notify_bodies]
+        notify_restart
+        notify_apart alice@example.com [list next [notify_ago 0 5] "" 1] [list next2 [notify_ago 0 6] s3 2]
+        foreach _ {1 2} {
+            notify_catchup_done alice@example.com
+            lappend out [lsort [notify_bodies]]
+            notify_restart
+        }
+        set out
+    } -result {{} {next next2} {}}
+
+test notify-told-a-named-id-that-never-came \
+    {an id named a day ago whose message is not here silences no message of today} \
+    {*}$notify_common -body {
+        notify_restart
+        $::_client notify told -chat alice@example.com -ids 1
+        set key "alice@example.com\n1"
+        set told [$::_client notify info vars Told]
+        dict set $told $key [lreplace [dict get [set $told] $key] 0 0 [notify_ago 24]]
+        notify_apart alice@example.com [list today [notify_ago 0] "" 1]
+        notify_catchup_done alice@example.com
+        notify_bodies
+    } -result today
+
+test notify-told-a-replay-of-a-lost-link \
+    {the server hands a message over again with no stamp of its own: one row, told once, also after a restart} \
+    {*}$notify_common -body {
+        notify_incoming hello 1
+        update
+        set out [list [notify_bodies]]
+        notify_restart
+        notify_incoming hello 1
+        update
+        notify_catchup_done alice@example.com
+        lappend out [notify_bodies]
+    } -result {hello {}}
+
+test notify-told-a-row-that-moves \
+    {a row told live and moved to its true time days back is told still, and the next under its id is not} \
+    {*}$notify_common -body {
+        notify_apart alice@example.com [list one [set at [notify_ago 0]] "" 1]
+        notify_catchup_done alice@example.com
+        notify_restart
+        $::_client message MoveRow alice@example.com $at [notify_ago 50]
+        update
+        set out [list [notify_bodies]]
+        notify_restart
+        notify_apart alice@example.com [list two [notify_ago 0] "" 1]
+        foreach _ {1 2} {
+            notify_catchup_done alice@example.com
+            lappend out [notify_bodies]
+            notify_restart
+        }
+        set out
+    } -result {{} two {}}
+
+test notify-told-by-the-call-tier-under-a-senders-id \
+    {what the call tier told under a sender's id is one message: the next day's rings, and so does a second beside it; a record without the time still knows its own} \
+    {*}$notify_common -body {
+        set chat alice@example.com
+        set out {}
+        foreach at [list [expr {[notify_ago 24] / 1000000}] ""] {
+            notify_restart
+            $::_client notify ToldLoad
+            set key [::tacky::callinbox::told_key SALT $chat "" 1$at]
+            set [$::_client notify info vars ToldSealed] [dict create $key 0]
+            set [$::_client notify info vars SealedAt] [expr {$at eq "" ? {} : [dict create $key $at]}]
+            set [$::_client notify info vars ToldSalt] SALT
+            notify_apart $chat [list told$at [notify_ago 24 -9] "" 1$at] [list beside$at [notify_ago 23] "" 1$at] [list today$at [notify_ago 0] "" 1$at]
+            notify_catchup_done $chat
+            lappend out [lmap b [notify_bodies] { regsub -all {[0-9]} $b {} }]
+        }
+        set out
+    } -result {{beside today} {beside today}}
+
 test notify-told-is-one-commit-a-turn-and-bounded \
     {a sweep's alerts are written with one submit; the record keeps the newest, in the store too; more ids than a request takes are refused} \
     {*}$notify_common -body {
