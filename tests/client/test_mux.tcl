@@ -1728,6 +1728,180 @@ test mux-leave-cut-short-is-found-at-the-next-start \
         list $state $held [end_presences $n ""] [end_left] [end_marks] $::server
     } -result {leaving {} {} {{proj left}} project project@mux.test.example.com}
 
+# What went to the wire since stanza N, in order: permissions, leave,
+# join:<room>, out:<room>.
+proc leave_wire {n} {
+    set out {}
+    foreach st [lrange [c.conn get_written] $n end] {
+        if {[dict get $st tag] eq "iq" && [TagOf $st] in {permissions leave}} { lappend out [TagOf $st]; continue }
+        if {[dict get $st tag] ne "presence" || [xsearch $st -get @to] eq ""} continue
+        lappend out [expr {[xsearch $st -get @type] eq "unavailable" ? "out" : "join"}]:[jid username [jid bare [xsearch $st -get @to]]]
+    }
+    return $out
+}
+
+# fake_run, the iqs of SKIP left unanswered.
+proc run_but {skip} {
+    set later {}
+    foreach round {1 2 3 4 5 6} {
+        foreach st [c.conn get_written] {
+            set id [xsearch $st -get @id]
+            if {[dict get $st tag] ne "iq" || $id in $::answered || [TagOf $st] ni $skip} continue
+            lappend ::answered $id
+            lappend later $id
+        }
+        fake_run
+    }
+    set ::answered [lmap id $::answered { if {$id in $later} continue; set id }]
+}
+
+# A new stream, everything answered but the room's <permissions/>: the
+# channels' autojoin waits for that. The number of stanzas before it.
+proc new_stream_asking {} {
+    c bus publish <Disconnect>
+    set ::ev(Left) {}
+    end_perms member
+    set n [llength [c.conn get_written]]
+    c bus publish <Ready>
+    run_but {permissions leave}
+    return $n
+}
+
+# A leave whose answer the stream lost.
+proc leave_cut_short {} {
+    c mux leave -room $::ROOM
+    foreach st [c.conn get_written] {
+        if {[dict get $st tag] eq "iq" && [TagOf $st] eq "leave"} { lappend ::answered [xsearch $st -get @id] }
+    }
+}
+
+test mux-leave-crossing-the-room's-answer-joins-nothing \
+    {a new stream asks the room whether we are a member and holds the channels' autojoin; the user leaves before that answer: the answer (member, from before the leave) joins no channel behind the <leave/>, which in an open room would be a new membership; with no leave it joins what was held} \
+    {*}$m2_env -body {
+        set out {}
+        foreach leave {1 0} {
+            end_setup
+            on leave {apply {{iq p} { ok }}}
+            set n [new_stream_asking]
+            lappend out [leave_wire $n]
+            if {$leave} { c mux leave -room $ROOM }
+            run_but {leave}
+            lappend out [leave_wire $n]
+            fake_run
+            lappend out [leave_wire $n] [end_left] [end_marks] [c mux MemberState $ROOM]
+        }
+        join $out \n
+    } -result {permissions
+permissions leave
+permissions leave
+{proj left}
+project
+
+permissions
+permissions join:proj.dev join:proj
+permissions join:proj.dev join:proj
+
+proj proj.dev proj.notes project
+member}
+
+test mux-leave-refused-joins-what-was-held \
+    {the same crossing, and the room refuses the leave: the user is in the lobby and the channels again} \
+    {*}$m2_env -body {
+        end_setup
+        on leave {apply {{iq p} { list error not-allowed }}}
+        set n [new_stream_asking]
+        c mux leave -room $ROOM
+        run_but {leave}
+        set mid [leave_wire $n]
+        fake_run
+        list $mid [leave_wire $n] [end_left] [c mux MemberState $ROOM]
+    } -result {{permissions leave} {permissions leave join:proj.dev join:proj} {} member}
+
+test mux-leave-cut-short-and-the-room-does-not-say \
+    {a leave the last stream never heard answered, and at the next the room's answer is nothing definite: the service may have taken the leave, so no channel is joined and the mark stays} \
+    {*}$m2_env -body {
+        end_setup
+        leave_cut_short
+        c bus publish <Disconnect>
+        on permissions {apply {{iq p} { list error service-unavailable }}}
+        set n [llength [c.conn get_written]]
+        c bus publish <Ready>
+        fake_run
+        list [leave_wire $n] [end_left] [c mux MemberState $ROOM]
+    } -result {permissions {} leaving}
+
+test mux-no-join-of-the-library's-own-while-a-leave-is-out \
+    {between the <leave/> and its answer nothing joins the room's channels by itself: another device's bookmark, a rejoin after the room put us out, a line's JoinSoon; another room's join is not held; a refusal joins them, the leave taken does not} \
+    {*}$m2_env -body {
+        set out {}
+        foreach answer {result {error not-allowed}} {
+            end_setup
+            end_perms member
+            on leave [list apply {{a iq p} { set a }} $answer]
+            c bookmarks Put [dict create jid $DEV name "" autojoin 0 nick me password "" extensions ""]
+            set n [llength [c.conn get_written]]
+            c mux leave -room $ROOM
+            c.conn feed [j message -type headline -from user@test.example.com {
+                j event -ns http://jabber.org/protocol/pubsub#event {
+                    j items -node urn:xmpp:bookmarks:1 {
+                        j item -id $DEV { j conference -ns urn:xmpp:bookmarks:1 -autojoin true }
+                    }
+                }
+            }]
+            c bookmarks RejoinAfterRemoval $ROOM 332
+            c bookmarks JoinSoon $DEV
+            run_but {leave}
+            lappend out [leave_wire $n] [c mux HoldsJoin project@mux.test.example.com]
+            fake_run
+            lappend out [leave_wire $n]
+        }
+        join $out \n
+    } -result {leave
+0
+leave
+leave
+0
+leave join:proj.dev join:proj}
+
+test mux-a-second-leave-refused-asks-what-we-are \
+    {the first leave was never answered and the room did not say; the second is refused, by which the room is still marked as being left: it is asked, and its word (member) joins the channels} \
+    {*}$m2_env -body {
+        end_setup
+        leave_cut_short
+        c bus publish <Disconnect>
+        on permissions {apply {{iq p} { list error service-unavailable }}}
+        c bus publish <Ready>
+        fake_run
+        end_perms member
+        on leave {apply {{iq p} { list error not-allowed }}}
+        set n [llength [c.conn get_written]]
+        c mux leave -room $ROOM
+        fake_run
+        list [leave_wire $n] [c mux MemberState $ROOM]
+    } -result {{leave permissions join:proj.dev join:proj} member}
+
+test mux-a-join-asked-after-a-lost-leave-is-a-membership \
+    {the leave's answer never comes and the user joins the room again: taken in, we are a member and nothing is held any more} \
+    {*}$m2_env -body {
+        end_setup
+        leave_cut_short
+        call join -room $ROOM
+        list [c mux MemberState $ROOM] [c mux HoldsJoin $DEV]
+    } -result {member 0}
+
+test mux-a-link's-join-answered-after-the-leave-enters-no-lobby \
+    {the native join of a link answered once the room was left again: no lobby presence goes behind the <leave/>} \
+    {*}$m2_env -body {
+        end_setup
+        on leave {apply {{iq p} { ok }}}
+        set n [llength [c.conn get_written]]
+        set ::told {}
+        c mux JoinByLink $ROOM tok me {lappend ::told ok} {lappend ::told}
+        c mux leave -room $ROOM
+        fake_run
+        list $::told [leave_wire $n] [c mux MemberState $ROOM]
+    } -result {{{The room was left}} leave {}}
+
 test mux-still-a-member-joins-after-the-answer \
     {at a new stream a room that still has us is asked once, its channels join by their bookmarks once it answered, and nothing is told} \
     {*}$m2_env -body {
