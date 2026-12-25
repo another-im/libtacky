@@ -1943,12 +1943,14 @@ test-lib:
 
 ## check-api: schema/tacky.schema.json against the Tcl modules, tacky::core::wire's
 ##   reply table and tacky/core/methods.tcl, the file generated from it
-##   (tools/api/api.py check)
+##   (tools/api/api.py check); and docs/out-of-standard.md against the
+##   https://ns.another.im/ names in the code (tools/out-of-standard.py)
 ## gen-api: rewrite tacky/core/methods.tcl from the schema. A program
 ##   embedding libtacky writes its own bindings with
 ##   `tools/api/api.py gen --ts FILE`, `--swift FILE` or `--rust FILE`.
 check-api:
 	@python3 $(TACKY_DIR)/tools/api/api.py check
+	@python3 $(TACKY_DIR)/tools/out-of-standard.py
 
 gen-api:
 	@python3 $(TACKY_DIR)/tools/api/api.py gen
