@@ -6112,16 +6112,21 @@ tacky::type tacky_muc {
         }
     }
 
+    # Whether two nicks are one as a server's resourceprep writes it: what it
+    # maps to nothing (an emoji's VS16 or ZWJ) out, the rest in NFKC.
+    proc SameNick {a b} {
+        expr {$a eq $b || [::jid::Nfkc [::jid::NickMapped $a]] eq [::jid::Nfkc [::jid::NickMapped $b]]}
+    }
+
     method OnPresenceError {roomJid nick stanza} {
         set errorType [dict get [stanza_error $stanza] condition]
 
         # A refusal of an earlier nick, whose join a join under another
         # nick superseded (and answered), is not the pending join's: that
         # one stands, and its self-presence finds the room tracked. The
-        # room answers from the nick as its resourceprep wrote it (an
-        # emoji's VS16 or ZWJ taken out): that is the same nick.
+        # room answers from the nick as its server writes it (SameNick).
         if {$nick ne "" && [info exists Rooms($roomJid)] && ![dict get $Rooms($roomJid) joined]
-                && [::jid::NickMapped $nick] ne [::jid::NickMapped [dict get $Rooms($roomJid) nick]]} {
+                && ![SameNick $nick [dict get $Rooms($roomJid) nick]]} {
             jlog debug "$roomJid: a refusal of the superseded nick $nick dropped"
             return
         }
@@ -6271,7 +6276,7 @@ tacky::type tacky_muc {
             set sid [xsearch $stanza -get @id]
             set ids [dict get $Rooms($roomJid) joinIds]
             if {$sid ne "" && [llength $ids] ? $sid ni $ids
-                    : ($nick ne [dict get $Rooms($roomJid) nick] && 210 ni $codes)} {
+                    : (![SameNick $nick [dict get $Rooms($roomJid) nick]] && 210 ni $codes)} {
                 jlog debug "$roomJid: a self-presence under $nick (id $sid) while joining as\
                     [dict get $Rooms($roomJid) nick]: an earlier join's, dropped"
                 # The room has us under that nick: the join pending is

@@ -68,3 +68,14 @@ foreach how {fresh disconnect} {
             list [::ms::wrote] [c muc IsKnown $::ms::ROOM] [c muc IsJoining other@muc.example.com]
         } -result {{} 0 1}
 }
+
+test muc-ends-join-nick-the-server-rewrites \
+    {our presence under the join's nick as the server writes it (no 210, no id) is the join's answer; under another it is not} \
+    {*}$::ms::env -body {
+        c muc join -jid $::ms::ROOM -nick "\uFF21nna"
+        ::ms::says $::ms::OPEN
+        c.conn feed [::ms::presence Bob self 1]
+        set r [c muc is_joined -jid $::ms::ROOM]
+        c.conn feed [::ms::presence Anna self 1]
+        lappend r [c muc is_joined -jid $::ms::ROOM] [c muc my_nick -jid $::ms::ROOM]
+    } -result {0 1 Anna}
