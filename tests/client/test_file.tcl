@@ -371,7 +371,7 @@ test file-slot-headers-allowlisted {only Authorization, Cookie and Expires are f
     lindex $::_slot 2
 } -result {Cookie session=abc expires 3600 Authorization {Bearer xyz}}
 
-test file-slot-error-yields-its-condition {a non-result slot reply yields no slot and the stanza error's condition} {*}$file_env -body {
+test file-slot-error-yields-its-condition {a non-result slot reply yields no slot and the stanza error's condition, with the service's words when it has some} {*}$file_env -body {
     set out {}
     foreach err [list \
             [j error -type cancel { j not-acceptable -ns urn:ietf:params:xml:ns:xmpp-stanzas }] \
@@ -388,6 +388,10 @@ test file-slot-error-yields-its-condition {a non-result slot reply yields no slo
                 j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas
                 j retry -ns urn:xmpp:http:upload:0 -stamp 2026-09-30T20:00:00Z
             }] \
+            [j error -type wait {
+                j resource-constraint -ns urn:ietf:params:xml:ns:xmpp-stanzas
+                j text -ns urn:ietf:params:xml:ns:xmpp-stanzas -body "Your storage\n is full (1 GiB)"
+            }] \
             [j error -type cancel]] {
         set ::_slot NONE
         $::_client file OnSlotResult [list apply {{s} {set ::_slot $s}}] \
@@ -395,7 +399,7 @@ test file-slot-error-yields-its-condition {a non-result slot reply yields no slo
         lappend out $::_slot
     }
     set out
-} -result {{{} {} {} {slot refused: not-acceptable}} {{} {} {} {slot refused: file-too-large max-file-size=20000}} {{} {} {} {slot refused: file-too-large}} {{} {} {} {slot refused: resource-constraint}} {{} {} {} {slot refused: unknown}}}
+} -result {{{} {} {} {slot refused: not-acceptable}} {{} {} {} {slot refused: file-too-large max-file-size=20000}} {{} {} {} {slot refused: file-too-large}} {{} {} {} {slot refused: resource-constraint}} {{} {} {} {slot refused: resource-constraint: Your storage is full (1 GiB)}} {{} {} {} {slot refused: unknown}}}
 
 
 # --- service discovery ----------------------------------------------------
