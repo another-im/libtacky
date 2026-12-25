@@ -455,6 +455,10 @@ tacky::type tacky_muc {
     # room -> the lines waiting, though we are in it, for what it is
     # (LineGate, Rooms infoWait): asks as GateLater's.
     variable InfoWaiters -array {}
+    # room -> 1: an open room whose configuration changed (ConfigChanged, a
+    # submit of ours that makes it private), until it has said what it is
+    # now: over errors, and over a reconnect.
+    variable Changed -array {}
     variable GateLaterTimer ""
 
     option -client -readonly yes
@@ -708,6 +712,7 @@ tacky::type tacky_muc {
             if {[dict get $Rooms($roomJid) joined] || [dict get $Rooms($roomJid) leaving]
                     || ![dict get $Rooms($roomJid) infoPending]} continue
             dict set Rooms($roomJid) infoPending 0
+            dict set Rooms($roomJid) infoFrom [expr {$InfoAskSeq + 1}]
             $self FetchRoomInfo $roomJid
         }
         set stale {}
@@ -1327,10 +1332,15 @@ tacky::type tacky_muc {
     }
 
     method OnRoomInfo {roomJid serial ask stanza} {
-        # (one asked again on a new session: only that answer counts)
+        # (one asked again on a new session: only that answer counts. One
+        # asked again on this one while the first is slow: either's answer
+        # does, an error only when the last says it)
         if {![info exists Rooms($roomJid)]
                 || [dict get $Rooms($roomJid) serial] != $serial
-                || [dict getdef $Rooms($roomJid) infoAsk 0] != $ask} return
+                || $ask < [dict getdef $Rooms($roomJid) infoFrom 0]
+                || ($ask != [dict getdef $Rooms($roomJid) infoAsk 0]
+                    && [xsearch $stanza -get @type] eq "error")} return
+        dict set Rooms($roomJid) infoFrom [expr {$InfoAskSeq + 1}]
         dict set Rooms($roomJid) infoPending 0
         $self TakeRoomInfo $roomJid $stanza
         $self InfoSettled $roomJid $serial
@@ -1340,14 +1350,33 @@ tacky::type tacky_muc {
     # it says was taken (mux LearnInfo: whether its lines go encrypted):
     # the lines that waited for it are asked again (LineGate). Not while a
     # submit of ours is out that says what the room will be (SubmitOut).
+    #
+    # An error says nothing of an open room that changed (Changed): it is
+    # asked again (RoomInfoRetry, omemo ReAsk), and what waits goes on
+    # waiting, or fails at the bound of a room never heard.
     method InfoSettled {roomJid serial} {
         if {![info exists Rooms($roomJid)]
                 || [dict get $Rooms($roomJid) serial] != $serial
                 || [dict get $Rooms($roomJid) submitOut]} return
+        if {[info exists Changed($roomJid)]} {
+            # A line held at the gate goes to the wait that has a bound:
+            # one in the clear is not written while the room is Restating
+            # (message WriteOrFail).
+            if {![info exists InfoWaiters($roomJid)]} return
+            set asks $InfoWaiters($roomJid)
+            unset InfoWaiters($roomJid)
+            foreach ask $asks { {*}[lindex $ask 1] }
+            return
+        }
+        # Nor does one given before a rejoin has us in say anything (a room
+        # may hide from who is not in it): it is asked again once in.
         set waited [dict get $Rooms($roomJid) infoWait]
+        if {$waited == 2 && ![dict get $Rooms($roomJid) joined]
+                && ![dict get $Rooms($roomJid) info fetched]} return
         dict set Rooms($roomJid) infoWait 0
         if {$waited} { $self TellHeard $roomJid }
         $self AskWaitersAgain $roomJid
+        if {$waited && [$client has message]} { $client message RoomSaid $roomJid }
     }
 
     method AskWaitersAgain {roomJid} {
@@ -1395,6 +1424,7 @@ tacky::type tacky_muc {
         set trusted [$self TrustsOccupantId $roomJid]
         set hadHats [$self HasHats $roomJid]
         dict set Rooms($roomJid) info $info
+        if {![dict get $Rooms($roomJid) submitOut]} { unset -nocomplain Changed($roomJid) }
         $self ReservedNodeGone $roomJid
         if {![info exists Hidden($roomJid)]} {
             $self LearnSpace $roomJid $stanza
@@ -1441,8 +1471,9 @@ tacky::type tacky_muc {
 
     method RoomInfoRetry {roomJid stanza} {
         if {[info exists Hidden($roomJid)]} return
-        if {[dict get [stanza_error $stanza] condition] in {item-not-found gone}} return
-        if {[dict get $Rooms($roomJid) info fetched]} return
+        if {![info exists Changed($roomJid)]
+                && ([dict get [stanza_error $stanza] condition] in {item-not-found gone}
+                    || [dict get $Rooms($roomJid) info fetched])} return
         set tries [dict getdef $Rooms($roomJid) infoTries 0]
         if {$tries >= [llength $InfoRetryMs]} return
         dict set Rooms($roomJid) infoTries [expr {$tries + 1}]
@@ -1455,8 +1486,50 @@ tacky::type tacky_muc {
         unset -nocomplain InfoRetryTimers($roomJid)
         if {![info exists Rooms($roomJid)]
                 || [dict get $Rooms($roomJid) serial] != $serial
-                || [dict get $Rooms($roomJid) info fetched]} return
+                || ([dict get $Rooms($roomJid) info fetched] && ![info exists Changed($roomJid)])} return
         $self FetchRoomInfo $roomJid
+    }
+
+    # An open room's configuration changed: nothing it said before counts
+    # until it has said what it is now. Not one that has never said, or
+    # does no disco#info: nothing here took it for an open one by its word.
+    method NoteChanged {roomJid} {
+        if {[info exists Hidden($roomJid)] || [$self RoomReasons $roomJid] in {{} unknown}
+                || [$self AlwaysClear $roomJid]} return
+        set Changed($roomJid) 1
+        dict set Rooms($roomJid) infoTries 0
+    }
+
+    # Whether what is known of $roomJid is only that it was open before
+    # (KeptFeatures), which may be otherwise by now.
+    method OnlyWasOpen {roomJid} {
+        expr {[$self RoomReasons $roomJid 1] ni {{} unknown} && ![$self AlwaysClear $roomJid]}
+    }
+
+    # A MUX channel made in the clear: never encrypted, whatever it says of
+    # its privacy, so nothing there waits to hear it.
+    method AlwaysClear {roomJid} {
+        expr {[$client has mux] && ![catch {$client mux IsClearChannel $roomJid} c] && $c}
+    }
+
+    # An open room we are out of for now on a live stream, or one of which
+    # the stream has not said yet whether it kept us in it (LinkGap): it may
+    # have changed meanwhile, and its join, which asks it, is still to come.
+    # A line waits for that join (LineGate); a file's upload does by this
+    # (message UploadAway). Not a room no join of ours is known for, nor
+    # one that takes our lines from outside.
+    method AwayOpen {roomJid} {
+        if {[catch {jid norm [jid bare $roomJid]} roomJid] || $roomJid eq ""
+                || [catch {$client conn connected_since} since] || $since == 0
+                || [info exists Hidden($roomJid)] || ![$self OnlyWasOpen $roomJid]} { return 0 }
+        if {![catch {$client omemo ExplicitChoice $roomJid} v] && $v ne ""} { return 0 }
+        if {[info exists Rooms($roomJid)]} {
+            return [expr {[dict get $Rooms($roomJid) joined] && ![dict get $Rooms($roomJid) leaving]
+                && ($LinkGap || [dict getdef $Rooms($roomJid) stream -1] != $StreamSerial)}]
+        }
+        if {[$self TakesFromOutside $roomJid]} { return 0 }
+        expr {[info exists PastStay($roomJid)]
+            || (![catch {$client bookmarks Row $roomJid} bm] && $bm ne "")}
     }
 
     # Whether a disco#info answer is a user account's (identity account,
@@ -1787,14 +1860,26 @@ tacky::type tacky_muc {
     }
 
     # Whether the room is saying anew what it is: a configuration that may
-    # make it private is on its way (SubmitOut) or was told (ConfigChanged),
-    # and its disco#info after that is not in (InfoSettled ends it, an error
-    # and a timeout too). LineGate's lines wait for that, and everything
-    # else with content does as for a room never heard: a correction, a
-    # reaction, a file's upload.
+    # make it private is on its way (SubmitOut) or was told (Changed), and
+    # its disco#info after that is not in, or it was open when we were last
+    # in it and the join's disco#info is out (RejoinAsks). LineGate's lines
+    # wait for that, and everything else with content does as for a room
+    # never heard: a correction, a reaction, a file's upload.
     method Restating {roomJid} {
-        expr {[info exists Rooms($roomJid)] && [dict get $Rooms($roomJid) infoWait]
-            && ([dict get $Rooms($roomJid) infoPending] || [dict get $Rooms($roomJid) submitOut])}
+        if {[info exists Changed($roomJid)]} { return 1 }
+        expr {[info exists Rooms($roomJid)] && ([dict get $Rooms($roomJid) infoWait] == 2
+            || [dict get $Rooms($roomJid) infoWait]
+                && ([dict get $Rooms($roomJid) infoPending] || [dict get $Rooms($roomJid) submitOut]))}
+    }
+
+    # Whether that is for a join's first answer alone (infoWait 2): nothing
+    # says that the room changed, so what waits is held for the one answer,
+    # an error and iq's timeout too, asked once, and never fails for it
+    # (omemo ModeWait).
+    method RejoinAsks {roomJid} {
+        if {[catch {jid norm $roomJid} roomJid] || [info exists Changed($roomJid)]} { return 0 }
+        expr {[info exists Rooms($roomJid)] && [dict get $Rooms($roomJid) infoWait] == 2
+            && ![dict get $Rooms($roomJid) submitOut]}
     }
 
     # The room's disco#info came back as an error: kept when it is one of
@@ -1858,7 +1943,8 @@ tacky::type tacky_muc {
     method AskInfoAgain {roomJid} {
         if {[catch {jid norm [jid bare $roomJid]} roomJid] || $roomJid eq ""
                 || [catch {$client conn connected_since} since] || $since == 0
-                || [info exists Hidden($roomJid)] || [$self Heard $roomJid]} return
+                || [info exists Hidden($roomJid)] || [$self Heard $roomJid]
+                || [$self RejoinAsks $roomJid]} return
         if {[info exists Rooms($roomJid)]} {
             dict set Rooms($roomJid) infoPending 0
             $self FetchRoomInfo $roomJid
@@ -2456,7 +2542,8 @@ tacky::type tacky_muc {
             joinId "" joinIds {} wantNick "" nickTo "" nickSince 0 \
             pingOwed 0 owed 0 retried 0 told $keptTold stray "" \
             existing $JoiningExisting locked 0 submitOut 0 \
-            infoWait [expr {!$JoiningHidden && ![$self SeenBefore $opts(-jid)]}]]
+            infoWait [expr {$JoiningHidden ? 0 : ![$self SeenBefore $opts(-jid)] ? 1
+                : [$self OnlyWasOpen $opts(-jid)] ? 2 : 0}]]
         dict set Rooms($opts(-jid)) occupants $kept
 
         if {$opts(-command) ne "" || $opts(-onerror) ne ""} {
@@ -7056,6 +7143,7 @@ tacky::type tacky_muc {
             # it says of itself (LineGate; since 1.5.0-rc2), one the host
             # writes on the event too.
             if {[llength [$self RoomReasons $roomJid]]} { dict set Rooms($roomJid) infoWait 1 }
+            $self NoteChanged $roomJid
             $self FetchRoomInfo $roomJid
         }
         $self emit muc <ConfigChanged> -jid $roomJid -codes $codes
@@ -7546,6 +7634,7 @@ tacky::type tacky_muc {
         if {![info exists Rooms($roomJid)] || [info exists Hidden($roomJid)]
                 || ([dict get $Rooms($roomJid) joined] && ![dict get $Rooms($roomJid) locked]
                     && ![$self MakesPrivate $roomJid $form])} return
+        dict set Rooms($roomJid) submitPrivate [$self MakesPrivate $roomJid $form]
         dict set Rooms($roomJid) submitOut 1
         dict set Rooms($roomJid) infoWait 1
     }
@@ -7575,6 +7664,8 @@ tacky::type tacky_muc {
         if {[info exists Rooms($roomJid)]} {
             dict set Rooms($roomJid) submitOut 0
             if {$ok} { dict set Rooms($roomJid) locked 0 }
+            if {$ok && [dict getdef $Rooms($roomJid) submitPrivate 0]} { $self NoteChanged $roomJid }
+            dict set Rooms($roomJid) submitPrivate 0
         }
         if {$ok} {
             $self FetchRoomInfo $roomJid

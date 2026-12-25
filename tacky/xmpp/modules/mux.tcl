@@ -1391,7 +1391,8 @@ tacky::type tacky_mux {
     method ListedOnly {jid} {
         if {$jid eq "" || [$self ModeOf $jid] ne "clear"} { return 0 }
         set ch [$self ChannelOf $jid]
-        expr {$ch ne "" && [dict get $ch room] ne $jid && [$self Unheard $jid]}
+        expr {$ch ne "" && [dict get $ch room] ne $jid && [$self Unheard $jid]
+            && ([catch {$client muc PrivacyOf $jid} p] || ![dict get $p known])}
     }
 
     # A lobby in the clear goes by the room's privacy, as any room does, and

@@ -6548,7 +6548,7 @@ proc muc_line_bodies {room} {
 }
 
 test muc-first-line-waits-for-what-the-room-is \
-    {in a room never seen before, lines written before the join and after the self-presence wait while the join's disco#info is out, and go in their order once it answers, with an error too; a room seen before waits for the self-presence alone} \
+    {in a room never seen before, lines written before the join and after the self-presence wait while the join's disco#info is out, and go in their order once it answers, with an error too; an open room seen before the same, for it may have changed meanwhile} \
     {*}$muc_common \
     -body {
         muc_stream_up 0
@@ -6562,7 +6562,7 @@ test muc-first-line-waits-for-what-the-room-is \
             muc_line $room b
             lappend out [muc_line_bodies $room]
             switch -- $how {
-                answer { muc_info_answer $room http://jabber.org/protocol/muc }
+                again - answer { muc_info_answer $room http://jabber.org/protocol/muc }
                 error { muc_info_refused $room service-unavailable }
             }
             update
@@ -6572,7 +6572,7 @@ test muc-first-line-waits-for-what-the-room-is \
             c.conn clear
         }
         set out
-    } -result {{} {} {a b} {} {} {a b} {} {a b} {a b}}
+    } -result {{} {} {a b} {} {} {a b} {} {} {a b}}
 
 test muc-first-line-to-an-encrypted-mux-room-is-never-clear \
     {the first contact with a service never seen as MUX: the room's disco#info, in after our self-presence, says it takes OMEMO alone, and the line that waited is not written in the clear} \
