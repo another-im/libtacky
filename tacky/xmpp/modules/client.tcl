@@ -2343,12 +2343,20 @@ tacky::type tacky_client {
     # the store again (<RolledBack>), and the error is the caller's.
     method asOne {cmd} {
         set own [expr {![$store holding]}]
-        if {$own} { $store hold }
+        if {[catch {
+            if {$own} { $store hold }
+            $store mark
+        } err opts]} {
+            # Nothing is begun, and an outer stanza's mark is not ours to go
+            # back to.
+            if {$own} { catch {$store settle} }
+            $self ReadAgain
+            return -options $opts $err
+        }
         set was $InStanza
         set before $AfterIt
         set InStanza 1
         set AfterIt {}
-        $store mark
         set failed 0
         try {
             uplevel #0 $cmd

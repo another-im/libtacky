@@ -7137,8 +7137,9 @@ tacky::type tacky_omemo {
     }
 
     # The store failed one of them: it is as it was, and all that are left
-    # are held anew (<RolledBack>, LoadHeldUnlisted). One that fails for good
-    # is let go, as a stanza is (client.tcl StoreFailed).
+    # are held anew (<RolledBack>, LoadHeldUnlisted) and tried again when that
+    # wait is over, for as long as the store fails: nothing waits for it, no
+    # ack is held. A failure that does not pass lets it go, with a fault row.
     method HeldFailed {jid held err opts} {
         lassign $held stanza - - kept
         jlog error "OMEMO: the store failed a held message from $jid: $err"

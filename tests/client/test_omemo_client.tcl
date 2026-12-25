@@ -1837,7 +1837,8 @@ test omemo-client-a-held-message-outlives-$how \
 # out of the store. $how it fails: the row is not taken (the step before it
 # goes back too); or every commit after the first is refused, as a kill after
 # the first would leave it.
-foreach {how unit} {the-row-fails 0 killed-after-one-commit 1} {
+# Or it is not begun: the store refuses the mark before it.
+foreach {how unit} {the-row-fails 0 killed-after-one-commit 1 not-begun 2} {
 test omemo-client-a-held-message-is-read-as-one-$how \
     {a held message whose reading the store fails half way is read at the next connect, once} \
     {*}$::test::omemoclient::common -body [string map [list @UNIT@ $unit] {
@@ -1857,7 +1858,10 @@ test omemo-client-a-held-message-is-read-as-one-$how \
         mock_rename ::tacky_omemo ReplayUnlisted {}
         mock_rename ::tacky_omemo ReplayUnlisted.real ReplayUnlisted
         set db [[c store] db]
-        if {@UNIT@} {
+        if {@UNIT@ == 2} {
+            mock_rename ::tacky_store mark mark.real
+            mock_proc ::tacky_store mark {} { error "database is locked" }
+        } elseif {@UNIT@} {
             set ::commits 0
             $db commit_hook {expr {[incr ::commits] > 1}}
         } else {
@@ -1865,20 +1869,23 @@ test omemo-client-a-held-message-is-read-as-one-$how \
             mock_proc ::tacky_messagestore reconcile {args} { error "database is locked" }
         }
         catch {c omemo ReplayUnlisted $::test::omemoclient::ROMEO legacy}
-        if {@UNIT@} {
+        if {@UNIT@ == 2} {
+            mock_rename ::tacky_store mark {}
+            mock_rename ::tacky_store mark.real mark
+        } elseif {@UNIT@} {
             $db commit_hook {}
         } else {
             mock_rename ::tacky_messagestore reconcile {}
             mock_rename ::tacky_messagestore reconcile.real reconcile
         }
-        set out [list [llength [::test::omemoclient::held]]]
+        set out [list [llength [::test::omemoclient::held]] [set [c info vars InStanza]] [[c store] holding]]
         foreach v {HeldUnlisted InboundListAt} { set [c omemo info vars $v] {} }
         c omemo OnRolledBack
         c conn fire_disconnect lost
         ::test::omemoclient::up
         ::test::omemoclient::settleClient
         lappend out [lsort [::test::omemoclient::storedBodies $::test::omemoclient::ROMEO]] [::test::omemoclient::held]
-    }] -result [list [expr {$unit ? 0 : 2}] {{from the new one} listed} {}]
+    }] -result [list [expr {$unit == 1 ? 0 : 2}] 0 0 {{from the new one} listed} {}]
 }
 
 test omemo-client-a-held-message-is-in-no-backup {what is sealed for this device's sessions stays out of a backup} -body {
