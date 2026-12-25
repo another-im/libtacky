@@ -18940,30 +18940,49 @@ tacky::type tacky_message {
         set HistoryBack 1
         try {
             foreach resultNode [dict get $mamResult messages] {
-                set r [$self ParseResultNode $resultNode $chatJid 0 $gateway]
-                lappend parsed $r
-                if {[$self ApplyPatchVerdict $chatJid $r]} continue
-                switch [dict get $r verdict] {
-                    confirmed {
-                        $self HandleConfirmation $chatJid \
-                            [list [dict get $r reconciled]]
-                    }
-                    new {
-                        # (A direct file's announcement: onto its session's row, as live.)
-                        set msg [dict get $r msg]
-                        if {![$self MergeP2pAnnouncement $chatJid msg]} { lappend toStore $msg }
-                    }
-                    unreadable {
-                        if {![dict get $r seen]} { $self AbsorbRun $chatJid $r }
-                    }
-                    opened { $self ApplyOpened $chatJid $r }
-                }
+                # One that fails to be read is its own fault, as on a page of the
+                # catch-up: its writes go back, a placeholder stands for it,
+                # and the page goes on. The storage's error is the page's.
+                set before [list $parsed $toStore]
+                set code [catch {
+                    $messagestore transaction { $self IngestResult $chatJid $resultNode $gateway parsed toStore }
+                } err opts]
+                if {$code == 0} continue
+                if {$code != 1 || [$messagestore StorageError $err $opts]} { return -options $opts $err }
+                lassign $before parsed toStore
+                if {[catch {xsearch $resultNode -get @id} sid]} { set sid ? }
+                $messagestore Fault "archive result $sid" $err $opts
+                # (A gateway's ids are not our archive's.)
+                if {!$gateway} { $self FaultPlaceholder $resultNode $chatJid }
             }
         } finally {
             set HistoryBack 0
         }
         $self FlushRuns
         return [list $parsed $toStore]
+    }
+
+    # One result of it: read, applied, and added to what the caller stores.
+    method IngestResult {chatJid resultNode gateway parsedVar storeVar} {
+        upvar 1 $parsedVar parsed $storeVar toStore
+        set r [$self ParseResultNode $resultNode $chatJid 0 $gateway]
+        lappend parsed $r
+        if {[$self ApplyPatchVerdict $chatJid $r]} return
+        switch [dict get $r verdict] {
+            confirmed {
+                $self HandleConfirmation $chatJid \
+                    [list [dict get $r reconciled]]
+            }
+            new {
+                # (A direct file's announcement: onto its session's row, as live.)
+                set msg [dict get $r msg]
+                if {![$self MergeP2pAnnouncement $chatJid msg]} { lappend toStore $msg }
+            }
+            unreadable {
+                if {![dict get $r seen]} { $self AbsorbRun $chatJid $r }
+            }
+            opened { $self ApplyOpened $chatJid $r }
+        }
     }
 
     # Whether an archived message is read in its turn (`walk`: the walk's
@@ -19320,10 +19339,21 @@ tacky::type tacky_message {
             set node [lindex [dict get $wrap children] 0]
             if {$node eq ""} continue
             set ids [list [dict get $row server_id] [dict get $row own_id] [dict get $row origin_id]]
-            set r [$self Classify $chatJid $node [dict get $row timestamp] $ids]
-            if {[dict get $r verdict] eq "opened" && [$self ApplyOpened $chatJid $r]} {
-                dict incr opened $chatJid
+            # One that fails to be read stays sealed for the next walk, and holds
+            # up neither the others nor the end of this one.
+            set shown 0
+            set code [catch {
+                $messagestore transaction {
+                    set r [$self Classify $chatJid $node [dict get $row timestamp] $ids]
+                    if {[dict get $r verdict] eq "opened"} { set shown [$self ApplyOpened $chatJid $r] }
+                }
+            } err opts]
+            if {$code == 0} {
+                if {$shown} { dict incr opened $chatJid }
+                continue
             }
+            if {$code != 1 || [$messagestore StorageError $err $opts]} { return -options $opts $err }
+            $messagestore Fault "sealed row [dict get $row server_id]" $err $opts
         }
         $self FlushRuns
         return $opened
