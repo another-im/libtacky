@@ -450,9 +450,7 @@ namespace eval ::test::message_int {
             # "before disconnect" proves the bracket empty so the
             # hole sweeps.
             tacky account enable -acc $ROMEO
-            wait_events {
-                {message <CatchupDone> -acc romeo@example.local -jid ""}
-            }
+            wait_events [list [list message <CatchupDone> -acc $ROMEO -jid ""]]
 
             llength [ms $ROMEO hole list $JULIET]
         } -result {0}
