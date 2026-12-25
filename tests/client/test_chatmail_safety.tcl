@@ -272,6 +272,30 @@ test chatmail-an-address-is-its-jid-both-ways {
 
 # ---- the key -----------------------------------------------------------------------
 
+test chatmail-a-mail-its-domain-did-not-sign-teaches-no-key {
+    a mail in a contact's name with dkim fail, signed by the key its own inner
+    header names: the key held stays, nothing is told, the next send is to
+    that key; by the key held, such a mail still says the name
+} {*}$::mf::common -body {
+    ::cs::hello
+    set eve [::tacky::openpgp keygen Ann ann@example.net]
+    set out {}
+    foreach {secret public name} [list [dict get $eve secret] [dict get $eve public] Eve [c ox secret] [c ox public] Annie] {
+        set ::_emitted {}
+        set hdr [::tacky::xmpp::chatmail::autocrypt header ann@example.net $public]
+        set s [::cs::mail e [::cs::ann] ann@example.net [dict create text "new phone" autocrypt $hdr \
+            from [dict create addr ann@example.net name $name]] $secret]
+        set mail [xsearch $s mail -get node]
+        dict lappend mail children [j auth -spf fail -dkim fail -domain example.net]
+        dict set s children [lmap k [dict get $s children] { expr {[dict get $k tag] eq "mail" ? $mail : $k} }]
+        ::cs::feed e $s
+        set peer [e chatmail Peer ann@example.net]
+        lappend out [expr {[dict get [e chatmail contact -jid [::cs::ann]] fpr] eq [c ox fingerprint]}] \
+            [llength [::mf::events chatmail <KeyChanged>]] [expr {[dict get $peer name] eq $name}]
+    }
+    set out
+} -result {1 0 0 1 0 1}
+
 test chatmail-a-changed-key-is-told-and-a-header-changes-none {
     a cleartext mail's Autocrypt header does not replace a key held; a mail signed by a new key does, for a contact nobody verified, and the host is told; a verified contact's changes nothing and its row is not trusted
 } {*}$::mf::common -body {

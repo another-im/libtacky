@@ -140,7 +140,8 @@ address is `<mail from>`, never the nick).
   Anything else is optional.
 - `<auth spf dkim domain/>`: the gateway's SPF and DKIM verdicts (`pass`,
   `fail`, `none`) and the domain they were checked for. A device reads no
-  `Autocrypt` header of a mail whose `dkim` is `fail`.
+  outer `Autocrypt` header of a mail whose `dkim` is `fail`, and the inner one
+  of such a mail changes no key held for the sender.
 - **Encrypted mail** (`multipart/encrypted`, RFC 3156): `<encrypted>`
   holds the second part (`application/octet-stream`, the OpenPGP message)
   in base64, in its ASCII armor as the mail has it or binary (a device reads
