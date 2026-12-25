@@ -3172,8 +3172,8 @@ tacky::type tacky_mux {
     # -- the subscription of a converted room (mux-0 §8, since 1.5.0-rc1) ---------
     #
     # A room this device knew as a plain MUC one answers as a MUX room: our
-    # subscription to its lobby is `none`, which nobody chose (origin
-    # default, no hat). It is set once, by the level that decides the chat's
+    # subscription to its lobby is `none`, or `mentions` (MUX 0.4.0-rc2 on),
+    # which nobody chose (origin default, no hat). It is set once, by the level that decides the chat's
     # alerts here; a choice (explicit) or a rule's level (hat) stays. Wanted
     # until the room answered, over a restart (module state mux_level).
 
@@ -3227,14 +3227,16 @@ tacky::type tacky_mux {
         set level none
         foreach s [::tacky::mux::subscriptions $stanza] {
             if {[dict get $s channel] ne $room} continue
-            if {[dict get $s level] eq "none" && [dict get $s origin] eq "default" && [dict get $s hat] eq ""} {
+            set has [dict get $s level]
+            if {$has in {none mentions} && [dict get $s origin] eq "default" && [dict get $s hat] eq ""} {
                 set level [$self AlertLevel $room]
+                if {$level eq $has} { set level none }
             }
             break
         }
         if {$level eq "none"} { $self LevelDone $room; return }
         dict set LevelAsked $room 1
-        jlog inform "mux: $room was a MUC room, and we are subscribed to nothing there: set to $level, as its alerts are"
+        jlog inform "mux: $room was a MUC room, and our subscription there is its default, $has: set to $level, as its alerts are"
         $client iq request -type set -to $room \
             -payload [j update-subscription -ns $NS { j subscribe -channel $room -level $level }] \
             -command [mymethod OnLevelSet $room]
