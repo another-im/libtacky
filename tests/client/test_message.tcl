@@ -1534,6 +1534,20 @@ test message-live-stanza-ids-on-trust-outlive-a-restart \
         lappend out [msg_sids]
     } -result {{old sid1 sid2 sid3} old}
 
+test message-live-stanza-ids-on-trust-under-a-rowid-given-again \
+    {the last row before them is gone and its place in the table taken by the first of them: by its stamp it is one of theirs} \
+    {*}$msg_common \
+    -body {
+        msg_store [list [msg_msg chat_jid alice@example.com body before server_id old timestamp 1000]]
+        msg_store [list [msg_msg chat_jid bob@example.com body last server_id gone timestamp 2000]]
+        set mark [$::_client message messagestore endMark]
+        [[$::_client store] db] eval {DELETE FROM chat_message WHERE server_id='gone'}
+        msg_trusted 1 2
+        set again [[[$::_client store] db] onecolumn {SELECT rowid FROM chat_message WHERE server_id='sid1'}]
+        $::_client message messagestore demoteSince $mark ""
+        list [expr {$again == [lindex $mark 0]}] [msg_sids]
+    } -result {1 old}
+
 test message-room-stanza-ids-on-trust-are-the-room-s-own-matter \
     {our account's no takes back nothing of a room's, the room's own no does; another room's stay} \
     {*}$msg_common \
