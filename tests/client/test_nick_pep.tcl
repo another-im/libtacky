@@ -105,6 +105,26 @@ test nick-notification-caches-for-bare-sender {a nick notification is cached und
         list [c nick get -jid bob@example.com] $::nick_changed
     } -result {Bobby bob@example.com}
 
+test nick-published-is-cleaned-and-cut-as-a-carried-one {a contact's published nick, pushed or fetched, is kept with controls made spaces, the bidi and invisible characters out and 256 characters at most; one of nothing else is no nick} \
+    {*}$nick_common \
+    -body {
+        c.conn feed [nickp_push alice@example.com "\u202eecilA\u2066 of\nVerona\u200b"]
+        set out [list [c nick get -jid alice@example.com]]
+        c.conn feed [nickp_push bob@example.com [string repeat b 5000]]
+        lappend out [string length [c nick get -jid bob@example.com]]
+        c.conn feed [nickp_push bob@example.com "\u202e\u200b"]
+        lappend out [c nick get -jid bob@example.com]
+        c nick fetch -jid carol@example.com -command {apply {{n} { set ::got $n }}}
+        nickp_answer result {
+            j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node http://jabber.org/protocol/nick {
+                    j item -id current { j nick -ns http://jabber.org/protocol/nick -body "Ca\u202erol" }
+                }
+            }
+        }
+        lappend out $::got [c nick get -jid carol@example.com]
+    } -result {{ecilA of Verona} 256 {} Carol Carol}
+
 test nick-notification-replaces {a later notification replaces the cached nick} \
     {*}$nick_common \
     -body {

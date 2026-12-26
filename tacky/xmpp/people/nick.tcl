@@ -304,7 +304,9 @@ tacky::type tacky_nick {
     # none.
     proc NickOf {item} {
         if {$item eq ""} { return "" }
-        string trim [xsearch $item nick -ns $::tacky_nick::NS -get body]
+        # As it may name a row: cleaned and cut as a carried one (Heard).
+        set nick [CleanCarried [xsearch $item nick -ns $::tacky_nick::NS -get body]]
+        string range $nick 0 [expr {$CarriedMax - 1}]
     }
 
     # Cache a JID's nick as the PEP item it is: publisher, the nick node, one
