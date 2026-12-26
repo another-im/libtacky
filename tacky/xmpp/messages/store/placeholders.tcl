@@ -191,14 +191,18 @@ tacky::type tacky_messagestore_placeholders {
     }
 
     # The placeholders waiting for their carrier to open them (message.tcl
-    # "Carriers"), newest first, at most $limit, as sealedRows has them.
-    method waitingRows {limit} {
+    # "Carriers"), newest first, at most $limit, as sealedRows has them;
+    # with $before those stamped earlier than it.
+    method waitingRows {limit {before ""}} {
         set limit [Int $limit]
+        if {$before eq ""} { set before 0x7fffffffffffffff }
+        set before [Int $before]
         set out {}
         Hinted eval $db {SELECT chat_jid, timestamp, raw_xml
             FROM chat_message INDEXED BY chat_message_unreadable
             WHERE account_id=$account
               AND kind='message' AND unreadable != '' AND unreadable='waiting'
+              AND timestamp < $before
             ORDER BY timestamp DESC LIMIT $limit} r {
             lappend out [dict create chat_jid $r(chat_jid) timestamp $r(timestamp) raw_xml $r(raw_xml)]
         }

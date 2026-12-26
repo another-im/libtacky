@@ -81,6 +81,7 @@ Fixes
 - deltachat: an answer to an invite by a wrong key no longer fails the messages that wait for the contact's key; they wait on for the contact's own answer, 2 days at most
 - deltachat: with strangers kept out, a contact's group message from another address of theirs that was read from the archive before they were known as a member waits for that as a live one does; it was lost
 - deltachat: a read receipt that had not left when the application was locked or closed is sent at the next read, and goes to who asked for it first under that message's id
+- deltachat: a large message whose link does not answer is asked for more and more rarely and given up after 24 tries, two weeks at the least; of more than 200 messages that wait the older ones have their turn too
 
 ## 1.5-rc3 — 2026-12-26
 

@@ -925,6 +925,76 @@ test chatmail-a-ciphertext-that-did-not-come-is-asked-again {
     }]
 } -result {{waiting {}} a.pgp {{late openpgp} {{Encrypted message (Delta Chat)} unreadable:urn:xmpp:openpgp:0}}}
 
+test chatmail-a-placeholder-is-asked-for-ever-more-rarely {
+    a mail whose url never answers is fetched anew at the first sign-ins, then no more than its gaps allow, and is the notice for good after the bound; two that name the same url while it is fetched are one fetch, and each opens once; one that opens leaves no count behind
+} {*}$::mf::common -body {
+    ::cs::hello
+    c chatmail OnReady
+    ::mf::pump
+    set u https://upload.example.org/get/91/a.pgp
+    set ::mf::Status($u) 403
+    ::cs::feed c [::cs::mail c [::cs::bob] bob@example.org [dict create text late] [e ox secret] -url $u]
+    set ct $::cs::Ct
+    set again [list apply {{} {
+        set ::_emitted {}
+        c chatmail RetryWaiting
+        c chatmail RetryWaiting
+        ::mf::pump
+        llength [::mf::events file <Transfer>]
+    }}]
+    set out {}
+    lappend out [lmap _ {1 2 3 4 5 6 7} { {*}$again }]
+    set k [lindex [c chatmail Keys late/*] 0]
+    set back [list apply {{k s} {
+        set l [c chatmail Get $k]
+        c chatmail Put $k [dict replace $l at [expr {[dict get $l at] - $s}]]
+    }} $k]
+    {*}$back 3601
+    lappend out [lmap _ {1 2} { {*}$again }]
+    {*}$back 3601
+    lappend out [{*}$again]
+    {*}$back 3601
+    lappend out [{*}$again] [dict get [c chatmail Get $k] n]
+    # Another key of ours: from the start.
+    c chatmail Put $k [dict replace [c chatmail Get $k] fpr AA]
+    lappend out [{*}$again] [dict get [c chatmail Get $k] n]
+    c chatmail Put $k [dict replace [c chatmail Get $k] n 24 at 0]
+    lappend out [{*}$again] [dict get [::cs::last c [::cs::bob]] unreadable] [c chatmail Keys late/*]
+    set v https://upload.example.org/get/92/a.pgp
+    set ::mf::Status($v) 403
+    ::cs::feed c [::cs::mail c [::cs::bob] bob@example.org [dict create text fine] [e ox secret] -url $v]
+    set ct $::cs::Ct
+    {*}$again
+    unset ::mf::Status($v)
+    set ::mf::Blobs($v) $ct
+    lappend out [{*}$again] [dict get [::cs::last c [::cs::bob]] body] [c chatmail Keys late/*]
+} -result {{1 1 1 1 1 0 0} {1 0} 0 1 7 1 1 0 {} {} 1 fine {}}
+
+test chatmail-older-placeholders-have-their-turn {
+    of more placeholders than one time reads, the newest are read each time and the older ones in turn
+} -setup {
+    set was $::tacky::xmpp::client::chatmail::RETRY_MAX
+    set ::tacky::xmpp::client::chatmail::RETRY_MAX 4
+    eval [dict get $::mf::common -setup]
+} -cleanup {
+    eval [dict get $::mf::common -cleanup]
+    set ::tacky::xmpp::client::chatmail::RETRY_MAX $was
+} -body {
+    ::cs::hello
+    c chatmail OnReady
+    ::mf::pump
+    for {set i 1} {$i <= 9} {incr i} {
+        set ::mf::Status(https://upload.example.org/get/$i/a.pgp) 403
+        ::cs::feed c [::cs::mail c [::cs::bob] bob@example.org [dict create text x$i] [e ox secret] -url https://upload.example.org/get/$i/a.pgp]
+    }
+    lmap _ {1 2 3 4 5} {
+        c chatmail RetryWaiting
+        set ::_emitted {}
+        ::mf::pump
+        lsort [lmap e [::mf::events file <Transfer>] { lindex [split [dict get $e -url] /] 4 }]
+    }
+} -result {{6 7 8 9} {4 5 8 9} {2 3 8 9} {1 8 9} {6 7 8 9}}
+
 test chatmail-a-receipt-is-kept-till-it-is-written {
     the first who asks for a receipt under a Message-ID is told, not who asks under it later; read again before the receipt left it is one receipt, and one that was in the line when the module went away leaves at the next read
 } {*}$::mf::common -body {

@@ -75,6 +75,10 @@
 #                   still fetched, read again after a restart
 #   held/<msgid>    {chat C from ADDR size BYTES at MICROSECONDS}: a group's mail that
 #                   waits for the one that says its signer is in (Hold)
+#   late/<ts> <chat>  {n TRIES at T fpr OURS}: a placeholder whose ciphertext
+#                   was asked for again and did not open (AskAgain)
+#   turn            the stamp down to which the placeholders older than the
+#                   newest had their turn (RetryWaiting)
 #   old             done: nothing filed while the module was off is left to
 #                   open (OpenOld); gone when the module is turned off (Off)
 #   oldpos          {CHAT {from TS after ID} | {CHAT done}}: how far the chats'
@@ -125,6 +129,14 @@ namespace eval ::tacky::xmpp::client::chatmail {
     variable FETCHES 3
     variable WAITS_MAX 200
     variable RETRY_MAX 200
+    # A ciphertext by url asked for again: the first LATE_FREE times at once,
+    # then after gaps that double from LATE_GAP_S to LATE_GAP_MAX_S; the
+    # placeholder is the notice for good after LATE_TRIES (two weeks at
+    # least).
+    variable LATE_FREE 5
+    variable LATE_GAP_S 3600
+    variable LATE_GAP_MAX_S 86400
+    variable LATE_TRIES 24
     # The archive's pages read again in a session for the account's own
     # mails of the time the module was off (OpenOld), and those of one chat
     # before the others have their turn.
@@ -1241,16 +1253,31 @@ tacky::type tacky_chatmail {
     }
 
     # The placeholders read again (a key that came, a fetch that failed),
-    # the newest of them, oldest first (a correction after what it
-    # corrects), a few at a time.
+    # oldest first (a correction after what it corrects), a few at a time.
+    # Of more than RETRY_MAX the newest half of that, and the next of the
+    # older ones, from where the last time ended (`turn`).
     method RetryWaiting {{rows -}} {
         if {$rows eq "-"} {
             if {!$Live || ![$self CanOpen]} return
-            set rows [lreverse [$client message messagestore waitingRows $::tacky::xmpp::client::chatmail::RETRY_MAX]]
+            set max $::tacky::xmpp::client::chatmail::RETRY_MAX
+            set read [list $client message messagestore waitingRows]
+            set rows [{*}$read [expr {$max + 1}]]
+            if {[llength $rows] > $max} {
+                set half [expr {$max / 2}]
+                set rows [lrange $rows 0 $half-1]
+                set under [dict get [lindex $rows end] timestamp]
+                set older [{*}$read $half [expr {min($under, [$self Get turn $under])}]]
+                # The end of them was reached: from the newest again.
+                if {![llength $older]} { set older [{*}$read $half $under] }
+                if {[llength $older]} { $self Put turn [dict get [lindex $older end] timestamp] }
+                lappend rows {*}$older
+            }
+            set rows [lreverse $rows]
         }
         foreach r [lrange $rows 0 9] {
             if {[catch {::tacky::core::xml::parse [dict get $r raw_xml]} stanza] || [MailNode $stanza] eq ""} continue
             dict set stanza archived 1
+            if {![$self AskAgain [dict get $r chat_jid] [dict get $r timestamp] $stanza]} continue
             if {[catch {$self Reopen [dict get $r chat_jid] [dict get $r timestamp] $stanza} err]} {
                 # The trace would quote the opened mail.
                 jlog error "chatmail: a mail that waited was not opened: $err"
@@ -1260,6 +1287,34 @@ tacky::type tacky_chatmail {
         if {[llength $rows]} { $self Later RetryWaiting $rows }
     }
 
+    # Whether the placeholder at CHAT TS is read again now. One whose
+    # ciphertext is here always is, and one held for its group (LetGo bounds
+    # those); a fetch is made at LATE_*'s times, counted anew under another
+    # key of ours, and not while one of the same url runs.
+    method AskAgain {chat ts stanza} {
+        set mail [MailNode $stanza]
+        set url [xsearch $mail encrypted -get @url]
+        if {$url eq "" || [dict exists $St held/[xsearch $mail -get @id]]} { return 1 }
+        if {[dict exists $Fetching $url]} { return 0 }
+        set k "late/$ts $chat"
+        set now [tacky::clock seconds]
+        set fpr [$client ox fingerprint]
+        set l [$self Get $k]
+        if {$l eq "" || [dict get $l fpr] ne $fpr} { set l [dict create n 0 at 0 fpr $fpr] }
+        set n [dict get $l n]
+        if {$n >= $::tacky::xmpp::client::chatmail::LATE_FREE} {
+            set gap [expr {min($::tacky::xmpp::client::chatmail::LATE_GAP_MAX_S,
+                $::tacky::xmpp::client::chatmail::LATE_GAP_S << min(20, $n - $::tacky::xmpp::client::chatmail::LATE_FREE))}]
+            if {$now >= [dict get $l at] && $now < [dict get $l at] + $gap} { return 0 }
+        }
+        if {$n >= $::tacky::xmpp::client::chatmail::LATE_TRIES} {
+            $self OpenHeld $chat $ts $stanza [$self Unreadable $stanza "the message could not be fetched"]
+            return 0
+        }
+        $self Put $k [dict create n [expr {$n + 1}] at $now fpr $fpr]
+        return 1
+    }
+
     method Reopen {chat ts stanza} {
         set ctx [list archive $ts $chat "" server $ts]
         $self OpenHeld $chat $ts $stanza [$self Open $stanza $ctx]
@@ -1267,7 +1322,10 @@ tacky::type tacky_chatmail {
     # The placeholder of STANZA, NODE what it opened to: waited for no more
     # when it did.
     method OpenHeld {chat ts stanza node} {
-        if {[$client message OpenWaiting $chat $ts $node]} { $self Del held/[xsearch [MailNode $stanza] -get @id] }
+        if {[$client message OpenWaiting $chat $ts $node]} {
+            $self Del held/[xsearch [MailNode $stanza] -get @id]
+            $self Del "late/$ts $chat"
+        }
     }
 
     method CanOpen {} {
@@ -1276,6 +1334,10 @@ tacky::type tacky_chatmail {
 
     method Prune {} {
         set now [tacky::clock seconds]
+        # Of rows that are gone.
+        foreach k [$self Keys late/*] {
+            if {[dict get [$self Get $k] at] + 90 * 86400 < $now} { $self Del $k }
+        }
         $self LetGo
         # Keys no contact has any more.
         set held {}
@@ -1658,6 +1720,13 @@ tacky::type tacky_chatmail {
         if {[string is entier -strict $size] && $size > $max} { return -code error "the message is too large" }
         if {[string is entier -strict $size] && $size > 0} { set max [expr {min($max, $size + 1024)}] }
         if {![dict exists $Fetching $url]} { lappend FetchLine [list $url $max] }
+        # The same placeholder is opened once (its page and RetryWaiting name
+        # it by the same row).
+        if {[lindex $ctx 0] eq "archive"} {
+            foreach w [dict getdef $Fetching $url {}] {
+                if {[lrange [lindex $w 1] 0 2] eq [lrange $ctx 0 2]} { return "" }
+            }
+        }
         dict lappend Fetching $url [list $stanza $ctx]
         $self Later FetchNext
         return ""
