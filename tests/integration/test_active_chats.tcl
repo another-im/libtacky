@@ -476,6 +476,10 @@ namespace eval ::test::active_chats {
                 dict set Strangers $sj $depth
             }
             for {set m 1} {$m <= 5} {incr m} {
+                # The one the read point is on alone in its millisecond:
+                # Openfire archives those of one in any order, and what
+                # stands after it is unread.
+                if {[list $r $m] in {{98 5} {99 1}}} { drain; settle 20 }
                 sendMsg $busy "busy r$r m$m" busy-r$r-m$m
                 dict incr Busy items
             }
