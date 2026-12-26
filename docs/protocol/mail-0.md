@@ -677,7 +677,10 @@ An `<encrypted url='https://…'>` names where the mail's ciphertext lies,
 and the gateway chooses it: the device fetches any https host it names, for
 a mail of a contact the user admits (never for a stranger's), at most three
 at a time, up to the size the element states and 48 MiB, under the
-account's certificate rules. The host learns the device's address and when
+account's certificate rules. Beyond the account's own server (its domain or
+below) an address of the device itself or of a private network is refused, a
+redirect's too, as with automatic downloads (not where an account's proxy or
+the host application makes the connection). The host learns the device's address and when
 it fetched; what it serves is opened only as OpenPGP for the user's key. A
 limit of 1.5: the device does not hold the gateway to its own or the
 account's upload service.

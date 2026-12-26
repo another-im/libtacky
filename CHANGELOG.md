@@ -49,6 +49,7 @@ Security
 - deltachat: an encrypted mail in a contact's name that neither the contact's domain nor a key held for them signed is a notice and no message of theirs; so is a reaction, a receipt, a correction or a retraction that comes so
 - deltachat: an unsigned mail makes no group chat and writes in none; it is shown in the chat with its sender
 - deltachat: a member of a group who takes another member's name or address for his name is shown with his own address beside it
+- deltachat: a large message's link that a gateway points at an address of the device itself or of a private network is not opened, the account's own server excepted
 
 Fixes
 - notify: with the inbox of a locked store full, `<Sealed>` and `<SealedRead>` still tell of new messages and of chats read elsewhere; they stopped

@@ -259,6 +259,10 @@ tacky::type tacky_http {
     # by url, whose key is in no url): a sealed transfer (httptransfer.tcl
     # -sealed), which the browser worker's host moves where it moves no other
     # file. Not a host's method, as uploads.tcl's UploadSealed is not.
+    # Nobody asked for it and a gateway named the url: beyond the account's
+    # own server it is public-only, a redirect's hop too, as an automatic
+    # download is (not through a proxy, which dials none of our network, nor
+    # where the host moves it).
     method DownloadSealed {args} { $self Download 1 {*}$args }
 
     method Download {sealed args} {
@@ -301,6 +305,12 @@ tacky::type tacky_http {
             if {![host_within [attachment_url_host $o(-url)] [jid domain $o(-acc)]]} {
                 lappend rule -public 1
             }
+        }
+        if {$sealed && $o(-acc) ne ""
+                && [$options(-owner) transfer cget -backend] eq "builtin"
+                && [$options(-owner) transfer ProxyRoute $o(-acc)] eq ""} {
+            set rule [list -redirect-allowed [mymethod SealedHop $o(-acc)] \
+                -public [expr {[$self SealedHop $o(-acc) $o(-url)] ne "1"}]]
         }
         set scratch ""
         if {$o(-path) ne ""} {
@@ -792,6 +802,12 @@ tacky::type tacky_http {
         if {[host_within [attachment_url_host $url] [jid domain $acc]]} { return 1 }
         if {[$self AutofetchHostAllowed $acc $url]} { return public }
         return 0
+    }
+
+    # A sealed download's redirect rule: from beyond the account's own server
+    # on, public-only.
+    method SealedHop {acc url} {
+        expr {[host_within [attachment_url_host $url] [jid domain $acc]] ? 1 : "public"}
     }
 
     method AutofetchHostAllowed {acc url} {

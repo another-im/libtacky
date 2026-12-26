@@ -813,6 +813,29 @@ test http-download-sticker-dials-no-local-address {an automatic sticker fetch is
             [lindex $r2 0] [string match "*has no public address*" [lindex $r2 1]] [llength $::_seen]
     } -result {error 1 error 1 0}
 
+test http-download-sealed-dials-no-local-address {a ciphertext a gateway named by url (DownloadSealed) is fetched from the account's own server wherever that is, and from any other host at a public address only, a redirect's too; another download goes where the user says} \
+    {*}$plainEnv -body {
+        foreach a {user@example.com user@localhost} {
+            tacky account add -acc $a
+            tacky_account_on $a
+            until {[[the_backend] account exists -acc $a]}
+        }
+        set srv [srv_start]
+        set out {}
+        foreach {verb url acc} [list \
+                DownloadSealed https://127.0.0.1:$::_port/ok user@example.com \
+                DownloadSealed https://localhost:$::_port/ok user@example.com \
+                DownloadSealed http://localhost:$::_port/ok user@localhost \
+                download http://127.0.0.1:$::_port/ok user@example.com] {
+            call $verb -id s[incr n] -url $url -acc $acc
+            lassign [answer] how what
+            lappend out $how [string match "*has no public address*" $what]
+        }
+        srv_stop $srv
+        lappend out [llength $::_seen] [[the_backend] http SealedHop user@example.com https://files.example.com/a] \
+            [[the_backend] http SealedHop user@example.com https://files.example.net/a]
+    } -result {error 1 error 1 ok 0 ok 0 2 1 public}
+
 test http-download-sticker-hash-mismatch {a sticker body that does not hash to what its sender's share advertised is a mismatch; another sender's hash, or none, judges nothing} \
     {*}$plainEnv -body {
         tacky account add -acc user@example.com
