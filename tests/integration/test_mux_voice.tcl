@@ -730,6 +730,31 @@ namespace eval ::test::muxvoice_int {
         list [dict getdef $vs videoFramesReceived -1] [dict getdef $vs videoWidthReceived -1]
     }
 
+    # (issue #166) The device behind the camera, this process's one: nobody
+    # else's is on here.
+    test mux-voice-camera-off-closes-the-device \
+        {vox1's camera on, off and on again in the channel: off closes the device and empties the state's self-view while vox2 gets a few black frames at most; on again opens it, with a new self-view, and vox2 decodes it} \
+        {*}$common -body {
+            variable A
+            variable B
+            variable VC
+            set r {}
+            foreach on {1 0 1 0} {
+                tacky groupcall set_video -acc $A -jid $VC -on $on
+                settle 3000
+                set p [dict get [::tacky::media::native::TestCamera] preview]
+                set n [lindex [seen $B $VC] 0]
+                settle 3000
+                set p [expr {[dict get [::tacky::media::native::TestCamera] preview] - $p}]
+                set n [expr {[lindex [seen $B $VC] 0] - $n}]
+                set open [dict get [::tacky::media::native::TestCamera] open]
+                puts "    MUX, video $on: in 3 s self-view $p, vox2 $n frames; device open $open"
+                lappend r [list [expr {$p > 10}] [expr {$n > 25}] $open \
+                    [expr {[dict getdef [anyGet $A $VC] -preview {}] ne {}}]]
+            }
+            set r
+        } -result {{1 1 1 1} {0 0 0 0} {1 1 1 1} {0 0 0 0}}
+
     test mux-voice-camera-and-screen \
         {camera and screen at the same time (issue #101): calls status says screen_with_camera; with vox1's camera on, groupcall set_screen_share adds a SCREEN_SHARE track beside the CAMERA track at LiveKit; vox2 watches it and its row of vox1 has both a camera stream and a screen stream, the screen's 1280 wide picture decoded; vox1's camera off leaves the screen shared and watched; the camera on again and the share ended, LiveKit keeps the camera unmuted and vox2's screen stream goes; shared a second time it is listed again; all three stay in the call} \
         {*}$common -body {

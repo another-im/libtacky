@@ -413,6 +413,77 @@ namespace eval ::test::groupcall_video {
             dict get [camera] users
         } -result 0
 
+    # == Our camera off (issue #166) ==========================================
+
+    # Over three seconds: the frames our self-view got, those $peer decoded
+    # of $acc's, their brightest luma, and whether the device is open.
+    proc threeSeconds {what frames stream} {
+        variable LUMA
+        settle 500
+        set p [dict get [camera] preview]
+        set n [uplevel 1 $frames]
+        settle 3000
+        set p [expr {[dict get [camera] preview] - $p}]
+        set n [expr {[uplevel 1 $frames] - $n}]
+        set luma [lindex [exec python3 $LUMA $stream 1] 1]
+        set open [dict get [camera] open]
+        puts "    $what: in 3 s self-view $p, the peer $n frames, brightest $luma; device open $open"
+        list [expr {$p > 10}] [expr {$n > 25}] [expr {$luma >= 32}] $open
+    }
+
+    # Everybody else's camera off, so that the process's one is ours alone.
+    test groupcall-video-off-closes-the-camera {three with video, the other two's cameras off: ours off closes the device and ends the self-view, the call's and the legs', and the others see black; on again opens it, once, with a new self-view, and they see it} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            variable TEST
+            set call [videoCall [list $JULIET $TEST]]
+            foreach acc [list $JULIET $TEST] { tacky groupcall set_video -acc $acc -jid $call -on 0 }
+            set stream {}
+            foreach p [dict get [lindex [tacky groupcall get -acc $JULIET -jid $call] 0] participants] {
+                if {[dict get $p jid] eq $ROMEO} { set stream [dict get $p stream] }
+            }
+            set r {}
+            foreach on {1 0 1} {
+                tacky groupcall set_video -acc $ROMEO -jid $call -on $on
+                set opens [dict get [camera] opens]
+                lappend r [threeSeconds "Muji, video $on" [list incoming $JULIET $ROMEO] $stream] \
+                    [expr {[dict get [lindex [tacky groupcall get -acc $ROMEO -jid $call] 0] preview] ne {}}]
+            }
+            lappend r [llength [events $ROMEO <VideoPreview>]] [llength [events $ROMEO <Warning>]]
+        } -result {{1 1 1 1} 1 {0 0 0 0} 0 {1 1 1 1} 1 2 0}
+
+    test groupcall-video-off-closes-the-camera-of-a-call {a call of two, juliet answering with her camera off: hers is never opened; romeo's off closes the device and she sees black, on again opens it and she sees him} \
+        {*}$common -body {
+            variable ROMEO
+            variable JULIET
+            variable LIVE_TIMEOUT
+            foreach {acc ev} [list $JULIET <Incoming> $ROMEO <VideoPreview> $ROMEO <VideoPreviewEnded> \
+                    $JULIET <VideoPreview> $JULIET <VideoTrack>] {
+                tacky listen -tag gc_video calls $ev -acc $acc \
+                    [list ::test::groupcall_video::onGroupcall $acc $ev]
+            }
+            set sid [tacky calls start -acc $ROMEO -to $JULIET -video 1]
+            waitUntil {[has $JULIET <Incoming>]}
+            tacky calls set_video -acc $JULIET -sid $sid -on 0
+            tacky calls accept -acc $JULIET -sid $sid
+            waitUntil {[legActive $ROMEO $sid] && [legActive $JULIET $sid] && [has $JULIET <VideoTrack>]} $LIVE_TIMEOUT
+            set stream [dict get [lindex [events $JULIET <VideoTrack>] 0] -name]
+            set frames {
+                dict get [::tacky::media::native::WebrtcOp TestStreams [lindex [array names ::tacky::media::PcCb \
+                    "*juliet@example.local*/$sid"] 0]] incoming
+            }
+            set r [list [dict get [camera] users]]
+            foreach on {1 0 1} {
+                tacky calls set_video -acc $ROMEO -sid $sid -on $on
+                lappend r [threeSeconds "1:1, video $on" $frames $stream]
+            }
+            tacky calls hangup -acc $ROMEO -sid $sid
+            waitUntil {[dict get [camera] open] == 0}
+            lappend r [llength [events $ROMEO <VideoPreview>]] [llength [events $ROMEO <VideoPreviewEnded>]] \
+                [llength [events $JULIET <VideoPreview>]]
+        } -result {1 {1 1 1 1} {0 0 0 0} {1 1 1 1} 2 1 0}
+
     # == Screen sharing (since 1.3.0-rc9) =====================================
 
     # The category $acc's leg with $peer shows: what the peer's video is.
