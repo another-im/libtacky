@@ -627,6 +627,28 @@ test closemain-waits-for-a-live-call \
             [callstate_tiers alice@example.com]
     } -result {{closed 0 pending call} {unlocked 1 full} call 0 call}
 
+foreach {what set unset} {
+    "a Muji call with nobody else in it" {set Rooms(call@muc.example.com) {state announced}} {unset Rooms(call@muc.example.com)}
+    "a call whose room we enter"         {set Calls(call@muc.example.com) {}}                {unset Calls(call@muc.example.com)}
+    "a call being started"               {set Starting(peer@example.com) i1}                 {unset Starting(peer@example.com)}
+} {
+    test "closemain-waits-for-a-group-call [string map {{ } -} $what]" \
+        "$what: no one-to-one leg stands for it, and the main tier stays open until it is over" \
+        {*}$tiers_env -body {
+            set ::tacky_storage::CLOSE_MAIN_RETRY_MS 10
+            closetest_open $K1 $K2
+            set a [callstate_ready alice@example.com]
+            set ns [info object namespace $a.groupcall]
+            namespace eval $ns $set
+            set r [t storage close_main]
+            set during [list [t storage state] [$a tier] [$a calls live_count] [$a groupcall live_count]]
+            namespace eval $ns $unset
+            after 60
+            update
+            list $r $during [t storage state] [callstate_tiers alice@example.com]
+        } -result {{closed 0 pending call} {unlocked full 0 1} call call}
+}
+
 test closemain-waits-for-a-transfer \
     {a file on its way keeps the main tier open: close_main answers pending transfer} \
     {*}$tiers_env -body {

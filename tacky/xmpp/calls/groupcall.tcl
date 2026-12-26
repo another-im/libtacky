@@ -1145,6 +1145,16 @@ tacky::type tacky_groupcall {
         return $out
     }
 
+    # How many group calls we are in, start or enter, of every kind: what
+    # `storage close_main` waits for beside `calls live_count` (tacky_type
+    # MainTierBusy), which knows a call by its one-to-one legs alone.
+    method live_count {} {
+        set n [llength [lsort -unique [concat [array names Rooms] [array names Calls] \
+            [array names Starting]]]]
+        foreach way [$self Ways] { incr n [{*}$way LiveCount] }
+        return $n
+    }
+
     # The way a group call at JID (a chat or a call's room, bare or ?join)
     # goes when it is not Muji: its owner's command (client/ask.tcl
     # groupWay), "" for a Muji call. KIND `voice` where an invite says the

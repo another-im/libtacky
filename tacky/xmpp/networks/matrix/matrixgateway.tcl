@@ -787,7 +787,7 @@ tacky::type tacky_matrixgateway {
             JoinVerb       { ::tacky::core::build::refuse "groupcall join" matrixrtc }
             SetScreenShare { ::tacky::core::build::refuse "groupcall set_screen_share" matrixrtc }
             WatchStream - Deafen - Listen - Invite { ::tacky::core::build::refuse "a group call here" matrixrtc }
-            InCall - Decline { return 0 }
+            InCall - LiveCount - Decline { return 0 }
             Status         { return {active 0 joined 0 count 0 mode mesh} }
         }
         return ""

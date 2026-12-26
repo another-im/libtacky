@@ -1098,7 +1098,8 @@ tacky::type tacky_type {
     # Why the main tier cannot be closed now: `call`, `transfer`, or "" for
     # nothing in the way. A transfer is an HTTP upload or download of the
     # file module (its live entries) or a direct one (jinglefile's sessions,
-    # an offer not yet answered included); a call is any calls.tcl holds.
+    # an offer not yet answered included); a call is any calls.tcl holds, or a
+    # group call we are in or enter, whoever else is there (groupcall).
     method MainTierBusy {} {
         if {$account eq ""} { return "" }
         set busy ""
@@ -1107,6 +1108,7 @@ tacky::type tacky_type {
             if {[info commands $client] eq ""} continue
             if {![catch {$client calls live_count} n] && $n > 0} { return call }
             if {[$client tier] ne "full"} continue
+            if {![catch {$client groupcall live_count} n] && $n > 0} { return call }
             if {![catch {$client file live_count} n] && $n > 0} { set busy transfer }
             if {![catch {$client jinglefile live_count} n] && $n > 0} { set busy transfer }
         }

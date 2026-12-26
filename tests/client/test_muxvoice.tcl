@@ -384,6 +384,21 @@ test muxvoice-a-join-asks-the-token-and-dials-the-sfu-with-it \
             [expr {![c has matrixrtc] || ![c matrixrtc InCall -jid $VC]}]
     } -result [list 1 $VC $NODE $VC $NS 0 $SFU/rtc?access_token=JWT-V muxvoice [list type livekit url $SFU] 1 0 1 1]
 
+test muxvoice-is-a-group-call-from-the-join-to-the-leave \
+    {groupcall live_count, what `storage close_main` waits for, is 1 from the join on, before the SFU has answered, and 0 after the leave} \
+    {*}$vc_env -body {
+        set out [c groupcall live_count]
+        c groupcall join -jid $::VC -video 0
+        lappend out [c groupcall live_count]
+        pump
+        lappend out [c groupcall live_count]
+        ::vc::sfu [dict create type Joined sid PA-me identity $::ME ice_servers {} participants {}]
+        lappend out [c groupcall live_count] [c calls live_count]
+        c groupcall leave -jid $::VC
+        pump
+        lappend out [c groupcall live_count]
+    } -result {0 1 1 1 0 0}
+
 test muxvoice-a-pages-reports-reach-the-voice-channels-pcs \
     {on the page's media (the remote backend) calls.tcl's RemotePc finds a voice channel's two pcs by their sids (<channel>#pub, <channel>#sub), so the page's offer, answer and candidates reach the call (since 1.3.0-rc1; they were dropped and the web client never got in); an unknown sid is none} \
     {*}$vc_env -body {

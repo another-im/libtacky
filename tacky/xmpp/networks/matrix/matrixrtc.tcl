@@ -92,7 +92,7 @@
 #   OnSetting KEY VALUE    olm_enabled
 #   Advertise              our caps feature again (matrixgateway.tcl)
 #   Start JoinVerb LeaveVerb Decline SetVideo SetMute SetScreenShare Status
-#   Participants List InCall Get WatchStream Deafen Listen
+#   Participants List InCall LiveCount Get WatchStream Deafen Listen
 #                          groupcall's start, join, leave, decline,
 #                          set_video, set_mute, set_screen_share, status,
 #                          participants, list, in_call, get, watch_stream,
@@ -373,6 +373,7 @@ tacky::type tacky_matrixrtc {
     }
 
     method GetKeys {} { dict keys $Ev }
+    method AskedKeys {} { return {} }
 
     # A leave with no session (none: a Matrix call's starts at once), and
     # our mute: nothing of ours to say beside the SFU's.

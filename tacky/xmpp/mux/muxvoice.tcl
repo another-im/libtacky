@@ -165,7 +165,7 @@ if 0 {
                           or one of a room just joined whose channels are
                           not read yet (mux Unlisted)
         Start JoinVerb LeaveVerb SetVideo SetMute SetScreenShare WatchStream
-        Status Participants List InCall Get Liveness Invite LeaveAll
+        Status Participants List InCall LiveCount Get Liveness Invite LeaveAll
                           groupcall's verbs on a voice channel (JoinVerb's -allow_downgrade 1
                           joins below the channel's pinned mode)
         PinOf JID         the channel's pinned mode, none for no pin
@@ -1496,6 +1496,7 @@ tacky::type tacky_muxvoice {
     }
 
     method GetKeys {} { dict keys $Members }
+    method AskedKeys {} { dict keys $Calls }
 
     # A voice channel has the service's one SFU: no other connections
     # (livekit.tcl's SubsTick).

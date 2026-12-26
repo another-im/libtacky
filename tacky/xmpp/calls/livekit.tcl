@@ -63,6 +63,7 @@
 #   MuteHook JID ON        before our mute changes (an error refuses it)
 #   MuteChanged JID ON     after it changed
 #   GetKeys                the call JIDs the type knows beyond its sessions
+#   AskedKeys              those of a join under way that has no session yet
 #   StateExtra JID ST      the type's fields of a GroupcallState
 #   SubFoci JID            {KEY FOCUS ..}: the other SFUs the members publish
 #                          on (MSC4143 multi_sfu), {} for a type whose call
@@ -2880,6 +2881,9 @@ tacky::type::macro livekit_engine {ns} {
         if {$opts(-jid) eq "" || [catch {Bare $opts(-jid)} jid]} { return 0 }
         dict exists $Sess $jid
     }
+
+    # How many calls we are in or join (groupcall live_count).
+    method LiveCount {} { llength [lsort -unique [concat [dict keys $Sess] [$self AskedKeys]]] }
 
     method Status {args} {
         array set opts {-jid ""}

@@ -19,6 +19,8 @@ Fixes
 - omemo: a device list read that begins as another ends no longer holds a message without a limit
 - omemo: a message in a chat switched to encryption no longer fails when reading an absent device list fails for a passing reason
 - omemo: a message to one device of a contact (a JID with a resource) goes once the device list is read; it stayed waiting
+- storage: `close_main` waits for a group call or a voice channel as for a call; it ended them when a phone locked
+- rooms: the old messages a first join brings are not counted as unread, unless a read point of another device says so
 - calls: Psi, and any client that holds an offer to XEP-0167's schema, takes our calls: the offer has no parameter without a name or a value (#133)
 - calls: end a call at once with `<Failed>` when the only device that could take it refuses it, instead of ringing on for a minute; try the contact's next device first (#133)
 

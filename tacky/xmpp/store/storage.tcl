@@ -1407,8 +1407,8 @@ tacky::type tacky_storage {
     # Tcl held are released, not zeroed; SQLCipher wipes its own copy as
     # each per-account connection closes.
     #
-    # Not while a call is up, ringing ones included, or a file is on its
-    # way (tacky_type MainTierBusy): the reply then says which
+    # Not while a call is up, ringing ones and group calls included (one we
+    # are alone in too), or a file is on its way (tacky_type MainTierBusy): the reply then says which
     # (`pending` call or transfer, `closed` 0) and the close happens by
     # itself once nothing is in the way, looked at again every
     # CLOSE_MAIN_RETRY_MS while the store stays unlocked. `-cancel 1`
