@@ -146,7 +146,7 @@ tacky::type tacky_calls_clock {
         set ServerOffsetRead 1
         set cs ""
         catch {set cs [$client cget -call-store]}
-        set ServerOffsetUs [::tacky_serverclock::call_store_offset $cs [$client cget -jid]]
+        set ServerOffsetUs [::tacky_serverclock::call_store_offset $cs [$client AccountKey]]
         return $ServerOffsetUs
     }
 
@@ -170,7 +170,7 @@ tacky::type tacky_calls_clock {
         set ServerOffsetFresh 1
         set cs ""
         catch {set cs [$client cget -call-store]}
-        ::tacky_serverclock::keep_call_store_offset $cs [$client cget -jid] $ServerOffsetUs
+        ::tacky_serverclock::keep_call_store_offset $cs [$client AccountKey] $ServerOffsetUs
     }
 
     # <Ready> (offline) or <Resumed> (resume).

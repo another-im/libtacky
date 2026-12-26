@@ -73,7 +73,7 @@ tacky::type tacky_serverclock {
         }
         set cs ""
         catch {set cs [$client cget -call-store]}
-        set v [call_store_offset $cs [$client cget -jid]]
+        set v [call_store_offset $cs [$client AccountKey]]
         if {$v ne ""} { set OffsetUs $v } else { set Looked 1 }
         return $v
     }
@@ -154,7 +154,7 @@ tacky::type tacky_serverclock {
             [$client account_id] message server_offset_slack $slack]]}
         set cs ""
         catch {set cs [$client cget -call-store]}
-        keep_call_store_offset $cs [$client cget -jid] $off
+        keep_call_store_offset $cs [$client AccountKey] $off
         # One run files every page by one offset: an answer that moves it
         # while a run is out (the answer and the run's pages race at a
         # fresh stream) waits for the run's end, and until then this

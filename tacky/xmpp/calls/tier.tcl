@@ -63,7 +63,7 @@ tacky::type tacky_calls_tier {
             return
         }
         if {[catch {[$client cget -owner] NoteCallRecord \
-                [jid bare [$client cget -jid]] $chat $record} err]} {
+                [$client AccountKey] $chat $record} err]} {
             jlog warn "call $sid not kept for the history: $err"
         }
     }

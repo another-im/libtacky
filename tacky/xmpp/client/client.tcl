@@ -2720,7 +2720,7 @@ tacky::type tacky_client {
     method CallInboxKeep {stanza} {
         set cs $options(-call-store)
         if {$cs eq ""} { return nostore }
-        set why [::tacky::callinbox::refuses $cs $options(-jid)]
+        set why [::tacky::callinbox::refuses $cs [$self AccountKey]]
         if {$why ne ""} {
             # Not kept, but read for whom it shows we know, whose call then
             # rings.
@@ -2749,7 +2749,7 @@ tacky::type tacky_client {
         dict for {key point} [::tacky::callinbox::event_read_points $stanza $options(-jid) $CarbonKind] {
             if {[dict get $point sid] ne ""} { $self CallReadPointKnown $key [dict get $point sid] }
         }
-        if {[catch {::tacky::callinbox::seal $cs $options(-jid) $original $at \
+        if {[catch {::tacky::callinbox::seal $cs [$self AccountKey] $original $at \
                 [$self CallKeptOps $before]} why]} {
             set CallHints [lindex $before 0]
             jlog error "call tier: a message was not kept, nothing more acked on this stream: $why" \
@@ -2804,8 +2804,8 @@ tacky::type tacky_client {
         set CallHints {}
         set CallTold [dict create floor "" keys {}]
         if {$options(-call-store) eq ""} return
-        catch {set CallHints [::tacky::callinbox::hints $options(-call-store) $options(-jid)]}
-        catch {set CallTold [::tacky::callinbox::told $options(-call-store) $options(-jid)]}
+        catch {set CallHints [::tacky::callinbox::hints $options(-call-store) [$self AccountKey]]}
+        catch {set CallTold [::tacky::callinbox::told $options(-call-store) [$self AccountKey]]}
     }
 
     # The chats READ were read elsewhere: the next message of each that this
@@ -2832,10 +2832,10 @@ tacky::type tacky_client {
         set cs $options(-call-store)
         set ops {}
         if {$CallHints ne $hints} {
-            lappend ops [::tacky::callinbox::hints_op $cs $options(-jid) $CallHints]
+            lappend ops [::tacky::callinbox::hints_op $cs [$self AccountKey] $CallHints]
         }
         if {$CallTold ne $told} {
-            lappend ops [::tacky::callinbox::told_op $cs $options(-jid) $CallTold]
+            lappend ops [::tacky::callinbox::told_op $cs [$self AccountKey] $CallTold]
         }
         lsearch -all -inline -not -exact $ops ""
     }
@@ -3371,13 +3371,13 @@ tacky::type tacky_client {
     # (CallUnsure).
     method CallersSure {} {
         expr {$CallRosterTold && !$CallWalking && !$CallWalkShort
-            && [::tacky::callinbox::refuses $options(-call-store) $options(-jid)] eq ""}
+            && [::tacky::callinbox::refuses $options(-call-store) [$self AccountKey]] eq ""}
     }
 
     # A call turned away while the hints may lack its caller, kept for the
     # unlock to show as missed (lockedinbox.tcl keep_call), and taken back.
     method CallUnsure {bare sid video at} {
-        if {[catch {::tacky::callinbox::keep_call $options(-call-store) $options(-jid) \
+        if {[catch {::tacky::callinbox::keep_call $options(-call-store) [$self AccountKey] \
                 [dict getdef $CallHints salt ""] $bare $sid $video $at} kept] || !$kept} {
             jlog warn "call tier: a call turned away is not kept for the unlock: $kept" -obj $self
         }
@@ -3385,7 +3385,7 @@ tacky::type tacky_client {
     method CallUnsureDrop {sid} {
         $self CallKept
         if {$options(-call-store) eq ""} return
-        if {[catch {::tacky::callinbox::drop_call $options(-call-store) $options(-jid) \
+        if {[catch {::tacky::callinbox::drop_call $options(-call-store) [$self AccountKey] \
                 [dict getdef $CallHints salt ""] $sid} err]} {
             jlog warn "call tier: a call answered after all is still kept as missed: $err" -obj $self
         }
@@ -3436,7 +3436,7 @@ tacky::type tacky_client {
     method CallInboxHints {{next {}}} {
         set cs $options(-call-store)
         if {$options(-tier) ne "full" || $cs eq "" || $options(-store-throwaway)} return
-        set jid [jid bare $options(-jid)]
+        set jid [$self AccountKey]
         # The doors as the message module has them: one that cannot be read
         # is what it was, else shut.
         set strangers [$message StrangerDoor messages_from_strangers]
@@ -3744,7 +3744,7 @@ tacky::type tacky_client {
     method CallWalkFrom {} {
         set cs $options(-call-store)
         if {$options(-tier) ne "call" || $cs eq ""} { return {} }
-        set jid [jid bare $options(-jid)]
+        set jid [$self AccountKey]
         if {[catch {::tacky::callinbox::can_seal $cs $jid} ok] || !$ok} { return {} }
         set from [::tacky::callinbox::cursor $cs $jid]
         if {[lindex $from 0] eq "" && [lindex $from 1] eq ""} { return {} }
@@ -3786,7 +3786,7 @@ tacky::type tacky_client {
     method OnCallInboxWalk {run after ts page result} {
         if {$run != $WalkRun} return
         set cs $options(-call-store)
-        set jid [jid bare $options(-jid)]
+        set jid [$self AccountKey]
         if {[dict exists $result error]} {
             set cond [dict getdef $result error_condition ""]
             # An id the archive no longer knows: from its stamp then.
@@ -3818,7 +3818,7 @@ tacky::type tacky_client {
     method CallWalkPageIn {run after ts page result} {
         if {$run != $WalkRun} return
         set cs $options(-call-store)
-        set jid [jid bare $options(-jid)]
+        set jid [$self AccountKey]
         set results [dict get $result messages]
         set last [dict getdef $result last ""]
         if {[llength $results]} {
@@ -3938,7 +3938,7 @@ tacky::type tacky_client {
             set next [$self CallCursorNext]
             if {[llength $next]} {
                 $options(-call-store) commit [list [::tacky::callinbox::cursor_op \
-                    $options(-call-store) [jid bare $options(-jid)] {*}$next]]
+                    $options(-call-store) [$self AccountKey] {*}$next]]
             }
         } err]} {
             jlog warn "call inbox: the archive cursor was not written: $err" -obj $self
@@ -3957,7 +3957,7 @@ tacky::type tacky_client {
         lassign [$message CatchupAnchor] _ sid ts
         # (a stamp and no id: a run by the stamp is still to be made)
         if {$sid eq "" && $ts ne ""} return
-        if {[::tacky::callinbox::newer_cursor $cs [jid bare $options(-jid)] $sid $ts]} { return [list $sid $ts] }
+        if {[::tacky::callinbox::newer_cursor $cs [$self AccountKey] $sid $ts]} { return [list $sid $ts] }
     }
 
     # A walk of the account's archive ended, read through or not (message.tcl
@@ -4079,7 +4079,7 @@ tacky::type tacky_client {
     # cursor NEXT (CallCursorNext) in its commit. Raises.
     method CallInboxTold {{next {}}} {
         set cs $options(-call-store)
-        set jid [jid bare $options(-jid)]
+        set jid [$self AccountKey]
         set salt [dict getdef [::tacky::callinbox::hints $cs $jid] salt ""]
         set ops {}
         if {[llength $next]} { lappend ops [::tacky::callinbox::cursor_op $cs $jid {*}$next] }
@@ -4100,7 +4100,7 @@ tacky::type tacky_client {
     method CallGivenOver {} {
         set cs $options(-call-store)
         if {[catch {
-            set jid [jid bare $options(-jid)]
+            set jid [$self AccountKey]
             set told [::tacky::callinbox::told $cs $jid]
             if {[dict exists $told given]} {
                 dict unset told given
@@ -4124,7 +4124,7 @@ tacky::type tacky_client {
         set cs $options(-call-store)
         if {$options(-tier) ne "full" || $cs eq "" || $options(-store-throwaway)} return
         $self CallGivenOver
-        if {[catch {::tacky::callinbox::count $cs $options(-jid)} n] || $n == 0} return
+        if {[catch {::tacky::callinbox::count $cs [$self AccountKey]} n] || $n == 0} return
         set acc [$self account_id]
         set done [$store module_get_text $acc callinbox done]
         set domain [jid domain $options(-jid)]
@@ -4133,7 +4133,7 @@ tacky::type tacky_client {
         set pageCounts [dict create]
         set pages 0
         while 1 {
-            set rows [::tacky::callinbox::rows $cs $options(-jid) 200]
+            set rows [::tacky::callinbox::rows $cs [$self AccountKey] 200]
             if {![llength $rows]} break
             set keys {}
             $store hold
@@ -4191,7 +4191,7 @@ tacky::type tacky_client {
                 $self BurstLost
                 return
             }
-            ::tacky::callinbox::remove $cs $options(-jid) $keys
+            ::tacky::callinbox::remove $cs [$self AccountKey] $keys
         }
         # The archive pages' new rows told per chat, as a walk tells them
         # (notify alerts on them, a front end reconciles its open chat).
@@ -4220,7 +4220,7 @@ tacky::type tacky_client {
     method CallInboxCalls {{all 0}} {
         set cs $options(-call-store)
         if {$options(-tier) ne "full" || $cs eq "" || $options(-store-throwaway)} return
-        if {[catch {::tacky::callinbox::calls $cs $options(-jid)} rows] || ![llength $rows]} return
+        if {[catch {::tacky::callinbox::calls $cs [$self AccountKey]} rows] || ![llength $rows]} return
         set keys {}
         set later 0
         foreach {key env} $rows {
@@ -4249,7 +4249,7 @@ tacky::type tacky_client {
             }
             if {!$wait} { lappend keys $key }
         }
-        ::tacky::callinbox::remove $cs $options(-jid) $keys
+        ::tacky::callinbox::remove $cs [$self AccountKey] $keys
         if {$CallJudgeTimer ne ""} { $self cancel $CallJudgeTimer; set CallJudgeTimer "" }
         if {$later} { set CallJudgeTimer [$self after [expr {$later + 100}] [mymethod CallInboxCalls]] }
     }

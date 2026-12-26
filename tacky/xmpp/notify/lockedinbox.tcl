@@ -119,7 +119,7 @@ proc ::tacky::callinbox::client_store {client} {
     catch {set cs [$client cget -call-store]}
     if {$cs eq ""} { return {} }
     set acc ""
-    catch {set acc [call_account $cs [$client cget -jid]]}
+    catch {set acc [call_account $cs [$client AccountKey]]}
     if {$acc eq ""} { return {} }
     list $cs $acc
 }
@@ -130,7 +130,7 @@ proc ::tacky::callinbox::client_store {client} {
 # row to write it to.
 proc ::tacky::callinbox::ensure_key {client callStore} {
     variable MODULE
-    set acc [call_account $callStore [$client cget -jid]]
+    set acc [call_account $callStore [$client AccountKey]]
     if {$acc eq ""} { return "" }
     lassign [::xmpp::client::keypair::ensure $client $MODULE priv pub] priv pub
     if {[$callStore module_get $acc $MODULE pub] ne $pub} {

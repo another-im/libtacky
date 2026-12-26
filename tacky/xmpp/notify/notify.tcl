@@ -1006,7 +1006,7 @@ tacky::type tacky_notify {
         catch {
             set cs [$client cget -call-store]
             if {$cs ne ""} {
-                set jid [jid bare [$client cget -jid]]
+                set jid [$client AccountKey]
                 set kept [::tacky::callinbox::told $cs $jid]
                 set ToldSealed [dict getdef $kept rung {}]
                 set SealedAt [dict getdef $kept sent_at {}]

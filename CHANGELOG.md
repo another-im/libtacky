@@ -26,6 +26,7 @@ Fixes
 - rooms: the old messages a first join brings are not counted as unread, unless a read point of another device says so
 - calls: Psi, and any client that holds an offer to XEP-0167's schema, takes our calls: the offer has no parameter without a name or a value (#133)
 - calls: end a call at once with `<Failed>` when the only device that could take it refuses it, instead of ringing on for a minute; try the contact's next device first (#133)
+- calls: where the server binds another JID than the account was added by, a call taken while the store is locked reaches the history, and the messages of that time are kept for the unlock
 
 ## 1.5-rc3 — 2026-12-26
 

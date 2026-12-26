@@ -79,9 +79,10 @@ proc callstate_account {jid} {
     callstate_ready $jid
 }
 
-proc callstate_ready {jid} {
+# BOUND is the bare JID the server binds, where it is not the account's own.
+proc callstate_ready {jid {bound ""}} {
     set c [t client $jid]
-    $c conn configure -bound-jid $jid/res
+    $c conn configure -bound-jid [expr {$bound eq "" ? $jid : $bound}]/res
     $c conn fire_ready 0
     return $c
 }
@@ -503,6 +504,17 @@ test callstate-tiers-main-key-promotes \
             [callstate_logged bob@example.com peer@example.com]
     } -result {{unlocked {full call}} {full full} {{declined tk-s1}}}
 
+test callstate-tiers-a-call-under-another-bound-jid-is-in-the-history \
+    {the server binds another JID than the account was added by: a call taken in the call tier is in the account's history all the same after the unlock} \
+    {*}$tiers_env -body {
+        t storage unlock -key $K1
+        set bob [callstate_ready bob@example.com robert@example.com]
+        $bob conn feed [callstate_jmi robert@example.com propose tk-s2 peer@example.com/phone]
+        $bob calls reject -sid tk-s2
+        t storage unlock -mainKey $K2
+        list [callstate_tiers bob@example.com] [callstate_logged bob@example.com peer@example.com]
+    } -result {full {{declined tk-s2}}}
+
 test callstate-tiers-a-pin-is-read-in-the-call-tier \
     {a pin taken with both tiers open is in the dial of the call-tier client the device key opens, and of the full one the main key promotes it to} \
     {*}$tiers_env -body {
@@ -703,6 +715,22 @@ test closemain-a-message-in-the-call-tier-is-sealed-and-filed-after-the-unlock \
             [llength $filed] $body [expr {$ts >= $t0 && $ts <= $t1}] \
             [closetest_inbox alice@example.com]
     } -match glob -result {1 0 0 {{-acc alice@example.com -chat peer@example.com -nick {} -name {} -kind chat -encrypted 0 -timestamp *}} 1 {sealed words} 1 0}
+
+test closemain-a-message-under-another-bound-jid-is-sealed-and-filed \
+    {the server binds another JID than the account was added by: a message to the call tier is sealed under the account and filed after the unlock, as any} \
+    {*}$tiers_env -body {
+        closetest_open $K1 $K2
+        callstate_ready alice@example.com alicia@example.com
+        t storage close_main
+        set c [callstate_ready alice@example.com alicia@example.com]
+        $c conn feed [closetest_chat alicia@example.com peer@example.com/phone m1 "sealed words"]
+        set kept [closetest_inbox alice@example.com]
+        after 20
+        t storage unlock -mainKey $K2
+        callstate_ready alice@example.com alicia@example.com
+        list $kept [lmap r [closetest_rows alice@example.com peer@example.com] { lindex $r 0 }] \
+            [closetest_inbox alice@example.com]
+    } -result {1 {{sealed words}} 0}
 
 test closemain-a-mute-that-ends-behind-the-lock-is-over-at-the-unlock \
     {mutes that end while the main tier is closed are over once it opens (issue #149): a chat with no level of its own before has none and its entry in the store is a tombstone, one that was quiet is quiet again; what is told is the policy that holds, once a chat, never the mute} \
