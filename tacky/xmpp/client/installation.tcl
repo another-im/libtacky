@@ -623,6 +623,13 @@ tacky::type tacky_type {
                 jlog debug "a call-tier store left behind was not deleted: $err"
             }
         }
+        # And the scratch files of `http` (http.tcl Scratch), which may hold
+        # a secret an upload was sending; other names there are the host's.
+        foreach f [glob -nocomplain -directory [file join $dir http] -types f xfer*] {
+            if {[catch {file delete $f} err]} {
+                jlog debug "a transfer's scratch file left behind was not deleted: $err"
+            }
+        }
     }
 
     # Run immediately for a plaintext db, or from unlock/encrypt/decrypt

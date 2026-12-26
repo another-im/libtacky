@@ -16,6 +16,7 @@ Security
 - http: `upload` does not send a sign-in secret over a certificate accepted only by an exception, as `request` does not; it takes `secret_body` (#165)
 - log: the `data` of a failed call is left out of a trace, as its `body` is
 - omemo: before the first message to a contact without OMEMO goes in the clear, its device list is read once more, 2 s later and for 5 s at most: a contact who has just signed in for the first time gets it encrypted. Files, albums and forwards too
+- http: what a crash left on the disk of an `upload` of `data` is deleted at the next start
 
 Fixes
 - avatar: on Openfire a nickname set right after a new picture no longer brings the old picture back in the vCard

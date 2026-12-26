@@ -167,6 +167,20 @@ test callstate-call-tier-stores-a-crash-left-are-swept-at-start \
         }]
     } -result keep.bin
 
+test callstate-http-scratch-files-a-crash-left-are-swept-at-start \
+    {the scratch files of `http upload -data` a killed process left in the cache's http folder are deleted when the next one takes the profile; other files there and elsewhere stay, and so does a scratch file of a live process, whose profile no other can take} \
+    {*}$callstate_env -body {
+        set mine [t http Scratch secret]
+        set second [list [catch {tacky_type create ::t2 -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache}] [file exists $mine]]
+        t destroy
+        foreach f {keep.bin http/keep.bin xfer_elsewhere} { close [open [file join $cache $f] w] }
+        tacky_type create ::t -media-backend remote -transient 0 \
+            -config-dir $cfg -data-dir $data -cache-dir $cache
+        list $second [lsort [glob -nocomplain -directory [file join $cache http] -tails *]] \
+            [file exists [file join $cache keep.bin]] [file exists [file join $cache xfer_elsewhere]]
+    } -result {{1 1} keep.bin 1 1}
+
 test callstate-unlocked-builds-full-clients {out of `call` a client is built full over its own <jid>.aps, as before} \
     {*}$callstate_env -body {
         t account add -acc alice@example.com -password pw
