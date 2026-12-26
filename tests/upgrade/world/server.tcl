@@ -459,6 +459,11 @@ proc world_backend {dir} {
 proc world_up {accs {ms 4000}} {
     foreach acc $accs {
         set c [client_of $acc]
+        # The row too, as `account enable` has it without its dial: a request
+        # over HTTP is refused for an account that is off.
+        set a [set [info object namespace ::tacky]::Backend]
+        [$a account cget -store] commit [list [::tacky::core::storage::op_account_settings \
+            [$a account Id $acc] -enabled 1]]
         $c configure -enabled 1
         $c conn configure -bound-jid [full $acc]
         lappend ::Up $acc
