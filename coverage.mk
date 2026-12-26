@@ -107,6 +107,7 @@ coverage-all-run: tls-test-server stream-relay ws-test-server $(FAULT_SHIM)
 	@# not a gate (test-tacky is the gate).
 	cd $(TACKY_DIR) && TACKY_EXT_DIR=$(COV_DIR)/ext TACKY_COVER=$(COV_DIR)/tcl \
 	    LLVM_PROFILE_FILE=$(COV_ALL_PROF)/tcl-%p-%m.profraw \
+	    STREAM_RELAY=$(abspath $(STREAM_RELAY)) \
 	    $(TCLSH9) tests/run.tcl -j $(JOBS) || echo "coverage-all: some suites failed (above); the report counts what they ran"
 
 # Two profiles, not one: the test binaries and the library are compiled
