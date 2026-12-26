@@ -8880,6 +8880,19 @@ test message-edit-1to1-from-a-jid-in-another-case \
         }
     } -result {{{hello world} 1 0} {{} 0 1}}
 
+test message-omemo-sender-is-untrusted-when-its-trust-cannot-be-read \
+    {the omemo module failing the question whether a row's sender is trusted: untrusted, as for the other encryptions; a client without the module says nothing} \
+    {*}$msg_common -body {
+        set out [list [$::_client message SenderUntrusted alice@example.com abcd]]
+        mock_rename ::tacky_omemo_devices senderUntrusted senderUntrusted.real
+        mock_proc ::tacky_omemo_devices senderUntrusted {jid fp} { error "store is locked" }
+        lappend out [$::_client message SenderUntrusted alice@example.com abcd] [$::_client has omemo]
+    } -cleanup {
+        mock_rename ::tacky_omemo_devices senderUntrusted {}
+        mock_rename ::tacky_omemo_devices senderUntrusted.real senderUntrusted
+        eval [dict get $msg_common -cleanup]
+    } -result {0 1 1}
+
 # Feed an incoming message the decrypt path's way: `decrypted` and `sender_fp`
 # ride the node dict, not the XML.
 proc msg_feed_decrypted {id body fp {replaceId ""}} {

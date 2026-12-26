@@ -19,6 +19,7 @@ For the host application
 - conn: `<ConnError>` has the `code` `TOKEN_UNUSABLE` when a linked device reached only the server's WebSocket, which cannot take its token
 
 Security
+- omemo: a message is marked `untrusted_sender` when the trust in its sender's device cannot be read, as with the other encryptions
 - mucsub: a room somebody else subscribed the account to, which no bookmark or anything else of the account names, comes as an invitation (`muc <Invite>` with `request` 1) and no longer as a subscribed room with unread messages, unless `messages_from_strangers` is on. A host that subscribes to rooms should bookmark them, so that the user's other devices take them at once
 - message: receipts, read markers and typing go only to who may see our presence, also where a message from an account is made to look like a room's private message; such a message stays in the chat with its sender
 - calls: turning the camera off in a call closes it, on opens it again; a call entered with the camera off does not open it (#166)

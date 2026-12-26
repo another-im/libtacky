@@ -2142,7 +2142,11 @@ tacky::type tacky_message {
             if {$r eq ""} { return 0 }
             return $r
         }
-        if {[catch {$client omemo senderUntrusted [jid bare $fromJid] $fp} r]} { return 0 }
+        if {![$client has omemo]} { return 0 }
+        if {[catch {$client omemo senderUntrusted [jid bare $fromJid] $fp} r]} {
+            jlog warn "whether $fromJid's device is trusted cannot be read, taken as not: $r"
+            return 1
+        }
         return $r
     }
 
