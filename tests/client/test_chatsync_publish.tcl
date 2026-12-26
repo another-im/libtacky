@@ -353,6 +353,9 @@ test chatsync-every-moved-types-old-node-is-deleted-by-a-device-moved-before \
         dict for {type node} $nodes {
             ::drafts_srv put $acc $node current [j x -ns $node]
             $::_client setting set -key sync_moved:$type -value 1
+            # (Read before it was moved: a new account that has not used Matrix
+            # yet has not read the last two.)
+            $::_client setting set -key sync_old_read:$type -value 1
             $::_client setting set -key sync_old_deleted:$type -value ""
         }
         ::drafts_srv put $acc urn:xmpp:bookmarks:1 room@conference.example.com [j conference -ns urn:xmpp:bookmarks:1]
