@@ -7537,7 +7537,7 @@ tacky::type tacky_message {
             return [$senders mayChange $chatJid [dict replace [dict get $r sender] from $rawFrom] \
                 [$senders rowOccupant $chatJid $row] $targetFrom $targetOwn [dict get $row timestamp]]
         }
-        return [expr {[jid bare $rawFrom] eq [jid bare $targetFrom]}]
+        return [expr {[jid norm [jid bare $rawFrom]] eq [jid norm [jid bare $targetFrom]]}]
     }
 
     # Whether an author's own retraction $r came as its sealed target $row

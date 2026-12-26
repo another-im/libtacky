@@ -8862,6 +8862,24 @@ test message-edit-incoming-1to1 {a peer correction swaps the body and marks edit
              [llength [msg_store_latest alice@example.com]]
     } -result {{hello world} 1 1}
 
+test message-edit-1to1-from-a-jid-in-another-case \
+    {a server that hands on the sender's JID in another case than before: the peer's correction and its retraction are still its own} \
+    {*}$msg_common -body {
+        foreach {id body} {m1 helo m3 oops} {
+            $::_client conn feed [j message -type chat -from alice@example.com/phone -id $id { j body -body $body }]
+        }
+        $::_client conn feed [j message -type chat -from Alice@Example.com/phone -id m2 {
+            j replace -ns urn:xmpp:message-correct:0 -id m1
+            j body -body "hello world"
+        }]
+        $::_client conn feed [j message -type chat -from Alice@Example.com/phone -id m4 {
+            j retract -ns urn:xmpp:message-retract:1 -id m3
+        }]
+        lmap m [msg_store_latest alice@example.com] {
+            list [dict getdef [dict getdef $m content {}] body {}] [dict getdef $m edited 0] [dict getdef $m retracted 0]
+        }
+    } -result {{{hello world} 1 0} {{} 0 1}}
+
 # Feed an incoming message the decrypt path's way: `decrypted` and `sender_fp`
 # ride the node dict, not the XML.
 proc msg_feed_decrypted {id body fp {replaceId ""}} {

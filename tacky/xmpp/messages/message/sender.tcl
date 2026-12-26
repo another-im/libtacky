@@ -227,8 +227,8 @@ tacky::type tacky_message_sender {
             }
             return [$client muc SameOccupant [jid bare [regsub {\?join$} $chatJid {}]] $sid $targetOcc]
         }
-        set from [jid bare [dict get $sender from]]
-        return [expr {$from eq [jid bare $targetFrom]}]
+        set from [jid norm [jid bare [dict get $sender from]]]
+        return [expr {$from eq [jid norm [jid bare $targetFrom]]}]
     }
 
     # ---- who we are there --------------------------------------------------

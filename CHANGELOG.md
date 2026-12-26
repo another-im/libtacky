@@ -57,6 +57,7 @@ Fixes
 - files: turning the encryption of received files on or off reaches the files of a disabled account too
 - rooms: the messages from before this device first joined a room are not counted as unread, unless a read point of another device says so; those written since are, also in a room that was empty until then
 - message: on a server that puts no archive id on live messages (Openfire), a chat another device read up to the second of two messages with the same words is read up to that one, not up to the first
+- message: a contact's correction or retraction is taken also where the server writes the contact's JID in another case than before
 - matrix: switching `olm_enabled` on works at once; a message sent before the next connection was not sealed and stayed waiting
 - calls: Psi, and any client that holds an offer to XEP-0167's schema, takes our calls: the offer has no parameter without a name or a value (#133)
 - calls: end a call at once with `<Failed>` when the only device that could take it refuses it, instead of ringing on for a minute; try the contact's next device first (#133)
