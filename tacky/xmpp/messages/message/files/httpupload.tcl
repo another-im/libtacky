@@ -142,11 +142,15 @@ tacky::type tacky_message_httpupload {
                 && [file size $opts(-path)] == 0} {
             error "send_file: the file is empty: [file tail $opts(-path)]"
         }
-        set target [$message directs targetFor $chatJid $opts(-path)]
         set sentAt [tacky::clock microseconds]
         set oid [new_wire_id]
         lassign [$message DeriveAddressing $chatJid] msgType toJid fromJid fromRes
-        set encMode [$message sealing mode $chatJid $msgType]
+        # The first thing for a contact asked about once more: a link in the
+        # clear waits as a line does; a file to go up, before it does (begin),
+        # and one that is up encrypted, before its message.
+        set link [expr {$opts(-url) ne "" && ![is_media_key_url $opts(-url)]}]
+        if {$link} { $message sealing asksFirst $chatJid }
+        set encMode [$message sealing [expr {$link ? "mode" : "uploadMode"}] $chatJid $msgType]
         # Before the row is there, so that there is no moment at which it is
         # and is not held to it. A send that fails below leaves a mark of no
         # row, dropped at the next start (SealedRows).
@@ -195,29 +199,39 @@ tacky::type tacky_message_httpupload {
             $self Arrived $chatJid $oid $ts $att $encMode $opts(-url)
             return $ts
         }
+        $self begin $chatJid $oid $ts $opts(-path) $att $encMode
+        return $ts
+    }
+
+    # A row's file is on its way, once a contact asked about once more is
+    # answered for.
+    method begin {chatJid oid ts path att encMode} {
+        if {![IsRoomChatJid $chatJid]} {
+            if {[$self rowWaits $chatJid $oid $ts $encMode begin $path $att]} return
+            if {[$self sealedStops $oid $chatJid $ts]} return
+            set encMode [$message sealing raise $chatJid $oid $ts $encMode uploading]
+        }
         # A file goes direct when directs target names a device;
         # otherwise it uploads, the target being "" there.
-        if {$target ne "" && [$message directs offer $chatJid $oid $ts $target $opts(-path) $att $encMode \
-                [list $message directs ended $chatJid $oid $ts $att $encMode $opts(-path) ""]]} {
-            return $ts
-        }
+        set target [$message directs targetFor $chatJid $path]
+        if {$target ne "" && [$message directs offer $chatJid $oid $ts $target $path $att $encMode \
+                [list $message directs ended $chatJid $oid $ts $att $encMode $path ""]]} return
         # A file the server is known to take no upload of (no service, or
         # over its limit) is not tried: its end is the failed
         # upload's at once, direct or the host's choice (done).
         # Not for a chat at a gateway, whose own service may take it
         # (file AtGateway): the file module finds out.
-        if {$opts(-path) ne "" && [file isfile $opts(-path)]
+        if {$path ne "" && [file isfile $path]
                 && !($encMode eq "" && [$client file AtGateway $chatJid])} {
-            set wire [expr {[file size $opts(-path)]
+            set wire [expr {[file size $path]
                 + ([$message sealing upload $encMode $chatJid] ? 16 : 0)}]
             if {[$message directs noUpload $wire]} {
-                $self done $chatJid $oid $ts $opts(-path) $att $encMode 1 "" \
+                $self done $chatJid $oid $ts $path $att $encMode 1 "" \
                     [$message directs noUploadWords $wire]
-                return $ts
+                return
             }
         }
-        $self start $chatJid $oid $ts $opts(-path) $att $encMode
-        return $ts
+        $self start $chatJid $oid $ts $path $att $encMode
     }
 
     # uploaded -chat CHAT -id ID -url URL: a host that PUT the bytes
@@ -275,9 +289,10 @@ tacky::type tacky_message_httpupload {
     }
 
     # 1 when a row's file waits for its room to say what it is: it goes on
-    # by what the room says (lobby uploadGo, HOW `file` or `album`, with ARGS),
+    # by what the room says (lobby uploadGo, HOW `file`, `begin` or `album`, with ARGS),
     # or fails with the wait's words. An open room that we are out of is
     # waited for too, by a row in the clear: it may be a private one by now.
+    # So is a contact asked about once more (lobby away).
     method rowWaits {chatJid oid ts encMode how args} {
         set fail [mymethod fail $chatJid $oid $ts]
         if {[$message lobby pending $chatJid]} {

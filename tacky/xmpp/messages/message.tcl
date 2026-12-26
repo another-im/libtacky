@@ -3611,6 +3611,13 @@ tacky::type tacky_message {
             $self Hold $chatJid $oid $rowTs
             return
         }
+        # The chat's first line, whose contact shows no OMEMO: asked about once
+        # more before it goes in the clear (sealing asksFirst).
+        if {[dict getdef $dbRow encryption ""] eq "omemo" && [$sealing asksFirst $chatJid]} {
+            jlog debug "RetrySend $chatJid oid=$oid: the contact's device lists are asked for once more"
+            $self Hold $chatJid $oid $rowTs
+            return
+        }
         # What it goes under now (sealing rowMode), and its stamp with it.
         $sealing byUser $oid [dict getdef $msg plaintext 0]
         lassign [$sealing rowMode $chatJid $oid $dbRow [dict getdef $msg encryption ""]] encMode stamp failed words

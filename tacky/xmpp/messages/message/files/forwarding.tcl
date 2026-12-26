@@ -193,7 +193,7 @@ tacky::type tacky_message_forwarding {
         set sentAt [tacky::clock microseconds]
         set oid [new_wire_id]
         lassign [$message DeriveAddressing $target] msgType toJid fromJid fromRes
-        set encMode [$message sealing mode $target $msgType]
+        set encMode [$message sealing uploadMode $target $msgType]
 
         # Nothing that holds a media key goes out where the wire is not
         # encrypted: the original's body is the aesgcm:// url itself for a
@@ -209,6 +209,11 @@ tacky::type tacky_message_forwarding {
         if {[dict size $share] > 0 && ![Encrypts $encMode] \
                 && [is_media_key_url [dict get $share url]]} {
             return [$self Anew $target $sentAt $oid $fromJid $fromRes $header $origBody $share]
+        }
+        # With no key in it, it waits as a line does for a contact asked about
+        # once more; one with a file to put up again, before that (PutUp).
+        if {$encMode eq "" && [$message sealing asksFirst $target]} {
+            set encMode [$message sealing mode $target $msgType]
         }
 
         lassign [$self wire $header $origBody $share $encMode] wireBody extra

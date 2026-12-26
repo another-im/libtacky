@@ -241,7 +241,7 @@ tacky::type tacky_messagestore {
         chatrows {
             hasChat newestOfOccupant cleared peerOccupantId newestOfOthers
             oldestPeerAfter pmChatsOf ownChats
-            receivedSince hasOwn hasSaid tailRow ownActionRow WebappSender peerAppRow OtrOnly
+            receivedSince hasOwn wentOut hasSaid tailRow ownActionRow WebappSender peerAppRow OtrOnly
             lastMessage MessageAt lastSubscriptionNotice lastMessages lastUnreadable
             lastUnreadables activity maxTimestamp minTimestamp authors authorsSince rows
             hasEncryption wasEncrypted count

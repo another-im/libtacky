@@ -549,6 +549,12 @@ namespace eval ::xmpp::client::omemo {
     # A message to a peer whose list is being read again waits for that read
     # this long, then goes to the devices of the list held.
     variable LIST_SEND_WAIT_MS 5000
+    # Before a chat's first line of ours goes in the clear because its
+    # contact's list was read as absent, the list is read once more
+    # (AskBeforeClear), this long after the line was written: he may have
+    # signed in for the first time that moment, and a new account's device is
+    # listed a second or so later. The line waits LIST_SEND_WAIT_MS at most.
+    variable FIRST_ASK_GAP_MS 2000
     # Peers' list fetches answered with one of these (the domain does not
     # resolve, or does not answer: ejabberd's wait-type remote-server-timeout
     # "host-unknown" for a gateway domain that is gone) vote the domain
@@ -908,6 +914,9 @@ tacky::type tacky_omemo {
     delegate method RequireLists to listing
     delegate method RequirePeerDevices to listing
     delegate method AwaitListRead to listing
+    delegate method AskBeforeClear to listing
+    delegate method AskingFirst to listing
+    delegate method FirstAskOver to listing
     delegate method OnPresenceForAbsent to listing
     delegate method OnCapsForAbsent to listing
     delegate method OnRosterForAbsent to listing

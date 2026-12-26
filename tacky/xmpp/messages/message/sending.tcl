@@ -154,6 +154,7 @@ tacky::type tacky_message_sending {
         set ts [tacky::clock microseconds]
         set oid [new_wire_id]
         lassign [$message DeriveAddressing $opts(-chat)] msgType toJid fromJid fromRes
+        set asked [$message sealing asksFirst $opts(-chat)]
         set encMode [$message sealing mode $opts(-chat) $msgType]
         # The message, and the row beside what is the message's own.
         set out [dict create chat $opts(-chat) to $toJid type $msgType id $oid enc $encMode \
@@ -189,7 +190,9 @@ tacky::type tacky_message_sending {
         set linkLater ""
         if {$linkPreview && $opts(-sticker) eq "" && $opts(-location) eq "" && $opts(-content) eq ""
                 && $opts(-attach_ts) eq ""} {
-            lassign [$self Link $opts(-body) $out] linkMeta linkLater
+            # While the contact is asked about once more the line may yet go
+            # in the clear, where the preview goes as in any such chat.
+            lassign [$self Link $opts(-body) [if {$asked} {dict replace $out enc ""} else {set out}]] linkMeta linkLater
         }
         dict lappend out extra {*}[linkmeta::nodes $linkMeta]
 

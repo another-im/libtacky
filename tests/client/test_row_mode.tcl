@@ -33,6 +33,7 @@ proc ::mode::with {now body} {
             list [expr {$encMode eq "openpgp" ? [j openpgp -ns urn:xmpp:openpgp:0] : [j encrypted -ns urn:xmpp:omemo:2]}]
         }
         ::tacky_omemo DefaultPlaintext {chat} { expr {$::mode::Now eq "none"} }
+        ::tacky_omemo AskBeforeClear {chat} { return 0 }
     }
     foreach {type name - -} $mocks { mock_rename $type $name $name.real }
     foreach {type name argl code} $mocks { mock_proc $type $name $argl $code }

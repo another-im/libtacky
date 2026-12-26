@@ -16188,6 +16188,9 @@ test message-history-tag-goes-when-answered {tagged history calls answered from 
 proc fwd_retry_downgraded {} {
     mock_rename ::tacky_omemo DefaultPlaintext DefaultPlaintext.real
     mock_proc ::tacky_omemo DefaultPlaintext {chatJid} { return 1 }
+    # He was asked about once more already.
+    mock_rename ::tacky_omemo AskBeforeClear AskBeforeClear.real
+    mock_proc ::tacky_omemo AskBeforeClear {chatJid} { return 0 }
     try {
         set oid [dict get [fwd_row bob@example.com] own_id]
         set db [$::_client message messagestore rowByOwnId bob@example.com $oid]
@@ -16197,6 +16200,8 @@ proc fwd_retry_downgraded {} {
     } finally {
         mock_rename ::tacky_omemo DefaultPlaintext {}
         mock_rename ::tacky_omemo DefaultPlaintext.real DefaultPlaintext
+        mock_rename ::tacky_omemo AskBeforeClear {}
+        mock_rename ::tacky_omemo AskBeforeClear.real AskBeforeClear
     }
     set row [fwd_row bob@example.com]
     list [lmap s [$::_client conn get_written] { ::tacky::core::xml::write $s }] \

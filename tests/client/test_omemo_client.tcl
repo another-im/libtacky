@@ -1126,6 +1126,9 @@ proc ::test::omemoclient::lastRow {} {
 
 test omemo-client-peer-without-omemo-gets-plaintext {a message written before a peer's lists were known, to a peer that turns out to have no OMEMO, goes out in the clear once they are, its row restamped; the next goes in the clear at once} \
     {*}$::test::omemoclient::common -body {
+        # Asked about once more on the way, at once (below, "the first line").
+        set gap $::xmpp::client::omemo::FIRST_ASK_GAP_MS
+        set ::xmpp::client::omemo::FIRST_ASK_GAP_MS 0
         ::test::omemoclient::up
         c conn clear
         set ::_emitted {}
@@ -1143,8 +1146,9 @@ test omemo-client-peer-without-omemo-gets-plaintext {a message written before a 
         list $held $row [lindex [::test::omemoclient::lastRow] 2] \
             [lmap s $all { xsearch $s body -get body }] \
             [lmap s $all { llength [xsearch $s encrypted] }] $restamp \
-            [dict get [c omemo chat_state -jid $::test::omemoclient::ROMEO] reason]
-    } -result {{0 omemo} {pending {} {}} {} {{art thou there} {it is the east}} {0 0} {{}} peer_unsupported}
+            [dict get [c omemo chat_state -jid $::test::omemoclient::ROMEO] reason] \
+            [set ::xmpp::client::omemo::FIRST_ASK_GAP_MS $gap; string cat ""]
+    } -result {{0 omemo} {pending {} {}} {} {{art thou there} {it is the east}} {0 0} {{}} peer_unsupported {}}
 
 test omemo-client-explicit-enable-fails-closed-for-a-peer-without-omemo {switched on by the user, a message to a peer with no OMEMO device fails with reason encrypt and nothing goes out in the clear} \
     {*}$::test::omemoclient::common -body {
@@ -5935,3 +5939,328 @@ test omemo-client-a-line-to-a-contacts-full-jid-goes-after-the-list-read \
         ::test::omemoclient::settleClient
         lappend out [apply $went $ROMEO/garden]
     } -result {{{zero legacy}} {{zero legacy} {one {}}} {{zero legacy} {one legacy}}}
+
+# ---- the first line of a chat whose contact shows no OMEMO -------------------
+#
+# An account that signs in for the first time has no device list for some
+# seconds. Read then, it is a contact without OMEMO, to whom a chat goes in the
+# clear by default; so before the first line does, the lists are read again.
+
+# Runs BODY with the first line's gap at GAP ms and its time at BOUND.
+proc ::test::omemoclient::firstLine {gap bound body} {
+    set keep [list $::xmpp::client::omemo::FIRST_ASK_GAP_MS $::xmpp::client::omemo::LIST_SEND_WAIT_MS]
+    set ::xmpp::client::omemo::FIRST_ASK_GAP_MS $gap
+    set ::xmpp::client::omemo::LIST_SEND_WAIT_MS $bound
+    try { uplevel 1 $body } finally {
+        lassign $keep ::xmpp::client::omemo::FIRST_ASK_GAP_MS ::xmpp::client::omemo::LIST_SEND_WAIT_MS
+    }
+}
+
+# Up, and the chat opened with a contact who has no list: read as absent.
+proc ::test::omemoclient::upAbsent {{jid ""}} {
+    variable ROMEO
+    up
+    c omemo prepare_chat -jid [expr {$jid eq "" ? $ROMEO : $jid}]
+    settleClient
+    c conn clear
+}
+
+proc ::test::omemoclient::pauseFor {ms} {
+    after $ms {set ::test::omemoclient::waited 1}
+    vwait ::test::omemoclient::waited
+}
+
+# How often a device list of JID was asked for in what is written; timers that
+# are due run first.
+proc ::test::omemoclient::listReads {jid} {
+    update
+    llength [lmap s [c conn get_written] {
+        if {[dict get $s tag] ne "iq" || [xsearch $s -get @type] ne "get" || [xsearch $s -get @to] ne $jid
+                || [xsearch $s pubsub items -get @node] ni {eu.siacs.conversations.axolotl.devicelist urn:xmpp:omemo:2:devices}} continue
+        set s
+    }]
+}
+
+foreach p {legacy v2} {
+    test omemo-client-first-line-finds-the-new-list-$p \
+        "lines written to a contact read as having no OMEMO, whose device has listed itself since ($p): none goes in the clear, the lists are read once more for all of them, and they go encrypted in their order" \
+        {*}$::test::omemoclient::common -body [string map [list @P@ $p] {
+            ::test::omemoclient::firstLine 0 5000 {
+                set ROMEO $::test::omemoclient::ROMEO
+                ::test::omemoclient::upAbsent
+                ::test::omemoclient::romeoOffers @P@
+                set ::_emitted {}
+                foreach b {one two three} { c message send -chat $ROMEO -body $b }
+                set out [list [::test::omemoclient::wireOf $ROMEO] \
+                    [dict get [c omemo chat_state -jid $ROMEO] peer_supports] [::test::omemoclient::listReads $ROMEO]]
+                ::test::omemoclient::settleClient
+                lappend out [::test::omemoclient::ownRows $ROMEO] [::test::omemoclient::wireOf $ROMEO]
+                set ids [lmap r [c message messagestore rows $ROMEO] { dict get $r own_id }]
+                lappend out [expr {[lmap m [::test::omemoclient::toRomeo] { xsearch $m -get @id }] eq $ids}] \
+                    [lmap e $::_emitted {
+                        if {[lindex $e 1] ne "<ChatState>"} continue
+                        dict get [lrange $e 2 end] -state peer_supports
+                    }]
+            }
+        }] -result {{} unknown 2 {{one pending omemo} {two pending omemo} {three pending omemo}} {sealed sealed sealed} 1 {unknown yes}}
+}
+
+test omemo-client-first-line-goes-in-the-clear-when-there-is-still-no-list \
+    {the lists read once more and none there: the lines go in the clear, in their order, each row told so; what is written after that is asked about no more} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::firstLine 0 5000 {
+            set ROMEO $::test::omemoclient::ROMEO
+            ::test::omemoclient::upAbsent
+            foreach b {one two} { c message send -chat $ROMEO -body $b }
+            set out [list [::test::omemoclient::wireOf $ROMEO]]
+            ::test::omemoclient::settleClient
+            c message send -chat $ROMEO -body three
+            lappend out [::test::omemoclient::wireOf $ROMEO] [::test::omemoclient::listReads $ROMEO] \
+                [::test::omemoclient::ownRows $ROMEO] [dict get [c omemo chat_state -jid $ROMEO] reason]
+        }
+    } -result {{} {one two three} 2 {{one pending {}} {two pending {}} {three pending {}}} peer_unsupported}
+
+test omemo-client-first-line-is-judged-from-the-store \
+    {a chat where a line of ours went out before, as the store has it, is not asked about; one where all that is ours failed is} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::firstLine 0 5000 {
+            set out {}
+            foreach {jid status} {paris@verona.lit "" tybalt@verona.lit failed} {
+                ::test::omemoclient::upAbsent $jid
+                c message messagestore store [list [dict create timestamp 1000000 chat_jid $jid \
+                    from_jid $::test::omemoclient::JBARE body before server_id "" own_id old-$jid origin_id old-$jid \
+                    server_status $status]]
+                c message send -chat $jid -body now
+                lappend out [::test::omemoclient::wireOf $jid] [::test::omemoclient::listReads $jid]
+            }
+            set out
+        }
+    } -result {now 0 {} 2}
+
+test omemo-client-first-line-waits-its-time-and-no-longer \
+    {nobody answers the second read: the lines go in the clear when the time is over, in their order, and an answer that comes later sends nothing twice} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::firstLine 0 60 {
+            set ROMEO $::test::omemoclient::ROMEO
+            ::test::omemoclient::upAbsent
+            foreach b {one two} { c message send -chat $ROMEO -body $b }
+            set out [list [::test::omemoclient::wireOf $ROMEO]]
+            ::test::omemoclient::pauseFor 150
+            lappend out [::test::omemoclient::wireOf $ROMEO]
+            set n [llength [::test::omemoclient::toRomeo]]
+            ::test::omemoclient::settleClient
+            lappend out $n [lmap r [::test::omemoclient::ownRows $ROMEO] { lindex $r 2 }]
+        }
+    } -result {{} {one two} 2 {{} {}}}
+
+foreach {name how} {
+    refused   {refuse_read forbidden}
+    no-pep    {refuse_read service-unavailable}
+    failed    {fail_read remote-server-timeout}
+} {
+    test omemo-client-first-line-second-read-$name \
+        "the second read answered with an error ([lindex $how 1]): the first line goes in the clear, as it did" \
+        {*}$::test::omemoclient::common -body [string map [list @M@ [lindex $how 0] @C@ [lindex $how 1]] {
+            ::test::omemoclient::firstLine 0 5000 {
+                set ROMEO $::test::omemoclient::ROMEO
+                ::test::omemoclient::upAbsent
+                foreach p {legacy v2} { srv @M@ [::xmpp::client::omemo::devicesNode $p] @C@ }
+                c message send -chat $ROMEO -body one
+                set out [list [::test::omemoclient::wireOf $ROMEO]]
+                ::test::omemoclient::settleClient
+                lappend out [::test::omemoclient::wireOf $ROMEO]
+            }
+        }] -result {{} one}
+}
+
+test omemo-client-first-line-outlives-a-lost-link \
+    {the link goes while the contact is asked about: the line stays, waiting as encrypted, and on the next connection, his device listed by then, it goes encrypted} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::firstLine 0 60 {
+            set ROMEO $::test::omemoclient::ROMEO
+            ::test::omemoclient::upAbsent
+            c message send -chat $ROMEO -body one
+            c conn fire_disconnect gone
+            ::test::omemoclient::pauseFor 150
+            set out [list [::test::omemoclient::wireOf $ROMEO] [::test::omemoclient::ownRows $ROMEO]]
+            ::test::omemoclient::romeoOffers legacy
+            c conn clear
+            ::test::omemoclient::up
+            c omemo prepare_chat -jid $ROMEO
+            ::test::omemoclient::settleClient
+            c message OnOmemoSelfReady
+            ::test::omemoclient::settleClient
+            lappend out [lindex [c message messagestore rows $ROMEO] 0]
+            lset out 2 [list [dict get [lindex $out 2] encryption] [dict get [lindex $out 2] omemo_profiles]]
+        }
+    } -result {{} {{one pending omemo}} {omemo legacy}}
+
+test omemo-client-first-line-and-the-users-switch \
+    {switched off by the user, a chat's first line goes in the clear at once and nobody is asked; switched off while the contact is asked about, what waits goes in the clear at once; switched on meanwhile, it fails closed} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::firstLine 0 5000 {
+            set out {}
+            foreach {jid before after} {
+                paris@verona.lit 0 "" tybalt@verona.lit "" 0 nurse@verona.lit "" 1
+            } {
+                ::test::omemoclient::upAbsent $jid
+                if {$before ne ""} { c omemo set_enabled -jid $jid -value $before }
+                c message send -chat $jid -body one
+                if {$after ne ""} { c omemo set_enabled -jid $jid -value $after }
+                lappend out [::test::omemoclient::wireOf $jid]
+                if {$before ne ""} { lappend out [::test::omemoclient::listReads $jid] }
+                ::test::omemoclient::settleClient
+                lappend out [::test::omemoclient::ownRows $jid]
+            }
+            set out
+        }
+    } -result {one 0 {{one pending {}}} one {{one pending {}}} {} {{one failed omemo}}}
+
+test omemo-client-first-line-asks-no-gateway-component-or-ourselves \
+    {a component, a gateway's user and our own account are not asked about once more; a room's occupant neither} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::firstLine 0 5000 {
+            ::test::omemoclient::upAbsent
+            c conn feed [j iq -type set -id push1 {
+                j query -ns jabber:iq:roster { j item -jid telegram.example.org -subscription both }
+            }]
+            set out {}
+            foreach jid [list 123@telegram.example.org bot.example.org $::test::omemoclient::JBARE room@muc.example.org/bob] {
+                c omemo prepare_chat -jid $jid
+                ::test::omemoclient::settleClient
+                lappend out [c omemo AskBeforeClear $jid]
+            }
+            lappend out [c omemo AskBeforeClear $::test::omemoclient::ROMEO]
+        }
+    } -result {0 0 0 0 1}
+
+test omemo-client-first-line-is-not-asked-about-at-once \
+    {a line written before anything of the contact was read: his lists, read as absent, are read again only after a while, since a new account lists its device in that time; a notification of the list sends the line, encrypted, without that read's answer} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::firstLine 100 5000 {
+            set ROMEO $::test::omemoclient::ROMEO
+            set out {}
+            ::test::omemoclient::up
+            c conn clear
+            c message send -chat $ROMEO -body one
+            ::test::omemoclient::settleClient
+            lappend out [::test::omemoclient::wireOf $ROMEO] [::test::omemoclient::ownRows $ROMEO] [::test::omemoclient::listReads $ROMEO]
+            ::test::omemoclient::pauseFor 150
+            lappend out [::test::omemoclient::listReads $ROMEO]
+            ::test::omemoclient::romeoOffers legacy
+            c conn feed [j message -from $ROMEO -to $::test::omemoclient::JFULL {
+                j event -ns http://jabber.org/protocol/pubsub#event {
+                    j items -node [::xmpp::client::omemo::devicesNode legacy] {
+                        j item -id current { j #as-is [::xmpp::client::omemo::deviceListToNode legacy 4242] }
+                    }
+                }
+            }]
+            ::test::omemoclient::settleClient
+            lappend out [::test::omemoclient::wireOf $ROMEO]
+        }
+    } -result {{} {{one pending omemo}} 2 4 sealed}
+
+# A file, an album and a forward as the first thing: the upload waits, since
+# whether it is encrypted is settled as it starts.
+foreach {has want} {
+    1 {0 1 {omemo aesgcm} {}}
+    0 {0 0 {{} https} 1}
+} {
+    test omemo-client-first-file-waits-for-the-answer-$has \
+        "a file sent first to a contact read as having no OMEMO goes up only once his lists were read again: [expr {$has ? "encrypted, his device listed by then" : "in the clear, there being none"}]" \
+        {*}$::test::omemoclient::common -body [string map [list @HAS@ $has] {
+            ::test::omemoclient::firstLine 0 5000 {
+                set ROMEO $::test::omemoclient::ROMEO
+                ::test::omemoclient::upAbsent
+                if {@HAS@} { ::test::omemoclient::romeoOffers legacy }
+                ::test::omemoclient::stubUploads
+                try {
+                    c message send_file -chat $ROMEO -path [makeFile bytes first.jpg] -mime image/jpeg
+                    set out [llength $::test::omemoclient::uploads]
+                    ::test::omemoclient::settleClient
+                    set u [lindex $::test::omemoclient::uploads 0]
+                    lappend out [dict get $u -encrypt]
+                    set url [expr {@HAS@ ? "aesgcm://up.example/x.jpg#[string repeat ab 44]" : "https://up.example/x.jpg"}]
+                    {*}[dict get $u -command] $url
+                    ::test::omemoclient::settleClient
+                } finally { ::test::omemoclient::unstubUploads }
+                set row [lindex [c message messagestore rows $ROMEO] end]
+                lappend out [list [dict get $row encryption] \
+                    [lindex [split [dict get [lindex [dict get $row attachments] 0] url] :] 0]]
+                lappend out [expr {[::test::omemoclient::wireOf $ROMEO] eq [list $url] ? 1 : ""}]
+            }
+        }] -result $want
+}
+
+foreach {has want} {
+    1 {0 {1 1 1} omemo files}
+    0 {0 {0 0 0} {} album}
+} {
+    test omemo-client-first-album-waits-for-the-answer-$has \
+        "an album sent first to a contact read as having no OMEMO goes up only once his lists were read again: [expr {$has ? "encrypted, his device listed by then" : "in the clear, there being none"}], and none of it fails" \
+        {*}$::test::omemoclient::common -body [string map [list @HAS@ $has] {
+            ::test::omemoclient::firstLine 0 5000 {
+                set ROMEO $::test::omemoclient::ROMEO
+                ::test::omemoclient::upAbsent
+                if {@HAS@} { ::test::omemoclient::romeoOffers legacy }
+                ::test::omemoclient::stubUploads
+                try {
+                    c message send_album -chat $ROMEO -files [::test::omemoclient::albumPaths]
+                    set out [llength $::test::omemoclient::uploads]
+                    ::test::omemoclient::settleClient
+                    foreach i {0 1 2} {
+                        if {@HAS@} { ::test::omemoclient::upDone $i } else {
+                            {*}[dict get [lindex $::test::omemoclient::uploads $i] -command] https://up.example/$i.jpg
+                            ::test::omemoclient::settleClient
+                        }
+                    }
+                } finally { ::test::omemoclient::unstubUploads }
+                lappend out [lmap u $::test::omemoclient::uploads { dict get $u -encrypt }]
+                set row [::test::omemoclient::albumRow]
+                if {[dict get $row server_status] eq "failed"} { lappend out [dict get $row fail_text] }
+                lappend out [dict get $row encryption] [dict get $row attach form]
+            }
+        }] -result $want
+}
+
+foreach {has want} {1 {{} 1} 0 {{} 0}} {
+    test omemo-client-first-upload-slot-waits-for-the-answer-$has \
+        "a host's slot for the first file to such a contact is given once his lists were read again, and says $has for encrypt" \
+        {*}$::test::omemoclient::common -body [string map [list @HAS@ $has] {
+            ::test::omemoclient::firstLine 0 5000 {
+                set ROMEO $::test::omemoclient::ROMEO
+                ::test::omemoclient::upAbsent
+                if {@HAS@} { ::test::omemoclient::romeoOffers legacy }
+                mock_rename ::tacky_file slot slot.real
+                mock_proc ::tacky_file slot {args} { {*}[dict get $args -command] [dict create put p get g] }
+                set ::test::omemoclient::slot {}
+                try {
+                    c message upload_slot -chat $ROMEO -name a.jpg -size 5 -onerror {lappend ::test::omemoclient::slot} \
+                        -command {apply {s { lappend ::test::omemoclient::slot [dict get $s encrypt] }}}
+                    set out [list $::test::omemoclient::slot]
+                    ::test::omemoclient::settleClient
+                    lappend out {*}$::test::omemoclient::slot
+                } finally {
+                    mock_rename ::tacky_file slot {}
+                    mock_rename ::tacky_file slot.real slot
+                }
+                set out
+            }
+        }] -result $want
+}
+
+test omemo-client-first-forward-waits-for-the-answer \
+    {a message forwarded first to a contact read as having no OMEMO waits as a line does, and goes encrypted, his device listed by then} \
+    {*}$::test::omemoclient::common -body {
+        ::test::omemoclient::firstLine 0 5000 {
+            set ROMEO $::test::omemoclient::ROMEO
+            ::test::omemoclient::upAbsent
+            c message messagestore store [list [dict create timestamp 1000000 chat_jid paris@verona.lit \
+                from_jid paris@verona.lit body heard server_id s1 own_id "" origin_id o1]]
+            ::test::omemoclient::romeoOffers legacy
+            c message forward -chat paris@verona.lit -id [row_id_of c paris@verona.lit 1000000] -to $ROMEO
+            set out [list [::test::omemoclient::wireOf $ROMEO]]
+            ::test::omemoclient::settleClient
+            lappend out [::test::omemoclient::wireOf $ROMEO]
+        }
+    } -result {{} sealed}

@@ -166,7 +166,9 @@ tacky::type tacky_omemo_host {
     #            cannot turn the chat to plaintext (the send fails closed)
     #   no       every list known (fetched, or a settled error) and empty, and
     #            nothing on record
-    #   unknown  a list still to come, or no identity yet
+    #   unknown  a list still to come, or one read as absent and asked for
+    #            once more before the first line (AskBeforeClear), or no
+    #            identity yet
     # Our own account always speaks it. A domain-only JID (a component, a
     # bot, a gateway: `bot.example.org`) is no account and has no PEP for a
     # device list: no, at once, so its chat goes in the clear rather than
@@ -186,7 +188,7 @@ tacky::type tacky_omemo_host {
             }
             if {[llength [$omemo ListOf $peerJid $p]]} { return yes }
         }
-        return [expr {$unknown ? "unknown" : "no"}]
+        return [expr {$unknown || [$omemo AskingFirst $peerJid] ? "unknown" : "no"}]
     }
 
     # Whether a message the default alone marked `omemo` may go in the clear:
@@ -486,6 +488,10 @@ tacky::type tacky_omemo_host {
             if {!$v} { $client bus publish omemo:<SwitchedOff> -jid $room }
             return $v
         }
+        # What waits for one more look at the contact's lists was not written
+        # as encrypted: switched off, it goes in the clear, before the rest
+        # that waits fails for it.
+        if {!$v} { $omemo FirstAskOver $peerJid }
         $client setting set -key omemo.enabled.$peerJid -value $v
         $client emit omemo <Enabled> -jid $peerJid -value [$self IsEnabled $peerJid]
         $self EmitChatState $peerJid

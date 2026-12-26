@@ -35,6 +35,7 @@ tacky::type tacky_omemo_lists {
     destructor {
         tacky::clock after cancel $NewDeviceRetry
         $self DropSendWaits
+        $self DropFirstAsks
     }
 
     # {jid profile} -> devices, as last applied. A key present is a list
@@ -63,6 +64,12 @@ tacky::type tacky_omemo_lists {
     # {jid profile} -> the timer of the messages that wait for the read in
     # flight (AwaitListRead), "" once it ran out.
     variable SendWaits {}
+    # jid -> {left N timers T}: a peer read as having no OMEMO whose lists are
+    # read once more before the chat's first line goes in the clear
+    # (AskBeforeClear), and jid -> 1: asked on this connection, or found to
+    # need no asking.
+    variable FirstAsks {}
+    variable FirstAsked {}
 
     # {jid p} -> when a message last had its list read again
     # (LIST_REFETCH_MS). Kept across reconnects.
@@ -458,6 +465,8 @@ tacky::type tacky_omemo_lists {
                 $omemo RetireCame $p $devices
             }
         }
+        # The answer the first line waited for, before it is woken by it.
+        if {[llength $devices]} { $self FirstAskEnds $jid }
         $omemo ListApplied $jid $p $devices $changed $before
     }
 
@@ -624,6 +633,10 @@ tacky::type tacky_omemo_lists {
             return -code error -errorcode TACKY_OMEMO_NOT_READY \
                 "device list fetch in flight for $chatJid ($unknown)"
         }
+        if {!$any && [$self AskingFirst $chatJid]} {
+            return -code error -errorcode TACKY_OMEMO_NOT_READY \
+                "device lists of $chatJid asked for once more"
+        }
         if {!$any} {
             set again [list]
             set now [tacky::clock milliseconds]
@@ -691,6 +704,70 @@ tacky::type tacky_omemo_lists {
     method DropSendWaits {} {
         dict for {- timer} $SendWaits { tacky::clock after cancel $timer }
         set SendWaits {}
+    }
+
+    # Before the first line of ours in the chat with $jid goes in the clear
+    # for one reason alone, that his lists were read and name no device
+    # (PeerSupport `no`, and no switch of the user's), they are read once
+    # more, FIRST_ASK_GAP_MS from now: an account that has just signed in for
+    # the first time has no list for some seconds. Until both have answered, a list names a device, or
+    # LIST_SEND_WAIT_MS are over, PeerSupport is `unknown`, so what is written
+    # waits as for a list never read; then it goes by the lists as they are,
+    # none meaning in the clear, as before.
+    #
+    # Asked once a connection, and not where a line of ours went out before
+    # (the store's word, kept). Never of a room or its occupant, a JID with no
+    # account's name in it, a gateway's user or ourselves. 1 while the
+    # question is open; never answered within this call, its caller's row may
+    # not be stored yet.
+    method AskBeforeClear {jid} {
+        if {[$self AskingFirst $jid]} { return 1 }
+        if {[dict exists $FirstAsked $jid] || [string first @ $jid] < 1 || [string first / $jid] >= 0
+                || $jid eq [$omemo AccountJid] || [$omemo IsRoom $jid]
+                || ![$omemo DefaultPlaintext $jid]} { return 0 }
+        dict set FirstAsked $jid 1
+        if {(![catch {$client roster transportUser $jid} tu] && $tu)
+                || [$client message messagestore wentOut $jid]} { return 0 }
+        jlog debug "OMEMO $jid was read as having no device; asked once more before the first line goes in the clear"
+        set before [$omemo ChatState $jid]
+        dict set FirstAsks $jid [dict create left [llength $::xmpp::client::omemo::PROFILES] timers [list \
+            [tacky::clock after $::xmpp::client::omemo::FIRST_ASK_GAP_MS [mymethod AskFirst $jid]] \
+            [tacky::clock after $::xmpp::client::omemo::LIST_SEND_WAIT_MS [mymethod FirstAskOver $jid]]]]
+        $omemo TellChatChange $jid $before
+        return 1
+    }
+    method AskingFirst {jid} { dict exists $FirstAsks $jid }
+
+    method AskFirst {jid} {
+        foreach p $::xmpp::client::omemo::PROFILES {
+            $self FetchDevicelist $jid $p [mymethod FirstAskAnswered]
+        }
+    }
+
+    method FirstAskAnswered {jid p devices known {final 0}} {
+        if {![$self AskingFirst $jid]} return
+        dict update FirstAsks $jid ask { dict incr ask left -1 }
+        if {[dict get $FirstAsks $jid left] <= 0} { $self FirstAskOver $jid }
+    }
+
+    # The question is over: the host is told what the chat is now, and what
+    # waited goes.
+    method FirstAskOver {jid} {
+        if {![$self AskingFirst $jid]} return
+        set before [$omemo ChatState $jid]
+        $self FirstAskEnds $jid
+        $omemo TellChatChange $jid $before
+        $client bus publish omemo:<DevicelistResolved> -jid $jid
+    }
+
+    method FirstAskEnds {jid} {
+        foreach timer [dict getdef $FirstAsks $jid timers {}] { tacky::clock after cancel $timer }
+        dict unset FirstAsks $jid
+    }
+
+    method DropFirstAsks {} {
+        foreach jid [dict keys $FirstAsks] { $self FirstAskEnds $jid }
+        set FirstAsked {}
     }
 
     # A list read as absent (ListAbsent) is read again once the contact
@@ -799,6 +876,7 @@ tacky::type tacky_omemo_lists {
     # read, and when a message last had one read, live on.
     method down {} {
         $self DropSendWaits
+        $self DropFirstAsks
         foreach v {Lists ListRefused ListAbsent Labels ListWaiters DownDomains DownVotes OwnInFlight ListAt UnlistedAsked} {
             set $v {}
         }

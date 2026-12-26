@@ -38,7 +38,8 @@ if 0 {
       park CHAT OID            a row to drive again, whatever its stamp
       retried CHAT TS          the user sends a failed row again
       defer CHAT GO FAIL ?ID?  something else waits for the mode
-      away CHAT GO FAIL ?ID?   the same for a room we are out of: 1 when it does
+      away CHAT GO FAIL ?ID?   the same for a room we are out of, and for a
+                               contact asked about once more: 1 when it does
       uploadGo, again          what GO is for an upload of a row, of a host
       defersHost CHAT          whether a host's upload waits
       cancel ID                a transfer that waits here is stopped
@@ -285,7 +286,15 @@ tacky::type tacky_message_lobby {
             catch {tacky::clock after cancel [dict get $Wakes $chatJid]}
             dict unset Wakes $chatJid
         }
-        if {![IsRoomChatJid $chatJid]} return
+        # A contact's: asked about once more, and answered for (away).
+        if {![IsRoomChatJid $chatJid]} {
+            set items [dict getdef $Deferred $chatJid {}]
+            dict unset Deferred $chatJid
+            foreach it $items {
+                if {[catch {{*}[lindex $it 0]} err]} { jlog error "message: $chatJid: $err" }
+            }
+            return
+        }
         set items {}
         if {[$self pending $chatJid]} {
             if {[dict exists $Deferred $chatJid]} {
@@ -416,7 +425,10 @@ tacky::type tacky_message_lobby {
                 -server_status uploading -fail_reason "" -encryption omemo
         }
         if {$how eq "album"} {
+            $message albums encrypted $chatJid $row
             $message AlbumNext $chatJid $oid $ts
+        } elseif {$how eq "begin"} {
+            $message httpupload begin $chatJid $oid $ts {*}$args $enc
         } else {
             lassign $args path att direct
             $message StartUpload $chatJid $oid $ts $path $att $enc $direct
@@ -446,8 +458,16 @@ tacky::type tacky_message_lobby {
     # join has asked it (RoomSaid) or the stream turned out to have kept us
     # in it; FAIL when the join is refused for good (awayOver). As `defer`
     # otherwise.
+    #
+    # And the first thing in the clear for a contact whose device lists are
+    # read once more before it (sealing asksFirst): GO runs when that is over,
+    # or with the next connection.
     method away {chatJid go fail {id ""}} {
-        if {![IsRoomChatJid $chatJid]} { return 0 }
+        if {![IsRoomChatJid $chatJid]} {
+            if {![$message sealing asksFirst $chatJid]} { return 0 }
+            dict lappend Deferred $chatJid [list $go $fail $id]
+            return 1
+        }
         set room [RoomOfChat $chatJid]
         if {[catch {$client muc AwayOpen $room} away] || !$away} { return 0 }
         dict lappend Deferred $chatJid [list $go $fail $id]

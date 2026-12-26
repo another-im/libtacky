@@ -97,6 +97,15 @@ tacky::type tacky_messagestore_chatrows {
             WHERE account_id=$account AND chat_jid=$chatJid AND own_id != '' LIMIT 1}]] > 0}
     }
 
+    # Whether a message of ours in $chatJid left this device, or another of
+    # ours: none that waits, goes up or failed, no notice and no call's line.
+    method wentOut {chatJid} {
+        expr {[llength [Hinted eval $db {SELECT 1 FROM chat_message INDEXED BY chat_message_own_id
+            WHERE account_id=$account AND chat_jid=$chatJid AND own_id != ''
+              AND kind='message' AND notice='' AND call=''
+              AND server_status NOT IN ('pending', 'uploading', 'failed') LIMIT 1}]] > 0}
+    }
+
     # Whether anybody's words are here: no hole, no notice, no call's line.
     method hasSaid {chatJid} {
         Exists $db {SELECT 1 FROM chat_message WHERE account_id=$account

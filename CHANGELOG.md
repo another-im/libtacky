@@ -4,12 +4,20 @@
 
 Changes since 1.5-rc3.
 
+For the host application
+- omemo: `chat_state` can say `peer_supports` `unknown` for some seconds more, while a contact's device list is read once more before the first message; `<ChatState>` tells the change
+
 Security
 - http: `upload` does not send a sign-in secret over a certificate accepted only by an exception, as `request` does not; it takes `secret_body` (#165)
 - log: the `data` of a failed call is left out of a trace, as its `body` is
+- omemo: before the first message to a contact without OMEMO goes in the clear, its device list is read once more, 2 s later and for 5 s at most: a contact who has just signed in for the first time gets it encrypted. Files, albums and forwards too
 
 Fixes
 - avatar: on Openfire a nickname set right after a new picture no longer brings the old picture back in the vCard
+- omemo: a message to a contact whose device list is being read again waits for that read, 5 s at most
+- omemo: a device list read that begins as another ends no longer holds a message without a limit
+- omemo: a message in a chat switched to encryption no longer fails when reading an absent device list fails for a passing reason
+- omemo: a message to one device of a contact (a JID with a resource) goes once the device list is read; it stayed waiting
 
 ## 1.5-rc3 — 2026-12-26
 

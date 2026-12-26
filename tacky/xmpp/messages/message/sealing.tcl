@@ -11,6 +11,9 @@ if 0 {
 
     The face:
       mode CHAT TYPE            what a new message goes under: omemo, openpgp, ""
+      asksFirst CHAT            its first line waits for one more look at the
+                                contact's OMEMO device lists: 1 meanwhile
+      uploadMode CHAT TYPE      mode, for a file that is not up yet
       openpgpChosen CHAT        the user set the chat to OpenPGP
       notOpenpgp CHAT ENC       ENC may not go there for that
       mustEncrypt CHAT          nothing goes there in the clear
@@ -89,6 +92,29 @@ tacky::type tacky_message_sealing {
             return omemo
         }
         return ""
+    }
+
+    # A one-to-one chat's first line of ours would go in the clear only since
+    # the contact's device lists were read and name none: they are read once
+    # more, and 1 while that is so (omemo AskBeforeClear). Asked before `mode`
+    # by what makes a message, which then waits as for lists never read; and
+    # of a waiting row whose lists have come (RetrySend). An error is no
+    # reason to hold a line.
+    method asksFirst {chatJid} {
+        if {[IsRoomChatJid $chatJid] || [$self openpgpChosen $chatJid]
+                || [catch {$client omemo AskBeforeClear $chatJid} asks]} { return 0 }
+        return $asks
+    }
+
+    # The mode of a file still to go up. While the contact is asked about once
+    # more that is not known: the row is stamped by what the chat is without
+    # an answer, its upload waits for it (lobby away), and one that finds the
+    # contact with OMEMO makes it an encrypted one (`raise`). An encrypted
+    # file could not go in the clear after all: its url carries the key.
+    method uploadMode {chatJid msgType} {
+        if {![IsRoomChatJid $chatJid] && ![catch {$client omemo AskingFirst $chatJid} asks] && $asks
+                && ![$self openpgpChosen $chatJid]} { return "" }
+        $self mode $chatJid $msgType
     }
 
     # Whether the user set the 1:1 chat to OpenPGP (`ox set_enabled`, the

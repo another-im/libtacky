@@ -117,7 +117,7 @@ tacky::type tacky_message_albums {
             }
         }
         lassign [$message DeriveAddressing $chatJid] msgType toJid fromJid fromRes
-        set encMode [$message sealing mode $chatJid $msgType]
+        set encMode [$message sealing uploadMode $chatJid $msgType]
         # Back in an open room that is only asked whether it still is one
         # (muc RejoinAsks): the album takes an open room's form, and waits;
         # it fails with a word should the room be private now (next).
@@ -239,6 +239,18 @@ tacky::type tacky_message_albums {
             if {$row ne ""} { lappend oids [dict get $row own_id] }
         }
         return $ts
+    }
+
+    # An album in the clear, none of its files up yet, whose contact was asked
+    # about once more and shows OMEMO now: it goes encrypted, in the form
+    # send_album gives one in such a chat.
+    method encrypted {chatJid row} {
+        if {[dict get $row encryption] ne "" || ![$message sealing encryptsNow $chatJid [dict get $row own_id]]} return
+        foreach att [dict getdef $row attachments {}] { if {[dict getdef $att url ""] ne ""} return }
+        if {[catch {$client omemo EnvelopeAlone $chatJid} alone] || !$alone} {
+            $store setAttach $chatJid [dict get $row timestamp] [dict replace [dict get $row attach] form files]
+        }
+        $message sealing stamp $chatJid [dict get $row timestamp] omemo uploading
     }
 
     # The album's next file without a url goes up; with none left, the

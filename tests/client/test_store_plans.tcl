@@ -45,6 +45,7 @@ namespace eval ::plans {
         hasChat                 {1 first}
         hasSaid                 {1 first}
         hasOwn                  {1 first}
+        wentOut                 {1 "first: our rows' index, the first that went out"}
         hasArchived             {1 first}
         onlyDeclinedInvites     {2 first}
         onlySelfInvites         {2 first}
