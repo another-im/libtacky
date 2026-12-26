@@ -277,6 +277,15 @@ tacky::type tacky_calls_renegotiation {
             if {$name in $added} { lappend dead $name }
         }
         set added [calls_lsubtract $added $dead]
+        # A share the page stopped and started again before its first offer was
+        # here: the new line takes the place of the one before, which ScreenStop
+        # knew no name for.
+        if {[$record get $sid share_name] in $added} {
+            dict for {name c} [dict get $call contents] {
+                if {[dict getdef $c screen ""] eq "us" && ![dict get $c removed]
+                        && $name ni [concat $added $removed]} { lappend removed $name }
+            }
+        }
         set reneg [dict get $call reneg]
         set theirs [expr {$reneg ne "" && [dict get $reneg by] eq "peer"}]
         if {![$calls peerconnection can ownsPc]

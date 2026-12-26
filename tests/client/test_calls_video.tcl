@@ -2812,6 +2812,20 @@ test video-two-the-page-offers-into-a-stop-and-share {the peer stops its share a
         lappend out [v_sent] [v_events $sid <ScreenShare>] [dict get [calls_state] $sid share_name]
     } -result {{{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {a renegotiation is under way}}} {} <MediaRemote> {{audio 9 0} {video 0 s1} {video 9 s2}} {{content-accept s2} {content-add 4}} {{<ScreenShare> -sid SID -jid peer@example.com -enabled 0 -mid s1} {<ScreenShare> -sid SID -jid peer@example.com -enabled 1 -mid s2}} 4}
 
+test video-two-the-page-shares-again-before-its-offer-is-here {the page's share stopped and started again while its first offer is on its way: that offer is a content-add, and the next one, with the old line inactive and a new one, takes the old off and adds the new} \
+    {*}$page_two_env -body {
+        set sid [v2_page_callee]
+        c.calls set_screen_share -sid $sid -enabled 1
+        c.conn clear
+        c.calls set_screen_share -sid $sid -enabled 0
+        c.calls set_screen_share -sid $sid -enabled 1
+        c.calls local_description -sid $sid -type offer -sdp [v2_offer {3 screen sendonly 9}]
+        v2_taken $sid 3 responder responder
+        c.calls local_description -sid $sid -type offer -sdp [v2_offer {3 "" inactive 9 4 screen sendonly 9}]
+        v2_taken $sid 4 responder responder
+        list [v_sent] [v_mlines [v_remote_sdp $sid answer]] [dict get [calls_state] $sid share_name]
+    } -result {{{content-add 3} {content-remove 3} {content-add 4}} {{audio 9 0} {video 0 3} {video 9 4}} 4}
+
 test video-two-the-page-offers-while-theirs-waits-for-the-path {the peer's content-add waits for our broken path as the page offers its screen: the page is told to offer again, its line answered rejected, and theirs is taken once the path is back} \
     {*}$page_two_env -body {
         set sid [v2_page_callee]
