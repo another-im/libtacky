@@ -990,7 +990,8 @@ clear there, and would have read it first.
   the answer is another error.
 - Either event, or the refusal, says as well that the chat is encrypted.
   That is kept in the store and never taken back (§5.1). It is believed from
-  the account's gateway alone (§10.1).
+  the account's gateway alone (§10.1); while the account has none yet, the
+  refusal counts only for a message this client sent to that JID.
 - Such a client asks the gateway for nothing else: no node of keys, no
   claim, no backup.
 

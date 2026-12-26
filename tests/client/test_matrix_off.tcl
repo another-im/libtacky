@@ -145,6 +145,22 @@ test matrix-off-a-refusal-is-the-gateways-alone \
             [::mxg::code {c message writers carrier bob%matrix.org@evil.example}]
     } -result {{no error: } {no error: }}
 
+test matrix-off-a-refusal-before-the-gateway-is-known-is-of-a-line-of-ours \
+    {no gateway is known to the account: <not-encrypted/> from addresses shaped as a gateway's, to nothing we sent, closes no chat and keeps no row; to a message of ours it closes that chat} \
+    {*}$::mxg::common -body {
+        ::mxo::up
+        c matrixgateway SetPin ""
+        ::set other carol%matrix.org@$::mxg::GW
+        foreach from [list $other !room%matrix.org@evil.example] { ::mxo::refuse $from x1 chat }
+        ::set out [list [[c store] module_prefix [c account_id] matrix sealed/]]
+        c message send -chat $::mxg::BOBJID -body one
+        ::mxg::pump
+        ::mxo::refuse $other [dict get [lindex [::mxg::rows c $::mxg::BOBJID] 0] own_id] chat
+        ::mxo::refuse $::mxg::BOBJID [dict get [lindex [::mxg::rows c $::mxg::BOBJID] 0] own_id] chat
+        lappend out [[c store] module_prefix [c account_id] matrix sealed/] \
+            [::mxg::code {c message send -chat $::mxg::BOBJID -body two}]
+    } -result [list {} [list sealed/$::mxg::BOBJID 1] {MESSAGE CARRIER_OFF matrix}]
+
 test matrix-off-an-encrypted-event-closes-the-chat \
     {olm_enabled 0: an m.room.encrypted event the gateway passes on, live or in the archive, and the room's m.room.encryption, say that the chat is encrypted, with no question asked} \
     {*}$::mxg::common -body {

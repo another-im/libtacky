@@ -625,16 +625,29 @@ tacky::type tacky_matrixgateway {
     # A message of ours that came back <not-encrypted/> (megolm-0 §10): its
     # chat is encrypted, from now on and whatever is on here. Heard before
     # the message's row is failed by it. (Before the gateway is known by the
-    # shape of the address: its word is about the chat with itself alone.)
+    # shape of the address, and only for a line of ours in that chat: else
+    # anybody could have a chat marked, and a row kept, for each address he
+    # makes up.)
     method OnStanza {stanza} {
         if {[xsearch $stanza -get @type] ne "error"
                 || ![llength [xsearch $stanza error not-encrypted -ns $::tacky::xmpp::client::matrix::NS]]} return
         if {[catch {Bare [xsearch $stanza -get @from]} b] || [string first @ $b] < 0} return
         if {[$self GatewaysChat $b] ne "1"
-                && ($Pin ne "" || !([RoomShaped $b] || [JidMxid $b] ne ""))} return
+                && ($Pin ne "" || !([RoomShaped $b] || [JidMxid $b] ne "")
+                    || ![$self OurLine $b $stanza])} return
         jlog inform "matrix: $b refused a message in the clear: the chat is encrypted"
         $matrix ChatEncrypts $b
         $client message SealSaid $b
+    }
+
+    # Whether the error STANZA is for a message of ours in the chat or room at
+    # the bare JID B, or in a private chat there.
+    method OurLine {b stanza} {
+        set id [xsearch $stanza -get @id]
+        foreach chat [list $b $b?join [jid norm [xsearch $stanza -get @from]]] {
+            if {[$client message messagestore rowByOwnId $chat $id] ne ""} { return 1 }
+        }
+        return 0
     }
 
     # An occupant of a Matrix room came, changed or went: the room's
