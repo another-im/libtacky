@@ -154,19 +154,26 @@ make all test               # build, run every suite that needs no server
 make all test REQUIRE=1     # the gate: a missing prerequisite fails
 ```
 
-`MEDIA_BACKEND` is `webrtc` (default), `datachannel` or `none`.
+### Options
 
-Build options: each end-to-end protocol is a switch. `WITH_OMEMO`,
-`WITH_OLM`, `WITH_OTR`, `WITH_MTPROTO`, `WITH_LIVEKIT` (the LiveKit client
-for calls on a LiveKit SFU: MatrixRTC, MUX voice channels),
-`WITH_MATRIXRTC` (follows `WITH_OLM` and `WITH_LIVEKIT`), `WITH_OPENPGP`
-(XEP-0373/0374) and `WITH_CHATMAIL` (Delta Chat, follows `WITH_OPENPGP`).
-Since 1.5.0 only OMEMO is on by default, beside media and one-to-one calls;
-`WITH_OLM=1 WITH_OTR=1 WITH_MTPROTO=1 WITH_LIVEKIT=1 WITH_OPENPGP=1` builds
-them all. OpenPGP and Delta Chat are off at run time too, until an account turns them on.
-`make config` prints what a build carries. MLS (mls/0, mls/1), MIX
-(XEP-0369 with 0403..0408) are not in 1.3, 1.4 or 1.5: they are parked for
-2.0 (the tag `park/mls-1.4`).
+Pass them to `make`, for example `make all WITH_OLM=1 WITH_LIVEKIT=1`.
+
+| option | default | what it adds |
+|---|---|---|
+| `MEDIA_BACKEND` | `webrtc` | calls: `webrtc`, `datachannel` or `none` |
+| `WITH_OMEMO` | 1 | OMEMO |
+| `WITH_OPENPGP` | 0 | OpenPGP |
+| `WITH_CHATMAIL` | as `WITH_OPENPGP` | Delta Chat; needs `WITH_OPENPGP` |
+| `WITH_OLM` | 0 | Matrix encryption |
+| `WITH_LIVEKIT` | 0 | calls over a LiveKit server, MUX voice channels |
+| `WITH_MATRIXRTC` | 1 if both are on | Matrix calls; needs `WITH_OLM` and `WITH_LIVEKIT` |
+| `WITH_OTR` | 0 | OTR secret chats |
+| `WITH_MTPROTO` | 0 | Telegram secret chats |
+
+An account has OpenPGP and Delta Chat off until they are turned on for it.
+`make config` prints what a build has in it.
+
+### Targets
 
 | target | what it does |
 |---|---|
