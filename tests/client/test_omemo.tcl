@@ -656,6 +656,32 @@ test omemo-send-waits-for-a-slow-list-read-no-longer {a read of the peer's list 
         }
     } -result {TACKY_OMEMO_NOT_READY 1 4242 TACKY_OMEMO_NOT_READY {4242 5151}}
 
+test omemo-a-list-read-begun-as-another-ends-holds-a-send-no-longer-than-its-time {the peer's list is asked for again as the word of the last read comes, and a message waits for that second read: LIST_SEND_WAIT_MS as for any, though nobody answers it} \
+    {*}$common -body {
+        set keep $::xmpp::client::omemo::LIST_SEND_WAIT_MS
+        try {
+            ::test::omemo::up
+            ::test::omemo::romeoAddsDevice
+            c omemo prepare_chat -jid $::test::omemo::ROMEO
+            set out [list [::test::omemo::keyedFor one]]
+            set ::xmpp::client::omemo::LIST_SEND_WAIT_MS 200
+            c bus subscribe test-again omemo:<Devicelist> {apply {args {
+                c bus unsubscribe test-again
+                # Only the read of the list just heard of is out again.
+                c omemo FetchDevicelist $::test::omemo::ROMEO legacy
+                set ::test::omemo::second [::test::omemo::keyedFor two]
+            }}}
+            srv answer c $::test::omemo::JBARE
+            update
+            lappend out $::test::omemo::second
+            ::test::omemo::watch omemo:<DevicelistResolved>
+            ::test::omemo::pause 400
+            lappend out [expr {[llength [::test::omemo::busEvents omemo:<DevicelistResolved>]] > 0}]
+        } finally {
+            set ::xmpp::client::omemo::LIST_SEND_WAIT_MS $keep
+        }
+    } -result {TACKY_OMEMO_NOT_READY TACKY_OMEMO_NOT_READY 1}
+
 test omemo-peer-list-retries-are-bounded {a peer whose list keeps failing is asked again LIST_RETRIES times, then only by a send} \
     {*}$common -body {
         set ::xmpp::client::omemo::LIST_RETRY_MS 5

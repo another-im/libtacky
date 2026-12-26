@@ -268,6 +268,13 @@ tacky::type tacky_omemo_lists {
         set key [list $jid $p]
         set waiters [dict getdef $ListWaiters $key {}]
         dict unset ListWaiters $key
+        # The messages that waited for this read (AwaitListRead) wait no
+        # more, whatever it says: a later read is another wait.
+        set waited [dict exists $SendWaits $key]
+        if {$waited} {
+            tacky::clock after cancel [dict get $SendWaits $key]
+            dict unset SendWaits $key
+        }
         if {[xsearch $stanza -get @type] eq "error"} {
             # item-not-found means no OMEMO under this profile, and for a peer
             # so does any settled answer: recorded empty, so the send is
@@ -308,6 +315,9 @@ tacky::type tacky_omemo_lists {
             }
             # A send to it waits: the host may say for what (unknown_lists).
             if {!$known && $jid ne $accountJid} { $omemo RefreshChatState $jid }
+            # A list that came told them (ListApplied); a read that failed
+            # does here.
+            if {$waited && !$known} { $client bus publish omemo:<DevicelistResolved> -jid $jid }
             notify $waiters $jid $p {} $known $final
             return
         }
@@ -651,9 +661,11 @@ tacky::type tacky_omemo_lists {
     # message is tried again at <DevicelistResolved>, told by the list that
     # comes (ListApplied), or here by a read that failed or is slow. A note
     # to ourselves waits for nothing: our own lists have rules of their own
-    # (PlanWith).
+    # (PlanWith); so has a peer none of whose lists held names a device
+    # (RequirePeerDevices).
     method AwaitListRead {jid ps} {
         if {$jid eq [$omemo AccountJid]} return
+        if {![llength [concat {*}[lmap p $ps { $self ListOf $jid $p }]]]} return
         set waits [list]
         foreach p $ps {
             set key [list $jid $p]
@@ -661,7 +673,6 @@ tacky::type tacky_omemo_lists {
             if {![dict exists $SendWaits $key]} {
                 dict set SendWaits $key [tacky::clock after $::xmpp::client::omemo::LIST_SEND_WAIT_MS \
                     [mymethod SendWaitOver $jid $p]]
-                dict lappend ListWaiters $key [mymethod ListReadOver]
             }
             if {[dict get $SendWaits $key] ne ""} { lappend waits $p }
         }
@@ -675,13 +686,6 @@ tacky::type tacky_omemo_lists {
         dict set SendWaits [list $jid $p] ""
         jlog debug "OMEMO $p device list of $jid: the read is slow; messages go by the list held"
         $client bus publish omemo:<DevicelistResolved> -jid $jid
-    }
-
-    method ListReadOver {jid p devices known {final 0}} {
-        set key [list $jid $p]
-        tacky::clock after cancel [dict getdef $SendWaits $key ""]
-        dict unset SendWaits $key
-        if {!$known} { $client bus publish omemo:<DevicelistResolved> -jid $jid }
     }
 
     method DropSendWaits {} {

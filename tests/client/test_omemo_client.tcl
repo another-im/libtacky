@@ -5852,3 +5852,86 @@ test omemo-client-messages-sent-during-a-list-read-go-after-it-in-order \
             set ::xmpp::client::omemo::LIST_SEND_WAIT_MS $keep
         }
     } -result {0 {{4242 5151} {4242 5151} {4242 5151}} 1 0 3 1}
+
+# The state and body of each message of ours in a chat, as the store has it.
+proc ::test::omemoclient::ownRows {chat} {
+    lmap r [c message messagestore rows $chat] {
+        if {[dict getdef $r own_id ""] eq ""} continue
+        list [dict get $r body] [dict get $r server_status] [dict get $r encryption]
+    }
+}
+
+# The bodies in the clear and `sealed` for each encrypted one, as written.
+proc ::test::omemoclient::wireOf {to} {
+    lmap s [c conn get_written] {
+        if {[dict get $s tag] ne "message" || [jid bare [xsearch $s -get @to]] ne $to
+                || ![llength [xsearch $s body]]} continue
+        expr {[llength [xsearch $s encrypted]] ? "sealed" : [xsearch $s body -get body]}
+    }
+}
+
+# A read of the contact's list that fails for a passing reason.
+proc ::test::omemoclient::listFails {} {
+    set iqs [lmap s [c conn get_written] {
+        if {[dict get $s tag] ne "iq" || [xsearch $s -get @to] ne $::test::omemoclient::ROMEO
+                || ![string match *device* [xsearch $s pubsub items -get @node]]} continue
+        xsearch $s -get @id
+    }]
+    c conn clear
+    foreach id $iqs {
+        c conn feed [j iq -from $::test::omemoclient::ROMEO -type error -id $id {
+            j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+        }]
+    }
+}
+
+test omemo-client-a-failed-read-of-an-absent-list-fails-no-line \
+    {a chat the user switched on whose contact had no device list: a line written while the list is read again waits on when that read fails for a passing reason, and goes encrypted once the next one brings the list} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        set keep $::xmpp::client::omemo::LIST_RETRY_MS
+        try {
+            set ::xmpp::client::omemo::LIST_RETRY_MS 40
+            ::test::omemoclient::up
+            c omemo set_enabled -jid $ROMEO -value 1
+            c omemo prepare_chat -jid $ROMEO
+            ::test::omemoclient::settleClient
+            c conn clear
+            c omemo prepare_chat -jid $ROMEO
+            c message send -chat $ROMEO -body one
+            ::test::omemoclient::listFails
+            set out [list [::test::omemoclient::ownRows $ROMEO]]
+            ::test::omemoclient::romeoOffers legacy
+            after 120 {set ::test::omemoclient::waited 1}
+            vwait ::test::omemoclient::waited
+            ::test::omemoclient::settleClient
+            lappend out [::test::omemoclient::wireOf $ROMEO]
+        } finally {
+            set ::xmpp::client::omemo::LIST_RETRY_MS $keep
+        }
+    } -result {{{one pending omemo}} sealed}
+
+test omemo-client-a-line-to-a-contacts-full-jid-goes-after-the-list-read \
+    {a line written to one client of the contact (his full JID) while his device list is read again goes once the read is in, as one written to his bare JID does} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        ::test::omemoclient::up
+        ::test::omemoclient::romeoOffers legacy
+        c conn feed [j iq -type set -id push1 {
+            j query -ns jabber:iq:roster { j item -jid $ROMEO -subscription both }
+        }]
+        c omemo prepare_chat -jid $ROMEO
+        ::test::omemoclient::settleClient
+        # {body omemo_profiles} of each line: the versions it was written in.
+        set went {{chat} {
+            lmap r [c message messagestore rows $chat] { list [dict get $r body] [dict get $r omemo_profiles] }
+        }}
+        c message send -chat $ROMEO/garden -body zero
+        ::test::omemoclient::settleClient
+        set out [list [apply $went $ROMEO/garden]]
+        c omemo prepare_chat -jid $ROMEO
+        c message send -chat $ROMEO/garden -body one
+        lappend out [apply $went $ROMEO/garden]
+        ::test::omemoclient::settleClient
+        lappend out [apply $went $ROMEO/garden]
+    } -result {{{zero legacy}} {{zero legacy} {one {}}} {{zero legacy} {one legacy}}}

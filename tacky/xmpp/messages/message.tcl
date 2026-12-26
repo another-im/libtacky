@@ -2679,11 +2679,11 @@ tacky::type tacky_message {
         switch $scope {
             all          { set rows [$messagestore pendingSends] }
             parked-omemo { set rows [$messagestore pendingSends omemo] }
-            peer-omemo   { set rows [$messagestore pendingSends omemo $peerJid] }
-            peer-openpgp {
+            peer-omemo - peer-openpgp {
                 # Those written to one of its full JIDs too.
-                set rows [lmap row [$messagestore pendingSends openpgp] {
-                    if {[SignalPeer [dict get $row chat_jid]] ne $peerJid} continue
+                set rows [lmap row [$messagestore pendingSends [string range $scope 5 end]] {
+                    if {[dict get $row chat_jid] ne $peerJid
+                            && [SignalPeer [dict get $row chat_jid]] ne $peerJid} continue
                     set row
                 }]
             }
