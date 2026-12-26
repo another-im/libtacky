@@ -19,6 +19,7 @@ For the host application
 - conn: `<ConnError>` has the `code` `TOKEN_UNUSABLE` when a linked device reached only the server's WebSocket, which cannot take its token
 
 Security
+- message: receipts, read markers and typing go only to who may see our presence, also where a message from an account is made to look like a room's private message; such a message stays in the chat with its sender
 - calls: turning the camera off in a call closes it, on opens it again; a call entered with the camera off does not open it (#166)
 - mux: whom a moderator moves to another voice channel begins there as they were: muted, deafened or with the camera off; the microphone went live. So does a mute or a camera turned off while a join waits for its answer
 - notify: a line of a secret chat that came while offline or locked is told as `Secret message` too; `<Notify>` had its words. A spoiler's hint is not told of one either

@@ -8158,6 +8158,33 @@ test message-autoreceipt-not-to-who-cannot-see-our-presence \
              [msg_written_marker_count received urn:xmpp:chat-markers:0]
     } -result {0 0}
 
+# The muc#user <x/> a room puts on a private message is anybody's to send.
+test message-muc-user-x-of-an-account-makes-no-private-chat-and-no-receipt \
+    {a muc#user <x/> on an account's message brings no receipt to who cannot see our presence, and opens no second chat with a contact or with somebody we wrote to; an occupant of a room we are in gets the receipt under the private chat} \
+    {*}$msg_common \
+    -body {
+        msg_ready
+        msg_catchup_finish {}
+        msg_muc_join room@muc.example.com me
+        msg_contact bob@example.com to
+        msg_store [list [msg_msg chat_jid carol@example.com from_jid user@test.example.com/res own_id o1 body "hi carol"]]
+        set out {}
+        # (the muc module takes an occupant's type=chat; a normal one comes here)
+        foreach {from id type} {bob@example.com/pc b1 chat carol@example.com/pc c1 chat dave@example.com/pc d1 chat
+                room@muc.example.com/eve e1 normal} {
+            $::_client conn feed [j message -type $type -id $id -from $from {
+                j body -body hi
+                j request -ns urn:xmpp:receipts
+                j x -ns http://jabber.org/protocol/muc#user
+            }]
+            lappend out [llength [msg_store_latest $from]]
+        }
+        foreach st [$::_client conn get_written] {
+            if {[llength [xsearch $st received -ns urn:xmpp:receipts]]} { lappend out [xsearch $st -get @to] }
+        }
+        set out
+    } -result {0 0 1 1 room@muc.example.com/eve}
+
 test message-autoreceipt-goes-to-the-full-jid-without-a-store-hint \
     {the receipt is addressed to the device that asked, and does not ask the archive to keep it} \
     {*}$msg_common \

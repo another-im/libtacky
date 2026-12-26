@@ -155,10 +155,13 @@ tacky::type tacky_message_markers {
     # party a receipt or a marker may go to (XEP-0184 §8, XEP-0333 §6): a
     # receipt says we are online and reading, which a contact without a
     # subscription to our presence must not learn from one. A roster
-    # contact subscribed to us (`from` or `both`), a room occupant (a PM: it
-    # sees our presence in the room), and ourselves.
+    # contact subscribed to us (`from` or `both`), an occupant of a room we
+    # are in (a PM: it sees our presence there), and ourselves. A chat named
+    # as a room's private one says nothing of a room: anybody can send the
+    # muc#user <x/> that has it filed so (message.tcl PeerChat).
     method SeesOurPresence {chatJid} {
-        if {[IsMucChatJid $chatJid] || [$message IsSelfChat $chatJid]} { return 1 }
+        if {[IsRoomChatJid $chatJid] || [$message IsSelfChat $chatJid]} { return 1 }
+        if {[IsMucChatJid $chatJid] && ![catch {$client muc is_joined -jid [jid bare $chatJid]} in] && $in} { return 1 }
         if {[catch {$client roster subscription -jid [jid bare $chatJid]} sub]} { return 0 }
         return [expr {$sub in {from both}}]
     }

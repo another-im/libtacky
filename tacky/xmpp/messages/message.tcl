@@ -1238,7 +1238,9 @@ tacky::type tacky_message {
     # account archive -- reaches here, and filed by bare JID it would open
     # a phantom 1:1 chat with room@muc beside the real room@muc/nick one.
     # A PM is known by the muc#user <x/> the room adds to it (XEP-0045
-    # §7.5) or by the peer's bare JID being a room we know.
+    # §7.5) or by the peer's bare JID being a room we know. The <x/> alone,
+    # which any sender can add, makes no room of a contact, nor of somebody
+    # we wrote to one-to-one.
     # The chat of a bounce from our own JID (OnMessage): $selfChat when a
     # send of ours with that id is there, else the one chat where a send
     # of ours with that id waits or was acked within BounceWindowUs, else
@@ -1257,8 +1259,9 @@ tacky::type tacky_message {
         set bare [jid norm [jid bare $peer]]
         set nick [jid resource $peer]
         if {$nick eq ""} { return $bare }
-        if {[llength [xsearch $stanza x -ns http://jabber.org/protocol/muc#user]] > 0
-            || [$strangers knowsRoom $bare]} {
+        if {[$strangers knowsRoom $bare]
+                || ([llength [xsearch $stanza x -ns http://jabber.org/protocol/muc#user]] > 0
+                    && ![$client muc IsContact $bare] && ![$messagestore hasOwn $bare])} {
             set from [xsearch $stanza -get @from]
             set incoming [expr {[jid valid $from] && [jid norm [jid bare $from]] eq $bare}]
             return [$pmchats chatOf $bare $nick $stanza $incoming]
