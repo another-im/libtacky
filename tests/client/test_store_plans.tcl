@@ -61,6 +61,8 @@ namespace eval ::plans {
         archiveForeign          {1 whole}
         rows                    {1 "whole: tests"}
         count                   {1 "whole: tests"}
+        roomChats               {1 "once a store: its rooms, when it is first asked when we came into each"}
+        roomSpoke               {1 "first: a line that is no invitation and no notice"}
         inviteRows              {1 "once a store: the tidying of 1.2.6"}
         authors                 {1 "once a chat a run: authorsSince goes on from it"}
         newestOfOccupant        {1 "slow: a room's rows, at a take-over of a nick"}
