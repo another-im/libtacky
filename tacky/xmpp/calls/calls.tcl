@@ -3407,7 +3407,8 @@ tacky::type tacky_calls {
     #                  peer_screen_track its track, peer_screen_view the
     #                  -name or -id its frames are shown by
     #   offering     : a native backend was asked for an offer not here yet
-    #   held_add     : the initiator's content-add that came meanwhile
+    #   held_add     : the peer's content-add that came meanwhile, or while
+    #                  our pc was on the peer's change before it
     #   offer_due, video_due, removals, restart_due, restart_held : what
     #                  waits for the exchange under way (RenegNext)
     #

@@ -485,9 +485,20 @@ tacky::type tacky_calls_renegotiation {
             }
             $self YieldOwnAdd $sid
             if {![$record has $sid]} return
-        } elseif {[$record get $sid restarting] && [$self Established $sid]} {
-            # An ICE restart of ours or theirs has the pc: to be tried again.
+        } elseif {[$record get $sid restarting] && [$self Established $sid]
+                && ([$record get $sid initiator] || [$record get $sid held_add] ne "")} {
+            # An ICE restart has the pc: to be tried again.
             $calls IqError $stanza tie-break
+            return
+        } elseif {$reneg ne "" || ([$record get $sid restarting] && [$self Established $sid])} {
+            # Our pc is still on the peer's last change (a share stopped and
+            # started again), or on the initiator's ICE restart, and an
+            # initiator turned away does not try again: after it (RenegNext).
+            if {[$record get $sid held_add] ne ""} {
+                $calls IqError $stanza tie-break
+                return
+            }
+            $record set $sid held_add [list $stanza $jingle $sid $from]
             return
         }
         set why [$self RenegBlocked $sid]

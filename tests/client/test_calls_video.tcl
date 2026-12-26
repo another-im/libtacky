@@ -2540,6 +2540,39 @@ test video-two-an-answer-stays-inside-our-offer {a line the peer offered and our
         }
     } -result {{0 a=sendrecv} {1 a=sendrecv} {v1 a=inactive} {2 a=recvonly}}
 
+test video-two-shared-again-at-once {the peer stops its screen and shares again before our pc is through with the end: the new one waits for that and is taken, not refused} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_call]
+        v2_theirs $sid
+        set line {1 video sendrecv 9 s1 "" recvonly 9}
+        mockrtc::fire [vn_pc $sid] localDescription sdpType answer sdp [v2_offer $line]
+        v2_mark
+        v2_remove $sid s1
+        v2_theirs $sid s2 responder ca2
+        set early [list [v_sent] [v2_error ca2]]
+        mockrtc::fire [vn_pc $sid] localDescription sdpType answer sdp [v2_offer {1 video sendrecv 9 s1 "" inactive 0}]
+        v2_settle
+        mockrtc::fire [vn_pc $sid] localDescription sdpType answer \
+            sdp [v2_offer {1 video sendrecv 9 s1 "" inactive 0 s2 "" recvonly 9}]
+        list $early [v_sent] [dict get [lindex [c.calls list] 0] peer_screen]
+    } -result {{{} {}} {{content-accept s2}} s2}
+
+test video-two-the-initiators-add-during-its-restart {the initiator's content-add while our pc is still on its ICE restart waits for that: an initiator turned away does not try again} \
+    {*}$native_env -body {
+        v2_caps
+        set sid [v2_callee]
+        c.conn feed [v_action $sid transport-info [list [j content -creator initiator -name 0 {
+            j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag new -pwd newnewnewnew
+        }]] ti1]
+        v2_theirs $sid s1 initiator
+        set early [list [v2_error ca1] [v2_media]]
+        mockrtc::fire [vn_pc $sid] localDescription sdpType answer sdp [v2_offer {}]
+        v2_settle
+        mockrtc::fire [vn_pc $sid] localDescription sdpType answer sdp [v2_offer {s1 "" recvonly 9}]
+        list $early [v_sent] [dict get [lindex [c.calls list] 0] peer_screen]
+    } -result {{{} {{set-remote-description offer} {set-local-description answer}}} {{transport-info 0} {content-accept s1}} s1}
+
 test video-two-camera-lost-to-theirs-comes-again {our camera's content-add gives way to the initiator's action, and the camera is offered again after it} \
     {*}$native_env -body {
         v2_caps
