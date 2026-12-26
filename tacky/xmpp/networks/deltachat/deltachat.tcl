@@ -1964,6 +1964,9 @@ tacky::type tacky_chatmail {
         set step [dict get $r securejoin step]
         set gid [dict getdef [dict get $r group] id ""]
         set OpenedGid $gid
+        # What nobody signed names no group: it is a word of the envelope's
+        # sender alone.
+        if {$signer eq "" && !$own} { set gid "" }
         # Whether the signer's key was known before this mail to speak for the
         # sender, everywhere or in this group (Speaks): what may change a
         # group or hand on keys.
@@ -2025,7 +2028,9 @@ tacky::type tacky_chatmail {
             return ""
         }
         # Groups: the headers' bookkeeping (H2: signed mail of members only).
-        if {$gid ne "" && $fresh} { $self GroupHeaders $gid $sender [$self ByKey $r] $own $signer $known $joined }
+        # One we have no record of is made by any signed mail of it, read
+        # before or not.
+        if {$gid ne "" && $signer ne "" && ($fresh || [$self Group $gid] eq "")} { $self GroupHeaders $gid $sender [$self ByKey $r] $own $signer $known $joined }
         if {$fresh && [dict get $r request_mdn] && !$own && $signer ne ""} { $self AskedReceipt [dict get $r msgid] $sender }
         set fp [expr {$signer ne "" ? "pgp:$signer" : ""}]
         if {$own || $sender eq [$client bare]} { return [$self Render $stanza $r $fp] }
@@ -2034,7 +2039,7 @@ tacky::type tacky_chatmail {
         # envelope names no group), and one handed on into another chat is
         # still of its own. A receipt names no group but by the message it is
         # for.
-        if {$gid eq "" && [llength [dict get $r mdn_for]]} {
+        if {$gid eq "" && $signer ne "" && [llength [dict get $r mdn_for]]} {
             set gid [$self GroupOfOwn [lindex [dict get $r mdn_for] 0] $sender]
         }
         set domain [jid domain [xsearch $stanza -get @from]]
@@ -2048,7 +2053,9 @@ tacky::type tacky_chatmail {
         # A group we know takes no words of who is no member: after they were
         # removed never, before the list that has them is here not yet.
         set g [$self Group $gid]
-        if {$g ne "" && [dict getdef $g by ""] eq "" && $sender ni [dict getdef $g members {}]} {
+        # No room without a record of its group (GroupRoom has none left).
+        if {$g eq ""} { return [$self Unreadable $stanza "a message to a group not kept"] }
+        if {[dict getdef $g by ""] eq "" && $sender ni [dict getdef $g members {}]} {
             set date [::tacky::xmpp::chatmail::autocrypt Effective [dict get $r date] [tacky::clock seconds]]
             set gone [dict getdef [dict getdef $g former {}] $sender ""]
             if {$gone ne "" && $date >= $gone} {

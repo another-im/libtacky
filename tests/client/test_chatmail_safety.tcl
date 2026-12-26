@@ -601,6 +601,28 @@ test chatmail-a-group-mail-looks-like-any-other-from-outside {
     lappend out [::cs::bodies c [::cs::bob]] [expr {"private" in [::cs::bodies c $room]}]
 } -result {{hello team} abcdefghijk@delta.example.net/Bob {{hello ann} {hi bob}} {ann@example.net bob@example.org carol@example.com} {hello, team} 0 1 1 {private {hello ann} {hi bob}} 0}
 
+test chatmail-an-unsigned-mail-names-no-group {
+    unsigned mails in bob's name with group ids, one of a group of ours: words in the chat with him, no room and no record, and no receipt of a group's; a signed one of a new group past what is kept is a notice and makes no room either
+} {*}$::mf::common -body {
+    ::cs::hello
+    ::cs::feed c [::cs::groupMail c [::cs::bob] bob@example.org [e ox secret] abcdefghijk Team {ann@example.net} {text start}]
+    set team abcdefghijk@delta.example.net?join
+    c message send -chat $team -body "ours"
+    ::mf::pump
+    set ours [::cs::last c $team]
+    foreach gid {zzzzzzzzzz1 zzzzzzzzzz2 abcdefghijk} {
+        ::cs::feed c [::cs::groupMail c [::cs::bob] bob@example.org "" $gid T {ann@example.net} [dict create text "in $gid"]]
+    }
+    ::cs::feed c [::cs::mail c [::cs::bob] bob@example.org [dict create mdn_for [list [dict get $ours own_id]]] ""]
+    set out [list [lrange [::cs::bodies c [::cs::bob]] 2 end] [::cs::bodies c $team] \
+        [dict get [::cs::last c $team] remote_status] [llength [c chatmail Keys group/*]]]
+    set was $::tacky::xmpp::client::chatmail::GROUPS_MAX
+    set ::tacky::xmpp::client::chatmail::GROUPS_MAX 0
+    ::cs::feed c [::cs::groupMail c [::cs::bob] bob@example.org [e ox secret] zzzzzzzzzz3 T {ann@example.net} {text more}]
+    set ::tacky::xmpp::client::chatmail::GROUPS_MAX $was
+    lappend out [dict get [::cs::last c [::cs::bob]] encryption] [lsort [c message messagestore roomChats]]
+} -result {{{in zzzzzzzzzz1} {in zzzzzzzzzz2} {in abcdefghijk}} {start ours} none 1 unreadable:urn:xmpp:openpgp:0 abcdefghijk@delta.example.net?join}
+
 test chatmail-a-group-somebody-unknown-states {
     a group stated by somebody we never wrote to, twice: shown, but told to no gateway and written to by nobody; once we write to them it is a group of ours
 } {*}$::mf::common -body {

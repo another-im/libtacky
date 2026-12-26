@@ -595,6 +595,8 @@ encrypted mail the device takes nothing of the gateway's but the envelope:
   names no group outside, so a group's mail comes as `type='chat'` from its
   sender and is filed in the group's room; a private mail handed into a room
   is filed in the chat with its sender.
+- A mail nobody signed names no group: it is shown in the chat with its
+  envelope's sender.
 - A group's state (members, name, picture) comes by a mail signed with a key
   the device knew before that mail as the sender's: verified, accepted by the
   user, or the first one held of somebody the user wrote to. A group only an
