@@ -23,6 +23,7 @@ if 0 {
       fresh, resumed, down    the stream is a new one, resumed, is gone
       pinStart CHAT ?TS?  where its walk is to start is kept before a copy
                           the account's archive had becomes its newest row
+      joining ROOM        our join of it is on its way
       askAgain CHAT ?ON?  a room we are in is asked on the resumed stream, as
                           one whose walk the drop cut
 
@@ -90,6 +91,11 @@ tacky::type tacky_message_roomwalks {
     # are (IdsUnsaid): room chat jid -> that row's stamp, until they say so.
     variable OnTrust {}
 
+    # Rooms being joined: room chat jid -> when (our clock), until we are in.
+    variable Coming {}
+    # The rooms the store knows were looked at (RoomsBefore).
+    variable BeforeSeen 0
+
     constructor {args} {
         $self configurelist $args
         foreach part {client message store syncs walkstarts archivepage unreadspans} { set $part $options(-$part) }
@@ -99,6 +105,7 @@ tacky::type tacky_message_roomwalks {
 
     # A fresh stream: its rooms join anew.
     method fresh {} {
+        $self RoomsBefore
         $self DropRoomWalks
         set RoomsCut {}
         set RoomPinSeen {}
@@ -149,6 +156,7 @@ tacky::type tacky_message_roomwalks {
         if {[dict exists $RoomWalkQueue $roomChatJid]} return
         if {![$syncs start $roomChatJid]} return
         set run [$syncs run $roomChatJid]
+        $self CameIn $roomChatJid
         # A room whose disco#info of this connection lists no archive is
         # not asked for one: its join asked for the history instead (muc
         # ReadRoomHistory), and nothing is bracketed that no walk could
@@ -450,6 +458,7 @@ tacky::type tacky_message_roomwalks {
     # page as ever. The frontier goes when the room's walk ends complete, its
     # peek finds no gap or we leave.
     method pinStart {roomChatJid {ts ""}} {
+        $self HeardOutside $roomChatJid $ts
         if {[dict exists $RoomPinSeen $roomChatJid]} return
         dict set RoomPinSeen $roomChatJid 1
         if {[$self RoomFrontier $roomChatJid get] ne ""} return
@@ -523,6 +532,7 @@ tacky::type tacky_message_roomwalks {
         # (DecryptPhase). The page, the hole under it and the walk's frontier
         # in one commit, as the account's peek (OnPeek): the page's rows are
         # the room's newest the moment they are in.
+        $self PageComes $roomChatJid
         $store transaction {
             lassign [$archivepage fileAhead $mamResult $roomChatJid "" 1] perChatCount floor mins top - firsts
             # From a stored id the page closes the gap by holding it: a
@@ -565,6 +575,7 @@ tacky::type tacky_message_roomwalks {
             # in flight its settle reads them (SettleSealed).
             incr n [dict getdef [$message SettleSealed 1 $roomChatJid] $roomChatJid 0]
         }
+        $self HistoryRead $roomChatJid
         $syncs settled $roomChatJid $n
         # Its walk, or the walks in line that waited for this peek.
         $self PumpRoomWalks
@@ -745,6 +756,7 @@ tacky::type tacky_message_roomwalks {
         if {[dict exists $RoomWalking $roomChatJid]} {
             set roomPeekFloor [dict getdef [dict get $RoomWalking $roomChatJid] peekFloor ""]
         }
+        $self PageComes $roomChatJid
         $store transaction {
             lassign [$archivepage filePage $mamResult $roomChatJid $sweepFloor 0 $roomPeekFloor] perChatCount _ _ top
             if {$last ne "" && $top ne ""} {
@@ -770,6 +782,7 @@ tacky::type tacky_message_roomwalks {
         # the walk did not meet is read in its turn now, and the next join
         # anchors at the room's newest again.
         incr count [dict getdef [$message SettleSealed 1 $roomChatJid] $roomChatJid 0]
+        $self HistoryRead $roomChatJid
         # Read through, the walk proved the room's archive from where it
         # started to now, as a complete account walk does its chats
         # (SettleCatchup): a hole above that start is a false positive.
@@ -811,41 +824,114 @@ tacky::type tacky_message_roomwalks {
 
     # ---- a first join's page -----------------------------------------------
 
-    method MucCatchupPage {roomChatJid run} {
-        # A room nothing is stored of: what was written before we came is
-        # history, not news (OnMucCatchup).
-        set came [if {[lindex [$store newestArchived $roomChatJid] 1] eq ""} {
-            $message ToServerClock [tacky::clock microseconds]
+    # What a room said before we first came into it is history, not news; what
+    # it says from then on, whether we are there to hear it or not, is news.
+    # So when that was is kept per room, in the store (module_state
+    # message/room_came/<room chat>), as {STAMP PAGE}: our clock's stamp, 0
+    # for a room all of which is news, and 1 once a page of its archive has
+    # come (PageComes). An empty store says nothing of it: a room we were in
+    # already may have had no line yet, or had them cleared.
+    method Came {roomChatJid {came ""}} {
+        set key room_came/$roomChatJid
+        if {$came ne ""} {
+            tacky::kept::put $client message $key $came
+            return
+        }
+        set came [tacky::kept::get $client message $key]
+        if {[llength $came] != 2 || ![string is entier -strict [lindex $came 0]]} { return "" }
+        return $came
+    }
+
+    # A store of before this was kept says of no room when we came: all of
+    # what the ones it knows have is news. Once a store, at its first stream
+    # and before anything of that is stored.
+    method RoomsBefore {} {
+        if {$BeforeSeen} return
+        set BeforeSeen 1
+        if {[tacky::kept::get $client message rooms_came] ne ""} return
+        set acc [$client account_id]
+        set rooms [$store roomChats]
+        foreach {room _} [[$client store] pep_items $acc [$client bare] urn:xmpp:bookmarks:1] { lappend rooms $room?join }
+        foreach {room _} [[$client store] module_prefix $acc mucsub] {
+            if {[string first : $room] < 0} { lappend rooms $room?join }
+        }
+        set ops [lmap chat [lsort -unique $rooms] {
+            ::tacky::core::storage::op_module_put_text $acc message room_came/$chat {0 1}
         }]
+        lappend ops [::tacky::core::storage::op_module_put_text $acc message rooms_came 1]
+        [$client store] commit $ops
+    }
+
+    # Our join of $roomJid goes out.
+    method joining {roomJid} { dict set Coming $roomJid?join [tacky::clock microseconds] }
+
+    # We are in the room: for the first time on this device, when nothing is
+    # kept of it.
+    method CameIn {roomChatJid} {
+        set at [dict getdef $Coming $roomChatJid [tacky::clock microseconds]]
+        dict unset Coming $roomChatJid
+        if {[$self Came $roomChatJid] eq ""} { $self Came $roomChatJid [list $at 0] }
+    }
+
+    # A MUC/Sub copy of the room's, stamped $ts ("" for a live one): the
+    # account was in the room then. One of since this device's first session
+    # says that what the room said since is news, unless the device has been
+    # in it, or came before the copy did. An older one says nothing: the
+    # history a new device reads has them too.
+    method HeardOutside {roomChatJid ts} {
+        set up [$message FirstUp]
+        if {$ts eq ""} {
+            set ts [tacky::clock microseconds]
+        } else {
+            set ts [$message FromServerClock $ts]
+        }
+        if {$up ne "" && $ts < $up} return
+        set came [$self Came $roomChatJid]
+        if {$came eq "" || (![lindex $came 1] && $ts < [lindex $came 0])} {
+            $self Came $roomChatJid [list [if {$up eq ""} {string cat 0} else {string cat $up}] 1]
+        }
+    }
+
+    # A page of the room's archive has come, and is about to be stored.
+    method PageComes {roomChatJid} {
+        set came [$self Came $roomChatJid]
+        if {[lindex $came 1] eq "0"} { $self Came $roomChatJid [lreplace $came 1 1 1] }
+    }
+
+    # The room's page is stored: what is from before we came is read, unless
+    # a read point of ours, or of another device's (mds seed), says how far.
+    method HistoryRead {roomChatJid} {
+        set at [lindex [$self Came $roomChatJid] 0]
+        if {$at in {"" 0} || [dict get [$store ownRead $roomChatJid] read_ts] != 0} return
+        lassign [$walkstarts storedBelow [list $roomChatJid] [$message ToServerClock $at]] - - ts
+        if {$ts eq ""} return
+        $message mds noteOwn $roomChatJid $ts
+        $message mds seed
+    }
+
+    method MucCatchupPage {roomChatJid run} {
         $client mam queryChat $roomChatJid -before {} -max 50 \
-            -command [list $message stanzaids afterRooms [mymethod OnMucCatchup $roomChatJid $run $came]]
+            -command [list $message stanzaids afterRooms [mymethod OnMucCatchup $roomChatJid $run]]
     }
 
     # $run is the room sync's number (CatchupInFlight): an answer to a run
     # a drop or a leave settled is dropped, as the account walk's is.
-    method OnMucCatchup {roomChatJid run came mamResult} {
+    method OnMucCatchup {roomChatJid run mamResult} {
         if {![$syncs current $roomChatJid $run]} return
         if {[dict exists $mamResult error]} {
             $syncs settled $roomChatJid 0 [expr {[$archivepage noArchive $mamResult] ? "no-archive" : ""}]
             return
         }
-        # Something of the room's from before the join came by our own archive
-        # meanwhile (a MUC/Sub copy): we were in it then, and what we missed
-        # is news.
-        set known [lindex [$store newestArchived $roomChatJid] 1]
-        if {$came ne "" && $known ne "" && $known < $came} { set came "" }
+        $self PageComes $roomChatJid
         lassign [$archivepage filePage $mamResult $roomChatJid "" 1] perChatCount _ mins _ _ firsts
         if {![dict get $mamResult complete]} {
             $unreadspans floors $mins $firsts
         }
         set n [expr {[dict exists $perChatCount $roomChatJid]
             ? [dict get $perChatCount $roomChatJid] : 0}]
-        set newest [lindex [$store newestArchived $roomChatJid] 1]
-        if {$came ne "" && $newest ne "" && [dict get [$store ownRead $roomChatJid] read_ts] == 0} {
-            # Unless a read point of another device's names the room (mds seed).
-            $message mds noteOwn $roomChatJid [expr {min($came, $newest)}]
-            $message mds seed
-        }
+        # Nothing in it yet: whatever it will say is news, by any clock.
+        if {[lindex [$store newestArchived $roomChatJid] 1] eq ""} { $self Came $roomChatJid {0 1} }
+        $self HistoryRead $roomChatJid
         $syncs settled $roomChatJid $n
     }
 }

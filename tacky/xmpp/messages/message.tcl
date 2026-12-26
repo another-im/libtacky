@@ -737,6 +737,7 @@ tacky::type tacky_message {
         $client bus subscribe $self sm:<Ack>     [mymethod OnSmAck]
         $client bus subscribe $self sm:<Refused> [mymethod OnSmRefused]
         $client bus subscribe $self muc:<Joined> [mymethod OnMucJoined]
+        $client bus subscribe $self muc:<Joining> [mymethod OnMucJoining]
         # An occupant's new nick: their private chat follows.
         $client bus subscribe $self muc:<NickChanged> [list $pmchats renamed]
         $client bus subscribe $self muc:<Left>   [mymethod OnMucLeft]
@@ -1320,6 +1321,7 @@ tacky::type tacky_message {
         set FirstUpUs [tacky::clock microseconds]
         catch {[$client store] commit [list [::tacky::core::storage::op_module_put_text $acc message first_up $FirstUpUs]]}
     }
+    method FirstUp {} { return $FirstUpUs }
     # Whether an archived message stamped $stamp (the server's) is history of
     # a device's first reading: told as nothing new.
     method BeforeFirstUp {stamp} {
@@ -2878,6 +2880,8 @@ tacky::type tacky_message {
         $changes pumpAll
         $self FlushSealedSources
     }
+
+    method OnMucJoining {args} { $roomwalks joining [dict get $args -jid] }
 
     # Called via bus when a MUC room is joined - sync its archive; the
     # pending retries RetryPending marked for the room go out once that

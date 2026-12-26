@@ -2246,6 +2246,9 @@ proc ::t::roomMessageEvents {from} {
 
 test omemo-muc-mucsub-copy-in-our-archive-is-read-from-the-rooms-archive {a room message whose MUC/Sub copy in our own archive names no sender is counted unknown_sender, and the room's archive copy of it, naming its sender by occupant-id, is decrypted: the row stored once, the run gone and told, the message the chat's preview and unread (issue #78)} \
     {*}$::t::common -body {
+        # (a device that was here before: what it missed is news)
+        [c store] commit [list [::tacky::core::storage::op_module_put_text [c account_id] message first_up \
+            [expr {[clock microseconds] - 3600000000}]]]
         ::t::privateRoom $::t::P
         ::t::learnJuliet $::t::H($::t::ROMEO,11) $::t::P
         mockmucsub::install

@@ -10,6 +10,11 @@ tacky::type tacky_messagestore_chatrows {
             AND chat_jid=$chatJid LIMIT 1}
     }
 
+    # The room chats the store holds a row of.
+    method roomChats {} {
+        $db eval [Sql {WITH EACH_CHAT SELECT jid FROM chats WHERE jid LIKE '%?join'}]
+    }
+
     # The stamp of the chat's newest message under the occupant id, 0 for
     # none (muc.tcl NoteTaken).
     method newestOfOccupant {chatJid occupantId} {

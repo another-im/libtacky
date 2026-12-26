@@ -331,10 +331,11 @@ tacky::type tacky_mds {
     }
 
     # A message of ours a catch-up page brought in $chatJid, a chat with
-    # no read point, stamped $ts: the seed for it once the node's answer
-    # is in (seed).
+    # no read point, stamped $ts, or the newest line of a room from before
+    # we came into it (roomwalks.tcl HistoryRead): the seed for it once the
+    # node's answer is in (seed), the later of the two.
     method noteOwn {chatJid ts} {
-        dict set SeedOwn $chatJid $ts
+        dict set SeedOwn $chatJid [expr {max($ts, [dict getdef $SeedOwn $chatJid 0])}]
     }
 
     # XEP-0490 §5.1 has a message of ours move no read point; but a chat

@@ -239,7 +239,7 @@ tacky::type tacky_messagestore {
             callLogged callsSince callRows mediaRows mediaCounts
         }
         chatrows {
-            hasChat newestOfOccupant cleared peerOccupantId newestOfOthers
+            hasChat roomChats newestOfOccupant cleared peerOccupantId newestOfOthers
             oldestPeerAfter pmChatsOf ownChats
             receivedSince hasOwn wentOut hasSaid tailRow ownActionRow WebappSender peerAppRow OtrOnly
             lastMessage MessageAt lastSubscriptionNotice lastMessages lastUnreadable

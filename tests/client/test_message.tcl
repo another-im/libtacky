@@ -2597,6 +2597,164 @@ foreach {what points unread} {
         } -result $unread
 }
 
+# Only a first join's: a room we were in already, with nothing stored of it,
+# keeps what came while we were away as unread (review of 1.5, F1). $before
+# is what this device knew; the lines come behind it, dated after it.
+proc first_join_points {} {
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st pubsub -ns http://jabber.org/protocol/pubsub items -get @node] eq "urn:xmpp:mds:displayed:0"} {
+            set id [xsearch $st -get @id]
+        }
+    }
+    $::_client iq feed [j iq -type result -id $id -from $::acc { j pubsub -ns http://jabber.org/protocol/pubsub {
+        j items -node urn:xmpp:mds:displayed:0 { }
+    } }]
+}
+proc first_join_lines {stamp args} {
+    lmap i $args { mam_result id r$i from room@muc.example.com/bob type groupchat body "line $i" stamp $stamp }
+}
+proc first_join_unread {} { $::_client message messagestore unreadCount room@muc.example.com?join }
+proc first_join_kept {key} { [$::_client store] module_get_text [$::_client account_id] message $key }
+proc first_join_keep {key text} {
+    [$::_client store] commit [list [::tacky::core::storage::op_module_put_text [$::_client account_id] message $key $text]]
+}
+
+test message-room-joined-empty-keeps-what-it-missed-unread \
+    {a room joined before with nothing in it: what was written while we were away is unread} \
+    {*}$msg_common -body {
+        tacky_room_page room@muc.example.com {}
+        $::_client conn fire_disconnect gone
+        $::_client conn fire_ready 0
+        first_join_points
+        tacky_room_page room@muc.example.com [first_join_lines [msg_recent_stamp 1] 1 2 3]
+        list [first_join_unread] [dict get [$::_client message messagestore ownRead room@muc.example.com?join] read_ts]
+    } -result {3 0}
+
+test message-room-first-page-cut-off-reads-history-alone \
+    {a first join whose page a drop took: at the next, the lines from before the join are read, those since unread} \
+    {*}$msg_common -body {
+        $::_client conn configure -bound-jid $::acc/res
+        $::_client conn fire_ready 0
+        $::_client muc join -jid room@muc.example.com -nick me
+        $::_client conn feed [j presence -from room@muc.example.com/me {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role participant -affiliation member
+                j status -code 110
+            }
+        }]
+        update
+        # as if it had been an hour ago
+        lassign [first_join_kept room_came/room@muc.example.com?join] at page
+        first_join_keep room_came/room@muc.example.com?join [list [expr {$at - 3600000000}] $page]
+        $::_client conn fire_disconnect gone
+        $::_client conn clear
+        $::_client conn fire_ready 0
+        first_join_points
+        tacky_room_page room@muc.example.com [list {*}[first_join_lines 2024-01-01T00:00:01Z 1 2] \
+            {*}[first_join_lines [msg_recent_stamp 60] 3 4 5]]
+        first_join_unread
+    } -result 3
+
+test message-room-known-to-an-older-store-keeps-its-page-unread \
+    {a store that never kept when we came into its rooms: the page of one it has a bookmark or a subscription of is unread} \
+    {*}$msg_common -body {
+        set id [$::_client account_id]
+        [$::_client store] commit [list \
+            [::tacky::core::storage::op_pep_put $id [$::_client bare] urn:xmpp:bookmarks:1 room@muc.example.com \
+                [encoding convertto utf-8 {jid room@muc.example.com autojoin 1}]] \
+            [::tacky::core::storage::op_module_put_text $id mucsub other@muc.example.com {nick me events messages}]]
+        $::_client conn configure -bound-jid $::acc/res
+        $::_client conn fire_ready 0
+        first_join_points
+        tacky_room_page room@muc.example.com [first_join_lines 2024-01-01T00:00:01Z 1 2 3]
+        list [first_join_unread] [lmap r {room other new} { first_join_kept room_came/$r@muc.example.com?join }]
+    } -result {3 {{0 1} {0 1} {}}}
+
+# The same by the rule of any room for a gateway's: a forum's General (the
+# lobby of a MUX room the gateway serves) joined earlier and empty, or for the
+# first time. Two lines wait, the second a mention of us.
+proc first_join_general {results} {
+    set room forum@tg.example.com
+    $::_client muc join -jid $room -nick me
+    foreach st [$::_client conn get_written] {
+        if {[xsearch $st -get @to] eq $room && [xsearch $st query -ns http://jabber.org/protocol/disco#info] ne ""} { set q $st }
+    }
+    $::_client conn feed [j iq -type result -from $room -id [xsearch $q -get @id] {
+        j query -ns http://jabber.org/protocol/disco#info {
+            j identity -category conference -type text -name General
+            foreach f {http://jabber.org/protocol/muc https://ns.another.im/mux/0 urn:xmpp:mam:2 urn:xmpp:sid:0} { j feature -var $f }
+            foreach {type fields} [list https://ns.another.im/room/1 {kind forum} \
+                    https://ns.another.im/mux/0#channel [list kind lobby room $room]] {
+                j x -ns jabber:x:data -type result {
+                    j field -var FORM_TYPE -type hidden { j value -body $type }
+                    foreach {var value} $fields { j field -var $var { j value -body $value } }
+                }
+            }
+        }
+    }]
+    $::_client conn feed [j presence -from $room/me {
+        j x -ns http://jabber.org/protocol/muc#user { j item -role participant -affiliation member; j status -code 110 }
+    }]
+    update
+    tacky_mam_answer [tacky_room_query $room] $results true
+}
+proc first_join_general_lines {stamp} {
+    list [mam_result id g1 from forum@tg.example.com/bob type groupchat body "a line" stamp $stamp] \
+        [mam_result_with g2 $stamp [j message -type groupchat -from forum@tg.example.com/bob {
+            j body -body "me: look"
+            j reference -ns urn:xmpp:reference:0 -type mention -begin 0 -end 2 -uri xmpp:forum@tg.example.com/me
+        }]]
+}
+foreach {what earlier unread told} {
+    "joined earlier and empty" 1 2 {{{me: look} 1}}
+    "joined for the first time" 0 0 {}
+} {
+    test message-room-gateway-general-$unread-unread \
+        "a gateway's forum's General $what: $unread of the two lines on its page are unread, and the mention is told as one or not at all" \
+        {*}$msg_common -body {
+            [$::_client cget -owner] setting set -key notify_floor -value 0
+            set ::told {}
+            tacky listen notify <Notify> {apply {{ev} { lappend ::told [list [dict get $ev -body] [dict get $ev -mention]] }}}
+            $::_client conn configure -bound-jid $::acc/res
+            $::_client conn fire_ready 0
+            if {$earlier} {
+                first_join_general {}
+                $::_client conn fire_disconnect gone
+                $::_client conn clear
+                $::_client conn fire_ready 0
+            }
+            first_join_points
+            first_join_general [first_join_general_lines [msg_recent_stamp 1]]
+            list [$::_client message messagestore unreadCount forum@tg.example.com?join] $::told
+        } -result [list $unread $told]
+}
+
+# A MUC/Sub copy of the room's in our own archive says that the account was in
+# the room before this device joined it: one of since the device's first
+# session makes what followed news, one of before it is history as the rest.
+foreach {what copy unread} {
+    "from before this device's first session" 2024-01-01T00:00:05Z 0
+    "from since this device's first session" "" 3
+} {
+    test message-room-first-join-with-a-subscribers-copy-$unread \
+        "a first join of a room our archive has a copy of, $what" \
+        {*}$msg_common -body {
+            first_join_keep first_up [expr {[clock microseconds] - 86400000000}]
+            $::_client conn configure -bound-jid $::acc/res
+            $::_client conn fire_ready 0
+            first_join_points
+            if {$copy eq ""} { set copy [msg_recent_stamp 120] }
+            set at [ParseTimestamp $copy]
+            $::_client message messagestore store [list [dict create timestamp $at chat_jid room@muc.example.com?join \
+                from_jid room@muc.example.com from_resource bob body copied server_id c1 own_id "" origin_id "" raw_xml ""]]
+            $::_client message PinRoomStart room@muc.example.com?join $at
+            tacky_room_page room@muc.example.com [list \
+                [mam_result id c1 from room@muc.example.com/bob type groupchat body copied stamp $copy] \
+                {*}[first_join_lines [expr {$unread ? [msg_recent_stamp 60] : "2024-01-01T00:00:09Z"}] 1 2]]
+            first_join_unread
+        } -result $unread
+}
+
 # Audit S12, the archive's side: a room's archived correction from the nick
 # we now hold, with no occupant-id, is whoever held the nick then -- not us --
 # so it may not correct our message; with no occupant-id to tie it to an
