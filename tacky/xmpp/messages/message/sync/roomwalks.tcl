@@ -829,6 +829,11 @@ tacky::type tacky_message_roomwalks {
             $syncs settled $roomChatJid 0 [expr {[$archivepage noArchive $mamResult] ? "no-archive" : ""}]
             return
         }
+        # Something of the room's from before the join came by our own archive
+        # meanwhile (a MUC/Sub copy): we were in it then, and what we missed
+        # is news.
+        set known [lindex [$store newestArchived $roomChatJid] 1]
+        if {$came ne "" && $known ne "" && $known < $came} { set came "" }
         lassign [$archivepage filePage $mamResult $roomChatJid "" 1] perChatCount _ mins _ _ firsts
         if {![dict get $mamResult complete]} {
             $unreadspans floors $mins $firsts
