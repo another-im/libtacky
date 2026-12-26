@@ -72,9 +72,10 @@ tacky::type tacky_matrix_secrets {
 
     method watch {} {
         # The seeds are the account's Matrix identity: in the sync store's
-        # secret tier, signed by and sealed to our own devices the user
-        # verified alone, never one blind trust takes (AUDIT-B B7; a single
-        # device keeps them until another is verified); the users we
+        # secret tier, signed by and sealed to our own devices whose codes
+        # were compared alone, never one blind trust takes or one that may
+        # have been trusted by a tap (a single device keeps them until
+        # another is compared); the users we
         # verified in its verified tier (docs/protocol/sync-0.md 7.4).
         if {![catch {$client sync tier secret} T]} {
             $T watch matrix-secrets [mymethod OnSecretsEntry]
@@ -87,7 +88,7 @@ tacky::type tacky_matrix_secrets {
                 set SecretsList [$client pte_seal sync matrix-secrets -legacy 1 \
                     -node $::tacky::xmpp::client::matrix::NS_SECRETS \
                     -what "Matrix cross-signing keys" -list "the Matrix cross-signing keys" \
-                    -signer verified -recipients verified -stamp [mymethod SecretsTs] \
+                    -signer verified -stamp [mymethod SecretsTs] \
                     -apply [mymethod ApplySecrets] -ahead [mymethod OldRead secrets] \
                     -settled [mymethod OldSettled secrets] -unread [mymethod OldSettled secrets]]
             }

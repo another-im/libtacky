@@ -304,6 +304,23 @@ test omemo-trustsync-list-from-an-own-device-not-verified-is-ignored {decisions 
         list $ignored [lrange [ot_row 4242] 0 1]
     } -result {{{undecided 0} undecided 1 {} 1} {trusted 1}}
 
+test omemo-trustsync-a-comparison-made-elsewhere-counts-for-an-own-device-trusted-by-less {an own device trusted here with no decision of the user's on record (another client's trust message) is not one whose codes were compared; the decision of another device of ours that compared them makes it one, and is told} \
+    {*}$ot_env -body {
+        ::drafts_h::other $acc 777
+        ::drafts_h::up $::_client $acc laptop
+        $::_client omemo PutRow $acc 777 [dict replace [$::_client omemo Row $acc 777] trust trusted]
+        $::_client omemo NoteVerified $acc 777 trusted
+        set fp [dict get [$::_client omemo Row $acc 777] key]
+        set out [$::_client omemo OwnCompared 777]
+        set ::ot_told 0
+        $::_client bus subscribe ot_told omemo:<TrustChanged> {apply {{args} { incr ::ot_told }}}
+        $::_client omemo applyRemoteDecisions [list [dict create jid $acc device 777 fingerprint $fp \
+            state trusted ts [clock microseconds]]]
+        update
+        $::_client bus unsubscribe ot_told
+        lappend out [$::_client omemo OwnCompared 777] $::ot_told
+    } -result {0 1 1}
+
 # For our own devices "trusted" is "verified" (the owner's rulings of
 # 2026-12-12, since 1.4.0): pte_seal OwnDeviceVerified, the `-signer
 # verified` rule; and only a comparison trusts an own device, the host's

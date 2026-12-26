@@ -186,15 +186,17 @@ tacky::type tacky_omemo_decisions {
     # Whether the trust in our own device $dev rests on compared keys for
     # certain: not where it may be a bare tap of before 1.4.0, which counts
     # as trust still. Such a decision went to 1.3.10's list, whose last stamp
-    # (TrustSyncTs) every one taken since is past (RecordDecision); one with
-    # none on record in a store that had that list may be older yet.
+    # (TrustSyncTs) every one taken since is past (RecordDecision). One with
+    # none on record may be older yet (1.3.10 was the first to keep them), or
+    # rests on another client's trust message (XEP-0450), of which nobody
+    # knows what the user did there.
     method OwnCompared {dev} {
         set jid [$omemo AccountJid]
         set row [$omemo Row $jid $dev]
         if {$row eq "" || [TrustLevel $row] ne "verified"} { return 0 }
         set d [$self DecisionOf $jid $dev]
         set last [$omemo TrustSyncTs]
-        if {$d eq "" || [dict get $d fp] ne [dict get $row key]} { return [expr {$last <= 0}] }
+        if {$d eq "" || [dict get $d fp] ne [dict get $row key] || [dict get $d state] ne "trusted"} { return 0 }
         expr {[dict get $d ts] > $last}
     }
 
@@ -508,6 +510,7 @@ tacky::type tacky_omemo_decisions {
         if {$row eq "" || [dict get $row trust] eq "compromised" && [dict get $d state] ne "accepted"} return
         set fp [dict get $d fp]
         set state [dict get $d state]
+        set told 0
         if {$state eq "accepted"} {
             if {[dict get $row key] eq $fp} {
                 # Accepted here already, or taken under blind trust.
@@ -564,9 +567,16 @@ tacky::type tacky_omemo_decisions {
                     $client emit omemo <TrustChanged> -jid $jid -device $dev -state $state
                 }
                 $omemo EmitTrustList $jid
+                set told 1
             }
         }
         $self PutDecision $jid $dev [dict replace $d done 1]
+        # Our own device, trusted here already by less than a comparison (a
+        # trust message): what asks for one hears that there was one now.
+        if {!$told && $jid eq $accountJid && [$self OwnCompared $dev]} {
+            $client emit omemo <TrustChanged> -jid $jid -device $dev -state trusted
+            $omemo EmitTrustList $jid
+        }
     }
     # Every decision, {jid device} -> it, in force or waiting.
     method AllDecisions {} {

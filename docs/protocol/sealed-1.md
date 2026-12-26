@@ -166,10 +166,12 @@ whose key in [drafts-keys-0.md](drafts-keys-0.md) carries a signature that
 verifies under the identity OMEMO holds for that device (`VerifiedKey`) and
 that OMEMO would encrypt to (`OwnDeviceTrusted`): trusted, or undecided
 under blind trust while no own device has been verified. A list declared
-`-recipients verified` (the Matrix cross-signing seeds, matrix-e2e-0.md) is
-sealed only to this device and the own devices trusted here
-(`OwnDeviceVerified`, as in §5.2), never one the blind-trust setting alone
-covers. No OMEMO identity: no recipients, nothing sealed (`sealFor` logs it
+`-recipients compared` (since 1.5.0, `verified` before; the sync store's
+secret tier: the Matrix cross-signing seeds, the key backup's key, the
+OpenPGP key) is
+sealed only to this device and the own devices whose codes were compared
+(`OwnDeviceCompared`), never one the blind-trust setting alone
+covers or one that may have been trusted by a bare tap before 1.4.0. No OMEMO identity: no recipients, nothing sealed (`sealFor` logs it
 once a connection by the caller's name, `seal` returns "").
 
 ### 5.2 Reading
@@ -192,7 +194,8 @@ An item is applied only when all of these hold, in this order:
    `-signer verified`: this device or
    one the user verified, not one blind trust alone takes (`openSealed`,
    `UNVERIFIED`); the store's open tier, the mute list, pins and drafts
-   take `usable`. For the
+   take `usable`. Since 1.5.0 the secret tier asks for `compared`, which
+   leaves out one that may have been trusted by a bare tap (§5.1). For the
    account's own devices "verified" is "trusted" (`OwnDeviceVerified`,
    since 1.4.0): the row is `trusted`, under the key it holds now. From
    1.4.0 only a comparison makes an own device trusted -- the verify
@@ -299,8 +302,8 @@ item sealed to other devices only fetch the node again 10 s, 30 s, 2 and
   trusted by a bare tap (Trust or Trust blind, an accepted new key) BEFORE
   1.4.0: it keeps counting, so it is handed the account's encrypted
   history, its signature is taken on the sync store's verified tier (the synced lists before
-  1.4.0) and the Matrix
-  cross-signing seeds are sealed to it; a device the server once added to
+  1.4.0). Since 1.5.0 the Matrix cross-signing seeds are no longer sealed to
+  it nor taken from it (§5.1); what it was given before stays with it. A device the server once added to
   the account would be one. Taking its trust back (`omemo trust -state
   undecided` or `untrusted`) ends that; the verify window then trusts it
   again with a comparison.

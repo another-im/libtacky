@@ -278,6 +278,54 @@ test sync-tiers-the-secret-tier-is-sealed-to-verified-devices-alone {the secret 
             [expr {$after eq [lsort -integer [list $me 777]]}]
     } -result {1 1}
 
+# The user trusted the own device $o before 1.4.0, by a tap as far as anybody
+# knows: 1.3.10 kept it on its list (`listed`), an older version nowhere.
+proc tiers_tapped {o how} {
+    set dev [dict get $o dev]
+    ::drafts_h::verify $::_client $::acc $o
+    if {$how eq "listed"} {
+        $::_client setting set -key omemo.trust_sync_ts \
+            -value [dict get [$::_client omemo DecisionOf $::acc $dev] ts]
+    } else {
+        # None about the key it has.
+        $::_client omemo PutDecision $::acc $dev \
+            [dict replace [$::_client omemo DecisionOf $::acc $dev] fp [string repeat 0 64]]
+    }
+}
+
+foreach how {listed unlisted} {
+    test sync-tiers-the-secret-tier-asks-for-a-comparison-$how {an own device trusted before 1.4.0, maybe by a bare tap: what is written to the secret tier is sealed to this device alone, what that device writes there is not taken, and what is held here stays; the verified tier takes it as before; once its codes are compared both pass} \
+        {*}$tiers_env -body {
+            set o [tiers_other]
+            tiers_up
+            tiers_tapped $o $how
+            set me [$::_client omemo device_id]
+            lassign [tiers_keys_in [tiers_bid ex/s] 2 s] mine theirs
+            [tier secret] own_set ex/s seed
+            tiers_settle
+            set bid [tiers_bid ex/s]
+            set seen [list apply {{me node bid mine theirs} {
+                list [expr {777 in [::drafts_h::rids [::drafts_srv item $::acc $node $bid]]}] \
+                    [dict getdef [[tier secret] own_get ex/s] value ""] \
+                    [dict getdef [[tier secret] own_get $theirs] value ""] \
+                    [dict getdef [[tier verified] own_get $theirs] value ""]
+            }} $me $NODE_S $bid $mine $theirs]
+            set ts [expr {[tacky::clock microseconds] + 10}]
+            set xml [tiers_bucket_xml $bid [list [list tacky $theirs other $ts 777 0]]]
+            set out [list [{*}$seen]]
+            foreach node [list $NODE_V $NODE_S] {
+                set item [tiers_from $o $node $bid [expr {$ts + 1}] $xml]
+                ::drafts_srv put $acc $node $bid $item
+                tiers_event $node $bid $item
+            }
+            tiers_settle
+            lappend out [{*}$seen]
+            ::drafts_h::verify $::_client $acc $o
+            tiers_settle
+            lappend out [{*}$seen]
+        } -result {{0 seed {} {}} {1 seed {} other} {1 seed other other}}
+}
+
 # -- libtacky's own entries ------------------------------------------------------
 
 test sync-tiers-own-entries-set-get-delete-and-list {own_set says whether it changed something (the same value, an older stamp do not), own_get gives the entry, own_delete leaves a tombstone, own_list pages a prefix in key order with tombstones only when asked, and each local change is told to the watcher as not remote} \

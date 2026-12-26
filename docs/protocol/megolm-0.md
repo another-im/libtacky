@@ -754,7 +754,8 @@ binding and no part of the verification.
 
 A user whose master key the account verified has every device that its
 self-signing key signed verified. Since 1.4.0 the account's own seeds
-travel between its verified devices in the sync store's secret tier (key
+travel between its devices whose codes were compared (§8.4; verified
+ones until 1.5.0) in the sync store's secret tier (key
 `matrix-secrets`), and the master keys we verified, with our
 user-signing key's signatures, in its verified tier (one key
 `matrix-verified/<mxid>` each, merged per user): [sync-0.md](sync-0.md)
@@ -831,7 +832,7 @@ verified
   not the device's changes nothing);
 - by the chain of the account's own signing key (§8.2): the seeds of that
   key leave a device in the sync store's secret tier, sealed to the devices
-  the user verified alone;
+  whose codes were compared alone (the backup's key goes with them);
 - by its bound OMEMO device (§8.3), where the trust in that one is known to
   rest on a comparison (verify-0.md, a scanned code, a device link).
 
@@ -853,11 +854,13 @@ he tapped, which nobody can tell. A device verified through its OMEMO device
 counts once the binding is judged again (the next session), unless the OMEMO
 trust may be a tap of before 1.4.0: its decision is no newer than the last
 list of 1.3.10 this device took or wrote (`omemo.trust_sync_ts`), or none is
-on record in a store that had such a list. The user compares the codes of
+on record (1.3.10 was the first to keep one; nor is there one where only
+another client's trust message, XEP-0450, trusted the device). The user
+compares the codes of
 such a device once more. What this cannot see: a tap of before 1.4.0 made on
 another device and learnt by a store that never ran 1.3; and a device that,
-trusted by such a tap, was given the seeds and signed itself (it holds the
-key backup's key by the same way).
+trusted by such a tap, was given the seeds before 1.5.0 and signed itself (it
+holds the key backup's key by the same way). Neither is taken from it.
 
 ## 9. Voice: a MUX voice channel as a MatrixRTC session
 

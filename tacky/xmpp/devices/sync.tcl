@@ -9,11 +9,13 @@
 #   tier      node                                   signer    recipients
 #   open      https://ns.another.im/sync/0           usable    usable
 #   verified  https://ns.another.im/sync/0#verified  verified  usable
-#   secret    https://ns.another.im/sync/0#secret    verified  verified
+#   secret    https://ns.another.im/sync/0#secret    compared  compared
 #
 # "usable": a device of ours OMEMO would encrypt to; "verified": this
-# device or one of ours the user verified (pte_seal openSealed and
-# SealRecipients). The open tier is the store of 1.3.10 (module store
+# device or one of ours the user verified; "compared": this device or one
+# of ours whose codes were compared for certain, not one that may have been
+# trusted by a tap before 1.4.0 (pte_seal OwnDeviceMeets; since 1.5.0, the
+# secret tier was `verified` before). The open tier is the store of 1.3.10 (module store
 # `sync`, the hosts' entries); the verified (`sync.v`) and secret
 # (`sync.s`) tiers hold libtacky's own entries alone. The seal context is
 # {node itemId}, so an item of one tier never opens in another. Each node
@@ -64,8 +66,8 @@
 # An item this device cannot open: not sealed to it, or signed by a
 # device of ours whose key is not in yet (UNREADABLE), holds this device's
 # changes to it back for UNREAD_GRACE_MS. On the verified and secret tiers
-# an item signed by a device of ours the user has not verified here
-# (UNVERIFIED), and on every tier one pte_seal refuses (REFUSED: signed by a
+# an item signed by a device of ours the user has not verified here (on the
+# secret tier: not compared; UNVERIFIED), and on every tier one pte_seal refuses (REFUSED: signed by a
 # device of ours that is not trusted here -- any not verified, once one is --
 # or by none of ours, or with no good signature; since 1.5.0), is never merged
 # and counts as absent: at the read of a session (<Ready>, not a re-read,
@@ -226,7 +228,7 @@ tacky::type tacky_sync {
     typevariable TIERS {
         open {node https://ns.another.im/sync/0 signer usable recipients usable module sync}
         verified {node https://ns.another.im/sync/0#verified signer verified recipients usable module sync.v}
-        secret {node https://ns.another.im/sync/0#secret signer verified recipients verified module sync.s}
+        secret {node https://ns.another.im/sync/0#secret signer compared recipients compared module sync.s}
     }
     typevariable BUCKETS 64
     # The moved types' old nodes, deleted (the header): type -> {tier node}.
@@ -1291,7 +1293,7 @@ tacky::type tacky_sync {
     # did: the keys of our other devices coming in change nothing of it.
     method JudgedBy {trusts dev code} {
         if {$code eq "UNVERIFIED"} {
-            return [list [expr {[lindex [dict getdef $trusts $dev ""] 0] eq "trusted"}] [$self Listed $dev]]
+            return [list [expr {$dev in [$self VerifiedOwn]}] [$self Listed $dev]]
         }
         list [dict getdef $trusts "" ""] [dict getdef $trusts $dev ""] [$self Listed $dev]
     }
@@ -1302,12 +1304,17 @@ tacky::type tacky_sync {
         return $out
     }
 
-    # Our other devices the user verified (pte_seal OwnDeviceVerified).
+    # Our other devices whose signature this tier takes, the open one's
+    # aside: those the user verified, or on the secret tier compared
+    # (pte_seal OwnDeviceMeets).
     method VerifiedOwn {} {
         set out {}
         catch {
-            dict for {dev t} [[$client omemo handle] TrustsOf [$client bare]] {
-                if {$dev ne "" && [lindex $t 0] eq "trusted"} { lappend out $dev }
+            set h [$client omemo handle]
+            dict for {dev t} [$h TrustsOf [$client bare]] {
+                if {$dev eq "" || [lindex $t 0] ne "trusted"
+                        || ($Signer eq "compared" && ![$h OwnCompared $dev])} continue
+                lappend out $dev
             }
         }
         return $out
@@ -1377,7 +1384,7 @@ tacky::type tacky_sync {
         if {$enc eq ""} { error "not sealed" }
         # Told by the signer's name alone, its key asked of nobody: not this
         # device, and not one the user verified, which has a key here.
-        if {$Signer eq "verified" && [set by [$self SignerOf $itemNode]] ne "" && $by ne [$self Dev]
+        if {$Signer ne "usable" && [set by [$self SignerOf $itemNode]] ne "" && $by ne [$self Dev]
                 && $by ni [$self VerifiedOwn]} {
             return -code error -errorcode {TACKY_PTE_SEAL UNVERIFIED} \
                 "signed by a device of ours the user has not verified"
@@ -1516,7 +1523,7 @@ tacky::type tacky_sync {
 
     method Unopened {opts why what bid itemNode} {
         set code [lindex [dict getdef $opts -errorcode {}] 1]
-        if {$code eq "REFUSED" || ($code eq "UNVERIFIED" && $Signer eq "verified")} {
+        if {$code eq "REFUSED" || ($code eq "UNVERIFIED" && $Signer ne "usable")} {
             # Never merged; counts as absent (TakeBucket, OnHeadRead).
             dict set Unverified $bid [$self SignerOf $itemNode]
             dict set Judged $bid [list $code [$self JudgedBy [$self OwnTrusts] [dict get $Unverified $bid] $code]]

@@ -8,6 +8,7 @@ For the host application
 - omemo: `<Listed>` says under which OMEMO versions others can write to this device now, once the server has its device list and bundle; also by `pull`. A message sent to the account before that cannot be read on this device
 - omemo: `chat_state` can say `peer_supports` `unknown` for some seconds more, while a contact's device list is read once more before the first message; `<ChatState>` tells the change
 - matrix: a device of the user's own gets the keys of older messages only once its codes were compared, no longer because it was marked as trusted: `devices` says so in `compared`. Offer the comparison for one with `trust` `verified` and `compared` false; one marked before this version, or trusted before 1.4.0, has to be compared once
+- matrix, ox: the account's own keys (Matrix signing keys, the key backup's key, the OpenPGP key) pass only between devices whose codes were compared. Devices trusted by a tap before 1.4.0 keep what they have; until compared once with `verify start` they share no change of these keys, and one without them stays at `cross_signing` `unavailable` or `backup_status` `waiting`
 - matrix: `trust` takes `compared_key`, the Ed25519 key the user compared: send it where your own window compares keys, never for a tap
 - matrix: with `olm_enabled` 0, or no Olm in the build, a gateway's encrypted chats are known: `state` and the chat list's `matrix` have `encrypted`, `<State>` tells it. Show that nothing can be written there; `send` fails with `MESSAGE CARRIER_OFF matrix` (`TACKY NOT_BUILT olm` without Olm), a message already waiting with `fail_reason` `matrix`
 - matrix: `set_encrypted` with `olm_enabled` 0 fails with `MATRIX NOT_READY` in a gateway's chat too
@@ -19,6 +20,7 @@ For the host application
 Security
 - calls: turning the camera off in a call closes it, on opens it again; a call entered with the camera off does not open it (#166)
 - matrix: keys of messages from before a device was linked go to a device of the user's own, and are asked of one, only where codes were compared; trust taken back ends that until a new comparison, cross-signed or not
+- sync: the keys that open older messages, kept for the user's other devices, are sealed to and taken from only those whose codes were compared
 - matrix: with `olm_enabled` 0 the first message of a gateway's encrypted chat no longer goes to the gateway in the clear: it is asked first whether the chat is encrypted, and a chat once known so takes nothing in the clear
 - http: `upload` does not send a sign-in secret over a certificate accepted only by an exception, as `request` does not; it takes `secret_body` (#165)
 - log: the `data` of a failed call is left out of a trace, as its `body` is

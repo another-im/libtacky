@@ -522,8 +522,8 @@ test matrix-audit-b6-devices-whose-key-the-gateway-refused-get-it-at-the-next-se
 
 # ---- B7: who the cross-signing seeds are sealed to ------------------------------
 
-test matrix-audit-b7-the-seeds-are-sealed-to-verified-own-devices-only \
-    {the cross-signing seeds live in the sync store's secret tier, whose items are signed by and sealed to the own devices the user verified alone, so blind trust never makes a device the server adds a reader of them; the verified users are in the verified tier (signer verified, sealed to every usable own device); neither is in the open tier (B7; the tiers' rules are test_sync_tiers.tcl's)} \
+test matrix-audit-b7-the-seeds-are-sealed-to-compared-own-devices-only \
+    {the cross-signing seeds live in the sync store's secret tier, whose items are signed by and sealed to the own devices whose codes were compared alone, so blind trust never makes a device the server adds a reader of them; the verified users are in the verified tier (signer verified, sealed to every usable own device); neither is in the open tier (B7; the tiers' rules are test_sync_tiers.tcl's)} \
     {*}$::mxg::common -body {
         ::mxg::up c
         set where {}
@@ -531,7 +531,7 @@ test matrix-audit-b7-the-seeds-are-sealed-to-verified-own-devices-only \
             lappend where $t [dict keys [[c sync tier $t] own_list matrix-]]
         }
         list $where [dict get $::tacky_sync::TIERS secret recipients] [dict get $::tacky_sync::TIERS secret signer]
-    } -result {{open {} verified {} secret matrix-secrets} verified verified}
+    } -result {{open {} verified {} secret matrix-secrets} compared compared}
 
 # ---- B10: who may withhold ------------------------------------------------------
 

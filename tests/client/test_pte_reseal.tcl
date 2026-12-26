@@ -224,7 +224,7 @@ test pte-reseal-waits-for-trust-once-an-own-device-is-verified {once a device of
             [rs_open $NS_LIST current $tablet]
     } -result [list {{} {0 0 0 0}} {1 1 0 1} [list [list $acc 888 trusted]] [rs_list bob@example.com]]
 
-test pte-reseal-a-verified-recipients-list-is-sealed-to-verified-devices-only {a list declared -recipients verified (the Matrix cross-signing seeds) is sealed to this device and the own devices the user verified, never to one blind trust takes: an own device blind trust covers gets the usable lists, not this one, and once the user verifies a device it is sealed again to it (the Matrix audit of 2026-11-02, B7)} \
+test pte-reseal-a-compared-recipients-list-is-sealed-to-compared-devices-only {a list declared -recipients compared (the secret tier) is sealed to this device and the own devices whose codes were compared, never to one blind trust takes: an own device blind trust covers gets the usable lists, not this one, and once the user compares a device it is sealed again to it (the Matrix audit of 2026-11-02, B7)} \
     {*}$rs_env -body {
         set phone [::drafts_h::other $acc 777]
         ::drafts_h::publishKey $acc $phone
@@ -233,12 +233,12 @@ test pte-reseal-a-verified-recipients-list-is-sealed-to-verified-devices-only {a
         ::drafts_h::settle $acc
         set me [dict get [::drafts_h::self $::_client] dev]
         set node urn:test:secrets:0
-        $::_client pte_seal resealable $node 1 verified verified
+        $::_client pte_seal resealable $node 1 compared compared
         set usable [lmap r [$::_client pte_seal SealRecipients] { lindex $r 0 }]
-        set verified [lmap r [$::_client pte_seal SealRecipients verified] { lindex $r 0 }]
+        set verified [lmap r [$::_client pte_seal SealRecipients compared] { lindex $r 0 }]
         set ts [expr {[clock microseconds] - 60000000}]
         ::drafts_srv put $acc $node current [$::_client pte_seal seal $node current $ts \
-            "<s xmlns='urn:test:secrets:0'/>" verified]
+            "<s xmlns='urn:test:secrets:0'/>" compared]
         set rids0 [::drafts_h::rids [::drafts_srv item $acc $node current]]
         rs_key_arrives [::drafts_h::other $acc 888]
         set rids1 [::drafts_h::rids [::drafts_srv item $acc $node current]]

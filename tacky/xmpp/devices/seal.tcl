@@ -173,8 +173,8 @@
 # The sync store (sync.tcl) declares its three tiers resealable, each under
 # its own rules: https://ns.another.im/sync/0 (signer and recipients
 # usable), ...sync/0#verified (signer verified, recipients usable) and
-# ...sync/0#secret (signer and recipients verified, sealed again only to a
-# device the user verified). Since 1.4.0 the lists above move into the
+# ...sync/0#secret (signer and recipients compared, sealed again only to a
+# device whose codes the user compared). Since 1.4.0 the lists above move into the
 # store's tiers as one entry per element (docs/protocol/sync-0.md
 # section 7.4). The owner then keeps its old node as a -legacy list: read
 # once, at its `want`, under the old rules, never written, no +notify, no
@@ -184,13 +184,13 @@
 # and reads it again at the next.
 #
 # Internal (no verbs; mute.tcl, pubsub.tcl and the lists' owners):
-#   $client pte_seal sealFor $what $node $itemId $ts $text ?usable|verified?
+#   $client pte_seal sealFor $what $node $itemId $ts $text ?usable|compared?
 #       -> PTE node or ""
-#   $client pte_seal seal $node $itemId $ts $text ?usable|verified?
+#   $client pte_seal seal $node $itemId $ts $text ?usable|compared?
 #       -> PTE node or "", silently
 #   $client pte_seal pteEnvelope $encNode   -> the <sealed/>, or an error
 #   $client pte_seal openPte $node $itemId $encNode -> {ts text}, or an error
-#   $client pte_seal openSealed $context $ts $node ?usable|verified? -> text,
+#   $client pte_seal openSealed $context $ts $node ?usable|verified|compared? -> text,
 #       or an error (errorcode {TACKY_PTE_SEAL REFUSED|UNREADABLE|UNVERIFIED})
 #   $client pte_seal sync $name -node NS ... -> a tacky_pte_list
 #   $client pte_seal publish $name          (the list $name to its node)
@@ -226,7 +226,7 @@ tacky::type tacky_pte_seal {
     variable KeyPair ""
     # name -> the tacky_pte_list kept in step for it.
     variable Lists {}
-    # node -> {max N signer usable|verified}: the nodes whose items are
+    # node -> {max N signer usable|verified|compared}: the nodes whose items are
     # sealed again when an own device becomes a recipient (resealable).
     variable Resealable {}
     # 1 while the session is up and the keys node has been read.
@@ -360,8 +360,8 @@ tacky::type tacky_pte_seal {
     }
 
     # sealFor without the word: "" for no identity, the caller says why.
-    # $rule `verified` seals to this device and the own devices the user
-    # verified alone (SealRecipients).
+    # $rule `compared` seals to this device and the own devices whose codes
+    # were compared alone (SealRecipients).
     method seal {node itemId ts text {rule usable}} {
         set recipients [$self SealRecipients $rule]
         if {![llength $recipients]} { return "" }
@@ -416,7 +416,8 @@ tacky::type tacky_pte_seal {
     # never the text.
     #
     # $signer `verified` asks more of the signer: this device, or one of
-    # ours the user verified (OwnDeviceVerified; {TACKY_PTE_SEAL
+    # ours the user verified (OwnDeviceVerified; `compared`: one whose codes
+    # were compared, OwnDeviceCompared; {TACKY_PTE_SEAL
     # UNVERIFIED} for one OMEMO would merely encrypt to under blind trust). For what changes OMEMO itself (trust decisions,
     # a chat's encryption): our device list is the server's to serve, and
     # under blind trust a device it adds is one OMEMO encrypts to, so that
@@ -435,7 +436,7 @@ tacky::type tacky_pte_seal {
             }
             return -code error -errorcode {TACKY_PTE_SEAL REFUSED} $r
         }
-        if {$signer eq "verified" && $r != [$h device_id] && ![OwnDeviceVerified $h [$h account_jid] $r]} {
+        if {$signer ne "usable" && $r != [$h device_id] && ![OwnDeviceMeets $signer $h [$h account_jid] $r]} {
             return -code error -errorcode {TACKY_PTE_SEAL UNVERIFIED} \
                 "signed by a device of ours the user has not decided to trust"
         }
@@ -480,12 +481,12 @@ tacky::type tacky_pte_seal {
     # {device pub} for every device an item is sealed to now: this one, and
     # each own device whose published key carries a valid signature by the
     # identity OMEMO holds for it and that OMEMO would encrypt to. Empty
-    # without an OMEMO identity. Under $rule `verified` (a list declared
-    # with -recipients verified: the Matrix cross-signing seeds) only the
-    # own devices the user verified (OwnDeviceVerified: trusted here),
-    # never one blind trust takes: a device
-    # the server adds to our list would be one, so with no other device
-    # verified the item stays
+    # without an OMEMO identity. Under $rule `compared` (the sync store's
+    # secret tier: the Matrix seeds with the key backup's key, the OpenPGP
+    # key) only the own devices whose codes were compared (OwnDeviceCompared),
+    # never one blind trust takes, which a device the server adds to our list
+    # would be, nor one trusted by a bare tap before 1.4.0: those keys open
+    # what was written before. With no other device compared the item stays
     # sealed to this one alone.
     method SealRecipients {{rule usable}} {
         set h [$self OmemoHandle]
@@ -495,7 +496,7 @@ tacky::type tacky_pte_seal {
         set out [list [list $own [lindex [$self DraftKeypair] 1]]]
         dict for {dev entry} $DraftKeys {
             if {$dev == $own || [$self VerifiedKey $h $dev] eq ""} continue
-            if {$rule eq "verified" ? ![OwnDeviceVerified $h $acc $dev] : ![OwnDeviceTrusted $h $acc $dev]} continue
+            if {![OwnDeviceMeets $rule $h $acc $dev]} continue
             lappend out [list $dev [dict get $entry pub]]
         }
         return $out
@@ -541,6 +542,23 @@ tacky::type tacky_pte_seal {
     # trust_list's `verified` (a compared key or a link).
     proc OwnDeviceVerified {h acc dev} {
         expr {[$h trustOf $acc $dev] eq "trusted"}
+    }
+
+    # Whether $dev, a device of ours, is one whose codes were compared for
+    # certain (omemo OwnCompared): not one that may have been trusted by a
+    # bare tap before 1.4.0. The rule of the secret tier, as of the keys of
+    # older Megolm messages (megolm-0.md 8.4), which its entries lead to.
+    proc OwnDeviceCompared {h acc dev} { $h OwnCompared $dev }
+
+    # Whether $dev, a device of ours, meets the rule a node names for its
+    # signer or its recipients.
+    proc OwnDeviceMeets {rule h acc dev} {
+        switch -- $rule {
+            usable { OwnDeviceTrusted $h $acc $dev }
+            verified { OwnDeviceVerified $h $acc $dev }
+            compared { OwnDeviceCompared $h $acc $dev }
+            default { error "pte_seal: no rule $rule" }
+        }
     }
 
     # Whether the user verified a device of ours with a compared key or a
@@ -768,10 +786,10 @@ tacky::type tacky_pte_seal {
         set now [$self RecipientIds]
         if {![llength $now]} return
         set covered [$self Covered]
-        # The verified ones apart: a device blind trust covered already that
-        # the user now verifies is a new recipient of a -recipients verified
-        # list.
-        set nowV [$self RecipientIds verified]
+        # The compared ones apart: a device covered already whose codes the
+        # user now compares is a new recipient of the secret tier. (The name
+        # it is kept under is from when verified was enough.)
+        set nowV [$self RecipientIds compared]
         set coveredV [$self Covered reseal_covered_verified]
         if {![llength [lmap d $now { if {$d in $covered} continue; set d }]]
                 && ![llength [lmap d $nowV { if {$d in $coveredV} continue; set d }]]} {
@@ -856,7 +874,7 @@ tacky::type tacky_pte_seal {
         if {![llength $target]} return
         if {[catch {$client pubsub pep} pep] || $pep eq "unsupported"} return
         set serial [incr PassSerial]
-        set Pass [dict create serial $serial target $target targetV [$self RecipientIds verified] \
+        set Pass [dict create serial $serial target $target targetV [$self RecipientIds compared] \
             pending [dict size $Resealable] ok 1 count 0]
         dict for {node spec} $Resealable {
             $client iq request -type get -payload [j pubsub -ns $NS_PUBSUB {
@@ -901,7 +919,7 @@ tacky::type tacky_pte_seal {
     # 1 when the item went up sealed again.
     method ResealItem {node spec itemNode target {targetV {}}} {
         set rule [dict getdef $spec recipients usable]
-        if {$rule eq "verified"} { set target $targetV }
+        if {$rule eq "compared"} { set target $targetV }
         set id [xsearch $itemNode -get @id]
         set enc [::xmpp::client::pte::find $itemNode]
         if {$id eq "" || $enc eq "" || [catch {$self pteEnvelope $enc} sealed]} { return 0 }
@@ -926,7 +944,7 @@ tacky::type tacky_pte_seal {
         set ids [lmap r $recipients { lindex $r 0 }]
         foreach dev [lsort -unique $have] {
             if {$dev in $ids || [$h trustOf $acc $dev] in {untrusted compromised}} continue
-            if {$rule eq "verified" && ![OwnDeviceVerified $h $acc $dev]} continue
+            if {$rule eq "compared" && ![OwnDeviceCompared $h $acc $dev]} continue
             set pub [$self VerifiedKey $h $dev]
             if {$pub ne ""} { lappend recipients [list $dev $pub] }
         }
@@ -993,10 +1011,10 @@ tacky::type tacky_pte_seal {
 #   -node NS          the node, and the list's namespace
 #   -what WORDS       what the list holds, plural ("pinned chats")
 #   -list WORDS       the list itself in a log line ("a pinned chats list")
-#   -signer usable|verified   the signer openSealed asks for
-#   -recipients usable|verified  who the item is sealed to: every own device
+#   -signer usable|verified|compared   the signer openSealed asks for
+#   -recipients usable|compared  who the item is sealed to: every own device
 #                             OMEMO would encrypt to (usable), or only those
-#                             the user verified (pte_seal SealRecipients)
+#                             whose codes were compared (SealRecipients)
 #   -stamp CMD        -> the list's stamp here, 0 for none
 #   -snapshot CMD     -> {ts xml} to publish; nothing for a ts of 0
 #   -apply CMD ts xml from -> the owner applies a newer list ($from this

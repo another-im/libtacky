@@ -403,6 +403,14 @@ says `compared`. Offer `verify start` or `matrix verify_user` for it rather
 than a tap. Where your own window shows both Ed25519 keys and the user says
 that they are the same, pass the key as `compared_key`.
 
+The account's own keys go the same way: the Matrix signing keys, the key of the
+Matrix key backup and the OpenPGP key pass only between devices whose codes were
+compared. Two devices that the user trusted by a tap before 1.4.0 keep the keys
+and messages they have, and go on reading new ones. They no longer share a change
+of those keys: a new backup key, or the backup switched off. A device that has
+not got the keys yet shows `cross_signing` `unavailable` or `backup_status`
+`waiting`. Offer `verify start` for it once; the keys follow by themselves.
+
 ## Messages told once
 
 `notify <Notify>` tells of each message once (since 1.5-rc3). It does not

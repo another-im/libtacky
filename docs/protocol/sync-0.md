@@ -74,10 +74,15 @@ rules a reader and a writer apply to the seal (§6):
 |---|---|---|---|---|---|
 | open | `https://ns.another.im/sync/0` | usable | usable | hosts' entries; libtacky's chat-list organisation and mute | 1.3.0 |
 | verified | `https://ns.another.im/sync/0#verified` | verified | usable | libtacky's security choices (trust, encryption, auto-download senders) and the account's privacy choices (§7.6) | 1.4.0 |
-| secret | `https://ns.another.im/sync/0#secret` | verified | verified | the Matrix cross-signing seeds, the OpenPGP key (since 1.5.0) | 1.4.0 |
+| secret | `https://ns.another.im/sync/0#secret` | compared | compared | the Matrix cross-signing seeds, the OpenPGP key (since 1.5.0) | 1.4.0 |
 
 *usable*: an own device OMEMO would encrypt to; *verified*: this device or
-an own device the user verified (not blind trust). Hosts read and write
+an own device the user verified (not blind trust); *compared* (since
+1.5.0; the secret tier was *verified* before): this device or an own device
+whose codes were compared for certain, not one that may have been trusted by
+a bare tap before 1.4.0 ([megolm-0.md](megolm-0.md) §8.4 says how that is
+told: the tier's keys open the older messages that rule is about). Hosts read
+and write
 the open tier alone; the other two hold `tacky` entries only. Each node
 has the XEP-0223 options of
 [sealed-1.md §4](sealed-1.md#4-node-and-configuration) with
@@ -250,7 +255,7 @@ newer one.
 - A replay of an older item changes nothing: each entry in it is older
   than or equal to what the device holds, or below `gc`.
 - Verified and secret tiers: a bucket or head signed by an own device the
-  user has not verified here is never merged and counts as absent. At the
+  user has not verified here (on the secret tier: not compared) is never merged and counts as absent. At the
   read of a session (once per connect, never on a PEP event, so two
   devices that disagree do not take turns) a device holding entries of
   such a bucket publishes its own copy over it at once, and a head of such
@@ -265,6 +270,9 @@ newer one.
   what they sign is refused rather than unverified; through 1.5.0-rc1 such
   an item was only skipped: nobody put it right, a head so signed read as an
   empty store, and its owners were told that nothing was there.
+- Two devices of the account that only a tap of before 1.4.0 trusts each keep
+  what they hold of the secret tier and share nothing new of it, each putting
+  its copy up at its own session, until their codes are compared.
 - When the user verifies one more own device, the read again that follows
   may publish over such items as a session's does, once: what goes up is
   sealed to that device (since 1.5.0).
