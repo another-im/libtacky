@@ -27,6 +27,7 @@ Security
 - calls: the emoji a gateway sends for its network's call are shown only for a gateway the account itself uses (in the roster as one, or its Matrix gateway), and never for a contact with OMEMO; of any other nothing is shown
 - file: a contact who asks again and again for a file sent to him directly no longer has it read whole each time
 - notify: somebody the account does not know can no longer fill the inbox of a locked store: 200 messages or 1 MiB of one sender are kept, 10,000 or 16 MiB of all such senders; the archive brings the rest after the unlock
+- file: on Windows the name of a file somebody sends can no longer put its download into a hidden stream of an empty file
 - nick: the name a stranger's contact request carried is forgotten once the request is declined or the address blocked; at most 500 such names are kept
 - log: the `data` of a failed call is left out of a trace, as its `body` is
 - omemo: before the first message to a contact without OMEMO goes in the clear, its device list is read once more, 2 s later and for 5 s at most: a contact who has just signed in for the first time gets it encrypted. Files, albums and forwards too

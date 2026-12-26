@@ -309,6 +309,9 @@ tacky::type tacky_file_atrest {
     method AttachPath {url {hash ""}} {
         if {$hash eq ""} { set hash [$self UrlHash $url] }
         set ext [file extension [attachment_basename $url]]
+        # The sender's: one Windows takes in no name (after a colon it would
+        # be another stream of the file) is left out.
+        if {[regexp {[\u0000-\u001f<>:"|?*\\]} $ext]} { set ext "" }
         return [file join [$self Root -data-dir] attachments $hash$ext]
     }
 

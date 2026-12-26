@@ -128,6 +128,13 @@ test file-unicode-url-hashable {non-ASCII URL can be used for the attachment pat
              uncache=$uncacheRc
     } -result {full=1 uncache=0}
 
+test file-path-extension-any-system-takes {an extension with a character Windows takes in no file name is left out of the path; any other stays, letters of any script included} \
+    {*}[tacky_env -mock conn -account user@test.example.com] -body {
+        lmap url {https://h/a.jpg:run https://h/a.x|y https://h/a.x*y https://h/a.tar.gz https://h/a.фото https://h/a} {
+            file extension [$::_client file AttachPath $url]
+        }
+    } -result {{} {} {} .gz .фото {}}
+
 # --- XEP-0300 hashes -----------------------------------------------------
 
 test file-hash-algos {the build computes sha-256, sha-512, sha3-256, sha3-512, blake2b-256 and blake2b-512} -body {
