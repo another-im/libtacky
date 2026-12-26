@@ -412,6 +412,7 @@ test offline-changes-encrypted-by-then \
     } -result {1 {- -<retract>}}
 
 foreach shown {1 0} {
+    # (Sorted: the archive's stamp is of whole seconds, ours is not.)
     test offline-changes-written-to-a-stream-that-died-then-encrypted-$shown \
         "a line and a correction written in the clear to a stream that died before the server's ack, the chat put under OMEMO since: neither goes again before the archive was read, and then only what it does not show (it shows the line: $shown), sealed, under the same id" \
         {*}$oc_env -body [string map [list @SHOWN@ $shown] {
@@ -438,8 +439,8 @@ foreach shown {1 0} {
             ::oc::catchup [if {@SHOWN@} { list [::oc::archived [lindex $went 0] 1] }]
             ::oc::settle
             lappend out [::oc::sent $::oc::ROM] [expr {[::oc::ids $::oc::ROM] eq [lrange $ids @SHOWN@ end]}] \
-                [lmap r [c message messagestore rows $::oc::ROM] { list [dict get $r body] [dict get $r encryption] }]
-        }] -result [if {$shown} {list {} {} - 1 {{line {}} {corrected omemo}}} else {list {} {} {- -} 1 {{corrected omemo} {line omemo}}}]
+                [lsort [lmap r [c message messagestore rows $::oc::ROM] { list [dict get $r body] [dict get $r encryption] }]]
+        }] -result [if {$shown} {list {} {} - 1 {{corrected omemo} {line {}}}} else {list {} {} {- -} 1 {{corrected omemo} {line omemo}}}]
 }
 
 foreach {went back} {1 {first 👍} 0 {mine {}}} {
