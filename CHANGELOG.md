@@ -6,6 +6,7 @@ Changes since 1.5-rc3.
 
 For the host application
 - omemo: `chat_state` can say `peer_supports` `unknown` for some seconds more, while a contact's device list is read once more before the first message; `<ChatState>` tells the change
+- calls: the `reason` of `<Failed>` for a refused offer names the error: `session-initiate rejected: bad-request`
 
 Security
 - http: `upload` does not send a sign-in secret over a certificate accepted only by an exception, as `request` does not; it takes `secret_body` (#165)
@@ -20,7 +21,6 @@ Fixes
 - omemo: a message to one device of a contact (a JID with a resource) goes once the device list is read; it stayed waiting
 - calls: Psi, and any client that holds an offer to XEP-0167's schema, takes our calls: the offer has no parameter without a name or a value (#133)
 - calls: end a call at once with `<Failed>` when the only device that could take it refuses it, instead of ringing on for a minute; try the contact's next device first (#133)
-- calls: the `reason` of `<Failed>` for a refused offer names the error: `session-initiate rejected: bad-request`
 
 ## 1.5-rc3 — 2026-12-26
 
