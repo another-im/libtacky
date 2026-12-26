@@ -363,7 +363,23 @@ namespace eval ::test::groupcall_int {
         createRoom $whois
     }
 
+    # For a test of who calls whom: the fallbacks that make a second leg on
+    # a slow server (a joiner's call not here EXPECT_MS after the presence:
+    # called back; their presence not here HOLD_MS after their call: refused)
+    # wait longer. cleanup puts them back.
+    proc patient {} {
+        variable Waits
+        foreach v {EXPECT_MS HOLD_MS} ms {12000 12000} {
+            dict set Waits $v [set ::tacky_groupcall::$v]
+            set ::tacky_groupcall::$v $ms
+        }
+    }
+    variable Waits {}
+
     proc cleanup {} {
+        variable Waits
+        dict for {v ms} $Waits { set ::tacky_groupcall::$v $ms }
+        set Waits {}
         variable Twin
         if {$Twin ne ""} {
             catch {$Twin disconnect}
@@ -482,6 +498,7 @@ namespace eval ::test::groupcall_int {
     test groupcall-int-three-way-mesh \
         {three join one after another: every pair gets exactly one live leg} \
         {*}$common -body {
+            patient
             variable ROMEO
             variable JULIET
             variable TEST
@@ -809,6 +826,7 @@ namespace eval ::test::groupcall_int {
     test groupcall-int-hosted-late-arrival \
         {someone entering the chat mid-call is let in and can join} \
         {*}$common -body {
+            patient
             variable ROMEO
             variable TEST
             variable LIVE_TIMEOUT
@@ -1068,6 +1086,7 @@ namespace eval ::test::groupcall_int {
 
     test groupcall-int-hosted-late-third {a third answering once two are live joins the mesh} \
         {*}$common -body {
+            patient
             variable ROMEO
             variable JULIET
             variable TEST
