@@ -116,7 +116,8 @@ namespace eval ::test::groupcall_video {
         set legs [legsOf $acc]
         if {![dict exists $legs $peer]} { return -1 }
         set sid [dict get $legs $peer]
-        set h [lindex [array names ::tacky::media::PcCb */$sid] 0]
+        # (both ends of a leg are in this process, under one sid)
+        set h [lindex [array names ::tacky::media::PcCb "*$acc*/$sid"] 0]
         if {$h eq ""} { return -1 }
         dict get [::tacky::media::native::WebrtcOp TestStreams $h] incoming
     }
