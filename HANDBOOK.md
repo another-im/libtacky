@@ -553,6 +553,14 @@ says `compared`. Offer `verify start` or `matrix verify_user` for it rather
 than a tap. Where your own window shows both Ed25519 keys and the user says
 that they are the same, pass the key as `compared_key`.
 
+The account's own keys go the same way: the Matrix signing keys, the key of the
+Matrix key backup and the OpenPGP key pass only between devices whose codes were
+compared. Two devices that the user trusted by a tap before 1.4.0 keep the keys
+and messages they have, and go on reading new ones. They no longer share a change
+of those keys: a new backup key, or the backup switched off. A device that has
+not got the keys yet shows `cross_signing` `unavailable` or `backup_status`
+`waiting`. Offer `verify start` for it once; the keys follow by themselves.
+
 ## Messages told once
 
 `notify <Notify>` tells of each message once (since 1.5-rc3). It does not
@@ -2169,7 +2177,7 @@ OMEMO encryption: per-chat switch, devices, trust and fingerprints.
 - `device_label`: The label of one device: a peer device's from its OMEMO 2 device list, verified against the identity key pinned for it ("" when it has none, the signature fails or no key is known yet); this device's own, the one set_device_label keeps (the client's name when none was set).
 - `device_list`: A peer's devices as known this connection.
 - `find_key`: Every device on record, of any JID, whose identity key is this fingerprint, as trust_list rows (usually one; none for a key no device holds, or before the account has an identity). What a host joins a row's `sender_fp` with where the chat's own trust_list cannot hold the key: a room's private message (its chat is room/nick, but the message was read with the occupant's real JID's sessions and its key is that JID's), or a room message from someone no longer among its members. The row's `jid` is the trust_list (and the `trust` call) to follow; it is not told as an event, so a host asks again when a list it follows does not hold the key.
-- `forget_inactive`: Delete the keys, sessions and trust rows of every device of a JID that no device list names any more ("Clear inactive devices"); answers how many. Nothing is sent to the server, and this device is never one.
+- `forget_inactive`: Delete the keys, sessions and trust rows of every device of a JID that no device list names any more ("Clear inactive devices"); answers how many. Nothing is sent to the server, and this device is never one. Since 1.5.0 a contact's chat stays encrypted when his last known device goes this way: OMEMO is switched on for it as by set_enabled (`<Enabled>`), and only the user switches it off.
 - `is_enabled`: Whether OMEMO is on for a chat: the user's choice when they made one (set_enabled), else on when the peer announces an OMEMO device (or has had one on record here) or its lists are still to come, and off when every list is known and empty (a contact without OMEMO, a gateway's transport JID), so a message to it goes out in the clear instead of failing. For a room's bare JID: whether the room is eligible (members-only and non-anonymous, see OmemoRoomStatus) and not switched off. chat_state says why.
 - `mode`: The chat's OMEMO mode, auto until set_mode chose another: legacy, modern or auto (OmemoMode). A room's is kept under its bare JID.
 - `own_devices`: Every identity our account has published, read from the server now: each device id on our OMEMO 0.3 or OMEMO 2 device list or with a bundle under either, and this device. Fails when a device list or bundle node cannot be read (anything but its absence).

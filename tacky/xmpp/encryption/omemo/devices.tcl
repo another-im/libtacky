@@ -667,6 +667,10 @@ tacky::type tacky_omemo_devices {
     # forget_inactive -jid J: forget every device of $jid no list names any
     # more (ForgetDevice), so it leaves trust_list; how many. The server's
     # lists leave them out already. A device listed again later is a new one.
+    # A contact's rows are what says that he has OMEMO when his lists read
+    # empty (PeerSupport), and his server chooses when they do: with the last
+    # one gone the chat is switched on in words, so that only the user's own
+    # switch turns it to the clear.
     method forget_inactive {args} {
         set accountJid [$omemo AccountJid]
         set Device [$omemo DeviceId]
@@ -684,6 +688,10 @@ tacky::type tacky_omemo_devices {
             }
             catch {$omemo PutText $::xmpp::client::omemo::VERIFIED_MODULE "$jid $dev" ""}
             incr n
+        }
+        if {$n && $jid ne $accountJid && [$omemo PeerSupport $jid] ne "yes"
+                && [$omemo ExplicitChoice $jid] eq ""} {
+            $omemo set_enabled -jid $jid -value 1
         }
         if {$n} { $omemo EmitTrustList $jid }
         return $n

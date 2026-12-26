@@ -11951,7 +11951,7 @@
         },
         "forget_inactive": {
           "kind": "request",
-          "doc": "Delete the keys, sessions and trust rows of every device of a JID that no device list names any more (\"Clear inactive devices\"); answers how many. Nothing is sent to the server, and this device is never one.",
+          "doc": "Delete the keys, sessions and trust rows of every device of a JID that no device list names any more (\"Clear inactive devices\"); answers how many. Nothing is sent to the server, and this device is never one. Since 1.5.0 a contact's chat stays encrypted when his last known device goes this way: OMEMO is switched on for it as by set_enabled (`<Enabled>`), and only the user switches it off.",
           "since": "0.9.9-alpha7",
           "args": {
             "acc": {"type": "jid", "required": true, "doc": "The account's bare JID."},

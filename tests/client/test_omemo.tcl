@@ -2626,6 +2626,19 @@ test omemo-forget-inactive {forget_inactive drops the rows of devices no list na
             [llength [c events <TrustList>]]
     } -result {0 {{4242 0} {99 1}} 1 99 1}
 
+test omemo-forget-inactive-does-not-turn-a-chat-to-the-clear {romeo's lists read empty and the user forgets his inactive devices, all he had: the chat stays encrypted, switched on in words, until the user switches it off; a choice of the user's is left as it is} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoOffers legacy
+        ::test::omemo::warm
+        set r $::test::omemo::ROMEO
+        foreach p {v2 legacy} { c omemo ApplyDevicelist $r $p {} }
+        set see {list [c omemo PeerSupport $r] [c omemo is_enabled -jid $r] [c omemo ExplicitChoice $r] [c omemo DefaultPlaintext $r]}
+        set out [list [eval $see] [c omemo forget_inactive -jid $r] [eval $see]]
+        c omemo set_enabled -jid $r -value 0
+        lappend out [c omemo forget_inactive -jid $r] [eval $see]
+    } -result {{yes 1 {} 0} 1 {no 1 1 0} 0 {no 0 0 0}}
+
 test omemo-trust-untrusted-device-not-encrypted-to {an untrusted only device makes the send TERMINAL} \
     {*}$common -body {
         ::test::omemo::up
