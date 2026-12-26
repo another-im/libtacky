@@ -320,6 +320,34 @@ namespace eval ::test::catchup_rooms {
         return $out
     }
 
+    # What the server's archive holds of the lines sent to $chat that are not
+    # among $bodies: whether a line missing here was lost on the way or never
+    # archived.
+    proc archiveSays {chat bodies} {
+        variable Sent
+        variable PEER
+        variable ME
+        set missing [lmap b $Sent($chat) { if {$b in $bodies} continue; set b }]
+        if {![llength $missing]} { return "" }
+        set there {}
+        set after ""
+        set scope [expr {$chat eq $PEER ? [list -with $chat] : [list -to $chat]}]
+        while 1 {
+            set ::test::catchup_rooms::said ""
+            [tacky client $ME] mam query {*}$scope {*}[if {$after ne ""} { list -after $after }] -max 250 \
+                -command {set ::test::catchup_rooms::said}
+            if {[catch {wait_var ::test::catchup_rooms::said 20000}]} { return "; the archive did not answer" }
+            set r $::test::catchup_rooms::said
+            if {[dict exists $r error]} { return "; the archive answered an error" }
+            foreach m [dict get $r messages] { lappend there [xsearch $m forwarded message body -get body] }
+            set last [dict getdef $r last ""]
+            if {[dict get $r complete] || $last in [list "" $after]} break
+            set after $last
+        }
+        set has [lmap b $missing { if {$b ni $there} continue; set b }]
+        return "; missing here: [lrange $missing 0 9], of these the archive has [llength $has] of [llength $missing]"
+    }
+
     # What the store holds against what was sent, per room and for the 1:1.
     proc verify {} {
         variable Sent
@@ -349,7 +377,7 @@ namespace eval ::test::catchup_rooms {
                 set i 0
                 while {$i < [llength $want] && [lindex $bodies $i] eq [lindex $want $i]} { incr i }
                 lappend problems "$chat: [llength $bodies] rows for [llength $want] sent,\
-                    first difference at $i: got \"[lindex $bodies $i]\""
+                    first difference at $i: got \"[lindex $bodies $i]\"[archiveSays $chat $bodies]"
             }
         }
         return $problems
