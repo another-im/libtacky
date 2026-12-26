@@ -347,8 +347,15 @@ tacky::type tacky_matrix_devicetrust {
             blocked { string cat user }
             unverified { string cat [expr {$own ? "user" : ""}] }
             default {
-                expr {$key ne "" ? "compared" : [Compared $d] ? [dict get $d verified_by]
-                    : $own && [TakenBack $d] ? "remarked" : "manual"}
+                if {$key ne ""} {
+                    string cat compared
+                } elseif {[Compared $d]} {
+                    dict get $d verified_by
+                } elseif {$own && [TakenBack $d]} {
+                    string cat remarked
+                } else {
+                    string cat manual
+                }
             }
         }]
         dict set d trust $t

@@ -2151,7 +2151,7 @@ tacky::type tacky_account {
         if {$given ne ""} { return [list $given] }
         set out {}
         set row [$self Row $jid]
-        set ws [dict get [expr {$row ne "" ? $row : $OAuth($jid)}] websocket_url]
+        set ws [dict get [if {$row ne ""} {set row} else {set OAuth($jid)}] websocket_url]
         if {[regexp {^(wss?)://([^/?#]+)} $ws -> scheme hostport]} {
             lappend out [expr {$scheme eq "wss" ? "https" : "http"}]://$hostport/oauth/authorization_token
         }
