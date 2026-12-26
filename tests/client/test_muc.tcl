@@ -466,6 +466,42 @@ test muc-unavailable-event {<Unavailable> event fires when occupant leaves} \
         list [dict get $got -jid] [dict get $got -nick]
     } -result {room@muc.example.com other}
 
+test muc-who-left-is-forgotten-with-their-coming \
+    {when each occupant came in is kept for those here alone: 40 who come and leave, one renamed (303) and one kicked leave no entry; one who comes again has a new one} \
+    {*}$muc_common \
+    -body {
+        set room room@muc.example.com
+        muc_join $room me
+        for {set i 0} {$i < 40} {incr i} {
+            c.conn feed [muc_presence from $room/n$i role participant affiliation none self 0]
+            c.conn feed [muc_presence from $room/n$i type unavailable self 0]
+        }
+        foreach n {old kicked stays} {
+            c.conn feed [muc_presence from $room/$n role participant affiliation none self 0]
+        }
+        set first [c muc HereSince -jid $room -nick stays]
+        c.conn feed [j presence -from $room/old -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -nick new -role participant -affiliation none
+                j status -code 303
+            }
+        }]
+        c.conn feed [muc_presence from $room/new role participant affiliation none self 0]
+        c.conn feed [j presence -from $room/kicked -type unavailable {
+            j x -ns http://jabber.org/protocol/muc#user {
+                j item -role none -affiliation none
+                j status -code 307
+            }
+        }]
+        set since [set [info object namespace c.muc]::HereSince($room)]
+        set kept [lsort [dict keys $since]]
+        c.conn feed [muc_presence from $room/stays type unavailable self 0]
+        set gone [c muc HereSince -jid $room -nick stays]
+        after 2
+        c.conn feed [muc_presence from $room/stays role participant affiliation none self 0]
+        list $kept $gone [expr {[c muc HereSince -jid $room -nick stays] > $first}]
+    } -result {{new stays} {} 1}
+
 test muc-occupant-removed-on-leave {occupant removed from list on departure} \
     {*}$muc_common \
     -body {

@@ -1412,9 +1412,17 @@ tacky::type tacky_muc {
     # One of them as last heard of; gone; all of them.
     method PutOccupant {roomJid nick occupant} { dict set Rooms($roomJid) occupants $nick $occupant }
 
-    method DropOccupant {roomJid nick} { dict unset Rooms($roomJid) occupants $nick }
+    # When they came in (HereSince) goes with them, or it would grow by every
+    # nick that ever came by.
+    method DropOccupant {roomJid nick} {
+        dict unset Rooms($roomJid) occupants $nick
+        if {[info exists HereSince($roomJid)]} { dict unset HereSince($roomJid) $nick }
+    }
 
-    method NoOccupants {roomJid} { dict set Rooms($roomJid) occupants [dict create] }
+    method NoOccupants {roomJid} {
+        dict set Rooms($roomJid) occupants [dict create]
+        unset -nocomplain HereSince($roomJid)
+    }
 
     # Its subject; a room's we follow too, for after we leave it.
     method SubjectIs {roomJid subject} {
@@ -1866,7 +1874,7 @@ tacky::type tacky_muc {
         # Remove from occupants, in place: a copy of them held here would
         # have the write copy the whole room for each occupant leaving.
         set prev [dict getdef [dict get $Rooms($roomJid) occupants] $nick $occupant]
-        dict unset Rooms($roomJid) occupants $nick
+        $self DropOccupant $roomJid $nick
 
         # Kicked (307)
         if {307 in $codes && !(333 in $codes)} {
@@ -1901,7 +1909,7 @@ tacky::type tacky_muc {
             }
         }
         # Remove old nick from occupants (in place, as below)
-        dict unset Rooms($roomJid) occupants $nick
+        $self DropOccupant $roomJid $nick
 
         if {$newNick ne "" && [jid valid $roomJid/$newNick]} {
             if {$isSelf} {
