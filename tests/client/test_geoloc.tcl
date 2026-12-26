@@ -462,6 +462,31 @@ test geoloc-set-allowed-offline-is-applied-at-the-next-sign-in {a list set with 
             [c setting get -key geoloc_allowed_dirty]
     } -result {ok 0 1 http://jabber.org/protocol/geoloc {alice@example.com member} 0}
 
+test geoloc-a-reader-taken-off-while-the-stream-is-down-goes-at-the-resume {a list set while the link is down is applied when the stream resumes: the node, whose reader is no longer listed, is read and deleted; a resume with nothing to apply asks nothing} \
+    {*}$geo_common -body {
+        c.conn fire_state connected
+        geo_own_info 1 $::PEP_FEATURES
+        set out {}
+        foreach change {0 1} {
+            c bus publish <Interrupted>
+            c.conn fire_state waiting
+            if {$change} { c geoloc set_allowed -jids {alice@example.com} }
+            set n [llength [c.conn get_written]]
+            c.conn fire_state connected
+            c.conn fire_ready 1
+            update
+            set asked [lmap iq [lrange [c.conn get_written] $n end] {
+                if {[xsearch $iq pubsub affiliations -get @node] ne $::NS_GEO} continue
+                set iq
+            }]
+            lappend out [llength $asked]
+        }
+        geo_affiliations [lindex $asked 0] {user@test.example.com owner alice@example.com member bob@example.com member}
+        set del [geo_last]
+        geo_answer $del result
+        lappend out [xsearch $del pubsub delete -get @node] [c setting get -key geoloc_allowed_dirty]
+    } -result {0 1 http://jabber.org/protocol/geoloc 0}
+
 test geoloc-someone-added-gets-the-current-location {adding a JID to the list while sharing publishes the location again, still as a whitelist} \
     {*}$geo_common -body {
         geo_own_info 1 $::PEP_FEATURES

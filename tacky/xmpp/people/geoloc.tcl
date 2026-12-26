@@ -110,6 +110,7 @@ tacky::type tacky_geoloc {
             -emit [list $client emit geoloc <Changed>]
         $client caps addFeature $NS+notify
         $client bus subscribe $self pubsub:<OwnInfo> [mymethod OnOwnInfo]
+        $client bus subscribe $self <Resumed> [mymethod OnResumed]
     }
 
     destructor {
@@ -266,7 +267,7 @@ tacky::type tacky_geoloc {
         set onerror [tacky_onerror $client geoloc set_allowed \
                 [dict getdef $args -command ""] [dict getdef $args -onerror ""]]
         if {[$client conn state] ne "connected" || [$client pubsub pep] eq "unsupported"} {
-            # Applied at the next sign-in, and before any publish.
+            # Applied at the next sign-in or resume, and before any publish.
             if {$command ne ""} { {*}$command "" }
             return
         }
@@ -313,6 +314,13 @@ tacky::type tacky_geoloc {
         if {![string is true -strict $dirty]} return
         if {[dict getdef $args -pep unknown] eq "unsupported"} return
         $self SyncAllowed [mymethod OnDirtySynced $Epoch]
+    }
+
+    # A resumed stream (XEP-0198): <OwnInfo> is not told again, where our PEP
+    # was known before the drop.
+    method OnResumed {args} {
+        set ours [$client pubsub pep]
+        if {$ours ne "unknown"} { $self OnOwnInfo -pep $ours }
     }
 
     method OnDirtySynced {epoch outcome} {

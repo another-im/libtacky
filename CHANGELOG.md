@@ -22,6 +22,7 @@ Security
 - mux: whom a moderator moves to another voice channel begins there as they were: muted, deafened or with the camera off; the microphone went live. So does a mute or a camera turned off while a join waits for its answer
 - notify: a line of a secret chat that came while offline or locked is told as `Secret message` too; `<Notify>` had its words. A spoiler's hint is not told of one either
 - matrix: a file forwarded, or a sticker sent, to an encrypted Matrix chat leaves no copy in the clear in the cache folder; those of earlier versions are deleted at the start. Its `path` is empty: it shows by its `url`
+- geoloc: a reader taken off with `set_allowed` while the connection was lost is taken off when it comes back; they could go on reading the location until the next sign-in
 - matrix: keys of messages from before a device was linked go to a device of the user's own, and are asked of one, only where codes were compared; trust taken back ends that until a new comparison, cross-signed or not
 - sync: the keys that open older messages, kept for the user's other devices, are sealed to and taken from only those whose codes were compared
 - matrix: with `olm_enabled` 0 the first message of a gateway's encrypted chat no longer goes to the gateway in the clear: it is asked first whether the chat is encrypted, and a chat once known so takes nothing in the clear
