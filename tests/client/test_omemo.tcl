@@ -3834,6 +3834,31 @@ test omemo-default-off-for-a-peer-without-omemo {a peer with no OMEMO device lis
             [lmap e [c events <ChatState>] { dict get $e -state reason }]
     } -result {{1 0 unknown default} {0 0 no peer_unsupported} 0 {{romeo@montague.lit 0}} {default peer_unsupported}}
 
+# What the host was told of romeo's chat, in order: a state's reason, or on and off.
+proc ::test::omemo::order {} {
+    set out {}
+    foreach e [c emitted] {
+        if {[lindex $e 0] ne "omemo"} continue
+        switch -- [lindex $e 1] {
+            <ChatState> { lappend out [list <ChatState> [dict get [lrange $e 2 end] -state reason]] }
+            <Enabled> { lappend out [list <Enabled> [dict get [lrange $e 2 end] -value]] }
+        }
+    }
+    return $out
+}
+test omemo-the-state-is-told-before-enabled {<ChatState>, which says why, comes before <Enabled>: by a list that was read, and by the user's switch} \
+    {*}$common -body {
+        ::test::omemo::up
+        set seen {}
+        c clear
+        c omemo prepare_chat -jid $::test::omemo::ROMEO
+        ::test::omemo::settle
+        lappend seen [::test::omemo::order]
+        c clear
+        c omemo set_enabled -jid $::test::omemo::ROMEO -value 1
+        lappend seen [::test::omemo::order]
+    } -result {{{<ChatState> default} {<ChatState> peer_unsupported} {<Enabled> 0}} {{<ChatState> explicit} {<Enabled> 1}}}
+
 test omemo-default-off-for-a-domain-jid {a domain-only JID (a component, a bot: issue 230 of the app) is off by default at once, with no list to wait for, and the user's switch still wins} \
     {*}$common -body {
         ::test::omemo::up

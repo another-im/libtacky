@@ -103,10 +103,11 @@ tacky::type tacky_omemo_chatchoice {
         if {[$omemo IsRoom $jid]} {
             $client emit omemo <Enabled> -jid $jid -value [$omemo IsRoomEnabled $jid]
             $omemo EmitRoomStatus $jid
+            $omemo EmitChatState $jid
         } else {
+            $omemo EmitChatState $jid
             $client emit omemo <Enabled> -jid $jid -value [$omemo IsEnabled $jid]
         }
-        $omemo EmitChatState $jid
     }
 
     # The store's watcher: what another device of ours changed, applied;

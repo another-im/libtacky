@@ -34,13 +34,14 @@ tacky::type tacky_omemo_host {
     method TellChatChange {jid before} {
         set after [$self ChatState $jid]
         if {$after ne $before} {
-            if {[dict get $after enabled] != [dict get $before enabled]} {
-                $client emit omemo <Enabled> -jid $jid -value [dict get $after enabled]
-            }
+            # The state first: a host that hears `enabled` knows why.
             # Told already when EmitTrustList's RefreshChatState saw it.
             if {[dict getdef $ChatShown $jid ""] ne $after} {
                 dict set ChatShown $jid $after
                 $client emit omemo <ChatState> -jid $jid -state $after
+            }
+            if {[dict get $after enabled] != [dict get $before enabled]} {
+                $client emit omemo <Enabled> -jid $jid -value [dict get $after enabled]
             }
         }
     }
@@ -493,8 +494,8 @@ tacky::type tacky_omemo_host {
         # that waits fails for it.
         if {!$v} { $omemo FirstAskOver $peerJid }
         $client setting set -key omemo.enabled.$peerJid -value $v
-        $client emit omemo <Enabled> -jid $peerJid -value [$self IsEnabled $peerJid]
         $self EmitChatState $peerJid
+        $client emit omemo <Enabled> -jid $peerJid -value [$self IsEnabled $peerJid]
         $omemo ChatChoiceChanged $peerJid
         if {!$v} { $client bus publish omemo:<SwitchedOff> -jid [jid bare $peerJid] }
         return $v
