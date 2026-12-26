@@ -232,8 +232,9 @@ seconds after the break fails: the peer gets a session-terminate, the
 media is closed, and the host hears `<Failed>`. On webrtc a camera or a
 screen turned on meanwhile is added when the path is back, unless it is
 turned off again first. A page or an app that holds the connection should
-do the same: a line Chromium's WebRTC is given while the connection state is
-`disconnected` or `failed` never sends, for as long as the line is there. Datachannel cannot restart
+do the same: a line libwebrtc is given while the connection state is
+`disconnected` or `failed` may never send, for as long as the line is there.
+Datachannel cannot restart
 ICE and counts no packets, so there a call lives or dies on its old path.
 
 ### Call statistics

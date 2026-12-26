@@ -589,12 +589,12 @@ namespace eval ::test::groupcall_int {
             # session-terminate straight to Romeo: the terminate may come
             # first, a <PeerLeft> "session ended" for the leg before the
             # leave's own (audit 2026-11-02, the "session ended" flake).
-            # The leave is the one that names it.
+            # The leave has the leg's sid, unless that one had it already.
             waitUntil {[llength [leftTheCall $ROMEO]] > 0
                        && [dict get [status $ROMEO] count] == 1}
             set pl [lindex [leftTheCall $ROMEO] 0]
             list [dict get $pl -nick] [dict get $pl -reason] \
-                [expr {[dict get $pl -sid] eq $sid}] \
+                [expr {$sid in [lmap e [events $ROMEO <PeerLeft>] { dict get $e -sid }]}] \
                 [has $JULIET <Left>] [joined $JULIET] [joined $ROMEO] \
                 [llength [tacky calls list -acc $JULIET]]
         } -result {juliet {left the call} 1 1 0 1 0}
