@@ -40,7 +40,10 @@
 # name never takes one, so nobody renames a contact by writing; the newest
 # stanza's nick wins, so an archive page read after a live message does not
 # undo it. A change of the name it gives is told as <Changed> -jid, as a
-# published nick's is.
+# published nick's is. A subscribe's nick is anybody's to send, so that of a
+# person not in the roster and with no message in the history goes with the
+# request declined (roster deny) and with the JID blocked, and CarriedLoose
+# of them are kept, the oldest going first.
 
 tacky::type tacky_nick {
     typevariable NS http://jabber.org/protocol/nick
@@ -67,6 +70,8 @@ tacky::type tacky_nick {
             [mymethod OnNotification]
         $client pubsub old http://jabber.org/protocol/nick ask
         $client caps addFeature http://jabber.org/protocol/nick+notify
+        $client bus subscribe $self roster:<Refused> [mymethod OnRefused]
+        $client bus subscribe $self blocking:<Changed> [mymethod OnBlocked]
     }
 
     destructor {
@@ -98,6 +103,9 @@ tacky::type tacky_nick {
     # The longest carried nick kept, in characters: a stranger's name is
     # one line on a row, not a payload.
     typevariable CarriedMax 256
+    # The most carried nicks kept of people not in the roster and with no
+    # message in the history.
+    typevariable CarriedLoose 500
 
     # Get cached nick for a JID.  Returns the nick string or "".
     tackymethod get {args} {
@@ -252,9 +260,44 @@ tacky::type tacky_nick {
         set old [$self Carried $jid]
         $store commit [list [::tacky::core::storage::op_pep_put $acc \
             $jid $NS $CARRIED [encoding convertto utf-8 $nick] $at]]
+        if {$keptAt eq ""} {
+            set loose [lsearch -all -inline -not -exact [$store pep_loose $acc $NS $CARRIED] $jid]
+            $self DropCarried [lrange $loose [expr {$CarriedLoose - 1}] end]
+        }
         if {$old ne $nick && [$self get -jid $jid] eq ""} {
             $client emit nick <Changed> -jid $jid
         }
+    }
+
+    # The carried nicks of JIDS forgotten.
+    method DropCarried {jids} {
+        if {![llength $jids]} return
+        set acc [$client account_id]
+        [$client store] commit [lmap jid $jids {
+            ::tacky::core::storage::op_pep_remove $acc $jid $NS $CARRIED
+        }]
+        foreach jid $jids {
+            if {[$self get -jid $jid] eq ""} { $client emit nick <Changed> -jid $jid }
+        }
+    }
+
+    method OnRefused {args} {
+        set jid [jid norm [jid bare [dict get $args -jid]]]
+        if {[$self Carried $jid] eq ""} return
+        if {$jid in [[$client store] pep_loose [$client account_id] $NS $CARRIED]} {
+            $self DropCarried [list $jid]
+        }
+    }
+
+    # A blocked entry is a full JID, a bare one or a domain.
+    method OnBlocked {args} {
+        set blocked [dict create]
+        foreach entry [dict getdef $args -list {}] { dict set blocked $entry 1 }
+        if {![dict size $blocked]} return
+        $self DropCarried [lmap jid [[$client store] pep_loose [$client account_id] $NS $CARRIED] {
+            if {![dict exists $blocked $jid] && ![dict exists $blocked [jid domain $jid]]} continue
+            set jid
+        }]
     }
 
     # The body of an item's <nick/> in the nick namespace, trimmed; "" for

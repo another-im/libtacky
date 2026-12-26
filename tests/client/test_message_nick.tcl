@@ -284,3 +284,34 @@ test mnick-a-carried-nick-loses-invisible-and-control-characters \
         mnick_feed [mnick_msg b@example.com/x "⁧Ann⁩\u0085Lee‍"]
         list [mnick_name a@example.com] [mnick_name b@example.com]
     } -result {{evil Mom} {Ann Lee}}
+
+proc mnick_ask {jid nick} {
+    mnick_feed [j presence -type subscribe -from $jid { j nick -ns $::NS_NICK -body $nick }]
+}
+proc mnick_carried {} { lsort [dict keys [$::_client nick Names]] }
+
+test mnick-a-refused-or-blocked-strangers-nick-goes \
+    {the nick of a contact request goes with the request declined and with the JID or its domain blocked; whoever wrote to us or is in the roster keeps it} \
+    {*}$mnick_common -body {
+        foreach jid {a@example.com b@example.com c@example.net d@example.org wrote@example.com} { mnick_ask $jid Nick }
+        mnick_feed [mnick_msg wrote@example.com/x Mom]
+        mnick_roster_push listed@example.com "" both
+        mnick_ask listed@example.com Bobby
+        set out [list [llength [mnick_carried]]]
+        foreach jid {a@example.com wrote@example.com listed@example.com} { $::_client roster deny -jid $jid }
+        lappend out [mnick_carried]
+        $::_client emit blocking <Changed> -list {b@example.com example.net wrote@example.com}
+        lappend out [mnick_carried]
+    } -result {6 {b@example.com c@example.net d@example.org listed@example.com wrote@example.com} {d@example.org listed@example.com wrote@example.com}}
+
+test mnick-strangers-requests-keep-a-bounded-number-of-nicks \
+    {of the nicks contact requests carried only the newest are kept, one of a person with a history is not counted} \
+    {*}$mnick_common -body {
+        set was $::tacky_nick::CarriedLoose
+        set ::tacky_nick::CarriedLoose 2
+        try {
+            mnick_feed [mnick_msg wrote@example.com/x Mom]
+            foreach n {1 2 3 4} { mnick_ask s$n@example.com N$n; after 3 }
+            mnick_carried
+        } finally { set ::tacky_nick::CarriedLoose $was }
+    } -result {s3@example.com s4@example.com wrote@example.com}

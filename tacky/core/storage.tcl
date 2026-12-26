@@ -2981,6 +2981,23 @@ tacky::type tacky_store {
         }
     }
 
+    # The publishers with the item itemId of a node who are not in the
+    # roster and have no message in the history (a notice of a request is
+    # none), newest `at` first (nick.tcl's carried nicks).
+    method pep_loose {account node itemId} {
+        $self db
+        $db eval {
+            SELECT publisher FROM pep_items AS p
+            WHERE account_id = $account AND node = $node AND item_id = $itemId
+              AND NOT EXISTS (SELECT 1 FROM roster
+                  WHERE account_id = $account AND bare_jid = p.publisher)
+              AND NOT EXISTS (SELECT 1 FROM chat_message
+                  WHERE account_id = $account AND chat_jid = p.publisher
+                    AND kind = 'message' AND notice = '')
+            ORDER BY at DESC, publisher
+        }
+    }
+
     # The payload of one item as UTF-8 text, or "" when absent.
     method pep_item_text {account publisher node itemId} {
         set b [$self pep_item $account $publisher $node $itemId]
