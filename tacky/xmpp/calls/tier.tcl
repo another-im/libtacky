@@ -51,6 +51,18 @@ tacky::type tacky_calls_tier {
         expr {![catch {$client CallSealed $peer} sealed] && $sealed}
     }
 
+    # Whether $peer is a user of a gateway this account uses: one in its
+    # roster as registered with (roster transportUser), or its Matrix gateway,
+    # and $peer no OMEMO device of its own (a gateway's user has none). What a
+    # domain says of itself does not count. The call tier goes by the hints.
+    method ownGateway {peer} {
+        if {!$full} { return [expr {![catch {$client CallOwnGateway $peer} own] && $own}] }
+        set bare [jid norm [jid bare $peer]]
+        if {[$client has omemo] && [$client omemo PeerSupport $bare] eq "yes"} { return 0 }
+        if {[$client roster transportUser $bare]} { return 1 }
+        expr {[$client has matrixgateway] && [$client matrixgateway GatewaysChat $bare] eq "1"}
+    }
+
     # $record, a call that is over, as a row of $chat. The call tier has no
     # message store to write it to: the backend holds it until there is one
     # (tacky_type NoteCallRecord).

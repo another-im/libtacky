@@ -2589,6 +2589,13 @@ proc media_security_sas {} {
     }
 }
 
+# The roster has the gateway $domain, registered with ("none": not).
+proc media_own_gateway {{subscription both} {domain example.com}} {
+    c.conn feed [j iq -type set -id gwr-[incr ::media_gwr] {
+        j query -ns jabber:iq:roster { j item -jid $domain -subscription $subscription }
+    }]
+}
+
 # Our call to peer@example.com, the domain answered as $category before the
 # peer proceeds, then live; its <Security> events.
 proc media_gateway_live_caller {category} {
@@ -2619,6 +2626,7 @@ proc media_untold_live_caller {} {
 test media-gateway-sas-replaces-the-dtls-one \
     {a gateway's session-info SAS is acked and, once its domain has said it is a gateway, is the call's SAS in <Security> and list; a second one changes nothing} \
     {*}$media_env -body {
+        media_own_gateway
         lassign [media_untold_live_caller] sid id
         set dtls [lindex [media_security_sas] end]
         c.conn feed [media_gw_sas $sid $::MEDIA_GW_EMOJI]
@@ -2674,6 +2682,7 @@ test media-gateway-sas-old-namespace-is-unsupported \
 test media-gateway-sas-before-our-fingerprint-holds \
     {a gateway's SAS taken before both fingerprints are known is what <Security> carries once they are} \
     {*}$media_env -body {
+        media_own_gateway
         c.conn feed [calls_jmi_in propose tk-gw1 $::MEDIA_PEER]
         set id [calls_domain_question]
         c.calls accept -sid tk-gw1
@@ -2694,9 +2703,37 @@ proc media_security_gateway {} {
     }
 }
 
+test media-gateway-sas-of-a-gateway-not-ours-is-ignored \
+    {a domain that calls itself a gateway and that this account did not register with: its SAS is acked and not shown, and no emoji are; nor is one for a peer with an OMEMO device of its own, whoever the domain is} \
+    {*}$media_env -body {
+        set out {}
+        foreach {subscription omemo} {none 0 from 0 both 1 both 0} {
+            set ::_emitted {}
+            media_own_gateway $subscription
+            rename c.omemo media_real_omemo
+            proc c.omemo {args} [string map [list OMEMO $omemo] {
+                if {[lindex $args 0] eq "PeerSupport"} { return [expr {OMEMO ? "yes" : "no"}] }
+                uplevel 1 [list media_real_omemo {*}$args]
+            }]
+            try {
+                calls_forget_domains
+                lassign [media_gateway_live_caller gateway] sid
+                c.conn feed [media_gw_sas $sid $::MEDIA_GW_EMOJI]
+                lappend out [media_written] [llength [lindex [media_security_sas] end 1]] \
+                    [lindex [media_security_gateway] end]
+                c.calls hangup -sid $sid
+            } finally {
+                rename c.omemo {}
+                rename media_real_omemo c.omemo
+            }
+        }
+        set out
+    } -result {{{result {}}} 0 telegram {{result {}}} 0 telegram {{result {}}} 0 telegram {{result {}}} 4 telegram}
+
 test media-gateway-peer-shows-no-sas-of-ours \
     {a call to a gateway's user (its domain a gateway) shows no SAS of ours until the gateway's emoji come, in <Security> and list, with the gateway's type} \
     {*}$media_env -body {
+        media_own_gateway
         lassign [media_gateway_live_caller gateway] sid asked
         set before [list [media_security_sas] [media_security_gateway]]
         set row [lindex [c.calls list] 0]

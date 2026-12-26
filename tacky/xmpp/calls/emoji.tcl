@@ -12,6 +12,7 @@ tacky::type tacky_calls_emoji {
     variable client
     variable calls
     variable record
+    variable tier
 
     # domain -> the type of gateway its disco#info names it, "" for none
     # (calls.tcl's header, "A gateway's SAS").
@@ -25,6 +26,7 @@ tacky::type tacky_calls_emoji {
         set client $options(-client)
         set calls $options(-calls)
         set record $calls.record
+        set tier $calls.tier
     }
 
     destructor { cancel_instance_timers $selfns }
@@ -192,7 +194,8 @@ tacky::type tacky_calls_emoji {
 
     # A gateway's SAS in a session-info: acknowledged when well formed (1
     # to 8 <emoji/>, each 1 to 16 characters), taken once the peer's domain
-    # is known to be a gateway, and only the first per call.
+    # is known to be a gateway, one this account uses (tier.tcl ownGateway),
+    # never on a call OMEMO sealed, and only the first per call.
     method HandleGatewaySas {stanza sas sid} {
         set emoji [xsearch $sas emoji -gather body]
         if {[llength $emoji] < 1 || [llength $emoji] > 8} {
@@ -222,7 +225,12 @@ tacky::type tacky_calls_emoji {
             jlog inform "call $sid: a gateway SAS from a peer that is not a gateway, ignored"
             return
         }
-        if {[llength [dict getdef [$record get $sid] sas_gateway {}]]} return
+        set call [$record get $sid]
+        if {[dict get $call encryption] eq "omemo" || ![$tier ownGateway [dict get $call peer]]} {
+            jlog warn "call $sid: a gateway SAS from a gateway this account does not use, ignored"
+            return
+        }
+        if {[llength [dict getdef $call sas_gateway {}]]} return
         jlog inform "call $sid: the gateway's SAS taken ([llength $emoji] emoji)"
         $record set $sid sas_gateway $emoji
         $self EmitSecurity $sid

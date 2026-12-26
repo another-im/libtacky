@@ -327,7 +327,9 @@
 #   </sas>
 # which is acknowledged and, once the peer's domain has said it is a
 # gateway (a disco#info identity of category gateway, asked once per
-# domain), becomes the call's SAS in place of the DTLS one: <Security>
+# domain) and is one this account uses (tier.tcl ownGateway: a disco#info
+# is any server's on the way to write), becomes the call's SAS in place of the
+# DTLS one: <Security>
 # again with -sas {} (no indices: not our table), -sas_emoji the gateway's
 # and -sas_names empty, and the same in `list`. Taken once per call; from
 # a peer that is not a gateway it changes nothing, so no ordinary contact

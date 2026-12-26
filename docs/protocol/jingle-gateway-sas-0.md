@@ -43,13 +43,17 @@ those so both sides see the same.
   answered `bad-request`; a well-formed one is acknowledged at once.
 - It becomes the call's SAS only when the peer's domain is a gateway (its
   disco#info names an identity of category `gateway`, asked once per
-  domain and kept), and only the first one per call. From any other peer
-  it changes nothing, so an ordinary contact cannot replace the SAS two
-  people compare.
+  domain and kept) and, since 1.5.0, one the account itself uses: the domain
+  is in its roster at subscription `to` or `both`, as after registering
+  (XEP-0100), or is its Matrix gateway. Never for a peer with an OMEMO device
+  or a call sealed with OMEMO, and only the first one per call. From any other
+  peer it changes nothing: what a domain says of itself is written by any
+  server on the way, and the emoji are there to find that one out.
 - Taken, `calls <Security>` is told again, and `calls list` answers the
   same: `-sas {}` (no indices into our table), `-sas_emoji` the gateway's,
   `-sas_names` empty.
-- A gateway's call shows no SAS of ours before the gateway's comes (they
+- A gateway's call, the account's own or not, shows no SAS of ours before
+  the gateway's comes (they
   would not be comparable), and carries `gateway` (the identity's type).
 
 Nothing of this is sent by libtacky; no feature is advertised.

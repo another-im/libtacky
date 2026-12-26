@@ -3363,6 +3363,15 @@ tacky::type tacky_client {
         ::tacky::callinbox::stranger_caller $CallHints $from $options(-jid)
     }
 
+    # Whether FROM is a user of a gateway the hints name as ours
+    # (calls/tier.tcl ownGateway).
+    method CallOwnGateway {from} {
+        $self CallKept
+        set domain [jid norm [jid domain $from]]
+        expr {[::tacky::callinbox::hint_key [dict getdef $CallHints salt ""] $domain]
+            in [dict getdef $CallHints gateways {}]}
+    }
+
     # Whether the hints say that a call from FROM is not the stream's to
     # bring (callinbox sealed_caller; calls.tcl EncryptedPeer).
     method CallSealed {from} {

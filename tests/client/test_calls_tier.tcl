@@ -293,8 +293,35 @@ proc tier_shown {} {
         [llength [dict get $row sas_emoji]] [dict get $row gateway]
 }
 
+# The hints the full client left name $gateways as ours.
+proc tier_hint_gateways {gateways} {
+    set salt tier
+    set [lsearch -inline [c info vars] *::CallHints] [dict create strangers 1 salt $salt known {} \
+        gateways [lmap g $gateways { ::tacky::callinbox::hint_key $salt $g }] rooms {}]
+}
+
+test tier-the-sas-of-a-gateway-not-ours-is-not-shown {the hints name another gateway than the caller's: the emoji sent as its network's are not shown, nor ours, as the domain says it is a gateway} \
+    {*}$tier_env -body {
+        lmap gateway {other.example example.com} {
+            tier_hint_gateways $gateway
+            calls_forget_domains
+            set sid tk-o[incr ::tier_other]
+            set id [tier_answered $sid]
+            calls_domain_answers $id gateway
+            c.conn feed [j iq -type set -from $::PEER -to user@test.example.com/res -id gs-$sid {
+                j jingle -ns urn:xmpp:jingle:1 -action session-info -sid $sid {
+                    j sas -ns https://ns.another.im/jingle/gateway-sas/0 -network telegram { foreach e {A B C D} { j emoji -body $e } }
+                }
+            }]
+            set shown [tier_shown]
+            c.conn feed [tier_terminate $sid $::PEER]
+            set shown
+        }
+    } -result {{0 0 telegram 0 telegram} {0 4 telegram 4 telegram}}
+
 test tier-a-gateways-user-shows-no-sas-of-ours {a gateway's user rings the locked phone: no emoji of ours, which would cover the leg to the gateway alone, but the gateway's when they come, whichever comes first, they or its domain's answer} \
     {*}$tier_env -body {
+        tier_hint_gateways example.com
         set out {}
         foreach {sid first} {tk-g1 domain tk-g2 emoji} {
             calls_forget_domains
