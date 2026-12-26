@@ -587,6 +587,75 @@ test omemo-peer-list-transient-error-is-asked-again {a peer's device list that f
             [::test::omemo::errcode {c omemo encrypt $::test::omemo::ROMEO two}]
     } -result {{1 0} 2 1 OK}
 
+# A message sent while the peer's list, held already, is being read again (a
+# chat just opened) waits for the answer.
+proc ::test::omemo::romeoAddsDevice {} {
+    variable ROMEO; variable RDEV
+    romeoOffers legacy
+    keyedFor warm-up
+    settle
+    set ::R2 [omemo_peer $ROMEO 5151]
+    srv put $ROMEO [::xmpp::client::omemo::bundlesNode legacy 5151] current \
+        [::xmpp::client::omemo::bundleToNode [$::R2 bundle legacy]]
+    srv put $ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+        [::xmpp::client::omemo::deviceListToNode legacy [list $RDEV 5151]]
+}
+
+# The devices a message to romeo is keyed for, or its errorcode.
+proc ::test::omemo::keyedFor {text} {
+    variable ROMEO
+    if {[catch {c omemo encrypt_message $ROMEO $text} nodes opts]} { return [dict get $opts -errorcode] }
+    lsort [lmap k [xsearch [lindex $nodes 0] header key] { xsearch $k -get @rid }]
+}
+
+test omemo-send-waits-for-a-list-being-read {a message sent while the peer's list is read again waits for it, is woken, and is keyed for the device the read brought; with no read out nothing waits} \
+    {*}$common -body {
+        ::test::omemo::up
+        ::test::omemo::romeoAddsDevice
+        set before [::test::omemo::keyedFor zero]
+        ::test::omemo::watch omemo:<DevicelistResolved>
+        c omemo prepare_chat -jid $::test::omemo::ROMEO
+        set during [::test::omemo::keyedFor one]
+        ::test::omemo::settle
+        list $before $during [expr {[llength [::test::omemo::busEvents omemo:<DevicelistResolved>]] > 0}] \
+            [::test::omemo::keyedFor two]
+    } -result {4242 TACKY_OMEMO_NOT_READY 1 {4242 5151}}
+
+test omemo-send-waits-for-a-slow-list-read-no-longer {a read of the peer's list nobody answers holds a message LIST_SEND_WAIT_MS, and the message goes by the list held; one that fails lets it go at once} \
+    {*}$common -body {
+        set keep $::xmpp::client::omemo::LIST_SEND_WAIT_MS
+        try {
+            ::test::omemo::up
+            ::test::omemo::romeoAddsDevice
+            c omemo prepare_chat -jid $::test::omemo::ROMEO
+            set ::xmpp::client::omemo::LIST_SEND_WAIT_MS 30
+            ::test::omemo::watch omemo:<DevicelistResolved>
+            set out [list [::test::omemo::keyedFor one]]
+            ::test::omemo::pause 80
+            lappend out [expr {[llength [::test::omemo::busEvents omemo:<DevicelistResolved>]] > 0}] \
+                [::test::omemo::keyedFor two]
+            c disconnect
+            c clear
+            c ready
+            ::test::omemo::settle
+            ::test::omemo::keyedFor warm-up
+            ::test::omemo::settle
+            c clear
+            set ::xmpp::client::omemo::LIST_SEND_WAIT_MS 5000
+            c omemo prepare_chat -jid $::test::omemo::ROMEO
+            lappend out [::test::omemo::keyedFor three]
+            foreach p {legacy v2} {
+                set iq [::test::omemo::listIq $::test::omemo::ROMEO $p]
+                c feed [j iq -from $::test::omemo::ROMEO -type error -id [xsearch $iq -get @id] {
+                    j error -type wait { j remote-server-timeout -ns urn:ietf:params:xml:ns:xmpp-stanzas }
+                }]
+            }
+            lappend out [::test::omemo::keyedFor four]
+        } finally {
+            set ::xmpp::client::omemo::LIST_SEND_WAIT_MS $keep
+        }
+    } -result {TACKY_OMEMO_NOT_READY 1 4242 TACKY_OMEMO_NOT_READY {4242 5151}}
+
 test omemo-peer-list-retries-are-bounded {a peer whose list keeps failing is asked again LIST_RETRIES times, then only by a send} \
     {*}$common -body {
         set ::xmpp::client::omemo::LIST_RETRY_MS 5

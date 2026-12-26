@@ -5794,3 +5794,61 @@ test omemo-client-one-sender-takes-no-more-than-their-places \
         ::tacky_messagestore TakeFaults
         list [lrange $took 18 end] [xsearch $n body -get body] [dict exists $other omemo_waiting]
     } -result {{1 1 0} {Message could not be opened} 1}
+
+# A contact's device list read again while we write to them (a chat just
+# opened): what is sent meanwhile goes once the read is in.
+test omemo-client-messages-sent-during-a-list-read-go-after-it-in-order \
+    {messages sent while the contact's device list is read again are kept, go out once it is in, in the order they were written, keyed for the device it brought; nobody answering, they go by the list held} \
+    {*}$::test::omemoclient::common -body {
+        set ROMEO $::test::omemoclient::ROMEO
+        set keep $::xmpp::client::omemo::LIST_SEND_WAIT_MS
+        # {how many rows wait} and {id keys} of each message on the wire
+        set wire {{} {
+            lmap s [c conn get_written] {
+                if {[dict get $s tag] ne "message" || ![llength [xsearch $s encrypted payload]]} continue
+                lsort [lmap k [xsearch $s encrypted header key] { xsearch $k -get @rid }]
+            }
+        }}
+        set ids {{} {
+            lmap s [c conn get_written] {
+                if {[dict get $s tag] ne "message" || ![llength [xsearch $s encrypted payload]]} continue
+                xsearch $s -get @id
+            }
+        }}
+        set written {{} {
+            lmap r [c message messagestore rows $::test::omemoclient::ROMEO] {
+                if {[dict getdef $r own_id ""] eq ""} continue
+                dict get $r own_id
+            }
+        }}
+        try {
+            ::test::omemoclient::up
+            ::test::omemoclient::romeoOffers legacy
+            c omemo set_enabled -jid $ROMEO -value 1
+            c message send -chat $ROMEO -body zero
+            ::test::omemoclient::settleClient
+            set ::test::omemoclient::RH(5151) [omemo_peer $ROMEO 5151]
+            srv put $ROMEO [::xmpp::client::omemo::bundlesNode legacy 5151] current \
+                [::xmpp::client::omemo::bundleToNode [$::test::omemoclient::RH(5151) bundle legacy]]
+            srv put $ROMEO [::xmpp::client::omemo::devicesNode legacy] current \
+                [::xmpp::client::omemo::deviceListToNode legacy {4242 5151}]
+            c conn clear
+            c omemo prepare_chat -jid $ROMEO
+            foreach b {one two three} { c message send -chat $ROMEO -body $b }
+            set out [list [llength [apply $wire]]]
+            ::test::omemoclient::settleClient
+            lappend out [apply $wire] [expr {[apply $ids] eq [lrange [apply $written] end-2 end]}]
+            # Nobody answers the next read.
+            c conn clear
+            set ::xmpp::client::omemo::LIST_SEND_WAIT_MS 30
+            c omemo prepare_chat -jid $ROMEO
+            foreach b {four five} { c message send -chat $ROMEO -body $b }
+            lappend out [llength [apply $wire]]
+            after 90 {set ::test::omemoclient::waited 1}
+            vwait ::test::omemoclient::waited
+            c message send -chat $ROMEO -body six
+            lappend out [llength [apply $wire]] [expr {[apply $ids] eq [lrange [apply $written] end-2 end]}]
+        } finally {
+            set ::xmpp::client::omemo::LIST_SEND_WAIT_MS $keep
+        }
+    } -result {0 {{4242 5151} {4242 5151} {4242 5151}} 1 0 3 1}

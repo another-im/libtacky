@@ -34,6 +34,7 @@ tacky::type tacky_omemo_lists {
 
     destructor {
         tacky::clock after cancel $NewDeviceRetry
+        $self DropSendWaits
     }
 
     # {jid profile} -> devices, as last applied. A key present is a list
@@ -59,6 +60,9 @@ tacky::type tacky_omemo_lists {
     variable Labels {}
     # The list fetches in flight: {jid profile} -> callbacks.
     variable ListWaiters {}
+    # {jid profile} -> the timer of the messages that wait for the read in
+    # flight (AwaitListRead), "" once it ran out.
+    variable SendWaits {}
 
     # {jid p} -> when a message last had its list read again
     # (LIST_REFETCH_MS). Kept across reconnects.
@@ -640,6 +644,51 @@ tacky::type tacky_omemo_lists {
         }
     }
 
+    # Raises TACKY_OMEMO_NOT_READY while a list of $jid held under $ps is
+    # being read again (a chat just opened: prepare_chat): the read may name
+    # a device the list held does not, and a message sent before its answer
+    # would carry no key for it. LIST_SEND_WAIT_MS at most for one read. The
+    # message is tried again at <DevicelistResolved>, told by the list that
+    # comes (ListApplied), or here by a read that failed or is slow. A note
+    # to ourselves waits for nothing: our own lists have rules of their own
+    # (PlanWith).
+    method AwaitListRead {jid ps} {
+        if {$jid eq [$omemo AccountJid]} return
+        set waits [list]
+        foreach p $ps {
+            set key [list $jid $p]
+            if {![$self ListKnown $jid $p] || ![dict exists $ListWaiters $key]} continue
+            if {![dict exists $SendWaits $key]} {
+                dict set SendWaits $key [tacky::clock after $::xmpp::client::omemo::LIST_SEND_WAIT_MS \
+                    [mymethod SendWaitOver $jid $p]]
+                dict lappend ListWaiters $key [mymethod ListReadOver]
+            }
+            if {[dict get $SendWaits $key] ne ""} { lappend waits $p }
+        }
+        if {[llength $waits]} {
+            return -code error -errorcode TACKY_OMEMO_NOT_READY \
+                "device list being read again for $jid ($waits)"
+        }
+    }
+
+    method SendWaitOver {jid p} {
+        dict set SendWaits [list $jid $p] ""
+        jlog debug "OMEMO $p device list of $jid: the read is slow; messages go by the list held"
+        $client bus publish omemo:<DevicelistResolved> -jid $jid
+    }
+
+    method ListReadOver {jid p devices known {final 0}} {
+        set key [list $jid $p]
+        tacky::clock after cancel [dict getdef $SendWaits $key ""]
+        dict unset SendWaits $key
+        if {!$known} { $client bus publish omemo:<DevicelistResolved> -jid $jid }
+    }
+
+    method DropSendWaits {} {
+        dict for {- timer} $SendWaits { tacky::clock after cancel $timer }
+        set SendWaits {}
+    }
+
     # A list read as absent (ListAbsent) is read again once the contact
     # shows it has OMEMO now: its first presence whose caps carry a device
     # list's +notify (resolved now, or once they are: OnCapsForAbsent), or a
@@ -745,6 +794,7 @@ tacky::type tacky_omemo_lists {
     # The connection is gone, and every list with it. How often each was
     # read, and when a message last had one read, live on.
     method down {} {
+        $self DropSendWaits
         foreach v {Lists ListRefused ListAbsent Labels ListWaiters DownDomains DownVotes OwnInFlight ListAt UnlistedAsked} {
             set $v {}
         }

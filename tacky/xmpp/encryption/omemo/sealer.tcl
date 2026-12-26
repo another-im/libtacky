@@ -129,6 +129,9 @@ tacky::type tacky_omemo_sealer {
     # by PlanRoom, and its envelope addressed to the room.
     method encrypt_message {chatJid plaintext {extra {}}} {
         set LastLeftOut {}
+        if {![string match {*\?join} $chatJid]} {
+            $omemo AwaitListRead [jid bare $chatJid] [$omemo ModeProfiles $chatJid]
+        }
         lassign [$self ChatPlan $chatJid] to r
         set out {}
         set ps [lsort -unique [lmap t [dict get $r targets] { lindex $t 2 }]]

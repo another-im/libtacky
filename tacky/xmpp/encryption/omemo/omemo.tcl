@@ -546,6 +546,9 @@ namespace eval ::xmpp::client::omemo {
     # it lists after our read would stay unknown for the whole connection.
     # A newer read fails the send.
     variable LIST_EMPTY_RECHECK_MS 30000
+    # A message to a peer whose list is being read again waits for that read
+    # this long, then goes to the devices of the list held.
+    variable LIST_SEND_WAIT_MS 5000
     # Peers' list fetches answered with one of these (the domain does not
     # resolve, or does not answer: ejabberd's wait-type remote-server-timeout
     # "host-unknown" for a gateway domain that is gone) vote the domain
@@ -904,6 +907,7 @@ tacky::type tacky_omemo {
     delegate method OwnLabelsAre to listing
     delegate method RequireLists to listing
     delegate method RequirePeerDevices to listing
+    delegate method AwaitListRead to listing
     delegate method OnPresenceForAbsent to listing
     delegate method OnCapsForAbsent to listing
     delegate method OnRosterForAbsent to listing
