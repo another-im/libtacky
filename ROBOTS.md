@@ -2659,6 +2659,15 @@ instead of sending a finish. It goes unsealed, so it must not be a way to
 downgrade a call: `DirectForbidden` rules it out for a contact whose calls
 were sealed before or with a verified device.
 
+**Jingle has no place for an fmtp without names (2026-12-26, since 1.5, issue
+#133).** XEP-0167's schema requires `name` and `value` of a `<parameter/>`,
+and Psi (iris, jingle-rtp-description.cpp) answers the whole session
+bad-request for one that lacks either. `FmtpToParams` so leaves out an fmtp
+that is no list of pairs, as Conversations and Movim do, and gives a bare flag
+an empty value. libwebrtc uses audio RED only where both sides have its
+`111/111`: `RedFmtps` puts it back on reading. A peer that does not (libtacky
+before 1.5, Conversations) goes on with plain Opus.
+
 **Tools and docs (2026-10-07).** `tools/` is the minimum in use:
 `api/api.py` (check, gen, format, handbook) with `tcl.py` (the Tcl reader
 and `methods.tcl`), `docs.py` (the handbook), `tclref.py` (its Tcl

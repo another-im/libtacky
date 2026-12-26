@@ -591,21 +591,56 @@ proc jinglesdp_test_media {mline attrs} {
     return $sdp
 }
 
-test jinglesdp-from_sdp-fmtp-nameless "a nameless fmtp (telephone-event 0-16, RED 111/111) is one parameter with a value and no name, and goes back out as it came" -body {
-    set sdp [jinglesdp_test_media "m=audio 9 UDP/TLS/RTP/SAVPF 111 63 101" {
-        mid:audio {rtpmap:111 opus/48000/2} {rtpmap:63 red/48000/2}
-        {rtpmap:101 telephone-event/8000} {fmtp:63 111/111} {fmtp:101 0-16}
-    }]
-    set jingle [jinglesdp::from_sdp $sdp]
+# The fmtp <parameter/>s of a Jingle node, as {payload-id name value}.
+proc jinglesdp_test_params {jingle} {
     set out {}
     foreach pt [xsearch $jingle content description payload-type -gather node] {
         foreach p [xsearch $pt parameter -gather node] {
-            lappend out [xsearch $pt -get @id] [xsearch $p -get @name] [xsearch $p -get @value]
+            lappend out [list [xsearch $pt -get @id] [xsearch $p -get @name] [xsearch $p -get @value]]
         }
     }
+    return $out
+}
+
+test jinglesdp-from_sdp-fmtp-nameless "an fmtp that is no list of pairs (telephone-event 0-16, RED 111/111) has no name to go by in XEP-0167 and is left out, the payload-types kept; read back, RED has it again and telephone-event its default" -body {
+    set sdp [jinglesdp_test_media "m=audio 9 UDP/TLS/RTP/SAVPF 111 63 101" {
+        mid:audio {rtpmap:111 opus/48000/2} {rtpmap:63 red/48000/2}
+        {rtpmap:101 telephone-event/8000} {fmtp:111 minptime=10} {fmtp:63 111/111} {fmtp:101 0-16}
+    }]
+    set jingle [jinglesdp::from_sdp $sdp]
     set ls [jinglesdp_test::lines [jinglesdp::to_sdp $jingle]]
-    list $out [expr {"a=fmtp:63 111/111" in $ls}] [expr {"a=fmtp:101 0-16" in $ls}]
-} -result {{63 {} 111/111 101 {} 0-16} 1 1}
+    list [jinglesdp_test_params $jingle] [xsearch $jingle content description payload-type -gather @id] \
+        [lsearch -all -inline $ls a=fmtp:*]
+} -result {{{111 minptime 10}} {111 63 101} {{a=fmtp:111 minptime=10} {a=fmtp:63 111/111}}}
+
+test jinglesdp-to_sdp-fmtp-nameless "the nameless parameter libtacky before 1.5 sends is the whole fmtp, and is not made up for a second time" -body {
+    set ls [jinglesdp_test::lines [jinglesdp::to_sdp [jinglesdp_test_session {
+        j payload-type -id 111 -name opus -clockrate 48000 -channels 2
+        j payload-type -id 63 -name red -clockrate 48000 -channels 2 { j parameter -value 111/111/111 }
+        j payload-type -id 101 -name telephone-event -clockrate 8000 { j parameter -value 0-16 }
+    }]]]
+    lsearch -all -inline $ls a=fmtp:*
+} -result {{a=fmtp:63 111/111/111} {a=fmtp:101 0-16}}
+
+test jinglesdp-to_sdp-red "a RED with no parameter wraps the first voice codec of its clock rate and channels, not comfort noise or DTMF, and wherever it stands in the list; one with none such, and video's, get no fmtp" -body {
+    set out {}
+    foreach ::jinglesdp_test::Pts {
+        {{63 red 48000 2} {110 telephone-event 48000 2} {13 CN 48000 2} {9 G722 8000 1} {111 opus 48000 2} {112 opus 48000 2}}
+        {{63 red 48000 2} {0 PCMU 8000 1}}
+    } {
+        set ls [jinglesdp_test::lines [jinglesdp::to_sdp [jinglesdp_test_session {
+            foreach pt $::jinglesdp_test::Pts {
+                lassign $pt id name clock channels
+                j payload-type -id $id -name $name -clockrate $clock -channels $channels
+            }
+        }]]]
+        lappend out [lsearch -all -inline $ls a=fmtp:*]
+    }
+    set video [jinglesdp::from_sdp [jinglesdp_test_media "m=video 9 UDP/TLS/RTP/SAVPF 96 104" {
+        mid:video {rtpmap:96 VP8/90000} {rtpmap:104 red/90000}
+    }]]
+    lappend out [lsearch -all -inline [jinglesdp_test::lines [jinglesdp::to_sdp $video]] a=fmtp:*]
+} -result {{{a=fmtp:63 111/111}} {} {}}
 
 test jinglesdp-from_sdp-fmtp-value-with-equals "an fmtp value holding `=` (H.264 sprop-parameter-sets) is kept whole, both ways" -body {
     set sdp [jinglesdp_test_media "m=video 9 UDP/TLS/RTP/SAVPF 102" {
@@ -940,6 +975,48 @@ test jinglesdp-browsers-both-ways "every offer and answer of Chromium and Firefo
     }
     set out
 } -result {{1 1} {1 1} {1 1} {1 1} {2 2} {2 2} {1 1} {1 1} {1 1} {1 1} {2 2} {2 2}}
+
+# Every element a schema of XEP-0167, 0293, 0294 or 0339 gives a required
+# attribute, and which: Psi refuses a session that lacks one (issue #133).
+proc jinglesdp_test_lacking {node {path ""}} {
+    set need {
+        urn:xmpp:jingle:1/content {creator name}
+        urn:xmpp:jingle:apps:rtp:1/description media
+        urn:xmpp:jingle:apps:rtp:1/payload-type id
+        urn:xmpp:jingle:apps:rtp:1/parameter {name value}
+        urn:xmpp:jingle:apps:rtp:rtcp-fb:0/rtcp-fb type
+        urn:xmpp:jingle:apps:rtp:rtcp-fb:0/rtcp-fb-trr-int value
+        urn:xmpp:jingle:apps:rtp:rtp-hdrext:0/rtp-hdrext {id uri}
+        urn:xmpp:jingle:apps:rtp:rtp-hdrext:0/parameter name
+        urn:xmpp:jingle:apps:rtp:ssma:0/source ssrc
+        urn:xmpp:jingle:apps:rtp:ssma:0/ssrc-group semantics
+        urn:xmpp:jingle:apps:rtp:ssma:0/parameter name
+    }
+    set out {}
+    set what [dict get $node ns]/[dict get $node tag]
+    foreach attr [dict getdef $need $what {}] {
+        if {![dict exists $node attrs $attr] || ($attr ne "value" && [dict get $node attrs $attr] eq "")} {
+            lappend out $what@$attr
+        }
+    }
+    foreach c [dict get $node children] { lappend out {*}[jinglesdp_test_lacking $c] }
+    return $out
+}
+
+test jinglesdp-from_sdp-required-attributes "nothing Jingle says of a description lacks an attribute the XEPs' schemas require, for the browsers' offers and answers and for the odd lines" -body {
+    set out {}
+    foreach browser {chromium firefox} {
+        foreach sdpType {offer answer} {
+            lappend out {*}[jinglesdp_test_lacking \
+                [jinglesdp::from_sdp [jinglesdp_test_browser $browser voice-video $sdpType]]]
+        }
+    }
+    lappend out {*}[jinglesdp_test_lacking [jinglesdp::from_sdp [jinglesdp_test_media "m=video 9 UDP/TLS/RTP/SAVPF 96 102" {
+        mid:video {rtpmap:96 VP8/90000} {rtpmap:102 H264/90000} {fmtp:96 0-16} {fmtp:102 packetization-mode=1;flag}
+        {rtcp-fb:96 nack} {rtcp-fb:96 nack pli} {rtcp-fb:* trr-int 100} {rtcp-fb:96 trr-int}
+        {extmap:1 urn:example:a flag on=1} {ssrc:5 cname:x} {ssrc:5 flag} {ssrc-group:FID 5 6}
+    }]]]
+} -result {}
 
 test jinglesdp-from_sdp-bundle-only "Firefox's voice and video offer, the video port 0 with a=bundle-only, is two contents in one group; to_sdp makes two sections with a port of it" -body {
     set sdp [jinglesdp_test_browser firefox voice-video offer]

@@ -154,6 +154,7 @@ proc jinglesdp::to_sdp {jingleStanza args} {
         # speaks for the section.
         set ptime ""
         set maxptime ""
+        set red [jinglesdp::RedFmtps $description]
         xsearch $description payload-type -script pt {
             set id [xsearch $pt -get @id]
             if {$id eq ""} { error "payload-type missing id" }
@@ -170,6 +171,8 @@ proc jinglesdp::to_sdp {jingleStanza args} {
             set params [xsearch $pt parameter -gather node]
             if {[llength $params] >= 1} {
                 lappend mediaAttrs fmtp [jinglesdp::ParamsToFmtp $id $params]
+            } elseif {[dict exists $red $id]} {
+                lappend mediaAttrs fmtp "$id [dict get $red $id]"
             }
             xsearch $pt rtcp-fb -script fb {
                 lappend mediaAttrs rtcp-fb [jinglesdp::FbToSdp $id $fb]
@@ -482,8 +485,9 @@ proc jinglesdp::FbToSdp {id fb} {
 
 # The <parameter/>s of a payload-type as an fmtp line. A parameter with no
 # name is a format-specific value that is not a list of pairs (RFC 4733's
-# telephone-event `0-16`, RFC 2198's RED `111/111`), as Conversations maps
-# it, and is the whole fmtp; a named one with no value is a bare flag.
+# telephone-event `0-16`, RFC 2198's RED `111/111`), and is the whole fmtp:
+# libtacky before 1.5 wrote it so, against XEP-0167's schema. A named one
+# with no value is a bare flag.
 proc jinglesdp::ParamsToFmtp {id params} {
     if {[llength $params] == 1} {
         set p [lindex $params 0]
@@ -514,16 +518,49 @@ proc jinglesdp::ParamsToFmtp {id params} {
     return "$id [join $parts {;}]"
 }
 
-# The inverse: an fmtp value (after the payload id) as <parameter/>s. A
-# value with no `=` at all is one nameless parameter; otherwise it is `;`
-# separated pairs, each split at its first `=` only, so a value that holds
-# one -- H.264's sprop-parameter-sets is base64 -- survives whole.
+# The fmtp a RED payload-type (RFC 2198) of an audio description has when it
+# came without one, by payload id: nobody can say it in Jingle
+# (FmtpToParams), and libwebrtc takes RED for nothing without it. It is what
+# libwebrtc writes itself: the voice codec RED wraps, the first of its clock
+# rate and channels, twice.
+proc jinglesdp::RedFmtps {description} {
+    if {[xsearch $description -get @media] ne "audio"} { return {} }
+    set reds {}
+    set voices {}
+    xsearch $description payload-type -script pt {
+        set form [list [xsearch $pt -get @clockrate] [xsearch $pt -get @channels]]
+        switch -- [string tolower [xsearch $pt -get @name]] {
+            red { dict set reds [xsearch $pt -get @id] $form }
+            cn - telephone-event {}
+            default {
+                if {![dict exists $voices $form]} { dict set voices $form [xsearch $pt -get @id] }
+            }
+        }
+    }
+    set out {}
+    dict for {id form} $reds {
+        if {![dict exists $voices $form]} continue
+        set voice [dict get $voices $form]
+        dict set out $id $voice/$voice
+    }
+    return $out
+}
+
+# The inverse: an fmtp value (after the payload id) as <parameter/>s, each
+# with the name and the value XEP-0167's schema requires: Psi refuses the
+# whole session for one that lacks either (issue #133). So a value that is no
+# list of pairs is left out, as Conversations and Movim leave it: a RED's is
+# told from its description (RedFmtps), a telephone-event's says little beside
+# the default 0-15 (RFC 4733 2.4.1). Pairs are `;` separated, each split at
+# its first `=` only, so a value that holds one -- H.264's
+# sprop-parameter-sets is base64 -- survives whole; a bare flag among them has
+# an empty value.
 proc jinglesdp::FmtpToParams {rest} {
     variable NS_RTP
     set rest [string trim $rest]
     if {$rest eq ""} { return {} }
     if {[string first = $rest] < 0 && [string first ";" $rest] < 0} {
-        return [list [j parameter -ns $NS_RTP -value $rest]]
+        return {}
     }
     set params {}
     foreach pair [split $rest ";"] {
@@ -531,7 +568,7 @@ proc jinglesdp::FmtpToParams {rest} {
         if {$pair eq ""} continue
         set eq [string first = $pair]
         if {$eq < 0} {
-            lappend params [j parameter -ns $NS_RTP -name $pair]
+            lappend params [j parameter -ns $NS_RTP -name $pair -value ""]
             continue
         }
         set name [string trim [string range $pair 0 [expr {$eq - 1}]]]

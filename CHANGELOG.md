@@ -18,6 +18,7 @@ Fixes
 - omemo: a device list read that begins as another ends no longer holds a message without a limit
 - omemo: a message in a chat switched to encryption no longer fails when reading an absent device list fails for a passing reason
 - omemo: a message to one device of a contact (a JID with a resource) goes once the device list is read; it stayed waiting
+- calls: Psi, and any client that holds an offer to XEP-0167's schema, takes our calls: the offer has no parameter without a name or a value (#133)
 
 ## 1.5-rc3 — 2026-12-26
 
