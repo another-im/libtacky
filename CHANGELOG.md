@@ -21,6 +21,7 @@ Security
 - calls: turning the camera off in a call closes it, on opens it again; a call entered with the camera off does not open it (#166)
 - mux: whom a moderator moves to another voice channel begins there as they were: muted, deafened or with the camera off; the microphone went live. So does a mute or a camera turned off while a join waits for its answer
 - notify: a line of a secret chat that came while offline or locked is told as `Secret message` too; `<Notify>` had its words. A spoiler's hint is not told of one either
+- matrix: a file forwarded, or a sticker sent, to an encrypted Matrix chat leaves no copy in the clear in the cache folder; those of earlier versions are deleted at the start. Its `path` is empty: it shows by its `url`
 - matrix: keys of messages from before a device was linked go to a device of the user's own, and are asked of one, only where codes were compared; trust taken back ends that until a new comparison, cross-signed or not
 - sync: the keys that open older messages, kept for the user's other devices, are sealed to and taken from only those whose codes were compared
 - matrix: with `olm_enabled` 0 the first message of a gateway's encrypted chat no longer goes to the gateway in the clear: it is asked first whether the chat is encrypted, and a chat once known so takes nothing in the clear
@@ -44,6 +45,7 @@ Fixes
 - omemo: a device list read that begins as another ends no longer holds a message without a limit
 - omemo: a message in a chat switched to encryption no longer fails when reading an absent device list fails for a passing reason
 - omemo: a message to one device of a contact (a JID with a resource) goes once the device list is read; it stayed waiting
+- matrix: `retry_upload` sends a forwarded file or a sticker whose upload failed; it said that the file is no longer here
 - storage: `close_main` waits for a group call or a voice channel as for a call; it ended them when a phone locked
 - rooms: the old messages a first join brings are not counted as unread, unless a read point of another device says so
 - files: turning the encryption of received files on or off reaches the files of a disabled account too

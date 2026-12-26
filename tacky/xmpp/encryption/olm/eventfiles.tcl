@@ -42,6 +42,9 @@ tacky::type tacky_matrix_eventfiles {
     variable bridge
 
     variable TmpSeq 0
+    # A row whose bytes are taken from a url, not from a file of the user's
+    # (Fetched), {chat ts} -> the url, until it is up: for its retry.
+    variable Sources {}
 
     constructor args {
         $self configurelist $args
@@ -134,10 +137,13 @@ tacky::type tacky_matrix_eventfiles {
 
     # The bytes of URL for the file job of row TS (a sticker's picture, a
     # forwarded file): where the device holds them (file plain_copy), else
-    # downloaded once; then a copy of the row's own (the cache's may be
-    # swept), named NAME (the url's file name when ""), encrypted and sent
-    # as a file job of event type ETYPE is.
+    # downloaded once; then encrypted and sent, called NAME where ATT has no
+    # name, as a file job of event type ETYPE is. FileJob reads them before
+    # it returns, so no copy in the clear is made of them for the send (up to
+    # 1.5-rc3 one was, and stayed); the row has no path and shows by its
+    # mxc, as on the account's other devices.
     method Fetched {chat ts att url name etype args} {
+        dict set Sources [list $chat $ts] $url
         if {[catch {$client file plain_copy -url $url} held] || ![file isfile $held]} {
             if {[llength $args]} {
                 $sendqueue FailFile $chat $ts "the file is not here"
@@ -148,22 +154,9 @@ tacky::type tacky_matrix_eventfiles {
             }
             return
         }
-        if {$name eq ""} {
-            set ext [string tolower [file extension $held]]
-            if {$ext ni {.png .webp .gif .jpg .jpeg .avif}} { set ext .png }
-            set name sticker$ext
-        }
-        set path [file join [$client cget -cache-dir] attachments matrix-out $ts [file tail $name]]
-        if {[catch {
-            file mkdir [file dirname $path]
-            file copy -force -- $held $path
-        } err]} {
-            $sendqueue FailFile $chat $ts "the file could not be copied: $err"
-            return
-        }
-        dict set att path $path
-        if {[dict getdef $att size ""] eq ""} { dict set att size [file size $path] }
-        $self FileJob $chat $ts $att $path $etype
+        if {$name ne "" && [dict getdef $att name ""] eq ""} { dict set att name [file tail $name] }
+        if {[dict getdef $att size ""] eq ""} { dict set att size [file size $held] }
+        $self FileJob $chat $ts $att $held $etype
     }
 
     # message forward into an encrypted Matrix chat (since 1.3.0; from any
@@ -209,20 +202,27 @@ tacky::type tacky_matrix_eventfiles {
     }
 
     # message retry_upload on a failed file of ours: the same row uploading
-    # again from its local copy (nothing is deleted).
+    # again from its local file, or as at first from where its bytes were
+    # taken (Sources).
     method RetryUpload {chat ts} {
         set row [$client message messagestore rowAt $chat $ts]
         if {$row eq "" || [dict get $row server_status] ne "failed"} return
         set att [lindex [dict getdef $row attachments {}] 0]
         set path [dict getdef $att path ""]
-        if {$path eq "" || ![file isfile $path]} {
+        set here [expr {$path ne "" && [file isfile $path]}]
+        set source [dict getdef $Sources [list $chat $ts] ""]
+        if {!$here && $source eq ""} {
             error "retry_upload: the file is no longer here"
         }
         $client message messagestore markUploading $chat [dict get $row own_id]
         $client emit message <Status> -jid $chat -timestamp $ts -server_status uploading -fail_reason ""
         set etype [expr {[dict getdef $row sticker 0] ? "m.sticker" : "m.room.message"}]
         $sendqueue Enqueue $chat [dict create kind file oid $ts content "" etype $etype]
-        $self FileJob $chat $ts $att $path $etype
+        if {$here} {
+            $self FileJob $chat $ts $att $path $etype
+        } else {
+            $self Fetched $chat $ts $att $source "" $etype
+        }
     }
 
     # The file at PATH encrypted and, with the thumbnail ATT carries when it
@@ -321,6 +321,7 @@ tacky::type tacky_matrix_eventfiles {
     # named by the mxc with its key), and the job queued behind the chat's.
     method QueueFile {chat job got} {
         set ts [dict get $job ts]
+        dict unset Sources [list $chat $ts]
         set att [dict get $job att]
         set fileObj [::tacky::xmpp::matrix::jput [dict get $job file] url \
             [::tacky::xmpp::matrix::jstr [dict get $got main]]]

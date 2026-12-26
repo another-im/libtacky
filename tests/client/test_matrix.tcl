@@ -1720,6 +1720,64 @@ test matrix-a-forwarded-file-is-sent-again-as-its-own-media-event \
             [dict get $att name] [expr {[dict get $row forward] ne ""}] [dict get $row server_status]
     } -result {1 m.file bond.txt 1 1 bond.txt 1 {}}
 
+# Every file of device $cl under its cache and data directories, but the client's
+# own scratch copies (gone with it) and the kept download of the picture $but,
+# which is no secret, that holds $bytes in the clear.
+proc ::mxg::clearCopies {cl bytes but} {
+    set out {}
+    set dirs [list [$cl cget -cache-dir] [$cl cget -data-dir]]
+    while {[llength $dirs]} {
+        set dirs [lassign $dirs d]
+        if {$d eq "" || $d eq [$cl file ScratchRoot]} continue
+        lappend dirs {*}[glob -nocomplain -types d -directory $d *]
+        foreach f [glob -nocomplain -types f -directory $d *] {
+            if {$f eq [$cl file AttachPath $but]} continue
+            if {[string first $bytes [::mxg::readb $f]] >= 0} { lappend out $f }
+        }
+    }
+    return $out
+}
+
+test matrix-a-forwarded-file-and-a-sticker-leave-no-copy-in-the-clear \
+    {bob's file, kept sealed here, forwarded into the encrypted DM, and a sticker: neither sent nor failed (the PUT refused) is there a file of their bytes in the clear under the cache or the data directory, nor in the row a path; the failed one goes at retry_upload, to the same bytes} \
+    {*}$::mxg::common -body {
+        ::mxg::up
+        set room [::mxg::dm]
+        set bytes [string repeat "a pound of flesh " 30]
+        ::mxg::peer::sendFile BOBPHONEAA $room bond.txt $bytes text/plain
+        ::mxg::pump
+        set src [lindex [::mxg::rows e $::mxg::BOBJID] end]
+        set png [string repeat "\x89PNG wave " 30]
+        set url https://upload.capulet.lit/get/pack/wave.png
+        set ::mxg::Blobs($url) $png
+        set out {}
+        foreach {what fail} {file 0 file 1 sticker 0 sticker 1} {
+            set ::mxg::FailPut $fail
+            if {$what eq "file"} {
+                set ts [e message forward -chat $::mxg::BOBJID -id [row_id_of e $::mxg::BOBJID [dict get $src timestamp]] -to $::mxg::BOBJID]
+                set want $bytes
+            } else {
+                set ts [e message send -chat $::mxg::BOBJID -body Waving -sticker [dict create pack p1 \
+                    attachment [dict create url $url mime image/png desc Waving width 128 height 96 size [string length $png]]]]
+                set want $png
+            }
+            ::mxg::pump
+            set row [e message messagestore rowAt $::mxg::BOBJID $ts]
+            lappend out [dict get $row server_status] [llength [::mxg::clearCopies e $want $url]]
+            if {$fail} {
+                e message retry_upload -chat $::mxg::BOBJID -id [row_id_of e $::mxg::BOBJID $ts]
+                ::mxg::pump
+                set row [e message messagestore rowAt $::mxg::BOBJID $ts]
+                lappend out [dict get $row server_status] [llength [::mxg::clearCopies e $want $url]]
+            }
+            set att [lindex [dict get $row attachments] 0]
+            set fo [::mxg::M jget [lindex [::mxg::peer::read BOBPHONEAA] end 1] file]
+            lappend out [dict getdef $att path ""] [string match mxc://* [dict get $att url]] \
+                [expr {[::mxg::M decrypt_file $fo $::mxg::Blobs([dict get $::mxg::MxcUrl [::mxg::M jval $fo url]])] eq $want}]
+        }
+        set out
+    } -result {{} 0 {} 1 1 failed 0 {} 0 {} 1 1 {} 0 {} 1 1 failed 0 {} 0 {} 1 1}
+
 test matrix-a-failed-upload-is-retried-and-a-plain-room-refuses-a-file \
     {a PUT that fails leaves the row failed (upload) with its words; retry_upload sends it; a file into a DM whose room turns out unencrypted is failed, never sent in clear} \
     {*}$::mxg::common -body {

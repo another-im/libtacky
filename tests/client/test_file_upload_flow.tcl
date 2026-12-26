@@ -1590,6 +1590,20 @@ test file-upload-stale-staged-data-is-swept-at-start \
         set out
     } -result {fresh.data old.txt}
 
+test file-copies-of-matrix-forwards-are-swept-at-start \
+    {the copies in the clear that versions up to 1.5-rc3 made of what was forwarded to an encrypted Matrix chat go when the file module starts, of any age} \
+    {*}$upf_env -body {
+        set root [file join [$::_client cget -cache-dir] attachments]
+        set dir [file join $root matrix-out]
+        foreach {ts age} {1700000000000001 30000 1700000000000002 0} {
+            file mkdir [file join $dir $ts]
+            set fd [open [file join $dir $ts deed.txt] w]; puts -nonewline $fd x; close $fd
+            file mtime [file join $dir $ts deed.txt] [expr {[clock seconds] - $age}]
+        }
+        $::_client file SweepStaged
+        list [file exists $dir] [file isdirectory $root]
+    } -result {0 1}
+
 package require tacky::core::wire
 test file-upload-data-arrives-decoded-from-the-wire \
     {the wire decodes upload's data from base64 before the module sees it} \

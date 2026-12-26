@@ -40,8 +40,11 @@ tacky::type tacky_file_staging {
     # yet is nothing to sweep): staged copies (StageData), and beside the
     # kept files the scratch files of a write (PartFor) and the opened copy
     # of a download that was not put in place yet (OnDownloaded; up to 1.4.6
-    # it was HASH.EXT.plain). They hold a file in the clear.
+    # it was HASH.EXT.plain). They hold a file in the clear. So do the copies
+    # of what was forwarded to an encrypted Matrix chat, which versions up to
+    # 1.5-rc3 left for good: all go, their rows name the file's url.
     method SweepStaged {} {
+        catch {file delete -force -- [file join [$facade Root -cache-dir] attachments matrix-out]}
         set before [expr {[tacky::clock seconds] - $::tacky_file::STAGE_STALE_S}]
         foreach {root sub names} {
             -cache-dir upload *.data
