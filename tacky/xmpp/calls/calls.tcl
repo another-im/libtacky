@@ -1162,7 +1162,9 @@ tacky::type tacky_calls {
             return
         }
         if {$sdpType eq "offer"} { $record set $sid offering 0 }
-        if {$sdpType eq "offer" && [dict get $call restarting] == 0 && [$self Established $sid]} {
+        # A page's own offer crossing the caller's ICE restart is one too.
+        if {$sdpType eq "offer" && [$self Established $sid] && ([dict get $call restarting] == 0
+                || !$isInitiator && ![$peerconnection can ownsPc])} {
             $self LocalRenegotiation $sid $sdp $prevSdp
             return
         }

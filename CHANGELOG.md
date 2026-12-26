@@ -77,6 +77,7 @@ Fixes
 - conn: a linked device on a network that blocks the XMPP ports keeps trying and signs in once they are reachable; it stopped for good
 - calls: where the server binds another JID than the account was added by, a call taken while the store is locked reaches the history, and the messages of that time are kept for the unlock
 - calls: in a group call on a slow server, two sides calling each other at once no longer warn of another device of yours in the room
+- calls: camera and screen together, on the page: a share offered at the moment the other side stops its screen and shares again is no longer ended; `<Renegotiated>` with `rejected` tells the page to offer it again
 - deltachat: a part of a mail without headers of its own is shown whole; its first paragraph was taken for headers
 - deltachat: a message reaches Delta Chat with the line breaks, indents and lines of `-- ` it was typed with
 - deltachat: a large message whose link could not be fetched for a passing reason is tried again whatever the server's name is; it was given up where the name had "over" or "exceed" in it, as upload.hannover.example

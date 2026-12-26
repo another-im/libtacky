@@ -266,6 +266,18 @@ tacky::type tacky_calls_renegotiation {
             if {$name in $added} { lappend dead $name }
         }
         set added [calls_lsubtract $added $dead]
+        set reneg [dict get $call reneg]
+        set theirs [expr {$reneg ne "" && [dict get $reneg by] eq "peer"}]
+        if {![$calls peerconnection can ownsPc]
+                && ($theirs || [dict get $call restarting] && ![dict get $call initiator])} {
+            # The page or the app ends this offer as it is given the peer's:
+            # an answer would find none of its to answer. It offers again
+            # after the exchange, and an add held here is taken then.
+            $record set $sid local_sdp $prevSdp
+            $record set $sid share_name ""
+            $self Renegotiated $sid -rejected 1 -reason [$self RenegBlocked $sid]
+            return
+        }
         if {[set held [dict get $call held_add]] ne ""} {
             # The initiator's content-add came while this offer was made.
             $record set $sid held_add ""
@@ -275,9 +287,8 @@ tacky::type tacky_calls_renegotiation {
         }
         set why [$self RenegBlocked $sid]
         if {$why ne ""} {
-            set reneg [dict get $call reneg]
-            if {$reneg ne "" && [dict get $reneg by] eq "peer"} {
-                # The host applying the peer's offer rolls this one back,
+            if {$theirs} {
+                # The backend applying the peer's offer rolls this one back,
                 # and an answer would find no offer of its to answer.
                 $record set $sid local_sdp $prevSdp
                 $self Renegotiated $sid -rejected 1 -reason $why

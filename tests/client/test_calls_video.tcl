@@ -2697,6 +2697,63 @@ test video-two-the-page-gives-way {the page's content-add crossing the initiator
         list [v_events vpin <Renegotiated>] [v_mlines [v_remote_sdp vpin offer]] [dict exists [calls_state] vpin contents 1]
     } -result {{{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {the peer's own change came first}}} {{audio 9 0} {video 9 s1}} 0}
 
+# A page's voice call the peer started, which takes two videos.
+proc v2_page_callee {} {
+    c.conn feed [calls_jmi_in propose vpin $::VPEER]
+    c.calls accept -sid vpin
+    c.conn feed [v_action vpin session-initiate [list [va_audio 0]] si1]
+    v_answer_extdisco
+    v2_answers two
+    c.calls local_description -sid vpin -type answer -sdp [vsdp [concat [vhead 0] [string map {actpass active} $::AUDIO_SECTION]]]
+    c.calls media_state -sid vpin -state connected
+    return vpin
+}
+
+test video-two-the-page-offers-into-a-stop-and-share {the peer stops its share and shares again at once while the page offers its own: the page is told to offer again and gets no answer, its share goes on, the peer's new screen is taken, and the page's next offer goes out} \
+    {*}$page_two_env -body {
+        set sid [v2_page_callee]
+        v2_theirs $sid s1 initiator
+        c.calls local_description -sid $sid -type answer -sdp [v2_offer {s1 "" recvonly 9}]
+        c.calls set_screen_share -sid $sid -enabled 1
+        c.conn clear
+        set ::_emitted {}
+        v2_remove $sid s1 initiator
+        v2_theirs $sid s2 initiator ca2
+        c.calls local_description -sid $sid -type offer -sdp [v2_offer {s1 "" recvonly 9 3 screen sendonly 9}]
+        set out [list [v_events $sid <Renegotiated>] [v_remote_sdp $sid answer] [v2_page $sid]]
+        c.calls local_description -sid $sid -type answer -sdp [v2_offer {s1 "" inactive 0}]
+        v2_settle
+        lappend out [v_mlines [v_remote_sdp $sid offer]]
+        c.calls local_description -sid $sid -type answer -sdp [v2_offer {s1 "" inactive 0 s2 "" recvonly 9}]
+        c.calls local_description -sid $sid -type offer -sdp [v2_offer {s1 "" inactive 0 s2 "" recvonly 9 4 screen sendonly 9}]
+        lappend out [v_sent] [v_events $sid <ScreenShare>] [dict get [calls_state] $sid share_name]
+    } -result {{{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {a renegotiation is under way}}} {} <MediaRemote> {{audio 9 0} {video 0 s1} {video 9 s2}} {{content-accept s2} {content-add 4}} {{<ScreenShare> -sid SID -jid peer@example.com -enabled 0 -mid s1} {<ScreenShare> -sid SID -jid peer@example.com -enabled 1 -mid s2}} 4}
+
+test video-host-offers-into-an-ice-restart {the app's offer that crosses the caller's ICE restart is no session-initiate: the app is told to offer again, its answer to the restart goes back, and its next offer is a content-add} \
+    {*}[tacky_env -mock conn -capture-emit 1 -backend-client {
+        -host test.example.com -port 5222
+        -username user -password pass -resource res
+        -owner ::tacky
+    } -bound-jid user@test.example.com/res \
+        -backend-args {-media-backend host -media-renegotiate 1 -media-ice-restart 1}] -body {
+        c.conn feed [calls_jmi_in propose vpin $::VPEER]
+        c.calls accept -sid vpin
+        c.conn feed [v_action vpin session-initiate [list [va_audio 0]] si1]
+        v_answer_extdisco
+        set audio [vsdp [concat [vhead 0] [string map {actpass active} $::AUDIO_SECTION]]]
+        vh_app vpin type localDescription sdpType answer sdp $audio
+        c.conn clear
+        set ::_emitted {}
+        c.conn feed [v_action vpin transport-info [list [j content -creator initiator -name 0 {
+            j transport -ns urn:xmpp:jingle:transports:ice-udp:1 -ufrag new -pwd newnewnewnew
+        }]] ti1]
+        vh_app vpin type localDescription sdpType offer sdp $::VIDEO_OFFER
+        set out [list [v_sent] [v_events vpin <Renegotiated>] [vh_remote_sdp answer]]
+        vh_app vpin type localDescription sdpType answer sdp $audio
+        vh_app vpin type localDescription sdpType offer sdp $::VIDEO_OFFER
+        lappend out [v_sent]
+    } -result {{} {{<Renegotiated> -sid SID -video_local 0 -video_remote 0 -rejected 1 -reason {an ICE restart is under way}}} {} {{transport-info 0} {content-add 1}}}
+
 test video-an-accept-that-does-not-read {a content-accept that makes no description is bad-request, our content taken off again and the call as it was} \
     {*}$video_env -body {
         set sid [v_call]
