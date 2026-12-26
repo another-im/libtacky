@@ -1431,6 +1431,29 @@ test video-rtc-both-stop-and-share-again {both screens off in the same instant, 
         lappend r [vc_get $::test::vc::JBARE <Warning> -reason] [vc_get $::test::vc::RBARE <Warning> -reason]
     } -result {1280 1280 1 1 1280 1280 1 1 1280 1280 {} {}}
 
+test video-rtc-camera-pressed-before-its-offer {juliet presses her camera several times in a voice call before the first press has reached romeo: as the last one says, he sees her, or she is muted for him and the device is closed; and one press more turns it round} \
+    -constraints {nativeMedia renegotiates screenCapture} {*}$vc_two_env -body {
+        set r {}
+        foreach presses {{1 0 1} {1 0} {1 0 1 0}} {
+            set ::_emitted {}
+            set sid [vc_audio_call]
+            vc_wait {[vc_has $::test::vc::JBARE <ScreenWithCamera>] && [vc_has $::test::vc::RBARE <ScreenWithCamera>]}
+            foreach on $presses { c.calls set_video -sid $sid -on $on }
+            foreach on [list $on [expr {!$on}]] {
+                vc_wait {[dict exists [vc_row c2] video_track]}
+                vc_settle
+                lappend r [list $on [dict get [vc_row c] video_muted] [dict get [vc_row c2] peer_video_muted] \
+                    [dict get [vc_cam] open]]
+                if {$on} { lappend r [vc_width_is [dict getdef [vc_row c2] video_track ""] 640] }
+                c.calls set_video -sid $sid -on [expr {!$on}]
+            }
+            lappend r [vc_get $::test::vc::JBARE <Warning> -reason]
+            c.calls hangup -sid $sid
+            vc_settle
+        }
+        lappend r [vc_cam]
+    } -result {{1 0 0 1} 640 {0 1 1 0} {} {0 1 1 0} {1 0 0 1} 640 {} {0 1 1 0} {1 0 0 1} 640 {} {open 0 users 0}}
+
 test video-rtc-cameras-and-a-share-cross {a voice call in which each side does something at the same moment: juliet shares while romeo turns his camera on, then, in a second call, both turn their cameras on; every picture arrives, nobody is warned, and two cameras are one content} \
     -constraints {nativeMedia renegotiates screenCapture} {*}$vc_two_env -body {
         set r {}

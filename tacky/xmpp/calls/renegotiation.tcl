@@ -447,6 +447,11 @@ tacky::type tacky_calls_renegotiation {
             }
         }
         if {![$record has $sid]} return
+        # Our camera turned off before the peer had its content to mute.
+        if {[$calls peerconnection can ownsPc] && [$record get $sid video_muted]
+                && [llength [calls_lsubtract $names [list $share]]]} {
+            $calls TellMute $sid video
+        }
         $self Renegotiated $sid
         if {$refused && [$record has $sid]} { $calls LegTold $sid 1 }
     }

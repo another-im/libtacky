@@ -166,8 +166,9 @@ tacky::type tacky_calls_pictures {
     method NativeVideoOn {sid {source ""}} {
         if {![$calls can ownsPc] || ![$record get $sid jingle]} { return 0 }
         if {[llength [$calls ContentsOf $sid video]]} { return 0 }
-        # Our offer is on its way already (its localDescription to come).
-        if {[$record get $sid vsend]} { return 1 }
+        # Our offer is on its way already (its localDescription to come): the
+        # camera is turned as on a video there is, off since it was asked for.
+        if {[$record get $sid vsend]} { return 0 }
         set why [$calls RenegBlocked $sid]
         # The screen's own exchange under way, or an ICE restart: the camera
         # right after it (RenegNext).
