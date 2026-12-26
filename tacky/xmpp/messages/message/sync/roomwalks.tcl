@@ -812,13 +812,18 @@ tacky::type tacky_message_roomwalks {
     # ---- a first join's page -----------------------------------------------
 
     method MucCatchupPage {roomChatJid run} {
+        # A room nothing is stored of: what was written before we came is
+        # history, not news (OnMucCatchup).
+        set came [if {[lindex [$store newestArchived $roomChatJid] 1] eq ""} {
+            $message ToServerClock [tacky::clock microseconds]
+        }]
         $client mam queryChat $roomChatJid -before {} -max 50 \
-            -command [list $message stanzaids afterRooms [mymethod OnMucCatchup $roomChatJid $run]]
+            -command [list $message stanzaids afterRooms [mymethod OnMucCatchup $roomChatJid $run $came]]
     }
 
     # $run is the room sync's number (CatchupInFlight): an answer to a run
     # a drop or a leave settled is dropped, as the account walk's is.
-    method OnMucCatchup {roomChatJid run mamResult} {
+    method OnMucCatchup {roomChatJid run came mamResult} {
         if {![$syncs current $roomChatJid $run]} return
         if {[dict exists $mamResult error]} {
             $syncs settled $roomChatJid 0 [expr {[$archivepage noArchive $mamResult] ? "no-archive" : ""}]
@@ -830,6 +835,12 @@ tacky::type tacky_message_roomwalks {
         }
         set n [expr {[dict exists $perChatCount $roomChatJid]
             ? [dict get $perChatCount $roomChatJid] : 0}]
+        set newest [lindex [$store newestArchived $roomChatJid] 1]
+        if {$came ne "" && $newest ne "" && [dict get [$store ownRead $roomChatJid] read_ts] == 0} {
+            # Unless a read point of another device's names the room (mds seed).
+            $message mds noteOwn $roomChatJid [expr {min($came, $newest)}]
+            $message mds seed
+        }
         $syncs settled $roomChatJid $n
     }
 }

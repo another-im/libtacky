@@ -2571,6 +2571,32 @@ test message-room-archive-holds-only-the-room \
             [lsort -unique [lmap n $::_opened {xsearch $n -get @from}]]
     } -result {{{the room's own}} 0 room@muc.example.com/bob}
 
+# The first join of a room brings its newest page: what was written before
+# we came is history. It counted wholly as unread, and an old line that names
+# us rang (the app's known problem of 1.5.0-beta1, a Telegram forum's General).
+foreach {what points unread} {
+    "no read point is known" {} 0
+    "another device's read point names the room" {r1} 2
+} {
+    test message-room-first-join-page-is-history-$unread \
+        "a first join's page: $what" \
+        {*}$msg_common \
+        -body {
+            $::_client conn configure -bound-jid $::acc/res
+            $::_client conn fire_ready 0
+            set items [lmap p $points { j item -id room@muc.example.com {
+                j displayed -ns urn:xmpp:mds:displayed:0 { j stanza-id -ns urn:xmpp:sid:0 -id $p -by room@muc.example.com }
+            } }]
+            $::_client message mds OnItems 1 [j iq -type result -from $::acc { j pubsub -ns http://jabber.org/protocol/pubsub {
+                j items -node urn:xmpp:mds:displayed:0 { foreach i $items { j #as-is $i } }
+            } }]
+            tacky_room_page room@muc.example.com [lmap i {1 2 3} {
+                mam_result id r$i from room@muc.example.com/bob type groupchat body "old $i" stamp 2024-01-01T00:00:0${i}Z
+            }]
+            $::_client message messagestore unreadCount room@muc.example.com?join
+        } -result $unread
+}
+
 # Audit S12, the archive's side: a room's archived correction from the nick
 # we now hold, with no occupant-id, is whoever held the nick then -- not us --
 # so it may not correct our message; with no occupant-id to tie it to an
