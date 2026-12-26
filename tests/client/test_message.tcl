@@ -11774,6 +11774,84 @@ test message-mds-an-archive-id-matches-a-row-with-no-ids-by-its-words \
         expr {[dict get [tacky message own_read -acc $acc -chat alice@example.com] timestamp] == $ts}
     } -result 1
 
+# An archive that answers as a server does: $rows, {id stamp node} in order,
+# by the query's start, after, before and max.
+proc msg_archive_serves {rows} {
+    for {set n 0} {$n < 60} {incr n} {
+        set iq [tacky_account_query]
+        if {$iq eq "" || [tacky_mam_answered $iq]} return
+        set q [lindex [xsearch $iq query -ns urn:xmpp:mam:2] 0]
+        set rsm [lindex [xsearch $q set -ns http://jabber.org/protocol/rsm] 0]
+        set start ""
+        foreach f [xsearch $q x field] {
+            if {[xsearch $f -get @var] eq "start"} { set start [ParseTimestamp [xsearch $f value -get body]] }
+        }
+        set after [xsearch $rsm after -get body]
+        set before [xsearch $rsm before -get body]
+        set max [xsearch $rsm max -get body]
+        set ids [lmap r $rows { lindex $r 0 }]
+        set lo [expr {$after eq "" ? 0 : [lsearch -exact $ids $after] + 1}]
+        set hi [expr {$before eq "" ? [llength $rows] : [lsearch -exact $ids $before]}]
+        set hits [lmap r [lrange $rows $lo $hi-1] {
+            if {$start ne "" && [lindex $r 1] < $start} continue
+            lindex $r 2
+        }]
+        set all [expr {[llength $hits] <= $max}]
+        if {!$all} { set hits [if {[tacky_mam_rsm $iq before]} { lrange $hits end-[expr {$max - 1}] end } else { lrange $hits 0 $max-1 }] }
+        tacky_mam_answer $iq $hits [expr {$all ? "true" : "false"}]
+        update idletasks
+    }
+    error "the archive is asked without end"
+}
+
+foreach {what first second gap live newer} {
+    one-id-each-live oid9 oid10 0 1 0             one-id-each oid9 oid10 0 0 0
+    first-without-an-id-live {} oid10 0 1 0       first-without-an-id {} oid10 0 0 0
+    second-without-an-id-live oid9 {} 0 1 0       second-without-an-id oid9 {} 0 0 0
+    no-ids-live {} {} 60 1 0                      no-ids {} {} 60 0 0
+    one-id-each-much-since oid9 oid10 0 0 1500    no-ids-much-since {} {} 60 0 1500
+} {
+    test message-mds-the-second-of-two-with-the-same-words-$what \
+        "a sibling read the second of two messages with the same words before it is here: the first does not take its archive id, and both are here once after the next connect's catch-up ($what)" \
+        {*}$msg_emit_common \
+        -body {
+            tacky::clock freeze
+            set now [tacky::clock seconds]
+            set rows {}
+            set n 6854
+            foreach {origin at} [list $first $now $second [expr {$now + $gap}]] {
+                set iso [clock format $at -format %Y-%m-%dT%H:%M:%SZ -gmt 1]
+                set attrs [list -type chat -from alice@example.com/phone -to $acc/res]
+                if {$origin ne ""} { lappend attrs -id $origin }
+                set stanza [j message {*}$attrs { j body -body "see you at eight" }]
+                lappend rows [list $n [expr {$at * 1000000}] [j result -ns urn:xmpp:mam:2 -id $n {
+                    j forwarded -ns urn:xmpp:forward:0 {
+                        j delay -ns urn:xmpp:delay -stamp $iso
+                        j #as-is $stanza
+                    }
+                }]]
+                incr n
+            }
+            for {set k 0} {$k < $newer} {incr k} {
+                set at [expr {$now + 100 + $k}]
+                lappend rows [list b$k [expr {$at * 1000000}] [mam_result id b$k from bob@example.com/phone \
+                    to $acc origin_id bo$k body "line $k" stamp [clock format $at -format %Y-%m-%dT%H:%M:%SZ -gmt 1]]]
+            }
+            msg_mds_openfire_live {http://jabber.org/protocol/pubsub#publish-options urn:xmpp:mam:2 urn:xmpp:mam:2#extended urn:xmpp:sid:0} $first
+            tacky_mam_answer [tacky_mam_last] [list [lindex $rows 1 2]]
+            set took [$::_client message messagestore serverIdTs alice@example.com 6855]
+            if {$live} {
+                tacky::clock advance [expr {$gap * 1000}]
+                $::_client conn feed $stanza
+            }
+            $::_client conn fire_interrupted "connection reset"
+            $::_client conn fire_ready 0
+            msg_archive_serves $rows
+            set n [llength [msg_store_latest alice@example.com]]
+            list $took $n
+        } -cleanup "tacky::clock thaw; [dict get $msg_emit_common -cleanup]" -result {{} 2}
+}
+
 test message-mds-an-archive-copy-of-another-chat-moves-nothing \
     {the archive's message of that id is from someone else: no row of the item's chat takes it, the read point stays} \
     {*}$msg_emit_common \

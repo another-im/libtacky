@@ -505,8 +505,8 @@ tacky::type tacky_mds {
     # The archive's copy ($result, a <result/> of our own archive, id $sid)
     # of the message $chatJid's item names: the contact's, in that chat. The
     # row this device stored of it takes the id -- found by its sender's
-    # origin-id (or id) and words (messagestore adoptArchiveId), else by its
-    # words alone near the archive's stamp (adoptArchiveIdNear) -- and the
+    # origin-id (or id) and words (messagestore adoptArchiveId), or, where it
+    # has none, by its words alone near the archive's stamp (adoptArchiveIdNear) -- and the
     # item resolves (resolve).
     method Match {chatJid sid result} {
         set msg [lindex [xsearch $result forwarded -ns urn:xmpp:forward:0 message] 0]
@@ -531,7 +531,7 @@ tacky::type tacky_mds {
         if {$originId ne ""} {
             set moved [$messagestore adoptArchiveId $chatJid $sid $originId $author $body $us]
         }
-        if {$moved eq "" && $body ne "" && $us ne ""} {
+        if {$originId eq "" && $body ne "" && $us ne ""} {
             set moved [$messagestore adoptArchiveIdNear $chatJid $sid $author $body $us]
         }
         if {$moved eq ""} {

@@ -16,10 +16,10 @@ tacky::type tacky_messagestore_copies {
     typevariable RearchiveWindowUs 900000000
     # adoptArchiveId for a row with no ids to go by: the one row of
     # $chatJid from $fromJid holding no stanza-id and no own id, with the
-    # words $body, stored within NEAR_US of $ts (the archive's stamp on
-    # our clock). Two such rows there are two candidates and neither takes
+    # words $body and no id of its sender's, stamped as an arrival is beside
+    # $ts, the archive's stamp on our clock (message.tcl IdlessCopy): further
+    # off it is another message with the same words. Two such rows there are two candidates and neither takes
     # it. The row's {timestamp ""}, or "".
-    typevariable NEAR_US 120000000
 
     # Blank a server_id the server rejected as not-in-archive.
     method demote {jid serverId} {
@@ -194,12 +194,12 @@ tacky::type tacky_messagestore_copies {
         if {$serverId eq "" || $body eq "" || ![string is entier -strict $ts]} { return "" }
         if {[$db exists {SELECT 1 FROM chat_message WHERE account_id=$account
                 AND chat_jid=$chatJid AND server_id != '' AND server_id=$serverId}]} { return "" }
-        set lo [expr {$ts - $NEAR_US}]
-        set hi [expr {$ts + $NEAR_US}]
+        set lo [expr {$ts - $::tacky_message::IdlessNearUs}]
+        set hi [expr {$ts + $::tacky_message::IdlessLateUs}]
         set hits [$db eval {SELECT timestamp FROM chat_message
             WHERE account_id=$account AND chat_jid=$chatJid AND kind='message'
               AND timestamp BETWEEN $lo AND $hi AND from_jid=$fromJid
-              AND own_id='' AND server_id='' AND body=$body
+              AND own_id='' AND server_id='' AND origin_id='' AND wire_id='' AND body=$body
             LIMIT 2}]
         if {[llength $hits] != 1} { return "" }
         set at [lindex $hits 0]
